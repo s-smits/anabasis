@@ -132,8 +132,9 @@ export async function runExamine(input: {
   const admitChecker =
     readerFor === null
       ? undefined
-      : (source: Parameters<Campaign["admit"]>[0], signal: AbortSignal) =>
+      : (source: Parameters<Campaign["admit"]>[0], signal: AbortSignal, home?: string) =>
           campaign.admit(source, signal, {
+            ...keyIfDefined("home", home),
             reader: readerFor(),
             repoRoot: REPO,
             ...(requireWitness ? { trial: referenceTrialOf(campaign.log, id, setting, input.solver) } : {}),

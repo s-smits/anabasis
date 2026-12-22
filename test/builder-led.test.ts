@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
-import { isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { asRecord, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";
@@ -1050,6 +1050,8 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     const releases = of(name, "task.state").filter((row) => row.state === "released");
     expect(releases).toHaveLength(2);
     expect(releases[0]?.session).toBe("x-1");
+    const drafts = of(name, EXAM_STARTED).map(({ limits }) => asRecord(limits)?.proposals);
+    expect(drafts.slice(0, 2)).toEqual([0, 36]);
     expect(releases[0]?.versions).toEqual([
       proposalsOf(logOf(name)).find((task) => task.family === "fixture-2")?.version ?? null,
     ]);

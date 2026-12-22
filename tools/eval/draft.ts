@@ -123,10 +123,9 @@ function draftAuditGate(
     const { notes } = seen.reading;
     const clear = { faults: [], notes };
     if (given.auditor === null || given.reader === null) return clear;
-    const { attempts, sessionAudits, latest, earlier, priorTargets, draftDigest } = persistedDraftDefects(
+    const { attempts, sessionAudits, latest, earlier, draftDigest } = persistedDraftDefects(
       readCompact(given.log, TRACE_KINDS),
       given.session,
-      tasks,
     );
     const left = MAX_AUDITS - sessionAudits;
     if (left <= 0) return { faults: ["No independent review available."], notes, auditsLeft: 0 };
@@ -156,7 +155,6 @@ function draftAuditGate(
         notes,
         priorFindings,
         earlier,
-        priorTargets,
         ...keyIfDefined("previous", previous),
         log: given.log,
         sandbox: {
@@ -308,7 +306,7 @@ export async function runDraft(input: {
       offered = true;
       const from = read(log, TRACE_KINDS).length;
       await trial(seen, signal);
-      const told = plain.keep(seen, from);
+      const told = plain.keep(seen, from, home);
       if (!halted() && told !== null) return { faults, notes, trial: told };
     }
     if (halted()) return { faults: ["draft session was aborted"], notes };

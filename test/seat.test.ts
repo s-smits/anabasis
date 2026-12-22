@@ -12,7 +12,7 @@ import { read } from "../src/kernel/log.ts";
 import { billOf, freezePrices, ledgerOf } from "../src/kernel/meter.ts";
 import { isFunction, keyIfDefined } from "../src/meta/json-shape.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
-import { existsSync, mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
+import { cpSync, existsSync, mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { type AgentSpec, runAgent } from "../src/agent/session.ts";
@@ -173,6 +173,31 @@ describe("durable session boundaries", () => {
     expect((await runAgent({ ...s.seat, turns: [] })).crash).toBeNull();
     expect(s.sent).toHaveLength(2);
     expect(s.sent[1]?.match(/Begin[.]/gu)).toHaveLength(1);
+  });
+
+  it("asks the model again in one session after the host died during an answer", async () => {
+    const dir = join(scratch, "cut-answer");
+    const cut = join(scratch, "cut-answer-copy");
+    const s = seated(
+      [
+        look,
+        () => {
+          cpSync(dir, cut, { recursive: true });
+          return fauxAssistantMessage("Lost.");
+        },
+        fauxAssistantMessage("Recovered."),
+      ],
+      { persistence: { dir, offset: 0, elapsed: () => 0 } },
+    );
+    expect((await runAgent(s.seat)).crash).toBeNull();
+    const turns: AssistantMessage[] = [];
+    const persistence = { dir: cut, offset: 1, elapsed: () => 0 };
+    const again = await runAgent({ ...s.seat, turns, opening: "Go on.", persistence });
+    expect(again).toMatchObject({ crash: null, thrown: null, cut: false });
+    expect(turns).toHaveLength(1);
+    expect(s.sent).toHaveLength(2);
+    expect(s.sent[1]?.match(/Go on[.]/gu)).toHaveLength(1);
+    expect(s.sent[1]).not.toContain("Lost.");
   });
 
   it("traces and meters each turn before its tools read the log", async () => {

@@ -190,6 +190,29 @@ describe.concurrent("a campaign killed and run again", () => {
     expect(turns.map(({ data }) => data.turn)).toEqual(turns.map((_, i) => i + 1));
   });
 
+  it("goes on in the same Builder conversation after a kill while the model was answering", async () => {
+    const name = `${STEM}-answering`;
+    names.push(name);
+    cpSync(await preparedFolder(), join(REPO, ".ana", "d2", name), { recursive: true });
+    expect(await once(name, 9, null)).toMatchObject({ code: 137 });
+    const before = read(logOf(name));
+    const again = await once(name, 9, null);
+    expect({ code: again.code, said: again.code === 0 ? "" : again.said.slice(-3000) }).toEqual({
+      code: 0,
+      said: "",
+    });
+    const after = read(logOf(name));
+    expectContinued({ before, after });
+    const resumed = after.slice(before.length);
+    expect(
+      resumed.filter(({ kind, data }) => kind === "campaign.move" && data.move === "build"),
+    ).toHaveLength(1);
+    const calls = after.filter(({ kind, data }) => kind === "build.call" && data.tool === "bash");
+    expect(word(calls.at(-1)?.data.text).match(/A rehearsal added this line\./gu)).toHaveLength(1);
+    const turns = after.filter(({ kind }) => kind === "build.turn");
+    expect(turns.map(({ data }) => data.turn)).toEqual(turns.map((_, i) => i + 1));
+  });
+
   it("goes on with a comparison a kill cut with solves in flight, under its id and its terms", async () => {
     const cut = await killedAt({ kind: "solve.finished", count: 10 }, 2, true);
     expectContinued(cut);

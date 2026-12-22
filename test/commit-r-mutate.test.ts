@@ -318,7 +318,7 @@ describe("the mutation oracle", () => {
     const byLabel = Object.fromEntries(rowsOf(out).map(({ label, killed }) => [label, killed]));
     expect(byLabel["> -> >="]?.t2).toBe(true);
     expect(byLabel["1 -> 2"]).toStrictEqual({ p1: false, p2: false, t1: false, t2: false, t3: false });
-    expect(byLabel["20 -> 21"]?.t2).toBe(true);
+    expect(byLabel["20 -> 40"]?.t2).toBe(true);
     expect(runScript("run", tree, "m.ts", "--out", out, "--suites", suites, "--local", "0").exitCode).toBe(2);
     expect(runScript("run", tree, "m.ts", "--out", out, "--suites", suites, "--timeout", "0").exitCode).toBe(
       2,

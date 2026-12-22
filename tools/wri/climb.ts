@@ -411,7 +411,10 @@ export function executionRows(index: Index): string[] {
       waited.set(`${comparison} ${harness}`, (waited.get(`${comparison} ${harness}`) ?? 0) + ms / HOUR_MS);
     }
   }
-  const bySolve = Map.groupBy(index.traces, ({ id }) => id);
+  const bySolve = Map.groupBy(
+    index.traces.filter(({ seat }) => seat === "solve"),
+    ({ id }) => id,
+  );
   const waitShare = (ss: readonly Solve[]) => {
     const shares = ss.flatMap((s) => {
       const cs = bySolve.get(s.id) ?? [];
@@ -449,7 +452,7 @@ export function executionRows(index: Index): string[] {
         if (each.part === "compacted") totalCompact += 1;
         if (each.part !== "call") continue;
         totalNonzero += Number(NONZERO.test(each.text));
-        totalLong += Number(isNumber(limit) && (each.ms ?? 0) >= limit * 1000 * LONG_CALL);
+        totalLong += Number(isNumber(limit) && each.ms !== null && each.ms >= limit * 1000 * LONG_CALL);
       }
     }
     const { meanBill: avgBill, validTurnsMedian } = solveEconomyOf(done);

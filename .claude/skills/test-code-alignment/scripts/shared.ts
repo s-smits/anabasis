@@ -517,7 +517,8 @@ function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, str
     return [[at(node), node.getEnd(), to, `${text(node)} -> ${to}`]];
   }
   if (ts.isNumericLiteral(node) && Number.isFinite(Number(node.text.replaceAll("_", "")))) {
-    const to = String(Number(node.text.replaceAll("_", "")) + 1);
+    const value = Number(node.text.replaceAll("_", ""));
+    const to = String(value < 10 ? value + 1 : 2 * value);
     return [[at(node), node.getEnd(), `(${to})`, `${node.text} -> ${to}`]];
   }
   if (ts.isIfStatement(node)) return [[at(node), node.getEnd(), ";", "delete if"]];

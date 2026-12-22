@@ -292,9 +292,8 @@ function reportFieldsOf(
       noise == null
         ? null
         : {
-            ...steppedOf(noise, noise.test ?? methods.base),
+            ...steppedOf(noise, methods.base),
             flips: noise.flips,
-            ...keyIfDefined("test", noise.test),
             ...keyIfDefined("vetoed", noise.vetoed === true ? (true as const) : undefined),
             ...keyIfDefined("judging", noise.judging),
           },

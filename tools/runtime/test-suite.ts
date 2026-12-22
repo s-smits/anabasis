@@ -320,27 +320,15 @@ async function runSandboxed(command: string[], temporaryRoot: string, cwd: strin
 function attribute(
   first: WalledRun,
   asked: readonly string[],
-): { rerun: readonly string[] | null; exitCode: number; because: Reason; subject: readonly string[] } {
-  if (first.errors > 0) {
-    return {
-      rerun: null,
-      exitCode: Math.max(1, first.exitCode ?? 1),
-      because: "unhandled-error",
-      subject: [],
-    };
-  }
-  if (first.exitCode !== null) {
-    return { rerun: null, exitCode: first.exitCode, because: "stands", subject: [] };
-  }
-  if (first.failed.size > 0) {
-    return { rerun: null, exitCode: 1, because: "already-failed", subject: [...first.failed] };
-  }
+): { exitCode: number; because: Reason; subject: readonly string[] } {
+  const fails = (because: Reason, subject: readonly string[] = []) => ({ exitCode: 1, because, subject });
+  if (first.errors > 0) return fails("unhandled-error");
+  if (first.exitCode !== null) return { exitCode: first.exitCode, because: "stands", subject: [] };
+  if (first.failed.size > 0) return fails("already-failed", [...first.failed]);
   const remaining = [
     ...new Set([...first.unfinished, ...asked.filter((file) => !first.listed || !first.reported.has(file))]),
   ];
-  return remaining.length === 0
-    ? { rerun: null, exitCode: 1, because: "none-left", subject: remaining }
-    : { rerun: remaining, exitCode: 1, because: "never-finished", subject: remaining };
+  return fails(remaining.length === 0 ? "none-left" : "never-finished", remaining);
 }
 
 async function main(): Promise<number> {
@@ -379,13 +367,13 @@ async function main(): Promise<number> {
       };
       console.error(said[step.because]);
     }
-    if (step.rerun === null) return step.exitCode;
+    if (step.because !== "never-finished") return step.exitCode;
     const again = await runSandboxed(
       [
         ...TEST_COMMAND,
         ...COMMON_FLAGS,
         ...requested.filter((_, index) => !fileIndexes.includes(index)),
-        ...step.rerun,
+        ...step.subject,
       ],
       temporaryRoot,
       cwd,

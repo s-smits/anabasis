@@ -32,8 +32,9 @@ const leave = (detached, ...args) => {
 const GO = `while (!readFileSync(process.env.SUITE_NOTES, "utf8").includes("go\\n")) await Bun.sleep(20);`;
 const HANG = "await Bun.sleep(50000);";
 const FAIL = "expect(1).toBe(2);";
-const thenSilentOnce = (file: string) =>
-  `}); it("rest", async () => { note("ran ${file}-rest"); if (runs("${file}-rest") === 1) ${HANG}`;
+const thenOnce = (file: string, then: string) =>
+  `}); it("rest", async () => { note("ran ${file}-rest"); if (runs("${file}-rest") === 1) ${then}`;
+const thenSilentOnce = (file: string) => thenOnce(file, HANG);
 const LEAVE = `note("pid", process.pid); note("root", root); leave(false); leave(true); leave(true, root);`;
 
 async function suiteRun(
@@ -97,6 +98,20 @@ describe.concurrent("the test runner", () => {
       { ANA_TEST_IDLE_SECONDS: "3", ANA_TEST_WORKERS: "2" },
       1,
       "a b",
+    ],
+    [
+      "runs a file again that stopped after a passed test and hears no signal to list it",
+      { a: thenOnce("a", "for (;;);") },
+      { ANA_TEST_IDLE_SECONDS: "3" },
+      0,
+      "a a a-rest a-rest",
+    ],
+    [
+      "takes a file named by a test for no part of the list of unfinished files",
+      { a: `console.error("  a.test.ts");`, b: `if (runs("b") === 1) ${HANG}` },
+      { ANA_TEST_IDLE_SECONDS: "3", ANA_TEST_WORKERS: "2" },
+      0,
+      "a b b",
     ],
     ["refuses an idle limit that is no number", { a: "" }, { ANA_TEST_IDLE_SECONDS: "" }, 1, ""],
     ["fails a file that is silent twice", { a: HANG }, { ANA_TEST_IDLE_SECONDS: "3" }, 1, "a a"],

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { fauxProvider } from "@earendil-works/pi-ai";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
@@ -33,8 +33,21 @@ const options: BackendOptions = {
   claude: { executable: claudeExecutable(), compaction: "off", home: tmpdir() },
 };
 
+const makeAuth = (seconds: number, account: string) => {
+  const claims = {
+    exp: Math.floor(Date.now() / 1000) + seconds,
+    "https://api.openai.com/auth": { chatgpt_account_id: account },
+  };
+  const access = ["e30", Buffer.from(JSON.stringify(claims)).toString("base64url"), "sig"].join(".");
+  return { access, raw: JSON.stringify({ tokens: { access_token: access, refresh_token: "r" } }) };
+};
+
 beforeAll(() => {
   Bun.env.CODEX_HOME = home;
+});
+
+beforeEach(() => {
+  writeFileSync(join(home, "auth.json"), makeAuth(3600, "test-login").raw);
 });
 
 afterAll(() => {
@@ -130,14 +143,6 @@ describe("the three backends", () => {
   });
 
   it("reloads an unexpired Codex login inside the 5-minute refresh window without refreshing, and fails retryably once expired", async () => {
-    const makeAuth = (seconds: number, account: string) => {
-      const claims = {
-        exp: Math.floor(Date.now() / 1000) + seconds,
-        "https://api.openai.com/auth": { chatgpt_account_id: account },
-      };
-      const access = ["e30", Buffer.from(JSON.stringify(claims)).toString("base64url"), "sig"].join(".");
-      return { access, raw: JSON.stringify({ tokens: { access_token: access, refresh_token: "r" } }) };
-    };
     const expiringSoon = makeAuth(60, "test-soon");
     writeFileSync(join(home, "auth.json"), expiringSoon.raw);
     const models = backends(options);

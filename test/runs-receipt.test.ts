@@ -55,35 +55,38 @@ async function selected(...args: string[]) {
   }
 }
 
+beforeAll(() => {
+  mkdirSync(join(repo, "src"), { recursive: true });
+  gitText(repo, "init", "-q");
+  gitText(
+    repo,
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@t.dev",
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "before",
+  );
+  before = gitText(repo, "rev-parse", "HEAD");
+  writeFileSync(join(repo, "src", "mechanism.ts"), `${mechanism} = 1;\n`);
+  gitText(repo, "add", "src");
+  gitText(repo, "-c", "user.name=t", "-c", "user.email=t@t.dev", "commit", "-q", "-m", "mechanism");
+  withMechanism = gitText(repo, "rev-parse", "HEAD");
+  campaign("single", [withMechanism]);
+  campaign("repeated", [withMechanism, withMechanism]);
+  campaign("mixed", [before, withMechanism]);
+  campaign("absent", [before]);
+  campaign("unrecorded", []);
+  campaign("unknown", ["f".repeat(40)]);
+});
+
 describe("run provenance selectors", () => {
   const cwd = process.cwd();
   const peers = Bun.env.ANA_HOSTS;
   beforeAll(() => {
-    mkdirSync(join(repo, "src"), { recursive: true });
-    gitText(repo, "init", "-q");
-    gitText(
-      repo,
-      "-c",
-      "user.name=t",
-      "-c",
-      "user.email=t@t.dev",
-      "commit",
-      "-q",
-      "--allow-empty",
-      "-m",
-      "before",
-    );
-    before = gitText(repo, "rev-parse", "HEAD");
-    writeFileSync(join(repo, "src", "mechanism.ts"), `${mechanism} = 1;\n`);
-    gitText(repo, "add", "src");
-    gitText(repo, "-c", "user.name=t", "-c", "user.email=t@t.dev", "commit", "-q", "-m", "mechanism");
-    withMechanism = gitText(repo, "rev-parse", "HEAD");
-    campaign("single", [withMechanism]);
-    campaign("repeated", [withMechanism, withMechanism]);
-    campaign("mixed", [before, withMechanism]);
-    campaign("absent", [before]);
-    campaign("unrecorded", []);
-    campaign("unknown", ["f".repeat(40)]);
     process.chdir(repo);
     Bun.env.ANA_HOSTS = "[]";
   });

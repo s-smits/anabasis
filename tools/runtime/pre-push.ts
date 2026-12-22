@@ -1,4 +1,4 @@
-import { openSync } from "#src/meta/filesystem.ts";
+import { existsSync, openSync } from "#src/meta/filesystem.ts";
 import { repoRoot } from "#src/meta/git.ts";
 import { join } from "#src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
@@ -52,7 +52,7 @@ function unformatted(root: string, line: readonly string[], tips: readonly strin
       git(root, ["diff", "--name-only", "--diff-filter=ACMR", parentOf(root, first), tip]),
     );
     return changed.flatMap((path) => {
-      if (!FORMATTED.test(path) || path.startsWith("vendor/")) return [];
+      if (!FORMATTED.test(path)) return [];
       const input = runSync(["git", "show", `${tip}:${path}`], { cwd: root }).stdout;
       const output = runSync([capturedExecPath, "fmt", "--no-script", `--stdin-filepath=${path}`], {
         cwd: root,
@@ -79,6 +79,7 @@ async function mark(root: string, pushed: readonly { readonly branch: string; re
       return;
     }
     await Bun.sleep(2000);
+    if (!existsSync(root)) return;
   }
   let open: Pull[];
   try {

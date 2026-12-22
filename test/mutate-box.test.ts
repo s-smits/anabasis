@@ -1,4 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "../src/meta/filesystem.ts";
 import { gitText } from "../src/meta/git.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
@@ -122,14 +129,20 @@ it.skipIf(inBox())("starts no engine, and leaves out a host whose engine does no
   commit(tree);
   writeFileSync(join(tree, ".env.runs"), "ANA_BOX=podman\n");
   const { ANA_CHECK_HOST: _, ANA_BOX: __, ...env } = Bun.env;
-  const said = (hosts: readonly Readonly<Record<string, string>>[]) =>
+  const said = (hosts: readonly Readonly<Record<string, string>>[], serving: typeof hosts = []) =>
     Bun.spawnSync(
       [capturedExecPath, MUTATE, "run", tree, "keep.ts", "--fleet"].concat(
         ["--suites", join(home, "none.json")],
         ["--out", join(home, "none.jsonl")],
       ),
       {
-        env: { ...env, HOME: home, PATH: `${bin}:${env.PATH}`, ANA_HOSTS: JSON.stringify(hosts) },
+        env: {
+          ...env,
+          HOME: home,
+          PATH: `${bin}:${env.PATH}`,
+          ANA_HOSTS: JSON.stringify(hosts),
+          ANA_REMOTE_HOSTS: JSON.stringify(serving),
+        },
         stdout: "pipe",
         stderr: "pipe",
       },
@@ -137,6 +150,19 @@ it.skipIf(inBox())("starts no engine, and leaves out a host whose engine does no
   expect(said([])).toContain("the container engine asked for does not run there");
   const peer = { name: "peer", ssh: "peer.invalid", tree: "~/x", bun: "bun", box: "vmware" };
   expect(said([peer])).toContain("peer: box takes docker or podman");
+  const { box: _box, ...bare } = peer;
+  for (const wrong of ["-x", "a b", ""]) {
+    expect(said([], [{ ...bare, ssh: wrong }])).toContain("peer: ssh takes one destination");
+  }
+  expect(said([], [bare, bare])).toContain("ANA_REMOTE_HOSTS repeats peer");
+  for (const twin of [
+    { ...bare, name: "PEER", ssh: "other.invalid" },
+    { ...bare, name: "other" },
+  ]) {
+    expect(said([twin], [bare])).toContain("peer: ANA_HOSTS and ANA_REMOTE_HOSTS both list it");
+  }
+  writeFileSync(join(tree, "package.json"), JSON.stringify({ name: "toy" }));
+  expect(said([], [bare])).not.toContain("ANA_REMOTE_HOSTS");
   expect(readFileSync(join(bin, "calls"), "utf8")).toBe("info\n");
 });
 
@@ -153,16 +179,23 @@ it.each(["docker", "podman"] as const)(
     mkdirSync(bin);
     writeFileSync(
       join(bin, engine),
-      `#!/bin/sh\nif [ "$1" = info ]; then echo true; exit; fi\nprintf '%s\\n' "$@" "" >>"${bin}/calls"\n`,
+      `#!/bin/sh\ncase "$*" in *Rootless*) echo true; exit ;; info*) printf "$SIZE"; exit ;; esac\nprintf '%s\\n' "$@" "" >>"${bin}/calls"\n`,
       { mode: 0o755 },
     );
     const script = `set -eu\n${boxRun(engine, "box:1", dir, "bun x.ts")}`;
-    const ran = Bun.spawnSync(["/bin/bash", "--norc", "-c", script], {
-      env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, ANA_SECRET: "leaked" },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expect(ran.exitCode).toBe(0);
+    const start = (size: string) =>
+      Bun.spawnSync(["/bin/bash", "--norc", "-c", script], {
+        env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, ANA_SECRET: "leaked", SIZE: size },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+    for (const size of ["", "a b", "4 8GiB", "4 1", "1 8134713344", "4", "x\n4 8134713344"]) {
+      const refused = start(size);
+      expect([size, refused.exitCode]).toEqual([size, 1]);
+      expect(refused.stderr.toString()).toContain("no size with room for a box");
+    }
+    expect(existsSync(join(bin, "calls"))).toBe(false);
+    expect(start("4 8134713344\n9 9").exitCode).toBe(0);
     const [ended = "", started = ""] = readFileSync(join(bin, "calls"), "utf8").split("\n\n");
     expect(ended.split("\n")).toEqual(["rm", "-fv", `ana-mutate-${engine}`]);
     const words = started.split("\n");
@@ -174,6 +207,11 @@ it.each(["docker", "podman"] as const)(
       `${shared}:${shared}:ro`,
     ]);
     expect(words.join(" ")).toContain("--network none --cap-drop ALL");
+    expect(words.join(" ")).toContain("--cpus 3 --memory 4067356672 --pids-limit 4096");
+    expect(start("16 68719476736").exitCode).toBe(0);
+    expect(readFileSync(join(bin, "calls"), "utf8").replaceAll("\n", " ")).toContain(
+      "--cpus 4 --memory 8589934592 --pids-limit 4096",
+    );
     expect(
       words.filter((word) => /^--(?:pid|privileged|ipc|cap-add|env-file)\b|docker\.sock|leaked/u.test(word)),
     ).toEqual([]);

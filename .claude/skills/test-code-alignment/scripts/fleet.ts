@@ -19,6 +19,7 @@ import {
   ownBox,
   ownName,
   quoted,
+  remoteHostsFor,
   shellPath,
   snapshotTree,
   sshCommand,
@@ -148,8 +149,12 @@ function setupScript(
     'if ! wait "$p" 2>/dev/null; then kill -9 "$g" 2>/dev/null || true; rm -f "$probe"; exit 69; fi',
     'kill -9 "$g" 2>/dev/null || true; rm -f "$probe"',
     'git init -q "$d"',
-    `objects="$(git -C ${shellPath(host.tree)} rev-parse --path-format=absolute --git-path objects 2>/dev/null || true)"`,
-    'if [ -n "$objects" ]; then printf \'%s\\n\' "$objects" >"$d/.git/objects/info/alternates"; fi',
+    ...(host.name === HERE
+      ? []
+      : [
+          `objects="$(git -C ${shellPath(host.tree)} rev-parse --path-format=absolute --git-path objects 2>/dev/null || true)"`,
+          'if [ -n "$objects" ]; then printf \'%s\\n\' "$objects" >"$d/.git/objects/info/alternates"; fi',
+        ]),
     'free="$(df -Pk "$HOME" | awk \'NR == 2 { print $4 }\')"',
     'bun_bin=""',
     `if [ -n ${quoted(pin)} ] && [ -x "$HOME/.bun/releases/${pin}/bin/bun" ]; then bun_bin="$HOME/.bun/releases/${pin}/bin/bun"; fi`,
@@ -572,7 +577,10 @@ export async function runFleetMutants<J extends FleetJob>(req: {
   } = req;
   const workers: Worker[] = localWorkers > 0 ? [{ kind: "local", name: "here", workers: localWorkers }] : [];
   const remotes: RemoteWorker[] = [];
-  const peers = (checkHost()?.trim() ?? "") === HERE ? [] : hostsFor(root);
+  const peers =
+    (checkHost()?.trim() ?? "") === HERE
+      ? []
+      : [...hostsFor(root), ...(boxable(root) ? remoteHostsFor(root) : [])];
   const candidates =
     Date.now() < deadline && gitMaybe(root, "rev-parse", "--git-dir") !== null
       ? [...thisMachine(root, boxWorkers), ...peers].filter(

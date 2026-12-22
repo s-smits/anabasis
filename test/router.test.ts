@@ -168,6 +168,7 @@ const STRIPPED_ENV = new Set([
   "ANA_CLIMB",
   "GIT_INDEX_FILE",
   "EVAL_RUNNER",
+  "ANA_REMOTE_HOSTS",
 ]);
 const quiet = Object.fromEntries(Object.entries(Bun.env).filter(([name]) => !STRIPPED_ENV.has(name)));
 
@@ -504,7 +505,7 @@ describe.concurrent("the router on the command line", () => {
 });
 
 describe.concurrent("which host runs a task", () => {
-  it("takes a host by its name or ssh destination, and refuses a place in the list or a host not listed, naming the hosts there are; a host that sets no checks takes them too", async () => {
+  it("takes a host by its name or ssh destination, and refuses a place in the list or a host not listed, naming the hosts there are; a host that sets no checks takes them too, and a server outside only when named", async () => {
     await Promise.all([
       ...["zbook", "fake-linux"].map(async (choice) => {
         const sb = makeCase();
@@ -527,6 +528,16 @@ describe.concurrent("which host runs a task", () => {
         ).toBe(0);
         expect(sb.ran("fake-peer")).toBe(true);
       })(),
+      ...["peer", "auto"].map(async (choice) => {
+        const sb = makeCase();
+        sb.loaded("fake-mac", 4, 0);
+        sb.loaded("fake-peer", 4, 0);
+        const env = { ANA_CHECK_HOST: choice, ANA_REMOTE_HOSTS: JSON.stringify([PEER]) };
+        const result = await sb.run(["test"], env);
+        expect(result.status, result.stderr).toBe(0);
+        expect(sb.ran("fake-peer"), choice).toBe(choice === "peer");
+        expect(sb.connections().some(({ host }) => host === "fake-peer")).toBe(choice === "peer");
+      }),
     ]);
   });
 

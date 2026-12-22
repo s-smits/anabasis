@@ -16,19 +16,13 @@ It combines three professional lenses and adds guidance on statistical decisions
 - Source: https://github.com/dmmulroy/anti-slop, first copied at commit 9b80d9a and updated to
   commit 13909c9. The two commits after c44ef22 change only `require-readable-spacing` and its
   vendored helper, which this copy leaves out, so no file of the copy changed with them.
-- Copies: `tools/oxlint/anti-slop/`. Local changes: the plugin registers through
-  `eslintCompatPlugin`; the `no-unknown-parameters`, `require-readable-spacing`, `no-array-filter-map`,
-  `no-reflect-apply`, `no-reflect-get`, `no-reduce-accumulator-copy` and Effect rules are left
-  out; `no-module-mocking` also reads `mock.module` from `bun:test`, a `spyOn` over a member of
-  any import or steering global, in a test an assignment, `Object.defineProperty` or
-  `Object.assign` over one, and a faked clock; each rule's `meta.docs` carries this repository's
-  `examples`; `rules/prefer-subpath-import.ts` and `shared/ast-node.ts`,
-  `shared/representation-owner.ts` and `shared/subpath-alias.ts` are this repository's own;
-  `no-widen-then-assert` also reads an imported `JsonValue` or `JsonObject` as a widening and an
-  imported name as an object target, a call to a local function whose declared return type
-  erases each value it returns, and a JSON round trip of a known value, follows a `const` into
-  the functions nested in its own, and reports an element read asserted present and a caught
-  value asserted to a type; `no-unknown-type-aliases` also reports an alias of `any` or of an
+- Copies: `tools/oxlint/anti-slop/`, which holds only the rules this repository uses, with their
+  helpers gathered in `tools/oxlint/anti-slop/shared.ts`. Local changes: the plugin registers
+  through `eslintCompatPlugin`; `no-module-mocking` also reads `mock.module` from `bun:test`, a
+  `spyOn` over a member of any import or steering global, in a test an assignment,
+  `Object.defineProperty` or `Object.assign` over one, and a faked clock; each rule's `meta.docs`
+  carries this repository's `examples`; `tools/oxlint/anti-slop/rules/prefer-subpath-import.ts`
+  is this repository's own; `no-unknown-type-aliases` also reports an alias of `any` or of an
   array, tuple, promise or map value of the top type, a member of an exported interface or type
   literal, a public field of an exported class, a member of a module-local type an export hands
   out, and an exported type parameter default; and the plugin's code carries line-scoped lint
@@ -68,8 +62,8 @@ SOFTWARE.
 ## Bun
 
 - Source: https://github.com/oven-sh/bun, at commit 73df7bb
-- Copy: the parse loop of the parallel bucket in `scripts/runner.node.ts`, as `interruptReader` in
-  `tools/runtime/test-suite.ts`, changed as its doc comment states
+- Copy: the parse loop of the parallel bucket in `scripts/runner.node.ts`, as `outputReader` in
+  `tools/runtime/test-suite.ts`, with local changes
 - Bun's `LICENSE.md` says "Bun itself is MIT-licensed" and names no copyright holder.
 
 ```text
@@ -97,8 +91,8 @@ SOFTWARE.
 ## claude-mem
 
 - Source: https://github.com/thedotmack/claude-mem, at commit 82d3602e, Apache-2.0.
-- Copies: `vendor/claude-mem/`: `src/shared/text-truncation.ts`, verbatim but for the head comment
-  that names it, beside upstream's `LICENSE` and `NOTICE`, which the folder keeps as they are. The licence's text is that folder's `LICENSE`, the same Apache License 2.0 as under
+- Copy: `vendor/claude-mem/text-truncation.ts`, verbatim but for the head comment that names its
+  upstream path, beside upstream's `LICENSE` and `NOTICE`, which the folder keeps as they are. The licence's text is that folder's `LICENSE`, the same Apache License 2.0 as under
   sandbox-runtime below. Upstream's `NOTICE`:
 
 ```text
@@ -110,44 +104,6 @@ This product includes software developed for the Claude-Mem project.
 Licensed under the Apache License, Version 2.0.
 
 If other attributions are required by dependencies or included code, add them here.
-```
-
-## foxglove eslint-plugin
-
-- Source: https://github.com/foxglove/eslint-plugin, `rules/no-boolean-parameters.js` at commit
-  e381b5a, MIT.
-- Port: the readings of a flag it has and `ana/no-positional-boolean-parameter` lacked, in
-  `tools/oxlint/ana/shared/flags.ts` and that rule's `widen` option. Local changes: the type
-  checker's union parts become the written annotation (`boolean`, `true` or `false`, beside
-  `undefined`, `null` or `void`) and a default of `true` or `false`; the selectors become Oxlint
-  visitors for a `const` arrow or function expression, a `declare` function and an abstract
-  method, while a `TSFunctionType`, a callback's type, stays out; `allowLoneParameter` and both
-  suggestions (a string union of `"a" | "b"`, an options object) are not taken, and the rule keeps
-  its own exemptions for guards, gated callbacks and calls that pass the parameter's own name.
-  `implicit-state-opinionated/max-boolean-fields` counts flag parameters through the same module.
-
-```text
-MIT License
-
-Copyright (c) Foxglove Technologies Inc
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 ```
 
 ## pi-claude-bridge
@@ -212,99 +168,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## rust-clippy
-
-- Source: https://github.com/rust-lang/rust-clippy, `clippy_lints/src/excessive_bools.rs` at
-  commit 146674f (`struct_excessive_bools` and `fn_params_excessive_bools`), dual-licensed MIT or
-  Apache-2.0; this port takes it under MIT.
-- Port: `tools/oxlint/implicit-state-opinionated/rules/max-boolean-fields.ts`, TypeScript over Oxlint's ESTree.
-  Local changes: a record is an interface, an object type literal or a class rather than a struct;
-  a flag is a required member typed `boolean`, `true` or `false` (with `undefined` or `null`
-  beside it) or a class field initialised to a boolean, where Clippy counts every `bool` field;
-  optional members and declaration files are not read; the boolean `useState` cells of one
-  function count as a record; `params: null` leaves the function half to another rule. Clippy's
-  default for parameters (more than 3) is kept and its default for fields lowered to more than 2,
-  and its exemption for `#[repr(C)]` structs has no TypeScript counterpart.
-
-```text
-MIT License
-
-Copyright (c) The Rust Project Contributors
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-## rust-excessive-bools-lint
-
-- Source: https://github.com/mitsuhiko/rust-excessive-bools-lint, `src/lib.rs` at commit 0f95d16,
-  the lint Clippy's `excessive_bools` grew from.
-- Port: the same `tools/oxlint/implicit-state-opinionated/rules/max-boolean-fields.ts`, which follows Clippy's
-  later form; from this original it keeps the argument that several booleans on one record are
-  one state spelled as flags, and the advice to name the states instead.
-
-```text
-Copyright (c) 2014 by Armin Ronacher.
-
-Some rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-    * Redistributions of source code must retain the above copyright
-      notice, this list of conditions and the following disclaimer.
-
-    * Redistributions in binary form must reproduce the above
-      copyright notice, this list of conditions and the following
-      disclaimer in the documentation and/or other materials provided
-      with the distribution.
-
-    * The names of the contributors may not be used to endorse or
-      promote products derived from this software without specific
-      prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
-OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
-DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
-THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
 ## sandbox-runtime
 
 - Source: https://github.com/anthropic-experimental/sandbox-runtime, at commit 295f0e1
-- Copy: `generateMoveBlockingRules` and the base rules of `generateSandboxProfile` in
-  `src/sandbox/darwin-seatbelt.ts`, and the writable devices of `SANDBOX_OWN_WRITE_PATHS` in
-  `src/sandbox/isolation.ts` (commits 295f0e1 and f7a0f19 / 0.0.82 under `anthropics/`), changed
-  as `docs/adr/0002-os-command-wall-and-isolation.md` states
+- Copy: `generateMoveBlockingRules` as `moveBlockingRules`, the base rules of
+  `generateSandboxProfile` as `SEATBELT_HEAD` and `SEATBELT_TAIL`, and the writable devices of
+  `SANDBOX_OWN_WRITE_PATHS` as `SEATBELT_WRITE_DEVS`, all in `src/sandbox/isolation.ts` (commits 295f0e1 and f7a0f19 / 0.0.82 under `anthropics/`), changed as `docs/adr/0002-os-command-wall-and-isolation.md` states
 
 ```text
                                  Apache License

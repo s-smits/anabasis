@@ -1328,7 +1328,7 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     });
     const pair = present(pendingDecision(logOf(held.name)));
     expect(poolOf(logOf(held.name)).frontier).toHaveLength(12);
-    expect(said(held.name, "compare").join("\n")).toContain("operator pause point");
+    expect(said(held.name, "compare").join("\n")).toContain("The host paused the campaign here");
     expect(intended()).toMatchObject([{ session: "g-1", fresh: pair.fresh }]);
     let armed = false;
     await harnessBuilder(held.flags, {
@@ -1618,9 +1618,7 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
         },
       },
     });
-    expect(said(pauseName, "compare")).toEqual([
-      containing("The campaign reached its operator pause point; no further action may start."),
-    ]);
+    expect(said(pauseName, "compare")).toEqual([containing("The host paused the campaign here.")]);
 
     const repairName = `${STEM}-repair-due`;
     await harnessBuilder([...(await prepared(repairName)), ...FLAGS], {
@@ -1631,10 +1629,12 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
           wait: async () => {
             const log = join(REPO, ".ana", "d2", repairName, LOG_FILE);
             const last = present(of(repairName, REPORTED).at(-1));
-            const owed = { session: "g-9", old: present(last.fresh), fresh: "f".repeat(64) };
+            const owed = { old: present(last.fresh), fresh: "f".repeat(64) };
             append(log, "build.checkpoint", { session: "b-1", harness: owed.fresh });
-            append(log, COMPARED, { ...of(repairName, COMPARED).at(-1), ...owed });
-            append(log, REPORTED, { ...last, ...owed, reading: "check-defects" });
+            for (const session of ["g-8", "g-9"]) {
+              append(log, COMPARED, { ...of(repairName, COMPARED).at(-1), ...owed, session });
+              append(log, REPORTED, { ...last, ...owed, session, reading: "check-defects" });
+            }
             return ["read", { path: "opening.md" }];
           },
         },

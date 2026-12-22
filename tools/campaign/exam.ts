@@ -1,5 +1,5 @@
 import type { AuditorConfig } from "#src/audit/auditor.ts";
-import { formatDraftFinding, reviewDraft } from "#src/audit/draft-audit.ts";
+import { type DraftAuditCase, formatDraftFinding, reviewDraft } from "#src/audit/draft-audit.ts";
 import { examStaged, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
 import { proposalsOf, writtenTasks } from "#src/kernel/solves.ts";
 import { requireBetweenDraws } from "#src/kernel/reports.ts";
@@ -15,7 +15,9 @@ import {
   draftFaults,
   isPythonEvaluator,
   type RubricLane,
+  trialText,
 } from "#src/examiner/draft.ts";
+import { referenceTrial } from "#src/examiner/record.ts";
 import {
   authoredFaults,
   checkerDigest,
@@ -25,7 +27,7 @@ import {
   readChecker,
   type ToolAvailability,
 } from "#src/kernel/acceptance.ts";
-import { type ControlFile, textFiles } from "#src/kernel/answer-files.ts";
+import { type ControlFile, readAnswerFiles, textFiles } from "#src/kernel/answer-files.ts";
 import { type Contract, contractHash, objectiveLine, publicObjective } from "#src/kernel/contract.ts";
 import { append, eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { exampleId, type TaskPackage, taskVersion } from "#src/kernel/task.ts";
@@ -393,6 +395,33 @@ function requireApproval(base: OpenExam, seen: OpenExam, session: string, prior:
     throw new Error("Unapproved or changed checker");
 }
 
+interface CheckerAudit {
+  readonly reader: AuditorConfig;
+  readonly repoRoot: string;
+  readonly trial?: (seen: OpenExam, signal: AbortSignal) => Promise<void>;
+}
+
+function plainTrials(log: string) {
+  const trials = new Map<string, NonNullable<DraftAuditCase["tried"]>>();
+  return async (seen: OpenExam, signal: AbortSignal, trial: CheckerAudit["trial"]) => {
+    const files = hashJsonValue(seen.tasks.map(({ publicInput }) => publicInput));
+    if (trial === undefined || trials.has(files)) return trials.get(files) ?? [];
+    const from = read(log, TRACE_KINDS).length;
+    await trial(seen, signal);
+    signal.throwIfAborted();
+    const { answers, lines } = referenceTrial(read(log, TRACE_KINDS), from);
+    if (lines.size === 0) return [];
+    trials.set(
+      files,
+      answers.map((each) => ({ ...each, files: readAnswerFiles(log, each.files) })),
+    );
+    const told = trialText(seen.tasks.map(({ taskId }) => lines.get(taskId) ?? `${taskId}: not tried`));
+    throw new Error(
+      `${told}\nNothing is admitted yet. Revise the checker where this shows a problem, or send the same one again. Either goes on to the review unless the public files change.`,
+    );
+  };
+}
+
 export function taskCheckers(exam: Exam) {
   const { log, events } = exam;
   const base = openExam(exam, exam.draft, exam);
@@ -400,6 +429,7 @@ export function taskCheckers(exam: Exam) {
     [undefined, base],
     [base.checker.checks, base],
   ]);
+  const plainAnswers = plainTrials(log);
   function resolve(digest: string | undefined) {
     const selected = known.get(digest);
     if (!selected || hashJsonValue(checkProgramVersion(selected.checks)) !== selected.checker.checks)
@@ -439,11 +469,7 @@ export function taskCheckers(exam: Exam) {
     const seen = resolve(task.checker);
     return packageOf(seen.checks, task, seen.brief);
   };
-  async function admit(
-    source: string | CheckerExtension,
-    signal: AbortSignal,
-    audit: { readonly reader: AuditorConfig; readonly repoRoot: string },
-  ) {
+  async function admit(source: string | CheckerExtension, signal: AbortSignal, audit: CheckerAudit) {
     const { opening, admitted } = authority(readCompact(log, TRACE_KINDS));
     if (isString(source)) return resolve(source).checker.checks;
     const seen = extensionOf(exam, source, opening.judged ? "judged" : "code-only");
@@ -457,10 +483,12 @@ export function taskCheckers(exam: Exam) {
     const instrument = checkerDigest(seen.checker);
     const draftDigest = draftContentDigest(instrument, target.tasks, target.controls);
     if (auditRecordFault(readCompact(log, TRACE_KINDS), { session, instrument, draftDigest }) !== null) {
+      const tried = await plainAnswers(seen, signal, audit.trial);
       const review = await reviewDraft(
         { ...audit.reader, kill: signal },
         {
           ...target,
+          tried,
           log,
           session,
           prompt: opening.prompt ?? "",
@@ -483,10 +511,8 @@ export function taskCheckers(exam: Exam) {
     const latest = readCompact(log, TRACE_KINDS);
     requireApproval(base, seen, session, latest);
     const recorded = eventsOf(latest, "checker.admitted").some(({ event }) => event.data.digest === digest);
-    if (!known.has(digest) && !recorded) {
-      append(log, "checker.admitted", { session, digest, source: requireJsonValue(source) });
-    }
-    if (!known.has(digest)) known.set(digest, seen);
+    if (!recorded) append(log, "checker.admitted", { session, digest, source: requireJsonValue(source) });
+    known.set(digest, seen);
     return digest;
   }
   const { brief, contract, checker, tasks } = base;

@@ -9,7 +9,7 @@ import type { AuditorConfig } from "#src/audit/auditor.ts";
 import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/programs.ts";
 import type { Control } from "#src/kernel/acceptance.ts";
-import { type Contract, isWorkspaceContract, pointsFault } from "#src/kernel/contract.ts";
+import { isWorkspaceContract } from "#src/kernel/contract.ts";
 import { ANSWER_FILE, DELIVERABLES, readAnswerFiles } from "#src/kernel/answer-files.ts";
 import { calibrationsOf, examinerSessions, proposalsOf, verdictsOf } from "#src/kernel/solves.ts";
 import { eventsOf, LOG_FILE, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
@@ -57,22 +57,13 @@ const GUIDE = "harness/agent/BUILT_AGENTS.md";
 const SUMMARISER = "You are a context summarization assistant.";
 const VOTES_IN_FLIGHT = 16;
 
-const STAND_INS = ["first", "second"].map(
-  (nth) => `Rehearsal stand-in: the archived task names no ${nth} point for the Judge.`,
-);
-
 const contentOf = ({ family, publicInput, hidden }: Task): string => {
   const record = asRecord(publicInput);
   const own =
     record === null
       ? publicInput
       : Object.fromEntries(Object.entries(record).filter(([key]) => key !== COPY));
-  const kept = asRecord(hidden);
-  const facts =
-    kept === null
-      ? hidden
-      : Object.fromEntries(Object.entries(kept).filter(([key]) => key !== "judge_points"));
-  return hashJsonValue({ family, publicInput: own, hidden: facts });
+  return hashJsonValue({ family, publicInput: own, hidden });
 };
 
 const endOf = (word: string): End | undefined => ENDS.find((end) => end === word);
@@ -346,8 +337,7 @@ function scriptedExaminer(
 ): Session<"write"> {
   const answers = answersOf(graded, null);
   let copies = 0;
-  const callsFor = (wanted: number, contract: Contract): (readonly [string, JsonObject])[] => {
-    const workspace = isWorkspaceContract(contract);
+  const callsFor = (wanted: number, workspace: boolean): (readonly [string, JsonObject])[] => {
     const own = later.splice(0, wanted);
     const copied: Task[] = [];
     while (own.length + copied.length < wanted && copies < supply && answered.length > 0) {
@@ -362,14 +352,7 @@ function scriptedExaminer(
     const all = [...own, ...copied];
     const pairs = all.map((task) => ({
       task,
-      instance: {
-        family: task.family,
-        public_input: task.publicInput,
-        hidden:
-          pointsFault(contract.objective, task.hidden) === null
-            ? (task.hidden ?? null)
-            : { ...asRecord(task.hidden), judge_points: STAND_INS },
-      },
+      instance: { family: task.family, public_input: task.publicInput, hidden: task.hidden ?? null },
     }));
     const groups = Map.groupBy(pairs, ({ task }) => task.checker);
     return [
@@ -409,7 +392,7 @@ function scriptedExaminer(
     ];
   };
   return (request, wall) => {
-    const queue = callsFor(request.wanted, request.contract);
+    const queue = callsFor(request.wanted, isWorkspaceContract(request.contract));
     const pull: FauxResponseFactory = () => {
       const call = queue.shift();
       if (call === undefined) throw new Error("No more faux responses queued");
@@ -423,7 +406,7 @@ function scriptedExaminer(
         : async (examined: Examined) => {
             const ask = await rest(examined);
             if (ask !== null) {
-              queue.splice(0, queue.length, ...callsFor(ask.wanted, ask.contract));
+              queue.splice(0, queue.length, ...callsFor(ask.wanted, isWorkspaceContract(ask.contract)));
               turns.push(...queue.map(() => pull));
             }
             return ask;

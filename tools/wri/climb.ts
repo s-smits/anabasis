@@ -545,7 +545,7 @@ export function epochSpendLines(events: readonly LogEvent[]): string[] {
   });
   const [starter, measuredSolves] = [
     starterIn(events),
-    indexOf(events).solves.filter((s) => s.comparison !== null && measured(s)),
+    indexOf(events).solves.filter((s) => s.side === TEST && s.comparison !== null && measured(s)),
   ];
   const groups = Map.groupBy(measuredSolves, (s) => s.harness);
   const starterMean = starter === null ? null : solveEconomyOf(groups.get(starter) ?? []).meanBill;

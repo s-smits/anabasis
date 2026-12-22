@@ -107,7 +107,8 @@ export interface CampaignContext {
 
 const COMPARE_SKIP = new Set([...CALL_KINDS].filter((k) => k !== "solve.call"));
 const STOPPED = "The campaign has been stopped by the host.";
-const PAUSE_POINT = "The campaign reached its operator pause point; no further action may start.";
+const PAUSE_POINT =
+  "The host paused the campaign here. When it resumes and no result follows, call `compare` again.";
 const BUILDER_WAITS =
   "The Builder has asked for a comparison and waits until this session ends. A comparison counts only tasks written after its candidate is frozen, which cannot happen before then. Release any practice that is ready, complete work that is nearly done and call `finish`. The host will ask you for the comparison's tasks afterwards.";
 const hasExaminerSeat = (c: CampaignContext) => c.seats.seated === solved || c.seats.examine !== undefined;

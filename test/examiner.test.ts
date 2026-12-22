@@ -880,7 +880,7 @@ describe("a session that writes tasks", () => {
     expect(s.of(EXAM_FINISHED)[0]).not.toHaveProperty("hostSeconds");
     const mode = writing({ ...s.request, id: "x-2", verify }, undefined);
     expect(mode.tools.map(({ name }) => name)).toEqual([PROPOSE, "try_answer"]);
-    expect(mode.tools[0]?.description).toContain("Admission runs no Solver.");
+    expect(mode.tools[0]?.description).toContain("Tasks are added without a solve.");
     for (const unsaid of [
       "try_task",
       "solved by the reference harness",

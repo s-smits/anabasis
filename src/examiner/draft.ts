@@ -12,7 +12,6 @@ import {
   hasJudge,
   isWorkspaceContract,
   type Objective,
-  pointsFault,
   rubricFaults,
   type RubricItem,
 } from "../kernel/contract.ts";
@@ -39,7 +38,6 @@ import {
   budgetLine,
   FAIR,
   FULL_CREDIT,
-  JUDGE_POINTS,
   ORACLE_GROUNDING,
   type SolveBudget,
   TASK,
@@ -251,13 +249,12 @@ type DraftArgs = Static<ReturnType<typeof draftParameters>>;
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 const LANE_CHOICE = `By default, score the computed work and let a Judge settle ties. Pair weighted \`code\` items or a scalar \`objective\` with one unweighted \`judge\` item naming the evidence and its consequence. Set \`scalarTieBreak: true\` only for the scalar with a Judge.
 - Use the Judge without a scoring function only where a misleading conclusion or figure should outweigh a numerical lead. Keep verifiable essentials in validity.
-- Score by code alone only when the computed result is all the recipient needs. Numerical ties then stand.
-- ${JUDGE_POINTS}`;
+- Score by code alone only when the computed result is all the recipient needs. Numerical ties then stand.`;
 const LANE_CODE =
   'This campaign has no judging reviewer. Score only verifiable consequences of a choice. Leave open judgements unscored and never enforce one preferred explanation. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
 
-const trialText = (trial: readonly string[]): string =>
-  `The reference tried these examples from the first draft to pass the host's checks, once each. One run is weak evidence.\n${trial.map((line) => `- ${line}`).join("\n")}\n${FULL_CREDIT} When it has no valid answer, check whether the work is hard or the brief unclear.`;
+export const trialText = (trial: readonly string[]): string =>
+  `The original reference tried these examples once each, from the public files alone. One run is weak evidence.\n${trial.map((line) => `- ${line}`).join("\n")}\n${FULL_CREDIT} When it has no valid answer, check whether the work is hard or the brief unclear.`;
 
 const systemPromptOf = (lane: RubricLane): string =>
   [
@@ -269,7 +266,7 @@ const systemPromptOf = (lane: RubricLane): string =>
 - ${TASK}
 - Prefer **plain workspace mode** (omit \`answer_format\`): put each task's brief in \`INSTRUCTION.md\` with inputs under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<path>"}\`). Use contrasting examples of the full job. A required working file cannot be replaced by a summary.
 - When one artefact settles quality, require only that artefact.
-- Reserve validity for essential, verifiable requirements. Open required files, check their contents and verify the data behind figures. Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
+- Reserve validity for work the recipient could not use: a required file missing or unreadable, a stated limit broken, or figures that contradict the delivered files or a governing source. Other errors cost credit in the score. Open required files, verify the data behind figures and accept rounding a professional would use. Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
 - Validity comes first; pairwise gaps below ${FLOOR} (of the larger magnitude or on [0, 1]) tie. ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
@@ -471,10 +468,6 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged", minimum =
   const hidden = draft.tasks.filter((t) => t.hidden !== null).length;
   if (hidden !== 0 && hidden !== draft.tasks.length)
     faults.push("some examples carry hidden values and some carry none");
-  for (const [i, task] of draft.tasks.entries()) {
-    const fault = pointsFault(draft.objective, task.hidden);
-    if (fault !== null) faults.push(`example ${String(i)}: ${fault}`);
-  }
   const seen = new Map<string, number>();
   for (const [i, { publicInput }] of draft.tasks.entries()) {
     if (publicInput === null) faults.push(`example ${String(i)} has no public input`);

@@ -127,6 +127,12 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     const alreadyCompared = [...base, ...priorComp(["t-0", "t-1", "t-2", "t-3", "t-4"], H1)];
     expect(readAgainst(alreadyCompared, H1, STARTER)).toBe(true);
     expect(readAgainst(alreadyCompared, H2, STARTER)).toBe(false);
+    const stopped = alreadyCompared.map((event) =>
+      event.kind === "comparison.reported"
+        ? { ...event, data: { ...event.data, reading: "check-defects", scored: null } }
+        : event,
+    );
+    expect(readAgainst(stopped, H1, STARTER)).toBe(false);
     expect(
       refusedOf(pick([...alreadyCompared, ...manyHeld("fresh", 5)], { working: H1, decided: BUILD_ACTION })),
     ).toContain("read against the reference");

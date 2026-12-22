@@ -711,18 +711,21 @@ export function mutantIds(root: string, file: string, lines?: ReadonlySet<number
 export function collectMutantTasks<
   J extends { readonly file: string; readonly out: string; readonly ids?: ReadonlySet<string> },
 >(root: string, jobs: readonly J[]) {
-  return jobs.flatMap((job) => {
-    const mutants = mutantsOf(root, job.file);
+  const tasks = jobs.flatMap((job) => {
+    const mutants = mutantsOf(root, job.file).filter(({ id }) => job.ids?.has(id) ?? true);
     const wanted = [...(job.ids ?? [])].filter((id) => id.startsWith(`${job.file}:`));
-    const current = new Set(mutants.map(({ id }) => id));
-    const stale = wanted.filter((id) => !current.has(id)).length;
+    const stale = wanted.length - mutants.length;
     if (stale > 0) {
       console.error(
         `stale --only IDs in ${job.file}: ${String(stale)}/${String(wanted.length)} matched no current mutant (code moved since recorded)`,
       );
     }
-    return mutants.filter(({ id }) => job.ids?.has(id) ?? true).map((mutant) => ({ mutant, job }));
+    return mutants.map((mutant) => ({ mutant, job }));
   });
+  if (tasks.length === 0 && jobs.some(({ ids }) => ids !== undefined && ids.size > 0)) {
+    throw new Error("none of the IDs asked for is a mutant of these files, so nothing ran");
+  }
+  return tasks;
 }
 
 export type Yields = Map<string, { runs: number; kills: number }>;

@@ -33,11 +33,9 @@ function unclean(root: string, line: readonly string[]): string[] {
   return failing;
 }
 
-function secretsIn(root: string, line: readonly string[], tips: readonly string[]): boolean {
-  const found = tips.flatMap((tip) => {
-    const first = line.find((commit) => gitSays(root, ["merge-base", "--is-ancestor", commit, tip]));
-    if (first === undefined) return [];
-    const { hits, refusedPaths } = scanAdded([parentOf(root, first), tip]);
+function secretsIn(root: string, line: readonly string[]): boolean {
+  const found = line.flatMap((commit) => {
+    const { hits, refusedPaths } = scanAdded([parentOf(root, commit), commit]);
     return hits.length + refusedPaths.length === 0 ? [] : [report(hits, refusedPaths)];
   });
   for (const shown of found) console.error(shown);
@@ -147,7 +145,7 @@ async function checked(
   const holds = (below: string, above: string): boolean =>
     gitSays(root, ["merge-base", "--is-ancestor", below, above]);
   const tips = heads.filter((head) => heads.every((other) => other === head || !holds(head, other)));
-  if (secretsIn(root, line, tips)) {
+  if (secretsIn(root, line)) {
     say("the secret scan found a credential-shaped literal in what this push adds. Nothing was pushed.");
     return false;
   }

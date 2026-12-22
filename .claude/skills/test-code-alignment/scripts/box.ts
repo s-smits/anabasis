@@ -4,7 +4,7 @@ import { gitText } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord } from "#src/meta/json-shape.ts";
 import { basename, join } from "#src/meta/path.ts";
-import { type BoxEngine, MUTATION_RUNS, quoted } from "#tools/runs/host-config.ts";
+import { type BoxEngine, quoted } from "#tools/runs/host-config.ts";
 import { within } from "#tools/runtime/gate.ts";
 
 const DOCKERFILE = ".claude/skills/test-code-alignment/scripts/box/Dockerfile";
@@ -31,7 +31,7 @@ export function boxable(root: string): boolean {
 export function boxOnly(tree: string): ReadonlySet<string> {
   const root = realpathSync(tree);
   if (!boxable(root)) return new Set();
-  const files = gitText(root, "ls-files", "--cached", "--others", "--exclude-standard", "*.ts")
+  const files = gitText(root, "ls-files", "--cached", "--others", "--exclude-standard", "*.ts", "*.tsx")
     .split("\n")
     .filter((file) => existsSync(join(root, file)));
   const holding = (text: RegExp) => files.filter((file) => text.test(readFileSync(join(root, file), "utf8")));
@@ -44,13 +44,18 @@ export function boxOnly(tree: string): ReadonlySet<string> {
 // SAFETY: in the box each test run gets a process list of its own, so a mutant that kills everything ends that run and not the mutation tool beside it.
 export const alone = (argv: readonly string[]): readonly string[] => (inBox() ? [...ALONE, ...argv] : argv);
 
-export function memoryKills(): number {
-  const text = existsSync(MEMORY_EVENTS) ? readFileSync(MEMORY_EVENTS, "utf8") : "";
-  return Number(/^oom_kill (?<kills>\d+)$/mu.exec(text)?.groups?.kills ?? 0);
-}
+export const memoryKills = (events = MEMORY_EVENTS): string | undefined =>
+  existsSync(events) ? /^oom_kill \d+$/mu.exec(readFileSync(events, "utf8"))?.[0] : undefined;
 
-export const endedItself = (exitCode: number | null, killsBefore: number): boolean =>
-  inBox() && exitCode === KILLED_FROM_INSIDE && memoryKills() === killsBefore;
+// SAFETY: a run short of memory fails in ways that look like a caught mutant, so without two equal counts it has no verdict.
+export function boxVerdict(
+  exitCode: number | null,
+  before: string | undefined,
+  after: string | undefined,
+): true | null | undefined {
+  if (before === undefined || before !== after) return null;
+  return exitCode === KILLED_FROM_INSIDE ? true : undefined;
+}
 
 export function boxImage(root: string, bun: string): string {
   const texts = CONTENTS.map((path) => readFileSync(join(root, path), "utf8"));
@@ -62,10 +67,7 @@ const nameOf = (dir: string) => quoted(`ana-mutate-${basename(dir)}`);
 export const boxEnd = (engine: BoxEngine, dir: string): string =>
   `${engine} rm -fv ${nameOf(dir)} >/dev/null 2>&1 || true`;
 
-export const boxReady = (engine: BoxEngine): readonly string[] => [
-  `${engine} info >/dev/null 2>&1 || exit 71`,
-  `find "$HOME/${MUTATION_RUNS}" -mindepth 1 -maxdepth 1 -mtime +2 -exec rm -rf {} + 2>/dev/null || true`,
-];
+export const boxReady = (engine: BoxEngine): string => `${engine} info >/dev/null 2>&1 || exit 71`;
 
 export const boxBuild = (engine: BoxEngine, image: string, bun: string): string =>
   [

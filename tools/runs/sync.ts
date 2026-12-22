@@ -234,6 +234,7 @@ function held(
   return {
     ...finding,
     under: force ? why : null,
+    postponed: finding.blocked === null && why !== null && !force && !uncounted,
     refused: finding.blocked ?? (why === null || force ? null : waits),
   };
 }
@@ -339,6 +340,7 @@ export async function sync(args: readonly string[]): Promise<void> {
     const owed = plans.flatMap(({ machine, findings }) =>
       findings.filter(({ refused }) => refused === null).map((one) => ({ ...one, name: machine.name })),
     );
+    const tried = new Set(owed.map(({ name, line }) => `${name}\n${line}`));
     const passed = new Set<string>();
     for (const { name, line, apply } of owed) {
       const code = await apply();
@@ -357,7 +359,11 @@ export async function sync(args: readonly string[]): Promise<void> {
         `${said}: its change exited 0 and reads the same, so another copy comes first on the path it is read from, or the change did nothing`,
       );
     }
-    runtimeProcess.exitCode = 1;
+    const postponed = after.flatMap(({ machine: { name }, findings }) =>
+      findings.filter((one) => one.postponed && !tried.has(`${name}\n${one.line}`)),
+    ).length;
+    if (postponed < left.open + left.silent) runtimeProcess.exitCode = 1;
+    else console.log("all of it waits for a live campaign to end, so this is no failure");
     return;
   }
   if (values.check && open + silent > 0) runtimeProcess.exitCode = 1;

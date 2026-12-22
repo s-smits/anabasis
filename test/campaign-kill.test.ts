@@ -224,7 +224,7 @@ describe.concurrent("a campaign killed and run again", () => {
   });
 
   it("promotes once the harness whose step a kill left reported and not promoted", async () => {
-    const cut = await killedAt({ kind: REPORTED, count: 1 }, 1, false);
+    const cut = await killedAt({ kind: REPORTED, count: 1 }, 2, false);
     expectContinued(cut);
     expect(readings(cut.after).slice(0, 1)).toEqual(["g-1 step"]);
     expect(cut.after.filter(({ kind }) => kind === "harness.promoted")).toHaveLength(1);

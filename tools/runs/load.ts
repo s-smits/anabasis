@@ -44,8 +44,8 @@ if [ -r /proc/stat ]; then
   while :; do
     snap; dt=$((T-pT)); di=$((I-pI)); pT=$T; pI=$I; [ "$dt" -gt 0 ] || dt=1
     read -r a b c _ < /proc/loadavg
-    cap=$(cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -n 1); from=Battery
-    if grep -qs 1 /sys/class/power_supply/*/online; then from=AC; fi
+    cap=$(cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -n 1); from=AC
+    if grep -qs Discharging /sys/class/power_supply/BAT*/status; then from=Battery; fi
     printf '%s\n%s %s %s\n%s\n%s\n%s Power %s%%\n---\n' "$n" "$a" "$b" "$c" "$((100*di/dt))" "$s" "$from" "$cap"
     sleep @I@
   done
@@ -200,9 +200,9 @@ const SCENE = [
   "  ▲▲●▲●▲▲  🇮🇸 Gleðileg jól      ▲▲●▲●▲▲     (  :  )    ●▲▲▲●    ▲▲●▲●▲▲",
 ];
 const festive = (now: Date): string[] => {
-  const second = now.getSeconds();
+  const second = Math.floor(now.getTime() / 1000) % 34;
   const paintOf = (part: string, x: number, y: number): string => {
-    if (part === " ") return (7 * x + 11 * (y + 60 - second)) % 17 === 0 ? `${RESET}·` : part;
+    if (part === " ") return (7 * x + 11 * (y + 34 - second)) % 17 === 0 ? `${RESET}·` : part;
     if (part === "●") return `${(x + second) % 2 === 0 ? RED : YELLOW}${part}`;
     return `${part === "★" ? YELLOW : part === "▲" ? GREEN : /\p{L}/u.test(part) ? RED : RESET}${part}`;
   };

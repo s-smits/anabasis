@@ -52,6 +52,18 @@ test("readingOf parses the live block and frameOf draws every host state", () =>
     busy: 75,
     battery: null,
   });
+  const lineOf = (powered: boolean) =>
+    frameOf(
+      [
+        {
+          label: "x",
+          state: { cores: 8, loads: [1, 1, 1], system: "Linux", busy: 5, battery: { percent: 80, powered } },
+        },
+      ],
+      5,
+    ).find((line) => line.includes("cores"));
+  expect(lineOf(true)).toContain("\u001B[32m 80%");
+  expect(lineOf(false)).toContain("\u001B[31m 80%");
   const batteryIn = (power: string) => readingOf(`8\n2 1 0.5\n25\nDarwin\n${power}\n`)?.battery;
   expect(
     batteryIn("Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t35%; charging; 1:37 remaining"),
@@ -107,10 +119,13 @@ test("readingOf parses the live block and frameOf draws every host state", () =>
       .slice(1, 5);
   const still = scene(0).join("\n").replaceAll("·", " ");
   expect(still).toMatch(/Merry Christmas.*\n.*🇳🇱 Vrolijk kerstfeest.*\n.*God jul.*\n.*Gleðileg jól/u);
-  const flakes = scene(0)
-    .slice(0, 3)
-    .flatMap((row, y) => [...row.matchAll(/·/gu)].map(({ index }) => scene(1)[y + 1]?.[index]));
-  expect(flakes.length).toBeGreaterThan(5);
+  const flakes = Array.from({ length: 61 }, (_, second) => {
+    const next = scene(second + 1);
+    return scene(second)
+      .slice(0, 3)
+      .flatMap((row, y) => [...row.matchAll(/·/gu)].map(({ index }) => next[y + 1]?.[index]));
+  }).flat();
+  expect(flakes.length).toBeGreaterThan(300);
   expect(flakes).not.toContain(" ");
 });
 

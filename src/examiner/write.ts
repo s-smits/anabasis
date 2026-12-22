@@ -542,7 +542,9 @@ function updateTaskset(desk: Desk): AgentTool {
           practice,
         );
         if (add.length > 0 && spent(desk) && desk.pending.size === 0)
-          throw new Error("This session can propose no further task. Call finish.");
+          throw new Error(
+            "This session can propose no further task. Release or remove tasks, or call `finish`.",
+          );
         let selected: string | undefined;
         if (checker !== undefined) {
           if (!admitChecker || add.length === 0 || !Check(selector, checker))

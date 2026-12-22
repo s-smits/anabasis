@@ -456,22 +456,46 @@ export function rowsOf(text: string, head: string): string[][] {
     .filter(([f]) => f !== "");
 }
 
-export function idsOf(text: string): string[] {
-  return rowsOf(text, "id").map(([id = ""]) => id);
+const WRITTEN = /^(?:#{1,6} |[-*] |\d+\. )?\*\*([A-Za-z]{1,3}\d+)[.:]?\*\*/u;
+const WRITTEN_OUTCOME = /^\s*Outcome(?: \((outside)\))?: *(.*)$/u;
+
+function writtenForecasts(text: string): string[][] {
+  const rows: string[][] = [];
+  let id: string | null = null;
+  for (const line of stripNonProse(text).split("\n")) {
+    id = WRITTEN.exec(line)?.[1] ?? (line.startsWith("#") ? null : id);
+    const [found, group = "", outcome = ""] = WRITTEN_OUTCOME.exec(line) ?? [];
+    if (id === null || found === undefined) continue;
+    rows.push([id, outcome, group]);
+    id = null;
+  }
+  return rows;
 }
+
+const forecastTables = (text: string): ReturnType<typeof tablesOf> =>
+  [...tablesOf(text), { header: ["id", "outcome", "group"], rows: writtenForecasts(text) }].filter(
+    ({ header, rows }) => header[0] === "id" && rows.length > 0,
+  );
+
+export function idsOf(text: string): string[] {
+  return forecastTables(text)
+    .flatMap(({ rows }) => rows.map(([id = ""]) => stripTicks(id)))
+    .filter(Boolean);
+}
+
+export const hasInlineOutcomes = (predictions: string): boolean =>
+  forecastTables(predictions).some(({ header }) => header.includes("outcome"));
 
 export function outcomesOf(text: string): Map<string, string> {
   return new Map(
-    tablesOf(text)
-      .filter(({ header }) => header[0] === "id")
-      .flatMap(({ header, rows }) => {
-        const col = header.indexOf("outcome");
-        const at = col === -1 ? 1 : col;
-        return rows
-          .map((r) => r.map(stripTicks))
-          .filter(([f]) => f !== "")
-          .map(([id = "", ...rest]) => [id, normalizeOutcome(rest[at - 1] ?? "")] as const);
-      }),
+    forecastTables(text).flatMap(({ header, rows }) => {
+      const col = header.indexOf("outcome");
+      const at = col === -1 ? 1 : col;
+      return rows
+        .map((r) => r.map(stripTicks))
+        .filter(([f]) => f !== "")
+        .map(([id = "", ...rest]) => [id, normalizeOutcome(rest[at - 1] ?? "")] as const);
+    }),
   );
 }
 
@@ -495,12 +519,10 @@ const resolvedEventCount = (outcomes: string) => {
   return c === undefined ? null : Number(c);
 };
 const outsideIds = (predictions: string) =>
-  tablesOf(predictions).flatMap(({ header, rows }) =>
-    header[0] === "id"
-      ? rows
-          .filter((r) => r[header.indexOf("group")]?.toLowerCase() === "outside")
-          .map(([id = ""]) => stripTicks(id))
-      : [],
+  forecastTables(predictions).flatMap(({ header, rows }) =>
+    rows
+      .filter((r) => r[header.indexOf("group")]?.toLowerCase() === "outside")
+      .map(([id = ""]) => stripTicks(id)),
   );
 const staleOf = ({ predictions, outcomes, events }: Resolved) => {
   if (events === null || events <= (resolvedEventCount(outcomes) ?? 0)) return [];

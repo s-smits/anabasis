@@ -36,8 +36,6 @@ export type Slot =
     }
   | { readonly kind: "break"; readonly key: string; readonly setting: string | null };
 
-const STEPS = [1, 2, 5, 10, 20, 25, 50, 100] as const;
-
 export const CARRIERS = ["validity", "code", "judge"] as const satisfies readonly DecidingFactor[];
 
 export function comparisonSlots(bars: readonly ComparisonBar[]): Slot[] {
@@ -57,12 +55,6 @@ export function comparisonSlots(bars: readonly ComparisonBar[]): Slot[] {
   });
 }
 
-export function countTicks(top: number): number[] {
-  const step = STEPS.find((each) => top / each <= 5) ?? Math.ceil(top / 5);
-  const last = Math.max(step, Math.ceil(top / step) * step);
-  return Array.from({ length: last / step + 1 }, (_, at) => at * step);
-}
-
 export function outcomeTotals(bars: readonly ComparisonBar[]): Outcomes {
   const totals = { won: 0, lost: 0, tiedEvery: 0, tiedSome: 0, tiedNone: 0, aside: 0 };
   for (const { outcomes } of bars) {
@@ -72,14 +64,17 @@ export function outcomeTotals(bars: readonly ComparisonBar[]): Outcomes {
   return totals;
 }
 
+const LEFT_OUT = {
+  disputed: "disputed",
+  short: "short of its solves",
+  withdrawn: "withdrawn while it ran",
+} as const;
+
 export function leftOutText({ leftOut }: Pick<ComparisonBar, "leftOut">): string {
   if (leftOut === null) return "";
-  const parts = [
-    leftOut.disputed > 0 ? `${String(leftOut.disputed)} disputed` : "",
-    leftOut.short > 0 ? `${String(leftOut.short)} short of its solves` : "",
-    leftOut.withdrawn > 0 ? `${String(leftOut.withdrawn)} withdrawn while it ran` : "",
-  ];
-  return parts.filter((part) => part !== "").join(", ");
+  return (["disputed", "short", "withdrawn"] as const)
+    .flatMap((why) => (leftOut[why] > 0 ? [`${String(leftOut[why])} ${LEFT_OUT[why]}`] : []))
+    .join(", ");
 }
 
 export function tallyText(tally: Tally | null): string {
@@ -104,18 +99,12 @@ export function outcomeLabel(reading: string | null): string {
   return OUTCOME_LABELS[reading] ?? reading;
 }
 
-const SESSION_PREFIX = /^(?<prefix>[a-z]+)-(?<num>\d+)$/u;
-const MOVE_PREFIX: Readonly<Record<"examiner" | "builder" | "comparison", Readonly<Record<string, string>>>> =
-  {
-    comparison: { g: "Compare", r: "Repeat", c: "Control" },
-    builder: { b: "Build" },
-    examiner: { d: "Draft", x: "Exam" },
-  };
+const MOVE_WORDS: Readonly<Record<string, string>> = { g: "Compare", b: "Build", d: "Draft", x: "Exam" };
 
-export function moveTitle(id: string, step: "examiner" | "builder" | "comparison"): string {
-  const match = SESSION_PREFIX.exec(id);
-  const word = match?.[1] === undefined ? undefined : MOVE_PREFIX[step][match[1]];
-  return word === undefined || match?.[2] === undefined ? id : `${word} ${match[2]}`;
+export function moveTitle(id: string): string {
+  const [, letter = "", number = ""] = /^([a-z])-(\d+)$/u.exec(id) ?? [];
+  const word = MOVE_WORDS[letter];
+  return word === undefined ? id : `${word} ${number}`;
 }
 
 export function carriedText(counts: Carried): string {
@@ -130,136 +119,63 @@ export function digestText(digest: string | null, names: Readonly<Record<string,
   return letter === undefined ? digest.slice(0, 8) : `${letter} (${digest.slice(0, 8)})`;
 }
 
-export interface SignalRow {
-  readonly key: string;
-  readonly move: number;
-  readonly net: number;
-  readonly noiseUntied: number | null;
-  readonly noiseBand: readonly [number, number] | null;
-  readonly step: boolean;
-  readonly quiet: boolean;
-  readonly wonValidity: number;
-  readonly wonCode: number;
-  readonly wonJudge: number;
-  readonly lostValidity: number;
-  readonly lostCode: number;
-  readonly lostJudge: number;
-  readonly bar: ComparisonBar;
-}
+const rowOf = (bar: ComparisonBar) => ({ key: bar.id, move: bar.move, quiet: bar.kind === "control", bar });
 
-export function signalRows(bars: readonly ComparisonBar[]): SignalRow[] {
+const pctOf = (part: number, whole: number): number | null =>
+  whole > 0 ? Math.round((part / whole) * 100) : null;
+
+export type SignalRow = ReturnType<typeof signalRows>[number];
+
+export function signalRows(bars: readonly ComparisonBar[]) {
   return bars.flatMap((bar) => {
     if (bar.tally === null) return [];
-    const { won, lost } = bar.carried ?? {
-      won: { validity: 0, code: 0, judge: 0 },
-      lost: { validity: 0, code: 0, judge: 0 },
-    };
     const noise = bar.noise?.judging === "omitted" ? null : (bar.noise?.tally ?? null);
-    const noiseUntied = noise === null ? null : noise.wins + noise.losses;
+    const untied = noise === null ? null : noise.wins + noise.losses;
     return [
       {
-        key: bar.id,
-        move: bar.move,
+        ...rowOf(bar),
         net: bar.tally.wins - bar.tally.losses,
-        noiseUntied,
-        noiseBand: noiseUntied === null ? null : noiseUntied === 0 ? [0, 0] : [-noiseUntied, noiseUntied],
+        noiseBand: untied === null ? null : [0 - untied, untied],
         step: bar.reading === "step",
-        quiet: bar.kind === "control",
-        wonValidity: won.validity,
-        wonCode: won.code,
-        wonJudge: won.judge,
-        lostValidity: lost.validity === 0 ? 0 : -lost.validity,
-        lostCode: lost.code === 0 ? 0 : -lost.code,
-        lostJudge: lost.judge === 0 ? 0 : -lost.judge,
-        bar,
       },
     ];
   });
 }
 
-export function symmetricTicks(maxAbs: number): number[] {
-  const half = countTicks(Math.max(1, maxAbs));
-  const top = half.at(-1) ?? 1;
-  const step = Math.max(1, Math.ceil(top / 2));
-  const bound = step * 2;
-  return [-bound, -step, 0, step, bound];
-}
+export type HeadroomRow = ReturnType<typeof headroomRows>[number];
 
-export interface HeadroomRow {
-  readonly key: string;
-  readonly move: number;
-  readonly oldPct: number | null;
-  readonly freshPct: number | null;
-  readonly scored: number;
-  readonly headroomPct: number | null;
-  readonly saturated: boolean;
-  readonly quiet: boolean;
-  readonly bar: ComparisonBar;
-}
-
-export function headroomRows(bars: readonly ComparisonBar[]): HeadroomRow[] {
+export function headroomRows(bars: readonly ComparisonBar[]) {
   return bars.flatMap((bar) => {
     if (bar.valid === null) return [];
-    const oldPct =
-      bar.valid.old.solves > 0 ? Math.round((bar.valid.old.valid / bar.valid.old.solves) * 100) : null;
-    const freshPct =
-      bar.valid.fresh.solves > 0 ? Math.round((bar.valid.fresh.valid / bar.valid.fresh.solves) * 100) : null;
+    const { old, fresh } = bar.valid;
     const scored = bar.tally === null ? 0 : bar.tally.wins + bar.tally.losses + bar.tally.ties;
-    const headroomPct =
-      bar.informative !== null && scored > 0 ? Math.round((bar.informative.old / scored) * 100) : null;
     return [
       {
-        key: bar.id,
-        move: bar.move,
-        oldPct,
-        freshPct,
+        ...rowOf(bar),
+        oldPct: pctOf(old.valid, old.solves),
+        freshPct: pctOf(fresh.valid, fresh.solves),
         scored,
-        headroomPct,
-        saturated: bar.informative !== null && scored > 0 && bar.informative.old === 0,
-        quiet: bar.kind === "control",
-        bar,
+        headroomPct: bar.informative === null ? null : pctOf(bar.informative.old, scored),
       },
     ];
   });
 }
 
-export interface EfficiencyRow {
-  readonly key: string;
-  readonly move: number;
-  readonly oldCost: number | null;
-  readonly freshCost: number | null;
-  readonly oldTurns: number | null;
-  readonly freshTurns: number | null;
-  readonly costDeltaPct: number | null;
-  readonly turnsDeltaPct: number | null;
-  readonly quiet: boolean;
-  readonly bar: ComparisonBar;
-}
+export type EfficiencyRow = ReturnType<typeof efficiencyRows>[number];
 
-function deltaPct(oldValue: number | null, freshValue: number | null): number | null {
-  if (oldValue === null || freshValue === null || oldValue <= 0) return null;
-  return Math.round(((freshValue - oldValue) / oldValue) * 100);
-}
+const deltaPct = (old: number | null, fresh: number | null): number | null =>
+  old === null || fresh === null ? null : pctOf(fresh - old, old);
 
-export function efficiencyRows(bars: readonly ComparisonBar[]): EfficiencyRow[] {
+export function efficiencyRows(bars: readonly ComparisonBar[]) {
   return bars.flatMap((bar) => {
-    const oldCost = bar.billedPerSolve?.old ?? null;
-    const freshCost = bar.billedPerSolve?.fresh ?? null;
-    const oldTurns = bar.medianTurns?.old ?? null;
-    const freshTurns = bar.medianTurns?.fresh ?? null;
-    if (oldCost === null && freshCost === null && oldTurns === null && freshTurns === null) return [];
+    const cost = bar.billedPerSolve ?? { old: null, fresh: null };
+    const turns = bar.medianTurns ?? { old: null, fresh: null };
+    if ([cost.old, cost.fresh, turns.old, turns.fresh].every((value) => value === null)) return [];
     return [
       {
-        key: bar.id,
-        move: bar.move,
-        oldCost,
-        freshCost,
-        oldTurns,
-        freshTurns,
-        costDeltaPct: deltaPct(oldCost, freshCost),
-        turnsDeltaPct: deltaPct(oldTurns, freshTurns),
-        quiet: bar.kind === "control",
-        bar,
+        ...rowOf(bar),
+        cost: { ...cost, delta: deltaPct(cost.old, cost.fresh) },
+        turns: { ...turns, delta: deltaPct(turns.old, turns.fresh) },
       },
     ];
   });
@@ -273,24 +189,15 @@ const ROLE_LABELS = new Map<string, string>([
   ["diagnoser", "Diagnoser"],
 ]);
 
-interface RoleShare {
-  readonly role: string;
-  readonly label: string;
-  readonly dollars: number;
-  readonly pct: number;
-}
-
-export function spendRoles(roles: readonly RoleSpend[]): RoleShare[] {
-  const total = roles.reduce((sum, { dollars }) => sum + Math.max(0, dollars), 0);
-  if (total <= 0) return [];
-  return roles
-    .filter(({ dollars }) => dollars > 0)
-    .map(({ role, dollars }) => ({
-      role,
-      label: ROLE_LABELS.get(role) ?? role,
-      dollars,
-      pct: Math.round((dollars / total) * 100),
-    }));
+export function spendRoles(roles: readonly RoleSpend[]) {
+  const paid = roles.filter(({ dollars }) => dollars > 0);
+  const total = paid.reduce((sum, { dollars }) => sum + dollars, 0);
+  return paid.map(({ role, dollars }) => ({
+    role,
+    label: ROLE_LABELS.get(role) ?? role,
+    dollars,
+    pct: Math.round((dollars / total) * 100),
+  }));
 }
 
 export function signedPercentText(value: number | null): string {
@@ -310,13 +217,10 @@ export function promotionSpendMarks(
   promotions: readonly Promotion[],
   names: Readonly<Record<string, string>>,
 ): PromotionSpendMark[] {
-  if (spend.length === 0) return [];
   const byMove = new Map<string, { readonly labels: string[]; toStarter: boolean }>();
   for (const promotion of promotions) {
     const target =
-      (promotion.afterComparison === null
-        ? undefined
-        : spend.find((point) => point.move === promotion.afterComparison)) ??
+      spend.find((point) => point.move === promotion.afterComparison) ??
       spend.findLast((point) => point.moveIndex <= promotion.index);
     if (target === undefined) continue;
     const label = names[promotion.harness] ?? "?";

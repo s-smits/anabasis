@@ -181,6 +181,12 @@ afterAll(() => {
   for (const dir of scratch) rmSync(dir, { recursive: true, force: true });
 });
 
+function scoredReport(...given: Parameters<typeof analyzeRegressions>) {
+  const report = analyzeRegressions(...given);
+  if (report.status !== "scored") throw new Error(`the report is ${report.status}`);
+  return report;
+}
+
 describe("bareSolver (--arm pi:base) harness placement", () => {
   it("writes a guide-free, toolchain-free bareSolver harness that opens cleanly", async () => {
     const dir = tempDir("bare-harness-");
@@ -586,8 +592,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       benches: [{ name: "custombench", host: undefined, store, sitting: "~/s.sh", packs: ["jobstat"] }],
       extensionsRoot: join(root, ".wri", "domains"),
     });
-    const report = analyzeRegressions(ready, events, campaignDir);
-    expect(report.status).toBe("scored");
+    const report = scoredReport(ready, events, campaignDir);
     expect(report.delta).toBe(-8);
     expect([report.wins, report.losses, report.ties]).toEqual([1, 1, 0]);
     expect(report.tasks[0]?.task).toBe(SOC_TASK);
@@ -694,7 +699,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       benches: [{ name: "custombench", host: undefined, store, sitting: "~/s.sh", packs: ["jobstat"] }],
       extensionsRoot: join(root, ".wri", "domains"),
     });
-    const report = analyzeRegressions(ready, events, campaignDir);
+    const report = scoredReport(ready, events, campaignDir);
     expect(report.cohorts.map((cohort) => `${cohort.runtime}:${cohort.baselineTier}`)).toEqual([
       "claude-code:baseStarter",
       "pi-durable:bareSolver",
@@ -760,7 +765,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       extensionsRoot: join(root, ".wri", "domains"),
     });
     expect(fbReady.pairedArm?.baselineArm).toBe("starter-pi-fb");
-    const fbReport = analyzeRegressions(fbReady, events, campaignDir);
+    const fbReport = scoredReport(fbReady, events, campaignDir);
     expect(fbReport.delta).toBe(3);
     expect(fbReport.cohorts.map((cohort) => `${cohort.runtime}:${cohort.baselineTier}`)).toEqual([
       "pi-durable:baseStarter",

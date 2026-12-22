@@ -267,21 +267,6 @@ describe("a session of any mode", () => {
 });
 
 describe("the home a wall keeps for a campaign's writing sessions", () => {
-  it("keeps nothing of a writing session's home where it crashed with a command running", async () => {
-    const s = seat("write", []);
-    const keep = join(dirname(s.log), "examiner-home");
-    mkdirSync(keep);
-    writeFileSync(join(keep, "kept.txt"), "kept\n");
-    const opened = await inExaminerSandbox(s.request, { ...WALL, keep }, async ({ shell }) => {
-      writeFileSync(join(shell.dirs.home, "wrote.txt"), "wrote\n");
-      append(s.log, EXAM_FINISHED, { session: s.request.id, ended: "crashed", running: 1 });
-      return readdirSync(shell.dirs.home).toSorted();
-    });
-    expect(opened).toEqual(["kept.txt", "wrote.txt"]);
-    expect(readdirSync(keep)).toEqual(["kept.txt"]);
-    expect(existsSync(join(dirname(s.log), EXAMINER_HOMES, `${s.request.id}.json`))).toBe(false);
-  });
-
   it("carries a relative link as it stands, into the home and out of it", async () => {
     const s = seat("write", []);
     const keep = join(dirname(s.log), "examiner-home");
@@ -290,7 +275,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
     symlinkSync("python3.14", join(keep, "python"));
     const seen = await inExaminerSandbox(s.request, { ...WALL, keep }, async ({ shell }) => {
       symlinkSync("python3.14", join(shell.dirs.home, "python3"));
-      append(s.log, EXAM_FINISHED, { session: s.request.id, ended: "finished", running: 0 });
+      append(s.log, EXAM_FINISHED, { session: s.request.id, ended: "finished" });
       return readlinkSync(join(shell.dirs.home, "python"));
     });
     expect([seen, readlinkSync(join(keep, "python")), readlinkSync(join(keep, "python3"))]).toEqual([
@@ -1358,6 +1343,7 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
     expect(texts[4]).toContain("The previous ask ended; any further work waits for the next ask.");
+    expect(s.of(CALLED)[4]?.isError).toBe(true);
 
     const keep = join(dirname(s.log), "examiner-home");
     const outsideDir = join(dirname(s.log), "outside-tasks");

@@ -19,7 +19,17 @@ export const MARKERS = {
   check: "check-quartz-tally",
 } as const;
 
-type Ends = "pass" | "rejected" | "no-answer" | "format" | "provider" | "faulty";
+type Ends =
+  | "pass"
+  | "rejected"
+  | "no-answer"
+  | "wall-ended"
+  | "turns-ended"
+  | "context-ended"
+  | "broken"
+  | "format"
+  | "provider"
+  | "faulty";
 
 interface SolveAsked {
   readonly task: string;
@@ -123,6 +133,10 @@ const ENDINGS: Readonly<Record<Ends, JsonObject>> = {
   provider: { outcome: "non-result", kind: "provider", reason: "the provider closed the connection" },
   faulty: { outcome: "non-result", kind: "check", reason: `${MARKERS.check}: it threw` },
   "no-answer": { outcome: "fail", kind: "no-answer" },
+  "wall-ended": { outcome: "fail", kind: "wall-ended" },
+  "turns-ended": { outcome: "fail", kind: "turns-ended" },
+  "context-ended": { outcome: "fail", kind: "context-ended" },
+  broken: { outcome: "fail", kind: "broken-harness", reason: "a program did not start" },
   rejected: { outcome: "fail", kind: "rejected" },
   format: { outcome: "fail", kind: "rejected" },
 };
@@ -723,7 +737,7 @@ function secondPart(w: Writer): string {
       "word-18": { old: ["pass", "pass"], fresh: ["pass", "pass"] },
       "word-19": { old: ["pass", "no-answer"], fresh: ["no-answer", "no-answer"] },
       "word-20": { old: ["rejected", "pass"], fresh: ["pass", "pass"] },
-      "word-21": { old: ["no-answer", "no-answer"], fresh: ["no-answer", "no-answer"] },
+      "word-21": { old: ["wall-ended", "turns-ended"], fresh: ["context-ended", "broken"] },
       "word-22": { old: ["pass", "rejected"], fresh: ["pass", "pass"] },
     },
     rulings: { "word-20 old 0": "solver-fail", "word-22 old 1": "solver-fail" },

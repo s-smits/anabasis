@@ -56,17 +56,10 @@ const MOVE_WORD = {
   build: "Builder conversation",
   compare: "Comparison",
   promote: "Promotion",
-  revert: "Revert reference",
   end: "End",
 } as const satisfies Record<ScheduledAction["move"], string>;
 
-const HOSTS_OWN: ReadonlySet<ScheduledAction["move"]> = new Set([
-  "draft",
-  "accept",
-  "prepare",
-  "revert",
-  "end",
-]);
+const HOSTS_OWN: ReadonlySet<ScheduledAction["move"]> = new Set(["draft", "accept", "prepare", "end"]);
 
 const ATTENDED_WAITS = new Map<ScheduledAction["move"], string>([
   ["accept", "; under --hitl the exam is audited and freezing waits for operator approval"],

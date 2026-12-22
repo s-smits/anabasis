@@ -655,7 +655,7 @@ describe("the judged comparison's reserve", () => {
         const short = (judged: boolean, dollars: number) =>
           refusals(
             { ...supply, stop: stopRule([]) },
-            { target: 12, level: 0.25, solves, pastStop: undefined, judged, cap: { dollars, reserve: 1 } },
+            { target: 12, level: 0.25, solves, judged, cap: { dollars, reserve: 1 } },
           ).some(({ code }) => code === "cap-short");
         expect([short(false, solvesPrice), short(true, solvesPrice)]).toEqual([false, true]);
         expect([short(true, solvesPrice + judging), short(true, solvesPrice + judging - 0.01)]).toEqual([
@@ -666,7 +666,7 @@ describe("the judged comparison's reserve", () => {
     }
   });
 
-  it("keeps the starter prefix and draws the candidate screen across the full selected set", async () => {
+  it("reads the starter over the whole target and draws the candidate screen across the full selected set", async () => {
     const pool = fixtureTasks(20 + SCREEN_TASKS).map((task, i) => ({
       ...task,
       family: `fam-${String(i % 5)}`,
@@ -706,8 +706,7 @@ describe("the judged comparison's reserve", () => {
       return version;
     };
     for (const task of pool.slice(0, 20)) admit(task);
-    const expectedStarter = scoredSet(read(campaign.log), 15, publicContractHash(campaign.contract)).tasks;
-    expect(expectedStarter).toHaveLength(15);
+    const expectedStarter = scoredSet(read(campaign.log), 20, publicContractHash(campaign.contract)).tasks;
     let solveSeq = 0;
     const sampleCond = testCondition(expectedStarter[0] ?? "", baseStarter.digest);
     const condSetting = settingId(sampleCond);
@@ -761,7 +760,7 @@ describe("the judged comparison's reserve", () => {
       const starterReport = await runCheckpoint({
         campaign,
         setting,
-        cap: { dollars: 65, reserve: 1 },
+        cap: { dollars: 85, reserve: 1 },
         id: "g-starter",
         reference: h1.digest,
         fresh: baseStarter.digest,
@@ -770,30 +769,12 @@ describe("the judged comparison's reserve", () => {
         reviewer: { model: SERVED, effort: "medium" },
         seated,
       });
-      expect(starterReport.versions).toHaveLength(15);
+      expect(starterReport.versions).toHaveLength(20);
       const starterStart = read(campaign.log).find(
         ({ kind, data }) => kind === "comparison.started" && data.session === "g-starter",
       )?.data;
       expect(starterStart?.tasks).toEqual(expectedStarter);
       expect(starterStart?.screen).toBeUndefined();
-
-      const manualStarter = await runCheckpoint({
-        campaign,
-        setting,
-        cap: { dollars: 85, reserve: 1 },
-        id: "g-manual-starter",
-        reference: h1.digest,
-        fresh: baseStarter.digest,
-        level: 0.02,
-        defects: 3,
-        reviewer: { model: SERVED, effort: "medium" },
-        seated,
-      });
-      expect(manualStarter.versions).toHaveLength(20);
-      const manualStart = read(campaign.log).find(
-        ({ kind, data }) => kind === "comparison.started" && data.session === "g-manual-starter",
-      )?.data;
-      expect(manualStart?.screen).toBeUndefined();
 
       const added = pool.slice(20).map(admit);
       const trace = read(campaign.log);

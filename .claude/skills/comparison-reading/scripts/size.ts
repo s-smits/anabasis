@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { compareRequestOf, refusals, supplyOf } from "#src/campaign/admission.ts";
-import { starterTarget, tasksByEpoch } from "#src/campaign/climb.ts";
+import { tasksByEpoch } from "#src/campaign/climb.ts";
 import { scoredSet } from "#src/campaign/round.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import {
@@ -47,12 +47,7 @@ export function drawLines(
 ): string[] {
   const plan = planOn(events);
   const level = values.level ?? plan.wanted.level;
-  const target = starterTarget(
-    events,
-    level,
-    values.target ?? plan.wanted.target,
-    plan.wanted.judged === true,
-  );
+  const target = values.target ?? plan.wanted.target;
   const contract = frozenChecker(events)?.contract ?? "";
   const pool = poolOf(events);
   const { tasks } = scoredSet(events, target, contract);

@@ -1,6 +1,5 @@
 import { keepCutNotes } from "#src/sandbox/policy.ts";
 import { backends } from "#src/agent/backends/models.ts";
-import { needsStarterCheck } from "#src/campaign/climb.ts";
 import { nextAction, supplyRun } from "#src/campaign/scheduler.ts";
 import { decidedLine, type ScheduledAction } from "#src/campaign/admission.ts";
 import {
@@ -76,7 +75,6 @@ import {
   prepared,
   promoteMade,
   gated as queued,
-  revertMade,
   type Seats,
   sharedOf,
   type Turn,
@@ -133,10 +131,6 @@ async function make(
   }
   if (decided.move === "promote") {
     await promoteMade(log, decided);
-    return;
-  }
-  if (decided.move === "revert") {
-    revertMade(log, decided);
     return;
   }
   if (decided.move === "examine") {
@@ -241,7 +235,7 @@ async function converse(
 ): Promise<Extract<ScheduledAction, { move: "end" }> | null> {
   const { log, values, seats } = context;
   const turn = turnOf(context);
-  const { cap, reviewer, pastStop } = sharedOf(turn);
+  const { cap, reviewer } = sharedOf(turn);
   const session = "b-1";
   await releasePendingPractice(context, "a Builder conversation opens");
   moved(
@@ -270,7 +264,6 @@ async function converse(
       minutes: Number(values.minutes ?? SESSION_OPTIONS.minutes.default),
       turns: Number(values.turns ?? SESSION_OPTIONS.turns.default),
       practiceSolves: Number(SESSION_OPTIONS["practice-solves"].default),
-      pastStop,
       seated: context.held,
       campaignTools: campaignTools(context, startExaminer ? "starts-examiner" : "starts-nothing"),
     });
@@ -440,10 +433,7 @@ function launchSupersededAction(name: string, log: string): ScheduledAction | nu
 function needsBuilder(requested: ScheduledAction, events: readonly LogEvent[]): boolean {
   return (
     requested.move === "build" ||
-    (requested.move === "examine" &&
-      requested.answers === undefined &&
-      !needsStarterCheck(events) &&
-      pendingDecision(events) === null)
+    (requested.move === "examine" && requested.answers === undefined && pendingDecision(events) === null)
   );
 }
 

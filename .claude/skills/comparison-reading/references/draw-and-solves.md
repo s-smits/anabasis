@@ -20,9 +20,10 @@ review. Checkpoint order establishes when a proposal entered the system. It cann
 the Examiner first conceived it or independence from earlier families.
 
 Both arms run afresh. One completed test decides promotion. The default one-sided level is 0.05.
-There is no loss screen or subsequent starter check on this path. Retained tasks stay available for
+A loss screen (`SCREEN_TASKS`, `isScreenLosing`) can end the comparison as `no-step` after its first
+10 tasks when the candidate is already losing. It cannot promote. Retained tasks stay available for
 review, practice release and private removal. Older openings and static packs use the epoch draw
-in `scoredSet` and retain their original screening and confirmation rules.
+in `scoredSet` and the same screen.
 
 ## Fresh solves
 

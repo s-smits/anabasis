@@ -47,7 +47,6 @@ const PLAN: Plan = {
   unprepared: false,
   practice: null,
   wanted: { target: 8, level: 0.1, solves: 2 },
-  pastStop: null,
   prompted: false,
   admits: [],
   left: null,
@@ -60,8 +59,6 @@ const READINGS: readonly [Reading, Reading, Reading, Reading, Reading] = [
   { reading: "no-step", tally: [0, 0, 8], old: [8, 0, 0], fresh: [8, 0, 0] },
   { reading: "not-scored", tally: [0, 0, 0], old: [0, 0, 0], fresh: [0, 0, 0] },
 ];
-const CONFIRMED_STARTER: Reading = { reading: "no-step", tally: [0, 5, 3], old: [0, 4, 4], fresh: [2, 4, 2] };
-const LOW_ROOM_STARTER: Reading = { reading: "no-step", tally: [0, 5, 3], old: [0, 2, 6], fresh: [2, 4, 2] };
 const BUILDER_COMPARES = {
   move: "compare",
   fresh: "latest",
@@ -164,16 +161,11 @@ function answers(events: readonly LogEvent[], move: ScheduledAction, plan: Plan)
         ...asks([built, ...examined], READINGS.slice(0, 1)),
       ];
     }
-    case "compare": {
-      const readings =
-        move.fresh === "starter" ? [CONFIRMED_STARTER, LOW_ROOM_STARTER, ...READINGS] : READINGS;
-      return compared(events, move, readings, plan.wanted.level);
-    }
+    case "compare":
+      return compared(events, move, READINGS, plan.wanted.level);
+
     case "promote":
       return [[event(PROMOTED_EVENT, { harness: move.harness })]];
-
-    case "revert":
-      return [[event("harness.reverted", { harness: move.harness, from: referenceOf(events) ?? STARTER })]];
 
     case "prepare":
       return [[event("task.state", { version: heldVersions(events)[0] ?? "none", state: "released" })]];
@@ -206,7 +198,7 @@ function broken(events: readonly LogEvent[], plan: Plan, decided: ScheduledActio
   const stopped = events.some(({ kind, data }) => kind === "campaign.word" && data.word === "stop");
   if (stopped && decided.move !== "end") return "a stop the operator left did not end the campaign";
   const spent = plan.left !== null && plan.left.dollars < plan.left.reserve;
-  if (spent && !["end", "promote", "revert", "accept"].includes(decided.move)) {
+  if (spent && !["end", "promote", "accept"].includes(decided.move)) {
     return `a ${decided.move} was chosen with less left than one solve's reserve`;
   }
   const owed = reports.some(
@@ -216,16 +208,6 @@ function broken(events: readonly LogEvent[], plan: Plan, decided: ScheduledActio
   if (spent && owed && decided.move === "end" && decided.ending === "budget") {
     return "the budget ended the campaign before a step read was promoted";
   }
-  const epochs = epochsOf(events);
-  const currentEpoch = epochs.at(-1);
-  const revertOwed =
-    reference !== STARTER && currentEpoch?.starter_tally !== null && currentEpoch?.confirmed === false;
-  if (spent && revertOwed && decided.move === "end" && decided.ending === "budget") {
-    return "the budget ended the campaign before an unconfirmed reference reverted";
-  }
-  if (revertOwed && (decided.move === "build" || (decided.move === "compare" && decided.id === undefined))) {
-    return `chose ${decided.move} on unconfirmed reference ${reference} instead of reverting`;
-  }
   const activeAt = activePromotionAt(events) ?? -1;
   const revertsInEpoch = events.filter(({ kind }, at) => at > activeAt && kind === "harness.reverted").length;
   const lastRevertAt = events.findLastIndex(({ kind }) => kind === "harness.reverted");
@@ -233,7 +215,7 @@ function broken(events: readonly LogEvent[], plan: Plan, decided: ScheduledActio
   const epoch = reports.filter(({ at, fresh }) => at > epochAt && fresh !== STARTER);
   const fruitless =
     epoch.filter(({ reading, room }) => reading === "no-step" && room).length + revertsInEpoch;
-  if (plan.pastStop === null && fruitless > plan.patience) {
+  if (fruitless > plan.patience) {
     return `${String(fruitless)} no-steps/reverts in one epoch, past a patience of ${String(plan.patience)}`;
   }
   const roomless =
@@ -253,16 +235,6 @@ function broken(events: readonly LogEvent[], plan: Plan, decided: ScheduledActio
       )
     ) {
       return `promoted ${harness} without a step against the reference ${reference}`;
-    }
-  }
-  if (decided.move === "revert") {
-    if (!revertOwed || decided.harness === reference) {
-      return `reverted ${reference} to ${decided.harness} without a failed starter confirmation`;
-    }
-    const expected =
-      epochs.findLast((one) => one.confirmed === true && one.reference !== reference)?.reference ?? STARTER;
-    if (decided.harness !== expected) {
-      return `reverted ${reference} to ${decided.harness} instead of ${expected}`;
     }
   }
   if (decided.move === "compare" && decided.id === undefined) {
@@ -504,76 +476,6 @@ describe("the decision table, searched", () => {
     expect(Object.values(seen).every((times) => times > 0)).toBe(true);
   });
 
-  it("wakes Examiner after a promotion until an exam since it ran, and while too few tasks were written for the owed re-test", () => {
-    const tasks = Array.from({ length: 12 }, (_, index) => `w-${String(index + 1)}`);
-    const { setting } = cond("w-1", STARTER);
-    const promoted: LogEvent[] = [
-      READ,
-      FROZEN,
-      ...tasks.flatMap(heldOut),
-      event("build.finished", { session: "b-1", harness: "h1", changed: true, ended: "finished" }),
-      event("comparison.started", { session: "g-1", old: STARTER, fresh: "h1", starter: STARTER, setting }),
-      event(REPORTED_EVENT, {
-        session: "g-1",
-        old: STARTER,
-        fresh: "h1",
-        starter: STARTER,
-        level: 0.1,
-        setting,
-        solves: 1,
-        versions: tasks,
-        reading: "step",
-        scored: { differences: tasks.map(() => 1) },
-        valid: { old: [12, 0], fresh: [0, 12], informative: { old: 12, fresh: 12 } },
-        aside: [],
-      }),
-      event(PROMOTED_EVENT, { harness: "h1", from: STARTER, rests: [] }),
-    ];
-    const exam = (session: string, ended: string) => [
-      event("exam.started", { session }),
-      event("exam.finished", { session, ended }),
-    ];
-    const plan = { ...PLAN, practice: 0, wanted: { target: 12, level: 0.1, solves: 1 } };
-    const woke = (events: readonly LogEvent[]) => {
-      const decided = nextAction(events, plan);
-      return decided.move === "examine" ? decided.why.split(":")[0] : decided.move;
-    };
-    const written = Array.from({ length: 12 }, (_, i) => `n-${String(i + 1)}`).flatMap(heldOut);
-    const incremental = [...promoted];
-    for (const [i, version] of heldVersions(written).entries()) {
-      const session = `x-${String(i)}`;
-      expect(nextAction(incremental, plan).move).toBe("examine");
-      incremental.push(
-        event("exam.started", { session }),
-        ...heldOut(version),
-        event("exam.finished", { session, ended: "finished", held: [version] }),
-      );
-    }
-    expect(nextAction(incremental, plan)).toMatchObject({ move: "compare", fresh: "starter" });
-    expect([
-      woke(promoted),
-      woke([
-        ...promoted,
-        event("build.finished", { session: "b-2", harness: "h1", changed: false, ended: "finished" }),
-      ]),
-      woke([...promoted, ...exam("x-1", "killed")]),
-      woke([...promoted, ...exam("x-1", "finished")]),
-      woke([...promoted, ...exam("x-1", "finished").slice(0, 1)]),
-      woke([...promoted, ...exam("x-1", "finished").slice(1)]),
-      woke([...promoted, ...exam("x-1", "finished"), ...exam("x-2", "finished")]),
-      woke([...promoted, ...exam("x-1", "finished"), ...written]),
-    ]).toEqual([
-      "harness h1 was promoted",
-      "harness h1 was promoted",
-      "harness h1 was promoted",
-      "harness h1 was promoted with 0 new tasks (need at least 12 new tasks before re-testing against the Starter Pack)",
-      "harness h1 was promoted with 0 new tasks (need at least 12 new tasks before re-testing against the Starter Pack)",
-      "harness h1 was promoted with 0 new tasks (need at least 12 new tasks before re-testing against the Starter Pack)",
-      "end",
-      "compare",
-    ]);
-  });
-
   it("doubts a task set aside on the reference's rejection until that rejection is ruled the solver's", () => {
     const { recorded, id } = cond("d-1", STARTER);
     const aside = (labels: JsonObject) => [
@@ -608,18 +510,7 @@ describe("the decision table, searched", () => {
   it("reaches every row, every kind of move and every ending the table names", () => {
     const rows = new Set(ALL.map(({ decided }) => decided.code));
     expect([...rows].toSorted()).toEqual(
-      [
-        "bound",
-        "build",
-        "exam",
-        "no-room",
-        "revert",
-        "step",
-        "stop",
-        "tasks",
-        "unfinished",
-        "unread",
-      ].toSorted(),
+      ["bound", "build", "exam", "no-room", "step", "stop", "tasks", "unfinished", "unread"].toSorted(),
     );
     expect([...new Set(ALL.map(({ decided }) => decided.move))].toSorted()).toEqual([
       "accept",
@@ -630,7 +521,6 @@ describe("the decision table, searched", () => {
       "examine",
       "prepare",
       "promote",
-      "revert",
     ]);
     const endings = ALL.flatMap(({ decided }) => (decided.move === "end" ? [decided.ending] : []));
     expect([...new Set(endings)].toSorted()).toEqual([
@@ -666,27 +556,6 @@ describe("the decision table, searched", () => {
       }
     }
     expect(inheritedAfterPromotion).toBeGreaterThan(0);
-  });
-
-  it("owes a promotion its starter comparison, which the table asks for once tasks are held out for the new reference", () => {
-    const confirmed = ALL.some(({ events, decided }) => {
-      const promotedAt = events.findLastIndex(
-        ({ kind }) => kind === PROMOTED_EVENT || kind === "harness.reverted",
-      );
-      return promotedAt !== -1 && decided.move === "compare" && decided.fresh === "starter";
-    });
-    expect(confirmed).toBe(true);
-  });
-
-  it("lets a Builder's own comparison read first and promote, leaving the last promotion unconfirmed for good", () => {
-    const unconfirmed = ALL.some(({ events, decided }) => {
-      const promotedAt = events.findLastIndex(
-        ({ kind }) => kind === PROMOTED_EVENT || kind === "harness.reverted",
-      );
-      const epoch = reportsOf(events).filter(({ at }) => at > promotedAt);
-      return promotedAt !== -1 && decided.move === "promote" && !epoch.some(({ fresh }) => fresh === STARTER);
-    });
-    expect(unconfirmed).toBe(true);
   });
 
   it("subtracts current-epoch non-frontier releases from practice allowance, keeps inherited tasks from triggering empty-campaign examine, and preserves sticky roomful counts in stopRule", () => {
@@ -870,7 +739,7 @@ describe("the decision table, searched", () => {
       event(PROMOTED_EVENT, { harness: "h1", from: STARTER, rests: [] }),
       ...Array.from({ length: 16 }, (_, index) => `p-${String(index + 1)}`).flatMap(heldOut),
     ];
-    expect(practiceDue(afterPromo, 6, 0.02)).toBeNull();
+    expect(practiceDue(afterPromo, 6, 0.02)?.to).toBe(8);
     const afterPromoConfirmed: LogEvent[] = [
       ...afterPromo,
       event("comparison.started", { session: "g-2", old: "h1", fresh: STARTER, starter: STARTER }),

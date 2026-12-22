@@ -34,7 +34,7 @@ import { hashJsonValue } from "../meta/digest.ts";
 import type { Plan } from "./admission.ts";
 import { TRACE_ROLES, traceKind, unfinished } from "../kernel/trace.ts";
 import { plural } from "../meta/text.ts";
-import { epochsOf, retainedPromotedDigests, starterAction, starterIn } from "./climb.ts";
+import { epochsOf, retainedPromotedDigests, starterIn } from "./climb.ts";
 
 export interface Recorded {
   readonly solver: { readonly model: string; readonly effort: string; readonly window?: number } | null;
@@ -235,7 +235,6 @@ export function planOf(
     readonly unprepared: boolean;
     readonly level: number;
     readonly target?: number | undefined;
-    readonly pastStop?: string | undefined;
     readonly admits?: readonly string[] | undefined;
     readonly practice?: number | undefined;
     readonly currentInstrument?: string | undefined;
@@ -256,7 +255,6 @@ export function planOf(
     },
     left: budgetLeft(events, opening),
     prompted: opening?.prompt != null,
-    pastStop: beside.pastStop ?? null,
     admits: [
       ...new Set([
         ...(beside.admits ?? []),
@@ -296,24 +294,12 @@ export const pauseCountOf = (
     0,
   );
 
-const starterOf = (
-  events: readonly LogEvent[],
-  reports: ReturnType<typeof lastReports>,
-  upTo = events.length - 1,
-): string | null => starterIn(events, upTo) ?? reports.map(({ data }) => data.starter).find(isString) ?? null;
-
-export function pendingAfterReport(events: readonly LogEvent[], upTo = events.length - 1): string[] {
-  const [reports, reference, last] = [
-    lastReports(events, "current", upTo),
-    referenceOf(events, upTo),
-    epochsOf(events, false, upTo).at(-1),
-  ];
-  const starter = starterOf(events, reports, upTo);
-  const since = last?.from ?? 0;
-  const action = starterAction(last);
-  return [
-    ...(reference !== null &&
-    reports.some(
+export function stepAwaitsPromotion(events: readonly LogEvent[], upTo = events.length - 1): boolean {
+  const [reference, starter] = [referenceOf(events, upTo), starterIn(events, upTo)];
+  const since = epochsOf(events, false, upTo).at(-1)?.from ?? 0;
+  return (
+    reference !== null &&
+    lastReports(events, "current", upTo).some(
       ({ index, data }) =>
         index >= since &&
         data.old === reference &&
@@ -322,11 +308,7 @@ export function pendingAfterReport(events: readonly LogEvent[], upTo = events.le
         data.fresh !== starter &&
         data.reading === "step",
     )
-      ? ["the promotion of a reported step"]
-      : []),
-    ...(action === "check" ? ["a starter comparison that tallies a task under the newest promotion"] : []),
-    ...(action === "revert" ? ["the revert of an unconfirmed promotion"] : []),
-  ];
+  );
 }
 
 export const pausePointReached = (
@@ -336,18 +318,18 @@ export const pausePointReached = (
   upTo = events.length - 1,
 ): boolean =>
   pauseCountOf(events, pauseKindsOf(after), upTo) > base &&
-  (after !== "reported" || pendingAfterReport(events, upTo).length === 0);
+  (after !== "reported" || !stepAwaitsPromotion(events, upTo));
 
 export function ablationPause(events: readonly LogEvent[]): string | null {
   if (
     eventsOf(events, "campaign.word").some(
       ({ event: { data } }) => data.word === PAUSE && data.after === ABLATION_AFTER,
     ) ||
-    pendingAfterReport(events).length > 0
+    stepAwaitsPromotion(events)
   )
     return null;
   const reports = lastReports(events);
-  const starter = starterOf(events, reports);
+  const starter = starterIn(events);
   const candidates = reports.filter(({ data }) => starter === null || data.fresh !== starter).length;
   const promoted = retainedPromotedDigests(events).length;
   if (promoted >= ABLATION.promotions)

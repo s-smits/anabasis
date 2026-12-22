@@ -10,7 +10,7 @@ import {
   stopRule,
   supplyOf,
 } from "../src/campaign/admission.ts";
-import { type EventKind, eventsOf, type LogEvent, read } from "../src/kernel/log.ts";
+import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import { ended, solvesIn } from "../src/kernel/solves.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
@@ -102,7 +102,7 @@ describe("admission invariants", () => {
     expect(refusals(fullSupply, WANTED)).toEqual([]);
   });
 
-  it("enforces admitComparison refusals, alreadyStarted idempotence, stop.overridden once, and advisory notes", () => {
+  it("enforces admitComparison refusals, alreadyStarted idempotence, the stop rule, and advisory notes", () => {
     const baseEvents = [checked(), frozen(), ...heldTasks(6)];
     const baseLog = writeLog("comp-base", baseEvents);
     expect(() =>
@@ -145,7 +145,7 @@ describe("admission invariants", () => {
 
     const exactNotes = admitComparison(baseLog, {
       id: "g-exact",
-      wanted: { ...WANTED, cap: { dollars: 12, reserve: 1 }, pastStop: "not-stopped" },
+      wanted: { ...WANTED, cap: { dollars: 12, reserve: 1 } },
       seats: "paid",
       own: () => {
         owned += 1;
@@ -156,7 +156,6 @@ describe("admission invariants", () => {
     expect(exactNotes.some((n) => n.includes("no task is released"))).toBe(false);
     expect(exactNotes.some((n) => n.includes("wait for a person's label"))).toBe(false);
     expect(exactNotes.some((n) => n.includes("only as retained tasks"))).toBe(false);
-    expect(exactNotes.some((n) => n.includes("continuing past the patience stop rule"))).toBe(false);
 
     const observedPairLog = writeLog("comp-obs-pair", [
       ...baseEvents,
@@ -217,24 +216,24 @@ describe("admission invariants", () => {
     );
     expect(faultFrozen.some((n) => n.includes("fault(s)"))).toBe(false);
 
-    const overrideLog = writeLog("comp-stop", [
-      ...stoppedLog([ev("stop.overridden", { session: "g-other", reason: "prior" })]),
-    ]);
-    const stopNotes = admitComparison(overrideLog, {
-      id: "g-ov",
-      wanted: { ...WANTED, pastStop: "continue" },
+    expect(() =>
+      admitComparison(writeLog("comp-stop", stoppedLog([])), {
+        id: "g-stopped",
+        wanted: WANTED,
+        seats: "paid",
+        own: () => {},
+      }),
+    ).toThrow("Relaunch with a higher --patience");
+    let raised = 0;
+    admitComparison(writeLog("comp-raised", stoppedLog([ev("campaign.opened", { patience: 2 })])), {
+      id: "g-raised",
+      wanted: WANTED,
       seats: "paid",
-      own: () => {},
+      own: () => {
+        raised += 1;
+      },
     });
-    expect(stopNotes.some((n) => n.includes("continuing past the patience stop rule"))).toBe(true);
-    expect(eventsOf(read(overrideLog), "stop.overridden")).toHaveLength(2);
-    admitComparison(overrideLog, {
-      id: "g-ov",
-      wanted: { ...WANTED, pastStop: "continue" },
-      seats: "paid",
-      own: () => {},
-    });
-    expect(eventsOf(read(overrideLog), "stop.overridden")).toHaveLength(2);
+    expect(raised).toBe(1);
   });
 
   it("enforces admitSession refusals and practice bounds", () => {

@@ -1,6 +1,6 @@
 import { usesExternalWebSearch } from "#src/agent/backends/antigravity-auth.ts";
-import { retainedPromotedDigests } from "#src/campaign/climb.ts";
-import { openingOf, pendingAfterReport } from "#src/campaign/opening.ts";
+import { epochsOf, retainedPromotedDigests } from "#src/campaign/climb.ts";
+import { openingOf, stepAwaitsPromotion } from "#src/campaign/opening.ts";
 import { BARE_HARNESS_DIGEST } from "#src/harness/files.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { existsSync, isContainedRealDir, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
@@ -190,7 +190,17 @@ export function expectedBenchCondition(events: readonly LogEvent[]): string {
 }
 
 export function benchEligibilityOf(events: readonly LogEvent[], minPromo: number) {
-  const [retained, pending] = [retainedPromotedDigests(events), pendingAfterReport(events)];
+  const retained = retainedPromotedDigests(events);
+  const last = epochsOf(events, false).at(-1);
+  const unconfirmed =
+    last !== undefined &&
+    last.reference !== "starter" &&
+    last.incumbentOnly !== true &&
+    last.confirmed !== true;
+  const pending = [
+    ...(stepAwaitsPromotion(events) ? ["the promotion of a reported step"] : []),
+    ...(unconfirmed ? ["a promotion that no starter comparison confirmed"] : []),
+  ];
   const floor = Math.max(1, minPromo);
   const reason =
     pending.length > 0

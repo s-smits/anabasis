@@ -14,7 +14,6 @@ const PLAN: Plan = {
   unprepared: false,
   practice: 2,
   wanted: { target: 8, level: 0.1, solves: 2 },
-  pastStop: null,
   prompted: false,
   admits: [],
   left: null,
@@ -131,19 +130,6 @@ describe("scheduler decision boundaries", () => {
       ...compared("g-3", "h-1", "h-2", "step", { versions: ["e-0"], valid: roomStep() }),
     ];
     expect(nextAction(stepOverRevert, PLAN)).toMatchObject({ move: "promote", harness: "h-2" });
-
-    const revertOverNoRoom = [
-      ...base,
-      checkpoint("b-1", "h-1"),
-      ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
-      promotedH1(),
-      ...manyHeld("e", 6),
-      ...compared("g-2", "h-1", STARTER, "no-step", {
-        versions: ["e-0"],
-        scored: { wins: 0, losses: 1, ties: 0 },
-      }),
-    ];
-    expect(nextAction(revertOverNoRoom, PLAN)).toMatchObject({ move: "revert", harness: STARTER });
 
     const zeroTasksAfterCompare = [
       CHECKED,
@@ -526,16 +512,16 @@ describe("scheduler decision boundaries", () => {
     ];
     expect(
       tasksToAskFor(afterPromo, { ...PLAN, wanted: { target: 40, level: 0.02, solves: 2 }, practice: 4 }),
-    ).toBe(40);
+    ).toBe(43);
     expect(
       tasksToAskFor(afterPromo, { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 }, practice: 6 }),
-    ).toBe(20);
+    ).toBe(25);
     expect(
       tasksToAskFor(afterPromo, { ...PLAN, wanted: { target: 8, level: 0.1, solves: 2 }, practice: 2 }),
-    ).toBe(8);
+    ).toBe(9);
     for (const [post, asked] of [
-      [12, 8],
-      [20, 0],
+      [12, 13],
+      [20, 5],
     ] as const) {
       expect(
         tasksToAskFor([...afterPromo, ...manyHeld("post", post)], {
@@ -545,51 +531,6 @@ describe("scheduler decision boundaries", () => {
         }),
       ).toBe(asked);
     }
-    const underSuppliedPromo = [
-      CHECKED,
-      FROZEN,
-      ...manyHeld("t", 12),
-      released("t-0"),
-      checkpoint("b-1", "h-1"),
-      ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
-      promotedH1(),
-      ...manyHeld("fresh", 3),
-      examFin("x-1", ["fresh-0", "fresh-1", "fresh-2"]),
-    ];
-    const level02 = { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 }, practice: 4 };
-    expect(nextAction(underSuppliedPromo, level02)).toMatchObject({ move: "examine", code: "no-room" });
-    for (const added of [11, 12]) {
-      const tasks = manyHeld("more", added);
-      const finish = examFin(
-        "x-2",
-        Array.from({ length: added }, (_, i) => `more-${String(i)}`),
-      );
-      for (const extra of [tasks, [...tasks, finish]]) {
-        expect(nextAction([...underSuppliedPromo, ...extra], level02)).toMatchObject(
-          added === 11
-            ? { move: "examine", code: "no-room" }
-            : { move: "compare", fresh: "starter", code: "unread" },
-        );
-      }
-    }
-    expect(nextAction([...underSuppliedPromo, examFin("x-2", [])], level02)).toMatchObject({
-      move: "examine",
-      code: "no-room",
-    });
-    const supplied = { ...level02, wanted: { ...level02.wanted, target: 8 } };
-    const olderOpen = underSuppliedPromo.toSpliced(
-      underSuppliedPromo.findIndex(({ kind }) => kind === "harness.promoted"),
-      0,
-      ...manyHeld("older", 6),
-    );
-    expect(
-      [3, 4, 5].map((more) => nextAction([...olderOpen, ...manyHeld("more", more)], supplied)),
-    ).toMatchObject([
-      { move: "examine", code: "no-room" },
-      { move: "examine", code: "no-room" },
-      { move: "compare", fresh: "starter", code: "unread" },
-    ]);
-
     const exactSweepLog = [
       CHECKED,
       FROZEN,
@@ -628,36 +569,6 @@ describe("scheduler decision boundaries", () => {
       nextAction(oneShortAfterCompare, { ...PLAN, wanted: { target: 8, level: 0.1, solves: 2 } }),
     ).toMatchObject({ move: "examine" });
 
-    const interruptedExamAfterPromo = [
-      CHECKED,
-      FROZEN,
-      ...manyHeld("t", 8),
-      released("t-0"),
-      checkpoint("b-1", "h-1"),
-      ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
-      promotedH1(),
-      ev("exam.started", { session: "x-1" }),
-      examFin("x-1", [], "crashed"),
-    ];
-    expect(nextAction(interruptedExamAfterPromo, PLAN)).toMatchObject({ move: "examine" });
-
-    const notScoredStarter = [
-      CHECKED,
-      FROZEN,
-      ...manyHeld("t", 8),
-      released("t-0"),
-      checkpoint("b-1", "h-1"),
-      ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
-      promotedH1(),
-      ...manyHeld("n", 8),
-      examFin(
-        "x-1",
-        Array.from({ length: 8 }, (_, i) => `n-${String(i)}`),
-      ),
-      ...compared("g-2", "h-1", STARTER, "not-scored", { versions: ["n-0"], valid: roomBoth() }),
-    ];
-    expect(nextAction(notScoredStarter, PLAN)).toMatchObject({ move: "compare", fresh: "starter" });
-
     expect(practiceDue([CHECKED, FROZEN, ...manyHeld("t", 8)], null, 0.1)).toBeNull();
     expect(practiceDue([CHECKED, FROZEN, ...manyHeld("t", 4)], 3, 0.1)?.to).toBe(1);
     const disputedOpening = [
@@ -684,11 +595,6 @@ describe("scheduler decision boundaries", () => {
         20,
       ),
     ).toBeNull();
-    const confirmedStarter = compared("g-s", "h-1", STARTER, "no-step", {
-      level: 0.1,
-      versions: ["n-0", "n-1", "n-2", "n-3"],
-      scored: { differences: [-1, -1, -1, -1] },
-    });
     const afterPromoTasks = [
       CHECKED,
       FROZEN,
@@ -698,19 +604,8 @@ describe("scheduler decision boundaries", () => {
       promotedH1(),
       ...manyHeld("n", 10),
     ];
-    expect(practiceDue(afterPromoTasks, 3, 0.1)).toBeNull();
-    const failedStarterPendingRevert = [
-      ...afterPromoTasks,
-      ...compared("g-fail", "h-1", STARTER, "no-step", {
-        level: 0.1,
-        versions: ["n-0", "n-1", "n-2", "n-3"],
-        scored: { differences: [1, -1, 1, -1] },
-      }),
-    ];
-    expect(practiceDue(failedStarterPendingRevert, 3, 0.1)).toBeNull();
-    const afterConfirmedPromo = [...afterPromoTasks, ...confirmedStarter];
-    expect(practiceDue(afterConfirmedPromo, 3, 0.1)?.to).toBe(3);
-    const alreadyOneReleased = [...afterConfirmedPromo, released("n-0")];
+    expect(practiceDue(afterPromoTasks, 3, 0.1)?.to).toBe(3);
+    const alreadyOneReleased = [...afterPromoTasks, released("n-0")];
     expect(practiceDue(alreadyOneReleased, 3, 0.1)?.to).toBe(3);
     const poweredFifteen = [
       CHECKED,
@@ -744,7 +639,7 @@ describe("scheduler decision boundaries", () => {
     ];
     const freshNext = nextAction(freshSideNoRoom, PLAN);
     expect(freshNext.move).toBe("examine");
-    expect(freshNext.why).toContain("waiting to be re-tested against the Starter Pack");
+    expect(freshNext.why).toContain("left too little scoring headroom for it");
     const starterSideNoRoom = [
       ...base,
       checkpoint("b-1", "h-1"),

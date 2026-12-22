@@ -44,7 +44,6 @@ const VIEW_OPTIONS = {
   level: { type: "string" },
   target: { type: "string" },
   practice: { type: "string" },
-  "past-stop": { type: "string" },
 } as const;
 type ViewFlags = { readonly [Flag in keyof typeof VIEW_OPTIONS]?: string | undefined };
 const SKIP_CLOSED: ReadonlySet<EventKind> = new Set(["solve.call", "referee.call"]);
@@ -151,7 +150,6 @@ export function planOn(events: readonly LogEvent[], values: ViewFlags = {}): Pla
       unprepared: opening?.prompt == null && eventsOf(events, "task.proposed").length === 0,
       level: safeLevel(term("level", String(DEFAULT_LEVEL))),
       target: values.target === undefined ? undefined : Number(values.target),
-      pastStop: values["past-stop"],
       practice: Number(term("practice", DEFAULT_PRACTICE)),
     },
     opening,

@@ -367,7 +367,6 @@ describe("after a promotion", () => {
     const told = taskHistory(log.events, tasks);
     expect(told.promoted).toContain("g-9");
     expect(told.promoted).toContain("1/3 listed predate it");
-    expect(told.promoted).toContain("Starter confirmation pending");
     const afterStarter = [
       ...log.events,
       {
@@ -947,7 +946,6 @@ describe("a task the reference passed every attempt on", () => {
     }
     expect(promoTold.reviews).toBeNull();
     expect(promoTold.groups.flatMap((group) => group.lines).join("\n")).not.toContain("saturated");
-    expect(promoTold.promoted).toContain("challenging the new reference");
   });
 
   it("surfaces reference-harness flagged reasons to Examiner while hiding candidate-harness flags", () => {

@@ -23,7 +23,7 @@ Beyond `AGENTS.md` §1:
 - **Stricter threshold vs climb speed**: the default pairs two solves per arm at 0.05. Compare the rate of A/A steps with the nominal level across powered controls.
 - **Cost vs value**: compare USD/promotion on one meter (`promotion-tuner`); rising solve cost without validity gain is bloat.
 - **Supply vs latency**: harder Examiner drafts take longer and admit fewer tasks; read hours-to-comparison beside admitted count.
-- **Patience vs premature stop**: 6 eligible moves without gain stop a run; extra attempts add false-positive draws (treat `--past-stop` steps cautiously).
+- **Patience vs premature stop**: 6 eligible moves without gain stop a run; extra attempts add false-positive draws (treat steps after a raised `--patience` cautiously).
 - **Incremental promotion vs starter**: a single-family sweep from one session is weaker than multi-epoch wins; `starterReads` partitions by task provenance so overfitting to earlier draws shows up on fresh tasks.
 - **Objective vs unmeasured habits**: harnesses optimise only checked properties and declared objectives.
 - **Tuned query vs original prompt**: bound adapted queries in word count against the original prompt, not the prior revision.

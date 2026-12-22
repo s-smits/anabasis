@@ -17,7 +17,6 @@ import {
   short,
   stopRule,
 } from "#src/campaign/admission.ts";
-import { cohortSplitSummary, needsStarterCheck, starterReads } from "#src/campaign/climb.ts";
 import { executedTasks, startOf } from "#src/campaign/comparison.ts";
 import { boundedPause, draftOf, type Opening, pendingSignals } from "#src/campaign/opening.ts";
 import { CRASHES_IN_A_ROW, nextAction, practiceDue } from "#src/campaign/scheduler.ts";
@@ -71,7 +70,6 @@ import {
   prepared,
   promoteMade,
   readAgainst,
-  revertMade,
   type Seats,
   selectComparison,
   type Turn,
@@ -111,8 +109,7 @@ const failMove = (c: CampaignContext, b: Bench, move: string, error: unknown) =>
   c.failed = { move, why: errorMessage(error) };
   b.halt.abort();
 };
-const ENDING_MOVES: ReadonlySet<ScheduledAction["move"]> = new Set(["end", "promote", "revert"]);
-const isEndingMove = (m: ScheduledAction["move"]) => ENDING_MOVES.has(m);
+const isEndingMove = (m: ScheduledAction["move"]) => m === "end" || m === "promote";
 
 async function examEnded(c: CampaignContext, b: Bench): Promise<void> {
   const { examining } = c;
@@ -193,7 +190,7 @@ async function releaseSpentPractice(c: CampaignContext, b: Bench, id: string, si
 
 async function practiceWaitNotice(before: readonly LogEvent[], after: readonly LogEvent[], b: Bench) {
   const total = taskSets(after).released.length;
-  const rel = needsStarterCheck(after) ? 0 : total - taskSets(before).released.length;
+  const rel = total - taskSets(before).released.length;
   const updates = [
     practiceAdvice(after, "builder") && "Practice advice arrived while compare waited.",
     ...(endedSolves(practiceRan(after)).length > endedSolves(practiceRan(before)).length
@@ -261,12 +258,7 @@ async function startBackgroundExaminer(
 ) {
   if (!hasExaminerSeat(c) || c.examining != null || spent(c, b) || signal?.aborted === true) return null;
   const { turn, decided } = actionTurn(c);
-  if (
-    decided.move === "end" ||
-    boundedPause(turn.events, c.began) ||
-    (needsStarterCheck(turn.events) && decided.move === "compare" && decided.fresh === "starter")
-  )
-    return null;
+  if (decided.move === "end" || boundedPause(turn.events, c.began)) return null;
   const beforeCount = countLogLines(c.log);
   let pass = launchExamPass(
     c,
@@ -296,7 +288,7 @@ async function startBackgroundExaminer(
         const prev = pass.held;
         if (
           cur.decided.move !== "examine" ||
-          (!needsStarterCheck(ev) && pendingDecision(ev) === null) ||
+          pendingDecision(ev) === null ||
           boundedPause(ev, c.began) ||
           taskSets(ev).held.every((v) => prev.has(v))
         )
@@ -390,7 +382,7 @@ async function topUpForCompare(
   if (freshIncumbent(before) && pendingDecision(before) === null) {
     await examEnded(c, b);
     const ch = await probe();
-    if (ch === null || !("move" in ch.named) || ch.named.move.fresh === "starter") return;
+    if (ch === null || !("move" in ch.named)) return;
     const notice = await practiceWaitNotice(before, ch.turn.events, b);
     if (notice !== null) return notice;
     append(c.log, "build.checkpoint", {
@@ -449,11 +441,11 @@ function releaseStalledCheckpoint(c: CampaignContext, b: Bench, signal?: AbortSi
 }
 
 async function applyPendingPromotions(c: CampaignContext, b: Bench): Promise<string[]> {
-  const canSettle = (m: ScheduledAction): m is Extract<ScheduledAction, { move: "promote" | "revert" }> =>
-    (m.move === "promote" || m.move === "revert") && c.used < c.maxMoves;
+  const canSettle = (m: ScheduledAction): m is Extract<ScheduledAction, { move: "promote" }> =>
+    m.move === "promote" && c.used < c.maxMoves;
   const { decided } = actionTurn(c);
   if (!canSettle(decided)) return [];
-  if (decided.move === "promote" && c.opening.attended) {
+  if (c.opening.attended) {
     console.log(awaitsOperator(c.values.name ?? "", decided.harness));
     return [];
   }
@@ -461,13 +453,10 @@ async function applyPendingPromotions(c: CampaignContext, b: Bench): Promise<str
   const owed = actionTurn(c).decided;
   if (!canSettle(owed)) return [];
   c.used += 1;
-  if (owed.move === "revert") revertMade(c.log, owed);
-  else await promoteMade(c.log, owed);
+  await promoteMade(c.log, owed);
   await refreshCampaign(c, b);
   return [
-    owed.move === "revert"
-      ? `The starter comparison did not confirm the promoted reference, so the host reverted the campaign's reference to ${short(owed.harness)}. Your edits remain in harness/.`
-      : `Harness ${short(owed.harness)} read a step against the reference, and the host has made it the campaign's reference.`,
+    `Harness ${short(owed.harness)} read a step against the reference, and the host has made it the campaign's reference.`,
   ];
 }
 
@@ -481,8 +470,7 @@ function reviewPendingPractice(c: CampaignContext, b: Bench) {
     decided.move === "end" ||
     decided.move === "promote" ||
     boundedPause(events, c.began) ||
-    comparison?.reported == null ||
-    starterReads(events).some((e) => e.session === comparison.id)
+    comparison?.reported == null
   )
     return;
   const full = readCompact(c.log, null);
@@ -515,7 +503,6 @@ async function settleCompare(
   const ev = readCompact(c.log, COMPARE_SKIP);
   const step = campaignOf(ev).steps.findLast((e) => e.id === id);
   const tallied = isTalliedComparison(step);
-  const starterRead = starterReads(ev).find((e) => e.session === id);
   const { reference: ref, candidate: cand } = comparisonToolErrors(ev, id);
   const fmt = (e: number, n: number) =>
     n === 0 ? "0/0" : `${String(e)}/${String(n)} (${String(Math.round((100 * e) / n))}%)`;
@@ -530,7 +517,7 @@ async function settleCompare(
     await releasePendingPractice(c, `comparison ${id} reported`, b);
     if (tallied) practiceNote = await releaseSpentPractice(c, b, id, signal);
     await refreshCampaign(c, b);
-    if (tallied && starterRead === undefined) reviewPendingPractice(c, b);
+    if (tallied) reviewPendingPractice(c, b);
     if (actionTurn(c).decided.move === "examine") examNote = await startBackgroundExaminer(c, b, signal);
   }
   const started = startOf(ev, id);
@@ -547,7 +534,6 @@ async function settleCompare(
           comparisonProgramUsageMap(ev, [{ id, fresh: digest }], c.campaign.states).get(id) ?? null,
         ]),
     !tallied && "The comparison has no tally yet.",
-    starterRead !== undefined && `Starter split (aggregate): ${cohortSplitSummary(starterRead)}.`,
     errs,
     note || null,
     ...promoted,
@@ -722,8 +708,7 @@ export function formatCampaignStatus(
   const pool = poolOf(ev);
   const tallies = formatComparisonHistory(campaignOf(ev).steps);
   const fresh = freshIncumbent(ev);
-  const starterOwed = needsStarterCheck(ev);
-  const assess = !fresh && writing === undefined && !starterOwed;
+  const assess = !fresh && writing === undefined;
   const headroom = assess ? headroomStatus(ev) : "open";
   const draft = draftOf(ev);
   const deliv =
@@ -743,8 +728,6 @@ export function formatCampaignStatus(
   const { count } = crashedRun(ev);
   return [
     `Campaign facts: ${plural(pool.held, "held-out task")}, ${plural(pool.released, "practice task")}.`,
-    starterOwed &&
-      "Promoted reference awaits its starter comparison on post-promotion tasks (run first by the next compare). New practice releases wait for this check.",
     assess && isUnderpoweredPool(pool.frontier.length, wanted.target)
       ? `Scorable frontier pool is thin (${plural(pool.frontier.length, "task")}); Examiner tops it up automatically.`
       : headroom !== "open" &&

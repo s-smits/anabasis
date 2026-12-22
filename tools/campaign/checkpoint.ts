@@ -30,7 +30,6 @@ export async function checkpointCommand(args: readonly string[], seated: Seated 
       defects: Number(values.defects),
       reviewer,
       predict: values.predict,
-      pastStop: values["past-stop"],
       seated,
     });
   });

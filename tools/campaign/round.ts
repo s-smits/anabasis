@@ -4,7 +4,6 @@ import { servedByClaude } from "#src/agent/backends/claude.ts";
 import { admitComparison, admitSession, comparisonsOf, Refused, stopRule } from "#src/campaign/admission.ts";
 import { fixedIn, judgeWeightsFor, predicted, type Report } from "#src/campaign/comparison.ts";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
-import { starterTarget } from "#src/campaign/climb.ts";
 import { checkpoint, type CheckpointRequest, refuseTerms, scoredSet } from "#src/campaign/round.ts";
 import { build, type BuildRequest, type Practised, sessionOnce } from "#src/builder/session.ts";
 import { publicView } from "#src/solver/prompt.ts";
@@ -87,7 +86,6 @@ export const COMPARISON_OPTIONS = {
   cap: { type: "string" },
   reserve: { type: "string", default: "3" },
   predict: { type: "string" },
-  "past-stop": { type: "string" },
 } as const;
 
 export const SESSION_OPTIONS = {
@@ -101,7 +99,6 @@ export const SESSION_OPTIONS = {
   "reviewer-effort": COMPARISON_OPTIONS["reviewer-effort"],
   cap: COMPARISON_OPTIONS.cap,
   reserve: COMPARISON_OPTIONS.reserve,
-  "past-stop": COMPARISON_OPTIONS["past-stop"],
   "practice-solves": { type: "string", default: "24" },
   minutes: { type: "string", default: "1440" },
   turns: { type: "string", default: "300" },
@@ -209,7 +206,6 @@ export async function runCheckpoint(input: {
   readonly defects: number;
   readonly reviewer: AgentConfig | null;
   readonly predict?: string | undefined;
-  readonly pastStop?: string | undefined;
   readonly seated?: Seated;
   readonly kill?: AbortSignal | undefined;
   readonly admitted?: (() => void) | undefined;
@@ -232,19 +228,13 @@ export async function runCheckpoint(input: {
   }
   const starterKept = await starter(campaign);
   const trace = read(campaign.log, TRACE_KINDS);
-  const judged = hasJudge(campaign.contract.objective);
   const isStarterRead = candidate.digest === starterKept.digest;
-  const effectiveTarget =
-    isStarterRead && old.digest === referenceOf(trace)
-      ? starterTarget(trace, input.level, setting.target, judged)
-      : setting.target;
   const fixed = fixedIn(trace, id);
   const freshOnly = freshIncumbent(trace);
-  const tasks =
-    fixed?.tasks ?? scoredSet(trace, effectiveTarget, publicContractHash(campaign.contract)).tasks;
+  const tasks = fixed?.tasks ?? scoredSet(trace, setting.target, publicContractHash(campaign.contract)).tasks;
   if (fixed === null && freshOnly) {
     const pending = pendingDecision(trace);
-    const minDraw = poweredFloor(input.level, effectiveTarget);
+    const minDraw = poweredFloor(input.level, setting.target);
     if (comparisonsOf(trace).some((row) => row.report === null))
       throw new Refused("Resume the registered comparison first.");
     const sameRef = old.digest === (referenceOf(trace) ?? starterKept.digest);
@@ -302,12 +292,11 @@ export async function runCheckpoint(input: {
   const notes = admitComparison(campaign.log, {
     id,
     wanted: {
-      target: effectiveTarget,
+      target: setting.target,
       solves: setting.solves,
       level: input.level,
       builds: false,
       cap: cap ?? null,
-      pastStop: trimmed(input.pastStop),
       judged: request.judge !== undefined,
     },
     seats: seats.paid ? "paid" : "scripted",
@@ -350,7 +339,6 @@ export async function runSession(input: {
   readonly minutes: number;
   readonly turns: number;
   readonly practiceSolves: number;
-  readonly pastStop?: string | undefined;
   readonly seated?: Seated;
   readonly campaignTools?: BuildRequest["campaign"] | undefined;
 }) {
@@ -402,7 +390,7 @@ export async function runSession(input: {
   };
   for (const note of admitSession(campaign.log, {
     id: session,
-    wanted: { cap: cap ?? null, pastStop: trimmed(input.pastStop), practiceSolves: input.practiceSolves },
+    wanted: { cap: cap ?? null, practiceSolves: input.practiceSolves },
     seats: seats.paid ? "paid" : "scripted",
   })) {
     console.log(`· ${note}`);

@@ -79,6 +79,18 @@ test("readingOf parses the live block and frameOf draws every host state", () =>
   expect(frame).toContain(" 50%  (2.00)");
   expect(frame).toContain("waiting              connecting…");
   expect(frame).toContain("gone                 UNREACHABLE");
+  expect(frame).not.toContain("★");
+  const scene = (second: number) =>
+    plain(frameOf([], 5, new Date(2026, 11, 24, 12, 0, second)))
+      .split("\n")
+      .slice(1, 5);
+  const still = scene(0).join("\n").replaceAll("·", " ");
+  expect(still).toMatch(/Merry Christmas.*\n.*🇳🇱 Vrolijk kerstfeest.*\n.*God jul.*\n.*Gleðileg jól/u);
+  const flakes = scene(0)
+    .slice(0, 3)
+    .flatMap((row, y) => [...row.matchAll(/·/gu)].map(({ index }) => scene(1)[y + 1]?.[index]));
+  expect(flakes.length).toBeGreaterThan(5);
+  expect(flakes).not.toContain(" ");
 });
 
 test("loadwatch prints one-shot placement, short window, JSON output, and rejects invalid arguments", async () => {

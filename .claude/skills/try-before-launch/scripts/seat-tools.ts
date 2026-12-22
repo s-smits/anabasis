@@ -307,7 +307,7 @@ function builderHomeSnapshot(
         ]),
     `shared/resources.json: ${plural(resources.length, "resource")}${resources.length > 0 ? ` (${resources.map(({ name }) => name).join(", ")})` : ""}`,
     `kept/: ${kept.length === 0 ? "(empty)" : kept.join(", ")}`,
-    "standing home files: HARNESS.md, opening.md, shared/contract.json (MEMORY.md does not exist until written; prior notes appear in === OPENING)",
+    "standing home files: HARNESS.md, opening.md, shared/contract.json",
     `shared/practice/: ${plural(tasks.length, "released task")}`,
     ...tasks.slice(0, 8).flatMap(({ task }, idx) => {
       const { files, json } = practiceDocument(task);
@@ -458,7 +458,6 @@ async function composeBuilder(input: {
     parent: parent.dir,
     reference: reference.dir,
     states: campaign.states,
-    memory: campaign.memory,
     tasks: taskSets(events).released.map((version) => ({ version, task: packageOf(version) })),
     contract: campaign.contract,
     resources: campaign.resources,

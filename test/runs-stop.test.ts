@@ -1,16 +1,9 @@
-import { keepCutNotes, MEMORY_FILE, sessionDirs } from "../src/sandbox/policy.ts";
+import { sessionDirs } from "../src/sandbox/policy.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { endedOf } from "../src/kernel/reports.ts";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "../src/meta/filesystem.ts";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, capturedSpawn } from "../src/meta/process.ts";
 import { basename, dirname, join } from "../src/meta/path.ts";
@@ -72,7 +65,7 @@ describe("a stop", () => {
     expect(left({ path: copy, seed: true })).toEqual(["solve-build-sim-r1-b-2", "solve-s-3"]);
   });
 
-  it("stop previews both live writers and saves both cut notes before releasing their roots", async () => {
+  it("stop previews both live writers, then ends them and releases their roots", async () => {
     const made = fakeHosts();
     const runs = ["one", "two"].map((suffix) => {
       const name = `cut-${crypto.randomUUID()}-${suffix}`;
@@ -89,7 +82,6 @@ describe("a stop", () => {
         append(path, "build.checkpoint", { session: "b-2", harness: "h2" });
         append(path, "build.started", { session: "b-1" });
         mkdirSync(cut.home, { recursive: true });
-        writeFileSync(join(cut.home, MEMORY_FILE), name);
         const child = capturedSpawn(["sleep", "60"], { cwd: made.main, detached: true });
         children.push(child);
         return { name, path, cut, child, pid: String(child.pid), before: read(path) };
@@ -114,12 +106,11 @@ describe("a stop", () => {
         expect(preview.out).toContain(`pid ${pid}`);
         expect(child.exitCode).toBeNull();
         expect(read(path)).toEqual(before);
-        expect(existsSync(join(cut.home, MEMORY_FILE))).toBe(true);
-        expect(existsSync(join(dirname(path), "memory"))).toBe(false);
+        expect(existsSync(cut.home)).toBe(true);
       }
       const stopped = await stop("--yes");
       expect({ code: stopped.code, err: stopped.err }).toEqual({ code: 0, err: "" });
-      for (const { name, path, cut } of runs) {
+      for (const { path, cut } of runs) {
         const events = read(path);
         expect(endedOf(events)).toEqual({ ending: "stop", why: "runs stop" });
         expect(events.at(-1)?.data).toMatchObject({ reference: "h1", latest: "h2" });
@@ -128,8 +119,6 @@ describe("a stop", () => {
           ending: "stop",
         });
         expect(existsSync(cut.root)).toBe(false);
-        keepCutNotes(path, "b-1");
-        expect(readFileSync(join(dirname(path), "memory", "b-1", MEMORY_FILE), "utf8")).toContain(name);
       }
     } finally {
       for (const child of children) child.kill();

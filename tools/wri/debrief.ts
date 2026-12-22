@@ -184,12 +184,9 @@ function discoverSeatTarget(
         : [
             ["comparison.reported", "harness.promoted", "harness.reverted", "campaign.ended"],
             ["build.started", "build.checkpoint", "build.finished"],
-            [
-              [join("memory", sid), "MEMORY.md"] as const,
-              ...(latestHarness === null
-                ? []
-                : [[join("states", latestHarness), join("agent", "BUILT_AGENTS.md")] as const]),
-            ],
+            latestHarness === null
+              ? []
+              : [[join("states", latestHarness), join("agent", "BUILT_AGENTS.md")] as const],
           ];
   return {
     role,

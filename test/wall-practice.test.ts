@@ -1123,7 +1123,6 @@ it("keeps the Builder route and patience fixed across 448 placements of a single
     unprepared: false,
     practice: null,
     wanted: { target: 8, solves: 4, level: 0.02, judged: true },
-    pastStop: null,
     prompted: false,
     admits: [],
     left: null,

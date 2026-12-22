@@ -108,7 +108,7 @@ describe("going on with a campaign", () => {
     }
   });
 
-  it("holds a pause after a report from a promotion until its starter comparison has tallied", () => {
+  it("holds a pause after a report until the step it read is promoted", () => {
     const report = (session: string, fresh: string, data: JsonObject) => [
       event("comparison.started", { session, starter: "s" }),
       event("comparison.reported", { session, old: "h", fresh, ...data }),
@@ -119,46 +119,27 @@ describe("going on with a campaign", () => {
       event("comparison.reported", { session: "g-1", old: "s", fresh: "h", reading: "step" }),
       event("harness.promoted", { harness: "h" }),
     ];
-    const starter = report("g-3", "s", {
-      reading: "no-step",
-      level: 0.05,
-      scored: { differences: [-1, -1, -1, -1, -1] },
-    });
-    const unconfirmed = report("g-3", "s", {
-      reading: "no-step",
-      level: 0.05,
-      scored: { differences: [-1, 0] },
-    });
     const own = report("g-2", "c", { reading: "no-step", scored: { differences: [1] } });
     const newer = [...report("g-4", "c", { reading: "step" }), event("harness.promoted", { harness: "c" })];
     for (const [events, after, base, rests] of [
       [promoted.slice(0, -1), "reported", 0, false],
-      [promoted, "reported", 0, false],
+      [promoted, "reported", 0, true],
       [promoted, "promoted", 0, true],
       [promoted, "reported|promoted", 0, true],
-      [[...promoted, ...own], "reported", 0, false],
-      [[...promoted, ...report("g-2", "s", { reading: "not-scored" })], "reported", 0, false],
-      [[...promoted, ...unconfirmed], "reported", 0, false],
-      [
-        [...promoted, ...unconfirmed, event("harness.reverted", { harness: "s", from: "h" })],
-        "reported",
-        0,
-        true,
-      ],
-      [[...promoted, ...starter], "reported", 0, true],
-      [[...promoted, ...starter], "reported", 2, false],
-      [[...promoted, ...starter, ...newer], "reported", 0, false],
+      [[...promoted, ...own], "reported", 0, true],
+      [[...promoted, ...own], "reported", 2, false],
+      [[...promoted, ...newer.slice(0, -1)], "reported", 0, false],
+      [[...promoted, ...newer], "reported", 0, true],
     ] satisfies [LogEvent[], string, number, boolean][]) {
       expect(restsAfter(events, after, base)).toBe(rests);
     }
-    const read = (held: string[]) => held.map((hold) => hold.includes("a starter comparison"));
-    expect(read(heldBy(promoted, "reported", 1))).toEqual([false, true]);
-    expect(read(heldBy(promoted, "promoted", 1))).toEqual([false]);
-    expect(heldBy([...promoted, ...starter], "reported", 2)).toEqual([
-      "one more comparison.reported, past 2",
+    expect(heldBy(promoted, "promoted", 1)).toEqual(["one more harness.promoted, past 1"]);
+    expect(heldBy(promoted.slice(0, -1), "reported", 1)).toEqual([
+      "one more comparison.reported, past 1",
+      "the promotion of a reported step",
     ]);
     const open = [...promoted, event("comparison.started", { session: "g-2", starter: "s" })];
-    expect(heldBy(open, "reported", 1)).toHaveLength(3);
+    expect(heldBy(open, "reported", 1)).toHaveLength(2);
   });
 
   it("refuses a word it does not know, alone or among joined ones", async () => {

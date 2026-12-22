@@ -111,7 +111,7 @@ Label: `harness`.
 Importance: 0.75.
 Marks: `standing`.
 
-The same Solver works under the reference harness and the candidate Built Harness. The Builder revises the candidate. A later starter check tests the promoted reference against the starter.
+The same Solver works under the reference harness and the candidate Built Harness. The Builder revises the candidate. In older logs a later starter check tests the promoted reference against the starter.
 
 Before opening the harness, infer recurring work from the public commission and a stated sample of solves across families. Include successes, failures and ties. Which operations could a reusable tool perform from public inputs, and where must the Solver exercise judgement? Count feasible capabilities, with assumptions about demand. After inspecting `versions.txt` and the diffs, give full and partial coverage separately, or `unmeasured` if the denominator is speculative. Prioritise omissions that cost repeated work or affected answers.
 

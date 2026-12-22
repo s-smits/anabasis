@@ -38,7 +38,6 @@ describe("what a campaign runs by", () => {
       unprepared: false,
       practice: null,
       wanted: { target: 20, level: 0.1, solves: 2 },
-      pastStop: null,
       left: { dollars: 360, reserve: 10 },
       prompted: false,
       admits: [],

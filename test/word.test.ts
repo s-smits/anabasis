@@ -9,10 +9,10 @@ import {
   paused,
   pausePointReached,
   pauseWaitMs,
-  pendingAfterReport,
   pendingSignals,
   reachedPausesSince,
   SIGNAL_KINDS,
+  stepAwaitsPromotion,
 } from "../src/campaign/opening.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
@@ -73,7 +73,7 @@ describe("an operator's word", () => {
     expect(paused([event("campaign.opened", {}), word({ word: "stop" })], 0, START, minutes)).toBe(false);
   });
 
-  it("activates an armed boundary pause only after its report and starter confirmation land, holding 9s later without deadlocking", () => {
+  it("activates an armed boundary pause only after its report lands, holding 9s later without deadlocking", () => {
     const minutes = 30 * 60;
     const armed = [
       event("campaign.opened", {}),
@@ -84,28 +84,10 @@ describe("an operator's word", () => {
     ];
     expect(reachedPausesSince(armed, 0)[0]).toBeUndefined();
     expect(paused(armed, 0, START + 2000, minutes)).toBe(false);
-    const unread = [
+    const reached = [
       ...armed,
       event("comparison.started", { session: "g-2", starter: "s" }, 5000),
-      event("comparison.reported", { session: "g-2", old: "h1", fresh: "h2", reading: "no-step" }, 6000),
-    ];
-    expect(reachedPausesSince(unread, 0)[0]).toBeUndefined();
-    expect(paused(unread, 0, START + 7000, minutes)).toBe(false);
-    const reached = [
-      ...unread,
-      event("comparison.started", { session: "g-3", starter: "s" }, 8000),
-      event(
-        "comparison.reported",
-        {
-          session: "g-3",
-          old: "h1",
-          fresh: "s",
-          reading: "no-step",
-          level: 0.05,
-          scored: { differences: [-1, -1, -1, -1, -1] },
-        },
-        10_000,
-      ),
+      event("comparison.reported", { session: "g-2", old: "h1", fresh: "h2", reading: "no-step" }, 10_000),
     ];
     expect(reachedPausesSince(reached, 0)[0]?.event.data.after).toBe("reported");
     expect(paused(reached, 0, START + 19_000, minutes)).toBe(true);
@@ -113,7 +95,7 @@ describe("an operator's word", () => {
     expect(paused(reached, 0, START + 10_000 + PAUSE_STOP_WINDOW_MS, minutes)).toBe(false);
   });
 
-  it("holds across unpromoted steps, latches pre-promotion arming onto starter confirmation, and keeps reached pauses intact across self-stop teardown", () => {
+  it("holds across unpromoted steps, latches pre-promotion arming onto the promotion, and keeps reached pauses intact across self-stop teardown", () => {
     const minutes = 30 * 60;
     const preArmed = [
       event("campaign.opened", {}, 0),
@@ -121,7 +103,7 @@ describe("an operator's word", () => {
       event("comparison.started", { session: "g-1", starter: "s" }, 2000),
       event("comparison.reported", { session: "g-1", old: "s", fresh: "h1", reading: "step" }, 300_000),
     ];
-    expect(pendingAfterReport(preArmed)).toEqual(["the promotion of a reported step"]);
+    expect(stepAwaitsPromotion(preArmed)).toBe(true);
     expect(pausePointReached(preArmed, "reported", 0)).toBe(false);
     expect(paused(preArmed, 0, START + 301_000, minutes)).toBe(false);
     expect(
@@ -139,32 +121,16 @@ describe("an operator's word", () => {
       ),
     ).toBe(false);
 
-    const confirmed = [
-      ...preArmed,
-      event("harness.promoted", { harness: "h1" }, 301_000),
-      event("comparison.started", { session: "g-2", starter: "s" }, 400_000),
-      event(
-        "comparison.reported",
-        {
-          session: "g-2",
-          old: "h1",
-          fresh: "s",
-          reading: "no-step",
-          level: 0.05,
-          scored: { differences: [-1, -1, -1, -1, -1] },
-        },
-        1_500_000,
-      ),
-    ];
-    expect(pendingAfterReport(confirmed)).toEqual([]);
-    expect(pausePointReached(confirmed, "reported", 0)).toBe(true);
-    expect(paused(confirmed, 0, START + 1_510_000, minutes)).toBe(true);
-    expect(paused(confirmed, 0, START + 1_500_000 + PAUSE_STOP_WINDOW_MS - 1, minutes)).toBe(true);
-    expect(paused(confirmed, 0, START + 1_500_000 + PAUSE_STOP_WINDOW_MS, minutes)).toBe(false);
-    expect(reachedPausesSince(confirmed, 0)[0]?.event.data.after).toBe("reported");
+    const promoted = [...preArmed, event("harness.promoted", { harness: "h1" }, 1_500_000)];
+    expect(stepAwaitsPromotion(promoted)).toBe(false);
+    expect(pausePointReached(promoted, "reported", 0)).toBe(true);
+    expect(paused(promoted, 0, START + 1_510_000, minutes)).toBe(true);
+    expect(paused(promoted, 0, START + 1_500_000 + PAUSE_STOP_WINDOW_MS - 1, minutes)).toBe(true);
+    expect(paused(promoted, 0, START + 1_500_000 + PAUSE_STOP_WINDOW_MS, minutes)).toBe(false);
+    expect(reachedPausesSince(promoted, 0)[0]?.event.data.after).toBe("reported");
 
     const halted = [
-      ...confirmed,
+      ...promoted,
       event("build.call", { session: "b-2" }, 1_500_000 + PAUSE_STOP_WINDOW_MS + 500),
       event("build.finished", { session: "b-2", ended: "stopped" }, 1_500_000 + PAUSE_STOP_WINDOW_MS + 1000),
     ];
@@ -175,7 +141,7 @@ describe("an operator's word", () => {
     expect(reachedPausesSince(halted, 0)[0]?.event.data.after).toBe("reported");
   });
 
-  it("triggers ablationPause at 2 confirmed net promotions or 4 settled comparisons, waits for starter confirmation, and yields once on resume", () => {
+  it("triggers ablationPause at 2 net promotions or 4 settled comparisons, and yields once on resume", () => {
     const minutes = 30 * 60;
     const comp = (n: number, reading: string, old = "s", fresh = `h${String(n)}`, scored?: JsonObject) => [
       event("comparison.started", { session: `g-${String(n)}`, starter: "s" }, n * 1000),
@@ -192,7 +158,6 @@ describe("an operator's word", () => {
       ),
     ];
     const confirmed = { differences: [-1, -1, -1, -1, -1] };
-    const failed = { differences: [0, 0, 0, 0, 0] };
 
     const threeNoStep = [
       event("campaign.opened", {}),
@@ -208,21 +173,16 @@ describe("an operator's word", () => {
     const fourUnpromoted = [...threeNoStep, ...comp(4, "step")];
     expect(ablationPause(fourUnpromoted)).toBeNull();
 
-    const twoPromosUnread = [
+    const twoPromos = [
       event("campaign.opened", {}),
       ...comp(1, "step", "s", "h1"),
       event("harness.promoted", { harness: "h1" }, 1600),
-      ...comp(2, "no-step", "h1", "s", confirmed),
-      ...comp(3, "step", "h1", "h2"),
-      event("harness.promoted", { harness: "h2" }, 3600),
+      ...comp(2, "step", "h1", "h2"),
     ];
-    expect(ablationPause(twoPromosUnread)).toBeNull();
-
-    const twoPromosConfirmed = [...twoPromosUnread, ...comp(4, "no-step", "h2", "s", confirmed)];
-    expect(ablationPause(twoPromosConfirmed)).toBe("--ablation (2 promotions in 4 comparisons)");
-
-    const twoPromosRevertedPending = [...twoPromosUnread, ...comp(4, "no-step", "h2", "s", failed)];
-    expect(ablationPause(twoPromosRevertedPending)).toBeNull();
+    expect(ablationPause(twoPromos)).toBeNull();
+    expect(ablationPause([...twoPromos, event("harness.promoted", { harness: "h2" }, 2600)])).toBe(
+      "--ablation (2 promotions in 2 comparisons)",
+    );
 
     const oneNetAfterRevert = [
       event("campaign.opened", {}),

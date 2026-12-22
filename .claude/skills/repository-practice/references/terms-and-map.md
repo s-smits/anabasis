@@ -11,7 +11,7 @@ Expands `AGENTS.md` §14 (held-out task, practice task, valid answer, reference 
 | Control / Known valid answer | Ground-truth validation answer (minimal valid answer is one per task) / any logged valid answer incl. `task.feasible` |
 | Rejection / Task admission | Failed check(s): `solver-fail` vs `check-defect` / host gate decision (`task.gate`) |
 | Embedded A/A control / Replicate variance | Reference harness vs itself across time-mirrored halves (empirical Type I false-positive check; persisted under JSON key `noise`) / disagreement across repeat solves of the same harness on one task (`flips`, replicate spread) |
-| Starter read / Programs ablation | Starter vs reference harness on new tasks (`needsStarterCheck`) / Starter + candidate programs (`programs-of:<digest>`) |
+| Starter read / Programs ablation | Starter vs reference harness on new tasks, in older logs only (`starterReads`) / Starter + candidate programs (`programs-of:<digest>`) |
 | Answer probe / OS sandbox | Auditor check replay on perturbed answer (`src/audit/`; logs retain historical `referee.*` event kinds for archive compatibility) / OS sandbox (`src/sandbox/`) & startup `probeSandbox` |
 | Deadline / Patience | Wall-clock timeout (`wallSeconds`) / improvement (`stopRule`) & supply (`roomless`) patience |
 | Hand label | Human label: rejection (`solver-fail` / `check-defect` / `unclear`) or pass (`sound`/`wrong`/`unclear`) |

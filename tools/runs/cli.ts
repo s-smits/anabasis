@@ -98,7 +98,7 @@ const GROUPS: Record<string, Record<string, Verb>> = {
     view: v(
       (a) => viewMod().then((m) => m.view(a)),
       "one campaign as its log reads, and the move the table names next",
-      'bun run runs view <name> [--level N] [--target N] [--practice N] [--past-stop "<why>"]',
+      "bun run runs view <name> [--level N] [--target N] [--practice N]",
     ),
     source: v(
       (a) => viewMod().then((m) => m.source(a)),

@@ -4,7 +4,6 @@ import { nextAction } from "../src/campaign/scheduler.ts";
 import { crashedRun, short } from "../src/campaign/admission.ts";
 import { isAblationPaused, pendingSignals } from "../src/campaign/opening.ts";
 import { examine } from "../src/examiner/session.ts";
-import { openHarness } from "../src/harness/programs.ts";
 import { append, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
 import { practiceAdvice } from "../src/audit/draft-audit.ts";
 import { pendingDecision, poolOf } from "../src/kernel/reports.ts";
@@ -135,40 +134,8 @@ const positions = (name: string) => {
   return (kind: string) => kinds.indexOf(kind);
 };
 
-function winning(graded = GRADED) {
-  return scriptedSeats({ held: { old: "none", fresh: "pass" }, starter: "none" }, graded, []);
-}
-
-function confirming(graded = GRADED_MANY, strayed: string[] = []): Seated {
-  const candidate = scriptedSeats({ held: { old: "none", fresh: "pass" }, starter: "none" }, graded, strayed);
-  const starterBeat = scriptedSeats(
-    { held: { old: "pass", fresh: "none" }, starter: "none" },
-    graded,
-    strayed,
-  );
-  return (campaign, given) => {
-    const base = candidate(campaign, given);
-    const beat = starterBeat(campaign, given);
-    const kept = new Map<string, string>();
-    return {
-      ...base,
-      solve: async (task, harness, kill, comparison) => {
-        const started = read(campaign.log).findLast(
-          ({ kind, data }) => kind === COMPARED && data.session === comparison,
-        )?.data;
-        const isStarterRead =
-          isString(started?.starter) && started.fresh === started.starter && started.old !== started.starter;
-        if (!isStarterRead || comparison === undefined) {
-          return await base.solve(task, harness, kill, comparison);
-        }
-        const skipped = kept.get(comparison) ?? task.taskId;
-        kept.set(comparison, skipped);
-        return task.taskId === skipped
-          ? await base.solve(task, harness, kill, comparison)
-          : await beat.solve(task, harness, kill, comparison);
-      },
-    };
-  };
+function winning(graded = GRADED, strayed: string[] = []) {
+  return scriptedSeats({ held: { old: "none", fresh: "pass" }, starter: "none" }, graded, strayed);
 }
 
 const of = (name: string, kind: string, first = false): JsonObject[] => {
@@ -263,31 +230,6 @@ describe.concurrent("the host's practice release", () => {
     expect(moveOf(toPromote)).toBe("promote");
     expect(await releasePendingPractice(toPromote, "before promote")).toBe(false);
     expect([released(toPromote), toPromote.used]).toEqual([2, 0]);
-
-    const toRevert = await owing(`${STEM}-release-revert`);
-    const baseStarter =
-      read(toRevert.log).find(({ kind }) => kind === COMPARED)?.data.starter ??
-      read(toRevert.log).find(({ kind }) => kind === OPENED)?.data.starter ??
-      "s";
-    append(toRevert.log, "harness.promoted", { harness: "h1", from: baseStarter });
-    append(toRevert.log, "comparison.started", {
-      session: "g-r",
-      old: "h1",
-      fresh: baseStarter,
-      starter: baseStarter,
-    });
-    append(toRevert.log, "comparison.reported", {
-      session: "g-r",
-      old: "h1",
-      fresh: baseStarter,
-      starter: baseStarter,
-      reading: "no-step",
-      versions: ["v-1"],
-      scored: { "v-1": 0 },
-    });
-    expect(moveOf(toRevert)).toBe("revert");
-    expect(await releasePendingPractice(toRevert, "before revert")).toBe(false);
-    expect([released(toRevert), toRevert.used]).toEqual([2, 0]);
 
     const toEnd = await owing(`${STEM}-release-end`);
     append(toEnd.log, "campaign.word", { word: "stop", why: "done" });
@@ -1027,8 +969,8 @@ describe.concurrent("live Builder and Examiner coordination", () => {
   });
 });
 
-describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall", () => {
-  const passing = () => confirming(GRADED_MANY);
+describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
+  const passing = () => winning(GRADED_MANY);
 
   it("lets the Examiner choose practice and promotes B then C only on new incumbent draws", async () => {
     const name = `${STEM}-incumbent`;
@@ -1129,7 +1071,6 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
       unprepared: false,
       practice: 1,
       wanted: { target: 12, level: 0.05, solves: 2 },
-      pastStop: null,
       prompted: true,
       admits: ["check-product"],
       left: null,
@@ -1374,32 +1315,30 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
     expect(said(stalled.name, "compare").join("\n")).toContain("9 tasks ready, need at least 15");
   });
 
-  it("climbs A->B->C in one conversation: wakes resting Examiner, waits before starter read, refreshes kept/, and runs candidate next", async () => {
+  it("climbs A->B->C in one conversation: refreshes kept/ and compares the next candidate without a starter read", async () => {
     const name = `${STEM}-climb-full`;
-    const starterWait = Promise.withResolvers<void>();
-    const candidateWait = Promise.withResolvers<void>();
-    const waits = [starterWait, candidateWait];
+    const examWait = Promise.withResolvers<void>();
     const strayed: string[] = [];
     let conversations = 0;
     let transcript = "";
-    const candidate = confirming(GRADED_MANY, strayed);
+    const candidate = winning(GRADED_MANY, strayed);
     const builder = scripted([
       CHANGE_GUIDE,
       ...COMPARE_UNTRIED,
       ["bash", { command: 'ls "$HOME/kept"' }],
       CHANGE_AGAIN,
-      ["compare", {}],
       {
         wait: async (context) => {
           transcript = capturedJsonStringify(context.messages);
           return ["compare", {}];
         },
       },
+      ["compare", {}],
       FINISH_IDLE,
       FINISH_IDLE,
     ]);
     const seats: Seats = {
-      onExamWait: () => waits.shift()?.resolve(),
+      onExamWait: () => examWait.resolve(),
       seated: (campaign, given) => ({
         ...candidate(campaign, given),
         builder: { ...builder, models: () => withFirstTurnCompaction(builder.models()) },
@@ -1412,17 +1351,8 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
             ...scripted([
               {
                 wait: async () => {
-                  await starterWait.promise;
-                  return proposing(1, 19);
-                },
-              },
-              FINISH_IDLE,
-              proposing(20, 20),
-              FINISH_IDLE,
-              {
-                wait: async () => {
-                  await candidateWait.promise;
-                  return proposing(20, 40);
+                  await examWait.promise;
+                  return proposing(20, 20);
                 },
               },
               FINISH_IDLE,
@@ -1440,23 +1370,15 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
     expect(ending).toMatchObject({ move: "end", ending: "operator", code: "stop" });
     expect(conversations).toBe(1);
     expect(
-      of(name, EXAM_STARTED)
-        .slice(0, 3)
-        .map(({ session, conversation }) => [session, conversation ?? null]),
-    ).toEqual([
-      ["x-1", null],
-      ["x-2", "x-1"],
-      ["x-3", "x-1"],
-    ]);
+      of(name, EXAM_STARTED).map(({ session, conversation }) => [session, conversation ?? null]),
+    ).toEqual([["x-1", null]]);
     expect(of(name, "build.compacted")).toMatchObject([{ session: "b-1" }]);
     expect(transcript).toContain("Context compacted. Opening record and limits for this ask:");
     expect(transcript).toContain("A live Builder change.");
     expect(transcript).toContain("and the host has made it the campaign's reference");
-    expect(transcript).toContain("The table's comparison of the starter ran first");
     expect(transcript).toContain("A second live change.");
-    const [first, starterComparison, second] = of(name, REPORTED);
+    const [first, second] = of(name, REPORTED);
     expect(first).toMatchObject({ reading: "step", scored: { wins: 5, losses: 0, ties: 0 } });
-    expect(starterComparison).toMatchObject({ old: first?.fresh, fresh: first?.old });
     expect(second).toMatchObject({
       old: first?.fresh,
       reading: "step",
@@ -1468,15 +1390,13 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
     ]);
     expect(of(name, "build.started")).toHaveLength(1);
     const compares = of(name, MOVED).filter(({ move }) => move === "compare");
-    expect(compares.map(({ code }) => code)).toEqual(["led", "unread", "led"]);
-    expect(compares[2]?.why).toBe("the Builder's own move in its campaign conversation");
-    const [promotedBy, starterRead, secondRead] = said(name, "compare");
+    expect(compares.map(({ code }) => code)).toEqual(["led", "led"]);
+    expect(compares[1]?.why).toBe("the Builder's own move in its campaign conversation");
+    const [promotedBy] = said(name, "compare");
     expect(promotedBy).toContain("and the host has made it the campaign's reference");
     expect(promotedBy?.split(" (significant).")).toHaveLength(2);
     expect(promotedBy).toContain("1 comparison with a tally; the last:\n- Candidate ");
     expect(promotedBy).not.toContain("The comparison has no tally yet.");
-    expect(starterRead).toContain("The table's comparison of the starter ran first");
-    expect(secondRead).not.toContain("The table's comparison of the starter ran first");
     const events = logOf(name);
     const promotedAt = events.findIndex(({ kind }) => kind === "harness.promoted");
     const written = events.findIndex(({ kind }, at) => at > promotedAt && kind === EXAMINED);
@@ -1491,112 +1411,7 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
     expect(of(name, CALLED).filter(({ tool }) => tool === "steer")).toEqual([]);
   });
 
-  it("auto-chains short post-promotion Examiner batches and steers Builder only when unawaited", async () => {
-    const name = `${STEM}-autochain-steer`;
-    const seats: Seats = {
-      seated: builderScript(passing(), [
-        CHANGE_GUIDE,
-        ...COMPARE_UNTRIED,
-        {
-          wait: async () => {
-            for (
-              let i = 0;
-              i < 400 && of(name, CALLED).filter(({ tool }) => tool === "steer").length === 0;
-              i += 1
-            ) {
-              await Bun.sleep(15);
-            }
-            return ["compare", {}];
-          },
-        },
-        FINISH_IDLE,
-        FINISH_IDLE,
-      ]),
-      examine: (request, wall) =>
-        examine(
-          {
-            ...request,
-            ...scripted([proposing(2, 0), FINISH_IDLE, proposing(3, 2), FINISH_IDLE]),
-            rest: request.rest,
-          },
-          wall,
-        ),
-    };
-    await harnessBuilder([...(await prepared(name, MANY)), ...FLAGS, "--moves", "5"], seats);
-    expect(of(name, EXAM_STARTED).map(({ session }) => session)).toEqual(["x-1", "x-2"]);
-    expect(of(name, CALLED).filter(({ tool }) => tool === "examine")).toEqual([]);
-    expect(of(name, CALLED).filter(({ tool }) => tool === "steer")).toMatchObject([
-      { text: containing("Background Examiner finished:") },
-    ]);
-    expect(of(name, REPORTED)).toHaveLength(2);
-  });
-
-  it("settles the starter check when the first Examiner pass is empty and the Builder finishes", async () => {
-    const name = `${STEM}-finish-after-step`;
-    const ending = await harnessBuilder([...(await prepared(name, MANY)), ...FLAGS], {
-      seated: builderScript(passing(), [CHANGE_GUIDE, ...COMPARE_UNTRIED, ...IDLE]),
-      examine: (request, wall) => (request.id === "x-1" ? unwritten : writer)(request, wall),
-    });
-    expect(ending).toMatchObject({ ending: "finished" });
-    expect(of(name, "build.started")).toHaveLength(1);
-    expect(of(name, "harness.promoted")).toHaveLength(1);
-    const [first, confirmation] = of(name, REPORTED);
-    expect(confirmation).toMatchObject({ old: first?.fresh, fresh: first?.old });
-    const at = positions(name);
-    expect(logOf(name).findLastIndex(({ kind }) => kind === EXAM_STARTED)).toBeGreaterThan(at(FINISHED));
-  });
-
-  it("reads starter while harness/ is reference, reverts unconfirmed reference, and enforces --promotions cap", async () => {
-    const revertName = `${STEM}-revert-unconfirmed`;
-    let revertBatch = 0;
-    await harnessBuilder([...(await prepared(revertName, MANY)), ...FLAGS, "--moves", "11"], {
-      seated: builderScript(winning(GRADED_MANY), [
-        CHANGE_GUIDE,
-        ...COMPARE_UNTRIED,
-        ["compare", {}],
-        CHANGE_AGAIN,
-        ...COMPARE_UNTRIED,
-        FINISH_IDLE,
-        FINISH_IDLE,
-      ]),
-      examine: (request) => {
-        const from = revertBatch;
-        revertBatch += 6;
-        return examine({ ...request, ...scripted([proposing(6, from), FINISH_IDLE]) });
-      },
-    });
-    const [first, starterComparison, second] = of(revertName, REPORTED);
-    expect(starterComparison).toMatchObject({ fresh: first?.old, old: first?.fresh, reading: "no-step" });
-    expect(of(revertName, "harness.reverted")).toMatchObject([{ harness: first?.old, from: first?.fresh }]);
-    const revertLog = read(join(REPO, ".ana", "d2", revertName, LOG_FILE));
-    const revertedAt = revertLog.findIndex((event) => event.kind === "harness.reverted");
-    const secondStart = revertLog.findIndex((event, at) => at > revertedAt && event.kind === COMPARED);
-    expect(secondStart).toBeGreaterThan(revertedAt);
-    expect(
-      revertLog
-        .slice(revertedAt + 1, secondStart)
-        .some(
-          (event) =>
-            event.kind === MOVED &&
-            event.data.move === "prepare" &&
-            event.data.code === "practice" &&
-            isString(event.data.why) &&
-            isString(starterComparison?.session) &&
-            event.data.why.includes(`comparison ${starterComparison.session} reported`),
-        ),
-    ).toBe(true);
-    expect(of(revertName, EXAM_STARTED)).toHaveLength(3);
-    expect(said(revertName, "compare")[1]).toContain("the starter harness was read against it");
-    expect(said(revertName, "compare")[1]).toContain("reverted the campaign's reference to");
-    expect(second).toMatchObject({ old: first?.old });
-    expect(of(revertName, "harness.promoted")).toMatchObject([
-      { harness: first?.fresh },
-      { harness: second?.fresh },
-    ]);
-    const [stopped, closing] = said(revertName, "finish");
-    expect(stopped).toContain("Not finished. harness/ is the harness last promoted,");
-    expect(closing).not.toContain("harness last promoted");
-
+  it("enforces --promotions without telling the Builder", async () => {
     const capName = `${STEM}-capped`;
     const capSeats: Seats = {
       seated: builderScript(passing(), [CHANGE_GUIDE, ...COMPARE_UNTRIED, FINISH_IDLE]),
@@ -1727,7 +1542,8 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
           wait: async () => {
             const log = join(REPO, ".ana", "d2", repairName, LOG_FILE);
             const last = present(of(repairName, REPORTED).at(-1));
-            const owed = { session: "g-9", old: present(last.fresh), fresh: present(last.starter) };
+            const owed = { session: "g-9", old: present(last.fresh), fresh: "f".repeat(64) };
+            append(log, "build.checkpoint", { session: "b-1", harness: owed.fresh });
             append(log, COMPARED, { ...of(repairName, COMPARED).at(-1), ...owed });
             append(log, REPORTED, { ...last, ...owed, reading: "check-defects" });
             return ["read", { path: "opening.md" }];
@@ -2121,44 +1937,6 @@ describe.concurrent("a campaign's endings", () => {
             context.examining = null;
           })(),
         };
-      } else if (mode === "starter-ready" || mode === "starter-exam") {
-        let promotedDigest = "h-prom";
-        if (mode === "starter-exam") {
-          const stage = mkdtempSync(join(root, "prom-stage-"));
-          cpSync(base.dir, stage, { recursive: true });
-          writeFileSync(join(stage, "agent", "BUILT_AGENTS.md"), "Promoted guide.\n");
-          promotedDigest = (await openHarness(stage)).digest;
-          cpSync(stage, join(campaign.states, promotedDigest), { recursive: true });
-        }
-        append(log, COMPARED, {
-          session: "g-1",
-          old: base.digest,
-          fresh: promotedDigest,
-          starter: base.digest,
-        });
-        append(log, REPORTED, {
-          session: "g-1",
-          old: base.digest,
-          fresh: promotedDigest,
-          starter: base.digest,
-          reading: "step",
-          versions: [],
-          valid: { old: [1, 1, 0], fresh: [1, 1, 0], informative: { old: 1, fresh: 1 } },
-        });
-        append(log, "harness.promoted", { harness: promotedDigest, from: base.digest });
-        addHeld("post-promo", 15);
-        if (mode === "starter-exam") {
-          append(log, "campaign.word", { word: "tasks", why: "halt before checkpoint" });
-          context.examining = {
-            session: "x-starter-bg",
-            done: (async () => {
-              await examGate.promise;
-              examFinished = true;
-              append(log, "task.state", { version: "post-promo-0", state: "released" });
-              context.examining = null;
-            })(),
-          };
-        }
       } else if (mode === "after-g1-exam") {
         append(log, COMPARED, { session: "g-1", old: base.digest, fresh: "h-prev", starter: base.digest });
         append(log, REPORTED, {
@@ -2200,66 +1978,64 @@ describe.concurrent("a campaign's endings", () => {
       const steps: readonly Step[] =
         mode === "guards"
           ? [["compare", {}], FINISH_IDLE]
-          : mode === "starter-ready"
-            ? [FINISH_IDLE]
-            : mode === "below-target" || mode === "starter-exam"
+          : mode === "below-target"
+            ? [
+                {
+                  wait: async () => {
+                    setTimeout(() => examGate.resolve(), 30);
+                    return ["compare", {}];
+                  },
+                },
+                FINISH_IDLE,
+              ]
+            : mode === "after-g1-exam"
               ? [
                   {
                     wait: async () => {
-                      setTimeout(() => examGate.resolve(), 30);
+                      writeFileSync(
+                        join(dir, "home", "harness", "agent", "BUILT_AGENTS.md"),
+                        "Guide after g-1.\n",
+                      );
+                      setTimeout(() => examGate.resolve(), 60);
                       return ["compare", {}];
                     },
                   },
                   FINISH_IDLE,
                 ]
-              : mode === "after-g1-exam"
-                ? [
-                    {
-                      wait: async () => {
+              : [
+                  {
+                    wait: async () => {
+                      if (mode === "edited-in-flight") {
                         writeFileSync(
                           join(dir, "home", "harness", "agent", "BUILT_AGENTS.md"),
-                          "Guide after g-1.\n",
+                          "Practise A.\n",
                         );
-                        setTimeout(() => examGate.resolve(), 60);
-                        return ["compare", {}];
-                      },
+                      }
+                      return ["practice", { tasks: [firstId] }];
                     },
-                    FINISH_IDLE,
-                  ]
-                : [
-                    {
-                      wait: async () => {
-                        if (mode === "edited-in-flight") {
-                          writeFileSync(
-                            join(dir, "home", "harness", "agent", "BUILT_AGENTS.md"),
-                            "Practise A.\n",
-                          );
-                        }
-                        return ["practice", { tasks: [firstId] }];
-                      },
+                  },
+                  {
+                    wait: async () => {
+                      if (mode === "edited-in-flight") {
+                        writeFileSync(
+                          join(dir, "home", "harness", "agent", "BUILT_AGENTS.md"),
+                          "Edited while practice was running.\n",
+                        );
+                      }
+                      setTimeout(() => gate.resolve(), 40);
+                      return ["compare", {}];
                     },
-                    {
-                      wait: async () => {
-                        if (mode === "edited-in-flight") {
-                          writeFileSync(
-                            join(dir, "home", "harness", "agent", "BUILT_AGENTS.md"),
-                            "Edited while practice was running.\n",
-                          );
-                        }
-                        setTimeout(() => gate.resolve(), 40);
-                        return ["compare", {}];
-                      },
+                  },
+                  {
+                    wait: async () => {
+                      if (mode === "edited-in-flight") {
+                        writeFileSync(join(dir, "home", "harness", "agent", "tools-spec.json"), "{");
+                      }
+                      return ["finish", { note: "Keep the last practice." }];
                     },
-                    {
-                      wait: async () => {
-                        if (mode === "edited-in-flight") {
-                          writeFileSync(join(dir, "home", "harness", "agent", "tools-spec.json"), "{");
-                        }
-                        return ["finish", { note: "Keep the last practice." }];
-                      },
-                    },
-                    FINISH_IDLE,
-                  ];
+                  },
+                  FINISH_IDLE,
+                ];
       const run = () =>
         runBuilderSession(
           {
@@ -2344,15 +2120,6 @@ describe.concurrent("a campaign's endings", () => {
           "Examiner finished a batch and released 1 new practice task",
         );
         expect(of(name, COMPARED)).toHaveLength(1);
-      } else if (mode === "starter-exam") {
-        await run();
-        expect(examFinished).toBe(true);
-        expect(said(name, "compare")[0]).toContain("Other tasks are requested before another comparison");
-        expect(said(name, "compare")[0]).toContain("3 practice tasks");
-        expect(said(name, "compare")[0]).not.toContain("Examiner finished a batch");
-      } else if (mode === "starter-ready") {
-        await run();
-        expect(of(name, FINISHED)).toHaveLength(1);
       } else {
         await run();
         expect(practiceDone).toBe(true);
@@ -2382,8 +2149,6 @@ describe.concurrent("a campaign's endings", () => {
     await runCompareCase("guards");
     await runCompareCase("below-target");
     await runCompareCase("after-g1-exam");
-    await runCompareCase("starter-exam");
-    await runCompareCase("starter-ready");
   });
 
   it("pauses cleanly on --ablation after 4 comparisons with no ending or wall leak, and resumes the same Builder and its workspace", async () => {
@@ -2493,12 +2258,10 @@ describe.concurrent("a campaign's endings", () => {
       return examine({ ...request, ...scripted([proposing(6, 500 + promoExams * 10), FINISH_IDLE]) });
     };
     const promoEnded = await harnessBuilder(promoFlags, {
-      seated: builderScript(confirming(GRADED_MANY), [
+      seated: builderScript(winning(GRADED_MANY), [
         change(1),
         ...COMPARE_UNTRIED,
-        ...COMPARE_UNTRIED,
         change(2),
-        ...COMPARE_UNTRIED,
         ...COMPARE_UNTRIED,
         change(3),
         ...COMPARE_UNTRIED,
@@ -2508,11 +2271,11 @@ describe.concurrent("a campaign's endings", () => {
     });
     expect(promoEnded.move).not.toBe("end");
     expect(of(promoName, "harness.promoted")).toHaveLength(2);
-    expect(of(promoName, REPORTED)).toHaveLength(4);
+    expect(of(promoName, REPORTED)).toHaveLength(2);
     expect(of(promoName, "campaign.ended")).toEqual([]);
     expect(of(promoName, FINISHED)).toEqual([]);
     expect(of(promoName, "campaign.word")).toMatchObject([
-      { word: "pause", after: "ablation", why: "--ablation (2 promotions in 4 comparisons)" },
+      { word: "pause", after: "ablation", why: "--ablation (2 promotions in 2 comparisons)" },
     ]);
   });
 });

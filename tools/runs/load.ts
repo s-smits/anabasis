@@ -2,7 +2,7 @@ import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { availableParallelism, loadavg, systemType } from "#src/meta/os.ts";
 import { capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { killProcessGroup } from "#src/meta/subprocess.ts";
-import { type Host, hostsOf, ownName, shellOn } from "./host-config.ts";
+import { type Host, hostsOf, ownName, REMOTE_HOSTS, shellOn } from "./host-config.ts";
 import { Misused } from "./registry.ts";
 
 interface Sample {
@@ -227,6 +227,36 @@ export const frameOf = (
   `${DIM}beside the name: battery charge, green on power, red on battery${RESET}`,
 ];
 
+const ALL = 1_000_000;
+const keysFor = (page: number): readonly (readonly [string, number])[] => [
+  ...["[A", "OA"].map((key) => [ESC + key, -1] as const),
+  ...["[B", "OB"].map((key) => [ESC + key, 1] as const),
+  [`${ESC}[5~`, -page],
+  [`${ESC}[6~`, page],
+  [" ", page],
+  ["k", -1],
+  ["j", 1],
+  ...["[H", "OH"].map((key) => [ESC + key, -ALL] as const),
+  ...["[F", "OF"].map((key) => [ESC + key, ALL] as const),
+];
+
+export const movedBy = (typed: string, height: number): number | "quit" =>
+  typed.includes("q") || typed.includes("\u0003")
+    ? "quit"
+    : keysFor(Math.max(1, height - 3)).reduce(
+        (sum, [key, step]) => sum + (typed.split(key).length - 1) * step,
+        0,
+      );
+
+export function windowOf(lines: readonly string[], height: number, wanted: number) {
+  if (lines.length <= height) return { top: 0, shown: lines };
+  const [title = "", ...body] = lines;
+  const room = Math.max(1, height - 2);
+  const top = Math.max(0, Math.min(wanted, body.length - room));
+  const hint = `${DIM}lines ${String(top + 1)}–${String(top + room)} of ${String(body.length)}: arrows, wheel or space scroll, q quits${RESET}`;
+  return { top, shown: [title, ...body.slice(top, top + room), hint] };
+}
+
 function paint(lines: readonly string[], before: readonly string[]): void {
   const changed = lines.flatMap((line, row) =>
     before[row] === line ? [] : [`${ESC}[${String(row + 1)};1H${line}${ESC}[K`],
@@ -240,8 +270,9 @@ function paint(lines: readonly string[], before: readonly string[]): void {
 }
 
 async function runLive(seconds: number): Promise<never> {
-  const rows: { label: string; argv: readonly string[]; state: LiveState }[] = [undefined, ...hostsOf()].map(
-    (host) => ({
+  const remote = hostsOf(runtimeProcess.env[REMOTE_HOSTS] ?? "", REMOTE_HOSTS);
+  const rows = [undefined, ...hostsOf(), ...remote].map(
+    (host): { label: string; argv: readonly string[]; state: LiveState } => ({
       label: host?.name ?? ownName(),
       argv: shellOn(host, liveScript(seconds)),
       state: "connecting",
@@ -260,22 +291,37 @@ async function runLive(seconds: number): Promise<never> {
       }
     })().catch(() => undefined);
   }
+  const { stdin, stdout } = runtimeProcess;
   const quit = (): never => {
     for (const child of children) killProcessGroup(child, "SIGKILL");
-    runtimeProcess.stdout.write(`${ESC}[?25h${ESC}[?1049l`);
+    if (stdin.isTTY) stdin.setRawMode(false);
+    stdout.write(`${ESC}[?1007l${ESC}[?25h${ESC}[?1049l`);
     return runtimeProcess.exit(0);
   };
   runtimeProcess.on("SIGINT", quit);
   runtimeProcess.on("SIGTERM", quit);
-  let before: string[] = [];
+  let [before, top]: [readonly string[], number] = [[], 0];
+  const height = () => (stdout.isTTY ? stdout.rows : Infinity);
+  const draw = () => {
+    const view = windowOf(frameOf(rows, seconds), height(), top);
+    paint(view.shown, before);
+    [before, top] = [view.shown, view.top];
+  };
   runtimeProcess.on("SIGWINCH", () => {
     before = [];
   });
-  runtimeProcess.stdout.write(`${ESC}[?1049h${ESC}[?25l`);
+  stdout.write(`${ESC}[?1049h${ESC}[?1007h${ESC}[?25l`);
+  if (stdin.isTTY) {
+    stdin.setRawMode(true);
+    stdin.on("data", (typed) => {
+      const moved = movedBy(String(typed), height());
+      if (moved === "quit") quit();
+      else top += moved;
+      draw();
+    });
+  }
   for (;;) {
-    const lines = frameOf(rows, seconds);
-    paint(lines, before);
-    before = lines;
+    draw();
     await Bun.sleep(TICK_MS);
   }
 }

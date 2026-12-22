@@ -185,18 +185,18 @@ export async function spread<T>(
 
 const isBoxEngine = (value: unknown): value is BoxEngine => value === "docker" || value === "podman";
 
-export function hostsOf(text = runtimeProcess.env.ANA_HOSTS ?? ""): readonly Host[] {
+export function hostsOf(text = runtimeProcess.env.ANA_HOSTS ?? "", source = "ANA_HOSTS"): readonly Host[] {
   if (isLocalOnly()) return [];
   const names = new Set<string>();
-  return listed(text).map((entry) => {
+  return listed(text, source).map((entry) => {
     const host = asRecord(entry);
     if (host === null || !isString(host.name) || !isSafePathSegment(host.name) || host.name === "here") {
-      throw new Error("each ANA_HOSTS entry needs a safe, unique name other than here");
+      throw new Error(`each ${source} entry needs a safe, unique name other than here`);
     }
     const { name } = host;
-    if (names.has(name.toLowerCase())) throw new Error(`ANA_HOSTS repeats ${name}`);
+    if (names.has(name.toLowerCase())) throw new Error(`${source} repeats ${name}`);
     names.add(name.toLowerCase());
-    if (!isString(host.ssh) || host.ssh.startsWith("-") || /\s/u.test(host.ssh) || host.ssh === "") {
+    if (!isString(host.ssh) || !/^[^\s-]\S*$/u.test(host.ssh)) {
       throw new Error(`${name}: ssh takes one destination`);
     }
     if (!isString(host.tree) || host.tree === "" || !isString(host.bun) || host.bun === "") {
@@ -262,15 +262,28 @@ function readEnvRuns(root: string, keys: readonly string[]): Record<string, stri
   );
 }
 
+function setting(root: string, key: string): string | undefined {
+  const said = runtimeProcess.env[key] ?? "";
+  return said === "" ? readEnvRuns(root, [key])[key] : said;
+}
+
 export function hostsFor(root: string): readonly Host[] {
-  return (runtimeProcess.env.ANA_HOSTS ?? "") === ""
-    ? hostsOf(readEnvRuns(root, ["ANA_HOSTS"]).ANA_HOSTS ?? "")
-    : hostsOf();
+  return hostsOf(setting(root, "ANA_HOSTS") ?? "");
+}
+
+// SAFETY: a server outside takes no campaign, and no check that did not name it.
+export const REMOTE_HOSTS = "ANA_REMOTE_HOSTS";
+
+export function remoteHostsFor(root: string): readonly Host[] {
+  const hosts = hostsOf(setting(root, REMOTE_HOSTS) ?? "", REMOTE_HOSTS);
+  const others = new Set(hostsFor(root).flatMap(({ name, ssh }) => [name.toLowerCase(), ssh]));
+  const both = hosts.find(({ name, ssh }) => others.has(name.toLowerCase()) || others.has(ssh));
+  if (both !== undefined) throw new Error(`${both.name}: ANA_HOSTS and ANA_REMOTE_HOSTS both list it`);
+  return hosts;
 }
 
 export function ownBox(root: string): BoxEngine | undefined {
-  const said = runtimeProcess.env.ANA_BOX ?? "";
-  const box = said === "" ? readEnvRuns(root, ["ANA_BOX"]).ANA_BOX : said;
+  const box = setting(root, "ANA_BOX");
   if (box !== undefined && !isBoxEngine(box)) throw new Error("ANA_BOX takes docker or podman");
   return box;
 }

@@ -6,7 +6,7 @@ import {
   publicInputFiles,
   safePaths,
 } from "../kernel/answer-files.ts";
-import { codeObjective, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { codeObjective, type Contract, isWorkspaceContract, judgePoints } from "../kernel/contract.ts";
 import { answerImages, extract, fairCapLengths } from "../kernel/extract.ts";
 import { append, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, sumSpent } from "../kernel/meter.ts";
@@ -107,7 +107,7 @@ function isSupportedImageBytes(bytes: Uint8Array): boolean {
   );
 }
 
-function focusOf(contract: Contract): string {
+function focusOf({ contract, task }: PairCase): string {
   const focus = (contract.objective?.items ?? [])
     .flatMap((i) => (i.kind === "judge" ? [i.criterion.trim()] : []))
     .filter(Boolean);
@@ -116,7 +116,18 @@ function focusOf(contract: Contract): string {
     codeObjective(contract.objective) === undefined
       ? "Weigh the focus in the context of the whole task."
       : "Automated checks cover part of this task. Judge the domain focus below, using numeric results only where they affect that judgement.";
-  return `${HOLISTIC_LINE}\n${scope}\nDomain focus: ${focus.join(" ")}`;
+  const points = judgePoints(task.hidden);
+  return [
+    HOLISTIC_LINE,
+    scope,
+    `Domain focus: ${focus.join(" ")}`,
+    ...(points.length === 0
+      ? []
+      : [
+          `The task's author expects these private points to separate answers:\n${points.map((point) => `  - ${point}`).join("\n")}`,
+          "Check them in both answers and against the inputs. A point counts only where the public task supports it, and a sound alternative keeps its credit. Other material differences count too. Vote on the work as a whole, not on a tally.",
+        ]),
+  ].join("\n");
 }
 
 const summarizePublicInput = (publicInput: JsonValue): JsonValue =>
@@ -453,7 +464,7 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
   const [id, lines, focus, fence] = [
     `judge-${crypto.randomUUID()}`,
     taskLines(given),
-    focusOf(given.contract),
+    focusOf(given),
     `=== ${crypto.randomUUID()} ===`,
   ];
   const readers: string[] = [];

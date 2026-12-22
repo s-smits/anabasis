@@ -8,11 +8,14 @@ import {
   hasJudge,
   type Objective,
   objectiveLine,
+  POINTS,
+  pointsFault,
   publicContract,
   publicContractHash,
   rubricFaults,
   type RubricItem,
 } from "../src/kernel/contract.ts";
+import type { JsonValue } from "../src/meta/json-shape.ts";
 import { authoredFaults, JUDGE } from "../src/kernel/acceptance.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import {
@@ -123,6 +126,29 @@ describe("the unified rubric", () => {
         expect(decidedBy(pair)).toBe(tied ? "judge" : "code");
         expect(needsTieBreak({ ...pair, fresh: [false] })).toBe(false);
       }
+    }
+  });
+
+  it("asks points of judged tasks alone and refuses any the Judge could not read", () => {
+    const at = (length: number) => "x".repeat(length);
+    const sound = at(POINTS.shortest);
+    const cases: [JsonValue, boolean][] = [
+      [null, false],
+      [{ secret: 1 }, false],
+      [{ judge_points: sound }, false],
+      [{ judge_points: [sound] }, false],
+      [{ judge_points: [sound, at(POINTS.longest)] }, true],
+      [{ judge_points: Array.from({ length: POINTS.most }, () => sound) }, true],
+      [{ judge_points: Array.from({ length: POINTS.most + 1 }, () => sound) }, false],
+      [{ judge_points: [sound, at(POINTS.shortest - 1)] }, false],
+      [{ judge_points: [sound, at(POINTS.longest + 1)] }, false],
+      [{ judge_points: [sound, `${sound}\n${sound}`] }, false],
+      [{ judge_points: [sound, 7] }, false],
+    ];
+    for (const [hidden, accepted] of cases) {
+      expect(pointsFault(unit([code("a"), judge("j")]), hidden) === null).toBe(accepted);
+      expect(pointsFault(unit([code("a")]), hidden)).toBeNull();
+      expect(pointsFault(undefined, hidden)).toBeNull();
     }
   });
 

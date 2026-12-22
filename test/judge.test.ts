@@ -216,14 +216,33 @@ describe("the pairwise judge", () => {
       expect(shown).toContain("most consequential difference");
       expect(shown.indexOf("Criteria to judge:")).toBeGreaterThan(shown.indexOf("Answer B:"));
     }
+    expect(sent.join("")).not.toContain("private points");
     expect(pair?.billed).toBeGreaterThan(0);
     expect(unfinished(read(log))).toEqual([]);
+
+    const POINT = "The memo carries the revised count into its advice.";
+    const pointed = { ...TASK, hidden: { must: CANARY, judge_points: [POINT, POINT] } };
+    const guided = seated(onSubstance);
+    const sides = { first: "s-strong", second: "s-weak" };
+    await judgePair(guided.reader, {
+      log: guided.log,
+      comparison: "g-points",
+      task: pointed,
+      contract: CONTRACT,
+      ...sides,
+    });
+    expect(guided.sent).toHaveLength(2);
+    for (const shown of guided.sent) {
+      expect(shown.split(POINT)).toHaveLength(3);
+      expect(shown).toContain("not on a tally");
+      expect(shown).not.toContain(CANARY);
+    }
 
     const codeOnly = seated(onSubstance);
     await judgePair(codeOnly.reader, {
       log: codeOnly.log,
       comparison: "g-code",
-      task: TASK,
+      task: pointed,
       contract: {
         ...CONTRACT,
         objective: { quantity: "score", direction: "higher", items: [{ id: "acc", weight: 1 }] },
@@ -231,7 +250,9 @@ describe("the pairwise judge", () => {
       first: "s-strong",
       second: "s-weak",
     });
-    expect(codeOnly.sent.some((shown) => shown.includes("Domain focus:"))).toBe(false);
+    expect(codeOnly.sent.some((shown) => shown.includes("Domain focus:") || shown.includes(POINT))).toBe(
+      false,
+    );
 
     const mixed = seated(onSubstance);
     const files = keepAnswerFiles(

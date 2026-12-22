@@ -66,9 +66,9 @@ export type ProbeRow = {
   readonly moved: readonly string[];
 };
 
-export type DraftProbeRow = ProbeRow & { readonly task: string; readonly taskDigest?: string };
+export type DraftProbeRow = ProbeRow & { readonly task: string };
 
-interface SlotContent {
+export interface SlotContent {
   readonly answer: JsonValue;
   readonly files: readonly AnswerFile[];
 }
@@ -179,7 +179,7 @@ function rowText(row: ProbeRow): string {
   return lines.join("\n");
 }
 
-function writeSlot(dir: string, slot: SlotContent, workspace: boolean, withExtracts: boolean): void {
+export function writeSlot(dir: string, slot: SlotContent, workspace: boolean, withExtracts: boolean): void {
   const folder = deliverableDir(dir, workspace);
   mkdirSync(folder, { recursive: true });
   if (!workspace) writeFileSync(join(dir, ANSWER_FILE), `${capturedJsonStringify(slot.answer)}\n`);

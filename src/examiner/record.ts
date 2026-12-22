@@ -441,9 +441,10 @@ export function referenceTrial(events: readonly LogEvent[], from = 0) {
   );
   return {
     lines,
-    answers: tried.flatMap(({ id, start }) => {
+    answers: tried.flatMap(({ id, start, ending }) => {
       const { answer, files = [] } = verdicts.get(id) ?? {};
-      return answer === undefined ? [] : [{ taskId: textOf(start.task), answer, files }];
+      const valid = ending?.outcome === "pass";
+      return answer === undefined ? [] : [{ taskId: textOf(start.task), answer, files, valid }];
     }),
     whole: tried.length > 0 && tried.every(({ ending }) => ending !== null && ending.kind !== "killed"),
   };
@@ -645,7 +646,7 @@ function supplyHealthLines(
       (ctx.drawing
         ? `${String(ready)} of ${plural(target, "new task")} ready. ${request}`
         : ask?.event.data.code === "practice"
-          ? "Review existing tasks for practice. Discard easy repeats unless they test a distinct failure. Release useful families, then call `finish`. Only tasks written after the candidate freezes can count in the next comparison."
+          ? "Review existing tasks for practice. Discard easy repeats unless they test a distinct failure. Release useful families, then call `finish`."
           : "Write new tasks. Only tasks written after freeze can count in the next comparison."),
     repeated.length > 0 &&
       `Reference passed every attempt (comparisons): ${repeated.join(", ")}. Check for remaining differences in quality.`,

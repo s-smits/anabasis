@@ -1,6 +1,5 @@
-# Where mutants run: Debian 13 with its own process list, so code broken on purpose can end nothing
-# outside. It holds the programs the suite calls and the lockfiles' dependencies, and no checkout,
-# key or login.
+# A lasting box for mutants and checks: Debian 13 with the programs the suite calls. Run it with limits
+# of its own and let an SSH login land in it; the pass knows it by /etc/ana-mutate-box.
 FROM debian:trixie-slim AS programs
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
@@ -20,7 +19,6 @@ RUN curl -fsSL -o git.tar.xz "https://mirrors.edge.kernel.org/pub/software/scm/g
     INSTALL_SYMLINKS=1 install
 
 FROM programs
-LABEL ana-mutate-box=1
 ARG BUN
 COPY --from=git /built/ /
 RUN build="bun-linux-$(uname -m | sed s/x86_64/x64/)" \
@@ -28,12 +26,7 @@ RUN build="bun-linux-$(uname -m | sed s/x86_64/x64/)" \
   && unzip -q /tmp/bun.zip -d /tmp \
   && install -m 755 "/tmp/${build}/bun" /usr/local/bin/bun \
   && rm -rf /tmp/bun.zip "/tmp/${build}"
-RUN useradd --create-home --home-dir /box --uid 1000 box && chmod 777 /box && touch /etc/ana-mutate-box
-WORKDIR /opt/deps
-RUN chown box /opt/deps
+RUN ln -s /usr/local/bin/git /usr/bin/git && touch /etc/ana-mutate-box
+RUN useradd --create-home --home-dir /box --uid 1000 box
 USER box
-COPY --chown=box package.json bun.lock ./
-COPY --chown=box packages/ui/package.json packages/ui/bun.lock packages/ui/
-RUN bun install --frozen-lockfile && bun install --frozen-lockfile --cwd packages/ui \
-  && rm -rf ~/.bun/install/cache
 WORKDIR /box

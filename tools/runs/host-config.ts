@@ -19,8 +19,6 @@ export const CARRIED: readonly string[] = [
   "ANA_LOGIN_SUBS",
 ];
 
-export type BoxEngine = "docker" | "podman";
-
 export interface Host {
   readonly name: string;
   readonly ssh: string;
@@ -32,7 +30,6 @@ export interface Host {
   readonly packs?: readonly string[];
   readonly settings?: Readonly<Record<string, string>>;
   readonly exclude?: readonly string[];
-  readonly box?: BoxEngine;
   readonly prepared?: true;
 }
 
@@ -183,8 +180,6 @@ export async function spread<T>(
   return { unrun: queue.map(({ task }) => task), refused };
 }
 
-const isBoxEngine = (value: unknown): value is BoxEngine => value === "docker" || value === "podman";
-
 export function hostsOf(text = runtimeProcess.env.ANA_HOSTS ?? "", source = "ANA_HOSTS"): readonly Host[] {
   if (isLocalOnly()) return [];
   const names = new Set<string>();
@@ -222,9 +217,6 @@ export function hostsOf(text = runtimeProcess.env.ANA_HOSTS ?? "", source = "ANA
     if (host.exclude !== undefined && !isStringList(host.exclude)) {
       throw new Error(`${name}: exclude takes a list of tool names`);
     }
-    if (host.box !== undefined && !isBoxEngine(host.box)) {
-      throw new Error(`${name}: box takes docker or podman`);
-    }
     return {
       name,
       ssh: host.ssh,
@@ -236,7 +228,6 @@ export function hostsOf(text = runtimeProcess.env.ANA_HOSTS ?? "", source = "ANA
       ...keyIfDefined("packs", host.packs),
       ...keyIfDefined("settings", settingsOf(name, host.settings)),
       ...keyIfDefined("exclude", host.exclude),
-      ...keyIfDefined("box", host.box),
     };
   });
 }
@@ -280,12 +271,6 @@ export function remoteHostsFor(root: string): readonly Host[] {
   const both = hosts.find(({ name, ssh }) => others.has(name.toLowerCase()) || others.has(ssh));
   if (both !== undefined) throw new Error(`${both.name}: ANA_HOSTS and ANA_REMOTE_HOSTS both list it`);
   return hosts;
-}
-
-export function ownBox(root: string): BoxEngine | undefined {
-  const box = setting(root, "ANA_BOX");
-  if (box !== undefined && !isBoxEngine(box)) throw new Error("ANA_BOX takes docker or podman");
-  return box;
 }
 
 export function benchesForRoot(root: string): readonly Bench[] {

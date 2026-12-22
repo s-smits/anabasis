@@ -21,11 +21,11 @@ import { gitMaybe, gitText } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, type JsonObject, keyIfDefined } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
-import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
 import { dirname, isAbsolute, isPrivateEnvPath, join, resolve } from "#src/meta/path.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
 import { claimRoot, SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
-import { PER_TEST_WALL_MS } from "#tools/runtime/test-suite.ts";
+import { PER_TEST_WALL_MS, TEST_COMMAND } from "#tools/runtime/test-suite.ts";
 import { cleanLocalTestEnv, type FileCoverage } from "./shared.ts";
 
 const BUN_TAIL_BAIL =
@@ -105,9 +105,7 @@ export async function runBunTest(
   const runTmp = await mutationScratch("tmp");
   try {
     const argv = [
-      capturedExecPath,
-      "--no-orphans",
-      "test",
+      ...TEST_COMMAND,
       "--bail",
       `--max-concurrency=${String(maxConcurrency)}`,
       `--timeout=${String(PER_TEST_WALL_MS)}`,

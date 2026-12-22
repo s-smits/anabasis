@@ -52,6 +52,7 @@ import {
   confirmedIn,
   cycleViewOf,
   droppedOf,
+  hasInlineOutcomes,
   idsOf,
   launchForks,
   ledgerFiles,
@@ -72,7 +73,6 @@ import {
   rowsOf,
   sectionOf,
   stillMissingOf,
-  tablesOf,
   unresolvedOf,
   vettingFaults,
 } from "#tools/wri/findings.ts";
@@ -131,8 +131,6 @@ const sessionsIn = (dir: string) =>
       parseJsonAs<{ sessions: { name: string; task: string; ownedPaths?: string[] }[] }>(read(join(dir, f)))
         .sessions,
   );
-const hasInlineOutcomes = (predictions: string) =>
-  tablesOf(predictions).some(({ header }) => header[0] === "id" && header.includes("outcome"));
 const wriRoot = (repo: string) => join(mainTree(repo), ".ana", "wri");
 
 function investigations(root: string): { dir: string; names: string[] }[] {
@@ -171,10 +169,14 @@ function runGates(where: Where, run: string, group: readonly string[] = []): Gat
   });
   return [
     gate("predictions", (path) => {
-      const absent = `${run} has no predictions file: write ${join(where.root, "predictions", `${run}.md`)} (marked written after launch)`;
-      return path !== "" && idsOf(read(path)).length > 0
-        ? null
-        : [path === "" ? absent : `${path} holds no table whose first column is "id"`];
+      if (idsOf(read(path)).length > 0) return null;
+      return path === ""
+        ? [
+            `${run} has no predictions file: write ${join(where.root, "predictions", `${run}.md`)} (marked written after launch)`,
+          ]
+        : [
+            `${path} has no forecast with an id: use a table, or "**f1.** ..." with an "Outcome: pending" line`,
+          ];
     }),
     gate("outcomes", (path) => {
       const predictions = read(path);

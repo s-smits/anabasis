@@ -14,7 +14,8 @@ import { draftOf } from "../src/campaign/opening.ts";
 import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
-import { FULL_CREDIT, systemPrompt, TASK_DEPTH } from "../src/examiner/prompt.ts";
+import { DIFFICULTY_SCALE } from "../src/examiner/difficulty.ts";
+import { FULL_CREDIT, systemPrompt } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults, departure, frozenChecker } from "../src/kernel/acceptance.ts";
@@ -505,10 +506,10 @@ describe("draft shape and session gate", () => {
     const draftPrompt = mode.system;
     const examined =
       /buffer|ledger|invoice|reconcil|statist|regress|cohort|survey|codebook|truss|beam|column|esp32|gpio|pin map|microcontroller|kernel|memory.safety|overflow|double.free|C11|chemi|reaction|circuit|impedance|seating|guest|timetabl|roster/iu;
-    for (const text of [TASK_DEPTH, draftPrompt]) expect(examined.exec(text)).toBeNull();
+    for (const text of [DIFFICULTY_SCALE, draftPrompt]) expect(examined.exec(text)).toBeNull();
     expect([
-      systemPrompt().includes(TASK_DEPTH),
-      draftPrompt.includes(TASK_DEPTH),
+      systemPrompt().includes(DIFFICULTY_SCALE),
+      draftPrompt.includes(DIFFICULTY_SCALE),
       draftPrompt.includes(`${String(TIE_TOLERANCE * 100)}%`),
       draftPrompt.includes("`objective`"),
       systemPrompt(OBJECTIVE).includes("of the larger measure"),
@@ -811,8 +812,10 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       name: string,
       drafts: readonly Draft[],
       solves: readonly Parameters<typeof scriptedModel>[0][],
+      puts = 1,
     ) => {
       const log = campaignLog(name);
+      const tried: (readonly [string, unknown])[] = [];
       const [openings, audits, left]: [string[], number[], (typeof solves)[number][]] = [[], [], [...solves]];
       const started = () => read(log).filter(({ kind }) => kind === "solve.started").length;
       const run = async (id: string) =>
@@ -822,18 +825,19 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
           tries: 1,
           examiner: { model: SOLVER, effort: "high" },
           reviewer: REVIEWER,
-          audit: referee(() => {
+          audit: referee((target) => {
             audits.push(started());
+            for (const { taskId, answer } of target.tried ?? []) tried.push([taskId, answer]);
             return SOUND_AUDIT;
           }),
           scripted: {
             examiner: scriptedModel([
-              {
-                wait: async (context) => {
-                  openings.push(capturedJsonStringify(context.messages));
-                  return ["draft_exam", draftArgs(drafts[openings.length - 1] ?? SOUND)];
+              ...Array.from({ length: puts }, () => ({
+                wait: async (context: { readonly messages: unknown }) => {
+                  openings.push(JSON.stringify(context.messages));
+                  return ["draft_exam", draftArgs(drafts[openings.length - 1] ?? SOUND)] as const;
                 },
-              },
+              })),
               ["finish", { note: NOTE }],
             ]),
             solver: {
@@ -842,7 +846,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
             },
           },
         });
-      return { log, openings, audits, started, run };
+      return { log, openings, audits, tried, started, run };
     };
 
     const name = `${STEM}-trial`;
@@ -898,6 +902,27 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
         ({ session }) => session === "d-2",
       ),
     ).toMatchObject({ tries: 0 });
+
+    const same = `${STEM}-trial-same`;
+    opened(same, false, REVIEWER);
+    const kept = starting(same, [SOUND], [answering("12"), answering("18"), answering("24")], 2);
+    expect((await kept.run("d-1")).ended).toBe("stands");
+    expect([kept.audits, kept.tried]).toEqual([
+      [3],
+      ["12", "18", "24"].map((answer, at) => [`ex-00${String(at + 1)}`, { answer }]),
+    ]);
+
+    const ruled = `${STEM}-trial-ruled`;
+    opened(ruled, false, REVIEWER);
+    const restated = { ...SOUND, conventions: "Give the product as a whole number." };
+    const dropped = starting(
+      ruled,
+      [SOUND, restated],
+      [answering("12"), answering("18"), answering("24")],
+      2,
+    );
+    expect((await dropped.run("d-1")).ended).toBe("stands");
+    expect([dropped.audits, dropped.tried]).toEqual([[3], []]);
 
     const poor = `${STEM}-trial-poor`;
     opened(poor, false, REVIEWER);

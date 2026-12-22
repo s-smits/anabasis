@@ -462,7 +462,7 @@ it("requires both authorisation and an independent conclusive audit", async () =
   expect(read(log).some((e) => e.kind === "checker.admitted" || e.kind === "task.proposed")).toBe(false);
 });
 
-it("tries a new checker on plain solves once, reviews its revision with the same answers, and regrades the held task after reopening", async () => {
+it("tries a new checker on plain solves once, reviews its revision with the answers whose files did not change, and regrades the held task after reopening", async () => {
   const { dir, log } = fixture({ root: join(REPO, ".ana", "d2") });
   const solver = { model: "claude/claude-opus-5-5", effort: "medium" } as const;
   const load = () => openCampaign({ name: basename(dir), solver });
@@ -472,7 +472,11 @@ it("tries a new checker on plain solves once, reviews its revision with the same
     send(extension),
     (context) => {
       told.push(JSON.stringify(context.messages.at(-1)));
-      return send({ ...extension, evaluator: `${extension.evaluator}\n` });
+      return send({
+        ...extension,
+        tasks: [sample(5), sample(9)],
+        accept_controls: [5, 9].map((n, task) => ({ task, answer: { answer: String(n) } })),
+      });
     },
     finish,
   ]);
@@ -510,6 +514,8 @@ it("tries a new checker on plain solves once, reviews its revision with the same
   expect(told.join("")).toContain("Nothing is admitted yet");
   expect(told.join("")).toContain("failed check-product");
   expect(packets.join("")).toContain("ex-002/ (trend) — original, solver");
+  expect(packets.join("")).toContain("ex-001/ (trend) — original");
+  expect(packets.join("")).not.toMatch(/ex-001\/ \(trend\) — [^\\]*solver/u);
   const replay = await load();
   const version = present(taskSets(read(log)).held[0]);
   const task = present(replay.packages().get(version));
@@ -566,7 +572,7 @@ it("allows retrying update_taskset after an open comparison interrupts batch com
 });
 
 it("validates add payloads before paying for admitChecker and rejects opening-checker witnesses for new extensions", async () => {
-  const { log, route, terms } = fixture();
+  const { log, route, reopen, terms } = fixture();
   let audited = 0;
   const desk = writing(
     {
@@ -594,6 +600,7 @@ it("validates add payloads before paying for admitChecker and rejects opening-ch
   expect(audited).toBe(0);
   expect(read(log).filter((e) => e.kind === "checker.admitted")).toHaveLength(0);
 
+  const packets: string[] = [];
   const retryingReader = scripted([
     ...probed,
     call("record_draft_review", {
@@ -601,7 +608,13 @@ it("validates add payloads before paying for admitChecker and rejects opening-ch
       summary: "Needs stricter bound",
       findings: [{ kind: "coverage-defect", task: "ex-001", reason: "Check scaling across inputs." }],
     }),
-    ...probed,
+    (context) => {
+      packets.push(JSON.stringify(context.messages));
+      return present(probed[0]);
+    },
+    ...probed.slice(1, 2),
+    call("record_draft_review", { verdict: "sound", summary: "ok", findings: [] }),
+    ...probed.slice(2),
     call("record_draft_review", { verdict: "sound", summary: "ok", findings: [] }),
   ]);
   const signal = new AbortController().signal;
@@ -609,11 +622,42 @@ it("validates add payloads before paying for admitChecker and rejects opening-ch
     "Needs stricter bound",
   );
   const revised = { ...extension, evaluator: `${extension.evaluator}\n` };
-  const digest = await route.admit(revised, signal, { reader: retryingReader, repoRoot: REPO });
+  const digest = await reopen().admit(revised, signal, { reader: retryingReader, repoRoot: REPO });
   expect(digest).toMatch(/^[0-9a-f]{64}$/u);
   const drafts = read(log).filter((e) => e.kind === "referee.draft");
   expect(drafts.map((e) => [e.data.pass, e.data.verdict])).toEqual([
     [1, "defects"],
     [1, "sound"],
   ]);
+  expect(packets.join("")).toContain("Last review. Verify before reporting again");
+  expect(packets.join("")).toContain("Check scaling across inputs.");
+  const unprobed = read(log).filter((e) => e.kind === "referee.draft.refused");
+  expect(unprobed).toHaveLength(1);
+  expect(unprobed[0]?.data.why).toContain("missing: ex-002");
+  const unseen = {
+    ...revised,
+    evaluator: `${extension.evaluator}\n\n\n`,
+    tasks: [sample(4, "spread"), sample(9, "spread")],
+  };
+  const fresh: string[] = [];
+  const again = { ...revised, evaluator: `${revised.evaluator}\n` };
+  const reader = scripted([
+    ...probed,
+    call("record_draft_review", {
+      verdict: "defects",
+      summary: "Refused again",
+      findings: [{ kind: "coverage-defect", task: "ex-001", reason: "Check scaling across inputs." }],
+    }),
+    (context) => {
+      fresh.push(JSON.stringify(context.messages));
+      return present(probed[0]);
+    },
+    ...probed.slice(1),
+    call("record_draft_review", { verdict: "sound", summary: "ok", findings: [] }),
+  ]);
+  await expect(route.admit(again, signal, { reader, repoRoot: REPO })).rejects.toThrow("Refused again");
+  await expect(route.admit(again, signal, { reader, repoRoot: REPO })).rejects.toThrow("did not change");
+  await route.admit(unseen, signal, { reader, repoRoot: REPO });
+  expect(fresh.join("")).toContain("spread");
+  expect(fresh.join("")).not.toContain("Last review");
 });

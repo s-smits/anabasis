@@ -1,8 +1,13 @@
 import type { AuditorConfig } from "#src/audit/auditor.ts";
-import { type DraftAuditCase, formatDraftFinding, reviewDraft } from "#src/audit/draft-audit.ts";
-import { examStaged, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
+import {
+  type DraftAuditCase,
+  formatDraftFinding,
+  persistedDraftDefects,
+  reviewDraft,
+} from "#src/audit/draft-audit.ts";
+import { affords, examStaged, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
 import { proposalsOf, writtenTasks } from "#src/kernel/solves.ts";
-import { requireBetweenDraws } from "#src/kernel/reports.ts";
+import { canonicalFamily, requireBetweenDraws } from "#src/kernel/reports.ts";
 import { hashJsonValue, requireJsonValue, sha256 } from "#src/meta/digest.ts";
 import { refuseNamingHome } from "#src/builder/store.ts";
 import {
@@ -28,7 +33,13 @@ import {
   type ToolAvailability,
 } from "#src/kernel/acceptance.ts";
 import { type ControlFile, readAnswerFiles, textFiles } from "#src/kernel/answer-files.ts";
-import { type Contract, contractHash, objectiveLine, publicObjective } from "#src/kernel/contract.ts";
+import {
+  type Contract,
+  contractHash,
+  objectiveLine,
+  publicContractHash,
+  publicObjective,
+} from "#src/kernel/contract.ts";
 import { append, eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { exampleId, type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import {
@@ -401,24 +412,67 @@ interface CheckerAudit {
   readonly trial?: (seen: OpenExam, signal: AbortSignal) => Promise<void>;
 }
 
+type PublicExam = Pick<OpenExam, "contract" | "tasks">;
+
+export function plainAnswers(log: string) {
+  const kept = new Map<string, NonNullable<DraftAuditCase["tried"]>[number]>();
+  const keyOf = (contract: Contract, { publicInput }: Task) =>
+    hashJsonValue({ contract: publicContractHash(contract), publicInput });
+  return {
+    keep({ contract, tasks }: PublicExam, from: number): string[] | null {
+      const { answers, lines } = referenceTrial(read(log, TRACE_KINDS), from);
+      for (const task of tasks)
+        for (const each of answers.filter(({ taskId }) => taskId === task.taskId))
+          kept.set(keyOf(contract, task), { ...each, files: readAnswerFiles(log, each.files) });
+      return lines.size === 0 ? null : tasks.map(({ taskId }) => lines.get(taskId) ?? `${taskId}: not tried`);
+    },
+    of: ({ contract, tasks }: PublicExam) =>
+      tasks.flatMap((task) => {
+        const each = kept.get(keyOf(contract, task));
+        return each === undefined ? [] : [{ ...each, taskId: task.taskId }];
+      }),
+  };
+}
+
 function plainTrials(log: string) {
-  const trials = new Map<string, NonNullable<DraftAuditCase["tried"]>>();
+  const plain = plainAnswers(log);
+  const offered = new Set<string>();
   return async (seen: OpenExam, signal: AbortSignal, trial: CheckerAudit["trial"]) => {
-    const files = hashJsonValue(seen.tasks.map(({ publicInput }) => publicInput));
-    if (trial === undefined || trials.has(files)) return trials.get(files) ?? [];
-    const from = read(log, TRACE_KINDS).length;
-    await trial(seen, signal);
-    signal.throwIfAborted();
-    const { answers, lines } = referenceTrial(read(log, TRACE_KINDS), from);
-    if (lines.size === 0) return [];
-    trials.set(
-      files,
-      answers.map((each) => ({ ...each, files: readAnswerFiles(log, each.files) })),
-    );
-    const told = trialText(seen.tasks.map(({ taskId }) => lines.get(taskId) ?? `${taskId}: not tried`));
-    throw new Error(
-      `${told}\nNothing is admitted yet. Revise the checker where this shows a problem, or send the same one again. Either goes on to the review unless the public files change.`,
-    );
+    const families = seen.tasks.map(({ family }) => canonicalFamily(family));
+    const untried = families.some((family) => !offered.has(family));
+    if (trial !== undefined && untried && affords(log, seen.tasks.length)) {
+      const from = read(log, TRACE_KINDS).length;
+      await trial(seen, signal);
+      signal.throwIfAborted();
+      const told = plain.keep(seen, from);
+      if (told !== null) {
+        for (const family of families) offered.add(family);
+        throw new Error(
+          `${trialText(told)}\nNothing is admitted yet. Revise the checker where this shows a problem, or send the same one again. Either goes on to the review.`,
+        );
+      }
+    }
+    return plain.of(seen);
+  };
+}
+
+function priorReview(log: string, { tasks, contract }: OpenExam, digest: string) {
+  const events = readCompact(log, TRACE_KINDS);
+  const { exam, summary, latest, earlier, draftDigest } = persistedDraftDefects(events, undefined, tasks);
+  const priorFindings = latest.map((x) => formatDraftFinding(x));
+  if (draftDigest === digest)
+    throw new Error(["The checker did not change since its last review.", ...priorFindings].join("\n"));
+  const root = join(dirname(log), "exams", exam ?? "");
+  const checks = join(root, "checks");
+  if (!existsSync(checks)) return {};
+  const pack = readPack(join(root, "bundle"), checks);
+  const families = new Set(pack.tasks.map(({ family }) => canonicalFamily(family)));
+  if (!tasks.every(({ family }) => families.has(canonicalFamily(family)))) return {};
+  return {
+    previous: { checks, contract, tasks: pack.tasks, summary },
+    priorFindings,
+    earlier,
+    priorTargets: tasks.map(({ taskId }) => taskId),
   };
 }
 
@@ -429,7 +483,7 @@ export function taskCheckers(exam: Exam) {
     [undefined, base],
     [base.checker.checks, base],
   ]);
-  const plainAnswers = plainTrials(log);
+  const tryPlainly = plainTrials(log);
   function resolve(digest: string | undefined) {
     const selected = known.get(digest);
     if (!selected || hashJsonValue(checkProgramVersion(selected.checks)) !== selected.checker.checks)
@@ -483,12 +537,13 @@ export function taskCheckers(exam: Exam) {
     const instrument = checkerDigest(seen.checker);
     const draftDigest = draftContentDigest(instrument, target.tasks, target.controls);
     if (auditRecordFault(readCompact(log, TRACE_KINDS), { session, instrument, draftDigest }) !== null) {
-      const tried = await plainAnswers(seen, signal, audit.trial);
+      const tried = await tryPlainly(seen, signal, audit.trial);
       const review = await reviewDraft(
         { ...audit.reader, kill: signal },
         {
           ...target,
           tried,
+          ...priorReview(log, seen, draftDigest),
           log,
           session,
           prompt: opening.prompt ?? "",

@@ -551,7 +551,10 @@ async function settleCompare(
           `Compared harness ${short(digest)} (${exactPracticeSummary(ev, digest, asString(started?.old), b.faulty)}).`,
           comparisonProgramUsageMap(ev, [{ id, fresh: digest }], c.campaign.states).get(id) ?? null,
         ]),
-    !tallied && "The comparison has no tally yet.",
+    !tallied &&
+      (step?.step === "comparison" && step.reading === "check-defects"
+        ? "Faulty checks stopped this comparison without a result. That says nothing about your harness. You may compare the same harness again on new tasks."
+        : "The comparison has no tally yet."),
     errs,
     note || null,
     ...promoted,

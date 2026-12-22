@@ -19,8 +19,7 @@ import { isString, keyIfDefined, keysIf } from "#src/meta/json-shape.ts";
 import { availableParallelism, tmpdir } from "#src/meta/os.ts";
 import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
-import { ownBox } from "#tools/runs/host-config.ts";
-import { boxable, boxOnly } from "./box.ts";
+import { boxOnly, inBox } from "./box.ts";
 import { isCompleteResult, type LocalBatchOutcome, runFleetMutants } from "./fleet.ts";
 import { report } from "./report.ts";
 import {
@@ -117,7 +116,6 @@ async function runBaselineGroup(
   const solo = group.length === 1;
   const coverage = withCov ? await mutationScratch("lcov") : null;
   const covDir = coverage?.path ?? null;
-  const flags = covDir === null ? [] : ["--coverage", "--coverage-reporter=lcov", `--coverage-dir=${covDir}`];
   const t0 = Date.now();
   try {
     const { said } = await runBunTest(
@@ -129,7 +127,7 @@ async function runBaselineGroup(
         deadline: settings.deadline,
         signal: settings.signal,
       },
-      flags,
+      covDir,
     );
     if (said === false) {
       const perSuite = Math.max(1, Math.ceil((Date.now() - t0) / group.length));
@@ -513,7 +511,7 @@ async function runLocalBatch(req: {
 }
 
 const BOX_ONLY =
-  "near code that ends processes or deletes folders, so its mutants run only in a box; add --fleet, and ANA_BOX=docker or podman to use the engine running here";
+  "near code that ends processes or deletes folders, so its mutants run only in a box; add --fleet to use one that takes part";
 
 export async function runMutants(root: string, jobs: readonly Job[], settings: Settings) {
   const realRoot = realpathSync(root);
@@ -555,7 +553,6 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     throw new Error(`clone prefix is held by another mutation run: ${settings.clones}`);
   }
   let scratch: Awaited<ReturnType<typeof mutationScratch>> | undefined;
-  const boxed = settings.fleet === true && boxable(realRoot) && ownBox(realRoot) !== undefined;
   const guarded = boxOnly(realRoot);
   const openLocal = async (workers: number): Promise<LocalContext> => {
     if (settings.temporaryClones === true) scratch ??= await mutationScratch("workers");
@@ -565,9 +562,8 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
   const defaultLocal = Math.min(4, Math.max(1, Math.floor(availableParallelism() / 2)));
   try {
     if (settings.fleet === true) {
-      const asked = settings.local ?? settings.jobs ?? defaultLocal;
-      const localWorkers = boxed ? 0 : asked;
-      if (asked < 0) throw new Error("--local must be non-negative");
+      const localWorkers = settings.local ?? settings.jobs ?? defaultLocal;
+      if (localWorkers < 0) throw new Error("--local must be non-negative");
       let localCtx: LocalContext | null = null;
       const stop = new AbortController();
       const onStop = () => stop.abort();
@@ -577,7 +573,6 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
         root,
         tasks,
         localWorkers,
-        boxWorkers: boxed ? asked : 0,
         guarded,
         stopAtKill: settings.stopAtKill,
         seconds: settings.seconds,
@@ -609,7 +604,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     const requested = settings.local ?? settings.jobs ?? defaultLocal;
     if (requested <= 0) throw new Error("no local workers available (--local must be positive)");
     const refused = new Set(tasks.map(({ job }) => job.file)).intersection(guarded);
-    if (refused.size > 0) throw new Error(`${[...refused].join(", ")}: ${BOX_ONLY}`);
+    if (refused.size > 0 && !inBox()) throw new Error(`${[...refused].join(", ")}: ${BOX_ONLY}`);
     const outcome = await runLocalBatch({
       root,
       ctx: await openLocal(requested),

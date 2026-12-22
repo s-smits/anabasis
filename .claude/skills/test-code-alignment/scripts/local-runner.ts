@@ -26,7 +26,7 @@ import { dirname, isAbsolute, isPrivateEnvPath, join, resolve } from "#src/meta/
 import { runCaptured } from "#src/meta/subprocess.ts";
 import { claimRoot, SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
 import { PER_TEST_WALL_MS, TEST_COMMAND } from "#tools/runtime/test-suite.ts";
-import { alone, boxVerdict, inBox, memoryKills } from "./box.ts";
+import { boxable, boxVerdict, inBox, memoryKills, shutIn } from "./box.ts";
 import { cleanLocalTestEnv, type FileCoverage } from "./shared.ts";
 
 const BUN_TAIL_BAIL =
@@ -91,7 +91,7 @@ export async function runBunTest(
   cwd: string,
   group: SuiteGroup,
   limits: TestLimits,
-  flags: readonly string[] = [],
+  coverage: string | null = null,
 ) {
   const grouped = group.length > 1;
   const paths = group.flatMap(([, files]) => files);
@@ -110,16 +110,19 @@ export async function runBunTest(
       "--bail",
       `--max-concurrency=${String(maxConcurrency)}`,
       `--timeout=${String(PER_TEST_WALL_MS)}`,
-      ...flags,
+      ...(coverage === null ? [] : ["--coverage", "--coverage-reporter=lcov", `--coverage-dir=${coverage}`]),
       ...paths.map(exactPath),
     ];
     const killsBefore = memoryKills();
-    const ran = await runCaptured(alone(argv), {
-      cwd,
-      env: cleanLocalTestEnv(runTmp.path),
-      timeout: seconds * 1000,
-      ...keyIfDefined("signal", limits.signal),
-    });
+    const ran = await runCaptured(
+      shutIn(argv, [cwd, runTmp.path, ...(coverage === null ? [] : [coverage])], inBox() && boxable(cwd)),
+      {
+        cwd,
+        env: cleanLocalTestEnv(runTmp.path),
+        timeout: seconds * 1000,
+        ...keyIfDefined("signal", limits.signal),
+      },
+    );
     const boxed = inBox() ? boxVerdict(ran.exitCode, killsBefore, memoryKills()) : undefined;
     const said =
       boxed === undefined ? parseBunVerdict(ran.exitCode, ran.stderr, paths.length, grouped) : boxed;

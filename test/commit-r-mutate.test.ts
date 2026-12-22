@@ -1301,7 +1301,7 @@ describe("the mutation oracle", () => {
     expect(failover.exitCode).toBe(0);
     expect(failover.stderr.toString()).toContain("dead-box sits out: setup gave no answer");
     expect(failover.stderr.toString()).not.toContain("excluded-box");
-    expect(failover.stderr.toString()).toContain("mutants run on here (1) at once");
+    expect(failover.stderr.toString()).toMatch(/mutants run on here \(1(?:, boxed)?\) at once/u);
     expect(rowsOf(fleetOut).every((r) => r.killed.good === true)).toBe(true);
 
     const [fakeBin, fakeHome] = [join(root, "drop-bin"), join(root, "drop-home")];

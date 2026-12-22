@@ -4,7 +4,7 @@ import { epochsOf } from "#src/campaign/climb.ts";
 import { endingOf } from "#src/kernel/reports.ts";
 import { countBy, DAY_MS, plural, pushTo, textOr } from "#src/meta/text.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
-import { capturedJsonParse } from "#src/meta/json-runtime.ts";
+import { capturedJsonParse, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asArray, asRecord, isString } from "#src/meta/json-shape.ts";
 import { basename, join, normalize } from "#src/meta/path.ts";
 import { compareCodeUnits } from "#src/meta/digest.ts";
@@ -27,6 +27,7 @@ export const LAUNCH = "launch.json";
 export const INVESTIGATION = "investigation.json";
 export const SHARED = "shared-instructions.md";
 export const OVERVIEW = "overview.md";
+export const DEBRIEFS = join("debriefs", "INDEX.md");
 
 const INDEX = "INDEX.md";
 const QUOTE = 300;
@@ -37,6 +38,31 @@ const STAND_INS = [/^synthesis\.md$/u, /^ab-synthesis\.md$/u, /^review.*\.md$/u]
 const WORDS = new RegExp(`\\b(${VERDICTS.join("|")})\\b`, "u");
 
 const textAt = (path: string): string | null => (existsSync(path) ? readFileSync(path, "utf8") : null);
+
+export const manifests = (dir: string) =>
+  readdirSync(dir).filter((file) => /^launch(?:-\d+)*\.json$/u.test(file));
+
+export const sessionsOwed = (dir: string) =>
+  manifests(dir)
+    .flatMap(
+      (file) =>
+        parseJsonAs<{ sessions: { name: string; task: string; ownedPaths?: string[] }[] }>(
+          readFileSync(join(dir, file), "utf8"),
+        ).sessions,
+    )
+    .filter(({ ownedPaths = [] }) => ownedPaths.length === 0 || ownedPaths.some((path) => !existsSync(path)));
+
+export const debriefed = (dir: string): boolean =>
+  textAt(join(dir, DEBRIEFS))?.includes(" | completed | ") === true;
+
+export const debriefStep = (dir: string): string[] | null =>
+  debriefed(dir) || existsSync(join(dir, SYNTHESIS))
+    ? null
+    : [
+        "paid, for the primary: ask each agent of the run what held it back, on the backend the operator approves; --dry-run is free",
+        `  bun ${WRI} debrief --out ${dir}`,
+      ];
+
 const isDir = (path: string): boolean => statSync(path).isDirectory();
 const dateOf = (name: string): string | null => {
   const [, y, m, d] = DATE.exec(name) ?? [];

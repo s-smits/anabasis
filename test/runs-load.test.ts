@@ -157,6 +157,14 @@ test("loadwatch prints one-shot placement, short window, JSON output, and reject
   expect(Array.isArray(first?.loads) && first.loads.length === 3).toBe(true);
   expect(first?.system).toBe(systemType());
 
+  const misuses = [["5"], ["--history"]].map(async (args) =>
+    made.runScriptAsync("tools/runs/cli.ts", ["loadwatch", ...args], env),
+  );
+  for (const misuse of await Promise.all(misuses)) {
+    expect(misuse.code).toBe(1);
+    expect(misuse.err).toContain("usage: ");
+    expect(misuse.err, "a refusal prints no stack").not.toContain("    at ");
+  }
   await expect(loadwatch(["-w", "2h"])).rejects.toThrow("-w takes");
   await expect(loadwatch(["5"])).rejects.toThrow("no positional arguments");
   await expect(loadwatch(["--history"])).rejects.toThrow();

@@ -65,7 +65,7 @@ export const noCommentsRule = defineRule({
           const empty = emptyCatchRanges.some((r) => comment.start >= r.start && comment.end <= r.end);
           const placement = comment.type === "Shebang" ? "shebang" : empty ? "empty-catch" : "normal";
           if (isExemptComment({ value: comment.value, placement, fileRole })) continue;
-          if (placement === "normal" && SAFETY_MARKER.test(comment.value)) weakSafety.push(comment);
+          if (SAFETY_MARKER.test(comment.value)) weakSafety.push(comment);
           else nonExempt.push(comment);
         }
         for (const comment of weakSafety) context.report({ node: comment, messageId: "weakSafety" });

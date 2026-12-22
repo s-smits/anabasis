@@ -82,6 +82,7 @@ describe.concurrent("the test runner", () => {
       0,
       "a a b",
     ],
+    ["refuses an idle limit that is no number", { a: "" }, { ANA_TEST_IDLE_SECONDS: "" }, 1, ""],
     ["fails a file that is silent twice", { a: HANG }, { ANA_TEST_IDLE_SECONDS: "3" }, 1, "a a"],
     [
       "passes its own clean-up flag to nothing a test starts",

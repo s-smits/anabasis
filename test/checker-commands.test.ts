@@ -2,8 +2,9 @@ import { osIsolationSupport } from "./helpers/wall.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { append, read } from "../src/kernel/log.ts";
 import { taskSets } from "../src/kernel/task.ts";
-import { rmSync } from "../src/meta/filesystem.ts";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { isString, keyIfDefined } from "../src/meta/json-shape.ts";
+import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
 import { fixtureDraft, fixtureTasks, layOutDraft } from "./helpers/fixture-pack.ts";
@@ -275,4 +276,35 @@ suite("rehearsal over a drafted exam", () => {
     expect(of("build.started")).toHaveLength(1);
     expect(of("campaign.ended").at(-1)).toMatchObject({ ending: "finished" });
   });
+});
+
+it("runs the checks still queued when the last one in flight times out", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ana-check-batch-"));
+  try {
+    for (const name of ["input", "answer", "hidden"]) writeFileSync(join(dir, `${name}.json`), "{}");
+    mkdirSync(join(dir, "running"));
+    writeFileSync(
+      join(dir, "evaluator.py"),
+      "import time\ndef check(cid, req):\n    if cid == 'c0': time.sleep(30)\n    return True\n",
+    );
+    const cell = {
+      program: join(dir, "evaluator.py"),
+      running: join(dir, "running"),
+      tools: {},
+      toolCeilingMs: 5000,
+      checkMs: 1000,
+      width: 1,
+      sentinel: "SENTINEL",
+      checks: Array.from({ length: 4 }, (_, i) => ({ checkId: `c${String(i)}`, dir, tools: [] })),
+    };
+    const ran = Bun.spawnSync(["python3", "-B", join(REPO, "src/kernel/check-child.py")], {
+      stdin: Buffer.from(JSON.stringify(cell)),
+    });
+    const told: unknown = JSON.parse(ran.stdout.toString().split("SENTINEL\n")[1] ?? "null");
+    const passed = { passed: true };
+    const timedOut = { faulty: "the check timed out after 1000 ms" };
+    expect(told).toEqual({ results: [timedOut, passed, passed, passed], measured: null });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

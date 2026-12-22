@@ -66,8 +66,7 @@ interface WalledRun {
   exitCode: number | null;
   reported: Set<string>;
   failed: Set<string>;
-  interrupted: Set<string>;
-  incomplete: Set<string>;
+  unfinished: Set<string>;
   inFlight: string | null;
   errors: number;
 }
@@ -223,8 +222,7 @@ function outputReader(cwd: string) {
   const run: Omit<WalledRun, "exitCode"> = {
     reported: new Set<string>(),
     failed: new Set<string>(),
-    interrupted: new Set<string>(),
-    incomplete: new Set<string>(),
+    unfinished: new Set<string>(),
     inFlight: null,
     errors: 0,
   };
@@ -239,24 +237,16 @@ function outputReader(cwd: string) {
           .replaceAll("\\", "/"),
       ),
     );
-  let list: "running" | "not-started" | null = null;
+  let listing = false;
   const scanLine = (line: string): void => {
-    if (line.startsWith("Interrupted while still running:")) {
-      list = "running";
+    if (/^(?:Interrupted while still running:|\d+ file\(s\) had not started:$)/u.test(line)) {
+      listing = true;
       return;
     }
-    if (/^\d+ file\(s\) had not started:$/u.test(line)) {
-      list = "not-started";
-      return;
-    }
-    if (list !== null && /^ {2}\S/u.test(line)) {
-      (list === "running" ? run.interrupted : run.incomplete).add(norm(line));
-      return;
-    }
-    list = null;
-    const ended = /^✗ (.+?) \((worker crashed|aborted:|no live workers)/u.exec(line);
-    if (ended !== null) {
-      (ended[2] === "worker crashed" ? run.interrupted : run.incomplete).add(norm(ended[1] ?? ""));
+    listing &&= /^ {2}\S/u.test(line);
+    const ended = /^✗ (.+?) \((?:worker crashed|aborted:|no live workers)/u.exec(line)?.[1];
+    if (listing || ended !== undefined) {
+      run.unfinished.add(norm(ended ?? line));
       return;
     }
     if (/^\S+\.(?:test|spec)\.[cm]?[jt]sx?:$/u.test(line)) {
@@ -339,8 +329,7 @@ function attribute(
   }
   const remaining = [
     ...new Set([
-      ...first.interrupted,
-      ...first.incomplete,
+      ...first.unfinished,
       ...asked.filter((file) => !first.reported.has(file) || file === first.inFlight),
     ]),
   ];
@@ -383,11 +372,10 @@ async function main(): Promise<number> {
     const step = attribute(first, asked);
     if (step.because !== "stands") {
       const silence = "the suite was ended by the idle wall";
-      const interrupted = step.subject.filter((file) => first.interrupted.has(file)).length;
       const said: Record<Exclude<Reason, "stands">, string> = {
         "already-failed": `idle-wall: error: ${silence}; ${String(step.subject.length)} file(s) had already failed: ${relative(step.subject)}`,
         "none-left": `idle-wall: error: ${silence} with no file left unfinished that it can name, so nothing can run again and there is no exit code to take as the verdict.`,
-        "never-finished": `idle-wall: retrying ${String(interrupted)} interrupted and ${String(step.subject.length - interrupted)} unfinished file(s) one at a time in one fresh process: ${relative(step.subject)}`,
+        "never-finished": `idle-wall: retrying ${String(step.subject.length)} unfinished file(s) one at a time in one fresh process: ${relative(step.subject)}`,
         "unhandled-error": `test-suite: error: ${String(first.errors)} error(s) printed outside any test, which running any file again cannot clear.`,
       };
       console.error(said[step.because]);

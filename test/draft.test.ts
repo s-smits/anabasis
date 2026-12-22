@@ -259,8 +259,13 @@ describe("draft shape and session gate", () => {
 
     const [firstTask, ...restTasks] = SOUND.tasks;
     if (firstTask === undefined) throw new Error("missing first example task");
+    const unbriefed = (task: Draft["tasks"][number]) => ({ ...task, publicInput: { base: 7 } });
     const badCases: readonly [Draft, string, ("judged" | "code-only")?][] = [
       [{ ...mixedDraft, tasks: RUBRIC_DRAFT.tasks }, "example 0: a judged task needs hidden.judge_points"],
+      [
+        { ...PY_HIDDEN_DRAFT, tasks: PY_HIDDEN_DRAFT.tasks.map((t, i) => (i === 0 ? unbriefed(t) : t)) },
+        "example 0 has no assignment",
+      ],
       [{ ...SOUND, evaluator: "" }, "supply `evaluator` source"],
       [{ ...SOUND, evaluator: 'export const checks = { "check-product": => ;' }, "did not compile"],
       [{ ...PY_HIDDEN_DRAFT, evaluator: "def broken(:\n" }, "Python check program did not parse"],

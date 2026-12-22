@@ -1,4 +1,4 @@
-import type { JsonObject } from "../src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
 import { recordCondition, settingId } from "../src/kernel/solves.ts";
 import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { describe, expect, it } from "bun:test";
@@ -208,7 +208,20 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       expect(() => contractHash({ ...contract, answerFormat: {} })).toThrow(
         "answer format is not a JSON Schema",
       );
-      expect(packageGate(contract, packageOf(checks, firstTask))).toEqual({ outcome: "passed" });
+      const files = (text: string) => ({ files: [{ path: "INSTRUCTION.md", text }] });
+      const rows: readonly [JsonValue, boolean][] = [
+        [firstTask.publicInput, true],
+        [files("Count the rows."), true],
+        [{ brief: "Count the rows." }, true],
+        ["Count the rows.", true],
+        [files(" \n"), false],
+        [{ files: [{ path: "data/rows.csv", text: "a\n1\n" }] }, false],
+        [{ request: "Count the rows." }, false],
+      ];
+      for (const [publicInput, briefed] of rows)
+        expect(packageGate(contract, packageOf(checks, { ...firstTask, publicInput })).outcome).toBe(
+          briefed ? "passed" : "refused",
+        );
       const verify = openVerifier({ checks, tools: join(bundle, ".toolchain") });
       const reading = await readChecker({
         verify,

@@ -17,7 +17,7 @@ import {
   type RubricItem,
 } from "../kernel/contract.ts";
 import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
-import { exampleId } from "../kernel/task.ts";
+import { exampleId, instructionFault } from "../kernel/task.ts";
 import { PER_CHECK_MS, type Task } from "../kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
@@ -479,6 +479,8 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged", minimum =
   for (const [i, { publicInput }] of draft.tasks.entries()) {
     if (publicInput === null) faults.push(`example ${String(i)} has no public input`);
     else {
+      const unbriefed = instructionFault(draft, publicInput);
+      if (unbriefed !== null) faults.push(`example ${String(i)} has ${unbriefed}`);
       const key = hashJsonValue(publicInput);
       const first = seen.get(key);
       if (first !== undefined)

@@ -1,4 +1,4 @@
-import { CHECK_BRIEF, EVALUATOR_FILE, EVALUATOR_PY_FILE } from "../meta/bundle-layout.ts";
+import { CHECK_BRIEF, EVALUATOR_FILE, EVALUATOR_PY_FILE, INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
 import { hashJsonValue, sha256 } from "../meta/digest.ts";
 import { existsSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
@@ -14,7 +14,7 @@ import {
 import { join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
 import { DELIVERABLES, fileRowBytes, isReservedWorkspacePath, TASK_FILES } from "./answer-files.ts";
-import type { Contract } from "./contract.ts";
+import { type Contract, isWorkspaceContract } from "./contract.ts";
 import type { EventKind, LogEvent } from "./log.ts";
 import {
   applicableTruthChecks,
@@ -171,6 +171,25 @@ function unresolvedFromFile(node: JsonValue): string | null {
   return null;
 }
 
+const INSTRUCTION_KEYS = ["instruction", "prompt", "brief", "task"] as const;
+
+export function instructionOf(publicInput: JsonValue): { readonly text?: string; readonly key?: string } {
+  const file = taskFiles(publicInput).get(INSTRUCTION_FILE)?.toString("utf8");
+  if (file !== undefined) return { text: file.trimEnd() };
+  if (isString(publicInput)) return { text: publicInput.trimEnd() };
+  const row = asRecord(publicInput);
+  const key = INSTRUCTION_KEYS.find((name) => isString(row?.[name]));
+  return key === undefined ? {} : { text: textOf(row?.[key]).trimEnd(), key };
+}
+
+export const instructionFault = (
+  contract: Pick<Contract, "answerFormat">,
+  publicInput: JsonValue,
+): string | null =>
+  isWorkspaceContract(contract) && (instructionOf(publicInput).text ?? "").trim() === ""
+    ? `no assignment: put the task's brief in ${INSTRUCTION_FILE} under public_input.files`
+    : null;
+
 function packageFault(contract: Contract, task: TaskPackage): string | null {
   const absent = (
     [
@@ -188,6 +207,8 @@ function packageFault(contract: Contract, task: TaskPackage): string | null {
   const scanned = scanPublicFiles(task.publicInput);
   const fileFault = unresolvedFromFile(task.publicInput) ?? unresolvedFromFile(task.hidden) ?? scanned.fault;
   if (fileFault !== null) return fileFault;
+  const unbriefed = instructionFault(contract, task.publicInput);
+  if (unbriefed !== null) return unbriefed;
   const inlineBytes = Buffer.byteLength(
     capturedJsonStringify(openedFrom(task.publicInput, scanned.byIndex), null, 2),
     "utf8",

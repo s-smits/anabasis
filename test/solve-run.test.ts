@@ -999,17 +999,19 @@ if Path("a b.txt").read_text() == "damaged":
     "cuts a command before the solve's end, so the solver can still answer",
     async () => {
       const long = fauxAssistantMessage(
-        fauxToolCall("bash", { command: "echo began; sleep 50", timeout: 60 }),
+        fauxToolCall("bash", { command: "echo began; sleep 40", timeout: 60 }),
         toolUse,
       );
       const submit = fauxAssistantMessage(fauxToolCall("submit", {}), toolUse);
-      const { request, events } = setup([long, written, submit], { limits: { ...LIMITS, wallSeconds: 48 } });
+      const { request, events } = setup([long, written, submit], {
+        limits: { ...LIMITS, wallSeconds: 32, shellDefaultSeconds: 10 },
+      });
       expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
       const [cut] = events().flatMap(({ kind, data }) => (kind === "solve.call" ? [data] : []));
       expect(cut).toMatchObject({ tool: "bash", isError: true });
       expect(cut?.text).toContain("began");
-      expect(cut?.text).toMatch(/\b4[12] seconds\b/u);
-      expect(cut?.text).toMatch(/0:4\d of 0:48/u);
+      expect(cut?.text).toMatch(/\b2[78] seconds\b/u);
+      expect(cut?.text).toMatch(/0:(?:2\d|3[01]) of 0:32/u);
     },
     120_000,
   );

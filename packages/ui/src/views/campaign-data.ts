@@ -7,7 +7,6 @@ import type {
   Outcomes,
   Promotion,
   RoleSpend,
-  SpendPoint,
 } from "../models.ts";
 
 export const OUTCOMES: readonly {
@@ -213,19 +212,16 @@ interface PromotionSpendMark {
 }
 
 export function promotionSpendMarks(
-  spend: readonly SpendPoint[],
   promotions: readonly Promotion[],
   names: Readonly<Record<string, string>>,
 ): PromotionSpendMark[] {
   const byMove = new Map<string, { readonly labels: string[]; toStarter: boolean }>();
   for (const promotion of promotions) {
-    const target =
-      spend.find((point) => point.move === promotion.afterComparison) ??
-      spend.findLast((point) => point.moveIndex <= promotion.index);
-    if (target === undefined) continue;
+    const move = promotion.afterComparison;
+    if (move === null) continue;
     const label = names[promotion.harness] ?? "?";
-    const held = byMove.get(target.move);
-    if (held === undefined) byMove.set(target.move, { labels: [label], toStarter: promotion.toStarter });
+    const held = byMove.get(move);
+    if (held === undefined) byMove.set(move, { labels: [label], toStarter: promotion.toStarter });
     else {
       held.labels.push(label);
       held.toStarter ||= promotion.toStarter;

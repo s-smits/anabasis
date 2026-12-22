@@ -161,16 +161,17 @@ describe("what a comparison came to", () => {
 });
 
 describe("the scores a comparison is read on", () => {
-  test("are those without the bill where a report of 26 October to 2 November holds them, else its differences", () => {
+  test("are those without the bill where a report of 26 October to 2 November holds them, else its differences, else its own tally", () => {
     const differences = [...Array.from({ length: 13 }, () => 10), -10, 0, 0];
     const unbilled = [60, 60, 30, ...Array.from({ length: 13 }, () => 0)];
     const scored = { wins: 13, losses: 1, ties: 2, p: 0.001, differences, unbilled, unsolved: 0 };
     expect(steppedOf(scored)).toEqual({ tally: { wins: 3, losses: 0, ties: 13 }, p: 0.125 });
-    expect(steppedOf({ differences: [100, -1, -1, -1] }, "wilcoxon").p).toBeLessThan(
-      steppedOf({ differences: [100, -1, -1, -1] }, "sign").p,
-    );
     const { unbilled: _, ...before } = scored;
     expect(steppedOf(before).tally).toEqual({ wins: 13, losses: 1, ties: 2 });
+    const skewed = { ...before, differences: [100, -1, -1, -1] };
+    expect(steppedOf(skewed, "wilcoxon").p).toBeLessThan(steppedOf(skewed, "sign").p);
+    const { differences: __, ...oldest } = before;
+    expect(steppedOf(oldest)).toEqual({ tally: { wins: 13, losses: 1, ties: 2 }, p: 0.001 });
   });
 });
 

@@ -137,7 +137,7 @@ function testCommand(requested: readonly string[], workers: string | undefined):
   const browsers = workers === undefined && requested.some((path) => path.includes("packages/ui/test"));
   const count = browsers ? Math.min(4, workerCount(workers)) : workerCount(workers);
   const command = [...TEST_COMMAND, `--parallel=${String(count)}`, "--no-isolate", ...COMMON_FLAGS];
-  return requested.length === 0 ? [...command, "./test"] : [...command, ...requested];
+  return [...command, ...requested];
 }
 
 function processRows(): string[][] {
@@ -343,7 +343,8 @@ async function main(): Promise<number> {
   const temporaryRoot = mkdtempSync(`${SUITE_SCRATCH_ROOT}/`);
   claim(temporaryRoot);
   const roots = [temporaryRoot, realpathSync(temporaryRoot)];
-  const requested = Bun.argv.slice(2);
+  const given = Bun.argv.slice(2);
+  const requested = given.length === 0 ? ["./test"] : given;
   const onSignal = (signal: NodeJS.Signals) => () => {
     const left = active === null ? [] : descendantsOf(active.pid);
     if (active !== null) killProcessGroup(active, signal);
@@ -362,14 +363,7 @@ async function main(): Promise<number> {
   try {
     const { cwd, fileIndexes } = scanRequest(requested);
     const first = await runSandboxed(testCommand(requested, Bun.env.ANA_TEST_WORKERS), temporaryRoot, cwd);
-    const asked =
-      requested.length === 0
-        ? readdirSync(join(REPO_ROOT, "test"))
-            .filter((name) => TEST_FILE.test(name))
-            .toSorted(compareCodeUnits)
-            .map((name) => fileIdentity(join(REPO_ROOT, "test", name)))
-        : requestedFiles(requested);
-    const step = attribute(first, asked);
+    const step = attribute(first, requestedFiles(requested));
     if (step.because !== "stands") {
       const silence = "the suite was ended by the idle wall";
       const said: Record<Exclude<Reason, "stands">, string> = {

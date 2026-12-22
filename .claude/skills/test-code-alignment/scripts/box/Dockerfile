@@ -20,6 +20,7 @@ RUN curl -fsSL -o git.tar.xz "https://mirrors.edge.kernel.org/pub/software/scm/g
     INSTALL_SYMLINKS=1 install
 
 FROM programs
+LABEL ana-mutate-box=1
 ARG BUN
 COPY --from=git /built/ /
 RUN build="bun-linux-$(uname -m | sed s/x86_64/x64/)" \

@@ -1,8 +1,8 @@
 import { asRecord, textOf } from "#src/meta/json-shape.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { hasText } from "#src/meta/text.ts";
-import { type Host, rawLocalForRoot } from "./host-config.ts";
-import { HERE, KEEPING, Misused, NAMING, ownArgs } from "./registry.ts";
+import { type Host, Misused, rawLocalForRoot } from "./host-config.ts";
+import { HERE, KEEPING, NAMING, ownArgs } from "./registry.ts";
 
 interface Verb {
   readonly run: (args: readonly string[]) => Promise<void> | void;
@@ -135,7 +135,7 @@ const GROUPS: Record<string, Record<string, Verb>> = {
     ),
     sync: v(
       (a) => import("./sync.ts").then((m) => m.sync(a)),
-      "bring every host to this machine's Python, table of tools and check runner, or say what differs",
+      "bring every host to this machine's Python and table of tools, or say what differs",
       "bun run runs sync [--yes | --check] [--force]",
     ),
     holds: v(

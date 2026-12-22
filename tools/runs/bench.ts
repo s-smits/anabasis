@@ -23,6 +23,7 @@ import {
   benchesOf,
   type Host,
   hostNamed,
+  Misused,
   quoted,
   shellOn,
   shellPath,
@@ -32,7 +33,6 @@ import type { Env } from "./logins.ts";
 import {
   HERE,
   logEvents,
-  Misused,
   namedIn,
   packOf,
   readControllers,

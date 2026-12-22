@@ -121,7 +121,6 @@ export const campaignsIn = (dir: string, tree: string): Run[] =>
     .filter((name) => existsSync(join(dir, name, LOG_FILE)))
     .map((name) => campaignIn(dir, name, tree));
 export const isCampaign = (run: Run): boolean => run.end === CAMPAIGN_END;
-export class Misused extends Error {}
 
 export function packOf(name: string): string {
   const fresh = name.indexOf("-fresh-");

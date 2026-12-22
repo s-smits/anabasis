@@ -34,15 +34,8 @@ import { compareCodeUnits, hashJsonValue, sameJsonValue } from "../meta/digest.t
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
-import {
-  budgetLine,
-  FAIR,
-  FULL_CREDIT,
-  ORACLE_GROUNDING,
-  type SolveBudget,
-  TASK,
-  TASK_DEPTH,
-} from "./prompt.ts";
+import { DIFFICULTY_SCALE } from "./difficulty.ts";
+import { budgetLine, FAIR, FULL_CREDIT, ORACLE_GROUNDING, type SolveBudget, TASK } from "./prompt.ts";
 import { fromHome } from "./shell.ts";
 
 interface DraftControl {
@@ -261,17 +254,17 @@ const systemPromptOf = (lane: RubricLane): string =>
     "You are the Examiner. Draft the campaign's exam from the operator's prompt: public rules, scope, conventions, checks, objective, example tasks, and controls.",
     `## What the recipient needs
 - Before choosing examples or checks, ask what the operator expects the Solver to decide. Respect choices fixed by standards or instructions. Where selecting sources, choosing a method or interpreting evidence is part of the job, leave that work to the Solver. Give enough public evidence to justify a choice in the requested work.
-- Imagine two answers with identical correct figures. One calls the conclusion robust even though a plausible alternative reverses it. Would the recipient act differently? If the brief calls for that judgement, make it part of the assignment even when the calculation is prescribed. Rank the verifiable consequences or, where available, use the Judge to assess the reasoning.`,
+- For each essential question, take a good answer and remove or reverse only that conclusion. Could it still win, even with a small numerical lead? If so, rank the verifiable consequence or, where available, let the Judge assess the reasoning.`,
     `## Workspace & Contract
 - ${TASK}
 - Prefer **plain workspace mode** (omit \`answer_format\`): put each task's brief in \`INSTRUCTION.md\` with inputs under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<path>"}\`). Use contrasting examples of the full job. A required working file cannot be replaced by a summary.
 - When one artefact settles quality, require only that artefact.
-- Reserve validity for work the recipient could not use: a required file missing or unreadable, a stated limit broken, or figures that contradict the delivered files or a governing source. Other errors cost credit in the score. Open required files, verify the data behind figures and accept rounding a professional would use. Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
+- Reserve validity for work the recipient could not use: a required file missing or unreadable, a stated limit broken, or a contradiction with the delivered files or a governing source that would change what the recipient does or reuses. Other errors cost credit in the score. Open required files, verify the data behind figures and accept rounding a professional would use. Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
 - Validity comes first; pairwise gaps below ${FLOOR} (of the larger magnitude or on [0, 1]) tie. ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
-- Polished answers with a consequential mistake must lose. ${ORACLE_GROUNDING} Scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands).`,
-    `## Difficulty Calibration\n${TASK_DEPTH}`,
+- ${ORACLE_GROUNDING} Scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands).`,
+    `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
 - Prefer **Python** (\`evaluator_language: "python"\` -> \`evaluator.py\`: \`check(check_id, request, runtime)\` and \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`; \`CHECKS\`/\`SCORES\` dicts take precedence; TypeScript also supported).
 - Use per-task \`hidden\` data for variations. Keep the contract open to new evaluators via \`update_taskset\`. Fix the cause of an audit finding without prescribing one valid implementation.

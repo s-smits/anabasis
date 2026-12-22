@@ -15,11 +15,11 @@ Before reading outcomes, use only public inputs and rules. Identify what the rec
 | 6 | A realistic pitfall a specialist might miss on a first pass |
 | 7 | Coupled specialist work where an upstream error breaks a constraint or reverses a decision |
 
-Check the estimate against `bun run wri reader aim <run>`. Inspect validity, code, qualitative decisions and repeat variation separately. A high grade cannot establish real room for improvement. Keep the scale out of the Examiner’s instructions.
+Check the estimate against `bun run wri reader aim <run>`. Inspect validity, code, qualitative decisions and repeat variation separately. A high grade cannot establish real room for improvement. The Examiner aims by the scale in `src/examiner/difficulty.ts`, which is anchored to what the reference already solves: its grade 0 starts at about grade 5 here. Name the scale when you report a grade. Never ask it to grade its own tasks: no decision reads the grade, and the Judge would see it in `hidden`.
 
 ## 2. Edit the shared guidance
 
-`src/examiner/prompt.ts` owns `TASK_DEPTH`, task writing and comparison feedback. `src/examiner/draft.ts` applies the same guidance before the contract freezes. `test/draft.test.ts` checks both prompts and keeps evaluated domains out of the examples. For new examples, have two independent readers assess their depth blind and revise any that depend on unstated information.
+`src/examiner/difficulty.ts` owns the scale and its examples, and stays its own file. `src/examiner/prompt.ts` owns task writing and comparison feedback. `src/examiner/draft.ts` applies the same scale before the contract freezes. `test/draft.test.ts` checks both prompts and keeps evaluated domains out of the examples. For new examples, have two independent readers assess their depth blind and revise any that depend on unstated information.
 
 ## 3. Validate via prompt diff, paired seats & fresh campaigns
 

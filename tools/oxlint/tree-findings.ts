@@ -102,7 +102,7 @@ const READ_AS_SOURCE = [".ts", ".tsx", ".mts", ".mjs", ".js", ".py", ".json"];
 const DEAD_EXPORT_ROOTS = [...AUTHORED_ROOTS, ".claude/skills/main"] as const;
 const OWNED_ROOTS = [...AUTHORED_ROOTS, ".claude"];
 const UNREAD = ["vendor/pi-claude-bridge/"];
-const PROSE_ROOTS = [...READER_ROOTS, "docs", ".github", ".codex", ".config", ".harness"];
+const PROSE_ROOTS = [...READER_ROOTS, "docs", ".github", ".codex", ".config"];
 const PROSE_SUFFIXES = [".md", ".cjs", ".zsh", ".sh", ".yml", ".yaml", ".toml", ".html"];
 const ROOT_FILES = [
   "package.json",

@@ -262,6 +262,29 @@ export function handleStreamLine<J extends FleetJob>(
   return false;
 }
 
+function batchInput<J extends FleetJob>(commit: string, batch: readonly FleetTask<J>[], yields: Yields) {
+  const byFile = new Map<
+    string,
+    { job: J; mutants: Map<string, { readonly line: number; readonly label: string }> }
+  >();
+  for (const { job, mutant } of batch) {
+    const entry = byFile.get(job.file) ?? { job, mutants: new Map() };
+    entry.mutants.set(mutant.id, { line: mutant.line, label: mutant.label });
+    byFile.set(job.file, entry);
+  }
+  const payload = `${capturedJsonStringify({
+    commit,
+    watchStdin: true,
+    yields: [...yields].filter(([key, { kills }]) => kills > 0 && byFile.has(key.split("\0", 1)[0] ?? "")),
+    jobs: [...byFile.values()].map(({ job, mutants }) => ({
+      file: job.file,
+      suites: job.suites,
+      ids: [...mutants.keys()],
+    })),
+  })}\n`;
+  return { byFile, payload };
+}
+
 async function runRemoteBatch<J extends FleetJob>(req: {
   readonly worker: RemoteWorker;
   readonly slots: readonly Slot[];
@@ -279,25 +302,7 @@ async function runRemoteBatch<J extends FleetJob>(req: {
   if (slot === undefined) throw new Error(`${worker.name}: a batch without a slot`);
   const dir = await prepareSlot(worker.host, slot, tree, () => tree.commit);
   if (signal.aborted) return { completed: NONE, baselineFailed: NONE, ok: false };
-  const byFile = new Map<
-    string,
-    { job: J; mutants: Map<string, { readonly line: number; readonly label: string }> }
-  >();
-  for (const { job, mutant } of batch) {
-    const entry = byFile.get(job.file) ?? { job, mutants: new Map() };
-    entry.mutants.set(mutant.id, { line: mutant.line, label: mutant.label });
-    byFile.set(job.file, entry);
-  }
-  const payload = `${capturedJsonStringify({
-    commit: tree.commit,
-    watchStdin: true,
-    yields: [...yields].filter(([key, { kills }]) => kills > 0 && byFile.has(key.split("\0", 1)[0] ?? "")),
-    jobs: [...byFile.values()].map(({ job, mutants }) => ({
-      file: job.file,
-      suites: job.suites,
-      ids: [...mutants.keys()],
-    })),
-  })}\n`;
+  const { byFile, payload } = batchInput(tree.commit, batch, yields);
   const side = `../${basename(dir)}.mutate`;
   const flags = `--batch-stdin --stream --local ${String(slots.length)} --timeout ${String(seconds)}`;
   const words = [
@@ -393,34 +398,12 @@ async function runRemoteBatch<J extends FleetJob>(req: {
   }
 }
 
-export async function runFleetMutants<J extends FleetJob>(req: {
-  readonly root: string;
-  readonly tasks: readonly FleetTask<J>[];
-  readonly localWorkers: number;
-  readonly guarded: ReadonlySet<string>;
-  readonly stopAtKill: boolean;
-  readonly seconds: number;
-  readonly deadline: number;
-  readonly exclude?: ReadonlySet<string> | undefined;
-  readonly yields: Yields;
-  readonly signal: AbortSignal;
-  readonly runLocal: (batch: readonly FleetTask<J>[]) => Promise<LocalBatchOutcome>;
-  readonly recordResult: (job: J, result: Result) => void;
-}): Promise<{ readonly read: number; readonly unrun: number }> {
-  const {
-    root,
-    tasks,
-    localWorkers,
-    guarded,
-    stopAtKill,
-    seconds,
-    deadline,
-    exclude,
-    yields,
-    signal,
-    runLocal,
-    recordResult,
-  } = req;
+async function fleetWorkers(
+  root: string,
+  localWorkers: number,
+  deadline: number,
+  exclude: ReadonlySet<string> | undefined,
+): Promise<Worker[]> {
   const workers: Worker[] = localWorkers > 0 ? [{ kind: "local", name: "here", workers: localWorkers }] : [];
   const peers =
     (checkHost()?.trim() ?? "") === HERE
@@ -444,6 +427,61 @@ export async function runFleetMutants<J extends FleetJob>(req: {
   console.error(
     `mutants run on ${workers.map((w) => `${w.name} (${String(w.workers)}${isBoxed(w) ? ", boxed" : ""})`).join(", ")} at once`,
   );
+  return workers;
+}
+
+async function runBatch<J extends FleetJob>(
+  req: Pick<
+    FleetRequest<J>,
+    "stopAtKill" | "seconds" | "deadline" | "yields" | "signal" | "recordResult" | "runLocal"
+  >,
+  given: {
+    readonly worker: Worker;
+    readonly slots: readonly Slot[];
+    readonly tree: Parameters<typeof runRemoteBatch<J>>[0]["tree"];
+    readonly batch: readonly FleetTask<J>[];
+  },
+) {
+  const { worker, slots, tree, batch } = given;
+  if (worker.kind === "local") {
+    const { completed, baselineFailed, timedOut } = await req.runLocal(batch);
+    const idle = completed.size === 0 && baselineFailed.size === 0 && !timedOut;
+    if (idle) console.error(`${worker.name} made no progress on batch, so takes no more mutants`);
+    return { completed, baselineFailed, leaves: idle || timedOut };
+  }
+  try {
+    const { completed, baselineFailed, ok } = await runRemoteBatch({ ...req, worker, slots, tree, batch });
+    if (!ok) console.error(`${worker.name} gave no verdict, so takes no more mutants`);
+    return { completed, baselineFailed, leaves: !ok };
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+    console.error(`${worker.name}: ${error.message}, so takes no more mutants`);
+    return { completed: NONE, baselineFailed: NONE, leaves: true };
+  } finally {
+    for (const slot of slots) releaseSlot(slot);
+  }
+}
+
+interface FleetRequest<J extends FleetJob> {
+  readonly root: string;
+  readonly tasks: readonly FleetTask<J>[];
+  readonly localWorkers: number;
+  readonly guarded: ReadonlySet<string>;
+  readonly stopAtKill: boolean;
+  readonly seconds: number;
+  readonly deadline: number;
+  readonly exclude?: ReadonlySet<string> | undefined;
+  readonly yields: Yields;
+  readonly signal: AbortSignal;
+  readonly runLocal: (batch: readonly FleetTask<J>[]) => Promise<LocalBatchOutcome>;
+  readonly recordResult: (job: J, result: Result) => void;
+}
+
+export async function runFleetMutants<J extends FleetJob>(
+  req: FleetRequest<J>,
+): Promise<{ readonly read: number; readonly unrun: number }> {
+  const { root, tasks, guarded, deadline, signal } = req;
+  const workers = await fleetWorkers(root, req.localWorkers, deadline, req.exclude);
   const tree = {
     root,
     pin: /"packageManager"\s*:\s*"bun@(?<pin>[^"+]+)/u.exec(manifestOf(root))?.groups?.pin ?? "",
@@ -495,44 +533,9 @@ export async function runFleetMutants<J extends FleetJob>(req: {
           continue;
         }
         inFlight += 1;
-        let completed: ReadonlySet<string>;
-        let baselineFailed: ReadonlySet<string>;
-        let stopWorker = false;
         try {
-          if (worker.kind === "local") {
-            const outcome = await runLocal(batch);
-            ({ completed, baselineFailed, timedOut: stopWorker } = outcome);
-            if (completed.size === 0 && baselineFailed.size === 0 && !stopWorker) {
-              live.delete(worker);
-              console.error(`${worker.name} made no progress on batch, so takes no more mutants`);
-            }
-          } else {
-            const outcome = await runRemoteBatch({
-              worker,
-              slots,
-              tree,
-              batch,
-              stopAtKill,
-              seconds,
-              deadline,
-              yields,
-              signal,
-              recordResult,
-            })
-              .catch((error: unknown) => {
-                if (!(error instanceof Refusal)) throw error;
-                console.error(`${worker.name}: ${error.message}`);
-                return { completed: NONE, baselineFailed: NONE, ok: false };
-              })
-              .finally(() => {
-                for (const slot of slots) releaseSlot(slot);
-              });
-            ({ completed, baselineFailed } = outcome);
-            if (!outcome.ok) {
-              live.delete(worker);
-              console.error(`${worker.name} gave no verdict, so takes no more mutants`);
-            }
-          }
+          const { completed, baselineFailed, leaves } = await runBatch(req, { worker, slots, tree, batch });
+          if (leaves) live.delete(worker);
           for (const id of completed) if (expected.has(id)) doneIds.add(id);
           for (const file of baselineFailed) ineligible.add(`${worker.name}\0${file}`);
           const remaining = batch.filter((item) => !completed.has(item.mutant.id));
@@ -541,7 +544,6 @@ export async function runFleetMutants<J extends FleetJob>(req: {
           inFlight -= 1;
           wake();
         }
-        if (stopWorker) return;
         // SAFETY: a check that waits for a slot looks every second, so it goes before the next batch.
         if (worker.kind === "remote") await Bun.sleep(TURN_MS);
       }

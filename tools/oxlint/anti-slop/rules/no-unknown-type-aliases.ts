@@ -105,6 +105,46 @@ const isPublic = (element: ESTree.PropertyDefinition | ESTree.MethodDefinition):
   element.accessibility !== "private" &&
   element.accessibility !== "protected";
 
+const typedMembers = (members: readonly ESTree.TSSignature[]) =>
+  members.flatMap((member) => {
+    if (member.type !== "TSPropertySignature" || member.typeAnnotation === null) return [];
+    const name = memberName(member);
+    return name === "cause" ? [] : [{ key: member.key, name, type: member.typeAnnotation.typeAnnotation }];
+  });
+
+const publicFields = (body: ESTree.ClassBody) =>
+  body.body.flatMap((el) => {
+    if (el.type !== "PropertyDefinition" && el.type !== "TSAbstractPropertyDefinition") return [];
+    const type = el.typeAnnotation?.typeAnnotation;
+    return !isPublic(el) || type === undefined || el.key.type !== "Identifier" || el.key.name === "cause"
+      ? []
+      : [{ key: el.key, name: el.key.name, type }];
+  });
+
+const resolvesToUnknown = (type: ESTree.TSType, environment: TypeAliasEnvironment): boolean =>
+  resolvedTypeMatches(type, environment, (resolved, matches) => {
+    if (resolved.type === "TSUnknownKeyword" || resolved.type === "TSAnyKeyword") return true;
+    if (resolved.type === "TSParenthesizedType") return matches(resolved.typeAnnotation);
+    if (resolved.type === "TSUnionType") return resolved.types.some(matches);
+    if (resolved.type === "TSArrayType") return matches(resolved.elementType);
+    if (resolved.type === "TSTypeOperator") {
+      return resolved.operator === "readonly" && matches(resolved.typeAnnotation);
+    }
+    if (resolved.type === "TSTupleType") {
+      return resolved.elementTypes.some((element) => matches(tupleElement(element)));
+    }
+    if (resolved.type !== "TSTypeReference") return false;
+    const name = typeReferenceName(resolved);
+    const slot = name === null ? undefined : CONTAINER_SLOTS.get(name);
+    const held = slot === undefined ? undefined : resolved.typeArguments?.params[slot];
+    return (
+      name !== null &&
+      held !== undefined &&
+      !hasVisibleTypeBinding(name, resolved, environment) &&
+      matches(held)
+    );
+  });
+
 export const noUnknownTypeAliasesRule = defineRule({
   meta: {
     type: "problem",
@@ -137,45 +177,15 @@ export const noUnknownTypeAliasesRule = defineRule({
     const reached = new Set<DeclaredType>();
 
     const hidesUnknown = (type: ESTree.TSType): boolean =>
-      environment !== null &&
-      resolvedTypeMatches(type, environment, (resolved, matches) => {
-        if (resolved.type === "TSUnknownKeyword" || resolved.type === "TSAnyKeyword") return true;
-        if (resolved.type === "TSParenthesizedType") return matches(resolved.typeAnnotation);
-        if (resolved.type === "TSUnionType") return resolved.types.some(matches);
-        if (resolved.type === "TSArrayType") return matches(resolved.elementType);
-        if (resolved.type === "TSTypeOperator") {
-          return resolved.operator === "readonly" && matches(resolved.typeAnnotation);
-        }
-        if (resolved.type === "TSTupleType") {
-          return resolved.elementTypes.some((element) => matches(tupleElement(element)));
-        }
-        if (resolved.type !== "TSTypeReference" || environment === null) return false;
-        const name = typeReferenceName(resolved);
-        const slot = name === null ? undefined : CONTAINER_SLOTS.get(name);
-        const held = slot === undefined ? undefined : resolved.typeArguments?.params[slot];
-        return (
-          name !== null &&
-          held !== undefined &&
-          !hasVisibleTypeBinding(name, resolved, environment) &&
-          matches(held)
-        );
-      });
+      environment !== null && resolvesToUnknown(type, environment);
+
+    const reportMember = (node: ESTree.Node, member: string, declared: string): void =>
+      context.report({ node, messageId: "unknownMember", data: { member, declared } });
 
     const checkMembers = (declared: DeclaredType, members: readonly ESTree.TSSignature[]): void => {
-      for (const member of members) {
-        if (member.type !== "TSPropertySignature" || member.typeAnnotation === null) continue;
-        const name = memberName(member);
-        if (name === "cause") continue;
-        const type = member.typeAnnotation.typeAnnotation;
-        if (hidesUnknown(type)) {
-          context.report({
-            node: member.key,
-            messageId: "unknownMember",
-            data: { member: name ?? "[computed]", declared: declared.id.name },
-          });
-        } else if (type.type === "TSTypeLiteral") {
-          checkMembers(declared, type.members);
-        }
+      for (const { key, name, type } of typedMembers(members)) {
+        if (hidesUnknown(type)) reportMember(key, name ?? "[computed]", declared.id.name);
+        else if (type.type === "TSTypeLiteral") checkMembers(declared, type.members);
       }
     };
 
@@ -195,13 +205,8 @@ export const noUnknownTypeAliasesRule = defineRule({
         reference: (reference) => {
           const name = typeReferenceName(reference);
           const declared = name === null ? undefined : locals.get(name);
-          if (
-            name === null ||
-            declared === undefined ||
-            lexicalTypeParameterNames(reference, context.sourceCode.visitorKeys).has(name)
-          ) {
-            return;
-          }
+          if (name === null || declared === undefined) return;
+          if (lexicalTypeParameterNames(reference, context.sourceCode.visitorKeys).has(name)) return;
           for (const local of declared) {
             if (reached.has(local)) continue;
             reached.add(local);
@@ -254,29 +259,11 @@ export const noUnknownTypeAliasesRule = defineRule({
         if (node.id === null || !isExported(node)) return;
         const via = node.id.name;
         for (const el of node.body.body) {
-          if (el.type === "MethodDefinition") {
-            if (isPublic(el)) checkFunction(el.value, via);
-            continue;
-          }
-          if (el.type !== "PropertyDefinition" && el.type !== "TSAbstractPropertyDefinition") continue;
-          const type = el.typeAnnotation?.typeAnnotation;
-          if (
-            !isPublic(el) ||
-            type === undefined ||
-            el.key.type !== "Identifier" ||
-            el.key.name === "cause"
-          ) {
-            continue;
-          }
-          if (hidesUnknown(type)) {
-            context.report({
-              node: el.key,
-              messageId: "unknownMember",
-              data: { member: el.key.name, declared: via },
-            });
-          } else {
-            walkOutward(type, exportedOutward(via));
-          }
+          if (el.type === "MethodDefinition" && isPublic(el)) checkFunction(el.value, via);
+        }
+        for (const { key, name, type } of publicFields(node.body)) {
+          if (hidesUnknown(type)) reportMember(key, name, via);
+          else walkOutward(type, exportedOutward(via));
         }
       },
       FunctionDeclaration(node) {

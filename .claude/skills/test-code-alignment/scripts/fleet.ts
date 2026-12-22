@@ -2,9 +2,9 @@ import type { CommandArgs } from "#skills/main/cli.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { gitCaptured, gitMaybe } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, textOf } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, keyIfDefined, textOf } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
-import { capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
+import { capturedSpawn, errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { compareCodeUnits } from "#src/meta/digest.ts";
 import { killProcessGroup, runCaptured, sshOptions } from "#src/meta/subprocess.ts";
 import { byFrequency, countBy } from "#src/meta/text.ts";
@@ -33,6 +33,7 @@ import {
   type Result,
   resultsOf,
   verdictOf,
+  type Yields,
 } from "./shared.ts";
 
 export interface FleetJob {
@@ -172,6 +173,17 @@ function checkoutScript(host: Host, relDir: string, commit: string, bun: string)
   ].join("\n");
 }
 
+const firstLine = (text: string): string => text.trim().split("\n")[0] ?? "";
+
+const SETUP_FAULTS: Readonly<Record<number, string>> = {
+  69: "new programs do not start",
+  73: "its run folder exists already",
+  75: "a benchmark holds it",
+};
+
+const setupFault = ({ exitCode, stderr }: { readonly exitCode: number | null; readonly stderr: string }) =>
+  SETUP_FAULTS[exitCode ?? -1] ?? `setup gave no answer: ${firstLine(stderr)}`;
+
 async function prepareRemote(req: {
   readonly host: Host;
   readonly root: string;
@@ -179,34 +191,29 @@ async function prepareRemote(req: {
   readonly pin: string;
   readonly benches: readonly Bench[];
   readonly runTag: string;
-}): Promise<RemoteWorker | null> {
+}): Promise<RemoteWorker | string> {
   const { host, root, commit, pin, benches, runTag } = req;
   const relDir = `${MUTATION_RUNS}/${runTag}`;
   const setup = await runCaptured(remoteSsh(host, setupScript(host, relDir, pin, benches)), {
     timeout: SETUP_TIMEOUT_MS,
   });
   const lines = setup.stdout.trim().split("\n");
-  if (setup.exitCode !== 0 || lines.at(-1) !== SETUP_OK) return null;
+  if (setup.exitCode !== 0 || lines.at(-1) !== SETUP_OK) return setupFault(setup);
   const [freeText = "", bun = "", system = ""] = lines;
   if (!/^\d+$/u.test(freeText) || Number(freeText) < MIN_FREE_KIB || bun === "") {
-    await cleanupRemoteDir(host, relDir);
-    return null;
+    return bun === "" ? "no Bun" : `${(Number(freeText) / 1024 ** 2).toFixed(1)} GiB of disk free`;
   }
   const push = await gitCaptured(
     root,
     ["push", "--quiet", "--no-verify", "--force", `${host.ssh}:${relDir}`, `${commit}:refs/mutate/base`],
     { env: { ...runtimeProcess.env, GIT_SSH_COMMAND: sshCommand(host.ssh) }, timeout: READY_TIMEOUT_MS },
   );
-  if (push.exitCode !== 0) {
-    await cleanupRemoteDir(host, relDir);
-    return null;
-  }
+  if (push.exitCode !== 0) return `push failed: ${firstLine(push.stderr)}`;
   const ready = await runCaptured(remoteSsh(host, checkoutScript(host, relDir, commit, bun)), {
     timeout: READY_TIMEOUT_MS,
   });
   if (ready.exitCode !== 0 || ready.stdout.trim().split("\n").at(-1) !== READY_OK) {
-    await cleanupRemoteDir(host, relDir);
-    return null;
+    return `checkout failed: ${firstLine(ready.stderr)}`;
   }
   return {
     kind: "remote",
@@ -220,11 +227,10 @@ async function prepareRemote(req: {
   };
 }
 
-function osAffinity(file: string): "Linux" | "Darwin" | null {
-  if (file.includes("linux-bwrap")) return "Linux";
-  if (file.includes("darwin-seatbelt")) return "Darwin";
-  return null;
-}
+const OS_OWNERS: ReadonlyMap<string, string> = new Map([
+  ["src/sandbox/linux-bwrap.ts", "Linux"],
+  ["src/sandbox/isolation.ts", "Darwin"],
+]);
 
 export function takeFleetBatch<J extends FleetJob>(
   queue: FleetTask<J>[],
@@ -235,8 +241,8 @@ export function takeFleetBatch<J extends FleetJob>(
 ): FleetTask<J>[] {
   const canTake = (item: FleetTask<J>): boolean => {
     if (ineligible.has(`${worker.name}\0${item.job.file}`)) return false;
-    const pref = osAffinity(item.job.file);
-    return pref === null || pref === worker.system || !liveSystems.has(pref);
+    const pref = OS_OWNERS.get(item.job.file);
+    return pref === undefined || pref === worker.system || !liveSystems.has(pref);
   };
   const firstIdx = queue.findIndex(canTake);
   if (firstIdx === -1) return [];
@@ -274,7 +280,8 @@ function asValidResult(raw: unknown): Result | null {
     if (v !== true && v !== false && v !== null) return null;
     killed[k] = v;
   }
-  return { id: rec.id, file: rec.file, line: rec.line, label: rec.label, killed };
+  const fn = isString(rec.fn) ? rec.fn : undefined;
+  return { id: rec.id, file: rec.file, line: rec.line, label: rec.label, ...keyIfDefined("fn", fn), killed };
 }
 
 export function isCompleteResult(
@@ -371,9 +378,11 @@ async function runRemoteBatch<J extends FleetJob>(req: {
   readonly stopAtKill: boolean;
   readonly seconds: number;
   readonly deadline: number;
+  readonly yields: Yields;
+  readonly signal: AbortSignal;
   readonly recordResult: (job: J, result: Result) => void;
 }) {
-  const { worker, batch, stopAtKill, seconds, deadline, recordResult } = req;
+  const { worker, batch, stopAtKill, seconds, deadline, yields, signal, recordResult } = req;
   const byFile = new Map<
     string,
     { job: J; mutants: Map<string, { readonly line: number; readonly label: string }> }
@@ -386,6 +395,7 @@ async function runRemoteBatch<J extends FleetJob>(req: {
   const payload = `${capturedJsonStringify({
     commit: worker.commit,
     watchStdin: true,
+    yields: [...yields].filter(([key, { kills }]) => kills > 0 && byFile.has(key.split("\0", 1)[0] ?? "")),
     jobs: [...byFile.values()].map(({ job, mutants }) => ({
       file: job.file,
       suites: job.suites,
@@ -417,8 +427,7 @@ async function runRemoteBatch<J extends FleetJob>(req: {
     detached: true,
   });
   const stopChild = () => killProcessGroup(child, "SIGKILL");
-  runtimeProcess.on("SIGINT", stopChild);
-  runtimeProcess.on("SIGTERM", stopChild);
+  signal.addEventListener("abort", stopChild);
   const pending: { readonly job: J; readonly result: Result }[] = [];
   const completed = new Set<string>();
   const baselineFailed = new Set<string>();
@@ -438,8 +447,7 @@ async function runRemoteBatch<J extends FleetJob>(req: {
     timer = setTimeout(() => killProcessGroup(child, "SIGTERM"), ms);
     timer.unref();
   }
-  try {
-    const errPromise = new Response(child.stderr).text();
+  const exchange = async () => {
     await child.stdin.write(payload);
     await child.stdin.flush();
     const reader = child.stdout.getReader();
@@ -455,26 +463,27 @@ async function runRemoteBatch<J extends FleetJob>(req: {
         if (handleStreamLine(line, byFile, streamState)) sawDone = true;
       }
     }
-    const tail = `${buf}${decoder.decode()}`.trim();
-    if (tail !== "" && handleStreamLine(tail, byFile, streamState)) sawDone = true;
+  };
+  try {
+    const errPromise = new Response(child.stderr).text();
+    await exchange().catch((error: unknown) => {
+      console.error(`${worker.name}: ${errorMessage(error)}`);
+      stopChild();
+    });
     const [errText, code] = await Promise.all([errPromise, child.exited]);
     const countsOk =
       streamState.doneCounts !== undefined &&
       streamState.doneCounts.tested === completed.size &&
       streamState.doneCounts.tested + streamState.doneCounts.unrun === batch.length &&
       (completed.size > 0 || baselineFailed.size > 0);
-    const ok = sawDone && code === 0 && countsOk && streamState.protocolError !== true;
-    if (!ok) {
-      if (!sawDone && errText.trim() !== "") {
-        console.error(`${worker.name}: ${errText.trim().split("\n")[0] ?? ""}`);
-      }
+    if (!sawDone && errText.trim() !== "") console.error(`${worker.name}: ${firstLine(errText)}`);
+    if (streamState.protocolError === true || (sawDone && !countsOk)) {
       return { completed: new Set<string>(), baselineFailed: new Set<string>(), ok: false };
     }
     for (const { job, result } of pending) recordResult(job, result);
-    return { completed, baselineFailed, ok: true };
+    return { completed, baselineFailed, ok: sawDone && code === 0 };
   } finally {
-    runtimeProcess.off("SIGINT", stopChild);
-    runtimeProcess.off("SIGTERM", stopChild);
+    signal.removeEventListener("abort", stopChild);
     if (timer !== null) clearTimeout(timer);
     await Promise.resolve(child.stdin.end()).catch(() => undefined);
     killProcessGroup(child, "SIGKILL");
@@ -489,10 +498,24 @@ export async function runFleetMutants<J extends FleetJob>(req: {
   readonly seconds: number;
   readonly deadline: number;
   readonly exclude?: ReadonlySet<string> | undefined;
+  readonly yields: Yields;
+  readonly signal: AbortSignal;
   readonly runLocal: (batch: readonly FleetTask<J>[]) => Promise<LocalBatchOutcome>;
   readonly recordResult: (job: J, result: Result) => void;
 }): Promise<{ readonly read: number; readonly unrun: number }> {
-  const { root, tasks, localWorkers, stopAtKill, seconds, deadline, exclude, runLocal, recordResult } = req;
+  const {
+    root,
+    tasks,
+    localWorkers,
+    stopAtKill,
+    seconds,
+    deadline,
+    exclude,
+    yields,
+    signal,
+    runLocal,
+    recordResult,
+  } = req;
   const localSystem = runtimeProcess.platform === "darwin" ? "Darwin" : "Linux";
   const workers: Worker[] =
     localWorkers > 0 ? [{ kind: "local", name: "here", system: localSystem, workers: localWorkers }] : [];
@@ -509,9 +532,16 @@ export async function runFleetMutants<J extends FleetJob>(req: {
     const benches = benchesForRoot(root);
     const runTag = `${ownName()}-${String(runtimeProcess.pid)}-${crypto.randomUUID().slice(0, 8)}`;
     const ready = await Promise.all(
-      candidates.map((host) => prepareRemote({ host, root, commit, pin, benches, runTag })),
+      candidates.map(async (host) => {
+        const remote = await prepareRemote({ host, root, commit, pin, benches, runTag });
+        if (isString(remote)) await cleanupRemoteDir(host, `${MUTATION_RUNS}/${runTag}`);
+        return remote;
+      }),
     );
-    remotes.push(...ready.filter((remote) => remote !== null));
+    for (const [at, remote] of ready.entries()) {
+      if (isString(remote)) console.error(`${candidates[at]?.name ?? ""} sits out: ${remote}`);
+      else remotes.push(remote);
+    }
     workers.push(...remotes);
   }
   if (workers.length === 0) {
@@ -533,7 +563,7 @@ export async function runFleetMutants<J extends FleetJob>(req: {
   try {
     const settled = await Promise.allSettled(
       workers.map(async (worker) => {
-        while (Date.now() < deadline && live.has(worker)) {
+        while (Date.now() < deadline && live.has(worker) && !signal.aborted) {
           const liveSystems = new Set([...live].map((w) => w.system));
           const totalW = [...live].reduce((sum, w) => sum + w.workers, 0);
           const batch = takeFleetBatch(queue, worker, totalW, ineligible, liveSystems);
@@ -566,6 +596,8 @@ export async function runFleetMutants<J extends FleetJob>(req: {
                 stopAtKill,
                 seconds,
                 deadline,
+                yields,
+                signal,
                 recordResult,
               });
               ({ completed, baselineFailed } = outcome);

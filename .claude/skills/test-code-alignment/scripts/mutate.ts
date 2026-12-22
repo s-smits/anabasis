@@ -36,6 +36,7 @@ import {
   changedLines,
   collectMutantTasks,
   indexActiveSuites,
+  learn,
   linesOf,
   mutantIds,
   normRel,
@@ -45,6 +46,7 @@ import {
   resultsOf,
   spawnerGatesFor,
   verdictOf,
+  type Yields,
 } from "./shared.ts";
 
 export interface Job {
@@ -67,6 +69,8 @@ interface Settings {
   readonly reuseCommit?: string | undefined;
   readonly stream?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
+  readonly seen?: readonly Result[];
+  readonly yields?: Yields;
 }
 interface LocalContext {
   readonly realRoot: string;
@@ -76,12 +80,20 @@ interface LocalContext {
   readonly spawners: ReadonlySet<string>;
   readonly gates: ReadonlyMap<string, readonly unknown[]>;
   readonly originals: Map<string, string>;
-  readonly yields: Map<string, { runs: number; kills: number }>;
+  readonly yields: Yields;
   readonly baselines: BaselineStore;
   readonly inflight: Map<string, Promise<void>>;
 }
 
 const [SEED_SUITES, WAVE_SUITES] = [2, 6];
+
+const stopped = ({ deadline, signal }: Settings): boolean =>
+  Date.now() >= deadline || signal?.aborted === true;
+
+function provenFirst({ yields }: LocalContext, { file, suites }: Job) {
+  const kills = (name: string) => yields.get(`${file}\0${name}`)?.kills ?? 0;
+  return Object.entries(suites).toSorted(([a], [b]) => kills(b) - kills(a));
+}
 
 function safeNorm(root: string, file: string, realRoot: string): string {
   const norm = normRel(root, file, realRoot);
@@ -98,7 +110,7 @@ async function runBaselineGroup(
   withCov: boolean,
   settings: Settings,
 ): Promise<void> {
-  if (group.length === 0 || Date.now() >= settings.deadline) return;
+  if (group.length === 0 || stopped(settings)) return;
   const solo = group.length === 1;
   const coverage = withCov ? await mutationScratch("lcov") : null;
   const covDir = coverage?.path ?? null;
@@ -195,7 +207,7 @@ async function ensureBaselines(
   const settled = await Promise.allSettled(
     ctx.clones.map(async (clone) => {
       for (;;) {
-        if (Date.now() >= settings.deadline) return;
+        if (stopped(settings)) return;
         const entry = missing[cursor];
         cursor += 1;
         if (entry === undefined) return;
@@ -267,7 +279,7 @@ function createLocalContext(
   realRoot: string,
   allTasks: ReturnType<typeof collectMutantTasks<Job>>,
   workers: number,
-  settings: Settings,
+  settings: Settings & { readonly yields: Yields },
 ): LocalContext {
   const allSuites = new Map<string, readonly string[]>();
   for (const job of new Set(allTasks.map((task) => task.job))) {
@@ -296,7 +308,7 @@ function createLocalContext(
     spawners,
     gates,
     originals: new Map(),
-    yields: new Map(),
+    yields: settings.yields,
     baselines: loadBaselineStore(settings.reuseCommit, settings.baselineCache, allSuites),
     inflight: new Map(),
   };
@@ -308,13 +320,13 @@ async function seedJobBaselines(
   settings: Settings,
 ): Promise<void> {
   const initial = new Map<string, readonly string[]>();
-  for (const { suites } of activeJobs) {
-    const entries = Object.entries(suites);
+  for (const job of activeJobs) {
+    const entries = provenFirst(ctx, job);
     const pick = settings.stopAtKill ? entries.slice(0, SEED_SUITES) : entries;
     for (const [name, paths] of pick) if (!initial.has(name)) initial.set(name, paths);
   }
   await ensureBaselines(ctx, initial, settings);
-  if (!settings.stopAtKill || Date.now() >= settings.deadline) return;
+  if (!settings.stopAtKill || stopped(settings)) return;
   const fallback = new Map<string, readonly string[]>();
   for (const { suites } of activeJobs) {
     const names = Object.keys(suites);
@@ -363,9 +375,8 @@ async function runMutantOnClone(req: {
   readonly mutant: ReturnType<typeof collectMutantTasks<Job>>[number]["mutant"];
   readonly original: string;
   readonly settings: Settings;
-  readonly bumpYield: (file: string, fn: string, suite: string, killed: boolean) => void;
 }): Promise<{ readonly killed: Record<string, boolean | null>; readonly hitDeadline: boolean }> {
-  const { clone, ctx, job, norm, mutant, original, settings, bumpYield } = req;
+  const { clone, ctx, job, norm, mutant, original, settings } = req;
   const targetPath = join(clone, norm);
   const realClone = realpathSync(clone);
   const inClone = () => existsSync(targetPath) && containsPath(realpathSync(targetPath), realClone);
@@ -400,7 +411,6 @@ async function runMutantOnClone(req: {
       signal: settings.signal,
       soloHead,
       waveSize: WAVE_SUITES,
-      onVerdict: (suite, verdict) => bumpYield(mutant.file, mutant.fn, suite, verdict),
     });
   };
   writeSafe(mutated);
@@ -411,13 +421,13 @@ async function runMutantOnClone(req: {
     for (const [name] of initial) tested.add(name);
     if (await runWave(initial, SEED_SUITES)) return { killed, hitDeadline: true };
     while (settings.stopAtKill && !Object.values(killed).includes(true)) {
-      const pending = allEntries.filter(([name]) => !tested.has(name));
+      const pending = provenFirst(ctx, job).filter(([name]) => !tested.has(name));
       if (pending.length === 0) break;
       const wave = pending.slice(0, WAVE_SUITES);
       writeSafe(original);
       await baselineWave(ctx, clone, wave, settings);
       saveBaselineStore(ctx.baselines);
-      if (Date.now() >= settings.deadline) return { killed, hitDeadline: true };
+      if (stopped(settings)) return { killed, hitDeadline: true };
       writeSafe(mutated);
       for (const [name] of wave) tested.add(name);
       if (await runWave(wave, 0)) return { killed, hitDeadline: true };
@@ -442,10 +452,10 @@ async function runLocalBatch(req: {
     baselineFailed: new Set(),
     timedOut: true,
   });
-  if (Date.now() >= settings.deadline) return timedOutOutcome();
+  if (stopped(settings)) return timedOutOutcome();
   const activeJobs = new Set(batch.map(({ job }) => job));
   await seedJobBaselines(ctx, activeJobs, settings);
-  if (Date.now() >= settings.deadline) return timedOutOutcome();
+  if (stopped(settings)) return timedOutOutcome();
   const baselineFailed = classifyBaselines(
     activeJobs,
     ctx.baselines,
@@ -453,20 +463,12 @@ async function runLocalBatch(req: {
     settings.stream === true,
   );
   const runnableTasks = batch.filter(({ job }) => !baselineFailed.has(job.file));
-  const bumpYield = (file: string, fn: string, suite: string, killed: boolean) => {
-    for (const key of [`${file}\0${suite}`, `${file}\0${fn}\0${suite}`]) {
-      const cur = ctx.yields.get(key) ?? { runs: 0, kills: 0 };
-      cur.runs += 1;
-      if (killed) cur.kills += 1;
-      ctx.yields.set(key, cur);
-    }
-  };
   const completed = new Set<string>();
   let [cursor, timedOut] = [0, false];
   const settled = await Promise.allSettled(
     ctx.clones.map(async (clone) => {
       for (;;) {
-        if (Date.now() >= settings.deadline) {
+        if (stopped(settings)) {
           timedOut = true;
           return;
         }
@@ -485,9 +487,8 @@ async function runLocalBatch(req: {
           mutant,
           original,
           settings,
-          bumpYield,
         });
-        if (hitDeadline) {
+        if (hitDeadline || stopped(settings)) {
           timedOut = true;
           return;
         }
@@ -496,6 +497,7 @@ async function runLocalBatch(req: {
           file: mutant.file,
           line: mutant.line,
           label: mutant.label,
+          fn: mutant.fn,
           killed,
         });
         completed.add(mutant.id);
@@ -528,7 +530,11 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     if (settings.stream === true) console.log("@DONE 0 0");
     return { read: 0, held, unrun: 0 };
   }
+  const yields: Yields = new Map(settings.yields);
+  for (const row of [...(settings.seen ?? []), ...[...prior.values()].flatMap((rows) => [...rows.values()])])
+    learn(yields, row);
   const recordResult = (job: Job, result: Result) => {
+    learn(yields, result);
     const line = JSON.stringify(result);
     if (settings.stream === true) console.log(`@RESULT ${line}`);
     else appendFileSync(job.out, `${line}\n`);
@@ -550,7 +556,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
       if (settings.temporaryClones === true) scratch = await mutationScratch("workers");
     }
     const clones = scratch === undefined ? settings.clones : join(scratch.path, "worker");
-    return createLocalContext(root, realRoot, tasks, workers, { ...settings, clones });
+    return createLocalContext(root, realRoot, tasks, workers, { ...settings, clones, yields });
   };
   const defaultLocal = Math.min(4, Math.max(1, Math.floor(availableParallelism() / 2)));
   try {
@@ -558,6 +564,9 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
       const localWorkers = settings.local ?? settings.jobs ?? defaultLocal;
       if (localWorkers < 0) throw new Error("--local must be non-negative");
       let localCtx: LocalContext | null = null;
+      const stop = new AbortController();
+      const onStop = () => stop.abort();
+      for (const name of ["SIGINT", "SIGTERM"] as const) runtimeProcess.on(name, onStop);
       const taskById = new Map(tasks.map((task) => [task.mutant.id, task] as const));
       const fleet = await runFleetMutants({
         root,
@@ -567,6 +576,8 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
         seconds: settings.seconds,
         deadline: settings.deadline,
         exclude: settings.exclude,
+        yields,
+        signal: stop.signal,
         recordResult,
         runLocal: async (batch) => {
           localCtx ??= await openLocal(localWorkers);
@@ -578,11 +589,13 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
             root,
             ctx: localCtx,
             batch: fullBatch,
-            settings,
+            settings: { ...settings, signal: stop.signal },
             isolateBaselineFail: true,
             recordResult,
           });
         },
+      }).finally(() => {
+        for (const name of ["SIGINT", "SIGTERM"] as const) runtimeProcess.off(name, onStop);
       });
       return { read: fleet.read, held, unrun: fleet.unrun };
     }
@@ -652,11 +665,13 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
   let reuseCommit: string | undefined;
   let clonesPrefix: string;
   let signal: AbortSignal | undefined;
+  let yields: Yields | undefined;
   let stopWatch = () => {};
   if (batchStdin) {
     const read = await readBatchStdin();
     const batch = read.payload;
     signal = read.signal;
+    yields = new Map(batch.yields);
     stopWatch = read.stopWatch;
     reuseCommit = isString(batch.commit) && batch.commit !== "" ? batch.commit : undefined;
     if (reuseCommit !== undefined && gitMaybe(first, "rev-parse", "HEAD") !== reuseCommit) {
@@ -704,6 +719,7 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
       reuseCommit,
       stream,
       signal,
+      ...keyIfDefined("yields", yields),
     });
   } catch (error) {
     return args.die(errorMessage(error));

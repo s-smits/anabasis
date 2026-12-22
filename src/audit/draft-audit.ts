@@ -29,7 +29,7 @@ import {
 } from "../kernel/verify.ts";
 import { boundText } from "../meta/text.ts";
 import { asArray, asString, isString, keyIfDefined, numberOf } from "../meta/json-shape.ts";
-import { dirname, join } from "../meta/path.ts";
+import { basename, dirname, join } from "../meta/path.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, sendMessage, text, tool } from "../tools/answer.ts";
 import { type ExaminerSandboxPolicy, linkInput } from "../tools/command.ts";
 import { type AuditorConfig, REASON_DISPLAY_BYTES, runWorkspaceAudit } from "./auditor.ts";
@@ -111,6 +111,8 @@ export function persistedDraftDefects(
   let sessionAudits = 0;
   let standing: string | null = null;
   let draftDigest: string | null = null;
+  let exam: string | null = null;
+  let summary: string | null = null;
   const ids = new Map(tasks.map((task) => [contentOf(task), task.taskId]));
   const targets = new Set<string>();
   const earlier = new Set<string>();
@@ -127,6 +129,8 @@ export function persistedDraftDefects(
     // SAFETY: reviewDraft records the findings of every defect verdict.
     latest = data.findings as readonly DraftDefect[];
     draftDigest = asString(data.draftDigest);
+    exam = asString(data.exam);
+    summary = asString(data.summary);
     // SAFETY: reviewDraft records the task and digest with each probe.
     const probes = (data.probeRows ?? []) as readonly DraftProbeRow[];
     const current = ({ task, taskDigest }: Pick<DraftDefect, "task" | "taskDigest">) =>
@@ -134,7 +138,16 @@ export function persistedDraftDefects(
     for (const probe of probes) if (conclusive(probe)) targets.delete(current(probe));
     for (const f of latest) targets.add(current(f));
   }
-  return { attempts, sessionAudits, latest, earlier: [...earlier], priorTargets: [...targets], draftDigest };
+  return {
+    attempts,
+    sessionAudits,
+    latest,
+    earlier: [...earlier],
+    priorTargets: [...targets],
+    draftDigest,
+    exam,
+    summary,
+  };
 }
 
 const PASS_BUDGET = {
@@ -173,7 +186,7 @@ function systemPromptOf(
     "Record `sound` when the exam can distinguish good work. Block a demonstrated grading error that matters to the recipient or a missing essential requirement. Put speculative risks and optional extensions in `summary`.",
     "Use `verify_dir` for evidence. Cite the task and probe for each material defect except coverage.",
     "- `check-defect` — compliant work is refused or makes a check throw. Cite the check.",
-    "- `vacuous-pass` — work passes that misses a required file, breaks a stated limit or contradicts its own files or a governing source. Cite the broken public rule. If a wrong value does none of these but loses credit, ask in `summary` for a higher cost, not a refusal.",
+    "- `vacuous-pass` — work passes that misses a required file, breaks a stated limit, or contradicts its own files or a governing source where that changes what the recipient does or reuses. Cite the public rule. For other wrong values, ask in `summary` for a higher cost.",
     `- \`objective-defect\` — worse work passes and ties or beats the original overall (tolerance ${threshold}). Cite the affected item for a multi-item score.`,
     `- \`coverage-defect\` — an essential part of the operator brief escapes evaluation, or a valid answer loses credit for its method, not its result, where the brief leaves that open. For a checker extension, limit this finding to requirements the new work must meet under the frozen contract. Cite the task${judge ? " and optionally the judged item" : ""} . For lost credit, also cite the probe whose changed answer passes and scores lower.`,
     `Call \`record_draft_review\` with \`sound\` or \`defects\`. Budget: ${String(turns)} turns, ${String(probes)} probes, ${String(seconds / 60)} min.`,
@@ -484,6 +497,7 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
   append(log, "referee.draft", {
     session,
     pass,
+    exam: basename(dirname(checks)),
     instrumentDigest: recordedDigest,
     draftDigest: draftContentDigest(recordedDigest, target.tasks, target.controls),
     auditedChecks: readBrief(checks).truthChecks.map(({ id }) => id),

@@ -1774,6 +1774,8 @@ describe("adversarial draft audit", () => {
       earlier: [],
       priorTargets: [],
       draftDigest: null,
+      exam: null,
+      summary: null,
     });
     expect(
       persistedDraftDefects([

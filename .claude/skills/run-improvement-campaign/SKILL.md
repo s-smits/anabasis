@@ -40,7 +40,7 @@ bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts ledger <dir>
 ```
 
 1. **Rest & resolve:** wait for the active comparison, then resolve `.ana/wri/predictions/<run>.md` in place at the stopped event count.
-2. **6-lane WRI:** run `wri2p2.ts open <run>[,<peer>]` and execute [whole-run-investigation](../whole-run-investigation/SKILL.md) (lanes `1`–`6`, `wri record`, `collect`, `synthesis.md`; on promoted `jobstat`, hold `synthesis` until `wri regressions --log <run>` exits `0` or `outside-reads.md` logs `skipped`/faulted).
+2. **6-lane WRI:** run `wri2p2.ts open <run>[,<peer>]` and execute [whole-run-investigation](../whole-run-investigation/SKILL.md) (lanes `1`–`6`, `wri record`, `wri debrief` (paid, once approved), `collect`, `synthesis.md`; on promoted `jobstat`, hold `synthesis` until `wri regressions --log <run>` exits `0` or `outside-reads.md` logs `skipped`/faulted).
 3. **Adversarial vet (`vetting.md`, `vettingFaults === 0`):** backtrack every prediction ID first, then challenge every synthesis claim against `git log <run-commit>..HEAD`, the embedded A/A control and replicate variance, and subtraction before addition (`AGENTS.md` rule 13).
 
 ## 4. What did the intervention change?

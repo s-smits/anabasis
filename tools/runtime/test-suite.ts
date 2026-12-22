@@ -43,7 +43,13 @@ const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 
 export const PER_TEST_WALL_MS = 60_000;
 
-const TEST_COMMAND = [runtimeProcess.execPath, "--no-orphans", "test"];
+export const TEST_COMMAND = [
+  runtimeProcess.execPath,
+  "--no-orphans",
+  "test",
+  "--preload",
+  join(import.meta.dir, "keep-orphans.ts"),
+];
 const COMMON_FLAGS = [
   "--max-concurrency=4",
   `--timeout=${String(PER_TEST_WALL_MS)}`,
@@ -134,60 +140,56 @@ function testCommand(requested: readonly string[], workers: string | undefined):
   return requested.length === 0 ? [...command, "./test"] : [...command, ...requested];
 }
 
-async function describeTree(pid: number): Promise<number[]> {
-  const ps = Bun.spawn(["ps", "-axo", "pid=,ppid=,%cpu=,args="], { stdout: "pipe", stderr: "ignore" });
-  const rows = (await new Response(ps.stdout).text())
+function processRows(): string[][] {
+  const listed = decodeOutput(runSync(["ps", "-axo", "pid=,ppid=,%cpu=,args="]).stdout);
+  return listed
     .trim()
     .split("\n")
     .map((line) => line.trim().split(/\s+/u));
-  const parentOf = new Map(rows.map(([child, parent]) => [Number(child), Number(parent)]));
-  const descendants = new Set<number>();
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const [child, parent] of parentOf) {
-      if (!descendants.has(child) && (parent === pid || descendants.has(parent))) {
-        descendants.add(child);
-        grew = true;
-      }
-    }
-  }
-  const lines = rows
-    .filter(([child]) => descendants.has(Number(child)))
-    .map((row) => boundText(row.toSpliced(1, 1).join(" "), 240).shown);
-  console.error(`idle-wall: descendants when the wall fired (pid, %cpu, command):\n${lines.join("\n")}`);
-  return [...descendants];
 }
 
-async function killStrays(pids: number[]): Promise<void> {
-  const strays = pids.filter(processAnswers);
-  for (const pid of strays) {
-    try {
-      runtimeProcess.kill(pid, "SIGKILL");
-    } catch {
-      // Stray may have exited between scan and kill.
-    }
+function descendantsOf(pid: number): string[][] {
+  const rows = processRows();
+  const found = new Set([String(pid)]);
+  for (let before = 0; before < found.size;) {
+    before = found.size;
+    for (const [child = "", parent = ""] of rows) if (found.has(parent)) found.add(child);
   }
-  for (let elapsed = 0; elapsed < 500 && strays.some(processAnswers); elapsed += 10) await Bun.sleep(10);
-  if (strays.length > 0) {
-    console.error(
-      `idle-wall: ended ${String(strays.length)} descendant(s) outside the group: ${strays.join(", ")}`,
-    );
-  }
-  const survivors = strays.filter(processAnswers);
-  if (survivors.length > 0) console.error(`idle-wall: descendants survived SIGKILL: ${survivors.join(", ")}`);
+  return rows.filter(([child = ""]) => found.has(child) && Number(child) !== pid);
 }
 
-function endNaming(roots: readonly string[]): void {
-  for (const row of decodeOutput(runSync(["ps", "-axo", "pid=,args="]).stdout).split("\n")) {
-    const [, pid = "", args = ""] = /^\s*(\d+)\s+(.*)$/u.exec(row) ?? [];
-    if (Number(pid) === runtimeProcess.pid || !roots.some((root) => args.includes(root))) continue;
+function end(rows: readonly string[][]): void {
+  for (const [pid] of rows) {
     try {
       runtimeProcess.kill(Number(pid), "SIGKILL");
     } catch {
-      // Process may have exited since scan.
+      // Process may have exited since the scan.
     }
   }
 }
+
+async function killStrays(rows: readonly string[][]): Promise<void> {
+  const answers = ([pid]: readonly string[]) => processAnswers(Number(pid));
+  const pidsOf = (some: readonly string[][]) => some.map(([pid]) => pid).join(", ");
+  const strays = rows.filter(answers);
+  end(strays);
+  for (let elapsed = 0; elapsed < 500 && strays.some(answers); elapsed += 10) await Bun.sleep(10);
+  if (strays.length > 0) {
+    console.error(
+      `idle-wall: ended ${String(strays.length)} descendant(s) outside the group: ${pidsOf(strays)}`,
+    );
+  }
+  const survivors = strays.filter(answers);
+  if (survivors.length > 0) console.error(`idle-wall: descendants survived SIGKILL: ${pidsOf(survivors)}`);
+}
+
+const endNaming = (roots: readonly string[]): void =>
+  end(
+    processRows().filter(
+      ([pid, ...rest]) =>
+        Number(pid) !== runtimeProcess.pid && roots.some((root) => rest.slice(2).join(" ").includes(root)),
+    ),
+  );
 
 function startWall(child: Bun.Subprocess, state: { lastOutputAt: number; walled: boolean }) {
   let cleanup: Promise<void> = Promise.resolve();
@@ -201,7 +203,9 @@ function startWall(child: Bun.Subprocess, state: { lastOutputAt: number; walled:
       console.error(
         `idle-wall: no output for ${String(wall)} s at a load average of ${busy.toFixed(1)} on ${String(availableParallelism())} cores; interrupting the test run.`,
       );
-      const descendants = await describeTree(child.pid);
+      const descendants = descendantsOf(child.pid);
+      const lines = descendants.map((row) => boundText(row.toSpliced(1, 1).join(" "), 240).shown);
+      console.error(`idle-wall: descendants when the wall fired (pid, %cpu, command):\n${lines.join("\n")}`);
       if (!(await interruptAndReapProcessGroup(child, GRACE_MS))) {
         console.error("idle-wall: some process in the group survived SIGKILL.");
       }
@@ -351,7 +355,9 @@ async function main(): Promise<number> {
   const roots = [temporaryRoot, realpathSync(temporaryRoot)];
   const requested = Bun.argv.slice(2);
   const onSignal = (signal: NodeJS.Signals) => () => {
+    const left = active === null ? [] : descendantsOf(active.pid);
     if (active !== null) killProcessGroup(active, signal);
+    end(left);
     endNaming(roots);
     const exit = () => runtimeProcess.exit(130);
     releaseRoot(temporaryRoot).then(exit, exit);

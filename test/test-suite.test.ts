@@ -84,6 +84,17 @@ describe.concurrent("the test runner", () => {
     ],
     ["fails a file that is silent twice", { a: HANG }, { ANA_TEST_IDLE_SECONDS: "3" }, 1, "a a"],
     [
+      "passes its own clean-up flag to nothing a test starts",
+      {
+        a: `const child = [process.execPath, "-e", "console.log(process.env.BUN_FEATURE_FLAG_NO_ORPHANS)"];
+          const said = [Bun.spawnSync(child), Bun.spawnSync({ cmd: child }), Bun.spawnSync(child, { env: { ...Bun.env } })];
+          expect(said.map(({ stdout }) => stdout.toString())).toEqual(Array(3).fill("undefined\\n"));`,
+      },
+      {},
+      0,
+      "a",
+    ],
+    [
       "runs nothing again once a file has failed",
       { a: FAIL, b: HANG },
       { ANA_TEST_IDLE_SECONDS: "3" },

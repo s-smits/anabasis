@@ -165,7 +165,7 @@ function systemPromptOf(
       ? canJudge
         ? "This exam has no Judge. If an essential judgement was lost in drafting, show how a misleading answer could earn full credit."
         : "This campaign has no Judge. Test verifiable consequences and put distinctions that require judgement alone in `summary`."
-      : `${code === undefined ? "The Judge ranks valid work" : "The Judge sees only code ties. Check whether a misleading answer could win by just enough to bypass the Judge"}. A code pass alone does not establish a defect in judged work. Could the wrong work still win under the full rule?`,
+      : `${code === undefined ? "The Judge ranks valid work" : "The Judge sees only code ties. Check whether a misleading answer could win by just enough to bypass the Judge"}. A code pass alone does not establish a defect in judged work. Could the wrong work still win under the full rule? Before you open a task file, list from the brief and inputs what its recipient must be able to rely on. Then compare your list with hidden.judge_points, which the Judge will read. Recompute the figures they quote and name any missing point in the summary.`,
     ...(revision
       ? ["Use `case/changes.diff` to retest the last findings. Check what the fix could break."]
       : []),
@@ -174,7 +174,7 @@ function systemPromptOf(
     "- `check-defect` — compliant work is refused or makes a check throw. Cite the check.",
     "- `vacuous-pass` — a serious breach of a required validity condition passes. Cite the broken public rule.",
     `- \`objective-defect\` — worse work passes and ties or beats the original overall (tolerance ${threshold}). Cite the affected item for a multi-item score.`,
-    `- \`coverage-defect\` — an essential part of the operator brief escapes evaluation, or a valid answer loses credit for a sound method the brief leaves open. For a checker extension, limit this finding to requirements the new work must meet under the frozen contract. Cite the task${judge ? " and optionally the judged item" : ""} . For lost credit, also cite the probe whose changed answer passes and scores lower.`,
+    `- \`coverage-defect\` — an essential part of the operator brief escapes evaluation, or a valid answer loses credit for a sound method the brief leaves open.${judge ? " This includes a judge point that the inputs contradict or the public task does not support." : ""} For a checker extension, limit this finding to requirements the new work must meet under the frozen contract. Cite the task${judge ? " and optionally the judged item" : ""} . For lost credit, also cite the probe whose changed answer passes and scores lower.`,
     `Call \`record_draft_review\` with \`sound\` or \`defects\`. Budget: ${String(turns)} turns, ${String(probes)} probes, ${String(seconds / 60)} min.`,
   ].join("\n");
 }

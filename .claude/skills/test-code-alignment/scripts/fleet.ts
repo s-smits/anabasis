@@ -18,8 +18,8 @@ import {
   configuredRuntime,
   type Host,
   hostsFor,
-  isBoxEngine,
   MUTATION_RUNS,
+  ownBox,
   ownName,
   quoted,
   shellPath,
@@ -107,9 +107,8 @@ const onHost = (host: Host, script: string) =>
     : ["ssh", ...sshOptions(host.ssh), host.ssh, `/bin/bash --norc -c ${quoted(script)}`];
 
 function thisMachine(root: string, checks: number): Host[] {
-  const box = runtimeProcess.env.ANA_BOX ?? "";
-  if (box === "" || checks === 0) return [];
-  if (!isBoxEngine(box)) throw new Error("ANA_BOX takes docker or podman");
+  const box = checks === 0 ? undefined : ownBox(root);
+  if (box === undefined) return [];
   return [{ name: HERE, ssh: HERE, tree: mainTree(root), bun: capturedExecPath, checks, box }];
 }
 
@@ -143,7 +142,7 @@ function setupScript(
 ): string {
   const configured = configuredRuntime(host).bun;
   const holdChecks = benches
-    .filter((bench) => bench.host?.name === host.name)
+    .filter((bench) => (bench.host?.name ?? HERE) === host.name)
     .map(
       ({ sitting }) =>
         `st="$(${shellPath(sitting)} status 2>/dev/null | head -n1 || true)"\nif [ "$st" != "idle" ]; then exit 75; fi`,
@@ -221,6 +220,8 @@ const SETUP_FAULTS: Readonly<Record<number, string>> = {
   75: "a benchmark holds it",
 };
 
+const LEFT_UNTOUCHED: ReadonlySet<number | null> = new Set([71, 73, 75]);
+
 const setupFault = ({ exitCode, stderr }: { readonly exitCode: number | null; readonly stderr: string }) =>
   SETUP_FAULTS[exitCode ?? -1] ?? `setup gave no answer: ${firstLine(stderr)}`;
 
@@ -237,14 +238,19 @@ async function prepareRemote(req: {
   const boxed = needsBox(root);
   if (boxed && host.box === undefined) return "no box is asked for there";
   const box = boxed && host.box !== undefined ? { engine: host.box, image: boxImage(root, pin) } : null;
+  const abandon = async (why: string) => {
+    await cleanupRemoteDir(host, relDir);
+    return why;
+  };
   const setup = await runCaptured(onHost(host, setupScript(host, relDir, pin, benches, box)), {
     timeout: SETUP_TIMEOUT_MS,
   });
   const lines = setup.stdout.trim().split("\n");
-  if (setup.exitCode !== 0 || lines.at(-1) !== SETUP_OK) return setupFault(setup);
+  if (LEFT_UNTOUCHED.has(setup.exitCode)) return setupFault(setup);
+  if (setup.exitCode !== 0 || lines.at(-1) !== SETUP_OK) return abandon(setupFault(setup));
   const [freeText = "", bun = "", system = ""] = lines;
   if (!/^\d+$/u.test(freeText) || Number(freeText) < MIN_FREE_KIB || bun === "") {
-    return bun === "" ? "no Bun" : `${(Number(freeText) / 1024 ** 2).toFixed(1)} GiB of disk free`;
+    return abandon(bun === "" ? "no Bun" : `${(Number(freeText) / 1024 ** 2).toFixed(1)} GiB of disk free`);
   }
   const push = await gitCaptured(
     root,
@@ -258,19 +264,19 @@ async function prepareRemote(req: {
     ],
     { env: { ...runtimeProcess.env, GIT_SSH_COMMAND: sshCommand(host.ssh) }, timeout: READY_TIMEOUT_MS },
   );
-  if (push.exitCode !== 0) return `push failed: ${firstLine(push.stderr)}`;
+  if (push.exitCode !== 0) return abandon(`push failed: ${firstLine(push.stderr)}`);
   const build = box === null ? null : boxBuild(box.engine, box.image, pin);
   const ready = await runCaptured(onHost(host, checkoutScript(host, relDir, commit, bun, build)), {
     timeout: build === null ? READY_TIMEOUT_MS : BUILD_TIMEOUT_MS,
   });
   if (ready.exitCode !== 0 || ready.stdout.trim().split("\n").at(-1) !== READY_OK) {
-    return `checkout failed: ${firstLine(ready.stderr)}`;
+    return abandon(`checkout failed: ${firstLine(ready.stderr)}`);
   }
   return {
     kind: "remote",
     name: host.name,
     host,
-    system,
+    system: box === null ? system : "Linux",
     workers: checkSlots(host),
     dir: relDir,
     bun,
@@ -592,11 +598,7 @@ export async function runFleetMutants<J extends FleetJob>(req: {
     const benches = benchesForRoot(root);
     const runTag = `${ownName()}-${String(runtimeProcess.pid)}-${crypto.randomUUID().slice(0, 8)}`;
     const ready = await Promise.all(
-      candidates.map(async (host) => {
-        const remote = await prepareRemote({ host, root, commit, pin, benches, runTag });
-        if (isString(remote)) await cleanupRemoteDir(host, `${MUTATION_RUNS}/${runTag}`);
-        return remote;
-      }),
+      candidates.map((host) => prepareRemote({ host, root, commit, pin, benches, runTag })),
     );
     for (const [at, remote] of ready.entries()) {
       if (isString(remote)) console.error(`${candidates[at]?.name ?? ""} sits out: ${remote}`);

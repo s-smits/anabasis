@@ -693,6 +693,7 @@ describe("the mutation oracle", () => {
       join(spawnerTree, "test", "hook.test.ts"),
       'import { join } from "node:path";\nconst hook = join(import.meta.dir, "..", ".githooks", "pre-push");\nBun.spawnSync(["sh", hook]);\n',
     );
+    expect(indexSuites(spawnerTree).byFile("src/child.ts").spawned).toStrictEqual(["test/hook.test.ts"]);
     expect(indexSuites(spawnerTree).orderedFor("src/child.ts").toSorted()).toStrictEqual([
       "test/hook.test.ts",
       "test/host.test.ts",

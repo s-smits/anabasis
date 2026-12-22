@@ -36,7 +36,11 @@ const OPERAND_FLAGS = new Set([
   "--env-file",
   "--cwd",
 ]);
-const IDLE_WALL_SECONDS = Number(Bun.env.ANA_TEST_IDLE_SECONDS ?? 180);
+const positive = (name: string, text: string): number => {
+  if (!/^[1-9]\d*$/u.test(text)) throw new Error(`${name} must be a positive integer`);
+  return Number(text);
+};
+const IDLE_WALL_SECONDS = positive("ANA_TEST_IDLE_SECONDS", Bun.env.ANA_TEST_IDLE_SECONDS ?? "180");
 const AGENT_MARKERS = new Set(["CLAUDECODE", "AGENT", "REPL_ID", "GITHUB_ACTIONS"]);
 const GRACE_MS = 15_000;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
@@ -77,10 +81,7 @@ const fileIdentity = (path: string): string => (existsSync(path) ? realpathSync(
 const hostLoad = (): number => loadavg()[0] ?? 0;
 
 function workerCount(override: string | undefined): number {
-  if (override !== undefined) {
-    if (!/^[1-9]\d*$/u.test(override)) throw new Error("ANA_TEST_WORKERS must be a positive integer");
-    return Number(override);
-  }
+  if (override !== undefined) return positive("ANA_TEST_WORKERS", override);
   const cores = availableParallelism();
   return Math.max(2, cores - 2 - Math.round(Math.max(0, hostLoad() - cores) / 2));
 }
@@ -159,9 +160,9 @@ function descendantsOf(pid: number): string[][] {
 }
 
 function end(rows: readonly string[][]): void {
-  for (const [pid] of rows) {
+  for (const pid of rows.map(([first]) => Number(first)).filter((one) => one > 1)) {
     try {
-      runtimeProcess.kill(Number(pid), "SIGKILL");
+      runtimeProcess.kill(pid, "SIGKILL");
     } catch {
       // Process may have exited since the scan.
     }

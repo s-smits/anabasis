@@ -310,7 +310,9 @@ export function indexSuites(rawRoot: string, explicitSuites?: readonly string[])
         const lit = parsed.get(s);
         return (
           lit?.spawns === true &&
-          (mentionsSpawnPath(lit, file) || mentionsSpawnPath(lit, relative(dirname(s), file)))
+          [file, ...hooksOf(file)].some(
+            (path) => mentionsSpawnPath(lit, path) || mentionsSpawnPath(lit, relative(dirname(s), path)),
+          )
         );
       }),
     }),

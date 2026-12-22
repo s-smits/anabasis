@@ -1208,10 +1208,10 @@ describe("adversarial draft audit", () => {
         ({ kind, data }) =>
           kind === "referee.call" &&
           isString(data.text) &&
-          /\[Turn 1 of 18, \d+:\d{2} of 8:00 used/u.test(data.text),
+          /\[Turn 1 of 36, \d+:\d{2} of 12:00 used/u.test(data.text),
       ),
     ).toBe(true);
-    expect(JSON.stringify(read(pass2.log))).toContain("probe 1 of 8: 7 probes left");
+    expect(JSON.stringify(read(pass2.log))).toContain("probe 1 of 12: 11 probes left");
 
     const binBook = storedZip([
       {

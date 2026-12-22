@@ -1,11 +1,6 @@
 import type { AuditorConfig } from "#src/audit/auditor.ts";
-import {
-  type DraftAuditCase,
-  formatDraftFinding,
-  persistedDraftDefects,
-  reviewDraft,
-} from "#src/audit/draft-audit.ts";
-import { writeSlot } from "#src/audit/probe.ts";
+import { formatDraftFinding, persistedDraftDefects, reviewDraft } from "#src/audit/draft-audit.ts";
+import { type SlotContent, writeSlot } from "#src/audit/probe.ts";
 import { affords, examStaged, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
 import { proposalsOf, writtenTasks } from "#src/kernel/solves.ts";
 import { canonicalFamily, requireBetweenDraws } from "#src/kernel/reports.ts";
@@ -417,13 +412,17 @@ interface CheckerAudit {
 
 type PublicExam = Pick<OpenExam, "contract" | "tasks">;
 
+const SHOWN = "plain-answers";
+function clearShown(home: string | undefined): void {
+  if (home !== undefined) rmSync(join(home, SHOWN), { recursive: true, force: true });
+}
+
 export function plainAnswers(log: string) {
-  type Plain = NonNullable<DraftAuditCase["tried"]>[number];
   const kept: {
     readonly key: string;
     readonly slot: string;
     readonly valid: boolean;
-    readonly plain: Plain;
+    readonly plain: SlotContent & { readonly taskId: string; readonly said?: string };
   }[] = [];
   const slotOf = ({ family, taskId }: Task) => hashJsonValue([canonicalFamily(family), taskId]);
   const keyOf = (contract: Contract, { publicInput }: Task) =>
@@ -431,22 +430,22 @@ export function plainAnswers(log: string) {
   return {
     keep({ contract, tasks }: PublicExam, from: number, home?: string): string[] | null {
       const { answers, lines } = referenceTrial(read(log, TRACE_KINDS), from);
-      const shown = home === undefined ? null : join(home, "plain-answers");
-      if (shown !== null) rmSync(shown, { recursive: true, force: true });
       for (const task of tasks)
         for (const { answer, files, valid } of answers.filter(({ taskId }) => taskId === task.taskId)) {
           const { taskId } = task;
-          const plain = { taskId, answer, files: readAnswerFiles(log, files) };
           const said = valid ? undefined : lines.get(taskId);
           kept.unshift({
             key: keyOf(contract, task),
             slot: slotOf(task),
             valid,
-            plain: { ...plain, ...keyIfDefined("said", said) },
+            plain: { taskId, answer, files: readAnswerFiles(log, files), ...keyIfDefined("said", said) },
           });
-          if (!valid && shown !== null)
-            writeSlot(join(shown, taskId), plain, isWorkspaceContract(contract), false);
         }
+      clearShown(home);
+      const open = kept.filter(({ valid }) => !valid).toReversed();
+      if (home !== undefined)
+        for (const [taskId, plain] of new Map(open.map((each) => [each.plain.taskId, each.plain])))
+          writeSlot(join(home, SHOWN, taskId), plain, isWorkspaceContract(contract), false);
       return lines.size === 0 ? null : tasks.map(({ taskId }) => lines.get(taskId) ?? `${taskId}: not tried`);
     },
     of({ contract, tasks }: PublicExam) {
@@ -463,13 +462,17 @@ export function plainAnswers(log: string) {
         ];
       });
     },
+    clear(home?: string) {
+      kept.length = 0;
+      clearShown(home);
+    },
   };
 }
 
 function plainTrials(log: string) {
   const plain = plainAnswers(log);
   const offered = new Set<string>();
-  return async (seen: OpenExam, signal: AbortSignal, { trial, home }: CheckerAudit) => {
+  async function tried(seen: OpenExam, signal: AbortSignal, { trial, home }: CheckerAudit) {
     const tasks = seen.tasks.filter(({ family }) => !offered.has(canonicalFamily(family)));
     if (trial !== undefined && tasks.length > 0 && affords(log, tasks.length)) {
       const from = read(log, TRACE_KINDS).length;
@@ -485,6 +488,13 @@ function plainTrials(log: string) {
       }
     }
     return plain.of(seen);
+  }
+  return {
+    tried,
+    clear(home?: string) {
+      offered.clear();
+      plain.clear(home);
+    },
   };
 }
 
@@ -510,7 +520,7 @@ export function taskCheckers(exam: Exam) {
     [undefined, base],
     [base.checker.checks, base],
   ]);
-  const tryPlainly = plainTrials(log);
+  const trials = plainTrials(log);
   function resolve(digest: string | undefined) {
     const selected = known.get(digest);
     if (!selected || hashJsonValue(checkProgramVersion(selected.checks)) !== selected.checker.checks)
@@ -564,7 +574,7 @@ export function taskCheckers(exam: Exam) {
     const instrument = checkerDigest(seen.checker);
     const draftDigest = draftContentDigest(instrument, target.tasks, target.controls);
     if (auditRecordFault(readCompact(log, TRACE_KINDS), { session, instrument, draftDigest }) !== null) {
-      const tried = await tryPlainly(seen, signal, audit);
+      const tried = await trials.tried(seen, signal, audit);
       const review = await reviewDraft(
         { ...audit.reader, kill: signal },
         {
@@ -594,6 +604,7 @@ export function taskCheckers(exam: Exam) {
     requireApproval(base, seen, session, latest);
     const recorded = eventsOf(latest, "checker.admitted").some(({ event }) => event.data.digest === digest);
     if (!recorded) append(log, "checker.admitted", { session, digest, source: requireJsonValue(source) });
+    trials.clear(audit.home);
     known.set(digest, seen);
     return digest;
   }

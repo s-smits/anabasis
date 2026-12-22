@@ -124,10 +124,7 @@ export function persistedDraftDefects(events: readonly LogEvent[], session?: str
   return { attempts, sessionAudits, latest, earlier: [...earlier], draftDigest, exam, summary };
 }
 
-const PASS_BUDGET = {
-  full: { turns: 36, probes: 12, seconds: 720 },
-  revision: { turns: 18, probes: 8, seconds: 480 },
-} as const;
+const BUDGET = { turns: 36, probes: 12, seconds: 720 } as const;
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 const UNIT_HIGHER = { direction: "higher", scale: "unit" } as const;
 
@@ -137,7 +134,6 @@ function systemPromptOf(
   probes: number,
   canJudge: boolean,
 ): string {
-  const { turns, seconds } = revision ? PASS_BUDGET.revision : PASS_BUDGET.full;
   const code = codeObjective(objective);
   const judge = canJudge && hasJudge(objective);
   const basis = code?.scale === "unit" ? gapBasis(code) : "of the larger absolute measure";
@@ -161,7 +157,7 @@ function systemPromptOf(
     "- `vacuous-pass` — work passes that misses a required file, breaks a stated limit, or contradicts its own files or a governing source where that changes what the recipient does or reuses. For other wrong values, ask in `summary` for a higher cost.",
     `- \`objective-defect\` — worse work passes and ties or beats the original overall (tolerance ${threshold}).`,
     `- \`coverage-defect\` — an essential part of the operator brief escapes evaluation, or a valid answer loses credit for its method, not its result, where the brief leaves that open. For a checker extension, limit this finding to requirements the new work must meet under the frozen contract. For lost credit, cite the probe whose changed answer passes and scores lower.`,
-    `Call \`record_draft_review\` with \`sound\` or \`defects\`. Budget: ${String(turns)} turns, ${String(probes)} probes, ${String(seconds / 60)} min.`,
+    `Call \`record_draft_review\` with \`sound\` or \`defects\`. Budget: ${String(BUDGET.turns)} turns, ${String(probes)} probes, ${String(BUDGET.seconds / 60)} min.`,
   ].join("\n");
 }
 
@@ -394,8 +390,7 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
   };
   const revision = target.previous !== undefined;
   const tasks = new Map(examples.map(({ task }) => [task.taskId, task]));
-  const base = revision ? PASS_BUDGET.revision : PASS_BUDGET.full;
-  const probes = Math.max(base.probes, tasks.size);
+  const probes = Math.max(BUDGET.probes, tasks.size);
   const before = liveChecker(contract, verifierTree);
   const beforeDigest = checkerDigest(before);
   const meter = await runWorkspaceAudit({
@@ -426,8 +421,8 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
       opening: packet(target, examples),
       log,
       over: () => recorded.length > 0,
-      most: base.turns,
-      defaultSeconds: base.seconds,
+      most: BUDGET.turns,
+      defaultSeconds: BUDGET.seconds,
       next: "Nothing is recorded until you call record_draft_review.",
     },
   });

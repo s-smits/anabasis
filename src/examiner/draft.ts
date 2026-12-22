@@ -247,7 +247,7 @@ const LANE_CODE =
   'This campaign has no judging reviewer. Score only verifiable consequences of a choice. Leave open judgements unscored and never enforce one preferred explanation. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
 
 export const trialText = (trial: readonly string[]): string =>
-  `The original reference tried these examples once each, from the public files alone. One run is weak evidence.\n${trial.map((line) => `- ${line}`).join("\n")}\n${FULL_CREDIT} When it has no valid answer, check whether the work is hard or the brief unclear.`;
+  `The original reference tried these examples once each, from the public files alone. One run is weak evidence.\n${trial.map((line) => `- ${line}`).join("\n")}\n${FULL_CREDIT} When it has no valid answer, open that answer in \`plain-answers/<task>/\` before you change anything. Is the answer wrong, the brief unclear, or does the check ask for more than the public files do?`;
 
 const systemPromptOf = (lane: RubricLane): string =>
   [
@@ -259,7 +259,7 @@ const systemPromptOf = (lane: RubricLane): string =>
 - ${TASK}
 - Prefer **plain workspace mode** (omit \`answer_format\`): put each task's brief in \`INSTRUCTION.md\` with inputs under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<path>"}\`). Use contrasting examples of the full job. A required working file cannot be replaced by a summary.
 - When one artefact settles quality, require only that artefact.
-- Reserve validity for work the recipient could not use: a required file missing or unreadable, a stated limit broken, or a contradiction with the delivered files or a governing source that would change what the recipient does or reuses. Other errors cost credit in the score. Open required files, verify the data behind figures and accept rounding a professional would use. Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
+- Open required files and verify the data behind figures. Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
 - Validity comes first; pairwise gaps below ${FLOOR} (of the larger magnitude or on [0, 1]) tie. ${lane === "judged" ? LANE_CHOICE : LANE_CODE}

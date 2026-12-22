@@ -218,10 +218,11 @@ function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: S
   const id = nextId(passTurn.events, "x");
   const { examiner: ex, tasks } = examinerRun(passTurn, id, "write");
   const named = passDec.move === "examine";
+  const code = named ? passDec.code : LED;
   c.used += 1;
   moved(
     c.log,
-    { move: "examine", code: named ? passDec.code : LED, why: named ? passDec.why : CHOSE },
+    { move: "examine", code, why: named ? passDec.why : CHOSE },
     {
       session: id,
       ...keyIfDefined("answers", named && passDec.answers !== undefined ? [...passDec.answers] : undefined),
@@ -247,6 +248,7 @@ function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: S
     id,
     examiner: ex,
     tasks,
+    ...(code === "practice" ? { proposals: 0 } : {}),
     requireWitness: c.seats.examine === undefined,
     kill: b.request.kill === undefined ? b.halt.signal : AbortSignal.any([b.halt.signal, b.request.kill]),
     session: (req, wall) =>

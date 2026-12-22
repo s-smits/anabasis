@@ -19,6 +19,7 @@ import { ANSWER_FILE } from "../src/kernel/answer-files.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { EVALUATOR_FILE } from "../src/meta/bundle-layout.ts";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -462,23 +463,34 @@ it("requires both authorisation and an independent conclusive audit", async () =
   expect(read(log).some((e) => e.kind === "checker.admitted" || e.kind === "task.proposed")).toBe(false);
 });
 
-it("tries a new checker on plain solves once, reviews its revision with the answers whose files did not change, and regrades the held task after reopening", async () => {
+it("tries each new family on plain solves once, keeps a refused answer in view after its files change, and regrades the held task after reopening", async () => {
   const { dir, log } = fixture({ root: join(REPO, ".ana", "d2") });
   const solver = { model: "claude/claude-opus-5-5", effort: "medium" } as const;
   const load = () => openCampaign({ name: basename(dir), solver });
-  const send = (checker: typeof extension) => call("update_taskset", { checker, add: [proposed(25)] });
+  const send = (checker: typeof extension, n = 25) => call("update_taskset", { checker, add: [proposed(n)] });
+  const samples = [sample(5), sample(9), sample(30, "spread")];
+  const revised = (count: number) => ({
+    evaluator: extension.evaluator.padEnd(extension.evaluator.length + count),
+    reject_controls: extension.reject_controls,
+    tasks: samples.slice(0, count),
+    accept_controls: [5, 9, 30].slice(0, count).map((n, task) => ({ task, answer: { answer: String(n) } })),
+  });
   const told: string[] = [];
   const examiner = scripted([
     send(extension),
     (context) => {
       told.push(JSON.stringify(context.messages.at(-1)));
-      return send({
-        ...extension,
-        tasks: [sample(5), sample(9)],
-        accept_controls: [5, 9].map((n, task) => ({ task, answer: { answer: String(n) } })),
-      });
+      return call("bash", { command: "cat plain-answers/*/answer.json" });
     },
-    finish,
+    (context) => {
+      told.push(JSON.stringify(context.messages.at(-1)));
+      return send(revised(2));
+    },
+    send(revised(3), 26),
+    (context) => {
+      told.push(JSON.stringify(context.messages.at(-1)));
+      return finish;
+    },
   ]);
   const packets: string[] = [];
   const [probe, ...rest] = probed;
@@ -490,7 +502,7 @@ it("tries a new checker on plain solves once, reviews its revision with the answ
     ...rest,
     call("record_draft_review", { verdict: "sound", findings: [], summary: "Wrong median rejected." }),
   ]);
-  const solved = ["4", "8"].map((answer) =>
+  const solved = ["3", "8", "30"].map((answer) =>
     scriptedModel([
       ["write", { path: ANSWER_FILE, content: JSON.stringify({ answer }) }],
       ["submit", {}],
@@ -508,14 +520,22 @@ it("tries a new checker on plain solves once, reviews its revision with the answ
     session: (request, sandbox) =>
       examine({ ...request, model: examiner.model, models: examiner.models }, sandbox),
   });
-  expect(calibrationsOf(read(log))).toHaveLength(2);
+  expect(calibrationsOf(read(log))).toHaveLength(3);
   expect(countedSolves(read(log))).toHaveLength(0);
   expect(read(log).filter(({ kind }) => kind === "referee.draft")).toHaveLength(1);
-  expect(told.join("")).toContain("Nothing is admitted yet");
-  expect(told.join("")).toContain("failed check-product");
-  expect(packets.join("")).toContain("ex-002/ (trend) — original, solver");
-  expect(packets.join("")).toContain("ex-001/ (trend) — original");
-  expect(packets.join("")).not.toMatch(/ex-001\/ \(trend\) — [^\\]*solver/u);
+  const [both = "", shown = "", added = ""] = told;
+  const answers = [...shown.matchAll(/answer\W+(\d+)/gu)].map(([, n]) => n);
+  expect([answers, existsSync(join(dir, "examiner-home", "plain-answers"))]).toEqual([["3", "8"], false]);
+  expect(both).toContain("Nothing is admitted yet");
+  expect(both).toContain("ex-001: no valid answer; failed check-product");
+  expect(added).toContain("ex-003: valid");
+  expect(added).not.toContain("ex-001");
+  expect(packets.join("")).toContain(
+    "ex-002/ (trend) — original, solver (when tried, ex-002: no valid answer",
+  );
+  expect(packets.join("")).toContain(
+    "ex-001/ (trend) — original, reject-1 (expected refusal by check-product), solver (when tried on an earlier version of these files, ex-001: no valid answer; failed check-product",
+  );
   const replay = await load();
   const version = present(taskSets(read(log)).held[0]);
   const task = present(replay.packages().get(version));

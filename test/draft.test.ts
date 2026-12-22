@@ -31,6 +31,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -827,7 +828,8 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
           reviewer: REVIEWER,
           audit: referee((target) => {
             audits.push(started());
-            for (const { taskId, answer } of target.tried ?? []) tried.push([taskId, answer]);
+            for (const { taskId, answer, said } of target.tried ?? [])
+              tried.push([taskId, said === undefined ? answer : { answer, said }]);
             return SOUND_AUDIT;
           }),
           scripted: {
@@ -918,11 +920,15 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     const dropped = starting(
       ruled,
       [SOUND, restated],
-      [answering("12"), answering("18"), answering("24")],
+      [answering("12"), answering("17"), answering("24")],
       2,
     );
     expect((await dropped.run("d-1")).ended).toBe("stands");
-    expect([dropped.audits, dropped.tried]).toEqual([[3], []]);
+    const said: unknown = expect.stringContaining("ex-002: no valid answer; failed check-product");
+    expect([dropped.audits, dropped.tried]).toEqual([[3], [["ex-002", { answer: { answer: "17" }, said }]]]);
+    const shown = join(dirname(campaignLog(ruled)), "examiner-home", "plain-answers");
+    expect(readdirSync(shown)).toEqual(["ex-002"]);
+    expect(readFileSync(join(shown, "ex-002", ANSWER_FILE), "utf8")).toContain("17");
 
     const poor = `${STEM}-trial-poor`;
     opened(poor, false, REVIEWER);
@@ -986,7 +992,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
           expect(t.priorFindings?.[0]).toContain("vacuous-pass on ex-001 [fam-0]");
           expect(t.priorFindings?.[1]).toContain("coverage-defect on ex-002 [fam-1]");
         }
-        seenPasses.push([t.pass, t.priorFindings?.length ?? 0, t.priorTargets, t.previous !== undefined]);
+        seenPasses.push([t.pass, t.priorFindings?.length ?? 0, t.previous !== undefined]);
         return t.pass === 2
           ? SOUND_AUDIT
           : {
@@ -1007,8 +1013,8 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       "stands",
       3,
       [
-        [1, 0, [], false],
-        [2, 2, ["ex-001", "ex-002"], true],
+        [1, 0, false],
+        [2, 2, true],
       ],
       true,
     ]);
@@ -1055,7 +1061,6 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
         expect(t.pass).toBe(4);
         expect(t.priorFindings).toHaveLength(1);
         expect(t.priorFindings?.[0]).toContain("finding-3");
-        expect(t.priorTargets).toEqual(["ex-001", "ex-002", "ex-003"]);
         expect(t.earlier?.map((row) => row.slice(-9))).toEqual(["finding-1", "finding-2"]);
         return SOUND_AUDIT;
       },
@@ -1085,7 +1090,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       callTexts(campaignLog(limited))[1]?.includes("did not change since the prior draft audit"),
     ]).toEqual([2, true]);
     let examinerCalled = false;
-    const recoverySeen: (readonly [readonly string[] | undefined, readonly string[] | undefined])[] = [];
+    const recoverySeen: (readonly string[] | undefined)[] = [];
     const recovered = await runAudited(
       limited,
       "d-2",
@@ -1095,7 +1100,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
         return { ended: "finished", puts: 0, held: [], refused: [] };
       },
       (t) => {
-        recoverySeen.push([t.priorFindings, t.priorTargets]);
+        recoverySeen.push(t.priorFindings);
         return SOUND_AUDIT;
       },
     );
@@ -1103,10 +1108,9 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       examinerCalled,
       recovered.ended,
       recovered.puts,
-      recoverySeen[0]?.[0]?.[0]?.includes("missing stage"),
-      recoverySeen[0]?.[1],
+      recoverySeen[0]?.[0]?.includes("missing stage"),
       frozenChecker(read(campaignLog(limited))) !== null,
-    ]).toEqual([false, "stands", 0, true, ["ex-001"], true]);
+    ]).toEqual([false, "stands", 0, true, true]);
 
     const retry = `${STEM}-audit-retry`;
     await expect(

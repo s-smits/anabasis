@@ -1669,7 +1669,6 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     log.add("campaign.move", { move: "examine", code: "practice" });
     const review = wake();
     expect(review).toContain("Discard easy repeats");
-    expect(review).toContain("Only tasks written after the candidate freezes");
     expect(review).not.toContain("asks for more tasks");
     expect(review).not.toContain("Write fresh tasks");
 

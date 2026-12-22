@@ -541,7 +541,9 @@ export function examinerRun(turn: Turn, session: string, kind: "draft" | "write"
 type CompareMove = Extract<ScheduledAction, { move: "compare" }>;
 
 export const readAgainst = (events: readonly LogEvent[], fresh: string, reference: string): boolean =>
-  comparisonsOf(events).some((each) => each.fresh === fresh && each.old === reference);
+  comparisonsOf(events).some(
+    (each) => each.fresh === fresh && each.old === reference && each.report?.scored !== null,
+  );
 
 export const headroomStatus = (
   events: readonly LogEvent[],

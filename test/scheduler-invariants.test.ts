@@ -48,9 +48,13 @@ const compared = (
     fresh,
     starter: STARTER,
     reading,
-    versions: ["t-1"],
-    scored: reading === "not-scored" ? null : { wins: 0, losses: 0, ties: 1 },
-    valid: { old: [0, 0, 1], fresh: [0, 0, 1], informative: { old: 0, fresh: 0 } },
+    ...(reading === "not-scored" || reading === "check-defects"
+      ? { versions: [], scored: null, valid: null }
+      : {
+          versions: ["t-1"],
+          scored: { wins: 0, losses: 0, ties: 1 },
+          valid: { old: [0, 0, 1], fresh: [0, 0, 1], informative: { old: 0, fresh: 0 } },
+        }),
     ...extra,
   }),
 ];
@@ -73,7 +77,12 @@ describe("scheduler decision boundaries", () => {
       checkpoint("b-1", "h-1"),
       ...compared("g-1", STARTER, "h-1", "check-defects"),
     ];
-    expect(nextAction(defectLog, PLAN)).toMatchObject({ move: "end", ending: "exam" });
+    expect(nextAction(defectLog, PLAN)).toMatchObject({ move: "build", code: "build" });
+    const scored = compared("g-2", STARTER, "h-1", "no-step", { valid: roomBoth() });
+    const again = compared("g-3", STARTER, "h-1", "check-defects");
+    expect(nextAction([...defectLog, ...scored, ...again], PLAN).move).not.toBe("end");
+    const unscored = compared("g-2", STARTER, "h-1", "not-scored");
+    expect(nextAction([...defectLog, ...unscored, ...again], PLAN)).toMatchObject({ ending: "exam" });
 
     const cappedNotScored = [
       ...base,
@@ -834,9 +843,9 @@ describe("scheduler decision boundaries", () => {
     expect(practiceDue(revertedToConfirmedH1, 3, 0.1)?.to).toBe(3);
   });
 
-  it("ends on the exam after a check-defects reading, over every tail of up to four Examiner sessions", () => {
+  it("ends on the exam after two check-defects readings in a row, over every tail of up to four Examiner sessions", () => {
     const defectLog = [CHECKED, FROZEN, ...manyHeld("t", 8), released("t-0"), checkpoint("b-1", "h-1")];
-    const reading = compared("g-1", STARTER, "h-1", "check-defects");
+    const reading = ["g-1", "g-2"].flatMap((id) => compared(id, STARTER, "h-1", "check-defects"));
     const endings = ["finished", "killed"] as const;
     const tailsOf = (length: number): (typeof endings)[number][][] =>
       length === 0 ? [[]] : tailsOf(length - 1).flatMap((head) => endings.map((one) => [...head, one]));

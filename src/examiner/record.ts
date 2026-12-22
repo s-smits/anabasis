@@ -222,9 +222,9 @@ function draftReview(data: JsonObject): Review {
   const findings = asArray(data.findings).map((value) => {
     const one = asRecord(value) ?? {};
     const probe = isNumber(one.probe) ? probes.get(one.probe) : undefined;
-    return `  - ${[textOf(one.kind, "defect"), ...named(one, ["task", "rule", "check", "item"])].join(" ")}: ${clip(one.reason)}${probe === undefined ? "" : ` (${probe})`}`;
+    return `  - ${[textOf(one.kind, "defect"), ...named(one, ["task", "rule", "check", "item"])].join(" ")}: ${textOf(one.reason)}${probe === undefined ? "" : ` (${probe})`}`;
   });
-  const summary = verdict === "skipped" ? "draft audit skipped" : clip(data.summary);
+  const summary = verdict === "skipped" ? "draft audit skipped" : textOf(data.summary);
   const label = `${textOf(data.session, "draft")}${isNumber(data.pass) ? ` pass=${String(data.pass)}` : ""}`;
   return makeReview(
     "draft",
@@ -443,8 +443,10 @@ export function referenceTrial(events: readonly LogEvent[], from = 0) {
     lines,
     answers: tried.flatMap(({ id, start, ending }) => {
       const { answer, files = [] } = verdicts.get(id) ?? {};
-      const valid = ending?.outcome === "pass";
-      return answer === undefined ? [] : [{ taskId: textOf(start.task), answer, files, valid }];
+      const unread = ending === null || (ending.outcome === "non-result" && !checkCouldNotRun(ending));
+      return answer === undefined || unread
+        ? []
+        : [{ taskId: textOf(start.task), answer, files, valid: ending.outcome === "pass" }];
     }),
     whole: tried.length > 0 && tried.every(({ ending }) => ending !== null && ending.kind !== "killed"),
   };

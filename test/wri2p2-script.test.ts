@@ -82,16 +82,10 @@ describe("the trigger across promotions 0..5 and non-promotion bounds", () => {
     expect(triggerOf(rowOf(live, unscored, OPENED + 3 * HOUR))).toBeNull();
   });
 
-  it("opens on an ablation pause or 4 comparisons with 0 promotions", () => {
+  it("opens on an ablation pause or 2 comparisons with 0 promotions", () => {
     const now = OPENED + 5 * HOUR;
-    const fourNoStep = [
-      opening(),
-      reported(1, 2, 1, 5),
-      reported(2, 3, 2, 3),
-      reported(3, 1, 2, 5),
-      reported(4, 2, 2, 4),
-    ];
-    expect(triggerOf(rowOf(live, fourNoStep, now))).toBe("4 comparisons with 0 promotions");
+    const twoNoStep = [opening(), reported(1, 2, 1, 5), reported(2, 3, 2, 3)];
+    expect(triggerOf(rowOf(live, twoNoStep, now))).toBe("2 comparisons with 0 promotions");
     const settledAndReverted = [
       opening(),
       event(1, "comparison.reported", {

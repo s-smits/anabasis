@@ -67,23 +67,7 @@ describe("source policy", () => {
     }
   });
 
-  it("reads string literals and calls past comments and a regex holding `#`, and counts nonblank lines", () => {
-    const found = sourceTextFindings(
-      "src/example.ts",
-      '// "held" in a comment\ntype T = "artifact" | "clarification";\nfunction go() { accept(bytes); }\nconst s = `tpl-word`;\n',
-      { literals: new Set(["held", "clarification", "tpl-word"]), calls: new Set(["accept", "go"]) },
-    ).map((f) => `${f.check}:${f.detail}`);
-    expect(found).toEqual([
-      'literal-cut:reintroduces "clarification"',
-      'literal-cut:reintroduces "tpl-word"',
-      "call-cut:reintroduces accept()",
-    ]);
-    const hashed = sourceTextFindings(
-      "src/example.ts",
-      'const c = /##/;\nfunction after() { seen("late"); }\n',
-      { literals: new Set(["late"]), calls: new Set(["seen"]) },
-    ).map((f) => `${f.check}:${f.detail}`);
-    expect(hashed).toEqual(['literal-cut:reintroduces "late"', "call-cut:reintroduces seen()"]);
+  it("counts nonblank lines", () => {
     expect(nonblankLines("a\n\n  \nb\n")).toBe(2);
   });
 

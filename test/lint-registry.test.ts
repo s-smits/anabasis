@@ -25,13 +25,7 @@ import {
   TREE_RULE_PREFIX,
   unanswerable,
 } from "../tools/oxlint/not-slop-ledger.ts";
-import {
-  COMMENT_RATCHET_FILE,
-  formatCommentRatchet,
-  isExemptComment,
-  isSubstantiveSafetyComment,
-  readCommentRatchet,
-} from "../tools/oxlint/comment-ratchet.ts";
+import { isExemptComment, isSubstantiveSafetyComment } from "../tools/oxlint/comment-markers.ts";
 import { PLUGINS } from "../tools/oxlint/plugins.ts";
 import { TREE_FINDING_ARGUMENTS, treeFindings, treeSites } from "../tools/oxlint/tree-findings.ts";
 import { BUN_LINT_ARGS, type Diagnostic, lintSite } from "../tools/runtime/lint.ts";
@@ -282,27 +276,8 @@ describe("the not-slop ledger", () => {
   });
 });
 
-describe("the comment ratchet", () => {
-  it("keeps tools/oxlint/comment-ratchet.tsv valid, sorted, positive, and pointing at existing files", () => {
-    const text = read(COMMENT_RATCHET_FILE);
-    const { entries, unread } = readCommentRatchet(text);
-    expect(unread).toStrictEqual([]);
-    expect(text).toBe(formatCommentRatchet(entries));
-    const missing = [...entries.keys()].filter((path) => !existsSync(join(REPO, path)));
-    expect(missing).toStrictEqual([]);
-  });
-
-  it("rejects malformed, zero, or duplicate ratchet rows, drops zero counts, and classifies exempt comments", () => {
-    const bad = readCommentRatchet("path\tcount\nsrc/a.ts\t0\nsrc/b.ts\t2\nsrc/b.ts\t1\nnot-a-row\n");
-    expect(bad.unread).toHaveLength(3);
-    expect(
-      formatCommentRatchet(
-        new Map([
-          ["src/b.ts", 2],
-          ["src/a.ts", 0],
-        ]),
-      ),
-    ).toBe("path\tcount\nsrc/b.ts\t2\n");
+describe("the comment markers", () => {
+  it("classifies exempt comments", () => {
     expect([
       isExemptComment({ value: "!/usr/bin/env bun", placement: "shebang", fileRole: "other" }),
       isExemptComment({

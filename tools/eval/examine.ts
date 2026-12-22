@@ -7,6 +7,7 @@ import { examine, type Session } from "#src/examiner/session.ts";
 import { scanTaskLeaks } from "#src/harness/files.ts";
 import { eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { EXAMINE_BATCH } from "#src/kernel/compare.ts";
+import { judgePoints } from "#src/kernel/contract.ts";
 import { canonicalFamily } from "#src/kernel/reports.ts";
 import { taskSets, taskStates } from "#src/kernel/task.ts";
 import { mkdtempSync, rmSync } from "#src/meta/filesystem.ts";
@@ -61,7 +62,10 @@ export function releaseView(campaign: Campaign, events: readonly LogEvent[]) {
 export function unreleasedHintLeak(campaign: Campaign, message: string): string | null {
   const events = readCompact(campaign.log, TRACE_KINDS);
   const { held, packageOf, releasedFamilies } = releaseView(campaign, events);
-  const unreleased = held.map((version) => ({ version, ...packageOf(version) }));
+  const unreleased = held.map((version) => {
+    const task = packageOf(version);
+    return { ...task, version, publicInput: [task.publicInput, [...judgePoints(task.hidden)]] };
+  });
   const hit = scanTaskLeaks(
     [{ digest: "hint", entries: [["message", message]] }],
     unreleased,

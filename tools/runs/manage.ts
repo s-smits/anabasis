@@ -744,9 +744,7 @@ export function seedCampaign(from: string, to: string, cut: SeedCut) {
     };
     for (const part of ["exams", "states"]) copy(part);
     const events = readCompact(join(to, LOG_FILE), TRACE_KINDS);
-    const last = eventsOf(events, ["exam.finished", "draft.finished"]).findLast(
-      ({ event: { data } }) => !(data.ended === "crashed" && Number(data.running) > 0),
-    )?.event.data.session;
+    const last = eventsOf(events, ["exam.finished", "draft.finished"]).at(-1)?.event.data.session;
     const restored =
       isString(last) && restoreHome(join(from, EXAMINER_HOMES), last, join(to, "examiner-home"));
     if (

@@ -157,10 +157,7 @@ async function examining(
   let clock = clocked();
   const { log, model } = request;
   const caller = new AbortController();
-  const cancel = () => {
-    const reason: unknown = current.kill?.reason;
-    caller.abort(reason instanceof Cancellation ? reason : new Cancellation("caller"));
-  };
+  const cancel = () => caller.abort(current.kill?.reason);
   let watchedKill: AbortSignal | undefined;
   const watchKill = (kill: AbortSignal | undefined) => {
     watchedKill?.removeEventListener("abort", cancel);
@@ -284,7 +281,6 @@ async function examining(
       finish.note !== null ||
       mode.done() !== null ||
       turns.length - from >= current.limits.turns;
-    let running = 0;
     const run = await runAgent({
       models: request.models,
       ...keyIfDefined("home", dirs === undefined ? undefined : join(dirs.host, "model")),
@@ -316,9 +312,6 @@ async function examining(
           .flatMap((p) => (p.type === "toolCall" && tools.some(({ name }) => name === p.name) ? [p.id] : []))
           .at(-1);
       },
-      onTool: (phase) => {
-        running += phase === "start" ? 1 : -1;
-      },
       onCompact: () => {
         compacted = true;
       },
@@ -342,7 +335,6 @@ async function examining(
     const ended = ENDINGS.find((reason) => by[reason]) ?? "stopped";
     return closeAsk(ended, {
       crash: run.crash,
-      ...keyIfDefined("running", ended === "crashed" ? running : undefined),
       ...run.spent,
       turns: turns.length - from,
       billed: Math.max(0, run.spent.billed - billed),

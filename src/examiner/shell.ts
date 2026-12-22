@@ -113,9 +113,7 @@ export async function inExaminerSandbox<T>(
       const result = await run({ shell, pinned, began, keep: kept });
       const ended = eventsOf(readCompact(log, TRACE_KINDS), ["exam.finished", "draft.finished"]).at(-1)?.event
         .data;
-      if (!(ended?.ended === "crashed" && Number(ended.running) > 0)) {
-        kept(isString(ended?.session) ? ended.session : id);
-      }
+      kept(isString(ended?.session) ? ended.session : id);
       return result;
     },
   );

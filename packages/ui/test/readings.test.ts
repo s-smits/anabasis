@@ -13,7 +13,7 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitText } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, type JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, isString, type JsonObject, textOf } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { join } from "#src/meta/path.ts";
 import { type AnswerOf, type Endpoint, type Query, type Tier, TOKEN_HEADER } from "../src/models.ts";
@@ -254,6 +254,159 @@ describe("the wall between the tiers", () => {
     expect((await ask("solve", { key: KEY, id: labelled?.id ?? "" }, "exam")).answer.ruling?.by).toBe(
       "label",
     );
+  });
+});
+
+describe("what a page says is what the log holds, in the tier that may see it", () => {
+  const of = (kind: string, field: string, id: string) =>
+    read(fixture.log).flatMap(({ kind: each, data }) => (each === kind && data[field] === id ? [data] : []));
+  const trace = (seat: string, field: string, id: string) => ({
+    turns: of(`${seat}.turn`, field, id).map(({ turn, text }) => ({ turn, text })),
+    calls: of(`${seat}.call`, field, id).map(({ turn, tool, text }, at) => ({
+      seq: at + 1,
+      turn,
+      tool,
+      result: text,
+      truncated: false,
+    })),
+  });
+
+  test("of a move", async () => {
+    const events = read(fixture.log);
+    for (const tier of ["default", "exam"] as const) {
+      const exam = tier === "exam";
+      const { moves } = (await ask("campaign", { key: KEY }, tier)).answer;
+      const grid = (await ask("tasks", { key: KEY }, tier)).answer;
+      for (const move of moves) {
+        const { answer } = await ask("move", { key: KEY, move: String(move.index) }, tier);
+        if (answer.kind === "comparison") {
+          const report = of("comparison.reported", "session", move.id).at(-1);
+          const [scored, noise, valid] = [report?.scored, report?.noise, report?.valid].map(asRecord);
+          const untied = Object.values(asRecord(report?.families) ?? {}).map((family) => {
+            const tally = asRecord(asRecord(family)?.frontier);
+            return Number(tally?.wins) + Number(tally?.losses);
+          });
+          const sensitivity = {
+            frontier: {
+              untied: Number(scored?.wins) + Number(scored?.losses),
+              detectable: scored?.detectable,
+              falseRate: scored?.falseRate,
+            },
+            informative: valid?.informative,
+            unsolved: scored?.unsolved,
+            points: report?.points,
+            billed: report?.billed,
+            noise: { flips: noise?.flips, detectable: noise?.detectable },
+            families: { count: untied.filter((many) => many > 0).length, largest: Math.max(...untied) },
+          };
+          if (scored === null) expect(answer.sensitivity).toBeNull();
+          else expect(answer.sensitivity).toMatchObject(sensitivity);
+          const column = grid.columns.findIndex(({ id }) => id === move.id);
+          const share = (side: readonly { readonly ending: { readonly outcome: string } | null }[]) => ({
+            valid: side.filter(({ ending }) => ending?.outcome === "pass").length,
+            solves: side.length,
+          });
+          for (const { task, taskId, outcome, old, fresh } of answer.tasks) {
+            const row = grid.rows.find(({ version }) => version === task);
+            expect([row?.id, row?.cells[column]]).toEqual([
+              taskId ?? undefined,
+              outcome === null ? null : { outcome, old: share(old), fresh: share(fresh) },
+            ]);
+          }
+          continue;
+        }
+        const [began, ended] = ["build.started", "build.finished"].map((kind) =>
+          events.findIndex((event) => event.kind === kind && event.data.session === move.id),
+        );
+        const practised = events
+          .slice(began, ended)
+          .flatMap(({ kind, data }) =>
+            move.step === "builder" && kind === "solve.started" ? [data.solve] : [],
+          );
+        expect(answer.solves.map(({ id }) => id)).toEqual(practised.map((id) => textOf(id)));
+        const seen = exam || move.step === "builder";
+        const { turns, calls } = answer;
+        expect({ tier, id: move.id, turns, calls }).toMatchObject({
+          tier,
+          id: move.id,
+          ...(seen
+            ? trace(move.step === "builder" ? "build" : "exam", "session", move.id)
+            : { turns: undefined }),
+        });
+      }
+    }
+  });
+
+  test("of a solve", async () => {
+    const events = read(fixture.log);
+    const conditions = new Map(
+      events.flatMap(({ kind, data }) =>
+        kind === "condition.recorded" ? [[data.id, asRecord(data.condition)] as const] : [],
+      ),
+    );
+    const comparisons = new Map(
+      events.flatMap(({ kind, data }) =>
+        kind === "comparison.started"
+          ? [[data.session, { [textOf(data.old)]: "old", [textOf(data.fresh)]: "fresh" }] as const]
+          : [],
+      ),
+    );
+    for (const tier of ["default", "exam"] as const) {
+      const exam = tier === "exam";
+      for (const { kind, data: start } of events) {
+        if (kind !== "solve.started") continue;
+        const id = textOf(start.solve);
+        const { solve, ...detail } = (await ask("solve", { key: KEY, id }, tier)).answer;
+        const [end] = of("solve.finished", "solve", id);
+        const under = conditions.get(start.condition);
+        const side = isString(start.comparison)
+          ? comparisons.get(start.comparison)?.[textOf(under?.harness)]
+          : "practice";
+        const steps = trace("solve", "solve", id);
+        const finding = of("referee.finding", "solve", id).at(-1);
+        if (exam && detail.withheld === null && detail.ruling?.by !== "label" && finding !== undefined) {
+          expect(detail.ruling).toMatchObject({
+            ruling: finding?.ruling,
+            by: finding?.probeRows === undefined ? "host" : "referee",
+            reason: finding?.reason,
+          });
+        }
+        const ending = asRecord(end?.ending);
+        expect(solve).toMatchObject({
+          id,
+          task: under?.task,
+          taskId: start.task,
+          harness: under?.harness,
+          side,
+          calls: steps.calls.length,
+          ending: ending?.kind === "check" && !exam ? { outcome: "non-result", kind: "check" } : ending,
+        });
+        if (exam || side === "practice") expect(detail.trace).toMatchObject(steps);
+        else expect(detail.trace).toBeUndefined();
+      }
+    }
+  });
+
+  test("of a task", async () => {
+    const events = read(fixture.log);
+    const released = new Set(
+      events.flatMap(({ kind, data }) =>
+        kind === "task.state" && data.state === "released" ? [data.version] : [],
+      ),
+    );
+    for (const tier of ["default", "exam"] as const) {
+      const exam = tier === "exam";
+      for (const { kind, data } of events) {
+        if (kind !== "task.proposed") continue;
+        const { answer } = await ask("task", { key: KEY, id: textOf(data.version) }, tier);
+        const task = asRecord(data.task);
+        expect([answer.input, answer.family, answer.hidden]).toEqual([
+          exam || released.has(data.version) ? task?.publicInput : undefined,
+          exam ? task?.family : undefined,
+          exam ? task?.hidden : undefined,
+        ]);
+      }
+    }
   });
 });
 

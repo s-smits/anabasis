@@ -4,7 +4,7 @@ import type { AgentTool } from "../agent/session.ts";
 import { openingOf } from "../campaign/opening.ts";
 import { probeWitnessFiles } from "../kernel/acceptance.ts";
 import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
-import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { type Contract, isWorkspaceContract, pointsFault } from "../kernel/contract.ts";
 import { deliverableAnomalies } from "../kernel/extract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/solves.ts";
 import {
@@ -220,6 +220,8 @@ function refusalOf(
   const released = releasedFamilyFault(task.family, releasedFamilies);
   if (released !== null) return released;
   if (carries([task.publicInput, task.hidden], planted)) return PLANTED;
+  const points = pointsFault(contract.objective, task.hidden);
+  if (points !== null) return points;
   const packaged = checkPackage(contract, task);
   return packaged.outcome === "refused" ? packaged.reason : null;
 }

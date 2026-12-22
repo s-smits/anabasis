@@ -20,7 +20,8 @@ import {
 } from "../src/meta/filesystem.ts";
 import { decodeOutput, hold, release, runSync } from "../src/meta/subprocess.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
-import { isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { asArray, asRecord, isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { JUDGE_POINTS } from "./helpers/examiner-seat.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, errorMessage, runtimeProcess } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";
@@ -680,6 +681,10 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
       const { exam, examples } = draftedOf(SMALL);
       const judgedExam = {
         ...exam,
+        tasks: asArray(exam.tasks).map((task) => ({
+          ...asRecord(task),
+          hidden: { ...asRecord(asRecord(task)?.hidden), judge_points: JUDGE_POINTS },
+        })),
         objective: {
           quantity: "answer quality",
           direction: "higher",

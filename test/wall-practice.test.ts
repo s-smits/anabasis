@@ -398,7 +398,10 @@ describe("what practice tells the Builder", () => {
           taskId,
           family,
           publicInput: { prompt: `public task ${String(i)}` },
-          hidden: { secret: `hidden-${String(variant)}-${String(i)}` },
+          hidden: {
+            secret: `hidden-${String(variant)}-${String(i)}`,
+            judge_points: [`private point ${String(variant)}`],
+          },
           ruleIds: ["R1"],
           checks: `export const checks = { c: () => ({ pass: true, detail: "${String(variant)}" }) };`,
         };
@@ -656,7 +659,10 @@ describe("what practice tells the Builder", () => {
           taskId,
           family,
           publicInput: { idx: i },
-          hidden: { secret: `hidden-${String(variant)}-${String(i)}` },
+          hidden: {
+            secret: `hidden-${String(variant)}-${String(i)}`,
+            judge_points: [`private point ${String(variant)}`],
+          },
           ruleIds: ["R1"],
           checks: `export const checks = { c: () => ({ pass: true, detail: "${String(variant)}" }) };`,
         };

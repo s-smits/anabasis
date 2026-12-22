@@ -68,6 +68,11 @@ const EXAM_FINISHED = "exam.finished";
 const PROPOSE = "update_taskset";
 const SOLVER = "solver-canary-7f3a";
 const GOOD = { answer: "42", unit: "N" };
+const BRIEF = "Report six times the base.";
+const briefed = <T extends { readonly public_input: { readonly base: number } | null }>(task: T) => ({
+  ...task,
+  public_input: { brief: BRIEF, ...task.public_input },
+});
 const ENTERS = {
   draft:
     "A draft enters the exam through draft_exam, and .toolchain/ in your home is frozen beside it for declared verifier tools; nothing else in your home enters the exam",
@@ -1052,10 +1057,10 @@ describe("a session that writes tasks", () => {
       const wsPropose = toolOf(wsMode, PROPOSE);
       const prepared = wsPropose.prepareArguments?.({
         add: [
-          { ...instance(9), answer: GOOD },
-          { ...instance(9), files: [{ path: "../escape.md", text: "bad" }] },
-          { ...instance(9), files: [{ path: "report.md", text: { from_file: "report.md" } }] },
-          { ...instance(10), files: [{ path: "report.md", text: { from_file: "report.md" } }] },
+          { ...briefed(instance(9)), answer: GOOD },
+          { ...briefed(instance(9)), files: [{ path: "../escape.md", text: "bad" }] },
+          { ...briefed(instance(9)), files: [{ path: "report.md", text: { from_file: "report.md" } }] },
+          { ...briefed(instance(10)), files: [{ path: "report.md", text: { from_file: "report.md" } }] },
         ],
       });
       // SAFETY: prepared arguments for update_taskset.
@@ -1067,7 +1072,9 @@ describe("a session that writes tasks", () => {
         firstRun.includes(`${ws.request.id}-002: refused: author witness failed`),
         wsMode.counted().proposed,
       ]).toEqual([true, true, true, true, 2]);
-      const retried = JSON.stringify((await invoke(wsPropose, "ws-2", { add: [instance(9)] })).output);
+      const retried = JSON.stringify(
+        (await invoke(wsPropose, "ws-2", { add: [briefed(instance(9))] })).output,
+      );
       expect([
         retried.includes(`${ws.request.id}-001: held out.`),
         wsMode.counted().proposed,
@@ -1130,11 +1137,11 @@ describe("a session that writes tasks", () => {
     const wsReply = JSON.stringify(
       await invoke(toolOf(wsMode, PROPOSE), "ws-planted", {
         add: [
-          { family: "fixture", public_input: { base: 1, leak: longText }, hidden: null },
-          { family: "fixture", public_input: { base: 2, hint: shortText }, hidden: null },
+          { family: "fixture", public_input: { brief: BRIEF, base: 1, leak: longText }, hidden: null },
+          { family: "fixture", public_input: { brief: BRIEF, base: 2, hint: shortText }, hidden: null },
           {
             family: "fixture",
-            public_input: { base: 3 },
+            public_input: { brief: BRIEF, base: 3 },
             hidden: null,
             files: [
               { path: "small.txt", text: shortText },
@@ -1648,7 +1655,7 @@ describe("one Examiner conversation across the host's asks", () => {
     const longText = "planted-solution-payload-".repeat(4);
     const longBin = Buffer.alloc(72, 0xab).toString("base64");
     const preview = await invoke(toolOf(mode, "try_answer"), "t1", {
-      ...spelled(11),
+      ...briefed(spelled(11)),
       hidden: { reference: longText },
       files: [
         { path: "small.txt", text: shortText },
@@ -1660,9 +1667,9 @@ describe("one Examiner conversation across the host's asks", () => {
     const reply = JSON.stringify(
       await invoke(toolOf(mode, PROPOSE), "p1", {
         add: [
-          { ...spelled(12), public_input: { base: 12, hint: shortText } },
-          { ...spelled(13), public_input: { base: 13, leak: longText } },
-          { ...spelled(14), hidden: { leak: longBin } },
+          { ...spelled(12), public_input: { brief: BRIEF, base: 12, hint: shortText } },
+          { ...spelled(13), public_input: { brief: BRIEF, base: 13, leak: longText } },
+          { ...briefed(spelled(14)), hidden: { leak: longBin } },
         ],
       }),
     );
@@ -1693,12 +1700,12 @@ describe("one Examiner conversation across the host's asks", () => {
       undefined,
     );
     const [wTry, wPropose] = [toolOf(witnessed, "try_answer"), toolOf(witnessed, PROPOSE)];
-    expect(JSON.stringify(await invoke(wPropose, "p-raw", { add: [spelled(20)] }))).toContain(
+    expect(JSON.stringify(await invoke(wPropose, "p-raw", { add: [briefed(spelled(20))] }))).toContain(
       "Run a passing try_answer on this task before calling update_taskset.",
     );
     expect(witnessed.counted().proposed).toBe(0);
 
-    const taskOk = { family: "fixture", public_input: { base: 22 }, hidden: { target: 1.4 } };
+    const taskOk = { family: "fixture", public_input: { brief: BRIEF, base: 22 }, hidden: { target: 1.4 } };
     const sampleFiles = [{ path: "summary.csv", text: "model,est\nprimary,1.42\n" }];
     await invoke(wTry, "t-ok", { ...taskOk, files: sampleFiles });
     const dupBatch = JSON.stringify(await invoke(wPropose, "p-dup-retry", { add: [taskOk, taskOk] }));
@@ -1717,7 +1724,7 @@ describe("one Examiner conversation across the host's asks", () => {
       strictSeat.of("task.feasible").length,
     ]).toEqual([true, 1, 1, 1]);
 
-    const taskBad = { family: "fixture", public_input: { base: 23 }, hidden: { target: 2 } };
+    const taskBad = { family: "fixture", public_input: { brief: BRIEF, base: 23 }, hidden: { target: 2 } };
     await invoke(wTry, "t-bad", { ...taskBad, files: sampleFiles });
     const failedFinal = JSON.stringify(await invoke(wPropose, "p-bad", { add: [taskBad] }));
     expect([

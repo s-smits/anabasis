@@ -1,6 +1,6 @@
 import type { Limits } from "../kernel/solves.ts";
 import { ANSWER_FILE, ANSWER_FORMAT_FILE, isReservedWorkspacePath } from "../kernel/answer-files.ts";
-import { INLINE_INPUT_BYTES, opened, seededPath, taskFiles } from "../kernel/task.ts";
+import { INLINE_INPUT_BYTES, instructionOf, opened, seededPath, taskFiles } from "../kernel/task.ts";
 import { boundText, plural } from "../meta/text.ts";
 import { GUIDE_FILE, INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
 import { sha256 } from "../meta/digest.ts";
@@ -40,24 +40,14 @@ export interface SolvePromptContext {
 
 export const NUDGE = "Finish the task with the available tools, then submit your answer.";
 const LISTED_CAPABILITIES = 20;
-const INSTRUCTION_KEYS = ["instruction", "prompt", "brief", "task"] as const;
 
 const jsonText = (value: JsonValue): string => capturedJsonStringify(value, null, 2);
 const jsonBlock = (value: JsonValue): string => `\`\`\`json\n${jsonText(value)}\n\`\`\``;
 
 function workspaceInstruction(publicInput: JsonValue, resources: readonly PublicResource[]): string {
-  const direct = taskFiles(publicInput).get(INSTRUCTION_FILE)?.toString("utf8").trimEnd();
+  const { text: lead, key } = instructionOf(publicInput);
   const clean = opened(publicInput);
   const row = asRecord(clean);
-  const key =
-    direct === undefined && row !== null ? INSTRUCTION_KEYS.find((name) => isString(row[name])) : undefined;
-  const lead =
-    direct ??
-    (isString(clean)
-      ? clean.trimEnd()
-      : key !== undefined && isString(row?.[key])
-        ? row[key].trimEnd()
-        : undefined);
   const rest = row === null ? [] : Object.entries(row).filter(([name]) => name !== key && name !== "files");
   const body =
     lead === undefined

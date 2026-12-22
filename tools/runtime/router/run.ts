@@ -172,15 +172,15 @@ async function placesFor(
     );
     const ranked = read
       .filter(({ host }) => host === undefined || !(benched.has(host.name) || remote.includes(host)))
-      .map(({ label, host, share }) => {
+      .map(({ label, host, share, campaigns }) => {
         const slots = slotCapacity(host);
         const busy = busyCount(slotFolder(host), slots);
-        return { label, host, share, busy, slots, score: share + busy / slots };
+        return { label, host, share, campaigns, busy, slots, score: share + busy / slots };
       })
-      .toSorted((a, b) => a.score - b.score);
+      .toSorted((a, b) => a.campaigns - b.campaigns || a.score - b.score);
     const loads = ranked.map(
-      ({ label, share, busy, slots }) =>
-        `${label} ${share.toFixed(2)}${busy > 0 ? ` [${String(busy)}/${String(slots)}]` : ""}`,
+      ({ label, share, campaigns, busy, slots }) =>
+        `${label} ${share.toFixed(2)}${busy > 0 ? ` [${String(busy)}/${String(slots)}]` : ""}${campaigns > 0 ? " (campaign)" : ""}`,
     );
     const took = ((performance.now() - started) / 1000).toFixed(1);
     say(
@@ -188,7 +188,8 @@ async function placesFor(
         silent.length === 0 ? "" : `; no answer from ${silent.join(", ")}`
       } (read in ${took}s)`,
     );
-    const cool = choice === "all" ? ranked.filter(({ share }) => share < COOL) : ranked;
+    const cool =
+      choice === "all" ? ranked.filter(({ share, campaigns }) => share < COOL && campaigns === 0) : ranked;
     const kept = cool.length === 0 ? ranked.slice(0, 1) : cool;
     const spare = read.filter(
       ({ host, share }) => share < COOL || (host !== undefined && remote.includes(host)),

@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { append, type EventKind, LOG_FILE, type LogEvent, read as readLog } from "../src/kernel/log.ts";
 import { mkdirSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
-import { join } from "../src/meta/path.ts";
+import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn } from "../src/meta/process.ts";
 import { heldBy, loginEnv } from "../tools/runs/manage.ts";
 import { fakeHosts, fakeNice, reapKeepers, startsOf } from "./helpers/fake-hosts.ts";
@@ -140,6 +140,33 @@ describe("going on with a campaign", () => {
     ]);
     const open = [...promoted, event("comparison.started", { session: "g-2", starter: "s" })];
     expect(heldBy(open, "reported", 1)).toHaveLength(2);
+  });
+
+  it("arms pre-solves only on a run whose own source knows it, and never beside another word or a continue", async () => {
+    const made = fakeHosts();
+    fixtures.push(made.root);
+    const log = join(made.main, ".ana", "d2", "solving", LOG_FILE);
+    mkdirSync(dirname(log), { recursive: true });
+    append(log, "campaign.opened", { name: "solving" });
+    const runs = (verb: string, args: readonly string[], shown = 'const PRE_SOLVES = "pre-solves";') =>
+      made.runAsync(
+        `import { ${verb} } from "REPOSITORY/tools/runs/manage.ts"; await ${verb}(${JSON.stringify(["solving", ...args])});`,
+        { FAKE_SHOWN: shown },
+      );
+    const older = await runs("pause", ["--pre-solves", "--yes"], "const PAUSE_AFTER = {};");
+    expect(older.code).not.toBe(0);
+    expect(older.err).toContain("name --after examined");
+    const [previewed, both, continued] = await Promise.all([
+      runs("pause", ["--pre-solves"]),
+      runs("pause", ["--pre-solves", "--after", "reported"]),
+      runs("continueRun", ["--after", "reported|pre-solves", "--yes"]),
+    ]);
+    expect(previewed.out).toContain(
+      "would be stopped after its next pre-solves; it waits for one more comparison about to solve, past 0",
+    );
+    expect(both.code).not.toBe(0);
+    expect(continued.err).toContain("runs pause --pre-solves, then continue");
+    expect(readLog(log).map(({ kind }) => kind)).toEqual(["campaign.opened"]);
   });
 
   it("refuses a word it does not know, alone or among joined ones", async () => {

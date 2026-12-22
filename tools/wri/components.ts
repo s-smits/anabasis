@@ -1,5 +1,5 @@
 import { starterIn } from "#src/campaign/climb.ts";
-import { draftOf, reachedPausesSince } from "#src/campaign/opening.ts";
+import { draftOf, PRE_SOLVES, reachedPausesSince } from "#src/campaign/opening.ts";
 import { DRAFT_TOOL, HOST_TOOL, unadmitted } from "#src/kernel/acceptance.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { spendOf } from "#src/kernel/meter.ts";
@@ -387,6 +387,7 @@ function pauseOvershoots(events: readonly LogEvent[]): string[] {
   for (const hit of reachedPausesSince(events, 0).toReversed()) {
     const after = hit.event.data.after;
     if (!hit.bounded || ("immediate" in hit && hit.immediate) || !isString(after)) continue;
+    if (after === PRE_SOLVES) continue;
     for (const { index, event: later } of marks) {
       if (index <= hit.reachedIndex) continue;
       if (later.kind === "campaign.opened") break;

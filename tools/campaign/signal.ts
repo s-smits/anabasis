@@ -1,6 +1,5 @@
 import { SIGNAL_KINDS, type SignalKind } from "#src/campaign/opening.ts";
 import { append, readFirstOfKind } from "#src/kernel/log.ts";
-import { existsSync } from "#src/meta/filesystem.ts";
 import { keyIfDefined } from "#src/meta/json-shape.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { campaignLog } from "../runs/registry.ts";
@@ -20,7 +19,7 @@ export function wordCommand(args: readonly string[]): SignalKind {
     throw new Error('name --name and one word: --stop "<why>", --tasks "<why>" or --budget <dollars>');
   }
   const log = campaignLog(name);
-  if (!existsSync(log) || readFirstOfKind(log, "campaign.opened") === null) {
+  if (readFirstOfKind(log, "campaign.opened") === null) {
     throw new Error(
       `campaign ${name} has no opening on record, so no command of its own reads a word left for it: tools/campaign/harness-builder.ts opens one`,
     );

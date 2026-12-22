@@ -53,17 +53,14 @@ function tupleElement(element: ESTree.TSTupleElement): ESTree.TSType {
 const isExported = (node: ESTree.Node): boolean =>
   node.parent?.type === "ExportNamedDeclaration" || node.parent?.type === "ExportDefaultDeclaration";
 
-function moduleLocalTypes(program: ESTree.Program): Map<string, readonly DeclaredType[]> {
-  const locals = new Map<string, DeclaredType[]>();
-  for (const statement of program.body) {
-    if (statement.type === "TSInterfaceDeclaration" || statement.type === "TSTypeAliasDeclaration") {
-      const list = locals.get(statement.id.name);
-      if (list === undefined) locals.set(statement.id.name, [statement]);
-      else list.push(statement);
-    }
-  }
-  return locals;
-}
+const moduleLocalTypes = (program: ESTree.Program): Map<string, readonly DeclaredType[]> =>
+  Map.groupBy(
+    program.body.filter(
+      (statement): statement is DeclaredType =>
+        statement.type === "TSInterfaceDeclaration" || statement.type === "TSTypeAliasDeclaration",
+    ),
+    (statement) => statement.id.name,
+  );
 
 function walkOutward(type: ESTree.TSType, on: Outward): void {
   if (type.type === "TSTypeReference") {

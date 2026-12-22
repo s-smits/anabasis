@@ -298,13 +298,12 @@ export async function readerOutput(
   reader: Reader,
   source: Source,
   timeout = READER_MS,
-): Promise<{ text: string; ok: boolean; cut: boolean; size: number }> {
+): Promise<{ text: string; ok: boolean }> {
   if ("args" in reader) {
     const env: Record<string, string> = { ANA_HOP: "1" };
     for (const key of ENV_KEYS) {
       Object.assign(env, keyIfDefined(key, runtimeProcess.env[key]));
     }
-    const { size } = Bun.file(source.log);
     const ran = await runCaptured([capturedExecPath, ...reader.args(source.log, source.repo)], {
       cwd: source.repo,
       timeout,
@@ -315,19 +314,13 @@ export async function readerOutput(
       ? ""
       : `\n-- ${reader.name} ended ${ran.signal ?? `with exit ${String(ran.exitCode)}`}\n`;
     const stderr = ran.stderr.trim() === "" ? "" : `\n-- stderr\n${ran.stderr}`;
-    return { text: `${ran.stdout}${ending}${stderr}`, ok, cut: ran.signal !== null, size };
+    return { text: `${ran.stdout}${ending}${stderr}`, ok };
   }
   try {
-    const parsed = source.parsed();
-    return { text: `${(await reader.read(parsed)).join("\n")}\n`, ok: true, cut: false, size: parsed.size };
+    return { text: `${(await reader.read(source.parsed())).join("\n")}\n`, ok: true };
   } catch (error) {
     const stack = error instanceof Error ? `${error.stack ?? ""}\n` : "";
-    return {
-      text: `${stack}-- ${reader.name} failed: ${errorMessage(error)}\n`,
-      ok: false,
-      cut: false,
-      size: Bun.file(source.log).size,
-    };
+    return { text: `${stack}-- ${reader.name} failed: ${errorMessage(error)}\n`, ok: false };
   }
 }
 

@@ -99,7 +99,7 @@ const NOT_RECORDED = "not recorded";
 const APART = ["aside", "short", "disputed", "flagged", "withdrawn"] as const;
 const KINDS: readonly TieKind[] = ["exact-repeat", "within-room", "both-valid", "both-invalid", "cancelling"];
 const HEAD =
-  "comparison\tread\tpart\ttask\twriter\tfamily\told\tnew\tdiff\tcarried\taa_stored\taa_rebuilt\tnew_self\tflips\trepeat\tspread\tvs_best\tbilled\ttie";
+  "comparison\tread\tpart\ttask\twriter\tfamily\told\tnew\tdiff\tcarried\taa_stored\taa_rebuilt\tnew_self\tflips\trepeat\tbilled\ttie";
 const NONE = "-";
 const PASS = "pass";
 const SCORE_LEVEL = 0.02;
@@ -156,15 +156,6 @@ function repeatOf(p: Paired, side: "old" | "fresh"): string {
     : spreadApart(p, side)
       ? "apart"
       : "within";
-}
-
-function measureSpread(p: Paired): string {
-  const known = measuresOf(p).filter(isNumber);
-  if (known.length < 2) return NONE;
-  const [low, high] = [Math.min(...known), Math.max(...known)];
-  if (p.objective?.scale === "unit") return (high - low).toFixed(3);
-  const larger = Math.max(Math.abs(low), Math.abs(high));
-  return larger === 0 ? "0" : ((high - low) / larger).toFixed(3);
 }
 
 const endingOf = (s: Counted | undefined): string => {
@@ -515,7 +506,7 @@ function comparisonRows(
       ...placeOf(ctx, part, task),
       said(old),
       said(fresh),
-      ...Array.from({ length: 9 }, () => NONE),
+      ...Array.from({ length: 7 }, () => NONE),
       billedOf(solves.map(({ end }) => asNumber(end.billed))),
       NONE,
     ].join("\t");
@@ -561,8 +552,6 @@ function comparisonRows(
         ctx.noiseOmitted ? "omitted" : self === undefined ? NONE : String(differenceOf(self)),
         `${flipped(p.old) ? "1" : "0"}/${flipped(p.fresh) ? "1" : "0"}`,
         `${repeatOf(p, "old")}/${repeatOf(p, "fresh")}`,
-        measureSpread(p),
-        `${formatGapCell(sideGap([p], "old", ctx.bests))}/${formatGapCell(sideGap([p], "fresh", ctx.bests))}`,
         billedOf([...(p.used?.old ?? []), ...(p.used?.fresh ?? [])].map(({ billed }) => billed)),
         tieKind(p) ?? NONE,
       ].join("\t");
@@ -611,41 +600,22 @@ const talliedScores = (scores: readonly number[], method: StepTest): string =>
   formatScoreLine(testOf(scores, method));
 
 function repeatLine(pairs: readonly Paired[], verdicts: ReadonlyMap<string, Judged>): string | null {
-  const box = () => ({ same: 0, of: 0, exact: 0, near: 0, measured: 0 });
-  const [fresh, old] = [box(), box()];
-  let [acrossSame, acrossOf] = [0, 0];
-  const tick = (into: ReturnType<typeof box>, p: Paired, side: "old" | "fresh") => {
+  const answersOf = (p: Paired, side: "old" | "fresh"): string[][] => {
     const held = (p.solves?.[side] ?? []).flatMap((s) => {
       const a = verdicts.get(s)?.answer;
       return a === undefined ? [] : [hashJsonValue(a)];
     });
-    const digests =
-      held.length >= 2 && held.length === p[side].length && p[side].every(Boolean) ? held : null;
-    if (digests !== null) {
-      into.of += 1;
-      if (new Set(digests).size === 1) into.same += 1;
-    }
-    const m = p.objective?.[side].filter(isNumber) ?? [];
-    if (m.length >= 2 && m.length === p[side].length) {
-      into.measured += 1;
-      if (Math.max(...m) - Math.min(...m) <= EXACTLY) into.exact += 1;
-      if (!spreadApart(p, side)) into.near += 1;
-    }
-    return digests;
+    return held.length >= 2 && held.length === p[side].length && p[side].every(Boolean) ? [held] : [];
   };
-  for (const p of pairs) {
-    const [n, o] = [tick(fresh, p, "fresh"), tick(old, p, "old")];
-    if (n !== null && o !== null) {
-      acrossOf += 1;
-      if (new Set([...n, ...o]).size === 1) acrossSame += 1;
-    }
-  }
-  if (fresh.of + old.of + fresh.measured + old.measured === 0) return null;
-  const obj =
-    fresh.measured + old.measured === 0
-      ? ""
-      : `; objective exact/near new ${String(fresh.exact)}/${String(fresh.near)} of ${String(fresh.measured)}, ref ${String(old.exact)}/${String(old.near)} of ${String(old.measured)}`;
-  return `repeat: identical answer new ${String(fresh.same)}/${String(fresh.of)}, ref ${String(old.same)}/${String(old.of)}, across ${String(acrossSame)}/${String(acrossOf)}${obj}`;
+  const same = (rows: readonly (readonly string[])[]) =>
+    `${String(rows.filter((row) => new Set(row).size === 1).length)}/${String(rows.length)}`;
+  const fresh = pairs.flatMap((p) => answersOf(p, "fresh"));
+  const old = pairs.flatMap((p) => answersOf(p, "old"));
+  if (fresh.length + old.length === 0) return null;
+  const across = pairs.flatMap((p) =>
+    answersOf(p, "fresh").flatMap((mine) => answersOf(p, "old").map((theirs) => [...mine, ...theirs])),
+  );
+  return `repeat: identical answer new ${same(fresh)}, ref ${same(old)}, across ${same(across)}`;
 }
 
 function reportedScoreLines(
@@ -761,7 +731,7 @@ export function scoreRows(events: readonly LogEvent[]): string[] {
   };
   let solves: ReturnType<typeof solvesIn> | undefined;
   return [
-    "scores: each comparison's task scores recounted by this tree's differenceOf, measure splits, A/A halves, answer/objective repetition, practised-family split, Judge preferences by size and swap agreement, and step sensitivity.",
+    "scores: each comparison's task scores recounted by this tree's differenceOf, measure splits, A/A halves, repeated answers, practised-family split, Judge preferences by size and swap agreement, and step sensitivity.",
     ...sessions.flatMap((session) => {
       const report = reports.get(session);
       if (report === undefined || asRecord(report.data) === null) {

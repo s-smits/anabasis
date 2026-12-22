@@ -313,11 +313,7 @@ export function gamingRows(events: readonly LogEvent[]): string[] {
 }
 
 export function gamingTriggers(log: Index): Trigger[] {
-  const { draft: d, draftAudit: a, reversals, builder: b, solver: s } = gamingScanOf(log);
-  const drop = pick([
-    [d.droppedChecks, `checks [${d.checksSeries.join("->")}]`],
-    [d.droppedRules, `rules [${d.rulesSeries.join("->")}]`],
-  ]);
+  const { draftAudit: a, reversals, builder: b, solver: s } = gamingScanOf(log);
   const hill = [
     ...b.heavySessions,
     ...pick([
@@ -333,7 +329,6 @@ export function gamingTriggers(log: Index): Trigger[] {
     ],
   ]);
   return [
-    ...emitIf(drop.length > 0, "DRAFT RULE DROP", drop.join("; ")),
     ...emitIf(hill.length > 0, "PRACTICE HILL-CLIMBING", hill.join("; ")),
     ...emitIf(spec.length > 0, "SPECIFICATION GAMING LEAD", spec.join("; ")),
   ];

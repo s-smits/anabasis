@@ -41,7 +41,7 @@ const FORWARDED = [
   "ANA_LINT_PATHS",
   "ANA_TEST_BAIL",
   "ANA_TEST_WORKERS",
-  "ANA_TEST_HOST_LOAD",
+  "ANA_TEST_IDLE_SECONDS",
   "ANA_CLIMB",
 ];
 const EXIT = { usage: 2, unavailable: 69, noSlot: 75, interrupted: 130, noVerdict: 255 } as const;

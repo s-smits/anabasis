@@ -106,6 +106,7 @@ export async function runBunTest(
   try {
     const argv = [
       capturedExecPath,
+      "--no-orphans",
       "test",
       "--bail",
       `--max-concurrency=${String(maxConcurrency)}`,

@@ -188,6 +188,7 @@ async function collectLcov(
     if (single) writeFileSync(marker, "export const marker = true;");
     const argv = [
       capturedExecPath,
+      "--no-orphans",
       "test",
       ...(single ? ["--preload", marker] : [`--parallel=${String(workerCount())}`]),
       "--max-concurrency=4",

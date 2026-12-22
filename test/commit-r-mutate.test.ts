@@ -1088,46 +1088,15 @@ describe("the mutation oracle", () => {
         job: jobOf("src/kernel/size.ts"),
       },
     ];
-    const macBatch = takeFleetBatch(
+    const hostBatch = takeFleetBatch(
       q,
-      { name: "here", system: "Darwin", workers: 2 },
+      { name: "here", workers: 2 },
       4,
-      new Set(["here\0src/kernel/size.ts"]),
-      new Set(["Darwin", "Linux"]),
+      new Set(["here\0src/sandbox/linux-bwrap.ts", "here\0src/sandbox/isolation.ts"]),
     );
-    expect(macBatch.map((x) => x.mutant.id)).toEqual(["mac-1"]);
-    const linuxOnlyQ = [
-      {
-        mutant: { id: "lin-only", file: "src/sandbox/linux-bwrap.ts", line: 1, label: "a" },
-        job: jobOf("src/sandbox/linux-bwrap.ts"),
-      },
-    ];
-    expect(
-      takeFleetBatch(
-        linuxOnlyQ,
-        { name: "here", system: "Darwin", workers: 2 },
-        4,
-        new Set(),
-        new Set(["Darwin", "Linux"]),
-      ),
-    ).toEqual([]);
-    expect(
-      takeFleetBatch(
-        linuxOnlyQ,
-        { name: "here", system: "Darwin", workers: 2 },
-        4,
-        new Set(),
-        new Set(["Darwin"]),
-      ).map((x) => x.mutant.id),
-    ).toEqual(["lin-only"]);
-    const linuxBatch = takeFleetBatch(
-      q,
-      { name: "box", system: "Linux", workers: 2 },
-      4,
-      new Set(),
-      new Set(["Darwin", "Linux"]),
-    );
-    expect(linuxBatch.map((x) => x.mutant.id)).toEqual(["lin-1", "gen-1"]);
+    expect(hostBatch.map((x) => x.mutant.id)).toEqual(["gen-1"]);
+    const boxBatch = takeFleetBatch(q, { name: "box", workers: 2 }, 4, new Set());
+    expect(boxBatch.map((x) => x.mutant.id)).toEqual(["lin-1", "mac-1"]);
 
     const byFile = new Map([
       [

@@ -118,8 +118,8 @@ function refusalOnClaudeLogin(events: readonly LogEvent[], why: string, flags: r
   if (/disabled Claude subscription access/u.test(why)) return true;
   const asked = requestedModels(events);
   const models = seatModels(events, flags);
-  const endedAt = eventsOf(events, "campaign.ended").at(-1)?.index ?? -1;
-  for (let i = (endedAt === -1 ? events.length : endedAt) - 1; i >= 0; i -= 1) {
+  const endedAt = eventsOf(events, "campaign.ended").at(-1)?.index ?? events.length;
+  for (let i = endedAt - 1; i >= 0; i -= 1) {
     const event = events[i];
     if (event === undefined || event.kind === "campaign.ended") break;
     const err = event.data.error;

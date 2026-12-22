@@ -557,6 +557,65 @@ describe("the mutation oracle", () => {
     expect(rowsOf(liveOut)[0]?.killed).toStrictEqual({ lit: true });
   }, 60_000);
 
+  it("runs a spawning suite unmutated only once a mutant fails in it, and trusts no suite that fails by itself", () => {
+    const tree = join(root, "lazy-tree");
+    const ran = join(root, "lazy-ran.txt");
+    mkdirSync(tree);
+    writeFileSync(join(tree, "a.ts"), "export const over = (x: number) => x > 1;\n");
+    writeFileSync(
+      join(tree, "child.ts"),
+      'import { over } from "./a.ts";\nconsole.log([over(0), over(1), over(2)].join());\n',
+    );
+    const spawning = (name: string, wants: string) =>
+      writeFileSync(
+        join(tree, `${name}.test.ts`),
+        `import { appendFileSync, readFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nit("${name}", () => { const clean = readFileSync("./a.ts", "utf8").includes("x > 1"); appendFileSync(${JSON.stringify(ran)}, "${name} " + (clean ? "clean" : "mutated") + "\\n"); const said = Bun.spawnSync([process.execPath, "./child.ts"]).stdout.toString().trim(); expect(said).toMatch(${wants}); });\n`,
+      );
+    for (const name of ["first", "second"]) {
+      writeFileSync(
+        join(tree, `${name}.test.ts`),
+        'import { expect, it } from "bun:test";\nimport { over } from "./a.ts";\nit("loads", () => expect(over(9)).toBe(true));\n',
+      );
+    }
+    spawning("blind", "/true$/u");
+    spawning("broken", "/never/u");
+    spawning("sharp", "/^false,false,true$/u");
+    gitText(tree, "init", "-q");
+    gitText(tree, "add", ".");
+    gitText(tree, "-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "-m", "init");
+    const suites = Object.fromEntries(
+      ["first", "second", "blind", "broken", "sharp"].map((n) => [n, [`${n}.test.ts`]]),
+    );
+    const ids = mutantsOf(tree, "a.ts").flatMap(({ id, label }) => (label === "> -> >=" ? [id] : []));
+    const payload = { commit: gitText(tree, "rev-parse", "HEAD"), jobs: [{ file: "a.ts", suites, ids }] };
+    const cache = join(root, "lazy-baselines.json");
+    const flags = ["--batch-stdin", "--stream", "--stop-at-kill", "--local", "1", "--baseline-cache", cache];
+    const batch = () => {
+      const run = Bun.spawnSync(
+        [capturedExecPath, SCRIPT, "run", tree, ...flags, "--clones", join(root, "lazy-clones")],
+        { ...localPipe(), stdin: new TextEncoder().encode(JSON.stringify(payload)) },
+      );
+      expect(run.exitCode).toBe(0);
+      const line = run.stdout
+        .toString()
+        .split("\n")
+        .find((each) => each.startsWith("@RESULT "));
+      return capturedJsonParse(String(line).slice("@RESULT ".length));
+    };
+    const verdict = { killed: { first: false, second: false, blind: false, broken: null, sharp: true } };
+    expect(batch()).toMatchObject(verdict);
+    const runs = readFileSync(ran, "utf8").trim().split("\n");
+    const count = (line: string) => runs.filter((one) => one === line).length;
+    expect(["blind clean", "broken clean", "sharp clean"].map(count)).toEqual([0, 1, 1]);
+    const kept = readFileSync(cache, "utf8");
+    expect(["blind", "broken", "sharp"].map((name) => kept.includes(`${name}.test.ts`))).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    expect(batch()).toMatchObject({ killed: { broken: null, sharp: true } });
+  }, 60_000);
+
   it("gates fnOnly constants, snapshots dirty trees cleanly, detects spawner gates, and honours AbortSignal and --until", async () => {
     const tree = join(root, "fnonly-tree");
     mkdirSync(tree);

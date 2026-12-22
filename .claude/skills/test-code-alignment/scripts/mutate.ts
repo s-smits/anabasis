@@ -85,6 +85,8 @@ interface LocalContext {
   readonly yields: Yields;
   readonly baselines: BaselineStore;
   readonly inflight: Map<string, Promise<void>>;
+  // SAFETY: a suite in here was not run unmutated, so its failure counts only once that run passes.
+  readonly presumed: Set<string>;
 }
 
 const [SEED_SUITES, WAVE_SUITES] = [2, 6];
@@ -167,6 +169,7 @@ async function baselineWave(
   clone: string,
   wave: readonly (readonly [string, readonly string[]])[],
   settings: Settings,
+  spawned: "measured" | "presumed" = "measured",
 ): Promise<void> {
   const waiting: Promise<void>[] = [];
   const fresh: (readonly [string, readonly string[]])[] = [];
@@ -176,7 +179,9 @@ async function baselineWave(
     const active = ctx.inflight.get(name);
     if (active !== undefined) waiting.push(active);
     else if (!paths.every((p) => existsSync(join(clone, p)))) ctx.baselines.failed.set(name, "no verdict");
-    else fresh.push(entry);
+    else if (spawned === "presumed" && ctx.spawners.has(name)) {
+      ctx.presumed.add(name);
+    } else fresh.push(entry);
   }
   if (fresh.length > 0) {
     const nonSpawners = fresh.filter(([name]) => !ctx.spawners.has(name));
@@ -234,7 +239,7 @@ function suitePlanOf(
       killed[name] = null;
       continue;
     }
-    if (!ctx.baselines.times.has(name)) continue;
+    if (!ctx.baselines.times.has(name) && !ctx.presumed.has(name)) continue;
     const cov =
       !ctx.spawners.has(name) &&
       ctx.staticReach.get(name)?.has(norm) === true &&
@@ -312,6 +317,7 @@ function createLocalContext(
     yields: settings.yields,
     baselines: loadBaselineStore(settings.reuseCommit, settings.baselineCache, allSuites),
     inflight: new Map(),
+    presumed: new Set(),
   };
 }
 
@@ -389,6 +395,15 @@ async function runMutantOnClone(req: {
   const allEntries = Object.entries(job.suites);
   const killed: Record<string, boolean | null> = Object.fromEntries(allEntries.map(([name]) => [name, null]));
   const tested = new Set<string>();
+  const passesUnmutated = async (entry: readonly [string, readonly string[]]) => {
+    if (!ctx.baselines.times.has(entry[0])) {
+      writeSafe(original);
+      await baselineWave(ctx, clone, [entry], settings);
+      saveBaselineStore(ctx.baselines);
+      writeSafe(mutated);
+    }
+    return ctx.baselines.times.has(entry[0]);
+  };
   const runWave = async (entries: readonly (readonly [string, readonly string[]])[], soloHead: number) => {
     const runnable = suitePlanOf(entries, norm, mutant, ctx, killed);
     const ordered = orderSuitesForMutant({
@@ -398,7 +413,7 @@ async function runMutantOnClone(req: {
       file: mutant.file,
       fn: mutant.fn,
       stopAtKill: settings.stopAtKill,
-    }).baselined;
+    });
     if (ordered.length === 0) return false;
     return await runOrderedSuites({
       clone,
@@ -412,12 +427,13 @@ async function runMutantOnClone(req: {
       signal: settings.signal,
       soloHead,
       waveSize: WAVE_SUITES,
+      passesUnmutated,
     });
   };
   writeSafe(mutated);
   try {
     const initial = allEntries.filter(
-      ([name]) => ctx.baselines.times.has(name) || ctx.baselines.failed.has(name),
+      ([name]) => ctx.baselines.times.has(name) || ctx.baselines.failed.has(name) || ctx.presumed.has(name),
     );
     for (const [name] of initial) tested.add(name);
     if (await runWave(initial, SEED_SUITES)) return { killed, hitDeadline: true };
@@ -426,7 +442,7 @@ async function runMutantOnClone(req: {
       if (pending.length === 0) break;
       const wave = pending.slice(0, WAVE_SUITES);
       writeSafe(original);
-      await baselineWave(ctx, clone, wave, settings);
+      await baselineWave(ctx, clone, wave, settings, "presumed");
       saveBaselineStore(ctx.baselines);
       if (stopped(settings)) return { killed, hitDeadline: true };
       writeSafe(mutated);

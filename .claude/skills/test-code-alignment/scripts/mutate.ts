@@ -20,7 +20,8 @@ import { availableParallelism, tmpdir } from "#src/meta/os.ts";
 import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { needsBox } from "./box.ts";
-import { isCompleteResult, type LocalBatchOutcome, report, runFleetMutants } from "./fleet.ts";
+import { isCompleteResult, type LocalBatchOutcome, runFleetMutants } from "./fleet.ts";
+import { report } from "./report.ts";
 import {
   type BaselineStore,
   loadBaselineStore,

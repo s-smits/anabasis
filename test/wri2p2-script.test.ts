@@ -267,10 +267,37 @@ function seedIteration(root: string, options: { readonly overview: string; reado
 }
 
 describe("WRI2P2 gate hygiene: isolated auto-skip, zero-PR plans, and opposed carry pruning", () => {
-  it("advances directly to synthesis when no isolated lane exists in the active catalogue", () => {
+  it("asks for the debrief beside the lanes and before the synthesis, unless a reason to skip it is recorded", () => {
     const root = scratch();
     const quiet = seedIteration(join(root, "quiet"), { overview: "REFUSALS BY CHECK (lane 2): 0\n" });
-    expect(nextOf(quiet, { root: join(root, "quiet") })[0]).toStartWith("step: synthesise");
+    const next = () => nextOf(quiet, { root: join(root, "quiet") });
+    const report = join(quiet, "lanes", "01-report.md");
+    const besideLanes = () => {
+      rmSync(report);
+      const lines = next();
+      writeFileSync(report, "Lane 1 report\nno finding\n");
+      expect(lines[0]).toStartWith("step: reports");
+      return lines.some((line) => line.includes(" debrief --out "));
+    };
+    expect(besideLanes()).toBe(true);
+    expect(next()[0]).toStartWith("step: debrief");
+    writeFileSync(
+      join(quiet, "deviations.md"),
+      "| step | reason |\n| --- | --- |\n| debrief | not approved |\n",
+    );
+    expect(next()[0]).toStartWith("step: synthesise");
+    expect(next()).toContain("deviated: debrief · not approved");
+    expect(besideLanes()).toBe(false);
+    rmSync(join(quiet, "deviations.md"));
+    mkdirSync(join(quiet, "debriefs"));
+    for (const [status, step] of [
+      ["skipped", "debrief"],
+      ["failed", "debrief"],
+      ["completed", "synthesise"],
+    ] as const) {
+      writeFileSync(join(quiet, "debriefs", "INDEX.md"), `| r1 | builder | ${status} | b-1 |\n`);
+      expect(next()[0]).toStartWith(`step: ${step}`);
+    }
   });
 
   it("closes cleanly with Pull request: none without levers.md or cross-domain.md", () => {

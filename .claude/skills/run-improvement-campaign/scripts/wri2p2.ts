@@ -76,7 +76,17 @@ import {
   unresolvedOf,
   vettingFaults,
 } from "#tools/wri/findings.ts";
-import { INVESTIGATION, REPORTS, SHARED, SYNTHESIS, VETTING, WRI } from "#tools/wri/index.ts";
+import {
+  debriefStep,
+  INVESTIGATION,
+  manifests,
+  REPORTS,
+  sessionsOwed,
+  SHARED,
+  SYNTHESIS,
+  VETTING,
+  WRI,
+} from "#tools/wri/index.ts";
 import { blankSections } from "#tools/wri/investigation.ts";
 
 const [MARKER, PLAN, DEVIATIONS, FORKS, PROTOCOL] = [
@@ -124,13 +134,6 @@ const runsOf = (dir: string): string[] => {
   const { logs, log } = parseJsonAs<{ logs?: string[]; log?: string }>(read(join(dir, INVESTIGATION)));
   return (logs ?? (log === undefined ? [] : [log])).map(campaignName);
 };
-const manifests = (dir: string) => readdirSync(dir).filter((f) => /^launch(?:-\d+)*\.json$/u.test(f));
-const sessionsIn = (dir: string) =>
-  manifests(dir).flatMap(
-    (f) =>
-      parseJsonAs<{ sessions: { name: string; task: string; ownedPaths?: string[] }[] }>(read(join(dir, f)))
-        .sessions,
-  );
 const wriRoot = (repo: string) => join(mainTree(repo), ".ana", "wri");
 
 function investigations(root: string): { dir: string; names: string[] }[] {
@@ -269,18 +272,18 @@ function gatesOf(where: Where): Gate[] {
     }),
     gate("lanes", () => (manifests(dir).length > 0 ? null : ["", wri("lanes")])),
     gate("reports", () => {
-      const owed = sessionsIn(dir).filter(
-        ({ ownedPaths = [] }) => ownedPaths.length === 0 || ownedPaths.some((p) => !existsSync(p)),
-      );
+      const owed = sessionsOwed(dir);
       return owed.length === 0
         ? null
         : [
             `${String(owed.length)} lane session(s) owe a report; hand each its line to a wri-lane agent, all in one message`,
             ...owed.map(({ name, task }) => `  ${name}: ${task}`),
+            ...(/^\| *(?:debrief|synthesise) *\|/mu.test(deviations) ? [] : (debriefStep(dir) ?? [])),
             ...record,
           ];
     }),
     gate("record", () => (record.length === 0 ? null : record)),
+    { step: "debrief", keys: ["debrief", "synthesise"], owed: () => debriefStep(dir) },
     ...only(runs.flatMap((run) => outsideGate(where, run))),
     present(
       "synthesise",
@@ -771,12 +774,7 @@ export function domainAlerts(
   const unique = [...byOrigin.values()];
   const drift = unique
     .filter(({ row }) => !row.name.startsWith("sim-"))
-    .map(({ row, opened, promptHash }) => ({
-      name: row.name,
-      opened,
-      promotions: row.promotions,
-      promptHash,
-    }));
+    .map(({ row, ...kept }) => ({ ...kept, promotions: row.promotions }));
   return [...domainBreakers(unique), ...promptDriftWarnings(drift)];
 }
 

@@ -32,6 +32,7 @@ import { runtimeProcess } from "#src/meta/process.ts";
 import { modelNamed, sweepOptions } from "#tools/campaign/campaign.ts";
 import { modelOf } from "#tools/runs/fresh.ts";
 import { loginEnv } from "#tools/runs/manage.ts";
+import { DEBRIEFS } from "./index.ts";
 
 const DEBRIEF_ROLES = [
   "examiner-draft",
@@ -73,7 +74,7 @@ interface DiscoveredTarget {
   readonly matchMilestone: (event: LogEvent) => boolean;
 }
 
-const [CLAUDE, DEBRIEF_DIR, INDEX_FILE, INDEX_LOCK] = ["claude", "debriefs", "INDEX.md", ".index.lock"];
+const [CLAUDE, DEBRIEF_DIR, INDEX_LOCK] = ["claude", dirname(DEBRIEFS), ".index.lock"];
 const INDEX_RULE = "| --- | --- | --- | --- | --- | --- | --- | --- | --- |";
 export const INACTIVE = "not active in log";
 const EFFORTS: readonly ThinkingLevel[] = ["low", "medium", "high", "xhigh"];
@@ -527,9 +528,9 @@ function publishDebriefs(
   mkdirSync(out, { recursive: true });
   const dir = assertContainedNoSymlink(out, join(out, DEBRIEF_DIR));
   mkdirSync(dir, { recursive: true });
-  const indexPath = assertContainedNoSymlink(out, join(dir, INDEX_FILE));
+  const indexPath = assertContainedNoSymlink(out, join(out, DEBRIEFS));
   return withFileLock(assertContainedNoSymlink(out, join(dir, INDEX_LOCK)), () => {
-    const prior = safeReadContained(out, join(DEBRIEF_DIR, INDEX_FILE))?.split(`${INDEX_RULE}\n`)[1] ?? "";
+    const prior = safeReadContained(out, DEBRIEFS)?.split(`${INDEX_RULE}\n`)[1] ?? "";
     const merged = new Map(
       prior
         .split("\n")
@@ -573,5 +574,4 @@ export async function runWriDebrief(
 }
 
 export const debriefsSummaryOf = (out: string): string =>
-  safeReadContained(out, join(DEBRIEF_DIR, INDEX_FILE))?.trim() ??
-  "No agent self-debriefs recorded (run `bun run wri debrief --out <dir>` to interview active Examiner, Builder, and Judge contexts).";
+  safeReadContained(out, DEBRIEFS)?.trim() ?? "No agent was asked. Name that as a gap.";

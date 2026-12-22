@@ -125,7 +125,7 @@ export const READERS: readonly Reader[] = [
   ),
   inProc(
     "scores",
-    "each comparison recounted by task: validity vs objective, A/A halves, answer/objective repetition, practised-family split, and step removals",
+    "each comparison recounted by task: validity vs objective, A/A halves, repeated answers, practised-family split, and step removals",
     ({ events }) => scoreRows(events),
   ),
   inProc(
@@ -188,7 +188,7 @@ export const READERS: readonly Reader[] = [
   ),
   inProc(
     "pairs",
-    "a row a task a comparison: solves, diff, A/A, ratio to best, tie kind; tallies by writer and family",
+    "a row a task a comparison: solves, diff, A/A, tie kind; tallies by writer and family",
     ({ quiet }) => pairRows(quiet),
   ),
   inProc(

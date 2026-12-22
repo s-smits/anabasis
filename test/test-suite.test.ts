@@ -126,8 +126,13 @@ describe.concurrent("the test runner", () => {
     ["it ends by itself", GO, null, 0],
     ["SIGTERM ends it", HANG, "SIGTERM", 130],
     ["SIGKILL ends it", HANG, "SIGKILL", null],
+    ["the idle limit ends one that hears no signal", "for (;;);", null, 1],
   ] as const)("leaves no process and no claim behind when %s", async (_, then, signal, code) => {
-    const ended = await suiteRun({ a: `${LEAVE} note("ready", 1); ${then}` }, {}, signal);
+    const ended = await suiteRun(
+      { a: `${LEAVE} note("ready", 1); ${then}` },
+      { ANA_TEST_IDLE_SECONDS: "3" },
+      signal,
+    );
     expect(ended).toMatchObject({ code, left: [], held: true });
     expect(dirname(ended.root)).toBe(SUITE_SCRATCH_ROOT);
     expect(claimed(ended.root)).toBe(false);

@@ -19,6 +19,8 @@ export const CARRIED: readonly string[] = [
   "ANA_LOGIN_SUBS",
 ];
 
+export type BoxEngine = "docker" | "podman";
+
 export interface Host {
   readonly name: string;
   readonly ssh: string;
@@ -30,6 +32,7 @@ export interface Host {
   readonly packs?: readonly string[];
   readonly settings?: Readonly<Record<string, string>>;
   readonly exclude?: readonly string[];
+  readonly box?: BoxEngine;
   readonly prepared?: true;
 }
 
@@ -180,6 +183,8 @@ export async function spread<T>(
   return { unrun: queue.map(({ task }) => task), refused };
 }
 
+export const isBoxEngine = (value: unknown): value is BoxEngine => value === "docker" || value === "podman";
+
 export function hostsOf(text = runtimeProcess.env.ANA_HOSTS ?? ""): readonly Host[] {
   if (isLocalOnly()) return [];
   const names = new Set<string>();
@@ -217,6 +222,9 @@ export function hostsOf(text = runtimeProcess.env.ANA_HOSTS ?? ""): readonly Hos
     if (host.exclude !== undefined && !isStringList(host.exclude)) {
       throw new Error(`${name}: exclude takes a list of tool names`);
     }
+    if (host.box !== undefined && !isBoxEngine(host.box)) {
+      throw new Error(`${name}: box takes docker or podman`);
+    }
     return {
       name,
       ssh: host.ssh,
@@ -228,6 +236,7 @@ export function hostsOf(text = runtimeProcess.env.ANA_HOSTS ?? ""): readonly Hos
       ...keyIfDefined("packs", host.packs),
       ...keyIfDefined("settings", settingsOf(name, host.settings)),
       ...keyIfDefined("exclude", host.exclude),
+      ...keyIfDefined("box", host.box),
     };
   });
 }

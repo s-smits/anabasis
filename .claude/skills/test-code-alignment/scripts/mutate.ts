@@ -19,6 +19,7 @@ import { isString, keyIfDefined, keysIf } from "#src/meta/json-shape.ts";
 import { availableParallelism, tmpdir } from "#src/meta/os.ts";
 import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
+import { needsBox } from "./box.ts";
 import { isCompleteResult, type LocalBatchOutcome, report, runFleetMutants } from "./fleet.ts";
 import {
   type BaselineStore,
@@ -541,7 +542,12 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
   };
   let cloneLock: string | null = null;
   let scratch: Awaited<ReturnType<typeof mutationScratch>> | undefined;
+  const boxed = needsBox(realRoot);
   const openLocal = async (workers: number): Promise<LocalContext> => {
+    if (boxed)
+      throw new Error(
+        "mutants of this repository run only inside the box; add --fleet, and ANA_BOX=docker or podman to use the one running here",
+      );
     if (cloneLock === null) {
       const lock = `${settings.clones}.ana-mutate.lock`;
       const lockSt = lstatSync(lock, { throwIfNoEntry: false });
@@ -561,7 +567,8 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
   const defaultLocal = Math.min(4, Math.max(1, Math.floor(availableParallelism() / 2)));
   try {
     if (settings.fleet === true) {
-      const localWorkers = settings.local ?? settings.jobs ?? defaultLocal;
+      const asked = settings.local ?? settings.jobs ?? defaultLocal;
+      const localWorkers = boxed ? 0 : asked;
       if (localWorkers < 0) throw new Error("--local must be non-negative");
       let localCtx: LocalContext | null = null;
       const stop = new AbortController();
@@ -572,6 +579,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
         root,
         tasks,
         localWorkers,
+        boxWorkers: asked,
         stopAtKill: settings.stopAtKill,
         seconds: settings.seconds,
         deadline: settings.deadline,

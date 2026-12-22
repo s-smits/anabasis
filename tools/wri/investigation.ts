@@ -63,7 +63,6 @@ const ROWS_BY_READER = {
     "RULED UNCLEAR",
     "SET ASIDE AND UNSETTLED",
     "SETTLED BY HAND",
-    "EARNED WITHOUT A PROBE",
   ],
   drafted: ["EXAM DRAFTED"],
   pairs: ["TIED TASKS", "TIES BETWEEN VALID ANSWERS", "MARGINS INSIDE THE NOISE", "REFERENCE AGAINST ITSELF"],
@@ -99,7 +98,7 @@ const ROWS_BY_READER = {
   grounding: ["VERIFIER TOOL PROVENANCE", "VERIFIER FAULTS"],
   "wall-audit": ["NETWORK PARITY MISMATCH", "WALL BOUNDARY SIGNAL"],
   seats: ["SEAT BOUNDARY ANOMALY", "ROLE YIELD SKEW"],
-  gaming: ["DRAFT RULE DROP", "PRACTICE HILL-CLIMBING", "SPECIFICATION GAMING LEAD"],
+  gaming: ["PRACTICE HILL-CLIMBING", "SPECIFICATION GAMING LEAD"],
 } as const satisfies Record<string, readonly (keyof typeof TRIGGERS)[]>;
 export const ROWS: Partial<Record<keyof typeof TRIGGERS, string>> = Object.fromEntries(
   Object.entries(ROWS_BY_READER).flatMap(([reader, names]) => names.map((name) => [name, reader])),

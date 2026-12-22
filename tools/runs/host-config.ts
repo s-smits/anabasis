@@ -7,6 +7,8 @@ import { capturedExecPath, errorMessage, runtimeProcess } from "#src/meta/proces
 import { isAbsolute, isPrivateEnvPath, isSafePathSegment, join } from "#src/meta/path.ts";
 import { runTextOrThrow, runTextSyncOrThrow, sshOptions } from "#src/meta/subprocess.ts";
 
+export class Misused extends Error {}
+
 export const RUN_CAP = 2;
 export const MUTATION_RUNS = ".cache/ana-mutate/runs";
 export const RUNNER_SLOTS = ".cache/ana-runner";
@@ -253,20 +255,22 @@ function readEnvRuns(root: string, keys: readonly string[]): Record<string, stri
   );
 }
 
-function setting(root: string, key: string): string | undefined {
-  const said = runtimeProcess.env[key] ?? "";
-  return said === "" ? readEnvRuns(root, [key])[key] : said;
+function settings(root: string, keys: readonly string[]): Record<string, string | undefined> {
+  const { env } = runtimeProcess;
+  const unset = keys.filter((key) => env[key] === undefined);
+  const said = Object.fromEntries(keys.map((key) => [key, env[key]]));
+  return unset.length === 0 ? said : { ...said, ...readEnvRuns(root, unset) };
 }
 
 export function hostsFor(root: string): readonly Host[] {
-  return hostsOf(setting(root, "ANA_HOSTS") ?? "");
+  return hostsOf(settings(root, ["ANA_HOSTS"]).ANA_HOSTS ?? "");
 }
 
 // SAFETY: a server outside takes no campaign, and a check only when named or when it needs Linux.
 export const REMOTE_HOSTS = "ANA_REMOTE_HOSTS";
 
 export function remoteHostsFor(root: string): readonly Host[] {
-  const hosts = hostsOf(setting(root, REMOTE_HOSTS) ?? "", REMOTE_HOSTS);
+  const hosts = hostsOf(settings(root, [REMOTE_HOSTS])[REMOTE_HOSTS] ?? "", REMOTE_HOSTS);
   const others = new Set(hostsFor(root).flatMap(({ name, ssh }) => [name.toLowerCase(), ssh]));
   const both = hosts.find(({ name, ssh }) => others.has(name.toLowerCase()) || others.has(ssh));
   if (both !== undefined) throw new Error(`${both.name}: ANA_HOSTS and ANA_REMOTE_HOSTS both list it`);
@@ -274,15 +278,7 @@ export function remoteHostsFor(root: string): readonly Host[] {
 }
 
 export function benchesForRoot(root: string): readonly Bench[] {
-  if ((runtimeProcess.env.EVAL_RUNNER ?? "") !== "") return benchesOf();
-  const fromFile = readEnvRuns(root, ["ANA_HOSTS", "EVAL_RUNNER"]);
-  if (fromFile.EVAL_RUNNER === undefined) return [];
-  return benchesOf({
-    ...runtimeProcess.env,
-    ANA_HOSTS:
-      (runtimeProcess.env.ANA_HOSTS ?? "") === "" ? fromFile.ANA_HOSTS : runtimeProcess.env.ANA_HOSTS,
-    EVAL_RUNNER: fromFile.EVAL_RUNNER,
-  });
+  return benchesOf({ ...runtimeProcess.env, ...settings(root, ["ANA_HOSTS", "EVAL_RUNNER"]) });
 }
 
 export function configuredRuntime(host: Host): { bun: string; envFiles: string[] } {

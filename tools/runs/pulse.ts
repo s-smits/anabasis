@@ -24,7 +24,7 @@ import { isNumber, isString, keyIfDefined, textOf } from "#src/meta/json-shape.t
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, isSafePathSegment, join, resolve } from "#src/meta/path.ts";
-import { hostsOf } from "./host-config.ts";
+import { hostsOf, Misused } from "./host-config.ts";
 import {
   lastLaunch,
   launchOf,
@@ -46,7 +46,6 @@ import {
   HERE,
   isCampaign,
   logEvents,
-  Misused,
   openComparisons,
   processes,
   readLog,

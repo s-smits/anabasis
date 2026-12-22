@@ -19,6 +19,7 @@ import {
   hostNamed,
   hostsOf,
   localClusterForRoot,
+  Misused,
   ownName,
   rawLocalForRoot,
   RUN_CAP,
@@ -40,16 +41,7 @@ import {
 } from "./logins.ts";
 import { launch } from "./manage.ts";
 import { type Live, payerOf, seatFlagsOf } from "./receipt.ts";
-import {
-  domainOfPack,
-  everyRun,
-  harnessesOf,
-  HERE,
-  Misused,
-  ownArgs,
-  preparedHost,
-  publishedAt,
-} from "./registry.ts";
+import { domainOfPack, everyRun, harnessesOf, HERE, ownArgs, preparedHost, publishedAt } from "./registry.ts";
 import { asked, verbOn } from "./snapshots.ts";
 
 type FreshHost = {

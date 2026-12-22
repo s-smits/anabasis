@@ -4,7 +4,7 @@ import { requestedModels, traced, type TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/text.ts";
 import { isNumber, isString } from "#src/meta/json-shape.ts";
 import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { envRunsFile } from "./host-config.ts";
+import { envRunsFile, Misused } from "./host-config.ts";
 import {
   allowedLogins,
   asGathered,
@@ -44,7 +44,7 @@ import {
   stateOf,
   type WaitOwner,
 } from "./receipt.ts";
-import { keepers, logEvents, Misused, processes, type Run, runNamed, writers } from "./registry.ts";
+import { keepers, logEvents, processes, type Run, runNamed, writers } from "./registry.ts";
 
 export type Turn = "watch" | "move" | "continue" | "done";
 

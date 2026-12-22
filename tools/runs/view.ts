@@ -34,9 +34,10 @@ import { isString, numberOf } from "#src/meta/json-shape.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { askedIn, lastLaunch, lifeOf, ranWith, runReason, runState, sources } from "./receipt.ts";
-import { isCampaign, Misused, processes } from "./registry.ts";
+import { isCampaign, processes } from "./registry.ts";
 import { readableAcross, readAcross } from "./snapshots.ts";
 import { dollars } from "./summary.ts";
+import { Misused } from "./host-config.ts";
 
 const DEFAULT_PRACTICE = "6";
 const DELAY_FLAG_MS = 75 * MINUTE_MS;

@@ -18,15 +18,15 @@ import { capturedSpawn, errorCode, errorMessage, processAnswers, runtimeProcess 
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import {
   type Bench,
-  benchesOf,
+  benchesForRoot,
   checkHost,
   checkSlots,
   type Host,
-  hostsOf,
+  hostsFor,
   NO_VERDICT,
   ownName,
   quoted,
-  REMOTE_HOSTS,
+  remoteHostsFor,
   RUNNER_SLOTS,
   shellPath,
   snapshotTree,
@@ -117,16 +117,6 @@ const slotCapacity = (place: Place): number => (place === undefined ? 1 : checkS
 const queueOf = (place: Place): Queue => ({ place, folder: slotFolder(place), count: slotCapacity(place) });
 const LOCAL_STATIC: Queue = { place: undefined, folder: join(LOCKS, "local-static"), count: 2 };
 
-const CALLER_ENV = (() => {
-  const file = runtimeProcess.env.ANA_RUNNER_HOST_FILE;
-  const read = file !== undefined && existsSync(file) ? readFileSync(file, "utf8") : "";
-  const added = new Set([
-    "ANA_RUNNER_HOST_FILE",
-    ...[...read.matchAll(/^([A-Z_][A-Z0-9_]*)=/gmu)].map(([, name]) => name),
-  ]);
-  return Object.fromEntries(Object.entries(runtimeProcess.env).filter(([name]) => !added.has(name)));
-})();
-
 function setting(name: string, fallback: number): number {
   const text = runtimeProcess.env[name] ?? "";
   if (text === "") return fallback;
@@ -146,11 +136,14 @@ interface Listed {
   readonly benches: readonly Bench[];
 }
 
-function listed(choice: string): Listed {
+function listed(root: string, choice: string): Listed {
   try {
     const apart = choice === "" || choice === "auto";
-    const remote = apart ? [] : hostsOf(runtimeProcess.env[REMOTE_HOSTS] ?? "", REMOTE_HOSTS);
-    return { hosts: hostsOf(), remote, benches: benchesOf() };
+    return {
+      hosts: hostsFor(root),
+      remote: apart ? [] : remoteHostsFor(root),
+      benches: benchesForRoot(root),
+    };
   } catch (error) {
     if (choice === "") {
       say(`${errorMessage(error)}; runs here`);
@@ -233,12 +226,13 @@ async function linuxHosts(
 }
 
 async function placesFor(
+  root: string,
   shards: boolean,
 ): Promise<{ places: readonly Place[]; picked: boolean; linux: readonly Host[] }> {
   const choice = checkHost()?.trim() ?? "";
   const here = { places: [undefined], picked: false, linux: [] };
   if (choice === "here") return here;
-  const all = listed(choice);
+  const all = listed(root, choice);
   const { hosts, remote, benches } = all;
   if (choice === "" && hosts.length === 0) return here;
   const waitMs = setting("ANA_RUNNER_PICK_WAIT", 5) * 1000;
@@ -378,13 +372,7 @@ async function answer(cmd: string[], env?: Record<string, string | undefined>): 
 }
 
 async function attached(cmd: string[], release: () => void): Promise<number> {
-  const child = capturedSpawn(cmd, {
-    detached: true,
-    env: CALLER_ENV,
-    stdin: "ignore",
-    stdout: "inherit",
-    stderr: "inherit",
-  });
+  const child = capturedSpawn(cmd, { detached: true, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
   const handlers = (["SIGHUP", "SIGINT", "SIGTERM"] as const).map((signal) => {
     const onSignal = (): void => {
       killProcessGroup(child, signal);
@@ -721,7 +709,7 @@ async function ablePlaces(places: readonly Place[], task: readonly string[]): Pr
 async function main(argv: readonly string[]): Promise<number> {
   const [root = "", pin = "", ...task] = argv;
   if (!TASKS.includes(task[0] ?? "")) {
-    throw new Refusal(`usage: run.js <tree> <bun pin> {${TASKS.join("|")}} [arguments...]`, EXIT.usage);
+    throw new Refusal(`usage: run.ts <tree> <bun pin> {${TASKS.join("|")}} [arguments...]`, EXIT.usage);
   }
   const job: Job = { root, pin, task, wall: setting("ANA_RUNNER_WALL", 3600) || 3600 };
   const all = checkHost()?.trim() === "all";
@@ -733,14 +721,14 @@ async function main(argv: readonly string[]): Promise<number> {
     );
   }
   if (all && LOCAL_IN_ALL.has(task[0] ?? "")) {
-    listed("all");
+    listed(root, "all");
     const { slot } = await slotAmong([LOCAL_STATIC]);
     return (await inSlot(undefined, slot, job, () => "")).status;
   }
   const isPath = (arg: string): boolean =>
     TEST_FILE.test(arg) || statSync(join(root, arg), { throwIfNoEntry: false })?.isDirectory() === true;
   const shards = all && task[0] === "test" && task.slice(1).every(isPath);
-  const { places: rawPlaces, picked, linux } = await placesFor(shards);
+  const { places: rawPlaces, picked, linux } = await placesFor(root, shards);
   const places = picked ? await ablePlaces(rawPlaces, task) : rawPlaces;
   let commit: string | null = null;
   const commitOf = (): string => (commit ??= snapshotTree(root, "runner snapshot"));

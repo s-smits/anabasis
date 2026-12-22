@@ -22,6 +22,7 @@ import {
   type Host,
   hostNamed,
   hostsOf,
+  Misused,
   ownName,
   quoted,
   rsync,
@@ -32,16 +33,7 @@ import {
 import { loginPresent, roomToStart } from "./logins.ts";
 import { continueRun, pause, said } from "./manage.ts";
 import { lastLaunch, payerOf, stillRunning } from "./receipt.ts";
-import {
-  archiveOf,
-  CAMPAIGNS,
-  HERE,
-  Misused,
-  preparedHost,
-  processes,
-  publishedAt,
-  readNamed,
-} from "./registry.ts";
+import { archiveOf, CAMPAIGNS, HERE, preparedHost, processes, publishedAt, readNamed } from "./registry.ts";
 import { fetchBenches, syncRuns, verbOn } from "./snapshots.ts";
 import { outOfStep } from "./sync.ts";
 

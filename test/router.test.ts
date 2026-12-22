@@ -12,7 +12,6 @@ import {
   unlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { gitMaybe } from "../src/meta/git.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
@@ -24,6 +23,7 @@ import { execTextSync, spawnTextSync } from "./helpers/bun-spawn-sync.ts";
 import { waitFor } from "./helpers/processes.ts";
 
 const ROUTER = join(import.meta.dir, "..", "tools", "runtime", "router");
+const ROUTER_ENTRY = `import ${JSON.stringify(join(ROUTER, "run.ts"))}; // hostsFor\n`;
 const realPs = Bun.which("ps") ?? "/bin/ps";
 const MACHINE = execTextSync("uname", ["-n"]).trim().split(".")[0] ?? "";
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-router-")));
@@ -74,7 +74,7 @@ exit "$status"
 `;
 
 const RECORDING_BUN = `#!/bin/bash
-case "$*" in *run.js*) exec ${capturedExecPath} "$@" ;; esac
+case "$*" in *router/run.ts*) exec ${capturedExecPath} "$@" ;; esac
 if [[ "\${1-}" == --version ]]; then echo 1.4.2; exit 0; fi
 if [[ "\${1-}" == install ]]; then exit 0; fi
 printf 'bun=%s\\tactive=%s\\tstrict=%s\\tworkers=%s\\tbail=%s\\tclimb=%s\\tpaths=%s\\thostLoad=%s\\thosts=%s\\targs=%s\\n' "$0" "\${ANA_RUNNER_ACTIVE-}" \\
@@ -203,11 +203,11 @@ tree(templateSource, {
   edited: "old",
   deleted: "old",
   "tools/runs/discover.ts": "tracked",
-  "tools/runtime/gate.ts": "the gate",
+  "tools/runtime/router/run.ts": ROUTER_ENTRY,
 });
 writeFileSync(join(templateSource, "edited"), "committed");
 commit(templateSource, "second");
-tree(plain, { "package.json": '{\n  "name": "anabasis"\n}\n', "tools/runtime/gate.ts": "the gate" });
+tree(plain, { "package.json": '{\n  "name": "anabasis"\n}\n', "tools/runtime/router/run.ts": ROUTER_ENTRY });
 execTextSync(capturedExecPath, [join(ROUTER, "install.ts")], {
   env: { ...baseEnv, HOME: templateHome, ANA_HOSTS: undefined },
 });
@@ -485,22 +485,11 @@ describe.concurrent("the router on the command line", () => {
       });
     const files = () => readdirSync(join(other, ".local", "bin")).toSorted();
     expect((await install()).status).toBe(0);
-    const installed = join(other, ".local", "share", "ana-runner");
-    expect(readFileSync(join(installed, "task.sh"), "utf8")).toBe(
-      readFileSync(join(ROUTER, "task.sh"), "utf8"),
-    );
-    expect(readdirSync(installed).toSorted()).toEqual(["INSTALLED", "run.js", "task.sh"]);
     expect(readFileSync(foreign, "utf8")).toBe(readFileSync(join(ROUTER, "bun"), "utf8"));
     const after = files();
     expect(after.filter((name) => name.startsWith("bun.before-router-"))).toHaveLength(1);
     expect((await install()).status).toBe(0);
     expect(files()).toEqual(after);
-    const receipt = join(installed, "INSTALLED");
-    writeFileSync(receipt, '{"commit":"oldcommit"}');
-    expect((await install()).status).toBe(0);
-    expect(files()).toEqual(after);
-    const named = /"commit":\s*"([^"]*)"/u.exec(readFileSync(receipt, "utf8"))?.[1] ?? "";
-    expect(named.startsWith(gitMaybe(ROUTER, "rev-parse", "HEAD") ?? "no head")).toBe(true);
   });
 });
 
@@ -660,6 +649,29 @@ describe.concurrent("which host runs a task", () => {
         expect(linuxRan(sb)).toEqual([]);
       }),
     ]);
+  });
+
+  it("reads the lists from .env.runs, gives a task none of them, and sets them for a tree that cannot", async () => {
+    const sb = makeCase({ copySource: true });
+    writeFileSync(join(sb.source, ".env.runs"), `ANA_HOSTS='${HOSTS}'\nANA_LOGINS=1\n`);
+    const unset = { ANA_HOSTS: undefined };
+    const EVAL_RUNNER = JSON.stringify([
+      { name: "bench", host: "zbook", store: "store", sitting: "sitting.sh", packs: ["pack"] },
+    ]);
+    const away = await sb.run(["test"], { ...unset, EVAL_RUNNER, ANA_CHECK_HOST: "m1" });
+    expect(away.status, away.stderr).toBe(0);
+    expect(sb.ran("fake-mac")).toBe(true);
+    const none = await sb.run(["test"], { ANA_HOSTS: "", ANA_CHECK_HOST: "m1" });
+    expect(none.status, none.stderr).toBe(2);
+    const here = await sb.run(["run", "typecheck"], { ...unset, ANA_CHECK_HOST: "all" });
+    expect(here.status, here.stderr).toBe(0);
+    expect(calls(sb.home).filter(({ hosts }) => hosts !== "")).toEqual([]);
+    writeFileSync(
+      join(sb.source, "tools/runtime/router/run.ts"),
+      "console.log(process.env.ANA_HOSTS, process.env.ANA_RUNNER_HOST_FILE);",
+    );
+    const older = await sb.run(["test"], { ...unset, ANA_CHECK_HOST: "m1" });
+    expect(older.stdout.trim()).toBe(`${HOSTS} ${join(sb.source, ".env.runs")}`);
   });
 
   it("leaves benchmark hosts out of auto unconditionally while still guarding explicit naming and landing overrides", async () => {
@@ -1182,22 +1194,6 @@ describe.concurrent("which host runs a task", () => {
     expect(result.status, result.stderr).toBe(0);
     expect(calls(sb.hostHome("fake-mac")).length).toBe(1);
     expect(calls(sb.hostHome("fake-linux")).length).toBe(0);
-  });
-
-  it("starts a task here without the host list the router read for it, and with one its caller set", async () => {
-    await Promise.all(
-      [true, false].map(async (read) => {
-        const sb = makeCase();
-        const file = join(sb.home, ".env.runs");
-        writeFileSync(file, `ANA_HOSTS=${HOSTS}\nANA_LOGINS=1\n`);
-        const result = await sb.run(["test"], {
-          ANA_CHECK_HOST: "here",
-          ANA_RUNNER_HOST_FILE: read ? file : undefined,
-        });
-        expect(result.status, result.stderr).toBe(0);
-        expect(lastCall(sb.home)?.hosts).toBe(read ? "" : HOSTS);
-      }),
-    );
   });
 
   it("refuses a setting that is no count, and a tree that pins no Bun, before any host is asked", async () => {

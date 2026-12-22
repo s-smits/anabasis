@@ -207,7 +207,7 @@ async function main(): Promise<number> {
     return ABSENT.test(local) ? [] : [{ local, branch: ref.replace(/^refs\/heads\//u, ""), remote }];
   });
   const passed = await checked(root, updates);
-  if (passed && updates.length > 0) {
+  if (passed && updates.length > 0 && first === "origin") {
     const log = join(git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), "ana-mark.log");
     capturedSpawn(
       [

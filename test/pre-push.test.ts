@@ -91,8 +91,8 @@ function sandbox() {
     logLines(ghLog).flatMap(
       (call) => /statuses\/(\w+) -f state=pending -f context=mergeable /u.exec(call)?.[1] ?? [],
     );
-  const push = async (updates: readonly string[], env: Record<string, string> = {}) => {
-    const child = capturedSpawn(["sh", hook, "origin", "fixture-remote"], {
+  const push = async (updates: readonly string[], env: Record<string, string> = {}, to = "origin") => {
+    const child = capturedSpawn(["sh", hook, to, "fixture-remote"], {
       cwd: work,
       stdin: new TextEncoder().encode(`${updates.join("\n")}\n`),
       stdout: "pipe",
@@ -229,6 +229,9 @@ describe.concurrent("pre-push", () => {
       pull(3, "higher", "above"),
       pull(4, "beside", "main"),
     ]);
+    const elsewhere = await push([update(second, docs)], { ANA_FAKE_PULLS: pulls }, "fixture-remote");
+    expect(elsewhere.status).toBe(0);
+    expect(elsewhere.stderr).not.toContain("marked pending");
     const result = await push([update(second, docs)], { ANA_FAKE_PULLS: pulls });
     expect(result.status).toBe(0);
     expect(result.stderr).toContain("marked pending once GitHub holds the push");

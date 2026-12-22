@@ -67,6 +67,7 @@ interface WalledRun {
   reported: Set<string>;
   failed: Set<string>;
   unfinished: Set<string>;
+  listed: boolean;
   inFlight: string | null;
   errors: number;
 }
@@ -223,6 +224,7 @@ function outputReader(cwd: string) {
     reported: new Set<string>(),
     failed: new Set<string>(),
     unfinished: new Set<string>(),
+    listed: false,
     inFlight: null,
     errors: 0,
   };
@@ -237,16 +239,17 @@ function outputReader(cwd: string) {
           .replaceAll("\\", "/"),
       ),
     );
-  let listing = false;
   const scanLine = (line: string): void => {
     if (/^(?:Interrupted while still running:|\d+ file\(s\) had not started:$)/u.test(line)) {
-      listing = true;
+      run.listed = true;
       return;
     }
-    listing &&= /^ {2}\S/u.test(line);
-    const ended = /^✗ (.+?) \((?:worker crashed|aborted:|no live workers)/u.exec(line)?.[1];
-    if (listing || ended !== undefined) {
-      run.unfinished.add(norm(ended ?? line));
+    const named = run.listed
+      ? /^ {2}\S+\.(?:test|spec)\.[cm]?[jt]sx?:?(?: \(\d+s\))?$/u.exec(line)?.[0]
+      : undefined;
+    const ended = named ?? /^✗ (.+?) \((?:worker crashed|aborted:|no live workers)/u.exec(line)?.[1];
+    if (ended !== undefined) {
+      run.unfinished.add(norm(ended));
       return;
     }
     if (/^\S+\.(?:test|spec)\.[cm]?[jt]sx?:$/u.test(line)) {
@@ -333,10 +336,7 @@ function attribute(
     return { rerun: null, exitCode: 1, because: "already-failed", subject: [...first.failed] };
   }
   const remaining = [
-    ...new Set([
-      ...first.unfinished,
-      ...asked.filter((file) => !first.reported.has(file) || file === first.inFlight),
-    ]),
+    ...new Set([...first.unfinished, ...asked.filter((file) => !first.listed || !first.reported.has(file))]),
   ];
   return remaining.length === 0
     ? { rerun: null, exitCode: 1, because: "none-left", subject: remaining }

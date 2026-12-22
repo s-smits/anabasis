@@ -545,24 +545,20 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     if (settings.stream === true) console.log(`@RESULT ${line}`);
     else appendFileSync(job.out, `${line}\n`);
   };
-  let cloneLock: string | null = null;
+  const cloneLock = `${settings.clones}.ana-mutate.lock`;
+  const lockSt = lstatSync(cloneLock, { throwIfNoEntry: false });
+  if (lockSt !== undefined && !lockSt.isSymbolicLink()) {
+    throw new Error(`refusing non-lock path: ${cloneLock}`);
+  }
+  mkdirSync(dirname(cloneLock), { recursive: true });
+  if (!hold(cloneLock, "mutate")) {
+    throw new Error(`clone prefix is held by another mutation run: ${settings.clones}`);
+  }
   let scratch: Awaited<ReturnType<typeof mutationScratch>> | undefined;
   const boxed = settings.fleet === true && boxable(realRoot) && ownBox(realRoot) !== undefined;
   const guarded = boxOnly(realRoot);
   const openLocal = async (workers: number): Promise<LocalContext> => {
-    if (cloneLock === null) {
-      const lock = `${settings.clones}.ana-mutate.lock`;
-      const lockSt = lstatSync(lock, { throwIfNoEntry: false });
-      if (lockSt !== undefined && !lockSt.isSymbolicLink()) {
-        throw new Error(`refusing non-lock path: ${lock}`);
-      }
-      mkdirSync(dirname(lock), { recursive: true });
-      if (!hold(lock, "mutate")) {
-        throw new Error(`clone prefix is held by another mutation run: ${settings.clones}`);
-      }
-      cloneLock = lock;
-      if (settings.temporaryClones === true) scratch = await mutationScratch("workers");
-    }
+    if (settings.temporaryClones === true) scratch ??= await mutationScratch("workers");
     const clones = scratch === undefined ? settings.clones : join(scratch.path, "worker");
     return createLocalContext(root, realRoot, tasks, workers, { ...settings, clones, yields });
   };
@@ -626,7 +622,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     if (settings.stream === true) console.log(`@DONE ${String(outcome.completed.size)} ${String(unrun)}`);
     return { read: outcome.completed.size, held, unrun };
   } finally {
-    if (cloneLock !== null) release(cloneLock);
+    release(cloneLock);
     await scratch?.release();
   }
 }

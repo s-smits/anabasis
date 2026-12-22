@@ -2,8 +2,7 @@ import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { availableParallelism, loadavg, systemType } from "#src/meta/os.ts";
 import { capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { killProcessGroup } from "#src/meta/subprocess.ts";
-import { type Host, hostsOf, ownName, REMOTE_HOSTS, shellOn } from "./host-config.ts";
-import { Misused } from "./registry.ts";
+import { type Host, hostsOf, Misused, ownName, REMOTE_HOSTS, shellOn } from "./host-config.ts";
 
 interface Sample {
   readonly cores: number;

@@ -14,9 +14,8 @@ import { homedir } from "#src/meta/os.ts";
 import { capturedSpawn, errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { isAbsolute, join } from "#src/meta/path.ts";
 import { hasText, textOr } from "#src/meta/text.ts";
-import { type LocalCluster, localClusterForRoot } from "./host-config.ts";
+import { type LocalCluster, localClusterForRoot, Misused } from "./host-config.ts";
 import PROMPTS from "./local-prompts.json" with { type: "json" };
-import { Misused } from "./registry.ts";
 
 const ACTIONS = [
   "status",

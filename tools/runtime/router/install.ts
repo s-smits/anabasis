@@ -1,101 +1,37 @@
-import {
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "#src/meta/filesystem.ts";
-import { gitMaybe } from "#src/meta/git.ts";
-import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 
-const RECEIPT = "INSTALLED";
-const TREE = join(import.meta.dir, "..", "..", "..");
-export const RUNNER_SOURCE = [
-  "tools/runtime/router",
-  "tools/runs/host-config.ts",
-  "tools/runs/load.ts",
-  "src/meta",
-];
-
+const OURS = "# The one bun router";
 const say = (line: string): void => console.log(`router: ${line}`);
-const present = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
-const textAt = (path: string): string | null => (present(path) ? readFileSync(path, "utf8") : null);
 
-async function payload(): Promise<Map<string, string>> {
-  const built = await Bun.build({ entrypoints: [join(import.meta.dir, "run.ts")], target: "bun" });
-  const [bundle] = built.outputs;
-  if (!built.success || bundle === undefined) {
-    throw new Error(`run.ts did not bundle: ${built.logs.map(String).join("\n")}`);
+const home = runtimeProcess.env.HOME ?? "";
+if (home === "") throw new Error("HOME is not set, so there is no ~/.local to install into");
+const shim = join(home, ".local", "bin", "bun");
+const router = readFileSync(join(import.meta.dir, "bun"), "utf8");
+const found = existsSync(shim) ? readFileSync(shim, "utf8") : null;
+if (found === router) say(`${shim} already matches`);
+else {
+  mkdirSync(dirname(shim), { recursive: true });
+  if (found !== null && !found.includes(OURS)) {
+    const aside = `${shim}.before-router-${String(Date.now())}`;
+    renameSync(shim, aside);
+    say(`moved ${shim} aside to ${aside}`);
   }
-  return new Map([
-    ["task.sh", readFileSync(join(import.meta.dir, "task.sh"), "utf8")],
-    ["run.js", await bundle.text()],
-  ]);
+  const next = `${shim}.new-${String(runtimeProcess.pid)}`;
+  writeFileSync(next, router, { mode: 0o755 });
+  renameSync(next, shim);
+  say(`wrote ${shim}`);
 }
-
-async function main(): Promise<void> {
-  const home = runtimeProcess.env.HOME ?? "";
-  if (home === "") throw new Error("HOME is not set, so there is no ~/.local to install into");
-  const shim = join(home, ".local", "bin", "bun");
-  const dir = join(home, ".local", "share", "ana-runner");
-  const files = await payload();
-  const router = readFileSync(join(import.meta.dir, "bun"), "utf8");
-  const ours = present(join(dir, RECEIPT));
-  const commit = gitMaybe(TREE, "rev-parse", "HEAD") ?? "an unknown commit";
-  const dirty =
-    (gitMaybe(TREE, "status", "--porcelain", "--untracked-files=no", "--", ...RUNNER_SOURCE) ?? "") === ""
-      ? ""
-      : ", dirty";
-  const stamp = new Date().toISOString().replaceAll(/[-:]/gu, "").replace(/\..*$/u, "");
-  const receipt = `${capturedJsonStringify({ commit: `${commit}${dirty}`, tree: TREE, installed: stamp }, null, 2)}\n`;
-  if (
-    ours &&
-    textAt(shim) === router &&
-    [...files].every(([name, text]) => textAt(join(dir, name)) === text)
-  ) {
-    const next = join(dir, `${RECEIPT}.new-${String(runtimeProcess.pid)}`);
-    writeFileSync(next, receipt);
-    renameSync(next, join(dir, RECEIPT));
-    say(`${shim} and ${dir} already match ${commit}${dirty}; the receipt names it`);
-  } else {
-    for (const from of ours ? [] : [shim, dir].filter(present)) {
-      const to = `${from}.before-router-${stamp}`;
-      renameSync(from, to);
-      say(`moved ${from} aside to ${to}`);
-    }
-    const staging = `${dir}.new-${String(runtimeProcess.pid)}`;
-    mkdirSync(staging, { recursive: true });
-    for (const [name, text] of files) writeFileSync(join(staging, name), text);
-    writeFileSync(join(staging, RECEIPT), receipt);
-    if (present(dir)) {
-      const old = `${dir}.old-${String(runtimeProcess.pid)}`;
-      renameSync(dir, old);
-      renameSync(staging, dir);
-      rmSync(old, { recursive: true, force: true });
-    } else {
-      renameSync(staging, dir);
-    }
-    mkdirSync(dirname(shim), { recursive: true });
-    const next = `${shim}.new-${String(runtimeProcess.pid)}`;
-    writeFileSync(next, router, { mode: 0o755 });
-    renameSync(next, shim);
-    say(`wrote ${shim} and ${dir}, from ${commit}${dirty}`);
-  }
-  const shell = runtimeProcess.env.SHELL ?? "/bin/sh";
-  const found = decodeOutput(runSync([shell, "-lic", "command -v bun"], { timeout: 30_000 }).stdout)
-    .trim()
-    .split("\n")
-    .at(-1);
-  if (found !== shim) {
-    say(
-      `a login shell's bun is ${found ?? "missing"}, not the router: put this last in ${shell}'s startup file`,
-    );
-    say(`  export PATH="$HOME/.local/bin:$PATH"`);
-  }
+const shell = runtimeProcess.env.SHELL ?? "/bin/sh";
+const first = decodeOutput(runSync([shell, "-lic", "command -v bun"], { timeout: 30_000 }).stdout)
+  .trim()
+  .split("\n")
+  .at(-1);
+if (first !== shim) {
+  say(
+    `a login shell's bun is ${first ?? "missing"}, not the router: put this last in ${shell}'s startup file`,
+  );
+  say(`  export PATH="$HOME/.local/bin:$PATH"`);
 }
-
-if (import.meta.main) await main();

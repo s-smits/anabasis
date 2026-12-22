@@ -24,10 +24,10 @@ import { homedir } from "#src/meta/os.ts";
 import { errorMessage, parseArgs, runtimeProcess, warn } from "#src/meta/process.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { claimed, releaseLeft, SCRATCH_ROOTS, SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
-import { benchesOf, hostsOf, MUTATION_RUNS, RUNNER_SLOTS } from "./host-config.ts";
+import { benchesOf, hostsOf, Misused, MUTATION_RUNS, RUNNER_SLOTS } from "./host-config.ts";
 import { release, unreleasedSandboxes } from "./manage.ts";
 import { stillRunning, unlaunchedSeed } from "./receipt.ts";
-import { archived, archiveOf, controllersOf, HERE, Misused, processes, runs } from "./registry.ts";
+import { archived, archiveOf, controllersOf, HERE, processes, runs } from "./registry.ts";
 import { syncRuns, takeRetired } from "./snapshots.ts";
 
 export interface Sweep {

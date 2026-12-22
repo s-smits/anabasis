@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # The one bun router, installed as ~/.local/bin/bun, first on PATH in every shell. It runs the Bun
 # the tree pins (package.json "packageManager": "bun@X", kept as ~/.bun/releases/X/bin/bun beside
-# the global ~/.bun/bin/bun), and hands Anabasis's check tasks to the installed runner (`run.ts`,
-# bundled as run.js), which runs them here or on the host ANA_CHECK_HOST names. A Bun called by its full
-# path bypasses both, so call plain `bun`. `bun tools/runtime/router/install.ts` installs a change.
+# the global ~/.bun/bin/bun), and hands Anabasis's check tasks to the tree's own `run.ts`, which runs
+# them here or on the host ANA_CHECK_HOST names. A Bun called by its full path bypasses both, so call
+# plain `bun`. `bun tools/runtime/router/install.ts` installs a change of this file alone.
 #
-# A tree is Anabasis's when it holds tools/runtime/gate.ts, the script of `bun run gate`. A folder
+# A tree is Anabasis's when it holds that `run.ts`. A folder
 # with a package.json of its own beneath it, such as packages/ui, runs its own scripts: its
 # `bun run typecheck` checks that package, where the root's would check other files.
 set -euo pipefail
@@ -37,7 +37,7 @@ if [[ ! -x "$bun" ]]; then
 fi
 
 task=""
-if [[ -z "${ANA_RUNNER_ACTIVE:-}" && -n "$top" && "$here" == "$top" && -f "$top/tools/runtime/gate.ts" ]]; then
+if [[ -z "${ANA_RUNNER_ACTIVE:-}" && -n "$top" && "$here" == "$top" && -f "$top/tools/runtime/router/run.ts" ]]; then
   case "${1-}:${2-}" in
     test:*)
       task=test
@@ -52,16 +52,12 @@ if [[ -z "${ANA_RUNNER_ACTIVE:-}" && -n "$top" && "$here" == "$top" && -f "$top/
 fi
 [[ -n "$task" ]] || exec "$bun" ${orig[@]+"${orig[@]}"}
 
-# A task for another host needs ANA_HOSTS, which lives in the main worktree's .env.runs, where
-# `bun run runs` finds it; unset ANA_CHECK_HOST reads it too, since it means auto where a host takes
-# checks. A task told to run here reads no host list.
+# A tree from before the router read the host list itself needs the list in its environment. Delete
+# this once origin/main has `hostsFor` in run.ts and no older tree is worked in.
 hosts=()
-place="${ANA_CHECK_HOST:-}"
-place="${place#"${place%%[![:space:]]*}"}"
-place="${place%"${place##*[![:space:]]}"}"
-if [[ "$place" != here && -z "${ANA_HOSTS:-}" ]]; then
+if [[ "${ANA_CHECK_HOST:-}" != here ]] && ! grep -q hostsFor "$top/tools/runtime/router/run.ts"; then
   main="$(dirname "$(git -C "$top" rev-parse --path-format=absolute --git-common-dir)")"
   [[ ! -f "$main/.env.runs" ]] || hosts=(--env-file="$main/.env.runs")
   export ANA_RUNNER_HOST_FILE="$main/.env.runs"
 fi
-exec "$bun" ${hosts[@]+"${hosts[@]}"} "$HOME/.local/share/ana-runner/run.js" "$top" "$pin" "$task" "$@"
+exec "$bun" ${hosts[@]+"${hosts[@]}"} "$top/tools/runtime/router/run.ts" "$top" "$pin" "$task" "$@"

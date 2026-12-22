@@ -1,27 +1,20 @@
-import { gitMaybe } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isBoolean, isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
-import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { decodeOutput, runCaptured, runSync } from "#src/meta/subprocess.ts";
 import { pinnedPythonDir, TOOLCHAIN_HOME_ROOTS, toolchainBins } from "#src/sandbox/policy.ts";
-import { RUNNER_SOURCE } from "../runtime/router/install.ts";
 import { scanText } from "../secrets/scan.ts";
 import { type Host, hostsOf, isLocalOnly, ownName, quoted, shellOn } from "./host-config.ts";
 import { type Env, liveEverywhere } from "./logins.ts";
 import { type HostPython, PYTHON_PROBE, pythonIn } from "./receipt.ts";
 import { HERE } from "./registry.ts";
-import { carriedTo, scriptOn } from "./snapshots.ts";
+import { carriedTo } from "./snapshots.ts";
 
 type Machine = { readonly name: string; readonly host: Host | undefined };
 type Pin = { readonly version: string; readonly packages: readonly string[] };
 type Tool = ReturnType<typeof toolsOf>[number];
-type Options = {
-  readonly pin: Pin | null;
-  readonly tools: readonly Tool[];
-  readonly force: boolean;
-  readonly hosts: readonly Host[];
-};
+type Options = { readonly pin: Pin | null; readonly tools: readonly Tool[]; readonly force: boolean };
 type Facts = NonNullable<ReturnType<typeof factsIn>>;
 type Finding = {
   readonly line: string;
@@ -46,8 +39,6 @@ const TOOL_PATH = `"$HOME/.local/bin:$HOME/.bun/bin:${WALL_PATH.slice(1, -1)}:$P
 const PYTHON_ROOT = join(pinnedPythonDir("$HOME"), "..");
 const READ_MS = 60_000;
 const APPLY_MS = 900_000;
-const INSTALL = "tools/runtime/router/install.ts";
-const TREE = join(import.meta.dir, "..", "..");
 const SHOWN = 6;
 
 function toolsOf(text: string) {
@@ -92,7 +83,6 @@ const probeOf = (tools: readonly Tool[]) =>
     lineOf("command -v python3", "$wall"),
     lineOf(`python3 -I -c ${quoted(PYTHON_PROBE)}`, "$wall"),
     lineOf("uv --version", "$tool"),
-    lineOf('cat "$HOME/.local/share/ana-runner/INSTALLED"', "$tool"),
     ...tools.map(({ read, seats }) => lineOf(`sh -c ${quoted(read)}`, seats ? "$wall" : "$tool")),
   ].join("\n");
 
@@ -100,15 +90,9 @@ function factsIn(stdout: string, tools: readonly Tool[]) {
   const lines = stdout.split("\n");
   const at = lines.lastIndexOf(MARK);
   if (at === -1) return null;
-  const [pythonPath, python, uv, receipt, ...read] = lines.slice(at + 1).map((line) => line.trim());
-  if (receipt === undefined || read.length < tools.length) return null;
-  return {
-    pythonPath: pythonPath ?? "",
-    python: pythonIn(python ?? ""),
-    uv: uv ?? "",
-    runner: receipt === "" ? null : (/"commit":\s*"([^"]*)"/u.exec(receipt)?.[1] ?? "an unknown commit"),
-    tools: read,
-  };
+  const [pythonPath, python, uv, ...read] = lines.slice(at + 1).map((line) => line.trim());
+  if (read.length < tools.length) return null;
+  return { pythonPath: pythonPath ?? "", python: pythonIn(python ?? ""), uv: uv ?? "", tools: read };
 }
 
 async function factsOf(machine: Machine, tools: readonly Tool[]): Promise<Facts | null> {
@@ -214,24 +198,6 @@ function pythonFinding(
   };
 }
 
-const runnerLags = (tree: string, commit: string): boolean =>
-  gitMaybe(tree, "merge-base", "--is-ancestor", "HEAD", commit) === null &&
-  gitMaybe(tree, "diff", "--quiet", "--end-of-options", commit, "HEAD", "--", ...RUNNER_SOURCE) === null;
-
-function runnerFinding(machine: Machine, facts: Facts, { hosts }: Options): Finding | null {
-  const { host } = machine;
-  if (hosts.length === 0 || facts.runner === null || !runnerLags(TREE, facts.runner)) return null;
-  return {
-    line: `runner installed from ${facts.runner}, whose source this tree's has moved past`,
-    seats: false,
-    blocked: null,
-    apply: () =>
-      host === undefined
-        ? runOn(machine, `${quoted(capturedExecPath)} ${quoted(join(TREE, INSTALL))}`)
-        : scriptOn(host, INSTALL, []),
-  };
-}
-
 function notesOf({ host }: Machine, facts: Facts, everyone: readonly Facts[], options: Options): string[] {
   const common = everyone.map(({ python }) => new Set(python?.packages.map(nameOf)));
   const own = (facts.python?.packages ?? []).filter((one) => !common.every((set) => set.has(nameOf(one))));
@@ -283,7 +249,6 @@ async function planned(machines: readonly Machine[], options: Options) {
     return [
       ...toolFindings(machine, facts, options.tools),
       pythonFinding(machine, facts, options.pin, reference),
-      runnerFinding(machine, facts, options),
     ].filter((one) => one !== null);
   });
   const live = found.flat().some(({ seats }) => seats) ? await liveEverywhere() : null;
@@ -329,7 +294,7 @@ export async function outOfStep(
   mode: "read" | "apply",
 ): Promise<string[]> {
   const { env } = runtimeProcess;
-  const options = { pin: pinOf(env), tools: toolsOf(env.ANA_TOOLS ?? ""), force: false, hosts: hostsOf() };
+  const options = { pin: pinOf(env), tools: toolsOf(env.ANA_TOOLS ?? ""), force: false };
   const machine = [{ name, host }];
   const [plan] = await planned(machine, options);
   for (const { refused, apply: change } of mode === "apply" ? (plan?.findings ?? []) : []) {
@@ -362,7 +327,7 @@ export async function sync(args: readonly string[]): Promise<void> {
   }
   for (const host of hosts) carriedTo(host);
   const machines = [{ name: HERE, host: undefined }, ...hosts.map((host) => ({ name: host.name, host }))];
-  const options = { pin, tools, force: values.force, hosts };
+  const options = { pin, tools, force: values.force };
   const plans = await planned(machines, options);
   for (const plan of plans) printPlan(plan);
   const counts = (of: readonly Plan[]) => ({

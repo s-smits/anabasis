@@ -8,6 +8,7 @@ import {
   pauseKindsOf,
   pausePointReached,
   pauseWaitMs,
+  PRE_SOLVES,
   recordedSetting,
   stepAwaitsPromotion,
 } from "#src/campaign/opening.ts";
@@ -295,13 +296,27 @@ export function loginEnv(env: Env, login: string | undefined): { [k: string]: st
   return { ...kept, [TOKEN]: token, ANA_LOGIN: login };
 }
 
+const awaited = (after: string): string[] =>
+  pauseKindsOf(after).map((kind) => (kind === "campaign.move" ? "comparison about to solve" : kind));
+
+function refuseOlderSource(run: Run, after: string): void {
+  if (!after.split("|").includes(PRE_SOLVES)) return;
+  const commit = lastLaunch(run.path)?.commit ?? "HEAD";
+  const source = gitMaybe(run.tree, "show", `${commit}:src/campaign/opening.ts`);
+  if (source?.includes(`"${PRE_SOLVES}"`) !== true) {
+    throw new Error(
+      `${run.name} runs older source, which reads ${PRE_SOLVES} as a pause already reached: once its Builder has frozen a candidate, name --after examined`,
+    );
+  }
+}
+
 export function heldBy(events: readonly LogEvent[], after: string, base: number): string[] {
   const kinds = pauseKindsOf(after);
   const open = new Set(unfinished(events).map(({ of }) => of));
   const held = (holds: boolean, what: string) => (holds ? [what] : []);
   const more = held(
     pauseCountOf(events, kinds) <= base,
-    `one more ${kinds.join(" or ")}, past ${String(base)}`,
+    `one more ${awaited(after).join(" or ")}, past ${String(base)}`,
   );
   if (after === "next") return [...more, ...held(open.has("solve"), "its open solves")];
   const ledAt = eventsOf(events, "build.started").at(-1)?.index ?? -1;
@@ -340,7 +355,7 @@ async function pauseAt(
   console.log(
     after === "next"
       ? `${run.name}: starting no further solve, and letting its open ones finish, ${String(allowed / 60_000)} minutes at most`
-      : `${run.name}: waiting for ${kinds.join(", ")} past ${String(base)}, with nothing but the Builder's conversation open${after === "reported" ? " and no promotion left unread against the starter" : ""}`,
+      : `${run.name}: waiting for ${awaited(after).join(", ")} past ${String(base)}, with nothing but the Builder's conversation open${after === "reported" ? " and no promotion left unread against the starter" : ""}`,
   );
   const preArm = after === "next" || ready === null;
   let armedFor = "";
@@ -562,7 +577,8 @@ export async function continueRun(args: readonly string[]): Promise<void> {
   });
   const [name, ...given] = positionals;
   if (name === undefined) throw new Misused();
-  if (values.after !== undefined) pauseKindsOf(values.after);
+  if (values.after !== undefined && pauseKindsOf(values.after).includes("campaign.move"))
+    throw new Error(`continue does not wait for ${PRE_SOLVES}: runs pause --${PRE_SOLVES}, then continue`);
   const run = runNamed(name);
   const flags = rerun(given.length > 0 ? given : lastRun(run).flags, values.budget);
   const login = values.login ?? lastLaunch(run.path)?.login;
@@ -612,13 +628,18 @@ export async function pause(args: readonly string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args: [...args],
     allowPositionals: true,
-    options: { after: { type: "string" }, yes: { type: "boolean", default: false } },
+    options: {
+      after: { type: "string" },
+      [PRE_SOLVES]: { type: "boolean", default: false },
+      yes: { type: "boolean", default: false },
+    },
   });
   const [name] = positionals;
-  if (name === undefined) throw new Misused();
-  const after = values.after ?? "next";
+  if (name === undefined || (values.after !== undefined && values[PRE_SOLVES])) throw new Misused();
+  const after = values[PRE_SOLVES] ? PRE_SOLVES : (values.after ?? "next");
   pauseKindsOf(after);
   const run = runNamed(name);
+  refuseOlderSource(run, after);
   if (!values.yes) {
     const events = logEvents(run.path);
     const holds = heldBy(events, after, pauseCountOf(events, pauseKindsOf(after))).join(", and for ");

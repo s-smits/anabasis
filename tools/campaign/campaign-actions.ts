@@ -107,6 +107,7 @@ export interface CampaignContext {
 
 const COMPARE_SKIP = new Set([...CALL_KINDS].filter((k) => k !== "solve.call"));
 const STOPPED = "The campaign has been stopped by the host.";
+const PAUSE_POINT = "The campaign reached its operator pause point; no further action may start.";
 const BUILDER_WAITS =
   "The Builder has asked for a comparison and waits until this session ends. A comparison counts only tasks written after its candidate is frozen, which cannot happen before then. Release any practice that is ready, complete work that is nearly done and call `finish`. The host will ask you for the comparison's tasks afterwards.";
 const hasExaminerSeat = (c: CampaignContext) => c.seats.seated === solved || c.seats.examine !== undefined;
@@ -577,10 +578,12 @@ async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | un
     const within = <T>(w: () => Promise<T>) => b.within(w);
     await waitPaused(c.log, c.began, c.campaign.limits.wallSeconds, { host, signal, within });
     if (aborted()) return text(STOPPED);
-    if (boundedPause(readCompact(c.log, TRACE_KINDS), c.began)) {
+    const atPause = () => boundedPause(readCompact(c.log, TRACE_KINDS), c.began);
+    const halt = () => {
       b.halt.abort();
-      return text("The campaign reached its operator pause point; no further action may start.");
-    }
+      return text(PAUSE_POINT);
+    };
+    if (atPause()) return halt();
     const { turn, decided } = actionTurn(c);
     if (decided.move === "end") {
       b.halt.abort();
@@ -614,12 +617,16 @@ async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | un
           setting: c.setting,
           seated: c.held,
           kill: signal,
-          admitted: () => begin({ ...built.moved, code: named.move.code, why: named.move.why }),
+          admitted: () => {
+            begin({ ...built.moved, code: named.move.code, why: named.move.why });
+            if (atPause()) throw new Refused(PAUSE_POINT);
+          },
         });
         done.resolve();
         await waitCrashed(c.log, host);
         return text(await settleCompare(c, b, built.session, named.note, signal));
       } catch (error) {
+        if (error instanceof Refused && atPause()) return halt();
         if (await waitOut(c.log, error, host?.sleep, new Date(), { build: b.request.id }))
           return text(
             "The provider's limit ended the compare action, and the host has waited it out: call compare again.",

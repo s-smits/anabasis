@@ -1273,6 +1273,89 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     expect(nineTasks.every((v) => drawnTasks.includes(v))).toBe(true);
     expect(of(paused9.name, REPORTED)).toHaveLength(1);
 
+    const held = freshSeed("pre-solves", ["--target", "12", "--practice", "1"]);
+    const heldWait = Promise.withResolvers<void>();
+    let heldSolves = 0;
+    const counting: Seated = (campaign, given) => {
+      const seat = winning(GRADED_MANY)(campaign, given);
+      return {
+        ...seat,
+        solve: async (...args) => {
+          heldSolves += 1;
+          return seat.solve(...args);
+        },
+      };
+    };
+    const hold = (base: number) =>
+      append(held.log, "campaign.word", {
+        word: "pause",
+        after: "pre-solves",
+        base,
+        why: "runs pause --after pre-solves",
+      });
+    const intended = () => of(held.name, MOVED).filter(({ move }) => move === "compare");
+    await harnessBuilder(held.flags, {
+      onExamWait: heldWait.resolve,
+      host: fastHost,
+      seated: builderScript(counting, [
+        CHANGE_GUIDE,
+        {
+          wait: async () => {
+            hold(0);
+            return ["compare", {}];
+          },
+        },
+        ...IDLE,
+      ]),
+      examine: (request, wall) =>
+        examine(
+          {
+            ...request,
+            ...scripted([
+              {
+                wait: async () => {
+                  await heldWait.promise;
+                  return FINISH_IDLE;
+                },
+              },
+              proposing(12, 60),
+              FINISH_IDLE,
+            ]),
+            rest: request.rest,
+          },
+          wall,
+        ),
+    });
+    const pair = present(pendingDecision(logOf(held.name)));
+    expect(poolOf(logOf(held.name)).frontier).toHaveLength(12);
+    expect(said(held.name, "compare").join("\n")).toContain("operator pause point");
+    expect(intended()).toMatchObject([{ session: "g-1", fresh: pair.fresh }]);
+    let armed = false;
+    await harnessBuilder(held.flags, {
+      host: {
+        ...fastHost,
+        now: () => {
+          if (!armed) hold(1);
+          armed = true;
+          return pauseClock;
+        },
+      },
+      seated: builderScript(counting, IDLE),
+      examine: unwritten,
+    });
+    expect(intended()).toMatchObject([{ session: "g-1" }, { session: "g-2", fresh: pair.fresh }]);
+    expect(of(held.name, COMPARED)).toEqual([]);
+    expect(of(held.name, "campaign.ended")).toEqual([]);
+    expect(heldSolves).toBe(0);
+    await harnessBuilder([...held.flags, "--moves", "2"], {
+      host: fastHost,
+      seated: builderScript(counting, IDLE),
+      examine: unwritten,
+    });
+    expect(of(held.name, COMPARED)).toMatchObject([{ session: "g-3", old: pair.old, fresh: pair.fresh }]);
+    expect(of(held.name, REPORTED)).toHaveLength(1);
+    expect(heldSolves).toBeGreaterThan(0);
+
     const stalled = freshSeed("genuine-stall", ["--target", "20", "--practice", "1"]);
     const waitStall = Promise.withResolvers<void>();
     await harnessBuilder(stalled.flags, {

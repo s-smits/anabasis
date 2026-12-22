@@ -2132,7 +2132,6 @@ describe.concurrent("a campaign's endings", () => {
             parent: base.dir,
             reference: base.dir,
             states: campaign.states,
-            memory: campaign.memory,
             tasks: mode === "ok" || mode === "edited-in-flight" || mode === "fault" ? tasks : [],
             contract: campaign.contract,
             resources: campaign.resources,

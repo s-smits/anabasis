@@ -24,7 +24,7 @@ bun run runs zip [<name> ...] --light|--medium|--verbose [--out <zip>] [--max-mb
 
 Matches names by substring across active campaigns, live solves, and `data/runs/` (fetches from peers first; refuses on fetch failure). Selection flags filter campaigns across hosts (`--since`/`--until` accept UTC date, ISO timestamp, or `36h`; `--from <host>` builds remotely for case-sensitive trees, without `--note`).
 
-- **`--light` (cap `2 MiB`/run):** full `log.jsonl`, receipts, `.out`, `states/<digest>/`, brief, `memory/`.
+- **`--light` (cap `2 MiB`/run):** full `log.jsonl`, receipts, `.out`, `states/<digest>/`, brief.
 - **`--medium`:** adds `checks/` / `exams/<digest>/`, `states/tree-*`, and `states/deliverables/`.
 - **`--verbose`:** adds remaining dir + tracked `src`, `tools`, `docs`, `package.json` at worktree `HEAD`.
 

@@ -58,8 +58,6 @@ describe("a seed", () => {
       ["exams/f32e9cd8/checks/evaluator.ts", "export const checks = {};\n"],
       ["states/abc/agent/BUILT_AGENTS.md", "guide\n"],
       ["launch-b-1.json", "{}"],
-      ["memory/b-1/MEMORY.md", "notes of b-1\n"],
-      ["memory/b-2/MEMORY.md", "notes of b-2\n"],
     ] as const) {
       mkdirSync(dirname(join(from, path)), { recursive: true });
       writeFileSync(join(from, path), content);

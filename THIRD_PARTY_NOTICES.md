@@ -88,24 +88,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## claude-mem
-
-- Source: https://github.com/thedotmack/claude-mem, at commit 82d3602e, Apache-2.0.
-- Copy: `vendor/claude-mem/text-truncation.ts`, verbatim but for the head comment that names its
-  upstream path, beside upstream's `LICENSE` and `NOTICE`, which the folder keeps as they are. The licence's text is that folder's `LICENSE`, the same Apache License 2.0 as under
-  sandbox-runtime below. Upstream's `NOTICE`:
-
-```text
-Claude-Mem
-Copyright 2026 Alex Newman
-
-This product includes software developed for the Claude-Mem project.
-
-Licensed under the Apache License, Version 2.0.
-
-If other attributions are required by dependencies or included code, add them here.
-```
-
 ## pi-claude-bridge
 
 - Source: https://github.com/elidickinson/pi-claude-bridge, 0.9.1 at commit e870bc89

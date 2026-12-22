@@ -362,7 +362,6 @@ export async function runSession(input: {
     parent: parent.dir,
     reference: reference.dir,
     states: campaign.states,
-    memory: campaign.memory,
     tasks: releasedPractice(events, packageOf),
     contract: campaign.contract,
     resources: campaign.resources,

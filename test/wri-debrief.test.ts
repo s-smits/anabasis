@@ -122,8 +122,6 @@ function makeFullLog(dir: string): string {
   snapshotHome(draftStage, join(dir, "examiner-homes"), "d-1");
   rmSync(draftStage, { recursive: true, force: true });
   writeFileSync(join(dir, "examiner-home", "evaluator.py"), "POST_FREEZE_LIVE_EVAL = True\n");
-  mkdirSync(join(dir, "memory", "b-1"), { recursive: true });
-  writeFileSync(join(dir, "memory", "b-1", "MEMORY.md"), "Builder notes on solver variance.\n");
   const digest1 = "abcdef1234567890";
   const digest2 = "fedcba0987654321";
   mkdirSync(join(dir, "states", digest1, "agent"), { recursive: true });
@@ -286,7 +284,6 @@ describe("WRI agent self-debrief", () => {
     expect(exam?.prompt.opening).toContain("EXAM_WAKE_2_POST_COMPACT");
 
     const builderOpening = byRole.get("builder")?.prompt.opening ?? "";
-    expect(builderOpening).toContain("memory/b-1/MEMORY.md");
     expect(builderOpening).toContain("states/fedcba0987654321/agent/BUILT_AGENTS.md");
     expect(builderOpening).toContain("Final Frozen Guide");
     expect(builderOpening).toContain("POST_COMPACTION_BUILD");

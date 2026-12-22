@@ -1,4 +1,3 @@
-import { keepCutNotes } from "#src/sandbox/policy.ts";
 import { backends } from "#src/agent/backends/models.ts";
 import { nextAction, supplyRun } from "#src/campaign/scheduler.ts";
 import { decidedLine, type ScheduledAction } from "#src/campaign/admission.ts";
@@ -204,7 +203,6 @@ export async function endCut(log: string): Promise<void> {
   for (const { of, session, ...spent } of cutSessions(events)) {
     if (of === "build") {
       if (builder?.durable === true && builder.session === session) continue;
-      keepCutNotes(log, session);
       await keepPractised(log, session, join(dirname(log), "states"));
     }
     append(log, `${of}.finished`, { session, ended: "killed", crash: null, ...spent });

@@ -1,4 +1,3 @@
-import { retainTextHeadTail } from "../../vendor/claude-mem/text-truncation.ts";
 import { compareCodeUnits, sha256OfFile } from "../meta/digest.ts";
 import {
   chmodSync,
@@ -171,8 +170,6 @@ export interface SolveDirs {
   readonly overlay?: ToolOverlay;
 }
 
-export const MEMORY_FILE = "MEMORY.md";
-export const MEMORY_LIMIT = 10_000;
 export const EXAMINER_HOMES = "examiner-homes";
 
 export const solveDirsAt = (root: string): SolveDirs => ({
@@ -190,30 +187,6 @@ export const sessionDirs = (log: string, id: string): SolveDirs =>
   solveDirs(`build-${basename(dirname(log))}-${id}`);
 export const examinerDirs = (log: string, id: string): SolveDirs =>
   solveDirs(`exam-${basename(dirname(log))}-${id}`);
-
-function boundedNote(text: string): string {
-  if (text.length <= MEMORY_LIMIT) return text;
-  const room = MEMORY_LIMIT - 40;
-  const { head, tail } = retainTextHeadTail(text, (room * 2) / 3, room / 3);
-  return `${head}\n[${String(text.length - head.length - tail.length)} characters cut here]\n${tail}`;
-}
-
-export function keepMemory(home: string, root: string, id: string): void {
-  try {
-    const file = join(home, MEMORY_FILE);
-    const target = join(root, id);
-    if (existsSync(target) || lstatSync(file, { throwIfNoEntry: false })?.isFile() !== true) return;
-    const text = readFileSync(file, "utf8").trim();
-    if (text === "") return;
-    mkdirSync(target, { recursive: true });
-    writeFileSync(join(target, MEMORY_FILE), `${boundedNote(text)}\n`);
-  } catch {
-    // Ignore note persistence failures so a round is never aborted over optional memory.
-  }
-}
-
-export const keepCutNotes = (log: string, id: string): void =>
-  keepMemory(sessionDirs(log, id).home, join(dirname(log), "memory"), id);
 
 const OBJECTS = "objects";
 const SKIP_HOME_DIRS: ReadonlySet<string> = new Set(

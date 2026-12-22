@@ -1,4 +1,4 @@
-import { claimRoot, MEMORY_FILE, releaseRoot, sessionDirs } from "../src/sandbox/policy.ts";
+import { claimRoot, releaseRoot, sessionDirs } from "../src/sandbox/policy.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import { prepareClones } from "../.claude/skills/test-code-alignment/scripts/local-runner.ts";
 import { append } from "../src/kernel/log.ts";
@@ -16,7 +16,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { hostname, tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
-import { basename, dirname, join } from "../src/meta/path.ts";
+import { basename, join } from "../src/meta/path.ts";
 import { runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import { MUTATION_RUNS, RUNNER_SLOTS } from "../tools/runs/host-config.ts";
 import { release } from "../tools/runs/manage.ts";
@@ -188,7 +188,7 @@ describe("retiring", () => {
     ]);
   });
 
-  it("releases what an idle run left open, its cut Builder's notes kept first, and nothing of a young run or a live claim", async () => {
+  it("releases what an idle run left open, and nothing of a young run or a live claim", async () => {
     const suffix = crypto.randomUUID().slice(0, 8);
     const cut = `cut-${suffix}`;
     const held = `held-${suffix}`;
@@ -200,7 +200,6 @@ describe("retiring", () => {
     }
     mkdirSync(dirsOf(cut).home, { recursive: true });
     mkdirSync(dirsOf(cut).host);
-    writeFileSync(join(dirsOf(cut).home, MEMORY_FILE), "Next: widen the sweep.\n");
     const releaseHeld = await claimRoot(dirsOf(held).root);
     const parent = join(root, "scratch");
     mkdirSync(join(parent, "cell-left"), { recursive: true });
@@ -230,10 +229,8 @@ describe("retiring", () => {
       const live = runs(main).filter(({ name }) => name === held);
       expect(live).toHaveLength(1);
       mkdirSync(dirsOf(held).home, { recursive: true });
-      writeFileSync(join(dirsOf(held).home, MEMORY_FILE), "In-flight notes.\n");
       for (const run of live) {
-        await release(run, [], "release", [{ ...dirsOf(held), build: "b-1" }]);
-        expect(existsSync(join(dirname(run.path), "memory"))).toBe(false);
+        await release(run, [], "release", [dirsOf(held)]);
       }
       expect(existsSync(dirsOf(held).root)).toBe(true);
       await sweeping(2, true);
@@ -242,9 +239,6 @@ describe("retiring", () => {
           existsSync(path),
         ),
       ).toEqual([false, false, false, true]);
-      expect(readFileSync(join(archive, cut, "memory", "b-1", MEMORY_FILE), "utf8")).toContain(
-        "Next: widen the sweep.",
-      );
     } finally {
       await releaseHeld();
       await releaseRoot(dirsOf(cut).root);

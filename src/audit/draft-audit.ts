@@ -168,7 +168,7 @@ function systemPromptOf(
       : `${code === undefined ? "The Judge ranks valid work" : "The Judge sees only code ties. Check whether a misleading answer could win by just enough to bypass the Judge"}. A code pass alone does not establish a defect in judged work. Could the wrong work still win under the full rule? Before you open a task file, list from the brief and inputs what its recipient must be able to rely on. Then compare your list with hidden.judge_points, which the Judge will read. Recompute the figures they quote and name any missing point in the summary.`,
     ...(revision
       ? ["Use `case/changes.diff` to retest the last findings. Check what the fix could break."]
-      : []),
+      : ["Every example is new. A `sound` verdict needs a conclusive probe on each."]),
     "Record `sound` when the exam can distinguish good work. Block a demonstrated grading error that matters to the recipient or a missing essential requirement. Put speculative risks and optional extensions in `summary`.",
     "Use `verify_dir` for evidence. Cite the task and probe for each material defect except coverage.",
     "- `check-defect` — compliant work is refused or makes a check throw. Cite the check.",
@@ -302,14 +302,16 @@ function refusal(
 ): string | null {
   if (args.verdict === "sound") {
     const probed = new Set(rows.filter(conclusive).map(({ task }) => task));
-    const missing = (target.priorTargets ?? []).filter((id) => tasks.has(id) && !probed.has(id));
+    const revision = target.previous !== undefined;
+    const due = revision ? (target.priorTargets ?? []) : [...tasks.keys()];
+    const missing = due.filter((id) => tasks.has(id) && !probed.has(id));
     return args.findings.length > 0
       ? "a sound verdict carries no defect findings"
       : probed.size === 0
         ? "a sound verdict requires at least one conclusive verify_dir probe"
         : missing.length === 0
           ? null
-          : `a sound revision verdict must conclusively probe every still-present prior defect task (missing: ${missing.join(", ")})`;
+          : `a sound ${revision ? "revision verdict must conclusively probe every still-present prior defect task" : "verdict must conclusively probe every example"} (missing: ${missing.join(", ")})`;
   }
   if (args.findings.length === 0) return "a defects verdict must list at least one finding";
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -428,7 +430,7 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
   const revision = target.previous !== undefined;
   const tasks = new Map(examples.map(({ task }) => [task.taskId, task]));
   const base = revision ? PASS_BUDGET.revision : PASS_BUDGET.full;
-  const probes = Math.max(base.probes, target.priorTargets?.filter((id) => tasks.has(id)).length ?? 0);
+  const probes = Math.max(base.probes, tasks.size);
   const before = liveChecker(contract, verifierTree);
   const beforeDigest = checkerDigest(before);
   const meter = await runWorkspaceAudit({

@@ -207,7 +207,7 @@ test("the live view scrolls only when it is taller than the terminal", () => {
 });
 
 test("the live view shows a server outside, and the placement view does not", async () => {
-  const entry = { name: "web", ssh: "web.invalid", tree: "~/x", bun: "bun", box: "podman" };
+  const entry = { name: "web", ssh: "web.invalid", tree: "~/x", bun: "bun" };
   const env = { ...Bun.env, ANA_HOSTS: "[]", ANA_REMOTE_HOSTS: JSON.stringify([entry]) };
   const script = (...args: readonly string[]) =>
     `import { loadwatch } from ${JSON.stringify(join(import.meta.dir, "../tools/runs/load.ts"))}; await loadwatch(${JSON.stringify(args)});`;

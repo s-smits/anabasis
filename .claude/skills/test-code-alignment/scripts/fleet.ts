@@ -1,22 +1,19 @@
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
-import { gitCaptured, gitMaybe, mainTree } from "#src/meta/git.ts";
+import { gitCaptured, gitMaybe } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, keyIfDefined, textOf } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
-import { homedir } from "#src/meta/os.ts";
-import { capturedExecPath, capturedSpawn, errorMessage, runtimeProcess } from "#src/meta/process.ts";
+import { capturedSpawn, errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { killProcessGroup, runCaptured, sshOptions } from "#src/meta/subprocess.ts";
 import {
   type Bench,
   benchesForRoot,
-  type BoxEngine,
   checkHost,
   checkSlots,
   configuredRuntime,
   type Host,
   hostsFor,
   MUTATION_RUNS,
-  ownBox,
   ownName,
   quoted,
   remoteHostsFor,
@@ -24,7 +21,7 @@ import {
   snapshotTree,
   sshCommand,
 } from "#tools/runs/host-config.ts";
-import { boxable, boxBuild, boxEnd, boxImage, boxReady, boxRun } from "./box.ts";
+import { boxable, inBox, INSIDE } from "./box.ts";
 import type { Result, Yields } from "./shared.ts";
 
 export interface FleetJob {
@@ -49,11 +46,6 @@ export interface LocalBatchOutcome {
   readonly timedOut: boolean;
 }
 
-interface Box {
-  readonly engine: BoxEngine;
-  readonly image: string;
-}
-
 interface RemoteWorker {
   readonly kind: "remote";
   readonly passedOn: Set<string>;
@@ -64,7 +56,7 @@ interface RemoteWorker {
   readonly dir: string;
   readonly bun: string;
   readonly commit: string;
-  readonly box: Box | null;
+  readonly boxed: boolean;
 }
 
 interface LocalWorker {
@@ -75,12 +67,11 @@ interface LocalWorker {
 
 type Worker = LocalWorker | RemoteWorker;
 
-const boxOf = (worker: Worker): Box | null => (worker.kind === "local" ? null : worker.box);
+const isBoxed = (worker: Worker): boolean => (worker.kind === "local" ? inBox() : worker.boxed);
 
 const MIN_FREE_KIB = 3 * 1024 * 1024;
 const SETUP_TIMEOUT_MS = 25_000;
 const READY_TIMEOUT_MS = 120_000;
-const BUILD_TIMEOUT_MS = 600_000;
 const REMOTE_PATH = "$PATH:$HOME/.bun/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin";
 const HERE = "here";
 const SETUP_OK = "ANA_SETUP_OK";
@@ -91,23 +82,16 @@ const UNMUTATED_FAILURE = "did not pass unmutated";
 const DONE_PREFIX = "@DONE";
 const DONE_LINE = /^@DONE (\d+) (\d+)$/u;
 
-const onHost = (host: Host, script: string) =>
-  host.name === HERE
-    ? ["/bin/bash", "--norc", "-c", script]
-    : ["ssh", ...sshOptions(host.ssh), host.ssh, `/bin/bash --norc -c ${quoted(script)}`];
-
-function thisMachine(root: string, checks: number): Host[] {
-  const box = checks === 0 ? undefined : ownBox(root);
-  if (box === undefined) return [];
-  return [{ name: HERE, ssh: HERE, tree: mainTree(root), bun: capturedExecPath, checks, box }];
-}
+const onHost = (host: Host, script: string) => [
+  "ssh",
+  ...sshOptions(host.ssh),
+  host.ssh,
+  `/bin/bash --norc -c ${quoted(script)}`,
+];
 
 const cleanupRemoteDir = (host: Host, relDir: string) =>
   runCaptured(
-    onHost(
-      host,
-      `${host.box === undefined ? "" : `export PATH="${REMOTE_PATH}"; ${boxEnd(host.box, relDir)}; `}rm -rf "$HOME/${relDir}-side" "$HOME/${relDir}.probe" && rm -rf "$HOME/${relDir}"`,
-    ),
+    onHost(host, `rm -rf "$HOME/${relDir}-side" "$HOME/${relDir}.probe" && rm -rf "$HOME/${relDir}"`),
     { timeout: 15_000 },
   ).catch(() => undefined);
 
@@ -123,24 +107,18 @@ function pinnedBun(root: string): string {
   }
 }
 
-function setupScript(
-  host: Host,
-  relDir: string,
-  pin: string,
-  benches: readonly Bench[],
-  box: Box | null,
-): string {
+function setupScript(host: Host, relDir: string, pin: string, benches: readonly Bench[]): string {
   const configured = configuredRuntime(host).bun;
   const holdChecks = benches
-    .filter((bench) => (bench.host?.name ?? HERE) === host.name)
+    .filter((bench) => bench.host?.name === host.name)
     .map(
       ({ sitting }) =>
         `st="$(${shellPath(sitting)} status 2>/dev/null | head -n1 || true)"\nif [ "$st" != "idle" ]; then exit 75; fi`,
     );
   return [
     "set -eu",
+    `export PATH="${REMOTE_PATH}"`,
     ...holdChecks,
-    ...(box === null ? [] : [`export PATH="${REMOTE_PATH}"`, boxReady(box.engine)]),
     `d="$HOME/${relDir}"`,
     'if [ -L "$d" ] || [ -e "$d" ]; then exit 73; fi',
     'mkdir -p "$d" "$d-side"',
@@ -149,28 +127,19 @@ function setupScript(
     'if ! wait "$p" 2>/dev/null; then kill -9 "$g" 2>/dev/null || true; rm -f "$probe"; exit 69; fi',
     'kill -9 "$g" 2>/dev/null || true; rm -f "$probe"',
     'git init -q "$d"',
-    ...(host.name === HERE
-      ? []
-      : [
-          `objects="$(git -C ${shellPath(host.tree)} rev-parse --path-format=absolute --git-path objects 2>/dev/null || true)"`,
-          'if [ -n "$objects" ]; then printf \'%s\\n\' "$objects" >"$d/.git/objects/info/alternates"; fi',
-        ]),
+    `objects="$(git -C ${shellPath(host.tree)} rev-parse --path-format=absolute --git-path objects 2>/dev/null || true)"`,
+    'if [ -n "$objects" ]; then printf \'%s\\n\' "$objects" >"$d/.git/objects/info/alternates"; fi',
     'free="$(df -Pk "$HOME" | awk \'NR == 2 { print $4 }\')"',
     'bun_bin=""',
     `if [ -n ${quoted(pin)} ] && [ -x "$HOME/.bun/releases/${pin}/bin/bun" ]; then bun_bin="$HOME/.bun/releases/${pin}/bin/bun"; fi`,
     `if [ -z "$bun_bin" ]; then cand=${shellPath(configured)}; if [ -x "$cand" ]; then bun_bin="$cand"; else bun_bin="$(command -v bun 2>/dev/null || echo "$HOME/.bun/bin/bun")"; fi; fi`,
     'sys="$(uname -s 2>/dev/null || true)"',
-    `printf '%s\\n%s\\n%s\\n${SETUP_OK}\\n' "$free" "$bun_bin" "$sys"`,
+    `box=bare; if [ -e ${INSIDE} ]; then box=boxed; fi`,
+    `printf '%s\\n%s\\n%s\\n%s\\n${SETUP_OK}\\n' "$free" "$bun_bin" "$sys" "$box"`,
   ].join("\n");
 }
 
-function checkoutScript(
-  host: Host,
-  relDir: string,
-  commit: string,
-  bun: string,
-  build: string | null,
-): string {
+function checkoutScript(host: Host, relDir: string, commit: string, bun: string): string {
   return [
     "set -eu",
     `export PATH="${REMOTE_PATH}"`,
@@ -182,25 +151,16 @@ function checkoutScript(
     "git -c advice.detachedHead=false checkout -q --force --detach refs/mutate/base",
     `[ "$(git rev-parse HEAD)" = ${quoted(commit)} ]`,
     "git clean -ffdxq -e /node_modules -e /packages/ui/node_modules",
-    ...(build === null
-      ? [
-          'for sub in "." "packages/ui"; do',
-          '  pkg="$sub/package.json"; lock="$sub/bun.lock"; nm="$sub/node_modules"',
-          '  if [ -f "$pkg" ] && [ -f "$lock" ]; then',
-          '    if [ -d "$tree/$nm" ] && cmp -s "$pkg" "$tree/$pkg" && cmp -s "$lock" "$tree/$lock"; then',
-          '      rm -rf "$nm"; ln -s "$tree/$nm" "$nm"',
-          "    else",
-          '      rm -rf "$nm"; "$bun_bin" install --frozen-lockfile --cwd "$sub" >/dev/null',
-          "    fi",
-          "  fi",
-          "done",
-        ]
-      : [
-          "rm -rf node_modules packages/ui/node_modules",
-          "ln -s /opt/deps/node_modules node_modules",
-          "ln -s /opt/deps/packages/ui/node_modules packages/ui/node_modules",
-          build,
-        ]),
+    'for sub in "." "packages/ui"; do',
+    '  pkg="$sub/package.json"; lock="$sub/bun.lock"; nm="$sub/node_modules"',
+    '  if [ -f "$pkg" ] && [ -f "$lock" ]; then',
+    '    if [ -d "$tree/$nm" ] && cmp -s "$pkg" "$tree/$pkg" && cmp -s "$lock" "$tree/$lock"; then',
+    '      rm -rf "$nm"; ln -s "$tree/$nm" "$nm"',
+    "    else",
+    '      rm -rf "$nm"; "$bun_bin" install --frozen-lockfile --cwd "$sub" >/dev/null',
+    "    fi",
+    "  fi",
+    "done",
     `printf '${READY_OK}\\n'`,
   ].join("\n");
 }
@@ -209,12 +169,11 @@ const firstLine = (text: string): string => text.trim().split("\n")[0] ?? "";
 
 const SETUP_FAULTS: Readonly<Record<number, string>> = {
   69: "new programs do not start",
-  71: "the container engine asked for does not run there",
   73: "its run folder exists already",
   75: "a benchmark holds it",
 };
 
-const LEFT_UNTOUCHED: ReadonlySet<number | null> = new Set([71, 73, 75]);
+const LEFT_UNTOUCHED: ReadonlySet<number | null> = new Set([73, 75]);
 
 const setupFault = ({ exitCode, stderr }: { readonly exitCode: number | null; readonly stderr: string }) =>
   SETUP_FAULTS[exitCode ?? -1] ?? `setup gave no answer: ${firstLine(stderr)}`;
@@ -229,38 +188,28 @@ async function prepareRemote(req: {
 }): Promise<RemoteWorker | string> {
   const { host, root, commit, pin, benches, runTag } = req;
   const relDir = `${MUTATION_RUNS}/${runTag}`;
-  const box =
-    host.box !== undefined && boxable(root) ? { engine: host.box, image: boxImage(root, pin) } : null;
   const abandon = async (why: string) => {
     await cleanupRemoteDir(host, relDir);
     return why;
   };
-  const setup = await runCaptured(onHost(host, setupScript(host, relDir, pin, benches, box)), {
+  const setup = await runCaptured(onHost(host, setupScript(host, relDir, pin, benches)), {
     timeout: SETUP_TIMEOUT_MS,
   });
   const lines = setup.stdout.trim().split("\n");
   if (LEFT_UNTOUCHED.has(setup.exitCode)) return setupFault(setup);
   if (setup.exitCode !== 0 || lines.at(-1) !== SETUP_OK) return abandon(setupFault(setup));
-  const [freeText = "", bun = "", system = ""] = lines;
+  const [freeText = "", bun = "", system = "", box = ""] = lines;
   if (!/^\d+$/u.test(freeText) || Number(freeText) < MIN_FREE_KIB || bun === "") {
     return abandon(bun === "" ? "no Bun" : `${(Number(freeText) / 1024 ** 2).toFixed(1)} GiB of disk free`);
   }
   const push = await gitCaptured(
     root,
-    [
-      "push",
-      "--quiet",
-      "--no-verify",
-      "--force",
-      host.name === HERE ? join(homedir(), relDir) : `${host.ssh}:${relDir}`,
-      `${commit}:refs/mutate/base`,
-    ],
+    ["push", "--quiet", "--no-verify", "--force", `${host.ssh}:${relDir}`, `${commit}:refs/mutate/base`],
     { env: { ...runtimeProcess.env, GIT_SSH_COMMAND: sshCommand(host.ssh) }, timeout: READY_TIMEOUT_MS },
   );
   if (push.exitCode !== 0) return abandon(`push failed: ${firstLine(push.stderr)}`);
-  const build = box === null ? null : boxBuild(box.engine, box.image, pin);
-  const ready = await runCaptured(onHost(host, checkoutScript(host, relDir, commit, bun, build)), {
-    timeout: build === null ? READY_TIMEOUT_MS : BUILD_TIMEOUT_MS,
+  const ready = await runCaptured(onHost(host, checkoutScript(host, relDir, commit, bun)), {
+    timeout: READY_TIMEOUT_MS,
   });
   if (ready.exitCode !== 0 || ready.stdout.trim().split("\n").at(-1) !== READY_OK) {
     return abandon(`checkout failed: ${firstLine(ready.stderr)}`);
@@ -275,7 +224,7 @@ async function prepareRemote(req: {
     dir: relDir,
     bun,
     commit,
-    box,
+    boxed: box === "boxed",
   };
 }
 
@@ -462,11 +411,7 @@ async function runRemoteBatch<J extends FleetJob>(req: {
   ];
   const caffeinate = worker.system === "Darwin" ? "caffeinate -i " : "";
   const mutate = `.claude/skills/test-code-alignment/scripts/mutate.ts ${flags.join(" ")}`;
-  const start =
-    worker.box === null
-      ? `exec ${caffeinate}${quoted(worker.bun)} ${mutate}`
-      : boxRun(worker.box.engine, worker.box.image, worker.dir, `bun ${mutate}`);
-  const cmd = `set -eu; export PATH="${REMOTE_PATH}"; cd "$HOME/${worker.dir}"\n${start}`;
+  const cmd = `set -eu; export PATH="${REMOTE_PATH}"; cd "$HOME/${worker.dir}"\nexec ${caffeinate}${quoted(worker.bun)} ${mutate}`;
   const child = capturedSpawn(onHost(worker.host, cmd), {
     stdin: "pipe",
     stdout: "pipe",
@@ -549,7 +494,6 @@ export async function runFleetMutants<J extends FleetJob>(req: {
   readonly root: string;
   readonly tasks: readonly FleetTask<J>[];
   readonly localWorkers: number;
-  readonly boxWorkers: number;
   readonly guarded: ReadonlySet<string>;
   readonly stopAtKill: boolean;
   readonly seconds: number;
@@ -564,7 +508,6 @@ export async function runFleetMutants<J extends FleetJob>(req: {
     root,
     tasks,
     localWorkers,
-    boxWorkers,
     guarded,
     stopAtKill,
     seconds,
@@ -583,9 +526,7 @@ export async function runFleetMutants<J extends FleetJob>(req: {
       : [...hostsFor(root), ...(boxable(root) ? remoteHostsFor(root) : [])];
   const candidates =
     Date.now() < deadline && gitMaybe(root, "rev-parse", "--git-dir") !== null
-      ? [...thisMachine(root, boxWorkers), ...peers].filter(
-          (host) => exclude?.has(host.name) !== true && exclude?.has(host.ssh) !== true,
-        )
+      ? peers.filter((host) => exclude?.has(host.name) !== true && exclude?.has(host.ssh) !== true)
       : [];
   if (candidates.length > 0) {
     const commit = snapshotTree(root, "mutate snapshot");
@@ -605,7 +546,7 @@ export async function runFleetMutants<J extends FleetJob>(req: {
     throw new Error("no mutation workers available (all hosts unavailable or excluded)");
   }
   console.error(
-    `mutants run on ${workers.map((w) => `${w.name} (${String(w.workers)}${boxOf(w) === null ? "" : ` in ${boxOf(w)?.engine ?? ""}`})`).join(", ")} at once`,
+    `mutants run on ${workers.map((w) => `${w.name} (${String(w.workers)}${isBoxed(w) ? ", boxed" : ""})`).join(", ")} at once`,
   );
   const expected = new Set(tasks.map((task) => task.mutant.id));
   const doneIds = new Set<string>();
@@ -613,9 +554,9 @@ export async function runFleetMutants<J extends FleetJob>(req: {
   const live = new Set<Worker>(workers);
   const boxedFiles = tasks.flatMap(({ job }) => (guarded.has(job.file) ? [job.file] : []));
   const ineligible = new Set(
-    workers.flatMap((w) => (boxOf(w) === null ? boxedFiles.map((file) => `${w.name}\0${file}`) : [])),
+    workers.flatMap((w) => (isBoxed(w) ? [] : boxedFiles.map((file) => `${w.name}\0${file}`))),
   );
-  if (boxedFiles.length > 0 && workers.every((w) => boxOf(w) === null)) {
+  if (boxedFiles.length > 0 && !workers.some(isBoxed)) {
     console.error(
       `${String(boxedFiles.length)} mutants stay unrun: they are near code that ends processes or deletes folders, and no box takes part`,
     );

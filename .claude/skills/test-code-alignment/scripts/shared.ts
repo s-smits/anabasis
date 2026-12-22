@@ -295,6 +295,12 @@ export function indexSuites(rawRoot: string, explicitSuites?: readonly string[])
   }
   const spawnersOf = (owner: string): readonly string[] =>
     (dirSpawnerGates(root, dirname(owner), dirSpawners).get(owner) ?? []).map((g) => g.host);
+  const hooks = join(root, ".githooks");
+  const hookTexts = (existsSync(hooks) ? readdirSync(hooks) : []).map(
+    (name) => [`.githooks/${name}`, readFileSync(join(hooks, name), "utf8")] as const,
+  );
+  const hooksOf = (owner: string) =>
+    hookTexts.flatMap(([path, text]) => (text.includes(owner) ? [path] : []));
   let timings: ReadonlyMap<string, number> | null = null;
   const stemOf = (p: string) => basename(p).replace(/(?:\.test)?\.ts$/u, "");
   return {
@@ -311,7 +317,7 @@ export function indexSuites(rawRoot: string, explicitSuites?: readonly string[])
     orderedFor: (owner: string, extras: readonly string[] = []): string[] => {
       timings ??= timingsOf(root);
       const activeTimings = timings;
-      const targets = [owner, ...spawnersOf(owner)];
+      const targets = [owner, ...spawnersOf(owner), ...hooksOf(owner)];
       const affinityOf = (target: string, test: string) => {
         const [o, t] = [stemOf(target), stemOf(test)];
         return t === o

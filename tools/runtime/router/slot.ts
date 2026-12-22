@@ -1,11 +1,4 @@
-import {
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-  renameSync,
-  rmSync,
-} from "#src/meta/filesystem.ts";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "#src/meta/filesystem.ts";
 import { hostTool, runCaptured, sshOptions } from "#src/meta/subprocess.ts";
 import { homedir } from "#src/meta/os.ts";
 import { errorCode, processAnswers, runtimeProcess } from "#src/meta/process.ts";
@@ -91,17 +84,6 @@ function slotOccupied(path: string, mode: "read" | "clean"): boolean {
     holder === String(runtimeProcess.pid)
       ? heldByThisRunner.has(path)
       : /^[1-9]\d*$/u.test(holder) && processAnswers(Number(holder));
-  let linkTarget: string | null = null;
-  try {
-    linkTarget = readlinkSync(path);
-  } catch {
-    // Not a symlink.
-  }
-  if (linkTarget !== null) {
-    if (live(linkTarget)) return true;
-    if (mode === "clean") rmSync(path, { force: true });
-    return false;
-  }
   let held: string[] = [];
   try {
     held = readdirSync(path);

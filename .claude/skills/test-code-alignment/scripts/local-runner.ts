@@ -27,7 +27,7 @@ import { killProcessGroupId, runCaptured, runTextSyncOrThrow } from "#src/meta/s
 import { claimRoot, SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
 import { PER_TEST_WALL_MS, TEST_COMMAND } from "#tools/runtime/test-suite.ts";
 import { boxable, boxVerdict, inBox, memoryKills, shutIn } from "./box.ts";
-import { cleanLocalTestEnv, type FileCoverage } from "./shared.ts";
+import { cleanLocalTestEnv, type FileCoverage, UNMEASURED_MS } from "./shared.ts";
 
 const BUN_TAIL_BAIL =
   /(?:^|\n)Ran [1-9]\d* tests? across [1-9]\d* files?\. [^\n]+\nBailed out after [1-9]\d* failures?$/u;
@@ -66,7 +66,6 @@ export function parseBunVerdict(
   return fail > 0 && pass + skipped + fail <= ran ? true : null;
 }
 
-const UNMEASURED_MS = 20_000;
 type SuiteGroup = readonly (readonly [string, readonly string[]])[];
 interface TestLimits {
   readonly maxConcurrency: number;
@@ -89,10 +88,13 @@ export async function mutationScratch(kind: string) {
 }
 
 // SAFETY: only an orphan that names this disposable copy or its scratch is ended, so nothing of the operator's.
-function endOrphansOf(paths: readonly string[]): void {
+function endOrphansOf(folders: readonly string[]): void {
   for (const line of runTextSyncOrThrow(["ps", "-axo", "pid=,ppid=,args="]).split("\n")) {
     const pid = /^\s*(?<pid>\d+)\s+1\s/u.exec(line)?.groups?.pid;
-    if (pid !== undefined && paths.some((path) => line.includes(path))) {
+    if (
+      pid !== undefined &&
+      folders.some((path) => ["/", " "].some((next) => `${line} `.includes(path + next)))
+    ) {
       killProcessGroupId(Number(pid), "SIGKILL");
     }
   }
@@ -115,6 +117,8 @@ export async function runBunTest(
     limits.times === undefined ? Infinity : 30 + Math.ceil(estimate / 100),
   );
   const runTmp = await mutationScratch("tmp");
+  const folders = [cwd, runTmp.path].flatMap((path) => [resolve(path), realpathSync(path)]);
+  const boxed = inBox() && boxable(cwd);
   try {
     const argv = [
       ...TEST_COMMAND,
@@ -126,7 +130,7 @@ export async function runBunTest(
     ];
     const killsBefore = memoryKills();
     const ran = await runCaptured(
-      shutIn(argv, [cwd, runTmp.path, ...(coverage === null ? [] : [coverage])], inBox() && boxable(cwd)),
+      shutIn(argv, [cwd, runTmp.path, ...(coverage === null ? [] : [coverage])], boxed),
       {
         cwd,
         env: cleanLocalTestEnv(runTmp.path),
@@ -134,12 +138,12 @@ export async function runBunTest(
         ...keyIfDefined("signal", limits.signal),
       },
     );
-    const boxed = inBox() ? boxVerdict(ran.exitCode, killsBefore, memoryKills()) : undefined;
+    const ended = boxed ? boxVerdict(ran.exitCode, killsBefore, memoryKills()) : undefined;
     const said =
-      boxed === undefined ? parseBunVerdict(ran.exitCode, ran.stderr, paths.length, grouped) : boxed;
+      ended === undefined ? parseBunVerdict(ran.exitCode, ran.stderr, paths.length, grouped) : ended;
     return { said, stderr: ran.stderr };
   } finally {
-    endOrphansOf([`${cwd}/`, runTmp.path]);
+    endOrphansOf(folders);
     await runTmp.release();
   }
 }

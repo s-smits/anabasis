@@ -214,7 +214,12 @@ export function trashIdleSlots(sweep: Sweep, home = homedir()): string[] {
     .filter((entry) => /-slot-\d+$/u.test(entry))
     .map((slot) => [slot, ...entries.filter((e) => e.startsWith(`${slot}.`))].map((e) => join(folder, e)))
     .filter(([slot = "", ...beside]) => {
-      const idle = daysSince(sweep, Math.max(...[slot, ...beside].map((p) => lstatSync(p).mtimeMs)));
+      const idle = daysSince(
+        sweep,
+        Math.max(
+          ...[slot, ...beside].map((p) => lstatSync(p, { throwIfNoEntry: false })?.mtimeMs ?? sweep.now),
+        ),
+      );
       if (idle < TREE_DAYS || seen.some((line) => line.includes(slot))) return false;
       say(sweep, `${slot}: no check for ${idle.toFixed(1)} days, to the Trash`);
       return true;

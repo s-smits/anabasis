@@ -340,29 +340,31 @@ export async function sync(args: readonly string[]): Promise<void> {
     const owed = plans.flatMap(({ machine, findings }) =>
       findings.filter(({ refused }) => refused === null).map((one) => ({ ...one, name: machine.name })),
     );
-    const tried = new Set(owed.map(({ name, line }) => `${name}\n${line}`));
     const passed = new Set<string>();
+    let failed = false;
     for (const { name, line, apply } of owed) {
       const code = await apply();
       if (code === 0) passed.add(`${name}\n${line}`);
-      else console.log(`${name}: failed with exit ${String(code)}: ${line}`);
+      else {
+        failed = true;
+        console.log(`${name}: failed with exit ${String(code)}: ${line}`);
+      }
     }
     const after = await planned(machines, options);
     const left = counts(after);
-    if (left.open + left.silent === 0) return console.log("every machine is in step");
+    if (!failed && left.open + left.silent === 0) return console.log("every machine is in step");
     console.log(`${String(left.open + left.silent)} left after applying:`);
     for (const plan of after) printPlan(plan);
-    for (const said of after.flatMap(({ machine: { name }, findings }) =>
+    const unmoved = after.flatMap(({ machine: { name }, findings }) =>
       findings.filter(({ line }) => passed.has(`${name}\n${line}`)).map(({ line }) => `${name}: ${line}`),
-    )) {
+    );
+    for (const said of unmoved) {
       console.log(
         `${said}: its change exited 0 and reads the same, so another copy comes first on the path it is read from, or the change did nothing`,
       );
     }
-    const postponed = after.flatMap(({ machine: { name }, findings }) =>
-      findings.filter((one) => one.postponed && !tried.has(`${name}\n${one.line}`)),
-    ).length;
-    if (postponed < left.open + left.silent) runtimeProcess.exitCode = 1;
+    const postponed = after.flatMap(({ findings }) => findings.filter((one) => one.postponed)).length;
+    if (failed || unmoved.length > 0 || postponed < left.open + left.silent) runtimeProcess.exitCode = 1;
     else console.log("all of it waits for a live campaign to end, so this is no failure");
     return;
   }

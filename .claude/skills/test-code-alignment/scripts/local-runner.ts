@@ -23,7 +23,7 @@ import { asRecord, isNumber, type JsonObject, keyIfDefined } from "#src/meta/jso
 import { tmpdir } from "#src/meta/os.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { dirname, isAbsolute, isPrivateEnvPath, join, resolve } from "#src/meta/path.ts";
-import { runCaptured } from "#src/meta/subprocess.ts";
+import { killProcessGroupId, runCaptured, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { claimRoot, SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
 import { PER_TEST_WALL_MS, TEST_COMMAND } from "#tools/runtime/test-suite.ts";
 import { boxable, boxVerdict, inBox, memoryKills, shutIn } from "./box.ts";
@@ -87,6 +87,16 @@ export async function mutationScratch(kind: string) {
   return { path, release: () => rm(path, { recursive: true, force: true }) };
 }
 
+// SAFETY: only an orphan that names this disposable copy or its scratch is ended, so nothing of the operator's.
+function endOrphansOf(paths: readonly string[]): void {
+  for (const line of runTextSyncOrThrow(["ps", "-axo", "pid=,ppid=,args="]).split("\n")) {
+    const pid = /^\s*(?<pid>\d+)\s+1\s/u.exec(line)?.groups?.pid;
+    if (pid !== undefined && paths.some((path) => line.includes(path))) {
+      killProcessGroupId(Number(pid), "SIGKILL");
+    }
+  }
+}
+
 export async function runBunTest(
   cwd: string,
   group: SuiteGroup,
@@ -128,6 +138,7 @@ export async function runBunTest(
       boxed === undefined ? parseBunVerdict(ran.exitCode, ran.stderr, paths.length, grouped) : boxed;
     return { said, stderr: ran.stderr };
   } finally {
+    endOrphansOf([`${cwd}/`, runTmp.path]);
     await runTmp.release();
   }
 }

@@ -668,6 +668,7 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
   let runJobs: Job[];
   let reuseCommit: string | undefined;
   let clonesPrefix: string;
+  const baselineCache = args.value("baseline-cache");
   let signal: AbortSignal | undefined;
   let yields: Yields | undefined;
   let stopWatch = () => {};
@@ -682,7 +683,9 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
       stopWatch();
       return args.die(`batch commit mismatch: expected ${reuseCommit}`);
     }
-    clonesPrefix = args.value("clones") ?? join(tmpdir(), `ana-mutate-batch-${String(Bun.nanoseconds())}`);
+    clonesPrefix = resolve(
+      args.value("clones") ?? join(tmpdir(), `ana-mutate-batch-${String(Bun.nanoseconds())}`),
+    );
     runJobs = batch.jobs.map((j) => ({
       file: safeNorm(first, j.file, real),
       out: "",
@@ -719,7 +722,7 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
       deadline,
       clones: clonesPrefix,
       temporaryClones: runtimeProcess.platform === "linux" && args.value("clones") === null,
-      baselineCache: args.value("baseline-cache") ?? undefined,
+      baselineCache: baselineCache === null ? undefined : resolve(baselineCache),
       reuseCommit,
       stream,
       signal,

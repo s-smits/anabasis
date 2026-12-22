@@ -10,7 +10,6 @@ import { runTextOrThrow, runTextSyncOrThrow, sshOptions } from "#src/meta/subpro
 export class Misused extends Error {}
 
 export const RUN_CAP = 2;
-export const MUTATION_RUNS = ".cache/ana-mutate/runs";
 export const RUNNER_SLOTS = ".cache/ana-runner";
 export const NO_VERDICT: ReadonlySet<number> = new Set([255, 75, 69]);
 export const CARRIED: readonly string[] = [

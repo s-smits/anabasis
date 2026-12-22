@@ -40,6 +40,7 @@ interface SessionBase {
   readonly opened?: () => void;
   readonly practiceAdvice?: () => string;
   readonly messaging?: AgentTool;
+  readonly notice?: () => string | null;
   readonly rest?: ((examined: Examined) => Promise<Ask | null>) | undefined;
   readonly resumeWith?: string | undefined;
 }
@@ -255,7 +256,9 @@ async function examining(
         ? `\n\n${COMPACTED_OPENING_CUE}\n\n${mode.compacted?.() ?? mode.opening}`
         : "";
       compacted = false;
-      return `Turn ${String(turns.length - from)} of ${String(current.limits.turns)}; ${minutes} used; ${plural(putsLeft, putsUnit)} left.${opening}`;
+      const notice = current.notice?.() ?? null;
+      const word = notice === null ? "" : `\n\n${notice}`;
+      return `Turn ${String(turns.length - from)} of ${String(current.limits.turns)}; ${minutes} used; ${plural(putsLeft, putsUnit)} left.${word}${opening}`;
     };
     const shell = await examinerShell(runtime?.shell, mode.enters);
     const queueRest = (ended: "finished" | "supplied") => {

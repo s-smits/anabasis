@@ -1494,6 +1494,8 @@ describe("adversarial draft audit", () => {
       const rubricRun = setup([
         writeAnswer({ span: 13, members: [{ area: 3 }] }, "t-1"),
         verifyTask("t-1"),
+        writeAnswer({ span: 13, members: [{ area: 3 }] }, "t-2"),
+        verifyTask("t-2"),
         badDefect(
           {
             kind: "objective-defect",
@@ -1636,32 +1638,41 @@ describe("adversarial draft audit", () => {
     expect(formatDraftFinding(withoutFamily, "arch")).toBe(
       "independent check audit (coverage-defect on t-1 [arch]): annex obligation unchecked",
     );
-    const revSeat = setup([
-      writeAnswer({ span: 99, members: [{ area: 1 }] }, "t-2"),
-      verifyTask("t-2"),
-      reviewCall({ verdict: "sound", findings: [], summary: "missed t-1" }),
-      writeAnswer({ span: 99, members: [{ area: 1 }] }, "t-1"),
-      verifyTask("t-1"),
-      reviewCall({ verdict: "sound", findings: [], summary: "checked both" }),
-    ]);
-    const revChecked = await reviewDraft(
-      revSeat.reader,
-      revSeat.draftCase({
-        tasks: [
-          { taskId: "t-1", family: "beam", publicInput: { load: 5 }, hidden: null },
-          { taskId: "t-2", family: "beam", publicInput: { load: 6 }, hidden: null },
-        ],
-        controls: [
-          { taskId: "t-1", answer: { span: 10, members: [{ area: 1 }] }, refusedBy: null },
-          { taskId: "t-2", answer: { span: 10, members: [{ area: 1 }] }, refusedBy: null },
-        ],
-        priorTargets: ["t-1", "t-2"],
-      }),
-    );
-    expect([revChecked.verdict, refusedIn(revSeat.log, "referee.draft.refused")[0]?.data.why]).toEqual([
-      "sound",
-      "a sound revision verdict must conclusively probe every still-present prior defect task (missing: t-1)",
-    ]);
+    for (const [previous, why] of [
+      [undefined, "a sound verdict must conclusively probe every example (missing: t-1)"],
+      [
+        { contract: CONTRACT, tasks: [TASK], summary: "missed t-1" },
+        "a sound revision verdict must conclusively probe every still-present prior defect task (missing: t-1)",
+      ],
+    ] as const) {
+      const revSeat = setup([
+        writeAnswer({ span: 99, members: [{ area: 1 }] }, "t-2"),
+        verifyTask("t-2"),
+        reviewCall({ verdict: "sound", findings: [], summary: "missed t-1" }),
+        writeAnswer({ span: 99, members: [{ area: 1 }] }, "t-1"),
+        verifyTask("t-1"),
+        reviewCall({ verdict: "sound", findings: [], summary: "checked both" }),
+      ]);
+      const revChecked = await reviewDraft(
+        revSeat.reader,
+        revSeat.draftCase({
+          tasks: [
+            { taskId: "t-1", family: "beam", publicInput: { load: 5 }, hidden: null },
+            { taskId: "t-2", family: "beam", publicInput: { load: 6 }, hidden: null },
+          ],
+          controls: [
+            { taskId: "t-1", answer: { span: 10, members: [{ area: 1 }] }, refusedBy: null },
+            { taskId: "t-2", answer: { span: 10, members: [{ area: 1 }] }, refusedBy: null },
+          ],
+          priorTargets: ["t-1", "t-2"],
+          ...keyIfDefined("previous", previous && { ...previous, checks: revSeat.checks }),
+        }),
+      );
+      expect([revChecked.verdict, refusedIn(revSeat.log, "referee.draft.refused")[0]?.data.why]).toEqual([
+        "sound",
+        why,
+      ]);
+    }
   });
 
   it("folds draft audit history exhaustively across 40 sequences and preserves Pass 1 defects across retryable provider errors", () => {

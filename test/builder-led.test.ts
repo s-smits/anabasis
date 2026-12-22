@@ -1293,9 +1293,10 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
               {
                 wait: async () => {
                   await waitStall.promise;
-                  return FINISH_IDLE;
+                  return ["bash", { command: "true" }];
                 },
               },
+              FINISH_IDLE,
               proposing(9, 200),
               FINISH_IDLE,
               FINISH_IDLE,
@@ -1306,6 +1307,11 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
           wall,
         ),
     });
+    const told = of(stalled.name, "exam.call").filter(
+      ({ text }) => isString(text) && text.includes("waits until this session ends"),
+    );
+    expect(told.map(({ session, tool }) => [session, tool])).toEqual([["x-1", "bash"]]);
+    expect(said(stalled.name, "compare").join("\n")).not.toContain("waits until this session ends");
     const stalledEvents = logOf(stalled.name);
     expect(pendingDecision(stalledEvents)).toBeNull();
     expect(of(stalled.name, REPORTED)).toHaveLength(0);

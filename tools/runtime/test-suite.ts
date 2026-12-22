@@ -319,7 +319,12 @@ function attribute(
   asked: readonly string[],
 ): { rerun: readonly string[] | null; exitCode: number; because: Reason; subject: readonly string[] } {
   if (first.errors > 0) {
-    return { rerun: null, exitCode: first.exitCode ?? 1, because: "unhandled-error", subject: [] };
+    return {
+      rerun: null,
+      exitCode: Math.max(1, first.exitCode ?? 1),
+      because: "unhandled-error",
+      subject: [],
+    };
   }
   if (first.exitCode !== null) {
     return { rerun: null, exitCode: first.exitCode, because: "stands", subject: [] };
@@ -388,7 +393,7 @@ async function main(): Promise<number> {
     if (again.exitCode === null) {
       console.error("idle-wall: error: the rerun was ended by the idle wall named above.");
     }
-    return again.exitCode ?? 1;
+    return attribute(again, []).exitCode;
   } finally {
     endNaming(roots);
     await releaseRoot(temporaryRoot).catch(() => {

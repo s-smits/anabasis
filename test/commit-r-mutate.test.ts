@@ -452,6 +452,10 @@ describe("the mutation oracle", () => {
       ["m.ts:39:> -> >=", { pass: true, fail: null, spawned: false }],
       ["m.ts:91:< -> <=", { pass: false, fail: null, spawned: true }],
     ]);
+    writeFileSync(only, "m.ts:999:moved\n");
+    const none = runScript("run", tree, "m.ts", "--out", out, "--suites", suites, "--only", only);
+    expect(none.exitCode).toBe(2);
+    expect(none.stderr.toString()).toContain("none of the IDs asked for is a mutant of these files");
     const mixed = join(root, "mixed-out.jsonl");
     writeFileSync(
       mixed,

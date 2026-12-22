@@ -170,7 +170,8 @@ describe.concurrent("pre-push", () => {
       "-m",
       "notes",
     );
-    const head = git("commit-tree", withFile(leaked, "c.ts"), "-p", leaked, "-m", "head");
+    const removed = git("commit-tree", `${docs}^{tree}`, "-p", leaked, "-m", "without the notes");
+    const head = git("commit-tree", withFile(removed, "c.ts"), "-p", removed, "-m", "head");
     const result = await push([update(head, docs)]);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("NOTES.md:1: ");

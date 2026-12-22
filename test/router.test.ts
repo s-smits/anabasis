@@ -340,7 +340,7 @@ function makeCase(options: { readonly copySource?: boolean } = {}) {
   const hostHome = (host: string): string => join(homes, host);
   const slot = (host: string, k: number): string =>
     join(homes, host, ".cache/ana-runner", `${MACHINE}-slot-${String(k)}`);
-  const queueOf = (host: string): string => join(tmp, "ana-runner", host);
+  const queueOf = (host: string): string => join(home, ".cache/ana-runner/held", host);
   const connections = (): { host: string; how: string; socket: string; options: string[] }[] =>
     linesOf(log).map((line) => {
       const [host = "", how = "", socket = "", ...flags] = line.split(" ");
@@ -395,7 +395,7 @@ async function routedCase(args: readonly string[], cwd = templateSource) {
   const sb = makeCase();
   const result = await sb.run(args, { ANA_HOSTS: "[]" }, cwd);
   expect(result.status, result.stderr).toBe(0);
-  return { queued: existsSync(join(sb.tmp, "ana-runner", "local")), pinned: sb.pinned, ...lastCall(sb.home) };
+  return { queued: existsSync(sb.queueOf("local")), pinned: sb.pinned, ...lastCall(sb.home) };
 }
 
 describe.concurrent("the router on the command line", () => {
@@ -517,7 +517,7 @@ describe.concurrent("which host runs a task", () => {
         const refused = await sb.run(["test"], { ANA_CHECK_HOST: choice });
         expect(refused.status, choice).toBe(2);
         expect(refused.stderr, choice).toContain(`ANA_CHECK_HOST=${choice} names no host`);
-        expect(refused.stderr, choice).toContain("here, auto, all or one of: m1, zbook");
+        expect(refused.stderr, choice).toContain("here, auto, all, linux or one of: m1, zbook");
         expect(sb.connections()).toEqual([]);
         expect(calls(sb.home)).toEqual([]);
       }),
@@ -590,7 +590,7 @@ describe.concurrent("which host runs a task", () => {
         expect(failed.stderr).toContain("all: 2 files on zbook exited 4");
         writeFileSync(join(sb.hostHome("fake-linux"), "fail"), "69");
         const unread = await sb.run(["test"], { ANA_CHECK_HOST: "all", EVAL_RUNNER });
-        expect(unread.status, unread.stderr).toBe(0);
+        expect(unread.status, unread.stderr).toBe(255);
         expect(unread.stderr).toContain("all: no verdict from zbook on 2 files");
       })(),
       (async () => {
@@ -616,9 +616,38 @@ describe.concurrent("which host runs a task", () => {
           ANA_RUNNER_QUEUE_WAIT: "0",
           EVAL_RUNNER,
         });
-        expect(busy.status).toBe(0);
+        expect(busy.status).toBe(255);
         expect(busy.stderr).toContain("waited 0s for a slot on fake-linux; no task started");
       })(),
+      (async () => {
+        const sb = setUp("idle", 0, "Linux");
+        sb.loaded("fake-peer", 4, 0, "Linux");
+        const env = { ANA_CHECK_HOST: "all", ANA_REMOTE_HOSTS: JSON.stringify([PEER]) };
+        const result = await sb.run(["test"], env);
+        expect(result.status, result.stderr).toBe(0);
+        expect(sb.ran("fake-peer"), result.stderr).toBe(false);
+        expect(new Set(linuxRan(sb)).isSupersetOf(new Set(WALLED))).toBe(true);
+        writeFileSync(join(sb.hostHome("fake-linux"), "old-git"), "");
+        const able = await sb.run(["test"], { ...env, ANA_CHECK_HOST: "linux" });
+        expect(able.status, able.stderr).toBe(0);
+        expect(able.stderr).toContain("skipping zbook (no git replay --ref)");
+        expect(sb.ran("fake-peer")).toBe(true);
+      })(),
+      ...["all", "linux"].map(async (choice) => {
+        const sb = setUp("idle", 2.4, "Linux");
+        sb.loaded("fake-peer", 4, 0, "Linux");
+        const env = { ANA_CHECK_HOST: choice, ANA_REMOTE_HOSTS: JSON.stringify([PEER]), EVAL_RUNNER };
+        const away = await sb.run(["test"], env);
+        expect(away.status, away.stderr).toBe(0);
+        expect([sb.ran("fake-peer"), linuxRan(sb)], choice).toEqual([true, []]);
+        for (const slot of ["slot-1", "slot-2"]) {
+          mkdirSync(join(sb.queueOf("fake-peer"), slot, String(runtimeProcess.pid)), { recursive: true });
+        }
+        const elsewhere = { TMPDIR: sb.home, ANA_TEST_TMPDIR: sb.home, ANA_RUNNER_QUEUE_WAIT: "0" };
+        const taken = await sb.run(["test"], { ...env, ...elsewhere });
+        expect(taken.status, taken.stderr).toBe(choice === "all" ? 255 : 0);
+        expect(calls(sb.hostHome("fake-linux")).length > 0, choice).toBe(choice === "linux");
+      }),
       ...[
         ["an arm holds the lock: pid 1", 0, "Linux"],
         ["idle", 2.4, "Linux"],

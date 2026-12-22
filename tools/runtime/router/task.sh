@@ -173,10 +173,12 @@ while IFS=$'\t' read -r pid cmdline; do
 done < <(stale_run_pids "$marker")
 
 # kill_tree <pid>: `bun run test` -> `bun test` -> workers, so killing the top alone orphans the
-# workers. The whole tree is listed before any of it is killed.
+# workers. The whole tree is frozen before any of it is killed: a parent that sees its child die ends by
+# itself, and whoever waits on the top then ends the watchdog with workers left. The top goes last.
 kill_tree() {
-  local pid
-  for pid in $(ps -Ao pid=,ppid= | awk -v root="$1" '
+  local pids
+  kill -STOP "$1" 2>/dev/null || true
+  pids="$(ps -Ao pid=,ppid= | awk -v root="$1" '
     { parent[$1] = $2; pids[count++] = $1 }
     END {
       seen[root] = 1
@@ -188,9 +190,11 @@ kill_tree() {
       }
       for (pid in seen) if (pid != root) print pid
     }
-  ') "$1"; do
-    kill -9 "$pid" 2>/dev/null || true
-  done
+  ')"
+  # shellcheck disable=SC2086 # one word a process
+  kill -STOP $pids 2>/dev/null || true
+  # shellcheck disable=SC2086
+  kill -9 $pids "$1" 2>/dev/null || true
 }
 
 # The one deadline. The task runs as a child, so a watchdog can end its whole tree after the

@@ -69,6 +69,11 @@ function isSetting(node: ts.NumericLiteral): boolean {
   return ts.isVariableDeclaration(at) && ts.isSourceFile(at.parent.parent.parent);
 }
 
+const isFormLimit = ({ parent }: ts.NumericLiteral): boolean =>
+  ts.isPropertyAssignment(parent) &&
+  ts.isCallExpression(parent.parent.parent) &&
+  /^Type\.\w+$/u.test(parent.parent.parent.expression.getText());
+
 function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, string][] {
   const at = (n: ts.Node) => n.getStart(tree);
   const text = (n: ts.Node) => n.getText(tree);
@@ -90,6 +95,7 @@ function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, str
     ts.isNumericLiteral(node) &&
     !standsForNone(node) &&
     !isSetting(node) &&
+    !isFormLimit(node) &&
     Number.isFinite(Number(node.text.replaceAll("_", "")))
   ) {
     const value = Number(node.text.replaceAll("_", ""));

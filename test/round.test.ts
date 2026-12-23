@@ -938,6 +938,21 @@ describe("a round", () => {
     expect(s.asked).toHaveLength(solves);
   });
 
+  it("does not compare what a session froze that broke off or never ended", () => {
+    const event = (kind: EventKind, data: JsonObject): LogEvent => ({
+      at: "2026-10-09T00:00:00.000Z",
+      kind,
+      data,
+    });
+    const started = event("build.started", { session: "b-1" });
+    const finished = (ended: string) => event("build.finished", { session: "b-1", ended });
+    const said = [[], [started], [started, finished("killed")], [started, finished("done")]].map(
+      (events) => spent(events, "b-1") === null,
+    );
+    expect(said).toEqual([true, false, false, true]);
+    expect(spent([started], "b-2")).toBeNull();
+  });
+
   it("goes on from its log with the tasks and the terms it began with: no second session, only the solves it lacks, and other terms refused under its id", async () => {
     const stopping = (): Table => {
       let left = 10;

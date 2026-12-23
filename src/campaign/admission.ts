@@ -234,11 +234,6 @@ export function refusals(supply: Supply, wanted: Omit<CompareRequest, "builds">)
   ];
 }
 
-const faultNote = (supply: Supply): readonly [boolean, string] => [
-  (supply.faults ?? 0) > 0 && !supply.frozen,
-  `checker audit found ${String(supply.faults)} fault(s) and the exam is not frozen: rejections may be checker bugs (tools/eval/accept.ts)`,
-];
-
 function admitStart(
   log: string,
   start: { readonly id: string; readonly kind: typeof STARTED | "build.started"; readonly own?: () => void },
@@ -285,7 +280,7 @@ export function admitComparison(
       notes: [
         `${String(supply.held)} held-out · ${String(supply.released)} practice · ${String(scored)} ready to score`,
         ...sizeLines(scored, wanted.level),
-        ...holding([[wanted.builds && supply.released === 0, UNRELEASED], faultNote(supply)]),
+        ...holding([[wanted.builds && supply.released === 0, UNRELEASED]]),
         ...(cap !== null && afforded < test
           ? [
               `The $${String(cap.dollars)} cap reserves $${String(cap.reserve)} per solve (${plural(afforded, "solve")} guaranteed${judging > 0 ? ` beside ~$${judging.toFixed(2)} for judging` : ""}) against ${String(test)} scheduled solves${wanted.builds ? " (after the Builder session shares the same cap)" : ""}; the comparison will finish unscorable unless solves bill well below reserve.`,
@@ -327,7 +322,7 @@ export function admitSession(
       ]),
       notes: [
         `${String(supply.released)} released for practice · no comparison follows this session: tools/campaign/checkpoint.ts compares what the campaign's sessions leave`,
-        ...holding([[supply.released === 0, UNRELEASED], faultNote(supply)]),
+        ...holding([[supply.released === 0, UNRELEASED]]),
         ...(cap !== null && afforded !== null && practiceSolves !== undefined && afforded < practiceSolves
           ? [
               `the cap of $${String(cap.dollars)} holds a reserve of $${String(cap.reserve)} for ${String(afforded)} practice solves, and the session's limit is ${String(practiceSolves)}: the Builder is told the fewer, which falls by less than one a solve while solves bill under their reserve`,

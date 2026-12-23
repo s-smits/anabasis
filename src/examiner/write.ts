@@ -60,10 +60,6 @@ import { type CheckRow, firstMessage, type SolveBudget, systemPrompt, wakeMessag
 import { measured, plainWork, reviewsOf, taskHistory } from "./record.ts";
 import { type ExaminerRuntime, fromHome, showPlainWork, syncExamHome } from "./shell.ts";
 
-const OPENING_KINDS: ReadonlySet<EventKind> = new Set(
-  [...CALL_KINDS].filter((kind) => kind !== "solve.call"),
-);
-
 const TASK_CONTENT: ReadonlySet<EventKind> = new Set(["task.proposed", "task.feasible"]);
 
 function readExaminerEvents(log: string, skip: ReadonlySet<EventKind>): LogEvent[] {
@@ -395,7 +391,7 @@ function takeProposed(
 }
 
 function chooseTasks({ log, tasks }: Terms, remove: readonly string[], practice: readonly string[]) {
-  const events = readExaminerEvents(log, OPENING_KINDS);
+  const events = readExaminerEvents(log, CALL_KINDS);
   requireBetweenDraws(events);
   const { held, states } = taskSets(events);
   const [eligible, proposals] = [new Set(held), proposalsOf(events)];
@@ -620,7 +616,7 @@ export function writing(
     readonly home?: string | undefined;
   } = {},
 ) {
-  const before = readExaminerEvents(request.log, OPENING_KINDS);
+  const before = readExaminerEvents(request.log, CALL_KINDS);
   let shown: readonly Task[] = [];
   let plainShown: string | undefined;
   const openedOn = (asked: Terms, events: readonly LogEvent[], wakeAfter?: number) => {
@@ -634,9 +630,9 @@ export function writing(
     });
     syncExamHome(home, tasks, { metrics: history.metrics, reviews, opening, shown });
     shown = tasks;
-    const plain = home === undefined ? null : plainWork(events);
+    const plain = home !== undefined && isWorkspaceContract(asked.contract) ? plainWork(events) : null;
     if (home !== undefined && plain !== null && plain.session !== plainShown) {
-      showPlainWork(home, asked.log, plain, isWorkspaceContract(asked.contract));
+      showPlainWork(home, asked.log, plain);
       plainShown = plain.session;
     }
     return { opening, health: history.health, wake: history.wake ?? history, refused: history.refused };
@@ -661,7 +657,7 @@ export function writing(
     held: [],
     refused: [],
     refreshOpening: () => {
-      const state = openedOn(desk.request, readExaminerEvents(desk.request.log, OPENING_KINDS));
+      const state = openedOn(desk.request, readExaminerEvents(desk.request.log, CALL_KINDS));
       told = state.opening;
       return state.health;
     },
@@ -676,7 +672,7 @@ export function writing(
       ? {}
       : {
           compacted: () => {
-            const events = readExaminerEvents(desk.request.log, OPENING_KINDS);
+            const events = readExaminerEvents(desk.request.log, CALL_KINDS);
             const { opening, wake, refused } = openedOn(desk.request, events, askSince);
             told = opening;
             return [
@@ -708,7 +704,7 @@ export function writing(
     ask: (next: Terms) => {
       desk.pending.clear();
       Object.assign(desk, { request: next, proposed: 0, issued: 0, held: [], refused: [] });
-      const events = readExaminerEvents(next.log, OPENING_KINDS);
+      const events = readExaminerEvents(next.log, CALL_KINDS);
       desk.tried.clear();
       const since = eventsOf(events, "exam.started").at(-1)?.index ?? -1;
       askSince = since;

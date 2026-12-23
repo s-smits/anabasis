@@ -356,7 +356,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
     ]);
     expect(readdirSync(keep).toSorted()).toEqual(["metrics.json", "opening.md", "reviews.json", "tasks"]);
     const metrics = parseJsonAs<{ tasks: JsonObject[] }>(readFileSync(join(keep, "metrics.json"), "utf8"));
-    expect(metrics.tasks[0]?.referenceTrace).toEqual({ valid: false, turns: 2, tools: { bash: 1 } });
+    expect(metrics.tasks[0]?.referenceTrace).toEqual({ valid: false, turns: 2 });
   });
 
   it("keeps an ask's home at its rest, before the conversation it rests in ends", async () => {

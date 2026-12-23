@@ -482,6 +482,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     const probe = [
       "test -s shared/contract.json && ls shared/practice/*.json >/dev/null && echo shared",
       "ls harnesses/candidate/agent harnesses/reference/agent >/dev/null 2>&1 && echo built",
+      "cat harnesses/candidate/.toolchain/bin/probe 2>/dev/null",
       `echo "kept $(ls "${states}" 2>/dev/null | wc -l | tr -d ' ')"`,
       `cat "${log}" >/dev/null 2>&1 && echo leak-log`,
       "(echo changed >shared/contract.json) 2>/dev/null && echo leak-shared",
@@ -502,7 +503,10 @@ describe.concurrent("live Builder and Examiner coordination", () => {
         },
       })),
     );
+    const program =
+      'cd "$HOME/harness" && mkdir -p .toolchain/bin && printf "#!/bin/sh\\necho kept-program\\n" >.toolchain/bin/probe && chmod +x .toolchain/bin/probe';
     const base = builderScript(winning(GRADED_MANY), [
+      ["bash", { command: program }],
       CHANGE_GUIDE,
       ["compare", {}],
       ["compare", {}],
@@ -555,7 +559,8 @@ describe.concurrent("live Builder and Examiner coordination", () => {
       expect(text).toContain("shared");
       const forBuilder = textOf(reader).endsWith("builder");
       expect(textOf(text).includes("built")).toBe(forBuilder);
-      expect(Number(/kept (\d+)/u.exec(textOf(text))?.[1])).toBeLessThanOrEqual(forBuilder ? 2 : 0);
+      expect(textOf(text).includes("kept-program")).toBe(forBuilder);
+      expect(Number(/kept (\d+)/u.exec(textOf(text))?.[1])).toBeLessThanOrEqual(forBuilder ? 4 : 0);
       expect(text).not.toContain("leak");
     }
     const order = [

@@ -1,7 +1,6 @@
 import {
   effectiveRulings,
   isExcludedRejection,
-  limitsIn,
   practiceRan,
   rejected,
   type Solve,
@@ -188,15 +187,15 @@ export function measuredText(verdicts: Verdicts, solve: string, against: Against
 export function usedText(solve: Solve | undefined): string {
   if (solve?.end == null) return "";
   const { start, end } = solve;
-  const limits = limitsIn(start.limits);
-  if (!isNumber(end.seconds) || !isNumber(end.turns) || limits === null) return "";
-  const given = limits.modelTurns === undefined ? "" : ` of ${String(limits.modelTurns)}`;
+  const { wallSeconds, modelTurns } = asRecord(start.limits) ?? {};
+  if (!isNumber(end.seconds) || !isNumber(end.turns) || !isNumber(wallSeconds)) return "";
+  const given = isNumber(modelTurns) ? ` of ${String(modelTurns)}` : "";
   const tokens = asRecord(end.tokens);
   const counted =
     tokens === null
       ? ""
       : `, and read ${String(numberOf(tokens.input) + numberOf(tokens.cacheRead) + numberOf(tokens.cacheWrite))} tokens and wrote ${String(numberOf(tokens.output))}`;
-  return ` It took ${clockText(end.seconds)} of ${clockText(limits.wallSeconds)} and ${plural(end.turns, "model turn")}${given}${counted}.`;
+  return ` It took ${clockText(end.seconds)} of ${clockText(wallSeconds)} and ${plural(end.turns, "model turn")}${given}${counted}.`;
 }
 
 function callsText(calls: readonly Call[], programs: readonly string[]): string {

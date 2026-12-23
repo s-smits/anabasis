@@ -1,4 +1,4 @@
-import { settingId } from "../src/kernel/solves.ts";
+import { recordCondition, settingId } from "../src/kernel/solves.ts";
 import { afterAll, beforeEach, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 import { hold, release } from "../src/meta/subprocess.ts";
 import { append, read } from "../src/kernel/log.ts";
@@ -28,7 +28,6 @@ import { JUDGE_PAIR_PRIOR_DOLLARS, refusals, Refused, stopRule } from "../src/ca
 import {
   codeOf,
   FOLLOWED,
-  LIMITS,
   openCampaign,
   resolveCheckpoint,
   settingAsked,
@@ -52,6 +51,7 @@ import { scoredSet } from "../src/campaign/round.ts";
 import { contractHash, publicContractHash } from "../src/kernel/contract.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { condition as testCondition } from "./helpers/examiner-seat.ts";
+import { conditionOf } from "./helpers/logged-round.ts";
 import { sessionCommand } from "../tools/campaign/session.ts";
 
 const REPO = resolve(import.meta.dir, "..");
@@ -606,9 +606,8 @@ describe("a campaign", () => {
 
   it("refuses a paid command's first record of another setting as it opens the campaign, and no rehearsal's", async () => {
     const campaign = await openCampaign({ ...ARGS, name: UNRECORDED });
-    const condition = { side: "test", model: SERVED, effort: "high", limits: { ...LIMITS, modelTurns: 15 } };
-    append(campaign.log, "condition.recorded", { id: "c-1", condition });
-    append(campaign.log, "solve.started", { condition: "c-1" });
+    const condition = recordCondition(campaign.log, conditionOf("v-1", "h-1", { modelTurns: 15 }));
+    append(campaign.log, "solve.started", { solve: "s-1", condition });
     const before = read(campaign.log).length;
     const flags = ["--name", UNRECORDED, "--cap", "100", "--reviewer", SERVED];
     const refusal = await sessionCommand([...flags, "--session", "u-1", "--builder", SERVED]).catch(

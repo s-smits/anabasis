@@ -208,8 +208,11 @@ describe("the log", () => {
 
     const partialOnly = fresh();
     writeFileSync(partialOnly, '{"inFlight":true');
+    const { ino } = lstatSync(partialOnly);
     expect(truncatePartial(partialOnly)).toBe(0);
     expect(readFileSync(partialOnly, "utf8")).toBe("");
+    expect(lstatSync(partialOnly).ino).toBe(ino);
+    expect(() => truncatePartial(`${partialOnly}.absent`)).toThrow();
 
     const wholePath = fresh();
     append(wholePath, "verdict", { pass: true });
@@ -292,6 +295,14 @@ describe("the log", () => {
     expect(countLogLines(path)).toBe(6);
     expect(countLogLines(`${path}.absent`)).toBe(0);
     expect(readLog(path, null).events[4]?.data).toEqual({ tool: "bash" });
+
+    for (const kind of ["verdict", "task.feasible"] as const)
+      expect(readCompact(path, (one) => one !== kind).map((event) => event.kind)).toEqual([kind]);
+
+    const edge = fresh();
+    const frame = '{"at":"2026-12-20T00:00:00.000Z","kind":"verdict","data":{"pad":""}}';
+    writeFileSync(edge, `${frame.replace('""', `"${"x".repeat(1_048_576 - frame.length)}"`)}\n`);
+    expect([lstatSync(edge).size, readCompact(edge, null).length]).toEqual([1_048_577, 1]);
 
     const compactAll = readCompact(path, null);
     expect(compactAll).toHaveLength(6);

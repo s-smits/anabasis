@@ -270,6 +270,9 @@ describe("submit", () => {
     expect(result.terminate).toBe(false);
     expect(result.text).toContain("larger");
     expect(s.desk.submitted).toBeUndefined();
+    const [name, size] = kind === "file" ? ["large.bin", 16] : ["second.bin", 8];
+    writeFileSync(join(folder, name), Buffer.alloc(size * 1024 * 1024));
+    expect((await s.submit()).terminate).toBe(true);
   });
 
   it("accepts exactly 64 files and refuses a 65th even when every file is empty", async () => {
@@ -323,9 +326,26 @@ describe("submit", () => {
       expect(result.text).toMatch(reason);
       expect(desk.submitted).toBeUndefined();
     }
-    answer('{"span": 4}');
+    answer('{"span": 4}'.padEnd(1024 * 1024));
     expect((await submit()).terminate).toBe(true);
     expect(desk.submitted).toEqual({ span: 4 });
+  });
+
+  it("shows a long result as its first and last lines, within what an agent may see", async () => {
+    const said = Array.from({ length: 3000 }, (_, at) => `line ${String(at)}`);
+    const long = tool({
+      name: "long",
+      description: "Long output.",
+      parameters: submitTool(openDesk(), CONTRACT).parameters,
+      execute: async () => text(said.join("\n")),
+    });
+    const api: Pick<ToolExecutionApi, "callId"> = { callId: "call" };
+    // SAFETY: a result without a place to spill reads nothing from the execution API.
+    const [part] = (await long.execute({}, api as ToolExecutionApi, BACKGROUND_CONTEXT)).output ?? [];
+    const lines = part?.type === "text" ? part.text.split("\n") : [];
+    expect([lines[0], lines.at(-1)]).toEqual([said[0], said.at(-1)]);
+    expect(lines.length).toBeGreaterThan(1990);
+    expect(lines.length).toBeLessThanOrEqual(2000);
   });
 
   it("reads literal shell metacharacters safely without invoking a shell", async () => {

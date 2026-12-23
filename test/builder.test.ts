@@ -26,6 +26,7 @@ import {
   exactPracticeSummary,
   HOME_TOOL_TREE,
   lastPractice,
+  readSolveCalls,
   snapshot,
 } from "../src/builder/store.ts";
 import { MODE_PROMPTS, sandboxNotice } from "../src/builder/prompt.ts";
@@ -1218,6 +1219,8 @@ describe.concurrent("a Builder session", () => {
     append(log, "harness.reverted", { harness: reference, from: "A" });
     expect(run("restored", reference)).toBe("B");
     expect(run("unfinished", "C", false)).toBe("B");
+    for (const solve of ["next", "candidate"]) append(log, "solve.call", { solve, tool: "bash" });
+    expect([...readSolveCalls(log, ["next"]).keys()]).toEqual(["next"]);
     expect(listed("A", reference)).toContain(
       "Working candidate A (former reference): passed 1 of 1. Solves: candidate.",
     );
@@ -1229,6 +1232,16 @@ describe.concurrent("a Builder session", () => {
     expect(listed("C", reference)).toContain(
       "Previous candidate A (former reference): passed 2 of 2. Solves: candidate, candidate-again.",
     );
+    const keptBy = (by: string, harness: string) => {
+      append(log, "build.checkpoint", { session: by, harness });
+      return lastPractice(s.events(), id).kept;
+    };
+    expect([keptBy("another", "A"), keptBy(id, "Z")]).toEqual([false, true]);
+    run("later", "D");
+    expect(lastPractice(s.events(), id).kept).toBe(false);
+    expect(keptBy(id, "D")).toBe(true);
+    run("later-again", "D");
+    expect(lastPractice(s.events(), id).kept).toBe(true);
   });
 
   it.each(["probe", "failed solve", "restart", "damaged snapshot"] as const)(

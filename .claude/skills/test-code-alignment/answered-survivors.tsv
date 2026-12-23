@@ -43,7 +43,6 @@ src/audit/draft-audit.ts	< -> <=	: (eventsOf(events, "exam.started").findLast(({
 src/builder/store.ts	3 -> 4	const issues = await pooled(targets, 3, async (target): Promise<string | null> => {	unit-only	How many programs start at once is a pace. Each is judged alone, so the report is the same.
 src/builder/store.ts	15 -> 30	{ timeout: 15, envScript: false, signal },	unit-only	How long env.sh may take is a bound. A test of its exact length would wait it out.
 src/kernel/log.ts	0 -> 1	Buffer.concat([0, end >>> 1, end - Math.min(end, FP_BYTES)].map((from) => sliceAt(fd, from, FP_BYTES)));	equivalent	Every line of a log opens with a brace, so its first byte never differs.
-src/kernel/log.ts	false -> true	const { events, offset } = collect([0, 0], false);	equivalent	Freezing an uncached read changes no value a reader sees, it only costs time.
 src/tools/answer.ts	1 -> 2	const raw = await readStart(env, ANSWER_FILE, ANSWER_MAX_BYTES + 1, undefined, context);	equivalent	One byte over the limit is refused, and so are two.
 src/kernel/log.ts	< -> <=	return n < want;	equivalent	The wanted line is found, so reading on changes nothing but the time it takes.
 src/kernel/compare.ts	>= -> >	if (sumOf(plusTotalChances(sizes, mid / 100).subarray(threshold)) >= DETECTION_CHANCE) hi = mid;	equivalent	No chance on this grid equals the wanted one to its last bit.

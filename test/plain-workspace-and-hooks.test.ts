@@ -199,6 +199,9 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       expect(() => contractHash({ ...contract, answerFormat: {} })).toThrow(
         "answer format is not a JSON Schema",
       );
+      expect(() => contractHash({ ...contract, rules: [...contract.rules, ...contract.rules] })).toThrow(
+        "twice",
+      );
       const files = (text: string) => ({ files: [{ path: "INSTRUCTION.md", text }] });
       const rows: readonly [JsonValue, boolean][] = [
         [firstTask.publicInput, true],

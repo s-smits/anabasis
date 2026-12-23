@@ -156,6 +156,7 @@ describe("the offline file extractor", () => {
     const bad = extract(plain("bad.ipynb", "{not json"));
     expect(bad.fault).toContain("could not read bad.ipynb");
     expect(bad.text).toBe("{not json");
+    expect(extract(plain("empty.ipynb", "{}")).fault).toContain("a notebook without cells");
     expect(
       extract({ path: "chart.png", base64: Buffer.from([0x89, 0x50]).toString("base64") }),
     ).toMatchObject({ kind: "binary", text: "", fault: null });

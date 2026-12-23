@@ -18,7 +18,6 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import {
-  capturedFiles,
   DELIVERABLES,
   fileRowBytes,
   keepAnswerFiles,
@@ -167,10 +166,10 @@ describe("submit", () => {
     expect(s.desk.submitted).toEqual({ span: 5 });
   });
   it("refuses paths leaving the folder even in a malformed capture or manifest", () => {
-    expect(capturedFiles([{ path: "a".repeat(255), base64: "eA==" }])).toHaveLength(1);
+    expect(textFiles([{ path: "a".repeat(255), base64: "eA==" }])).toHaveLength(1);
     const full = (bytes: number) => [{ path: "full.bin", base64: Buffer.alloc(bytes).toString("base64") }];
-    expect(capturedFiles(full(DELIVERABLES.bytes))).toHaveLength(1);
-    expect(() => capturedFiles(full(DELIVERABLES.bytes + 1))).toThrow(/bounds/u);
+    expect(textFiles(full(DELIVERABLES.bytes))).toHaveLength(1);
+    expect(() => textFiles(full(DELIVERABLES.bytes + 1))).toThrow(/bounds/u);
     for (const path of [
       "../answer.json",
       "/answer.json",
@@ -181,7 +180,7 @@ describe("submit", () => {
       "a/./b",
       "a".repeat(256),
     ]) {
-      expect(() => capturedFiles([{ path, base64: "eA==" }])).toThrow();
+      expect(() => textFiles([{ path, base64: "eA==" }])).toThrow();
       expect(() => manifestOf([{ path, bytes: 1, sha256: "a".repeat(64) }])).toThrow();
     }
     expect(() => textFiles([{ path: "bad.bin", base64: "not-valid-base64!" }])).toThrow(
@@ -199,24 +198,24 @@ describe("submit", () => {
       ["[Content_Types].xml", "\u00EF\u00BB\u00BF<Types/>", false],
       ["xl/media/image1.png", "\u0089PNG\r\n", false],
     ]);
-    const [file] = capturedFiles([{ path: "report.xlsx", base64: book.toString("base64") }]);
+    const [file] = textFiles([{ path: "report.xlsx", base64: book.toString("base64") }]);
     expect(file?.text).toBeUndefined();
     expect(file?.entries).toEqual([
       { path: "xl/worksheets/sheet1.xml", text: sheet },
       { path: "[Content_Types].xml", text: "\uFEFF<Types/>" },
     ]);
     const cut = book.subarray(0, -30).toString("base64");
-    expect(capturedFiles([{ path: "cut.xlsx", base64: cut }])[0]?.entries).toBeUndefined();
+    expect(textFiles([{ path: "cut.xlsx", base64: cut }])[0]?.entries).toBeUndefined();
     const csv = Buffer.from("a,b").toString("base64");
-    expect(capturedFiles([{ path: "a.csv", base64: csv }])[0]?.entries).toBeUndefined();
-    const streamed = capturedFiles([{ path: "book.xlsx", base64: PYTHON_ZIP }])[0]?.entries;
+    expect(textFiles([{ path: "a.csv", base64: csv }])[0]?.entries).toBeUndefined();
+    const streamed = textFiles([{ path: "book.xlsx", base64: PYTHON_ZIP }])[0]?.entries;
     expect(streamed?.map(({ path }) => path)).toEqual(["xl/worksheets/sheet1.xml", "xl/empty.xml"]);
     expect(streamed?.[0]?.text).toContain("<f>SUM(A1:A9)</f><v>12.5</v>");
   });
 
   it("bounds what a set of archives inflates to, and gives a file past it none of its members", () => {
     const half = zipOf([["a.xml", "\0".repeat(9 * 1024 * 1024), true]]).toString("base64");
-    const [first, second] = capturedFiles([
+    const [first, second] = textFiles([
       { path: "one.xlsx", base64: half },
       { path: "two.xlsx", base64: half },
     ]);
@@ -226,14 +225,12 @@ describe("submit", () => {
       ["a.xml", "1", false],
       ["a.xml", "2", false],
     ]).toString("base64");
-    expect(capturedFiles([{ path: "twice.xlsx", base64: twice }])[0]?.entries).toBeUndefined();
+    expect(textFiles([{ path: "twice.xlsx", base64: twice }])[0]?.entries).toBeUndefined();
     const bomb = zipOf([
       ["small.xml", "<a/>", true],
       ["bomb.xml", "\0".repeat(16 * 1024 * 1024 + 1), true],
     ]);
-    expect(
-      capturedFiles([{ path: "bomb.xlsx", base64: bomb.toString("base64") }])[0]?.entries,
-    ).toBeUndefined();
+    expect(textFiles([{ path: "bomb.xlsx", base64: bomb.toString("base64") }])[0]?.entries).toBeUndefined();
   });
 
   it("gives a control's archive members to a check as a solver's would be", () => {

@@ -400,6 +400,20 @@ describe("verify_dir workspace probes", () => {
       expect(asRecord(deck)?.unlisted).toBe(count - length);
       if (expectedShown !== null) expect(length).toBe(expectedShown);
     }
+    const one = [{ path: "a.xml", text: "<a/>" }];
+    expect(
+      shownFiles(
+        "unread.jsonl",
+        [],
+        [
+          { path: "a.md", base64: "", text: "words" },
+          { path: "a.xlsx", base64: "", entries: one },
+        ],
+      ),
+    ).toEqual([
+      { path: "a.md", text: "words" },
+      { path: "a.xlsx", entries: one, unlisted: 0 },
+    ]);
   });
 });
 

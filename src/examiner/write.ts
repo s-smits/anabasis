@@ -516,7 +516,7 @@ function updateTaskset(desk: Desk): AgentTool {
   const extensions = desk.request.admitChecker !== undefined;
   const selector = Type.Union([Type.String({ minLength: 1 }), CHECKER_EXTENSION]);
   const hint = extensions
-    ? " Optional checker selects an admitted digest for the batch or supplies an evaluator in the original language with audit-only examples and controls. The frozen rules and tools apply. New code needs acceptance, one plain solve of each example and an audit."
+    ? " Optional checker selects an admitted digest for the batch or supplies a Python evaluator with audit-only examples and controls. The frozen rules and tools apply. New code needs acceptance, one plain solve of each example and an audit."
     : "";
   const ids = Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1, uniqueItems: true }));
   return tool(

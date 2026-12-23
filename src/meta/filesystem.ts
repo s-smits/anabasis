@@ -1,4 +1,4 @@
-import { dlopen, FFIType, ptr } from "bun:ffi";
+import { dlopen, FFIType } from "bun:ffi";
 import {
   closeSync,
   constants,
@@ -90,37 +90,10 @@ export function withFileLock<T>(lockPath: string, fn: () => T): T {
   }
 }
 
-let darwinClone: ((source: string, destination: string) => boolean) | undefined;
-
-function clonedAtOnce(source: string, destination: string): boolean {
-  if (runtimeProcess.platform !== "darwin") return false;
-  darwinClone ??= (() => {
-    const { clonefile } = dlopen("/usr/lib/libSystem.B.dylib", {
-      clonefile: { args: [FFIType.cstring, FFIType.cstring, FFIType.u32], returns: FFIType.i32 },
-    }).symbols;
-    return (from: string, to: string) =>
-      clonefile(ptr(Buffer.from(`${from}\0`)), ptr(Buffer.from(`${to}\0`)), 0) === 0;
-  })();
-  return darwinClone(source, destination);
-}
-
 export const copyTree = (from: string, to: string, wanted?: (path: string) => boolean): void =>
   cpSync(from, to, { recursive: true, verbatimSymlinks: true, ...keyIfDefined("filter", wanted) });
 
-export function cloneDirectory(source: string, destination: string, clone = clonedAtOnce): void {
-  if (lstatSync(destination, { throwIfNoEntry: false }) !== undefined)
-    throw new Error(`Cannot clone the toolchain: ${destination} already exists.`);
-  if (clone(source, destination)) return;
-  const parent = dirname(destination);
-  mkdirSync(parent, { recursive: true });
-  const staged = join(parent, `.clone-${String(runtimeProcess.pid)}-${crypto.randomUUID().slice(0, 8)}`);
-  try {
-    copyTree(source, staged);
-    renameSync(staged, destination);
-  } finally {
-    rmSync(staged, { recursive: true, force: true });
-  }
-}
+const LOCK_POLL_MS = 40;
 
 export async function withAsyncFileLock<T>(
   lockPath: string,
@@ -134,7 +107,7 @@ export async function withAsyncFileLock<T>(
       if (signal?.aborted === true) throw new Error("aborted while waiting for file lock");
       if (Date.now() >= deadlineMs) throw new Error("timed out waiting for file lock");
       if (flockFn()(fd, LOCK_EX | LOCK_NB) === 0) return await fn();
-      await Bun.sleep(40);
+      await Bun.sleep(LOCK_POLL_MS);
     }
   } finally {
     closeSync(fd);
@@ -215,8 +188,7 @@ function symlinkEscapesRoot(absRoot: string, full: string): boolean {
 function hasBadSymlink(dir: string, allowContained: boolean): boolean {
   const root = lstatSync(dir, { throwIfNoEntry: false });
   if (root === undefined) return false;
-  if (root.isSymbolicLink()) return true;
-  if (!root.isDirectory()) return allowContained;
+  if (!root.isDirectory()) return allowContained || root.isSymbolicLink();
   const absRoot = realpathSync(dir);
   const walk = (cur: string): boolean =>
     readdirSync(cur, { withFileTypes: true }).some((entry) => {

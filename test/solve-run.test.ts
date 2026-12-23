@@ -201,6 +201,14 @@ function virtualClock() {
 
 const virtual = virtualClock();
 
+const quick = seatTool({
+  name: "quick",
+  description: "Answer at once.",
+  parameters: Type.Object({}),
+  execute: async () => toolText("done"),
+});
+const glance = fauxAssistantMessage(fauxToolCall("quick", {}), toolUse);
+
 async function atWall(responses: FauxResponseStep[], tools: AgentTool[] = []) {
   const deadline = startDeadline(30 * 60, virtual.clock);
   try {
@@ -220,7 +228,7 @@ async function atWall(responses: FauxResponseStep[], tools: AgentTool[] = []) {
       effort: request.effort,
       system: "A solver.",
       opening: "Begin.",
-      tools: tools.map((entry) => timed(entry, used)),
+      tools: [quick, ...tools].map((entry) => timed(entry, used)),
       trace: { log: request.log, of: "solve" },
       turns,
       stops: [deadline.signal],
@@ -251,7 +259,10 @@ describe.concurrent("a solve's wall activity", () => {
         return toolText("finished");
       },
     });
-    const result = await atWall([fauxAssistantMessage(fauxToolCall("working", {}), toolUse)], [working]);
+    const result = await atWall(
+      [glance, fauxAssistantMessage(fauxToolCall("working", {}), toolUse)],
+      [working],
+    );
     expect(result.ending).toEqual({ outcome: "fail", kind: "wall-ended" });
   });
 
@@ -284,6 +295,7 @@ describe.concurrent("a solve's wall activity", () => {
 
   it("reads a model producing no completed turn through the whole silence as the provider's non-result", async () => {
     const result = await atWall([
+      glance,
       () => {
         virtual.advance(30 * 60_000);
         return providerStop("", "aborted at the wall");
@@ -292,7 +304,7 @@ describe.concurrent("a solve's wall activity", () => {
     expect(result.ending).toMatchObject({ outcome: "non-result", kind: "provider" });
     expect("reason" in result.ending && /\d+/u.exec(result.ending.reason)?.[0]).toBe("30");
     const turns = result.events.filter(({ kind }) => kind === "solve.turn");
-    expect(turns.map(({ data }) => data.stopReason)).toEqual(["error"]);
+    expect(turns.map(({ data }) => data.stopReason)).toEqual(["toolUse", "error"]);
   });
 });
 

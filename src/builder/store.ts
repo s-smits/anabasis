@@ -563,15 +563,11 @@ export function exactPracticeSummary(
     if (candidate === undefined) continue;
     tasks += 1;
     solves += candidate.solves.length;
-    if (
-      compare &&
-      candidate.solves.length >= 2 &&
-      faulty?.has(task) !== true &&
-      (byHarness.get(referenceDigest)?.solves.length ?? 0) >= 2
-    )
-      replicated += 1;
+    const reference = compare ? byHarness.get(referenceDigest) : undefined;
+    const repeated = [candidate, reference].every((side) => side !== undefined && side.solves.length >= 2);
+    if (repeated && faulty?.has(task) !== true) replicated += 1;
   }
-  if (solves + excluded === 0) return "0 practice solves on these exact bytes";
+  if (solves === 0 && excluded === 0) return "0 practice solves on these exact bytes";
   const parts = [
     `${plural(solves, "practice solve")} across ${plural(tasks, "task")}`,
     ...(compare ? [`${plural(replicated, "replicated pair")} vs reference`] : []),
@@ -583,6 +579,7 @@ export function exactPracticeSummary(
 const BIN_SMOKE_ERR_RE =
   /(?:ModuleNotFoundError|ImportError|SyntaxError|syntax error|Cannot find (?:module|package)|command not found|bad interpreter|No solution found|Failed to (?:fetch|download))/u;
 const [BIN_SMOKE_CAP, BIN_SMOKE_TIMEOUT] = [12, 5];
+const CANNOT_START: ReadonlySet<number> = new Set([126, 127]);
 
 async function checkBinSmoke(
   sandbox: CommandSandbox,
@@ -619,7 +616,7 @@ async function checkBinSmoke(
       const lines = output.split("\n").map((each) => each.trim());
       const line = lines.find((each) => BIN_SMOKE_ERR_RE.test(each));
       if (line !== undefined) return `${target.label}: ${line.slice(0, 140)}`;
-      if (exitCode !== 126 && exitCode !== 127) return null;
+      if (exitCode === null || !CANNOT_START.has(exitCode)) return null;
       return `${target.label}: ${(lines.findLast(Boolean) ?? `exit ${String(exitCode)}`).slice(0, 140)}`;
     } catch (error) {
       const said = errorMessage(error).replace(/^timeout:(\d+)$/u, `timed out after $1s on ${target.arg}`);

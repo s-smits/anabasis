@@ -255,26 +255,24 @@ describe("runCaptured", () => {
     expect(halves.stdout).toBe("é");
   });
 
-  it("reads lines however their bytes arrive, and keeps an unended last line only where asked", async () => {
+  it("reads lines however their bytes arrive, and keeps an unended last line", async () => {
     const wait = { ms: null, signal: null, onAbort: "aborted", onTimeout: "late" };
     const bytes = new TextEncoder().encode("é1\n\nzwei\nrest");
-    for (const flushTail of [true, false]) {
-      for (let size = 1; size <= bytes.length; size++) {
-        const pieces = Array.from({ length: Math.ceil(bytes.length / size) }, (_, at) =>
-          bytes.slice(at * size, (at + 1) * size),
-        );
-        const reader = createLineReader(
-          new Response(new Blob(pieces).stream()).body ?? new ReadableStream(),
-          { maxBytes: bytes.length, overflow: "too long", flushTail },
-        );
-        const lines: (string | null)[] = [];
-        do lines.push(await reader.nextLine(wait));
-        while (lines.at(-1) !== null);
-        expect(lines).toEqual(["é1", "", "zwei", ...(flushTail ? ["rest"] : []), null]);
-      }
+    for (let size = 1; size <= bytes.length; size++) {
+      const pieces = Array.from({ length: Math.ceil(bytes.length / size) }, (_, at) =>
+        bytes.slice(at * size, (at + 1) * size),
+      );
+      const reader = createLineReader(new Response(new Blob(pieces).stream()).body ?? new ReadableStream(), {
+        maxBytes: bytes.length,
+        overflow: "too long",
+      });
+      const lines: (string | null)[] = [];
+      do lines.push(await reader.nextLine(wait));
+      while (lines.at(-1) !== null);
+      expect(lines).toEqual(["é1", "", "zwei", "rest", null]);
     }
     const reading = (text: string, maxBytes: number) =>
-      createLineReader(new Blob([text]).stream(), { maxBytes, overflow: "too long", flushTail: true });
+      createLineReader(new Blob([text]).stream(), { maxBytes, overflow: "too long" });
     expect(await reading("four", 4).nextLine(wait)).toBe("four");
     await expect(reading("fives", 4).nextLine(wait)).rejects.toThrow("too long");
     expect(await reading("four", 4).nextLine({ ...wait, signal: AbortSignal.abort() })).toBeNull();

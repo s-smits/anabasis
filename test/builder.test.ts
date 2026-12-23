@@ -3159,7 +3159,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         call("check_harness", {}),
         call("bash", { command: "ana-tool greet --help && ana-tool greet" }),
         call("bash", {
-          command: String.raw`cp harness/.toolchain/env.sh env-save && printf 'export SOURCED=1\necho one\necho no library\nfalse\n' >> harness/.toolchain/env.sh && mv harness/.toolchain/bin/greet greet-save && printf '#!/bin/sh\n[ "$1$SOURCED" = "{}" ] && [ ! -e harness ] || exit 1\nexec ./missing-tool\n' > harness/.toolchain/bin/greet && chmod +x harness/.toolchain/bin/greet`,
+          command: String.raw`cp harness/.toolchain/env.sh env-save && printf 'echo one\necho no library$SOURCED\nexport SOURCED=1\nfalse\n' >> harness/.toolchain/env.sh && mv harness/.toolchain/bin/greet greet-save && printf '#!/bin/sh\n[ "$1$SOURCED" = "{}" ] && [ ! -e harness ] || exit 1\nexec ./missing-tool\n' > harness/.toolchain/bin/greet && chmod +x harness/.toolchain/bin/greet`,
         }),
         call("check_harness", {}),
         call("bash", {
@@ -3244,7 +3244,9 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
           "offline-fetch",
           String.raw`#!/bin/sh\ntest "$UV_OFFLINE" = 1 && test -d "$UV_CACHE_DIR" && echo "error: No solution found when resolving --with dependencies" >&2 && exit 1\nuv run --with pandas python3 -c "print(1)"\n`,
         ),
-        install("silent-127", String.raw`#!/bin/sh\nexit 127\n`),
+        call("bash", {
+          command: String.raw`cd harness/.toolchain/bin && for n in 126 127; do printf "#!/bin/sh\nexit $n\n" > silent-$n && chmod +x silent-$n; done`,
+        }),
         call("bash", {
           command:
             'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py" && printf \'import base64\\n# DataFrame regression python3\\n\' > "$HOME/harness/.toolchain/lib/clean_mod.py" && printf \'#!/opt/homebrew/bin/python3\\n\' > "$HOME/harness/.toolchain/bin/plain" && ln -s nowhere "$HOME/harness/.toolchain/lib/gone.py" && printf \'Follow R1 and emit cohortSummary.\\n\' >> "$HOME/harness/agent/BUILT_AGENTS.md" && printf \'{"presets":["bash"],"tools":[{"name":"run","description":"Run helper.","parameters":{"mode":{"type":"string","description":"Mode","choices":["fast"]}}}]}\' > "$HOME/harness/agent/tools-spec.json"',
@@ -3333,7 +3335,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       "Docs: unused-guide.md, used-guide.md.\n",
       "Practice use: no practice on this version.\n",
       "Startup check (clean PYTHONPATH): bin/bad-import: ModuleNotFoundError: No module named 'no_such_dep_xyz'; bin/bad-interp:",
-      "bin/offline-fetch: error: No solution found when resolving --with dependencies; bin/silent-127: exit 127.",
+      "bin/offline-fetch: error: No solution found when resolving --with dependencies; bin/silent-126: exit 126; bin/silent-127: exit 127.",
       "Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (bin/late, lib/helper.py): exported harnesses run without this exam's schema.",
       "Practice and comparisons refuse unvendored package fetchers (bin/offline-fetch):",
       "Practice and comparisons refuse unknown parameter keys in agent/tools-spec.json (run.mode: choices): use type, description, optional, or enum.",

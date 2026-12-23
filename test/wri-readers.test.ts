@@ -3162,6 +3162,10 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       const wriRead = spawn("tools/wri/wri.ts", "read", "--log", examLogPath);
       expect(wriRead.exitCode).toBe(0);
       expect(wriRead.stdout.toString()).toContain("A. campaign and log");
+      const drafts = ["--siblings", "--public"].map((flag) =>
+        spawn("tools/wri/drafted.ts", examLogPath, flag),
+      );
+      expect(drafts.map(({ exitCode }) => exitCode)).toEqual([0, 2]);
       const rejOut = spawn("tools/wri/rejections.ts", examLogPath, "--solve", "s-grade");
       expect(rejOut.exitCode).toBe(0);
       expect(rejOut.stdout.toString()).toContain("probe 1 (cited):");

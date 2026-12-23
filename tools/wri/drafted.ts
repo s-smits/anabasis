@@ -1,3 +1,4 @@
+import { runCommand } from "#skills/main/cli.ts";
 import { DRAFT_NOTES_HEADING, draftOf, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
 import { type Draft, draftFaults } from "#src/examiner/draft.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
@@ -27,7 +28,6 @@ import {
   typeName,
 } from "#src/meta/json-shape.ts";
 import { join, sep } from "#src/meta/path.ts";
-import { runtimeProcess } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { taskCheckers } from "#tools/campaign/exam.ts";
 import { archiveOf } from "#tools/runs/registry.ts";
@@ -346,17 +346,18 @@ export async function grade(options: GradeOptions): Promise<number> {
 }
 
 if (import.meta.main) {
-  const args = runtimeProcess.argv.slice(2);
-  const log = args.find((a) => !a.startsWith("--"));
-  if (log === undefined) throw new Error("name a log: bun tools/wri/drafted.ts <log> [--siblings]");
-  const events = read(log);
-  const prompt = promptOf(events);
-  console.log(
-    [
-      ...draftRows(events),
-      ...(args.includes("--siblings") && prompt !== null
-        ? siblingRows(prompt, archiveOf(import.meta.dir), log)
-        : []),
-    ].join("\n"),
+  await runCommand(
+    {
+      name: "drafted",
+      usage: "usage: bun tools/wri/drafted.ts <log.jsonl> [--siblings]",
+      options: { siblings: "flag" },
+      positionals: [1, 1],
+    },
+    ({ positionals: [log = ""], flag }) => {
+      const events = read(log);
+      const prompt = flag("siblings") ? promptOf(events) : null;
+      const siblings = prompt === null ? [] : siblingRows(prompt, archiveOf(import.meta.dir), log);
+      console.log([...draftRows(events), ...siblings].join("\n"));
+    },
   );
 }

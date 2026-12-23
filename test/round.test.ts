@@ -1905,7 +1905,7 @@ describe("a judged comparison", () => {
     log: string,
     better: string,
     broken = new Set<string>(),
-    voteFor?: (first: string, second: string) => number,
+    voteFor?: (first: string, second: string) => number | readonly number[],
   ): Judging => {
     const harnessOf = (solve: string) => ranUnder(read(log)).find(({ id }) => id === solve)?.under.harness;
     return {
@@ -1913,17 +1913,18 @@ describe("a judged comparison", () => {
       reviewer: "faux/faux-judge",
       pair: async (version, { comparison, first, second }) => {
         if (broken.delete(first)) throw new Error("the judge's login is at its limit");
-        const sign =
+        const [judge = 0, holistic = judge] = [
           voteFor?.(first, second) ??
-          Number(harnessOf(first) === better) - Number(harnessOf(second) === better);
+            Number(harnessOf(first) === better) - Number(harnessOf(second) === better),
+        ].flat();
         append(log, "referee.pair", {
           comparison,
           task: version,
           solve: first,
           old: second,
           reader: "j",
-          judge: sign,
-          holistic: sign,
+          judge,
+          holistic,
         });
       },
     };
@@ -2219,7 +2220,7 @@ describe("a judged comparison", () => {
 
     const pureJudgeRun = async (
       id: string,
-      voteFor: (n: number) => -1 | 0 | 1,
+      voteFor: (n: number) => number | readonly number[],
       tasks: readonly string[] = ["n-1", "n-2"],
     ) => {
       const s = await setup([], () => PASS);
@@ -2235,10 +2236,8 @@ describe("a judged comparison", () => {
         old: 0,
         fresh: 0,
       });
-    expect((await pureJudgeRun("g-oppose", (n) => (n % 2 === 0 ? 1 : -1))).valid?.informative).toEqual({
-      old: 2,
-      fresh: 2,
-    });
+    for (const voteFor of [(n: number) => (n % 2 === 0 ? 1 : -1), () => [0, 1], () => [1, 0]])
+      expect((await pureJudgeRun("g-oppose", voteFor)).valid?.informative).toEqual({ old: 2, fresh: 2 });
 
     const runTieBreak = async (id: string, tasks: readonly string[], table: Table) => {
       const run = await setup([], table);

@@ -1,10 +1,8 @@
-import type { AuditorConfig } from "#src/audit/auditor.ts";
-import { formatDraftFinding, persistedDraftDefects, reviewDraft } from "#src/audit/draft-audit.ts";
 import { type SlotContent, writeSlot } from "#src/audit/probe.ts";
-import { affords, examStaged, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
+import { examStaged, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
 import { proposalsOf, writtenTasks } from "#src/kernel/solves.ts";
 import { canonicalFamily, requireBetweenDraws } from "#src/kernel/reports.ts";
-import { hashJsonValue, requireJsonValue, sha256 } from "#src/meta/digest.ts";
+import { hashJsonValue, sha256 } from "#src/meta/digest.ts";
 import { refuseNamingHome } from "#src/builder/store.ts";
 import {
   admittedExtensions,
@@ -13,14 +11,10 @@ import {
   checkerFields,
   type Draft,
   draftContentDigest,
-  draftFaults,
   isPythonEvaluator,
-  type RubricLane,
-  trialText,
 } from "#src/examiner/draft.ts";
 import { measured, referenceTrial } from "#src/examiner/record.ts";
 import {
-  authoredFaults,
   checkerDigest,
   type Control,
   frozenChecker,
@@ -31,7 +25,6 @@ import {
 import { type ControlFile, readAnswerFiles, textFiles } from "#src/kernel/answer-files.ts";
 import { TIE_TOLERANCE } from "#src/kernel/compare.ts";
 import {
-  codeObjective,
   type Contract,
   contractHash,
   isWorkspaceContract,
@@ -39,14 +32,13 @@ import {
   publicContractHash,
   publicObjective,
 } from "#src/kernel/contract.ts";
-import { append, eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { exampleId, type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import {
   applicableTruthChecks,
   type Brief,
   CHECK_PROGRAM_CONTRACT,
   checkProgramVersion,
-  decided,
   decides,
   formatFailureDetails,
   HOST_TOOLS_FILE,
@@ -334,11 +326,11 @@ function openExam(staged: Staged, draft: Draft, environment: ExamEnv = staged) {
 
 type OpenExam = ReturnType<typeof openExam>;
 
-async function controlsOf(seen: OpenExam, width: number, extension = false) {
+async function controlsOf(seen: OpenExam, width: number) {
   const { bundle, checks, tools, verify, checker, contract, tasks, brief } = seen;
   const controls = packControls(bundle);
   const reading = await readChecker({
-    verify: extension ? (task, answer, _signal, files) => decided(verify, task, answer, files) : verify,
+    verify,
     brief,
     contract,
     tasks,
@@ -371,16 +363,12 @@ function authority(events: readonly LogEvent[]) {
   const { admitted, faults, despite } = eventsOf(events, "contract.frozen").at(-1)?.event.data ?? {};
   if (faults !== undefined || despite !== undefined || !Array.isArray(admitted))
     throw new Error("Missing clean checker approval");
-  return { opening, frozen, admitted: new Set(admitted.filter(isString)) };
+  return { frozen, admitted: new Set(admitted.filter(isString)) };
 }
 
-function extensionOf(exam: Exam, source: CheckerExtension, lane: RubricLane | null = null) {
+function extensionOf(exam: Exam, source: CheckerExtension) {
   const { baseline: _baseline, ...shared } = exam.draft;
   const draft = { ...shared, ...checkerFields(source) };
-  if (lane !== null) {
-    const faults = draftFaults(draft, lane, 2);
-    if (faults.length > 0) throw new Error(faults.join("\n"));
-  }
   const seen = openExam(stageExam(dirname(exam.log), draft), draft, exam);
   if (seen.program[isPythonEvaluator(draft) ? EVALUATOR_PY_FILE : EVALUATOR_FILE] !== sha256(draft.evaluator))
     throw new Error("Unapproved or changed checker");
@@ -399,13 +387,6 @@ function requireApproval(base: OpenExam, seen: OpenExam, session: string, prior:
     auditRecordFault(prior, { session, instrument, draftDigest }) !== null
   )
     throw new Error("Unapproved or changed checker");
-}
-
-interface CheckerAudit {
-  readonly reader: AuditorConfig;
-  readonly repoRoot: string;
-  readonly trial?: (seen: OpenExam, signal: AbortSignal) => Promise<void>;
-  readonly home?: string;
 }
 
 type PublicExam = Pick<OpenExam, "contract" | "tasks">;
@@ -472,17 +453,6 @@ export function plainAnswers(log: string) {
       }
       return moved;
     },
-    untried({ contract, tasks }: PublicExam) {
-      const graded = codeObjective(contract.objective)?.items !== undefined;
-      const room = kept.filter(
-        ({ valid, measure }) => valid && !(graded && (measure ?? 0) >= 1 - TIE_TOLERANCE),
-      );
-      return tasks.filter(
-        (task) =>
-          !kept.some(({ key }) => key === keyOf(contract, task)) &&
-          !room.some((one) => sameFamily(one.task, task)),
-      );
-    },
     of({ contract, tasks }: PublicExam) {
       const keys = tasks.map((task) => keyOf(contract, task));
       return tasks.flatMap((task, i) => {
@@ -498,49 +468,7 @@ export function plainAnswers(log: string) {
         ];
       });
     },
-    clear(home?: string) {
-      kept.length = 0;
-      clearShown(home);
-    },
   };
-}
-
-async function tryExamples(
-  log: string,
-  plain: ReturnType<typeof plainAnswers>,
-  seen: OpenExam,
-  signal: AbortSignal,
-  { trial, home }: CheckerAudit,
-) {
-  const told = await plain.remark(seen, signal);
-  const tasks = plain.untried(seen);
-  if (trial !== undefined && tasks.length > 0 && affords(log, tasks.length)) {
-    const from = read(log, TRACE_KINDS).length;
-    const untried = { ...seen, tasks };
-    await trial(untried, signal);
-    signal.throwIfAborted();
-    told.push(...plain.keep(untried, from, home));
-  }
-  if (told.length > 0)
-    throw new Error(
-      `${trialText(told)}\nNothing is admitted yet. Revise the checker where this shows a problem, or send the same one again to go on to the review.`,
-    );
-  return plain.of(seen);
-}
-
-function priorReview(log: string, { tasks, contract }: OpenExam, digest: string) {
-  const events = readCompact(log, TRACE_KINDS);
-  const { exam, summary, latest, earlier, draftDigest } = persistedDraftDefects(events);
-  const priorFindings = latest.map((x) => formatDraftFinding(x));
-  if (draftDigest === digest)
-    throw new Error(["The checker did not change since its last review.", ...priorFindings].join("\n"));
-  const root = join(dirname(log), "exams", exam ?? "");
-  const checks = join(root, "checks");
-  if (!existsSync(checks)) return {};
-  const pack = readPack(join(root, "bundle"), checks);
-  const families = new Set(pack.tasks.map(({ family }) => canonicalFamily(family)));
-  if (!tasks.every(({ family }) => families.has(canonicalFamily(family)))) return {};
-  return { previous: { checks, contract, tasks: pack.tasks, summary }, priorFindings, earlier };
 }
 
 export function taskCheckers(exam: Exam) {
@@ -550,7 +478,6 @@ export function taskCheckers(exam: Exam) {
     [undefined, base],
     [base.checker.checks, base],
   ]);
-  const plain = plainAnswers(log);
   function resolve(digest: string | undefined) {
     const selected = known.get(digest);
     if (!selected || hashJsonValue(checkProgramVersion(selected.checks)) !== selected.checker.checks)
@@ -590,54 +517,6 @@ export function taskCheckers(exam: Exam) {
     const seen = resolve(task.checker);
     return packageOf(seen.checks, task, seen.brief);
   };
-  async function admit(source: string | CheckerExtension, signal: AbortSignal, audit: CheckerAudit) {
-    const { opening, admitted } = authority(readCompact(log, TRACE_KINDS));
-    if (isString(source)) return resolve(source).checker.checks;
-    const seen = extensionOf(exam, source, opening.judged ? "judged" : "code-only");
-    const digest = seen.checker.checks;
-    if (digest === base.checker.checks) throw new Error("Use the opening checker without an extension.");
-    if (known.has(digest)) return resolve(digest).checker.checks;
-    const { reading, ...target } = await controlsOf(seen, 2, true);
-    const errors = [...reading.faults, ...authoredFaults(reading.checks, admitted)];
-    if (errors.length > 0) throw new Error(errors.join("\n"));
-    const session = `checker-${hashJsonValue(source)}`;
-    const instrument = checkerDigest(seen.checker);
-    const draftDigest = draftContentDigest(instrument, target.tasks, target.controls);
-    if (auditRecordFault(readCompact(log, TRACE_KINDS), { session, instrument, draftDigest }) !== null) {
-      const tried = await tryExamples(log, plain, seen, signal, audit);
-      const review = await reviewDraft(
-        { ...audit.reader, kill: signal },
-        {
-          ...target,
-          tried,
-          ...priorReview(log, seen, draftDigest),
-          log,
-          session,
-          prompt: opening.prompt ?? "",
-          notes: [
-            "Checker extension. Assess only the new work against the frozen contract. Put limits of the contract itself in `summary`.",
-            ...reading.notes,
-          ],
-          canJudge: opening.judged,
-          sandbox: {
-            repoRoot: audit.repoRoot,
-            otherTrees: exam.otherTrees ?? [],
-            engines: { checks: seen.checks, tools: seen.tools },
-          },
-        },
-      );
-      if (review.verdict !== "sound")
-        throw new Error([review.summary, ...review.findings.map((x) => formatDraftFinding(x))].join("\n"));
-    }
-    signal.throwIfAborted();
-    const latest = readCompact(log, TRACE_KINDS);
-    requireApproval(base, seen, session, latest);
-    const recorded = eventsOf(latest, "checker.admitted").some(({ event }) => event.data.digest === digest);
-    if (!recorded) append(log, "checker.admitted", { session, digest, source: requireJsonValue(source) });
-    plain.clear(audit.home);
-    known.set(digest, seen);
-    return digest;
-  }
   const { brief, contract, checker, tasks } = base;
   const verify = Object.assign(route, base.verify);
   function packages() {
@@ -651,5 +530,5 @@ export function taskCheckers(exam: Exam) {
       }),
     );
   }
-  return { brief, contract, checker, tasks, verify, pack, packages, admit };
+  return { brief, contract, checker, tasks, verify, pack, packages };
 }

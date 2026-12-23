@@ -90,7 +90,7 @@ export const SOUND: Draft = {
   tasks: BASES.map((base) => ({
     family: "fixture",
     publicInput: { instruction: `Write six times the base to ${HANDED}.`, base },
-    hidden: null,
+    hidden: { seed: 1 },
   })),
   accept: BASES.map((base, task) => ({ task, ...control(String(base * 6)) })),
   reject: [{ task: 0, ...control("13"), check: "check-product" }],

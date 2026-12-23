@@ -152,7 +152,7 @@ export function installedDocs(
   let [treeReal, docsReal] = ["", ""];
   try {
     [treeReal, docsReal] = [realpathSync(toolTree), realpathSync(docsDir)];
-    if (!containsPath(docsReal, treeReal) || !statSync(docsReal).isDirectory()) return [];
+    if (!containsPath(docsReal, treeReal)) return [];
   } catch {
     return [];
   }

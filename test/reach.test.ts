@@ -162,7 +162,10 @@ describe("deterministic function reachability (reach.ts)", () => {
       "src/host-spawner.ts",
       'import { join } from "node:path";\nexport function runChild() {\n  const script = join(import.meta.dir, "child-worker.ts");\n  return Bun.spawnSync([process.execPath, script]).exitCode;\n}\n',
     );
-    put("src/child-worker.ts", "export function childMain() {\n  return 7;\n}\nchildMain();\n");
+    put(
+      "src/child-worker.ts",
+      "Object.assign(process, { getBuiltinModule: null });\nexport function childMain() {\n  return 7;\n}\nchildMain();\n",
+    );
     put(
       "tools/cli.ts",
       'import { deadHelper } from "./orphan.ts";\nexport function cliMain() {\n  return deadHelper();\n}\nif (import.meta.main) cliMain();\n',

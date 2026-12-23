@@ -4,7 +4,8 @@ import { availableParallelism } from "#src/meta/os.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
 import { TEST_COMMAND } from "#tools/runtime/test-suite.ts";
 import { mutationScratch, prepareClones } from "./local-runner.ts";
-import { cleanLocalTestEnv, functionsOf, LEDGER, timingsOf } from "./shared.ts";
+import { within } from "#tools/runtime/gate.ts";
+import { cleanLocalTestEnv, functionsOf, LEDGER, MODULE, productionSpawners, timingsOf } from "./shared.ts";
 
 export type Entered = Readonly<Record<string, readonly string[]>>;
 export type EnteredFiles = Readonly<Record<string, Entered>>;
@@ -157,6 +158,31 @@ function withTests(whole: EnteredFiles, slow: readonly string[], byTest: Entered
   );
 }
 
+function withSilentChildren(root: string, files: readonly string[], entered: EnteredFiles): EnteredFiles {
+  const children = [...productionSpawners(root, files)].filter(([child]) => entered[child] === undefined);
+  const added = children.flatMap(([child, hosts]) => {
+    const starts = hosts.flatMap((host) => {
+      const text = readFileSync(join(root, host), "utf8");
+      return functionsOf(root, host)
+        .filter(({ body }) => /spawn/iu.test(text.slice(body.start, body.end)))
+        .flatMap(({ name }) => testsOf(entered[host], name) ?? []);
+    });
+    if (starts.length === 0) return [];
+    const [used, reached] = [
+      new Set(readFileSync(join(root, child), "utf8").match(/\w+/gu)),
+      within(root, child, Number.POSITIVE_INFINITY),
+    ];
+    return files
+      .filter((file) => reached.has(file))
+      .map((file): EnteredFiles => {
+        const names = functionsOf(root, file).map(({ name }) => name);
+        const run = file === child ? [MODULE, ...names] : names.filter((name) => used.has(name));
+        return { [file]: Object.fromEntries(run.map((name) => [name, starts])) };
+      });
+  });
+  return joinEntered([entered, ...added]);
+}
+
 export async function mapEntered(
   root: string,
   files: readonly string[],
@@ -214,7 +240,8 @@ export async function runMarked(
       ran.exitCode === 0 ? null : `test run failed (${ran.signal ?? String(ran.exitCode)}):\n${last}`;
     if (failed !== null && ran.exitCode !== 1) throw new Error(failed);
     const names = byTest ? namesIn(readFileSync(report, "utf8")) : {};
-    return { entered: enteredFrom(readFileSync(marks, "utf8"), marked), names, failed };
+    const entered = enteredFrom(readFileSync(marks, "utf8"), marked);
+    return { entered: withSilentChildren(root, files, entered), names, failed };
   } finally {
     await Promise.all([copy.release(), scratch.release()]);
   }

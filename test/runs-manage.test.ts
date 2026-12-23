@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { append, type EventKind, LOG_FILE, type LogEvent, read as readLog } from "../src/kernel/log.ts";
-import { mkdirSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { mkdirSync, rmSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn } from "../src/meta/process.ts";
 import { heldBy, loginEnv } from "../tools/runs/manage.ts";
 import { fakeHosts, fakeNice, reapKeepers, startsOf } from "./helpers/fake-hosts.ts";
+import { lay } from "./helpers/lay.ts";
 
 type Meanwhile = (log: string, set: (name: string, text: string) => string) => string;
 
@@ -44,8 +45,7 @@ function pointed(flags: readonly string[], meanwhile: Meanwhile = () => "", verb
   mkdirSync(folder, { recursive: true });
   const log = join(folder, LOG_FILE);
   append(log, "build.started", { session: "b-1" });
-  mkdirSync(join(made.main, "tools", "campaign"), { recursive: true });
-  writeFileSync(join(made.main, "tools", "campaign", "harness-builder.ts"), "process.exit(0);\n");
+  lay(made.main, { "tools/campaign/harness-builder.ts": "process.exit(0);\n" });
   const keeper = sleeper();
   const set = (name: string, text: string) =>
     `writeFileSync(${JSON.stringify(join(made.root, "now", name))}, ${JSON.stringify(text)});`;
@@ -278,8 +278,7 @@ describe("going on with a run that may already be written or kept", () => {
     const folder = join(made.main, ".ana", "d2", "held");
     mkdirSync(folder, { recursive: true });
     append(join(folder, LOG_FILE), "campaign.ended", { ending: "finished" });
-    mkdirSync(join(made.main, "tools", "campaign"), { recursive: true });
-    writeFileSync(join(made.main, "tools", "campaign", "harness-builder.ts"), "process.exit(0);\n");
+    lay(made.main, { "tools/campaign/harness-builder.ts": "process.exit(0);\n" });
     fakeNice(made.root);
     const rows = [
       ...(writer ? [`99998 ${capturedExecPath} tools/campaign/harness-builder.ts --name held`] : []),

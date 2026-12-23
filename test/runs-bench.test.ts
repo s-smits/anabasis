@@ -48,6 +48,7 @@ import {
 import { append, read } from "../src/kernel/log.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 import { containing } from "./helpers/matchers.ts";
+import { lay } from "./helpers/lay.ts";
 
 const scratch: string[] = [];
 const HOSTS = JSON.stringify([
@@ -388,8 +389,7 @@ describe("runs bench", () => {
     expect(completedBenchPairs(store)).toEqual([{ label: "ref-a1", baseline: "starter-ref-a1" }]);
     put("pi-a2", "g/task2", "pi-durable");
     put("base-pi-a2", "g/task2", "pi-durable");
-    mkdirSync(join(store, "judged", "corrupt-arm"), { recursive: true });
-    writeFileSync(join(store, "judged", "corrupt-arm", "g__task1.json"), "{not-json");
+    lay(store, { "judged/corrupt-arm/g__task1.json": "{not-json" });
     expect(completedBenchPairs(store)).toEqual([
       { label: "pi-a2", baseline: "base-pi-a2" },
       { label: "ref-a1", baseline: "starter-ref-a1" },
@@ -422,11 +422,10 @@ describe("runs bench", () => {
     );
     const storeDir = mkdtempSync(join(tmpdir(), "ana-bench-hardening-"));
     scratch.push(storeDir);
-    mkdirSync(join(storeDir, ".harness2-logs"), { recursive: true });
-    writeFileSync(
-      join(storeDir, ".harness2-logs", "hevo_g_task1_lbl_20261214_120000.log"),
-      "[12:00:01] attempt 1: rc=0 result=success turns=1 tools=1 cost_usd=1.25e-2\n[12:00:02] output -> /tmp/out\n",
-    );
+    lay(storeDir, {
+      ".harness2-logs/hevo_g_task1_lbl_20261214_120000.log":
+        "[12:00:01] attempt 1: rc=0 result=success turns=1 tools=1 cost_usd=1.25e-2\n[12:00:02] output -> /tmp/out\n",
+    });
     expect(parseRolloutLog(storeDir, "g/task1", "lbl")).toMatchObject({
       usd: 0.0125,
       costValid: true,
@@ -437,11 +436,14 @@ describe("runs bench", () => {
       "[12:00:01] attempt 1: rc=0 result=success turns=1 tools=1 cost_usd=-0.5\n[12:00:02] output -> /tmp/out\n",
     );
     expect(parseRolloutLog(storeDir, "g/task1", "bad").costValid).toBe(false);
-    mkdirSync(join(storeDir, "comparisons", "c1"), { recursive: true });
-    writeFileSync(
-      join(storeDir, "comparisons", "c1", "terms.json"),
-      JSON.stringify({ id: "c1", confirm: true, sides: ["x111111r1"], tasks: ["g/task1"] }),
-    );
+    lay(storeDir, {
+      "comparisons/c1/terms.json": JSON.stringify({
+        id: "c1",
+        confirm: true,
+        sides: ["x111111r1"],
+        tasks: ["g/task1"],
+      }),
+    });
     for (const side of ["x111111r1", "x111111r1-c300000-j1"]) {
       mkdirSync(join(storeDir, "judged", side), { recursive: true });
       writeFileSync(
@@ -465,21 +467,10 @@ describe("runs bench", () => {
     mkdirSync(join(storeDir, "dataset", "g", "task1", "eval_result", "eval_open-arm__g__task1"), {
       recursive: true,
     });
-    writeFileSync(
-      join(
-        storeDir,
-        "dataset",
-        "g",
-        "task1",
-        "eval_result",
-        "eval_open-arm__g__task1",
-        "claude-opus-5-5_judge.json.meta.json",
-      ),
-      JSON.stringify({ cut: [{ file: "big.csv", chars: 250_000 }], peeked: [] }),
-    );
-    writeFileSync(
-      join(storeDir, "judged", "open-arm", "g__task1.json"),
-      JSON.stringify({
+    lay(storeDir, {
+      "dataset/g/task1/eval_result/eval_open-arm__g__task1/claude-opus-5-5_judge.json.meta.json":
+        JSON.stringify({ cut: [{ file: "big.csv", chars: 250_000 }], peeked: [] }),
+      "judged/open-arm/g__task1.json": JSON.stringify({
         arm: "open-arm",
         task: "g/task1",
         label: "open-arm__g__task1",
@@ -492,7 +483,7 @@ describe("runs bench", () => {
         solveUsd: 1,
         judgeUsd: 1,
       }),
-    );
+    });
     const snap2 = readJudgedStoreSnapshot(storeDir);
     expect(snap2.byArm.get("open-arm")?.[0]?.provenanceFaults).toContain("judge meta cut mismatch");
     const open = {
@@ -615,11 +606,10 @@ describe("runs bench", () => {
     const dir = mkdtempSync(join(tmpdir(), "bench-opus-regressions-"));
     scratch.push(dir);
     const armTree = join(dir, "trees", "pi-cand");
-    mkdirSync(join(armTree, "harness", ".toolchain", "bin"), { recursive: true });
-    writeFileSync(
-      join(armTree, "export.json"),
-      JSON.stringify({ harness: DIGEST, mode: "pi", exportDigest: "d".repeat(64) }),
-    );
+    lay(armTree, {
+      "harness/.toolchain/bin": null,
+      "export.json": JSON.stringify({ harness: DIGEST, mode: "pi", exportDigest: "d".repeat(64) }),
+    });
     expect(verifyLocalExport(dir, "pi-cand", DIGEST, "d".repeat(64))).not.toBeNull();
     writeFileSync(join(dir, "trees", SYNCED_PROGRAMS_ONLY_MARKER), "1\n");
     expect(verifyLocalExport(dir, "pi-cand", DIGEST, "d".repeat(64))).toBeNull();
@@ -628,15 +618,13 @@ describe("runs bench", () => {
     expect(verifyLocalExport(dir, "pi-linked", DIGEST)).toBe("tree dir is symlink/escaping");
 
     const logDir = join(dir, "dataset", ".harness2-logs");
-    mkdirSync(logDir, { recursive: true });
-    writeFileSync(
-      join(logDir, "hevo_task1_arm__stat__task1_20261214_120000.log"),
-      [
+    lay(logDir, {
+      "hevo_task1_arm__stat__task1_20261214_120000.log": [
         "[12:00:01] attempt 1: rc=0 result=no-answer turns=2 tools=1 cost_usd=1.0000",
         "[12:00:02] attempt 2: rc=1 result=refused turns=0 tools=0 cost_usd=0.0000",
         "[12:00:03] NO OUTPUT for stat/task1 (arm__stat__task1)",
       ].join("\n"),
-    );
+    });
     expect(parseRolloutLog(join(dir, "dataset"), "stat/task1", "arm__stat__task1").ran).toBe(false);
     writeFileSync(
       join(logDir, "hevo_stat_task1_killed__stat__task1_20261214_120500.log"),
@@ -645,8 +633,7 @@ describe("runs bench", () => {
     expect(parseRolloutLog(join(dir, "dataset"), "stat/task1", "killed__stat__task1").costValid).toBe(false);
 
     const extTree = join(dir, "external-tree");
-    mkdirSync(join(extTree, "harness", "agent"), { recursive: true });
-    writeFileSync(join(extTree, "harness", "agent", "tools-spec.json"), '{"presets":["bash"],"tools":[]}\n');
+    lay(extTree, { "harness/agent/tools-spec.json": '{"presets":["bash"],"tools":[]}\n' });
     const extDigest = hashJsonValue(treeContent(join(extTree, "harness")));
     writeFileSync(
       join(extTree, "export.json"),
@@ -657,11 +644,14 @@ describe("runs bench", () => {
     expect(verifyLocalExport(dir, "ext-arm", DIGEST, "e".repeat(64), extTree)).not.toBeNull();
 
     const baseTree = join(dir, "trees", "base-pi-cand");
-    mkdirSync(join(baseTree, "harness", ".toolchain", "bin"), { recursive: true });
-    writeFileSync(
-      join(baseTree, "export.json"),
-      JSON.stringify({ harness: BARE_HARNESS_DIGEST, mode: "pi", exportDigest: "f".repeat(64) }),
-    );
+    lay(baseTree, {
+      "harness/.toolchain/bin": null,
+      "export.json": JSON.stringify({
+        harness: BARE_HARNESS_DIGEST,
+        mode: "pi",
+        exportDigest: "f".repeat(64),
+      }),
+    });
     const judgeHash = "e".repeat(64);
     const rubricHash = "f".repeat(64);
     const writeJudged = (arm: string, harness: string, ofValue: string) => {
@@ -724,11 +714,11 @@ describe("runs bench", () => {
       expect(existsSync(scored)).toBe(false);
     }
     const evalDir = join(dir, "dataset", "stat", "task1", "eval_result", "eval_pi-cand__stat__task1");
-    mkdirSync(evalDir, { recursive: true });
-    writeFileSync(
-      join(evalDir, "claude-opus-5-5_judge.json"),
-      JSON.stringify({ rubrics: [{ result: { criteria_passed: 3, criteria_count: 5 } }] }),
-    );
+    lay(evalDir, {
+      "claude-opus-5-5_judge.json": JSON.stringify({
+        rubrics: [{ result: { criteria_passed: 3, criteria_count: 5 } }],
+      }),
+    });
     writeFileSync(lockFile, JSON.stringify(lock));
     await bench(["--store", dir]);
     const table = readFileSync(scored, "utf8");
@@ -829,23 +819,19 @@ async function checkBenchPreview(dir: string) {
   append(log, "comparison.reported", { session: "g-2", old: DIGEST, fresh: "new", reading: "step" });
   expect(sittingCalls()).toHaveLength(0);
   const blind = join(dir, "comparisons", "c1");
-  mkdirSync(blind, { recursive: true });
-  writeFileSync(
-    join(blind, "terms.json"),
-    JSON.stringify({ confirm: true, sides: ["base-candidate"], tasks: ["stat/task1"] }),
-  );
+  lay(blind, {
+    "terms.json": JSON.stringify({ confirm: true, sides: ["base-candidate"], tasks: ["stat/task1"] }),
+  });
   expect(await preview({}, "--harness", DIGEST, "--as", "candidate")).toMatchObject({
     code: 1,
     err: containing("base-candidate collides with blinded confirmation c1"),
   });
 
   const progTree = join(dir, "trees", "pi-prog-nodigest");
-  mkdirSync(join(progTree, "harness", "agent"), { recursive: true });
-  writeFileSync(
-    join(progTree, "export.json"),
-    JSON.stringify({ harness: "a".repeat(64), mode: "pi", programsOf: DIGEST }),
-  );
-  writeFileSync(join(progTree, "harness", "agent", "BUILT_AGENTS.md"), "# forbidden\n");
+  lay(progTree, {
+    "export.json": JSON.stringify({ harness: "a".repeat(64), mode: "pi", programsOf: DIGEST }),
+    "harness/agent/BUILT_AGENTS.md": "# forbidden\n",
+  });
   expect(await preview({}, "--harness", DIGEST, "--as", "pi-prog-nodigest")).toMatchObject({
     code: 1,
     err: containing(
@@ -854,8 +840,7 @@ async function checkBenchPreview(dir: string) {
   });
   rmSync(join(progTree, "harness", "agent", "BUILT_AGENTS.md"));
   const refused = join(dir, "trees", "pi-refused");
-  mkdirSync(refused);
-  writeFileSync(join(refused, "real.json"), JSON.stringify({ harness: DIGEST, mode: "pi" }));
+  lay(refused, { "real.json": JSON.stringify({ harness: DIGEST, mode: "pi" }) });
   symlinkSync("real.json", join(refused, "export.json"));
   expect(probeStore(dir).badExports).toEqual(["pi-refused: missing or invalid export.json"]);
   rmSync(join(refused, "export.json"));
@@ -914,8 +899,7 @@ async function checkBenchPreview(dir: string) {
   expect(sittingCalls()).toHaveLength(contacted);
   for (const arm of ["pi-aaaaaaaa", "pi-q2"]) {
     const tree = join(dir, "trees", arm);
-    mkdirSync(tree);
-    writeFileSync(join(tree, "export.json"), JSON.stringify({ harness: DIGEST, mode: "pi" }));
+    lay(tree, { "export.json": JSON.stringify({ harness: DIGEST, mode: "pi" }) });
   }
   expect((await runs({}, "active")).out).toContain("bench statbench (bench): Python 3.12");
   expect(await runs({}, "pause", RUN, "--after", "reported", "--eval")).toMatchObject({
@@ -952,8 +936,7 @@ async function checkBenchPreview(dir: string) {
   expect(capped.out).toContain("cap $0.5");
   const [c2, sealed] = [join(dir, "comparisons", "c2"), join(dir, "sealed-professions.json")];
   const terms = (written: JsonObject) => {
-    mkdirSync(c2);
-    writeFileSync(join(c2, "terms.json"), JSON.stringify(written));
+    lay(c2, { "terms.json": JSON.stringify(written) });
   };
   for (const [fault, reason] of [
     [() => mkdirSync(c2), "comparisons/c2/terms.json: missing or symlink"],

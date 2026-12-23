@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/files
 import { capturedJsonStringify } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
+import { lay } from "./helpers/lay.ts";
 
 const SECRET = "a rubric sentence no ledger may hold";
 const label = { a: "built", b: "bare" };
@@ -116,8 +117,7 @@ describe("the open reading", () => {
 
   it("refuses a grading with a field missing instead of reading it as nothing", () => {
     const folder = join(root, "torn", "task1", "eval_result", "eval_built__torn__task1");
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, "x_judge.json"), capturedJsonStringify({ max_score: 10 }) ?? "");
+    lay(folder, { "x_judge.json": capturedJsonStringify({ max_score: 10 }) ?? "" });
     expect(() => armOf(root, "built")).toThrow("total_score");
     rmSync(join(root, "torn"), { recursive: true });
   });
@@ -164,18 +164,11 @@ describe("the seal", () => {
   });
 
   it("counts shell commands and by-name harness program calls from native pi-durable traces", () => {
-    mkdirSync(join(store, "trees", "pi-built", "harness", ".toolchain", "bin"), { recursive: true });
-    writeFileSync(
-      join(store, "trees", "pi-built", "harness", ".toolchain", "bin", "estimate"),
-      "#!/bin/sh\n",
-      { mode: 0o755 },
-    );
+    lay(store, { "trees/pi-built/harness/.toolchain/bin/estimate": ["#!/bin/sh\n", 0o755] });
     grade("pi-built", "g/task1", [[10, 10, 4, 4]]);
     const folder = join(root, "g", "task1", "model_traj", "pi-built__g__task1");
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(
-      join(folder, "roll_pi_attempt1_20261124_010000.jsonl"),
-      [
+    lay(folder, {
+      "roll_pi_attempt1_20261124_010000.jsonl": [
         { at: "2026-11-24T01:00:00Z", kind: "solve.call", data: { tool: "read", args: { path: "x" } } },
         {
           at: "2026-11-24T01:00:01Z",
@@ -195,7 +188,7 @@ describe("the seal", () => {
       ]
         .map((row) => capturedJsonStringify(row))
         .join("\n"),
-    );
+    });
     const piArm = armOf(root, "pi-built");
     expect(piArm.get("g/task1")?.shell).toStrictEqual({ commands: 3, named: 2, looks: 1, listed: true });
     const stubTask = "g/task2";

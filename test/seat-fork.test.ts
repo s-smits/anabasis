@@ -8,6 +8,7 @@ import { join } from "../src/meta/path.ts";
 import { modelNamed, seatFork } from "../tools/campaign/campaign.ts";
 import { flagsOf } from "../tools/campaign/campaign-terms.ts";
 import { SEED_FILE } from "../tools/runs/registry.ts";
+import { lay } from "./helpers/lay.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-seat-fork-test-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -47,8 +48,7 @@ function makeSeed(name: string) {
   for (const dir of [join(source, CLAUDE_SESSIONS_DIR), seed]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(source, "log.jsonl"), `${events.join("\n")}\n`);
   writeFileSync(join(source, CLAUDE_SESSIONS_DIR, "x-1.jsonl"), [1, 9, 2, 3].flatMap(saved).join("\n"));
-  writeFileSync(join(seed, "log.jsonl"), `${x1.join("\n")}\n`);
-  writeFileSync(join(seed, SEED_FILE), JSON.stringify({ from: source }));
+  lay(seed, { "log.jsonl": `${x1.join("\n")}\n`, [SEED_FILE]: JSON.stringify({ from: source }) });
   return { log: join(seed, "log.jsonl"), seed, transcript: join(source, CLAUDE_SESSIONS_DIR, "x-1.jsonl") };
 }
 

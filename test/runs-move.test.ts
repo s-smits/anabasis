@@ -13,6 +13,7 @@ import { move } from "../tools/runs/move.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 import { writeReceipt } from "../tools/runs/receipt.ts";
 import { Misused } from "../tools/runs/host-config.ts";
+import { lay } from "./helpers/lay.ts";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -23,10 +24,7 @@ function seedMove() {
   const made = fakeHosts();
   roots.push(made.root);
   const folder = join(made.main, ".ana", "d2", "seed");
-  mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, "log.jsonl"), "");
-  writeFileSync(join(folder, "seed.json"), "{}");
-  writeFileSync(join(folder, "notes.txt"), "keep the whole folder");
+  lay(folder, { "log.jsonl": "", "seed.json": "{}", "notes.txt": "keep the whole folder" });
   const into = join(made.root, "anabasis-seed", ".ana", "d2", "seed");
   const run = (
     flags: readonly string[],
@@ -100,8 +98,7 @@ describe.concurrent("moving a campaign to another machine", () => {
   it("refuses a destination of another system whose kept harness holds a program it cannot run", async () => {
     const made = seedMove();
     const tree = join(made.folder, "states", "a".repeat(64), ".toolchain");
-    mkdirSync(tree, { recursive: true });
-    writeFileSync(join(tree, "tool"), Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0, 0, 0x01]));
+    lay(tree, { "tool": Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0, 0, 0x01]) });
     const slice = (cpu: number) => [0x01, 0, 0, cpu, ...Array.from({ length: 28 }, () => 0)];
     writeFileSync(
       join(tree, "universal"),
@@ -185,11 +182,9 @@ describe.concurrent("recovering interrupted moves", () => {
     expect(readdirSync(temporary).filter((entry) => entry.startsWith("ana-move-"))).toEqual([]);
     expect(existsSync(made.folder)).toBe(true);
     const stale = join(temporary, "ana-move-seed");
-    mkdirSync(stale);
-    writeFileSync(join(stale, "superseded"), "from an interrupted relay");
+    lay(stale, { "superseded": "from an interrupted relay" });
     const archived = join(made.main, "data", "runs", made.host.name, "seed");
-    mkdirSync(archived, { recursive: true });
-    writeFileSync(join(archived, "log.jsonl"), "");
+    lay(archived, { "log.jsonl": "" });
     const retry = await made.move(
       ["--hold"],
       { ANA_HOSTS: JSON.stringify([made.host, other]), TMPDIR: temporary },

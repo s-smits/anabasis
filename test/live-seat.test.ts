@@ -33,6 +33,7 @@ import { join, resolve } from "../src/meta/path.ts";
 import { execTextSync, spawnTextSync } from "./helpers/bun-spawn-sync.ts";
 import { fixtureDraft, fixtureTasks, layOutDraft } from "./helpers/fixture-pack.ts";
 import { packageOf, readPack, stageExam } from "../tools/campaign/exam.ts";
+import { lay } from "./helpers/lay.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const tmp = mkdtempSync(join(tmpdir(), "ana-live-seat-"));
@@ -196,8 +197,7 @@ describe("live-seat draft visibility", () => {
       symlinkSync(join(ROOT, entry), join(tree, entry));
     }
     const seed = join(tree, ".ana", "d2", "sim-draft-prompt");
-    mkdirSync(seed, { recursive: true });
-    writeFileSync(join(seed, "seed.json"), JSON.stringify({ from: "src", events: 1 }));
+    lay(seed, { "seed.json": JSON.stringify({ from: "src", events: 1 }) });
     const log = join(seed, "log.jsonl");
     append(log, "campaign.opened", {
       project: "p",
@@ -756,11 +756,12 @@ describe("live-seat draft visibility", () => {
     const sampleSeeds = join(tmp, "sample-seeds");
     mkdirSync(join(draftSeed, "examiner-home", "node_modules", "pkg"), { recursive: true });
     mkdirSync(sampleSeeds, { recursive: true });
-    writeFileSync(join(draftSeed, "examiner-home", "notes.md"), "draft notes\n");
-    writeFileSync(join(draftSeed, "examiner-home", ".env"), "SECRET=1\n");
-    writeFileSync(join(draftSeed, "examiner-home", "node_modules", "pkg", "index.js"), "x\n");
-    writeFileSync(join(sampleSeeds, "case-a.csv"), "a,b\n1,2\n");
-    writeFileSync(join(sampleSeeds, ".env.local"), "SECRET=2\n");
+    lay(draftSeed, {
+      "examiner-home/notes.md": "draft notes\n",
+      "examiner-home/.env": "SECRET=1\n",
+      "examiner-home/node_modules/pkg/index.js": "x\n",
+    });
+    lay(sampleSeeds, { "case-a.csv": "a,b\n1,2\n", ".env.local": "SECRET=2\n" });
     writeFileSync(join(draftSeed, "seed.json"), JSON.stringify({ from: "src", events: 1 }));
     const draftLog = join(draftSeed, "log.jsonl");
     append(draftLog, "campaign.opened", {

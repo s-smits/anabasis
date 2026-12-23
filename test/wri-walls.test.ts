@@ -12,6 +12,7 @@ import { overview } from "../tools/wri/read.ts";
 import { domainReadinessOf } from "../tools/wri/trajectory.ts";
 import { analyzeRegressions, formatRegressionReport } from "../tools/wri/regressions.ts";
 import { wriCampaign } from "./helpers/wri-campaign.ts";
+import { lay } from "./helpers/lay.ts";
 
 type Secret = (tag: string) => string;
 const PUBLIC = /^ {2}public: .*$/gmu;
@@ -169,14 +170,11 @@ describe("the no-quote wall", () => {
       rubrics: [{ index: 0, weight: 10, result: { passed: false, criteria_passed: 1, criteria_count: 3 } }],
     });
     const trajDir = join(store, "dataset", "soc", "t1", "model_traj", "pi-hd__soc__t1");
-    mkdirSync(trajDir, { recursive: true });
-    writeFileSync(
-      join(trajDir, "attempt1.jsonl"),
-      `${JSON.stringify({ kind: "solve.call", data: { tool: "bash", args: { command: "helper-tool run" } } })}\n`,
-    );
+    lay(trajDir, {
+      "attempt1.jsonl": `${JSON.stringify({ kind: "solve.call", data: { tool: "bash", args: { command: "helper-tool run" } } })}\n`,
+    });
     const campDir = join(base, "camp-wall");
-    mkdirSync(join(campDir, "states", "hd", ".toolchain", "bin"), { recursive: true });
-    writeFileSync(join(campDir, "states", "hd", ".toolchain", "bin", "helper-tool"), "#!/bin/sh\n");
+    lay(campDir, { "states/hd/.toolchain/bin/helper-tool": "#!/bin/sh\n" });
 
     const [first, second] = SECRETS.map((secret) => {
       const events = [

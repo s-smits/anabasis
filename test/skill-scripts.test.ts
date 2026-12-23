@@ -29,6 +29,7 @@ import { join } from "../src/meta/path.ts";
 import { decodeOutput, runSync, runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import { capturedJsonStringify } from "../src/meta/json-runtime.ts";
 import { sources } from "../tools/runs/receipt.ts";
+import { lay } from "./helpers/lay.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-skill-scripts-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -89,8 +90,7 @@ describe("following the stack's top", () => {
     git(up, "switch", "-q", "-c", "claude/two");
     commitFile(up, "two.txt", "second\n");
     git(co, "fetch", "-q", "--prune", "origin");
-    writeFileSync(join(co, "mine.txt"), "changed here\n");
-    writeFileSync(join(co, "untracked.txt"), "kept\n");
+    lay(co, { "mine.txt": "changed here\n", "untracked.txt": "kept\n" });
 
     const top = targetOf([pull(1, "claude/one", "main"), pull(2, "claude/two", "claude/one")], "main");
     const said = follow(co, top);
@@ -143,8 +143,7 @@ describe("the hourly follow's reasons not to move", () => {
   });
 
   it("names a conflicting edit, a file in the way, a branch it does not own and a git operation under way", () => {
-    writeFileSync(join(co, "shared.txt"), "mine\n");
-    writeFileSync(join(co, "new.txt"), "mine, untracked\n");
+    lay(co, { "shared.txt": "mine\n", "new.txt": "mine, untracked\n" });
     git(co, "switch", "-q", "-c", "feature");
     const said = why().join("\n");
     expect(said).toContain("would conflict with the top: shared.txt");
@@ -180,8 +179,7 @@ describe("the hourly follow's reasons not to move", () => {
   it("refuses to switch over an ignored file the top adds, and keeps it", () => {
     const kept = join(root, "safe-ignored");
     git(root, "clone", "-q", up, kept);
-    writeFileSync(join(kept, ".git", "info", "exclude"), "new.txt\n");
-    writeFileSync(join(kept, "new.txt"), "mine, ignored\n");
+    lay(kept, { ".git/info/exclude": "new.txt\n", "new.txt": "mine, ignored\n" });
     expect(() => follow(kept, target)).toThrow("would be overwritten");
     expect(readFileSync(join(kept, "new.txt"), "utf8")).toBe("mine, ignored\n");
   });
@@ -449,9 +447,7 @@ describe("the source a campaign's launches ran", () => {
   git(repo, "init", "-q");
   git(repo, "commit", "-q", "--allow-empty", "-m", "first");
   const first = gitText(repo, "rev-parse", "HEAD");
-  mkdirSync(join(repo, "src"));
-  writeFileSync(join(repo, "src", "score.ts"), "export const WEIGHTS = 1;\n");
-  writeFileSync(join(repo, "plan.md"), "export const ROOM\n");
+  lay(repo, { "src/score.ts": "export const WEIGHTS = 1;\n", "plan.md": "export const ROOM\n" });
   git(repo, "add", "src", "plan.md");
   git(repo, "commit", "-q", "-m", "second");
   const second = gitText(repo, "rev-parse", "HEAD");

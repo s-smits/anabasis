@@ -5,6 +5,7 @@ import { capturedJsonParse } from "../src/meta/json-runtime.ts";
 import { asRecord } from "../src/meta/json-shape.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { runReach, scratchRoot } from "./helpers/mutation.ts";
+import { lay } from "./helpers/lay.ts";
 
 const root = scratchRoot();
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -96,8 +97,7 @@ describe("deterministic function reachability (reach.ts)", () => {
     expect(runReach(escapeTree, "--reverse").exitCode).toBe(2);
 
     const emptyTree = join(root, "reverse-empty");
-    mkdirSync(join(emptyTree, "src"), { recursive: true });
-    writeFileSync(join(emptyTree, "src/live.ts"), "export const x = 1;\n");
+    lay(emptyTree, { "src/live.ts": "export const x = 1;\n" });
     expect(runReach(emptyTree, "--reverse", "--json").exitCode).toBe(2);
     expect(runReach(emptyTree, "--orphan-tests", "--json").exitCode).toBe(2);
   });

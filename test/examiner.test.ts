@@ -66,6 +66,7 @@ import {
   withFirstTurnCompaction,
 } from "./helpers/examiner-seat.ts";
 import { containing, present } from "./helpers/matchers.ts";
+import { lay } from "./helpers/lay.ts";
 
 const CALLED = "exam.call";
 const TASK_ADMISSION = "task.gate";
@@ -284,8 +285,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
   it("carries a relative link as it stands, into the home and out of it", async () => {
     const s = seat("write", []);
     const keep = join(dirname(s.log), "examiner-home");
-    mkdirSync(keep);
-    writeFileSync(join(keep, "python3.14"), "python\n");
+    lay(keep, { "python3.14": "python\n" });
     symlinkSync("python3.14", join(keep, "python"));
     const seen = await inExaminerSandbox(s.request, { ...WALL, keep }, async ({ shell }) => {
       symlinkSync("python3.14", join(shell.dirs.home, "python3"));
@@ -302,8 +302,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
   it("carries a session's home into the next, whole, a drafting session's too", async () => {
     const s = seat("write", [bash("rm kept.txt; echo half > half.txt"), finish, bash("ls"), finish]);
     const keep = join(dirname(s.log), "examiner-home");
-    mkdirSync(keep);
-    writeFileSync(join(keep, "kept.txt"), "kept\n");
+    lay(keep, { "kept.txt": "kept\n" });
     await examine(s.request, { ...WALL, keep });
     await examine({ ...s.request, id: "x-2" }, { ...WALL, keep });
     expect(s.of(CALLED).filter(({ tool }) => tool === "bash")[1]?.text).toBe(
@@ -970,13 +969,11 @@ describe("a session that writes tasks", () => {
     );
     present(brief.truthChecks[0]).execution.requiredToolIds = ["fixeng"];
     writeFileSync(join(pack, "checks", "brief.json"), JSON.stringify(brief));
-    mkdirSync(join(tools, "bin"), { recursive: true });
-    mkdirSync(join(tools, "share"), { recursive: true });
-    writeFileSync(join(tools, "share", "fixeng.dat"), "engine data\n");
-    writeFileSync(join(tools, "bin", "fixeng"), '#!/bin/sh\ncat "$(dirname "$0")/../share/fixeng.dat"\n', {
-      mode: 0o755,
+    lay(tools, {
+      "share/fixeng.dat": "engine data\n",
+      "bin/fixeng": ['#!/bin/sh\ncat "$(dirname "$0")/../share/fixeng.dat"\n', 0o755],
+      "bin/solver-x": ["#!/bin/sh\necho solved\n", 0o755],
     });
-    writeFileSync(join(tools, "bin", "solver-x"), "#!/bin/sh\necho solved\n", { mode: 0o755 });
     writeFileSync(join(pack, "hidden.json"), `{"secret": "${SOLVER}"}\n`);
     await examine(s.request, {
       ...WALL,
@@ -1580,19 +1577,15 @@ describe("one Examiner conversation across the host's asks", () => {
       };
       const files = [{ path: "out/report.md", text: "x".repeat(60_000) }];
       const rawBin = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]);
-      writeFileSync(join(home, "task.json"), JSON.stringify(large));
-      writeFileSync(join(home, "files.json"), JSON.stringify(files));
-      writeFileSync(
-        join(home, "misshapen.json"),
-        JSON.stringify([{ name: "out/report.md", body: "y".repeat(60_000) }]),
-      );
-      writeFileSync(join(home, "chart.png"), rawBin);
-      writeFileSync(join(home, "data.csv"), "a,b\n1,2\n");
-      writeFileSync(join(home, "design.json"), '{"joints":[[0,0,0]]}');
-      writeFileSync(join(home, "literal.json"), '{"from_file":"loop.json"}');
-      writeFileSync(
-        join(home, "public.json"),
-        JSON.stringify({
+      lay(home, {
+        "task.json": JSON.stringify(large),
+        "files.json": JSON.stringify(files),
+        "misshapen.json": JSON.stringify([{ name: "out/report.md", body: "y".repeat(60_000) }]),
+        "chart.png": rawBin,
+        "data.csv": "a,b\n1,2\n",
+        "design.json": '{"joints":[[0,0,0]]}',
+        "literal.json": '{"from_file":"loop.json"}',
+        "public.json": JSON.stringify({
           files: [
             { path: "data.csv", text: { from_file: "data.csv" } },
             { path: "design.json", text: { from_file: "design.json" } },
@@ -1600,12 +1593,12 @@ describe("one Examiner conversation across the host's asks", () => {
             { path: "chart.png", base64: { from_file: "chart.png" } },
           ],
         }),
-      );
-      writeFileSync(join(home, "loop.json"), JSON.stringify({ from_file: "loop.json" }));
-      writeFileSync(join(home, "broken.json"), "{ not json");
-      mkdirSync(join(home, "folder.json"));
-      writeFileSync(join(home, "large.json"), `"${"x".repeat(DELIVERABLES.bytes)}"`);
-      writeFileSync(join(home, "dataset.json"), `"${"x".repeat(5_000_000)}"`);
+        "loop.json": JSON.stringify({ from_file: "loop.json" }),
+        "broken.json": "{ not json",
+        "folder.json": null,
+        "large.json": `"${"x".repeat(DELIVERABLES.bytes)}"`,
+        "dataset.json": `"${"x".repeat(5_000_000)}"`,
+      });
       writeFileSync(join(outside, "task.json"), JSON.stringify(large));
       symlinkSync(join(outside, "task.json"), join(home, "linked.json"));
 
@@ -1780,11 +1773,11 @@ describe("one Examiner conversation across the host's asks", () => {
     const sharedDir = realpathSync(mkdtempSync(join(tmpdir(), "ana-exam-pub-")));
     const keep = realpathSync(mkdtempSync(join(tmpdir(), "ana-exam-pub-keep-")));
     try {
-      mkdirSync(join(keep, "shared"));
-      writeFileSync(join(keep, "shared", "private.txt"), "draft notes");
-      mkdirSync(join(sharedDir, "practice"), { recursive: true });
-      writeFileSync(join(sharedDir, "contract.json"), '{"scope":"public-test"}\n');
-      writeFileSync(join(sharedDir, "practice", "t-1.json"), '{"taskId":"t-1"}\n');
+      lay(keep, { "shared/private.txt": "draft notes" });
+      lay(sharedDir, {
+        "contract.json": '{"scope":"public-test"}\n',
+        "practice/t-1.json": '{"taskId":"t-1"}\n',
+      });
       const s = seat("write", [
         bash(
           [

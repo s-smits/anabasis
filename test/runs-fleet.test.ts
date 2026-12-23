@@ -17,6 +17,7 @@ import { keyIfDefined } from "../src/meta/json-shape.ts";
 import { SYNCED_PROGRAMS_ONLY_MARKER } from "../tools/runs/bench-contract.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 import { waitFor } from "./helpers/processes.ts";
+import { lay } from "./helpers/lay.ts";
 
 const fixtures: string[] = [];
 const prepare =
@@ -200,9 +201,7 @@ describe.concurrent("campaign snapshots", () => {
     const archive = join(made.main, "data", "runs", "runner");
     const lock = join(archive, ".fetch-distant.lock");
     const copied = join(archive, "distant", LOG_FILE);
-    mkdirSync(join(lock, "stage", "previous"), { recursive: true });
-    writeFileSync(join(lock, "stage", "previous", "artefact.txt"), "kept");
-    mkdirSync(join(lock, "stage", "campaign"), { recursive: true });
+    lay(lock, { "stage/previous/artefact.txt": "kept", "stage/campaign": null });
     const holder = Bun.spawn([
       process.execPath,
       "-e",
@@ -373,8 +372,7 @@ describe.concurrent("the daily retire's host step", () => {
       );
     expect((await fetch()).out).toContain(into);
     expect(existsSync(join(into, "trees"))).toBe(false);
-    mkdirSync(join(store, "trees", "sample"), { recursive: true });
-    writeFileSync(join(store, "trees/sample/export.json"), "{}");
+    lay(store, { "trees/sample/export.json": "{}" });
     expect((await fetch()).out).toContain(into);
     expect(readFileSync(join(into, "trees", SYNCED_PROGRAMS_ONLY_MARKER), "utf8")).toBe("1\n");
     expect(existsSync(join(into, "trees/sample/export.json"))).toBe(true);

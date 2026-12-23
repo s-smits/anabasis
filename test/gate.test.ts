@@ -28,6 +28,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { execTextSync, spawnTextSync } from "./helpers/bun-spawn-sync.ts";
 import { fakeBun, gatesRun, wherePassesRan } from "./helpers/fake-bun.ts";
 import { containing } from "./helpers/matchers.ts";
+import { lay } from "./helpers/lay.ts";
 
 const fixture = mkdtempSync(join(tmpdir(), "ana-gate-"));
 const templateWork = join(fixture, "template-work");
@@ -97,11 +98,10 @@ mkdirSync(join(templateWork, "test"));
 initGit("init", "-q", "-b", "main");
 initGit("config", "user.email", "fixture@localhost");
 initGit("config", "user.name", "fixture");
-writeFileSync(join(templateWork, "src", "b.ts"), "export const b = 1;\n");
-writeFileSync(
-  join(templateWork, "test", "owner.test.ts"),
-  'import { owner } from "../src/owner.ts";\nexport { owner };\n',
-);
+lay(templateWork, {
+  "src/b.ts": "export const b = 1;\n",
+  "test/owner.test.ts": 'import { owner } from "../src/owner.ts";\nexport { owner };\n',
+});
 initGit("add", "-A");
 const base = initCommit("src/owner.ts", "export const owner = 1;\n", "base");
 initCommit("README.md", "two\n", "docs");
@@ -577,11 +577,11 @@ describe("the tests a change is near", () => {
   it("names a test one import from the change, and not one two imports away", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "gate-near-")));
     try {
-      mkdirSync(join(root, "test"));
-      mkdirSync(join(root, "src"));
-      writeFileSync(join(root, "test", "a.test.ts"), '#!/usr/bin/env bun\nexport { b } from "../src/b";\n');
-      writeFileSync(join(root, "src", "b.ts"), 'export { c as b } from "./c";\n');
-      writeFileSync(join(root, "src", "c.ts"), "export const c = 1;\n");
+      lay(root, {
+        "test/a.test.ts": '#!/usr/bin/env bun\nexport { b } from "../src/b";\n',
+        "src/b.ts": 'export { c as b } from "./c";\n',
+        "src/c.ts": "export const c = 1;\n",
+      });
       expect((await runCaptured(["git", "init", "-q"], { cwd: root })).exitCode).toBe(0);
       expect(testsNear(root, new Set(["src/b.ts"]))).toEqual(["test/a.test.ts"]);
       expect(testsNear(root, new Set(["src/c.ts"]))).toEqual([]);
@@ -705,8 +705,7 @@ describe("release proofs", () => {
       return data === null ? [] : [JSON.stringify({ ...event, data })];
     });
     const dir = join(fixture, "proofs", name);
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "log.jsonl"), `${written.join("\n")}\n`);
+    lay(dir, { "log.jsonl": `${written.join("\n")}\n` });
     run.settle?.(join(dir, "log.jsonl"), recorded);
     const started = Date.parse(recorded.find(({ kind }) => kind === "comparison.started")?.at ?? AT);
     const receipt = {

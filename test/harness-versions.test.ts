@@ -1,15 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import type { Version } from "#skills/design-and-seats/scripts/harness-versions.ts";
 import { append } from "../src/kernel/log.ts";
-import {
-  cpSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "../src/meta/filesystem.ts";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
@@ -17,6 +9,7 @@ import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { openHarness } from "../src/harness/programs.ts";
 import { EXAMPLE, writeStarter } from "../src/harness/starter.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
+import { lay } from "./helpers/lay.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-harness-versions-test-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -37,8 +30,7 @@ const starter = await keep(writeStarter);
 const child = await keep((dir) => writeHarness(dir, EXAMPLE));
 const misnamed = "0".repeat(64);
 cpSync(join(states, child), join(states, misnamed), { recursive: true });
-mkdirSync(join(states, "tree-x", "bin"), { recursive: true });
-writeFileSync(join(states, "tree-x", "bin", "tool"), "#!/bin/sh\n");
+lay(states, { "tree-x/bin/tool": "#!/bin/sh\n" });
 
 const short = (digest: string) => digest.slice(0, 8);
 

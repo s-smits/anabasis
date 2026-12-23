@@ -26,6 +26,7 @@ import {
 import { refusalOf } from "../tools/wri/lane-guard.ts";
 import { analyzeRegressions, formatRegressionReport } from "../tools/wri/regressions.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
+import { lay } from "./helpers/lay.ts";
 
 const AT = "2026-11-24T00:00:00.000Z";
 const STARTER = "a".repeat(64);
@@ -510,11 +511,13 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     const agentDir = join(campaignDir, "states", PROMO_2, "agent");
     mkdirSync(binDir, { recursive: true });
     mkdirSync(agentDir, { recursive: true });
-    writeFileSync(join(binDir, "inspect-workspace"), "#!/bin/sh\n");
-    writeFileSync(join(binDir, "pystat"), "#!/bin/sh\n");
-    writeFileSync(join(binDir, "ci"), "#!/bin/sh\n");
-    writeFileSync(join(binDir, "boot"), "#!/bin/sh\n");
-    writeFileSync(join(binDir, "estimate"), "#!/bin/sh\n");
+    lay(binDir, {
+      "inspect-workspace": "#!/bin/sh\n",
+      "pystat": "#!/bin/sh\n",
+      "ci": "#!/bin/sh\n",
+      "boot": "#!/bin/sh\n",
+      "estimate": "#!/bin/sh\n",
+    });
     writeFileSync(join(agentDir, "BUILT_AGENTS.md"), "# Guide\n");
 
     const store = join(root, "bench");
@@ -1110,9 +1113,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     const hook = join(hooksDir, "before_submit");
     writeFileSync(hook, "#!/bin/sh\nexit 0\n");
     chmodSync(hook, 0o755);
-    writeFileSync(join(docsDir, "used.md"), "# Used\n");
-    writeFileSync(join(docsDir, "ref.md"), "# Ref\n");
-    writeFileSync(join(docsDir, "ignored.md"), "# Ignored\n");
+    lay(docsDir, { "used.md": "# Used\n", "ref.md": "# Ref\n", "ignored.md": "# Ignored\n" });
 
     const cond = conditionOf("t-1", PROMO_1);
     const cid = hashJsonValue(cond);

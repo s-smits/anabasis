@@ -121,10 +121,8 @@ function segmentsOf(command: string): Word[][] {
     else if (char === "\\") word += command[(at += 1)] ?? "";
     else if (SPACE_CHARS.has(char)) end();
     else if (char === "&" && (/[<>]$/u.test(word) || command[at + 1] === ">")) word += char;
-    else if (BREAK_CHARS.has(char) || (char === "$" && command[at + 1] === "(")) {
-      if (char === "$") at += 1;
-      flush();
-    } else word += char;
+    else if (BREAK_CHARS.has(char) || (char === "$" && command[at + 1] === "(")) flush();
+    else word += char;
   }
   flush();
   return segments;
@@ -132,11 +130,11 @@ function segmentsOf(command: string): Word[][] {
 
 function withoutRedirections(words: readonly Word[]): Word[] {
   const kept: Word[] = [];
-  for (let at = 0; at < words.length; at += 1) {
-    const word = words[at];
-    if (word === undefined) continue;
-    if (word.quoted || !REDIRECTION.test(word.text)) kept.push(word);
-    else if (word.text.replace(REDIRECTION, "") === "" && !/&\d$/u.test(word.text)) at += 1;
+  let toFile = false;
+  for (const word of words) {
+    const redirects: boolean = !toFile && !word.quoted && REDIRECTION.test(word.text);
+    if (!toFile && !redirects) kept.push(word);
+    toFile = redirects && word.text.replace(REDIRECTION, "") === "";
   }
   return kept;
 }

@@ -140,10 +140,12 @@ describe("a launched run", () => {
       row(25, "solve.call", { solve: "s-2", tool: "bash" }),
     ];
     writeFileSync(log, `${lines.join("\n")}\n`);
-    writeReceipt(log, "run-1", receiptFor(withMechanism, "2026-12-20T00:00:20.000Z"));
     const now = Date.parse("2026-12-20T00:00:30.000Z");
-    for (const ev of [read(log), read(log, TRACE_KINDS)])
-      expect(activePauseSince(ev, launchOf(log, ev).index, now)).toBeNull();
+    for (const second of ["26", "20"]) {
+      writeReceipt(log, "run-1", receiptFor(withMechanism, `2026-12-20T00:00:${second}.000Z`));
+      for (const ev of [read(log), read(log, TRACE_KINDS)])
+        expect(activePauseSince(ev, launchOf(log, ev).index, now)).toBeNull();
+    }
     append(log, "campaign.word", { word: "pause", why: "after relaunch" });
     for (const ev of [read(log), read(log, TRACE_KINDS)])
       expect(activePauseSince(ev, launchOf(log, ev).index, Date.now())?.event.data.why).toBe(

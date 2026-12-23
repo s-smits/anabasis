@@ -96,28 +96,17 @@ type ParseOpts = readonly [path: string, skip: SkipFn | null, compact: boolean, 
 type Cursor = readonly [boolean, number, number];
 type IndexedEvent = { readonly index: number; readonly event: LogEvent };
 type TailEntry = {
-  readonly dev: number;
-  readonly ino: number;
   mtimeMs: number;
   ctimeMs: number;
   fileSize: number;
   offset: number;
   lineNo: number;
-  head: Buffer;
-  mid: Buffer;
-  tail: Buffer;
+  sample: Buffer;
   readonly events: LogEvent[];
 };
 
 const [NL, QUOTE, CHUNK] = [0x0a, 0x22, 1_048_576];
-const [AT_END, FP_BYTES, LAZY_KEY, REVAL_BYTES, MAX_CACHE, MAX_FULL_CACHE] = [
-  31,
-  64,
-  2048,
-  65_536,
-  2,
-  16 * 1024 * 1024,
-];
+const [AT_END, FP_BYTES, LAZY_KEY, MAX_CACHE, MAX_FULL_CACHE] = [31, 64, 2048, 2, 16 * 1024 * 1024];
 const KIND_B = Buffer.from(`","kind":"`, "utf8");
 const KINDS: ReadonlySet<string> = new Set(EVENT_KINDS);
 export const REFERENCE_KINDS: readonly EventKind[] = ["harness.promoted", "harness.reverted"];
@@ -149,11 +138,8 @@ const TAIL_CACHE = new Map<string, TailEntry>();
 export const logIndexOf = (event: LogEvent, fallback: number): number =>
   ORIGINAL_INDEX.get(event) ?? fallback;
 export function logIndexAt(events: readonly LogEvent[], index: number): number {
-  if (index <= 0) return 0;
   const at = events[index];
-  if (at !== undefined) return logIndexOf(at, index);
-  const last = events.at(-1);
-  return last === undefined ? index : logIndexOf(last, events.length - 1) + 1;
+  return at === undefined ? Number.POSITIVE_INFINITY : logIndexOf(at, index);
 }
 export const isKind = (value: unknown): value is EventKind => isString(value) && KINDS.has(value);
 export const isReferenceChange = (kind: EventKind): boolean =>
@@ -178,8 +164,12 @@ function sliceAt(fd: number, pos: number, len: number): Buffer {
   return out.subarray(0, readSync(fd, out, 0, len, pos));
 }
 
-const matchesSlice = (fd: number, pos: number, expected: Buffer): boolean =>
-  sliceAt(fd, pos, expected.length).equals(expected);
+const sampleOf = (fd: number, end: number): Buffer =>
+  Buffer.concat(
+    [0, end >>> 1, Math.max(0, end - FP_BYTES)].map((from) =>
+      sliceAt(fd, from, Math.min(FP_BYTES, end - from)),
+    ),
+  );
 
 function computePublicTaskKey(data: JsonObject): string | null {
   const task = asRecord(data.task);
@@ -345,14 +335,7 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
   }
   const key = `${compact ? "1" : "0"}${baseTag}\0${path}`;
   const cached = TAIL_CACHE.get(key);
-  const ok =
-    cached !== undefined &&
-    cached.dev === stat.dev &&
-    cached.ino === stat.ino &&
-    stat.size >= cached.offset &&
-    matchesSlice(fd, 0, cached.head) &&
-    matchesSlice(fd, cached.offset >>> 1, cached.mid) &&
-    matchesSlice(fd, cached.offset - cached.tail.length, cached.tail);
+  const ok = cached !== undefined && sampleOf(fd, cached.offset).equals(cached.sample);
   const keep = (entry: TailEntry) => {
     TAIL_CACHE.delete(key);
     TAIL_CACHE.set(key, entry);
@@ -364,26 +347,20 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
     cached.fileSize === cached.offset &&
     stat.size === cached.fileSize &&
     stat.mtimeMs === cached.mtimeMs &&
-    stat.ctimeMs === cached.ctimeMs &&
-    (stat.size > REVAL_BYTES || Math.abs(Date.now() - stat.mtimeMs) >= 2000)
+    stat.ctimeMs === cached.ctimeMs
   )
     return keep(cached);
   const base = ok && stat.size > cached.fileSize ? cached : null;
   const { out: added, scanned } = collect(base?.offset ?? 0, base?.lineNo ?? 0, true);
-  const sameEnd = base !== null && scanned.offset === base.offset;
-  const [tailLen, midPos] = [Math.min(scanned.offset, FP_BYTES), scanned.offset >>> 1];
   const meta = {
     fileSize: stat.size,
     offset: scanned.offset,
     lineNo: scanned.lineNo,
     mtimeMs: stat.mtimeMs,
     ctimeMs: stat.ctimeMs,
-    head: base?.head.length === FP_BYTES ? base.head : sliceAt(fd, 0, tailLen),
-    mid: sameEnd ? base.mid : sliceAt(fd, midPos, Math.min(scanned.offset - midPos, FP_BYTES)),
-    tail: sameEnd ? base.tail : sliceAt(fd, scanned.offset - tailLen, tailLen),
+    sample: sampleOf(fd, scanned.offset),
   };
-  const entry: TailEntry =
-    base !== null ? Object.assign(base, meta) : { dev: stat.dev, ino: stat.ino, ...meta, events: added };
+  const entry: TailEntry = base !== null ? Object.assign(base, meta) : { ...meta, events: added };
   if (base !== null) entry.events.push(...added);
   return keep(entry);
 }
@@ -403,15 +380,9 @@ export function append(path: string, kind: EventKind, data: JsonObject): LogEven
   withFd(path, "a+", (fd) => {
     lockExclusiveSync(fd);
     if (foldsEvent(kind)) taskStates([...readCachedFd(fd, path, NON_FOLD_KINDS, true).events, event]);
-    const size = trimTail(fd);
+    trimTail(fd);
     const line = Buffer.from(`${capturedJsonStringify(event)}\n`, "utf8");
-    let written = 0;
-    try {
-      written = writeSync(fd, line);
-    } finally {
-      if (written !== line.length) ftruncateSync(fd, size);
-    }
-    if (written !== line.length) throw new Error(`${path}: the log line was not written whole`);
+    if (writeSync(fd, line) !== line.length) throw new Error(`${path}: the log line was not written whole`);
     fsyncSync(fd);
   });
   return event;

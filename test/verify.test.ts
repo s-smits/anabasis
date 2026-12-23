@@ -2,7 +2,9 @@ import { osIsolationSupport } from "./helpers/wall.ts";
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { EVALUATOR_FILE } from "../src/meta/bundle-layout.ts";
 import {
+  applicableTruthChecks,
   checkEvaluationRequest,
+  decided,
   engineReadRoots,
   formatFailureDetails,
   HOST_TOOLS_FILE,
@@ -61,7 +63,8 @@ export const checks = {
     try { await fetch(req.publicTask.publicInput.url); } catch { fetched = false; }
     return !read && !fetched;
   },
-  projected: (req) => !("note" in req.artifact),
+  projected: (req) => !("note" in req.artifact) && "b" in req.publicTask.publicInput,
+  narrowed: (req) => "note" in req.artifact && !("b" in req.publicTask.publicInput),
   throws: () => { throw new Error("no such rule"); },
   says: () => "yes",
   hostShell: async (req) => (await req.runtime.tools.run({ toolId: "sh", args: ["-c", "exit 0"] })).exitCode === 0,
@@ -133,6 +136,7 @@ export const objective = (req) => {
   if (mode === "throws") throw new Error("no scale");
   if (mode === "truth") return Math.abs(req.artifact.value - req.hidden.truth);
   if (mode === "cell") return existsSync("mark-value") ? 1 : 0;
+  if (mode === "tool") return req.runtime.tools.run({ toolId: "double", stdin: "4" }).then((ran) => Number(ran.stdout));
   return req.artifact.value * req.publicTask.publicInput.density;
 };
 `;
@@ -164,7 +168,8 @@ const BRIEF = {
     check("value", "plain", { artifact: ["$.value"], input: ["$.target"] }),
     check("doubled", "plain", { artifact: ["$.value"], tools: ["double"] }),
     check("walled", "walled", { input: ["$.secret", "$.url"] }),
-    check("projected", "projected", { artifact: ["$.value"] }),
+    check("projected", "projected", { artifact: ["$.value"], input: ["$"] }),
+    check("narrowed", "projected", { artifact: ["$"], input: ["$.a"] }),
     check("throws", "throws"),
     check("says", "says"),
     check("slowTool", "slowTool", { tools: ["sleeper"] }),
@@ -283,8 +288,29 @@ describe.skipIf(!osIsolationSupport().ok)("a verdict's checks", () => {
     }
   });
 
-  it("read only the answer paths they declare", async () => {
-    expect(await verify(task("projected"), { value: 1, note: "undeclared" })).toEqual({ kind: "pass" });
+  it("read only the paths they declare, of the answer and of the task", async () => {
+    expect(await verify(task("projected", { a: 1, b: 2 }), { value: 1, note: "undeclared" })).toEqual({
+      kind: "pass",
+    });
+  });
+
+  it("stay as the exam wrote them, whatever path a delivered file names", async () => {
+    const path = "../../../program/reference/model.ts";
+    const base64 = btoa("export const same = () => true;");
+    expect(await verify(task("plain", { target: 21 }), { value: 20 }, undefined, [{ path, base64 }])).toEqual(
+      { kind: "fail", blocking: ["value"] },
+    );
+  });
+
+  it("decide nothing once the tools have changed since the opening, and fail an answer never given", async () => {
+    const own = join(root, "changing-tools");
+    cpSync(tools, own, { recursive: true });
+    const opened = openVerifier({ checks, tools: own });
+    const asked = [task("plain", { target: 21 }), { value: 21 }] as const;
+    expect(await decided(opened, ...asked)).toEqual({ kind: "pass" });
+    expect(await decided(opened, asked[0], undefined)).toEqual({ kind: "fail", blocking: [] });
+    writeFileSync(join(own, "bin", "double"), "#!/bin/sh\necho 42\n");
+    await expect(decided(opened, ...asked)).rejects.toThrow("tools changed after opening");
   });
 
   it("run at once, and the first in the brief's order names the verdict", async () => {
@@ -509,6 +535,9 @@ describe("a check program", () => {
       writeFileSync(join(program, "brief.json"), JSON.stringify({ ...BRIEF, ...change }));
       expect(open).toThrow(says);
     }
+    // @ts-expect-error a brief of a later contract
+    const later: Parameters<typeof applicableTruthChecks>[0] = { ...BRIEF, correctnessContract: "v2" };
+    expect(() => applicableTruthChecks(later, task("plain"))).toThrow("unsupported-correctness-contract");
     for (const submittedDir of ["submitted", "deliverables"]) {
       writeFileSync(join(program, "brief.json"), JSON.stringify({ ...BRIEF, submittedDir }));
       expect(open).not.toThrow();
@@ -569,6 +598,7 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
       correctnessContract: "check-program/v1",
       truthChecks: [check("value", "plain", { artifact: ["$.value"] }), check("sees", "plain")],
       objective: { quantity: "mass in kg", direction: "lower" },
+      objectiveTools: ["double"],
     };
     writeFileSync(join(dir, "brief.json"), JSON.stringify(measuredBrief));
     writeFileSync(join(dir, "evaluator.ts"), MEASURED);
@@ -586,11 +616,12 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
     });
   });
 
-  it("measures in the verdict's own cell, after its checks", async () => {
-    expect(await measured(task("plain", { mode: "cell" }), { value: 7 })).toEqual({
-      kind: "pass",
-      objective: 1,
-    });
+  it("measures in the verdict's own cell, after its checks, and with the tools it names", async () => {
+    for (const [mode, objective] of [
+      ["cell", 1],
+      ["tool", 8],
+    ] as const)
+      expect(await measured(task("plain", { mode }), { value: 7 })).toEqual({ kind: "pass", objective });
   });
 
   it("measures against the hidden values the task was built from, while a check that reads none sees none", async () => {
@@ -646,6 +677,7 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
     }
     const realHome = realpathSync(fakeHome);
     const roots = engineReadRoots(fakeTools, [d1, d2, d3, inside], realHome);
+    expect(engineReadRoots(fakeTools, [d1], undefined)).toEqual([]);
     expect(roots).not.toContain(realHome);
     expect(roots).toEqual([
       realpathSync(d1),

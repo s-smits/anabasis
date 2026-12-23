@@ -1993,23 +1993,35 @@ describe("a judged comparison", () => {
     expect(refused).toBeLessThan(quiet);
   });
 
-  it("uses a single Judge slot when billed retries leave room for only one at a time", async () => {
-    const s = await setup([], () => PASS);
-    for (const [judge, billed] of [
-      [1, 0.5],
-      [null, 1.5],
+  it("asks the Judge as many pairs at once as the price of earlier votes and retries leaves room for", async () => {
+    for (const [room, votes, atOnce] of [
+      [2.5, 1, 1],
+      [4, 2, 2],
+      [6, 3, 2],
     ] as const) {
-      append(s.log, "referee.pair", { comparison: "prior", judge, billed });
+      const s = await setup([], () => PASS);
+      for (const [judge, billed] of [
+        [1, 0.5],
+        [null, 1.5],
+      ] as const) {
+        append(s.log, "referee.pair", { comparison: "prior", judge, billed });
+      }
+      const id = "g-lanes";
+      const judge = judging(s.log, s.paired(id).fresh.digest);
+      let [open, most] = [0, 0];
+      const pair: Judging["pair"] = async (version, asked, kill) => {
+        open += 1;
+        most = Math.max(most, open);
+        await Bun.sleep(1);
+        await judge.pair(version, asked, kill);
+        append(s.log, "referee.brief", { comparison: id, task: version, reader: "j", billed: 2 });
+        open -= 1;
+      };
+      const cap = { dollars: HELD.length * 4 * BILLED + room, reserve: 1 };
+      const report = await checkpoint(s.paired(id, { judge: { ...judge, pair }, concurrency: 2, cap }));
+      expect(report.capped).toBe(true);
+      expect([pairs(s.log) - 2, most]).toEqual([votes, atOnce]);
     }
-    const id = "g-one-lane";
-    const fresh = s.paired(id).fresh.digest;
-    const report = await checkpoint({
-      ...s.paired(id, { judge: judging(s.log, fresh) }),
-      concurrency: 2,
-      cap: { dollars: HELD.length * 4 * BILLED + 2.5, reserve: 1 },
-    });
-    expect(report.reading).toBe("step");
-    expect(pairs(s.log)).toBe(HELD.length * 3 + 2);
   });
 
   it("reads a comparison whose last vote spends the budget down, and stops on a kill while judging", async () => {

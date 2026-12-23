@@ -41,6 +41,7 @@ import {
   keyIfDefined,
   keyIfNotNull,
   keysIf,
+  textOf,
 } from "../meta/json-shape.ts";
 import { hashJsonValue } from "../meta/digest.ts";
 import { waitOut } from "../solver/run.ts";
@@ -178,67 +179,53 @@ function exactReplicateRuling(
   events: readonly LogEvent[],
   log: string,
   solve: string,
-  taskId: string,
 ): { readonly finding: AuditFinding; readonly from: string } | null {
-  const since = eventsOf(events, "checker.read").at(-1)?.index ?? -1;
-  const scoped = since === -1 ? events : events.slice(since);
+  const scoped = events.slice(eventsOf(events, "checker.read").at(-1)?.index);
   const ran = new Map(ranUnder(events, solvesIn(events)).map((each) => [each.id, each] as const));
   const current = ran.get(solve);
   if (current === undefined || !isString(current.start.comparison)) return null;
-  const [verdicts, digests] = [verdictsOf(scoped), new Map<string, string>()];
+  const [verdicts, labels] = [verdictsOf(scoped), labelsIn(scoped)];
   const digestOf = (id: string): string => {
-    const known = digests.get(id);
-    if (known !== undefined) return known;
     const entry = verdicts.get(id);
-    let digest = id;
-    if (entry?.checker?.kind === "fail") {
-      const answer = entry.answer ?? readEventAt(log, entry.index)?.data.answer;
-      if (answer !== undefined) {
-        digest = hashJsonValue({
+    if (entry?.checker?.kind !== "fail") return id;
+    const answer = entry.answer ?? readEventAt(log, entry.index)?.data.answer;
+    return answer === undefined
+      ? id
+      : hashJsonValue({
           blocking: [...entry.checker.blocking].toSorted(),
           answerBytes: capturedJsonStringify(answer),
           files: (entry.files ?? []).map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 })),
         });
-      }
-    }
-    digests.set(id, digest);
-    return digest;
   };
+  const wanted = digestOf(solve);
   const sameReplicate = (prior: string) => {
     const m = ran.get(prior);
     return prior !== solve &&
       m !== undefined &&
-      m.started > since &&
       isString(m.start.comparison) &&
       m.under.task === current.under.task &&
       m.under.contract === current.under.contract &&
       m.under.verifierTools === current.under.verifierTools &&
       m.under.side === current.under.side &&
-      digestOf(prior) === digestOf(solve)
+      digestOf(prior) === wanted
       ? m.start.comparison
       : null;
   };
-  const [labels, seen] = [labelsIn(scoped), new Set<string>()];
   for (const {
-    index,
     event: { data },
-  } of eventsOf(events, "referee.finding").toReversed()) {
-    if (index < since) break;
-    if (!isString(data.solve) || seen.has(data.solve)) continue;
-    seen.add(data.solve);
-    const ruled = data.task === taskId ? directRuling(data) : null;
-    if (ruled === null) continue;
-    const priorComp = sameReplicate(data.solve);
-    if (priorComp === null) continue;
+  } of eventsOf(scoped, "referee.finding").toReversed()) {
+    const [from, ruled] = [textOf(data.solve), directRuling(data)];
+    const priorComp = sameReplicate(from);
+    if (ruled === null || priorComp === null) continue;
     if ([...labels].some(([id, label]) => label !== ruled && sameReplicate(id) !== null)) return null;
     return {
-      from: data.solve,
+      from,
       finding: {
         ruling: ruled,
         check: ruled === "check-defect" ? asString(data.check) : null,
         rule: ruled === "solver-fail" ? asString(data.rule) : null,
         field: ruled === "solver-fail" ? asString(data.field) : null,
-        reason: `reused exact-byte ${ruled} ruling from earlier solve ${data.solve} in comparison ${priorComp}`,
+        reason: `reused exact-byte ${ruled} ruling from earlier solve ${from} in comparison ${priorComp}`,
         probes: [],
       },
     };
@@ -529,8 +516,7 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
   const replay =
     verdict.fault === null ? await fail.verify(fail.task, verdict.answer, reader.kill, verdict.files) : null;
   const directHost = hostRuling(verdict, replay);
-  const reused =
-    directHost === null ? exactReplicateRuling(events, fail.log, fail.solve, fail.task.taskId) : null;
+  const reused = directHost === null ? exactReplicateRuling(events, fail.log, fail.solve) : null;
   const host = directHost ?? reused?.finding ?? null;
   const rows: ProbeRow[] = [];
   const found: { ruling?: AuditFinding } = {};

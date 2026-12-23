@@ -34,6 +34,7 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 | `reach.ts` marks every function instead of reading line coverage | Exact for functions on one line and in started programs. Nothing is noted from a browser or from the sandbox of `check-child.ts` |
 | A fault meets only the tests that enter its function (`--entered`) | By file 2 to 36 tests on average, from 31 to 84 |
 | A test runs on healthy code only once it failed on a fault | A host starts on faults at once after a new commit, instead of after minutes |
+| The map of entered functions names its commit, and another commit's is refused | An older map called faults missed that a newer test catches |
 | The skill is one page with the loop, and three references | From 26 KB to 6 KB before a reference is opened |
 
 ## What to build next
@@ -41,7 +42,8 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 1. **Keep a verdict across an edit of the same file.** The names now allow it. The pass still drops every verdict of a file once the file or an import changes. Keep a catch while the function and the catching test are unchanged. *Do this only if* a pass that was cut off has to redo more than a quarter of its faults.
 2. **Let a second run join the first.** Runs started beside each other compete for the same places, and the last one waits for all the others. Until then, give one run all the files.
 3. **Say when a miss is older than its tests.** The report names tests that were not tried. It does not yet say that a test which reaches the file changed after the verdict. Until then, rerun old misses with `--only` before reading them.
-4. **A script to compare old and new code.** Every simplification was proved by running both versions on recorded and made-up input, with a small script each time. Write one once the same script has been needed on three more owners.
+4. **Give no verdict where a test was skipped for the system.** A test file that passes with skipped tests counts as a miss when it runs alone. *Do this only if* more owners than `linux-bwrap.ts` need it.
+5. **A script to compare old and new code.** Every simplification was proved by running both versions on recorded and made-up input, with a small script each time. Write one once the same script has been needed on three more owners.
 
 ## Rejected
 

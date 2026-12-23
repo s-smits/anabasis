@@ -216,7 +216,7 @@ describe("the mutation oracle", () => {
         cwd: tree,
       });
     };
-    expect(readWith("test/weak.test.ts").stderr.toString()).toContain(
+    expect(readWith("./test/weak.test.ts").stderr.toString()).toContain(
       "missed without 1 of the 2 tests that reach it (strong)",
     );
     const all = readWith("auto");
@@ -224,7 +224,36 @@ describe("the mutation oracle", () => {
     expect(all.stdout.toString()).toContain(
       "name what they protect:\n  src/a.ts:2 if (x === 7) return 7;\n1/",
     );
+    const caught = () => rowsOf(out).filter(({ killed }) => Object.values(killed).includes(true)).length;
+    const [before, rows] = [caught(), rowsOf(out).length];
+    readWith("test/weak.test.ts");
+    expect([caught(), rowsOf(out).length - rows]).toEqual([before, 1]);
   }, 60_000);
+
+  it("keeps a fault's name through edits elsewhere, and never gives it to another fault", () => {
+    const tree = join(root, "names");
+    mkdirSync(tree);
+    const namesOf = (...lines: string[]) => {
+      writeFileSync(join(tree, "a.ts"), lines.join("\n"));
+      return mutantsOf(tree, "a.ts").map(({ id }) => id);
+    };
+    const run = (name: string, ...body: string[]) => [
+      `class ${name} {`,
+      "  run(x: number) {",
+      ...body,
+      "  }",
+      "}",
+    ];
+    const [above, other, two] = ["    return x > 1;", "    return x > 2;", "    if (x > 1) x += 1;"];
+    const [a, b] = namesOf(...run("A", above), ...run("B", above)).filter((id) => id.includes("> -> >="));
+    expect(namesOf("", "const n = 4;", ...run("A", above))).toContain(a ?? "");
+    const edited = namesOf(...run("A", other), ...run("B", above));
+    expect([edited.includes(a ?? ""), edited.includes(b ?? "")]).toEqual([false, true]);
+    const once = namesOf(...run("A", two));
+    const twice = namesOf(...run("A", two, two));
+    expect(new Set(twice).size).toBe(2 * once.length);
+    expect(twice.filter((id) => once.includes(id))).toEqual([]);
+  });
 
   it("assigns same-line mutants to their local arrows and reports the unentered one through reach", () => {
     const tree = join(root, "nested");

@@ -540,6 +540,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
   const selected = collectMutantTasks(root, jobs);
   const tasks = selected.filter(({ job, mutant }) => {
     const row = prior.get(job.out)?.get(mutant.id);
+    if (settings.stopAtKill && row !== undefined && verdictOf(row) === "killed") return false;
     return (
       row === undefined ||
       verdictOf(row) === "unread" ||
@@ -651,8 +652,9 @@ const USAGE = [
 
 function selectionOf(root: string, source: string): (file: string) => Job["suites"] {
   if (source === "auto") return suiteSelector(root).suitesFor;
-  const suites = source.endsWith(".test.ts")
-    ? suitesOf(source.split(","))
+  const paths = source.split(",").map((path) => path.trim());
+  const suites = paths.every((path) => path.endsWith(".test.ts"))
+    ? suitesOf(paths.map((path) => safeNorm(root, path, realpathSync(root))))
     : parseJsonAs<Job["suites"]>(readFileSync(source, "utf8"));
   return () => suites;
 }

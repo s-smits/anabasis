@@ -24,7 +24,7 @@ A fault nobody notices is a lead. It means one of three things, and the order ma
    M=.claude/skills/test-code-alignment/scripts/mutate.ts
    bun $M run <tree> <files...> --diff <base> --out <scratch>/kills.jsonl --suites auto --fleet --stop-at-kill --timeout 120
    ```
-3. **Read the clusters**, never single faults, for the file and its neighbours together.
+3. **Read the clusters**, never single faults, for the file and its neighbours together. Run `report` from inside `<tree>`: it reads the code and the answers of the folder it runs in.
    ```sh
    bun $M report <scratch>/kills.jsonl --clusters
    ```
@@ -38,7 +38,7 @@ A fault nobody notices is a lead. It means one of three things, and the order ma
    bun $M run <tree> <files...> --only <scratch>/ids.txt --out <scratch>/again.jsonl --suites test/<one>.test.ts --stop-at-kill --timeout 120
    bun $M run <tree> <files...> --only <scratch>/ids.txt --out <scratch>/again.jsonl --suites auto --fleet --stop-at-kill --timeout 120
    ```
-9. **Finish** with zero unread, `bun run gate`, and `git complexity <base> HEAD`. Report faults read and caught, lines of production and test code, defects fixed and rows answered.
+9. **Finish.** Lines you changed carry new names, so plant faults in them again (step 2) and run `reach.ts --diff <base>` once more. Then zero unread, `bun run gate`, and `git complexity <base> HEAD`. Report faults read and caught, lines of production and test code, defects fixed and rows answered.
 
 ## Limits
 
@@ -47,8 +47,9 @@ A fault nobody notices is a lead. It means one of three things, and the order ma
 | `>= 5` misses in one function, or in one file `>= 10`, or two covering `>= 20%` of its faults | Rewrite the owner through `commit-r` before touching a test |
 | More than ~25 test lines for one owner, or tests growing faster than code shrinks | Go back to step 5. Aim for `prod + tests <= 0` lines |
 | Answered misses above 10% of what the pass found | `report --before <pass.jsonl>` fails. Fix more, answer fewer |
-| Unread rows | They are no verdict. Rerun them |
+| Unread rows | They are no verdict. Rerun them. They cannot be answered and do not raise the 10% |
 | Killing it needs exact wording, a hash, a cursor or row order | Leave it. Never pin those for a fault (`AGENTS.md` §12) |
+| Catching it needs a mocked module or an export only tests use | Leave it. Never bypass `no-module-mocking` or `tree/no-test-only-export` |
 | Clear logic would become less clear | Leave it. No rewriting `!(a && b)` to dodge an operator |
 
 An answer goes into `answered-survivors.tsv` (`path`, `label`, `source`, `kind`, `reason`) and must match exactly one fault. `equivalent` needs a proof over every input that can occur. `presentation` and `unit-only` come after showing that deletion is worse. Prune a row once its line changes.
@@ -59,9 +60,9 @@ An answer goes into `answered-survivors.tsv` (`path`, `label`, `source`, `kind`,
 - **survived:** every test tried still passed.
 - **unread:** no verdict, from a hang, a broken connection or a test that also fails without the fault.
 
-A fault is named by its function, the text of its line and its operator (`<file>:<name>:<label>`). The name survives edits elsewhere in the file, so an older list still works with `--only` and an older result can still be reported. Such a verdict is about the code as it was then: rerun it when the function itself or its helpers changed. A name that matches nothing is reported as stale.
+A fault is named by its function, its text, its line and its operator (`<file>:<name>:<label>`). Identical faults in one function also carry their place and number (`-1of2`), so all of them get new names when one is added or removed. The name survives edits elsewhere in the file, so an older list still works with `--only` and an older result can still be reported. Such a verdict is about the code as it was then: rerun it when the function or its helpers changed. A miss whose name matches nothing is reported as stale.
 
-Pass the results of one revision to `report` in retry order. The last row of a fault counts. Keep different revisions and different test selections in separate files.
+Pass the results of one revision to `report` in retry order. The last row of a fault counts. Keep different revisions in separate files. Two selections share a file only as in step 8, where the second goes on with what the first missed.
 
 ## References
 
@@ -71,7 +72,7 @@ Pass the results of one revision to `report` in retry order. The last row of a f
 | [references/runs.md](references/runs.md) | Where faults run, the box, what a run does with hosts and tests, the nightly pass, the pass before a release |
 | [references/patterns.md](references/patterns.md) | Shapes worth fixing and shapes to leave, with the route for each |
 
-Compare two test suites while consolidating them with `report --old old`: `> 15%` unexplained `O-` or any `unread` stops the work ([commit-r](../commit-r/SKILL.md), Suite Consolidation). Skip mutation for pure wording and layout.
+Compare two test suites while consolidating them with `--suites <suites.json>` (`old`, `new` and `kept`, with the old tests put back), without `--stop-at-kill`, and `report --old old`: `> 15%` unexplained `O-` or any `unread` stops the work ([commit-r](../commit-r/SKILL.md), Suite Consolidation). Skip mutation for pure wording and layout.
 
 ## When to combine or hand off
 

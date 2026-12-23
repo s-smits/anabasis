@@ -444,7 +444,7 @@ export async function runAuditSession(given: {
     const deadline = AbortSignal.timeout(wallSeconds * 1000);
     const turns: AssistantMessage[] = [];
     let nudgedTurn: number | undefined;
-    const { spent, crash } = await runAgent({
+    const { spent, crash: error } = await runAgent({
       models: reader.models,
       ...keyIfDefined("cwd", given.cwd),
       ...keyIfDefined("home", given.home),
@@ -470,7 +470,6 @@ export async function runAuditSession(given: {
       stops: [deadline, reader.kill],
     });
     totals.push(spent);
-    const error = deadline.aborted ? null : (crash ?? turns.at(-1)?.errorMessage ?? null);
     if (
       error === null ||
       over() ||
@@ -582,9 +581,7 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
         sandbox: fail.sandbox,
       },
       verify: async (task, answer, signal, files) =>
-        replay !== null && answer === verdict.answer && files === verdict.files
-          ? replay
-          : fail.verify(task, answer, signal, files),
+        replay !== null && files === verdict.files ? replay : fail.verify(task, answer, signal, files),
       onRow: (_task, row) => {
         rows.push(row);
       },

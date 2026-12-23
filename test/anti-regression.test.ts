@@ -40,6 +40,7 @@ import { SEED_FILE } from "#tools/runs/registry.ts";
 import { baselineBand } from "#tools/wri/regressions.ts";
 import { roundSolves } from "./helpers/logged-round.ts";
 import { lay } from "./helpers/lay.ts";
+import { logged } from "./helpers/logged.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-anti-regression-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -493,17 +494,13 @@ describe("resolution, active exposure, symlink containment, provenance, and popu
     const cutViaFold = runFromEvents(
       { name: "buffer-cut", path: exactMatch },
       [
-        { at: "2026-12-10T00:00:00.000Z", kind: "campaign.opened", data: { project: "buffer-fresh" } },
-        { at: "2026-12-10T00:20:00.000Z", kind: "solve.call", data: {} },
-        {
-          at: "2026-12-10T00:40:00.000Z",
-          kind: "campaign.waited",
-          data: { for: "provider", ms: 15 * 60_000 },
-        },
-        { at: "2026-12-10T00:55:00.000Z", kind: "build.started", data: {} },
-        { at: "2026-12-10T01:15:00.000Z", kind: "harness.promoted", data: { harness: "2".repeat(64) } },
-        { at: "2026-12-10T01:40:00.000Z", kind: "comparison.started", data: {} },
-        { at: "2026-12-10T01:10:00.000Z", kind: "harness.promoted", data: { harness: "3".repeat(64) } },
+        logged("2026-12-10T00:00:00.000Z", "campaign.opened", { project: "buffer-fresh" }),
+        logged("2026-12-10T00:20:00.000Z", "solve.call", {}),
+        logged("2026-12-10T00:40:00.000Z", "campaign.waited", { for: "provider", ms: 15 * 60_000 }),
+        logged("2026-12-10T00:55:00.000Z", "build.started", {}),
+        logged("2026-12-10T01:15:00.000Z", "harness.promoted", { harness: "2".repeat(64) }),
+        logged("2026-12-10T01:40:00.000Z", "comparison.started", {}),
+        logged("2026-12-10T01:10:00.000Z", "harness.promoted", { harness: "3".repeat(64) }),
       ],
       root,
       { activeAge: 1.1 },
@@ -556,7 +553,7 @@ describe("resolution, active exposure, symlink containment, provenance, and popu
       Number.isFinite(
         runFromEvents(
           { name: "no-at", path: noAtLog },
-          [{ at: "2026-12-10T00:00:00.000Z", kind: "campaign.opened", data: { project: "buffer-fresh" } }],
+          [logged("2026-12-10T00:00:00.000Z", "campaign.opened", { project: "buffer-fresh" })],
           root,
         )?.launched,
       ),

@@ -25,6 +25,7 @@ import {
 import { taskSets } from "../src/kernel/task.ts";
 import { asRecord, isNumber, isString, type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tallied } from "./helpers/tally.ts";
+import { logged } from "./helpers/logged.ts";
 
 type Counts = readonly [number, number, number];
 interface Reading {
@@ -974,9 +975,9 @@ describe("the decision table, searched", () => {
       const retiredOverCap = [
         ...evs,
         ...proposed("c-1", "fam-clean"),
-        { at: "t", kind: "task.state" as const, data: { version: "f-1", state: "released" } },
-        { at: "t", kind: "task.state" as const, data: { version: "f-2", state: "refused" } },
-        { at: "t", kind: "task.state" as const, data: { version: "f-3", state: "refused" } },
+        logged("t", "task.state" as const, { version: "f-1", state: "released" }),
+        logged("t", "task.state" as const, { version: "f-2", state: "refused" }),
+        logged("t", "task.state" as const, { version: "f-3", state: "refused" }),
       ];
       expect(releaseOrder(retiredOverCap, ["c-1"], 1, "seed").map(([version]) => version)).toEqual(["c-1"]);
     }
@@ -994,11 +995,11 @@ describe("the decision table, searched", () => {
 
   it("enforces permanent whole-family practice separation across release, re-authoring, retirement, promotion, and reversion", () => {
     const taskEv = (version: string, family: string): LogEvent[] => [
-      { at: AT, kind: "task.proposed", data: { version, taskId: version, family } },
-      { at: AT, kind: "task.gate", data: { version, gate: 1, outcome: "passed" } },
+      event("task.proposed", { version, taskId: version, family }),
+      event("task.gate", { version, gate: 1, outcome: "passed" }),
     ];
     const base: LogEvent[] = [
-      { at: AT, kind: "campaign.opened", data: { starter: STARTER } },
+      event("campaign.opened", { starter: STARTER }),
       ...taskEv("a1", "fam-a"),
       ...taskEv("a2", "fam-a"),
       ...taskEv("b1", "fam-b"),
@@ -1007,8 +1008,8 @@ describe("the decision table, searched", () => {
     expect(releaseOrder(base, ["a1", "a2"], 1, "seed")).toEqual([]);
     const released: LogEvent[] = [
       ...base,
-      { at: AT, kind: "task.state", data: { version: "a1", state: "released" } },
-      { at: AT, kind: "task.state", data: { version: "a2", state: "released" } },
+      event("task.state", { version: "a1", state: "released" }),
+      event("task.state", { version: "a2", state: "released" }),
     ];
     expect([...releasedFamiliesOf(released)]).toEqual(["fam-a"]);
 
@@ -1024,9 +1025,9 @@ describe("the decision table, searched", () => {
 
     const retiredAndPromoted: LogEvent[] = [
       ...reauthored,
-      { at: AT, kind: "task.state", data: { version: "a1", state: "disputed" } },
-      { at: AT, kind: "task.state", data: { version: "a2", state: "disputed" } },
-      { at: AT, kind: PROMOTED_EVENT, data: { harness: "h1", from: STARTER } },
+      event("task.state", { version: "a1", state: "disputed" }),
+      event("task.state", { version: "a2", state: "disputed" }),
+      event(PROMOTED_EVENT, { harness: "h1", from: STARTER }),
       ...taskEv("a4", "fam-a"),
       ...taskEv("d1", "fam-d"),
     ];
@@ -1035,7 +1036,7 @@ describe("the decision table, searched", () => {
 
     const reverted: LogEvent[] = [
       ...retiredAndPromoted,
-      { at: AT, kind: REVERTED_EVENT, data: { harness: STARTER, from: "h1" } },
+      event(REVERTED_EVENT, { harness: STARTER, from: "h1" }),
       ...taskEv("a5", "fam-a"),
       ...taskEv("e1", "fam-e"),
     ];

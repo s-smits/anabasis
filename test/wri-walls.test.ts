@@ -13,6 +13,7 @@ import { domainReadinessOf } from "../tools/wri/trajectory.ts";
 import { analyzeRegressions, formatRegressionReport } from "../tools/wri/regressions.ts";
 import { wriCampaign } from "./helpers/wri-campaign.ts";
 import { lay } from "./helpers/lay.ts";
+import { logged } from "./helpers/logged.ts";
 
 type Secret = (tag: string) => string;
 const PUBLIC = /^ {2}public: .*$/gmu;
@@ -179,24 +180,22 @@ describe("the no-quote wall", () => {
     const [first, second] = SECRETS.map((secret) => {
       const events = [
         ...wriCampaign(secret),
-        {
-          at: "2026-01-01T00:05:00Z",
-          kind: "comparison.started" as const,
-          data: { session: "c-starter", old: "hd", fresh: "hbase", starter: "hbase", tasks: ["t1"] },
-        },
-        {
-          at: "2026-01-01T00:06:00Z",
-          kind: "comparison.reported" as const,
-          data: {
-            session: "c-starter",
-            old: "hd",
-            fresh: "hbase",
-            starter: "hbase",
-            reading: "no-step",
-            scored: { differences: Array.from({ length: 8 }, () => -1000) },
-            level: 0.02,
-          },
-        },
+        logged("2026-01-01T00:05:00Z", "comparison.started" as const, {
+          session: "c-starter",
+          old: "hd",
+          fresh: "hbase",
+          starter: "hbase",
+          tasks: ["t1"],
+        }),
+        logged("2026-01-01T00:06:00Z", "comparison.reported" as const, {
+          session: "c-starter",
+          old: "hd",
+          fresh: "hbase",
+          starter: "hbase",
+          reading: "no-step",
+          scored: { differences: Array.from({ length: 8 }, () => -1000) },
+          level: 0.02,
+        }),
       ];
       const ready = domainReadinessOf({
         campaign: "buffer-a",

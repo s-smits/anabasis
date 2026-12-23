@@ -80,6 +80,7 @@ import { BUILT_COMMAND_SCRATCH_ROOT } from "../src/sandbox/policy.ts";
 import { resolveCheckpoint } from "../tools/campaign/campaign.ts";
 import { endCut } from "../tools/campaign/harness-builder.ts";
 import { lay } from "./helpers/lay.ts";
+import { logged } from "./helpers/logged.ts";
 
 const BUILD_CALL = "build.call";
 const BUILD_FINISHED = "build.finished";
@@ -4147,8 +4148,8 @@ describe("harness file checks and practice task mentions", () => {
     const candId = recordCondition(skippedAfterFinish.request.log, candCond);
     const at = "2026-12-12T00:00:00.000Z";
     const mkSolve = (id: string, cond: string, ending?: JsonObject) => [
-      { at, kind: "solve.started" as const, data: { solve: id, condition: cond, task: "t-fault" } },
-      { at, kind: "solve.finished" as const, data: { solve: id, ending: ending ?? { outcome: "pass" } } },
+      logged(at, "solve.started" as const, { solve: id, condition: cond, task: "t-fault" }),
+      logged(at, "solve.finished" as const, { solve: id, ending: ending ?? { outcome: "pass" } }),
     ];
     const condEvents = read(skippedAfterFinish.request.log).filter(
       ({ kind, data }) => kind === "condition.recorded" && (data.id === refId || data.id === candId),
@@ -4182,7 +4183,7 @@ describe("harness file checks and practice task mentions", () => {
         kind === "condition.recorded" && (data.id === otherSettingRefId || data.id === candId),
     );
     const mixedSettingLog = [
-      { at, kind: "build.started" as const, data: { parent: "ref-h" } },
+      logged(at, "build.started" as const, { parent: "ref-h" }),
       ...otherSettingEvents,
       ...mkSolve("r-1", otherSettingRefId),
       ...mkSolve("r-2", otherSettingRefId),
@@ -4252,61 +4253,58 @@ describe("harness file checks and practice task mentions", () => {
       }
       const compLog = [
         ...condEvents,
-        {
-          at,
-          kind: "solve.started" as const,
-          data: { solve: "c-1", condition: candId, task: "t-1", comparison: "g-1" },
-        },
-        {
-          at,
-          kind: "solve.call" as const,
-          data: {
-            solve: "c-1",
-            tool: "bash",
-            args: { command: "pyrun a.py && python3 b.py" },
-            isError: true,
-          },
-        },
-        {
-          at,
-          kind: "solve.call" as const,
-          data: { solve: "c-1", tool: "bash", args: { command: "extra-est --help" }, isError: false },
-        },
+        logged(at, "solve.started" as const, {
+          solve: "c-1",
+          condition: candId,
+          task: "t-1",
+          comparison: "g-1",
+        }),
+        logged(at, "solve.call" as const, {
+          solve: "c-1",
+          tool: "bash",
+          args: { command: "pyrun a.py && python3 b.py" },
+          isError: true,
+        }),
+        logged(at, "solve.call" as const, {
+          solve: "c-1",
+          tool: "bash",
+          args: { command: "extra-est --help" },
+          isError: false,
+        }),
         ...[
           { tool: "bash", args: { command: "cat out.csv" }, text: "Y" },
           { tool: "submit", args: {}, text: "Submitted." },
-        ].map((made) => ({
-          at,
-          kind: "solve.call" as const,
-          data: { solve: "c-1", isError: false, ...made },
-        })),
-        { at, kind: "solve.finished" as const, data: { solve: "c-1", ending: { outcome: "pass" } } },
-        {
-          at,
-          kind: "solve.started" as const,
-          data: { solve: "c-retry", condition: candId, task: "t-2", comparison: "g-1" },
-        },
-        {
-          at,
-          kind: "solve.finished" as const,
-          data: { solve: "c-retry", ending: { outcome: "non-result", kind: "provider" } },
-        },
-        {
-          at,
-          kind: "solve.started" as const,
-          data: { solve: "c-open", condition: candId, task: "t-3", comparison: "g-1" },
-        },
-        {
-          at,
-          kind: "solve.started" as const,
-          data: { solve: "c-old", condition: refId, task: "t-1", comparison: "g-1" },
-        },
-        {
-          at,
-          kind: "solve.call" as const,
-          data: { solve: "c-old", tool: "bash", args: { command: "did-est" }, isError: false },
-        },
-        { at, kind: "solve.finished" as const, data: { solve: "c-old", ending: { outcome: "pass" } } },
+        ].map((made) => logged(at, "solve.call" as const, { solve: "c-1", isError: false, ...made })),
+        logged(at, "solve.finished" as const, { solve: "c-1", ending: { outcome: "pass" } }),
+        logged(at, "solve.started" as const, {
+          solve: "c-retry",
+          condition: candId,
+          task: "t-2",
+          comparison: "g-1",
+        }),
+        logged(at, "solve.finished" as const, {
+          solve: "c-retry",
+          ending: { outcome: "non-result", kind: "provider" },
+        }),
+        logged(at, "solve.started" as const, {
+          solve: "c-open",
+          condition: candId,
+          task: "t-3",
+          comparison: "g-1",
+        }),
+        logged(at, "solve.started" as const, {
+          solve: "c-old",
+          condition: refId,
+          task: "t-1",
+          comparison: "g-1",
+        }),
+        logged(at, "solve.call" as const, {
+          solve: "c-old",
+          tool: "bash",
+          args: { command: "did-est" },
+          isError: false,
+        }),
+        logged(at, "solve.finished" as const, { solve: "c-old", ending: { outcome: "pass" } }),
       ];
       const expectedLine =
         "Programs run: pyrun 1/1 (1 multi-cmd failed call). Help-only: extra-est 1/1. No direct call observed: did-est 0/1.";

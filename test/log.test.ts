@@ -32,6 +32,7 @@ import {
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { waitFor } from "./helpers/processes.ts";
+import { logged } from "./helpers/logged.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "ana-log-"));
 let logs = 0;
@@ -347,7 +348,7 @@ describe("the log", () => {
     ]);
     expect(countLogLines(path)).toBe(7);
 
-    const replacement = `${JSON.stringify({ at: "2026-12-20T00:00:02.000Z", kind: "verdict", data: { pass: true } })}\n`;
+    const replacement = `${JSON.stringify(logged("2026-12-20T00:00:02.000Z", "verdict", { pass: true }))}\n`;
     writeFileSync(path, replacement);
     expect(readCompact(path, TRACE_KINDS).map(({ data }) => data)).toEqual([{ pass: true }]);
     expect(countLogLines(path)).toBe(1);

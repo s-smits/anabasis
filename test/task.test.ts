@@ -19,6 +19,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { containing, matching, present } from "./helpers/matchers.ts";
 import { lay } from "./helpers/lay.ts";
+import { logged } from "./helpers/logged.ts";
 
 const CONTRACT: Contract = {
   answerFormat: {
@@ -228,17 +229,10 @@ describe("the shape check", () => {
 
 describe("the task states", () => {
   const at = "2026-10-09T00:00:00.000Z";
-  const proposedAs = (version: string): LogEvent => ({ at, kind: "task.proposed", data: { version } });
-  const admissionAs = (version: string, number: number, outcome = "passed"): LogEvent => ({
-    at,
-    kind: "task.gate",
-    data: { version, gate: number, outcome },
-  });
-  const stateAs = (version: string, to: string): LogEvent => ({
-    at,
-    kind: "task.state",
-    data: { version, state: to },
-  });
+  const proposedAs = (version: string): LogEvent => logged(at, "task.proposed", { version });
+  const admissionAs = (version: string, number: number, outcome = "passed"): LogEvent =>
+    logged(at, "task.gate", { version, gate: number, outcome });
+  const stateAs = (version: string, to: string): LogEvent => logged(at, "task.state", { version, state: to });
   const held = [proposedAs("v1"), admissionAs("v1", 1)];
 
   it("holds a task out once it passes task admission, and no sooner", () => {
@@ -268,9 +262,9 @@ describe("the task states", () => {
     for (const [events, fact] of [
       [[stateAs("v1", "held")], /v1.*not proposed/u],
       [[proposedAs("v1"), proposedAs("v1")], /v1.*twice/u],
-      [[{ at, kind: "task.state", data: { state: "held" } }], /task.state.*version/u],
-      [[{ at, kind: "task.state", data: { state: "held", versions: [] } }], /task.state.*versions/u],
-      [[{ at, kind: "task.state", data: { state: "held", versions: ["v1", 2] } }], /task.state.*versions/u],
+      [[logged(at, "task.state", { state: "held" })], /task.state.*version/u],
+      [[logged(at, "task.state", { state: "held", versions: [] })], /task.state.*versions/u],
+      [[logged(at, "task.state", { state: "held", versions: ["v1", 2] })], /task.state.*versions/u],
       [[...held, admissionAs("v1", 1)], /v1.*gate twice/u],
       [[proposedAs("v1"), stateAs("v1", "released")], /held.*released.*gate/u],
       [

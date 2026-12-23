@@ -38,6 +38,7 @@ import { indexOf } from "../tools/wri/folds.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 import { fixtureTasks, layOutPack } from "./helpers/fixture-pack.ts";
 import { arrayWith, present } from "./helpers/matchers.ts";
+import { logged } from "./helpers/logged.ts";
 
 type Outcomes = Readonly<Record<string, readonly [string, string]>>;
 const STOPPED = "check-defects";
@@ -359,11 +360,13 @@ it("uses the promotion reader's settled wrong passes in safeguard nine", async (
       ? { ...event, data: { ...event.data, ...asRecord(settled), settled: { labels: {}, passes } } }
       : event,
   );
-  events.push({
-    at: "2026-10-26T00:00:00.000Z",
-    kind: "harness.promoted",
-    data: { from: "old", harness: "fresh", rests: [{ comparison: ID }] },
-  });
+  events.push(
+    logged("2026-10-26T00:00:00.000Z", "harness.promoted", {
+      from: "old",
+      harness: "fresh",
+      rests: [{ comparison: ID }],
+    }),
+  );
   const safeguard = safeguardTriggers(indexOf(events)).find(({ name }) => name.startsWith("SAFEGUARD-9"));
   expect(safeguard?.detail).toContain("0-1 p 1.000 on validity alone");
   expect(safeguard?.detail).toMatch(/\d-\d p [\d.]+ by the current score/u);

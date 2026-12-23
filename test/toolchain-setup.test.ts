@@ -42,6 +42,7 @@ import { harnessExportDigest } from "../studies/shared/bundle.ts";
 import { parseRolloutLog, rollout } from "../studies/harness2/runner.ts";
 import { piAgent, piDry, provisionTree } from "../studies/harness2/score.ts";
 import { lay } from "./helpers/lay.ts";
+import { logged } from "./helpers/logged.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 const TEST_LIMITS = { shellDefaultSeconds: 60, shellMaxSeconds: 60 };
@@ -572,36 +573,28 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
       const idA = hashJsonValue(condA);
       const idB = hashJsonValue(condB);
       const events = [
-        {
-          at: "2026-01-01T00:00:00Z",
-          kind: "condition.recorded" as const,
-          data: { id: idA, condition: condA },
-        },
-        {
-          at: "2026-01-01T00:00:01Z",
-          kind: "condition.recorded" as const,
-          data: { id: idB, condition: condB },
-        },
-        {
-          at: "2026-01-01T00:00:02Z",
-          kind: "solve.started" as const,
-          data: { solve: "s1", condition: idA, comparison: "g-1" },
-        },
-        {
-          at: "2026-01-01T00:00:03Z",
-          kind: "solve.finished" as const,
-          data: { solve: "s1", harness: "h1", ending: { outcome: "pass" } },
-        },
-        {
-          at: "2026-01-01T00:00:04Z",
-          kind: "solve.started" as const,
-          data: { solve: "s2", condition: idB, comparison: "g-1" },
-        },
-        {
-          at: "2026-01-01T00:00:05Z",
-          kind: "solve.finished" as const,
-          data: { solve: "s2", harness: "h1", ending: { outcome: "fail", kind: "rejected" } },
-        },
+        logged("2026-01-01T00:00:00Z", "condition.recorded" as const, { id: idA, condition: condA }),
+        logged("2026-01-01T00:00:01Z", "condition.recorded" as const, { id: idB, condition: condB }),
+        logged("2026-01-01T00:00:02Z", "solve.started" as const, {
+          solve: "s1",
+          condition: idA,
+          comparison: "g-1",
+        }),
+        logged("2026-01-01T00:00:03Z", "solve.finished" as const, {
+          solve: "s1",
+          harness: "h1",
+          ending: { outcome: "pass" },
+        }),
+        logged("2026-01-01T00:00:04Z", "solve.started" as const, {
+          solve: "s2",
+          condition: idB,
+          comparison: "g-1",
+        }),
+        logged("2026-01-01T00:00:05Z", "solve.finished" as const, {
+          solve: "s2",
+          harness: "h1",
+          ending: { outcome: "fail", kind: "rejected" },
+        }),
       ];
       const spec = {
         id: "g-1",

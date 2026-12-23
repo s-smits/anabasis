@@ -13,6 +13,7 @@ import { join } from "../src/meta/path.ts";
 import DOMAINS from "../tools/runs/domains.json" with { type: "json" };
 import { writeReceipt } from "../tools/runs/receipt.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
+import { waitFor } from "./helpers/processes.ts";
 
 const fixtures: string[] = [];
 const CLI = "tools/runs/cli.ts";
@@ -312,12 +313,17 @@ describe.concurrent("fleet workflows", () => {
     const order = join(made.root, "order");
     const role = (name: string) =>
       Bun.spawn(
-        ["sh", "-c", `trap 'echo ${name} >> "$0"; exit 0' TERM; while :; do sleep 0.05; done`, order],
+        [
+          "sh",
+          "-c",
+          `trap 'echo ${name} >> "$0"; exit 0' TERM; : > "$0.${name}"; while :; do sleep 0.05; done`,
+          order,
+        ],
         { cwd: made.main, detached: true, stderr: "ignore" },
       );
     const writer = role("writer");
     const keeper = role("keeper");
-    await Bun.sleep(200);
+    await waitFor(() => ["writer", "keeper"].every((name) => existsSync(`${order}.${name}`)));
     const table = {
       "-axo pid=,args=": `${String(writer.pid)} bun tools/campaign/harness-builder.ts --name local\n${String(keeper.pid)} bun ${made.main}/tools/runs/cli.ts keep local --here`,
       "-axo pid=,ppid=": `${String(writer.pid)} 1\n${String(keeper.pid)} 1`,

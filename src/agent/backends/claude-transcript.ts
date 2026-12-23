@@ -9,7 +9,6 @@ import {
   isString,
   type JsonObject,
   keyIfDefined,
-  keysIf,
 } from "../../meta/json-shape.ts";
 import { isSafePathSegment, join } from "../../meta/path.ts";
 import { runtimeProcess } from "../../meta/process.ts";
@@ -287,13 +286,13 @@ export function saveTranscript(
   return null;
 }
 
-export const usageOf = (input = 0, output = 0, cacheRead = 0, reasoning = 0): Usage => ({
+export const usageOf = (input = 0, output = 0, cacheRead = 0, reasoning = 0) => ({
   input,
   output,
   cacheRead,
   cacheWrite: 0,
   totalTokens: input + output + cacheRead,
-  ...keysIf(reasoning > 0, () => ({ reasoning })),
+  reasoning,
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 });
 

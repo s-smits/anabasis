@@ -378,6 +378,19 @@ const docReadMatches = (rawPath: string, doc: string): boolean => {
   );
 };
 
+function taskCoverage(done: readonly Solve[], usage: ReadonlyMap<string, SolveUsage>): string {
+  const nameOf = ({ task, version }: Solve) => (task === "" ? short(version) : task);
+  const used = [...Map.groupBy(done, nameOf)].map(
+    ([task, solves]) => [task, new Set(solves.flatMap(({ id }) => [...(usage.get(id)?.ok ?? [])]))] as const,
+  );
+  const total = String(used.length);
+  const narrow = (prog: string) => used.filter(([, ok]) => ok.has(prog)).length * 2 < used.length;
+  const none = used.filter(([, ok]) => ok.size === 0).map(([task]) => task);
+  const special = used.filter(([, ok]) => [...ok].some(narrow)).length;
+  const mean = used.reduce((sum, [, ok]) => sum + ok.size, 0) / used.length;
+  return `tasks: ${String(none.length)}/${total} without an ok program${none.length > 0 ? ` (${none.join(", ")})` : ""}, ${String(special)}/${total} with one that served under half of them, ${mean.toFixed(1)} programs per task`;
+}
+
 function formatToolsetScope(
   scope: { readonly harness: string; readonly label: string; readonly all: readonly Solve[] },
   meta: ToolsetMeta,
@@ -436,7 +449,7 @@ function formatToolsetScope(
   const adhocSolves = done.filter((s) => usage.get(s.id)?.adhoc === true);
   const wroteRan = done.filter((s) => usage.get(s.id)?.wroteThenRan === true).length;
   const adhocNoOk = adhocSolves.filter((s) => (usage.get(s.id)?.ok.size ?? 0) === 0).length;
-  const progSummary = `${String(ok.length)}/${String(meta.programs.length)} ok${progParts.length > 0 ? ` (${progParts.join("; ")})` : ""}`;
+  const progSummary = `${String(ok.length)}/${String(meta.programs.length)} ok${progParts.length > 0 ? ` (${progParts.join("; ")}); ${taskCoverage(done, usage)}` : ""}`;
   return `  ${scope.harness.slice(0, 8)} (${tag}): programs ${progSummary}; before_submit: ${hookText}; docs: ${docsText}; ad-hoc: ${String(adhocSolves.length)}/${String(total)} solves (${String(wroteRan)} wrote+ran, ${String(adhocNoOk)} with 0 ok harness calls)`;
 }
 
@@ -536,7 +549,7 @@ export function toolsetCollector(harnesses: readonly string[], statesDir?: strin
       return out.length === 0
         ? []
         : [
-            "toolset: per kept harness and scope (measured solves only), shipped .toolchain/bin ok (>=1 successful native or enclosing shell call) vs error-only vs help-flag-only vs unobserved with solo/compound error splits, before_submit nudges, confirmed doc reads vs bash refs, and ad-hoc scripting",
+            "toolset: per kept harness and scope (measured solves only), shipped .toolchain/bin ok (>=1 successful native or enclosing shell call) vs error-only vs help-flag-only vs unobserved with solo/compound error splits, how many tasks those programs served, before_submit nudges, confirmed doc reads vs bash refs, and ad-hoc scripting",
             ...out,
           ];
     },

@@ -13,7 +13,7 @@ import {
 import { hostname, tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
-import { decodeOutput, held, hold, holderOf, release, runSync } from "../src/meta/subprocess.ts";
+import { decodeOutput, held, hold, holderOf, release, runSync, take } from "../src/meta/subprocess.ts";
 
 const scratches: string[] = [];
 const scratch = (): string => {
@@ -111,9 +111,16 @@ describe("holder", () => {
       symlinkSync(`${bad} ${hostname()} Thu Jan  1 00:00:00 1970`, file);
       expect(held(file)).toBe(false);
     }
-    record(file, 1, hostname(), "");
+    record(file, 1);
+    expect(held(file)).toBe(true);
     release(file);
     expect(there(file)).toBe(true);
+    rmSync(file);
+    expect(take(file, "", () => false)).toBeNull();
+    expect(there(file)).toBe(false);
+    expect(take(file, "a note")).toBe("");
+    expect(holderOf(file)).toEqual({ pid: process.pid, note: "a note" });
+    release(file);
     record(file, process.pid, hostname(), "Thu Jan  1 00:00:00 1970");
     release(file);
     expect(there(file)).toBe(true);

@@ -18,7 +18,7 @@ import {
 } from "../meta/bundle-layout.ts";
 import {
   containsPath,
-  cpSync,
+  copyTree,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -101,23 +101,19 @@ function treeOverLimit(tree: string): boolean {
 }
 
 export function copyHarness(state: string, into: string, trees?: string): void {
-  const copy = { recursive: true, verbatimSymlinks: true } as const;
   const own = resolve(state, TOOL_TREE_DIR);
   const examDirectory = basename(CORRECTNESS_MODEL_DIR);
   const tree = parentToolTree(state);
-  cpSync(state, into, {
-    ...copy,
-    filter: (each) => resolve(each) !== own && basename(each) !== examDirectory,
-  });
+  copyTree(state, into, (each) => resolve(each) !== own && basename(each) !== examDirectory);
   if (tree === null) return;
   if (trees === undefined || !treeOverLimit(tree)) {
-    cpSync(tree, join(into, TOOL_TREE_DIR), copy);
+    copyTree(tree, join(into, TOOL_TREE_DIR));
     return;
   }
   mkdirSync(trees, { recursive: true });
   const shared = join(trees, basename(tree));
   if (!existsSync(shared)) {
-    cpSync(tree, `${shared}.part`, copy);
+    copyTree(tree, `${shared}.part`);
     renameSync(`${shared}.part`, shared);
   }
   symlinkSync(relative(into, shared), join(into, TOOL_TREE_DIR));
@@ -155,10 +151,10 @@ export function writeProgramsControl(into: string, state: string, digest: string
   }
   writeStarter(into);
   const tools = asRecord(toolSpec(state))?.tools;
-  if (Array.isArray(tools) && tools.length > 0) {
+  if (Array.isArray(tools)) {
     writeFileSync(join(into, TOOLS_SPEC_FILE), capturedJsonStringify({ presets: CODING_TOOLS, tools }));
   }
-  cpSync(tree, join(into, TOOL_TREE_DIR), { recursive: true, verbatimSymlinks: true });
+  copyTree(tree, join(into, TOOL_TREE_DIR));
 }
 
 export function refuseNamingHome(dir: string, home: string, under: string): void {
@@ -206,7 +202,7 @@ function keptTree(bench: Freezing): string | null {
   if (bench.tree !== null) dropUnlinked(bench.request.states, bench.tree.dir);
   const dir = realpathSync(mkdtempSync(join(bench.request.states, "tree-")));
   try {
-    cpSync(real, dir, { recursive: true, verbatimSymlinks: true });
+    copyTree(real, dir);
     refuseNamingHome(dir, bench.home, HOME_TOOL_TREE);
     const envFile = join(dir, TOOL_TREE_ENV);
     const envStat = lstatSync(envFile, { throwIfNoEntry: false });
@@ -230,7 +226,7 @@ export function stagedState(source: string, states: string, tree: string | null,
   const dir = realpathSync(mkdtempSync(join(states, prefix)));
   try {
     const own = resolve(source, TOOL_TREE_DIR);
-    cpSync(source, dir, { recursive: true, verbatimSymlinks: true, filter: (each) => resolve(each) !== own });
+    copyTree(source, dir, (each) => resolve(each) !== own);
     if (tree !== null) symlinkSync(join("..", basename(tree)), join(dir, TOOL_TREE_DIR));
     return dir;
   } catch (error) {

@@ -516,7 +516,11 @@ describe("the provider's named reset", () => {
       const passed = await waitOut(logIn(at), "limit reached|1791811800", async () => {}, new Date(at));
       expect(passed).toBe(waited);
     }
-    await waiting(60_000, AbortSignal.abort());
+    const slept: number[] = [];
+    const wait = (ms: number) => Promise.resolve(slept.push(ms)).then(() => undefined);
+    await waiting(60_000, AbortSignal.abort(), wait);
+    await waiting(60_000, new AbortController().signal, wait);
+    expect(slept).toEqual([60_000]);
     expect(await waitOut(log, new Error("exited 1"), host.sleep, NOW)).toBe(false);
     expect(await waitOut(log, null, host.sleep, NOW)).toBe(false);
     const minutes = 101 * 60_000 + 60_000;

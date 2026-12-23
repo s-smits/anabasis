@@ -59,6 +59,7 @@ import {
   TOOL_TREE_DIR,
 } from "#src/meta/bundle-layout.ts";
 import {
+  copyTree,
   cpSync,
   existsSync,
   lstatSync,
@@ -198,7 +199,7 @@ function stageTools(bundle: string, draft: Draft, sourceHome?: string): void {
     }
     rmSync(toolchain, { recursive: true, force: true });
     if (homeStat !== undefined) {
-      cpSync(homeTools, toolchain, { recursive: true, verbatimSymlinks: true });
+      copyTree(homeTools, toolchain);
       refuseNamingHome(toolchain, sourceHome, TOOL_TREE_DIR);
     }
   }

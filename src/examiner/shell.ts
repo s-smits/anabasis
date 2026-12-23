@@ -7,7 +7,7 @@ import type { Engine, Task } from "../kernel/verify.ts";
 import { eventsOf, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import {
   containsPath,
-  cpSync,
+  copyTree,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -92,8 +92,7 @@ export async function inExaminerSandbox<T>(
     { dirs, sandbox: policy, who: "an Examiner", limits: { shellDefaultSeconds: 300, shellMaxSeconds: 900 } },
     async ({ shell, pinned }) => {
       const { home } = dirs;
-      const carry = { recursive: true, verbatimSymlinks: true } as const;
-      if (keep !== undefined && existsSync(keep)) cpSync(keep, home, carry);
+      if (keep !== undefined && existsSync(keep)) copyTree(keep, home);
       const linkReadonly = () => {
         for (const [name, target] of readonlyLinks) linkInput(join(home, name), target);
       };
@@ -102,7 +101,7 @@ export async function inExaminerSandbox<T>(
         if (keep === undefined) return;
         for (const [name] of readonlyLinks) linkInput(join(home, name), null);
         rmSync(keep, { recursive: true, force: true });
-        cpSync(home, keep, carry);
+        copyTree(home, keep);
         try {
           snapshotHome(home, join(dirname(keep), EXAMINER_HOMES), sessionId);
         } catch (error) {

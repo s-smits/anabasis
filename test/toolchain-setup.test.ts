@@ -346,6 +346,9 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
     try {
       const { harnessDir } = makeNativeHarness(home);
       writeFileSync(join(harnessDir, "agent", "BUILT_AGENTS.md"), "# Guide\nUse hello.\n");
+      const tools = [{ name: "run-hello", description: "Greets.", parameters: {} }];
+      const spec = join("agent", "tools-spec.json");
+      writeFileSync(join(harnessDir, spec), JSON.stringify({ presets: ["bash"], tools }));
       const bench = { request: { states, repoRoot: REPO_ROOT }, home, tree: null };
       const frozen = await snapshot(bench);
       const { solverTools: toolsId, toolBuild } = await resolveSolverTools(
@@ -358,6 +361,7 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
       const controlDir = join(work, "programs-of");
       writeProgramsControl(controlDir, frozen.dir, frozen.harness.digest);
       const control = await openHarness(controlDir);
+      expect(control.tools.map(({ name }) => name)).toEqual(["run-hello"]);
       expect(control.digest).not.toBe(frozen.harness.digest);
       const { solverTools: controlToolsId } = await resolveSolverTools(
         { dir: controlDir, digest: control.digest },

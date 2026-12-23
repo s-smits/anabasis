@@ -30,6 +30,7 @@ const SWAPS: Readonly<Record<string, string>> = {
   "??": "&&",
 };
 const WAITS_AND_SIZES_FROM = 1000;
+const MAC_ONLY = "src/meta/darwin.ts";
 const inert = (n: ts.Node) =>
   ts.isTypeNode(n) ||
   ts.isImportDeclaration(n) ||
@@ -143,6 +144,7 @@ function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, str
 }
 
 export function mutantsOf(root: string, file: string): Mutant[] {
+  if (file === MAC_ONLY) return [];
   const source = readFileSync(join(root, file), "utf8");
   const lines = source.split("\n");
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindOf(file));

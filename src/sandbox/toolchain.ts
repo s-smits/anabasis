@@ -4,7 +4,8 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { keyIfDefined } from "../meta/json-shape.ts";
 import { homedir } from "../meta/os.ts";
 import { basename, dirname, isAbsolute, join, resolve } from "../meta/path.ts";
-import { activeDeveloperBinDirs, decodeOutput, runSync } from "../meta/subprocess.ts";
+import { activeDeveloperBinDirs } from "../meta/darwin.ts";
+import { decodeOutput, runSync } from "../meta/subprocess.ts";
 
 const darwinAnswers = new Map<string, string | undefined>();
 

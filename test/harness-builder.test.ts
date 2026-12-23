@@ -39,12 +39,12 @@ import { view } from "../tools/runs/view.ts";
 import {
   type FixtureTask,
   fixtureTasks,
-  FORMAT,
   gradedOf,
   layOutPack,
   OPENED_FROM,
   scriptedModel,
 } from "./helpers/fixture-pack.ts";
+import { answered, HANDED, handed, pythonCheck } from "./helpers/examiner-seat.ts";
 import { anyOf, arrayWith, containing, objectWith } from "./helpers/matchers.ts";
 
 const REPO = resolve(import.meta.dir, "..");
@@ -76,20 +76,23 @@ function draftedOf(tasks: readonly FixtureTask[]) {
     rules: [
       { id: "R1", statement: "The answer is the base times six.", source: "A fixture: no field states it." },
     ],
-    answer_format: FORMAT,
     checks: [{ id: "check-product", rule: "R1", assertion: "The answer is six times the base." }],
-    evaluator: `export const checks = {\n  "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6),\n};\n`,
-    tasks: tasks.map(({ family, publicInput, hidden }) => ({ family, public_input: publicInput, hidden })),
+    evaluator: pythonCheck('given == str(public["base"] * 6)'),
+    tasks: tasks.map(({ family, publicInput, hidden }) => ({
+      family,
+      public_input: { instruction: `Write six times the base to ${HANDED}.`, ...publicInput },
+      hidden,
+    })),
     accept_controls: tasks.map(({ publicInput }, task) => ({
       task,
-      answer: { answer: String(publicInput.base * 6) },
+      ...handed(String(publicInput.base * 6)),
     })),
-    reject_controls: [{ task: 0, answer: { answer: "13" }, check: "check-product" }],
+    reject_controls: [{ task: 0, ...handed("13"), check: "check-product" }],
     objective: { none: "A fixture: every task has one product, and no product is better than another." },
   };
   const examples = tasks.map(({ publicInput }, index) => ({
     taskId: `ex-${String(index + 1).padStart(3, "0")}`,
-    answer: { answer: String(publicInput.base * 6) },
+    ...answered(String(publicInput.base * 6)),
     refusedBy: null,
   }));
   return { exam, examples };
@@ -491,8 +494,8 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     await expect(closeCommand([...pack, "--to", join(REPO, ".ana", "handover")])).rejects.toThrow(
       "lies inside the repository",
     );
-    const handed = await closeCommand([...pack, "--to", to]);
-    expect((await closeCommand([...pack, "--to", to])).harness).toBe(handed.harness);
+    const handover = await closeCommand([...pack, "--to", to]);
+    expect((await closeCommand([...pack, "--to", to])).harness).toBe(handover.harness);
     const other = join(root, "other");
     mkdirSync(other);
     writeFileSync(join(other, "notes.txt"), "");
@@ -502,10 +505,10 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     const inside = harnessesOf(REPO, `test-${crypto.randomUUID()}`);
     try {
       const starterHandover = await closeCommand([...pack, "--to", inside, "--harness", "starter"]);
-      expect(starterHandover.harness).not.toBe(handed.harness);
+      expect(starterHandover.harness).not.toBe(handover.harness);
       const selected = readFileSync(join(inside, "REPORT.md"), "utf8");
       expect(selected).toContain("which is not the reference harness");
-      expect(selected).toContain(`The current reference is B (${handed.harness.slice(0, 8)})`);
+      expect(selected).toContain(`The current reference is B (${handover.harness.slice(0, 8)})`);
     } finally {
       rmSync(inside, { recursive: true, force: true });
     }
@@ -527,12 +530,12 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     );
     rmSync(trial, { recursive: true, force: true });
     const solved = await closeCommand([...pack, "--to", trial, "--solve", "ex-001"], answering(strayed));
-    expect(solved).toMatchObject({ harness: handed.harness, solved: ["pass"] });
+    expect(solved).toMatchObject({ harness: handover.harness, solved: ["pass"] });
     expect(read(join(REPO, ".ana", "d2", name, LOG_FILE))).toHaveLength(before);
 
     append(join(REPO, ".ana", "d2", name, LOG_FILE), "harness.reverted", {
       harness: first?.starter ?? "",
-      from: handed.harness,
+      from: handover.harness,
     });
     const restored = join(root, "handover-reverted");
     const reverted = await closeCommand([...pack, "--to", restored]);
@@ -582,10 +585,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
       "2",
     ];
     const { exam, examples } = draftedOf(SMALL);
-    const wrong = {
-      ...exam,
-      reject_controls: [{ task: 0, answer: { answer: "12" }, check: "check-product" }],
-    };
+    const wrong = { ...exam, reject_controls: [{ task: 0, ...handed("12"), check: "check-product" }] };
     const strayed: string[] = [];
     const seats: Seats = {
       seated: scriptedSeats({ held: { old: "none", fresh: "pass" }, starter: "none" }, examples, strayed),

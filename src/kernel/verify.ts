@@ -138,9 +138,9 @@ export const OBJECTIVE: BriefTruthCheck = {
   },
 };
 export const [HOST_TOOLS_FILE, PER_CHECK_MS] = ["host-tools.json", 120_000] as const;
-const [CHECK_CHILD, CHECK_CHILD_PY, REPO, CHECKS_AT_ONCE, DETAIL_MAX_BYTES] = [
+const [CHECK_CHILD, PYTHON_CHILD, REPO, CHECKS_AT_ONCE, DETAIL_MAX_BYTES] = [
   join(import.meta.dir, "check-child.ts"),
-  join(import.meta.dir, "check-child.py"),
+  ["-B", "-X", "pycache_prefix=", join(import.meta.dir, "check-child.py")],
   resolve(import.meta.dir, "..", ".."),
   4,
   500,
@@ -662,7 +662,7 @@ async function runCell(
       toolBuild: null,
       toolBuildWrite: null,
     });
-    const runner = isPython ? ["python3", "-B", CHECK_CHILD_PY] : [capturedExecPath, CHECK_CHILD];
+    const runner = isPython ? ["python3", ...PYTHON_CHILD] : [capturedExecPath, CHECK_CHILD];
     const process = capturedSpawn({
       cmd: isolatedArgv(policy, join(dirs.host, "check.sb"), runner),
       cwd: dirs.home,

@@ -194,7 +194,10 @@ describe("a starter read on the tasks no step chose", () => {
     });
     expect(read?.after).toBe("gain");
     expect(read?.rows.find(({ task }) => task === "open-0")?.writer).toBe(OPENING);
-    expect(read?.rows.find(({ task }) => task === "a-mix")?.margin).toBe(mixMargin);
+    expect(read?.rows.find(({ task }) => task === "a-mix")).toMatchObject({
+      margin: mixMargin,
+      writer: "x-after",
+    });
   });
 
   it("tracks epoch Builder sessions, confirmed starter reads, and unconfirmed reverts with null promoted", () => {

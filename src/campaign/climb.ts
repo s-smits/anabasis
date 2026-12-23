@@ -136,7 +136,7 @@ const makeSlice = (index: number, harness: string, reverted = false) => {
   return { index, harness, reverted, tasks, sessions, reports };
 };
 
-function epochSlices(
+export function epochSlices(
   events: readonly LogEvent[],
   reports: readonly ComparisonReport[] | null = [],
   upTo = events.length,
@@ -512,9 +512,9 @@ export function standingEpochs(epochs: readonly Epoch[]): Epoch[] {
   for (const epoch of epochs.slice(1)) {
     const { reference } = epoch;
     if (epoch.reverted === true) {
-      const kept = standing.slice(0, standing.findLastIndex((each) => each.reference === reference) + 1);
+      const at = standing.findLastIndex((each) => each.reference === reference);
       const earlier = promoted.get(reference);
-      standing = kept.length > 0 || earlier === undefined ? kept : [earlier];
+      standing = at === -1 && earlier !== undefined ? [earlier] : standing.slice(0, at + 1);
     } else {
       standing.push(epoch);
       promoted.set(reference, epoch);

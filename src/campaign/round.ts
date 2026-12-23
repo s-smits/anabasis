@@ -38,6 +38,7 @@ import {
   type Report,
   reported,
   REPORTED,
+  reportIn,
   screenedReading,
   solvesUnder,
   STARTED,
@@ -384,9 +385,11 @@ async function ruleAll(
     );
   };
   const left = unruled(readCompact(log, TRACE_KINDS));
-  for (let at = 0; at < left.length && state.going(); at += concurrency) {
-    await Promise.all(left.slice(at, at + concurrency).map(({ solve, task }) => state.rule(solve, task)));
-  }
+  const lane = async () => {
+    for (let next = left.shift(); next !== undefined && state.going(); next = left.shift())
+      await state.rule(next.solve, next.task);
+  };
+  await Promise.all(Array.from({ length: concurrency }, lane));
   const events = readCompact(log, TRACE_KINDS);
   const still = auditor === undefined || !state.going() ? [] : unruled(events);
   if (still.length > 0) {
@@ -406,14 +409,11 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
   let thrown: Error | null = null;
   let [running, capped] = [0, false];
   const before = readCompact(log, CALL_KINDS);
-  const defects = new Set([
-    ...eventsOf(before, TASK_STATE).flatMap(({ event: { data } }) =>
-      data.session === id && data.state === "disputed" && isString(data.version) ? [data.version] : [],
-    ),
-    ...rejections(before, fixed, NO_LABELS).flatMap(({ task, ruling }) =>
+  const defects = new Set(
+    rejections(before, fixed, NO_LABELS).flatMap(({ task, ruling }) =>
       ruling === CHECK_DEFECT ? [task] : [],
     ),
-  ]);
+  );
   const checkFailure = (task: string, harness: string, solve: string) => {
     defects.add(task);
     if (harness === fixed.old)
@@ -449,8 +449,11 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
           if (checkCouldNotRun(solved.ending)) checkFailure(job.task, job.under.digest, solved.solve);
           if (rejected(solved.ending)) await rule(solved.solve, job.task);
           if (solved.ending.outcome !== "non-result") jobs.shift();
-          else if (job.under.digest === fixed.old) return;
-          else jobs.splice(0, jobs.length, ...jobs.filter(({ under }) => under.digest === fixed.old));
+          else {
+            const left =
+              job.under.digest === fixed.old ? [] : jobs.filter(({ under }) => under.digest === fixed.old);
+            jobs.splice(0, jobs.length, ...left);
+          }
         } catch (error) {
           if (error instanceof BudgetExhausted) {
             tasks.unshift(jobs);
@@ -626,9 +629,8 @@ export function settleReading(
 ): Report {
   const before = readCompact(log, TRACE_KINDS);
   const last = eventsOf(before, REPORTED).findLast(({ event }) => event.data.session === id)?.event.data;
-  const report = reported(before, id);
-  const fixed = fixedIn(before, id);
-  if (last === undefined || report === null) throw new Error(`comparison ${id} has no report to settle`);
+  if (last === undefined) throw new Error(`comparison ${id} has no report to settle`);
+  const [report, fixed] = [reportIn(last), fixedIn(before, id)];
   if (report.settled !== null && report.settled !== UNSETTLED) {
     const was = { ...report.settled.labels, ...report.settled.passes };
     const given = new Map<string, string>([...labels, ...passes]);

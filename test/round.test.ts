@@ -1012,8 +1012,9 @@ describe("a round", () => {
     });
     const request = s.paired("g0", { defects: 1 });
     await expect(checkpoint(request)).rejects.toThrow(STOPS);
-    await checkpoint(request);
+    const stopped = await checkpoint(request);
     expect(seen.size).toBe(2);
+    expect(settleReading(s.log, "g0", new Map())).toMatchObject({ reading: stopped.reading, aside: [] });
     expect(s.of(TASK_STATE).filter(({ state }) => state === "disputed")).toEqual([]);
   });
 
@@ -1172,6 +1173,9 @@ describe("a round", () => {
         "comparison b-1 is settled already, and these labels are not the ones it was settled on",
       );
       expect(() => settleReading(defect.log, "b-1", new Map())).toThrow("is settled already");
+      const [one = ""] = asked.aside;
+      const oneMoved = new Map([...labelled(asked.aside, "check-defect"), [one, "solver-fail"] as const]);
+      expect(() => settleReading(defect.log, "b-1", oneMoved)).toThrow(`(${one})`);
       expect(defect.of(COMPARISON_REPORTED)).toHaveLength(2);
       expect(stopRule(read(defect.log))).toMatchObject({ sinceStep: 0 });
 

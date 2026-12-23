@@ -576,6 +576,21 @@ describe("the provider's named reset", () => {
     expect(crashedRun([...two, turn("b-3"), beside, crashed]).count).toBe(4);
     const row = ["x-1", "x-2", "x-3"].flatMap((id) => [ending("exam.finished", id, "crashed"), turn("b-3")]);
     expect(crashedRun([turn("b-3"), ...row]).count).toBe(3);
+    for (const [changed, checkpointed, count] of [
+      [true, "b-2", 0],
+      [true, "b-1", 2],
+      [false, "b-2", 2],
+    ] as const) {
+      const kept: LogEvent = {
+        kind: "build.checkpoint",
+        at: NOW.toISOString(),
+        data: { session: checkpointed },
+      };
+      const last = ending("build.finished", "b-2", "crashed");
+      expect(crashedRun([...two.slice(0, 1), kept, { ...last, data: { ...last.data, changed } }]).count).toBe(
+        count,
+      );
+    }
   });
 
   it("is waited out after any seat's session crashed on it, a draft's as a Builder's", async () => {

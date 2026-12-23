@@ -54,11 +54,12 @@ export const TEST_COMMAND = [
   "--preload",
   join(import.meta.dir, "keep-orphans.ts"),
 ];
-const COMMON_FLAGS = [
+const NAMES_TESTS = /^(?:-t|--test-name-pattern)/u;
+const commonFlags = (requested: readonly string[]) => [
   "--max-concurrency=4",
   `--timeout=${String(PER_TEST_WALL_MS)}`,
   `--timings=${TIMINGS}`,
-  "--update-timings",
+  ...(requested.some((argument) => NAMES_TESTS.test(argument)) ? [] : ["--update-timings"]),
   ...(Bun.env.ANA_TEST_BAIL === "1" ? ["--bail"] : []),
 ];
 
@@ -137,7 +138,7 @@ function testCommand(requested: readonly string[], workers: string | undefined):
   requestedFiles(requested);
   const browsers = workers === undefined && requested.some((path) => path.includes("packages/ui/test"));
   const count = browsers ? Math.min(4, workerCount(workers)) : workerCount(workers);
-  const command = [...TEST_COMMAND, `--parallel=${String(count)}`, "--no-isolate", ...COMMON_FLAGS];
+  const command = [...TEST_COMMAND, `--parallel=${String(count)}`, "--no-isolate", ...commonFlags(requested)];
   return [...command, ...requested];
 }
 
@@ -371,7 +372,7 @@ async function main(): Promise<number> {
     const again = await runSandboxed(
       [
         ...TEST_COMMAND,
-        ...COMMON_FLAGS,
+        ...commonFlags([...requested, ...step.subject]),
         ...requested.filter((_, index) => !fileIndexes.includes(index)),
         ...step.subject,
       ],

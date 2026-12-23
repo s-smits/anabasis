@@ -1,4 +1,4 @@
-import { join } from "#src/meta/path.ts";
+import { join, resolve } from "#src/meta/path.ts";
 import { existsSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { availableParallelism } from "#src/meta/os.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
@@ -127,6 +127,8 @@ export async function runMarked(
         "--max-concurrency=4",
         "--timeout=60000",
         "--retry=1",
+        `--timings=${resolve(root, "test/.test-timings.json")}`,
+        "--update-timings",
         ...suites.map((suite) => `./${suite}`),
       ],
       { cwd: clone, env: cleanLocalTestEnv(scratch.path), timeout: seconds * 1000 },

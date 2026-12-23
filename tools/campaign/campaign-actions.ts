@@ -93,12 +93,7 @@ export interface CampaignContext {
   used: number;
   readonly began: number;
   failed: { readonly move: string; readonly why: string } | null;
-  examining?: {
-    session: string;
-    readonly done: Promise<void>;
-    awaited?: boolean;
-    notice?: string | null;
-  } | null;
+  examining?: { session: string; readonly done: Promise<void>; awaited?: boolean } | null;
   releasing?: Promise<void>;
   reviewing?: Promise<void>;
   examiner?: ReturnType<typeof conversing>;
@@ -109,8 +104,6 @@ const COMPARE_SKIP = new Set([...CALL_KINDS].filter((k) => k !== "solve.call"));
 const STOPPED = "The campaign has been stopped by the host.";
 const PAUSE_POINT =
   "The host paused the campaign here. When it resumes and no result follows, call `compare` again.";
-const BUILDER_WAITS =
-  "The Builder has asked for a comparison and waits until this session ends. A comparison counts only tasks written after its candidate is frozen, which cannot happen before then. Release any practice that is ready, complete work that is nearly done and call `finish`. The host will ask you for the comparison's tasks afterwards.";
 const hasExaminerSeat = (c: CampaignContext) => c.seats.seated === solved || c.seats.examine !== undefined;
 const spent = (c: CampaignContext, b?: Bench) =>
   c.failed !== null || b?.halt.signal.aborted === true || c.used >= c.maxMoves;
@@ -120,11 +113,10 @@ const failMove = (c: CampaignContext, b: Bench, move: string, error: unknown) =>
 };
 const isEndingMove = (m: ScheduledAction["move"]) => m === "end" || m === "promote";
 
-async function examEnded(c: CampaignContext, b: Bench, notice: string | null = null): Promise<void> {
+async function examEnded(c: CampaignContext, b: Bench): Promise<void> {
   const { examining } = c;
   if (examining == null) return;
   examining.awaited = true;
-  examining.notice = notice;
   c.seats.onExamWait?.();
   await b.within(() => examining.done);
 }
@@ -237,11 +229,6 @@ function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: S
   const messaging = builderHints(c.campaign, (message) => {
     hints.push(message);
   });
-  const notice = () => {
-    const said = c.examining?.notice ?? null;
-    if (c.examining) c.examining.notice = null;
-    return said;
-  };
   const work = runExamine({
     campaign: c.campaign,
     setting: c.setting,
@@ -252,10 +239,7 @@ function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: S
     requireWitness: c.seats.examine === undefined,
     kill: b.request.kill === undefined ? b.halt.signal : AbortSignal.any([b.halt.signal, b.request.kill]),
     session: (req, wall) =>
-      examiner.session(
-        { ...req, opened: resolve, messaging, notice },
-        wall && { ...wall, sharedDir: b.sharedDir },
-      ),
+      examiner.session({ ...req, opened: resolve, messaging }, wall && { ...wall, sharedDir: b.sharedDir }),
   })
     .then(async () => {
       for (const message of hints.splice(0)) {
@@ -400,7 +384,7 @@ async function topUpForCompare(
     return { ...r, named: await comparedOf(c, b, r.turn, r.decided, signal) };
   };
   if (freshIncumbent(before) && pendingDecision(before) === null) {
-    await examEnded(c, b, BUILDER_WAITS);
+    await examEnded(c, b);
     const ch = await probe();
     if (ch === null || !("move" in ch.named)) return;
     const notice = await practiceWaitNotice(before, ch.turn.events, b);

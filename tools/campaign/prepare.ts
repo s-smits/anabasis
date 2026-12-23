@@ -5,7 +5,7 @@ import { textFiles } from "#src/kernel/answer-files.ts";
 import { publicContractHash } from "#src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { proposalsOf } from "#src/kernel/solves.ts";
-import { freshIncumbent, poolOf, releaseOrder } from "#src/kernel/reports.ts";
+import { freshIncumbent, pendingDecision, poolOf, releaseOrder } from "#src/kernel/reports.ts";
 import { SIZE, sizeLines } from "#src/kernel/compare.ts";
 import { admissionsOf, packageGate, taskSets, taskStates, taskVersion } from "#src/kernel/task.ts";
 import { basename, dirname } from "#src/meta/path.ts";
@@ -159,14 +159,15 @@ export async function prepare(input: PrepareRequest): Promise<number> {
   const [before, currentPool] = [taskSets(events), poolOf(events)];
   const target = targetNamed(input.target ?? String(recordedSetting(events)?.target ?? SIZE.tasks));
   const pool = currentPool.frontier;
-  const missing =
-    freshIncumbent(events) || infeasible.length > 0 || pendingDraws(events).length > 0
-      ? 0
-      : Math.max(0, practice - before.released.length);
+  const blocked = infeasible.length > 0 || pendingDraws(events).length > 0;
+  const newOnly = freshIncumbent(events);
+  const neverCounts = newOnly && !blocked && practice > 0 && pendingDecision(events) === null;
+  const missing = newOnly || blocked ? 0 : Math.max(0, practice - before.released.length);
   const poolSet = new Set(pool);
   const limit = Math.min(missing, Math.floor(pool.length / 2));
-  const picked =
-    limit === 0
+  const picked = neverCounts
+    ? pool.map((version) => [version, ":"] as const)
+    : limit === 0
       ? []
       : input.picked === undefined
         ? releaseOrder(events, pool, limit, `${publicContractHash(contract)}:practice`)

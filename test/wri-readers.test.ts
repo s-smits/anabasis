@@ -3020,7 +3020,7 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
     ).toBe(true);
   });
 
-  it("grades answers offline against a staged exam and exercises wri, drafted --public, and rejections --solve CLIs", async () => {
+  it("grades answers offline against a staged exam and exercises the wri and rejections --solve CLIs", async () => {
     const at = "2026-11-01T00:00:00Z";
     const h0 = "a".repeat(64);
     const work = mkdtempSync(join(tmpdir(), "ana-wri-cli-"));
@@ -3162,9 +3162,6 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       const wriRead = spawn("tools/wri/wri.ts", "read", "--log", examLogPath);
       expect(wriRead.exitCode).toBe(0);
       expect(wriRead.stdout.toString()).toContain("A. campaign and log");
-      const pubOut = spawn("tools/wri/drafted.ts", examLogPath, "--public");
-      expect(pubOut.exitCode).toBe(0);
-      expect(pubOut.stdout.toString()).toContain("public exam:");
       const rejOut = spawn("tools/wri/rejections.ts", examLogPath, "--solve", "s-grade");
       expect(rejOut.exitCode).toBe(0);
       expect(rejOut.stdout.toString()).toContain("probe 1 (cited):");

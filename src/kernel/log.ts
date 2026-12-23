@@ -106,7 +106,10 @@ type TailEntry = {
 
 const [NL, QUOTE, CHUNK, TAIL] = [0x0a, 0x22, 1_048_576, 65_536];
 const [AT_END, FP_BYTES, MAX_CACHE] = [31, 64, 2];
-const KIND_B = Buffer.from(`","kind":"`, "utf8");
+const KIND_START = `","kind":"`;
+const KIND_AT = new Map<string, EventKind>(EVENT_KINDS.map((kind) => [`${KIND_START}${kind}`, kind]));
+const kindAt = (chunk: Buffer, at: number): EventKind | undefined =>
+  KIND_AT.get(chunk.toString("latin1", at, chunk.indexOf(QUOTE, at + KIND_START.length)));
 const KINDS: ReadonlySet<string> = new Set(EVENT_KINDS);
 export const REFERENCE_KINDS: readonly EventKind[] = ["harness.promoted", "harness.reverted"];
 export const CALL_KINDS: ReadonlySet<EventKind> = new Set(EVENT_KINDS.filter((k) => k.endsWith(".call")));
@@ -224,8 +227,8 @@ function parseLine(
   lineNo: number,
 ): LogEvent | null {
   const [path, skip, compact] = opts;
-  const kind = kindAt(buf, from, end);
-  if (kind !== null && skip?.(kind) === true) return null;
+  const kind = kindAt(buf, from + AT_END);
+  if (kind !== undefined && skip?.(kind) === true) return null;
   const raw = asRecord(parsed(buf.toString("utf8", from, end)));
   const data = asRecord(raw?.data);
   if (raw === null || !isString(raw.at) || !isKind(raw.kind) || data === null) {
@@ -429,14 +432,6 @@ export function eventsOf(
     }
   }
   return upTo === undefined ? list : list.filter(({ index }) => index <= upTo);
-}
-
-function kindAt(chunk: Buffer, start: number, end: number): EventKind | null {
-  const [at, from] = [start + AT_END, start + AT_END + KIND_B.length];
-  if (end <= from || chunk.compare(KIND_B, 0, KIND_B.length, at, from) !== 0) return null;
-  const close = chunk.indexOf(QUOTE, from);
-  const kind = close > from && close < end ? chunk.toString("utf8", from, close) : "";
-  return isKind(kind) ? kind : null;
 }
 
 function parsed(line: string): JsonValue | undefined {

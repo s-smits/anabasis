@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
-import { join, resolve } from "../meta/path.ts";
+import { basename, dirname, join, resolve } from "../meta/path.ts";
 import { errorMessage, runtimeProcess } from "../meta/process.ts";
 import { killProcessGroupId } from "../meta/subprocess.ts";
 import { claimRoot, endHolders, type SolveDirs } from "../sandbox/policy.ts";
@@ -106,8 +106,7 @@ const shellEnv = (): Promise<NodeExecutionEnv> =>
   (shellPromise ??= import("@earendil-works/pi-durable/env/node").then(
     ({ NodeExecutionEnv: Env }) => new Env({ cwd: "/", shellPath: "/bin/sh", shellEnv: {} }),
   ));
-let runSeq = 0;
-const activeRuns = new Map<string, number>();
+const running = new Set<string>();
 
 export const reserveSeconds = (wallSeconds: number): number => Math.min(60, Math.floor(wallSeconds / 8));
 
@@ -320,15 +319,12 @@ export async function runSandboxed(
 ): Promise<{ exitCode: number | null }> {
   const { dirs } = sandbox;
   for (const dir of [dirs.home, dirs.temp]) mkdirSync(dir, { recursive: true });
-  let into: string | null = null;
-  const rootKey = resolve(dirs.root);
-  const tag = String((runSeq += 1));
-  const leader = join(dirs.host, `leader-${tag}`);
-  const profileFile = join(dirs.host, `command-${tag}.sb`);
-  activeRuns.set(rootKey, (activeRuns.get(rootKey) ?? 0) + 1);
+  const own = mkdtempSync(join(dirs.host, "run-"));
+  const [leader, into] = [join(own, "leader"), join(dirs.staged, basename(own))];
+  running.add(own);
   try {
     if (options.stage !== undefined) {
-      into = mkdtempSync(join(dirs.staged, "in-"));
+      mkdirSync(into);
       options.stage(into);
     }
     const basePolicy = commandIsolationPolicy(sandbox.base, {
@@ -347,10 +343,10 @@ export async function runSandboxed(
       },
     };
     const line =
-      into === null
+      options.stage === undefined
         ? command
         : `w=$(mktemp -d "$TMPDIR/in.XXXXXX") || exit\ncp -R ${shellQuote(into)}/. "$w" && cd "$w" && {\n${command}\n}\ns=$?\ncd / && rm -rf "$w"\nexit $s`;
-    const staged = stageCommandIsolation(policy, profileFile, line);
+    const staged = stageCommandIsolation(policy, join(own, "command.sb"), line);
     const seconds = options.bound ?? heldSeconds(options.timeout, sandbox).seconds;
     const result = await (
       await shellEnv()
@@ -373,18 +369,11 @@ export async function runSandboxed(
     }
     return { exitCode: result.value.exitCode };
   } finally {
-    const remaining = (activeRuns.get(rootKey) ?? 1) - 1;
-    if (remaining <= 0) activeRuns.delete(rootKey);
-    else activeRuns.set(rootKey, remaining);
-    const parsed = existsSync(leader) ? Number.parseInt(readFileSync(leader, "utf8"), 10) : Number.NaN;
-    const group = Number.isInteger(parsed) && parsed > 1 ? parsed : undefined;
-    if (remaining <= 0) {
+    running.delete(own);
+    const group = existsSync(leader) ? Number.parseInt(readFileSync(leader, "utf8"), 10) : Number.NaN;
+    if (![...running].some((other) => dirname(other) === dirs.host))
       endHolders(dirs.root, { group, spareOwn: true });
-    } else if (group !== undefined) {
-      killProcessGroupId(group, "SIGKILL");
-    }
-    rmSync(leader, { force: true });
-    rmSync(profileFile, { force: true });
-    if (into !== null) rmSync(into, { recursive: true, force: true });
+    killProcessGroupId(group, "SIGKILL");
+    for (const path of [own, into]) rmSync(path, { recursive: true, force: true });
   }
 }

@@ -962,6 +962,22 @@ describe("the protocol's measured constants", () => {
         reported("g-2", ["v1"]),
       ]).awaitingReview,
     ).toEqual([]);
+    const passedOnce = (passes: LogEvent["data"]) => {
+      const { data, ...rest } = reported("g-3", ["v2"]);
+      const [id, recorded] = condEv("v2", "h0");
+      const pool = poolOf([
+        ...base,
+        recorded,
+        ev("comparison.started", { session: "g-3", old: "h0", fresh: "h1" }),
+        ...solved("s4", "g-3", "v2", id, { outcome: "pass" }),
+        { ...rest, data: { ...data, settled: { labels: {}, passes } } },
+      ]);
+      return [pool.feasible.has("v2"), pool.referenceFeasible.has("v2")];
+    };
+    expect([passedOnce({}), passedOnce({ s4: "wrong" })]).toEqual([
+      [true, true],
+      [false, false],
+    ]);
 
     const tasks = ["f1", "f2", "f3", "f4", "p1", "p2"];
     const practiceLog: LogEvent[] = [

@@ -6,3 +6,5 @@ src/campaign/scheduler.ts	> -> >=	at > refAt &&	equivalent	at is the index of a 
 src/kernel/compare.ts	<= -> <	const isZeroGain = (total: number) => Math.abs(total) <= ZERO_FLOOR;	equivalent	A sum of votes is zero up to rounding or at least 0.01, so it is never exactly 1e-12.
 src/kernel/compare.ts	> -> >=	while (hi - lo > ZERO_FLOOR) {	equivalent	hi - lo is a power of two, and 1e-12 is none.
 src/kernel/compare.ts	> -> >=	if (binomialAtMost(hits, trials, mid) > BOUND_TAIL) lo = mid;	equivalent	The chance is never exactly 0.05 at a midpoint: both forms give the same bound for every count up to 400 trials.
+src/kernel/log.ts	delete if	if (kind !== null && skip?.(kind) === true) return null;	equivalent	The same kind is asked again once the line is parsed, so this only saves the parse.
+src/kernel/log.ts	!== -> ===	if (kind !== null && skip?.(kind) === true) return null;	equivalent	The same kind is asked again once the line is parsed, so this only saves the parse.

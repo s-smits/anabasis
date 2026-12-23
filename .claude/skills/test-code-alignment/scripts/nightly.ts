@@ -20,7 +20,7 @@ import { compareCodeUnits } from "#src/meta/digest.ts";
 import { within } from "#tools/runtime/gate.ts";
 import { isCompleteResult } from "./fleet.ts";
 import { clustersOf, removes } from "./report.ts";
-import { type EnteredFiles, runMarked } from "./entered.ts";
+import { type EnteredFiles, mapEntered } from "./entered.ts";
 import { type Job, runMutants } from "./mutate.ts";
 import { alignmentScope, suiteSelector } from "./reach.ts";
 import { mutantIds, mutantsOf } from "./faults.ts";
@@ -271,12 +271,15 @@ async function withEntered(tree: string, jobs: ReturnType<typeof planOf>["jobs"]
   const suites = new Set(open.flatMap((job) => Object.values(job.suites).flat()));
   const files = open.map(({ file }) => file);
   const none: EnteredFiles = {};
-  const { entered, failed } = await runMarked(tree, files, [...suites], 1800).catch((error: unknown) => ({
-    entered: none,
-    failed: `every fault meets all its suites, as ${errorMessage(error)}`,
-  }));
+  const { entered, names, failed } = await mapEntered(tree, files, [...suites], 1800).catch(
+    (error: unknown) => ({
+      entered: none,
+      names: {},
+      failed: `every fault meets all its suites, as ${errorMessage(error)}`,
+    }),
+  );
   if (failed !== null) console.error(`nightly: ${failed}`);
-  return jobs.map((job) => ({ ...job, ...keyIfDefined("entered", entered[job.file]) }));
+  return jobs.map((job) => ({ ...job, names, ...keyIfDefined("entered", entered[job.file]) }));
 }
 
 async function nightly(args: CommandArgs, rawTree: string): Promise<number> {

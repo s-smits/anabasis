@@ -4,19 +4,24 @@ import { availableParallelism } from "#src/meta/os.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
 import { TEST_COMMAND } from "#tools/runtime/test-suite.ts";
 import { mutationScratch, prepareClones } from "./local-runner.ts";
-import { cleanLocalTestEnv, functionsOf, LEDGER } from "./shared.ts";
+import { cleanLocalTestEnv, functionsOf, LEDGER, timingsOf } from "./shared.ts";
 
 export type Entered = Readonly<Record<string, readonly string[]>>;
 export type EnteredFiles = Readonly<Record<string, Entered>>;
+export type TestNames = Readonly<Record<string, readonly string[]>>;
 export interface EnteredMap {
   readonly commit: string | null;
   readonly entered: EnteredFiles;
+  readonly names?: TestNames;
 }
 
 interface Marked {
   readonly file: string;
   readonly name: string;
 }
+
+const SLOW_MS = 10_000;
+const ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
 const said = (what: string, path: string) =>
   `(process as any).getBuiltinModule("node:fs").appendFileSync(${JSON.stringify(path)},[${what},process["p"+"id"],process["pp"+"id"],process.env.ANA_ENTERED_BY??""].join("\\t")+"\\n")`;
@@ -44,11 +49,13 @@ function markFile(clone: string, file: string, first: number, marks: string) {
   return functions.map(({ name }) => ({ file, name }));
 }
 
-function announce(clone: string, suite: string, at: number, marks: string) {
+function announce(clone: string, suite: string, at: number, marks: string, byTest: boolean) {
   const begin = `.ana-begin-${String(at)}.ts`;
+  const own = JSON.stringify(suite);
+  const eachTest = `let n=0;beforeEach(()=>now(${own}+"#"+String(n++)));afterEach(()=>now(${own}));`;
   writeFileSync(
     join(clone, suite, "..", begin),
-    `process.env.ANA_ENTERED_BY=${JSON.stringify(suite)};(globalThis as any).__anaSeen=new Set();${said('"begin"', marks)};export {};\n`,
+    `import{afterEach,beforeEach}from"bun:test";const now=(by:string)=>{process.env.ANA_ENTERED_BY=by;(globalThis as any).__anaSeen=new Set();${said('"begin"', marks)}};now(${own});${byTest ? eachTest : ""}export {};\n`,
   );
   const path = join(clone, suite);
   writeFileSync(path, `import ${JSON.stringify(`./${begin}`)};${readFileSync(path, "utf8")}`);
@@ -97,6 +104,34 @@ export function joinEntered(all: readonly EnteredFiles[]): EnteredFiles {
 export const testsOf = (entered: Entered | undefined, name: string) =>
   entered !== undefined && Object.hasOwn(entered, name) ? entered[name] : undefined;
 
+function namesIn(report: string): TestNames {
+  const names: Record<string, string[]> = {};
+  const cases = /<testcase name="(?<name>[^"]*)"[^>]* file="(?<file>[^"]*)"[^>]*>(?<skipped>\s*<skipped)?/gu;
+  for (const { groups } of report.matchAll(cases)) {
+    if (groups?.file === undefined || groups.skipped !== undefined) continue;
+    const name = (groups.name ?? "").replaceAll(
+      /&(\w+);/gu,
+      (whole, each: string) => ENTITIES[each] ?? whole,
+    );
+    (names[groups.file] ??= []).push(name);
+  }
+  return names;
+}
+
+export function onlyThese(
+  tests: readonly string[],
+  suite: readonly string[],
+  names: TestNames | undefined,
+): string | undefined {
+  const met = tests.map((each) => each.split("#")).filter(([file = ""]) => suite.includes(file));
+  const named = met.flatMap(([file = "", at]) => names?.[file]?.[Number(at ?? "none")] ?? []);
+  if (named.length < met.length) return undefined;
+  const exact = named.map((name) =>
+    name.replaceAll(/[$()*+.?[\\\]^{|}]/gu, String.raw`\$&`).replaceAll(" > ", "(?: >)? "),
+  );
+  return `^(?:${exact.join("|")})$`;
+}
+
 function workerCount() {
   const envW = Number(Bun.env.ANA_TEST_WORKERS);
   return Number.isInteger(envW) && envW > 0
@@ -104,12 +139,45 @@ function workerCount() {
     : Math.max(2, Math.min(6, Math.floor(availableParallelism() / 2)));
 }
 
+function withTests(whole: EnteredFiles, slow: readonly string[], byTest: EnteredFiles): EnteredFiles {
+  const partsOf = (file: string, name: string, suite: string) => {
+    const parts = byTest[file]?.[name]?.filter((by) => by.split("#")[0] === suite) ?? [];
+    return parts.length === 0 || parts.includes(suite) ? [suite] : parts;
+  };
+  return Object.fromEntries(
+    Object.entries(whole).map(([file, functions]) => [
+      file,
+      Object.fromEntries(
+        Object.entries(functions).map(([name, by]) => [
+          name,
+          by.flatMap((suite) => (slow.includes(suite) ? partsOf(file, name, suite) : [suite])),
+        ]),
+      ),
+    ]),
+  );
+}
+
+export async function mapEntered(
+  root: string,
+  files: readonly string[],
+  suites: readonly string[],
+  seconds: number,
+) {
+  const times = timingsOf(root);
+  const whole = await runMarked(root, files, suites, seconds);
+  const slow = suites.filter((suite) => (times.get(suite) ?? 0) > SLOW_MS);
+  if (slow.length === 0) return whole;
+  const { entered, names, failed } = await runMarked(root, files, slow, seconds, true);
+  return { entered: withTests(whole.entered, slow, entered), names, failed: whole.failed ?? failed };
+}
+
 export async function runMarked(
   root: string,
   files: readonly string[],
   suites: readonly string[],
   seconds: number,
-): Promise<{ readonly entered: EnteredFiles; readonly failed: string | null }> {
+  byTest = false,
+): Promise<{ readonly entered: EnteredFiles; readonly names: TestNames; readonly failed: string | null }> {
   const [copy, scratch] = [await mutationScratch("reach"), await mutationScratch("tmp")];
   try {
     const [clone = ""] = prepareClones(root, join(copy.path, "marked"), 1);
@@ -119,16 +187,22 @@ export async function runMarked(
     for (const file of files) marked.push(...markFile(clone, file, marked.length, marks));
     if (existsSync(join(clone, LEDGER)))
       writeFileSync(join(clone, LEDGER), "path\tlabel\tsource\tkind\treason\n");
-    for (const [at, suite] of suites.entries()) announce(clone, suite, at, marks);
+    for (const [at, suite] of suites.entries()) announce(clone, suite, at, marks, byTest);
+    const report = join(scratch.path, "report.xml");
     const ran = await runCaptured(
       [
         ...TEST_COMMAND,
         `--parallel=${String(workerCount())}`,
-        "--max-concurrency=4",
+        ...(byTest
+          ? [
+              "--max-concurrency=1",
+              "--reporter=junit",
+              "--reporter-junit-suites=flat",
+              `--reporter-outfile=${report}`,
+            ]
+          : ["--max-concurrency=4", "--retry=1", "--update-timings"]),
         "--timeout=60000",
-        "--retry=1",
         `--timings=${resolve(root, "test/.test-timings.json")}`,
-        "--update-timings",
         ...suites.map((suite) => `./${suite}`),
       ],
       { cwd: clone, env: cleanLocalTestEnv(scratch.path), timeout: seconds * 1000 },
@@ -137,7 +211,8 @@ export async function runMarked(
     const failed =
       ran.exitCode === 0 ? null : `test run failed (${ran.signal ?? String(ran.exitCode)}):\n${last}`;
     if (failed !== null && ran.exitCode !== 1) throw new Error(failed);
-    return { entered: enteredFrom(readFileSync(marks, "utf8"), marked), failed };
+    const names = byTest ? namesIn(readFileSync(report, "utf8")) : {};
+    return { entered: enteredFrom(readFileSync(marks, "utf8"), marked), names, failed };
   } finally {
     await Promise.all([copy.release(), scratch.release()]);
   }

@@ -957,7 +957,11 @@ export const checks = {
       !existsSync(join(req.dir, "workspace"))
     );
   },
-  pathOnly: (req) => !existsSync(join(req.dir, "workspace")),
+  pathOnly: (req) =>
+    !existsSync(join(req.dir, "workspace")) &&
+    ["Array", "JSON", "Object"]
+      .map((name) => Object.getOwnPropertyDescriptor(globalThis, name))
+      .every(({ writable, configurable }) => !writable && !configurable),
   detailCheck: (req) => {
     if (req.artifact.mode === "short") return { pass: false, detail: "sum 98 != 100" };
     if (req.artifact.mode === "long") return { pass: false, detail: "x".repeat(900) };

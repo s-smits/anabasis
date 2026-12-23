@@ -35,6 +35,7 @@ import {
   type NamedFunction,
   parseLcov,
   productionSpawners,
+  timingsOf,
 } from "./shared.ts";
 
 type ReachBucket = "entered" | "answered" | "unentered" | "spawn-only" | "inline-arrow";
@@ -462,7 +463,7 @@ export function alignmentScope(rawRoot: string) {
 export const suitesOf = (paths: readonly string[]): Record<string, readonly string[]> =>
   Object.fromEntries(paths.map((path) => [path.replaceAll(/^test\/|\.test\.ts$/gu, ""), [path]]));
 
-const NEAREST = 8;
+const QUICK_MS = 5000;
 
 export function suiteSelector(root: string, files = alignmentScope(root).files) {
   const tree = realpathSync(root);
@@ -478,8 +479,10 @@ export function suiteSelector(root: string, files = alignmentScope(root).files) 
   }
   const ordered = (file: string) => reach.orderedFor(file, suiteMap.get(file));
   const suitesFor = (file: string) => suitesOf(ordered(file));
-  const nearestFor = (file: string) => suitesOf(ordered(file).slice(0, NEAREST));
-  return { suitesFor, nearestFor, suiteMap };
+  const timings = timingsOf(tree);
+  const quickFor = (file: string) =>
+    suitesOf(ordered(file).filter((suite) => (timings.get(suite) ?? 0) <= QUICK_MS));
+  return { suitesFor, quickFor, suiteMap };
 }
 
 function planReach(

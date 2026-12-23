@@ -553,7 +553,7 @@ it("adds nothing", () => { note("nothing"); expect(last).toBe(6); });
     expect(untested.map((said) => said.includes("no suites for"))).toEqual([true, false]);
   }, 60_000);
 
-  it("records a mutant that hangs past --timeout as unread, never as a kill, and ends what its test started", () => {
+  it("records a mutant that hangs past --timeout as unread, never as a kill, stops it at the second hang, and ends what its test started", () => {
     const tree = join(root, "hang-tree");
     const [starts, marker] = [join(root, "hang-starts"), join(root, "hang-kid")];
     mkdirSync(tree);
@@ -563,7 +563,7 @@ it("adds nothing", () => { note("nothing"); expect(last).toBe(6); });
       `import { appendFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nimport { done } from "./c.ts";\nit("ends", () => {\n  Bun.spawn([process.execPath, "-e", "await Bun.sleep(300000)", ${JSON.stringify(marker)}], { stdio: ["ignore", "ignore", "ignore"] });\n  appendFileSync(${JSON.stringify(starts)}, "started\\n");\n  while (!done(2)) {}\n  expect(done(2)).toBe(true);\n});\n`,
     );
     const suites = join(root, "hang-suites.json");
-    writeFileSync(suites, JSON.stringify({ old: ["c.test.ts"], new: ["c.test.ts"] }));
+    writeFileSync(suites, JSON.stringify({ old: ["c.test.ts"], new: ["c.test.ts"], more: ["c.test.ts"] }));
     const out = join(root, "hang-out.jsonl");
     const run = runScript(
       "run",
@@ -582,8 +582,8 @@ it("adds nothing", () => { note("nothing"); expect(last).toBe(6); });
     const rows = rowsOf(out);
     const verdicts = Object.fromEntries(rows.map(({ label, killed }) => [label, killed]));
     expect(verdicts).toStrictEqual({
-      "> -> >=": { old: false, new: false },
-      "1 -> 2": { old: null, new: null },
+      "> -> >=": { old: false, new: false, more: false },
+      "1 -> 2": { old: null, new: null, more: null },
     });
     expect(runScript("report", out, "--old", "old").stdout.toString().trim()).toBe(
       "file  ON  O-  -N  --  unread\nc.ts  0  0  0  1  1",
@@ -594,7 +594,8 @@ it("adds nothing", () => { note("nothing"); expect(last).toBe(6); });
         .map(({ id }) => id)
         .join("\n"),
     );
-    expect(readFileSync(starts, "utf8").trim().split("\n").length).toBeGreaterThan(2);
+    const [survived, hung] = [3, 2];
+    expect(readFileSync(starts, "utf8").trim().split("\n")).toHaveLength(survived + hung);
     const control = Bun.spawn([capturedExecPath, "-e", "await Bun.sleep(300000)", marker], {
       stdio: ["ignore", "ignore", "ignore"],
     });

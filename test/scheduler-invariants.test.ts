@@ -65,6 +65,13 @@ describe("scheduler decision boundaries", () => {
     const stopIdx = base.length;
     const stopped = nextAction([...base, ev("campaign.word", { word: "stop", why: "halt" })], PLAN);
     expect(stopped).toMatchObject({ move: "end", ending: "operator", answers: [stopIdx] });
+    const wants = ev("campaign.word", { word: "tasks", why: "more" });
+    expect(nextAction([...base, wants], PLAN)).toMatchObject({ move: "examine", answers: [stopIdx] });
+    const step = [
+      checkpoint("b-1", "h-1"),
+      ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
+    ];
+    expect(nextAction([...base, ...step, wants], PLAN)).toMatchObject({ move: "promote", harness: "h-1" });
 
     expect(nextAction(base, { ...PLAN, left: { dollars: 3, reserve: 3 } }).move).not.toBe("end");
     expect(nextAction(base, { ...PLAN, left: { dollars: 2.99, reserve: 3 } })).toMatchObject({
@@ -293,6 +300,15 @@ describe("scheduler decision boundaries", () => {
     expect(
       nextAction([...draftedLog, ev("referee.draft", { session: "d-2", error: "rate limit" })], PLAN),
     ).toMatchObject({ move: "draft" });
+    const refused = ev("referee.draft", { session: "d-2", error: "rate limit" });
+    const otherDraft = ev("draft.finished", { session: "d-3", ended: "finished", tries: 1 });
+    const settled = ev("draft.finished", { session: "d-2", ended: "finished", tries: 1 });
+    expect(nextAction([...draftedLog, refused, settled, refused], PLAN)).toMatchObject({ move: "draft" });
+    expect(nextAction([refused, ...draftedLog, refused, refused], PLAN)).toMatchObject({ move: "draft" });
+    expect(nextAction([...draftedLog, refused, otherDraft, refused], PLAN)).toMatchObject({
+      move: "end",
+      ending: "exam",
+    });
 
     const draftPlan: Plan = { ...PLAN, prompted: true };
     expect(nextAction([], draftPlan).why).toContain("no exam yet");

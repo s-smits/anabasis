@@ -251,14 +251,15 @@ export function unaudited(
 }
 
 function recoveryAttempts(events: readonly LogEvent[]): number {
-  const drafted = eventsOf(events, "exam.drafted").at(-1);
-  const [draftedAt, session] = [drafted?.index ?? -1, drafted?.event.data.session];
-  return eventsOf(events, ["draft.finished", "referee.draft"]).filter(
-    ({ index, event: { kind, data } }) =>
-      index > draftedAt &&
-      ((kind === "draft.finished" && data.session !== session) ||
-        (data.session === session && (isString(data.error) || data.verdict === "skipped"))),
-  ).length;
+  const at = events.findLastIndex(({ kind }) => kind === "exam.drafted");
+  const session = events[at]?.data.session;
+  return events
+    .slice(at + 1)
+    .filter(({ kind, data }) =>
+      data.session === session
+        ? kind === "referee.draft" && (isString(data.error) || data.verdict === "skipped")
+        : kind === "draft.finished",
+    ).length;
 }
 
 function drafting(events: readonly LogEvent[]): Move {
@@ -450,7 +451,7 @@ function readStep({ reports, reference, starter, fresh, refAt }: CampaignState, 
 }
 
 function pendingPromotion(state: CampaignState): Move | null {
-  const { reports, reference, waiting } = state;
+  const { reports, waiting } = state;
   if (waiting !== null && readStep(state, waiting)) {
     return {
       move: "promote",
@@ -458,9 +459,7 @@ function pendingPromotion(state: CampaignState): Move | null {
       why: `harness ${short(waiting)} cleared the promotion threshold`,
     };
   }
-  const pending = reports
-    .toReversed()
-    .find(({ old, fresh }) => old === reference && fresh !== waiting && readStep(state, fresh))?.fresh;
+  const pending = reports.findLast(({ fresh }) => readStep(state, fresh))?.fresh;
   return pending === undefined
     ? null
     : {
@@ -585,7 +584,6 @@ export function practiceDue(
     allowance,
     Math.max(0, Math.max(baseline, Math.floor(written / 2)) - count),
   );
-  if (owed === 0) return null;
   const picked = releaseOrder(events, frontier, Math.min(owed, Math.floor(frontier.length / 2)), seed);
   return picked.length === 0
     ? null

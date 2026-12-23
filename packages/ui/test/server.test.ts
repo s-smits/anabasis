@@ -91,13 +91,21 @@ describe("the router", () => {
     ]) {
       expect(error).toContain(fact);
     }
-    for (const path of [
-      pathOf("move", { key: fixture.key, move: "1" }),
-      pathOf("move", { key: fixture.key, move: "none" }),
-      pathOf("solve", { key: fixture.key, id: "none" }),
-      pathOf("task", { key: fixture.key, id: "none" }),
-    ]) {
-      expect((await get(path)).status, path).toBe(404);
+    for (const [status, path] of [
+      [400, "/api/campaign"],
+      [404, "/api/none"],
+      [404, pathOf("campaign", { key: "none" })],
+      [404, pathOf("move", { key: fixture.key, move: "1" })],
+      [404, pathOf("move", { key: fixture.key, move: "none" })],
+      [404, pathOf("solve", { key: fixture.key, id: "none" })],
+      [404, pathOf("task", { key: fixture.key, id: "none" })],
+    ] as const) {
+      expect((await get(path)).status, path).toBe(status);
     }
+    const post = new Request("http://127.0.0.1:5173/api/campaigns", {
+      method: "POST",
+      headers: DEFAULT_HEADERS,
+    });
+    expect((await handleApiRequest(options, post)).status).toBe(405);
   });
 });

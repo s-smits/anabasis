@@ -168,8 +168,7 @@ export function refuseNamingHome(dir: string, home: string, under: string): void
       path === TOOL_TREE_ENV ||
       path === TOOL_TREE_SETUP ||
       ((stat.mode & 0o111) !== 0 && readHeadSync(full, 2).toString() === "#!");
-    if (!checked) return false;
-    const bytes = readFileSync(full);
+    const bytes = checked ? readFileSync(full) : "";
     return forms.some((form) => bytes.includes(form));
   });
   if (named.length > 0) {
@@ -345,11 +344,7 @@ export async function snapshot(bench: Freezing, signal?: AbortSignal): Promise<H
     refuseNonPortable(dir, harness.tools);
     await buildToolchain(bench, harness.toolTree, signal);
     const kept = join(dirname(dir), harness.digest);
-    try {
-      renameSync(dir, kept);
-    } catch (error) {
-      if (!existsSync(kept)) throw error;
-    }
+    if (!existsSync(kept)) renameSync(dir, kept);
     return {
       dir: kept,
       harness: { ...harness, toolTree: harness.toolTree === null ? null : join(kept, TOOL_TREE_DIR) },

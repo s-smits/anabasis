@@ -16,11 +16,11 @@ const SHUT_IN = [
 ];
 const KILLED_FROM_INSIDE = 137;
 const ENDS_PROCESSES =
-  /\bkill(?!ed\b)\w*\(|\b(?:p?pid|pgid)s?\b|stopProcessTree|\bSIG(?:KILL|TERM|INT|HUP)\b|\b(?:pkill|killall|bootout|launchctl)\b|\bkill -|"kill"|endHolders|\w+AndReap\w+/u;
+  /\bkill(?!ed\b)\w*\(|(?<!runtimeProcess\.)\b(?:p?pid|pgid)s?\b|stopProcessTree|\bSIG(?:KILL|TERM|INT|HUP)\b|\b(?:pkill|killall|bootout|launchctl)\b|\bkill -|\["kill"|endHolders|\w+AndReap\w+/u;
 const DELETES =
   /\b(?:rmSync|unlink\w*|rmdir\w*|trash|removeWhole|release(?:Root|Left))\b|\brm\(|\brm -|"rm"|-delete\b|"clean"|"remove"/u;
 
-const HANDS_ON = /^(?:src\/meta|tools\/runs|\.claude\/skills\/test-code-alignment\/scripts)\//u;
+const HANDS_ON = /^(?:src\/meta|tools\/run(?:s|time)|\.claude\/skills\/test-code-alignment\/scripts)\//u;
 
 export const inBox = (): boolean => systemType() === "Linux" && Bun.which("bwrap") !== null;
 

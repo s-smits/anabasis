@@ -22,7 +22,7 @@ A fault nobody notices is a lead. It means one of three things, and the order ma
 2. **Plant the faults** in the changed lines, or in whole files.
    ```sh
    M=.claude/skills/test-code-alignment/scripts/mutate.ts
-   bun $M run <tree> <files...> --diff <base> --out <scratch>/kills.jsonl --suites auto --fleet --stop-at-kill --timeout 120
+   bun $M run <tree> <files...> --diff <base> --out <scratch>/kills.jsonl --suites nearest --fleet --stop-at-kill --timeout 120
    ```
 3. **Read the clusters**, never single faults, for the file and its neighbours together. Run `report` from inside `<tree>`: it reads the code and the answers of the folder it runs in.
    ```sh

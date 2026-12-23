@@ -646,12 +646,13 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
 
 const USAGE = [
   "usage: mutate.ts list <worktree> <file>... [--ids] [--diff <base>]",
-  "       mutate.ts run <worktree> <file>... --out <jsonl> --suites <auto|test.ts,...|json> [--diff <base>] [--fleet] [--exclude <host>]... [--jobs N] [--local N] [--only <ids>] [--stop-at-kill] [--timeout s] [--until <time>] [--clones <prefix>]",
+  "       mutate.ts run <worktree> <file>... --out <jsonl> --suites <auto|nearest|test.ts,...|json> [--diff <base>] [--fleet] [--exclude <host>]... [--jobs N] [--local N] [--only <ids>] [--stop-at-kill] [--timeout s] [--until <time>] [--clones <prefix>]",
   "       mutate.ts report <jsonl>... [--old <suite>] [--before <jsonl>] [--survivors | --clusters]",
 ].join("\n");
 
 function selectionOf(root: string, source: string): (file: string) => Job["suites"] {
   if (source === "auto") return suiteSelector(root).suitesFor;
+  if (source === "nearest") return suiteSelector(root).nearestFor;
   const paths = source.split(",").map((path) => path.trim());
   const suites = paths.every((path) => path.endsWith(".test.ts"))
     ? suitesOf(paths.map((path) => safeNorm(root, path, realpathSync(root))))

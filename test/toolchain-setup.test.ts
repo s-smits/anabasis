@@ -204,6 +204,31 @@ describe("per-machine .toolchain/setup build cache", () => {
     }
   }, 60_000);
 
+  it("has bash read a setup script that bash runs, and refuses a compiled one", () => {
+    const dir = makeTempDir("setup-kind");
+    const setup = (content: string | Buffer) => {
+      writeFileSync(join(dir, "setup"), content, { mode: 0o755 });
+      return { fault: setupFault(dir), foreign: foreignTreeFiles(dir).map(({ why }) => why) };
+    };
+    for (const head of ["#!/bin/bash\n", ""]) {
+      expect(setup(`${head}if\n`).fault).toContain("setup: ");
+      expect(setup(`${head}cd /opt/homebrew/bin\n`).foreign).toEqual(["references a macOS host path"]);
+    }
+    expect(setup("#!/usr/bin/env python3\nif /opt/homebrew/bin\n")).toEqual({ fault: null, foreign: [] });
+    expect(setup("#!/opt/homebrew/bin/python3\n")).toEqual({
+      fault: null,
+      foreign: ["its interpreter /opt/homebrew/bin/python3 is a host path"],
+    });
+    for (const [magic, named] of [
+      [[0xcf, 0xfa, 0xed, 0xfe], "a Mach-O binary"],
+      [[0x7f, 0x45, 0x4c, 0x46], "an ELF binary"],
+    ] as const) {
+      const found = setup(Buffer.from([...magic, 0, 0, 0, 0]));
+      for (const why of [found.fault, ...found.foreign]) expect(why).toStartWith(`${named} inside`);
+      expect(found.foreign).toHaveLength(1);
+    }
+  });
+
   it("serialises concurrent cold builds to exactly one execution", async () => {
     const work = makeTempDir("ana-setup-race-");
     const cacheRoot = join(work, "cache");

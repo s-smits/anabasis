@@ -192,6 +192,8 @@ describe("submit", () => {
       expect(() => textFiles([{ path, base64: "eA==" }])).toThrow();
       expect(() => manifestOf([{ path, bytes: 1, sha256: "a".repeat(64) }])).toThrow();
     }
+    for (const bytes of ["1", 1.5, -1, null])
+      expect(() => manifestOf([{ path: "a", bytes, sha256: "a".repeat(64) }])).toThrow("manifest entry");
     expect(() => textFiles([{ path: "bad.bin", base64: "not-valid-base64!" }])).toThrow(
       "invalid file base64",
     );

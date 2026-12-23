@@ -428,7 +428,7 @@ describe("runs local CLI exposure and behaviour", () => {
       const withLocal = backends({ claude });
       const model = withLocal.getModel("local", "inkling-2-mini");
       expect(model?.baseUrl).toBe(`${baseUrl}/v1`);
-      expect(model?.cost.input).toBe(0);
+      expect(model?.cost).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
       if (model !== undefined) expect(freezePrices([model])["local/inkling-2-mini"]?.input).toBe(0);
       expect(retryPolicy("local").enabled).toBe(true);
     } finally {

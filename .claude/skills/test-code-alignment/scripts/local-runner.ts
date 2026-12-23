@@ -120,7 +120,7 @@ export async function runBunTest(cwd: string, group: SuiteGroup, limits: TestLim
       ...TEST_COMMAND,
       "--bail",
       `--max-concurrency=${String(maxConcurrency)}`,
-      `--timeout=${String(PER_TEST_WALL_MS)}`,
+      `--timeout=${String(Math.min(PER_TEST_WALL_MS, seconds * 600))}`,
       ...paths.map(exactPath),
     ];
     const killsBefore = memoryKills();

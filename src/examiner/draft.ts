@@ -20,17 +20,10 @@ import { exampleId, instructionFault } from "../kernel/task.ts";
 import { PER_CHECK_MS, type Task } from "../kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
-import {
-  asRecord,
-  isString,
-  type JsonObject,
-  type JsonValue,
-  keyIfDefined,
-  textOf,
-} from "../meta/json-shape.ts";
+import { isString, type JsonObject, type JsonValue, keyIfDefined, textOf } from "../meta/json-shape.ts";
 import { isSafePathSegment, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
-import { compareCodeUnits, hashJsonValue, sameJsonValue } from "../meta/digest.ts";
+import { compareCodeUnits, hashJsonValue } from "../meta/digest.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
@@ -90,7 +83,6 @@ interface DraftingTerms {
 }
 
 const EXAMPLES = 3;
-const EVALUATOR_TRANSPILER = new Bun.Transpiler({ loader: "ts" });
 const nonEmpty = (description?: string) =>
   Type.String({ minLength: 1, ...keyIfDefined("description", description) });
 const nonBlank = (description?: string) =>
@@ -112,13 +104,12 @@ export const TEXT_FILES = Type.Optional(
     },
   ),
 );
+const CLOSED = { additionalProperties: false };
 const CONTROL = {
   task: Type.Integer({ minimum: 0, description: "Index into `tasks` (from 0)." }),
-  answer: Type.Optional(Type.Unknown({ description: "Required only when `answer_format` is declared." })),
   files: TEXT_FILES,
 };
-const TOOLS_DESCRIPTION =
-  "Host or `.toolchain/` binaries invoked on `PATH`, via `runtime.tools.run`, or `Bun.spawnSync`.";
+const TOOLS_DESCRIPTION = "Host or `.toolchain/` binaries invoked on `PATH` or via `runtime.tools.run`.";
 const RUBRIC_ITEM_CODE = Type.Object({
   id: Type.String({ pattern: "^[a-z][a-z0-9-]*$" }),
   weight: Type.Number({ exclusiveMinimum: 0 }),
@@ -135,19 +126,16 @@ const RUBRIC_ITEM_JUDGE = Type.Object(
   { additionalProperties: false },
 );
 const CHECKER_FIELDS = {
-  evaluator: Type.Union([
-    nonEmpty("Evaluator source (Python or TypeScript)."),
-    Type.Object({ from_file: nonEmpty() }),
-  ]),
-  accept_controls: Type.Array(Type.Object(CONTROL)),
+  evaluator: Type.Union([nonEmpty("Python evaluator source."), Type.Object({ from_file: nonEmpty() })]),
+  accept_controls: Type.Array(Type.Object(CONTROL, CLOSED)),
   baseline_controls: Type.Optional(
-    Type.Array(Type.Object(CONTROL), {
+    Type.Array(Type.Object(CONTROL, CLOSED), {
       description:
         "For quantitative objectives, supply a valid answer with a plausible mistake that changes a consequential decision and worsens the overall result.",
     }),
   ),
   reject_controls: Type.Array(
-    Type.Object({ ...CONTROL, check: Type.String({ description: "Check id that must refuse it." }) }),
+    Type.Object({ ...CONTROL, check: Type.String({ description: "Check id that must refuse it." }) }, CLOSED),
   ),
 };
 const TASK_FIELDS = {
@@ -179,17 +167,6 @@ const DRAFT_COMMON = {
         "Pass/fail validity rules only (put ranking or optimisation goals in `objective` instead of `rules`).",
     },
   ),
-  answer_format: Type.Optional(
-    Type.Unknown({
-      description:
-        "Optional `answer.json` object schema; omit for plain workspace mode (solvers write files in `./` without `answer.json`).",
-    }),
-  ),
-  evaluator_language: Type.Optional(
-    Type.Union([Type.Literal("python"), Type.Literal("typescript")], {
-      description: 'Evaluator language ("python" for native evaluator.py, or "typescript" for evaluator.ts).',
-    }),
-  ),
   checks: Type.Array(
     Type.Object({
       id: Type.String({ pattern: "^check-[a-z0-9-]+$" }),
@@ -218,20 +195,10 @@ const draftParameters = (lane: RubricLane) => {
           Type.Array(judged ? Type.Union([RUBRIC_ITEM_CODE, RUBRIC_ITEM_JUDGE]) : RUBRIC_ITEM_CODE, {
             minItems: 1,
             description: judged
-              ? 'Set objective.quantity and objective.direction with items. Use "higher" for weighted code or a Judge alone. For a scalar with a Judge, keep its direction and set scalarTieBreak. One unweighted judge item names the consequential distinction in a private, single-line criterion (20-220 characters). Reserve holistic and objective for the host.'
+              ? 'Set objective.quantity and objective.direction with items. Use "higher" for weighted code or a Judge alone. One unweighted judge item names the consequential distinction in a private, single-line criterion (20-220 characters). Reserve holistic and objective for the host.'
               : 'Weighted `[0, 1]` `code` rubric items (`quantity` + `direction: "higher"` required), each mapped to `scores[id]`.',
           }),
         ),
-        ...(judged
-          ? {
-              scalarTieBreak: Type.Optional(
-                Type.Literal(true, {
-                  description:
-                    "Only for a scalar objective with one judge item. Export objective and keep the original units and direction, including lower for losses.",
-                }),
-              ),
-            }
-          : {}),
       },
       { description: "Objective spec (or empty when validity-only)." },
     ),
@@ -240,7 +207,7 @@ const draftParameters = (lane: RubricLane) => {
 type DraftArgs = Static<ReturnType<typeof draftParameters>>;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
-const LANE_CHOICE = `By default, score the computed work and let a Judge settle ties. Pair weighted \`code\` items or a scalar \`objective\` with one unweighted \`judge\` item naming the evidence and its consequence. Set \`scalarTieBreak: true\` only for the scalar with a Judge.
+const LANE_CHOICE = `By default, score the computed work and let a Judge settle ties. Pair weighted \`code\` items with one unweighted \`judge\` item naming the evidence and its consequence.
 - Use the Judge without a scoring function only where a misleading conclusion or figure should outweigh a numerical lead. Keep verifiable essentials in validity.
 - Score by code alone only when the computed result is all the recipient needs. Numerical ties then stand.`;
 const LANE_CODE =
@@ -257,7 +224,7 @@ const systemPromptOf = (lane: RubricLane): string =>
 - For each essential question, take a good answer and remove or reverse only that conclusion. Could it still win, even with a small numerical lead? If so, rank the verifiable consequence or, where available, let the Judge assess the reasoning.`,
     `## Workspace & Contract
 - ${TASK}
-- Prefer **plain workspace mode** (omit \`answer_format\`): put each task's brief in \`INSTRUCTION.md\` with inputs under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<path>"}\`). Use contrasting examples of the full job. A required working file cannot be replaced by a summary.
+- Put each task's brief in \`INSTRUCTION.md\` with inputs under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<path>"}\`). Use contrasting examples of the full job. A required working file cannot be replaced by a summary.
 - When one artefact settles quality, require only that artefact.
 - Open required files and verify the data behind figures. Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
     `## Ranking valid work
@@ -266,7 +233,7 @@ const systemPromptOf = (lane: RubricLane): string =>
 - ${ORACLE_GROUNDING}`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
-- Prefer **Python** (\`evaluator_language: "python"\` -> \`evaluator.py\`: \`check(check_id, request, runtime)\` and \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`; \`CHECKS\`/\`SCORES\` dicts take precedence; TypeScript also supported).
+- Write \`evaluator.py\` in Python: \`check(check_id, request, runtime)\` and \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`. \`CHECKS\`/\`SCORES\` dicts take precedence.
 - Use per-task \`hidden\` data for variations. Keep the contract open to new evaluators via \`update_taskset\`. Fix the cause of an audit finding without prescribing one valid implementation.
 - Read deliverables at \`submitted/<path>\` inside read-only \`request["dir"]\`; install OSS engines into \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Return \`{"pass": False, "detail": ...}\` for invalid submissions.`,
     `## Examples, Controls & Acceptance
@@ -274,64 +241,20 @@ const systemPromptOf = (lane: RubricLane): string =>
 - \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference first tries each example once. You see how it did before the review and may revise. The trial refuses nothing.`,
   ].join("\n\n");
 
-const NAMING = [
-  "$ref",
-  "allOf",
-  "anyOf",
-  "oneOf",
-  "if",
-  "dependentSchemas",
-  "unevaluatedProperties",
-  "patternProperties",
-];
 const twice = (ids: readonly string[]): string | undefined => ids.find((id, i) => ids.indexOf(id) !== i);
-
-function unnamed(schema: JsonValue | undefined, answer: JsonValue, path: string): string[] {
-  const held = asRecord(schema);
-  if (held === null || NAMING.some((k) => k in held)) return [];
-  if (Array.isArray(answer)) return answer.flatMap((item) => unnamed(held.items, item, `${path}[]`));
-  const [properties, rest] = [asRecord(held.properties) ?? {}, asRecord(held.additionalProperties)];
-  return Object.entries(asRecord(answer) ?? {}).flatMap(([name, value]) => {
-    const inner = name in properties ? properties[name] : rest;
-    return inner === null ? [`${path}.${name}`] : unnamed(inner, value, `${path}.${name}`);
-  });
-}
 
 function controlFaults(draft: Draft): string[] {
   const controls = [
-    ...draft.accept.map((each) => ({ ...each, named: "an accept control", accept: true })),
-    ...(draft.baseline ?? []).map((each) => ({ ...each, named: "a baseline control", accept: true })),
-    ...draft.reject.map((each) => ({ ...each, named: `a reject control for ${each.check}`, accept: false })),
+    ...draft.accept.map(({ task }) => [task, "an accept control"] as const),
+    ...(draft.baseline ?? []).map(({ task }) => [task, "a baseline control"] as const),
+    ...draft.reject.map(({ task, check }) => [task, `a reject control for ${check}`] as const),
   ];
   const faults: string[] = [];
-  for (const { task, answer, files, named, accept } of controls) {
-    if (draft.tasks[task] === undefined) {
+  for (const [task, named] of controls)
+    if (draft.tasks[task] === undefined)
       faults.push(
         `${named} names example ${String(task)}, and the examples are 0 to ${String(draft.tasks.length - 1)}`,
       );
-      continue;
-    }
-    if (draft.answerFormat === undefined) {
-      const expected = { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) };
-      if (!sameJsonValue(answer, expected))
-        faults.push(
-          `${named} of example ${String(task)} carries an answer JSON payload, which plain workspace mode does not accept (solvers submit files only)`,
-        );
-      continue;
-    }
-    const unformed = answerFormatFault(draft.answerFormat, answer);
-    if (unformed !== null) {
-      faults.push(
-        `${named} of example ${String(task)} does not follow the answer format (${unformed}): a solver's answer that does not is refused before any check reads it`,
-      );
-      continue;
-    }
-    const loose = accept ? [...new Set(unnamed(draft.answerFormat, answer, "$"))] : [];
-    if (loose.length > 0)
-      faults.push(
-        `${named} of example ${String(task)} carries ${loose.join(", ")}, which the answer format does not name: a solver learns an answer's fields from the format alone, so a check that reads one refuses a right answer spelled another way`,
-      );
-  }
   const acceptCounts = Map.groupBy(draft.accept, ({ task }) => task);
   for (let i = 0; i < draft.tasks.length; i += 1) {
     const count = acceptCounts.get(i)?.length ?? 0;
@@ -359,68 +282,44 @@ export const isPythonEvaluator = (draft: Pick<Draft, "evaluatorLanguage">): bool
   draft.evaluatorLanguage === "python";
 
 function evaluatorFaults(draft: Draft): string[] {
-  const py = isPythonEvaluator(draft);
-  if (draft.evaluator.trim() === "") return ["supply `evaluator` source (Python or TypeScript)"];
-  let names: Set<string>;
-  if (py) {
-    const parsed = runSync(
-      [
-        "python3",
-        "-B",
-        "-c",
-        "import symtable, sys; print(*(s.get_name() for s in symtable.symtable(sys.stdin.read(), '<evaluator>', 'exec').get_symbols() if s.is_local()))",
-      ],
-      { input: draft.evaluator, timeout: 5000 },
-    );
-    if (parsed.exitCode !== 0)
-      return [
-        `the Python check program did not parse: ${decodeOutput(parsed.stderr).trim().split("\n").at(-1) ?? "syntax error"}`,
-      ];
-    names = new Set(decodeOutput(parsed.stdout).trim().split(" "));
-  } else {
-    try {
-      names = new Set(EVALUATOR_TRANSPILER.scan(draft.evaluator).exports);
-      EVALUATOR_TRANSPILER.transformSync(draft.evaluator);
-    } catch (error) {
-      return [`the check program did not compile: ${errorMessage(error)}`];
-    }
-  }
-  const [hasChecks, hasScores, hasObj] = [
-    names.has("checks") || (py && (names.has("CHECKS") || names.has("check"))),
-    names.has("scores") || (py && (names.has("SCORES") || names.has("score"))),
-    names.has("objective"),
-  ];
-  const [verb, checksName, objName, scoresName, objExport] = py
-    ? [
-        "define",
-        "`CHECKS` / `def check(check_id, request, runtime)`",
-        "`def objective(request, runtime)`",
-        "`SCORES` / `def score(item_id, request, runtime)`",
-        "`def objective`",
-      ]
-    : ["export", "`checks`", "`objective`", "`scores`", "an `objective` export"];
+  if (draft.evaluator.trim() === "" || !isPythonEvaluator(draft) || !isWorkspaceContract(draft))
+    return ["supply `evaluator` source in Python, for an exam answered in plain files"];
+  const parsed = runSync(
+    [
+      "python3",
+      "-B",
+      "-c",
+      "import symtable, sys; print(*(s.get_name() for s in symtable.symtable(sys.stdin.read(), '<evaluator>', 'exec').get_symbols() if s.is_local()))",
+    ],
+    { input: draft.evaluator, timeout: 5000 },
+  );
+  if (parsed.exitCode !== 0)
+    return [
+      `the Python check program did not parse: ${decodeOutput(parsed.stderr).trim().split("\n").at(-1) ?? "syntax error"}`,
+    ];
+  const names = new Set(decodeOutput(parsed.stdout).trim().split(" "));
+  const defines = (...any: string[]) => any.some((name) => names.has(name));
+  const [hasScores, hasObjective] = [defines("SCORES", "scores", "score"), names.has("objective")];
   const scored = codeObjective(draft.objective);
-  const [hasItems, judged] = [(scored?.items?.length ?? 0) > 0, hasJudge(draft.objective)];
+  const hasItems = (scored?.items?.length ?? 0) > 0;
+  const scores = "`SCORES` / `def score(item_id, request, runtime)`";
   return [
-    !hasChecks && `the check program does not ${verb} ${checksName}`,
+    !defines("CHECKS", "checks", "check") &&
+      "the check program does not define `CHECKS` / `def check(check_id, request, runtime)`",
     scored !== undefined &&
       !hasItems &&
-      !hasObj &&
-      `the draft declares an objective, and the check program does not ${verb} ${objName}`,
-    hasObj &&
-      !scored &&
-      judged &&
-      "set objective.scalarTieBreak to true to use the scalar with a Judge, or remove or rename the objective export for direct judging",
+      !hasObjective &&
+      "the draft declares an objective, and the check program does not define `def objective(request, runtime)`",
     hasScores &&
       !hasItems &&
-      judged &&
-      "declare code items for the exported scores or remove the unused scores before judging",
+      hasJudge(draft.objective) &&
+      "declare code items for the defined scores or remove the unused scores before judging",
     hasItems &&
       !hasScores &&
-      `the draft declares objective.items, and the check program does not ${verb} ${scoresName}`,
-    hasItems &&
-      hasObj &&
-      `the draft declares objective.items, which uses ${scoresName} rather than ${objExport}`,
+      `the draft declares objective.items, and the check program does not define ${scores}`,
+    draft.objective?.items !== undefined &&
+      hasObjective &&
+      `the draft declares objective.items, which uses ${scores} rather than \`def objective\``,
   ].filter(isString);
 }
 
@@ -430,10 +329,6 @@ const checkRuleIds = (check: {
 }): string[] => [...new Set([check.rule, ...(check.rules ?? [])])];
 
 export function draftFaults(draft: Draft, lane: RubricLane = "judged", minimum = EXAMPLES): string[] {
-  if (draft.answerFormat !== undefined && asRecord(draft.answerFormat)?.type !== "object")
-    return [
-      "the answer format is not a JSON Schema of type object: a solver's answer is one JSON object, which the schema describes",
-    ];
   const [ruleIds, checkIds] = [draft.rules.map(({ id }) => id), draft.checks.map(({ id }) => id)];
   const ruleSet = new Set(ruleIds);
   const faults = [...evaluatorFaults(draft), ...rubricFaults(draft.objective, checkIds)];
@@ -478,7 +373,7 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged", minimum =
 }
 
 function draftedFrom(args: DraftArgs): Draft {
-  const { quantity, direction, items, tools, scalarTieBreak } = args.objective;
+  const { quantity, direction, items, tools } = args.objective;
   const rubric: readonly RubricItem[] | undefined = items?.map((item) =>
     item.kind === "judge"
       ? { id: item.id, kind: item.kind, criterion: item.criterion }
@@ -489,8 +384,7 @@ function draftedFrom(args: DraftArgs): Draft {
       ? {
           quantity,
           direction,
-          ...keyIfDefined("scale", rubric === undefined || scalarTieBreak ? undefined : ("unit" as const)),
-          ...keyIfDefined("scalarTieBreak", scalarTieBreak === true ? true : undefined),
+          ...keyIfDefined("scale", rubric && ("unit" as const)),
           ...keyIfDefined("items", rubric),
         }
       : undefined;
@@ -500,9 +394,7 @@ function draftedFrom(args: DraftArgs): Draft {
     scope,
     conventions,
     rules,
-    // SAFETY: a tool's arguments are JSON the provider parsed.
-    ...keyIfDefined("answerFormat", args.answer_format as JsonValue | undefined),
-    ...keyIfDefined("evaluatorLanguage", args.evaluator_language),
+    evaluatorLanguage: "python",
     submittedDir: "submitted",
     checks: args.checks.map(({ id, rule, rules: extra, assertion, tools: checkTools }) => ({
       id,
@@ -535,10 +427,9 @@ export function drafting(
         if (done !== null || tries >= limits.puts) throw new Error("No further draft can be submitted.");
         const draft = draftedFrom(args);
         const seen = capturedJsonStringify(draft);
-        const { quantity, direction, items, scalarTieBreak } = args.objective;
+        const { quantity, direction, items } = args.objective;
         const unformed = [
-          ...(draft.objective !== undefined ||
-          (quantity ?? direction ?? items ?? scalarTieBreak) === undefined
+          ...(draft.objective !== undefined || (quantity ?? direction ?? items) === undefined
             ? []
             : [
                 "the objective is a quantity with its direction (and any items), or nothing: this draft gives part of one",
@@ -666,13 +557,9 @@ export function witnessFingerprints(contract: Contract, witness: Witness): strin
 }
 
 export function checkerFields(args: CheckerExtension) {
-  const controlOf = ({ task, answer, files }: CheckerExtension["accept_controls"][number]) => ({
+  const controlOf = ({ task, files }: CheckerExtension["accept_controls"][number]) => ({
     task,
-    // SAFETY: a tool's arguments are JSON the provider parsed.
-    answer:
-      answer === undefined
-        ? { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) }
-        : (answer as JsonValue),
+    answer: { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) },
     ...keyIfDefined("files", files),
   });
   return {

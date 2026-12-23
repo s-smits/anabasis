@@ -15,9 +15,9 @@ import { writing } from "../src/examiner/write.ts";
 import { liveChecker } from "../src/kernel/acceptance.ts";
 import { DEFAULT_LEVEL } from "../src/kernel/compare.ts";
 import { append, read } from "../src/kernel/log.ts";
-import { ANSWER_FILE } from "../src/kernel/answer-files.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
-import { EVALUATOR_FILE } from "../src/meta/bundle-layout.ts";
+import type { Task, Verifier } from "../src/kernel/verify.ts";
+import { EVALUATOR_PY_FILE } from "../src/meta/bundle-layout.ts";
 import {
   existsSync,
   mkdirSync,
@@ -38,7 +38,20 @@ import { contractOf, readPack, stageExam, taskCheckers } from "../tools/campaign
 import { runExamine } from "../tools/eval/examine.ts";
 import { grade } from "../tools/wri/drafted.ts";
 import { checkRows, programOnDisk } from "../tools/wri/rejections.ts";
-import { call, failed, finish, invoke, REPO, SOUND, toolOf } from "./helpers/examiner-seat.ts";
+import {
+  answered,
+  call,
+  control,
+  failed,
+  finish,
+  HANDED,
+  handed,
+  invoke,
+  pythonCheck,
+  REPO,
+  SOUND,
+  toolOf,
+} from "./helpers/examiner-seat.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 import { scriptedModel } from "./helpers/fixture-pack.ts";
 import { present } from "./helpers/matchers.ts";
@@ -48,6 +61,17 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+const asked = (method: string, values: readonly number[]) => ({
+  instruction: `Write the statistic to ${HANDED}.`,
+  method,
+  values: [...values],
+});
+const NUMBER = 'given.replace(".", "", 1).isdigit()';
+const MEDIAN = 'public["method"] == "median"';
+const verified = (verify: Verifier, task: Task, text: string) => {
+  const { answer, files } = answered(text);
+  return verify(task, answer, undefined, files);
+};
 const draft = {
   ...SOUND,
   scope: "Compute the requested statistic.",
@@ -57,37 +81,34 @@ const draft = {
   checks: [
     { id: "check-product", rule: "R1", assertion: "The reported value matches the requested statistic." },
   ],
-  evaluator: `export const checks = {"check-product": ({artifact,publicTask}) => {
-  const {method, values} = publicTask.publicInput;
-  if (!["sum","minimum","maximum"].includes(method)) return false;
-  const total = values.reduce((a,b)=>a+b,0);
-  return Number(artifact.answer) === (method === "sum"?total:method === "minimum"?Math.min(...values):Math.max(...values));
-}};`,
+  evaluator: pythonCheck(
+    `${NUMBER} and public["method"] in PICK and float(given) == PICK[public["method"]](public["values"])`,
+    'PICK = {"sum": sum, "minimum": min, "maximum": max}\n',
+  ),
   tasks: ["sum", "minimum", "maximum"].map((method) => ({
     family: method,
-    publicInput: { method, values: [1, 3, 7] },
+    publicInput: asked(method, [1, 3, 7]),
     hidden: null,
   })),
-  accept: ["11", "1", "7"].map((answer, task) => ({ task, answer: { answer } })),
+  accept: ["11", "1", "7"].map((answer, task) => ({ task, ...control(answer) })),
 };
 const sample = (n: number, family = "trend") => ({
   family,
-  public_input: { method: "median", values: [n + 5, n, n - 1] },
+  public_input: asked("median", [n + 5, n, n - 1]),
   hidden: null,
 });
-const proposed = (n: number, family?: string) => ({ ...sample(n, family), answer: { answer: String(n) } });
+const proposed = (n: number, family?: string) => ({ ...sample(n, family), ...handed(String(n)) });
 const extension = {
-  evaluator: `export const checks = {"check-product": ({artifact,publicTask}) => {
-  const {method,values}=publicTask.publicInput;
-  return method === "median" && Number(artifact.answer) === values.toSorted((a,b)=>a-b)[Math.floor(values.length/2)];
-}};`,
+  evaluator: pythonCheck(
+    `${MEDIAN} and ${NUMBER} and float(given) == sorted(public["values"])[len(public["values"]) // 2]`,
+  ),
   tasks: [sample(4), sample(9)],
-  accept_controls: [4, 9].map((n, task) => ({ task, answer: { answer: String(n) } })),
-  reject_controls: [{ task: 0, answer: { answer: "6" }, check: "check-product" }],
+  accept_controls: [4, 9].map((n, task) => ({ task, ...handed(String(n)) })),
+  reject_controls: [{ task: 0, ...handed("6"), check: "check-product" }],
 };
 
 const probesOf = (task: string) => [
-  call("write", { path: `work/${task}/answer.json`, content: '{"answer":"999"}' }),
+  call("write", { path: `work/${task}/${HANDED}`, content: "999" }),
   call("verify_dir", { task }),
 ];
 const probed = ["ex-001", "ex-002"].flatMap(probesOf);
@@ -178,7 +199,7 @@ it("admits a fourth method through update_taskset, reopens both programmes, and 
     family: task.family,
     publicInput: task.publicInput,
   });
-  expect((await route.verify({ ...publicView(task), hidden: task.hidden }, { answer: "16" })).kind).toBe(
+  expect((await verified(route.verify, { ...publicView(task), hidden: task.hidden }, "16")).kind).toBe(
     "fail",
   );
   expect(await ask({ add: [proposed(18, "prices")], checker: present(task.checker) })).toContain("held out");
@@ -202,7 +223,7 @@ it("admits a fourth method through update_taskset, reopens both programmes, and 
       [".0", "pass"],
       ["1", "fail"],
     ] as const) {
-      expect((await replay.verify(instance, { answer: String(correct) + suffix })).kind).toBe(expected);
+      expect((await verified(replay.verify, instance, String(correct) + suffix)).kind).toBe(expected);
     }
   }
   const fullLog = read(log);
@@ -246,9 +267,9 @@ it("keeps checker changes out of a registered draw and resumes both arms with th
   const { log, ask, reopen } = fixture();
   const add = [10, 20, 30, 40].map((n) => ({
     family: "totals",
-    public_input: { method: "sum", values: [n, 1] },
+    public_input: asked("sum", [n, 1]),
     hidden: null,
-    answer: { answer: String(n + 1) },
+    ...handed(String(n + 1)),
   }));
   await ask({ add });
   await ask({ checker: extension, add: [50, 60, 70, 80].map((n) => proposed(n)) });
@@ -285,8 +306,8 @@ it("keeps checker changes out of a registered draw and resumes both arms with th
         }
         const { task, correct } = present(answers.get(version));
         expect(taskVersion(route.pack(task))).toBe(version);
-        const answer = { answer: harness.digest === good.digest ? correct : "0" };
-        const result = await route.verify(task, answer);
+        const answer = harness.digest === good.digest ? correct : "0";
+        const result = await verified(route.verify, task, answer);
         const ending =
           result.kind === "pass"
             ? { outcome: "pass" as const }
@@ -341,10 +362,7 @@ it("fails closed on absent approval, failed controls, an unknown selector or cha
   await expect(ask({ add, checker: "absent" })).rejects.toThrow("Unknown");
   await expect(ask({ add, checker: { ...extension, objective: { direction: "lower" } } })).rejects.toThrow();
   await expect(
-    ask({
-      add,
-      checker: { ...extension, evaluator: extension.evaluator.replace('method === "median"', "false") },
-    }),
+    ask({ add, checker: { ...extension, evaluator: extension.evaluator.replace(MEDIAN, "False") } }),
   ).rejects.toThrow();
   expect(read(log).map((e) => e.kind)).toEqual(["campaign.opened", "exam.drafted", "contract.frozen"]);
 });
@@ -352,8 +370,7 @@ it("fails closed on absent approval, failed controls, an unknown selector or cha
 it("applies canonical family release and decoded text/base64 input identity regardless of extension mode", async () => {
   const { log, ask } = fixture({ enableExtensions: false });
   const textPayload = {
-    method: "sum",
-    values: [2, 4, 6],
+    ...asked("sum", [2, 4, 6]),
     files: [
       { path: "notes.txt", text: "alpha\nbeta\n" },
       { path: "extra.txt", text: "gamma\n" },
@@ -361,13 +378,8 @@ it("applies canonical family release and decoded text/base64 input identity rega
   };
   await ask({
     add: [
-      { family: "Survey", public_input: textPayload, hidden: null, answer: { answer: "12" } },
-      {
-        family: " survey ",
-        public_input: { method: "sum", values: [3, 4, 5] },
-        hidden: null,
-        answer: { answer: "12" },
-      },
+      { family: "Survey", public_input: textPayload, hidden: null, ...handed("12") },
+      { family: " survey ", public_input: asked("sum", [3, 4, 5]), hidden: null, ...handed("12") },
     ],
   });
   const firstId = present(proposalsOf(read(log))[0]?.taskId);
@@ -379,22 +391,16 @@ it("applies canonical family release and decoded text/base64 input identity rega
       {
         family: "OtherFamily",
         public_input: {
-          method: "sum",
-          values: [2, 4, 6],
+          ...asked("sum", [2, 4, 6]),
           files: [
             { path: "extra.txt", text: "gamma\n" },
             { path: "notes.txt", base64: Buffer.from("alpha\nbeta\n", "utf8").toString("base64") },
           ],
         },
         hidden: null,
-        answer: { answer: "12" },
+        ...handed("12"),
       },
-      {
-        family: "SURVEY",
-        public_input: { method: "sum", values: [9, 1] },
-        hidden: null,
-        answer: { answer: "10" },
-      },
+      { family: "SURVEY", public_input: asked("sum", [9, 1]), hidden: null, ...handed("10") },
     ],
   });
   expect(b64Dup).toContain("released for practice");
@@ -461,7 +467,7 @@ it("unifies admission authority across admittedExtensions and reopen, rejecting 
   writeFileSync(controlsFile, origControls.replace('"4"', '"4.0"'));
   expect(() => reopen()).toThrow("Unapproved");
   writeFileSync(controlsFile, origControls);
-  const file = join(route.pack(task).checks, EVALUATOR_FILE);
+  const file = join(route.pack(task).checks, EVALUATOR_PY_FILE);
   writeFileSync(file, `${extension.evaluator} `);
   expect(() => route.pack(task)).toThrow("changed");
   expect(() => route.packages()).toThrow("changed");
@@ -485,10 +491,10 @@ it("tries each family of a checker on plain solves once, keeps a refused answer 
     evaluator: extension.evaluator.padEnd(extension.evaluator.length + examples.length),
     reject_controls: extension.reject_controls,
     tasks: examples.map(([n, family]) => sample(n, family)),
-    accept_controls: examples.map(([n], task) => ({ task, answer: { answer: String(n) } })),
+    accept_controls: examples.map(([n], task) => ({ task, ...handed(String(n)) })),
   });
   const revised = checkerOf([5], [9], [30, "spread"]);
-  const look = call("bash", { command: "cat plain-answers/*/answer.json" });
+  const look = call("bash", { command: `grep -H . plain-answers/*/${HANDED}` });
   const told: string[] = [];
   const hear =
     (next: ReturnType<typeof call>): FauxResponseStep =>
@@ -517,7 +523,7 @@ it("tries each family of a checker on plain solves once, keeps a refused answer 
   ]);
   const solved = ["3", "8", "30", "40", "50"].map((answer) =>
     scriptedModel([
-      ["write", { path: ANSWER_FILE, content: JSON.stringify({ answer }) }],
+      ["write", { path: HANDED, content: answer }],
       ["submit", {}],
     ]),
   );
@@ -537,7 +543,7 @@ it("tries each family of a checker on plain solves once, keeps a refused answer 
   expect(countedSolves(read(log))).toHaveLength(0);
   expect(read(log).filter(({ kind }) => kind === "referee.draft")).toHaveLength(1);
   const [both = "", added = "", shown = "", fresh = ""] = told;
-  const answers = [...shown.matchAll(/answer\W+(\d+)/gu)].map(([, n]) => n);
+  const answers = [...shown.matchAll(/txt:(\d+)/gu)].map(([, n]) => n);
   expect([answers, existsSync(join(dir, "examiner-home", "plain-answers"))]).toEqual([["3", "8"], false]);
   expect(both).toContain("Nothing is admitted yet");
   expect(both).toContain("ex-001: no valid answer; failed check-product");
@@ -554,21 +560,23 @@ it("tries each family of a checker on plain solves once, keeps a refused answer 
   const version = present(taskSets(read(log)).held[0]);
   const task = present(replay.packages().get(version));
   expect(task.checks).not.toBe(replay.checks);
-  const answer = join(dir, "test-answer.json");
-  writeFileSync(answer, '{"answer":"25"}');
+  const folder = join(dir, "test-answers");
+  mkdirSync(join(folder, task.taskId), { recursive: true });
+  writeFileSync(join(folder, `${task.taskId}.json`), JSON.stringify(control("25").answer));
+  writeFileSync(join(folder, task.taskId, HANDED), "25");
   const lines: string[] = [];
   await grade({
     log,
-    answer,
-    task: task.taskId,
+    answer: undefined,
+    task: undefined,
     set: [],
-    answers: undefined,
+    answers: folder,
     solve: undefined,
     emit: (line) => {
       lines.push(line);
     },
   });
-  expect(lines[0]).toBe("pass");
+  expect(lines[0]).toEndWith(`${task.taskId}  pass`);
 }, 30000);
 
 it("does not duplicate checker.admitted across stale taskCheckers handles", async () => {
@@ -624,15 +632,18 @@ it("validates add payloads before paying for admitChecker and rejects opening-ch
     "inline tasks with inline witnesses",
   );
   await expect(
-    ask({ add: [{ family: "mul", public_input: { x: 2 }, hidden: null }], checker: extension }),
+    ask({
+      add: [{ family: "mul", public_input: { instruction: "Double it.", x: 2 }, hidden: null }],
+      checker: extension,
+    }),
   ).rejects.toThrow("inline witness");
-  const openTask = { family: "totals", public_input: { method: "sum", values: [4, 5] }, hidden: null };
-  expect(await ask({ ...openTask, answer: { answer: "9" } }, "try_answer")).toContain("passed");
+  const openTask = { family: "totals", public_input: asked("sum", [4, 5]), hidden: null };
+  expect(await ask({ ...openTask, ...handed("9") }, "try_answer")).toContain("passed");
   await expect(ask({ add: [openTask], checker: extension })).rejects.toThrow("inline witness");
-  await ask({ add: [{ ...openTask, answer: { answer: "9" } }] });
+  await ask({ add: [{ ...openTask, ...handed("9") }] });
   await ask({ practice: [present(proposalsOf(read(log))[0]?.taskId)] });
   for (const [task, why] of [
-    [{ ...openTask, family: "other", answer: { answer: "9" } }, "released for practice"],
+    [{ ...openTask, family: "other", ...handed("9") }, "released for practice"],
     [proposed(20, "Totals"), "family"],
   ] as const)
     await expect(ask({ add: [task], checker: extension })).rejects.toThrow(why);

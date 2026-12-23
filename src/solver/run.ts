@@ -105,7 +105,7 @@ export async function waiting(
   if (kill?.aborted === true) return;
   const stopped = Promise.withResolvers<void>();
   const abort = () => stopped.resolve();
-  kill?.addEventListener("abort", abort, { once: true });
+  kill?.addEventListener("abort", abort);
   const timer = wait === undefined ? setTimeout(abort, ms) : undefined;
   try {
     await Promise.race([wait?.(ms) ?? stopped.promise, stopped.promise]);

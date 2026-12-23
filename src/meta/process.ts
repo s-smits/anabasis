@@ -58,7 +58,7 @@ export async function raceTimed<T>(
           const { onTimeout } = wait;
           guard.reject(isString(onTimeout) ? new Error(onTimeout) : onTimeout());
         }, wait.ms);
-  wait.signal?.addEventListener("abort", abort, { once: true });
+  wait.signal?.addEventListener("abort", abort);
   try {
     return await Promise.race([work, guard.promise]);
   } finally {

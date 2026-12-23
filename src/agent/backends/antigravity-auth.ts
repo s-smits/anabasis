@@ -6,7 +6,6 @@ import { runtimeProcess } from "../../meta/process.ts";
 import { dirname, join } from "../../meta/path.ts";
 import { decodeOutput, runSync } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
-import { removeWhole } from "../../sandbox/policy.ts";
 
 export const CODEX = "openai-codex";
 export const CODEX_AUTH = "auth.json";
@@ -164,5 +163,5 @@ export function stageAntigravityHome(realHome = homedir()) {
     mkdirSync(dirname(join(isolated, kept)), { recursive: true });
     symlinkSync(join(realHome, kept), join(isolated, kept));
   }
-  return { home: isolated, cleanup: () => removeWhole(isolated) };
+  return isolated;
 }

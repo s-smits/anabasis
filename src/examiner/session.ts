@@ -133,7 +133,7 @@ function openAsks(first: SessionBase, start: number) {
   const cancel = () => caller.abort(ask.current.kill?.reason);
   const watch = () => {
     const { kill } = ask.current;
-    kill?.addEventListener("abort", cancel, { once: true });
+    kill?.addEventListener("abort", cancel);
     if (kill?.aborted === true) cancel();
   };
   const leave = () => {
@@ -166,7 +166,7 @@ async function askedNext(
   const next = await Promise.race([
     rest(examined),
     new Promise<null>((resolve) => {
-      closed.addEventListener("abort", () => resolve(null), { once: true });
+      closed.addEventListener("abort", () => resolve(null));
     }),
   ]);
   return closed.aborted ? null : next;

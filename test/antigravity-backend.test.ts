@@ -142,15 +142,14 @@ describe("the Antigravity CLI backend", () => {
     expect(await neonOf({ executable: unauthCli }).raw.getAuth("antigravity")).toBeUndefined();
   });
 
-  it("lends a seat's home the login folders there are, and leaves them when it goes", async () => {
+  it("lends a seat's home the login folders there are", () => {
     const real = mkdtempSync(join(root, "home-"));
     const kept = [".gemini/antigravity-cli", ".local/share/keyrings"];
     for (const each of kept) mkdirSync(join(real, each), { recursive: true });
-    const { home, cleanup } = stageAntigravityHome(real);
+    const home = stageAntigravityHome(real);
     const linked = [...kept, "Library"].map((each) => lstatSync(join(home, each), { throwIfNoEntry: false }));
     expect(linked.map((each) => each?.isSymbolicLink())).toEqual([true, true, undefined]);
-    await cleanup();
-    expect([home, ...kept.map((each) => join(real, each))].map(existsSync)).toEqual([false, true, true]);
+    rmSync(home, { recursive: true });
   });
 
   it.each([false, true])("shares one tool tree (overlay %s)", async (overlay) => {

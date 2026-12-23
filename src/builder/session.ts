@@ -351,7 +351,7 @@ export async function openingFor(bench: Bench, preview?: Room): Promise<string> 
   const restored = change?.kind === "harness.reverted" ? "Restored reference" : "Reference";
   const comparisonUsage = comparisonProgramUsageMap(
     recorded,
-    campaign.steps.flatMap((step) => (step.step === "comparison" && step.tally !== null ? [step] : [])),
+    campaign.steps.flatMap((step) => (step.step === "comparison" ? [step] : [])),
     request.states,
     request.log,
   );
@@ -467,7 +467,7 @@ async function converse(
     seconds: clock.seconds(),
     ...roomIn(bench, readCompact(log, CALL_KINDS)),
   });
-  let toldAt = 0;
+  let toldAt: number | undefined;
   let compacted = false;
   const refreshedOpening = async () => {
     compacted = false;

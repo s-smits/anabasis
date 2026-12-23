@@ -28,6 +28,7 @@ import {
 import { boxable, inBox } from "./box.ts";
 import type { Entered, TestNames } from "./entered.ts";
 import type { Result, Yields } from "./shared.ts";
+import { TYPES } from "./types.ts";
 
 type Timings = Readonly<Record<string, number>>;
 
@@ -182,6 +183,7 @@ export function isCompleteResult(
   expectedSuites: readonly string[],
   stopAtKill = true,
 ): boolean {
+  if (result.killed[TYPES] === true) return true;
   const allowed = new Set(expectedSuites);
   const keys = Object.keys(result.killed);
   if (keys.length === 0 || keys.some((k) => !allowed.has(k))) return false;

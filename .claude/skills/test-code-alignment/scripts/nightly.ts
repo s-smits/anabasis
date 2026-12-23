@@ -25,6 +25,7 @@ import { type Job, runMutants } from "./mutate.ts";
 import { alignmentScope, suiteSelector } from "./reach.ts";
 import { mutantIds, mutantsOf } from "./faults.ts";
 import { answeredBy, LEDGER, type Result, resultsOf, verdictOf } from "./shared.ts";
+import { TYPES } from "./types.ts";
 
 const slug = (owner: string) => owner.replaceAll("/", "_").replace(/\.ts$/u, "");
 const stem = (owner: string, base: string | null) =>
@@ -119,7 +120,7 @@ function carryForward(tree: string, sources: ReturnType<typeof priorRuns>, job: 
     const moved = !reach.isDisjointFrom(change.touched);
     const holds = (suite: string, caught: boolean | null) => {
       const paths = job.suites[suite] ?? [];
-      if (caught === true) return !paths.some((path) => change.edited.has(path));
+      if (caught === true && suite !== TYPES) return !paths.some((path) => change.edited.has(path));
       return !moved && !paths.some((path) => change.touched.has(path));
     };
     for (const row of rows) {

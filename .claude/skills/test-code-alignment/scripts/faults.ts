@@ -80,9 +80,9 @@ const readsClock = (node: ts.Node): boolean =>
   node.getChildren().some(readsClock);
 const movesEdge = (op: string, to: string) => op === `${to}=` || to === `${op}=`;
 
-const isForm = ({ parent }: ts.Node): boolean =>
+const isForm = (node: ts.Node, { parent } = node): boolean =>
   ts.isCallExpression(parent)
-    ? /stringify$/iu.test(parent.expression.getText())
+    ? /stringify$/iu.test(parent.expression.getText()) && parent.arguments[0] !== node
     : ts.isPropertyAssignment(parent) &&
       ts.isCallExpression(parent.parent.parent) &&
       /^Type\.\w+$/u.test(parent.parent.parent.expression.getText());

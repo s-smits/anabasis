@@ -1964,7 +1964,7 @@ describe.concurrent("a Builder session", () => {
     const opening = calls.find(({ tool: name }) => name === READ_FILE)?.text;
     expect(opening).toContain("narrative (judged by a model)");
     expect(s.sent.join("\n")).not.toContain(criterion);
-    expect(s.sent.join("\n")).toContain("Released practice families are permanently closed");
+    expect(s.sent.join("\n")).toContain("Released practice tasks never count");
   });
 
   it("is not given the correctness model a v1 state carries, whose exam holds hidden values", async () => {

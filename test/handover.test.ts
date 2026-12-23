@@ -248,6 +248,7 @@ describe("a led Builder's lifetime and bill", () => {
     const live = { id: "b-1", ended: null, cut: false, turns: 2, practiceSolves: 1, billed: 3.5 };
     expect(steps(c, "builder")).toMatchObject([live]);
     expect(openSteps(campaignOf(c.events()).steps)).toContain("b-1");
+    expect(steps(c, "builder")).toMatchObject([{ last: c.events().at(-1)?.at }]);
     c.record("campaign.ended", { ending: "environment" });
     expect(steps(c, "builder")).toMatchObject([{ ...live, cut: true }]);
   });

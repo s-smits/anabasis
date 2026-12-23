@@ -250,7 +250,7 @@ export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
 async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor>): Promise<AgentRun> {
   const { meter, stops, done, shutdown, sink, agent } = session;
   const offset = spec.persistence?.offset;
-  const resumed = (offset ?? 0) > 0;
+  const resumed = offset !== undefined && offset !== 0;
   const halt = Promise.withResolvers<void>();
   let sendSteer: ((content: string) => Promise<void>) | undefined;
   const frame = sessionHooks(spec, halt.resolve, session, () => sendSteer);
@@ -308,7 +308,6 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
           : (spec.cacheSessionId ?? spec.id);
       },
     });
-    if (resumed) await conversation.configure(agent, BACKGROUND_CONTEXT);
     sendSteer = async (content) => {
       let refused = false;
       try {
@@ -321,7 +320,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
     spec.steer?.(sendSteer);
     const opening = keysIf(offset === 0, () => ({ requestId: "opening" }));
     let request: SubmissionDraft = { type: "input", content: spec.opening, whenBusy: "steer", ...opening };
-    while (!shutdown.aborted && !(spec.persistence !== undefined && spec.over?.() === true)) {
+    while (!shutdown.aborted && spec.over?.() !== true) {
       const input = await conversation.submit(request, BACKGROUND_CONTEXT);
       await Promise.race([conversation.waitForIdle(BACKGROUND_CONTEXT), halt.promise]);
       const status = await input.status(BACKGROUND_CONTEXT);
@@ -332,9 +331,9 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
         request = { type: "continue" };
         continue;
       }
-      if (status.status !== "unanswered" || status.reason !== "model_error") break;
+      if (status.status !== "unanswered" || frame.thrown !== null) break;
       const reason = last?.errorMessage ?? textOf(status.detail, "the model run failed");
-      if (shutdown.aborted || frame.thrown !== null || (await spec.waitForProvider?.(reason)) !== true) {
+      if (shutdown.aborted || (await spec.waitForProvider?.(reason)) !== true) {
         if (last?.stopReason !== "error") frame.fail(new Error(reason));
         break;
       }
@@ -358,7 +357,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
     stops,
     spec.turns,
     frame.thrown,
-    meter.spent(spec.turns, resumed ? (total ?? ledger) : (ledger ?? total)),
+    meter.spent(spec.turns, resumed ? total : (ledger ?? total)),
   );
 }
 
@@ -409,9 +408,8 @@ function sessionHooks(
   const recordTurn = (message: AssistantMessage) => {
     message.usage.cost = { ...message.usage.cost, total: meter.turn(message) };
     spec.turns.push(message);
-    sink?.turn(message, retried);
+    sink?.turn(message, retried.splice(0));
     lastRetried = null;
-    retried.length = 0;
   };
   const before = async (
     _event: { readonly messages: readonly Message[] },

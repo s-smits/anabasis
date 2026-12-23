@@ -20,7 +20,6 @@ import {
 import {
   canonicalFamily,
   freshIncumbent,
-  pendingDecision,
   poolOf,
   releasedFamiliesOf,
   requireBetweenDraws,
@@ -31,6 +30,7 @@ import {
   releasedVersions,
   type TaskPackage,
   taskSets,
+  taskStates,
   taskVersion,
 } from "../kernel/task.ts";
 import {
@@ -64,6 +64,8 @@ const OPENING_KINDS: ReadonlySet<EventKind> = new Set(
   [...CALL_KINDS].filter((kind) => kind !== "solve.call"),
 );
 
+const TASK_CONTENT: ReadonlySet<EventKind> = new Set(["task.proposed", "task.feasible"]);
+
 function readExaminerEvents(log: string, skip: ReadonlySet<EventKind>): LogEvent[] {
   const events = readCompact(log, skip);
   const full = new Map<number, LogEvent>();
@@ -72,7 +74,7 @@ function readExaminerEvents(log: string, skip: ReadonlySet<EventKind>): LogEvent
     (event, index) => {
       full.set(index, event);
     },
-    (k) => k !== "task.proposed" && k !== "task.feasible",
+    (kind) => !TASK_CONTENT.has(kind),
   );
   return full.size === 0 ? events : events.map((event, i) => full.get(logIndexOf(event, i)) ?? event);
 }
@@ -110,6 +112,7 @@ interface Desk {
 }
 
 const TASK_ADMISSION = "task.gate";
+const CHECKED_AT_ONCE = 4;
 const SPELLED = {
   family: Type.String({ minLength: 1 }),
   public_input: Type.Unknown(),
@@ -317,24 +320,22 @@ function commitEvaluatedBatch(desk: Desk, evaluated: readonly EvaluatedDraft[]):
       desk.refused.push(version);
       return `${taskId}: refused: ${reason}`;
     }
-    let suffix = "";
     if (raw.verified !== undefined) {
-      const { verdict, witness, notes } = raw.verified;
+      const { verdict, witness } = raw.verified;
       recordBestWitness(desk, raw.content, raw.instance, verdict, witness);
       append(log, "task.feasible", {
         version,
         session,
         ...feasibleOf(log, contract, verdict, witness.answer, witness.files),
       });
-      if (notes.length > 0) suffix = `\n${notes.join("\n")}`;
     }
     append(log, TASK_ADMISSION, { version, gate: 1, outcome: "passed" });
     desk.held.push(version);
-    return `${taskId}: held out.${suffix}`;
+    return [`${taskId}: held out.`, ...(raw.verified?.notes ?? [])].join("\n");
   });
 }
 
-const spent = (desk: Desk): boolean => desk.proposed >= desk.request.limits.puts;
+const room = (desk: Desk): number => desk.request.limits.puts - desk.proposed;
 
 function prepareInline(
   desk: Desk,
@@ -364,7 +365,7 @@ function resolvedEntry(desk: Desk, given: Static<typeof GIVEN>, releasedInputs: 
     if (isString(checked)) return checked;
     ({ base, content, witness } = checked);
   }
-  if (releasedInputs.size > 0 && releasedInputs.has(publicInputIdentity(base.publicInput)))
+  if (releasedInputs.has(publicInputIdentity(base.publicInput)))
     return "These inputs were released for practice.";
   const before = desk.seen.get(content);
   if (before !== undefined)
@@ -375,18 +376,17 @@ function resolvedEntry(desk: Desk, given: Static<typeof GIVEN>, releasedInputs: 
 function takeProposed(
   desk: Desk,
   given: Static<typeof GIVEN>,
-  ctx: { readonly stop: AbortSignal; readonly releasedInputs: ReadonlySet<string> },
+  releasedInputs: ReadonlySet<string>,
 ): string | { readonly instance: Task; readonly witness?: Witness } {
-  const ready = resolvedEntry(desk, given, ctx.releasedInputs);
+  const ready = resolvedEntry(desk, given, releasedInputs);
   if (isString(ready)) return ready;
   const { base, content, witness, pending } = ready;
   const resolvedWitness = witness ?? pending?.witness;
   const activeWitness = resolvedWitness ?? desk.tried.get(content)?.best;
   if (desk.request.requireWitness === true && activeWitness === undefined)
     return "Run a passing try_answer on this task before calling update_taskset. You can also include an inline witness (answer/files) on the entry.";
-  if (pending === undefined && spent(desk))
+  if (pending === undefined && room(desk) === 0)
     return "An instance was not taken: this session can propose no further task.";
-  if (ctx.stop.aborted) return "An instance was not taken: the session has ended.";
   desk.seen.set(content, "now");
   if (!pending) [desk.proposed, desk.issued] = [desk.proposed + 1, desk.issued + 1];
   const taskId = pending?.id ?? `${desk.request.id}-${String(desk.issued).padStart(3, "0")}`;
@@ -462,60 +462,54 @@ function updateTaskset(desk: Desk): AgentTool {
           remove,
           practice,
         );
-        if (add.length > 0 && spent(desk) && desk.pending.size === 0)
-          throw new Error(
-            "This session can propose no further task. Release or remove tasks, or call `finish`.",
+        let evaluated: EvaluatedDraft[];
+        const priorPending = new Set(desk.pending.keys());
+        const instances = add.map((given) => takeProposed(desk, given, releasedInputs));
+        try {
+          evaluated = await desk.within(() =>
+            pooled(instances, CHECKED_AT_ONCE, async (entry): Promise<EvaluatedDraft> =>
+              isString(entry)
+                ? { kind: "skip", line: entry }
+                : evaluateDraft(desk, entry, releasedFamilies, signal),
+            ),
           );
-        let evaluated: EvaluatedDraft[] = [];
-        if (add.length > 0) {
-          const priorPending = new Set(desk.pending.keys());
-          const instances = add.map((given) => takeProposed(desk, given, { stop: signal, releasedInputs }));
-          try {
-            evaluated = await desk.within(() =>
-              pooled(instances, 4, async (entry): Promise<EvaluatedDraft> =>
-                isString(entry)
-                  ? { kind: "skip", line: entry }
-                  : evaluateDraft(desk, entry, releasedFamilies, signal),
-              ),
-            );
-            signal.throwIfAborted();
-            requireBetweenDraws(readCompact(log, TRACE_KINDS));
-          } catch (error) {
-            for (const entry of instances) {
-              if (isString(entry)) continue;
-              const content = contentOf(entry.instance);
-              desk.seen.delete(content);
-              if (!priorPending.has(content) && desk.pending.delete(content)) desk.proposed -= 1;
-            }
-            throw error;
+          signal.throwIfAborted();
+          requireBetweenDraws(readCompact(log, TRACE_KINDS));
+        } catch (error) {
+          for (const entry of instances) {
+            if (isString(entry)) continue;
+            const content = contentOf(entry.instance);
+            desk.seen.delete(content);
+            if (!priorPending.has(content) && desk.pending.delete(content)) desk.proposed -= 1;
           }
+          throw error;
         }
         const before = desk.held.length;
         const lines = commitEvaluatedBatch(desk, evaluated);
         const complete = desk.held.length === before + add.length;
-        if (!complete && removed.length + released.length > 0)
-          lines.push("Existing tasks unchanged because some additions failed.");
         for (const [state, tasks] of [
           ["refused", removed],
           ["released", released],
         ] as const) {
-          if (!complete || tasks.length === 0) continue;
+          if (tasks.length === 0) continue;
+          const named = tasks.map((t) => t.taskId).join(", ");
+          if (!complete) {
+            lines.push(`Kept ${named} unchanged because some additions failed.`);
+            continue;
+          }
           const versions = tasks.map((row) => row.version);
           append(log, "task.state", { versions, state, session });
           desk.held = desk.held.filter((version) => !versions.includes(version));
-          lines.push(
-            `${state === "refused" ? "Discarded" : "Released for practice"} ${tasks.map((t) => t.taskId).join(", ")}.`,
-          );
+          lines.push(`${state === "refused" ? "Discarded" : "Released for practice"} ${named}.`);
         }
         const health = desk.refreshOpening();
-        const left = Math.max(0, desk.request.limits.puts - desk.proposed);
         lines.push(
           health.includes("Target met.")
             ? `${String(desk.proposed)} proposed in this session.`
-            : `${String(desk.proposed)} proposed in this session (room for ${String(left)} more).`,
+            : `${String(desk.proposed)} proposed in this session (room for ${String(room(desk))} more).`,
           health,
         );
-        if (spent(desk) && desk.pending.size === 0)
+        if (room(desk) === 0)
           lines.push("Draft limit reached. You can still remove tasks or release practice.");
         return text(lines.filter(Boolean).join("\n"));
       },
@@ -564,7 +558,6 @@ function tryTool(desk: Desk): AgentTool {
           );
           return refused === null ? "" : `The gate would refuse this instance: ${refused}\n`;
         };
-        if (context.abortSignal?.aborted === true) throw new Error("The session has ended.");
         if (!prepared.ok) return text(`${admission()}${prepared.reason}`);
         const { witness } = prepared;
         const verdict = await desk.within(() =>
@@ -576,13 +569,8 @@ function tryTool(desk: Desk): AgentTool {
         if (verdict.kind === "pass") {
           recordBestWitness(desk, content, instance, verdict, witness);
           const version = taskVersion(desk.request.pack(instance));
-          const sets = taskSets(events);
-          const inExam =
-            sets.held.includes(version) ||
-            sets.released.includes(version) ||
-            sets.states.get(version) === "disputed";
           if (
-            inExam &&
+            taskStates(events).has(version) &&
             (!poolOf(events).feasible.has(version) ||
               hasMeasure ||
               acceptedAnswers(events, version, log).length === 0)
@@ -685,7 +673,7 @@ export function writing(
             const { opening, wake, refused } = openedOn(desk.request, events, askSince);
             told = opening;
             return [
-              `Ask ${desk.request.id}: ${String(desk.held.length)} held out, ${String(desk.proposed)} proposed (room for ${String(Math.max(0, desk.request.limits.puts - desk.proposed))} more).`,
+              `Ask ${desk.request.id}: ${String(desk.held.length)} held out, ${String(desk.proposed)} proposed (room for ${String(room(desk))} more).`,
               wake.latestComparison,
               wake.reviews,
               wake.promoted,
@@ -714,7 +702,7 @@ export function writing(
       desk.pending.clear();
       Object.assign(desk, { request: next, proposed: 0, issued: 0, held: [], refused: [] });
       const events = readExaminerEvents(next.log, OPENING_KINDS);
-      if (pendingDecision(events) !== null) desk.tried.clear();
+      desk.tried.clear();
       const since = eventsOf(events, "exam.started").at(-1)?.index ?? -1;
       askSince = since;
       const { opening, wake } = openedOn(next, events, since);

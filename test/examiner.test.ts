@@ -33,7 +33,14 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
+import {
+  asArray,
+  asRecord,
+  isNumber,
+  isString,
+  type JsonObject,
+  type JsonValue,
+} from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import {
@@ -152,14 +159,21 @@ describe("a session of any mode", () => {
 
   it("ends at finish, or at its turns, its deadline, a kill, a failed turn or a spent budget, and its result and last event say which", async () => {
     for (const mode of MODES) {
-      const finished = seat(mode, [finish, finish]);
+      const environment_notes = ["No compiler."];
+      const finished = seat(mode, [call("finish", { note: NOTE, environment_notes }), finish]);
       const before = billedAll(read(finished.log));
       expect(await examine(finished.request)).toEqual({ ended: "finished", puts: 0, held: [], refused: [] });
       expect(finished.of(`${KIND[mode]}.started`)).toMatchObject([
         { session: finished.request.id, effort: "medium", limits: { wallSeconds: 600, turns: 12 } },
       ]);
       expect(finished.of(`${KIND[mode]}.finished`)).toMatchObject([
-        { session: finished.request.id, ended: "finished", note: NOTE, crash: null },
+        {
+          session: finished.request.id,
+          ended: "finished",
+          note: NOTE,
+          environmentNotes: environment_notes,
+          crash: null,
+        },
       ]);
       expect(billedAll(read(finished.log))).toBeGreaterThan(before);
       expect(finished.sent[0]).not.toContain('{"name":"bash"');
@@ -402,6 +416,7 @@ describe("a session that drafts an exam", () => {
     };
     const examined = await examine({ ...s.request, reading });
     expect(examined).toEqual({ ended: "stands", puts: 2, held: [], refused: [] });
+    expect(s.sent[1]).toContain("; 3 drafts left.");
     expect(s.of("draft.call").map(({ text }) => text)).toEqual([
       "The draft does not stand. 1 fault:\n- the accept control of t-1 did not pass: fail check-product\nNotes, which refuse nothing alone:\n- [flat:fit] a note\nCorrect the faults or retry an inconclusive audit.",
       "The draft stands: it is the campaign's exam. The session ends here.",
@@ -518,6 +533,7 @@ describe("a session that writes tasks", () => {
         undefined,
       );
       const tryFn = toolOf(scoredMode, "try_answer");
+      await invoke(tryFn, "earlier", { ...instance(7), answer: { answer: "best", unit: "kN" } });
       await invoke(tryFn, "specialist", { ...instance(7), answer: { answer: "best", unit: "N" } });
       await invoke(tryFn, "naive", { ...instance(7), answer: { answer: "worse", unit: "N" } });
       await invoke(toolOf(scoredMode, PROPOSE), "propose", { add: [instance(7)] });
@@ -771,12 +787,36 @@ describe("a session that writes tasks", () => {
 
   it("does not quarantine the public inputs of a discarded sibling", async () => {
     const s = seat("write", []);
-    const update = toolOf(writing(s.request, undefined, { home: dirname(s.log) }));
-    await invoke(update, "first", { add: [instance(7), instance(8)] });
+    const limits = { ...s.request.limits, puts: 3 };
+    const update = toolOf(writing({ ...s.request, limits }, undefined, { home: dirname(s.log) }));
+    append(s.log, PROPOSED, { version: "v-host", taskId: "e-1", family: "example" });
+    append(s.log, TASK_ADMISSION, { version: "v-host", gate: 1, outcome: "passed" });
+    const first = await invoke(update, "first", { add: [instance(7), instance(8)] });
+    expect(JSON.stringify(first.output)).not.toContain("Draft limit reached");
+    await invoke(update, "host", { practice: ["e-1"] });
     await invoke(update, "remove", { remove: ["x-1-001"] });
     await invoke(update, "release", { practice: ["x-1-002"] });
     await invoke(update, "fresh", { add: [{ ...instance(7), family: "another" }] });
+    const over = await invoke(update, "over", { add: [{ ...instance(9), family: "another" }] });
+    expect(JSON.stringify(over.output)).toContain("this session can propose no further task");
+    expect(JSON.stringify(over.output)).toContain("Draft limit reached");
     expect(taskSets(read(s.log)).held).toHaveLength(1);
+  });
+
+  it("gives back the places of a batch that a comparison cuts short", async () => {
+    const s = seat("write", []);
+    let busy = true;
+    const cut: Verifier = async () => {
+      if (busy) return { kind: "non-result", reason: "busy" };
+      append(s.log, "comparison.started", { session: "g-1" });
+      return { kind: "pass" };
+    };
+    const mode = writing({ ...s.request, verify: cut }, undefined);
+    const add = [7, 8].map((base) => ({ ...instance(base), answer: GOOD }));
+    await invoke(toolOf(mode, PROPOSE), "busy", { add: add.slice(0, 1) });
+    busy = false;
+    await expect(invoke(toolOf(mode, PROPOSE), "cut", { add })).rejects.toThrow("registered comparison");
+    expect(mode.counted()).toEqual({ proposed: 1, held: [], refused: [] });
   });
 
   it("discards redundant siblings before family release and preserves existing tasks on refusal", async () => {
@@ -803,7 +843,8 @@ describe("a session that writes tasks", () => {
     for (const invalid of [{ remove: ["unknown"] }, { remove: ["x-1-001"], practice: ["x-1-001"] }]) {
       await expect(invoke(update, "invalid", invalid)).rejects.toThrow();
     }
-    await invoke(update, "failed", { add: [instance(null)], remove: ["x-1-003"], practice: ["x-1-001"] });
+    const refused = { add: [instance(null)], remove: ["x-1-003"], practice: ["x-1-001"] };
+    expect(JSON.stringify((await invoke(update, "failed", refused)).output)).toContain("Kept x-1-003");
     expect(taskSets(read(s.log)).held).toEqual(before.held);
     writeFileSync(
       join(home, "update.json"),
@@ -863,7 +904,10 @@ describe("a session that writes tasks", () => {
       ["x-1-002", "refused", null],
     ]);
     expect(examined.held).toEqual([s.versionOf("x-1-001", 2)]);
-    expect(s.of(TASK_ADMISSION)).toMatchObject([{ outcome: "passed" }, { outcome: "refused" }]);
+    expect(s.of(TASK_ADMISSION)).toMatchObject([
+      { gate: 1, outcome: "passed" },
+      { gate: 1, outcome: "refused" },
+    ]);
     expect(s.of(TASK_ADMISSION).filter((gate) => "reference" in gate || "proved" in gate)).toEqual([]);
     expect(solvesIn(read(s.log))).toEqual([]);
     expect(s.of(EXAM_FINISHED)[0]).not.toHaveProperty("hostSeconds");
@@ -1067,8 +1111,8 @@ describe("a session that writes tasks", () => {
       expect([
         retried.includes(`${ws.request.id}-001: held out.`),
         wsMode.counted().proposed,
-        ws.of("task.feasible").length,
-      ]).toEqual([true, 2, 1]);
+        ws.of("task.feasible").map(({ files }) => asArray(files).map((file) => asRecord(file)?.path)),
+      ]).toEqual([true, 2, [["report.md"]]]);
     } finally {
       rmSync(wsHome, { recursive: true, force: true });
     }
@@ -1151,10 +1195,14 @@ describe("a session that writes tasks", () => {
 describe("one Examiner conversation across the host's asks", () => {
   it("wakes the same conversation at the next ask, told only the readings since, and ends at the host's close", async () => {
     const s = seat("write", [propose(2), finish, propose(3), finish]);
-    const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 17 }];
+    const metered = billing(s.request.models(), 0.15);
+    const models = () => metered;
+    const asks: Ask[] = [{ ...s.request, models, id: "x-2", wanted: 17 }];
     const rested: string[] = [];
+    const began = performance.now();
     const examined = await examine({
       ...s.request,
+      models,
       wanted: 1,
       rest: async (ask) => {
         rested.push(ask.ended);
@@ -1173,7 +1221,12 @@ describe("one Examiner conversation across the host's asks", () => {
       ["x-1", "supplied", 2],
       ["x-2", "finished", 2],
     ]);
-    expect(s.of("exam.finished").map((ended) => "reportedCost" in ended)).toEqual([true, true]);
+    const took = (performance.now() - began) / 1000;
+    for (const { reportedCost, billed, seconds } of s.of("exam.finished")) {
+      expect(reportedCost).not.toBeUndefined();
+      expect(Number(billed)).toBeCloseTo(0.3, 1);
+      expect(Number(seconds)).toBeWithin(0, took);
+    }
     expect(s.of("exam.turn").map(({ session }) => session)).toEqual(["x-1", "x-1", "x-2", "x-2"]);
     expect(s.of(CALLED).map(({ session, tool }) => [session, tool])).toEqual([
       ["x-1", PROPOSE],
@@ -1198,6 +1251,7 @@ describe("one Examiner conversation across the host's asks", () => {
     const [opening = "", , woken = ""] = s.sent;
     const called = s.of(CALLED).find(({ tool }) => tool === "steer")?.text;
     const told = isString(called) ? called : "";
+    expect(s.sent[1]).toContain("; 3 proposals left.");
     expect(told).toContain("Continue writing tasks");
     expect(woken).toContain(JSON.stringify(told.split("\n\n").at(-1)).slice(1, -1));
     expect(opening).toContain("## Frozen Contract");

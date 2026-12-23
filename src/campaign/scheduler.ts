@@ -361,7 +361,7 @@ function tasks(state: CampaignState): Move | ScheduledAction | null {
   }
   if (taskSets(events).held.length + supply.released === 0)
     return examine(state, "tasks", "no evaluation tasks exist yet");
-  const spare = state.fresh && all.length === 0 && (plan.practice ?? 0) > 0 && supply.held > 0;
+  const spare = state.fresh && all.length === 0 && Number(plan.practice) > 0 && supply.held > 0;
   if (
     spare ||
     (supply.released === 0 &&

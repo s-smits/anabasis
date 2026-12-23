@@ -8,7 +8,7 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { CLAUDE_COMPACTED } from "../src/agent/backends/claude.ts";
+import { CLAUDE_COMPACTED, CLAUDE_NATIVE_TOOL } from "../src/agent/backends/claude.ts";
 import { crashedRun } from "../src/campaign/admission.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import {
@@ -572,7 +572,8 @@ describe.concurrent("a Builder session", () => {
         publicInput: { files: [{ path: "sub/data.xlsx", base64: encoded }] },
       },
     };
-    layPractice({ home, sharedDir, tasks: [withBin] });
+    for (const version of ["v-bin", "v-bin-2"])
+      layPractice({ home, sharedDir, tasks: [{ ...withBin, version }] });
     expect(readFileSync(join(practice, "t-bin", "files", "sub", "data.xlsx")).equals(payload)).toBe(true);
     const openedJson = readFileSync(join(practice, "t-bin.json"), "utf8");
     expect(openedJson).toContain("shared/practice/t-bin/files/sub/data.xlsx");
@@ -2924,10 +2925,12 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         expect(await running).toMatchObject({ ended: "killed", harness: null, changed: false });
         expect(cut.of(BUILD_FINISHED)).toEqual([]);
         writeFileSync(join(cut.home, "harness", ".toolchain", "setup"), "#!/bin/sh\n");
-        expect(await session({ ...request, limits: LIMITS }, dirs, cut.walled)).toMatchObject({
-          ended: "finished",
-          changed: true,
-        });
+        const again = { ...request, limits: LIMITS };
+        const refusal = "already opened its Builder conversation";
+        await expect(session({ ...again, effort: "low" }, dirs, cut.walled)).rejects.toThrow(refusal);
+        await expect(session(again, cut, cut.walled)).rejects.toThrow(refusal);
+        expect(await session(again, dirs, cut.walled)).toMatchObject({ ended: "finished", changed: true });
+        await expect(session(again, dirs, cut.walled)).rejects.toThrow(refusal);
         expect(cut.of(BUILD_FINISHED)).toHaveLength(1);
       });
     }
@@ -2946,6 +2949,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         ...check(),
         diagnostics: [
           { type: CLAUDE_COMPACTED, timestamp: Date.now(), details: { tokensBefore: 1000, seconds: 1 } },
+          { type: CLAUDE_NATIVE_TOOL, timestamp: Date.now(), details: {} },
         ],
       },
       fauxAssistantMessage("Taking stock."),

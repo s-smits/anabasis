@@ -284,6 +284,10 @@ describe("draft shape and session gate", () => {
         "example 0 has no assignment",
       ],
       [{ ...SOUND, evaluator: "" }, "supply `evaluator` source"],
+      [{ ...SOUND, rules: [...SOUND.rules, ...SOUND.rules] }, "R1 is named twice"],
+      [{ ...SOUND, checks: [...SOUND.checks, ...SOUND.checks] }, "check-product is named twice"],
+      [{ ...SOUND, tasks: SOUND.tasks.slice(1) }, "example tasks, and at least"],
+      [{ ...SOUND, tasks: SOUND.tasks.map((task) => ({ ...task, hidden: null })) }, "needs `hidden`"],
       [{ ...SOUND, evaluatorLanguage: "typescript" }, "supply `evaluator` source in Python"],
       [{ ...SOUND, answerFormat: { type: "object" } }, "answered in plain files"],
       [{ ...PY_HIDDEN_DRAFT, evaluator: "def broken(:\n" }, "Python check program did not parse"],
@@ -419,6 +423,7 @@ describe("draft shape and session gate", () => {
       const args = { ...draftArgs(SOUND), evaluator: { from_file: "evaluator.py" } };
       await invoke(toolOf(mode), "put", args);
       expect(draftOf(read(homeSeat.log))).toEqual(SOUND);
+      await expect(invoke(toolOf(mode), "again", args)).rejects.toThrow("No further draft");
       expect(
         toolOf(mode).prepareArguments?.({
           ...args,

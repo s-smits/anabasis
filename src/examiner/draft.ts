@@ -398,7 +398,7 @@ function draftedFrom(args: DraftArgs): Draft {
     checks: args.checks.map(({ id, rule, rules: extra, assertion, tools: checkTools }) => ({
       id,
       rule,
-      ...keyIfDefined("rules", uniqueOrUndef((extra ?? []).filter((each) => each !== rule))),
+      ...keyIfDefined("rules", uniqueOrUndef(extra)),
       assertion,
       ...keyIfDefined("tools", uniqueOrUndef(checkTools)),
     })),
@@ -423,7 +423,7 @@ export function drafting(
       description: "Put a whole draft of the exam to the host's reading, as the system prompt says.",
       parameters: draftParameters(lane),
       execute: async (args: DraftArgs, _api, context) => {
-        if (done !== null || tries >= limits.puts) throw new Error("No further draft can be submitted.");
+        if (done !== null) throw new Error("No further draft can be submitted.");
         const draft = draftedFrom(args);
         const seen = capturedJsonStringify(draft);
         const { quantity, direction, items } = args.objective;

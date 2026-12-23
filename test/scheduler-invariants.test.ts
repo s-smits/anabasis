@@ -372,6 +372,7 @@ describe("scheduler decision boundaries", () => {
     expect(recovery("Provider is not configured")).toMatchObject({ move: "end", ending: "exam" });
     const twoRetries = [
       stood,
+      ev("referee.draft", { session: "d-1", verdict: "defects" }),
       ev("draft.finished", { session: "d-1", ended: "stands", tries: 1 }),
       ev("referee.draft", { session: "d-1", error: "transient" }),
       ev("referee.draft", { session: "d-other", error: "transient" }),
@@ -920,7 +921,7 @@ describe("scheduler decision boundaries", () => {
     expect(
       nextAction([...defectLog, ...compared("g-1", STARTER, "h-1", "no-step", { valid: roomValid })], PLAN)
         .why,
-    ).toContain("showed no significant step");
+    ).toContain("comparison g-1 read no-step");
     const lowRoomAt002 = [
       ...defectLog,
       ...compared("g-1", STARTER, "h-1", "no-step", {

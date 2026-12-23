@@ -68,8 +68,12 @@ describe("the log", () => {
       "solve.call",
       "solve.finished",
     ]);
+    for (const damage of ["", "x".repeat(300_000)])
+      appendFileSync(path, `{"at":"2026-10-30T00:00:00.000Z","kind":"solve.call","data":{${damage}\n`);
+    expect(read(path, calls)).toEqual([started, finished]);
+    expect(() => read(path)).toThrow(`${path}:5 is not a log event`);
     appendFileSync(path, '{"at":"2026-10-30T00:00:00.000Z","kind":"solve.retried","data":{}}\n');
-    expect(() => read(path, calls)).toThrow(`${path}:5 is not a log event`);
+    expect(() => read(path, calls)).toThrow(`${path}:7 is not a log event`);
   });
 
   it("reads to the last whole line, and an append cuts what a killed writer left after it", () => {

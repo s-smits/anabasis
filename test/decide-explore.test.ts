@@ -53,7 +53,7 @@ const PLAN: Plan = {
   promotions: null,
 };
 const READINGS: readonly [Reading, Reading, Reading, Reading, Reading] = [
-  { reading: "step", tally: [5, 0, 3], old: [2, 4, 2], fresh: [0, 4, 4] },
+  { reading: "step", tally: [8, 0, 0], old: [8, 0, 0], fresh: [0, 4, 4] },
   { reading: "no-step", tally: [2, 2, 4], old: [2, 4, 2], fresh: [2, 4, 2] },
   { reading: "no-step", tally: [0, 0, 8], old: [0, 0, 8], fresh: [0, 0, 8] },
   { reading: "no-step", tally: [0, 0, 8], old: [8, 0, 0], fresh: [8, 0, 0] },
@@ -531,6 +531,11 @@ describe("the decision table, searched", () => {
       "operator",
       "stop",
     ]);
+  });
+
+  it("promotes a step at once, though the comparison left the reference no room", () => {
+    const won = ALL.filter(({ events }) => events.at(-1)?.data.reading === "step");
+    expect(new Set(won.map(({ decided }) => decided.move))).toEqual(new Set(["promote"]));
   });
 
   it("never owes more practice in total after releasing the oldest or newest held task it owed", () => {
@@ -1048,12 +1053,19 @@ describe("the decision table, searched", () => {
       event("exam.finished", { session: "x-2", ended: "finished", held: p1Tasks }),
     ];
     expect(nextAction(partialFrozen, freshPlan)).toMatchObject({ move: "examine", code: "decision" });
+    const frozen = [
+      ...partialFrozen,
+      event("exam.finished", { session: "x-3", ended: "finished", held: [] }),
+    ];
+    expect(nextAction(frozen, freshPlan)).toMatchObject({
+      move: "compare",
+      code: "decision",
+      fresh: "h1",
+      reference: STARTER,
+    });
     expect(
-      nextAction(
-        [...partialFrozen, event("exam.finished", { session: "x-3", ended: "finished", held: [] })],
-        freshPlan,
-      ),
-    ).toMatchObject({ move: "compare", code: "decision", fresh: "h1", reference: STARTER });
+      nextAction([...frozen, event("campaign.word", { word: "tasks", why: "more" })], freshPlan),
+    ).toMatchObject({ move: "examine", code: "decision", answers: [frozen.length] });
 
     const twoPromos: LogEvent[] = [
       ...base,

@@ -255,11 +255,10 @@ function validOf(
         objective === undefined
           ? []
           : list.map(({ id }, i) => (old[i] === true ? objectiveOf(verdicts?.get(id)?.checker) : null));
-      const vals = oldMeasures.filter(isNumber);
-      const taskBests =
-        objective !== undefined && objective.scale !== "unit" && !bests.has(task) && vals.length > 1
-          ? new Map([[task, (objective.direction === "lower" ? Math.min : Math.max)(...vals)]])
-          : bests;
+      const known =
+        objective === undefined || objective.scale === "unit" || bests.has(task)
+          ? bests
+          : new Map(oldMeasures.filter(isNumber).map((value) => [task, value]));
       return informative(
         {
           task,
@@ -272,7 +271,7 @@ function validOf(
         },
         "old",
         referenceFeasible,
-        taskBests,
+        known,
       );
     }).length;
   };

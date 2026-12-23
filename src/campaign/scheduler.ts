@@ -76,13 +76,7 @@ const ROWS: readonly {
             move: "build",
             why: `${WANTS_TASKS}: ${BUILDS_AND_ASKS}`,
           })
-        : {
-            move: "build",
-            why:
-              state.read?.report.reading === "not-scored" || state.read?.report.reading === "check-defects"
-                ? `comparison ${state.read.id} scored no tasks: ${BUILDS_AND_ASKS}`
-                : buildsOn(state),
-          },
+        : { move: "build", why: buildsOn(state) },
   },
 ];
 
@@ -209,9 +203,7 @@ function exam(state: CampaignState): Move | null {
     }
     return {
       move: "accept",
-      why: unread
-        ? "checker has not been audited yet: running all control answers and the empty answer before spending on solves"
-        : "checker read passed without freezing: completing freeze before spending on solves",
+      why: "the exam is not frozen yet: auditing its checker with all control answers and the empty answer, then freezing it before spending on solves",
     };
   }
   const admittedBefore = eventsOf(events, "checker.read").at(-1)?.event.data.admitted;
@@ -477,13 +469,10 @@ function noRoom(state: CampaignState): Move | null {
         at > refAt && (report.reading === "step" || report.reading === "no-step") && report.screened !== true,
     );
     const closed = scored.slice(scored.findLastIndex(({ report }) => headroomStatus(report) === "open") + 1);
-    const reason = closed.every(({ report }) => headroomStatus(report) === "unsolvable")
-      ? "recorded no valid reference answer"
-      : "left too little scoring headroom";
     return closed.length >= state.plan.patience
       ? end(
           "no-room",
-          `${plural(closed.length, "comparison")} in a row ${reason} (${closed.map(({ id }) => id).join(", ")}): Examiner could not create tasks with scoring headroom`,
+          `${plural(closed.length, "comparison")} in a row left no scoring headroom (${closed.map(({ id, report }) => `${id} ${headroomStatus(report)}`).join(", ")}): Examiner could not create tasks with scoring headroom`,
         )
       : null;
   }
@@ -514,7 +503,7 @@ function uncomparedTasks(state: CampaignState): Move | null {
 
 function buildsOn({ read, waiting }: CampaignState): string {
   if (read !== null) {
-    return `comparison ${read.id} showed no significant step despite available headroom: harness ${short(read.fresh)} did not beat the reference`;
+    return `comparison ${read.id} read ${textOf(read.report.reading)}, so harness ${short(read.fresh)} did not replace the reference: ${BUILDS_AND_ASKS}`;
   }
   return waiting === null
     ? "no candidate harness differs from the current reference"

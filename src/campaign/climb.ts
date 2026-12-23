@@ -453,7 +453,7 @@ function starterReadsFrom(
           rest: tallyOf(margins(own.filter(({ validity }) => !validity))),
         };
       };
-      const byWriter = Map.groupBy(scored, ({ row }) => writers.get(row.task));
+      const byWriter = Map.groupBy(scored, ({ row }) => row.writer);
       const unseen = margins(scored.filter(({ row }) => !anySelected.has(row.task)));
       out.push({
         session: report.session,
@@ -517,7 +517,7 @@ const starterDigestsOf = (events: readonly LogEvent[], upTo = events.length): Se
 
 export function standingEpochs(
   events: readonly LogEvent[],
-  epochs: readonly Epoch[] = epochsOf(events, false),
+  epochs: readonly Epoch[],
   upTo = events.length,
 ): Epoch[] {
   const starters = starterDigestsOf(events, upTo);
@@ -528,19 +528,12 @@ export function standingEpochs(
     if (isStarter(epoch.reference)) {
       standing.length = 0;
     } else if (epoch.reverted === true) {
-      const target = standing.findLastIndex(({ reference }) => reference === epoch.reference);
-      if (target >= 0) {
-        standing.length = target + 1;
-      } else {
-        const historical = seenPromoted.get(epoch.reference);
-        if (historical !== undefined) {
-          standing.splice(0, standing.length, historical);
-        } else if (starters.size === 0) {
-          standing.length = 0;
-        } else {
-          throw new Error(`revert target ${epoch.reference.slice(0, 8)} is not in standing chain`);
-        }
+      standing.length = standing.findLastIndex(({ reference }) => reference === epoch.reference) + 1;
+      const historical = seenPromoted.get(epoch.reference);
+      if (historical === undefined && starters.size > 0) {
+        throw new Error(`revert target ${epoch.reference.slice(0, 8)} is not in standing chain`);
       }
+      if (standing.length === 0 && historical !== undefined) standing.push(historical);
     } else {
       standing.push(epoch);
       seenPromoted.set(epoch.reference, epoch);
@@ -560,8 +553,8 @@ export function standingEpochs(
   return standing;
 }
 
-export const retainedPromotedDigests = (events: readonly LogEvent[], epochs?: readonly Epoch[]): string[] =>
-  standingEpochs(events, epochs).map(({ reference }) => reference);
+export const retainedPromotedDigests = (events: readonly LogEvent[]): string[] =>
+  standingEpochs(events, epochsOf(events, false)).map(({ reference }) => reference);
 
 export function validityOf(
   steps: readonly Partial<{

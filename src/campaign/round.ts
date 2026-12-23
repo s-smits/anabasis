@@ -160,7 +160,7 @@ export function frontierOverlap(
   contract: string,
   reference: string,
 ) {
-  const promotedAt = eventsOf(events, REFERENCE_KINDS).at(-1)?.index ?? -1;
+  const promotedAt = events.findLastIndex(({ kind }) => REFERENCE_KINDS.includes(kind));
   const prior = lastReports(events).findLast(
     ({ index, data }) =>
       index > promotedAt &&
@@ -359,7 +359,6 @@ async function judgeAll(
   for (let rest = left; rest.length > 0;) {
     if (fatal !== null || silent >= SILENT || !going()) break;
     const size = open(rest.slice(0, width).length);
-    if (size === 0) break;
     await Promise.all(rest.slice(0, size).map(ask));
     rest = rest.slice(size);
   }

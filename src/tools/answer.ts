@@ -115,35 +115,17 @@ function answerIn(bytes: Uint8Array, contract: Contract): { answer: JsonValue } 
   return fault === null ? { answer } : { fault: `does not follow the answer format: ${fault}` };
 }
 
-async function readBoundedFile(
+async function readStart(
   env: ExecutionEnv,
   path: string,
-  limit: number,
-  options: { readonly strict: boolean; readonly size?: number },
+  bytes: number,
+  options: { readonly noFollow: true } | undefined,
   context: Context,
-): Promise<
-  | { readonly bytes: Uint8Array }
-  | { readonly missing?: true; readonly skipped?: true; readonly fault: string }
-> {
-  const tooBig = () => ({ fault: `${path} is larger than the ${String(limit)} bytes allowed` });
-  if (options.strict && options.size !== undefined && options.size > limit) return tooBig();
-  const opened = await env.openBinaryReader(path, options.strict ? { noFollow: true } : undefined, context);
-  if (!opened.ok) {
-    const { code, message: fault } = opened.error;
-    return code === "not_found"
-      ? { missing: true, fault }
-      : code === "permission_denied"
-        ? { skipped: true, fault }
-        : { fault };
-  }
+) {
+  const opened = await env.openBinaryReader(path, options, context);
+  if (!opened.ok) return opened;
   try {
-    const info = await opened.value.info(context);
-    if (!info.ok) return { fault: info.error.message };
-    if (info.value.kind !== "file") return { fault: `${path} is not a regular file` };
-    if (options.strict && info.value.size > limit) return tooBig();
-    const read = await opened.value.read(0, options.strict ? limit + 1 : limit, context);
-    if (!read.ok) return { fault: read.error.message };
-    return options.strict && read.value.length > limit ? tooBig() : { bytes: read.value };
+    return await opened.value.read(0, bytes, context);
   } finally {
     await opened.value.close(context);
   }
@@ -154,7 +136,6 @@ interface WalkState {
   readonly context: Context;
   readonly rootMode: boolean;
   readonly workspace: boolean;
-  readonly rootCanonical: string | null;
   readonly seeded: Readonly<Record<string, string>>;
   readonly files: { readonly path: string; readonly bytes: Uint8Array }[];
   remaining: number;
@@ -178,37 +159,30 @@ async function walkDir(state: WalkState, fsDir: string, prefix: string): Promise
     const rel = prefix === "" ? name : `${prefix}/${name}`;
     const fsPath = `${fsDir}/${name}`;
     if (kind === "directory") {
-      if (state.rootCanonical !== null) {
-        const info = await state.env.fileInfo(fsPath, state.context);
-        const real =
-          info.ok && info.value.kind === "directory"
-            ? await state.env.canonicalPath(fsPath, state.context)
-            : null;
-        if (real?.ok !== true || real.value !== `${state.rootCanonical}/${rel}`)
-          return `${rel} is a symlink or is not a regular file or directory`;
-      }
       const fault = await walkDir(state, fsPath, rel);
       if (fault !== null) return fault;
     } else if (kind === "file") {
-      const isSeeded = state.rootMode && state.seeded[rel] !== undefined;
-      const read = await readBoundedFile(
+      const given = state.rootMode ? state.seeded[rel] : undefined;
+      const tooBig = `${fsPath} is larger than the ${String(state.remaining)} bytes allowed`;
+      if (size > (given === undefined ? state.remaining : DELIVERABLES.bytes)) return tooBig;
+      const read = await readStart(
         state.env,
         fsPath,
-        isSeeded ? DELIVERABLES.bytes : state.remaining,
-        { strict: true, size },
+        DELIVERABLES.bytes + 1,
+        { noFollow: true },
         state.context,
       );
-      if ("fault" in read) {
-        if (state.rootMode && read.skipped === true) continue;
-        return read.fault;
+      if (!read.ok) {
+        if (state.rootMode && read.error.code === "permission_denied") continue;
+        return read.error.message;
       }
-      if (isSeeded && sha256(read.bytes) === state.seeded[rel]) continue;
-      if (read.bytes.length > state.remaining)
-        return `${fsPath} is larger than the ${String(state.remaining)} bytes allowed`;
+      const bytes = read.value;
+      if (given !== undefined && sha256(bytes) === given) continue;
+      if (bytes.length > state.remaining) return tooBig;
       if (state.files.length >= DELIVERABLES.count)
         return `the folder holds more than ${String(DELIVERABLES.count)} files`;
-      state.remaining -= read.bytes.length;
-      state.files.push({ path: rel, bytes: read.bytes });
+      state.remaining -= bytes.length;
+      state.files.push({ path: rel, bytes });
     } else if (!state.rootMode) {
       return `${rel} is a symlink or is not a regular file or directory`;
     }
@@ -223,7 +197,6 @@ async function captureDeliverables(
   context: Context,
 ): Promise<{ readonly files: readonly AnswerFile[] } | { readonly fault: string }> {
   let useFolder = false;
-  let rootCanonical: string | null = null;
   if (!workspace) {
     const folder = await env.fileInfo(DELIVERABLES.folder, context);
     if (folder.ok) {
@@ -232,12 +205,7 @@ async function captureDeliverables(
       }
       const entries = await env.listDir(DELIVERABLES.folder, context);
       if (!entries.ok) return { fault: entries.error.message };
-      if (entries.value.length > 0) {
-        const real = await env.canonicalPath(DELIVERABLES.folder, context);
-        if (!real.ok) return { fault: real.error.message };
-        useFolder = true;
-        rootCanonical = real.value;
-      }
+      useFolder = entries.value.length > 0;
     } else if (folder.error.code !== "not_found") {
       return { fault: folder.error.message };
     }
@@ -247,7 +215,6 @@ async function captureDeliverables(
     context,
     rootMode: !useFolder,
     workspace,
-    rootCanonical,
     seeded,
     files: [],
     remaining: DELIVERABLES.bytes,
@@ -352,16 +319,16 @@ async function readSubmittedAnswer(
     };
     return { answer, files: captured.files };
   }
-  const raw = await readBoundedFile(env, ANSWER_FILE, ANSWER_MAX_BYTES + 1, { strict: false }, context);
-  if ("fault" in raw) {
+  const raw = await readStart(env, ANSWER_FILE, ANSWER_MAX_BYTES + 1, undefined, context);
+  if (!raw.ok) {
     return {
       blocked:
-        raw.missing === true
+        raw.error.code === "not_found"
           ? `Submit blocked: there is no ${ANSWER_FILE} in your working directory. Write your answer there as JSON, in the format ${ANSWER_FORMAT_FILE} gives, then submit again.`
-          : `Submit blocked: submission could not be read: ${raw.fault}`,
+          : `Submit blocked: submission could not be read: ${raw.error.message}`,
     };
   }
-  const read = answerIn(raw.bytes, contract);
+  const read = answerIn(raw.value, contract);
   return "fault" in read
     ? { blocked: `Submit blocked: ${ANSWER_FILE} ${read.fault}` }
     : { answer: read.answer, files: captured.files };

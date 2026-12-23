@@ -55,7 +55,7 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 ## Faults still open
 
 - **Investigation tools:** `tasks.ts` (`nearnessRows`, `feedbackRows`, `handoverRows`, `duplicateRows`), `climb.ts` (`transferRows`, `solveEconomyOf`, `epochSpendLines`), then `drafted.ts`, `pairs.ts`, `regressions.ts`, `promotion.ts`, `folds.ts`, `signals.ts`, `findings.ts`, `names.ts`, `backtrack.ts`.
-- **Campaign page:** `campaign-data.ts`, and small display cases in `server/move.ts`. `route.ts` runs in a browser. `bun run ui:gate` opens a pane and goes back there, and does not check what the page remembers. The status 500 of a failed read has no test.
+- **Campaign page:** `campaign-data.ts`, and small display cases in `server/move.ts`. `route.ts` runs in a browser. `bun run ui:gate` opens a pane and goes back there, and does not check what the page remembers.
 - **Core files:** the first full round over 26 of them runs now, 6,943 faults. Not in it yet: `agent/backends/{antigravity-auth,antigravity,claude}.ts`, `examiner/shell.ts`, `harness/starter.ts`, `sandbox/isolation.ts` and `src/meta/`.
 - **macOS rules in `src/sandbox/policy.ts`:** 13 of the 438 faults in it, `src/tools/env.ts` and `src/examiner/shell.ts`. The file runs only in the box, which is Linux.
 - **The repository's own checks:** `tools/loc/source-policy.ts` (34 of 122 missed), `tools/secrets/scan.ts`.

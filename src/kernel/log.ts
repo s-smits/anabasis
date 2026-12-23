@@ -145,7 +145,6 @@ const ORIGINAL_INDEX = new WeakMap<LogEvent, number>();
 const PUBLIC_TASK_KEYS = new WeakMap<LogEvent, string>();
 const COMPACT_PUBLIC_SPAN = new WeakMap<LogEvent, readonly [path: string, offset: number, len: number]>();
 const TAIL_CACHE = new Map<string, TailEntry>();
-const CHECK_BUF = Buffer.allocUnsafe(FP_BYTES);
 
 export const logIndexOf = (event: LogEvent, fallback: number): number =>
   ORIGINAL_INDEX.get(event) ?? fallback;
@@ -175,16 +174,12 @@ const withOpen = <T>(path: string, fallback: T, fn: (fd: number) => T): T =>
   existsSync(path) ? withFd(path, "r", fn) : fallback;
 
 function sliceAt(fd: number, pos: number, len: number): Buffer {
-  if (len <= 0) return Buffer.alloc(0);
   const out = Buffer.allocUnsafe(len);
   return out.subarray(0, readSync(fd, out, 0, len, pos));
 }
 
 const matchesSlice = (fd: number, pos: number, expected: Buffer): boolean =>
-  expected.length === 0 ||
-  (pos >= 0 &&
-    readSync(fd, CHECK_BUF, 0, expected.length, pos) === expected.length &&
-    CHECK_BUF.compare(expected, 0, expected.length, 0, expected.length) === 0);
+  sliceAt(fd, pos, expected.length).equals(expected);
 
 function computePublicTaskKey(data: JsonObject): string | null {
   const task = asRecord(data.task);
@@ -289,19 +284,8 @@ function scanLines(
 ): { readonly offset: number; readonly lineNo: number } {
   const buf = Buffer.allocUnsafe(CHUNK);
   const [seek, startOffset, startLine] = cursor;
-  let [pos, offset, lineNo, skipLong, accLen] = [startOffset, startOffset, startLine, false, 0];
-  let acc = Buffer.alloc(0);
-  const push = (src: Buffer, from: number, to: number) => {
-    const len = to - from;
-    if (len <= 0) return;
-    if (accLen + len > acc.length) {
-      const next = Buffer.allocUnsafe(Math.max(acc.length * 2, accLen + len));
-      if (accLen > 0) acc.copy(next, 0, 0, accLen);
-      acc = next;
-    }
-    src.copy(acc, accLen, from, to);
-    accLen += len;
-  };
+  let [pos, offset, lineNo, skipLong] = [startOffset, startOffset, startLine, false];
+  let held: Buffer[] = [];
   for (
     let got = readSync(fd, buf, 0, buf.length, seek ? pos : null);
     got > 0;
@@ -313,20 +297,19 @@ function scanLines(
       lineNo += 1;
       let cont: boolean | void = true;
       if (skipLong) skipLong = false;
-      else if (accLen === 0) cont = onLine(chunk, s, nl, lineNo, offset);
+      else if (held.length === 0) cont = onLine(chunk, s, nl, lineNo, offset);
       else {
-        push(chunk, s, nl);
-        const len = accLen;
-        accLen = 0;
-        cont = onLine(acc, 0, len, lineNo, offset);
+        const whole = Buffer.concat([...held, chunk.subarray(s, nl)]);
+        held = [];
+        cont = onLine(whole, 0, whole.length, lineNo, offset);
       }
       s = nl + 1;
       offset = pos + s;
       if (cont === false) return { offset, lineNo };
     }
     if (s < got && !skipLong) {
-      if (accLen === 0 && skipLongLine?.(chunk, s, got, lineNo + 1) === true) skipLong = true;
-      else push(chunk, s, got);
+      if (held.length === 0 && skipLongLine?.(chunk, s, got, lineNo + 1) === true) skipLong = true;
+      else held.push(Buffer.from(chunk.subarray(s, got)));
     }
     pos += got;
   }

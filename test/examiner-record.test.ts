@@ -1,6 +1,6 @@
 import { ranUnder, settingId, solvesIn } from "../src/kernel/solves.ts";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { wakeMessage } from "../src/examiner/prompt.ts";
+import { FULL_CREDIT, wakeMessage } from "../src/examiner/prompt.ts";
 import { referenceTrial, reviewsOf, taskHistory } from "../src/examiner/record.ts";
 import { examine } from "../src/examiner/session.ts";
 import { writing } from "../src/examiner/write.ts";
@@ -1036,7 +1036,7 @@ describe("a task the reference passed every attempt on", () => {
     expect(highView.latestComparison).toContain("Ref validity: 4/4 (100%; 2/2 all-pass).");
     const next = wakeMessage(highView, { wallSeconds: 600, turns: 10, puts: 5 });
     expect(next).toContain("Named families seen once in this draw: 2/2");
-    expect(next).toContain("ask what the score cannot see");
+    expect(next).toContain(FULL_CREDIT);
     expect(next).not.toContain(">80%");
   });
 });

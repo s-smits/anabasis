@@ -1042,8 +1042,8 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     });
     const [b, c] = of(name, COMPARED);
     expect(of(name, COMPARED).map((row) => [row.screen, row.level])).toEqual([
-      [10, 0.05],
-      [10, 0.05],
+      [10, 0.15],
+      [10, 0.15],
     ]);
     expect(ending).toMatchObject({ ending: "operator" });
     const releases = of(name, "task.state")
@@ -1071,7 +1071,7 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
       patience: 1,
       unprepared: false,
       practice: 1,
-      wanted: { target: 12, level: 0.05, solves: 2 },
+      wanted: { target: 12, level: 0.15, solves: 2 },
       prompted: true,
       admits: ["check-product"],
       left: null,

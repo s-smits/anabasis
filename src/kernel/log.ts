@@ -105,7 +105,7 @@ type TailEntry = {
 };
 
 const [NL, QUOTE, CHUNK, TAIL] = [0x0a, 0x22, 1_048_576, 65_536];
-const [AT_END, FP_BYTES, MAX_CACHE, MAX_FULL_CACHE] = [31, 64, 2, 16 * 1024 * 1024];
+const [AT_END, FP_BYTES, MAX_CACHE] = [31, 64, 2];
 const KIND_B = Buffer.from(`","kind":"`, "utf8");
 const KINDS: ReadonlySet<string> = new Set(EVENT_KINDS);
 export const REFERENCE_KINDS: readonly EventKind[] = ["harness.promoted", "harness.reverted"];
@@ -163,11 +163,7 @@ function sliceAt(fd: number, pos: number, len: number): Buffer {
 }
 
 const sampleOf = (fd: number, end: number): Buffer =>
-  Buffer.concat(
-    [0, end >>> 1, Math.max(0, end - FP_BYTES)].map((from) =>
-      sliceAt(fd, from, Math.min(FP_BYTES, end - from)),
-    ),
-  );
+  Buffer.concat([0, end >>> 1, Math.max(0, end - FP_BYTES)].map((from) => sliceAt(fd, from, FP_BYTES)));
 
 function computePublicTaskKey(data: JsonObject): string | null {
   const task = asRecord(data.task);
@@ -191,7 +187,10 @@ function stripCompactEvent(event: LogEvent): LogEvent {
     const task = asRecord(data.task);
     if (task === null) return event;
     const { publicInput: _p, hidden: _h, ...rest } = task;
-    return { ...event, data: { ...data, task: rest } };
+    const slim: LogEvent = { ...event, data: { ...data, task: rest } };
+    const key = computePublicTaskKey(data);
+    if (key !== null) PUBLIC_TASK_KEYS.set(slim, key);
+    return slim;
   }
   if (kind === "verdict" || kind === "task.feasible") {
     const { answer: _a, ...rest } = data;
@@ -235,10 +234,6 @@ function parseLine(
   if (skip?.(raw.kind) === true) return null;
   const base: LogEvent = { at: raw.at, kind: raw.kind, data };
   const event = compact ? stripCompactEvent(base) : base;
-  if (compact && base.kind === "task.proposed") {
-    const key = computePublicTaskKey(base.data);
-    if (key !== null) PUBLIC_TASK_KEYS.set(event, key);
-  }
   ORIGINAL_INDEX.set(event, lineNo - 1);
   return event;
 }
@@ -292,11 +287,11 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
     });
     return { events, ...scanned };
   };
-  if (baseTag === undefined || (!compact && stat.size > MAX_FULL_CACHE)) {
+  if (baseTag === undefined || !compact) {
     const { events, offset } = collect([0, 0], false);
     return { events, torn: stat.size > offset, stat };
   }
-  const key = `${compact ? "1" : "0"}${baseTag}\0${path}`;
+  const key = `${baseTag}\0${path}`;
   const cached = TAIL_CACHE.get(key);
   const base: Pick<TailEntry, "offset" | "lineNo" | "events"> =
     cached !== undefined &&
@@ -320,6 +315,12 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
   return { events: events.slice(), torn: stat.size > offset, stat };
 }
 
+export const read = (path: string, without: KindFilter | null = null): LogEvent[] =>
+  withOpen(path, [], (fd) => readCachedFd(fd, path, without, false).events);
+
+export const readCompact = (path: string, without: KindFilter | null = TRACE_KINDS): LogEvent[] =>
+  withOpen(path, [], (fd) => readCachedFd(fd, path, without, true).events);
+
 function trimTail(fd: number): number {
   const full = fstatSync(fd).size;
   const size = wholeSize(fd, full);
@@ -334,7 +335,7 @@ export function append(path: string, kind: EventKind, data: JsonObject): LogEven
   const event: LogEvent = { at: new Date().toISOString(), kind, data };
   withFd(path, "a+", (fd) => {
     lockExclusiveSync(fd);
-    if (foldsEvent(kind)) taskStates([...readCachedFd(fd, path, NON_FOLD_KINDS, true).events, event]);
+    if (foldsEvent(kind)) taskStates([...readCompact(path, NON_FOLD_KINDS), event]);
     trimTail(fd);
     const line = Buffer.from(`${capturedJsonStringify(event)}\n`, "utf8");
     if (writeSync(fd, line) !== line.length) throw new Error(`${path}: the log line was not written whole`);
@@ -352,13 +353,12 @@ function wholeSize(fd: number, total: number): number {
 }
 
 export function truncatePartial(path: string): number {
-  const got = withOpen(path, null, (fd) => {
-    const stat = fstatSync(fd);
-    return { stat, size: wholeSize(fd, stat.size) };
+  const { stat, size } = withFd(path, "r", (fd) => {
+    const found = fstatSync(fd);
+    return { stat: found, size: wholeSize(fd, found.size) };
   });
-  if (got === null) throw new Error(`${path}: no log file`);
-  if (got.size === got.stat.size) return got.size;
-  if (got.stat.nlink > 1) detachHardlink(path);
+  if (size === stat.size) return size;
+  if (stat.nlink > 1) detachHardlink(path);
   return withFd(path, "r+", (fd) => {
     lockExclusiveSync(fd);
     return trimTail(fd);
@@ -378,12 +378,6 @@ export function eachEvent(
     });
   });
 }
-
-export const read = (path: string, without: KindFilter | null = null): LogEvent[] =>
-  withOpen(path, [], (fd) => readCachedFd(fd, path, without, false).events);
-
-export const readCompact = (path: string, without: KindFilter | null = TRACE_KINDS): LogEvent[] =>
-  withOpen(path, [], (fd) => readCachedFd(fd, path, without, true).events);
 
 export const readLog = (path: string, without: KindFilter | null = TRACE_KINDS) =>
   withFd(path, "r", (fd) => readCachedFd(fd, path, without, true));

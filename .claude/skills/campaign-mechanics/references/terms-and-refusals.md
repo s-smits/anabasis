@@ -7,8 +7,9 @@ Expands `AGENTS.md` §6 (recorded terms, practice release, refusals, defaults). 
 
 ## Practice release
 
-New Examiner campaigns record `freshIncumbent` at opening. The Examiner chooses practice via
-`update_taskset`. Naming one held task releases its whole family permanently. Only public inputs
+New Examiner campaigns record `freshIncumbent` at opening. A comparison counts only tasks written
+after its freeze, so the host releases all opening examples at once (`tools/campaign/prepare.ts`).
+After a comparison the Examiner chooses practice via `update_taskset`. Naming one held task releases its whole family permanently. Only public inputs
 become practice. The Builder can inspect its own practice solves. Held-out traces remain private.
 An open comparison locks the task set.
 

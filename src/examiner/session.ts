@@ -32,7 +32,6 @@ interface SessionBase {
   readonly opened?: () => void;
   readonly practiceAdvice?: () => string;
   readonly messaging?: AgentTool;
-  readonly notice?: () => string | null;
   readonly rest?: ((examined: Examined) => Promise<Ask | null>) | undefined;
   readonly resumeWith?: string | undefined;
 }
@@ -270,7 +269,7 @@ function askCycle(given: {
 
 function progressLine(mode: Mode, asks: ReturnType<typeof openAsks>, turns: number): string {
   const { now } = asks;
-  const { limits, notice } = now.current;
+  const { limits } = now.current;
   const minutes = `${String(Math.floor(now.clock.seconds() / 60))} of ${plural(Math.round(limits.wallSeconds / 60), "minute")}`;
   const putsLeft = plural(
     Math.max(0, limits.puts - mode.result().puts),
@@ -280,9 +279,7 @@ function progressLine(mode: Mode, asks: ReturnType<typeof openAsks>, turns: numb
     ? `\n\n${COMPACTED_OPENING_CUE}\n\n${mode.compacted?.() ?? mode.opening}`
     : "";
   now.compacted = false;
-  const said = notice?.() ?? null;
-  const word = said === null ? "" : `\n\n${said}`;
-  return `Turn ${String(turns - now.from)} of ${String(limits.turns)}; ${minutes} used; ${putsLeft} left.${word}${opening}`;
+  return `Turn ${String(turns - now.from)} of ${String(limits.turns)}; ${minutes} used; ${putsLeft} left.${opening}`;
 }
 
 async function examining(

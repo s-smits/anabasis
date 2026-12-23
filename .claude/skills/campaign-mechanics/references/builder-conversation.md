@@ -10,7 +10,8 @@ verifies this execution path without a live model; any empirical gain from conti
 unclaimed.
 
 The Builder calls `compare` from its workspace. The host freezes the pair, asks the Examiner
-for new tasks and registers the held-out draw before any solves. The Examiner chooses practice.
+for new tasks and registers the held-out draw before any solves. The host releases the opening
+examples for practice, and the Examiner chooses practice after each comparison.
 The same Builder conversation receives the result and continues across promotions.
 
 **The Practice Auditor revisits fresh practice after candidate comparisons.** The host starts the

@@ -972,7 +972,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
 describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
   const passing = () => winning(GRADED_MANY);
 
-  it("lets the Examiner choose practice and promotes B then C only on new incumbent draws", async () => {
+  it("releases the opening tasks, lets the Examiner choose later practice and promotes B then C only on new incumbent draws", async () => {
     const name = `${STEM}-incumbent`;
     names.push(name);
     const log = join(REPO, ".ana", "d2", name, LOG_FILE);
@@ -999,8 +999,6 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
       session: "d-1",
       draft: parseJsonAs<JsonObject>(capturedJsonStringify(fixtureDraft(MANY))),
     });
-    append(log, "campaign.word", { word: "tasks" });
-    const pick: Step = ["update_taskset", { practice: ["ex-002"] }];
     const pickPostCompare: Step = {
       wait: async () => [
         "update_taskset",
@@ -1022,13 +1020,11 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
             ...request,
             ...scripted([
               ["send_message", { to: "builder", message: "Wake one general tip: check unit conversions." }],
-              pick,
-              FINISH_IDLE,
               proposing(12, 20),
               FINISH_IDLE,
               [
                 "send_message",
-                { to: "builder", message: "Wake three general tip: verify zero-row edge cases." },
+                { to: "builder", message: "Wake two general tip: verify zero-row edge cases." },
               ],
               pickPostCompare,
               FINISH_IDLE,
@@ -1040,7 +1036,6 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
           wall,
         ),
     });
-    expect(pendingSignals(logOf(name))).toEqual([]);
     const [b, c] = of(name, COMPARED);
     expect(of(name, COMPARED).map((row) => [row.screen, row.level])).toEqual([
       [10, 0.05],
@@ -1048,14 +1043,11 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     ]);
     expect(ending).toMatchObject({ ending: "operator" });
     const releases = of(name, "task.state").filter((row) => row.state === "released");
-    expect(releases).toHaveLength(2);
-    expect(releases[0]?.session).toBe("x-1");
+    const opening = proposalsOf(logOf(name)).slice(0, MANY.length);
+    expect(releases.slice(0, -1).map((row) => row.version)).toEqual(opening.map((task) => task.version));
+    expect(releases.at(-1)?.session).toBe("x-2");
     const drafts = of(name, EXAM_STARTED).map(({ limits }) => asRecord(limits)?.proposals);
-    expect(drafts.slice(0, 2)).toEqual([0, 36]);
-    expect(releases[0]?.versions).toEqual([
-      proposalsOf(logOf(name)).find((task) => task.family === "fixture-2")?.version ?? null,
-    ]);
-    expect(releases[1]?.session).toBe("x-3");
+    expect(drafts).toEqual([36, 0, 36]);
     const logEvents = logOf(name);
     const secondReleaseAt = logEvents.findLastIndex(
       ({ kind, data }) => kind === "task.state" && data.state === "released",
@@ -1103,13 +1095,13 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     expect(of(name, "build.started")).toHaveLength(1);
     for (const tip of [
       "Examiner hint (optional):\nWake one general tip: check unit conversions.",
-      "Examiner hint (optional):\nWake three general tip: verify zero-row edge cases.",
+      "Examiner hint (optional):\nWake two general tip: verify zero-row edge cases.",
     ]) {
       expect(said(name, "steer").join("\n")).toContain(tip);
     }
     for (const [row, session] of [
-      [b, "x-2"],
-      [c, "x-4"],
+      [b, "x-1"],
+      [c, "x-3"],
     ] as const) {
       const ids = of(name, "task.proposed")
         .filter((task) => task.session === session)
@@ -1162,9 +1154,7 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
         pauseClock += 400_000;
       },
     };
-    const discWait = Promise.withResolvers<void>();
     await harnessBuilder(discretion.flags, {
-      onExamWait: discWait.resolve,
       host: fastHost,
       seated: builderScript(winning(GRADED_MANY), [
         CHANGE_GUIDE,
@@ -1182,27 +1172,11 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
         ...IDLE,
       ]),
       examine: (request, wall) =>
-        examine(
-          {
-            ...request,
-            ...scripted([
-              {
-                wait: async () => {
-                  await discWait.promise;
-                  return FINISH_IDLE;
-                },
-              },
-              proposing(12, 60),
-              FINISH_IDLE,
-            ]),
-            rest: request.rest,
-          },
-          wall,
-        ),
+        examine({ ...request, ...scripted([proposing(12, 60), FINISH_IDLE]), rest: request.rest }, wall),
     });
     expect(of(discretion.name, REPORTED)).toHaveLength(1);
     expect(of(discretion.name, "harness.promoted")).toHaveLength(1);
-    expect(taskSets(logOf(discretion.name)).released).toHaveLength(0);
+    expect(taskSets(logOf(discretion.name)).released).toHaveLength(MANY.length);
     const examSessionsBefore = of(discretion.name, EXAMINED).length;
     await harnessBuilder([...discretion.flags, "--moves", "4"], {
       host: fastHost,
@@ -1212,7 +1186,7 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     });
     expect(of(discretion.name, "harness.promoted")).toHaveLength(1);
     expect(of(discretion.name, EXAMINED)).toHaveLength(examSessionsBefore + 1);
-    expect(taskSets(logOf(discretion.name)).released).toHaveLength(0);
+    expect(taskSets(logOf(discretion.name)).released).toHaveLength(MANY.length);
     await harnessBuilder([...discretion.flags, "--moves", "2"], {
       host: fastHost,
       seated: builderScript(winning(GRADED_MANY), IDLE),
@@ -1222,9 +1196,7 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     expect(of(discretion.name, EXAMINED)).toHaveLength(examSessionsBefore + 1);
 
     const paused9 = freshSeed("pause-after-9", ["--target", "20", "--practice", "1"]);
-    const wait9 = Promise.withResolvers<void>();
     await harnessBuilder(paused9.flags, {
-      onExamWait: wait9.resolve,
       host: fastHost,
       seated: builderScript(winning(GRADED_MANY), [CHANGE_GUIDE, ["compare", {}], ["compare", {}], ...IDLE]),
       examine: (request, wall) =>
@@ -1232,12 +1204,6 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
           {
             ...request,
             ...scripted([
-              {
-                wait: async () => {
-                  await wait9.promise;
-                  return FINISH_IDLE;
-                },
-              },
               {
                 wait: async () => {
                   append(paused9.log, "campaign.word", {
@@ -1276,7 +1242,6 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     expect(of(paused9.name, REPORTED)).toHaveLength(1);
 
     const held = freshSeed("pre-solves", ["--target", "12", "--practice", "1"]);
-    const heldWait = Promise.withResolvers<void>();
     let heldSolves = 0;
     const counting: Seated = (campaign, given) => {
       const seat = winning(GRADED_MANY)(campaign, given);
@@ -1297,7 +1262,6 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
       });
     const intended = () => of(held.name, MOVED).filter(({ move }) => move === "compare");
     await harnessBuilder(held.flags, {
-      onExamWait: heldWait.resolve,
       host: fastHost,
       seated: builderScript(counting, [
         CHANGE_GUIDE,
@@ -1310,23 +1274,7 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
         ...IDLE,
       ]),
       examine: (request, wall) =>
-        examine(
-          {
-            ...request,
-            ...scripted([
-              {
-                wait: async () => {
-                  await heldWait.promise;
-                  return FINISH_IDLE;
-                },
-              },
-              proposing(12, 60),
-              FINISH_IDLE,
-            ]),
-            rest: request.rest,
-          },
-          wall,
-        ),
+        examine({ ...request, ...scripted([proposing(12, 60), FINISH_IDLE]), rest: request.rest }, wall),
     });
     const pair = present(pendingDecision(logOf(held.name)));
     expect(poolOf(logOf(held.name)).frontier).toHaveLength(12);
@@ -1359,9 +1307,7 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     expect(heldSolves).toBeGreaterThan(0);
 
     const stalled = freshSeed("genuine-stall", ["--target", "20", "--practice", "1"]);
-    const waitStall = Promise.withResolvers<void>();
     await harnessBuilder(stalled.flags, {
-      onExamWait: waitStall.resolve,
       host: fastHost,
       seated: builderScript(winning(GRADED_MANY), [
         CHANGE_GUIDE,
@@ -1374,29 +1320,12 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
         examine(
           {
             ...request,
-            ...scripted([
-              {
-                wait: async () => {
-                  await waitStall.promise;
-                  return ["bash", { command: "true" }];
-                },
-              },
-              FINISH_IDLE,
-              proposing(9, 200),
-              FINISH_IDLE,
-              FINISH_IDLE,
-              FINISH_IDLE,
-            ]),
+            ...scripted([proposing(9, 200), FINISH_IDLE, FINISH_IDLE, FINISH_IDLE]),
             rest: request.rest,
           },
           wall,
         ),
     });
-    const told = of(stalled.name, "exam.call").filter(
-      ({ text }) => isString(text) && text.includes("waits until this session ends"),
-    );
-    expect(told.map(({ session, tool }) => [session, tool])).toEqual([["x-1", "bash"]]);
-    expect(said(stalled.name, "compare").join("\n")).not.toContain("waits until this session ends");
     const stalledEvents = logOf(stalled.name);
     expect(pendingDecision(stalledEvents)).toBeNull();
     expect(of(stalled.name, REPORTED)).toHaveLength(0);

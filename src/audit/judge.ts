@@ -95,7 +95,7 @@ function isSupportedImageBytes(bytes: Uint8Array): boolean {
   return (
     head(6) === "GIF87a" ||
     head(6) === "GIF89a" ||
-    (b.length >= 12 && head(4) === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP")
+    (head(4) === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP")
   );
 }
 

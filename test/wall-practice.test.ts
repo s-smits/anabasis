@@ -348,17 +348,17 @@ describe("practice after a comparison", () => {
     expect(picked([...comparedOnce(room, others), promoted])).toEqual(["b1", "b2", "spare"]);
   });
 
-  it("never lets credit above the author's answer hide a loss", () => {
-    const authored = ["b1", "b2"].map((version) =>
-      event("task.feasible", { version, objective: { measure: 0.5, direction: "higher" } }),
-    );
-    const log = comparedOnce({ b1: [0.9, 0.1] });
-    const reported = log.length - 1;
-    expect(picked([...log.slice(0, reported), ...authored, ...log.slice(reported)])).toEqual([
-      "b1",
-      "b2",
-      "spare",
-    ]);
+  it("never lets credit above the author's answer hide a loss, and counts one of exactly the tie's width", () => {
+    const none = { b1: [0, 0], b2: [0, 0] };
+    for (const [measure, log] of [
+      [0.5, comparedOnce({ b1: [0.9, 0.1] })],
+      [0.01, comparedOnce(none, none)],
+    ] as const) {
+      const authored = ["b1", "b2"].map((version) =>
+        event("task.feasible", { version, objective: { measure, direction: "higher" } }),
+      );
+      expect(picked([...log.slice(0, -1), ...authored, ...log.slice(-1)])).toEqual(["b1", "b2", "spare"]);
+    }
   });
 
   it("releases every task written while no candidate waits", () => {

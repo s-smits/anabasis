@@ -330,8 +330,7 @@ const billedIndex = memoByArray((events: readonly LogEvent[]): Map<string, Parts
       add(which, "session", dollars);
     } else {
       const owner = owners.get(which);
-      if (owner?.by !== undefined && (owner.asked || of === "solve"))
-        add(owner.by, owner.asked ? "comparison" : "session", dollars);
+      if (owner?.by !== undefined) add(owner.by, owner.asked ? "comparison" : "session", dollars);
     }
   }
   return map;

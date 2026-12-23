@@ -201,7 +201,6 @@ export function pairsReported(
     return [];
   }
   const started = eventsOf(events, STARTED).find(({ event }) => event.data.session === session)?.event.data;
-  if (sides !== "both" && solves % 2 !== 0) return [];
   const versions = asStrings(data.versions);
   const wrong = wrongPasses(asRecord(asRecord(data.settled)?.passes) ?? {});
   const source = failWrongPasses(events, wrong);
@@ -490,7 +489,9 @@ export function releaseOrder(
   ]);
 }
 
-function creditLost(events: readonly LogEvent[], { session, data }: ComparisonReport): Map<string, number> {
+const FULL_CREDIT = 1;
+
+function creditLost(events: readonly LogEvent[], { session, data }: ComparisonReport): Map<string, boolean> {
   const rule = objectiveRuleIn(data);
   const { bests } = poolOf(events);
   const [rulings, verdicts] = [effectiveRulings(events), verdictsOf(events)];
@@ -504,16 +505,16 @@ function creditLost(events: readonly LogEvent[], { session, data }: ComparisonRe
       !isExcludedRejection(events, solve, rulings),
   );
   const lostBy = (solve: (typeof own)[number]): number => {
-    if (passed(solve) !== true || wrong.has(solve.id)) return 1;
+    if (passed(solve) !== true || wrong.has(solve.id)) return FULL_CREDIT;
     if (rule === undefined) return 0;
     const ceiling = objectiveCeiling(rule, bests.get(solve.under.task));
     return Math.max(0, objectiveScoreDelta(rule, ceiling, objectiveOf(verdicts.get(solve.id)?.checker)));
   };
   return new Map(
-    [...Map.groupBy(own, ({ under }) => under.task)].map(([task, list]) => {
-      const lost = list.reduce((sum, solve) => sum + lostBy(solve), 0) / list.length;
-      return [task, lost < TIE_TOLERANCE ? 0 : lost];
-    }),
+    [...Map.groupBy(own, ({ under }) => under.task)].map(([task, list]) => [
+      task,
+      list.reduce((sum, solve) => sum + lostBy(solve), 0) / list.length >= TIE_TOLERANCE,
+    ]),
   );
 }
 
@@ -525,14 +526,14 @@ export function freshPractice(events: readonly LogEvent[], practice: number): st
     eventsOf(events, "task.proposed", previous?.index ?? -1).map(({ event }) => event.data.version),
   );
   const frontier = poolOf(events).frontier.filter((version) => !earlier.has(version));
-  const lost = last === undefined ? new Map<string, number>() : creditLost(events, last);
-  const saturated = [...lost.values()].every((credit) => credit === 0);
+  const lost = last === undefined ? new Map<string, boolean>() : creditLost(events, last);
+  const saturated = ![...lost.values()].includes(true);
   const families = familiesOf(events);
   const familyOf = (version: string) => {
     const family = families.get(version);
     return hasText(family) ? canonicalFamily(family) : version;
   };
-  const open = new Set(frontier.filter((version) => saturated || lost.get(version) !== 0).map(familyOf));
+  const open = new Set(frontier.filter((version) => saturated || lost.get(version) !== false).map(familyOf));
   return frontier.filter((version) => open.has(familyOf(version)));
 }
 

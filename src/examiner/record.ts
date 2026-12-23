@@ -632,16 +632,13 @@ function supplyHealthLines(
     heldCount += 1;
     if (pool.outcomes.has(v)) spent += 1;
   }
-  const ask = eventsOf(ctx.events, "campaign.move").findLast(({ event }) => event.data.move === "examine");
   return keep([
     current &&
       `${String(pool.held)} held, ${String(heldCount - spent)} without a recorded outcome, ${String(pool.released)} in practice.`,
     current &&
       (ctx.drawing
         ? `${String(ready)} of ${plural(target, "new task")} ready. ${request}`
-        : ask?.event.data.code === "practice"
-          ? "The held tasks can no longer count in a comparison. Review them for practice. Release first the families where sound attempts differed in quality, since those show the Builder which choice mattered. Discard easy repeats unless they test a distinct failure. Then call `finish`."
-          : "Write new tasks. No harness is frozen yet, so they serve practice only."),
+        : "Write new tasks. No harness is frozen yet, so they serve practice only."),
     repeated.length > 0 &&
       `Reference passed every attempt (comparisons): ${repeated.join(", ")}. Check for remaining differences in quality.`,
     highVariance.length > 0 &&

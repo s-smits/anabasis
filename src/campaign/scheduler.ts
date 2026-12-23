@@ -546,14 +546,9 @@ export function practiceDue(
   }
   const releases = releasedSince(events, since, sets.released);
   const count = releases.length;
-  let nonFrontier = 0;
-  if (count !== 0) {
-    const [heldAtSince, frontierAtSince] = [
-      new Set(taskSets(events, since).held),
-      new Set(poolOf(events, since).frontier),
-    ];
-    nonFrontier = releases.filter((v) => heldAtSince.has(v) && !frontierAtSince.has(v)).length;
-  }
+  const heldBefore = taskSets(events, since).held;
+  const frontierBefore = poolOf(events, since).frontier;
+  const nonFrontier = releases.filter((v) => heldBefore.includes(v) && !frontierBefore.includes(v)).length;
   const { frontier } = poolOf(events);
   const reserve = target === undefined ? comparisonFloor(level) : poweredFloor(level, target);
   const allowance =

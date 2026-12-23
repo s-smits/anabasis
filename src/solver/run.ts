@@ -19,7 +19,7 @@ import {
 import type { Task, Verifier } from "../kernel/verify.ts";
 import { clockText } from "../meta/text.ts";
 import { lstatSync } from "../meta/filesystem.ts";
-import { asRecord, asStrings, isString, type JsonValue, keyIfDefined, numberOf } from "../meta/json-shape.ts";
+import { asRecord, asStrings, type JsonValue, keyIfDefined, numberOf } from "../meta/json-shape.ts";
 import { availableParallelism, loadavg } from "../meta/os.ts";
 import { errorMessage } from "../meta/process.ts";
 import { join } from "../meta/path.ts";
@@ -135,7 +135,7 @@ function consecutiveBareWaits(log: string): number {
     if (
       kind === "campaign.ended" ||
       kind === "exam.drafted" ||
-      (kind === "comparison.reported" && isString(data.session)) ||
+      kind === "comparison.reported" ||
       (kind === "referee.draft" && data.verdict !== "skipped") ||
       (kind === "solve.finished" && asRecord(data.ending)?.outcome !== "non-result") ||
       numberOf(data.billed) > 0 ||

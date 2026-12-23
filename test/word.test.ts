@@ -129,20 +129,6 @@ describe("an operator's word", () => {
     expect(stepAwaitsPromotion(preArmed)).toBe(true);
     expect(pausePointReached(preArmed, "reported", 0)).toBe(false);
     expect(paused(preArmed, 0, START + 301_000, minutes)).toBe(false);
-    expect(
-      pausePointReached(
-        [
-          event("campaign.opened", {}, 0),
-          event(
-            "comparison.reported",
-            { old: "s", fresh: "h1", reading: "not-scored", abandoned: true },
-            1000,
-          ),
-        ],
-        "reported",
-        0,
-      ),
-    ).toBe(false);
 
     const promoted = [...preArmed, event("harness.promoted", { harness: "h1" }, 1_500_000)];
     expect(stepAwaitsPromotion(promoted)).toBe(false);

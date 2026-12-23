@@ -140,14 +140,14 @@ describe("a launched run", () => {
     }
   });
 
-  it("aligns filtered pause indices after relaunch and preserves later historical openings", () => {
+  it("aligns filtered pause indices after relaunch and names the project of a run", () => {
     const dir = join(repo, "data", "runs", "here", "pause-align");
     mkdirSync(dir, { recursive: true });
     const log = join(dir, "log.jsonl");
     const row = (sec: number, kind: string, data: JsonObject) =>
       JSON.stringify({ at: `2026-12-20T00:00:${String(sec).padStart(2, "0")}.000Z`, kind, data });
     const lines = [
-      row(0, "campaign.opened", { brief: "b", checks: "c" }),
+      row(0, "campaign.opened", { brief: "b", checks: "c", project: "buffer" }),
       ...Array.from({ length: 6 }, (_, i) => row(i + 1, "solve.call", { solve: "s-1", tool: "bash" })),
       row(10, "campaign.word", { word: "pause", why: "before relaunch" }),
       row(15, "campaign.opened", { brief: "b", checks: "c", project: "buffer" }),

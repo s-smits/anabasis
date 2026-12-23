@@ -5,7 +5,6 @@ import type { Limits } from "../kernel/solves.ts";
 import { codeObjective, hasJudge, type Objective } from "../kernel/contract.ts";
 import {
   CALL_KINDS,
-  eachEvent,
   type EventKind,
   eventsOf,
   type LogEvent,
@@ -26,7 +25,6 @@ import {
   isString,
   type JsonObject,
   keyIfDefined,
-  keyIfNotNull,
   textOf,
 } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
@@ -136,27 +134,13 @@ export function stagedExamOf(log: string, events = read(log, (kind) => kind !== 
 }
 
 export function recordedSetting(events: readonly LogEvent[]): Recorded | null {
-  const { solver, minutes, turns, modelTurns, target, solves } =
-    eventsOf(events, SETTING).at(-1)?.event.data ?? {};
-  const by = asRecord(solver);
-  if (isNumber(turns) && turns !== LIMITS.turns)
-    throw new Error(
-      `the campaign's setting was recorded with ${String(turns)} prompts a solve, and this source gives every solve ${String(LIMITS.turns)}: no tally on record speaks for it. Run it from the commit it was recorded at`,
-    );
-  if (!isNumber(minutes) || !isNumber(target) || (modelTurns !== null && !isNumber(modelTurns))) return null;
-  const parsedSolver =
-    isString(by?.model) && isString(by.effort) && (by.window === undefined || isNumber(by.window))
-      ? { model: by.model, effort: by.effort, ...keyIfNotNull("window", asNumber(by.window)) }
-      : null;
-  if (solver !== null && parsedSolver === null) return null;
-  const lastSolves = eventsOf(events, "comparison.started").at(-1)?.event.data.solves;
-  return {
-    solver: parsedSolver,
-    minutes,
-    modelTurns,
-    target,
-    solves: isNumber(solves) ? solves : isNumber(lastSolves) ? lastSolves : SIZE.solves,
-  };
+  const data = eventsOf(events, SETTING).at(-1)?.event.data;
+  if (data === undefined) return null;
+  const { solver, minutes, modelTurns, target, solves } = parseJsonAs<
+    Omit<Recorded, "solves"> & Partial<Recorded>
+  >(data);
+  const lastSolves = asNumber(eventsOf(events, "comparison.started").at(-1)?.event.data.solves);
+  return { solver, minutes, modelTurns, target, solves: solves ?? lastSolves ?? SIZE.solves };
 }
 
 export const inFlight = (log: string): number => FLYING.get(log) ?? 0;
@@ -213,19 +197,6 @@ export function openingOf(events: readonly LogEvent[], upTo = events.length): Op
       TERMS.flatMap((term) => (isString(terms?.[term]) ? [[term, terms[term]]] : [])),
     ),
   };
-}
-
-export function readOpeningProject(path: string): string | null {
-  let found: string | null = null;
-  eachEvent(
-    path,
-    (event) => {
-      found = asString(event.data.project);
-      if (found !== null) return false;
-    },
-    (k) => k !== "campaign.opened",
-  );
-  return found;
 }
 
 export const judgedModeOf = (objective: Objective | undefined): true | "tie-break" | undefined =>
@@ -285,8 +256,6 @@ export const pauseCountOf = (
   upTo = events.length,
 ): number =>
   eventsOf(events, kinds, upTo).filter(({ index, event: { kind, data } }) => {
-    if (kind === "comparison.reported")
-      return data.abandoned !== true && (isString(data.session) || isString(data.comparison));
     if (kind !== "campaign.move") return true;
     return (
       data.move === "compare" &&

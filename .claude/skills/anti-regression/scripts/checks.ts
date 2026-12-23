@@ -2,7 +2,7 @@ import { campaignName, canonicalPath, type Found, isInsideRoot } from "#skills/m
 import { formatTally, MISSING } from "#skills/main/cli.ts";
 import { runFromEvents, totalActiveHours } from "#skills/main/runs.ts";
 import { summed } from "#skills/main/stats.ts";
-import { isAblationPaused, readOpeningProject } from "#src/campaign/opening.ts";
+import { isAblationPaused } from "#src/campaign/opening.ts";
 import { eventsOf, LOG_FILE, read, readFirstOfKind } from "#src/kernel/log.ts";
 import { endingOf } from "#src/kernel/reports.ts";
 import { existsSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
@@ -463,7 +463,7 @@ function validateBufferCanary(name: string, path: string, headSha: string) {
 
 function openingProjectOf(path: string): string | null {
   try {
-    return readOpeningProject(path);
+    return asString(readFirstOfKind(path, "campaign.opened")?.data.project);
   } catch {
     return null;
   }

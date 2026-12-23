@@ -15,7 +15,7 @@ import {
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { errorMessage } from "#src/meta/process.ts";
-import { basename, dirname, join, relative, resolve } from "#src/meta/path.ts";
+import { dirname, join, relative, resolve } from "#src/meta/path.ts";
 import { compareCodeUnits } from "#src/meta/digest.ts";
 import { byFrequency } from "#src/meta/text.ts";
 import { treeFindings } from "#tools/oxlint/tree-findings.ts";
@@ -23,14 +23,7 @@ import { isTestPath } from "#tools/oxlint/tree-ast.ts";
 import { within } from "#tools/runtime/gate.ts";
 import { type EnteredFiles, type EnteredMap, joinEntered, runMarked, testsOf } from "./entered.ts";
 import { orphanBlocks } from "./reverse.ts";
-import {
-  changedLines,
-  functionsOf,
-  indexSuites,
-  type NamedFunction,
-  productionSpawners,
-  timingsOf,
-} from "./shared.ts";
+import { changedLines, functionsOf, indexSuites, type NamedFunction, productionSpawners } from "./shared.ts";
 
 type ReachBucket = "entered" | "answered" | "unentered";
 interface FunctionReach {
@@ -358,8 +351,6 @@ export function alignmentScope(rawRoot: string) {
 export const suitesOf = (paths: readonly string[]): Record<string, readonly string[]> =>
   Object.fromEntries(paths.map((path) => [path.replaceAll(/^test\/|\.test\.ts$/gu, ""), [path]]));
 
-const QUICK_MS = 5000;
-
 export function suiteSelector(root: string, files = alignmentScope(root).files) {
   const tree = realpathSync(root);
   const suites = discoverSuites(tree, readConfig(tree, null).suites);
@@ -372,15 +363,8 @@ export function suiteSelector(root: string, files = alignmentScope(root).files) 
       if (known !== undefined) suiteMap.set(dep, [...new Set([...known, ...named])]);
     }
   }
-  const ordered = (file: string) => reach.orderedFor(file, suiteMap.get(file));
-  const suitesFor = (file: string) => suitesOf(ordered(file));
-  const timings = timingsOf(tree);
-  const quickFor = (file: string) => {
-    const own = basename(file, ".ts");
-    const quick = (suite: string) => (timings.get(suite) ?? 0) <= QUICK_MS;
-    return suitesOf(ordered(file).filter((suite) => quick(suite) || basename(suite, ".test.ts") === own));
-  };
-  return { suitesFor, quickFor, suiteMap };
+  const suitesFor = (file: string) => suitesOf(reach.orderedFor(file, suiteMap.get(file)));
+  return { suitesFor, suiteMap };
 }
 
 function planReach(

@@ -11,7 +11,6 @@ src/campaign/round.ts	> -> >=	index > promotedAt &&	equivalent	A report and a pr
 src/campaign/admission.ts	> -> >=	.flatMap(({ index, event }) => (index > back && event.data.ended !== "stopped" ? [event] : []))	equivalent	A session's end and a turn are different events, so they never share a position in the log.
 src/tools/answer.ts	1 -> 2	DELIVERABLES.bytes + 1,	equivalent	One byte past the limit already shows that a file is too large; reading two changes nothing.
 src/tools/answer.ts	2 -> 3	out = (out + chunk).slice(0, BEFORE_SUBMIT.bytes * 2);	unit-only	It only bounds the memory of a hook that prints without end; far less of it is shown.
-src/tools/answer.ts	1 -> 2	Type.Array(Type.String({ minLength: 1 }), {	unit-only	Whether a note of one character is accepted decides nothing.
 src/kernel/acceptance.ts	4 -> 5	const probed = await pooled(singleFileOmissions(witness, true), 4, async (probe) => ({	unit-only	How many probes run at once changes how long acceptance takes, not what it finds.
 src/builder/session.ts	true -> false	network: true,	equivalent	The preview describes the tools and never runs one, so nothing reads this flag.
 src/sandbox/policy.ts	1000 -> 2000	const until = performance.now() + 1000;	unit-only	It bounds how long the search for processes may take; the exact second decides nothing.

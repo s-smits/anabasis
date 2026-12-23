@@ -202,7 +202,7 @@ describe.concurrent("python", () => {
     const [dry, yes, unread] = await Promise.all([
       made.run([], { env: pin, fleet }),
       made.run(["--yes"], { env: pin, fleet }),
-      made.run(["--yes"], { env: pin, fleet: { active: "no json" } }),
+      fixture().run(["--yes"], { env: pin, fleet: { active: "no json" } }),
     ]);
     expect(dry.out).toContain("refused: 1 live: live-one");
     expect(yes.out).toContain("refused: 1 live: live-one");

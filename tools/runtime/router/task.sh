@@ -92,6 +92,13 @@ if [[ "$where" == host ]]; then
   # Bubblewrap is often in /usr/local/bin.
   export PATH="$PATH:$HOME/.bun/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
 
+  # Tests write and sync many small files, which took a slow disk 58 seconds for what memory did in 7.
+  # A container's own /dev/shm is far smaller, so there they stay on the disk.
+  # A Mac has no such folder, and a failing `df` would end this script.
+  shm_kb=0
+  [[ ! -d /dev/shm ]] || shm_kb="$(df -Pk /dev/shm | awk 'NR == 2 { print $4 }')"
+  [[ "$shm_kb" -lt 4194304 ]] || export TMPDIR=/dev/shm
+
   # The test wrapper counts every core as equal, and half of an M1's are efficiency cores: at eight
   # it started six workers, whose e2e child processes held the load at twice the cores and ran tests
   # past their timeouts. On Apple silicon the workers are the performance cores, unless the task

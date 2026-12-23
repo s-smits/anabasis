@@ -380,7 +380,7 @@ async function runRemoteBatch<J extends FleetJob>(req: {
       console.error(`${worker.name}: ${line}`);
     }
     const fault = rest.filter((line) => line.trim() !== "").slice(-FAULT_LINES);
-    if (!sawDone) for (const line of fault) console.error(`${worker.name}: ${line}`);
+    if (!sawDone || completed.size === 0) for (const line of fault) console.error(`${worker.name}: ${line}`);
     if (streamState.protocolError === true || (sawDone && !countsOk)) {
       return { completed: new Set<string>(), baselineFailed: new Set<string>(), ok: false };
     }

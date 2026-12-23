@@ -38,7 +38,7 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, keyIfDefined } from "../meta/json-shape.ts";
 import { pooled } from "../meta/subprocess.ts";
 import { asError, errorMessage } from "../meta/process.ts";
-import { nonblankLines, plural, pushTo, shortList } from "../meta/text.ts";
+import { hasText, nonblankLines, plural, pushTo, shortList } from "../meta/text.ts";
 import { shellQuote, toolCliDir, toolTreeEnv } from "../sandbox/isolation.ts";
 import {
   formatKeys,
@@ -722,12 +722,12 @@ async function checkEnvScript(
   } catch (error) {
     return `${label} failed while sourced: ${errorMessage(error)}.`;
   }
-  const match = ENV_CHECK_RE.exec(output);
-  if (match === null) return `${label} exited early when sourced, which silences subsequent shell commands.`;
-  const code = Number(match[1]);
-  if (code === 0) return null;
-  const before = output.slice(0, match.index).trim().split("\n").at(-1) ?? "";
-  return `${label} returned status ${String(code)} when sourced${before === "" ? "" : `: ${before}`}.`;
+  const [said = "", status] = output.split(ENV_CHECK_RE);
+  if (status === undefined)
+    return `${label} exited early when sourced, which silences subsequent shell commands.`;
+  if (status === "0") return null;
+  const last = said.trim().split("\n").at(-1);
+  return `${label} returned status ${status} when sourced${hasText(last) ? `: ${last}` : ""}.`;
 }
 
 export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool {

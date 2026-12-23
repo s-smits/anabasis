@@ -213,16 +213,15 @@ export function showPlainWork(
   home: string,
   log: string,
   { tasks }: NonNullable<ReturnType<typeof plainWork>>,
-  workspace: boolean,
 ): void {
   const into = join(home, PLAIN_ANSWERS);
   rmSync(into, { recursive: true, force: true });
   for (const { taskId, tries } of tasks) {
-    for (const [nth, { answer = null, files = [] }] of tries.entries())
+    for (const [nth, { files = [] }] of tries.entries())
       writeSlot(
         join(into, taskId, String(nth + 1)),
-        { answer, files: readAnswerFiles(log, files) },
-        workspace,
+        { answer: null, files: readAnswerFiles(log, files) },
+        true,
       );
     const scores = tries.map(({ kind, checker }) => ({
       valid: kind === "pass",

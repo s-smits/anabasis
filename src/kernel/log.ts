@@ -93,7 +93,6 @@ export interface LogEvent {
 type KindFilter = ReadonlySet<EventKind> | ((kind: EventKind) => boolean);
 type SkipFn = (kind: EventKind) => boolean;
 type ParseOpts = readonly [path: string, skip: SkipFn | null, compact: boolean, seek: boolean];
-type Slice = readonly [number, number];
 type Cursor = readonly [boolean, number, number];
 type IndexedEvent = { readonly index: number; readonly event: LogEvent };
 type TailEntry = {
@@ -110,29 +109,16 @@ type TailEntry = {
   readonly events: LogEvent[];
 };
 
-const [NL, QUOTE, BS, COMMA, LBRK, RBRK, LBRC, RBRC, CHUNK] = [
-  0x0a, 0x22, 0x5c, 0x2c, 0x5b, 0x5d, 0x7b, 0x7d, 1_048_576,
-];
-const PRIM_BYTE = new Uint8Array(256);
-const DELIM_BYTE = new Uint8Array(256);
-for (const b of [0x2d, 0x66, 0x6e, 0x74, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39])
-  PRIM_BYTE[b] = 1;
-for (const b of [COMMA, RBRC, RBRK]) DELIM_BYTE[b] = 1;
-const [AT_END, FP_BYTES, HEAD_LIMIT, REVAL_BYTES, MAX_CACHE, MAX_FULL_CACHE] = [
+const [NL, QUOTE, CHUNK] = [0x0a, 0x22, 1_048_576];
+const [AT_END, FP_BYTES, LAZY_KEY, REVAL_BYTES, MAX_CACHE, MAX_FULL_CACHE] = [
   31,
   64,
-  4096,
+  2048,
   65_536,
   2,
   16 * 1024 * 1024,
 ];
-const [KIND_B, TASK_B, PUB_B, HID_B, ANS_B] = [
-  Buffer.from(`","kind":"`, "utf8"),
-  Buffer.from(`"task":{`, "utf8"),
-  Buffer.from(`,"publicInput":`, "utf8"),
-  Buffer.from(`,"hidden":`, "utf8"),
-  Buffer.from(`,"answer":`, "utf8"),
-];
+const KIND_B = Buffer.from(`","kind":"`, "utf8");
 const KINDS: ReadonlySet<string> = new Set(EVENT_KINDS);
 export const REFERENCE_KINDS: readonly EventKind[] = ["harness.promoted", "harness.reverted"];
 export const CALL_KINDS: ReadonlySet<EventKind> = new Set(EVENT_KINDS.filter((k) => k.endsWith(".call")));
@@ -200,34 +186,6 @@ const matchesSlice = (fd: number, pos: number, expected: Buffer): boolean =>
     readSync(fd, CHECK_BUF, 0, expected.length, pos) === expected.length &&
     CHECK_BUF.compare(expected, 0, expected.length, 0, expected.length) === 0);
 
-function skipVal(buf: Buffer, pos: number, end: number): number {
-  const c0 = buf[pos];
-  if (c0 === undefined) return -1;
-  if (c0 !== LBRC && c0 !== LBRK && c0 !== QUOTE) {
-    if (PRIM_BYTE[c0] === 0) return -1;
-    let i = pos + 1;
-    while (i < end && DELIM_BYTE[buf[i] ?? 0] === 0) i += 1;
-    return i;
-  }
-  let [depth, i] = c0 === QUOTE ? [0, pos] : [1, pos + 1];
-  while (i < end) {
-    const c = buf[i++];
-    if (c === QUOTE) {
-      for (;;) {
-        const q = buf.indexOf(QUOTE, i);
-        if (q === -1 || q >= end) return -1;
-        let bs = q - 1;
-        while (bs >= i && buf[bs] === BS) bs -= 1;
-        i = q + 1;
-        if (((q - 1 - bs) & 1) === 0) break;
-      }
-      if (depth === 0) return i;
-    } else if (c === LBRC || c === LBRK) depth += 1;
-    else if ((c === RBRC || c === RBRK) && --depth === 0) return i;
-  }
-  return -1;
-}
-
 function computePublicTaskKey(data: JsonObject): string | null {
   const task = asRecord(data.task);
   const taskId = asString(task?.taskId) ?? asString(data.taskId);
@@ -259,30 +217,6 @@ export function publicTaskKey(event: LogEvent, version: string): string {
   if (key === null) return version;
   PUBLIC_TASK_KEYS.set(event, key);
   return key;
-}
-
-function spliceCompact(buf: Buffer, [s, e]: Slice, kind: EventKind | null, seek: boolean): string | null {
-  if (e - s <= 2048) return null;
-  const isTask = kind === "task.proposed";
-  if ((isTask && !seek) || (!isTask && kind !== "verdict" && kind !== "task.feasible")) return null;
-  const [needle, limit] = isTask ? [PUB_B, HEAD_LIMIT] : [ANS_B, 1024];
-  const idx = buf.indexOf(needle, s);
-  if (idx === -1 || idx >= Math.min(e, s + limit)) return null;
-  if (isTask) {
-    const task = buf.indexOf(TASK_B, s);
-    if (task === -1 || task >= idx) return null;
-  }
-  let after = skipVal(buf, idx + needle.length, e);
-  if (
-    isTask &&
-    after > 0 &&
-    after + HID_B.length < e &&
-    buf.compare(HID_B, 0, HID_B.length, after, after + HID_B.length) === 0
-  )
-    after = skipVal(buf, after + HID_B.length, e);
-  return after > 0 && after < e && (buf[after] === COMMA || buf[after] === RBRC)
-    ? `${buf.toString("utf8", s, idx)}${buf.toString("utf8", after, e)}`
-    : null;
 }
 
 function stripCompactEvent(event: LogEvent): LogEvent {
@@ -322,17 +256,13 @@ function stripCompactEvent(event: LogEvent): LogEvent {
 function parseLine(
   opts: ParseOpts,
   buf: Buffer,
-  slice: Slice,
-  loc: readonly [lineNo: number, fileOffset: number],
+  [from, end]: readonly [number, number],
+  [lineNo, fileOffset]: readonly [number, number],
 ): LogEvent | null {
   const [path, skip, compact, seek] = opts;
-  const [from, end] = slice;
-  const [lineNo, fileOffset] = loc;
   const kind = kindAt(buf, from, end);
   if (kind !== null && skip?.(kind) === true) return null;
-  const spliced = compact ? spliceCompact(buf, slice, kind, seek) : null;
-  const splicedRaw = spliced === null ? undefined : parsed(spliced);
-  const raw = asRecord(splicedRaw ?? parsed(buf.toString("utf8", from, end)));
+  const raw = asRecord(parsed(buf.toString("utf8", from, end)));
   const data = asRecord(raw?.data);
   if (raw === null || !isString(raw.at) || !isKind(raw.kind) || data === null) {
     throw new Error(`${path}:${String(lineNo)} is not a log event`);
@@ -341,7 +271,7 @@ function parseLine(
   const base: LogEvent = { at: raw.at, kind: raw.kind, data };
   const event = compact ? stripCompactEvent(base) : base;
   if (compact && base.kind === "task.proposed") {
-    if (splicedRaw !== undefined) COMPACT_PUBLIC_SPAN.set(event, [path, fileOffset, end - from]);
+    if (seek && end - from > LAZY_KEY) COMPACT_PUBLIC_SPAN.set(event, [path, fileOffset, end - from]);
     else {
       const key = computePublicTaskKey(base.data);
       if (key !== null) PUBLIC_TASK_KEYS.set(event, key);

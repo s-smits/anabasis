@@ -377,7 +377,6 @@ export function unfinished(events: readonly LogEvent[], upTo = events.length, mi
     from = Math.min(from, first.index);
     return [{ of, id, ended, open: new Map<JsonValue | undefined, Unfinished>() }];
   });
-  if (active.length === 0) return [];
   for (const { at, kind, data } of events.slice(from, upTo + 1)) {
     const info = TRACE_KINDS.get(kind);
     for (const { of, id, ended, open } of active) {
@@ -387,7 +386,7 @@ export function unfinished(events: readonly LogEvent[], upTo = events.length, mi
       const found = open.get(which);
       if (found === undefined) continue;
       found.last = at;
-      if (info === undefined || info[0] !== of || info[1] === "call") continue;
+      if (info?.[0] !== of) continue;
       if (info[1] === "turn") {
         found.turns += 1;
         found.dollars += costOf(data.usage) ?? 0;

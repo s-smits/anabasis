@@ -475,7 +475,7 @@ function askedJobs(
   const ids = only === null ? undefined : new Set(linesOf(only).map((id) => id.replace(/^(?:\.\/)+/u, "")));
   return files.flatMap((file) => {
     const selected = changedIds === null ? ids : changedIds(file);
-    if (selected?.size === 0) return [];
+    if (selected?.size === 0 || mutantIds(root, file).size === 0) return [];
     const suites = suitesFor(file);
     if (Object.keys(suites).length === 0) return args.die(`no suites for ${file}`);
     return [

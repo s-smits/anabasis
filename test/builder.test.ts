@@ -32,7 +32,7 @@ import { MODE_PROMPTS } from "../src/builder/prompt.ts";
 import { type Bench, listedPractice, PRACTICE_WAIT_SECONDS, practiceLeft } from "../src/builder/tools.ts";
 import { formatKeys, readHarnessFiles } from "../src/harness/files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
-import { append, type EventKind, read } from "../src/kernel/log.ts";
+import { append, type EventKind, read, readCompact } from "../src/kernel/log.ts";
 import { DELIVERABLES, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import { traceOf } from "../src/kernel/trace.ts";
 import { latestBuilt, practiceRecords } from "../src/kernel/reports.ts";
@@ -61,7 +61,7 @@ import { runtimeProcess } from "../src/meta/process.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { withFirstTurnCompaction } from "./helpers/examiner-seat.ts";
 import type { AuditFinding } from "../src/audit/auditor.ts";
-import { publicResource, text, tool } from "../src/tools/answer.ts";
+import { BEFORE_SUBMIT, publicResource, text, tool } from "../src/tools/answer.ts";
 import { openHarness } from "../src/harness/programs.ts";
 import { writeStarter } from "../src/harness/starter.ts";
 import { CLOSED, osIsolationSupport } from "./helpers/wall.ts";
@@ -3102,7 +3102,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       .filter(({ tool: name }) => name === "check_harness")
       .map((row) => row.text);
     for (const needle of [
-      "Hooks: before_submit (1/1 nudged in practice).\n",
+      "Hooks: before_submit paused 1/1 solves in practice (pauses 1, followed directly by another submit 0).\n",
       "Practice use: run 1/1 (1 failed call, 1 multi-cmd failed call). Help-only: hello 1/1.\n",
     ]) {
       expect(practisedCheck).toContain(needle);
@@ -3877,15 +3877,11 @@ describe("harness file checks and practice task mentions", () => {
     expect(lateErr.of(BUILD_CALL)[1]).toMatchObject({ tool: "practice", isError: true });
     expect(lateErr.sent.at(-1)).toContain("Practice begun earlier failed: t-1 is no longer a practice task");
 
-    const queuedGate = Promise.withResolvers<void>();
     let queuedSolves = 0;
     const skippedAfterFinish = await setup([
       call("practice", { tasks: ["t-1"] }),
       call("practice", { tasks: ["t-2"] }),
-      () => {
-        setTimeout(() => queuedGate.resolve(), 30);
-        return finish;
-      },
+      finish,
     ]);
     await session(
       {
@@ -3893,7 +3889,8 @@ describe("harness file checks and practice task mentions", () => {
         practiceWaitSeconds: 0.02,
         practise: async (task, dir, digest, signal) => {
           queuedSolves += 1;
-          await queuedGate.promise;
+          while (skippedAfterFinish.of(BUILD_CALL).every((made) => made.tool !== "finish"))
+            await Bun.sleep(1);
           return await skippedAfterFinish.request.practise(task, dir, digest, signal);
         },
       },
@@ -3990,6 +3987,10 @@ describe("harness file checks and practice task mentions", () => {
         writeFileSync(join(binDir, name), "#!/bin/sh\necho ok\n");
         chmodSync(join(binDir, name), 0o755);
       }
+      const hooks = join(compStates, "cand-h", TOOL_TREE_DIR, "hooks");
+      mkdirSync(hooks);
+      writeFileSync(join(hooks, "before_submit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      const paused = `${BEFORE_SUBMIT.nudgePrefix} (check 1 of 2):\nnot plain numbers`;
       const compLog = [
         ...condEvents,
         {
@@ -4012,6 +4013,16 @@ describe("harness file checks and practice task mentions", () => {
           kind: "solve.call" as const,
           data: { solve: "c-1", tool: "bash", args: { command: "extra-est --help" }, isError: false },
         },
+        ...[
+          { tool: "submit", args: {}, text: paused },
+          { tool: "submit", args: {}, text: paused },
+          { tool: "bash", args: { command: "cat out.csv" }, text: "Y" },
+          { tool: "submit", args: {}, text: "Submitted." },
+        ].map((made) => ({
+          at,
+          kind: "solve.call" as const,
+          data: { solve: "c-1", isError: false, ...made },
+        })),
         { at, kind: "solve.finished" as const, data: { solve: "c-1", ending: { outcome: "pass" } } },
         {
           at,
@@ -4030,9 +4041,14 @@ describe("harness file checks and practice task mentions", () => {
         },
       ];
       const expectedLine =
-        "Programs run: pyrun 1/1 (1 multi-cmd failed call). Help-only: extra-est 1/1. No direct call observed: did-est 0/1.";
-      const usageOf = (log: typeof compLog, id: string, fresh: string) =>
-        comparisonProgramUsageMap(log, [{ id, fresh }], compStates).get(id) ?? null;
+        "Programs run: pyrun 1/1 (1 multi-cmd failed call). Help-only: extra-est 1/1. No direct call observed: did-est 0/1. Hooks: before_submit paused 1/1 solves (pauses 2, followed directly by another submit 1).";
+      const usageOf = (rows: typeof compLog, id: string, fresh: string) => {
+        const path = join(compStates, "log.jsonl");
+        writeFileSync(path, rows.map((row) => `${JSON.stringify(row)}\n`).join(""));
+        return (
+          comparisonProgramUsageMap(readCompact(path), [{ id, fresh }], compStates, path).get(id) ?? null
+        );
+      };
       expect(usageOf(compLog, "g-1", "cand-h")).toBe(expectedLine);
       expect(usageOf(compLog, "g-2", "cand-h")).toBeNull();
       expect(usageOf(compLog, "g-1", "no-tools-h")).toBeNull();
@@ -4044,7 +4060,9 @@ describe("harness file checks and practice task mentions", () => {
                 ...event,
                 data: { ...event.data, args: { command: "pyrun secret_x.py && python3 hidden.py" } },
               }
-            : event,
+            : "text" in event.data && event.data.text === paused
+              ? { ...event, data: { ...event.data, text: `${BEFORE_SUBMIT.nudgePrefix}: secret-value` } }
+              : event,
       );
       expect(usageOf(perturbed, "g-1", "cand-h")).toBe(expectedLine);
     } finally {

@@ -481,12 +481,13 @@ export function comparisonProgramUsageMap(
   events: readonly LogEvent[],
   steps: readonly { readonly id: string; readonly fresh: string }[],
   states: string,
-  log?: string,
+  log: string,
 ): Map<string, string> {
   const targets = steps.flatMap(({ id, fresh }) => {
     const tree = join(states, fresh, TOOL_TREE_DIR);
-    const programs = existsSync(tree) ? installedPrograms(tree) : [];
-    return programs.length === 0 ? [] : [{ id, fresh, programs }];
+    if (!existsSync(tree)) return [];
+    const [programs, hook] = [installedPrograms(tree), beforeSubmitHook(tree)];
+    return programs.length === 0 && hook === null ? [] : [{ id, fresh, programs, hook }];
   });
   if (targets.length === 0) return new Map();
   const wantedByStep = new Map(targets.map(({ id, fresh }) => [id, fresh] as const));
@@ -505,11 +506,13 @@ export function comparisonProgramUsageMap(
       allSolves.push(solve.id);
     }
   }
-  const calls = log === undefined ? solveCalls(events, allSolves) : readSolveCalls(log, allSolves);
+  const calls = readSolveCalls(log, allSolves);
   return new Map(
-    targets.flatMap(({ id, programs }) => {
-      const line = programUsageLine(calls, solvesByStep.get(id) ?? [], programs, "Programs run");
-      return line === null ? [] : [[id, line] as const];
+    targets.flatMap(({ id, programs, hook }) => {
+      const solves = solvesByStep.get(id) ?? [];
+      if (solves.length === 0) return [];
+      const usage = programUsageLine(calls, solves, programs, "Programs run");
+      return [[id, [usage, ...hookLine(calls, solves, hook, "")].filter(Boolean).join(" ")] as const];
     }),
   );
 }
@@ -518,15 +521,22 @@ function hookLine(
   calls: ReadonlyMap<string, readonly Call[]>,
   solves: readonly string[],
   hook: string | null,
+  where = " in practice",
 ): string[] {
   if (hook === null) return [];
   if (solves.length === 0) return ["Hooks: before_submit (no practice on this version)."];
-  const nudged = solves.filter((id) =>
-    (calls.get(id) ?? []).some(
-      (call) => call.tool === "submit" && call.text.startsWith(BEFORE_SUBMIT.nudgePrefix),
-    ),
-  ).length;
-  return [`Hooks: before_submit (${String(nudged)}/${String(solves.length)} nudged in practice).`];
+  const paused = solves.flatMap((id) => {
+    const made = calls.get(id) ?? [];
+    const next = made.flatMap((call, i) =>
+      call.tool === "submit" && call.text.startsWith(BEFORE_SUBMIT.nudgePrefix) ? [made[i + 1]?.tool] : [],
+    );
+    return next.length === 0 ? [] : [next];
+  });
+  const next = paused.flat();
+  const again = next.filter((name) => name === "submit").length;
+  return [
+    `Hooks: before_submit paused ${String(paused.length)}/${String(solves.length)} solves${where} (pauses ${String(next.length)}, followed directly by another submit ${String(again)}).`,
+  ];
 }
 
 function checkSummary(

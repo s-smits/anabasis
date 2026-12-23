@@ -648,7 +648,7 @@ function supplyHealthLines(
       (ctx.drawing
         ? `${String(ready)} of ${plural(target, "new task")} ready. ${request}`
         : ask?.event.data.code === "practice"
-          ? "Review existing tasks for practice. Discard easy repeats unless they test a distinct failure. Release useful families, then call `finish`."
+          ? "Review existing tasks for practice. Release first the families where sound attempts differed in quality, since those show the Builder which choice mattered. Discard easy repeats unless they test a distinct failure. Then call `finish`."
           : "Write new tasks. Only tasks written after freeze can count in the next comparison."),
     repeated.length > 0 &&
       `Reference passed every attempt (comparisons): ${repeated.join(", ")}. Check for remaining differences in quality.`,

@@ -370,6 +370,9 @@ it("adds nothing", () => { note("nothing"); expect(last).toBe(6); });
       "=== -> !==",
       "1 -> 2",
     ]);
+    expect(
+      namesOf("const f = Buffer.alloc(1 << 20);", "const g = [String(3), () => 2];").map(labelOf),
+    ).toEqual(["2 -> 3"]);
     const [above, other, two] = ["    return x > 1;", "    return x > 2;", "    if (x > 1) x += 1;"];
     const [a, b] = namesOf(...run("A", above), ...run("B", above)).filter((id) => id.includes("> -> >="));
     expect(namesOf("", "const n = 4;", ...run("A", above))).toContain(a ?? "");

@@ -59,10 +59,10 @@ import { pathsUnder, treeStamp } from "../meta/digest.ts";
 import {
   bashSyntaxFault,
   formatForeignFiles,
+  hasSetup,
   materializeToolchain,
   setupFault,
   solverToolsIdentity,
-  toolTreeSetup,
 } from "../harness/setup.ts";
 import { writeStarter } from "../harness/starter.ts";
 import { installToolCli, selectedCodingTools, text, tool } from "../tools/answer.ts";
@@ -320,7 +320,6 @@ export async function resolveSolverTools(
   readonly toolBuild: { readonly dir: string; readonly outputDigest: string } | undefined;
 }> {
   const toolTree = join(harness.dir, TOOL_TREE_DIR);
-  if (toolTreeSetup(toolTree) === null) return { solverTools: harness.digest, toolBuild: undefined };
   const built = await materializeToolchain(toolTree, options);
   return {
     solverTools: solverToolsIdentity(harness.digest, built),
@@ -332,7 +331,7 @@ export async function resolveSolverTools(
 }
 
 const buildToolchain = (bench: Freezing, toolTree: string | null, signal?: AbortSignal) =>
-  toolTree !== null && toolTreeSetup(toolTree) !== null && bench.request.repoRoot !== undefined
+  hasSetup(toolTree) && bench.request.repoRoot !== undefined
     ? materializeToolchain(toolTree, {
         repoRoot: bench.request.repoRoot,
         otherTrees: bench.request.otherTrees,

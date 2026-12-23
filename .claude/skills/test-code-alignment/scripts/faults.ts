@@ -62,7 +62,9 @@ const holdsValue = (node: ts.Node) =>
   ts.isAsExpression(node) ||
   ts.isSatisfiesExpression(node) ||
   ts.isPrefixUnaryExpression(node) ||
-  ts.isBinaryExpression(node);
+  ts.isBinaryExpression(node) ||
+  ts.isCallExpression(node) ||
+  ts.isNewExpression(node);
 
 function isSetting(node: ts.NumericLiteral): boolean {
   let at: ts.Node = node;

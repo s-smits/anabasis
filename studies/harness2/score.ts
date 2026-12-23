@@ -2,12 +2,7 @@ import { usesExternalWebSearch } from "#src/agent/backends/antigravity-auth.ts";
 import type { Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { PROGRAMS_OF } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/programs.ts";
-import {
-  allowedExternalSymlinkTarget,
-  materializeToolchain,
-  placeOf,
-  toolTreeSetup,
-} from "#src/harness/setup.ts";
+import { allowedExternalSymlinkTarget, hasSetup, materializeToolchain, placeOf } from "#src/harness/setup.ts";
 import { toolchainSearchDirs } from "#src/sandbox/isolation.ts";
 import { read } from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
@@ -389,9 +384,7 @@ async function exportPiTree(
   const toolTree = join(hDir, TOOL_TREE_DIR);
   const hasTools = existsSync(toolTree);
   const rebuilt =
-    hasTools && toolTreeSetup(toolTree) === null
-      ? await rebuildForeignPython(toolTree, place, uvPython(place))
-      : null;
+    hasTools && !hasSetup(toolTree) ? await rebuildForeignPython(toolTree, place, uvPython(place)) : null;
   stripBytecodeDirs(hDir);
   if (hasTools) await foreignPrograms(toolTree, place);
   assertExactHarnessEntries(hDir);
@@ -468,10 +461,9 @@ export async function provisionTree(options: {
       throw new Error(`${into}: export.json harness disagrees with ${expected.slice(0, 8)}`);
     }
   }
-  const toolBuild =
-    ownTree !== null && toolTreeSetup(ownTree) !== null
-      ? (await materializeToolchain(ownTree, { repoRoot: REPO_ROOT })).buildDir
-      : null;
+  const toolBuild = hasSetup(ownTree)
+    ? (await materializeToolchain(ownTree, { repoRoot: REPO_ROOT })).buildDir
+    : null;
   const py = await ownPython(into, options.env ?? envOf([]), [], toolBuild);
   return `${basename(into)}: verified ${opened.digest.slice(0, 8)} for ${options.place.name}${py === null ? "" : ` (${py})`}`;
 }
@@ -943,10 +935,9 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
     let buildDigest: string | undefined;
     if (arm.tree !== null) {
       const ownTree = join(arm.tree, HARNESS_DIR, TOOL_TREE_DIR);
-      const built =
-        toolTreeSetup(ownTree) === null
-          ? null
-          : await materializeToolchain(ownTree, { repoRoot: REPO_ROOT, otherTrees: denyRoots });
+      const built = !hasSetup(ownTree)
+        ? null
+        : await materializeToolchain(ownTree, { repoRoot: REPO_ROOT, otherTrees: denyRoots });
       const toolBuild = built?.buildDir ?? null;
       buildDigest = built?.outputDigest ?? undefined;
       const own = await ownPython(arm.tree, config.env, denyRoots, toolBuild);

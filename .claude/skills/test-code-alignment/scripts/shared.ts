@@ -304,13 +304,9 @@ export function indexSuites(rawRoot: string, explicitSuites?: readonly string[])
       const targets = [owner, ...spawnersOf(owner), ...hooksOf(owner)];
       const affinityOf = (target: string, test: string) => {
         const [o, t] = [stemOf(target), stemOf(test)];
-        return t === o
-          ? 0
-          : o.length >= 4 && t.includes(o)
-            ? 1
-            : direct.get(test)?.has(target) === true
-              ? 2
-              : 3;
+        if (t === o) return 0;
+        if (direct.get(test)?.has(target) !== true) return 3;
+        return o.length >= 4 && t.includes(o) ? 1 : 2;
       };
       const affinity = (test: string) => Math.min(...targets.map((target) => affinityOf(target, test)));
       const matched = tests.filter((s) =>

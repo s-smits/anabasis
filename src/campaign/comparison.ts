@@ -222,9 +222,7 @@ function validOf(
   const { objective, judge, solves } = fixed;
   const verdicts = objective === undefined ? undefined : verdictsOf(events, upTo);
   const live = fixed.tasks.filter((task) => held.has(task) && scorable(task));
-  const attempts = allSolves
-    .filter((s) => s.finished !== null && s.counts)
-    .toSorted((a, b) => a.started - b.started);
+  const attempts = allSolves.filter((s) => s.finished !== null && s.counts);
   const excluded = new Set(
     rejectedRows.flatMap(({ solve, ruling }) => (ruling === SOLVER_FAIL ? [] : [solve])),
   );

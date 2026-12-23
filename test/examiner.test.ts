@@ -740,9 +740,13 @@ describe("a session that writes tasks", () => {
     for (const order of ["before", "together", "after"]) {
       const s = seat("write", []);
       const update = toolOf(writing(s.request, undefined, { home: dirname(s.log) }));
-      const copy = { ...instance(7), family: "another", hidden: { seed: 2 } };
+      const withFile = (file: JsonObject) => ({
+        ...instance(7),
+        public_input: { base: 7, files: [{ path: "tides.csv", ...file }] },
+      });
+      const copy = { ...withFile({ base64: btoa("1\n") }), family: "another", hidden: { seed: 2 } };
       const practice = ["x-1-001"];
-      await invoke(update, "first", { add: [instance(7)] });
+      await invoke(update, "first", { add: [withFile({ text: "1\n" })] });
       if (order === "before") {
         await invoke(update, "copy", { add: [copy] });
         await expect(invoke(update, "release", { practice })).rejects.toThrow("same public input");

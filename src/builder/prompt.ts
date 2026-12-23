@@ -1,7 +1,7 @@
 import type { Limits } from "../kernel/solves.ts";
 import type { FileManifest } from "../kernel/answer-files.ts";
 import { isNumber, type JsonObject } from "../meta/json-shape.ts";
-import { clockText, mean, plural } from "../meta/text.ts";
+import { clockText, mean, plural, shortList } from "../meta/text.ts";
 import { gapBasis, type ObjectiveRule, TIE_TOLERANCE } from "../kernel/compare.ts";
 import { type Contract, objectiveLine } from "../kernel/contract.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
@@ -261,9 +261,6 @@ export function formatComparisonHistory(
   });
 }
 
-const cappedList = (items: readonly string[]): string =>
-  items.slice(0, 4).join(", ") + (items.length > 4 ? `, +${String(items.length - 4)} more` : "");
-
 export function replicateDivergence(
   replicates: readonly { readonly passed: boolean; readonly files: readonly FileManifest[] }[],
 ): string {
@@ -279,7 +276,7 @@ export function replicateDivergence(
   });
   const parts = [
     ...(passed > 0 && passed < total ? [`outcome split (${String(passed)}/${String(total)} passed)`] : []),
-    ...(partial.length > 0 ? [`files omitted in some rollouts: ${cappedList(partial)}`] : []),
+    ...(partial.length > 0 ? [`files omitted in some rollouts: ${shortList(partial, 4)}`] : []),
   ];
   return parts.length === 0
     ? ""

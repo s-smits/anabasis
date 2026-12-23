@@ -520,6 +520,7 @@ describe("rejection adjudication and host shortcuts", () => {
     expect(ws.sent[0]).toContain("case/original/ (out.bin), case/original-extracted/");
     expect(ws.sent[0]).toContain("case/accepted/, case/accepted-extracted/");
     expect(ws.sent[0]).toContain("Edit work/ and call verify_dir.");
+    expect(ws.sent[0]).toContain("Verify work/ against original");
   });
 
   it("enforces evidence gates on solver-fail, check-defect, coupled edits, and answerFormat walls", async () => {
@@ -1100,6 +1101,7 @@ describe("adversarial draft audit", () => {
     expect([unfinished(read(s.log)), billedBetween(read(s.log), 0) >= 0]).toEqual([[], true]);
     expect(s.sent[0]).toContain("note-1");
     expect(s.sent[0]).toContain("prior-finding-1");
+    expect(s.sent[0]).toContain("Verify work/<task>/");
     expect(s.sent[1]).toContain(String.raw`a,b\n1,2\n`);
     expect(persistedDraftDefects(read(s.log)).attempts).toBe(1);
 

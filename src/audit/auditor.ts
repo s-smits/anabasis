@@ -363,7 +363,7 @@ function rulingTool(given: {
   readonly refusing: ReadonlyMap<string, Refusing>;
   readonly answered: Pick<LoggedVerdict, "answer" | "files">;
   readonly rows: readonly ProbeRow[];
-  readonly found: AuditFinding[];
+  readonly found: { ruling?: AuditFinding };
 }) {
   const { fail, refusing, answered, rows, found } = given;
   return tool({
@@ -396,7 +396,7 @@ function rulingTool(given: {
         });
         throw new Error(problem);
       }
-      found.push({
+      found.ruling = {
         ruling: args.ruling,
         check: args.ruling === "check-defect" ? (args.check ?? null) : null,
         rule: args.ruling === "solver-fail" ? (args.rule ?? null) : null,
@@ -404,7 +404,7 @@ function rulingTool(given: {
         reason: boundText(args.reason, REASON_DISPLAY_BYTES).shown,
         probes: [...new Set(args.probes)].toSorted((a, b) => a - b),
         ...keyIfDefined("environmentNotes", args.environment_notes),
-      });
+      };
       return ending(text("Recorded."));
     },
   });
@@ -533,7 +533,7 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
     directHost === null ? exactReplicateRuling(events, fail.log, fail.solve, fail.task.taskId) : null;
   const host = directHost ?? reused?.finding ?? null;
   const rows: ProbeRow[] = [];
-  const found: AuditFinding[] = [];
+  const found: { ruling?: AuditFinding } = {};
   const readerId = `reader-${crypto.randomUUID()}`;
   let meter: Awaited<ReturnType<typeof runWorkspaceAudit>> | null = null;
   if (host === null) {
@@ -579,7 +579,7 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
         system: SYSTEM_PROMPT,
         opening: packet({ fail, verdict, acceptedFiles: acceptedExtra?.accepted.files ?? null, refusing }),
         log: fail.log,
-        over: () => found.length > 0,
+        over: () => found.ruling !== undefined,
         most: MODEL_TURN_LIMIT,
         defaultSeconds: DEADLINE_SECONDS,
         next: "Nothing is recorded until you call the tool that records your answer.",
@@ -596,7 +596,7 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
               data.solve === fail.solve && data.walled === true && data.ruling === null,
           ))));
   const finding = host ??
-    found.at(-1) ?? {
+    found.ruling ?? {
       ruling: timedOutOrErrored ? null : "unclear",
       check: null,
       rule: null,

@@ -7,3 +7,10 @@ src/kernel/compare.ts	<= -> <	const isZeroGain = (total: number) => Math.abs(tot
 src/kernel/compare.ts	> -> >=	while (hi - lo > ZERO_FLOOR) {	equivalent	hi - lo is a power of two, and 1e-12 is none.
 src/kernel/compare.ts	> -> >=	if (binomialAtMost(hits, trials, mid) > BOUND_TAIL) lo = mid;	equivalent	The chance is never exactly 0.05 at a midpoint: both forms give the same bound for every count up to 400 trials.
 src/campaign/round.ts	delete if	if (fixed === null) throw new Error(`comparison ${id} wrote no start the log reads back`);	equivalent	The start was written, or compared field by field, just above, so it always reads back.
+src/campaign/round.ts	> -> >=	index > promotedAt &&	equivalent	A report and a promotion are different events, so they never share a position in the log.
+src/campaign/admission.ts	> -> >=	.flatMap(({ index, event }) => (index > back && event.data.ended !== "stopped" ? [event] : []))	equivalent	A session's end and a turn are different events, so they never share a position in the log.
+src/tools/answer.ts	1 -> 2	DELIVERABLES.bytes + 1,	equivalent	One byte past the limit already shows that a file is too large; reading two changes nothing.
+src/tools/answer.ts	2 -> 3	out = (out + chunk).slice(0, BEFORE_SUBMIT.bytes * 2);	unit-only	It only bounds the memory of a hook that prints without end; far less of it is shown.
+src/tools/answer.ts	1 -> 2	Type.Array(Type.String({ minLength: 1 }), {	unit-only	Whether a note of one character is accepted decides nothing.
+src/kernel/acceptance.ts	4 -> 5	const probed = await pooled(singleFileOmissions(witness, true), 4, async (probe) => ({	unit-only	How many probes run at once changes how long acceptance takes, not what it finds.
+src/builder/session.ts	true -> false	network: true,	equivalent	The preview describes the tools and never runs one, so nothing reads this flag.

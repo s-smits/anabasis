@@ -500,13 +500,14 @@ describe("the pairwise judge", () => {
       const torn = { path: "torn.xlsx", base64: btoa("PK\u0003\u0004torn") };
       const letter = {
         path: "letter.docx",
-        base64: storedZip([{ path: "word/media/seal.png", text: Buffer.from(PNG_1X1, "base64") }]).toString(
-          "base64",
-        ),
+        base64: storedZip([
+          { path: "word/document.xml", text: "<w:p/>" },
+          { path: "word/media/seal.png", text: Buffer.from(PNG_1X1, "base64") },
+        ]).toString("base64"),
       };
       for (const [solve, files] of [
         ["s-many", [...pictures, ...listed]],
-        ["s-few", [...pictures.slice(1), torn, letter]],
+        ["s-few", [...pictures.slice(1), torn, letter, { path: "blank.md", base64: "" }]],
       ] as const)
         append(at.log, "verdict", {
           solve,
@@ -538,7 +539,7 @@ describe("the pairwise judge", () => {
       expect(bytesOf(answer)).toBeWithin(15_900, 16_001);
       expect(answer).toContain(`(truncated; full copy in case/${slot ?? ""}/answer.json)`);
       const pair = read(at.log).find(({ kind }) => kind === "referee.pair")?.data;
-      expect(pair?.extracts).toEqual({ files: 411, empty: 0, faults: 1, truncated: Number(rest) + 2 });
+      expect(pair?.extracts).toEqual({ files: 412, empty: 1, faults: 1, truncated: Number(rest) + 2 });
     }
   });
 

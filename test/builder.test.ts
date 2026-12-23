@@ -1597,14 +1597,24 @@ describe.concurrent("a Builder session", () => {
     const clarity = { id: "clarity", weight: 1, kind: "judge" as const, criterion: "clear" };
     const weak = "Items vs reference (under 2 valid observations per arm; weak evidence): accuracy tied.";
     const [ref, own] = ["reference", "harness"];
-    for (const [items, runs] of [
+    const none = "Paired vs reference: no repeated pairs yet; ";
+    const single = `${none}provisional across 1 task (unreplicated on at least one arm):`;
+    const twice = "Paired vs reference across 1 repeated task:";
+    const itself = "reference against itself on 1 repeated task:";
+    for (const [items, scope, runs] of [
       [
         [clarity],
+        "Validity only. Quality unassessed.",
         [
-          [ref, false, "Validity only."],
-          [own, false, "Neither valid, quality unassessed"],
-          [own, true, "Validity ahead, quality unassessed"],
-          [ref, true, "Equal validity rates, quality unassessed"],
+          [ref, false, "", ""],
+          [own, false, "Neither valid, quality unassessed", `${single} 0 won, 0 lost, 1 level on validity.`],
+          [own, true, "Validity ahead, quality unassessed", `${single} 1 won, 0 lost, 0 level on validity.`],
+          [
+            ref,
+            true,
+            "Equal validity rates, quality unassessed",
+            `${twice} 0 won, 0 lost, 1 level on validity; ${itself} 1 won, 0 lost, 0 level on validity.`,
+          ],
         ],
       ],
       [
@@ -1612,12 +1622,23 @@ describe.concurrent("a Builder session", () => {
           { id: "accuracy", weight: 1 },
           { id: "clarity", kind: "judge", criterion: "clear" },
         ],
+        "Validity and code only. Qualitative work unassessed.",
         [
-          [ref, true, "Validity and code only."],
-          [ref, true, "Validity and code only."],
-          [own, false, "Validity behind, quality unassessed"],
-          [own, true, weak],
-          [own, true, "Items vs reference: accuracy tied."],
+          [ref, true, "", ""],
+          [ref, true, "", ""],
+          [
+            own,
+            false,
+            "Validity behind, quality unassessed",
+            `${single} 0 won, 1 lost, 0 tied; ${itself} 0 won, 0 lost, 1 tied.`,
+          ],
+          [own, true, weak, `${twice} 0 won, 1 lost, 0 tied; ${itself} 0 won, 0 lost, 1 tied.`],
+          [
+            own,
+            true,
+            "Items vs reference: accuracy tied.",
+            `${twice} 0 won, 1 lost, 0 tied; ${itself} 0 won, 0 lost, 1 tied.`,
+          ],
         ],
       ],
     ] as const) {
@@ -1646,6 +1667,7 @@ describe.concurrent("a Builder session", () => {
       expect(told).toHaveLength(runs.length);
       for (const [i, run] of runs.entries()) {
         expect(told[i]).toContain(run[2]);
+        expect(told[i]).toContain(`${[scope, run[3]].filter(Boolean).join(" ")}\n`);
         const valid = (arm: string) =>
           runs.slice(0, i + 1).some(([under, passed]) => under === arm && passed);
         expect(told[i]?.includes("Passing solves")).toBe(valid(ref) && valid(own));

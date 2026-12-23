@@ -32,7 +32,7 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 | `--suites test/<one>.test.ts` tries one test, and `--suites auto` on the same file runs only what is left | |
 | The tests of a program are also tried on the files beside it | 60 of 195 files gain a test, for 2% more time on a missed fault |
 | `reach.ts` marks every function instead of reading line coverage | Exact for functions on one line and in started programs. Nothing is noted from a browser |
-| A child behind the wall counts as entered by the tests that start it | `check-child.ts` cannot leave a mark, so each of its faults met every suite. Twelve written exemptions went, the last in the ledger |
+| A child behind the wall counts as entered by the tests that start it, also when another test enters it directly | `check-child.ts` cannot leave a mark, so each of its faults met every suite. Twelve written exemptions went, the last in the ledger |
 | A fault meets only the tests that enter its function (`--entered`) | By file 2 to 36 tests on average, from 31 to 84 |
 | A test runs on healthy code only once it failed on a fault | A host starts on faults at once after a new commit, instead of after minutes |
 | The map of entered functions names its commit, and another commit's is refused | An older map called faults missed that a newer test catches |

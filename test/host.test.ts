@@ -532,11 +532,11 @@ describe("the provider's named reset", () => {
       expect(await waitOut(bareLog, reason, bareHost.sleep, NOW)).toBe(true);
     }
     expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(false);
-    append(bareLog, "comparison.reported", { abandoned: true, reading: "not-scored" });
-    expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(false);
+    append(bareLog, "comparison.reported", { session: "g-1", reading: "not-scored" });
+    expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(true);
     append(bareLog, "campaign.ended", { ending: "environment", why: "limit" });
     expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(true);
-    expect(bareHost.slept).toEqual([5 * 60_000, 10 * 60_000, 20 * 60_000, 5 * 60_000]);
+    expect(bareHost.slept).toEqual([5, 10, 20, 5, 5].map((each) => each * 60_000));
   });
 
   it("starts the crash rule's count again, as an ending does, and a wait on the load does not", () => {

@@ -1,7 +1,6 @@
 import { CODEX_AUTH } from "#src/agent/backends/antigravity-auth.ts";
-import { readOpeningProject } from "#src/campaign/opening.ts";
 import { DELIVERABLES } from "#src/kernel/answer-files.ts";
-import { LOG_FILE, truncatePartial } from "#src/kernel/log.ts";
+import { LOG_FILE, readFirstOfKind, truncatePartial } from "#src/kernel/log.ts";
 import {
   cloneFile,
   existsSync,
@@ -17,6 +16,7 @@ import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta
 import {
   asNumber,
   asRecord,
+  asString,
   isBoolean,
   isString,
   type JsonValue,
@@ -130,7 +130,11 @@ const PREPARED_HOST_MS = 180_000;
 const packagedOf = (printed: string): Set<string> =>
   new Set(printed === "" ? [] : parseJsonAs<string[]>(printed));
 
-const entryOf = ({ name, path }: Run) => ({ name, path, project: readOpeningProject(path) });
+const entryOf = ({ name, path }: Run) => ({
+  name,
+  path,
+  project: asString(readFirstOfKind(path, "campaign.opened")?.data.project),
+});
 
 export async function catalogue(): Promise<void> {
   const running = processes();

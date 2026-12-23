@@ -805,24 +805,6 @@ describe("where each task and harness stands", () => {
     const allowed = await ask("event", { key, index: String(row?.index ?? 0) }, "exam", root);
     expect(allowed.status).toBe(200);
     expect(allowed.answer.kind).toBe("checker.admitted");
-    appendFileSync(
-      join(dir, "log.jsonl"),
-      `${[
-        capturedJsonStringify({
-          at: "2026-12-19T22:00:30.000Z",
-          kind: "build.checkpoint",
-          data: { session: "b-1", incumbent: "a", harness: null, reason: "stalled" },
-        }),
-        capturedJsonStringify({
-          at: "2026-12-19T22:01:00.000Z",
-          kind: "comparison.reported",
-          data: { old: "a", fresh: "b", reading: "not-scored", abandoned: true },
-        }),
-      ].join("\n")}\n`,
-    );
-    const afterAbandon = await ask("log", { key }, "default", root);
-    expect(afterAbandon.answer.rows.some(({ what }) => what === "Pending checkpoint released")).toBe(true);
-    expect(afterAbandon.answer.rows.some(({ what }) => what === "Pending comparison abandoned")).toBe(true);
   });
 
   test("never caches a torn tail snapshot across a same-size commit", async () => {

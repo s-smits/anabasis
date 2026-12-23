@@ -75,13 +75,7 @@ function goesOn(owner: WaitOwner | null, event: LogEvent): boolean {
   if (owner === null || kind === "campaign.ended") return true;
   if (owner.role === "builder") return kind.startsWith("build.");
   if (owner.role === "examiner") return kind.startsWith("exam.") || kind.startsWith("draft.");
-  if (
-    (kind === "comparison.reported" &&
-      data.abandoned !== true &&
-      (isString(data.session) || isString(data.comparison))) ||
-    kind === "build.finished"
-  )
-    return true;
+  if (kind === "comparison.reported" || kind === "build.finished") return true;
   return owner.role === "reviewer"
     ? data.reader === owner.id
     : kind === "solve.started" && solveOf(textOf(data.solve)) === solveOf(owner.id);

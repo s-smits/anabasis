@@ -154,7 +154,6 @@ function unpackEmbedded(raw: AnswerFile, budget: number, usedFiles: Set<string>,
   try {
     for (const candidate of answerImages(raw)) {
       if (images.length >= budget) break;
-      if (!candidate.path.startsWith(`${raw.path}#`)) continue;
       const member = candidate.path.slice(raw.path.length + 1);
       if (!safePaths([member]) || !isSupportedImageBytes(candidate.bytes)) continue;
       const relPath = `${raw.path}/${member}`;
@@ -176,17 +175,15 @@ function buildWorkbookSummaries(
   workbooks: readonly { readonly path: string; readonly sheets: readonly string[] }[],
   budget: number,
 ): { readonly blocks: string[]; readonly truncated: number } {
-  if (workbooks.length === 0) return { blocks: [], truncated: 0 };
+  const headingOf = (path: string) => `\n\n--- ${path} (sheet summary) ---\n`;
   const wbCap = fairCapLengths(
-    workbooks.map(({ path, sheets }) =>
-      Buffer.byteLength(`--- ${path} (sheet summary) ---\n${sheets.join("\n\n")}`),
-    ),
-    Math.max(0, budget - 2 * (workbooks.length - 1)),
+    workbooks.map(({ path, sheets }) => Buffer.byteLength(headingOf(path) + sheets.join("\n\n"))),
+    budget,
   );
   let truncated = 0;
   const blocks: string[] = [];
   for (const { path, sheets } of workbooks) {
-    const heading = `--- ${path} (sheet summary) ---\n`;
+    const heading = headingOf(path);
     const sheetBudget = wbCap - Buffer.byteLength(heading) - 2 * (sheets.length - 1);
     if (sheetBudget < 32) {
       truncated += 1;
@@ -229,7 +226,7 @@ function answerOf(
     if (isImage) standaloneImageCount += 1;
     const unpacked = unpackEmbedded(
       raw,
-      Math.max(0, MAX_EMBEDDED_IMAGES - embeddedImages.length),
+      MAX_EMBEDDED_IMAGES - embeddedImages.length,
       usedEmbFiles,
       usedEmbDirs,
     );
@@ -286,16 +283,13 @@ function answerOf(
     return { text: `${prefix}${kept.join("\n")}`, overflow };
   };
   const sample = renderManifest("A");
-  const summaries = buildWorkbookSummaries(
-    workbooks,
-    Math.max(0, ANSWER_BYTES - Buffer.byteLength(sample.text) - 2),
-  );
+  const summaries = buildWorkbookSummaries(workbooks, ANSWER_BYTES - Buffer.byteLength(sample.text));
   return {
     answer: verdict.answer,
     rawFiles,
     embeddedImages,
     imageCount: given.vision ? standaloneImageCount + embeddedImages.length : 0,
-    textFor: (slot: "A" | "B") => [renderManifest(slot).text, ...summaries.blocks].join("\n\n"),
+    textFor: (slot: "A" | "B") => [renderManifest(slot).text, ...summaries.blocks].join(""),
     extracts: {
       files: verdict.files.length,
       empty,

@@ -18,6 +18,7 @@ import {
   type RubricLane,
   trialText,
 } from "#src/examiner/draft.ts";
+import { FULL_CREDIT } from "#src/examiner/prompt.ts";
 import { referenceTrial } from "#src/examiner/record.ts";
 import {
   authoredFaults,
@@ -29,7 +30,9 @@ import {
   type ToolAvailability,
 } from "#src/kernel/acceptance.ts";
 import { type ControlFile, readAnswerFiles, textFiles } from "#src/kernel/answer-files.ts";
+import { TIE_TOLERANCE } from "#src/kernel/compare.ts";
 import {
+  codeObjective,
   type Contract,
   contractHash,
   isWorkspaceContract,
@@ -46,6 +49,7 @@ import {
   checkProgramVersion,
   decided,
   HOST_TOOLS_FILE,
+  objectiveOf,
   openVerifier,
   readBrief,
   resolveVerifierTool,
@@ -442,12 +446,14 @@ export function plainAnswers(log: string) {
           });
         }
       clearShown(home);
-      const open = kept.filter(({ valid }) => !valid).toReversed();
+      const latest = new Map(kept.map((each) => [each.plain.taskId, each.plain] as const).toReversed());
       if (home !== undefined)
-        for (const [taskId, plain] of new Map(open.map((each) => [each.plain.taskId, each.plain])))
-          writeSlot(join(home, SHOWN, taskId), plain, isWorkspaceContract(contract), false);
+        for (const [taskId, answered] of latest)
+          writeSlot(join(home, SHOWN, taskId), answered, isWorkspaceContract(contract), false);
       return lines.size === 0 ? null : tasks.map(({ taskId }) => lines.get(taskId) ?? `${taskId}: not tried`);
     },
+    answerTo: ({ contract }: PublicExam, task: Task) =>
+      kept.find(({ key }) => key === keyOf(contract, task))?.plain,
     of({ contract, tasks }: PublicExam) {
       const keys = tasks.map((task) => keyOf(contract, task));
       return tasks.flatMap((task, i) => {
@@ -471,9 +477,24 @@ export function plainAnswers(log: string) {
 
 function plainTrials(log: string) {
   const plain = plainAnswers(log);
-  const offered = new Set<string>();
+  const roomy = new Set<string>();
+  async function creditOf(seen: OpenExam, task: Task, signal: AbortSignal): Promise<"full" | "room" | null> {
+    const kept = plain.answerTo(seen, task);
+    if (kept === undefined) return null;
+    const verdict = await seen.verify(task, kept.answer, signal, kept.files);
+    if (verdict.kind !== "pass") return null;
+    const graded = codeObjective(seen.contract.objective)?.items !== undefined;
+    return graded && (objectiveOf(verdict) ?? 0) >= 1 - TIE_TOLERANCE ? "full" : "room";
+  }
+  async function solved(seen: OpenExam, signal: AbortSignal): Promise<boolean> {
+    for (const task of seen.tasks) if ((await creditOf(seen, task, signal)) !== "full") return false;
+    roomy.clear();
+    return true;
+  }
   async function tried(seen: OpenExam, signal: AbortSignal, { trial, home }: CheckerAudit) {
-    const tasks = seen.tasks.filter(({ family }) => !offered.has(canonicalFamily(family)));
+    const tasks = seen.tasks.filter(
+      (task) => !roomy.has(canonicalFamily(task.family)) && plain.answerTo(seen, task) === undefined,
+    );
     if (trial !== undefined && tasks.length > 0 && affords(log, tasks.length)) {
       const from = read(log, TRACE_KINDS).length;
       const untried = { ...seen, tasks };
@@ -481,9 +502,10 @@ function plainTrials(log: string) {
       signal.throwIfAborted();
       const told = plain.keep(untried, from, home);
       if (told !== null) {
-        for (const { family } of tasks) offered.add(canonicalFamily(family));
+        for (const task of tasks)
+          if ((await creditOf(seen, task, signal)) === "room") roomy.add(canonicalFamily(task.family));
         throw new Error(
-          `${trialText(told)}\nNothing is admitted yet. Revise the checker where this shows a problem, or send the same one again. Either goes on to the review.`,
+          `${trialText(told)}\nNothing is admitted yet. Revise the checker where this shows a problem, or send the same one again.`,
         );
       }
     }
@@ -491,8 +513,9 @@ function plainTrials(log: string) {
   }
   return {
     tried,
+    solved,
     clear(home?: string) {
-      offered.clear();
+      roomy.clear();
       plain.clear(home);
     },
   };
@@ -598,6 +621,10 @@ export function taskCheckers(exam: Exam) {
       );
       if (review.verdict !== "sound")
         throw new Error([review.summary, ...review.findings.map((x) => formatDraftFinding(x))].join("\n"));
+      if (await trials.solved(seen, signal))
+        throw new Error(
+          `The review found no fault, but under this checker the reference's own answers earn full credit on every example. ${FULL_CREDIT}\nNothing is admitted yet. Deepen the work, or send the same checker again to admit it.`,
+        );
     }
     signal.throwIfAborted();
     const latest = readCompact(log, TRACE_KINDS);

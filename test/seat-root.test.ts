@@ -207,7 +207,7 @@ describe("a seat's root", () => {
       ended.push(pid);
       if (pid === 104) throw new Error("it is gone already");
     };
-    endHolders(join(parent, "absent"), { table: () => first, end });
+    endHolders(join(parent, "absent"), { group: 120, table: () => first, end });
     expect(ended).toEqual([]);
     endHolders([root, join(parent, "absent")], { ...options, table: () => listings.shift() ?? first, end });
     rmSync(parent, { recursive: true, force: true });

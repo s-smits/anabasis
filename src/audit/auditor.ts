@@ -44,7 +44,7 @@ import {
 } from "../meta/json-shape.ts";
 import { hashJsonValue } from "../meta/digest.ts";
 import { waitOut } from "../solver/run.ts";
-import { ending, endingWith, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
+import { ending, endingWith, ENVIRONMENT_NOTES, text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type Ruling, RULINGS } from "./agreement.ts";
 import { conclusive, FILE, inAuditWorkspace, type ProbeRow, reaches, verifyDirTool } from "./probe.ts";
@@ -404,7 +404,7 @@ function rulingTool(given: {
         field: field ?? null,
         reason: boundText(args.reason, REASON_DISPLAY_BYTES).shown,
         probes: [...new Set(args.probes)].toSorted((a, b) => a - b),
-        ...keyIfDefined("environmentNotes", environmentNotesOf(args.environment_notes)),
+        ...keyIfDefined("environmentNotes", args.environment_notes),
       });
       return ending(text("Recorded."));
     },

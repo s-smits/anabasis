@@ -104,7 +104,7 @@ type TailEntry = {
   readonly events: LogEvent[];
 };
 
-const [NL, QUOTE, CHUNK] = [0x0a, 0x22, 1_048_576];
+const [NL, QUOTE, CHUNK, TAIL] = [0x0a, 0x22, 1_048_576, 65_536];
 const [AT_END, FP_BYTES, MAX_CACHE, MAX_FULL_CACHE] = [31, 64, 2, 16 * 1024 * 1024];
 const KIND_B = Buffer.from(`","kind":"`, "utf8");
 const KINDS: ReadonlySet<string> = new Set(EVENT_KINDS);
@@ -246,12 +246,11 @@ function parseLine(
 function scanLines(
   fd: number,
   [startOffset, startLine]: Cursor,
-  skipLongLine: ((chunk: Buffer, s: number, end: number, lineNo: number) => boolean) | null,
   onLine: (buf: Buffer, s: number, e: number, lineNo: number) => boolean | void,
 ): { readonly offset: number; readonly lineNo: number } {
   const buf = Buffer.allocUnsafe(CHUNK);
   const seek = fstatSync(fd).isFile();
-  let [pos, offset, lineNo, skipLong] = [startOffset, startOffset, startLine, false];
+  let [pos, offset, lineNo] = [startOffset, startOffset, startLine];
   let held: Buffer[] = [];
   for (
     let got = readSync(fd, buf, 0, buf.length, seek ? pos : null);
@@ -262,9 +261,8 @@ function scanLines(
     let s = 0;
     for (let nl = chunk.indexOf(NL); nl !== -1; nl = chunk.indexOf(NL, s)) {
       lineNo += 1;
-      let cont: boolean | void = true;
-      if (skipLong) skipLong = false;
-      else if (held.length === 0) cont = onLine(chunk, s, nl, lineNo);
+      let cont: boolean | void;
+      if (held.length === 0) cont = onLine(chunk, s, nl, lineNo);
       else {
         const whole = Buffer.concat([...held, chunk.subarray(s, nl)]);
         held = [];
@@ -274,22 +272,11 @@ function scanLines(
       offset = pos + s;
       if (cont === false) return { offset, lineNo };
     }
-    if (s < got && !skipLong) {
-      if (held.length === 0 && skipLongLine?.(chunk, s, got, lineNo + 1) === true) skipLong = true;
-      else held.push(Buffer.from(chunk.subarray(s, got)));
-    }
+    held.push(Buffer.from(chunk.subarray(s)));
     pos += got;
   }
   return { offset, lineNo };
 }
-
-const skipByKind = (skip: SkipFn | null) =>
-  skip === null
-    ? null
-    : (b: Buffer, s: number, e: number) => {
-        const k = kindAt(b, s, e);
-        return k !== null && skip(k);
-      };
 
 function readCachedFd(fd: number, path: string, without: KindFilter | null, compact: boolean) {
   const stat = fstatSync(fd);
@@ -297,7 +284,7 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
   const baseTag = stat.isFile() ? CACHE_TAGS.get(without) : undefined;
   const collect = (from: Cursor, freeze: boolean) => {
     const events: LogEvent[] = [];
-    const scanned = scanLines(fd, from, skipByKind(skip), (b, s, e, n) => {
+    const scanned = scanLines(fd, from, (b, s, e, n) => {
       const ev = parseLine([path, skip, compact], b, [s, e], n);
       if (ev === null) return;
       if (freeze) deepFreeze(ev);
@@ -357,12 +344,9 @@ export function append(path: string, kind: EventKind, data: JsonObject): LogEven
 }
 
 function wholeSize(fd: number, total: number): number {
-  const block = Buffer.alloc(65_536);
-  for (let end = total; end > 0;) {
-    const from = Math.max(0, end - block.length);
-    const newline = block.subarray(0, readSync(fd, block, 0, end - from, from)).lastIndexOf(NL);
+  for (let from = Math.floor((total - 1) / TAIL) * TAIL; from >= 0; from -= TAIL) {
+    const newline = sliceAt(fd, from, TAIL).lastIndexOf(NL);
     if (newline !== -1) return from + newline + 1;
-    end = from;
   }
   return 0;
 }
@@ -388,7 +372,7 @@ export function eachEvent(
 ): void {
   const skip = toSkip(without);
   withOpen(path, undefined, (fd) => {
-    scanLines(fd, [0, 0], skipByKind(skip), (b, s, e, n) => {
+    scanLines(fd, [0, 0], (b, s, e, n) => {
       const ev = parseLine([path, skip, false], b, [s, e], n);
       return ev === null ? true : visit(ev, n - 1);
     });
@@ -405,7 +389,7 @@ export const readLog = (path: string, without: KindFilter | null = TRACE_KINDS) 
   withFd(path, "r", (fd) => readCachedFd(fd, path, without, true));
 
 export const countLogLines = (path: string): number =>
-  withOpen(path, 0, (fd) => scanLines(fd, [0, 0], null, () => {}).lineNo);
+  withOpen(path, 0, (fd) => scanLines(fd, [0, 0], () => {}).lineNo);
 
 export function readFirstOfKind(path: string, kind: EventKind): LogEvent | null {
   let found: LogEvent | null = null;
@@ -424,16 +408,11 @@ export function readEventAt(path: string, targetIndex: number): LogEvent | null 
   const want = targetIndex + 1;
   let found: LogEvent | null = null;
   withOpen(path, null, (fd) => {
-    scanLines(
-      fd,
-      [0, 0],
-      (_c, _s, _e, n) => n !== want,
-      (b, s, e, n) => {
-        if (n !== want) return true;
-        found = parseLine([path, null, false], b, [s, e], n);
-        return false;
-      },
-    );
+    scanLines(fd, [0, 0], (b, s, e, n) => {
+      if (n !== want) return true;
+      found = parseLine([path, null, false], b, [s, e], n);
+      return false;
+    });
     return null;
   });
   return found;

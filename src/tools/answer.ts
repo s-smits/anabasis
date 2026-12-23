@@ -91,9 +91,6 @@ export const ENVIRONMENT_NOTES = Type.Optional(
   }),
 );
 
-export const environmentNotesOf = (notes: readonly string[] | undefined): readonly string[] | undefined =>
-  notes !== undefined && notes.length > 0 ? notes : undefined;
-
 export const openDesk = (): Desk => ({ submitted: undefined, flagged: undefined });
 
 export const publicResource = (name: string, content: JsonValue): PublicResource => ({

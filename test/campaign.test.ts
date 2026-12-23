@@ -241,6 +241,9 @@ describe("a campaign", () => {
     expect(packages.get(extra)).toMatchObject({ taskId: "x-1-001", hidden: { seed: 1 }, ruleIds: ["R1"] });
     expect(versions.every((version) => packages.has(version))).toBe(true);
     expect(packageOf(extra)).toMatchObject({ taskId: "x-1-001" });
+    const { pair } = campaign.reviewers(campaign.reader(campaign.test.model, "medium"));
+    const unsolved = { comparison: "g-1", first: "s-none", second: "s-none" };
+    await expect(pair(packageOf(extra), unsolved, new AbortController().signal)).rejects.toThrow("s-none");
     const events = read(campaign.log).length;
     expect(await prepare()).toBe(summary);
     expect(read(campaign.log)).toHaveLength(events);

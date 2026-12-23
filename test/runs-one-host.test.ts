@@ -121,7 +121,11 @@ describe("a clone with no hosts", () => {
     const [, token = ""] = /^ack ([0-9a-f]+)$/mu.exec(answer([...pulse, "none"])) ?? [];
     expect(answer([...pulse, token])).toBe("");
     said("campaign.ended", { ending: "cap" });
-    expect(answer(alerts)).toContain(`${name} (here): ended cap`);
+    writeFileSync(join(dirname(log), "keep.out"), `a look\n${name}: continue on login 2\n`);
+    const alerted = answer(alerts);
+    expect(alerted).toContain(`${name} (here): ended cap`);
+    expect(alerted).toContain("continue on login 2");
+    expect(alerted).not.toContain("a look");
     expect(answer(alerts)).toBe("");
     expect(answer([...pulse, "none"])).toContain("cap");
     expect(answer(["replay"])).toContain("1 of 1 logs read");

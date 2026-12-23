@@ -184,7 +184,7 @@ describe("the tasks a writing session hears", () => {
     expect(block(told, "practice")).toEqual({ practice: "practice (fixture)" });
     expect(block(told, "earlier harnesses")).toEqual({ earlier: "earlier (fixture)" });
     expect(JSON.stringify(told)).not.toContain("refused (fixture)");
-    expect(JSON.stringify(told)).not.toContain("measured");
+    expect(JSON.stringify(told)).not.toMatch(/measured|across 1 comparison/u);
   });
 
   it("opens a session with the last comparison, then the tasks, then the refusals, naming no harness, no answer and no verdict of the author's work", async () => {
@@ -609,6 +609,7 @@ describe("a task the reference passed every attempt on", () => {
       log.solved(comparison, "open", "h2", [true, true]);
       log.reported(comparison, ["h1", "h2"], ["shut", "open"]);
     }
+    log.add("comparison.reported", { ...log.events.at(-1)?.data, session: "l-1", ladder: true });
     const told = taskHistory(log.events, ["shut", "open"].map(fixture));
     expect(block(told, "Passed every").shut).toContain("in 6, 7 of 20 turns");
     expect(block(told, "Passed every").open).toBeUndefined();
@@ -1689,7 +1690,8 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     const wake = () => wakeMessage(taskHistory(log.events, tasks), { wallSeconds: 600, turns: 10, puts: 5 });
     log.add("campaign.move", { move: "examine", code: "tasks" });
     expect(wake()).toContain("Write new tasks");
-    log.hold(["t-1", "t-2", "t-3"]);
+    log.hold(["t-1", "t-2"]);
+    log.hold(["t-3"], "released");
     log.solved("g-1", "t-1", "h1", [true, true]);
     log.solved("g-1", "t-1", "h2", [true, true]);
     log.add("comparison.reported", {
@@ -1707,10 +1709,19 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     });
     expect(wake()).toContain("Write new tasks");
     expect(wake()).not.toContain("Write fresh tasks");
+    for (const comparison of ["g-2", "g-3"]) {
+      for (const task of ["t-2", "t-3"]) {
+        log.solved(comparison, task, "h1", [true, true]);
+        log.solved(comparison, task, "h2", [true, true]);
+      }
+      log.reported(comparison, ["h1", "h2"], ["t-2", "t-3"]);
+    }
+    log.add(TASK_STATE, { version: "v-t-3", state: "released" });
 
     log.add("build.checkpoint", { session: "b-1", harness: "h3", incumbent: "h1" });
     const drawing = wake();
     expect(drawing).toContain("0 of 12 new tasks ready");
+    expect(drawing).toContain("Reference passed every attempt (comparisons): t-2 (2).");
     expect(drawing).toContain("Write fresh tasks for the frozen candidate");
     for (let count = 1; count <= 13; count++) {
       log.hold([`fresh-${String(count)}`]);

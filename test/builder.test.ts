@@ -116,7 +116,8 @@ const scratches: string[] = [];
 const toolUse = { stopReason: "toolUse" } as const;
 const call = (name: string, args: JsonObject) => fauxAssistantMessage(fauxToolCall(name, args), toolUse);
 const edit = call(WRITE_FILE, { path: GUIDE_PATH, content: GUIDE });
-const finish = call("finish", { note: "A shorter guide." });
+const environment_notes = ["No compiler."];
+const finish = call("finish", { note: "A shorter guide.", environment_notes });
 
 afterAll(() => {
   for (const dir of scratches) rmSync(dir, { recursive: true, force: true });
@@ -3112,6 +3113,8 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     const responses = s.sent;
     const built = await build(request);
     const calls = s.of(BUILD_CALL).map(({ text: said }) => JSON.stringify(said));
+    expect((responses[0] ?? "").split("Each command starts in home")).toHaveLength(2);
+    expect(responses[0]).toMatch(/"name":"bash","description":"[^"]*Each command starts in home/u);
     expect(calls[0]).toContain(CLOSED);
     expect(calls[0]).toContain("read:1");
     expect(existsSync(join(BUILT_COMMAND_SCRATCH_ROOT, "escape.txt"))).toBe(false);
@@ -4083,7 +4086,11 @@ describe("harness file checks and practice task mentions", () => {
       skippedAfterFinish.walled,
     );
     expect(queuedSolves).toBe(1);
-    expect(skippedAfterFinish.of(BUILD_FINISHED)[0]).toMatchObject({ ended: "finished", practiceSolves: 1 });
+    expect(skippedAfterFinish.of(BUILD_FINISHED)[0]).toMatchObject({
+      ended: "finished",
+      practiceSolves: 1,
+      environmentNotes: environment_notes,
+    });
 
     const refCond = skippedAfterFinish.condition("v-fault", "ref-h");
     const candCond = skippedAfterFinish.condition("v-fault", "cand-h");

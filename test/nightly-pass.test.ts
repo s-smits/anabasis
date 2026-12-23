@@ -167,7 +167,9 @@ describe("the nightly pass", () => {
         .trim()
         .split("\n"),
     ).toStrictEqual(solveRows.map(({ id }) => id));
-    expect(readFileSync(join(state, head2, "report.md"), "utf8")).toContain("- `src/kernel/solve.ts:3  ");
+    expect(readFileSync(join(state, head2, "report.md"), "utf8")).toMatch(
+      /## No test checks these decisions\n\n(?:- .*\n)*- `src\/kernel\/solve\.ts:3 {2}/u,
+    );
     expect(readFileSync(join(state, head2, "report.md"), "utf8")).toContain("## Survivor clusters");
     expect(readFileSync(join(state, head2, "report.md"), "utf8")).toContain("`below:3`");
     const orderDir = join(root, "nightly-order");

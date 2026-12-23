@@ -407,6 +407,7 @@ describe("the Builder's filter over that reading", () => {
       ["g-4", HA, "starter-unread", 4, 0, 0, /significant.*not yet confirmed.*Starter Pack/u],
       ["g-7", HA, "regressed", 4, 0, 0, /inconclusive.*regressed.*earlier comparisons/u],
       ["g-8", HA, "narrow", 4, 0, 0, /inconclusive.*single family/u],
+      ["g-10", HA, "no-step", 1, 1, 2, /\(inconclusive\)/u],
     ] as const;
     for (const [id, old, reading, wins, losses, ties] of readings) {
       c.compared(id, { old, fresh: HB }, tallied(reading, wins, ties, losses));
@@ -424,7 +425,7 @@ describe("the Builder's filter over that reading", () => {
       ]);
     }
     const told = formatComparisonHistory(handoverSteps);
-    expect(told).toHaveLength(6);
+    expect(told).toHaveLength(7);
     expect(told[0]).toMatch(/aaaaaaaa.*00000000.*4 tasks.*4 won.*0 lost.*0 tied.*significant/u);
     for (const [index, [, old, , wins, losses, ties, meaning]] of readings.entries()) {
       const line = told[index + 1];

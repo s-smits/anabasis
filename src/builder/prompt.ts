@@ -13,6 +13,7 @@ import {
   isTalliedComparison,
   type PracticeFail,
   type SideMean,
+  type TalliedReading,
   tokensWritten,
 } from "../campaign/summary.ts";
 import { INSTALLER_NOTE, type NetworkReach } from "../tools/command.ts";
@@ -176,16 +177,14 @@ export function firstMessage(
   ].join("\n\n");
 }
 
-const READINGS = new Map(
-  Object.entries({
-    step: "significant",
-    "no-step": "inconclusive",
-    regressed: "inconclusive: regressed on tasks from earlier comparisons",
-    narrow: "inconclusive: all wins and losses came from a single family",
-    "below-starter": "inconclusive: failed to beat the Starter Pack",
-    "starter-unread": "significant (not yet confirmed against the Starter Pack)",
-  }),
-);
+const READINGS: Readonly<Record<TalliedReading, string>> = {
+  step: "significant",
+  "no-step": "inconclusive",
+  regressed: "inconclusive: regressed on tasks from earlier comparisons",
+  narrow: "inconclusive: all wins and losses came from a single family",
+  "below-starter": "inconclusive: failed to beat the Starter Pack",
+  "starter-unread": "significant (not yet confirmed against the Starter Pack)",
+};
 
 export function formatPracticeFailures(
   fails: readonly PracticeFail[],
@@ -212,8 +211,7 @@ export function formatComparisonHistory(
 ): string[] {
   return steps.flatMap((step) => {
     if (!isTalliedComparison(step)) return [];
-    const baseReading = READINGS.get(step.reading);
-    if (baseReading === undefined) return [];
+    const baseReading = READINGS[step.reading];
     const { wins, losses, ties } = step.tally;
     const reading =
       step.reading === "no-step"

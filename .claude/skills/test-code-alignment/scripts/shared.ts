@@ -127,7 +127,7 @@ export function parseLcov(root: string, texts: readonly string[]): Map<string, F
   return merged;
 }
 
-function timingsOf(tree: string): ReadonlyMap<string, number> {
+export function timingsOf(tree: string): ReadonlyMap<string, number> {
   const dirs = [tree];
   try {
     const main = mainTree(tree);

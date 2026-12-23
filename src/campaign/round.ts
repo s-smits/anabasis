@@ -9,15 +9,7 @@ import {
   REFERENCE_KINDS,
   TRACE_KINDS,
 } from "../kernel/log.ts";
-import {
-  type Cap,
-  capHolds,
-  freshIncumbent,
-  lastReports,
-  pendingDecision,
-  poolOf,
-  publicDraw,
-} from "../kernel/reports.ts";
+import { type Cap, capHolds, lastReports, poolOf, publicDraw } from "../kernel/reports.ts";
 import { billedFor } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending, nonRetryableProvider } from "../kernel/solve.ts";
 import { taskSets, taskStates } from "../kernel/task.ts";
@@ -122,7 +114,7 @@ const screenSplit = ({ screen, tasks }: Pick<ComparisonSpec, "screen" | "tasks">
 
 export function scoredSet(events: readonly LogEvent[], target: number, contract: string) {
   const scoredStarts = eventsOf(events, STARTED).filter(({ event: { data } }) => data.ladder !== true);
-  const since = new Set(gatedSince(events, (scoredStarts.at(-1)?.index ?? -1) + 1));
+  const since = new Set(gatedSince(events, scoredStarts.at(-1)?.index));
   const bySession = new Map(lastReports(events).map((report) => [report.session, report.data]));
   const drawCounts = new Map<string, number>();
   for (const {
@@ -134,12 +126,7 @@ export function scoredSet(events: readonly LogEvent[], target: number, contract:
     ))
       drawCounts.set(version, (drawCounts.get(version) ?? 0) + 1);
   }
-  const refAt =
-    freshIncumbent(events) && pendingDecision(events) === null
-      ? (eventsOf(events, REFERENCE_KINDS).at(-1)?.index ?? -1)
-      : -1;
-  const postPromo = refAt >= 0 ? new Set(gatedSince(events, refAt + 1)) : null;
-  const held = new Set(poolOf(events).frontier.filter((v) => postPromo === null || postPromo.has(v)));
+  const held = new Set(poolOf(events).frontier);
   const count = Math.min(target, held.size);
   const rank = (version: string) => (since.has(version) ? -1 : (drawCounts.get(version) ?? 0));
   const tiers = tasksByEpoch(events)
@@ -194,7 +181,7 @@ export function frontierOverlap(
   const retained = new Set(asStrings(priorStart?.retained));
   const priorFrontier = new Set(executedTasks(priorStart, prior.data).filter((task) => !retained.has(task)));
   const frontier = scoredSet(events, target, contract).tasks;
-  if (priorFrontier.size === 0 || frontier.length === 0) return null;
+  if (frontier.length === 0) return null;
   const overlap = frontier.filter((task) => priorFrontier.has(task)).length;
   return { ratio: overlap / frontier.length, overlap, total: frontier.length, priorSession: prior.session };
 }
@@ -208,9 +195,7 @@ function unsolvedJobs(
   const { old, fresh, solves } = request;
   const wanted = new Set(tasks);
   const counted = Map.groupBy(
-    solvesUnder(events, fixed)
-      .filter(({ counts: own }) => own)
-      .toSorted((a, b) => a.started - b.started),
+    solvesUnder(events, fixed).filter(({ counts: own }) => own),
     ({ under }) => under.task,
   );
   const stages = screenSplit(fixed) ?? [fixed.tasks];
@@ -221,7 +206,7 @@ function unsolvedJobs(
       const mirror = Array.from({ length: solves }, (_, at) =>
         (index + at) % 2 === 0 ? [old, fresh] : [fresh, old],
       ).flat();
-      if (prior.length <= mirror.length && prior.every((digest, at) => digest === mirror[at]?.digest)) {
+      if (prior.every((digest, at) => digest === mirror[at]?.digest)) {
         return [mirror.slice(prior.length).map((under) => ({ task, under }))];
       }
       const oldDone = prior.filter((digest) => digest === old.digest).length;
@@ -235,7 +220,6 @@ export function refuseTerms(
   of: { readonly log: string; readonly id: string },
 ): void {
   const events = readCompact(of.log, TRACE_KINDS);
-  if (reported(events, of.id) !== null) return;
   const ok = (value: number, least: number) => Number.isInteger(value) && value >= least;
   if (!ok(terms.solves, 1) || !ok(terms.concurrency, 1) || !ok(terms.defects, 0)) {
     throw new Error(

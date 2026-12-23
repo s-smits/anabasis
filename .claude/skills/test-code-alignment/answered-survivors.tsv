@@ -27,3 +27,4 @@ src/kernel/solves.ts	false -> true	if (missing.size === 0) return false;	equival
 src/tools/answer.ts	493 -> 986	writeFileSync(join(bin, "ana-tool"), CLI, { mode: 0o755 });	equivalent	0o1732 also lets the owner read, write and run the file, and only the owner runs it.
 src/builder/store.ts	0 -> 1	let bytes = 0;	unit-only	One byte of 100 MB decides only whether a tree is linked or copied, and the harness opens the same either way.
 src/builder/store.ts	> -> >=	if (bytes > LINKED_TREE_BYTES) return true;	unit-only	One byte of 100 MB decides only whether a tree is linked or copied, and the harness opens the same either way.
+src/builder/tools.ts	> -> >=	const dirOf = (gain: number) => (Math.abs(gain) < TIE_TOLERANCE ? "tied" : gain > 0 ? "ahead" : "behind");	equivalent	A gain of zero lies within the tolerance and has already read as tied.

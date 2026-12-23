@@ -13,6 +13,10 @@ export function plural(count: number, noun: string, many = `${noun}s`): string {
   return `${String(count)} ${count === 1 ? noun : many}`;
 }
 
+export const shortList = (items: readonly string[], limit: number, between = ", "): string =>
+  items.slice(0, limit).join(between) +
+  (items.length > limit ? `, +${String(items.length - limit)} more` : "");
+
 export const share = (part: number, whole: number): string => `${String(part)} of ${String(whole)}`;
 
 export function tallyText({

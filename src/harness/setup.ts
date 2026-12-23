@@ -20,7 +20,7 @@ import { homedir } from "../meta/os.ts";
 import { dirname, isAbsolute, join, normalize, resolve } from "../meta/path.ts";
 import { errorMessage, runtimeProcess } from "../meta/process.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
-import { hasText, plural, textOr } from "../meta/text.ts";
+import { hasText, plural, shortList, textOr } from "../meta/text.ts";
 import { shellQuote } from "../sandbox/isolation.ts";
 import {
   darwinToolchainInstallRoots,
@@ -460,11 +460,8 @@ function compiledBinaryFault(head: Buffer): string | null {
 export function formatForeignFiles(tree: string | null, detail = ""): string | null {
   const foreign = tree === null ? [] : foreignTreeFiles(tree);
   if (foreign.length === 0) return null;
-  const shown = foreign
-    .slice(0, 4)
-    .map(({ path, why }) => `${path}: ${why}`)
-    .join(", ");
-  return `Cross-OS portability (linux-x64): ${plural(foreign.length, "file")}${detail} (${shown}${foreign.length > 4 ? `, +${String(foreign.length - 4)} more` : ""}).`;
+  const named = foreign.map(({ path, why }) => `${path}: ${why}`);
+  return `Cross-OS portability (linux-x64): ${plural(foreign.length, "file")}${detail} (${shortList(named, 4)}).`;
 }
 
 function foreignHead(head: Buffer, place: Place = CONTAINER): string | null {

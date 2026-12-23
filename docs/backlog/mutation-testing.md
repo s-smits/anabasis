@@ -38,21 +38,22 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 | The map run keeps the time each test takes | 107 of 160 tests had none and counted as quick; the Macs went from about 8 to 40 verdicts a minute |
 | The quick round chooses per fault, and takes the shortest test where only slow ones enter the function | Before, such a fault met no test and still read as missed |
 | A host gets a place per two cores, and the second half start a fault only while half the host is idle | With a place per four cores the hosts stood 70 to 95% idle during tests that wait |
-| The type checker answers first (`types.ts`), and a refused fault needs no test | It refuses 485 of about 11,500 faults in `src/`, in seconds for the whole tree |
+| The type checker answers first (`types.ts`), and a refused fault needs no test | It refuses 3,002 of about 11,300 faults in `src/`, in seconds for the whole tree |
 | Of a test file over ten seconds, a fault meets only the tests that enter its function | Eight files are that slow. Where a chosen test does not pass alone on sound code, the whole file runs |
 | A test fails on its own time limit before the run is cut | A fault that makes a test wait for ever now gets an answer. A loop that blocks the program stays unread |
-| Numbers from 1000 up and the edge of a comparison with the running clock are not planted | A third of the misses in `src/` stood in such numbers, and no test lands on a given millisecond |
+| A pass keeps a catch while the fault's own line and the test file that caught it are unchanged | An edit elsewhere in the file no longer costs a full round. A change in another function can undo a catch unseen, so ask every fault again before a release |
+| Not planted: numbers from 1000 up, the edge of a comparison with the running clock, settings at the top of a file, the options of a tool's form, the layout of printed JSON | A third of the misses in `src/` stood in such numbers, and no test should pin them |
+| Not planted: `src/meta/darwin.ts` | Only macOS runs it, and its faults may run only in a box, which is Linux |
 | The skill is one page with the loop, and three references | From 26 KB to 6 KB before a reference is opened |
 
 ## What to build next
 
-1. **Keep a verdict across an edit of the same file.** The names now allow it. The pass still drops every verdict of a file once the file or an import changes. Keep a catch while the function and the catching test are unchanged. *Do this only if* a pass that was cut off has to redo more than a quarter of its faults.
-2. **Let a second run join the first.** Runs started beside each other compete for the same places, and the last one waits for all the others. Until then, give one run all the files.
-3. **Say when a miss is older than its tests.** The report names tests that were not tried. It does not yet say that a test which reaches the file changed after the verdict. Until then, rerun old misses with `--only` before reading them.
-4. **Give no verdict where a test was skipped for the system.** A test file that passes with skipped tests counts as a miss when it runs alone. *Do this only if* more owners than `linux-bwrap.ts` need it.
-5. **A script to compare old and new code.** Every simplification was proved by running both versions on recorded and made-up input, with a small script each time. Write one once the same script has been needed on three more owners.
-6. **Shrink the tests.** The suite grew by 2,501 lines in one sweep. Start with the largest test files, and use `reach.ts --reverse` for tests that enter nothing of their own.
-7. **Carry catches into a new output file.** The likeliest test is learned from the output file alone, so a fresh one starts without history. Of 13,481 caught core faults, 13,461 fall to the six tests that did best in the same function or file.
+1. **Let a second run join the first.** Runs started beside each other compete for the same places, and the last one waits for all the others. Until then, give one run all the files.
+2. **Say when a miss is older than its tests.** The report names tests that were not tried. It does not yet say that a test which reaches the file changed after the verdict. Until then, rerun old misses with `--only` before reading them.
+3. **Give no verdict where a test was skipped for the system.** A test file that passes with skipped tests counts as a miss when it runs alone. *Do this only if* more owners than `linux-bwrap.ts` need it.
+4. **A script to compare old and new code.** Every simplification was proved by running both versions on recorded and made-up input, with a small script each time. Write one once the same script has been needed on three more owners.
+5. **Shrink the tests.** The suite grew by 2,501 lines in one sweep. Start with the largest test files, and use `reach.ts --reverse` for tests that enter nothing of their own.
+6. **Carry catches into a new output file.** The likeliest test is learned from the output file alone, so a fresh one starts without history. Of 13,481 caught core faults, 13,461 fall to the six tests that did best in the same function or file.
 
 ## Rejected
 

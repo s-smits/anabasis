@@ -1285,6 +1285,14 @@ describe("the mutation oracle", () => {
     expect(hostBatch.map((x) => x.mutant.id)).toEqual(["gen-1"]);
     const boxBatch = takeFleetBatch(q, { name: "box", workers: 2 }, 4, new Set());
     expect(boxBatch.map((x) => x.mutant.id)).toEqual(["lin-1", "mac-1"]);
+    const taken = [8, 80, 8000].map((waiting) => {
+      const same = Array.from({ length: waiting }, () => ({
+        mutant: { id: "gen-1", file: "src/kernel/size.ts", line: 1, label: "a" },
+        job: jobOf("src/kernel/size.ts"),
+      }));
+      return takeFleetBatch(same, { name: "host", workers: 2 }, 8, new Set()).length;
+    });
+    expect(taken).toEqual([2, 10, 48]);
 
     const byFile = new Map([
       [

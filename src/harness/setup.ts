@@ -22,13 +22,8 @@ import { errorMessage, runtimeProcess } from "../meta/process.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { hasText, plural, shortList, textOr } from "../meta/text.ts";
 import { shellQuote } from "../sandbox/isolation.ts";
-import {
-  darwinToolchainInstallRoots,
-  hostScratch,
-  pinnedPythonDir,
-  releaseRoot,
-  solveDirsAt,
-} from "../sandbox/policy.ts";
+import { hostScratch, releaseRoot, solveDirsAt } from "../sandbox/policy.ts";
+import { darwinToolchainInstallRoots, pinnedPythonDir } from "../sandbox/toolchain.ts";
 import { runSandboxed, sandboxBase } from "../tools/command.ts";
 import { entriesContent, sourceTreeContent } from "./programs.ts";
 

@@ -26,7 +26,7 @@ import { dirname, join } from "#src/meta/path.ts";
 import { capturedSpawn, parseArgs } from "#src/meta/process.ts";
 import { compareCodeUnits, hashJsonValue } from "#src/meta/digest.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { toolchainPathDirs } from "#src/sandbox/policy.ts";
+import { toolchainPathDirs } from "#src/sandbox/toolchain.ts";
 import {
   flagOf,
   HERE,

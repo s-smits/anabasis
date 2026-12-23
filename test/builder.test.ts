@@ -2943,10 +2943,12 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         call("check_harness", {}),
         call("bash", { command: "ana-tool greet --help && ana-tool greet" }),
         call("bash", {
-          command: String.raw`mv harness/.toolchain/bin/greet greet-save && printf '#!/bin/sh\n[ "$1" = "{}" ] && [ ! -e harness ] || exit 1\nexec ./missing-tool\n' > harness/.toolchain/bin/greet && chmod +x harness/.toolchain/bin/greet`,
+          command: String.raw`cp harness/.toolchain/env.sh env-save && printf 'echo one\necho no library\nfalse\n' >> harness/.toolchain/env.sh && mv harness/.toolchain/bin/greet greet-save && printf '#!/bin/sh\n[ "$1" = "{}" ] && [ ! -e harness ] || exit 1\nexec ./missing-tool\n' > harness/.toolchain/bin/greet && chmod +x harness/.toolchain/bin/greet`,
         }),
         call("check_harness", {}),
-        call("bash", { command: "mv greet-save harness/.toolchain/bin/greet" }),
+        call("bash", {
+          command: "mv env-save harness/.toolchain/env.sh; mv greet-save harness/.toolchain/bin/greet",
+        }),
         edit,
         finish,
       ],
@@ -2986,6 +2988,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[15]).toContain("Greet someone.");
     expect(calls[15]).toContain("installed-greeting");
     expect(calls[17]).toContain("Startup check (clean PYTHONPATH): bin/greet:");
+    expect(calls[17]).toContain("env.sh returned status 1 when sourced: no library.");
     expect(responses.join("\n")).not.toContain(CHECK);
     expect(built).toMatchObject({ changed: true, ended: "finished" });
     expect(readFileSync(join(built.dir ?? "", "agent", "BUILT_AGENTS.md"), "utf8")).toBe(GUIDE);

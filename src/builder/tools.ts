@@ -344,7 +344,6 @@ function practiceOutcome({ objective }: Contract, pair: Paired, diff: number): s
 
 function pairedSummary(
   bench: Pick<Bench, "request" | "tasks" | "reference" | "faulty">,
-  events: readonly LogEvent[],
   folded: {
     readonly practice: ReturnType<typeof practiceRecords>;
     readonly verdicts: Verdicts;
@@ -352,12 +351,7 @@ function pairedSummary(
   },
   under: "harness" | "reference",
 ) {
-  const [refDigest, { practice }, digests, states] = [
-    bench.reference.harness.digest,
-    folded,
-    new Set<string>(),
-    taskStates(events),
-  ];
+  const [refDigest, { practice }, digests] = [bench.reference.harness.digest, folded, new Set<string>()];
   const { objective } = bench.request.contract;
   const rule = codeObjective(objective);
   const codeItems = (rule?.items ?? []).map(({ id }) => id);
@@ -374,7 +368,7 @@ function pairedSummary(
   const pairs = new Map<string, { old: string[]; fresh: string[]; result: string; repeated: boolean }>();
   const [repeatedDiffs, singleDiffs, aaDiffs]: [number[], number[], number[]] = [[], [], []];
   for (const { version } of bench.tasks) {
-    if (states.get(version) === "disputed" || bench.faulty.has(version)) continue;
+    if (bench.faulty.has(version)) continue;
     const candidate = practice.candidateFor(version, under === "reference");
     const old = practice.records.get(version)?.get(refDigest)?.solves ?? [];
     if (candidate === null || old.length === 0) continue;
@@ -516,7 +510,7 @@ async function formatPracticeResults(
   const folded = { practice: focused, solves, verdicts: verdictsOf(events) };
   const last = new Map(flat.map(({ task }, at) => [task.version, at]));
   const programs = installedPrograms(ran.harness.toolTree);
-  const { lineFor, summary } = pairedSummary(bench, events, folded, under);
+  const { lineFor, summary } = pairedSummary(bench, folded, under);
   const said = flat.map(({ task, solve, ending, lines }, at) => {
     const shown = isExcludedRejection(events, { id: solve, ending }, stands)
       ? "rejection set aside"

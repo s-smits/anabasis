@@ -192,7 +192,7 @@ export function publicTaskKey(event: LogEvent, version: string): string {
     const [path, offset, len] = span;
     const restored = withOpen(path, null, (fd) => {
       const raw = asRecord(parsed(sliceAt(fd, offset, len).toString("utf8")));
-      return raw?.kind === "task.proposed" && raw.at === event.at ? asRecord(raw.data) : null;
+      return raw?.at === event.at ? asRecord(raw.data) : null;
     });
     if (restored === null || restored.version !== event.data.version)
       throw new Error(`${path}: cannot restore compact task.proposed at byte ${String(offset)}`);
@@ -223,7 +223,6 @@ function stripCompactEvent(event: LogEvent): LogEvent {
       data: kind === "draft.call" && data.tool === "draft_exam" && isString(text) ? { ...rest, text } : rest,
     };
   }
-  if (kind !== "exam.drafted") return event;
   const draft = asRecord(data.draft);
   if (draft === null) return event;
   const { evaluator: _e, accept: _ac, baseline: _b, reject: _r, tasks, ...rest } = draft;

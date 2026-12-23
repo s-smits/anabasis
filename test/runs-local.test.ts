@@ -446,7 +446,7 @@ describe("runs local CLI exposure and behaviour", () => {
         runtimeProcess.env.TAVILY_API_KEY = token;
         const [searchTool] = tavilySearchTools("openai-codex", true, domains, endpoint);
         if (searchTool === undefined) throw new Error("expected web_search tool");
-        return searchTool.execute({ query, max_results: 3 }, api, BACKGROUND_CONTEXT);
+        return searchTool.execute({ query }, api, BACKGROUND_CONTEXT);
       };
       const before = calls.length;
       expect((await search("  ")).isError).toBe(true);
@@ -454,13 +454,19 @@ describe("runs local CLI exposure and behaviour", () => {
       for (const domains of [[], ["hf.co"], ["huggingface.co", "hf.co"]]) {
         const result = await search(" ring buffer ", domains);
         expect(result.isError).toBeUndefined();
-        expect(calls.at(-1)?.body?.query).toBe("ring buffer");
+        expect(calls.at(-1)?.body).toMatchObject({
+          query: "ring buffer",
+          max_results: 5,
+          include_answer: false,
+        });
         expect(calls.at(-1)?.body?.exclude_domains).toEqual(domains.length === 0 ? undefined : domains);
         const out = result.output?.map((part) => (part.type === "text" ? part.text : "")).join("") ?? "";
         expect(out).toContain("Lock-Free Ring Buffer");
         expect(out).toContain("https://example.org/ring-buffer");
       }
-      expect((await search("ring buffer", [], "wrong-token")).isError).toBe(true);
+      const refused = await search("ring buffer", [], "wrong-token");
+      expect(refused.isError).toBe(true);
+      expect(capturedJsonStringify(refused.output)).toContain("401");
       expect((await search("empty")).isError).toBeUndefined();
       const partial = (await search("partial")).output
         ?.map((part) => (part.type === "text" ? part.text : ""))

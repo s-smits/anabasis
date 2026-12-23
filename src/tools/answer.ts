@@ -412,11 +412,7 @@ async function spill(value: string, name: string, api: ToolExecutionApi, context
   );
   if (!created.ok) return;
   const info = await env.fileInfo(created.value, context);
-  if (
-    info.ok &&
-    info.value.kind === "symlink" &&
-    !(await env.remove(created.value, { force: true }, context)).ok
-  )
+  if (info.ok && info.value.kind === "symlink" && !(await env.remove(created.value, undefined, context)).ok)
     return;
   return (await env.writeFile(created.value, value, context)).ok ? created.value : undefined;
 }
@@ -533,8 +529,7 @@ function webSearchTool(
         if (!Array.isArray(items)) return searchFailure("web_search: invalid results.");
         if (items.length === 0) return text(`web_search: no results for "${cleaned}".`);
         const formatted = items.flatMap((entry, index) => {
-          const item = asRecord(entry);
-          if (item === null) return [];
+          const item = asRecord(entry) ?? {};
           const [title, url] = [textOf(item.title).trim(), textOf(item.url).trim()];
           const content = isString(item.content)
             ? boundText(item.content.replaceAll(/\s+/gu, " ").trim(), MAX_SEARCH_SNIPPET_BYTES, "head").text

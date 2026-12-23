@@ -439,6 +439,71 @@ describe("a check program", () => {
     );
   });
 
+  it("hands a check only the parts of the answer, the task and the hidden values it declares", () => {
+    const rows = [
+      { checkId: "one", expectation: 4 },
+      { checkId: "two", expectation: 5 },
+      { checkId: "two", expectation: 6 },
+      { checkId: "bare" },
+      "loose",
+    ];
+    const request = {
+      artifact: { runs: [{ id: 1, note: "a" }, { id: 2 }], "odd key": { deep: true }, other: 9, text: "t" },
+      publicTask: { taskId: "t-1", family: "plain", publicInput: { site: { x: 1, y: 2 } } },
+      hidden: rows,
+    };
+    const seen = (id: string, hidden: "none" | "required" | "whole", paths: string[] = ["$"]) => {
+      const { execution } = check(id, "plain", { artifact: paths, input: ["$.site.x"] });
+      const evidence = { kind: "authored" as const };
+      return checkEvaluationRequest(
+        { id, citedDecisionIds: [], execution: { ...execution, evidence, hidden } },
+        request,
+      );
+    };
+    expect(seen("one", "none").publicTask).toEqual({
+      ...request.publicTask,
+      publicInput: { site: { x: 1 } },
+    });
+    for (const [paths, artifact] of [
+      [["$"], request.artifact],
+      [
+        ["$.runs[0].id", "$.runs[0].note", '$["odd key"]'],
+        { runs: [{ id: 1, note: "a" }, null], "odd key": { deep: true } },
+      ],
+      [["$.runs[1]"], { runs: [null, { id: 2 }] }],
+      [["$.text.length", "$.missing"], { text: null }],
+      [[], {}],
+    ] as const)
+      expect(seen("one", "none", [...paths]).artifact).toEqual(artifact);
+    expect(() => seen("one", "none", ["runs"])).toThrow("invalid declared JSON path: runs");
+    expect((["none", "whole", "required"] as const).map((hidden) => seen("one", hidden).hidden)).toEqual([
+      [],
+      rows,
+      rows.slice(0, 1),
+    ]);
+    for (const id of ["two", "bare", "absent"])
+      expect(() => seen(id, "required")).toThrow(`check-hidden-operand-missing: ${id}`);
+  });
+
+  it("is refused at the opening where its brief is missing or names what the host does not support", () => {
+    const program = join(root, "refused-program");
+    mkdirSync(program);
+    const open = () => openVerifier({ checks: program, tools });
+    expect(open).toThrow("check program missing brief.json");
+    for (const [change, says] of [
+      [{ submittedDir: "elsewhere" }, 'unsupported submittedDir: "elsewhere"'],
+      [{ truthChecks: [check("objective", "plain")] }, "which names the objective"],
+      [{ objective: { quantity: "value", direction: "min", items: [] } }, "at least one item"],
+    ] as const) {
+      writeFileSync(join(program, "brief.json"), JSON.stringify({ ...BRIEF, ...change }));
+      expect(open).toThrow(says);
+    }
+    for (const submittedDir of ["submitted", "deliverables"]) {
+      writeFileSync(join(program, "brief.json"), JSON.stringify({ ...BRIEF, submittedDir }));
+      expect(open).not.toThrow();
+    }
+  });
+
   it.skipIf(!osIsolationSupport().ok)(
     "hands a check only the files it declares, and the objective every file",
     async () => {

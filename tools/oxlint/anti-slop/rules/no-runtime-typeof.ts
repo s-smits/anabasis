@@ -108,6 +108,20 @@ export const noRuntimeTypeofRule = defineRule({
           after:
             'import { isString } from "#src/meta/json-shape.ts";\nconst reason = isString(ending.reason) ? ending.reason : "unknown";',
         },
+        {
+          before:
+            'export function isHeld(value: unknown): value is object {\n  return typeof value === "object";\n}',
+          after:
+            'export function isHeld(value: unknown): value is object {\n  return typeof value === "object" && value !== null;\n}',
+          path: "src/meta/json-shape.ts",
+        },
+        {
+          before:
+            'export function isCall(value: unknown): value is object {\n  return typeof value === "function";\n}',
+          after:
+            'type Call = () => void;\nexport function isCall(value: unknown): value is Call {\n  return typeof value === "function";\n}',
+          path: "src/meta/json-shape.ts",
+        },
       ] satisfies RuleExample[],
     },
     messages: {

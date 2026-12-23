@@ -703,7 +703,8 @@ export function MovesPane({ reading, navigation }: PaneProps): React.JSX.Element
   const moveLive = useMove(of, move);
   const solveLive = useSolve(of, solve);
   const asked: Level = solve !== null ? 2 : move === null ? 0 : 1;
-  const arrived = asked === 0 || (asked === 1 ? moveLive.current : solveLive.current);
+  const { current, error } = asked === 1 ? moveLive : solveLive;
+  const arrived = asked === 0 || current || error !== null;
   const late = useWaited(arrived ? null : `${String(move)} ${solve ?? ""}`);
   const [before, setBefore] = useState<Level | null>(null);
   const kept = before === null || before >= asked ? asked : before;

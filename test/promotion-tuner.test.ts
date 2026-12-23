@@ -1,7 +1,7 @@
 import { settingId } from "../src/kernel/solves.ts";
 import { expect, it } from "bun:test";
 import { loadTree, type Tree, treeMechanism } from "#skills/promotion-tuner/scripts/panel.ts";
-import { paired, selfTerms, type Task } from "#skills/promotion-tuner/scripts/record.ts";
+import { paired, type Task } from "#skills/promotion-tuner/scripts/record.ts";
 import { campaignLines, emptyTotals, epochLines } from "#skills/promotion-tuner/scripts/replay.ts";
 import { type Paired, scored } from "../src/kernel/compare.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
@@ -290,69 +290,6 @@ it("attributes judged pair, draft-audit, and unfinished referee turns without ch
   expect(lines.find((line) => line.includes("comparisons"))).toContain("$18.00");
   expect(lines.find((line) => line.includes("Builder alone"))).toContain("$0.00");
   expect(lines.find((line) => line.includes("Builder alone"))).toContain("unattributed referee $1.50");
-});
-
-it("excludes dedicated noise A/A comparisons from candidate promotions while keeping their A/A controls", async () => {
-  const tree = await loadTree(ROOT);
-  const won = CHEAP.map((pair) => ({ ...pair, old: [false, false] }));
-  const events: LogEvent[] = [
-    {
-      at: "2026-11-26T00:00:00.000Z",
-      kind: "comparison.started",
-      data: { session: "g-noise", old: "ref", fresh: "ref", starter: "starter", noise: true },
-    },
-    {
-      at: "2026-11-26T00:05:00.000Z",
-      kind: "comparison.reported",
-      data: {
-        session: "g-noise",
-        old: "ref",
-        fresh: "ref",
-        starter: "starter",
-        setting: "s",
-        solves: 2,
-        versions: won.map(({ task }) => task),
-        frontier: { ...scored(won), of: won.map(({ task }) => task) },
-        retained: "unmeasured",
-        scored: scored(won),
-        level: 0.02,
-        reading: "no-step",
-        points: { validity: 0, objective: 0 },
-      },
-    },
-  ];
-  const totals = emptyTotals();
-  campaignLines(
-    { ...tree, read: () => events, pairsReported: () => [...won], pairsOf: () => [...won] },
-    { name: "noise-only", path: "unused" },
-    totals,
-  );
-  expect([totals.added, totals.toStep, totals.controls, totals.powered, totals.aaSteps]).toEqual([
-    0, 0, 1, 1, 1,
-  ]);
-});
-
-it("keeps per-half solves on starter-noise comparisons in selfTerms", () => {
-  const events: LogEvent[] = [
-    {
-      at: "2026-11-26T00:00:00.000Z",
-      kind: "comparison.started",
-      data: { session: "g-n", old: "ref", fresh: "ref", noise: true },
-    },
-  ];
-  const terms = selfTerms(events, {
-    session: "g-n",
-    index: 1,
-    data: { session: "g-n", old: "ref", fresh: "ref", setting: "s", solves: 3 },
-  });
-  expect(terms?.solves).toBe(3);
-  expect(
-    selfTerms([], {
-      session: "g-c",
-      index: 1,
-      data: { session: "g-c", old: "ref", fresh: "cand", setting: "s", solves: 3 },
-    }),
-  ).toBeNull();
 });
 
 it("scores judged unit-scale tasks through treeMechanism and reconciles via replay --try", async () => {

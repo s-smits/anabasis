@@ -18,7 +18,7 @@ import {
   referenceOf,
   releaseOrder,
 } from "../src/kernel/reports.ts";
-import { type JsonObject, keyIfDefined, keysIf } from "../src/meta/json-shape.ts";
+import { type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 
@@ -230,8 +230,8 @@ describe("the pairs a comparison reads from its log", () => {
     }
   });
 
-  const cond = (harness: string) => {
-    const condition = conditionOf("v0", harness);
+  const cond = (harness: string, version = "v0") => {
+    const condition = conditionOf(version, harness);
     return { id: hashJsonValue(condition), condition: requireJsonValue(condition) };
   };
 
@@ -269,59 +269,56 @@ describe("the pairs a comparison reads from its log", () => {
     ]);
   });
 
-  it("reads pairsReported over noise, sides and solves 2..4 against an explicit table, and drops malformed reports", () => {
-    const [oldC, newC] = [cond("old"), cond("new")];
-    const passSolves = (harness: string, cid: string, count: number) =>
-      Array.from({ length: count }, (_, at) => [
-        event("solve.started", { solve: `${harness}-${String(at)}`, condition: cid, comparison: COMPARISON }),
-        event("solve.finished", { solve: `${harness}-${String(at)}`, ending: { outcome: "pass" } }),
-      ]).flat();
+  it("reads pairsReported over sides and solves 2..4 against an explicit table, and drops malformed reports", () => {
+    const arm = (version: string, harness: string, count: number) => {
+      const under = cond(harness, version);
+      return [
+        event("condition.recorded", under),
+        ...Array.from({ length: count }, (_, at) => {
+          const solve = `${harness}-${version}-${String(at)}`;
+          return [
+            event("solve.started", { solve, condition: under.id, comparison: COMPARISON }),
+            event("solve.finished", { solve, ending: { outcome: "pass" } }),
+          ];
+        }).flat(),
+      ];
+    };
     const expected: readonly {
-      readonly noise: boolean;
       readonly solves: number;
       readonly sides: "both" | "old" | "fresh";
       readonly outcome: { readonly len: number; readonly old: string; readonly fresh: string } | null;
     }[] = [
-      { noise: false, solves: 2, sides: "both", outcome: { len: 2, old: "old-", fresh: "new-" } },
-      { noise: false, solves: 2, sides: "old", outcome: { len: 1, old: "old-", fresh: "old-" } },
-      { noise: false, solves: 2, sides: "fresh", outcome: { len: 1, old: "new-", fresh: "new-" } },
-      { noise: false, solves: 3, sides: "both", outcome: { len: 3, old: "old-", fresh: "new-" } },
-      { noise: false, solves: 3, sides: "old", outcome: null },
-      { noise: false, solves: 3, sides: "fresh", outcome: null },
-      { noise: false, solves: 4, sides: "both", outcome: { len: 4, old: "old-", fresh: "new-" } },
-      { noise: false, solves: 4, sides: "old", outcome: { len: 2, old: "old-", fresh: "old-" } },
-      { noise: false, solves: 4, sides: "fresh", outcome: { len: 2, old: "new-", fresh: "new-" } },
-      { noise: true, solves: 2, sides: "both", outcome: { len: 2, old: "old-", fresh: "old-" } },
-      { noise: true, solves: 2, sides: "old", outcome: { len: 2, old: "old-", fresh: "old-" } },
-      { noise: true, solves: 2, sides: "fresh", outcome: null },
-      { noise: true, solves: 3, sides: "both", outcome: { len: 3, old: "old-", fresh: "old-" } },
-      { noise: true, solves: 3, sides: "old", outcome: { len: 3, old: "old-", fresh: "old-" } },
-      { noise: true, solves: 3, sides: "fresh", outcome: null },
-      { noise: true, solves: 4, sides: "both", outcome: { len: 4, old: "old-", fresh: "old-" } },
-      { noise: true, solves: 4, sides: "old", outcome: { len: 4, old: "old-", fresh: "old-" } },
-      { noise: true, solves: 4, sides: "fresh", outcome: null },
+      { solves: 2, sides: "both", outcome: { len: 2, old: "old-", fresh: "new-" } },
+      { solves: 2, sides: "old", outcome: { len: 1, old: "old-", fresh: "old-" } },
+      { solves: 2, sides: "fresh", outcome: { len: 1, old: "new-", fresh: "new-" } },
+      { solves: 3, sides: "both", outcome: { len: 3, old: "old-", fresh: "new-" } },
+      { solves: 3, sides: "old", outcome: null },
+      { solves: 3, sides: "fresh", outcome: null },
+      { solves: 4, sides: "both", outcome: { len: 4, old: "old-", fresh: "new-" } },
+      { solves: 4, sides: "old", outcome: { len: 2, old: "old-", fresh: "old-" } },
+      { solves: 4, sides: "fresh", outcome: { len: 2, old: "new-", fresh: "new-" } },
     ];
-    const logFor = (noise: boolean, solves: number): LogEvent[] => [
-      event("task.proposed", { version: "v0" }),
-      event("task.gate", { version: "v0", gate: 1, outcome: "passed" }),
-      event("condition.recorded", oldC),
-      event("condition.recorded", newC),
-      event("comparison.started", { session: COMPARISON, ...keysIf(noise, () => ({ noise: true })) }),
-      ...(noise
-        ? passSolves("old", oldC.id, solves * 2)
-        : [...passSolves("old", oldC.id, solves), ...passSolves("new", newC.id, solves)]),
+    const reported = (solves: number, versions: readonly string[]) =>
       event("comparison.reported", {
         session: COMPARISON,
         old: "old",
-        fresh: noise ? "old" : "new",
+        fresh: "new",
         setting: SETTING,
         solves,
-        versions: ["v0"],
-        scored: { wins: 0, losses: 0, ties: 1 },
-      }),
+        versions: [...versions],
+        scored: { wins: 0, losses: 0, ties: versions.length },
+      });
+    const logFor = (solves: number, versions = ["v0"]): LogEvent[] => [
+      ...versions.flatMap((version) => [
+        event("task.proposed", { version }),
+        event("task.gate", { version, gate: 1, outcome: "passed" }),
+      ]),
+      event("comparison.started", { session: COMPARISON }),
+      ...versions.flatMap((version) => [...arm(version, "old", solves), ...arm(version, "new", solves)]),
+      reported(solves, versions),
     ];
     for (const row of expected) {
-      const events = logFor(row.noise, row.solves);
+      const events = logFor(row.solves);
       const [report] = lastReports(events);
       if (report === undefined) throw new Error("expected report");
       const pairs = pairsReported(events, report, row.sides);
@@ -336,7 +333,7 @@ describe("the pairs a comparison reads from its log", () => {
       expect(pairs[0]?.solves?.fresh.every((id) => id.startsWith(row.outcome?.fresh ?? ""))).toBe(true);
     }
 
-    const validLog = logFor(false, 2);
+    const validLog = logFor(2);
     const [validReport] = lastReports(validLog);
     if (validReport === undefined) throw new Error("expected report");
     expect(pairsReported(validLog, validReport)).toHaveLength(1);
@@ -347,8 +344,15 @@ describe("the pairs a comparison reads from its log", () => {
     );
     const [latest] = lastReports(amended);
     if (latest === undefined) throw new Error("expected amended report");
-    for (const arm of ["old", "fresh"] as const) {
-      expect(pairsReported(amended, latest, arm)).toEqual(pairsReported(validLog, validReport, arm));
+    const both = logFor(2, ["v0", "v1"]);
+    const oneLeft = [...both, reported(2, ["v1"])];
+    for (const side of ["old", "fresh"] as const) {
+      expect(pairsReported(amended, latest, side)).toEqual(pairsReported(validLog, validReport, side));
+      const [whole, left] = [both, oneLeft].map((log) =>
+        lastReports(log).flatMap((report) => pairsReported(log, report, side)),
+      );
+      expect(whole).toHaveLength(2);
+      expect(left).toEqual(whole?.slice(1) ?? []);
     }
     for (const bad of [
       { ...validReport.data, scored: null },

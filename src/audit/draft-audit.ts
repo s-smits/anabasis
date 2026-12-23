@@ -574,7 +574,10 @@ async function criticise(input: PracticeReview, to: Recipient): Promise<void> {
     model: priceKey(reviewer.model),
     turns: turns.length,
     seconds: (performance.now() - began) / 1000,
-    billed: unfinished(readCompact(log, CALL_KINDS)).find(({ id }) => id === reader)?.dollars ?? 0,
+    ...keyIfDefined(
+      "billed",
+      unfinished(readCompact(log, CALL_KINDS)).find(({ id }) => id === reader)?.dollars,
+    ),
     solves: solves.length,
     crash,
     cut: turns.at(-1)?.stopReason !== "stop",

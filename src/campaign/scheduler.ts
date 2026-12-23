@@ -207,9 +207,7 @@ function exam(state: CampaignState): Move | null {
     };
   }
   const admittedBefore = eventsOf(events, "checker.read").at(-1)?.event.data.admitted;
-  const newlyAdmitted = plan.admits.filter(
-    (id) => !(Array.isArray(admittedBefore) && admittedBefore.includes(id)),
-  );
+  const newlyAdmitted = plan.admits.filter((id) => !asArray(admittedBefore).includes(id));
   if (newlyAdmitted.length > 0) {
     return { move: "accept", why: `operator admitted ${newlyAdmitted.join(", ")}: re-auditing the checker` };
   }
@@ -226,9 +224,8 @@ export function unaudited(
   requireAudit = false,
 ): string | null {
   const drafted = eventsOf(events, "exam.drafted").at(-1);
-  const session = drafted?.event.data.session;
-  if (drafted === undefined || !isString(session))
-    return requireAudit ? "missing drafted exam session" : null;
+  if (drafted === undefined) return requireAudit ? "missing drafted exam session" : null;
+  const { session } = drafted.event.data;
   const audit = eventsOf(events, "referee.draft").findLast(({ event }) => event.data.session === session);
   if (audit === undefined) return requireAudit ? "the drafted exam has no independent audit" : null;
   const last = audit.event.data;

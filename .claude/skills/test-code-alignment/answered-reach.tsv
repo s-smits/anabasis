@@ -17,3 +17,13 @@ tools/runtime/lint.ts	rendered	spawn-boundary	prints a finding of the whole-tree
 tools/runtime/lint.ts	withSites	spawn-boundary	reads the files of a whole-tree lint, which bun run gate and every commit run; lintSite is tested in test/runtime-lint.test.ts
 tools/secrets/scan.ts	main	spawn-boundary	secret scan that every commit and bun run gate start; scanText and scanAdded are tested in test/secret-scan.test.ts
 tools/secrets/scan.ts	scanTree	spawn-boundary	secret scan of the whole tree, which bun run gate starts; scanText is tested in test/secret-scan.test.ts
+src/kernel/check-child.ts	markRunning	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	parseOutcome	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	runTool	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	runTool.lapse	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	targetName	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	requestOf	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	requestOf.load	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	runTarget	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	runTarget.execute	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	invoke	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it

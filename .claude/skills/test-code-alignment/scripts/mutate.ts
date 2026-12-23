@@ -402,7 +402,8 @@ export async function runMutants(root: string, given: readonly Job[], settings: 
   for (const { out } of given) {
     if (out !== "" && !prior.has(out)) prior.set(out, new Map(resultsOf(out).map((row) => [row.id, row])));
   }
-  const earlier = [...(settings.seen ?? []), ...[...prior.values()].flatMap((rows) => [...rows.values()])];
+  const rows = [...(settings.seen ?? []), ...[...prior.values()].flatMap((each) => [...each.values()])];
+  const earlier = [...new Map(rows.map((row) => [row.id, row])).values()];
   const timings = settings.timings ?? Object.fromEntries(timingsOf(root));
   const jobs = withoutPassersBy(given, earlier, timings);
   const selected = collectMutantTasks(root, jobs);

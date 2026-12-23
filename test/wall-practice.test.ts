@@ -25,7 +25,7 @@ import {
   releaseOrder,
 } from "../src/kernel/reports.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
-import { mkdirSync, mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "../src/meta/filesystem.ts";
 import { isString, type JsonObject, keyIfDefined, keysIf, numberOf } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
@@ -164,7 +164,9 @@ async function reviewed(
 ) {
   const dir = mkdtempSync(join(tmpdir(), "ana-practice-review-"));
   const [log, sharedDir] = [join(dir, "log.jsonl"), join(dir, "shared")];
-  for (const each of ["shared", "states/h1", "states/h2"]) mkdirSync(join(dir, each), { recursive: true });
+  for (const each of ["shared", "states/h1", "states/h2", "states/tree-1/bin"])
+    mkdirSync(join(dir, each), { recursive: true });
+  symlinkSync("../tree-1", join(dir, "states/h2/.toolchain"));
   append(log, "campaign.opened", { prompt: "Build a harness.", budget: { dollars, reserve: 1 } });
   for (const { kind, data } of seed) append(log, kind, data);
   const views: string[][] = [];
@@ -180,7 +182,8 @@ async function reviewed(
             if (results.length > 4) return null;
             const solve = [listed.at(0), listed.at(-1), "s-9"][results.length];
             if (solve !== undefined) return ["read_trace", { solve }];
-            if (results.length === 3) return ["bash", { command: "ls harnesses" }];
+            if (results.length === 3)
+              return ["bash", { command: "ls harnesses harnesses/candidate/.toolchain/" }];
             views.push([opening, ...results]);
             return ["send_message", { message: `Seen ${String(listed.length)}.` }];
           },
@@ -252,7 +255,7 @@ describe("the Practice Auditor", () => {
       false,
       true,
     ]);
-    expect([forExaminer, forBuilder].map((view) => view[4]?.includes("candidate"))).toEqual([false, true]);
+    expect([forExaminer, forBuilder].map((view) => view[4]?.includes("nbin"))).toEqual([false, true]);
     expect(practiceAdvice(events, "builder")).toBe("Check units.\n\nSeen 8.");
     expect(practiceAdvice([...events, event("build.turn", {})], "builder")).toBe("");
     const started = [...events, event("exam.started", { session: "x-1" })];

@@ -1,4 +1,5 @@
 import { type Static, Type } from "typebox";
+import { parentToolTree } from "../builder/store.ts";
 import { draftContentDigest } from "../examiner/draft.ts";
 import { checkerDigest, type Control, liveChecker } from "../kernel/acceptance.ts";
 import { gapBasis, objectiveScoreDelta, TIE_TOLERANCE } from "../kernel/compare.ts";
@@ -534,7 +535,13 @@ async function criticise(input: PracticeReview, to: Recipient): Promise<void> {
           repoRoot: input.repoRoot,
           otherTrees: input.otherTrees,
           packRoots: input.packRoots,
-          readAllowRoots: [input.sharedDir, ...harnesses.map(([, digest]) => join(states, digest))],
+          readAllowRoots: [
+            input.sharedDir,
+            ...harnesses.flatMap(([, digest]) => {
+              const state = join(states, digest);
+              return [state, parentToolTree(state)].filter(isString);
+            }),
+          ],
         },
         who: "the Practice Auditor",
         limits: AUDIT_LIMITS,

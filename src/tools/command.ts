@@ -318,8 +318,8 @@ export async function runSandboxed(
   options: SandboxOptions,
 ): Promise<{ exitCode: number | null }> {
   const { dirs } = sandbox;
-  for (const dir of [dirs.home, dirs.temp]) mkdirSync(dir, { recursive: true });
   const own = mkdtempSync(join(dirs.host, "run-"));
+  for (const dir of [dirs.home, dirs.temp]) mkdirSync(dir, { recursive: true });
   const [leader, into] = [join(own, "leader"), join(dirs.staged, basename(own))];
   running.add(own);
   try {

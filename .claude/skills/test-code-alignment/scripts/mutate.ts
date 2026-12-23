@@ -364,6 +364,7 @@ function stillOpen(selected: Tasks, prior: ReadonlyMap<string, Map<string, Resul
   return selected.filter(({ job, mutant }) => {
     const row = prior.get(job.out)?.get(mutant.id);
     if (row === undefined) return true;
+    if (row.killed[TYPES] === true) return false;
     if (job.tries !== undefined || (stopAtKill && verdictOf(row) === "killed")) return false;
     return (
       verdictOf(row) === "unread" ||

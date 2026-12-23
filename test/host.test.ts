@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { resetOf, waitableProviderReason } from "../src/kernel/solve.ts";
 import { crashedRun } from "../src/campaign/admission.ts";
 import { affords, BudgetExhausted, flying } from "../src/campaign/opening.ts";
-import { append, type LogEvent, read } from "../src/kernel/log.ts";
+import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import type { TaskPackage } from "../src/kernel/task.ts";
 import {
   cloneDirectory,
@@ -532,11 +532,28 @@ describe("the provider's named reset", () => {
       expect(await waitOut(bareLog, reason, bareHost.sleep, NOW)).toBe(true);
     }
     expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(false);
-    append(bareLog, "comparison.reported", { session: "g-1", reading: "not-scored" });
-    expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(true);
-    append(bareLog, "campaign.ended", { ending: "environment", why: "limit" });
-    expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(true);
-    expect(bareHost.slept).toEqual([5, 10, 20, 5, 5].map((each) => each * 60_000));
+    expect(bareHost.slept).toEqual([5, 10, 20].map((each) => each * 60_000));
+    const between: [EventKind, LogEvent["data"], number][] = [
+      ["comparison.reported", { session: "g-1", reading: "not-scored" }, 5],
+      ["campaign.ended", { ending: "environment", why: "limit" }, 5],
+      ["exam.drafted", {}, 5],
+      ["referee.draft", { verdict: "approve" }, 5],
+      ["referee.draft", { verdict: "skipped" }, 10],
+      ["solve.finished", { ending: { outcome: "pass" } }, 5],
+      ["solve.finished", { ending: { outcome: "non-result" } }, 10],
+      ["build.turn", { billed: 1 }, 5],
+      ["build.turn", { billed: 0, usage: { totalTokens: 0 } }, 10],
+      ["build.turn", { usage: { totalTokens: 1 } }, 5],
+      ["campaign.waited", { for: "provider" }, 5],
+      ["campaign.waited", { load: 99 }, 10],
+    ];
+    for (const [at, [kind, data, minutesNext]] of between.entries()) {
+      const [each, eachHost] = [logIn(`bare-${String(at)}`), hostOf(() => 0)];
+      await waitOut(each, bare, eachHost.sleep, NOW);
+      append(each, kind, data);
+      await waitOut(each, bare, eachHost.sleep, NOW);
+      expect([kind, data, ...eachHost.slept]).toEqual([kind, data, 5 * 60_000, minutesNext * 60_000]);
+    }
   });
 
   it("starts the crash rule's count again, as an ending does, and a wait on the load does not", () => {

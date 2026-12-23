@@ -17,17 +17,6 @@ import { within } from "#tools/runtime/gate.ts";
 import * as ts from "typescript5";
 import { parseLiterals, SPAWN_HINT_RE } from "./reverse.ts";
 
-interface Mutant {
-  readonly id: string;
-  readonly file: string;
-  readonly line: number;
-  readonly label: string;
-  readonly start: number;
-  readonly end: number;
-  readonly text: string;
-  readonly fn: string;
-  readonly fnOnly: boolean;
-}
 export interface NamedFunction {
   readonly file: string;
   readonly name: string;
@@ -51,19 +40,6 @@ export interface SpawnerGate {
 
 const DA_RE = /^DA:(?<line>\d+),(?<hits>\d+)(?:,|$)/u;
 const FN_COUNT_RE = /^FN(?<kind>[FH]):(?<count>\d+)$/u;
-const SWAPS: Readonly<Record<string, string>> = {
-  "<": "<=",
-  "<=": "<",
-  ">": ">=",
-  ">=": ">",
-  "===": "!==",
-  "!==": "===",
-  "&&": "||",
-  "||": "&&",
-  "+": "-",
-  "-": "+",
-  "??": "&&",
-};
 const SCRUB_ENV = new Set([
   "ANA_LOCAL",
   "ANA_ANTIGRAVITY_CLI",
@@ -101,8 +77,8 @@ export const normRel = (root: string, file: string, realRoot = realpathSync(root
   return relative(realRoot, existsSync(abs) ? realpathSync(abs) : abs).replaceAll("\\", "/");
 };
 
-const scriptKindOf = (file: string) => (file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-const lineOf = (tree: ts.SourceFile, pos: number) => tree.getLineAndCharacterOfPosition(pos).line + 1;
+export const scriptKindOf = (file: string) => (file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+export const lineOf = (tree: ts.SourceFile, pos: number) => tree.getLineAndCharacterOfPosition(pos).line + 1;
 
 export function parseLcov(root: string, texts: readonly string[]): Map<string, FileCoverage> {
   const realRoot = realpathSync(root);
@@ -488,191 +464,6 @@ export function functionsOf(root: string, file: string): NamedFunction[] {
   );
 }
 
-const inert = (n: ts.Node) =>
-  ts.isTypeNode(n) ||
-  ts.isImportDeclaration(n) ||
-  ts.isTemplateExpression(n) ||
-  ts.isInterfaceDeclaration(n) ||
-  ts.isTypeAliasDeclaration(n) ||
-  (ts.isCallExpression(n) &&
-    ts.isPropertyAccessExpression(n.expression) &&
-    ts.isIdentifier(n.expression.expression) &&
-    n.expression.expression.text === "console");
-
-function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, string][] {
-  const at = (n: ts.Node) => n.getStart(tree);
-  const text = (n: ts.Node) => n.getText(tree);
-  if (ts.isBinaryExpression(node)) {
-    const op = text(node.operatorToken);
-    const to = SWAPS[op];
-    return to === undefined
-      ? []
-      : [[at(node.operatorToken), node.operatorToken.getEnd(), to, `${op} -> ${to}`]];
-  }
-  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
-    return [[at(node), at(node.operand), "", "drop !"]];
-  }
-  if (node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword) {
-    const to = String(node.kind !== ts.SyntaxKind.TrueKeyword);
-    return [[at(node), node.getEnd(), to, `${text(node)} -> ${to}`]];
-  }
-  if (ts.isNumericLiteral(node) && Number.isFinite(Number(node.text.replaceAll("_", "")))) {
-    const value = Number(node.text.replaceAll("_", ""));
-    const to = String(value < 10 ? value + 1 : 2 * value);
-    return [[at(node), node.getEnd(), `(${to})`, `${node.text} -> ${to}`]];
-  }
-  if (ts.isIfStatement(node)) return [[at(node), node.getEnd(), ";", "delete if"]];
-  if (ts.isConditionalExpression(node)) {
-    return [
-      [
-        at(node),
-        node.getEnd(),
-        `(${text(node.condition)}) ? (${text(node.whenFalse)}) : (${text(node.whenTrue)})`,
-        "swap ?:",
-      ],
-    ];
-  }
-  const rows = ts.isArrayLiteralExpression(node) ? node.elements : [];
-  const isRow = (e: ts.Expression) =>
-    ts.isObjectLiteralExpression(e) && e.properties.some((p) => p.name?.getText(tree) === "code");
-  if (rows.length < 3 || !rows.every(isRow)) return [];
-  return rows.flatMap((one, i): [number, number, string, string][] => {
-    const next = rows[i + 1];
-    const del: [number, number, string, string] = [
-      at(one),
-      one.getEnd(),
-      '{ code: "deleted", move: () => null }',
-      `delete row ${String(i)}`,
-    ];
-    return next === undefined
-      ? [del]
-      : [
-          del,
-          [at(one), next.getEnd(), `${text(next)}, ${text(one)}`, `swap rows ${String(i)},${String(i + 1)}`],
-        ];
-  });
-}
-
-function isPureInit(node: ts.Node): boolean {
-  if (
-    ts.isCallExpression(node) ||
-    ts.isNewExpression(node) ||
-    ts.isTaggedTemplateExpression(node) ||
-    ts.isAwaitExpression(node) ||
-    ts.isYieldExpression(node) ||
-    ts.isDeleteExpression(node) ||
-    ts.isFunctionLike(node) ||
-    ts.isPostfixUnaryExpression(node) ||
-    (ts.isPrefixUnaryExpression(node) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)) ||
-    (ts.isBinaryExpression(node) &&
-      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment)
-  ) {
-    return false;
-  }
-  return ts.forEachChild(node, (child) => (isPureInit(child) ? undefined : false)) ?? true;
-}
-
-function privateFnOnlyConsts(tree: ts.SourceFile): ReadonlySet<string> {
-  const candidates = new Set<string>();
-  for (const stmt of tree.statements) {
-    if (!ts.isVariableStatement(stmt)) continue;
-    const isConst = (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0;
-    const exported = stmt.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) === true;
-    if (!isConst || exported) continue;
-    for (const decl of stmt.declarationList.declarations) {
-      if (ts.isIdentifier(decl.name) && decl.initializer !== undefined && isPureInit(decl.initializer)) {
-        candidates.add(decl.name.text);
-      }
-    }
-  }
-  if (candidates.size === 0) return candidates;
-  const usedTop = new Set<string>();
-  const scanTop = (node: ts.Node): void => {
-    if (ts.isFunctionLike(node)) {
-      if (node.name !== undefined) scanTop(node.name);
-      return;
-    }
-    if (ts.isIdentifier(node) && candidates.has(node.text)) {
-      const parent = node.parent;
-      const isDeclName = ts.isVariableDeclaration(parent) && parent.name === node;
-      const isPropKey =
-        (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-        (ts.isPropertyAssignment(parent) && parent.name === node);
-      if (!isDeclName && !isPropKey) usedTop.add(node.text);
-    }
-    ts.forEachChild(node, scanTop);
-  };
-  scanTop(tree);
-  return new Set([...candidates].filter((name) => !usedTop.has(name)));
-}
-
-export function mutantsOf(root: string, file: string): Mutant[] {
-  const tree = ts.createSourceFile(
-    file,
-    readFileSync(join(root, file), "utf8"),
-    ts.ScriptTarget.Latest,
-    true,
-    scriptKindOf(file),
-  );
-  const fnConsts = privateFnOnlyConsts(tree);
-  const found: Mutant[] = [];
-  const fnNameOf = (node: ts.Node, fallback: string): string => {
-    if (ts.isFunctionDeclaration(node)) return node.name?.text ?? fallback;
-    if (ts.isConstructorDeclaration(node)) return "constructor";
-    if (
-      ts.isMethodDeclaration(node) ||
-      ts.isGetAccessorDeclaration(node) ||
-      ts.isSetAccessorDeclaration(node)
-    ) {
-      return node.name.getText(tree);
-    }
-    if (
-      (ts.isVariableDeclaration(node.parent) || ts.isPropertyDeclaration(node.parent)) &&
-      ts.isIdentifier(node.parent.name)
-    ) {
-      return node.parent.name.text;
-    }
-    return fallback;
-  };
-  const visit = (node: ts.Node, fn: string, fnOnly: boolean): void => {
-    if (inert(node)) return;
-    const nextFnOnly =
-      fnOnly ||
-      (ts.isVariableDeclaration(node) &&
-        ts.isVariableDeclarationList(node.parent) &&
-        ts.isVariableStatement(node.parent.parent) &&
-        node.parent.parent.parent === tree &&
-        ts.isIdentifier(node.name) &&
-        fnConsts.has(node.name.text));
-    for (const [start, end, text, label] of edits(node, tree)) {
-      found.push({
-        id: `${file}:${String(start)}:${label}`,
-        file,
-        line: lineOf(tree, start),
-        label,
-        start,
-        end,
-        text,
-        fn,
-        fnOnly: nextFnOnly,
-      });
-    }
-    if (ts.isFunctionLike(node)) {
-      const innerFn = fnNameOf(node, fn);
-      ts.forEachChild(node, (child) => {
-        const isComputedName = child === node.name;
-        visit(child, isComputedName ? fn : innerFn, isComputedName ? nextFnOnly : true);
-      });
-      return;
-    }
-    ts.forEachChild(node, (child) => visit(child, fn, nextFnOnly));
-  };
-  visit(tree, "<module>", false);
-  return found;
-}
-
 export function indexActiveSuites(
   root: string,
   realRoot: string,
@@ -699,34 +490,6 @@ export function changedLines(root: string, base: string) {
     if (file !== "") lines.set(file, undefined);
   }
   return lines;
-}
-
-export function mutantIds(root: string, file: string, lines?: ReadonlySet<number>) {
-  return new Set(
-    mutantsOf(root, file)
-      .filter((m) => lines === undefined || lines.has(m.line))
-      .map((m) => m.id),
-  );
-}
-
-export function collectMutantTasks<
-  J extends { readonly file: string; readonly out: string; readonly ids?: ReadonlySet<string> },
->(root: string, jobs: readonly J[]) {
-  const tasks = jobs.flatMap((job) => {
-    const mutants = mutantsOf(root, job.file).filter(({ id }) => job.ids?.has(id) ?? true);
-    const wanted = [...(job.ids ?? [])].filter((id) => id.startsWith(`${job.file}:`));
-    const stale = wanted.length - mutants.length;
-    if (stale > 0) {
-      console.error(
-        `stale --only IDs in ${job.file}: ${String(stale)}/${String(wanted.length)} matched no current mutant (code moved since recorded)`,
-      );
-    }
-    return mutants.map((mutant) => ({ mutant, job }));
-  });
-  if (tasks.length === 0 && jobs.some(({ ids }) => ids !== undefined && ids.size > 0)) {
-    throw new Error("none of the IDs asked for is a mutant of these files, so nothing ran");
-  }
-  return tasks;
 }
 
 export type Yields = Map<string, { runs: number; kills: number }>;

@@ -183,6 +183,7 @@ describe("the programs a harness installed", () => {
       guideLines: 2,
       guideBytes: 25,
       treeFiles: 8,
+      treeBytes: 175,
       linked: true,
     });
     expect(inv === null ? "" : formatHarnessInventory(inv)).toBe(

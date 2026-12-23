@@ -243,7 +243,7 @@ export function restoreHome(store: string, session: string, target: string): boo
   mkdirSync(target, { recursive: true });
   for (const entry of entries) {
     const dest = join(target, entry.path);
-    if (entry.kind === "dir") mkdirSync(dest, { recursive: true });
+    if (entry.kind === "dir") mkdirSync(dest);
     else if (entry.kind === "symlink") symlinkSync(entry.target, dest);
     else {
       cloneFile(join(store, OBJECTS, entry.sha256), dest);
@@ -329,14 +329,11 @@ export async function releaseLeft(
       readdirSync(parent).map((name) => join(parent, name.replace(/\.(?:host|owner|owner\.next)$/u, ""))),
     );
     for (const root of roots) {
+      const idle = () => latestWrite(root) < unclaimedBefore;
       try {
         if (spared.has(root)) continue;
-        if (recordIn(claimOf(root)) === "" ? latestWrite(root) >= unclaimedBefore : claimed(root)) continue;
-        if (
-          act === "release" &&
-          take(claimOf(root), "", (was) => was !== "" || latestWrite(root) < unclaimedBefore) === null
-        )
-          continue;
+        if (recordIn(claimOf(root)) === "" ? !idle() : claimed(root)) continue;
+        if (act === "release" && take(claimOf(root), "", (was) => was !== "" || idle()) === null) continue;
         if (act === "release") await releaseRoot(root);
         left.push(root);
       } catch {
@@ -355,13 +352,11 @@ export function chmodDirsSync(dir: string): void {
 }
 
 export async function removeWhole(root: string): Promise<void> {
-  try {
-    await rm(root, { recursive: true, force: true });
-    return;
-  } catch {
+  const whole = { recursive: true, force: true };
+  await rm(root, whole).catch(() => {
     chmodDirsSync(root);
-  }
-  await rm(root, { recursive: true, force: true });
+    return rm(root, whole);
+  });
 }
 
 interface EndHoldersOptions {

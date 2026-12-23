@@ -208,7 +208,9 @@ describe("a seat's root", () => {
       if (pid === 104) throw new Error("it is gone already");
     };
     endHolders(join(parent, "absent"), { group: 120, table: () => first, end });
-    expect(ended).toEqual([]);
+    const quiet = [[], []];
+    endHolders(root, { table: () => quiet.shift() ?? [], end });
+    expect([ended, quiet.length]).toEqual([[], 1]);
     endHolders([root, join(parent, "absent")], { ...options, table: () => listings.shift() ?? first, end });
     rmSync(parent, { recursive: true, force: true });
     expect(ended.toSorted((a, b) => a - b)).toEqual(expected);
@@ -506,7 +508,7 @@ describe("what a seat left", () => {
   it("takes an unclaimed root only once nothing has written it since the bound, and none it is told to spare", async () => {
     const parent = mkdtempSync(join(tmpdir(), "ana-seat-root-"));
     const at = (name: string) => join(parent, name);
-    for (const name of ["old", "fresh", "named", "written"]) {
+    for (const name of ["old", "fresh", "named", "written", "edge"]) {
       mkdirSync(join(at(name), "home"), { recursive: true });
     }
     mkdirSync(hostFolder(at("orphan")));
@@ -521,15 +523,18 @@ describe("what a seat left", () => {
     );
     aged(8, at("written"), hostFolder(at("written")));
     aged(1, join(at("written"), "home"));
+    const bound = new Date(Math.floor(Date.now() / 1000) * 1000 - 7 * DAY);
+    for (const path of [join(at("edge"), "home"), at("edge")]) utimesSync(path, bound, bound);
     const released = await releaseLeft(
       [parent, at("no-such-parent")],
-      Date.now() - 7 * DAY,
+      bound.getTime(),
       "release",
       new Set([at("named")]),
     );
     expect(released.toSorted()).toEqual([at("old"), at("orphan")]);
     expect([at("old"), hostFolder(at("orphan"))].map(there)).toEqual([false, false]);
-    expect(["fresh", "named", "written"].map((name) => there(at(name)))).toEqual([true, true, true]);
+    const kept = ["fresh", "named", "written", "edge"];
+    expect(kept.filter((name) => there(at(name)))).toEqual(kept);
     expect(there(hostFolder(at("written")))).toBe(true);
     rmSync(parent, { recursive: true, force: true });
   });

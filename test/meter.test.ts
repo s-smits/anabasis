@@ -218,6 +218,8 @@ describe("a session's ledger", () => {
   it("is the backend's where it files the turns as served and holds at least their tokens", () => {
     const backend = { "claude/claude-opus-5-5": spend(40_100, 0.3) };
     expect(sessionLedger(backend, turns, turns)).toEqual(backend);
+    const dearer = { "claude/claude-opus-5-5": spend(100, 0.3) };
+    expect(sessionLedger(dearer, turns, turns)).toEqual(dearer);
   });
 
   it("bills the turns at the model that served them, and only the backend's excess at the key it filed", () => {
@@ -238,6 +240,10 @@ describe("a session's ledger", () => {
       { "claude/claude-opus-5-5": spend(99, 0.1) },
     ]) {
       expect(sessionLedger(backend, turns, turns)).toEqual(turns);
+    }
+    for (const kind of ["input", "output", "cacheRead", "cacheWrite"] as const) {
+      const holding = (count: number) => ({ key: { ...none, [kind]: count, dollars: 1 } });
+      expect(sessionLedger(holding(8), holding(9), holding(9))).toEqual(holding(9));
     }
   });
 });

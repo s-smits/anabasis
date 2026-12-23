@@ -1,5 +1,6 @@
 import type { ModelUsage } from "@anthropic-ai/claude-agent-sdk";
 import type { Api, AssistantMessage, Model, Models, Usage } from "@earendil-works/pi-ai";
+import { calculateCost } from "@earendil-works/pi-ai/models";
 import type { UsageState } from "@earendil-works/pi-durable";
 import { asNumber, asString, isNumber, isString, memoByArray } from "../meta/json-shape.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
@@ -160,27 +161,12 @@ export const durableSpend = (usage: Pick<UsageState, "models" | "tools">): Backe
   reported: null,
 });
 
-function tokenCostParts(
-  rates: Pick<Price, "input" | "output" | "cacheRead" | "cacheWrite">,
-  u: {
-    readonly input: number;
-    readonly output: number;
-    readonly cacheRead: number;
-    readonly cacheWrite: number;
-    readonly cacheWrite1h?: number;
-    readonly imageOutput?: number;
-  },
-  imageRate?: number,
-) {
-  const longWrite = u.cacheWrite1h ?? 0;
-  const imageTokens = imageRate === undefined ? 0 : Math.min(u.output, u.imageOutput ?? u.output);
-  const input = (rates.input * u.input) / 1_000_000;
-  const output = (rates.output * (u.output - imageTokens) + (imageRate ?? 0) * imageTokens) / 1_000_000;
-  const cacheRead = (rates.cacheRead * u.cacheRead) / 1_000_000;
-  const cacheWrite =
-    (rates.cacheWrite * (u.cacheWrite - longWrite) + rates.input * 2 * longWrite) / 1_000_000;
-  return { input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite };
-}
+const costOf = (price: Price, used: Tokens) =>
+  (price.input * (used.input + 2 * used.cacheWrite1h) +
+    price.output * used.output +
+    price.cacheRead * used.cacheRead +
+    price.cacheWrite * (used.cacheWrite - used.cacheWrite1h)) /
+  1_000_000;
 
 export function billOf(prices: PriceTable, ledger: Ledger): number {
   let total = 0;
@@ -189,7 +175,7 @@ export function billOf(prices: PriceTable, ledger: Ledger): number {
     total +=
       price === undefined || (price.tiered === true && spend.dollars > 0)
         ? spend.dollars
-        : tokenCostParts(price, spend).total;
+        : costOf(price, spend);
   }
   return total;
 }
@@ -199,16 +185,8 @@ export const sessionLedger = (backend: Ledger | null, filed: Ledger, served: Led
     ? served
     : sum([...signed(served, 1), ...signed(filed, -1), ...signed(backend, 1)]);
 
-function priceUsage(model: Model<Api>, usage: Usage): Usage["cost"] {
-  const inputTokens = usage.input + usage.cacheRead + usage.cacheWrite;
-  let rates: Pick<Model<Api>["cost"], "input" | "output" | "cacheRead" | "cacheWrite"> = model.cost;
-  let matched = -1;
-  for (const tier of model.cost.tiers ?? []) {
-    if (inputTokens > tier.inputTokensAbove && tier.inputTokensAbove > matched)
-      [rates, matched] = [tier, tier.inputTokensAbove];
-  }
-  return { ...tokenCostParts(rates, usage, model.cost.imageOutput), totalFromProvider: false };
-}
+const priceUsage = (model: Model<Api>, usage: Usage) =>
+  calculateCost(model, { ...usage, cost: { ...usage.cost } });
 
 const snapshotModel = (model: Model<Api>): Model<Api> => ({
   ...model,

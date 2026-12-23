@@ -177,7 +177,7 @@ function withSet(answer: JsonValue, sets: readonly string[]) {
     const given = at === -1 ? each : each.slice(0, at);
     const path = given.startsWith("$") ? given : `$.${given}`;
     const held = resolveJsonPath(changed, path);
-    if (at === -1 || !held.found)
+    if (at === -1 || held === undefined)
       throw new Error(
         `--set ${each}: ${path} is no field of the answer (an index goes in brackets: items[2].limit)`,
       );
@@ -189,12 +189,12 @@ function withSet(answer: JsonValue, sets: readonly string[]) {
         cause: error,
       });
     }
-    if (typeName(value) !== typeName(held.value))
+    if (typeName(value) !== typeName(held))
       throw new Error(
-        `--set ${each}: ${path} holds a ${typeName(held.value)} and the value is a ${typeName(value)}`,
+        `--set ${each}: ${path} holds a ${typeName(held)} and the value is a ${typeName(value)}`,
       );
     changed = withReplacedField(changed, path, value);
-    return `set ${path}: ${clipped(held.value)} -> ${clipped(value)}`;
+    return `set ${path}: ${clipped(held)} -> ${clipped(value)}`;
   });
   return { answer: changed, said };
 }
@@ -216,7 +216,7 @@ function patchJsonPath(
 
 export function withReplacedField(answer: JsonValue, path: string, value: JsonValue): JsonValue {
   const tokens = jsonPathTokens(path);
-  if (tokens === null || !resolveJsonPath(answer, path).found) {
+  if (tokens === null || resolveJsonPath(answer, path) === undefined) {
     throw new Error(`${path} is not an existing field of the answer`);
   }
   return patchJsonPath(answer, tokens, value);

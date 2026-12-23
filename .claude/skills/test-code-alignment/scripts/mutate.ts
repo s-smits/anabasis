@@ -471,6 +471,7 @@ async function runLocalBatch(req: {
     timedOut: true,
   });
   if (stopped(settings)) return timedOutOutcome();
+  const began = Date.now();
   const activeJobs = new Set(batch.map(({ job }) => job));
   await seedJobBaselines(ctx, activeJobs, settings);
   if (stopped(settings)) return timedOutOutcome();
@@ -482,7 +483,6 @@ async function runLocalBatch(req: {
   );
   const runnableTasks = batch.filter(({ job }) => !baselineFailed.has(job.file));
   const completed = new Set<string>();
-  const began = Date.now();
   let [cursor, timedOut] = [0, false];
   const settled = await Promise.allSettled(
     ctx.clones.map(async (clone) => {

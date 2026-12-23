@@ -1387,50 +1387,53 @@ for last; do :; done
 HOME='${fakeHome}'; export HOME; cd "$HOME"
 printf '%s\\n' "$last" >> asked.txt
 said=$(printf '%s' "$last" | sed 's#[.]claude/skills/test-code-alignment/scripts/mutate.ts#${SCRIPT}#')
-case "$last" in
+case "$MUTE$last" in
+mute*--batch-stdin*) exit 255 ;;
 *--batch-stdin*) sh -c "$said" | { IFS= read -r line; printf '%s\\n@RESULT {"id' "$line"; }; exit 255 ;;
 *) exec sh -c "$said" ;;
 esac
 `,
       { mode: 0o755 },
     );
-    const dropped = Bun.spawnSync(
-      [
-        capturedExecPath,
-        SCRIPT,
-        "run",
-        batchTree,
-        "good.ts",
-        "--out",
-        dropOut,
-        "--suites",
-        dropSuites,
-      ].concat(["--fleet", "--local", "0"]),
-      {
-        env: {
-          ...Bun.env,
-          HOME: ownHome,
-          PATH: `${fakeBin}:${Bun.env.PATH ?? ""}`,
-          ANA_CHECK_HOST: "auto",
-          ANA_RUNNER_MIN_FREE_GB: "1",
-          ANA_HOSTS: JSON.stringify([
-            { name: "drop-box", ssh: "drop.invalid", tree: "~/x", bun: capturedExecPath, checks: 4 },
-          ]),
+    const [dropped, mute] = [
+      [dropOut, ""],
+      [join(root, "mute.jsonl"), "mute"],
+    ].map(([to = "", MUTE]) =>
+      Bun.spawnSync(
+        [capturedExecPath, SCRIPT, "run", batchTree, "good.ts", "--out", to, "--suites", dropSuites].concat([
+          "--fleet",
+          "--local",
+          "0",
+        ]),
+        {
+          env: {
+            ...Bun.env,
+            MUTE,
+            HOME: ownHome,
+            PATH: `${fakeBin}:${Bun.env.PATH ?? ""}`,
+            ANA_CHECK_HOST: "auto",
+            ANA_RUNNER_MIN_FREE_GB: "1",
+            ANA_HOSTS: JSON.stringify([
+              { name: "drop-box", ssh: "drop.invalid", tree: "~/x", bun: capturedExecPath, checks: 4 },
+            ]),
+          },
+          stdout: "pipe",
+          stderr: "pipe",
         },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
+      ),
     );
     const batchesAsked = readFileSync(join(fakeHome, "asked.txt"), "utf8").match(/'--local' '\d+'/gu);
-    expect(batchesAsked).toEqual(["'--local' '2'", "'--local' '2'"]);
+    expect(batchesAsked?.join(",")).toBe("'--local' '2','--local' '2','--local' '2'");
+    expect(mute?.exitCode).toBe(2);
+    expect(String(mute?.stderr)).toContain("drop-box gave no verdict");
     expect([1, 2, 3, 4].map((n) => readdirSync(join(slotsHeld, `slot-${String(n)}`)))).toEqual([
       [],
       [],
       [],
       [String(process.pid)],
     ]);
-    expect(dropped.stderr.toString()).not.toContain("drop-box gave no verdict");
-    expect(dropped.stderr.toString().match(/drop-box: baseline suite "sour" did not pass/gu)).toHaveLength(1);
+    expect(String(dropped?.stderr)).not.toContain("drop-box gave no verdict");
+    expect(String(dropped?.stderr).match(/drop-box: baseline suite "sour" did not pass/gu)).toHaveLength(1);
     expect(rowsOf(dropOut).map((row) => row.killed)).toEqual([
       { good: true, sour: null },
       { good: true, sour: null },

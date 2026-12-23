@@ -455,6 +455,41 @@ describe("WRI agent self-debrief", () => {
     expect(String(synthesise().stdout)).toContain("without a debrief");
   });
 
+  it("walks an investigation from its blank sections through its lanes to every report", () => {
+    const [log, out] = [makeFullLog(join(root, "walk")), join(root, "wri-walk")];
+    const step = (verb: string, ...args: readonly string[]) => {
+      const ran = runSync([capturedExecPath, "tools/wri/wri.ts", verb, "--out", out, ...args]);
+      return { code: ran.exitCode, said: String(ran.stdout) + String(ran.stderr) };
+    };
+    expect(step("start", "--log", log).code).toBe(0);
+    expect(step("start", "--log", log)).toMatchObject({ code: 2, said: containing("already holds") });
+    expect(step("lanes")).toMatchObject({ code: 2, said: containing("Orientation") });
+    const shared = join(out, "shared-instructions.md");
+    writeFileSync(shared, readFileSync(shared, "utf8").replaceAll(/<!--[\s\S]*?-->/gu, "none"));
+    expect(step("lanes", "--agents", "0").code).toBe(2);
+    expect(step("lanes", "--agents", "2", "--high", "1").code).toBe(0);
+    const { sessions } = parseJsonAs<{ sessions: { ownedPaths: string[]; effort: string }[] }>(
+      readFileSync(join(out, "launch.json"), "utf8"),
+    );
+    expect(sessions.map(({ effort }) => effort).toSorted()).toEqual(["high", "medium"]);
+    expect(step("lanes")).toMatchObject({ code: 0, said: containing("nothing to launch") });
+    expect(step("collect")).toMatchObject({ code: 1, said: containing("missing or invalid") });
+    const paths = sessions.flatMap(({ ownedPaths }) => ownedPaths);
+    const write = (path: string, verdict: string) => {
+      const lane = Number(/(\d+)-report\.md$/u.exec(path)?.[1]);
+      writeFileSync(path, `# Lane ${String(lane)}: walk\nVerdict: ${verdict}\n`);
+      return String(lane);
+    };
+    const [first = "", ...others] = paths.map((path) => write(path, "could not read, a made-up log"));
+    expect(step("collect")).toMatchObject({ code: 0, said: containing("every report is in") });
+    write(paths[0] ?? "", "pending");
+    expect(
+      ["", first, others.join(",")].map(
+        (some) => step("report", ...(some === "" ? [] : ["--lanes", some])).code,
+      ),
+    ).toEqual([1, 1, 0]);
+  });
+
   it("separates campaigns, reports inactive roles, and publishes nothing over an edited log or a symlinked folder", async () => {
     const [full, turn0] = [makeFullLog(join(root, "both-full")), makeTurn0Log(join(root, "both-turn0"))];
     const out = join(root, "wri-both");

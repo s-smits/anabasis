@@ -1,7 +1,7 @@
 import type { Api, AssistantMessage, Model, ThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { type Static, Type } from "typebox";
-import { type AgentSpec, type AgentTool, runAgent } from "../agent/session.ts";
+import { type AgentSpec, type AgentTool, runAgent, sessionClock } from "../agent/session.ts";
 import { type AnswerFile, DELIVERABLES, manifestOf, readAnswerFiles } from "../kernel/answer-files.ts";
 import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import {
@@ -429,11 +429,9 @@ export async function runAuditSession(given: {
 }) {
   const { id, reader, log, over, most, defaultSeconds } = given;
   const totals: Spent[] = [];
-  let waitedBilled = false;
+  const wallSeconds = reader.wallSeconds ?? defaultSeconds;
   for (;;) {
-    const wallSeconds = reader.wallSeconds ?? defaultSeconds;
-    const began = performance.now();
-    const deadline = AbortSignal.timeout(wallSeconds * 1000);
+    const clock = sessionClock(performance.now(), wallSeconds);
     const turns: AssistantMessage[] = [];
     let nudgedTurn: number | undefined;
     const { spent, crash: error } = await runAgent({
@@ -450,7 +448,7 @@ export async function runAuditSession(given: {
       tools: given.tools(() => {
         if (nudgedTurn === turns.length) return "";
         nudgedTurn = turns.length;
-        const elapsed = (performance.now() - began) / 1000;
+        const elapsed = clock.seconds();
         const wrap = most - turns.length <= 2 || wallSeconds - elapsed <= Math.min(120, wallSeconds / 5);
         return `[Turn ${String(turns.length)} of ${String(most)}, ${clockText(elapsed)} of ${clockText(wallSeconds)} used${wrap ? "; wrap up and record your verdict now" : ""}]`;
       }),
@@ -459,13 +457,12 @@ export async function runAuditSession(given: {
       turns,
       most,
       next: async () => given.next,
-      stops: [deadline, reader.kill],
-    });
+      stops: [clock.signal, reader.kill],
+    }).finally(clock.close);
     totals.push(spent);
     if (
-      error === null ||
       over() ||
-      (spent.billed > 0 && waitedBilled) ||
+      totals.filter(({ billed }) => billed > 0).length > 1 ||
       !(await waitOut(log, error, reader.sleep, new Date(), {
         ...keyIfDefined("kill", reader.kill),
         referee: id,
@@ -475,12 +472,11 @@ export async function runAuditSession(given: {
         reader: id,
         model: priceKey(reader.model),
         effort: reader.effort,
-        walled: deadline.aborted,
+        walled: clock.signal.aborted,
         error,
         ...sumSpent(totals),
       };
     }
-    if (spent.billed > 0) waitedBilled = true;
     given.onRetry?.();
   }
 }

@@ -303,6 +303,7 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
       chmodSync(join(symSetup, "real.sh"), 0o755);
       symlinkSync("real.sh", join(symSetup, "setup"));
       expect(setupFault(symSetup)).toContain("regular executable file");
+      expect(foreignTreeFiles(symSetup)).toEqual([{ path: "setup", why: "setup must be a regular file" }]);
 
       const binSource = join(work, "bin-in-setup-tree");
       mkdirSync(binSource, { recursive: true });

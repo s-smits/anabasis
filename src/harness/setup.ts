@@ -17,7 +17,7 @@ import {
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, keyIfDefined, textOf } from "../meta/json-shape.ts";
 import { homedir } from "../meta/os.ts";
-import { dirname, isAbsolute, join, normalize, resolve } from "../meta/path.ts";
+import { dirname, isAbsolute, join, resolve } from "../meta/path.ts";
 import { errorMessage, runtimeProcess } from "../meta/process.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { hasText, plural, shortList, textOr } from "../meta/text.ts";
@@ -260,6 +260,7 @@ const FAT_STRIDES = new Map([
   [0xca_fe_ba_be, 20],
   [0xca_fe_ba_bf, 32],
 ]);
+const PROGRAM_HEAD_BYTES = 8 + MAX_FAT_ARCHS * Math.max(...FAT_STRIDES.values());
 const BEFORE_COMMENT = /^(?:\\.?|'[^']*'?|"[^"]*"?|(?<!^|\s)#|[^\\'"#])*/u;
 const SHELL_SHEBANG_RE = /^#!\s*(?:\/usr\/bin\/env\s+(?:-\S+\s+)*)?(?:\/[^\s]*\/)?(?:ba|da|a)?sh\b/u;
 
@@ -293,14 +294,11 @@ export function foreignTreeFiles(tree: string, place: Place = CONTAINER): { path
   for (const path of pathsUnder(tree)) {
     const full = join(tree, path);
     const stat = lstatSync(full);
-    if (stat.isSymbolicLink()) {
-      const target = readlinkSync(full);
-      const to = normalize(join(dirname(path), target));
-      if (isAbsolute(target) || to === ".." || to.startsWith("../")) {
-        foreign.push({ path, why: `a link to ${target}, outside the tree` });
-      } else if (path === TOOL_TREE_ENV || path === TOOL_TREE_SETUP) {
-        foreign.push({ path, why: `${path} must be a regular file` });
-      }
+    const target = stat.isSymbolicLink() ? readlinkSync(full) : null;
+    if (target !== null && (isAbsolute(target) || !containsPath(join(tree, dirname(path), target), tree))) {
+      foreign.push({ path, why: `a link to ${target}, outside the tree` });
+    } else if (!stat.isFile() && [TOOL_TREE_ENV, TOOL_TREE_SETUP].includes(path)) {
+      foreign.push({ path, why: `${path} must be a regular file` });
     } else if (stat.isFile()) {
       let why: string | null;
       if (path === TOOL_TREE_ENV) why = foreignEnv(full, place);
@@ -316,8 +314,6 @@ export function foreignTreeFiles(tree: string, place: Place = CONTAINER): { path
         why = (managed ? compiledBinaryFault(head) : null) ?? foreignHead(head, place);
       }
       if (why !== null) foreign.push({ path, why });
-    } else if (path === TOOL_TREE_SETUP) {
-      foreign.push({ path, why: `${path} must be a regular executable file` });
     }
   }
   return foreign;
@@ -325,9 +321,8 @@ export function foreignTreeFiles(tree: string, place: Place = CONTAINER): { path
 
 export function bashSyntaxFault(file: string): string | null {
   const parsed = runSync(["/bin/bash", "-n", file], { timeout: 5000 });
-  if (parsed.exitCode === null || parsed.signal !== null) return "could not check bash syntax";
   if (parsed.exitCode === 0) return null;
-  const detail = textOr(decodeOutput(parsed.stderr).trim().split("\n").at(0), "syntax error");
+  const detail = textOr(decodeOutput(parsed.stderr).trim().split("\n").at(0), "bash gave no reason");
   return `a bash syntax error: ${detail}`;
 }
 
@@ -347,7 +342,7 @@ function foreignEnv(full: string, place: Place): string | null {
 }
 
 function programHead(full: string): Buffer {
-  const head = Buffer.alloc(8 + MAX_FAT_ARCHS * 32);
+  const head = Buffer.alloc(PROGRAM_HEAD_BYTES);
   readHeadSync(full, head.length).copy(head);
   return head;
 }

@@ -266,7 +266,7 @@ export function investigationIndex(
         if (last === undefined || Date.parse(last.at) < since) {
           return [];
         }
-        const epochs = epochsOf(events, false);
+        const epochs = epochsOf(events);
         return [
           [
             last.at.slice(0, 10),

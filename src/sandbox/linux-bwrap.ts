@@ -9,7 +9,7 @@ import {
   statSync,
 } from "../meta/filesystem.ts";
 import { homedir } from "../meta/os.ts";
-import { asError, capturedExecPath, type RuntimePlatform, runtimeProcess } from "../meta/process.ts";
+import { asError, capturedExecPath } from "../meta/process.ts";
 import { dirname, isAbsolute, join } from "../meta/path.ts";
 import { sha256OfFile } from "../meta/digest.ts";
 import { boundText } from "../meta/text.ts";
@@ -24,7 +24,6 @@ import {
 export const LINUX_BWRAP_ID = "linux-bwrap/v1" as const;
 
 export interface LinuxBwrapRuntime {
-  platform?: RuntimePlatform;
   bwrapPath?: string;
   outerSandboxed?: boolean;
 }
@@ -120,7 +119,7 @@ function classifyBwrapRefusal(stderr: string, bwrapPath?: string): string {
     : `bubblewrap refused its baseline policy: ${boundText(detail, 200).shown}`;
 }
 
-function attestBwrap(bwrapPath: string): { mechanismDigest: string } | { refused: string } {
+function attestBwrap(bwrapPath: string): { mechanismDigest: string } | { unsupported: string } {
   const stat = statSync(bwrapPath);
   const metadata = [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
   const remembered = ATTESTED_BWRAP.get(bwrapPath);
@@ -140,7 +139,7 @@ function attestBwrap(bwrapPath: string): { mechanismDigest: string } | { refused
       [...bwrapOpenReadArgs(false), "--overlay-src", lower, "--overlay", upper, work, target, "/bin/true"],
       {},
     );
-    if (!canary.ok) return { refused: classifyBwrapRefusal(canary.error, bwrapPath) };
+    if (!canary.ok) return { unsupported: classifyBwrapRefusal(canary.error, bwrapPath) };
   } finally {
     try {
       rmSync(probeRoot, { recursive: true, force: true });
@@ -158,30 +157,21 @@ function attestBwrap(bwrapPath: string): { mechanismDigest: string } | { refused
   return { mechanismDigest };
 }
 
-export function linuxBwrapSupport(runtime: LinuxBwrapRuntime = {}): SandboxSupport {
-  const unavailable = (reason: string): SandboxSupport => ({
-    ok: false,
-    reason,
-    mechanismPath: runtime.bwrapPath ?? BWRAP_CANDIDATES[0],
-    mechanismDigest: null,
-  });
-  if ((runtime.platform ?? runtimeProcess.platform) !== "linux") {
-    return unavailable("Linux bubblewrap is unavailable on this platform");
-  }
+export function linuxBwrapSupport(runtime: LinuxBwrapRuntime): SandboxSupport {
   if (runtime.outerSandboxed ?? surroundingSandbox(Bun.env)) {
-    return unavailable("a surrounding sandbox is not this wall; bubblewrap refuses to nest");
+    return { unsupported: "a surrounding sandbox is not this wall; bubblewrap refuses to nest" };
   }
-  const bwrapPath = resolveBwrap(runtime);
-  if (bwrapPath === null) {
-    return unavailable("bubblewrap (bwrap) is not installed — run sh tools/runtime/install-bubblewrap.sh");
+  const mechanismPath = resolveBwrap(runtime);
+  if (mechanismPath === null) {
+    return {
+      unsupported: "bubblewrap (bwrap) is not installed — run sh tools/runtime/install-bubblewrap.sh",
+    };
   }
   try {
-    const attested = attestBwrap(bwrapPath);
-    return "refused" in attested
-      ? unavailable(attested.refused)
-      : { ok: true, reason: null, mechanismPath: bwrapPath, mechanismDigest: attested.mechanismDigest };
+    const attested = attestBwrap(mechanismPath);
+    return "unsupported" in attested ? attested : { mechanismId: LINUX_BWRAP_ID, mechanismPath, ...attested };
   } catch {
-    return unavailable("the bubblewrap mechanism could not be attested");
+    return { unsupported: "the bubblewrap mechanism could not be attested" };
   }
 }
 

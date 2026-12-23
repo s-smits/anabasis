@@ -138,7 +138,7 @@ function bandOf(rule: ObjectiveRule, author: number, measure: number): string {
   return at === -1 ? "level" : `${bandSize(at)} ${gain > 0 ? "better" : "worse"}`;
 }
 
-export function againstOf(
+function againstOf(
   events: readonly LogEvent[],
   contract: Pick<Contract, "objective">,
 ): (version: string) => Against | null {
@@ -166,7 +166,7 @@ const endingText = (ending: Ending): string =>
 const ownScore = (scores: Readonly<Record<string, number>> | null, id: string) =>
   scores !== null && Object.hasOwn(scores, id) ? scores[id] : undefined;
 
-export function measuredText(verdicts: Verdicts, solve: string, against: Against | null, name: () => string) {
+function measuredText(verdicts: Verdicts, solve: string, against: Against | null, name: () => string) {
   if (against === null) return "";
   const checker = verdicts.get(solve)?.checker;
   const measure = objectiveOf(checker);
@@ -184,7 +184,7 @@ export function measuredText(verdicts: Verdicts, solve: string, against: Against
   return `${overall}${parts.length === 0 ? "" : ` Items (${against.itemAuthors === null ? "vs 1.0" : "vs author"}): ${parts.join(", ")}.`}`;
 }
 
-export function usedText(solve: Solve | undefined): string {
+function usedText(solve: Solve | undefined): string {
   if (solve?.end == null) return "";
   const { start, end } = solve;
   const { wallSeconds, modelTurns } = asRecord(start.limits) ?? {};

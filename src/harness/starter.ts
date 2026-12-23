@@ -163,9 +163,9 @@ Use distinct names of up to 45 letters, digits, underscores or hyphens, starting
 
 ## Checking the delivery
 
-An optional executable \`.toolchain/hooks/before_submit\` can pause submission for up to two distinct warnings (30 s per check). Reuse the explicit tool’s checks. Identify requested outputs without assuming flat \`./\` layout. Sandboxed hooks can read \`$ANA_INPUTS\`, a read-only JSON file mapping initial workspace paths to SHA-256 hex digests. Compare content, never timestamps. If the variable is absent, inputs are unknown. A new or modified file can still be scratch work. Open each supported file with a reader for its format. Check what the recipient needs, such as a working formula or agreement between a table and its source.
+A tool that checks a delivery opens each supported file with a reader for its format and looks at what the recipient needs, such as a working formula or agreement between a table and its source. It identifies requested outputs without assuming flat \`./\` layout.
 
-Exit nonzero only for a specific defect you can explain and the solver can fix. Never hold a task to a format seen only in practice, since a value that is wrong there can be requested in another task. Leave ambiguous targets, downloads and scratch files alone. A format you cannot read is unverified. Test an immediate write, a damaged required file and an unrelated file. If no file was checked, say so.
+Report only a specific defect you can explain and the solver can fix. Never hold a task to a format seen only in practice, since a value that is wrong there can be requested in another task. Leave ambiguous targets, downloads and scratch files alone. A format you cannot read is unverified. If no file was checked, say so.
 
 ## Workspace layout & portability
 

@@ -100,7 +100,7 @@ export const FILE = "file:";
 const ANSWER_FILE = "answer.json";
 const PROBE_BUDGET = 16;
 const DIFF_MAX_CHARS = 24_000;
-export const AUDIT_LIMITS = { shellDefaultSeconds: 60, shellMaxSeconds: 300 };
+const AUDIT_LIMITS = { shellDefaultSeconds: 60, shellMaxSeconds: 300 };
 
 export const conclusive = (row: ProbeRow): boolean => decides(row.original) && decides(row.changed);
 export const throwsIn = (row: ProbeRow): string | null =>

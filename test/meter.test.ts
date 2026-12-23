@@ -3,6 +3,8 @@ import type { Usage } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import {
+  billedAll,
+  billedBetween,
   billedFor,
   billedParts,
   billOf,
@@ -50,6 +52,7 @@ const turn = (responseModel: string | undefined, tokens: Partial<typeof none>, d
   usage: usage(tokens, dollars),
   ...keyIfDefined("responseModel", responseModel),
 });
+const sum = (values: readonly number[]) => values.reduce((total, one) => total + one, 0);
 const event = (kind: EventKind, data: JsonObject): LogEvent => ({ at: "2026-11-01T00:00:00Z", kind, data });
 
 describe("prices", () => {
@@ -433,6 +436,22 @@ describe("what a log holds billed", () => {
       ["solver", 2],
       ["builder", 0.25],
       ["referee", 0.125],
+    ]);
+  });
+
+  it("bills any stretch of a log for the endings in it, and nothing before its first event", () => {
+    const bills = [1, 2, 4, 8, 16];
+    const events = bills.map((billed, i) => event("solve.finished", { solve: `s-${String(i)}`, billed }));
+    const points = Array.from({ length: bills.length + 2 }, (_, i) => i);
+    for (const from of points)
+      for (const to of points.slice(from))
+        expect(billedBetween(events, from, to)).toBe(sum(bills.slice(from, to)));
+    expect(billedBetween(events, 2)).toBe(28);
+    expect([billedAll(events, -1), billedAll(events, 1), billedAll(events), spendOf(events, -1)]).toEqual([
+      0,
+      3,
+      31,
+      [],
     ]);
   });
 

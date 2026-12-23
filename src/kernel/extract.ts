@@ -153,11 +153,10 @@ function computeExtract(file: AnswerFile, limits: typeof EXTRACT): Extracted {
   const base = { path, formulas: null, fault: null };
   const bytes = Buffer.from(file.base64, "base64");
   const lower = path.toLowerCase();
-  const zipLike = members.size > 0 || isZip(bytes);
   try {
-    const zipped = zipLike
-      ? ZIP_FORMATS.find(([ext, , has]) => lower.endsWith(`.${ext}`) || has(members))
-      : undefined;
+    const zipped = ZIP_FORMATS.find(
+      ([ext, , has]) => has(members) || (lower.endsWith(`.${ext}`) && isZip(bytes)),
+    );
     if (zipped !== undefined) return { ...base, kind: zipped[1], ...pyExtract(zipped[0], bytes, limits) };
     if (members.size > 0) {
       return {

@@ -185,7 +185,8 @@ function askCycle(given: {
   const { request, mode, asks, turns, finish, closing, keep } = given;
   const { log, rest } = request;
   const { ask: asking } = mode;
-  let [billed, reported]: [number, number | null] = [0, 0];
+  let billed = 0;
+  let reported: number | null = 0;
   let soFar: (() => Promise<Spent>) | undefined;
   let rested: Examined | null = null;
   let pending: "finished" | "supplied" | null = null;
@@ -217,7 +218,8 @@ function askCycle(given: {
       reportedCost: reportedShare(spent.reportedCost, reported),
       seconds: (performance.now() - clock.began) / 1000,
     });
-    [billed, reported] = [Math.max(billed, spent.billed), spent.reportedCost];
+    billed = Math.max(billed, spent.billed);
+    reported = spent.reportedCost;
     return { ended, ...mode.result() };
   };
   return {
@@ -346,9 +348,7 @@ async function examining(
       onTurn: (message) => {
         if (hasText(message.responseModel) && !sameServedModel(message.responseModel, model.id))
           cycle.drift();
-        lastCall = message.content
-          .flatMap((p) => (p.type === "toolCall" && tools.some(({ name }) => name === p.name) ? [p.id] : []))
-          .at(-1);
+        lastCall = message.content.flatMap((p) => (p.type === "toolCall" ? [p.id] : [])).at(-1);
       },
       onCompact: () => {
         asks.now.compacted = true;

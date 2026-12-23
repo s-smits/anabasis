@@ -329,9 +329,9 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
         request = { type: "continue" };
         continue;
       }
-      if (status.status !== "unanswered" || frame.thrown !== null) break;
+      if (status.status !== "unanswered" || frame.thrown !== null || shutdown.aborted) break;
       const reason = last?.errorMessage ?? textOf(status.detail, "the model run failed");
-      if (shutdown.aborted || (await spec.waitForProvider?.(reason)) !== true) {
+      if ((await spec.waitForProvider?.(reason)) !== true) {
         if (last?.stopReason !== "error") frame.fail(new Error(reason));
         break;
       }

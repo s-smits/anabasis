@@ -467,7 +467,9 @@ export function comparisonProgramUsageMap(
   const runs = steps.map(({ id, fresh }) => ({
     id,
     programs: installedPrograms(join(states, fresh, TOOL_TREE_DIR)),
-    solves: ran.filter(({ start }) => start.comparison === id).map((solve) => solve.id),
+    solves: ran
+      .filter(({ start, under }) => start.comparison === id && under.harness === fresh)
+      .map((solve) => solve.id),
   }));
   const calls = readSolveCalls(
     log,

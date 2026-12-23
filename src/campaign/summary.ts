@@ -109,7 +109,7 @@ function sharedOf(events: readonly LogEvent[]) {
     solves: Map.groupBy(solvesIn(events), ({ start }) => start.comparison),
     rulings: rawRulings,
     settings: eventsOf(events, "campaign.setting").map(({ index: at, event: { data } }) => ({ at, data })),
-    lastCut: eventsOf(events, [STARTED, "campaign.ended"]).at(-1)?.index ?? 0,
+    cuts: eventsOf(events, [STARTED, "campaign.ended"]),
     finished: { exam: bySession("exam.finished"), build: bySession("build.finished") },
     started: { exam: eventsOf(events, EXAM_STARTED), build: eventsOf(events, BUILD_STARTED) },
     ended: eventsOf(events, "campaign.ended"),
@@ -255,7 +255,7 @@ function compared(events: readonly LogEvent[], id: string, shared: Shared, began
       unclear: ruled.unclear ?? 0,
     } satisfies Readonly<Record<Ruling, number>>,
     billed: billedParts(events, id).comparison,
-    cut: report === null && shared.lastCut > began,
+    cut: report === null && shared.cuts.some(({ index }) => index > began),
     begun: solves.length,
     solved: ended(solves).length,
   };

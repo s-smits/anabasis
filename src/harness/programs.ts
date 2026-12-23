@@ -239,67 +239,43 @@ export function harnessCapabilities(
   };
 }
 
+function guideSize(stateDir: string): Pick<HarnessInventory, "guideLines" | "guideBytes"> {
+  const guide = containedReal(join(stateDir, GUIDE_PATH), realpathSync(stateDir));
+  const stat = guide === null ? undefined : statSync(guide);
+  return guide !== null && stat?.isFile() === true
+    ? { guideLines: nonblankLines(readFileSync(guide, "utf8")), guideBytes: stat.size }
+    : { guideLines: null, guideBytes: 0 };
+}
+
+const isFolder = (path: string) => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+
+function linesOf(files: readonly { readonly full: string }[]): number {
+  const texts = files.filter(({ full }) => !readHeadSync(full, HEAD_BYTES).includes(0));
+  return nonblankLines(texts.map(({ full }) => readFileSync(full, "utf8")).join("\n"));
+}
+
 export function harnessInventory(stateDir: string): HarnessInventory | null {
-  let root: string;
-  try {
-    root = realpathSync(stateDir);
-    if (!statSync(root).isDirectory()) return null;
-  } catch {
-    return null;
-  }
-  let [guideLines, guideBytes]: [number | null, number] = [null, 0];
-  try {
-    const guideReal = containedReal(join(stateDir, GUIDE_PATH), root);
-    const guideStat = guideReal === null ? undefined : statSync(guideReal);
-    if (guideReal !== null && guideStat?.isFile() === true) {
-      guideLines = nonblankLines(readFileSync(guideReal, "utf8"));
-      guideBytes = guideStat.size;
-    }
-  } catch {
-    // Ignore unreadable guide entries.
-  }
-  const tree = join(stateDir, TOOL_TREE_DIR);
-  const treeStat = lstatSync(tree, { throwIfNoEntry: false });
-  const linked = treeStat?.isSymbolicLink() === true;
-  const realTree = treeStat !== undefined && existsSync(tree) ? realpathSync(tree) : null;
-  let [binLines, libFiles, libLines, treeFiles, treeBytes] = [0, 0, 0, 0, 0];
-  let [programs, docs, docBytes, hook]: [string[], string[], number, boolean] = [[], [], 0, false];
-  if (realTree !== null && statSync(realTree, { throwIfNoEntry: false })?.isDirectory() === true) {
-    const docEntries = installedDocs(tree);
-    const ownSet = new Set(ownFiles(stateDir).paths);
-    const textLines = (full: string) =>
-      readHeadSync(full, HEAD_BYTES).includes(0) ? 0 : nonblankLines(readFileSync(full, "utf8"));
-    for (const { path: rel, full, stat } of statEntries(realTree)) {
-      if (stat.isSymbolicLink() || !stat.isFile()) continue;
-      if (!BYTECODE.test(rel)) {
-        treeFiles += 1;
-        treeBytes += stat.size;
-      }
-      if (!ownSet.has(rel)) continue;
-      if (isBinPath(rel)) binLines += textLines(full);
-      else if (isLibraryPath(rel)) {
-        libFiles += 1;
-        libLines += textLines(full);
-      }
-    }
-    programs = installedPrograms(tree);
-    hook = beforeSubmitHook(realTree) !== null;
-    docs = docEntries.map(({ name }) => name);
-    docBytes = docEntries.reduce((sum, { bytes }) => sum + bytes, 0);
-  }
+  if (!isFolder(stateDir)) return null;
+  const at = join(stateDir, TOOL_TREE_DIR);
+  const tree = isFolder(at) ? realpathSync(at) : null;
+  const files = tree === null ? [] : statEntries(tree).filter(({ stat }) => stat.isFile());
+  const own = new Set(tree === null ? [] : ownFiles(stateDir).paths);
+  const written = files.filter(({ path }) => own.has(path));
+  const libraries = written.filter(({ path }) => isLibraryPath(path));
+  const kept = files.filter(({ path }) => !BYTECODE.test(path));
+  const docs = installedDocs(tree);
   return {
-    programs,
-    binLines,
-    libFiles,
-    libLines,
-    hook,
-    docs,
-    docBytes,
-    guideLines,
-    guideBytes,
-    treeFiles,
-    treeBytes,
-    linked,
+    programs: installedPrograms(tree),
+    binLines: linesOf(written.filter(({ path }) => isBinPath(path))),
+    libFiles: libraries.length,
+    libLines: linesOf(libraries),
+    hook: beforeSubmitHook(tree) !== null,
+    docs: docs.map(({ name }) => name),
+    docBytes: docs.reduce((sum, { bytes }) => sum + bytes, 0),
+    ...guideSize(stateDir),
+    treeFiles: kept.length,
+    treeBytes: kept.reduce((sum, { stat }) => sum + stat.size, 0),
+    linked: lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() === true,
   };
 }
 
@@ -313,10 +289,7 @@ export function latestHarnessInventory(
     ...(existsSync(statesDir)
       ? readdirSync(statesDir, { withFileTypes: true })
           .filter((e) => e.isDirectory() && DIGEST_DIR.test(e.name) && e.name !== exclude)
-          .map((e) => ({
-            name: e.name,
-            mtime: statSync(join(statesDir, e.name), { throwIfNoEntry: false })?.mtimeMs ?? 0,
-          }))
+          .map((e) => ({ name: e.name, mtime: statSync(join(statesDir, e.name)).mtimeMs }))
           .toSorted((a, b) => b.mtime - a.mtime || a.name.localeCompare(b.name))
           .map((e) => e.name)
       : []),
@@ -381,8 +354,8 @@ function programTools(declared: readonly JsonValue[], tree: string | null): Prog
       if (!IDENTIFIER.test(field) || Object.hasOwn(Object.prototype, field) || schema === undefined)
         throw new Error(`${TOOLS_SPEC_FILE} has an invalid parameter ${field} for ${name}`);
       if (parameter === null) return [field, schema] as const;
-      const { description: help, optional = false, enum: choices } = parameter;
-      if (!isString(help) || help.trim() === "" || !isBoolean(optional))
+      const { description: help, optional, enum: choices } = parameter;
+      if (!isString(help) || help.trim() === "" || !(optional === undefined || isBoolean(optional)))
         throw new Error(
           `${TOOLS_SPEC_FILE} has an invalid description or optional flag for ${name}.${field}`,
         );

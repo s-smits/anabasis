@@ -347,9 +347,9 @@ export function recordIn(file: string): string {
 export function holderOf(file: string): { readonly pid: number; readonly note: string } | null {
   const record = recordIn(file);
   const pid = Number.parseInt(record, 10);
-  if (!(pid > 0 && answers(pid))) return null;
-  const live = recordOf(pid) ?? record;
-  return matchesRecord(record, live) ? { pid, note: record.slice(live.length + 1) } : null;
+  if (!(pid > 0)) return null;
+  const live = recordOf(pid) ?? (answers(pid) ? record : null);
+  return live !== null && matchesRecord(record, live) ? { pid, note: record.slice(live.length + 1) } : null;
 }
 
 export const held = (file: string): boolean => holderOf(file) !== null;

@@ -1,5 +1,9 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { handleStreamLine, takeFleetBatch } from "../.claude/skills/test-code-alignment/scripts/fleet.ts";
+import {
+  handleStreamLine,
+  isCompleteResult,
+  takeFleetBatch,
+} from "../.claude/skills/test-code-alignment/scripts/fleet.ts";
 import { suiteSelector } from "../.claude/skills/test-code-alignment/scripts/reach.ts";
 import { mutantsOf } from "../.claude/skills/test-code-alignment/scripts/faults.ts";
 import { clustersOf } from "../.claude/skills/test-code-alignment/scripts/report.ts";
@@ -8,6 +12,7 @@ import {
   indexSuites,
   LEDGER,
   productionSpawners,
+  resultsOf,
 } from "../.claude/skills/test-code-alignment/scripts/shared.ts";
 import { TYPES } from "../.claude/skills/test-code-alignment/scripts/types.ts";
 import {
@@ -82,6 +87,7 @@ describe("the mutation oracle", () => {
       "0 -> 1": { a: false },
       "+ -> -": { a: false },
     });
+    expect(resultsOf(out).every((row) => isCompleteResult(row, ["a"]))).toBe(true);
   });
 
   it("records bailed kills, solo and comparative reports, survivor IDs, and answers above a tenth of the earlier pass's survivors", () => {

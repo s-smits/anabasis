@@ -25,4 +25,4 @@ Older openings and static packs retain the host selection in `practiceDue` and `
 - `--reserve`: sits above observed single-solve bills (gates launch; never interrupts running solves; inspect with `runs view` before changing).
 - Selectors default to `--parent latest`, `--reference promoted`.
 - Campaign practice draws on the remaining budget. Standalone Builder sessions default to 24 `--practice-solves`, subject to their own cap (`practiceLeft`, `src/builder/tools.ts`).
-- The Examiner chooses when to call `finish` within 240 minutes, 200 turns and 36 proposals per request (`tools/eval/examine.ts`). After promotion the host can request further work until the fresh pool reaches the powered floor or patience runs out.
+- The Examiner chooses when to call `finish` within 240 minutes, 400 turns and 36 proposals per request (`tools/eval/examine.ts`). After promotion the host can request further work until the fresh pool reaches the powered floor or patience runs out.

@@ -401,13 +401,14 @@ describe("what a log holds billed", () => {
       event("solve.finished", { solve: "s-1", billed: 2, reportedCost: 2.2 }),
       event("build.finished", { session: "b-1", billed: 1, reportedCost: 1.1 }),
       event("exam.finished", { session: "x-1", billed: 5 }),
+      event("exam.finished", { session: "x-2", billed: null }),
       event("solve.started", { solve: "s-2", billed: 7, reportedCost: 7 }),
     ]);
     expect(line).toMatch(/\$3\.30\D+2\D+3\D+\$3\.00\D+\+10\.0%/u);
   });
 
   it("gives each ask of one conversation its own share of the backend's total, and none where a read gave no total", () => {
-    expect([reportedShare(5, 0), reportedShare(7, 5)]).toEqual([5, 2]);
+    expect([reportedShare(5, 0), reportedShare(7, 5), reportedShare(5, 5)]).toEqual([5, 2, 0]);
     expect([reportedShare(null, 5), reportedShare(9, null)]).toEqual([null, null]);
     const asks = (second: number | null) => [
       event("exam.finished", { session: "x-1", billed: 4, reportedCost: reportedShare(5, 0) }),

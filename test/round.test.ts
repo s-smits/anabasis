@@ -2208,16 +2208,24 @@ describe("a judged comparison", () => {
     );
     expect([uReport.versions.length, uReport.valid?.informative.old]).toEqual([4, 10]);
 
-    const pureJudgeRun = async (id: string, voteFor: (n: number) => -1 | 0 | 1) => {
+    const pureJudgeRun = async (
+      id: string,
+      voteFor: (n: number) => -1 | 0 | 1,
+      tasks: readonly string[] = ["n-1", "n-2"],
+    ) => {
       const s = await setup([], () => PASS);
-      admitTasks(s.log, ["n-1", "n-2"]);
+      admitTasks(s.log, tasks);
       let nth = 0;
       return checkpoint({
-        ...s.paired(id, { tasks: ["n-1", "n-2"], test: "sign" }),
+        ...s.paired(id, { tasks, test: "sign" }),
         judge: judging(s.log, "", new Set(), () => voteFor(nth++)),
       });
     };
-    expect((await pureJudgeRun("g-neither", () => 0)).valid?.informative).toEqual({ old: 0, fresh: 0 });
+    for (const tasks of [["n-1"], ["n-1", "n-2"]])
+      expect((await pureJudgeRun("g-neither", () => 0, tasks)).valid?.informative).toEqual({
+        old: 0,
+        fresh: 0,
+      });
     expect((await pureJudgeRun("g-oppose", (n) => (n % 2 === 0 ? 1 : -1))).valid?.informative).toEqual({
       old: 2,
       fresh: 2,

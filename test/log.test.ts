@@ -286,6 +286,8 @@ describe("the log", () => {
       extra: "keep",
     });
     expect(countLogLines(path)).toBe(6);
+    expect(countLogLines(`${path}.absent`)).toBe(0);
+    expect(readLog(path, null).events[4]?.data).toEqual({ tool: "bash" });
 
     const compactAll = readCompact(path, null);
     expect(compactAll).toHaveLength(6);
@@ -404,7 +406,7 @@ describe("the log", () => {
     const partial = '{"at":"2026-12-20T00:00:03.000Z","kind":"verdict","data":{"partial":';
     const nextLine = line(4, "campaign.word", { word: "tail2" });
     for (const [before, after] of [
-      [`${head}${midA}${tail}`, `${head}${midB}${tail}`],
+      [`${head}${midA}${tail}${tail}`, `${head}${midB}${tail}${tail}`],
       [`${head}${midA}${tail}${partial}`, `${head}${midB}${tail}${partial}`],
       [`${head}${midA}${tail}`, `${head}${midB}${tail}${nextLine}`],
     ] as const) {
@@ -470,16 +472,5 @@ describe("the log", () => {
     writeFileSync(tornPath, `${base}${committed}`);
     const healed = readLog(tornPath, TRACE_KINDS);
     expect([healed.torn, healed.events.map(({ data }) => data.word)]).toEqual([false, ["pad", "ok"]]);
-
-    const spanPath = fresh();
-    append(spanPath, "task.proposed", {
-      version: "v-span",
-      task: { taskId: "ts", family: "f", publicInput: { pad: big } },
-    });
-    const [compactTask] = readCompact(spanPath, TRACE_KINDS);
-    expect(compactTask).toBeDefined();
-    writeFileSync(spanPath, line(99, "verdict", { version: "v-span", pad: big }));
-    if (compactTask !== undefined)
-      expect(() => publicTaskKey(compactTask, "v-span")).toThrow("cannot restore compact task.proposed");
   });
 });

@@ -151,6 +151,14 @@ it("counts valid answers, room, points and overlap from one draw, and steps at e
   });
   const unclear = [...second, ...draw("g-3", { c1: "F PP", b1: "PF PP" }, {}, [], "unclear")];
   expect(read(unclear, "g-3")).toMatchObject({ valid: { informative: { old: 0, fresh: 0 } } });
+  const judged = { judge: { weights: { code: 0, judge: 1, step: 1000 } } };
+  const oneSided = [...proposed("a1"), ...draw("g-1", { a1: "PP " }, judged)];
+  expect(read(oneSided, "g-1")).toMatchObject({
+    short: ["a1"],
+    valid: { informative: { old: 1, fresh: 0 } },
+  });
+  for (const missing of ["old", "fresh", "starter", "setting", "solves", "level"])
+    expect(fixedIn(draw("g-1", {}, { [missing]: null }), "g-1")).toBeNull();
   const rule = { objective: { direction: "lower" } };
   const scoredDraw = [...proposed("a1"), ...draw("g-1", { a1: "PP PP" }, rule, [10, 5, 5, 5])];
   expect(read(scoredDraw, "g-1")).toMatchObject({

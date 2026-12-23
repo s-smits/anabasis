@@ -72,6 +72,8 @@ describe("scheduler decision boundaries", () => {
       ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
     ];
     expect(nextAction([...base, ...step, wants], PLAN)).toMatchObject({ move: "promote", harness: "h-1" });
+    const unprepared = [CHECKED, FROZEN, ...manyHeld("t", 14), ...step];
+    expect(nextAction(unprepared, { ...PLAN, practice: 3 }).move).toBe("prepare");
 
     expect(nextAction(base, { ...PLAN, left: { dollars: 3, reserve: 3 } }).move).not.toBe("end");
     expect(nextAction(base, { ...PLAN, left: { dollars: 2.99, reserve: 3 } })).toMatchObject({
@@ -317,7 +319,7 @@ describe("scheduler decision boundaries", () => {
       draftPlan,
     );
     expect(retryDraft.move).toBe("draft");
-    expect(retryDraft.why).toContain("8 drafts across 1 session failed validation (2 left)");
+    expect(retryDraft.why).toMatch(/(?<!-)\b8 drafts across 1 session failed validation \(2 left\)/u);
     expect(
       nextAction(
         [
@@ -598,6 +600,8 @@ describe("scheduler decision boundaries", () => {
 
     expect(practiceDue([CHECKED, FROZEN, ...manyHeld("t", 8)], null, 0.1)).toBeNull();
     expect(practiceDue([CHECKED, FROZEN, ...manyHeld("t", 4)], 3, 0.1)?.to).toBe(1);
+    expect(practiceDue([CHECKED, FROZEN, ...manyHeld("t", 2)], 3, 0.1)?.picked).toHaveLength(1);
+    expect(practiceDue([CHECKED, FROZEN, ...manyHeld("t", 1)], 3, 0.1)).toBeNull();
     const disputedOpening = [
       CHECKED,
       FROZEN,

@@ -140,16 +140,14 @@ function epochSlices(
   events: readonly LogEvent[],
   reports: readonly ComparisonReport[] | null = [],
   upTo = events.length,
-  from = 0,
 ) {
   const reportAt = new Map((reports ?? []).map((report) => [report.index, report]));
-  let current = makeSlice(from, "starter");
+  let current = makeSlice(0, "starter");
   const slices = [current];
   for (const {
     index: at,
     event: { kind, data },
   } of eventsOf(events, reports === null ? TASK_EPOCH_KINDS : EPOCH_SLICE_KINDS, upTo)) {
-    if (at < from) continue;
     if (isReferenceChange(kind) && isString(data.harness)) {
       current = makeSlice(at, data.harness, kind === "harness.reverted");
       slices.push(current);
@@ -170,8 +168,8 @@ export const gatedSince = (events: readonly LogEvent[], from = 0, upTo = events.
     index >= from && heldAtGate(data.outcome) && isString(data.version) ? [data.version] : [],
   );
 
-export const tasksByEpoch = (events: readonly LogEvent[], from = 0, upTo = events.length): string[][] =>
-  epochSlices(events, null, upTo, from).map(({ tasks }) => tasks);
+export const tasksByEpoch = (events: readonly LogEvent[]): string[][] =>
+  epochSlices(events, null).map(({ tasks }) => tasks);
 
 export function starterIn(events: readonly LogEvent[], upTo = events.length): string | null {
   return asString(eventsOf(events, "comparison.started", upTo)[0]?.event.data.starter);
@@ -204,13 +202,13 @@ function epochsWithReports(
     const next = slices[nth + 1];
     const to = next?.index ?? null;
     const comparisons = own.map(({ session, data }) => ({ id: session, reading: textOf(data.reading) }));
-    const isStarter = reference === "starter" || (starter !== null && reference === starter);
+    const isStarter = reference === "starter" || reference === starter;
     const referenceDigest = isStarter ? starter : reference;
     const { starter: starterHit, ...starterCheck } =
-      reverted && !isStarter && confirmedDigests.has(reference)
+      reverted && confirmedDigests.has(reference)
         ? { starter_tally: null, starter_read: null, confirmed: true, starter: null }
         : againstStarter(own, isStarter ? null : referenceDigest, starter, tests);
-    if (starterCheck.confirmed === true && !isStarter) confirmedDigests.add(reference);
+    if (starterCheck.confirmed === true) confirmedDigests.add(reference);
     const epoch: Epoch = {
       nth: nth + 1,
       reference: isStarter ? "starter" : reference,

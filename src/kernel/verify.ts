@@ -620,16 +620,16 @@ async function runCell(
 ): Promise<CellResult | { readonly nonResult: string } | { readonly held: string; readonly reason: string }> {
   const { checks, objective, objectiveScale, rubricItems, request, signal } = run;
   const { base } = sandbox;
-  if (signal?.aborted === true) return { nonResult: "the verifier was cancelled" };
   if ("unsupported" in base) return { nonResult: `this host cannot sandbox a check: ${base.unsupported}` };
   const dirs = solveDirsAt(hostScratch("cell-"));
   const { root } = dirs;
   const cellMs =
     (Math.ceil(checks.length / CHECKS_AT_ONCE) + Math.ceil((rubricItems?.length ?? 1) / CHECKS_AT_ONCE) + 1) *
     sandbox.checkMs;
+  const late = AbortSignal.timeout(cellMs);
+  const stop = signal === undefined ? late : AbortSignal.any([signal, late]);
+  if (stop.aborted) return { nonResult: "the verifier was cancelled" };
   let child: Bun.Subprocess | null = null;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let abort: (() => void) | null = null;
   try {
     const [runningDir, copy, evalRoot] = [
       join(dirs.temp, ".ana-running"),
@@ -675,16 +675,15 @@ async function runCell(
     child = process;
     type CellStop = { readonly nonResult: string } | { readonly held: string; readonly reason: string };
     const stopped = Promise.withResolvers<CellStop>();
-    timer = setTimeout(() => {
+    stop.addEventListener("abort", () => {
+      if (!late.aborted) return stopped.resolve({ nonResult: "the verifier was cancelled" });
       const held = heldCheck(input.running);
       stopped.resolve(
         held === null
           ? { nonResult: `the cell ran past ${String(cellMs)} ms` }
           : { held, reason: `the check timed out, holding the cell past ${String(cellMs)} ms` },
       );
-    }, cellMs);
-    abort = () => stopped.resolve({ nonResult: "the verifier was cancelled" });
-    signal?.addEventListener("abort", abort);
+    });
     const outcome = await Promise.race([
       Promise.all([
         new Response(process.stdout).text(),
@@ -708,8 +707,6 @@ async function runCell(
   } catch (error) {
     return { nonResult: `the verifier could not run the checks: ${errorMessage(error)}` };
   } finally {
-    if (timer !== null) clearTimeout(timer);
-    if (abort !== null) signal?.removeEventListener("abort", abort);
     if (child !== null) await terminateAndReapProcessGroupId(child.pid);
     await releaseRoot(root);
   }

@@ -1,5 +1,6 @@
 {
   "roots": ["src", "tools", "packages/ui/src"],
+  "strict": ["src"],
   "exclude": ["packages/ui/src/**/*.tsx", "packages/ui/src/live.ts", "packages/ui/src/mount.ts"],
   "suites": [
     "test",

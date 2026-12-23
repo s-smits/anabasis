@@ -96,17 +96,28 @@ describe("what an installer wrote, beside what the harness wrote", () => {
   };
   put(
     "pylib/numpy-2.0.dist-info/RECORD",
-    "numpy/__init__.py,sha256=a,1\nnumpy/core.py,,\nsix.py,,\n../bin/f2py,,\n",
+    'numpy/__init__.py,sha256=a,1\nnumpy/core.py,,\n"numpy/a,b.py",,\nsix.py,,\n../bin/f2py,,\n',
   );
-  for (const path of ["pylib/numpy/__init__.py", "pylib/numpy/core.py", "pylib/six.py", "bin/f2py"]) {
+  for (const path of [
+    "pylib/numpy/__init__.py",
+    "pylib/numpy/core.py",
+    "pylib/numpy/a,b.py",
+    "pylib/six.py",
+    "bin/f2py",
+  ]) {
     put(path, "installed\n");
   }
   put("pylib/scipy-1.0.dist-info/top_level.txt", "scipy\n");
   put("pylib/scipy/fit.py", "installed\n");
   put("pylib/scipy.libs/libz.so", "installed\n");
+  put("pylib/scikit_learn-1.0.dist-info/top_level.txt", "sklearn\n\n");
+  put("pylib/sklearn/tree.py", "installed\n");
+  put("pylib/lone-1.0.egg-info/PKG-INFO", "Name: lone\n");
+  put("pylib/lone.py", "installed\n");
   put("pylib/statkit.py", "def own(): pass\n");
   put("py/cp312/lib/python3.12/os.py", "installed\n");
   put("py/cp312/bin/python3.12", "installed\n");
+  put("py/cp313/lib/python3.13/json/tool.py", "installed\n");
   put("kit/lib/parts/own.py", "def part(): pass\n");
   mkdirSync(join(tree, "kit", "lib", "python3.12"));
   put("bin/check-answer", "#!/bin/sh\necho checked\n");

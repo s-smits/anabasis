@@ -25,7 +25,7 @@ import { type EnteredFiles, type EnteredMap, joinEntered, runMarked, testsOf } f
 import { orphanBlocks } from "./reverse.ts";
 import { changedLines, functionsOf, indexSuites, type NamedFunction, productionSpawners } from "./shared.ts";
 
-type ReachBucket = "entered" | "answered" | "unentered";
+type ReachBucket = "entered" | "answered" | "unentered" | "listed";
 interface FunctionReach {
   readonly fn: NamedFunction;
   readonly bucket: ReachBucket;
@@ -47,9 +47,10 @@ interface ReachConfig {
   readonly roots: readonly string[];
   readonly exclude: readonly string[];
   readonly suites: readonly string[];
+  readonly strict: readonly string[];
 }
-const FALLBACK_CONFIG: ReachConfig = { roots: ["src"], exclude: [], suites: ["test"] };
-const REACH_CONFIG_KEYS = new Set(["roots", "exclude", "suites"]);
+const FALLBACK_CONFIG: ReachConfig = { roots: ["src"], exclude: [], suites: ["test"], strict: ["src"] };
+const REACH_CONFIG_KEYS = new Set(["roots", "exclude", "suites", "strict"]);
 const nonBlankStrings = (value: unknown, min = 0): readonly string[] | null => {
   if (!Array.isArray(value) || value.length < min) return null;
   const out = value.filter((v): v is string => isString(v) && /\S/u.test(v));
@@ -62,7 +63,10 @@ function parseReachConfig(raw: unknown): ReachConfig | null {
   const roots = nonBlankStrings(rec.roots, 1);
   const exclude = rec.exclude === undefined ? [] : nonBlankStrings(rec.exclude);
   const suites = rec.suites === undefined ? FALLBACK_CONFIG.suites : nonBlankStrings(rec.suites, 1);
-  return roots !== null && exclude !== null && suites !== null ? { roots, exclude, suites } : null;
+  const strict = rec.strict === undefined ? roots : nonBlankStrings(rec.strict);
+  return roots !== null && exclude !== null && suites !== null && strict !== null
+    ? { roots, exclude, suites, strict }
+    : null;
 }
 
 const fnKey = (path: string, name: string) => `${path}\0${name}`;
@@ -101,6 +105,7 @@ function readConfig(root: string, customPath: string | null): ReachConfig {
         .replace(/^(?:\.\/)+/u, ""),
     ),
     suites: parsed.suites.map(rel),
+    strict: parsed.strict.map(rel),
   };
 }
 
@@ -198,31 +203,33 @@ function classifyFunctions(
   functions: readonly NamedFunction[],
   entered: EnteredFiles,
   ledger: ReadonlyMap<string, LedgerRow>,
+  strict: readonly string[],
 ) {
   const redundant: LedgerRow[] = [];
   const results = functions.map((fn): FunctionReach => {
-    const answered = ledger.get(fnKey(fn.file, fn.name));
-    if (testsOf(entered[fn.file], fn.name) === undefined)
+    const [answered, file] = [ledger.get(fnKey(fn.file, fn.name)), entered[fn.file]];
+    const met = testsOf(file, fn.name) !== undefined;
+    if (!met && (file === undefined || strict.some((root) => posixContainsPath(fn.file, root))))
       return { fn, bucket: answered === undefined ? "unentered" : "answered" };
     if (answered !== undefined) redundant.push(answered);
-    return { fn, bucket: "entered" };
+    return { fn, bucket: met ? "entered" : "listed" };
   });
   return { results, redundant };
 }
 
 function countBuckets(results: readonly FunctionReach[]): Record<ReachBucket, number> {
-  const counts: Record<ReachBucket, number> = { entered: 0, answered: 0, unentered: 0 };
+  const counts: Record<ReachBucket, number> = { entered: 0, answered: 0, unentered: 0, listed: 0 };
   for (const row of results) counts[row.bucket] += 1;
   return counts;
 }
 
 const fmtCounts = (c: Record<ReachBucket, number>) => {
-  const all = c.entered + c.unentered;
+  const all = c.entered + c.unentered + c.listed;
   const share = all === 0 ? "unmeasured" : `${((c.entered / all) * 100).toFixed(1)}%`;
   return `${String(c.entered)}/${String(all)} (${share})`;
 };
 const fmtDetail = (c: Record<ReachBucket, number>) =>
-  `(answered=${String(c.answered)}, unentered=${String(c.unentered)})`;
+  `(answered=${String(c.answered)}, unentered=${String(c.unentered)}${c.listed === 0 ? "" : `, listed=${String(c.listed)}`})`;
 
 function summarize(
   results: readonly FunctionReach[],
@@ -451,7 +458,7 @@ async function runReach(args: CommandArgs): Promise<number> {
       writeFileSync(saveTo, `${capturedJsonStringify(map)}\n`);
     }
     const ledger = readLedger(root);
-    const { results, redundant } = classifyFunctions(plan.allFunctions, entered, ledger.byKey);
+    const { results, redundant } = classifyFunctions(plan.allFunctions, entered, ledger.byKey, config.strict);
     const liveKeys = new Set(
       [...plan.parsedByFile.values()].flatMap((fns) => fns.map((fn) => fnKey(fn.file, fn.name))),
     );

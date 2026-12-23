@@ -30,7 +30,7 @@ import {
 } from "../src/builder/store.ts";
 import { MODE_PROMPTS } from "../src/builder/prompt.ts";
 import { type Bench, listedPractice, PRACTICE_WAIT_SECONDS, practiceLeft } from "../src/builder/tools.ts";
-import { formatKeys, practiceLeakNotes, readHarnessFiles } from "../src/harness/files.ts";
+import { formatKeys, practiceLeakNotes, readHarnessFiles, scanTaskLeaks } from "../src/harness/files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, read } from "../src/kernel/log.ts";
 import { DELIVERABLES, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
@@ -3505,6 +3505,8 @@ describe("harness file checks and practice task mentions", () => {
         coupledBins: ["bin/json-wrap", "bin/schema-check", "lib/domain.py", "python/extra_schema.py"],
         unvendoredFetchers: ["bin/env-fetch", "lib/common.sh"],
       });
+      mkdirSync(join(dirty, TOOL_TREE_DIR, "docs"), { recursive: true });
+      writeFileSync(join(dirty, TOOL_TREE_DIR, "docs", "format.md"), "json.loads reads estimateValue\n");
       expect(readHarnessFiles(dirty, ["estimateValue"], []).coupledBins).toEqual([
         "bin/json-wrap",
         "bin/one-key",
@@ -3529,6 +3531,7 @@ describe("harness file checks and practice task mentions", () => {
         ["tide_7", ["tide_7", ""], "guide.md:1 (t-0)"],
         ["tide7", ["tide7", ""], ""],
         [column, [column, ""], "guide.md:1 (t-0)"],
+        [column, [column, column], ""],
         [column, [column, column, "", ""], ""],
         [column, [column, column, "", "", ""], "guide.md:1 (t-0,t-1)"],
         [quote, [quote, quote, ""], "guide.md:1 (t-0,t-1)"],
@@ -3540,6 +3543,28 @@ describe("harness file checks and practice task mentions", () => {
         const notes = practiceLeakNotes([{ path: "guide.md", text: body }], tasks);
         expect(notes).toHaveLength(told === "" ? 0 : 1);
         expect(notes.join("")).toContain(told);
+      }
+      const untitled = (version: string) => ({
+        version,
+        taskId: null,
+        family: null,
+        publicInput: `${column}: ${quote}`,
+      });
+      for (const [versions, dropCommon, holders] of [
+        [["abcdefgh-1"], true, ["abcdefgh"]],
+        [["abcdefgh-1", "stuvwxyz-2"], true, null],
+        [["abcdefgh-1", "stuvwxyz-2"], false, ["abcdefgh", "stuvwxyz"]],
+      ] as const) {
+        const harness = { digest: "h-1", entries: [["guide.md", `${column}\n${quote}`]] as const };
+        const { scanned } = scanTaskLeaks([harness], versions.map(untitled), dropCommon);
+        expect(scanned[0]?.hits.map(({ kind, tasks }) => [kind, tasks])).toEqual(
+          holders === null
+            ? []
+            : [
+                ["public", holders],
+                ["phrase", holders],
+              ],
+        );
       }
 
       const envHome = join(dir, "env-home");

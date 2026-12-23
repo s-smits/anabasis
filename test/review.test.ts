@@ -28,6 +28,7 @@ import { withReplacedField } from "../tools/wri/drafted.ts";
 import {
   type DraftProbeRow,
   inAuditWorkspace,
+  type PriorDraftSnapshot,
   type ProbeRow,
   reaches,
   verifyDirTool,
@@ -245,6 +246,70 @@ function setup(
 }
 
 describe("verify_dir workspace probes", () => {
+  it("tells a revised draft from an unchanged one, and names each part of an answer that a probe moved", async () => {
+    const given = { id: "changes", checks: checksFor(), contract: CONTRACT, singleSlot: true };
+    const slot = { slot: TASK.taskId, task: TASK, answer: ANSWER, files: [] };
+    const told = (previous: Partial<PriorDraftSnapshot> = {}, toolsDigest?: string) =>
+      inAuditWorkspace(
+        {
+          ...given,
+          targets: [slot],
+          toolsDigest,
+          previous: { checks: given.checks, contract: CONTRACT, tasks: [TASK], summary: null, ...previous },
+        },
+        async ({ cwd }) => readFileSync(join(cwd, "case/changes.diff"), "utf8"),
+      );
+    const same = await told();
+    expect(await told({ toolsDigest: "a" })).toBe(same);
+    expect(await told({}, "a")).toBe(same);
+    expect(await told({ toolsDigest: "a" }, "a")).toBe(same);
+    expect(await told({ summary: "Read before." })).toEndWith(`Read before.\n\n${same}`);
+    for (const revised of [
+      await told({ toolsDigest: "a" }, "b"),
+      await told({ tasks: [] }),
+      await told({ tasks: [TASK, { ...TASK, taskId: "t-gone" }] }),
+    ])
+      expect(revised).not.toContain(same);
+
+    const seen: [ProbeRow["changes"], unknown][] = [];
+    const probe = async (contract: Contract, original: JsonObject, path: string, content: string) => {
+      const workspace = contract === WS_CONTRACT;
+      const targets = [{ ...slot, answer: original }];
+      await inAuditWorkspace({ ...given, contract, targets }, async ({ cwd }) => {
+        let answered: unknown;
+        const tool = verifyDirTool({
+          cwd,
+          workspace,
+          targets,
+          singleSlot: true,
+          verify: async (_task, answer) => {
+            answered = answer;
+            return { kind: "pass" };
+          },
+          onRow: (_task, { changes }) => {
+            seen.push([changes, answered]);
+          },
+          used: () => 0,
+        });
+        writeFileSync(join(cwd, "work", path), content);
+        await invoke(tool, {});
+      });
+    };
+    const now = { list: [1], kept: { a: [1, 3] }, "odd key": 2, added: { b: null }, kind: [] };
+    const was = { list: [1, 2], kept: { a: [1, 2] }, "odd key": 1, gone: { c: 1 }, kind: {} };
+    await probe(CONTRACT, was, "answer.json", JSON.stringify(now));
+    expect(seen[0]?.[0]).toEqual([
+      { path: "$.added", value: '{"b":null}' },
+      { path: "$.gone", value: "null" },
+      { path: "$.kept.a[1]", value: "3" },
+      { path: "$.kind", value: "[]" },
+      { path: "$.list", value: "[1]" },
+      { path: '$["odd key"]', value: "2" },
+    ]);
+    await probe(WS_CONTRACT, { files: [], deleted: ["old.csv"] }, "new.csv", "a\n");
+    expect(seen[1]?.[1]).toEqual({ files: ["new.csv"], deleted: ["old.csv"] });
+  });
+
   it("enforces JSON/file diffs, unchanged baselines, probes/ subdirs, work resets, 16-probe cap, and archive previews", async () => {
     const checks = checksFor();
     const rows: ProbeRow[] = [];
@@ -1410,7 +1475,7 @@ describe("adversarial draft audit", () => {
     expect(wsAudit.sent[0]).toContain("case/original-extracted/");
     expect(wsAudit.sent[0]).toContain("case/accepted-extracted/");
 
-    const emptyControls = setup([]);
+    const emptyControls = setup([reviewCall({ verdict: "sound", findings: [], summary: "nothing to read" })]);
     const skippedEmpty = await reviewDraft(
       emptyControls.reader,
       emptyControls.draftCase({ controls: [{ ...CONTROL, refusedBy: "c1" }] }),
@@ -1425,8 +1490,11 @@ describe("adversarial draft audit", () => {
       ],
     ] as const) {
       const open = setup([...msgs]);
-      const skipped = await reviewDraft(open.reader, open.draftCase());
+      const { pass: _none, ...unnumbered } = open.draftCase();
+      const skipped = await reviewDraft(open.reader, unnumbered);
       expect([skipped.verdict, skipped.summary, skipped.error]).toEqual(["skipped", wantSummary, wantErr]);
+      const logged = read(open.log).find(({ kind }) => kind === "referee.draft")?.data;
+      expect([logged?.pass, logged?.error]).toEqual([1, wantErr ?? null]);
     }
   });
 
@@ -1626,6 +1694,12 @@ describe("adversarial draft audit", () => {
       badDefect({ kind: "coverage-defect", task: "t-999", reason: "unknown task" }, "bad2"),
       badDefect({ kind: "coverage-defect", item: "acc", reason: "code item" }, "bad3"),
       badDefect({ kind: "vacuous-pass", rule: "R1", reason: "missing probe" }, "bad4"),
+      verifyTask("t-1"),
+      reviewCall({
+        verdict: "sound",
+        findings: [{ kind: "coverage-defect", task: "t-1", reason: "annex obligation unchecked" }],
+        summary: "sound, yet with a finding",
+      }),
       reviewCall({
         verdict: "defects",
         findings: [
@@ -1635,7 +1709,12 @@ describe("adversarial draft audit", () => {
         summary: "coverage holes",
       }),
     ]);
-    const covRes = await reviewDraft(covSeat.reader, covSeat.draftCase({ contract: mixedContract }));
+    const covRes = await reviewDraft(
+      covSeat.reader,
+      covSeat.draftCase({ contract: mixedContract, tried: [{ taskId: "t-9", answer: ANSWER }] }),
+    );
+    expect(covSeat.sent[0]).not.toContain("original, solver");
+    expect(covSeat.sent[0]).not.toContain("Host acceptance notes");
     expect(covSeat.sent[0]).toContain("The Judge sees only code ties");
     expect(covSeat.sent[0]).toContain("Judge criterion (memo): Assess decision consequence.");
     const direct = setup([
@@ -1661,7 +1740,7 @@ describe("adversarial draft audit", () => {
     expect(direct.sent[0]).toContain("Judge criterion (figure): Check that the chart supports the decision.");
     expect(direct.sent[0]).not.toContain("only code ties");
     expect([covRes.verdict, covRes.findings.length]).toEqual(["defects", 2]);
-    expect(refusedIn(covSeat.log, "referee.draft.refused")).toHaveLength(4);
+    expect(refusedIn(covSeat.log, "referee.draft.refused")).toHaveLength(5);
     expect(covRes.findings.map((f) => formatDraftFinding(f))).toEqual([
       "independent check audit (coverage-defect on t-1 [beam]): annex obligation unchecked",
       "independent check audit (coverage-defect on t-1 [beam], item memo): grades heading count",

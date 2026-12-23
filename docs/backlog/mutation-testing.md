@@ -47,6 +47,8 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 3. **Say when a miss is older than its tests.** The report names tests that were not tried. It does not yet say that a test which reaches the file changed after the verdict. Until then, rerun old misses with `--only` before reading them.
 4. **Give no verdict where a test was skipped for the system.** A test file that passes with skipped tests counts as a miss when it runs alone. *Do this only if* more owners than `linux-bwrap.ts` need it.
 5. **A script to compare old and new code.** Every simplification was proved by running both versions on recorded and made-up input, with a small script each time. Write one once the same script has been needed on three more owners.
+6. **Shrink the tests.** The suite grew by 2,501 lines in one sweep. Start with the largest test files, and use `reach.ts --reverse` for tests that enter nothing of their own.
+7. **Carry catches into a new output file.** The likeliest test is learned from the output file alone, so a fresh one starts without history. Of 13,481 caught core faults, 13,461 fall to the six tests that did best in the same function or file.
 
 ## Rejected
 
@@ -55,18 +57,25 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 - **Cutting the list of tests for a missed fault.** 4% of the caught faults need a test beyond the first forty.
 - **Counting every test that names a file for all its imports.** It costs 11% more time for missed faults, nearly all on core files with about a hundred tests. The program's own folder is enough, at 2%.
 
-## Faults still open
+## Where the core stands
 
-- **Investigation tools:** `tasks.ts` (`nearnessRows`, `feedbackRows`, `handoverRows`, `duplicateRows`), `climb.ts` (`transferRows`, `solveEconomyOf`, `epochSpendLines`), then `drafted.ts`, `pairs.ts`, `regressions.ts`, `promotion.ts`, `folds.ts`, `signals.ts`, `findings.ts`, `names.ts`, `backtrack.ts`.
-- **Campaign page:** `campaign-data.ts`, and small display cases in `server/move.ts`. `route.ts` runs in a browser. `bun run ui:gate` opens a pane and goes back there, and does not check what the page remembers.
-- **Core files:** the first full round over 26 of them runs now, 6,943 faults. Not in it yet: `agent/backends/{antigravity-auth,antigravity,claude}.ts`, `examiner/shell.ts`, `harness/starter.ts`, `sandbox/isolation.ts` and `src/meta/`.
-- **macOS rules in `src/sandbox/policy.ts`:** 13 of the 438 faults in it, `src/tools/env.ts` and `src/examiner/shell.ts`. The file runs only in the box, which is Linux.
+Counted on 23 December 2026 over about 11,900 faults in `src/`, at the end of a sweep of nine hours.
+
+| Verdict | Faults |
+| --- | --- |
+| Caught | 9,127 |
+| Answered as harmless | 59 |
+| Missed | 425 |
+| Unread | 2,296 |
+
+The sweep took 1,332 lines out of `src/` and 344 out of the tools, and added 2,501 lines of tests. That is too many tests. It found a handful of defects: a link in an export that could lead outside its folder, a failure in the Claude backend that nobody read and that ends the process, an `agy` note logged twice, a Claude tool call without arguments that ended the session, and a page detail that stayed marked as loading. The last hours found none. The skill now says when to stop.
+
+Take up the rest only when one of these files changes for another reason, and then for its decisions:
+
+- **Decisions:** `kernel/solves.ts`, `sandbox/policy.ts`, `kernel/compare.ts`, `agent/backends/models.ts`, `builder/session.ts`, `builder/tools.ts`.
+- **Texts and reports, simplify only:** `campaign/summary.ts`, `examiner/prompt.ts`, `builder/prompt.ts`, `kernel/reports.ts`, and everything in `tools/wri/`.
+- **macOS rules in `sandbox/policy.ts`** have no pass of their own, since that file runs only in the box, which is Linux.
 - **The repository's own checks:** `tools/loc/source-policy.ts` (34 of 122 missed), `tools/secrets/scan.ts`.
-- **The Examiner's session:** `src/examiner/session.ts` (11 of 40 missed).
-- **Only in the box, as their faults can end other programs:** `src/audit/auditor.ts`, `src/audit/probe.ts`, `tools/campaign/harness-builder.ts`, `tools/campaign/campaign-actions.ts`.
-- **`tools/wri/wri.ts`:** `record`, freezing the log of a campaign that runs, a log that has moved, and a checkout for a run of another machine.
-- **Mutation tool itself:** no test for the five-minute turn. A retry right after a broken connection can meet the lock of the batch before it, after which the host leaves the run.
-- **Left on purpose:** the shape check in `tools/runs/alerts.ts`, which lets it recover from a damaged state file.
 
 ## Working rules that came out of it
 

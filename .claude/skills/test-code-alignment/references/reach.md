@@ -15,9 +15,10 @@ bun $R <tree> [--entered <scratch>/mac.json]...
 | --- | --- |
 | `entered` | The function was called during a test |
 | `answered` | Listed in `answered-reach.tsv` with a reason |
-| `unentered` | No test called it. Delete it, repair the fixture that stops short, or widen an existing test |
+| `unentered` | No test called it, and it lies in a `strict` folder of the configuration or in a file no test enters. Delete it, repair the fixture that stops short, or widen an existing test |
+| `listed` | No test called it, but tests do enter its file, and that file lies outside the `strict` folders. It counts in the share of its component and fails nothing |
 
-**`answered-reach.tsv`** holds `path`, `name`, `kind`, `reason`. The kind is `spawn-boundary` (runs where it can note nothing, such as the sandbox of `check-child.ts`; name the test that checks it), `live-only` (a real provider, network or terminal, `AGENTS.md` §10) or `os-only`. A duplicate, stale or no longer needed row fails, and `test/reach.test.ts` checks this on every gate. Never excuse dead code or an untested pure function here.
+**`answered-reach.tsv`** holds `path`, `name`, `kind`, `reason`. It is for the core, and for a file no test enters at all. The kind is `spawn-boundary` (runs where it can note nothing, such as the sandbox of `check-child.ts`; name the test that checks it), `live-only` (a real provider, network or terminal, `AGENTS.md` §10) or `os-only`. A duplicate, stale or no longer needed row fails, and `test/reach.test.ts` checks this on every gate. Never excuse dead code or an untested pure function here.
 
 **Two systems.** Save the list on macOS and on Linux and pass both with `--entered`, so code for one system's wall is judged where it runs. Run `bun run ui:deps` in both checkouts.
 

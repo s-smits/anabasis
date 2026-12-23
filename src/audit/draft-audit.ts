@@ -31,6 +31,7 @@ import { ending, ENVIRONMENT_NOTES, sendMessage, text, tool } from "../tools/ans
 import { type ExaminerSandboxPolicy, linkInput } from "../tools/command.ts";
 import { type AuditorConfig, REASON_DISPLAY_BYTES, runWorkspaceAudit } from "./auditor.ts";
 import {
+  AUDIT_LIMITS,
   conclusive,
   type DraftProbeRow,
   inRoleWorkspace,
@@ -111,10 +112,8 @@ export function persistedDraftDefects(events: readonly LogEvent[], session?: str
   let summary: string | null = null;
   const earlier = new Set<string>();
   let latest: readonly DraftDefect[] = [];
-  for (let i = reset + 1; i < reviews.length; i += 1) {
-    const row = reviews[i];
-    if (row === undefined) continue;
-    const { kind, data } = row.event;
+  for (const { event } of reviews.slice(reset + 1)) {
+    const { kind, data } = event;
     if (kind === "exam.drafted") standing = asString(data.session);
     if (kind !== "referee.draft" || (data.verdict !== "defects" && isString(data.error))) continue;
     if (data.session !== standing && (session === undefined || data.session === session)) sessionAudits += 1;
@@ -218,7 +217,6 @@ function findingRefusal(
   contract: Contract,
   tasks: ReadonlyMap<string, Task>,
 ): string | null {
-  if (f.reason.trim() === "") return "finding reason must be non-empty";
   if (f.kind === "coverage-defect") {
     if (!tasks.has(f.task)) return `unknown example task ${f.task}`;
     const shown = row?.task === f.task && conclusive(row) && row.changed.kind === "pass";
@@ -229,7 +227,7 @@ function findingRefusal(
   }
   if (f.probe === undefined) return `${f.kind} requires a verify_dir probe`;
   const p = String(f.probe);
-  if (row === undefined || (!conclusive(row) && !(f.kind === "check-defect" && throwsIn(row) !== null)))
+  if (row === undefined || !(conclusive(row) || throwsIn(row) !== null))
     return `probe ${p} is not a conclusive probe run in this review`;
   if (row.task !== f.task) return `probe ${p} ran on ${row.task}, not ${f.task}`;
   if (f.kind === "vacuous-pass") {
@@ -304,8 +302,8 @@ function draftExamples({ tasks, controls, tried = [] }: DraftAuditCase) {
 
 function packet(target: DraftAuditCase, examples: ReturnType<typeof draftExamples>): string {
   const workspace = isWorkspaceContract(target.contract);
-  const section = (heading: string, rows?: readonly string[]) =>
-    rows !== undefined && rows.length > 0 ? [`${heading}:\n${rows.map((r) => `- ${r}`).join("\n")}`] : [];
+  const section = (heading: string, rows: readonly string[] = []) =>
+    rows.length > 0 ? [`${heading}:\n${rows.map((r) => `- ${r}`).join("\n")}`] : [];
   const judge = target.contract.objective?.items?.find((item) => item.kind === "judge");
   return [
     `Operator prompt: ${target.prompt}`,
@@ -593,7 +591,7 @@ export async function auditPractice(input: PracticeReview): Promise<void> {
           readAllowRoots: [input.sharedDir],
         },
         who: "the Practice Auditor",
-        limits: { shellDefaultSeconds: 60, shellMaxSeconds: 300 },
+        limits: AUDIT_LIMITS,
         directTools: CODING_TOOLS,
         sandboxTools: CODING_TOOLS,
         homeDir: durable ? join(dirname(log), "practice-auditor-work") : undefined,

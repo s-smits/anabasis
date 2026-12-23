@@ -295,7 +295,10 @@ export function ablationPause(events: readonly LogEvent[]): string | null {
   if (eventsOf(events, "campaign.word").some(asksAblation) || stepAwaitsPromotion(events)) return null;
   const reports = lastReports(events);
   const starter = starterIn(events);
-  const candidates = reports.filter(({ data }) => starter === null || data.fresh !== starter).length;
+  const candidates = reports.filter(
+    ({ data }) =>
+      (data.reading === "step" || data.reading === "no-step") && (starter === null || data.fresh !== starter),
+  ).length;
   return candidates >= ABLATION_COMPARISONS ? `--ablation (${plural(reports.length, "comparison")})` : null;
 }
 

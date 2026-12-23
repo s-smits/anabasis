@@ -32,7 +32,7 @@ Run via `bun run wri <verb>` (standalone; only the debrief calls a paid model):
 | --- | --- | --- |
 | -1. Eval check | `check --log <log>` / `regressions --log <log>` | Checks `minPromo`, paired external arms (`runs bench`, `builtSolver` vs `bareSolver`), rubric misses, and `.toolchain/bin` transfer ([eval-regressions.md](references/eval-regressions.md)) |
 | 0. Read | `read --log <log>` | Prints rows A–F, triggers, and host-code digest |
-| 1. Start | `start --log <log>[,...] --out <dir> [--snapshot]` | Writes `overview.md`, `shared-instructions.md` (`Q1`–`Q8`), `investigation.json`, `regressions.txt` (when benchmark-backed), and `data/derived/` |
+| 1. Start | `start --log <log>[,...] --out <dir>` | Freezes a copy of a log that is still being written. Writes `overview.md`, `shared-instructions.md` (`Q1`–`Q8`), `investigation.json`, `regressions.txt` (when benchmark-backed), and `data/derived/` |
 | 2. Instruct | Edit `<dir>/shared-instructions.md` | Fill `## Orientation`, `## The moved variable and prior state`, and `## Already read by the primary` |
 | 3. Build lanes | `lanes --out <dir> [--lanes 1-6] [--agents N]` | Builds prompts for lanes `1`–`6` (plus any gitignored `/.wri/domains/<domain>/lanes.md` lanes `21`–`99`) and `launch.json` |
 | 4. Launch & record | Run `launch.json` (`wri-lane`) + `record --out <dir>` | Lanes write `lanes/NN-report.md` (guarded by `lane-guard.ts`) and check via `report --out <dir> --lanes <N>` |

@@ -86,6 +86,7 @@ const CLI_TOOLS = ["WebSearch"];
 const INTERRUPT_MS = 1000;
 const USAGE_MS = 5000;
 const QUIET_MS = 30 * 60_000;
+const INTERRUPTED = "the Claude Code request was interrupted";
 const UNFINISHED_NATIVE = "no result before the turn ended";
 type EffortMap = Readonly<Partial<Record<ThinkingLevel, EffortLevel>>>;
 const EFFORTS: EffortMap = { minimal: "low", low: "low", medium: "medium", high: "high", xhigh: "max" };
@@ -100,8 +101,8 @@ interface Session {
   readonly query: Query;
   readonly prompt: PromptStream;
   readonly abort: AbortController;
-  readonly parked: Map<string, (result: McpResult) => void>;
-  readonly early: Map<string, McpResult>;
+  readonly parked: Map<McpResult["toolCallId"], (result: McpResult) => void>;
+  readonly early: Map<McpResult["toolCallId"], McpResult>;
   reading: boolean;
   resumeAt: number | null;
   readonly quiet: number;
@@ -270,20 +271,19 @@ function userContentOf(messages: readonly Message[]): Parameters<typeof userMess
   return blocks.every((part) => part.type === "text") ? blocks.map((part) => part.text).join("\n\n") : blocks;
 }
 
+const stopOf = (session: Session, signal: AbortSignal | undefined): AbortSignal =>
+  signal === undefined ? session.abort.signal : AbortSignal.any([signal, session.abort.signal]);
+
 async function pushSteer(
   session: Session,
   steer: Parameters<typeof userMessage>[0],
   hasResults: boolean,
   signal: AbortSignal | undefined,
 ): Promise<void> {
-  const stop = signal === undefined ? session.abort.signal : AbortSignal.any([signal, session.abort.signal]);
-  if (stop.aborted) throw new Error("the Claude Code request was interrupted");
-  const pushed = session.prompt.push(userMessage(steer, hasResults ? "next" : undefined));
-  pushed.catch(() => undefined);
-  await raceTimed(pushed, {
+  await raceTimed(session.prompt.push(userMessage(steer, hasResults ? "next" : undefined)), {
     ms: null,
-    signal: stop,
-    onAbort: "the Claude Code request was interrupted",
+    signal: stopOf(session, signal),
+    onAbort: INTERRUPTED,
     onTimeout: "",
   });
 }
@@ -299,12 +299,10 @@ async function runTurn(req: TurnRequest): Promise<TurnEnd> {
   if (session?.reading === true) {
     throw new Error(`session ${key} already has a turn in flight: concurrent seats need distinct sessionIds`);
   }
-  const restoring = session === undefined && stopIdx >= 0;
+  const restoring = session === undefined && stopIdx !== -1;
   const steer = userContentOf(context.messages.slice(stopIdx + 1));
-  if (restoring && (claude.persist === undefined || claude.fork !== undefined)) {
-    const why = results.length > 0 ? "takes these tool results" : "holds this conversation";
-    throw new Error(`no live Claude Code query in session ${key} ${why}`);
-  }
+  if (restoring && (claude.persist === undefined || claude.fork !== undefined))
+    throw new Error(`no live Claude Code query in session ${key} holds this conversation`);
   if (steer === null && results.length === 0)
     throw new Error("the transcript has no user message to open the query with");
   session ??= open(req, key, restoring ? results : undefined);
@@ -330,8 +328,8 @@ function open(
   key: string,
   restore?: readonly McpResult[],
 ): Session {
-  const parked = new Map<string, (result: McpResult) => void>();
-  const early = new Map<string, McpResult>();
+  const parked: Session["parked"] = new Map();
+  const early: Session["early"] = new Map();
   const resolved = new Map<string, string>();
   const wire = (name: string) =>
     name.length <= MAX_MCP_TOOL_NAME
@@ -356,7 +354,7 @@ function open(
   });
   const prompt = makePromptStream();
   const abort = new AbortController();
-  const effort = claudeEffort(model, options.reasoning);
+  const effort = options.reasoning && claudeEffort(model, options.reasoning);
   const own = getCurrentSystemPrompt(context.messages).trim();
   mkdirSync(claude.home, { recursive: true });
   const { persist, fork } = claude;
@@ -422,12 +420,11 @@ function open(
     ),
   };
   sessions.set(key, session);
-  claude.shutdown?.addEventListener("abort", () => close(key, session), { once: true, signal: abort.signal });
+  claude.shutdown?.addEventListener("abort", () => close(key, session), { signal: abort.signal });
   return session;
 }
 
-function claudeEffort(model: Model<Api>, level: ThinkingLevel | undefined): EffortLevel | undefined {
-  if (level === undefined) return undefined;
+function claudeEffort(model: Model<Api>, level: ThinkingLevel): EffortLevel | undefined {
   // SAFETY: a catalog map spells its levels in the effort set Claude Code takes, as v1 relied on.
   return (model.thinkingLevelMap?.[level] as EffortLevel | null | undefined) ?? EFFORTS[level];
 }
@@ -463,7 +460,6 @@ function claudeEnv(
 
 function deliver(session: Session, result: McpResult): void {
   const id = result.toolCallId;
-  if (id === undefined) throw new Error("a tool result carries no toolCallId to pair it with its call");
   const resolve = session.parked.get(id);
   if (!resolve) session.early.set(id, result);
   else {
@@ -491,7 +487,7 @@ async function readTurn(
     session.query.interrupt().catch(() => close(key, session));
   };
   reads.delete(key);
-  signal?.addEventListener("abort", interrupt, { once: true });
+  signal?.addEventListener("abort", interrupt);
   if (signal?.aborted === true) interrupt();
   try {
     const end = await readMessages(reader, claude.shutdown === undefined ? null : context.messages.length);
@@ -506,18 +502,15 @@ async function readTurn(
 async function saveTurn({ session, last, turn, signal }: TurnReader): Promise<void> {
   if (!session.persist || !last) return;
   const pending = turn.content.flatMap((block) => (block.type === "toolCall" ? [block.id] : []));
+  const stop = stopOf(session, signal);
   const deadline = performance.now() + 10_000;
-  let delay = 25;
   try {
-    let fault = session.persist(last, pending);
-    while (fault !== null) {
-      if (session.abort.signal.aborted || signal?.aborted === true)
-        throw new Error("the Claude Code request was interrupted");
-      const remaining = deadline - performance.now();
-      if (remaining <= 0) throw new Error(`Claude did not persist the last turn (${fault})`);
-      await Bun.sleep(Math.min(delay, remaining));
-      delay = Math.min(250, Math.round(delay * 1.5));
-      fault = session.persist(last, pending);
+    for (;;) {
+      const fault = session.persist(last, pending);
+      if (fault === null) return;
+      if (stop.aborted) throw new Error(INTERRUPTED);
+      if (performance.now() > deadline) throw new Error(`Claude did not persist the last turn (${fault})`);
+      await Bun.sleep(50);
     }
   } catch (error) {
     if (pending.length > 0) throw error;
@@ -562,10 +555,9 @@ async function readMessages(reader: TurnReader, resumeAt: number | null): Promis
         if (status === "rejected" && resetsAt !== undefined) limited = ` (limit reached|${String(resetsAt)})`;
       } else if (message.type === "result") {
         reads.set(key, Promise.resolve(claudeSpend(session.provider, message)));
-        if (signal?.aborted === true) throw new Error("the Claude Code request was interrupted");
+        if (signal?.aborted === true) throw new Error(INTERRUPTED);
         const end = apiStop === null ? undefined : FINAL_STOPS.get(apiStop);
         if (message.subtype === "success" && !message.is_error && end !== undefined) return end;
-        if (sessions.get(key) !== session) throw new Error("the host closed the query");
         const detail =
           message.subtype !== "success"
             ? `${message.subtype}: ${message.errors.join("; ")}${limited}`
@@ -603,9 +595,8 @@ function pushDiagnostic(turn: AssistantMessage, type: string, details: JsonObjec
 
 function takeNativeResults({ pending, turn }: TurnReader, message: SDKUserMessage): void {
   const { content } = message.message;
-  if (!Array.isArray(content)) return;
-  for (const block of content) {
-    if (block.type !== "tool_result") continue;
+  const results = isString(content) ? [] : content.filter((block) => block.type === "tool_result");
+  for (const block of results) {
     const started = pending.get(block.tool_use_id);
     if (started === undefined) continue;
     pending.delete(block.tool_use_id);
@@ -645,28 +636,25 @@ function take(reader: TurnReader, message: SDKAssistantMessage): void {
   const { model, turn, pending, servedModels } = reader;
   reader.last = message;
   if (!servedModels.includes(served)) servedModels.push(served);
-  if (
-    turn.responseModel === undefined ||
-    (sameServedModel(turn.responseModel, model.id) && !sameServedModel(served, model.id))
-  ) {
+  if (turn.responseModel === undefined || sameServedModel(turn.responseModel, model.id))
     turn.responseModel = served;
-  }
   for (const block of message.message.content) {
     if (block.type === "text") turn.content.push({ type: "text", text: block.text });
     else if (block.type === "thinking") {
       turn.content.push({ type: "thinking", thinking: block.thinking, thinkingSignature: block.signature });
-    } else if (block.type === "tool_use" && block.name.startsWith(TOOL_PREFIX)) {
-      const args = asRecord(block.input);
-      if (!args) throw new Error(`${block.name}: Claude Code sent arguments that are not an object`);
-      const wire = block.name.slice(TOOL_PREFIX.length);
-      turn.content.push({
-        type: "toolCall",
-        id: block.id,
-        name: reader.session.wireNames.get(wire) ?? wire,
-        arguments: args,
-      });
     } else if (block.type === "tool_use") {
-      pending.set(block.id, { tool: block.name, args: asRecord(block.input) ?? {}, at: performance.now() });
+      const { id, name } = block;
+      const args = asRecord(block.input) ?? {};
+      if (!name.startsWith(TOOL_PREFIX)) pending.set(id, { tool: name, args, at: performance.now() });
+      else {
+        const wire = name.slice(TOOL_PREFIX.length);
+        turn.content.push({
+          type: "toolCall",
+          id,
+          name: reader.session.wireNames.get(wire) ?? wire,
+          arguments: args,
+        });
+      }
     }
   }
   const longWrite = message.message.usage.cache_creation?.ephemeral_1h_input_tokens;
@@ -720,14 +708,9 @@ export async function claudeSpendNow(key: string): Promise<BackendSpend | null> 
 }
 
 async function resultAtClose(session: Session): Promise<BackendSpend | null> {
-  // SAFETY: abort listeners never replay a prior abort, so guard before racing `query.next()`.
-  if (session.abort.signal.aborted) return null;
-  const aborted = new Promise<null>((resolve) => {
-    session.abort.signal.addEventListener("abort", () => resolve(null), { once: true });
-  });
+  const wait = { ms: null, signal: session.abort.signal, onAbort: "", onTimeout: "" };
   for (;;) {
-    if (session.abort.signal.aborted) return null;
-    const next = await Promise.race([session.query.next(), aborted]).catch(() => null);
+    const next = await raceTimed(session.query.next(), wait).catch(() => null);
     if (next === null || next.done === true) return null;
     if (next.value.type === "result") return claudeSpend(session.provider, next.value);
   }

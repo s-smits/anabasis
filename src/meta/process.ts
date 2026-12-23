@@ -44,7 +44,10 @@ export async function raceTimed<T>(
     readonly onTimeout: string | (() => Error);
   },
 ): Promise<T> {
-  if (wait.signal?.aborted === true) throw new Error(wait.onAbort);
+  if (wait.signal?.aborted === true) {
+    work.catch(() => undefined);
+    throw new Error(wait.onAbort);
+  }
   if (wait.signal === null && wait.ms === null) return await work;
   const guard = Promise.withResolvers<never>();
   const abort = () => guard.reject(new Error(wait.onAbort));

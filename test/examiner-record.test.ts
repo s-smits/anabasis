@@ -878,7 +878,7 @@ describe("a task the reference passed every attempt on", () => {
     expect(concTold.reviews ?? "").not.toContain("First-compare saturation");
     expect(concTold.reviews).toContain("Family concentration: alpha 6/8 (2 families).");
     concLog.add("harness.promoted", { harness: "h2", from: "h1" });
-    expect(taskHistory(concLog.events, concTasks).reviews).toContain("Family concentration: alpha 6/8");
+    expect(taskHistory(concLog.events, concTasks).reviews ?? "").not.toContain("Family concentration");
     concLog.hold(["b-3"], "beta");
     const afterPromotion = [...concTasks, { taskId: "b-3", family: "beta" }];
     expect(taskHistory(concLog.events, afterPromotion).reviews ?? "").not.toContain("Family concentration");
@@ -1460,8 +1460,8 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     expect(revOut.map(({ text }) => text).join("\n")).not.toContain("holistic: tie, swap-skipped");
     const told = taskHistory(log.events, ["t-1", "t-skip", "prac"].map(fixture));
     expect(told.latestComparison).toBe("Latest comparison (c-1) scored 0 tasks. Stopped on check defects.");
-    expect(told.reviews).toBe(
-      "reviews.json (newest first): 1 finding (1 check-defect), 1 draft audit.\nClosed practice families: fixture.",
+    expect(told.reviews).toStartWith(
+      "reviews.json (newest first): 1 finding (1 check-defect), 1 draft audit.\nPractised families, closed for good: fixture. ",
     );
     expect(taskHistory([], []).reviews).toBeNull();
 

@@ -21,7 +21,7 @@ export interface CheckRow {
 type SessionLimits = Parameters<typeof firstMessage>[3];
 
 export const TASK =
-  "Solvers see the family and public input; checks and judged criteria also see hidden values. Name families by the underlying problem, cover distinct problem types rather than cloning one template, and deepen a held family by changing what breaks the old shortcut or decision. Once released, leave that work in practice even under another name.";
+  "Solvers see the family and public input; checks and judged criteria also see hidden values. Name families by the underlying problem, cover distinct problem types rather than cloning one template, and deepen a held family by changing what breaks the old shortcut or decision.";
 
 export const FAIR =
   "Author original tasks from domain principles (web search may verify standards or APIs; never fetch or copy public benchmarks). Check only published rules, scope, conventions and cited standards. Reserve validity for work the recipient could not use: a required file missing or unreadable, or a stated limit broken. Wrong or contradicting figures cost credit in the score, by how much they change for the recipient. Define required outputs once in the public brief and accept equivalent work, including rounding a professional would use, unless exact layouts are essential. Cross-check decisive results against public inputs and verify a minimal complete answer. Never leak generating parameters, planted faults or solving recipes in publicInput or family names, and vary constants across tasks.";
@@ -50,7 +50,7 @@ export function systemPrompt(objective?: Objective, workspace = false): string {
 - Revisit the operator's purpose as you add families. Test consequences the frozen rules can distinguish. Ask for reasoning in the work itself when the brief or criterion calls for it.
 - ${ORACLE_GROUNDING} Exercise installed reference engines and check for leaked hints.
 - ${FAIR}`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nWhen existing evaluators cannot cleanly verify an untested in-scope method or output, test a new immutable evaluator locally against its controls and submit it via \`update_taskset\`'s \`checker\` field with an inline passing witness rather than shrinking work back to old templates. For already-admitted checkers, test suspected shortcuts with \`try_answer\` before admission, then pass the reference or inline witness to \`update_taskset\`. Release whole families only when done testing them; retire flawed, cloned or saturated tasks. After a promotion, test decisions the new reference has yet to face.`,
+    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nWhen existing evaluators cannot cleanly verify an untested in-scope method or output, test a new immutable evaluator locally against its controls and submit it via \`update_taskset\`'s \`checker\` field with an inline passing witness rather than shrinking work back to old templates. For already-admitted checkers, test suspected shortcuts with \`try_answer\` before admission, then pass the reference or inline witness to \`update_taskset\`. Retire flawed tasks. After a promotion, test decisions the new reference has yet to face.`,
   ].join("\n\n");
 }
 

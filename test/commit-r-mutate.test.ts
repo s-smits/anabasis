@@ -290,8 +290,8 @@ describe("the mutation oracle", () => {
 
   it("assigns same-line mutants to their local arrows and reports the unentered one through reach", () => {
     const tree = join(root, "nested");
-    mkdirSync(tree);
-    const file = "nested.ts";
+    mkdirSync(join(tree, "src"), { recursive: true });
+    const file = "src/nested.ts";
     writeFileSync(
       join(tree, file),
       [

@@ -1,21 +1,5 @@
 path	name	kind	reason
-packages/ui/src/route.ts	navigate	spawn-boundary	mutates browser history.pushState/replaceState inside headless Chromium during packages/ui/test/browser-smoke.test.ts
-packages/ui/src/route.ts	subscribe	spawn-boundary	registers browser window popstate listener inside headless Chromium during packages/ui/test/browser-smoke.test.ts
-packages/ui/src/route.ts	useKept	spawn-boundary	React sessionStorage state hook rendered inside headless Chromium during packages/ui/test/browser-smoke.test.ts
-packages/ui/src/route.ts	useRoute	spawn-boundary	React useSyncExternalStore router hook rendered inside headless Chromium during packages/ui/test/browser-smoke.test.ts
 src/meta/json-runtime.ts	lockJsonGlobals	spawn-boundary	freezes global Array/JSON/Object irreversibly inside spawned check-child; executed on every verification in test/verify.test.ts
-tools/runs/registry.ts	cwdOf	os-only	reads /proc on Linux; macOS asks lsof instead, and test/runs-registry.test.ts covers the listing on either system
-tools/runtime/setup.ts	readHiddenToken	live-only	reads a pasted token from an interactive terminal in raw mode; its key handling feedHiddenInput is tested in test/setup.test.ts
-tools/runtime/setup.ts	readHiddenToken.onData	live-only	terminal data handler inside readHiddenToken, which only runs on an interactive terminal
-tools/campaign/harness-builder.ts	keepReceipt	live-only	writes the receipt of a paid start from the command itself; writeReceipt and standing are tested in test/runs-receipt.test.ts
-tools/loc/source-policy.ts	sourcePolicyFindings	spawn-boundary	reads the whole tree, which bun run gate and every commit do; sourceTextFindings and breaches are tested in test/repository-source-policy.test.ts
-tools/runtime/lint.ts	lintRoots	spawn-boundary	whole-tree lint, which bun run gate and every commit run
-tools/runtime/lint.ts	main	spawn-boundary	whole-tree lint, which bun run gate and every commit run
-tools/runtime/lint.ts	main.linted	spawn-boundary	whole-tree lint, which bun run gate and every commit run
-tools/runtime/lint.ts	rendered	spawn-boundary	prints a finding of the whole-tree lint, which bun run gate and every commit run
-tools/runtime/lint.ts	withSites	spawn-boundary	reads the files of a whole-tree lint, which bun run gate and every commit run; lintSite is tested in test/runtime-lint.test.ts
-tools/secrets/scan.ts	main	spawn-boundary	secret scan that every commit and bun run gate start; scanText and scanAdded are tested in test/secret-scan.test.ts
-tools/secrets/scan.ts	scanTree	spawn-boundary	secret scan of the whole tree, which bun run gate starts; scanText is tested in test/secret-scan.test.ts
 src/kernel/check-child.ts	markRunning	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
 src/kernel/check-child.ts	parseOutcome	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
 src/kernel/check-child.ts	runTool	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
@@ -26,10 +10,4 @@ src/kernel/check-child.ts	requestOf.load	spawn-boundary	runs in the sandbox of a
 src/kernel/check-child.ts	runTarget	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
 src/kernel/check-child.ts	runTarget.execute	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
 src/kernel/check-child.ts	invoke	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
-tools/runs/keep.ts	keepGoing.checkStart	live-only	stands between the keeper and a running campaign; test/runs-keep.test.ts gives keeperOf its own hands for it
-tools/runs/keep.ts	keepGoing.stop	live-only	stands between the keeper and a running campaign; test/runs-keep.test.ts gives keeperOf its own hands for it
-tools/runs/keep.ts	keepGoing.start	live-only	stands between the keeper and a running campaign; test/runs-keep.test.ts gives keeperOf its own hands for it
-tools/wri/wri.ts	main.index	live-only	reads every campaign log of the machine; test/wri-readers.test.ts reads investigationIndex on logs of its own
-tools/campaign/round.ts	solved.solve	live-only	a paid solve of a comparison; test/campaign.test.ts gives runCheckpoint a scripted one
-tools/campaign/round.ts	runCheckpoint.pair	live-only	a paid judge's vote in a comparison; test/campaign.test.ts calls the campaign's own pair
 src/kernel/check-child.ts	runTarget.execute.run	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it

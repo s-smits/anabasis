@@ -125,7 +125,7 @@ export function ownFiles(state: string): { readonly root: string; readonly paths
   const tree = join(state, TOOL_TREE_DIR);
   if (!existsSync(tree)) return { root: tree, paths: [] };
   const root = realpathSync(tree);
-  const files: { path: string; bytes: number }[] = [];
+  const files: string[] = [];
   const marks = new Map<string, { site: string; name: string }>();
   const walk = (site: string, inSite: boolean): void => {
     for (const e of readdirSync(join(root, site), { withFileTypes: true })) {
@@ -136,10 +136,10 @@ export function ownFiles(state: string): { readonly root: string; readonly paths
         else if (!inSite && !SKIP_DIR.test(e.name) && !e.name.endsWith(".libs") && !isInterpreterHome(child))
           walk(`${path}/`, SITE_DIR.test(e.name));
       } else if (!inSite && e.isFile()) {
-        files.push({ path, bytes: lstatSync(child).size });
+        if (lstatSync(child).size <= MAX_WRITTEN_BYTES) files.push(path);
       } else if (!inSite && e.isSymbolicLink() && existsSync(child)) {
         const target = realpathSync(child);
-        if (target.startsWith(`${root}/`) && lstatSync(target).isFile()) files.push({ path, bytes: 0 });
+        if (target.startsWith(`${root}/`) && lstatSync(target).isFile()) files.push(path);
       }
     }
   };
@@ -160,17 +160,13 @@ export function ownFiles(state: string): { readonly root: string; readonly paths
     }
     const from = meta.endsWith(".egg-info/") ? meta : site;
     for (const line of record.split("\n")) {
-      const entry = line.startsWith('"') ? line.slice(1, line.indexOf('"', 1)) : (line.split(",")[0] ?? "");
+      const entry = line.split('"')[1] ?? line.split(",")[0] ?? "";
       if (entry.trim() !== "") installedPaths.add(resolve(`/${from}${entry}`).slice(1));
     }
   }
   const folders = [...installedFolders];
   const paths = files
-    .flatMap(({ path, bytes }) =>
-      bytes <= MAX_WRITTEN_BYTES && !installedPaths.has(path) && !folders.some((f) => path.startsWith(f))
-        ? [path]
-        : [],
-    )
+    .filter((path) => !installedPaths.has(path) && !folders.some((f) => path.startsWith(f)))
     .toSorted();
   return { root, paths };
 }
@@ -261,7 +257,7 @@ export function readHarnessFiles(
     );
     if (hostOnly) continue;
     const codeFile = isBinPath(path) || isLibraryPath(path);
-    if (path !== "guide" && text.search(CAMPAIGN_FILE_RE) >= 0) campaignRefFiles.push(path);
+    if (path !== "guide" && text.match(CAMPAIGN_FILE_RE) !== null) campaignRefFiles.push(path);
     if (
       (codeFile || path === "hooks/before_submit" || path.endsWith(".sh")) &&
       isShellSource(path, text, executable) &&
@@ -387,14 +383,13 @@ export function scanTaskLeaks(
       for (const span of spansIn(wordsOf(text))) phrases.get(span)?.add(name);
     }
   }
-  const names = new Set(versions.values());
-  if (dropCommon && names.size >= 2) {
-    for (const holders of phrases.values()) if (holders.size === names.size) holders.clear();
-  }
+  const names = new Set(versions.values()).size;
+  const common = dropCommon && names > 1 ? names : Infinity;
+  for (const holders of phrases.values()) if (holders.size === common) holders.clear();
   const tokens = new Map<string, readonly string[]>(
     [...words.difference(taskIds)].flatMap((word) => {
       const holders = [...(publics.get(word) ?? [])];
-      const rare = holders.length <= RARE_TASKS && (tasks.length < 2 || holders.length < tasks.length);
+      const rare = holders.length <= RARE_TASKS && holders.length < common;
       return holders.length > 0 && rare ? [[word, holders]] : [];
     }),
   );

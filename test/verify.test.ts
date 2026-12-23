@@ -450,7 +450,8 @@ describe.skipIf(!osIsolationSupport().ok)("a cancel", () => {
     expect(await within(pending, 3000)).toMatchObject({ kind: "non-result" });
     expect(marked(DETACHED)).toEqual([]);
     expect(await verify(task("plain", { target: 21 }), { value: 21 })).toEqual({ kind: "pass" });
-    expect(await verify(task("detach"), {}, AbortSignal.abort())).toMatchObject({ kind: "non-result" });
+    const right = [task("plain", { target: 21 }), { value: 21 }] as const;
+    expect(await verify(...right, AbortSignal.abort())).toMatchObject({ kind: "non-result" });
     expect(marked(DETACHED)).toEqual([]);
   });
 });

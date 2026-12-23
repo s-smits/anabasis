@@ -31,8 +31,6 @@ src/audit/draft-audit.ts	< -> <=	(s) => s.finished < comparison.reported && rele
 src/audit/draft-audit.ts	1 -> 2	if (solves.length === 0 || signal.aborted || !affords(log, 1)) return;	unit-only	The dollar kept in hand before a review starts is a margin, not a decision.
 src/audit/draft-audit.ts	180 -> 360	const wallSeconds = reviewer.wallSeconds ?? 180;	unit-only	The usual length of a review.
 src/audit/draft-audit.ts	1000 -> 2000	const elapsed = () => (performance.now() - began) / 1000;	unit-only	Milliseconds to seconds, for the recorded duration alone.
-src/audit/draft-audit.ts	60 -> 120	limits: { shellDefaultSeconds: 60, shellMaxSeconds: 300 },	unit-only	The usual length of one of the auditor's commands.
-src/audit/draft-audit.ts	300 -> 600	limits: { shellDefaultSeconds: 60, shellMaxSeconds: 300 },	unit-only	The most one of the auditor's commands may take.
 src/audit/draft-audit.ts	1000 -> 2000	stops: [signal, AbortSignal.timeout(wallSeconds * 1000)],	unit-only	Seconds to milliseconds; a check would have to wait a review out.
 src/audit/judge.ts	30 -> 60	limits: { shellDefaultSeconds: 30, shellMaxSeconds: 90 },	unit-only	The usual length of one of the Judge's commands.
 src/audit/judge.ts	90 -> 180	limits: { shellDefaultSeconds: 30, shellMaxSeconds: 90 },	unit-only	The most one of the Judge's commands may take.

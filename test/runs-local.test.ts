@@ -421,6 +421,7 @@ describe("runs local CLI exposure and behaviour", () => {
       runtimeProcess.env.ANA_LOCAL = capturedJsonStringify({ url: baseUrl, model: "custom-local-7b" });
       const withCustom = backends({ claude });
       expect(withCustom.getModel("local", "custom-local-7b")?.baseUrl).toBe(`${baseUrl}/v1`);
+      expect(await withCustom.getAuth("local")).toMatchObject({ source: "ANA_LOCAL" });
       expect(modelOf("local")).toMatchObject({ id: "local/custom-local-7b", label: "local" });
 
       runtimeProcess.env.ANA_LOCAL = capturedJsonStringify({ url: baseUrl });

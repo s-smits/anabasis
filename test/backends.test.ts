@@ -179,6 +179,7 @@ describe("the three backends", () => {
     }
     const reason = errorMessage(failure);
     expect(reason).toContain("Codex CLI login expired");
+    await expect(models.logout("openai-codex")).rejects.toThrow("codex logout");
     expect(nonRetryableProvider(reason)).toBe(false);
     expect(nonRetryableProvider("Provided authentication token is expired.")).toBe(true);
     expect(nonRetryableProvider("Your authentication token has expired. Please try refreshing it.")).toBe(

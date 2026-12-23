@@ -22,6 +22,12 @@ export const noCommentsRule = defineRule({
           after:
             "// SAFETY: finite inputs stay within IEEE 754 safe integer bounds.\nexport const total = (a: number, b: number) => a + b;",
         },
+        {
+          before:
+            "// Try to parse.\nexport const read = (text: string) => { try { return decodeURI(text); } catch { /* not encoded */ } return null; };",
+          after:
+            "export const read = (text: string) => { try { return decodeURI(text); } catch { /* not encoded */ } return null; };",
+        },
       ] satisfies RuleExample[],
     },
     messages: {

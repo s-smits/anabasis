@@ -224,19 +224,15 @@ export function syncExamHome(
   const stat = lstatSync(tasksDir, { throwIfNoEntry: false });
   if (stat && !stat.isDirectory()) rmSync(tasksDir, { force: true });
   mkdirSync(tasksDir, { recursive: true });
-  const current = new Set<string>();
+  for (const name of state.hostTasks) rmSync(join(tasksDir, name), { force: true });
+  state.hostTasks.clear();
   for (const { taskId, family, publicInput, hidden, checker } of tasks) {
     if (!isSafePathSegment(taskId)) continue;
     const name = `${taskId}.json`;
-    current.add(name);
+    state.hostTasks.add(name);
     replaceFile(
       join(tasksDir, name),
       `${capturedJsonStringify({ taskId, family, publicInput, hidden, checker }, null, 2)}\n`,
     );
   }
-  for (const name of state.hostTasks) {
-    if (!current.has(name)) rmSync(join(tasksDir, name), { force: true });
-  }
-  state.hostTasks.clear();
-  for (const name of current) state.hostTasks.add(name);
 }

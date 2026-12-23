@@ -13,6 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
+import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 import { Type } from "typebox";
 import { fromHome } from "../src/examiner/shell.ts";
 import { EXAMINER_HOMES, restoreHome, snapshotHome } from "../src/sandbox/policy.ts";
@@ -276,6 +277,16 @@ describe("deduped examiner-home snapshots", () => {
     });
     expect(() => wrapped.prepareArguments?.({ text: { from_file: "raw.bin" } })).toThrow("not valid UTF-8");
     expect(wrapped.prepareArguments?.({ base64: { from_file: "raw.bin" } })).toEqual({ base64: "//4A" });
+    expect(() => wrapped.prepareArguments?.({ text: { from_file: "none.txt" } })).toThrow(
+      "holds no such file",
+    );
+    for (const [name, spare] of [
+      ["whole.bin", 0],
+      ["over.bin", 1],
+    ] as const)
+      writeFileSync(join(binHome, name), Buffer.alloc(DELIVERABLES.bytes + spare));
+    expect(wrapped.prepareArguments?.({ base64: { from_file: "whole.bin" } })).toBeDefined();
+    expect(() => wrapped.prepareArguments?.({ base64: { from_file: "over.bin" } })).toThrow("-byte limit");
     for (const [at, next] of [
       { from_file: "1.json" },
       { from_file: "2.json" },

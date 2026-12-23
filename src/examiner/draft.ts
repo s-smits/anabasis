@@ -131,7 +131,7 @@ const CHECKER_FIELDS = {
   baseline_controls: Type.Optional(
     Type.Array(Type.Object(CONTROL, CLOSED), {
       description:
-        "For quantitative objectives, supply a valid answer with a plausible mistake that changes a consequential decision and worsens the overall result.",
+        "For quantitative objectives, supply the strongest ordinary answer: clean data, a standard method and one choice the files contradict, which changes the decision.",
     }),
   ),
   reject_controls: Type.Array(
@@ -237,7 +237,7 @@ const systemPromptOf = (lane: RubricLane): string =>
 - This one evaluator scores every task of the campaign, and none can be added later. Let it serve the kinds of work the commission calls for, beyond the examples. Read each task's requested results, references, options, payoffs, limits and tolerances from \`hidden\`, never from a family name. Fix the cause of an audit finding without prescribing one valid implementation.
 - Read deliverables at \`submitted/<path>\` inside read-only \`request["dir"]\`; install OSS engines into \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Return \`{"pass": False, "detail": ...}\` for invalid submissions.`,
     `## Examples, Controls & Acceptance
-- Supply >= ${plural(EXAMPLES, "distinct example task")} (each with \`hidden\`), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid \`baseline_controls\` entry making a consequential mistake that scores below accept beyond ${FLOOR}.
+- Supply >= ${plural(EXAMPLES, "distinct example task")} (each with \`hidden\`), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid \`baseline_controls\` entry with the strongest ordinary answer, which must score below accept beyond ${FLOOR}.
 - \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference first tries each example once. You see how it did before the review and may revise. The trial refuses nothing.`,
   ].join("\n\n");
 
@@ -273,7 +273,7 @@ function controlFaults(draft: Draft): string[] {
       faults.push(`a reject control names ${check}, and the draft holds no such check`);
   if (codeObjective(draft.objective) !== undefined && (draft.baseline ?? []).length === 0)
     faults.push(
-      "the draft declares a quantitative objective and supplies no baseline_controls entry: supply a plausible mistake that passes checks and scores worse than the corresponding accept control",
+      "the draft declares a quantitative objective and supplies no baseline_controls entry: supply the strongest ordinary answer, which passes checks and scores worse than the corresponding accept control",
     );
   return faults;
 }

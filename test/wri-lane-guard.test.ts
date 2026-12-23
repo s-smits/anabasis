@@ -251,14 +251,9 @@ describe("the lane guard", () => {
     ]) {
       expect(bash(refused)).toBe("a write to the primary's files");
     }
-    for (const step of [
-      "bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts open r1",
-      "bun tools/wri/wri.ts index",
-      "bun tools/wri/wri.ts record --out /a",
-    ]) {
+    for (const step of ["bun tools/wri/wri.ts index", "bun tools/wri/wri.ts record --out /a"]) {
       expect(bash(step)).toBe("the primary's step");
     }
-    expect(bash(`bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts next ${WRI}`)).toBeNull();
     expect(bash("bun tools/wri/wri.ts climb --log /a/.ana/d2/r/log.jsonl")).toBeNull();
     expect(bash("bun tools/wri/collect.ts open r1")).toBeNull();
     expect(bash(`bun tools/wri/wri.ts report --out ${WRI} --lanes 7`)).toBeNull();

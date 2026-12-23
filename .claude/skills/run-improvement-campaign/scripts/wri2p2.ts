@@ -1,28 +1,17 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { campaignName, lastAt } from "#skills/main/logs.ts";
+import { lastAt } from "#skills/main/logs.ts";
 import { openingOf as campaignOpeningOf } from "#src/campaign/opening.ts";
 import { eventsOf } from "#src/kernel/log.ts";
 import { HOUR_MS } from "#src/meta/text.ts";
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-} from "#src/meta/filesystem.ts";
-import { gitMaybe, mainTree } from "#src/meta/git.ts";
-import { parseJsonAs } from "#src/meta/json-runtime.ts";
-import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
-import { runSync } from "#src/meta/subprocess.ts";
-import { benchMinPromo } from "#tools/runs/bench-store.ts";
-import { benchesForRoot, envRunsFile } from "#tools/runs/host-config.ts";
-import { lastLaunch, stillRunning } from "#tools/runs/receipt.ts";
+import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
+import { mainTree } from "#src/meta/git.ts";
+import { join } from "#src/meta/path.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
+import { armedPauseLabel } from "#tools/runs/pulse.ts";
+import { launchOf, stillRunning } from "#tools/runs/receipt.ts";
 import {
   campaignOriginKey,
-  CODE_TREES,
   domainOf,
   everyRun,
   HERE,
@@ -32,392 +21,22 @@ import {
   processes,
   promptOpeningOf,
   readable,
-  readNamed,
   type Run,
   type Running,
-  waiters,
 } from "#tools/runs/registry.ts";
-import {
-  clockTurns,
-  DRIVER,
-  openingCommand,
-  type Progress,
-  progressOf,
-  TRIGGER_AT,
-  triggerOf,
-} from "#tools/runs/summary.ts";
-import {
-  carriedIn,
-  carryOf,
-  confirmedIn,
-  cycleViewOf,
-  droppedOf,
-  hasInlineOutcomes,
-  idsOf,
-  launchForks,
-  ledgerFiles,
-  ledgerOf,
-  madeBy,
-  missingRecordSections,
-  names,
-  noPullOf,
-  notDoneOf,
-  OUTSIDE,
-  outsideOf,
-  pendingOutsideReads,
-  predictionFiles,
-  predictionOf,
-  pullsOf,
-  RECORD,
-  recordStep,
-  rowsOf,
-  sectionOf,
-  stillMissingOf,
-  unresolvedOf,
-  vettingFaults,
-} from "#tools/wri/findings.ts";
-import {
-  debriefStep,
-  INVESTIGATION,
-  manifests,
-  REPORTS,
-  sessionsOwed,
-  SHARED,
-  SYNTHESIS,
-  VETTING,
-  WRI,
-} from "#tools/wri/index.ts";
-import { blankSections } from "#tools/wri/investigation.ts";
+import { DRIVER, type Progress, progressOf, triggerOf } from "#tools/runs/summary.ts";
+import { openForecasts } from "#tools/wri/findings.ts";
 
-const [MARKER, PLAN, DEVIATIONS, FORKS, PROTOCOL] = [
-  "iteration.json",
-  "plan.md",
-  "deviations.md",
-  "forks",
-  2,
-] as const;
 const BREAKER = { runs: 2, comparisons: 6 } as const;
-const USAGE = `usage: bun ${DRIVER} [due] [<part> ...] [--days 2] | open <name>[,<name>] [--out <dir>] | next <dir> | ledger <dir>`;
-const OPTIONS = { days: "int", out: "abs" } as const;
-const STEP = /^step: (?<name>[a-z]+)(?: · (?<rest>.*))?$/u;
-const QUIET = new Set(["", "run", "kept", "waits", "done"]);
-const OPPOSED =
-  '"## Intentionally opposed" with at least one line ("none" counts): what stays missing on purpose, each as a trade-off, what leaving it out buys, what it costs and why';
+const USAGE = `usage: bun ${DRIVER} due [<part> ...] [--days 2]`;
 
 type Row = Progress & { readonly name: string; readonly host: string };
 interface Standing {
+  readonly path: string;
   readonly row: Row;
   readonly opened: number;
-  readonly last: number;
-  readonly commit: string | null;
-  readonly dir: string | null;
-  readonly step: readonly string[];
+  readonly step: string | null;
 }
-interface Gate {
-  readonly step: string;
-  readonly keys: readonly string[];
-  readonly owed: () => readonly string[] | null;
-}
-interface Known {
-  readonly root?: string;
-  readonly campaigns?: readonly string[];
-  readonly lengthOf?: (run: string) => number | null;
-  readonly promotionsOf?: (run: string) => number | null;
-}
-type Where = Required<Known> & { readonly dir: string };
-
-const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : "");
-const marked = (dir: string) => existsSync(join(dir, MARKER));
-const fixed = (dir: string) =>
-  marked(dir) && (parseJsonAs<{ protocol?: number }>(read(join(dir, MARKER))).protocol ?? 1) >= PROTOCOL;
-const runsOf = (dir: string): string[] => {
-  const { logs, log } = parseJsonAs<{ logs?: string[]; log?: string }>(read(join(dir, INVESTIGATION)));
-  return (logs ?? (log === undefined ? [] : [log])).map(campaignName);
-};
-const wriRoot = (repo: string) => join(mainTree(repo), ".ana", "wri");
-
-function investigations(root: string): { dir: string; names: string[] }[] {
-  if (!existsSync(root)) return [];
-  return readdirSync(root)
-    .filter((entry) => existsSync(join(root, entry, INVESTIGATION)))
-    .map((entry) => join(root, entry))
-    .map((dir) => ({ dir, iteration: Number(marked(dir)), at: statSync(join(dir, INVESTIGATION)).mtimeMs }))
-    .toSorted((a, b) => b.iteration - a.iteration || b.at - a.at)
-    .map(({ dir }) => ({ dir, names: runsOf(dir) }));
-}
-
-function outcomesTextFor(path: string, run: string, predictions: string): string {
-  if (path === "") return "";
-  const beside = join(dirname(path), `outcomes-${run}.md`);
-  if (existsSync(beside)) return read(beside);
-  return hasInlineOutcomes(predictions) ? predictions : "";
-}
-
-function ledgersOf(root: string, dir: string, name: string) {
-  const path = predictionOf(root, dir, name) ?? "";
-  const predictions = read(path);
-  return { name, predictions, outcomes: outcomesTextFor(path, name, predictions) };
-}
-
-function runGates(where: Where, run: string, group: readonly string[] = []): Gate[] {
-  const gate = (step: string, owed: (predictions: string) => readonly string[] | null): Gate => ({
-    step,
-    keys: [`${step}:${run}`, step, ...group],
-    owed: () => {
-      const found = predictionFiles(where.root, where.dir, run);
-      return found.length > 1
-        ? [`predictions for ${run} exist in ${found.join(" and ")}: keep one`]
-        : owed(found[0] ?? "");
-    },
-  });
-  return [
-    gate("predictions", (path) => {
-      if (idsOf(read(path)).length > 0) return null;
-      return path === ""
-        ? [
-            `${run} has no predictions file: write ${join(where.root, "predictions", `${run}.md`)} (marked written after launch)`,
-          ]
-        : [
-            `${path} has no forecast with an id: use a table, or "**f1.** ..." with an "Outcome: pending" line`,
-          ];
-    }),
-    gate("outcomes", (path) => {
-      const predictions = read(path);
-      const beside = path === "" ? "" : join(dirname(path), `outcomes-${run}.md`);
-      const target = existsSync(beside) || !hasInlineOutcomes(predictions) ? beside : path;
-      const parts = unresolvedOf(
-        { predictions, outcomes: outcomesTextFor(path, run, predictions), events: where.lengthOf(run) },
-        outsideOf(where.root, where.dir).get(run),
-        path,
-      );
-      return parts.length === 0 ? null : [`${target}: ${parts.join("; ")}`];
-    }),
-    gate("carry", (path) => {
-      const parents = investigations(where.root)
-        .filter(({ dir }) => madeBy(read(join(dir, PLAN)), read(join(dir, DEVIATIONS)), run))
-        .flatMap(({ dir, names: runs }) => {
-          const plan = read(join(dir, PLAN));
-          return runs.map((name) => ({ ...ledgersOf(where.root, dir, name), plan }));
-        });
-      const { missing } = carryOf(read(path), parents);
-      return missing.length === 0
-        ? null
-        : [
-            `the "## Carried" section of ${path} names ${missing.join(", ")}: each id the iteration that made this fork did not hold or retire under "## Intentionally opposed"`,
-          ];
-    }),
-  ];
-}
-
-function outsideGate({ root, dir, promotionsOf }: Where, run: string): Gate[] {
-  const min = benchMinPromo(benchesForRoot(root).find((b) => b.name === "jobbench") ?? { name: "jobbench" });
-  if (!run.startsWith("jobstat") || (promotionsOf(run) ?? min) < min) return [];
-  const msg = `${run} has no row in ${OUTSIDE}: evaluate its newest retained promoted reference on JobBench via runs bench (run-improvement-campaign/references/outside.md) and record scored, skipped (below threshold), or owed`;
-  const owed = () => (outsideOf(root, dir).has(run) ? null : [msg]);
-  return [{ step: "outside", keys: [`outside:${run}`, "outside"], owed }];
-}
-
-function unvetted({ root, dir }: Where, runs: readonly string[]): string[] | null {
-  const text = read(join(dir, VETTING));
-  const ids = runs.map((run) => [run, idsOf(read(predictionOf(root, dir, run) ?? ""))] as const);
-  const shared = (id: string) => ids.filter(([, theirs]) => theirs.includes(id)).length > 1;
-  const absent = ids.flatMap(([run, theirs]) =>
-    theirs
-      .filter((id) => !names(text, `${run}:${id}`) && (shared(id) || !names(text, id)))
-      .map((id) => `${run}:${id}`),
-  );
-  return absent.length === 0
-    ? null
-    : [
-        `${join(dir, VETTING)} has no row for ${absent.join(", ")}: backtrack every prediction first, an id two runs share as <run>:<id>`,
-      ];
-}
-
-function unanswered({ root, dir }: Where, runs: readonly string[]): string[] | null {
-  const text = read(join(dir, PLAN));
-  const absent = confirmedIn(read(join(dir, VETTING))).filter((token) => !names(text, token));
-  const opposed = (of: string) => (sectionOf(of, "Intentionally opposed") ?? []).length > 0;
-  const kept =
-    opposed(text) ||
-    (runs.length > 0 &&
-      runs.every((run) => opposed(read(ledgerOf(root, dir, `still-missing-${run}.md`) ?? ""))));
-  const parts = [absent.length > 0 ? `name ${absent.join(", ")}` : "", kept ? "" : `add ${OPPOSED}`].filter(
-    Boolean,
-  );
-  return parts.length === 0 ? null : [`${join(dir, PLAN)}: ${parts.join("; ")}`];
-}
-
-function gatesOf(where: Where): Gate[] {
-  const { dir, root } = where;
-  const at = (file: string) => join(dir, file);
-  const wri = (verb: string, more = "") => `  bun ${WRI} ${verb} --out ${dir}${more}`;
-  const gate = (step: string, owed: Gate["owed"]): Gate => ({ step, keys: [step], owed });
-  const present = (step: string, file: string, ...owed: string[]) =>
-    gate(step, () => (existsSync(at(file)) ? null : owed));
-  const only = (gates: Gate[]): Gate[] => (marked(dir) ? gates : []);
-  const runs = runsOf(dir);
-  const [plan, deviations] = [read(at(PLAN)), read(at(DEVIATIONS))];
-  const pulls = pullsOf(plan);
-  const topPull = pulls.at(-1);
-  const noPull = topPull === undefined && noPullOf(plan);
-  const forks = [...new Set([...where.campaigns, ...launchForks(deviations)])].filter((name) =>
-    madeBy(plan, deviations, name),
-  );
-  const owing = marked(dir) && (fixed(dir) || !existsSync(at(SYNTHESIS)));
-  const record = recordStep(owing ? missingRecordSections(read(at(RECORD)), runs).length : 0, dir);
-  return [
-    gate("instruct", () => {
-      const blank = blankSections(read(at(SHARED)));
-      return blank.length === 0 ? null : [`write ${blank.map((h) => `"${h}"`).join(", ")} in ${at(SHARED)}`];
-    }),
-    gate("lanes", () => (manifests(dir).length > 0 ? null : ["", wri("lanes")])),
-    gate("reports", () => {
-      const owed = sessionsOwed(dir);
-      return owed.length === 0
-        ? null
-        : [
-            `${String(owed.length)} lane session(s) owe a report; hand each its line to a wri-lane agent, all in one message`,
-            ...owed.map(({ name, task }) => `  ${name}: ${task}`),
-            ...(/^\| *(?:debrief|synthesise) *\|/mu.test(deviations) ? [] : (debriefStep(dir) ?? [])),
-            ...record,
-          ];
-    }),
-    gate("record", () => (record.length === 0 ? null : record)),
-    { step: "debrief", keys: ["debrief", "synthesise"], owed: () => debriefStep(dir) },
-    ...only(runs.flatMap((run) => outsideGate(where, run))),
-    present(
-      "synthesise",
-      SYNTHESIS,
-      "collect, render the prompt, and hand it to one session that writes synthesis.md",
-      `${wri("collect")} && bun ${WRI} synthesis --out ${dir}`,
-    ),
-    ...only(runs.flatMap((run) => runGates(where, run))),
-    present(
-      "vet",
-      VETTING,
-      `recount each finding of ${at(SYNTHESIS)} into ${at(VETTING)}, predictions first`,
-    ),
-    ...only([
-      gate("vet", () => unvetted(where, runs)),
-      gate("vet", () => {
-        const faults = fixed(dir) ? vettingFaults(read(at(VETTING)), read(at(REPORTS))) : [];
-        return faults.length === 0 ? null : [`${at(VETTING)}: ${faults.join("; ")}`];
-      }),
-    ]),
-    present("plan", PLAN, `record the decision and supporting evidence in ${at(PLAN)}`),
-    ...only([gate("plan", () => unanswered(where, runs))]),
-    gate("implement", () =>
-      topPull !== undefined || noPull
-        ? null
-        : [
-            `record the proposed change in plan.md as "Pull request: #N" / "Pull requests: #A, #B" (or "Pull request: none — <reason>")`,
-          ],
-    ),
-    ...(noPull
-      ? []
-      : [
-          gate("launch", () =>
-            forks.length > 0
-              ? null
-              : topPull === undefined
-                ? [
-                    `implement step was passed without a pull request number; record launch forks in ${DEVIATIONS}`,
-                  ]
-                : [
-                    `check for duplicates, dry-run the approved mode and save predictions before spending. Match ${join(root, "predictions", "<run>.md")} to the receipt`,
-                    `  bun run runs fresh <pack> --at <#${String(topPull)} head> --as forkedPR${String(topPull)} <approved seat, budget and mode flags>`,
-                  ],
-          ),
-          ...only(
-            forks.flatMap((fork) => runGates(where, fork, [FORKS]).filter(({ step }) => step !== "outcomes")),
-          ),
-          ...only([
-            {
-              step: "carry",
-              keys: ["carry:plan"],
-              owed: () => {
-                const taken = [
-                  ...forks.map((f) => read(predictionOf(root, dir, f) ?? "")),
-                  ...notDoneOf(plan),
-                ].join("\n");
-                const absent = idsOf(plan).filter((id) => !names(taken, id));
-                return absent.length === 0
-                  ? null
-                  : [
-                      `${at(PLAN)} predicts ${absent.join(", ")}, which no fork's predictions file names: write each into a fork's predictions file, or under the plan's "## Not done" with why no run reads it`,
-                    ];
-              },
-            },
-          ]),
-        ]),
-    {
-      step: "done",
-      keys: [],
-      owed: () => [
-        noPull
-          ? "no code change (see plan.md)"
-          : `${pulls.map((n) => `#${String(n)}`).join(", ")} measured by ${forks.join(", ")}`,
-        ...pendingOutsideReads(outsideOf(root, dir), [...runs, ...forks]),
-      ],
-    },
-  ];
-}
-
-export function nextOf(dir: string, known: Known = {}): string[] {
-  if (!existsSync(join(dir, INVESTIGATION))) return [`step: open · no investigation in ${dir}`];
-  const { root = dirname(dir), campaigns = [], lengthOf = () => null, promotionsOf = () => null } = known;
-  const deviated = new Map(
-    rowsOf(read(join(dir, DEVIATIONS)), "step").map(([step = "", reason = ""]) => [step, reason] as const),
-  );
-  const passed = new Set<string>();
-  for (const { step, keys, owed } of gatesOf({ root, campaigns, lengthOf, promotionsOf, dir })) {
-    const lines = owed();
-    if (lines === null) continue;
-    const key = keys.find((each) => (deviated.get(each) ?? "") !== "");
-    if (key === undefined) {
-      const [rest = "", ...more] = lines;
-      return [`step: ${step}${rest === "" ? "" : ` · ${rest}`}`, ...more, ...passed];
-    }
-    passed.add(`deviated: ${key === step ? (keys[0] ?? key) : key} · ${deviated.get(key) ?? ""}`);
-  }
-  return [...passed];
-}
-
-function logMetricsIn(among: readonly Run[], running: () => readonly Running[] = processes) {
-  const cache = new Map<string, { readonly length: number | null; readonly promotions: number | null }>();
-  let looked: readonly Running[] | undefined;
-  const readMetrics = (name: string) => {
-    const prev = cache.get(name);
-    if (prev !== undefined) return prev;
-    const run = among.find((each) => isCampaign(each) && each.name === name);
-    looked ??= running();
-    const events = run === undefined ? null : held(run.path, logEvents);
-    const res =
-      run === undefined || events === null
-        ? { length: null, promotions: null }
-        : {
-            length: stillRunning(run, looked) ? null : events.length,
-            promotions: progressOf({ live: false }, events, 0).promotions,
-          };
-    cache.set(name, res);
-    return res;
-  };
-  return {
-    lengthOf: (name: string) => readMetrics(name).length,
-    promotionsOf: (name: string) => readMetrics(name).promotions,
-  };
-}
-
-const knownIn = (repo: string, known: readonly Run[], running: () => readonly Running[] = processes) => {
-  let looked: readonly Running[] | undefined;
-  const once = () => (looked ??= running());
-  return {
-    root: wriRoot(repo),
-    campaigns: known.filter(isCampaign).map(({ name }) => name),
-    ...logMetricsIn(known, once),
-    liveOf: (name: string) => known.some((r) => isCampaign(r) && r.name === name && stillRunning(r, once())),
-  };
-};
 
 function held<T>(path: string, reader: (path: string) => T, lenient = false): T | null {
   try {
@@ -428,63 +47,21 @@ function held<T>(path: string, reader: (path: string) => T, lenient = false): T 
   }
 }
 
-export const deferredBy = (
-  deviations: readonly string[],
-  name: string,
-  trigger: string,
-  promotions = 0,
-): string | null =>
-  deviations
-    .flatMap((text) => rowsOf(text, "step"))
-    .find(
-      ([step, reason = ""]) =>
-        step === `pause:${name}` && reason !== "" && (promotions === 0 || reason.includes(trigger)),
-    )?.[1] ?? null;
-
-export function openingOf(
-  row: {
-    readonly name: string;
-    readonly host: string;
-    readonly live: boolean;
-    readonly promotions?: number;
-    readonly ablationPaused?: boolean;
-  },
+export function stepOf(
+  row: Pick<Row, "name" | "live" | "ablationPaused">,
   trigger: string | null,
-  running: readonly Running[],
-  kept: string | null = null,
-  turns: string | null = null,
-): string[] {
-  if (trigger === null) {
-    return [row.live && turns !== null ? `step: run · its clock trigger turns at ${turns}` : "step: run"];
+  pauseArmed: boolean,
+  forecasts: { readonly path: string; readonly open: readonly string[] | null },
+): string | null {
+  if (trigger === null) return null;
+  if (!row.live || row.ablationPaused === true) {
+    if (forecasts.open === null) return `read · ${row.name} · ${trigger} · no forecast in ${forecasts.path}`;
+    return forecasts.open.length === 0
+      ? null
+      : `settle · ${row.name} · ${trigger} · ${forecasts.open.join(", ")} still open in ${forecasts.path}`;
   }
-  const rested = !row.live || row.ablationPaused === true;
-  const command = `  ${openingCommand({ name: row.name, live: !rested }, row.host === HERE ? "" : `on ${row.host} `)}`;
-  if (rested) return [`step: open · ${trigger}`, command];
-  const waiting = waiters(row.name, running);
-  const holders = running.filter(({ pid }) => waiting.includes(pid));
-  if (holders.some(({ args }) => args.includes("pause"))) {
-    return [`step: waits · ${trigger}; its pause after the next comparison is armed`];
-  }
-  if (kept !== null) return [`step: kept · ${trigger}`, `deviated: pause:${row.name} · ${kept}`];
-  const [moving] = holders;
-  const [promos, ceiling] = [row.promotions ?? 0, TRIGGER_AT.ceilingPromotions];
-  if (moving !== undefined) {
-    return [
-      `step: pause · ${trigger}; a continue --after of it waits in process ${String(moving.pid)} and starts it again, so no pause is armed and one is refused while it waits`,
-      command,
-    ];
-  }
-  if (promos >= TRIGGER_AT.firstPromotion && promos < ceiling) {
-    return [
-      `step: decide · ${trigger}; backtrack predictions — pause after the next comparison if enough evidence, or log pause:${row.name} naming "${trigger}" in deviations.md to continue (up to ${String(ceiling)})`,
-      command,
-    ];
-  }
-  const note =
-    promos >= ceiling
-      ? `ceiling reached (${String(ceiling)} promotions) — the investigation opens once the run stops after its next comparison`
-      : "the investigation opens once the run stops after its next comparison";
-  return [`step: pause · ${trigger}; ${note}`, command];
+  if (pauseArmed) return null;
+  return `decide · ${row.name} · ${trigger} · read it, then continue or pause (run-improvement-campaign §5)`;
 }
 
 interface PromptRecord {
@@ -544,193 +121,29 @@ export function domainBreakers(standing: readonly Pick<Standing, "row" | "opened
   return lines;
 }
 
-function standings(args: CommandArgs, repo: string, known: readonly Run[], parts = args.positionals) {
+function standings(args: CommandArgs, repo: string, known: readonly Run[]) {
   const [now, days, running] = [Date.now(), args.int("days") ?? 2, processes()];
-  const iteration = knownIn(repo, known, () => running);
-  const folders = investigations(iteration.root);
-  const deviations = [
-    ...new Set([
-      ...folders.map(({ dir }) => join(dir, DEVIATIONS)),
-      ...ledgerFiles(iteration.root, iteration.root, DEVIATIONS),
-    ]),
-  ].map(read);
-  const moved = known
+  return known
     .filter((r) => isCampaign(r) && r.seed !== true && !r.name.startsWith("test-"))
-    .filter((r) => parts.length === 0 || parts.some((p) => r.name.includes(p)))
-    .flatMap((run) => {
+    .flatMap((run): Standing[] => {
       const [last, live] = [held(run.path, lastAt), stillRunning(run, running)];
-      return last !== null && (live || now - Date.parse(last) < days * 24 * HOUR_MS) ? [{ run, live }] : [];
+      if (last === null || (!live && now - Date.parse(last) >= days * 24 * HOUR_MS)) return [];
+      const events = held(run.path, logEvents);
+      if (events === null) return [];
+      const row = progressOf({ name: run.name, host: run.archived ?? HERE, live }, events, now);
+      if (!row.live && row.compared === 0) return [];
+      const path = join(mainTree(repo), ".ana", "wri", "predictions", `${run.name}.md`);
+      const open = existsSync(path) ? openForecasts(readFileSync(path, "utf8"), events.length) : null;
+      const armed = armedPauseLabel(events, launchOf(run, events).index, live, now) !== null;
+      return [
+        {
+          path: run.path,
+          row,
+          opened: Date.parse(events[0]?.at ?? "") || 0,
+          step: stepOf(row, triggerOf(row), armed, { path, open }),
+        },
+      ];
     });
-  const all = moved.flatMap(({ run, live }): Standing[] => {
-    const events = held(run.path, logEvents);
-    if (events === null) return [];
-    const row = progressOf({ name: run.name, host: run.archived ?? HERE, live }, events, now);
-    const folder = folders.find(({ names: seen }) => seen.includes(row.name));
-    const trigger = triggerOf(row);
-    const step =
-      folder === undefined
-        ? openingOf(
-            row,
-            trigger,
-            running,
-            deferredBy(deviations, row.name, trigger ?? "", row.promotions),
-            clockTurns(row, now),
-          )
-        : nextOf(folder.dir, iteration);
-    const opened = Date.parse(events[0]?.at ?? "");
-    return [
-      {
-        row,
-        opened: Number.isNaN(opened) ? 0 : opened,
-        last: Date.parse(events.at(-1)?.at ?? ""),
-        commit: lastLaunch(run.path)?.commit ?? null,
-        dir: folder?.dir ?? null,
-        step,
-      },
-    ];
-  });
-  const shown = all.filter(({ row }) => row.live || row.compared > 0);
-  return { shown, silent: all.length - shown.length, moved: all.length, days, now, root: iteration.root };
-}
-
-export function dueLines(
-  standing: readonly Pick<Standing, "row" | "last" | "dir" | "step">[],
-  writtenAt: (dir: string) => number,
-  now: number,
-  days = 2,
-): string[] {
-  const owed = new Map<string, { name: string; where: string; hours: number; runs: string[] }>();
-  const turning: string[] = [];
-  for (const { row, last, dir, step } of standing) {
-    const { name = "", rest = "" } = step.map((l) => STEP.exec(l)?.groups).find(Boolean) ?? {};
-    if (row.live && name === "run" && rest !== "") turning.push(`run · ${row.name} · ${rest}`);
-    if (QUIET.has(name)) continue;
-    const command = step.find((l) => l.startsWith("  "))?.trim() ?? `bun ${DRIVER} open ${row.name}`;
-    const [since, where] =
-      dir === null
-        ? [row.live ? Number.NEGATIVE_INFINITY : last, `${rest} · ${command}`]
-        : [writtenAt(dir), `bun ${DRIVER} next ${dir}`];
-    const key = `${dir ?? row.name} ${name}`;
-    owed.set(key, {
-      name,
-      where,
-      hours: (now - since) / HOUR_MS,
-      runs: [...(owed.get(key)?.runs ?? []), row.name],
-    });
-  }
-  const taken = [...owed.values()]
-    .filter(({ hours }) => !(Number.isFinite(hours) && hours >= days * 24))
-    .toSorted((a, b) => b.hours - a.hours);
-  const left = owed.size - taken.length;
-  const oldest = Math.max(0, ...taken.map(({ hours }) => hours).filter(Number.isFinite));
-  const listed = taken.length === 0 ? "" : `, the oldest listed for ${oldest.toFixed(1)} h`;
-  const live = standing.filter(({ row }) => row.live).length;
-  return [
-    `due at ${new Date(now).toISOString().slice(0, 16)}Z · ${owed.size === 0 ? "nothing owed" : `${String(owed.size)} step(s) owed${listed}`} · ${String(live)} run(s) live`,
-    ...taken.map(({ name, where, runs: [run = "", ...others], hours }) => {
-      const more = others.length > 0 ? ` and ${String(others.length)} more` : "";
-      return `${name} · ${Number.isFinite(hours) ? `${hours.toFixed(1)} h` : "new"} · ${run}${more} · ${where}`;
-    }),
-    ...(left === 0
-      ? []
-      : [
-          `and ${String(left)} of them owed for ${String(days)} day(s) or more: take each or pass it with a row in its deviations.md`,
-        ]),
-    ...turning,
-  ];
-}
-
-function changedAt(dir: string): number {
-  const entries = (f: string) => (existsSync(f) ? readdirSync(f).map((e) => join(f, e)) : []);
-  return Math.max(
-    ...[dir, ...entries(dir), ...entries(join(dir, "lanes"))].flatMap((p) => {
-      const s = statSync(p, { throwIfNoEntry: false });
-      return s === undefined ? [] : [s.mtimeMs];
-    }),
-  );
-}
-
-function unmeasured(repo: string, head: string, { row, commit }: Pick<Standing, "row" | "commit">) {
-  if (commit === null) return `measures · ${row.name} · no launch receipt names its commit`;
-  const moved = gitMaybe(
-    repo,
-    "diff",
-    "--name-only",
-    commit,
-    head,
-    "--",
-    ...CODE_TREES,
-    "package.json",
-    "bun.lock",
-  );
-  const files = moved?.split("\n").filter(Boolean).length ?? 0;
-  const reading =
-    moved === null
-      ? `its diff against ${head.slice(0, 9)} could not be read`
-      : files === 0
-        ? `${head.slice(0, 9)}, the commit this command runs from, changes nothing it runs`
-        : `${String(files)} file(s) of the code a solve runs differ at ${head.slice(0, 9)}, the commit this command runs from, measured by no run until one is forked there`;
-  return `measures · ${row.name} · ${commit.slice(0, 9)} · ${reading}`;
-}
-
-function open(args: CommandArgs, repo: string): number {
-  const runs = (args.positionals[1] ?? "").split(",").filter(Boolean);
-  if (runs.length === 0) args.die(USAGE);
-  for (const name of runs) readNamed(name, repo);
-  const [root, hosts] = [wriRoot(repo), envRunsFile(repo)];
-  const day = new Date().toISOString().slice(0, 10);
-  const out = resolve(args.value("out") ?? join(root, `${day}-${runs.join("+")}`));
-  mkdirSync(out, { recursive: true });
-  writeFileSync(
-    join(out, MARKER),
-    `${JSON.stringify({ opened: new Date().toISOString(), runs, protocol: PROTOCOL }, null, 2)}\n`,
-  );
-  const env = existsSync(hosts) ? [`--env-file=${hosts}`] : [];
-  const started = runSync([capturedExecPath, ...env, WRI, "start", "--log", runs.join(","), "--out", out], {
-    cwd: repo,
-  });
-  runtimeProcess.stdout.write(started.stdout);
-  runtimeProcess.stderr.write(started.stderr);
-  if (started.exitCode !== 0) return started.exitCode ?? 1;
-  for (const line of nextOf(out, { root })) console.log(line);
-  return 0;
-}
-
-function ledgerViews(
-  dir: string,
-  root: string,
-  lengthOf: Where["lengthOf"],
-  liveOf: (run: string) => boolean = () => false,
-): string[] {
-  const [own, shared] = [existsSync(join(dir, INVESTIGATION)), basename(dir) === "predictions"];
-  const runs = own
-    ? runsOf(dir)
-    : readdirSync(dir).flatMap((file) => {
-        const legacy = /^predictions-(.+)\.md$/u.exec(file)?.[1];
-        if (legacy !== undefined) return [legacy];
-        return shared && file.endsWith(".md") && !file.startsWith("outcomes-") ? [file.slice(0, -3)] : [];
-      });
-  const readers = own ? [] : investigations(root);
-  const ledgers = runs.map((name) => {
-    const iteration = own ? dir : readers.find(({ names: theirs }) => theirs.includes(name))?.dir;
-    return {
-      ...ledgersOf(root, dir, name),
-      plan: iteration === undefined ? "" : read(join(iteration, PLAN)),
-      awaited: iteration !== undefined || liveOf(name),
-      older: read(ledgerOf(root, dir, `still-missing-${name}.md`) ?? ""),
-      events: lengthOf(name),
-    };
-  });
-  return [
-    `# Ledger views of ${dir}`,
-    "",
-    "Derived from each run's predictions and outcomes and its iteration's plan: never write them by hand.",
-    "",
-    ...cycleViewOf(ledgers),
-    "",
-    ...droppedOf(ledgers, carriedIn(root, dir)),
-    ...ledgers.flatMap((run) => ["", ...stillMissingOf(run)]),
-  ];
 }
 
 export function domainAlerts(
@@ -778,50 +191,21 @@ export function domainAlerts(
 }
 
 function main(args: CommandArgs): number {
-  const [repo, [verb, dir]] = [runtimeProcess.cwd(), args.positionals];
-  if (verb === "open") return open(args, repo);
-  const known = readable(repo);
-  if (verb === "due") {
-    const allRuns = everyRun(repo);
-    const { shown, days, now, root } = standings(args, repo, known, args.positionals.slice(1));
-    const activeDomains = new Set(
-      standings(args, repo, allRuns, []).shown.map(({ row }) => domainOf(row.name)),
-    );
-    const head = gitMaybe(repo, "rev-parse", "HEAD") ?? "HEAD";
-    const namesShown = shown.map(({ row }) => row.name);
-    for (const line of [
-      ...dueLines(shown, changedAt, now, days),
-      ...domainAlerts(allRuns, activeDomains, now),
-      ...pendingOutsideReads(outsideOf(root), namesShown),
-      ...shown.filter(({ row }) => row.live).map((each) => unmeasured(repo, head, each)),
-    ]) {
-      console.log(line);
-    }
-    return 0;
-  }
-  if (verb !== "next" && verb !== "ledger") {
-    const { shown, silent, moved, days } = standings(args, repo, known);
-    for (const { row, step } of shown) {
-      const state = row.live ? "live" : `closed${row.ending === null ? "" : ` (${row.ending})`}`;
-      console.log(
-        `${row.name} · ${row.host} · ${state} · ${String(row.promotions)} promoted in ${String(row.compared)} compared · ${row.hours.toFixed(1)} h`,
-      );
-      for (const line of step) console.log(`  ${line}`);
-    }
-    if (silent > 0) console.log(`and ${String(silent)} closed run(s) that compared nothing`);
-    if (moved === 0) console.log(`no campaign moved in the last ${String(days)} day(s)`);
-    return 0;
-  }
-  if (dir === undefined) args.die(USAGE);
-  const iteration = knownIn(repo, known);
-  const out =
-    verb === "next"
-      ? nextOf(resolve(dir), iteration)
-      : ledgerViews(resolve(dir), iteration.root, iteration.lengthOf, iteration.liveOf);
-  for (const line of out) console.log(line);
+  const [repo, [verb, ...parts]] = [runtimeProcess.cwd(), args.positionals];
+  if (verb !== "due") args.die(USAGE);
+  const [all, own] = [everyRun(repo), new Set(readable(repo).map(({ path }) => path))];
+  const known = standings(args, repo, all);
+  const shown = known.filter(
+    ({ path, row }) => own.has(path) && (parts.length === 0 || parts.some((p) => row.name.includes(p))),
+  );
+  const steps = shown.flatMap(({ step }) => step ?? []);
+  const live = shown.filter(({ row }) => row.live).length;
+  console.log(`${String(steps.length)} step(s) due · ${String(live)} run(s) live`);
+  const domains = new Set(known.map(({ row }) => domainOf(row.name)));
+  for (const line of [...steps, ...domainAlerts(all, domains, Date.now())]) console.log(line);
   return 0;
 }
 
 if (import.meta.main) {
-  await runCommand({ name: "wri2p2", usage: USAGE, options: OPTIONS, positionals: [0, 64] }, main);
+  await runCommand({ name: "wri2p2", usage: USAGE, options: { days: "int" }, positionals: [0, 64] }, main);
 }

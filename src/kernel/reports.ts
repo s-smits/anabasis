@@ -219,7 +219,7 @@ export function pairsReported(
       source,
       [...new Set([...asStrings(first), ...versions])],
       { ...shared, harness: sides === "fresh" ? fresh : old },
-      solves / 2,
+      Math.ceil(solves / 2),
     ).pairs.filter(({ task }) => kept.has(task));
   }
   return pairArms(source, versions, { ...shared, old, fresh }, solves).pairs;

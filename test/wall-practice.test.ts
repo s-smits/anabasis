@@ -1,13 +1,13 @@
-import { ended, practiceRan, settingId } from "../src/kernel/solves.ts";
+import { settingId } from "../src/kernel/solves.ts";
 import { formatComparisonHistory } from "../src/builder/prompt.ts";
 import { comparisonsOf, referenceRoom, stopRule } from "../src/campaign/admission.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import { selectComparison } from "../tools/campaign/campaign-terms.ts";
 import { describe, expect, it } from "bun:test";
-import { Type } from "typebox";
 import { auditPractice, practiceAdvice } from "../src/audit/draft-audit.ts";
-import { text, tool } from "../src/tools/answer.ts";
+import { traceTool } from "../src/builder/tools.ts";
 import { scriptedModel } from "./helpers/fixture-pack.ts";
+import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { exactPracticeSummary } from "../src/builder/store.ts";
 import { compared, NO_LABELS } from "../src/campaign/comparison.ts";
 import { checkpoint, scoredSet } from "../src/campaign/round.ts";
@@ -26,7 +26,7 @@ import {
 } from "../src/kernel/reports.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { mkdirSync, mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
-import { asNumber, isString, type JsonObject, keyIfDefined, keysIf } from "../src/meta/json-shape.ts";
+import { isString, type JsonObject, keyIfDefined, keysIf } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
@@ -158,187 +158,145 @@ function groups(campaigns: readonly Campaign[]) {
   return [...found.values()];
 }
 
-it("reviews only new practice within budget and keeps private reasoning out of handovers", async () => {
+async function reviewed(
+  seed: readonly LogEvent[],
+  { dollars = 5, aborted = false, again = false, crash = false } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "ana-practice-review-"));
-  const log = join(dir, "log.jsonl");
-  const sharedDir = join(dir, "shared");
-  mkdirSync(sharedDir);
-  const delivered: string[] = [];
-  const trace = tool({
-    name: "read_trace",
-    description: "Read a practice trace.",
-    parameters: Type.Object({}),
-    execute: async () => text("Trace excerpt"),
-  });
-  const prompts: string[] = [];
+  const [log, sharedDir] = [join(dir, "log.jsonl"), join(dir, "shared")];
+  for (const each of ["shared", "states/h1", "states/h2"]) mkdirSync(join(dir, each), { recursive: true });
+  append(log, "campaign.opened", { prompt: "Build a harness.", budget: { dollars, reserve: 1 } });
+  for (const { kind, data } of seed) append(log, kind, data);
+  const views: string[][] = [];
   const reviewer = scriptedModel(
-    [
-      {
-        wait: async (ctx) => {
-          prompts.push(JSON.stringify(ctx.messages.at(-1)));
-          return ["read_trace", {}];
-        },
-      },
-      ["bash", { command: 'echo "units differ" > "$HOME/note"' }],
-      ...Array.from({ length: 10 }, () => ["read_trace", {}] as const),
-      {
-        together: [
-          ["send_message", { to: "builder", message: "Check units." }],
-          ["send_message", { to: "both", message: "A second handover." }],
-        ],
-      },
-      {
-        wait: async (ctx) => {
-          prompts.push(JSON.stringify(ctx.messages.at(-1)));
-          return ["bash", { command: 'cat "$HOME/note"' }];
-        },
-      },
-      {
-        wait: async (ctx) => {
-          prompts.push(JSON.stringify(ctx.messages.at(-1)));
-          return ["send_message", { to: "examiner", message: "Check assumptions." }];
-        },
-      },
-      {
-        wait: async (ctx) => {
-          prompts.push(JSON.stringify(ctx.messages.at(-1)));
-          return ["read_trace", {}];
-        },
-      },
-      { error: "the reviewer is gone" },
-    ],
-    1,
+    crash
+      ? [{ error: "the provider is gone" }, { error: "the provider is gone" }]
+      : Array.from({ length: 10 }, () => ({
+          wait: async (ctx: TranscriptContext): Promise<readonly [string, JsonObject] | null> => {
+            const [opening = "", ...results] = ctx.messages.flatMap(({ role, content }) =>
+              role === "user" || role === "toolResult" ? [JSON.stringify(content)] : [],
+            );
+            const listed = [...opening.matchAll(/(s-\d+) · task/gu)].map(([, id]) => id ?? "");
+            if (results.length > 3) return null;
+            const solve = [listed.at(0), listed.at(-1), "s-9"][results.length];
+            if (solve !== undefined) return ["read_trace", { solve }];
+            views.push([opening, ...results]);
+            return ["send_message", { message: `Seen ${String(listed.length)}.` }];
+          },
+        })),
+    4,
   );
-  const review = async (aborted = false) => {
-    const events = read(log);
-    const report = lastReports(events).at(-1);
-    if (!report) throw new Error("Missing comparison report");
+  const bench = { tasks: [], request: { log } };
+  const review = async () =>
     await auditPractice({
       log,
-      events,
       repoRoot: join(import.meta.dir, ".."),
       tasks: [],
       sharedDir,
       contract: { objective: { quantity: "loss", direction: "lower" } },
-      trace,
-      comparison: {
-        id: report.session,
-        old: REFERENCE,
-        fresh: prompts.length === 0 ? "new" : OTHER,
-        reported: report.index,
-      },
+      place: "before",
+      last: "b-1",
+      old: REFERENCE,
+      fresh: OTHER,
+      // SAFETY: `read_trace` reads the bench's tasks and log only.
+      trace: (listed) => traceTool(bench as unknown as Parameters<typeof traceTool>[0], listed),
       signal: aborted ? AbortSignal.abort() : new AbortController().signal,
       reviewer: { ...reviewer, effort: "medium", wallSeconds: 75 },
-      steer: async (message) => {
-        delivered.push(message);
-      },
     });
-  };
-  const findings = () => read(log).filter(({ kind }) => kind === "referee.practice");
-  const turnsOf = () => read(log).flatMap(({ kind, data }) => (kind === "referee.turn" ? [data.turn] : []));
   try {
-    append(log, "campaign.opened", { budget: { dollars: 0, reserve: 1 } });
-    const seed = logOf({ reference: ["PP"], other: ["PP"], comparisons: 1, extra: 0 });
-    const peer = ended(practiceRan(seed)).findLast((s) => s.under.harness === REFERENCE)?.id;
-    for (const { kind, data } of seed)
-      append(
-        log,
-        kind,
-        kind === "solve.finished" && data.solve === peer ? { ...data, responseModels: ["m1"] } : data,
-      );
     await review();
-    append(log, "campaign.opened", {
-      prompt: "Build a harness for a printing shop.",
-      budget: { dollars: 5, reserve: 1 },
-    });
-    await review(true);
-    expect(findings()).toHaveLength(0);
-    append(log, "solve.call", { solve: peer ?? "", turn: 1, tool: "checker", isError: true });
-    append(log, "task.feasible", { version: "p0", objective: { measure: 0.87543, direction: "lower" } });
-    append(log, "referee.practice", { cut: true, crash: null, turns: 0 });
-    const began = performance.now();
-    await review();
-    const first = findings().at(-1)?.data;
-    expect(asNumber(first?.seconds)).toBeWithin(0, (performance.now() - began) / 1000);
-    expect(first?.billed).toBeGreaterThan(0);
-    expect(first).toMatchObject({ solves: 4, to: "builder", turns: 13, cut: false, crash: null });
-    expect(prompts[0]).toContain("Continue your audit.");
-    expect(prompts[0]).not.toContain("Your last handover");
-    expect(prompts[0]).toContain("checker (error)");
-    expect(JSON.stringify(read(log))).toContain("already has a handover");
-    expect(prompts[0]).toContain("75 seconds");
-    expect(prompts[0]).toContain("Build a harness for a printing shop.");
-    expect(prompts[0]).toContain("The Builder has this result on held-out tasks.");
-    expect(prompts[0]).toContain("keep it out of messages to the Examiner");
-    expect(prompts[0]).toContain(`other revision h2 · passing reference ${peer} · pass`);
-    expect(prompts[0]).not.toContain("compared candidate");
-    expect(prompts[0]).toContain("12 to 25% worse");
-    expect(prompts[0]).not.toContain("0.87543");
-    expect(delivered).toEqual(["Practice Auditor (optional):\nCheck units."]);
-    expect(practiceAdvice(read(log), "builder")).toBe("Check units.");
-    expect(practiceAdvice([...read(log), event("build.turn", {})], "builder")).toBe("");
-    expect(practiceAdvice(read(log), "examiner")).toBe("");
-    await review();
-    expect(findings()).toHaveLength(2);
-    for (const { kind, data } of solved(undefined, "p0", OTHER, "P", [1])) {
-      append(log, kind, kind === "solve.finished" ? { ...data, responseModels: ["m2"] } : data);
-    }
-    const shorter = conditionOf("p0", OTHER, { wallSeconds: 30 });
-    const condition = hashJsonValue(shorter);
-    append(log, "condition.recorded", { id: condition, condition: requireJsonValue(shorter) });
-    append(log, "solve.started", { solve: "short", condition });
-    append(log, "solve.finished", {
-      solve: "short",
-      ending: { outcome: "pass" },
-      responseModels: ["m1", "m2"],
-    });
-    append(log, "comparison.reported", { session: "b-2" });
-    for (const { kind, data } of solved(undefined, "p0", REFERENCE, "P", [1])) append(log, kind, data);
-    await review();
-    expect(findings().at(-1)?.data).toMatchObject({ solves: 2, turns: 2, cut: false, crash: null });
-    expect(asNumber(findings().at(-1)?.data.billed)).toBeWithin(1e-6, asNumber(first?.billed) ?? 0);
-    expect(prompts[1]).not.toContain("on held-out tasks");
-    expect(turnsOf()).toEqual(Array.from({ length: 15 }, (_, at) => at + 1));
-    expect(prompts[2]).toContain("units differ");
-    expect(prompts[1]).not.toContain("Build a harness for a printing shop.");
-    expect(prompts[1]).not.toContain("Your last handover");
-    expect(prompts[1]?.match(/compared candidate h2 · passing reference/gu)).toHaveLength(1);
-    expect(prompts[1]).toContain(`passing reference ${peer} (multiple models reported)`);
-    expect(prompts[1]).toContain("compared candidate h2 (multiple models reported)");
-    expect(prompts[1]).not.toContain("reference h1 · pass");
-    expect(delivered).toHaveLength(1);
-    expect(practiceAdvice(read(log), "examiner")).toBe("Check assumptions.");
-    const started = [...read(log), event("exam.started", { session: "x-1" })];
-    expect(practiceAdvice(started, "examiner")).toBe("Check assumptions.");
-    expect(practiceAdvice([...started, event("exam.turn", { stopReason: "error" })], "examiner")).toBe(
-      "Check assumptions.",
-    );
-    const during = event("referee.practice", { to: "examiner", message: "Later." });
-    expect(practiceAdvice([...started, during, event("exam.turn", { session: "x-1" })], "examiner")).toBe(
-      "Later.",
-    );
-    rmSync(join(dir, "practice-auditor-pi"), { recursive: true });
-    for (const { kind, data } of solved(undefined, "p0", OTHER, "P", [1])) append(log, kind, data);
-    append(log, "comparison.reported", { session: "b-3" });
-    await review();
-    expect(prompts[3]).toContain("Build a harness for a printing shop.");
-    expect(prompts[3]).toContain("Your last handover: Check assumptions.");
-    expect(findings().at(-1)?.data).toMatchObject({
-      solves: 2,
-      turns: 2,
-      cut: true,
-      crash: "the reviewer is gone",
-    });
-    expect(findings().at(-1)?.data).not.toHaveProperty("through");
-    await review();
-    expect(findings().at(-1)?.data).toMatchObject({ solves: 2, turns: 1, cut: false, crash: null });
-    expect(findings().at(-1)?.data).toHaveProperty("through");
-    await review();
-    expect(findings()).toHaveLength(5);
-    expect(delivered).toHaveLength(1);
+    if (again) await review();
+    return { events: read(log), views: views.toSorted(([a = ""], [b = ""]) => a.length - b.length) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+describe("the Practice Auditor", () => {
+  const RELEASED = event("task.state", { version: "a", state: "released" });
+  const CAMPAIGN = { reference: ["PP", "PF", "PP"], other: ["PP", "PP", "FF"], comparisons: 1, extra: 0 };
+
+  const seedOf = (campaign: Partial<Campaign>) => {
+    solves = 0;
+    return [...logOf({ ...CAMPAIGN, ...campaign }), RELEASED];
+  };
+  const notesIn = (events: readonly LogEvent[]) =>
+    events.flatMap(({ kind, data }) => (kind === "referee.practice" ? [data] : []));
+
+  it("reads released work, withholds compared results and shows the Examiner’s critic no built harness", async () => {
+    const { events, views } = await reviewed(seedOf({}), { again: true });
+    const notes = notesIn(events).map(({ reader, to, message, crash }) =>
+      JSON.stringify([reader, to, message, crash]),
+    );
+    expect(notes.toSorted((a, b) => a.localeCompare(b))).toEqual([
+      '["practice-b-1-before-builder","builder","Seen 8.",null]',
+      '["practice-b-1-before-examiner","examiner","Seen 4.",null]',
+    ]);
+    const [forExaminer = [], forBuilder = []] = views;
+    for (const [opening = "", ...calls] of views) {
+      expect(opening).toContain("Build a harness.");
+      expect(opening).toContain("up to 1:15");
+      expect(opening).toContain("2 tasks released, 2 not.");
+      expect(opening.match(/compared, result withheld/gu)?.length).toBe(opening === forExaminer[0] ? 2 : 4);
+      expect(opening).toContain("reference h1 · pass.");
+      expect(opening).not.toMatch(/task [bc] /u);
+      expect(calls[0]).toContain("ending: pass");
+      expect(calls[1]).not.toContain("ending:");
+      expect(calls[2]).toContain("is not a solve of one of this session's practice tasks");
+    }
+    expect(forExaminer.join("\n")).not.toContain("h2");
+    expect(forBuilder[0]).toContain("candidate h2 · compared");
+    expect(practiceAdvice(events, "builder")).toBe("Seen 8.");
+    expect(practiceAdvice([...events, event("build.turn", {})], "builder")).toBe("");
+    const started = [...events, event("exam.started", { session: "x-1" })];
+    expect(practiceAdvice(started, "examiner")).toBe("Seen 4.");
+    const failed = event("exam.turn", { session: "x-1", stopReason: "error" });
+    expect(practiceAdvice([...started, failed], "examiner")).toBe("Seen 4.");
+    const later = event("referee.practice", { to: "both", message: "Later." });
+    const written = [...started, later, event("exam.turn", { session: "x-1" })];
+    expect(practiceAdvice(written, "examiner")).toBe("Later.");
+  });
+
+  it("reads the same bytes whichever harness won and whatever a compared solve scored", async () => {
+    const measured = (a: number, b: number) => ({
+      reference: ["PP", "PP", "PP"],
+      other: ["PP", "PP", "PP"],
+      measures: {
+        reference: [
+          [a, a],
+          [1, 1],
+          [1, 1],
+        ],
+        other: [
+          [b, b],
+          [1, 1],
+          [1, 1],
+        ],
+      },
+    });
+    const runs = await Promise.all(
+      [measured(1, 2), measured(2, 1), measured(0.3, 0.3)].map((each) => reviewed(seedOf(each))),
+    );
+    expect(new Set(runs.map(({ views }) => JSON.stringify(views))).size).toBe(1);
+    const failing = await Promise.all(
+      [
+        ["PP", "PP"],
+        ["PP", "FF"],
+        ["FF", "PP"],
+      ].map(([reference = "", other = ""]) =>
+        reviewed(seedOf({ reference: [reference, "PP", "PP"], other: [other, "PP", "PP"] })),
+      ),
+    );
+    expect(new Set(failing.map(({ views }) => JSON.stringify(views.map(([first]) => first)))).size).toBe(1);
+  });
+
+  it("records a crash as the review it was, and spends nothing without budget or after a stop", async () => {
+    const crashed = notesIn((await reviewed(seedOf({}), { crash: true, again: true })).events);
+    expect(crashed).toHaveLength(2);
+    for (const note of crashed) expect(note).toMatchObject({ crash: "the provider is gone", cut: true });
+    expect(notesIn((await reviewed(seedOf({}), { dollars: 1 })).events)).toHaveLength(0);
+    expect(notesIn((await reviewed(seedOf({}), { aborted: true })).events)).toHaveLength(0);
+  });
 });
 
 describe("practice after a comparison", () => {

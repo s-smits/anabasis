@@ -28,7 +28,7 @@ export type Step =
   | readonly [string, JsonObject]
   | { readonly error: string }
   | { readonly together: readonly (readonly [string, JsonObject])[] }
-  | { readonly wait: (context: TranscriptContext) => Promise<readonly [string, JsonObject]> };
+  | { readonly wait: (context: TranscriptContext) => Promise<readonly [string, JsonObject] | null> };
 
 export interface FixtureTask {
   readonly taskId: string;
@@ -69,8 +69,10 @@ export function scriptedModel(calls: readonly Step[], asked = 0) {
             )
           : "wait" in call
             ? async (context: TranscriptContext) => {
-                const [name, args] = await call.wait(context);
-                return fauxAssistantMessage(fauxToolCall(name, args), TOOL_USE);
+                const next = await call.wait(context);
+                return next === null
+                  ? fauxAssistantMessage("Nothing further.")
+                  : fauxAssistantMessage(fauxToolCall(...next), TOOL_USE);
               }
             : fauxAssistantMessage(fauxToolCall(call[0], call[1]), TOOL_USE),
     ),

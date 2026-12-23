@@ -428,19 +428,6 @@ export function readSolveCalls(log: string, solves: Iterable<string>) {
   return found;
 }
 
-export function solveCalls(events: readonly LogEvent[], solves: Iterable<string>) {
-  const wanted = new Set(solves);
-  if (wanted.size === 0) return new Map<string, Call[]>();
-  return Map.groupBy(
-    eventsOf(events, "solve.call").flatMap(({ index, event }) => {
-      if (!isString(event.data.solve) || !wanted.has(event.data.solve)) return [];
-      const call = traced(event, index);
-      return call?.part === "call" ? [call] : [];
-    }),
-    (call) => call.id,
-  );
-}
-
 const listed = (label: string, items: readonly string[], between = ", ") =>
   items.length === 0 ? null : `${label}: ${items.join(between)}.`;
 

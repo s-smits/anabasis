@@ -692,9 +692,7 @@ export function treeAsRan(from: string, cut: SeedCut, repo: string): string {
 }
 
 function seedPointsOf(events: readonly LogEvent[]): string[] {
-  const starterReads = new Set<unknown>(
-    epochsOf(events, false).flatMap(({ starter_read }) => starter_read ?? []),
-  );
+  const starterReads = new Set<unknown>(epochsOf(events).flatMap(({ starter_read }) => starter_read ?? []));
   const reports = new Map(lastReports(events).map((report) => [report.index, report.data.reading]));
   const solveOf = new Map(
     eventsOf(events, "referee.finding").map(({ event: { data } }) => [data.reader, data.solve] as const),

@@ -474,18 +474,21 @@ describe("the rulings and the endings each tier may see", () => {
     expect(open.answer.nextMove?.line).toContain(open.answer.nextMove?.why ?? "missing reason");
     const openExam = (await ask("campaign", { key }, "exam", root)).answer.nextMove;
     expect([openExam?.why, openExam?.line].map((said) => said?.includes(marker))).toEqual([true, true]);
-    appendFileSync(
-      join(dir, "log.jsonl"),
-      event("2026-09-29T04:00:00.000Z", "campaign.ended", {
-        ending: "environment",
-        why: `${marker}: the provider refused`,
-        move: "examine",
-      }),
-    );
-    const ended = await ask("campaign", { key }, "default", root);
-    expect(ended.answer.row.ending).toEqual({ ending: "environment" });
-    expect(ended.text.includes(marker)).toBe(false);
-    expect((await ask("campaign", { key }, "exam", root)).answer.row.ending?.why).toContain(marker);
+    const why = `${marker}: the provider refused`;
+    for (const ending of ["exam", "environment"] as const) {
+      appendFileSync(
+        join(dir, "log.jsonl"),
+        event("2026-09-29T04:00:00.000Z", "campaign.move", { move: "accept", why }) +
+          event("2026-09-29T04:00:00.000Z", "campaign.ended", { ending, why, move: "examine" }),
+      );
+      const ended = await ask("campaign", { key }, "default", root);
+      expect(ended.answer.row.ending).toEqual({ ending });
+      expect(ended.text.includes(marker)).toBe(false);
+      const timeline = await ask("log", { key }, "default", root);
+      expect(timeline.answer.rows.at(-1)?.what).toBe(`Campaign ended: ${ending}`);
+      expect(timeline.text.includes(marker)).toBe(false);
+      expect((await ask("campaign", { key }, "exam", root)).answer.row.ending?.why).toContain(marker);
+    }
   });
 
   test("renders flagged solve endings in both tiers while withholding the reason in the default tier, and names no ending it does not know", async () => {

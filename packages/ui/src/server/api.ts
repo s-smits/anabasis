@@ -48,7 +48,7 @@ import {
   TOKEN_HEADER,
 } from "../models.ts";
 import { money, seconds } from "../views/campaign-data.ts";
-import { campaignAnswer, campaignsAnswer, harnessesIn, readAll } from "./campaigns.ts";
+import { campaignAnswer, campaignsAnswer, harnessesIn, PUBLIC_ENDINGS, readAll } from "./campaigns.ts";
 import {
   campaignAt,
   type Found,
@@ -134,12 +134,14 @@ const FORMATTERS: Record<string, (d: LogEvent["data"], kind: string) => string> 
       when(asNumber(d.minutes), (n) => `${String(n)} min a solve`),
       when(asNumber(d.solves), (n) => `${plural(n, "rollout")} per arm`),
     ),
-  "campaign.move": (d) => joined(`Move: ${textOf(d.move, "?")}`, asString(d.why)),
+  "campaign.move": (d) =>
+    joined(`Move: ${textOf(d.move, "?")}`, d.move === "accept" ? null : asString(d.why)),
   "campaign.word": (d) => joined(`Operator signal: ${textOf(d.word, "?")}`, asString(d.why)),
   "campaign.ended": (d) =>
     joined(
       `Campaign ended: ${textOf(d.ending, "?")}`,
-      when(asString(d.successor), (s) => `successor ${s}`) ?? asString(d.why),
+      when(asString(d.successor), (s) => `successor ${s}`) ??
+        (PUBLIC_ENDINGS.has(textOf(d.ending)) ? asString(d.why) : null),
     ),
   "exam.revised": (d) =>
     joined(`Exam revised (${textOf(d.kind, "?")})`, asString(d.draftHash)?.slice(0, 12) ?? null),
@@ -571,7 +573,7 @@ export const HANDLERS: Handlers = {
   "harness-diff": harnessDiffAnswer,
 };
 
-const LOOPBACK: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "::1"]);
+const LOOPBACK = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/u;
 
 function json(status: number, body: AnswerOf<Endpoint> | ApiError): Response {
   return new Response(capturedJsonStringify(body), {
@@ -582,11 +584,7 @@ function json(status: number, body: AnswerOf<Endpoint> | ApiError): Response {
 
 const refusal = (refused: Refusal, error: string): Response => json(403, { error, refused });
 
-function loopbackHost(host: string | null): boolean {
-  const named = (host ?? "").trim().toLowerCase();
-  const name = named.startsWith("[") ? named.slice(1, named.indexOf("]")) : named.replace(/:\d+$/u, "");
-  return LOOPBACK.has(name);
-}
+const loopbackHost = (host: string | null): boolean => LOOPBACK.test((host ?? "").trim().toLowerCase());
 
 const isEndpoint = (name: string): name is Endpoint => Object.hasOwn(PARAMETERS, name);
 

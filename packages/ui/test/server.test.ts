@@ -54,7 +54,15 @@ describe("the API's refusals", () => {
   });
 
   test("refuses a Host that is not the loopback, whatever the token, and answers the loopback names", async () => {
-    for (const host of [null, "evil.example", "127.0.0.1.evil.example:5173", "192.168.1.4:5173"]) {
+    for (const host of [
+      null,
+      "evil.example",
+      "127.0.0.1.evil.example:5173",
+      "192.168.1.4:5173",
+      "[::1].evil.example:5173",
+      "[localhost].evil.example",
+      "[::1x",
+    ]) {
       const headers = host === null ? { [TOKEN_HEADER]: TOKEN } : { host, [TOKEN_HEADER]: TOKEN };
       const response = await get("/api/campaigns", options, headers);
       expect(response.status).toBe(403);

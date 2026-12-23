@@ -260,6 +260,7 @@ const FAT_STRIDES = new Map([
   [0xca_fe_ba_be, 20],
   [0xca_fe_ba_bf, 32],
 ]);
+const BEFORE_COMMENT = /^(?:\\.?|'[^']*'?|"[^"]*"?|(?<!^|\s)#|[^\\'"#])*/u;
 const SHELL_SHEBANG_RE = /^#!\s*(?:\/usr\/bin\/env\s+(?:-\S+\s+)*)?(?:\/[^\s]*\/)?(?:ba|da|a)?sh\b/u;
 
 export type Place = Readonly<{
@@ -322,20 +323,6 @@ export function foreignTreeFiles(tree: string, place: Place = CONTAINER): { path
   return foreign;
 }
 
-function stripShellComment(line: string): string {
-  let quote: "'" | '"' | null = null;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    if (quote === null && ch === "\\") i += 1;
-    else if (quote === null && (ch === "'" || ch === '"')) quote = ch;
-    else if (ch === quote) quote = null;
-    else if (quote === null && ch === "#" && (i === 0 || /\s/u.test(line[i - 1] ?? ""))) {
-      return line.slice(0, i);
-    }
-  }
-  return line;
-}
-
 export function bashSyntaxFault(file: string): string | null {
   const parsed = runSync(["/bin/bash", "-n", file], { timeout: 5000 });
   if (parsed.exitCode === null || parsed.signal !== null) return "could not check bash syntax";
@@ -347,7 +334,10 @@ export function bashSyntaxFault(file: string): string | null {
 function foreignEnv(full: string, place: Place): string | null {
   const syntax = bashSyntaxFault(full);
   if (syntax !== null || place.mac) return syntax;
-  const active = readFileSync(full, "utf8").split("\n").map(stripShellComment).join("\n");
+  const active = readFileSync(full, "utf8")
+    .split("\n")
+    .map((line) => BEFORE_COMMENT.exec(line)?.[0])
+    .join("\n");
   if (OS_GUARD.test(active)) return null;
   const guarded = [...active.matchAll(PATH_GUARD)].map((match) => (match[1] ?? "").replace(/\/+$/u, ""));
   const unguarded = [...active.matchAll(MACOS_HOST_ROOT)]

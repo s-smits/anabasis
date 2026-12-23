@@ -28,7 +28,7 @@ import {
   numberOf,
   textOf,
 } from "../meta/json-shape.ts";
-import { countBy, hasText, mean, pushTo } from "../meta/text.ts";
+import { countBy, hasText, pushTo } from "../meta/text.ts";
 import {
   judgeIn,
   minUnanimousTasks,
@@ -511,7 +511,7 @@ function creditLost(events: readonly LogEvent[], { session, data }: ComparisonRe
   };
   return new Map(
     [...Map.groupBy(own, ({ under }) => under.task)].map(([task, list]) => {
-      const lost = mean(list.map(lostBy)) ?? 0;
+      const lost = list.reduce((sum, solve) => sum + lostBy(solve), 0) / list.length;
       return [task, lost < TIE_TOLERANCE ? 0 : lost];
     }),
   );

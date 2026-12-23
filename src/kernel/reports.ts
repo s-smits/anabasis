@@ -536,7 +536,7 @@ export function freshPractice(events: readonly LogEvent[], practice: number): st
   return frontier.filter((version) => open.has(familyOf(version)));
 }
 
-export function familyConcentration(families: readonly (string | null | undefined)[], minPool = 6) {
+export function familyConcentration(families: readonly (string | null | undefined)[], planned: number) {
   const valid = families.filter((family): family is string => isString(family) && family !== "");
   const ranked = Object.entries(countBy(valid, (family) => family)).toSorted(([, a], [, b]) => b - a);
   const [topFamily = null, top = 0] = ranked[0] ?? [];
@@ -545,8 +545,7 @@ export function familyConcentration(families: readonly (string | null | undefine
     distinct: ranked.length,
     top,
     topFamily,
-    concentrated:
-      valid.length >= minPool && (top * 20 >= valid.length * 7 || ranked.length * 2 < valid.length),
+    concentrated: top * 4 > Math.max(valid.length, planned),
   };
 }
 

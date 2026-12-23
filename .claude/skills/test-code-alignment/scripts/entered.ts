@@ -8,6 +8,10 @@ import { cleanLocalTestEnv, functionsOf } from "./shared.ts";
 
 export type Entered = Readonly<Record<string, readonly string[]>>;
 export type EnteredFiles = Readonly<Record<string, Entered>>;
+export interface EnteredMap {
+  readonly commit: string | null;
+  readonly entered: EnteredFiles;
+}
 
 interface Marked {
   readonly file: string;

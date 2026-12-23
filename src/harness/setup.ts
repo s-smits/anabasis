@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, asString, keyIfDefined } from "../meta/json-shape.ts";
+import { asRecord, keyIfDefined, textOf } from "../meta/json-shape.ts";
 import { homedir } from "../meta/os.ts";
 import { dirname, isAbsolute, join, normalize, resolve } from "../meta/path.ts";
 import { errorMessage, runtimeProcess } from "../meta/process.ts";
@@ -92,16 +92,13 @@ function toolchainBuildCacheRoot(): string {
   return hasText(envRoot) ? resolve(envRoot) : join(homedir(), ".cache", "anabasis", "toolchain");
 }
 
-function detectedPythonVersion(): string {
-  if (cachedPythonVersion !== undefined) return cachedPythonVersion;
-  const pinned = join(pinnedPythonDir(homedir()), "python3");
-  for (const exe of existsSync(pinned) ? [pinned, "python3"] : ["python3"]) {
-    const ran = runSync([exe, "--version"], { timeout: 5000 });
-    const text = ran.exitCode === 0 ? decodeOutput(ran.stdout).trim() || decodeOutput(ran.stderr).trim() : "";
-    if (text !== "") return (cachedPythonVersion = text);
-  }
-  return (cachedPythonVersion = "none");
+function pythonVersion(exe: string): string {
+  const ran = runSync([exe, "--version"], { timeout: 5000 });
+  return ran.exitCode === 0 ? decodeOutput(ran.stdout).trim() : "";
 }
+const detectedPythonVersion = (): string =>
+  (cachedPythonVersion ??=
+    pythonVersion(join(pinnedPythonDir(homedir()), "python3")) || pythonVersion("python3") || "none");
 
 function toolchainCacheKey(toolTree: string) {
   const treeDigest = hashJsonValue(sourceTreeContent(realpathSync(toolTree)));
@@ -136,19 +133,12 @@ const forbiddenSetupRoots = (
     .map((p) => realpathSync(p))
     .concat(realTree);
 
-const isPlainFile = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isFile() === true;
-const isPlainFolder = (path: string): boolean =>
-  lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
-
 function readReadyMarker(cacheDir: string, forbidden: readonly string[]): ToolchainBuild | null {
-  const readyFile = join(cacheDir, READY_FILE);
-  if (!isPlainFolder(cacheDir) || !isPlainFile(readyFile)) return null;
   try {
-    const marker = asRecord(capturedJsonParse(readFileSync(readyFile, "utf8")));
-    const dir = asString(marker?.dir);
-    if (dir === null || !GEN_DIR_RE.test(dir)) return null;
+    const marker = asRecord(capturedJsonParse(readFileSync(join(cacheDir, READY_FILE), "utf8")));
+    const dir = textOf(marker?.dir);
+    if (!GEN_DIR_RE.test(dir)) return null;
     const buildDir = join(cacheDir, dir);
-    if (!isPlainFolder(buildDir)) return null;
     const outputDigest = verifyBuildTree(buildDir, forbidden);
     return outputDigest === marker?.outputDigest
       ? { buildDir, outputDigest, cached: true, durationMs: 0 }
@@ -335,7 +325,7 @@ export function placeOf(named: string, name = named): Place {
 export function foreignTreeFiles(tree: string, place: Place = CONTAINER): { path: string; why: string }[] {
   if (!existsSync(tree)) return [];
   const foreign: { path: string; why: string }[] = [];
-  const hasSetup = isPlainFile(join(tree, TOOL_TREE_SETUP));
+  const hasSetup = lstatSync(join(tree, TOOL_TREE_SETUP), { throwIfNoEntry: false })?.isFile() === true;
   for (const path of pathsUnder(tree)) {
     const full = join(tree, path);
     const stat = lstatSync(full);

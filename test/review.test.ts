@@ -2478,7 +2478,7 @@ describe("audit deliverable staging, engine mounts, and exact-byte replicate reu
     recordSolve("s-after-reused-settled", "g-3", ["span"]);
     expect((await run("s-after-reused-settled", ["span"])).ruling).toBe("unclear");
     append(log, "checker.read", { checks: "reloaded" });
-    recordSolve("s-after-reload", "g-4", ["span"], cidV1);
+    recordSolve("s-after-reload", "g-4", ["span"], cidV2);
     expect((await run("s-after-reload", ["span"])).ruling).toBe("unclear");
     expect(llmCalls).toBe(14);
 

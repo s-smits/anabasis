@@ -37,7 +37,8 @@ const MARK = `ana-verify-${crypto.randomUUID().slice(0, 8)}`;
 const LINGER = `linger-${MARK}`;
 const DETACHED = `detached-${MARK}`;
 
-const PROGRAM = `import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const PROGRAM = `import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { same } from "./reference/model.ts";
 const meet = async (own, other) => {
   writeFileSync(own, "here");
@@ -91,6 +92,10 @@ export const checks = {
   answers: () => true,
   fast: () => true,
   spins: () => { for (;;) {} },
+  wipesAndSpins: () => {
+    rmSync(join(process.env.TMPDIR, ".ana-running"), { recursive: true });
+    for (;;) {}
+  },
   spinsAfterFast: async () => {
     await Bun.sleep(40);
     for (;;) {}
@@ -180,6 +185,7 @@ const BRIEF = {
     check("answers", "hang"),
     check("lingers", "linger", { tools: [LINGER] }),
     check("spins", "spin"),
+    check("wipesAndSpins", "wipe"),
     check("spinsAfterFast", "spinRace"),
     check("fast", "spinRace"),
     check("olderSpins", "spinOldest"),
@@ -333,6 +339,10 @@ describe.skipIf(!osIsolationSupport().ok)("a verdict's checks", () => {
       kind: "faulty",
       check: "olderSpins",
       reason: "the check timed out, holding the cell past 900 ms",
+    });
+    expect(await within(brief(task("wipe"), {}), 5000)).toEqual({
+      kind: "non-result",
+      reason: "the cell ran past 900 ms",
     });
     expect(await verify(task("exit"), {})).toMatchObject({ kind: "non-result" });
   });

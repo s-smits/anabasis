@@ -32,7 +32,7 @@ import {
 } from "../meta/json-shape.ts";
 import { dirname, isSafePathSegment, join, resolve } from "../meta/path.ts";
 import { capturedExecPath, capturedSpawn, errorMessage } from "../meta/process.ts";
-import { killProcessGroupId, terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
+import { terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
 import {
   commandIsolationPolicy,
   isolatedArgv,
@@ -584,21 +584,16 @@ function inputOf(
   };
 }
 
-function heldCheck(runningDir: string): string | null {
-  if (!existsSync(runningDir)) return null;
-  let held: { readonly seq: number; readonly checkId: string } | null = null;
-  for (const name of readdirSync(runningDir)) {
-    if (!name.endsWith(".run")) continue;
+function heldCheck(running: string): string | null {
+  const marks = (existsSync(running) ? readdirSync(running) : []).flatMap((name) => {
     try {
-      const [rawSeq, checkId = ""] = readFileSync(join(runningDir, name), "utf8").split("\n");
-      const seq = Number(rawSeq);
-      if (Number.isFinite(seq) && checkId !== "" && (held === null || seq < held.seq))
-        held = { seq, checkId };
+      const [seq, checkId = ""] = readFileSync(join(running, name), "utf8").split("\n");
+      return checkId === "" ? [] : [{ seq: Number(seq), checkId }];
     } catch {
-      // Marker removed between readdir and read.
+      return [];
     }
-  }
-  return held?.checkId ?? null;
+  });
+  return marks.toSorted((a, b) => a.seq - b.seq)[0]?.checkId ?? null;
 }
 
 function toolsIntact(sandbox: VerifySandbox): string | null {
@@ -684,19 +679,15 @@ async function runCell(
     child = process;
     type CellStop = { readonly nonResult: string } | { readonly held: string; readonly reason: string };
     const stopped = Promise.withResolvers<CellStop>();
-    const halt = (outcome: CellStop) => {
-      killProcessGroupId(process.pid, isPython ? "SIGTERM" : "SIGKILL");
-      stopped.resolve(outcome);
-    };
     timer = setTimeout(() => {
       const held = heldCheck(input.running);
-      halt(
+      stopped.resolve(
         held === null
           ? { nonResult: `the cell ran past ${String(cellMs)} ms` }
           : { held, reason: `the check timed out, holding the cell past ${String(cellMs)} ms` },
       );
     }, cellMs);
-    abort = () => halt({ nonResult: "the verifier was cancelled" });
+    abort = () => stopped.resolve({ nonResult: "the verifier was cancelled" });
     signal?.addEventListener("abort", abort, { once: true });
     const outcome = await Promise.race([
       Promise.all([

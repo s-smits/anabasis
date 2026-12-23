@@ -13,6 +13,7 @@ import {
   settingAsked,
   settingNamed,
 } from "../tools/campaign/campaign.ts";
+import { logged } from "./helpers/logged.ts";
 
 const UNNAMED: Recorded = { solver: null, minutes: 30, modelTurns: 50, target: 20, solves: 2 };
 const UNLIMITED: Recorded = { ...UNNAMED, minutes: 120, modelTurns: null };
@@ -87,7 +88,7 @@ describe("a campaign's setting, recorded once", () => {
     expect(read(log).map(({ kind }) => kind)).toEqual(["campaign.setting", "campaign.setting"]);
     for (const tasks of [null, ["t-1", "t-2", "t-3"]]) {
       const data = { ...UNNAMED, tasks };
-      const old = recordedSetting([{ at: "2026-10-09T00:00:00.000Z", kind: "campaign.setting", data }]);
+      const old = recordedSetting([logged("2026-10-09T00:00:00.000Z", "campaign.setting", data)]);
       expect(old).toEqual(UNNAMED);
       expect(settingAsked({}, old)).toMatchObject({ target: 20, record: null });
     }
@@ -101,13 +102,9 @@ describe("a campaign's setting, recorded once", () => {
       expect(() => settingAsked({ solves: flag }, null)).toThrow(/--solves .*whole number/u);
     }
     const { solves: _, ...before } = SHORT;
-    const setting: LogEvent = { at: "2026-10-28T00:00:00.000Z", kind: "campaign.setting", data: before };
+    const setting: LogEvent = logged("2026-10-28T00:00:00.000Z", "campaign.setting", before);
     expect(recordedSetting([setting])?.solves).toBe(2);
-    const began: LogEvent = {
-      at: "2026-10-28T01:00:00.000Z",
-      kind: "comparison.started",
-      data: { solves: 4 },
-    };
+    const began: LogEvent = logged("2026-10-28T01:00:00.000Z", "comparison.started", { solves: 4 });
     const old = recordedSetting([setting, began]);
     expect(old?.solves).toBe(4);
     expect(() => settingAsked({ solves: "2" }, old)).toThrow(/--solves 2.*--solves 4/u);

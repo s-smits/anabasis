@@ -47,6 +47,7 @@ import {
 import { flagsOf, opened } from "../tools/campaign/campaign-terms.ts";
 import { REPO } from "../tools/campaign/campaign.ts";
 import { lay } from "./helpers/lay.ts";
+import { logged } from "./helpers/logged.ts";
 // SAFETY: test-only stub for `AgentTool.execute` calls where tools ignore `api` or cap output locally.
 const DUMMY_API = {
   output: () => undefined,
@@ -1257,18 +1258,14 @@ CHECKS = {"check-paths": check_paths}
       ] as const) {
         expect(
           draftExpectsDeliverables([
-            {
-              at: "2026-12-16T00:00:00.000Z",
-              kind: "exam.drafted",
-              data: {
-                draft: {
-                  domain: "d",
-                  answerFormat: { type: "object" },
-                  ...(submittedDir === undefined ? {} : { submittedDir }),
-                  evaluator,
-                },
+            logged("2026-12-16T00:00:00.000Z", "exam.drafted", {
+              draft: {
+                domain: "d",
+                answerFormat: { type: "object" },
+                ...(submittedDir === undefined ? {} : { submittedDir }),
+                evaluator,
               },
-            },
+            }),
           ]),
         ).toBe(expected);
       }

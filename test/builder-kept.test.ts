@@ -24,6 +24,7 @@ import {
 import { dirname, join } from "../src/meta/path.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { errorMessage } from "../src/meta/process.ts";
+import { logged } from "./helpers/logged.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-kept-")));
 const states = join(root, "states");
@@ -117,8 +118,8 @@ describe("the harnesses a campaign kept, in a Builder's home", () => {
       home,
       states,
       [
-        { at: "2026-10-19T00:00:00.000Z", kind: "build.finished", data: { session: "b-1", harness: frozen } },
-        { at: "2026-10-19T00:00:00.000Z", kind: "build.started", data: { session: "b-1", parent } },
+        logged("2026-10-19T00:00:00.000Z", "build.finished", { session: "b-1", harness: frozen }),
+        logged("2026-10-19T00:00:00.000Z", "build.started", { session: "b-1", parent }),
       ],
       parent,
     );
@@ -164,12 +165,8 @@ describe("the harnesses a campaign kept, in a Builder's home", () => {
       seededHome,
       states,
       [
-        { at: "2026-10-19T00:00:00.000Z", kind: "build.finished", data: { session: "b-1", harness: large } },
-        {
-          at: "2026-10-19T00:00:01.000Z",
-          kind: "build.finished",
-          data: { session: "b-2", harness: largeTwo },
-        },
+        logged("2026-10-19T00:00:00.000Z", "build.finished", { session: "b-1", harness: large }),
+        logged("2026-10-19T00:00:01.000Z", "build.finished", { session: "b-2", harness: largeTwo }),
       ],
       parent,
     );

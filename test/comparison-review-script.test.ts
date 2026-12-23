@@ -5,6 +5,7 @@ import { capturedJsonStringify } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { lay } from "./helpers/lay.ts";
+import { logged } from "./helpers/logged.ts";
 
 const SECRET = "a rubric sentence no ledger may hold";
 const label = { a: "built", b: "bare" };
@@ -169,22 +170,16 @@ describe("the seal", () => {
     const folder = join(root, "g", "task1", "model_traj", "pi-built__g__task1");
     lay(folder, {
       "roll_pi_attempt1_20261124_010000.jsonl": [
-        { at: "2026-11-24T01:00:00Z", kind: "solve.call", data: { tool: "read", args: { path: "x" } } },
-        {
-          at: "2026-11-24T01:00:01Z",
-          kind: "solve.call",
-          data: { tool: "bash", args: { command: "estimate data.csv" } },
-        },
-        {
-          at: "2026-11-24T01:00:02Z",
-          kind: "solve.call",
-          data: { tool: "bash", args: { command: "ls harness/.toolchain/bin" } },
-        },
-        {
-          at: "2026-11-24T01:00:03Z",
-          kind: "solve.call",
-          data: { tool: "bash", args: { command: "python3 work.py" } },
-        },
+        logged("2026-11-24T01:00:00Z", "solve.call", { tool: "read", args: { path: "x" } }),
+        logged("2026-11-24T01:00:01Z", "solve.call", {
+          tool: "bash",
+          args: { command: "estimate data.csv" },
+        }),
+        logged("2026-11-24T01:00:02Z", "solve.call", {
+          tool: "bash",
+          args: { command: "ls harness/.toolchain/bin" },
+        }),
+        logged("2026-11-24T01:00:03Z", "solve.call", { tool: "bash", args: { command: "python3 work.py" } }),
       ]
         .map((row) => capturedJsonStringify(row))
         .join("\n"),

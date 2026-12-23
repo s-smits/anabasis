@@ -21,6 +21,7 @@ import {
 import { type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
+import { logged } from "./helpers/logged.ts";
 
 interface Planned {
   readonly id: string;
@@ -460,8 +461,8 @@ describe("report folds over ladder reports, checkpoints, references and release 
     expect(all.filter((v) => v.startsWith("p")).toSorted()).toEqual(["p1", "p2"]);
 
     const famTask = (version: string, family?: string): LogEvent[] => [
-      { at: "t", kind: "task.proposed", data: family === undefined ? { version } : { version, family } },
-      { at: "t", kind: "task.state", data: { version, state: "held" } },
+      logged("t", "task.proposed", family === undefined ? { version } : { version, family }),
+      logged("t", "task.state", { version, state: "held" }),
     ];
     const singleFamLog: LogEvent[] = [
       ...["sf1", "sf2", "sf3"].flatMap((v) => [
@@ -472,22 +473,18 @@ describe("report folds over ladder reports, checkpoints, references and release 
       ...run("g-1", "sf1", "new", "pass"),
       ...run("g-1", "sf2", "old", "fail"),
       ...run("g-1", "sf2", "new", "pass"),
-      {
-        at: "t",
-        kind: "comparison.reported",
-        data: {
-          session: "g-1",
-          old: "old",
-          fresh: "new",
-          starter: "old",
-          setting: SETTING,
-          solves: 1,
-          reading: "no-step",
-          versions: ["sf1", "sf2"],
-          aside: ["sf3"],
-          scored: { wins: 0, losses: 0, ties: 2 },
-        },
-      },
+      logged("t", "comparison.reported", {
+        session: "g-1",
+        old: "old",
+        fresh: "new",
+        starter: "old",
+        setting: SETTING,
+        solves: 1,
+        reading: "no-step",
+        versions: ["sf1", "sf2"],
+        aside: ["sf3"],
+        scored: { wins: 0, losses: 0, ties: 2 },
+      }),
     ];
     expect(releaseOrder(singleFamLog, ["sf1", "sf2", "sf3"], 1, "seed")).toEqual([]);
     const distinctFamLog: LogEvent[] = singleFamLog.map((entry) =>
@@ -513,14 +510,11 @@ describe("report folds over ladder reports, checkpoints, references and release 
       ).map(([v]) => v),
     ).toEqual(["sf3"]);
 
-    const feas = (objective: JsonObject): LogEvent => ({
-      at: "t",
-      kind: "task.feasible",
-      data: { version: "m", objective },
-    });
+    const feas = (objective: JsonObject): LogEvent =>
+      logged("t", "task.feasible", { version: "m", objective });
     const folded = poolOf([
       ...famTask("z"),
-      { at: "t", kind: "task.gate", data: { version: "z", outcome: "admitted", reference: { valid: 0 } } },
+      logged("t", "task.gate", { version: "z", outcome: "admitted", reference: { valid: 0 } }),
       ...famTask("m"),
       feas({ measure: "bad", direction: "higher" }),
       feas({ measure: 10, direction: "higher" }),
@@ -529,11 +523,14 @@ describe("report folds over ladder reports, checkpoints, references and release 
       feas({ measure: 5, direction: "higher", scores: { a: 0.9 } }),
       ...famTask("d"),
       ...run("g-d", "d", "old", "fail"),
-      {
-        at: "t",
-        kind: "comparison.reported",
-        data: { session: "g-d", old: "old", fresh: "new", reading: "no-step", versions: [], aside: ["d"] },
-      },
+      logged("t", "comparison.reported", {
+        session: "g-d",
+        old: "old",
+        fresh: "new",
+        reading: "no-step",
+        versions: [],
+        aside: ["d"],
+      }),
       ...famTask("d").slice(1),
     ]);
     expect([
@@ -681,15 +678,15 @@ describe("report folds over ladder reports, checkpoints, references and release 
     }
     const admittedTask = (version: string): LogEvent[] => [
       ...famTask(version),
-      { at: "t", kind: "task.gate", data: { version, gate: 1, outcome: "passed" } },
+      logged("t", "task.gate", { version, gate: 1, outcome: "passed" }),
     ];
     expect(
       poolOf([
         ...admittedTask("t0"),
-        { at: "t", kind: "harness.promoted", data: { harness: "h1" } },
+        logged("t", "harness.promoted", { harness: "h1" }),
         ...admittedTask("t1"),
-        { at: "t", kind: "harness.promoted", data: { harness: "h2" } },
-        { at: "t", kind: "harness.reverted", data: { harness: "h1" } },
+        logged("t", "harness.promoted", { harness: "h2" }),
+        logged("t", "harness.reverted", { harness: "h1" }),
       ]).frontier,
     ).toEqual(["t1"]);
     expect(

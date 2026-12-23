@@ -7,6 +7,7 @@ import { capturedExecPath } from "../src/meta/process.ts";
 import { runSync } from "../src/meta/subprocess.ts";
 import { roundSolves } from "./helpers/logged-round.ts";
 import { present } from "./helpers/matchers.ts";
+import { logged } from "./helpers/logged.ts";
 
 it("reads two comparisons from one stream, each with its whole draw, and scores each without the bill and as stored with it", () => {
   const pair: Paired = {
@@ -16,51 +17,39 @@ it("reads two comparisons from one stream, each with its whole draw, and scores 
     used: { old: [{ billed: 2 }, { billed: 2 }], fresh: [{ billed: 1 }, { billed: 1 }] },
   };
   const events: LogEvent[] = [
-    { at: "2026-10-26T00:00:00Z", kind: "task.proposed", data: { taskId: pair.task, version: pair.task } },
-    {
-      at: "2026-10-26T00:00:00Z",
-      kind: "task.gate",
-      data: { version: pair.task, gate: 1, outcome: "passed" },
-    },
+    logged("2026-10-26T00:00:00Z", "task.proposed", { taskId: pair.task, version: pair.task }),
+    logged("2026-10-26T00:00:00Z", "task.gate", { version: pair.task, gate: 1, outcome: "passed" }),
   ];
   for (const session of ["r-1", "f-1"]) {
     const { events: solves, terms } = roundSolves(session, ["old", "fresh"], { [pair.task]: "PP PP" });
     events.push(
-      {
-        at: "2026-10-26T00:00:00Z",
-        kind: "comparison.started",
-        data: {
-          session,
-          old: "old",
-          fresh: "fresh",
-          starter: "old",
-          setting: "s",
-          solves: 2,
-          level: 0.02,
-          tasks: [pair.task, "v2"],
-          retained: ["v2"],
-        },
-      },
+      logged("2026-10-26T00:00:00Z", "comparison.started", {
+        session,
+        old: "old",
+        fresh: "fresh",
+        starter: "old",
+        setting: "s",
+        solves: 2,
+        level: 0.02,
+        tasks: [pair.task, "v2"],
+        retained: ["v2"],
+      }),
       ...solves.map((event, at) =>
         event.kind === "solve.finished"
           ? { ...event, data: { ...event.data, billed: at < solves.length / 2 ? 2 : 1 } }
           : event,
       ),
-      {
-        at: "2026-10-26T00:00:00Z",
-        kind: "comparison.reported",
-        data: {
-          session,
-          old: "old",
-          fresh: "fresh",
-          ...terms,
-          level: 0.02,
-          reading: "no-step",
-          scored: {},
-          frontier: { tasks: [pair.task], of: [pair.task], differences: [10] },
-          retained: "unmeasured",
-        },
-      },
+      logged("2026-10-26T00:00:00Z", "comparison.reported", {
+        session,
+        old: "old",
+        fresh: "fresh",
+        ...terms,
+        level: 0.02,
+        reading: "no-step",
+        scored: {},
+        frontier: { tasks: [pair.task], of: [pair.task], differences: [10] },
+        retained: "unmeasured",
+      }),
     );
   }
   const result = runSync(
@@ -101,8 +90,8 @@ it("counts valid answers, room, points and overlap from one draw, and steps at e
   const at = "2026-10-26T00:00:00Z";
   const proposed = (...tasks: string[]): LogEvent[] =>
     tasks.flatMap((version): LogEvent[] => [
-      { at, kind: "task.proposed", data: { taskId: version, version, family: version.slice(0, 1) } },
-      { at, kind: "task.gate", data: { version, gate: 1, outcome: "passed" } },
+      logged(at, "task.proposed", { taskId: version, version, family: version.slice(0, 1) }),
+      logged(at, "task.gate", { version, gate: 1, outcome: "passed" }),
     ]);
   const draw = (
     session: string,
@@ -115,16 +104,16 @@ it("counts valid answers, room, points and overlap from one draw, and steps at e
     const left = [...objectives];
     const own = { session, old: "old", fresh: "fresh", starter: "old", level: 1 / 64, ...terms, ...more };
     return [
-      { at, kind: "comparison.started", data: { ...own, tasks: Object.keys(outcomes) } },
+      logged(at, "comparison.started", { ...own, tasks: Object.keys(outcomes) }),
       ...events.flatMap((event): LogEvent[] => {
         const solve = event.data.solve ?? "";
         if (event.kind !== "solve.finished") return [event];
         if (asRecord(event.data.ending)?.kind === "rejected")
-          return [event, { at, kind: "referee.finding", data: { solve, ruling } }];
+          return [event, logged(at, "referee.finding", { solve, ruling })];
         const objective = left.shift();
         return objective === undefined
           ? [event]
-          : [event, { at, kind: "verdict", data: { solve, kind: "pass", objective } }];
+          : [event, logged(at, "verdict", { solve, kind: "pass", objective })];
       }),
     ];
   };
@@ -141,11 +130,7 @@ it("counts valid answers, room, points and overlap from one draw, and steps at e
     overlap: null,
   });
   const second = [...first, ...proposed("c1"), ...draw("g-2", { a1: "PF FF", b1: "PP PF", c1: "PP PP" })];
-  const screened = {
-    at,
-    kind: "comparison.reported",
-    data: { session: "g-1", screened: true, tasks: 1 },
-  } as const;
+  const screened = logged(at, "comparison.reported", { session: "g-1", screened: true, tasks: 1 });
   expect(read([...second, screened], "g-2").overlap).toEqual({ with: "g-1", tasks: ["a1"] });
   expect(read(second, "g-2")).toMatchObject({
     reading: "no-step",
@@ -184,33 +169,31 @@ it("reads settled wrong passes as failures and matches the settled report's tall
     Object.fromEntries(tasks.map((task) => [task, "PP PP"])),
   );
   const events: LogEvent[] = tasks.flatMap((task) => [
-    { at: "2026-10-26T00:00:00Z", kind: "task.proposed", data: { taskId: task, version: task } },
-    { at: "2026-10-26T00:00:00Z", kind: "task.gate", data: { version: task, gate: 1, outcome: "passed" } },
+    logged("2026-10-26T00:00:00Z", "task.proposed", { taskId: task, version: task }),
+    logged("2026-10-26T00:00:00Z", "task.gate", { version: task, gate: 1, outcome: "passed" }),
   ]);
   const data = { session: "r-1", old: "old", fresh: "fresh", starter: "old", ...terms, level: 0.02 };
   events.push(
-    { at: "2026-10-26T00:00:00Z", kind: "comparison.started", data: { ...data, tasks, retained: [] } },
+    logged("2026-10-26T00:00:00Z", "comparison.started", { ...data, tasks, retained: [] }),
     ...solves,
   );
   const fixed = present(fixedIn(events, "r-1"));
   const original = compared(events, fixed, new Map());
   expect(original.scored).toMatchObject({ wins: 0, losses: 0, ties: 6, p: 1 });
-  events.push({
-    at: "2026-10-26T00:00:00Z",
-    kind: "comparison.reported",
-    data: { ...data, ...asRecord(original) },
-  });
+  events.push(logged("2026-10-26T00:00:00Z", "comparison.reported", { ...data, ...asRecord(original) }));
   const passes = Object.fromEntries(
     solvesUnder(events, fixed).flatMap(({ id, under }) => (under.harness === "old" ? [[id, "wrong"]] : [])),
   );
   const failed = wrongAsFailed(events, new Map(), passes);
   const settled = compared(failed.events, fixed, failed.labels);
   expect(settled.scored).toMatchObject({ wins: 6, losses: 0, ties: 0, p: 0.015625 });
-  events.push({
-    at: "2026-10-26T00:00:00Z",
-    kind: "comparison.reported",
-    data: { ...data, ...asRecord(settled), settled: { passes } },
-  });
+  events.push(
+    logged("2026-10-26T00:00:00Z", "comparison.reported", {
+      ...data,
+      ...asRecord(settled),
+      settled: { passes },
+    }),
+  );
   const result = runSync(
     [capturedExecPath, "--no-env-file", "studies/transitivity/read.ts", "--log", "/dev/stdin", "--id", "r-1"],
     {

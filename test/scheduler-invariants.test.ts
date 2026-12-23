@@ -6,9 +6,10 @@ import { poweredFloor } from "../src/kernel/compare.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 
 const AT = "2026-11-26T00:00:00.000Z";
+const ev = (kind: EventKind, data: JsonObject): LogEvent => ({ at: AT, kind, data });
 const STARTER = "starter-h";
-const CHECKED: LogEvent = { at: AT, kind: "checker.read", data: { contract: "c", checks: "k", faults: [] } };
-const FROZEN: LogEvent = { at: AT, kind: "contract.frozen", data: { contract: "c", checks: "k" } };
+const CHECKED: LogEvent = ev("checker.read", { contract: "c", checks: "k", faults: [] });
+const FROZEN: LogEvent = ev("contract.frozen", { contract: "c", checks: "k" });
 const PLAN: Plan = {
   patience: 2,
   unprepared: false,
@@ -20,7 +21,6 @@ const PLAN: Plan = {
   promotions: null,
 };
 
-const ev = (kind: EventKind, data: JsonObject): LogEvent => ({ at: AT, kind, data });
 const examFin = (session: string, heldIds: readonly string[] = [], ended = "finished") =>
   ev("exam.finished", { session, ended, held: [...heldIds] });
 const promotedH1 = () => ev("harness.promoted", { harness: "h-1", from: STARTER, rests: [] });

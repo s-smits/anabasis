@@ -154,12 +154,15 @@ export function firstMessage(
     ...(contract.conventions === "" ? [] : [`Conventions: ${contract.conventions}`]),
     `Scope: ${contract.scope}`,
     ...(contract.objective === undefined ? [] : [`Objective: ${objectiveLine(contract.objective)}`]),
-    contract.answerFormat === undefined
-      ? "The solver works directly in its working directory and submits its created or modified files (no answer.json schema)."
-      : `The solver's answer follows this schema: ${capturedJsonStringify(contract.answerFormat)}`,
-    contract.answerFormat === undefined
-      ? "Any public domain resources in shared/resources.json are appended to INSTRUCTION.md in every solve's working directory."
-      : "The public resources every solve's home holds under public/resources/ are in shared/resources.json.",
+    ...(contract.answerFormat === undefined
+      ? [
+          "The solver works directly in its working directory and submits its created or modified files (no answer.json schema).",
+          "Any public domain resources in shared/resources.json are appended to INSTRUCTION.md in every solve's working directory.",
+        ]
+      : [
+          `The solver's answer follows this schema: ${capturedJsonStringify(contract.answerFormat)}`,
+          "The public resources every solve's home holds under public/resources/ are in shared/resources.json.",
+        ]),
     past.start,
     `Practice tasks, each one's public part in shared/practice/<task>.json:\n${listed.join("\n") || "(none)"}`,
     ...(past.fails.length === 0
@@ -229,15 +232,11 @@ export function formatComparisonHistory(
       step.modelTurns === null
         ? ""
         : `, each solve held to ${plural(step.modelTurns, "turn")} of the solver's`;
-    const valid =
-      step.valid === null ? null : { fresh: validTotals(step.valid.fresh), old: validTotals(step.valid.old) };
-    const decided =
-      step.carried === null
-        ? []
-        : (["validity", "code", "judge"] as const).flatMap((by) => {
-            const [w, l] = step.carried?.[by] ?? [0, 0];
-            return w > 0 || l > 0 ? [`${by} +${String(w)}/-${String(l)}`] : [];
-          });
+    const [fresh, old] = [validTotals(step.valid?.fresh ?? []), validTotals(step.valid?.old ?? [])];
+    const decided = (["validity", "code", "judge"] as const).flatMap((by) => {
+      const [w, l] = step.carried?.[by] ?? [0, 0];
+      return w + l > 0 ? [`${by} +${String(w)}/-${String(l)}`] : [];
+    });
     const fails = Object.entries(step.candidateFails)
       .toSorted(([a], [b]) => a.localeCompare(b))
       .map(([kind, count]) => `${String(count)} ${kind}`);
@@ -247,13 +246,10 @@ export function formatComparisonHistory(
         `- Candidate ${short(step.fresh)} against reference ${short(step.old)} over ${tasks}${held}: ${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied (${reading}${step.screened ? ", screened early after stage 1" : ""}).`,
         step.validity !== null &&
           `Validity differed on ${step.validity === 0 ? "none" : String(step.validity)} of the ${tasks}.`,
-        valid !== null &&
-          valid.fresh.total > 0 &&
-          valid.old.total > 0 &&
-          `Valid solves: candidate ${String(valid.fresh.passed)}/${String(valid.fresh.total)} vs reference ${String(valid.old.passed)}/${String(valid.old.total)}.`,
+        fresh.total > 0 &&
+          `Valid solves: candidate ${String(fresh.passed)}/${String(fresh.total)} vs reference ${String(old.passed)}/${String(old.total)}.`,
         step.repeat !== null &&
           step.repeat.tasks > 0 &&
-          step.tasks > 0 &&
           `${String(step.repeat.tasks)} of ${String(step.tasks)} drawn tasks also appeared in ${step.repeat.with}.`,
         decided.length > 0 && `Decided by: ${decided.join(", ")}.`,
         fails.length > 0 && `Candidate fails: ${fails.join(", ")}.`,

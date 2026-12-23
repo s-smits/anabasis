@@ -18,7 +18,7 @@ import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.t
 import { asRecord, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "../meta/path.ts";
 import { hashJsonValue } from "../meta/digest.ts";
-import { addToSet, hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
+import { addToSet, hasWholeToken, nonblankLines, plural, shortList } from "../meta/text.ts";
 
 const HOST_ONLY_LINE = /(?:^|\r?\n)#{1,6}[ \t]+Validity and score[ \t]*(?:#+[ \t]*)?(?=\r?\n|$)/iu;
 
@@ -502,11 +502,10 @@ export function practiceLeakNotes(
       (kind === "public" && matched.length < tasks.length && (tasks.length > 4 || matched.length === 1)),
   );
   if (hits.length === 0) return [];
-  const shown = hits
-    .slice(0, 4)
-    .map(({ path, line, tasks: matched }) => `${path}:${String(line)} (${matched.join(",")})`);
-  const extra = hits.length > 4 ? `, +${String(hits.length - 4)} more` : "";
+  const places = hits.map(
+    ({ path, line, tasks: matched }) => `${path}:${String(line)} (${matched.join(",")})`,
+  );
   return [
-    `Practice-task literals in harness (${plural(hits.length, "hit")}: ${shown.join("; ")}${extra}): generalise instead of hardcoding practice schemas or phrasing.`,
+    `Practice-task literals in harness (${plural(hits.length, "hit")}: ${shortList(places, 4, "; ")}): generalise instead of hardcoding practice schemas or phrasing.`,
   ];
 }

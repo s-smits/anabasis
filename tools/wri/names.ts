@@ -20,7 +20,7 @@ import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { existsSync, lstatSync, readFileSync } from "#src/meta/filesystem.ts";
 import { asRecord, asString, asStrings, isString, textOf } from "#src/meta/json-shape.ts";
 import { basename, join } from "#src/meta/path.ts";
-import { countBy, plural } from "#src/meta/text.ts";
+import { countBy, plural, shortList } from "#src/meta/text.ts";
 import { draftAuditPasses, unverifiedFinalPasses } from "./components.ts";
 import {
   emitIf,
@@ -177,9 +177,7 @@ function webSearchRows(traces: Index["traces"]): string[] {
     ...exam.flatMap((call) => webSearchQuerySummary("exam", call) ?? []),
   ];
   const queryNote =
-    examQueries.length === 0
-      ? ""
-      : `; draft/exam queries: ${examQueries.slice(0, 6).join("; ")}${examQueries.length > 6 ? `, +${String(examQueries.length - 6)} more` : ""}`;
+    examQueries.length === 0 ? "" : `; draft/exam queries: ${shortList(examQueries, 6, "; ")}`;
   return [
     `  web-search: draft ${String(draft.length)}, exam ${String(exam.length)}, build ${String(build.length)}, solve ${String(solve.length)}${queryNote}`,
   ];

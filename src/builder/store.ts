@@ -38,7 +38,7 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, keyIfDefined } from "../meta/json-shape.ts";
 import { pooled } from "../meta/subprocess.ts";
 import { asError, errorMessage } from "../meta/process.ts";
-import { nonblankLines, plural, pushTo } from "../meta/text.ts";
+import { nonblankLines, plural, pushTo, shortList } from "../meta/text.ts";
 import { shellQuote, toolCliDir, toolTreeEnv } from "../sandbox/isolation.ts";
 import {
   formatKeys,
@@ -578,7 +578,7 @@ function checkSummary(
       `Solver tools: ${harness.tools.map(({ name }) => name).join(", ")}. Definitions: ${formatBytes(toolBytes)} of JSON. Check ana-tool <name> --help against the current implementation.`,
     `Programs: ${programs.join(", ") || "none"}.`,
     (libraries.length > 0 || envScript) &&
-      `Libraries: ${libraries.slice(0, 8).join(", ") || "none"}${libraries.length > 8 ? `, +${String(libraries.length - 8)} more` : ""}${envScript ? " (env.sh auto-sourced)" : ""}.`,
+      `Libraries: ${shortList(libraries, 8) || "none"}${envScript ? " (env.sh auto-sourced)" : ""}.`,
     ...hookLine(calls, exactSolves, hook),
     docs.length > 0 && `Docs: ${docs.join(", ")}.`,
     programUsageLine(calls, exactSolves, programs),

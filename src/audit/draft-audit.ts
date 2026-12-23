@@ -345,7 +345,7 @@ function packet(target: DraftAuditCase, examples: ReturnType<typeof draftExample
 function recordDraftTool(
   target: DraftAuditCase,
   rows: readonly DraftProbeRow[],
-  recorded: RecordedReview[],
+  recorded: { review?: RecordedReview },
   tasks: ReadonlyMap<string, Task>,
 ) {
   return tool({
@@ -364,7 +364,7 @@ function recordDraftTool(
         });
         throw new Error(problem);
       }
-      recorded.push({
+      recorded.review = {
         verdict: args.verdict,
         findings: args.findings.map(({ reason, ...rest }) => {
           const task = tasks.get(rest.task);
@@ -372,7 +372,7 @@ function recordDraftTool(
         }),
         summary: args.summary.trim(),
         ...keyIfDefined("environmentNotes", args.environment_notes),
-      });
+      };
       return ending(text(`recorded ${args.verdict}`));
     },
   });
@@ -382,7 +382,7 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
   const examples = draftExamples(target);
   if (examples.length === 0)
     return { verdict: "skipped", findings: [], summary: "no example accept controls to audit", probes: [] };
-  const [rows, recorded]: [DraftProbeRow[], RecordedReview[]] = [[], []];
+  const [rows, recorded]: [DraftProbeRow[], { review?: RecordedReview }] = [[], {}];
   const { contract, checks, sandbox, session, log, pass = 1 } = target;
   const verifierTree: VerifierTree = sandbox?.engines ?? {
     checks,
@@ -417,7 +417,7 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
       system: systemPromptOf(revision, contract.objective, probes, target.canJudge !== false),
       opening: packet(target, examples),
       log,
-      over: () => recorded.length > 0,
+      over: () => recorded.review !== undefined,
       most: BUDGET.turns,
       defaultSeconds: BUDGET.seconds,
       next: "Nothing is recorded until you call record_draft_review.",
@@ -426,7 +426,7 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
   const err = isString(meter.error) ? meter.error : undefined;
   const recordedDigest = draftInstrumentDigest(contract, verifierTree);
   const mutated = recordedDigest !== beforeDigest;
-  const verdict = recorded.at(-1);
+  const verdict = recorded.review;
   const review: RecordedReview = mutated
     ? { verdict: "skipped", findings: [], summary: "exam instrument changed during draft audit" }
     : ((verdict?.verdict === "sound" && err !== undefined ? undefined : verdict) ?? {

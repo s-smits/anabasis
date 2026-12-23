@@ -414,6 +414,11 @@ describe("the Builder's filter over that reading", () => {
     const firstCmp = handoverSteps.find((s) => s.step === "comparison");
     if (firstCmp) {
       expect(formatComparisonHistory([{ ...firstCmp, reading: "step", tally: null }])).toEqual([]);
+      const repeating = [0, 1].map((tasks) => ({ ...firstCmp, repeat: { with: "g-again", tasks } }));
+      expect(formatComparisonHistory(repeating).map((line) => line.includes("g-again"))).toEqual([
+        false,
+        true,
+      ]);
     }
     const told = formatComparisonHistory(handoverSteps);
     expect(told).toHaveLength(6);

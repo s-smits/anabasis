@@ -10,7 +10,7 @@ description: "Improve Anabasis from one campaign to the next: forecast a run, la
 ## 1. Know the state
 
 - Read `.ana/wri/ACTIVE.md`, then the operator's own words in earlier sessions. Pause, fork and launch decisions do not survive a summary. A note or a wake gives no permission.
-- `bun run runs active` says what is live. `bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts due` lists rested runs, domains without promotions and changed prompts.
+- `bun run runs active` says what is live. `bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts due` lists live runs at a decision, open forecasts of rested runs, domains without promotions and changed prompts.
 - Stay within the operator's limit on live runs. A repair waits for a free place.
 - Never change or stop a live run to repair it. The repair goes into the next run.
 

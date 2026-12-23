@@ -1,6 +1,6 @@
 # Anabasis: the plan
 
-This file keeps the present only: the four factors with their recorded values, the `v1.0` graduation bar, the rows still open with their evidence level (`AGENTS.md`, section 9), the tuning that stands at `HEAD`, and the decisions waiting for the operator. Historical October and November ledgers live in git history (`git show 7f0add79:docs/plan.md`, `git show c999c9fe4:docs/plan.md`, `git show c999c9fe4:docs/transfer.md`); per-cycle prediction outcomes live in `wri2p2.ts ledger`.
+This file keeps the present only: the four factors with their recorded values, the `v1.0` graduation bar, the rows still open with their evidence level (`AGENTS.md`, section 9), the tuning that stands at `HEAD`, and the decisions waiting for the operator. Historical October and November ledgers live in git history (`git show 7f0add79:docs/plan.md`, `git show c999c9fe4:docs/plan.md`, `git show c999c9fe4:docs/transfer.md`); forecasts and their outcomes live in `.ana/wri/predictions/`.
 
 ## Goal and the four factors
 

@@ -80,7 +80,7 @@ Reuse existing owners (`design-and-seats`, `try-before-launch`, `run-improvement
 Whenever both Claude and Codex have quota headroom, evaluate substantive seat, prompt, or campaign overhauls **on both families at the same commit**:
 
 1. **Paired run or simulation:** Launch one Claude and one Codex `--ablation` (or paired `live-seat.ts` cuts) at the same commit on one shared domain (`buffer`, `truss`, or `jobstat`).
-2. **Joint WRI triage:** Run `wri2p2.ts` across both logs and classify each finding before editing:
+2. **Joint WRI triage:** Read both logs and classify each finding before editing:
    - **Shared structural defect** (wall, contract, billing, scheduler, thread contention) -> fix upstream at the single owner.
    - **Single-family-exposed latent defect** (GPT schema/DOA trap; Opus fragile CLI or family collapse) -> fix structurally so both families benefit.
    - **Genuine behavioural divergence** (wake throughput vs generator density; turn horizon vs early submit) -> resolve via neutral host mechanics, never provider-branched prompts.

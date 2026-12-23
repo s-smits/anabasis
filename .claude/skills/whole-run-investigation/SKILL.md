@@ -9,7 +9,7 @@ Audits campaigns read-only from append-only logs across **6 lanes (`1`–`6`)**,
 
 Follow the same revision and decision across the six lanes. Ask whether the Builder had an opportunity to improve the work, whether the exam could detect that improvement and whether it survived independent evaluation. Keep those conclusions separate. [Questions](references/questions.md) assign each answer to one lane. The synthesis joins their evidence.
 
-**Debrief the agents in every investigation.** The logs show what an agent did. Only the agent can say what held it back, which rule confused it and what it would drop. `wri debrief` asks each one from the context it ended with. It is paid, so ask the operator for the backend when you launch the lanes. Put the doubt you most want settled in `--question`. An answer is a lead: check it against the log before you use it. For a single doubt outside an investigation, name one agent: `--log <log> --roles builder`. To skip the step, record why in `deviations.md`.
+**Debrief the agents in every investigation.** The logs show what an agent did. Only the agent can say what held it back, which rule confused it and what it would drop. `wri debrief` asks each one from the context it ended with. It is paid, so ask the operator for the backend when you launch the lanes. Put the doubt you most want settled in `--question`. An answer is a lead: check it against the log before you use it. For a single doubt outside an investigation, name one agent: `--log <log> --roles builder`. To skip the step, say why in the synthesis.
 
 ## Quick reads needing no lanes
 

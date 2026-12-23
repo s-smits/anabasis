@@ -49,15 +49,11 @@ export function portableGuide(guide: string): string {
   return match === null ? guide : guide.slice(0, match.index);
 }
 
-const INSTALLED =
-  /(?:^|\/)(?:site-packages|dist-packages|node_modules|\.?venv|vendor|include|__pycache__)(?:\/|$)/u;
 export const SKIP_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/u;
 const SITE_DIR = /^(?:site|dist)-packages$/u;
-const INTERPRETER_HOME = /\/lib\/python\d[\d.]*\//u;
 const PYTHON_LIB = /^python\d[\d.]*$/u;
 const METADATA = /\.(?:dist-info|egg-info)$/u;
 const PAST_NAME = /(?:-[^/]*)?\.(?:dist-info|egg-info)$/u;
-const WHEEL_LIBS = /(?:^|\/)[^/]+\.libs\//u;
 const MAX_WRITTEN_BYTES = 256 * 1024;
 const GUIDE_PATH = `${AGENT_DIR}${GUIDE_FILE}`;
 const HOST_PATH_RE = /(?:\/Users\/|\/home\/|\/opt\/homebrew\/|\/private\/tmp\/|\/var\/folders\/|\.ana\/)/gu;
@@ -198,18 +194,10 @@ function walkTree(
       if (entry.trim() !== "") installedPaths.add(resolve(`/${from}${entry}`).slice(1));
     }
   }
-  const [folders, homes] = [
-    [...installedFolders],
-    [...new Set(files.map(({ path }) => path.slice(0, path.search(INTERPRETER_HOME) + 1)))].filter(Boolean),
-  ];
+  const folders = [...installedFolders];
   const paths = files
     .flatMap(({ path, bytes }) =>
-      bytes <= MAX_WRITTEN_BYTES &&
-      !INSTALLED.test(path) &&
-      !WHEEL_LIBS.test(path) &&
-      !installedPaths.has(path) &&
-      !homes.some((h) => path.startsWith(h)) &&
-      !folders.some((f) => path.startsWith(f))
+      bytes <= MAX_WRITTEN_BYTES && !installedPaths.has(path) && !folders.some((f) => path.startsWith(f))
         ? [path]
         : [],
     )

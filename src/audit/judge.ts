@@ -16,11 +16,11 @@ import { boundText } from "../meta/text.ts";
 import { INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
 import { sha256 } from "../meta/digest.ts";
 import { mkdirSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "../meta/filesystem.ts";
-import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
+import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { type JsonValue, keyIfDefined } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
-import { ending, text, tool } from "../tools/answer.ts";
+import { text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type AuditorConfig, loggedVerdict, runAuditSession } from "./auditor.ts";
 import { inRoleWorkspace } from "./probe.ts";
@@ -29,7 +29,7 @@ const [PAIRED, HOLISTIC, FIXED_MTIME] = ["referee.pair", "holistic", new Date(0)
 const [SECONDS, MIN_TURNS, MAX_TURNS, TURNS] = [300, 8, 16, 3];
 const [ANSWER_BYTES, INLINE_FILE_BYTES, PROMPT_BYTES] = [16_000, 4000, 4000];
 const [TASK_JSON_BYTES, FAMILY_BYTES, MAX_EMBEDDED_IMAGES] = [16_000, 200, 24];
-const VOTE = new Map(Object.entries({ A: 1, B: -1, neither: 0 }));
+const VOTE = { A: 1, B: -1, neither: 0 } as const;
 
 export interface PairRequest {
   readonly comparison: string;
@@ -44,7 +44,6 @@ interface PairCase extends PairRequest {
   readonly sandbox?: ExaminerSandboxPolicy | undefined;
 }
 interface EmbeddedImage {
-  readonly source: string;
   readonly relPath: string;
   readonly bytes: Buffer;
 }
@@ -141,34 +140,21 @@ function taskLines({ task, contract, prompt }: PairCase): string[] {
   ];
 }
 
-function unpackEmbedded(raw: AnswerFile, budget: number, usedFiles: Set<string>, usedDirs: Set<string>) {
-  const images: EmbeddedImage[] = [];
-  let fault = false;
-  if (raw.text !== undefined && raw.path.toLowerCase().endsWith(".ipynb")) {
-    try {
-      capturedJsonParse(raw.text);
-    } catch {
-      fault = true;
-    }
+function unpackEmbedded(raw: AnswerFile, unpacked: EmbeddedImage[]): EmbeddedImage[] {
+  const from = unpacked.length;
+  for (const { path, bytes } of answerImages(raw)) {
+    if (unpacked.length >= MAX_EMBEDDED_IMAGES) break;
+    const member = path.slice(raw.path.length + 1);
+    if (!safePaths([member]) || !isSupportedImageBytes(bytes)) continue;
+    const relPath = `${raw.path}/${member}`;
+    const folder = `${relPath}/`.toLowerCase();
+    const taken = unpacked.some((image) => {
+      const other = `${image.relPath}/`.toLowerCase();
+      return folder.startsWith(other) || other.startsWith(folder);
+    });
+    if (!taken) unpacked.push({ relPath, bytes });
   }
-  try {
-    for (const candidate of answerImages(raw)) {
-      if (images.length >= budget) break;
-      const member = candidate.path.slice(raw.path.length + 1);
-      if (!safePaths([member]) || !isSupportedImageBytes(candidate.bytes)) continue;
-      const relPath = `${raw.path}/${member}`;
-      const segments = relPath.toLowerCase().split("/");
-      const key = segments.join("/");
-      const parents = segments.slice(0, -1).map((_, i) => segments.slice(0, i + 1).join("/"));
-      if (usedFiles.has(key) || usedDirs.has(key) || parents.some((p) => usedFiles.has(p))) continue;
-      usedFiles.add(key);
-      for (const p of parents) usedDirs.add(p);
-      images.push({ source: raw.path, relPath, bytes: candidate.bytes });
-    }
-  } catch {
-    fault = true;
-  }
-  return { images, fault };
+  return unpacked.slice(from);
 }
 
 function buildWorkbookSummaries(
@@ -214,40 +200,30 @@ function answerOf(
   if (verdict === null) throw new Error(`solve ${solve} has no answer on record to judge`);
   const workspace = isWorkspaceContract(given.contract);
   const embeddedImages: EmbeddedImage[] = [];
-  const [usedEmbFiles, usedEmbDirs] = [new Set<string>(), new Set<string>()];
   const workbooks: { readonly path: string; readonly sheets: readonly string[] }[] = [];
-  let [standaloneImageCount, empty, faults] = [0, 0, 0];
+  let [empty, faults] = [0, 0];
   const rawFiles: { readonly path: string; readonly bytes: Buffer }[] = [];
   const entries = verdict.files.map((raw) => {
-    const rawBytes = Buffer.from(raw.base64, "base64");
-    rawFiles.push({ path: raw.path, bytes: rawBytes });
-    if (rawBytes.length === 0) empty += 1;
-    const isImage = isSupportedImageBytes(rawBytes);
-    if (isImage) standaloneImageCount += 1;
-    const unpacked = unpackEmbedded(
-      raw,
-      MAX_EMBEDDED_IMAGES - embeddedImages.length,
-      usedEmbFiles,
-      usedEmbDirs,
-    );
-    embeddedImages.push(...unpacked.images);
+    const { path } = raw;
+    const bytes = Buffer.from(raw.base64, "base64");
+    rawFiles.push({ path, bytes });
+    if (bytes.length === 0) empty += 1;
+    const embedded = unpackEmbedded(raw, embeddedImages);
     const workbook =
-      raw.path.toLowerCase().endsWith(".xlsx") ||
-      (raw.entries ?? []).some((e) => e.path === "xl/workbook.xml");
-    let fileFault = unpacked.fault;
-    if (workbook) {
+      path.toLowerCase().endsWith(".xlsx") || (raw.entries ?? []).some((e) => e.path === "xl/workbook.xml");
+    if (workbook || path.toLowerCase().endsWith(".ipynb")) {
       const extracted = extract(raw);
-      if (extracted.fault !== null) fileFault = true;
-      else if (extracted.kind === "sheet") {
-        const sheets = extracted.text
-          .trim()
-          .split(/\n\n(?=## )/u)
-          .filter(Boolean);
-        if (sheets.length > 0) workbooks.push({ path: raw.path, sheets });
-      }
+      if (extracted.fault !== null) faults += 1;
+      else if (extracted.kind === "sheet")
+        workbooks.push({
+          path,
+          sheets: extracted.text
+            .trim()
+            .split(/\n\n(?=## )/u)
+            .filter(Boolean),
+        });
     }
-    if (fileFault) faults += 1;
-    return { path: raw.path, isImage, workbook };
+    return { path, isImage: isSupportedImageBytes(bytes), workbook, embedded };
   });
   const answerClip = boundText(`answer: ${capturedJsonStringify(verdict.answer)}`, INLINE_FILE_BYTES);
   const renderManifest = (slot: "A" | "B") => {
@@ -261,15 +237,13 @@ function answerOf(
     const prefix = `${head}\n\nStaged files:\n`;
     const kept: string[] = [];
     let [used, overflow] = [Buffer.byteLength(prefix), 0];
-    for (const [i, { path, isImage, workbook }] of entries.entries()) {
+    for (const [i, { path, isImage, workbook, embedded }] of entries.entries()) {
       const staged = `${slotBase}/${path}`;
       const lineParts = [`- ${path} — ${staged}`];
       if (given.vision && isImage) lineParts.push(`  [image: read ${staged}]`);
-      for (const img of embeddedImages) {
-        if (img.source !== path) continue;
-        if (given.vision) lineParts.push(`  [embedded image: read case/${slot}-embedded/${img.relPath}]`);
-        else if (workbook) lineParts.push(`  [embedded media: case/${slot}-embedded/${img.relPath}]`);
-      }
+      const label = given.vision ? "embedded image: read" : "embedded media:";
+      if (given.vision || workbook)
+        lineParts.push(...embedded.map(({ relPath }) => `  [${label} case/${slot}-embedded/${relPath}]`));
       const line = lineParts.join("\n");
       const size = Buffer.byteLength(line) + 1;
       if (used + size > ANSWER_BYTES - 96) {
@@ -288,7 +262,7 @@ function answerOf(
     answer: verdict.answer,
     rawFiles,
     embeddedImages,
-    imageCount: given.vision ? standaloneImageCount + embeddedImages.length : 0,
+    imageCount: given.vision ? entries.filter(({ isImage }) => isImage).length + embeddedImages.length : 0,
     textFor: (slot: "A" | "B") => [renderManifest(slot).text, ...summaries.blocks].join(""),
     extracts: {
       files: verdict.files.length,
@@ -340,11 +314,10 @@ function stagePairCase(
     }
   }
   const taskDir = join(caseDir, "task");
-  mkdirSync(taskDir, { recursive: true });
   for (const [path, bytes] of publicInputFiles(given.task.publicInput)) {
     write(join(taskDir, "files", path), bytes);
   }
-  writeFileSync(
+  write(
     join(taskDir, "spec.json"),
     `${capturedJsonStringify({ taskId: given.task.taskId, family: given.task.family, publicInput: summarizePublicInput(given.task.publicInput) }, null, 2)}\n`,
   );
@@ -415,7 +388,7 @@ async function voted(
               parameters: VOTE_PARAMETERS,
               execute: async (args) => {
                 kept.push(args.holistic);
-                return ending(text("Recorded."));
+                return text("Recorded.");
               },
             }),
           ],
@@ -439,8 +412,7 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
   const events = readCompact(given.log, TRACE_KINDS);
   const opts = { ...given, vision: reader.model.input.includes("image") };
   const [first, second] = [answerOf(events, given.first, opts), answerOf(events, given.second, opts)];
-  const firstIsA =
-    Number.parseInt(sha256(`${given.comparison}:${given.first}:${given.second}`).slice(0, 1), 16) % 2 === 0;
+  const firstIsA = sha256(`${given.comparison}:${given.first}:${given.second}`) < "8";
   const [id, lines, focus, fence] = [
     `judge-${crypto.randomUUID()}`,
     taskLines(given),
@@ -467,13 +439,9 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
         focus,
         aIsFirst ? [first, second] : [second, first],
       );
-      const sign =
-        cleanupError !== null || choice === null ? null : (VOTE.get(choice) ?? 0) * (aIsFirst ? 1 : -1);
+      const sign = choice === null ? null : VOTE[choice] * (aIsFirst ? 1 : -1);
       passes.push({ sign, meter });
-      if (cleanupError !== null) {
-        thrown = cleanupError;
-        break;
-      }
+      thrown = cleanupError;
       if (sign === null || (passes.length === 1 && sign === 0)) break;
     } catch (error) {
       thrown = errorMessage(error);

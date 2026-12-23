@@ -29,7 +29,7 @@ const IMAGES = [
   "\u00FF\u00D8\u00FF\u00E0\u00FF\u00D9",
   "GIF87a",
   "GIF89a",
-  "RIFF0000WEBP",
+  "RIFF0000WEBPVP8 0000",
 ];
 const NEAR_IMAGES = [
   png(),
@@ -80,12 +80,13 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 let logs = 0;
 
 type Said = (context: string) => JsonObject | string;
-function seated(said: Said) {
+function seated(said: Said, input: ("text" | "image")[] = ["text"]) {
   const sent: string[] = [];
   const faux = fauxProvider({
     models: [
       {
         id: "faux-judge",
+        input,
         contextWindow: 200_000,
         cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
       },
@@ -469,6 +470,7 @@ describe("the pairwise judge", () => {
       expect(shown).toContain("- 00_executive_summary.md — case/");
       expect(shown).toContain("--- model.xlsx (sheet summary) ---");
       expect(shown).toContain("## RawData");
+      expect(shown.split("Staged files:")).toHaveLength(2);
       expect(shown).toContain("## Summary");
       expect(shown).toContain("DECISION_METRIC_42");
       expect(shown).toContain("model.xlsx/xl/media/chart1.png");
@@ -476,6 +478,63 @@ describe("the pairwise judge", () => {
     const pair = read(log).find(({ kind }) => kind === "referee.pair")?.data;
     expect(pair?.extracts).toEqual({ files: 2, empty: 0, faults: 0, truncated: 1 });
     expect(pair).toMatchObject({ judge: 1, holistic: 1 });
+  });
+
+  it("names the files that fit, counts the rest, and gives a judge that sees images a turn for each", async () => {
+    for (const [input, turns] of [
+      [["text", "image"], 13],
+      [["text"], 8],
+    ] as const) {
+      const at = seated(() => "No vote.", [...input]);
+      const pictures = Array.from({ length: 5 }, (_, i) => ({ path: `${String(i)}.png`, base64: PNG_1X1 }));
+      const listed = Array.from({ length: 400 }, (_, i) => ({
+        path: `out/${String(i)}.txt`,
+        base64: "MQ==",
+      }));
+      const torn = { path: "torn.xlsx", base64: btoa("PK\u0003\u0004torn") };
+      const letter = {
+        path: "letter.docx",
+        base64: storedZip([{ path: "word/media/seal.png", text: Buffer.from(PNG_1X1, "base64") }]).toString(
+          "base64",
+        ),
+      };
+      for (const [solve, files] of [
+        ["s-many", [...pictures, ...listed]],
+        ["s-few", [...pictures.slice(1), torn, letter]],
+      ] as const)
+        append(at.log, "verdict", {
+          solve,
+          task: TASK.taskId,
+          kind: "pass",
+          answer: { note: "Y".repeat(9000) },
+          files: keepAnswerFiles(at.log, files).map((file) => ({ ...file })),
+        });
+      const given = {
+        log: at.log,
+        comparison: "g-many",
+        task: { ...TASK, publicInput: { ask: "a memo", files: [{ path: "lost.csv" }] } },
+        contract: CONTRACT,
+        first: "s-many",
+        second: "s-few",
+      };
+      await expect(judgePair(at.reader, { ...given, second: "s-none" })).rejects.toThrow(
+        "no answer on record",
+      );
+      await expect(judgePair(at.reader, given)).rejects.toThrow(`within ${String(turns)} turns`);
+      const shown = at.sent[0] ?? "";
+      expect(shown).toMatch(/lost\.csv[^}]*omitted[^}]*true/u);
+      expect(shown.includes("letter.docx/word/media/seal.png")).toBe(turns === 13);
+      const [, rest, slot] = /…(\d+) more staged files under case\/([AB])\/deliverables\//u.exec(shown) ?? [];
+      expect(slot).toBeDefined();
+      const answer = shown.split(`Answer ${slot ?? ""}:`)[1]?.split("===")[2] ?? "";
+      const named = answer.match(/- out\/\d+\.txt — case/gu)?.length ?? 0;
+      expect(named + Number(rest)).toBe(listed.length);
+      const bytes = Buffer.byteLength(answer.replaceAll(/\\(?:n|")/gu, "."));
+      expect(bytes).toBeWithin(15_900, 16_001);
+      expect(answer).toContain(`(truncated; full copy in case/${slot ?? ""}/answer.json)`);
+      const pair = read(at.log).find(({ kind }) => kind === "referee.pair")?.data;
+      expect(pair?.extracts).toEqual({ files: 411, empty: 0, faults: 1, truncated: Number(rest) + 2 });
+    }
   });
 
   it("stages standalone and unpacked embedded images for native read on vision-capable judges", async () => {
@@ -520,7 +579,17 @@ describe("the pairwise judge", () => {
       },
       { path: "word/media/chart.png", text: Buffer.from(PNG_1X1, "base64") },
       { path: "word/media/CHART.PNG/nested.png", text: Buffer.from(PNG_1X1, "base64") },
+      { path: "word/media/deep.png/er/nested.png", text: Buffer.from(PNG_1X1, "base64") },
+      { path: "word/media/DEEP.png", text: Buffer.from(PNG_1X1, "base64") },
+      { path: "word/media/chart.png.png", text: Buffer.from(PNG_1X1, "base64") },
+      { path: "word/media/no-image.png", text: "words" },
     ]).toString("base64");
+    const album = storedZip(
+      Array.from({ length: 30 }, (_, at) => ({
+        path: `${String(at)}.png`,
+        text: Buffer.from(PNG_1X1, "base64"),
+      })),
+    ).toString("base64");
     const badNb = JSON.stringify({
       cells: [{ cell_type: "code", source: "x", outputs: [{ data: { "image/png": `!${PNG_1X1}` } }] }],
     });
@@ -534,6 +603,7 @@ describe("the pairwise judge", () => {
       { path: "bad.docx", base64: Buffer.from("PK\u0003\u0004corrupt").toString("base64") },
       ...kinds,
       ...textFiles([{ path: "bad-img.ipynb", text: badNb }]),
+      { path: "album.zip", base64: album },
     ]);
     append(log, "verdict", {
       solve: "s-img",
@@ -557,6 +627,13 @@ describe("the pairwise judge", () => {
         kinds.slice(0, IMAGES.length),
       );
       expect(shown).not.toContain("bad-img.ipynb/cell-0");
+      const embedded = [...shown.matchAll(/embedded image: read case\/[AB]-embedded\/([^\]]+)\]/gu)];
+      expect(embedded.map(([, path]) => path)).toEqual([
+        ...["chart.png", "deep.png/er/nested.png", "chart.png.png"].map(
+          (name) => `report.docx/word/media/${name}`,
+        ),
+        ...Array.from({ length: 21 }, (_, at) => `album.zip/${String(at)}.png`),
+      ]);
     }
   });
 

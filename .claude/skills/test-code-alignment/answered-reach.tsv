@@ -4,3 +4,6 @@ packages/ui/src/route.ts	subscribe	spawn-boundary	registers browser window popst
 packages/ui/src/route.ts	useKept	spawn-boundary	React sessionStorage state hook rendered inside headless Chromium during packages/ui/test/browser-smoke.test.ts
 packages/ui/src/route.ts	useRoute	spawn-boundary	React useSyncExternalStore router hook rendered inside headless Chromium during packages/ui/test/browser-smoke.test.ts
 src/meta/json-runtime.ts	lockJsonGlobals	spawn-boundary	freezes global Array/JSON/Object irreversibly inside spawned check-child; executed on every verification in test/verify.test.ts
+tools/runs/registry.ts	cwdOf	os-only	reads /proc on Linux; macOS asks lsof instead, and test/runs-registry.test.ts covers the listing on either system
+tools/runtime/setup.ts	readHiddenToken	live-only	reads a pasted token from an interactive terminal in raw mode; its key handling feedHiddenInput is tested in test/setup.test.ts
+tools/runtime/setup.ts	readHiddenToken.onData	live-only	terminal data handler inside readHiddenToken, which only runs on an interactive terminal

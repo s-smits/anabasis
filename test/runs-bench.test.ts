@@ -16,7 +16,7 @@ import {
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
-import { join } from "../src/meta/path.ts";
+import { dirname, join } from "../src/meta/path.ts";
 import { benchesOf } from "../tools/runs/host-config.ts";
 import { parseRolloutLog } from "../studies/harness2/runner.ts";
 import {
@@ -976,4 +976,11 @@ async function checkBenchPreview(dir: string) {
   expect(solved.out).toContain(
     "cap $250 --solver 'openai-codex/gpt-6.2-sol' --effort 'high' --external-web-search --judge-effort 'low'\n",
   );
+  const archive = join(made.main, "data", "runs", "here", RUN);
+  mkdirSync(dirname(archive), { recursive: true });
+  renameSync(run, archive);
+  const latest = () => preview({}, "--harness", "latest", "--as", "pi-fresh", "--judge-effort", "low");
+  expect((await latest()).err).toContain("bench: cannot locate a campaign without its answer");
+  mkdirSync(join(archive, "states", "b".repeat(64)), { recursive: true });
+  expect((await latest()).out).toBe(solved.out);
 }

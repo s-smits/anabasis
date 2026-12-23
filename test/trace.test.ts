@@ -236,6 +236,7 @@ describe("a trace", () => {
     expect(unpricedCompactions(read(log), tracesIn(read(log)))).toBe(1);
     append(log, "referee.finding", { reader: "r-1", session: "b-1", solve: "s-1", ruling: "solver-fail" });
     expect(unfinished(read(log))).toEqual([]);
+    expect(unfinished(read(log), 1)).toMatchObject([{ id: "r-1", turns: 1 }]);
     expect(unpricedCompactions(read(log), tracesIn(read(log)))).toBe(0);
     append(log, "solve.started", { solve: "s-1", model: "claude/opus" });
     append(log, "solve.started", { solve: "s-no-model" });

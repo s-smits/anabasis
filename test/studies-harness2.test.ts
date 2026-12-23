@@ -32,7 +32,8 @@ import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts"
 import { asString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
-import { join } from "../src/meta/path.ts";
+import { basename, join } from "../src/meta/path.ts";
+import { BUILT_COMMAND_SCRATCH_ROOT } from "../src/sandbox/policy.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { openHarness } from "../src/harness/programs.ts";
 import { EXAMPLE, writeBare, writeStarter } from "../src/harness/starter.ts";
@@ -700,7 +701,8 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     expect(readFileSync(join(out, "trees", "far.build.json"), "utf8")).toBe('{"of":"starter","usd":0}\n');
     expect(score(...arm, "--for", "linux-x64", "--dry-run").exitCode).not.toBe(0);
     expect(existsSync(join(out, "dataset", task, "model_output"))).toBe(false);
-    expect(readdirSync(join(place, "tmp"))).toStrictEqual([]);
+    const left = readdirSync(join(place, "tmp"), { recursive: true });
+    expect(left.filter((name) => name !== basename(BUILT_COMMAND_SCRATCH_ROOT))).toStrictEqual([]);
   }, 240_000);
 
   it("strips Host-only from pi-solve prompts, stages harness into logs, and honors ANA_SOLVER_WRAP", async () => {

@@ -9,7 +9,7 @@ the seat overview in `AGENTS.md` section 3.
 | Builder | The closed list in `AGENTS.md` section 1, its own notes, and other saved checkpoints (`kept/`) | Any other exam-side data | `src/builder/` |
 | Solver | The public task specification, public rules, active harness, and solve limits | Check programs and hidden values | `src/solver/`, `src/harness/`, `src/tools/` |
 | Verifier | The submitted answer, full task, check program, and verification engines | n/a | `src/kernel/verify.ts`, `src/sandbox/` |
-| Practice Auditor | Operator brief, public contract, the comparison result the Builder sees, released practice inputs, outcomes and traces, its own writable workspace and prior reviews | Examiner and Builder conversations, private checks, held-out work | `src/audit/draft-audit.ts` |
+| Practice Auditor | Operator brief, public contract, released tasks, practice outcomes and traces, the work delivered on released comparison tasks without its outcome, its own workspace and earlier messages. The Builder’s critic also reads the reference and candidate harness. The Examiner’s critic reads the starter’s work only | Examiner and Builder conversations, private checks, the comparison’s result, held-out work | `src/audit/draft-audit.ts` |
 | Rejection Auditor | The full task with hidden values, rules, submitted answer and its files in full, refusing checks, and check program | The harness, solver trace, or Builder state | `src/audit/auditor.ts` |
 | Host | The campaign log | n/a | `src/kernel/`, `tools/` |
 

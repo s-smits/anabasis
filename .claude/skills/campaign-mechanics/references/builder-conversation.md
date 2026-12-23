@@ -15,16 +15,18 @@ examples for practice and, after each comparison, every family of it that the re
 did not solve with full credit.
 The same Builder conversation receives the result and continues across promotions.
 
-**The Practice Auditor revisits fresh practice after candidate comparisons.** The host starts the
-campaign reviewer in the background while the Builder and Examiner continue. Before freezing,
-`compare` waits for outstanding work. One notice covers any advice, completed practice or new
-releases that arrived while it waited. The Builder can revise the harness or call `compare` again.
-The Auditor can inspect passing attempts as well as failures. A later review asks what changed
-since its previous assessment. Pi retains its own conversation and workspace across reviews.
-Antigravity starts with a fresh workspace and the last explicit handover. `send_message` closes the review
-and addresses the Builder at the next tool boundary, the Examiner on its next writing request, or
-both by default. A plain response sends nothing. `referee.practice` records the cost and any
-handover. Interrupted reviews without a handover leave the evidence available for another pass.
+**The Practice Auditor reviews the campaign at two fixed places inside `compare`.** `compare` first
+waits for outstanding work. Before the freeze, one critic advises the Builder and one the Examiner.
+`compare` returns the Builder’s warnings once, in the same notice as practice or releases that
+arrived meanwhile. The next call goes ahead, whether or not the harness changed. The Examiner reads
+its warnings at the top of its next writing request. After the report and the release, the Builder’s
+critic reviews again and its warnings come with the result. This also happens before an ablation
+pause. A review that a pause or a restart prevented runs when the conversation opens again.
+
+Each critic starts a fresh conversation, gets its earlier messages, and can send several within ten
+minutes. Its reader name in `referee.practice` holds the last comparison, the place and the
+recipient, and a review recorded under that name does not run again. A crash, a limit or a spent
+budget ends the review and never the comparison.
 
 **The Examiner conversation rests between requests.** An explicit `finish` records `exam.finished`
 and suspends the conversation even if no task was added. The clock stops until the next request.

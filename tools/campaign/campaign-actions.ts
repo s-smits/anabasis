@@ -12,6 +12,7 @@ import { type Bench, PRACTICE_FAULT, practiceFeedback, traceTool } from "#src/bu
 import {
   comparisonsOf,
   crashedRun,
+  heldOut,
   Refused,
   type ScheduledAction,
   short,
@@ -360,42 +361,20 @@ async function topUpForCompare(
     )
       await examEnded(c, b);
   }
-  for (let pass = 0; pass < 2; pass += 1) {
+  while (c.used + 1 < c.maxMoves) {
     const ch = await probe();
-    if (ch === null || c.used + 1 >= c.maxMoves) return;
-    const ev0 = ch.turn.events;
-    if (ch.named.needsTasks !== true && !pendingSignals(ev0).some(({ kind }) => kind === "tasks")) return;
-    const frontier = poolOf(ev0).frontier;
-    const started = await startBackgroundExaminer(c, b, signal);
-    if (started === null) return;
+    if (ch === null) return;
+    const { events } = ch.turn;
+    if (ch.named.needsTasks !== true && !pendingSignals(events).some(({ kind }) => kind === "tasks")) return;
+    if ((await startBackgroundExaminer(c, b, signal)) === null) return;
     await examEnded(c, b);
-    const { events } = turnOf(c);
-    const ended = eventsOf(events, "exam.finished").findLast(({ index }) => index >= ev0.length)?.event.data
-      .ended;
-    if (ended === undefined || boundedPause(events, c.began)) return;
-    if (!poolOf(events).frontier.some((v) => !frontier.includes(v))) {
-      if (ended === "crashed") continue;
-      if (ended === "killed" || ended === "stopped") return;
-      return releaseStalledCheckpoint(c, b, signal);
-    }
+    const later = turnOf(c).events;
+    const ended = eventsOf(later, "exam.finished").findLast(({ index }) => index >= events.length)?.event
+      .data;
+    if (ended === undefined || ended.ended === "killed" || ended.ended === "stopped") return;
+    if (boundedPause(later, c.began)) return;
+    if (pendingDecision(later) === null && ended.ended !== "crashed" && !heldOut(ended)) return;
   }
-}
-
-function releaseStalledCheckpoint(c: CampaignContext, b: Bench, signal?: AbortSignal) {
-  if (c.failed !== null || signal?.aborted === true) return;
-  const { turn, decided } = actionTurn(c);
-  const { events: ev, plan } = turn;
-  const pending = pendingDecision(ev);
-  const ready = poolOf(ev).frontier.length;
-  const min = poweredFloor(plan.wanted.level, plan.wanted.target);
-  if (decided.move === "end" || !freshIncumbent(ev) || pending === null || ready >= min) return;
-  append(c.log, "build.checkpoint", {
-    session: b.request.id,
-    incumbent: pending.old,
-    harness: null,
-    reason: `stalled partial draw (${plural(ready, "task")} ready, need at least ${String(min)})`,
-  });
-  return `The host could not gather enough newly written tasks for a comparison (${plural(ready, "task")} ready, need at least ${String(min)}); the frozen candidate checkpoint has been released so you can keep editing harness/ and call compare again.`;
 }
 
 async function applyPendingPromotions(c: CampaignContext, b: Bench): Promise<string[]> {

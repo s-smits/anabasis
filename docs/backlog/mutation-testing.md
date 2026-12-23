@@ -45,8 +45,9 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 | A test that hangs twice on a fault and passes without it has caught it | A loop that blocks the program used to stay unread. One hung six suites, each of which ends in seconds on sound code. The limit is ten times a suite's usual time and 30 seconds, so a busy host alone does not reach it twice |
 | A test that costs over an hour of running per fault it caught is left out where a nearer test enters the function (`withoutPassersBy`) | Read from earlier results on every run, so no list to keep. A file where the test caught something keeps it. Ten tests came out, at 1.1 to 13 hours per catch, and they took most of the time on faults nothing catches |
 | A pass keeps a catch while the fault's own line and the test file that caught it are unchanged | An edit elsewhere in the file no longer costs a full round. A change in another function can undo a catch unseen, so ask every fault again before a release |
-| Not planted: numbers from 1000 up, the edge of a comparison with the running clock, settings at the top of a file, the options of a tool's form, the layout of printed JSON | A third of the misses in `src/` stood in such numbers, and no test should pin them |
+| Not planted: numbers from 1000 up, the edge of a comparison with the running clock, settings at the top of a file, the options of a tool's form, the layout of printed JSON, the choice between two sentences | A third of the misses in `src/` stood in such numbers, and no test should pin them |
 | Not planted: `src/meta/darwin.ts` | Only macOS runs it, and its faults may run only in a box, which is Linux |
+| The macOS wall has a file of its own (`src/sandbox/darwin-seatbelt.ts`), which only Macs take | It holds rules and ends or deletes nothing. A box passed over it and called its faults missed |
 | The skill is one page with the loop, and three references | From 26 KB to 6 KB before a reference is opened |
 
 ## What to build next
@@ -55,7 +56,7 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 2. **Say when a miss is older than its tests.** The report names tests that were not tried. It does not yet say that a test which reaches the file changed after the verdict. Until then, rerun old misses with `--only` before reading them.
 3. **Give no verdict where a test was skipped for the system.** A test file that passes with skipped tests counts as a miss when it runs alone. *Do this only if* more owners than `linux-bwrap.ts` need it.
 4. **A script to compare old and new code.** Every simplification was proved by running both versions on recorded and made-up input, with a small script each time. Write one once the same script has been needed on three more owners.
-5. **Shrink the tests.** The suite grew by 2,501 lines in one sweep. Start with the largest test files, and use `reach.ts --reverse` for tests that enter nothing of their own.
+5. **Shrink the older tests.** Shared helpers for files, recorded events and command lines took out about 1,200 lines without losing a check. Next come the largest test files. Use `reach.ts --reverse` for tests that enter nothing of their own.
 6. **Carry catches into a new output file.** The likeliest test is learned from the output file alone, so a fresh one starts without history. Of 13,481 caught core faults, 13,461 fall to the six tests that did best in the same function or file.
 
 ## Rejected
@@ -82,7 +83,6 @@ Take up the rest only when one of these files changes for another reason, and th
 
 - **Decisions:** `kernel/solves.ts`, `sandbox/policy.ts`, `kernel/compare.ts`, `agent/backends/models.ts`, `builder/session.ts`, `builder/tools.ts`.
 - **Texts and reports, simplify only:** `campaign/summary.ts`, `examiner/prompt.ts`, `builder/prompt.ts`, `kernel/reports.ts`, and everything in `tools/wri/`.
-- **macOS rules in `sandbox/policy.ts`** have no pass of their own, since that file runs only in the box, which is Linux.
 - **The repository's own checks:** `tools/loc/source-policy.ts` (34 of 122 missed), `tools/secrets/scan.ts`.
 
 ## Working rules that came out of it
@@ -99,3 +99,4 @@ Take up the rest only when one of these files changes for another reason, and th
 - `> -> >=` between the places of two different events in a log changes nothing, since no two events share a place. Look for `findLastIndex` first, which needs no made-up number for "none".
 - Where two branches differ only in the sentence they log, put the differing fact into one sentence.
 - A test may not leave files in the main checkout.
+- In a box a test's own process number is small. Give made-up processes numbers no real one can have, such as `101.5`.

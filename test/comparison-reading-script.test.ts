@@ -153,11 +153,7 @@ describe("what the next comparison would score", () => {
     const sign = runSync([
       capturedExecPath,
       sizeScript,
-      "--level",
-      "0.05",
-      "--test",
-      "sign",
-      "--scores",
+      ..."--level 0.05 --test sign --scores".split(" "),
       scoresArg,
     ]);
     const defaultLevel = runSync([capturedExecPath, sizeScript, "--scores", scoresArg]);

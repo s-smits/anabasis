@@ -295,11 +295,8 @@ describe.concurrent("Claude SDK 0.3.332 launch surface", () => {
         ]).toEqual([expModel, expEffort, expTools, "bypassPermissions"]);
         expect(flag(launch, "--thinking-display")).toBe(reasoning === undefined ? undefined : "summarized");
         for (const arg of [
-          "--allow-dangerously-skip-permissions",
-          "--strict-mcp-config",
-          "--include-partial-messages",
-          "--setting-sources=",
-          "--no-session-persistence",
+          ..."--allow-dangerously-skip-permissions --strict-mcp-config --include-partial-messages".split(" "),
+          ..."--setting-sources= --no-session-persistence".split(" "),
         ]) {
           expect(launch.argv).toContain(arg);
         }

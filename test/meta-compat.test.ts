@@ -288,13 +288,7 @@ describe("runCaptured", () => {
   });
 
   it("runs as many at once as asked, at least one, and starts none after a failure", async () => {
-    for (const [width, most] of [
-      [2, 2],
-      [1, 1],
-      [0, 1],
-      [-3, 1],
-      [Number.NaN, 1],
-    ] as const) {
+    for (const width of [2, 1, 0, -3, Number.NaN]) {
       let [now, peak] = [0, 0];
       const doubled = await pooled([1, 2, 3, 4], width, async (item) => {
         peak = Math.max(peak, ++now);
@@ -302,7 +296,7 @@ describe("runCaptured", () => {
         now -= 1;
         return item * 2;
       });
-      expect([width, peak, doubled]).toEqual([width, most, [2, 4, 6, 8]]);
+      expect([width, peak, doubled]).toEqual([width, width === 2 ? 2 : 1, [2, 4, 6, 8]]);
     }
     const started: number[] = [];
     const failing = pooled([1, 2, 3], 1, (item) => {

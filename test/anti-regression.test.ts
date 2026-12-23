@@ -941,11 +941,7 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
     const baseCli = [
       "--runs",
       dir,
-      "--since",
-      "2026-12-01",
-      "--log",
-      "buffer-claude-clean",
-      "--log",
+      ..."--since 2026-12-01 --log buffer-claude-clean --log".split(" "),
       join(symlinkToCleanDir, "log.jsonl"),
     ];
     const ran = runSnap([

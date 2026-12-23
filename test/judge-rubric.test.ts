@@ -18,6 +18,7 @@ import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import {
   decidedBy,
   differenceOf,
+  hasMaterialRegression,
   informative,
   isReferenceSaturated,
   JUDGE_STEP,
@@ -54,12 +55,12 @@ describe("the unified rubric", () => {
       objectiveLine(unit([code("a"), judge("j", criterion)])),
     );
     expect(new Set(lines).size).toBe(1);
-    expect(lines[0]).toContain("j (judged by a model on code ties)");
+    expect(lines[0]).toContain("j (judged by a model where code does not decide)");
     const pure = unit([judge("j")]);
-    expect(objectiveLine(pure)).not.toMatch(/weight|code ties/iu);
+    expect(objectiveLine(pure)).not.toMatch(/weight|where code/iu);
     expect(objectiveLine(pure, "exam")).toContain(`j (judged by a model: ${LINE})`);
     expect(objectiveLine(unit([code("a"), judge("j")]), "exam")).toContain(
-      `j (judged by a model on code ties: ${LINE})`,
+      `j (judged by a model where code does not decide: ${LINE})`,
     );
   });
 
@@ -290,7 +291,7 @@ describe("referee.pair extract telemetry", () => {
     expect(Number.isFinite(pair?.judge)).toBe(true);
   });
 
-  it("scores hierarchical code-then-judge with exact antisymmetry: code wins never overridden, judge breaks code ties only", () => {
+  it("scores hierarchical code-then-judge with exact antisymmetry: code decides only when every pair agrees, otherwise the judge does", () => {
     const weights = { code: 1, judge: 1, step: TIE_BREAK_STEP, tieBreak: true as const };
     expect(judgeIn({ judge: { weights } })).toEqual(weights);
     const measures = [0.5, 0.95, 0.955];
@@ -327,16 +328,37 @@ describe("referee.pair extract telemetry", () => {
         expect(informative(forward, "old", new Set(["t-1"]))).toBe(true);
       }
     }
-    const multiCodeWin: Paired = {
-      task: "t-multi-code",
+    const codeSplit = (
+      old: number[],
+      fresh: number[],
+      cast = [{ fresh: 0, old: 0, judge: 1, holistic: 1 }],
+    ): Paired => ({
+      task: "t-code-split",
       old: [true, true],
       fresh: [true, true],
-      objective: { direction: "higher", scale: "unit", old: [0.5, 0.52], fresh: [0.5, 0.5] },
-      judged: { weights, votes: [{ fresh: 0, old: 0, judge: 1, holistic: 1 }] },
-    };
-    expect(needsTieBreak(multiCodeWin)).toBe(false);
-    expect(pointsOf(multiCodeWin).objective).toBeCloseTo(-10, 9);
-    expect(decidedBy(multiCodeWin)).toBe("code");
+      objective: { direction: "higher", scale: "unit", old, fresh },
+      judged: { weights, votes: cast },
+    });
+    const everyPairBehind = codeSplit([0.54, 0.52], [0.5, 0.5]);
+    expect(needsTieBreak(everyPairBehind)).toBe(false);
+    expect(pointsOf(everyPairBehind).objective).toBeCloseTo(-30, 9);
+    expect(decidedBy(everyPairBehind)).toBe("code");
+    for (const [old, fresh, points] of [
+      [[0.5, 0.52], [0.5, 0.5], -10],
+      [[0.5, 0.9], [0.7, 0.7], 0],
+      [[0.2, 0.9], [0.8, 0.8], 250],
+    ] as const) {
+      const undecided = codeSplit([...old], [...fresh]);
+      expect(needsTieBreak(undecided)).toBe(true);
+      expect(pointsOf(undecided).objective).toBeCloseTo(TIE_BREAK_STEP * 1000, 9);
+      expect(decidedBy(undecided)).toBe("judge");
+      expect(pointsOf(codeSplit([...old], [...fresh], [])).objective).toBeCloseTo(points, 9);
+    }
+
+    const clearLosses = [everyPairBehind, everyPairBehind];
+    expect(hasMaterialRegression(clearLosses)).toBe(true);
+    expect(hasMaterialRegression([...clearLosses, codeSplit([0.5, 0.5], [0.4, 0.8])])).toBe(true);
+    expect(hasMaterialRegression([...clearLosses, codeSplit([0.5, 0.5], [0.7, 0.8])])).toBe(false);
 
     const multiCodeTie: Paired = {
       task: "t-multi-tie",
@@ -424,9 +446,9 @@ describe("referee.pair extract telemetry", () => {
     const cancelRows: readonly [readonly [number, number], boolean, number][] = [
       [[0.5, 0.5], true, 50],
       [[0.5001, 0.5001], true, 50],
-      [[0.501, 0.501], false, 1],
-      [[0.502, 0.502], false, 2],
-      [[0.503, 0.503], false, 3],
+      [[0.503, 0.503], true, 50],
+      [[0.69, 0.69], true, 50],
+      [[0.8, 0.8], false, 300],
     ];
     for (const [freshScores, eligible, expectedDiff] of cancelRows) {
       const cancelPair: Paired = {

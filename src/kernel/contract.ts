@@ -106,7 +106,7 @@ export function objectiveLine(objective: Objective, reader: "exam" | "build" = "
   const listed = items
     .map((item) =>
       item.kind === "judge"
-        ? `${item.id} (judged by a model${hasCode ? " on code ties" : ""}${reader === "exam" ? `: ${item.criterion}` : ""})`
+        ? `${item.id} (judged by a model${hasCode ? " where code does not decide" : ""}${reader === "exam" ? `: ${item.criterion}` : ""})`
         : `${item.id} (${String(item.weight)})`,
     )
     .join(", ");

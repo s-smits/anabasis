@@ -661,7 +661,10 @@ export function settleReading(
   const passEntries = Object.fromEntries(passes);
   const preview = wrongAsFailed(before, labels, passEntries);
   if (report.scored !== null) {
-    const missing = judgingLeft(preview.events, effective, preview.labels);
+    const unasked = new Set(judgingLeft(before, effective).map(({ first, second }) => `${first}:${second}`));
+    const missing = judgingLeft(preview.events, effective, preview.labels).filter(
+      ({ first, second }) => !unasked.has(`${first}:${second}`),
+    );
     if (missing.length > 0) {
       throw new Error(
         `comparison ${id} cannot settle: relabelling leaves ${plural(missing.length, "unjudged pair")}`,

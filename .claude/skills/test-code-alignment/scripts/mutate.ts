@@ -21,7 +21,14 @@ import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { boxOnly, inBox } from "./box.ts";
 import { collectMutantTasks, mutantIds } from "./faults.ts";
-import { isCompleteResult, type LocalBatchOutcome, mutantsAtOnce, runFleetMutants } from "./fleet.ts";
+import {
+  type Entered,
+  type FleetJob,
+  isCompleteResult,
+  type LocalBatchOutcome,
+  mutantsAtOnce,
+  runFleetMutants,
+} from "./fleet.ts";
 import { report } from "./report.ts";
 import {
   type BaselineStore,
@@ -50,10 +57,7 @@ import {
   type Yields,
 } from "./shared.ts";
 
-export interface Job {
-  readonly file: string;
-  readonly out: string;
-  readonly suites: Readonly<Record<string, readonly string[]>>;
+export interface Job extends FleetJob {
   readonly ids?: ReadonlySet<string>;
 }
 interface Settings {
@@ -123,12 +127,7 @@ async function runBaselineGroup(
     const { said } = await runBunTest(
       clone,
       group,
-      {
-        maxConcurrency: ctx.maxConcurrency,
-        seconds: settings.seconds,
-        deadline: settings.deadline,
-        signal: settings.signal,
-      },
+      { ...settings, maxConcurrency: ctx.maxConcurrency },
       covDir,
     );
     if (said === false) {
@@ -184,12 +183,12 @@ async function baselineWave(
     } else fresh.push(entry);
   }
   if (fresh.length > 0) {
-    const nonSpawners = fresh.filter(([name]) => !ctx.spawners.has(name));
-    const spawners = fresh.filter(([name]) => ctx.spawners.has(name));
     const work = (async () => {
       try {
-        await runBaselineGroup(ctx, clone, nonSpawners, true, settings);
-        await runBaselineGroup(ctx, clone, spawners, false, settings);
+        for (const withCov of [true, false]) {
+          const group = fresh.filter(([name]) => ctx.spawners.has(name) !== withCov);
+          await runBaselineGroup(ctx, clone, group, withCov, settings);
+        }
       } finally {
         for (const [name] of fresh) ctx.inflight.delete(name);
       }
@@ -209,14 +208,11 @@ async function ensureBaselines(
     ([name]) => !ctx.baselines.times.has(name) && !ctx.baselines.failed.has(name),
   );
   if (missing.length === 0) return;
-  let cursor = 0;
+  const queue = missing.values();
   const settled = await Promise.allSettled(
     ctx.clones.map(async (clone) => {
-      for (;;) {
+      for (const entry of queue) {
         if (stopped(settings)) return;
-        const entry = missing[cursor];
-        cursor += 1;
-        if (entry === undefined) return;
         await baselineWave(ctx, clone, [entry], settings);
       }
     }),
@@ -383,7 +379,10 @@ async function runMutantOnClone(req: {
   readonly original: string;
   readonly settings: Settings;
 }): Promise<{ readonly killed: Record<string, boolean | null>; readonly hitDeadline: boolean }> {
-  const { clone, ctx, job, norm, mutant, original, settings } = req;
+  const { clone, ctx, norm, mutant, original, settings } = req;
+  const who = req.job.entered?.[mutant.fn];
+  const allEntries = Object.entries(req.job.suites).filter(([name]) => who?.includes(name) !== false);
+  const job = { ...req.job, suites: Object.fromEntries(allEntries) };
   const targetPath = join(clone, norm);
   const realClone = realpathSync(clone);
   const inClone = () => existsSync(targetPath) && containsPath(realpathSync(targetPath), realClone);
@@ -392,8 +391,9 @@ async function runMutantOnClone(req: {
     writeFileSync(targetPath, content);
   };
   const mutated = original.slice(0, mutant.start) + mutant.text + original.slice(mutant.end);
-  const allEntries = Object.entries(job.suites);
-  const killed: Record<string, boolean | null> = Object.fromEntries(allEntries.map(([name]) => [name, null]));
+  const killed: Record<string, boolean | null> = Object.fromEntries(
+    Object.keys(req.job.suites).map((name) => [name, name in job.suites ? null : false]),
+  );
   const tested = new Set<string>();
   const passesUnmutated = async (entry: readonly [string, readonly string[]]) => {
     if (!ctx.baselines.times.has(entry[0])) {
@@ -646,7 +646,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
 
 const USAGE = [
   "usage: mutate.ts list <worktree> <file>... [--ids] [--diff <base>]",
-  "       mutate.ts run <worktree> <file>... --out <jsonl> --suites <auto|quick|test.ts,...|json> [--diff <base>] [--fleet] [--exclude <host>]... [--jobs N] [--local N] [--only <ids>] [--stop-at-kill] [--timeout s] [--until <time>] [--clones <prefix>]",
+  "       mutate.ts run <worktree> <file>... --out <jsonl> --suites <auto|quick|test.ts,...|json> [--diff <base>] [--fleet] [--exclude <host>]... [--jobs N] [--local N] [--only <ids>] [--entered <json>] [--stop-at-kill] [--timeout s] [--until <time>] [--clones <prefix>]",
   "       mutate.ts report <jsonl>... [--old <suite>] [--before <jsonl>] [--survivors | --clusters]",
 ].join("\n");
 
@@ -658,6 +658,29 @@ function selectionOf(root: string, source: string): (file: string) => Job["suite
     ? suitesOf(paths.map((path) => safeNorm(root, path, realpathSync(root))))
     : parseJsonAs<Job["suites"]>(readFileSync(source, "utf8"));
   return () => suites;
+}
+
+function askedJobs(
+  args: CommandArgs,
+  root: string,
+  files: readonly string[],
+  out: string,
+  changedIds: ((file: string) => ReadonlySet<string>) | null,
+): Job[] {
+  const suitesFor = selectionOf(root, args.required("suites"));
+  const [only, map] = [args.value("only"), args.value("entered")];
+  const entered = map === null ? {} : parseJsonAs<Record<string, Entered>>(readFileSync(map, "utf8"));
+  if (only !== null && !existsSync(only)) return args.die(`--only file does not exist: ${only}`);
+  const ids = only === null ? undefined : new Set(linesOf(only).map((id) => id.replace(/^(?:\.\/)+/u, "")));
+  return files.flatMap((file) => {
+    const selected = changedIds === null ? ids : changedIds(file);
+    if (selected?.size === 0) return [];
+    const suites = suitesFor(file);
+    if (Object.keys(suites).length === 0) return args.die(`no suites for ${file}`);
+    return [
+      { file, out, suites, ...keyIfDefined("entered", entered[file]), ...keyIfDefined("ids", selected) },
+    ];
+  });
 }
 
 async function runCli(args: CommandArgs): Promise<number | undefined> {
@@ -722,23 +745,13 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
       file: safeNorm(first, j.file, real),
       out: "",
       suites: j.suites,
+      ...keyIfDefined("entered", j.entered),
       ...keysIf(j.ids !== undefined, () => ({ ids: new Set(j.ids) })),
     }));
   } else {
     const out = args.required("out");
-    const source = args.required("suites");
-    const suitesFor = selectionOf(first, source);
-    const only = args.value("only");
-    if (only !== null && !existsSync(only)) return args.die(`--only file does not exist: ${only}`);
-    const ids = only === null ? undefined : new Set(linesOf(only).map((id) => id.replace(/^(?:\.\/)+/u, "")));
     clonesPrefix = args.value("clones") ?? out;
-    runJobs = files.flatMap((file) => {
-      const selected = changed === null ? ids : selection(file);
-      if (selected?.size === 0) return [];
-      const named = suitesFor(file);
-      if (Object.keys(named).length === 0) return args.die(`no suites for ${file}`);
-      return [{ file, out, suites: named, ...keyIfDefined("ids", selected) }];
-    });
+    runJobs = askedJobs(args, first, files, out, changed === null ? null : selection);
   }
   let ran: Awaited<ReturnType<typeof runMutants>>;
   try {
@@ -788,6 +801,7 @@ if (import.meta.main) {
         jobs: "int",
         local: "int",
         only: "text",
+        entered: "text",
         "stop-at-kill": "flag",
         timeout: "int",
         until: "time",

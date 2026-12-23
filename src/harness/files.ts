@@ -15,7 +15,7 @@ import {
   realpathSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
+import { asArray, asRecord, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "../meta/path.ts";
 import { hashJsonValue } from "../meta/digest.ts";
 import { addToSet, hasWholeToken, nonblankLines, plural, shortList } from "../meta/text.ts";
@@ -90,7 +90,7 @@ export const isBinPath = (rel: string): boolean => BIN_DIRS.some((dir) => rel.st
 export const isLibraryPath = (rel: string): boolean =>
   rel.includes("/") && !NAMED_DIRS.some((dir) => rel.startsWith(dir));
 
-const isShellSource = (path: string, text: string, executable: boolean): boolean =>
+const isShellSource = (path: string, text: string, executable = false): boolean =>
   path.endsWith(".sh") ||
   SHELL_SHEBANG_RE.test(text) ||
   (executable && (isBinPath(path) || path === "hooks/before_submit") && !text.startsWith("#!"));
@@ -233,7 +233,7 @@ export function readHarnessFiles(
   ruleIds: readonly string[],
 ) {
   const { root, paths } = ownFiles(stateDir);
-  const written: { readonly path: string; readonly text: string; readonly executable: boolean }[] = [];
+  const written: { readonly path: string; readonly text: string; readonly executable?: boolean }[] = [];
   let lines = 0;
   for (const path of paths) {
     const file = join(root, path);
@@ -244,12 +244,9 @@ export function readHarnessFiles(
     written.push({ path, text, executable: (stat.mode & 0o111) !== 0 });
   }
   const guideFile = agentPath(stateDir, GUIDE_PATH);
-  const guide = guideFile === null ? null : readFileSync(guideFile, "utf8");
-  if (guide !== null) written.push({ path: "guide", text: guide, executable: false });
-  const tools = asRecord(toolSpec(stateDir))?.tools;
-  if (Array.isArray(tools) && tools.length > 0)
-    written.push({ path: "tools", text: capturedJsonStringify(tools), executable: false });
-  const rawGuide = guide ?? "";
+  const rawGuide = guideFile === null ? "" : readFileSync(guideFile, "utf8");
+  const tools = asArray(asRecord(toolSpec(stateDir))?.tools);
+  written.push({ path: "guide", text: rawGuide }, { path: "tools", text: capturedJsonStringify(tools) });
   const size = existsSync(stateDir) ? { guide: nonblankLines(rawGuide), files: paths.length, lines } : null;
   const examKeys = [...new Set(answerKeys)];
   const specificKeys = examKeys.filter((k) => !GENERIC_KEY_RE.test(k));
@@ -259,7 +256,9 @@ export function readHarnessFiles(
     const hostOnly = path.startsWith(`${TOOL_HOST_DIR}/`);
     hostPaths += (text.match(HOST_PATH_RE) ?? []).length;
     hostShebangs += Number(HOST_SHEBANG_RE.test(text));
-    plainBins += Number((isBinPath(path) || hostOnly || path === "hooks/before_submit") && !executable);
+    plainBins += Number(
+      (isBinPath(path) || hostOnly || path === "hooks/before_submit") && executable !== true,
+    );
     if (hostOnly) continue;
     const codeFile = isBinPath(path) || isLibraryPath(path);
     if (path !== "guide" && text.search(CAMPAIGN_FILE_RE) >= 0) campaignRefFiles.push(path);

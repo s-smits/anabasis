@@ -358,14 +358,12 @@ export function callText(calls: readonly Call[], number: number): string {
 }
 
 export function unfinished(events: readonly LogEvent[], upTo = events.length, minStart = 0): Unfinished[] {
-  const last = Math.min(upTo, events.length - 1);
-  if (last < minStart) return [];
-  let from = last + 1;
+  let from = upTo;
   const active = TRACE_ROLES.flatMap((of) => {
     const id = SESSION_ID_FIELD[of];
     const ended = new Set<JsonValue | undefined>(
       eventsOf(events, ROLE_ENDS[of]).flatMap(({ index, event }) =>
-        index < minStart || index > last
+        index < minStart || index > upTo
           ? []
           : of === "referee"
             ? [event.data[id], ...readerIds(event.data)]
@@ -373,17 +371,14 @@ export function unfinished(events: readonly LogEvent[], upTo = events.length, mi
       ),
     );
     const first = eventsOf(events, startsOf(of)).find(
-      ({ index, event }) => index >= minStart && index <= last && !ended.has(event.data[id]),
+      ({ index, event }) => index >= minStart && index <= upTo && !ended.has(event.data[id]),
     );
     if (first === undefined) return [];
     from = Math.min(from, first.index);
     return [{ of, id, ended, open: new Map<JsonValue | undefined, Unfinished>() }];
   });
   if (active.length === 0) return [];
-  for (let index = from; index <= last; index += 1) {
-    const event = events[index];
-    if (event === undefined) continue;
-    const { at, kind, data } = event;
+  for (const { at, kind, data } of events.slice(from, upTo + 1)) {
     const info = TRACE_KINDS.get(kind);
     for (const { of, id, ended, open } of active) {
       const which = data[id];

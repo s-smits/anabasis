@@ -276,5 +276,16 @@ describe("deduped examiner-home snapshots", () => {
     });
     expect(() => wrapped.prepareArguments?.({ text: { from_file: "raw.bin" } })).toThrow("not valid UTF-8");
     expect(wrapped.prepareArguments?.({ base64: { from_file: "raw.bin" } })).toEqual({ base64: "//4A" });
+    for (const [at, next] of [
+      { from_file: "1.json" },
+      { from_file: "2.json" },
+      { from_file: "3.json" },
+      {},
+    ].entries())
+      writeFileSync(join(binHome, `${String(at)}.json`), JSON.stringify(next));
+    const nested = (name: string) => wrapped.prepareArguments?.(JSON.parse(`{ "from_file": "${name}" }`));
+    expect(nested("0.json")).toEqual({});
+    writeFileSync(join(binHome, "over.json"), '{ "from_file": "0.json" }');
+    expect(() => nested("over.json")).toThrow("names 3.json from a file 4 files deep");
   });
 });

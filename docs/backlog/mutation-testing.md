@@ -50,7 +50,8 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 
 - **Investigation tools:** `tasks.ts` (`nearnessRows`, `feedbackRows`, `handoverRows`, `duplicateRows`), `climb.ts` (`transferRows`, `solveEconomyOf`, `epochSpendLines`), then `drafted.ts`, `pairs.ts`, `regressions.ts`, `promotion.ts`, `folds.ts`, `signals.ts`, `findings.ts`, `names.ts`, `backtrack.ts`.
 - **Campaign page:** `campaign-data.ts`, and small display cases in `server/move.ts`. `route.ts` runs in a browser. `bun run ui:gate` opens a pane and goes back there, and does not check what the page remembers. The status 500 of a failed read has no test.
-- **Core:** `src/builder/store.ts`, `src/kernel/meter.ts`, `src/kernel/compare.ts`, `src/builder/prompt.ts`, the rest of `src/audit/judge.ts`.
+- **Core files without any stored result:** 27 of the 71 files in `src/`, because a pass reads only changed lines. Among them `kernel/log.ts`, `sandbox/policy.ts`, `sandbox/isolation.ts`, `harness/{files,setup,starter}.ts`, `tools/{answer,env}.ts`, `agent/session.ts`, `agent/backends/{claude,antigravity}.ts`, `examiner/shell.ts` and most of `src/meta/`. Read these first.
+- **Core files measured before:** the other 44. Of 14,919 stored results on core code, 4,392 still fit a fault of today. The code under the rest has changed. Rerun old misses before reading them: of 50 in `src/kernel/` and `src/harness/`, 33 are caught today.
 - **The repository's own checks:** `tools/loc/source-policy.ts` (34 of 122 missed), `tools/secrets/scan.ts`.
 - **The Examiner's session:** `src/examiner/session.ts` (11 of 40 missed).
 - **Only in the box, as their faults can end other programs:** `src/audit/auditor.ts`, `src/audit/probe.ts`, `tools/campaign/harness-builder.ts`, `tools/campaign/campaign-actions.ts`.

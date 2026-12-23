@@ -209,13 +209,13 @@ function itemSensitivityNotes(
   hasPairs: boolean,
   acceptScores: readonly number[],
 ): string[] {
-  const span = seen.length < 2 ? -1 : objectiveScoreDelta(UNIT_HIGHER, Math.max(...seen), Math.min(...seen));
+  const span = objectiveScoreDelta(UNIT_HIGHER, Math.max(...seen), Math.min(...seen));
   const [pairSpan, maxDrop] = [Math.max(...drops.map(Math.abs)), Math.max(...drops)];
   const flatDetail = hasPairs
     ? pairSpan >= 0 && pairSpan < TIE_TOLERANCE
       ? `(max ${String(pairSpan)}) across ${plural(drops.length, "paired control")}`
       : null
-    : span >= 0 && span < TIE_TOLERANCE
+    : seen.length >= 2 && span < TIE_TOLERANCE
       ? `(near ${String(Math.min(...seen))}) across ${String(seen.length)} probes`
       : null;
   const binaryOnly =

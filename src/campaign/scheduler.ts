@@ -363,24 +363,14 @@ function tasks(state: CampaignState): Move | ScheduledAction | null {
   }
   if (taskSets(events).held.length + supply.released === 0)
     return examine(state, "tasks", "no evaluation tasks exist yet");
+  const spare = state.fresh && all.length === 0 && (plan.practice ?? 0) > 0 && supply.held > 0;
   if (
-    state.fresh &&
-    supply.released === 0 &&
-    (plan.practice ?? 0) > 0 &&
-    all.length === 0 &&
-    !eventsOf(events, "exam.finished").some(({ event }) => !sessionInterrupted(event))
+    spare ||
+    (supply.released === 0 &&
+      supply.held >= 2 &&
+      practiceDue(events, plan.practice, plan.wanted.level, plan.wanted.target) !== null)
   ) {
-    return { move: "examine", code: "practice", why: "Examiner chooses the first practice families" };
-  }
-  if (
-    supply.released === 0 &&
-    supply.held >= 2 &&
-    practiceDue(events, plan.practice, plan.wanted.level, plan.wanted.target) !== null
-  ) {
-    return {
-      move: "prepare",
-      why: "no practice tasks have been released yet: releasing initial practice tasks",
-    };
+    return { move: "prepare", why: "initial practice tasks are still held: releasing them" };
   }
   const asked = requestedTasks(state);
   if (asked !== null) return asked;

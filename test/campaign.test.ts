@@ -297,6 +297,39 @@ describe("a campaign", () => {
     expect(taskSets(read(log)).held).toEqual(["v3"]);
   });
 
+  it("releases every task no comparison can count, and none that a frozen pair waits for", async () => {
+    const campaign = await openCampaign(ARGS);
+    const pair = { harness: "new", incumbent: "ref" };
+    const reported = { session: "g", reading: "no-step", old: "ref", fresh: "new" };
+    const steps = [
+      ["opening examples", 3, [], ["a", "b", "c"]],
+      ["practice switched off", 0, [], []],
+      ["a frozen pair", 3, [["build.checkpoint", pair]], []],
+      [
+        "a reported pair",
+        3,
+        [
+          ["build.checkpoint", pair],
+          ["comparison.reported", reported],
+        ],
+        ["a", "b", "c"],
+      ],
+      ["an unfinished draw", 3, [["comparison.started", { ...reported, tasks: ["a"] }]], []],
+    ] as const;
+    for (const [name, practice, after, released] of steps) {
+      const log = join(root, `never-counts-${name.replaceAll(" ", "-")}.jsonl`);
+      append(log, "campaign.opened", { freshIncumbent: true, starter: "ref" });
+      for (const version of ["a", "b", "c"]) {
+        const task = { taskId: version, family: `family ${version}`, publicInput: {}, hidden: null };
+        append(log, "task.proposed", { version, taskId: version, session: "x-1", task });
+        append(log, "task.gate", { version, gate: 1, outcome: "passed" });
+      }
+      for (const [kind, data] of after) append(log, kind, data);
+      await runPrepare({ campaign: { ...campaign, log, tasks: [] }, practice, level: 0.02 });
+      expect([name, taskSets(read(log)).released]).toEqual([name, [...released]]);
+    }
+  });
+
   it("takes a person's label of a held-out task as infeasible, and refuses it", async () => {
     const campaign = await openCampaign(ARGS);
     await prepare();

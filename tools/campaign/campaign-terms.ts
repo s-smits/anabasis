@@ -280,7 +280,7 @@ const FLAG_SPECS = {
   level: `one-sided p-value cutoff for a step (default ${COMPARISON_OPTIONS.level.default}, lower is stricter)`,
   minutes: "a Builder conversation's deadline in minutes of its own time (1440)",
   turns: "a Builder conversation's session turn limit (300)",
-  practice: "initial practice guidance for the Examiner (whole families)",
+  practice: "initial practice tasks, in whole families; 0 releases none",
   admit:
     "author-computed checks admitted by name under --hitl (judged items use tools/eval/accept.ts --admit-judge)",
   promotions: "the promotions after which the campaign ends on the operator's word; none to lift it (none)",

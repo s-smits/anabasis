@@ -45,7 +45,7 @@ With four held-out tasks, two solves per side, `--level 0.10` and no difference 
 | A Builder edit that does not land | `no-change` | The harness froze to its parent's digest |
 | `--held none:pass --starter pass --supply 40` | Repeated promotions | Each `step` promotes without `--hitl` |
 
-`valid` counts tasks with no, one and two valid solves. At the default level of 0.05 a step needs at least five tasks with a difference, all of them won (`minUnanimousTasks`). From 12 tasks, a comparison first solves 10 and may stop early on a clear loss (`SCREEN_TASKS`, `SCREEN_MIN_TASKS` in `src/kernel/compare.ts`).
+`valid` counts tasks with no, one and two valid solves. At the default level of 0.15 a step needs at least three tasks with a difference, all of them won (`minUnanimousTasks`). From 12 tasks, a comparison first solves 10 and may stop early on a clear loss (`SCREEN_TASKS`, `SCREEN_MIN_TASKS` in `src/kernel/compare.ts`).
 
 ## Afterwards
 

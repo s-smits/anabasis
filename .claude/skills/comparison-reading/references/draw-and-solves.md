@@ -19,7 +19,7 @@ proposed after that checkpoint in log order. Exclude closed practice families an
 review. Checkpoint order establishes when a proposal entered the system. It cannot establish when
 the Examiner first conceived it or independence from earlier families.
 
-Both arms run afresh. One completed test decides promotion. The default one-sided level is 0.05.
+Both arms run afresh. One completed test decides promotion. The default one-sided level is 0.15.
 A loss screen (`SCREEN_TASKS`, `isScreenLosing`) can end the comparison as `no-step` after its first
 10 tasks when the candidate is already losing. It cannot promote. Retained tasks stay available for
 review, practice release and private removal. Older openings and static packs use the epoch draw

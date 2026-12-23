@@ -187,7 +187,7 @@ describe("the campaign's executing Bun and opening guards", () => {
     expect(read(reviewerLog)).toEqual([]);
     expect(opened(reviewerLog, termFlags(), "scripted")).toMatchObject({
       seats: { reviewer: null },
-      terms: { level: "0.05" },
+      terms: { level: "0.15" },
     });
     expect(() => opened(reviewerLog, termFlags(), "paid")).toThrow("--reviewer");
     const model = "claude/claude-opus-5-5";
@@ -264,10 +264,10 @@ describe("the campaign's executing Bun and opening guards", () => {
     Bun.env.CLAUDE_CODE_OAUTH_TOKEN = "a-login";
     delete Bun.env.OPENROUTER_API_KEY;
     try {
-      await expect(harnessBuilder([...paid, "--target", "5", "--dry-run"])).rejects.toThrow(
-        "name a --target of at least 7",
+      await expect(harnessBuilder([...paid, "--target", "4", "--dry-run"])).rejects.toThrow(
+        "name a --target of at least 5",
       );
-      expect(await harnessBuilder([...paid, "--target", "7", "--dry-run"])).toMatchObject({ move: "accept" });
+      expect(await harnessBuilder([...paid, "--target", "5", "--dry-run"])).toMatchObject({ move: "accept" });
       await expect(
         harnessBuilder([
           ...paid,
@@ -420,7 +420,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     );
     expect(of(name, MOVED).filter(({ load }) => load !== undefined)).toEqual([]);
     for (const made of of(name, MOVED).filter(({ move }) => move === "compare")) {
-      expect(made).toMatchObject({ level: 0.05 });
+      expect(made).toMatchObject({ level: 0.15 });
     }
     const [first] = of(name, "comparison.reported");
     expect(first).toMatchObject({

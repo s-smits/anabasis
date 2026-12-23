@@ -19,7 +19,6 @@ import { FULL_CREDIT, systemPrompt } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults, departure, frozenChecker } from "../src/kernel/acceptance.ts";
-import { ANSWER_FILE } from "../src/kernel/answer-files.ts";
 import { TIE_TOLERANCE } from "../src/kernel/compare.ts";
 import { codeObjective, objectiveLine, publicObjective } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
@@ -58,11 +57,14 @@ import { runAccept } from "../tools/eval/accept.ts";
 import { draftCommand, runDraft } from "../tools/eval/draft.ts";
 import {
   call,
+  control,
   draftArgs,
   drafted,
   finish,
+  HANDED,
   invoke,
   NOTE,
+  pythonCheck,
   seat,
   SOUND,
   sweep,
@@ -73,7 +75,6 @@ import { present } from "./helpers/matchers.ts";
 import { scriptedModel } from "./helpers/fixture-pack.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 
-const FORMAT = { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] };
 const OBJECTIVE = { quantity: "mass in kg", direction: "lower" } as const;
 const SOLVER = "claude/claude-opus-5-5";
 const REVIEWER = { model: SOLVER, effort: "low" } as const;
@@ -86,12 +87,12 @@ const withTools = (tools: readonly string[]): Draft => ({
   ...SOUND,
   checks: SOUND.checks.map((check) => ({ ...check, tools })),
 });
+const NUMERIC = 'given.isdigit() and int(given) == public["base"] * 6';
 const MEASURED: Draft = {
   ...SOUND,
   objective: OBJECTIVE,
-  evaluator:
-    'export const checks = { "check-product": (req) => Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };\nexport const objective = (req) => req.artifact.answer.length;\n',
-  baseline: [2, 3, 4].map((base, task) => ({ task, answer: { answer: `000${String(base * 6)}` } })),
+  evaluator: pythonCheck(NUMERIC, "def objective(request, runtime):\n    return len(_given(request))\n"),
+  baseline: [2, 3, 4].map((base, task) => ({ task, ...control(`000${String(base * 6)}`) })),
 };
 const RUBRIC_OBJECTIVE = {
   quantity: "weighted domain score",
@@ -103,13 +104,20 @@ const RUBRIC_OBJECTIVE = {
     { id: "constant-item", weight: 1 },
   ],
 };
+const scoring = (wrong: number, stageTwo: number, constant: number) =>
+  pythonCheck(
+    NUMERIC,
+    `def score(item_id, request, runtime):
+    right = _given(request) == str(request["hidden"]["expected"])
+    return {"accuracy": 1 if right else ${String(wrong)}, "stage-two": ${String(stageTwo)} if right else 0, "constant-item": ${String(constant)}}[item_id]
+`,
+  );
 const RUBRIC_DRAFT: Draft = {
   ...SOUND,
   objective: RUBRIC_OBJECTIVE,
   tasks: SOUND.tasks.map((t, i) => ({ ...t, hidden: { expected: (i + 2) * 6 } })),
-  evaluator:
-    'export const checks = { "check-product": (req) => Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };\nexport const scores = { accuracy: (req) => (req.artifact.answer === String(req.hidden.expected) ? 1 : 0.45), "stage-two": (req) => (req.artifact.answer === String(req.hidden.expected) ? 1 : 0), "constant-item": () => 1 };\n',
-  baseline: [2, 3, 4].map((base, task) => ({ task, answer: { answer: `0${String(base * 6)}` } })),
+  evaluator: scoring(0.45, 1, 1),
+  baseline: [2, 3, 4].map((base, task) => ({ task, ...control(`0${String(base * 6)}`) })),
 };
 const PROMPTED: Parameters<typeof nextAction>[1] = {
   patience: 3,
@@ -122,6 +130,9 @@ const PROMPTED: Parameters<typeof nextAction>[1] = {
   promotions: null,
 };
 
+const PAIR = `f'{public["base"]} {given}\\n'`;
+const engineRun = (tool: string, stdin: string, args = "[]") =>
+  `runtime.tools.run({"toolId": "${tool}", "args": ${args}, "stdin": ${stdin}})["stdout"]`;
 const csvControls = (mult: number) =>
   [2, 3, 4].map((base, task) => ({
     task,
@@ -233,11 +244,16 @@ describe("draft shape and session gate", () => {
     criterion: "Explain each step with concrete evidence.",
   };
 
-  it("enforces schema, baseline, Python/TS export, lane, and unnamed-field invariants", () => {
+  it("enforces schema, baseline, check program, lane and rubric invariants", () => {
     const mixedDraft: Draft = {
       ...RUBRIC_DRAFT,
       objective: { ...RUBRIC_OBJECTIVE, items: [...RUBRIC_OBJECTIVE.items, judgeItem] },
     };
+    const judgedBy = (rest: string): Draft => ({
+      ...SOUND,
+      evaluator: `${SOUND.evaluator}${rest}`,
+      objective: { ...RUBRIC_OBJECTIVE, items: [judgeItem] },
+    });
     const multiRule: Draft = {
       ...SOUND,
       rules: [...SOUND.rules, { id: "R3", statement: "Units stay consistent.", source: "prompt" }],
@@ -249,6 +265,7 @@ describe("draft shape and session gate", () => {
       RUBRIC_DRAFT,
       PY_HIDDEN_DRAFT,
       mixedDraft,
+      judgedBy("# def objective(request, runtime): ...\n"),
       withTools(["bash", "python3"]),
       multiRule,
     ]) {
@@ -267,27 +284,21 @@ describe("draft shape and session gate", () => {
         "example 0 has no assignment",
       ],
       [{ ...SOUND, evaluator: "" }, "supply `evaluator` source"],
-      [{ ...SOUND, evaluator: 'export const checks = { "check-product": => ;' }, "did not compile"],
+      [{ ...SOUND, evaluatorLanguage: "typescript" }, "supply `evaluator` source in Python"],
+      [{ ...SOUND, answerFormat: { type: "object" } }, "answered in plain files"],
       [{ ...PY_HIDDEN_DRAFT, evaluator: "def broken(:\n" }, "Python check program did not parse"],
-      [{ ...SOUND, evaluator: "export const other = {};" }, "does not export `checks`"],
-      [{ ...MEASURED, evaluator: SOUND.evaluator }, "does not export `objective`"],
-      [{ ...RUBRIC_DRAFT, evaluator: SOUND.evaluator }, "export `scores`"],
+      [{ ...SOUND, evaluator: "other = {}\n" }, "does not define `CHECKS`"],
+      [{ ...MEASURED, evaluator: SOUND.evaluator }, "does not define `def objective"],
+      [{ ...RUBRIC_DRAFT, evaluator: SOUND.evaluator }, "does not define `SCORES`"],
       [
-        { ...RUBRIC_DRAFT, evaluator: `${RUBRIC_DRAFT.evaluator}\nexport const objective = () => 1;` },
-        "rather than an `objective` export",
+        { ...RUBRIC_DRAFT, evaluator: `${RUBRIC_DRAFT.evaluator}\nobjective = lambda request, runtime: 1\n` },
+        "rather than `def objective`",
       ],
       [{ ...MEASURED, baseline: [] }, "supplies no baseline_controls entry"],
-      [
-        {
-          ...PY_HIDDEN_DRAFT,
-          accept: PY_HIDDEN_DRAFT.accept.map((c, i) => (i === 0 ? { ...c, answer: { extra: 1 } } : c)),
-        },
-        "plain workspace mode does not accept",
-      ],
       [withTools(["../sh"]), "invalid verifier tool"],
       [{ ...MEASURED, objectiveTools: ["a/b"] }, "invalid verifier tool"],
       [{ ...SOUND, checks: SOUND.checks.map((c) => ({ ...c, rules: ["R99"] })) }, "holds no such rule"],
-      [{ ...SOUND, accept: [...SOUND.accept, { task: 0, answer: { answer: "12" } }] }, "2 accept controls"],
+      [{ ...SOUND, accept: [...SOUND.accept, { task: 0, ...control("12") }] }, "2 accept controls"],
       [
         {
           ...SOUND,
@@ -304,62 +315,19 @@ describe("draft shape and session gate", () => {
         "invalid item constructor",
       ],
       [{ ...RUBRIC_DRAFT, objective: { ...RUBRIC_OBJECTIVE, items: [judgeItem] } }, "declare code items"],
-      [
-        { ...mixedDraft, objective: { ...mixedDraft.objective, ...OBJECTIVE, scalarTieBreak: true } },
-        "a scalar tie-break requires",
-      ],
-      [
-        { ...MEASURED, objective: { ...RUBRIC_OBJECTIVE, items: [judgeItem] } },
-        "set objective.scalarTieBreak",
-      ],
-      [
-        {
-          ...MEASURED,
-          evaluatorLanguage: "python",
-          evaluator: "objective = 'cost'\nCHECKS = {}",
-          objective: { ...RUBRIC_OBJECTIVE, items: [judgeItem] },
-        },
-        "set objective.scalarTieBreak",
-      ],
-      [
-        { ...SOUND, objective: { ...OBJECTIVE, items: [judgeItem], scalarTieBreak: true } },
-        "does not export",
-      ],
+      [judgedBy("objective = lambda request, runtime: 1\n"), "rather than `def objective`"],
+      [{ ...SOUND, objective: { ...OBJECTIVE, items: [judgeItem] } }, 'requires direction "higher"'],
       [mixedDraft, "first-party judging reviewer", "code-only"],
     ];
     const broken = draftFaults({
       ...MEASURED,
-      evaluatorLanguage: "python",
       evaluator: "def objective(:",
-      objective: { ...OBJECTIVE, items: [judgeItem], scalarTieBreak: true },
+      objective: { ...RUBRIC_OBJECTIVE, items: [judgeItem] },
     });
     expect(broken).toHaveLength(1);
     expect(broken[0]).toContain("did not parse");
     for (const [bad, needle, lane] of badCases) expect(draftFaults(bad, lane).join("\n")).toContain(needle);
-    expect(draftFaults({ ...MEASURED, baseline: [{ task: 0, answer: { answer: "00012" } }] })).toEqual([]);
-
-    const settings: JsonObject = { channel: 0, clk_div_q8: 1000 };
-    const pwmAs = (pwm: JsonObject): JsonObject => ({
-      ...FORMAT,
-      properties: { ...FORMAT.properties, pwm: { type: ["object", "null"], ...pwm } },
-    });
-    const carrying = (answerFormat: JsonValue): Draft => ({
-      ...SOUND,
-      answerFormat,
-      accept: [2, 3, 4].map((base, task) => ({ task, answer: { answer: String(base * 6), pwm: settings } })),
-    });
-    expect([
-      draftFaults(carrying(pwmAs({})))[0]?.includes("$.pwm.clk_div_q8"),
-      draftFaults(
-        carrying(pwmAs({ properties: { channel: { type: "integer" }, clk_div_q8: { type: "integer" } } })),
-      ),
-      draftFaults(carrying(pwmAs({ additionalProperties: { type: "integer" } }))),
-      draftFaults({
-        ...SOUND,
-        answerFormat: pwmAs({}),
-        reject: [{ task: 0, answer: { answer: "13", pwm: settings }, check: "check-product" }],
-      }),
-    ]).toEqual([true, [], [], []]);
+    expect(draftFaults({ ...MEASURED, baseline: [{ task: 0, ...control("00012") }] })).toEqual([]);
   });
 
   it("admits a single weighted code item and rejects an empty rubric on either lane", () => {
@@ -380,13 +348,16 @@ describe("draft shape and session gate", () => {
       };
       const args = draftArgs(PY_HIDDEN_DRAFT);
       expect(() => check(args)).not.toThrow();
+      const answered = [{ task: 0, answer: { mass: 12 } }];
+      for (const kind of ["accept_controls", "baseline_controls", "reject_controls"])
+        expect(() => check({ ...args, [kind]: answered })).toThrow("answer");
       expect(() => check({ ...args, objective: { ...PY_HIDDEN_DRAFT.objective, items: [] } })).toThrow(
         "items",
       );
     }
   });
 
-  it("accepts weightless judgements and requires weights only on code in new drafts", async () => {
+  it("freezes weightless judgements, which settle ties only beside code items", async () => {
     for (const code of [[], RUBRIC_OBJECTIVE.items]) {
       const s = seat("draft", []);
       const mode = drafting({ ...s.request, reading: async () => ({ faults: [], notes: [] }) }, async (act) =>
@@ -403,50 +374,14 @@ describe("draft shape and session gate", () => {
       expect(() => prepare([...code, { ...judgeItem, weight: 34 }])).toThrow();
       expect(() => prepare([{ id: "accuracy" }, judgeItem])).toThrow();
       await invoke(put, "put", args);
-      expect(draftOf(read(s.log))?.objective).toStrictEqual(draft.objective);
-    }
-  });
-
-  it("keeps a scalar with a Judge and distinguishes a checks-only evaluator in either language", async () => {
-    const py = "def check(check_id, request, runtime): return True\n";
-    for (const [evaluatorLanguage, checks, scalar] of [
-      ["typescript", SOUND.evaluator, MEASURED.evaluator],
-      [
-        "python",
-        `${py}# def objective(request, runtime): ...`,
-        `${py}def objective(request, runtime): return 1`,
-      ],
-    ] as const) {
-      for (const [evaluator, numerical] of [
-        [checks, false],
-        [scalar, true],
-        [
-          evaluatorLanguage === "python"
-            ? `${py}objective = lambda request, runtime: 1`
-            : "export { checks, objective } from './measure';",
-          true,
-        ],
-      ] as const) {
-        const seatDraft = seat("draft", []);
-        const mode = drafting(
-          { ...seatDraft.request, reading: async () => ({ faults: [], notes: [] }) },
-          async (act) => act(),
-        );
-        const measure = numerical ? { ...OBJECTIVE, scalarTieBreak: true as const } : RUBRIC_OBJECTIVE;
-        const objective = { ...measure, items: [judgeItem] };
-        const proposal = { ...(numerical ? MEASURED : SOUND), evaluatorLanguage, evaluator, objective };
-        await invoke(toolOf(mode), "put", draftArgs(proposal));
-        const frozen = draftOf(read(seatDraft.log))?.objective;
-        expect(frozen).toStrictEqual(objective);
-        expect(codeObjective(frozen)).toEqual(numerical ? OBJECTIVE : undefined);
-        expect(judgeWeightsFor(frozen)?.tieBreak === true).toBe(numerical);
-        if (!frozen) throw new Error("expected a frozen objective");
-        expect(objectiveLine(frozen).includes("on code ties")).toBe(numerical);
-        expect(JSON.stringify(publicObjective(frozen))).not.toContain(judgeItem.criterion);
-        expect(draftFaults({ ...proposal, objective: frozen }, "code-only").join(" ")).toContain(
-          "first-party judging reviewer",
-        );
-      }
+      const frozen = present(draftOf(read(s.log))?.objective);
+      expect(frozen).toStrictEqual(draft.objective);
+      const tied = code.length > 0;
+      expect(codeObjective(frozen)).toEqual(tied ? RUBRIC_OBJECTIVE : undefined);
+      expect(judgeWeightsFor(frozen)?.tieBreak === true).toBe(tied);
+      expect(objectiveLine(frozen).includes("on code ties")).toBe(tied);
+      expect(JSON.stringify(publicObjective(frozen))).not.toContain(judgeItem.criterion);
+      expect(draftFaults(draft, "code-only").join(" ")).toContain("first-party judging reviewer");
     }
   });
 
@@ -482,13 +417,8 @@ describe("draft shape and session gate", () => {
     );
     try {
       writeFileSync(join(home, "evaluator.json"), JSON.stringify(SOUND.evaluator));
-      writeFileSync(join(home, "format.json"), JSON.stringify(SOUND.answerFormat));
-      writeFileSync(join(home, "evaluator.ts"), SOUND.evaluator);
-      const args = {
-        ...draftArgs(SOUND),
-        evaluator: { from_file: "evaluator.ts" },
-        answer_format: { from_file: "format.json" },
-      };
+      writeFileSync(join(home, "evaluator.py"), SOUND.evaluator);
+      const args = { ...draftArgs(SOUND), evaluator: { from_file: "evaluator.py" } };
       await invoke(toolOf(mode), "put", args);
       expect(draftOf(read(homeSeat.log))).toEqual(SOUND);
       expect(
@@ -512,10 +442,9 @@ describe("draft shape and session gate", () => {
       systemPrompt().includes(DIFFICULTY_SCALE),
       draftPrompt.includes(DIFFICULTY_SCALE),
       draftPrompt.includes(`${String(TIE_TOLERANCE * 100)}%`),
-      draftPrompt.includes("`objective`"),
       systemPrompt(OBJECTIVE).includes("of the larger measure"),
       systemPrompt(RUBRIC_OBJECTIVE).includes("on the [0, 1] scale"),
-    ]).toEqual([true, true, true, true, true, true]);
+    ]).toEqual([true, true, true, true, true]);
 
     const walledSeat = seat("draft", [drafted(SOUND), finish]);
     const seenPaths: { home: string; cwd: string | undefined }[] = [];
@@ -585,45 +514,31 @@ describe.concurrent("staging and offline verifier cell reading", () => {
   });
 
   it("evaluates Python hidden-target interpreters, interior unit baselines, custom evaluators, and hidden/deliverable probes inside the verifier cell", async () => {
-    const binaryBaseDraft: Draft = {
-      ...RUBRIC_DRAFT,
-      evaluator: [
-        'export const checks = { "check-product": (req) => Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };',
-        'export const scores = { accuracy: (req) => (req.artifact.answer === String(req.hidden.expected) ? 1 : 0), "stage-two": () => 0, "constant-item": () => 0 };',
-      ].join("\n"),
-    };
+    const binaryBaseDraft: Draft = { ...RUBRIC_DRAFT, evaluator: scoring(0, 0, 0) };
     const keyChecked: Draft = {
       ...MEASURED,
       tasks: SOUND.tasks.map((t, i) => ({ ...t, hidden: { [`k${String(i)}`]: i + 1 } })),
-      evaluator: [
-        'export const checks = { "check-product": (req) => Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };',
-        'export function objective(req) { const v = req.hidden[`k${String(req.publicTask.publicInput.base - 2)}`]; if (typeof v !== "number") throw new Error("missing"); return v + req.artifact.answer.length; }',
-      ].join("\n"),
+      evaluator: pythonCheck(
+        NUMERIC,
+        `def objective(request, runtime):
+    base = request["publicTask"]["publicInput"]["base"]
+    return request["hidden"][f"k{base - 2}"] + len(_given(request))
+`,
+      ),
     };
     const tiedBaseline = (MEASURED.baseline ?? []).map((c, i) =>
-      i === 0 ? { task: 0, answer: { answer: "12" } } : c,
+      i === 0 ? { task: 0, ...control("12") } : c,
     );
     const cell = (tag: string, draft: Draft) => draftReading(join(root, tag), draft, 2);
-    const [pyOk, rubricOk, binaryBaseRes, tiedBaseRes, laxRes, unreadRes, keyRes, tiedJudgeRes] =
-      await Promise.all([
-        cell("cell-py-hidden", PY_HIDDEN_DRAFT),
-        cell("cell-rubric", RUBRIC_DRAFT),
-        cell("cell-binary-base", binaryBaseDraft),
-        cell("cell-tied-base", { ...MEASURED, baseline: tiedBaseline }),
-        cell("cell-lax", { ...SOUND, evaluator: 'export const checks = { "check-product": () => true };\n' }),
-        cell("cell-unread", { ...SOUND, tasks: SOUND.tasks.map((t, seed) => ({ ...t, hidden: { seed } })) }),
-        cell("cell-key", keyChecked),
-        cell("cell-tied-judge", {
-          ...MEASURED,
-          objective: {
-            ...OBJECTIVE,
-            scalarTieBreak: true,
-            items: [{ id: "use", kind: "judge", criterion: "Do the findings support the advice?" }],
-          },
-          baseline: tiedBaseline,
-        }),
-      ]);
-    expect(tiedJudgeRes.faults).toEqual(tiedBaseRes.faults);
+    const [pyOk, rubricOk, binaryBaseRes, tiedBaseRes, laxRes, unreadRes, keyRes] = await Promise.all([
+      cell("cell-py-hidden", PY_HIDDEN_DRAFT),
+      cell("cell-rubric", RUBRIC_DRAFT),
+      cell("cell-binary-base", binaryBaseDraft),
+      cell("cell-tied-base", { ...MEASURED, baseline: tiedBaseline }),
+      cell("cell-lax", { ...SOUND, evaluator: pythonCheck("True") }),
+      cell("cell-unread", { ...SOUND, tasks: SOUND.tasks.map((t, seed) => ({ ...t, hidden: { seed } })) }),
+      cell("cell-key", keyChecked),
+    ]);
     for (const clean of [pyOk, rubricOk, keyRes]) expect(clean.faults).toEqual([]);
     expect([
       rubricOk.read?.reading.notes.some((n) => n.startsWith("[flat:constant-item]")),
@@ -632,15 +547,16 @@ describe.concurrent("staging and offline verifier cell reading", () => {
       tiedBaseRes.faults.some((f) => f.startsWith("[baseline:ex-001]")),
       laxRes.faults.length,
       unreadRes.faults[0]?.includes("Swapping hidden values across examples"),
-    ]).toEqual([true, true, true, true, 8, true]);
+    ]).toEqual([true, true, true, true, 9, true]);
   });
 
   it("pins host and Examiner .toolchain/ engines under Rule 10 and refuses hostile tool trees", async () => {
     const hostGit: Draft = {
       ...SOUND,
       checks: [{ id: "check-product", rule: "R1", assertion: "via host git", tools: ["git"] }],
-      evaluator:
-        'export const checks = { "check-product": async (req, rt) => (await rt.tools.run({ toolId: "git", args: ["hash-object", "--stdin"], stdin: String(req.artifact.answer) })).stdout === (await rt.tools.run({ toolId: "git", args: ["hash-object", "--stdin"], stdin: String(req.publicTask.publicInput.base * 6) })).stdout };',
+      evaluator: pythonCheck(
+        `len({${engineRun("git", "text", '["hash-object", "--stdin"]')} for text in (given, str(public["base"] * 6))}) == 1`,
+      ),
     };
     const extDir = join(root, "external-engine");
     const extOk = await draftReading(extDir, hostGit, 2);
@@ -674,8 +590,7 @@ describe.concurrent("staging and offline verifier cell reading", () => {
       const customDraft: Draft = {
         ...SOUND,
         checks: [{ id: "check-product", rule: "R1", assertion: "via scale-engine", tools: ["scale-engine"] }],
-        evaluator:
-          'export const checks = { "check-product": async (req, rt) => (await rt.tools.run({ toolId: "scale-engine", stdin: `${req.publicTask.publicInput.base} ${req.artifact.answer}\\n` })).stdout.trim() === "OK" };',
+        evaluator: pythonCheck(`${engineRun("scale-engine", PAIR)}.strip() == "OK"`),
       };
       const customOk = await draftReading(join(root, "custom-toolchain"), customDraft, 2, customHome);
       expect([
@@ -705,11 +620,7 @@ describe.concurrent("staging and offline verifier cell reading", () => {
     const [undeclared, missing] = await Promise.all([
       draftReading(
         join(root, "undeclared"),
-        {
-          ...SOUND,
-          evaluator:
-            'export const checks = { "check-product": async (_r, rt) => (await rt.tools.run({ toolId: "sh", args: ["-c", "true"] })).exitCode === 0 };',
-        },
+        { ...SOUND, evaluator: pythonCheck(`${engineRun("sh", "None", '["-c", "true"]')} == ""`) },
         2,
       ),
       draftReading(join(root, "missing"), withTools(["no-such-engine-xyz"]), 2),
@@ -790,10 +701,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
 
     const spent = `${STEM}-spent`;
     const flags = opened(spent);
-    const wrong: Draft = {
-      ...SOUND,
-      reject: [{ task: 0, answer: { answer: "12" }, check: "check-product" }],
-    };
+    const wrong: Draft = { ...SOUND, reject: [{ task: 0, ...control("12"), check: "check-product" }] };
     for (const [id, puts] of [
       ["d-1", [wrong, wrong]],
       ["d-2", [wrong]],
@@ -805,10 +713,16 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
   });
 
   it("starts the reference trial by default, once, before the review, and never refuses or spends a draft", async () => {
-    const repaired =
-      'export const checks = { "check-product": (req) => { if (req.artifact.answer === "17") throw new Error("cannot read " + req.artifact.answer + "-secret"); return req.artifact.answer === String(req.publicTask.publicInput.base * 6); } };\n';
+    const repaired = pythonCheck(
+      '_read(given) == str(public["base"] * 6)',
+      `def _read(given):
+    if given == "17":
+        raise ValueError("cannot read " + given + "-secret")
+    return given
+`,
+    );
     const answering = (answer: string) => [
-      ["write", { path: ANSWER_FILE, content: capturedJsonStringify({ answer }) }] as const,
+      ["write", { path: HANDED, content: answer }] as const,
       ["submit", {}] as const,
     ];
     const starting = (
@@ -830,8 +744,10 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
           reviewer: REVIEWER,
           audit: referee((target) => {
             audits.push(started());
-            for (const { taskId, answer, said } of target.tried ?? [])
+            for (const { taskId, files, said } of target.tried ?? []) {
+              const answer = files?.[0]?.text;
               tried.push([taskId, said === undefined ? answer : { answer, said }]);
+            }
             return SOUND_AUDIT;
           }),
           scripted: {
@@ -913,7 +829,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     expect((await kept.run("d-1")).ended).toBe("stands");
     expect([kept.audits, kept.tried]).toEqual([
       [3],
-      ["12", "18", "24"].map((answer, at) => [`ex-00${String(at + 1)}`, { answer }]),
+      ["12", "18", "24"].map((answer, at) => [`ex-00${String(at + 1)}`, answer]),
     ]);
 
     const ruled = `${STEM}-trial-ruled`;
@@ -927,10 +843,10 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     );
     expect((await dropped.run("d-1")).ended).toBe("stands");
     const said: unknown = expect.stringContaining("ex-002: no valid answer; failed check-product");
-    expect([dropped.audits, dropped.tried]).toEqual([[3], [["ex-002", { answer: { answer: "17" }, said }]]]);
+    expect([dropped.audits, dropped.tried]).toEqual([[3], [["ex-002", { answer: "17", said }]]]);
     const shown = join(dirname(campaignLog(ruled)), "examiner-home", "plain-answers");
     expect(readdirSync(shown)).toEqual(["ex-002"]);
-    expect(readFileSync(join(shown, "ex-002", ANSWER_FILE), "utf8")).toContain("17");
+    expect(readFileSync(join(shown, "ex-002", HANDED), "utf8")).toContain("17");
 
     const poor = `${STEM}-trial-poor`;
     opened(poor, false, REVIEWER);
@@ -948,8 +864,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
   it("passes direct family-tagged priorFindings across revisions, enforces MAX_AUDITS=3 & TOCTOU provenance, and recovers from usage limits", async () => {
     const holeOne: Draft = {
       ...SOUND,
-      evaluator:
-        'export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) || req.artifact.answer === "hole1" };\n',
+      evaluator: pythonCheck('given in (str(public["base"] * 6), "hole1")'),
     };
     const defectAudit = (reason = "hole1 passed"): DraftAuditFinding => ({
       verdict: "defects",
@@ -1177,8 +1092,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     const engDraft: Draft = {
       ...SOUND,
       checks: [{ id: "check-product", rule: "R1", assertion: "via eng-probe", tools: ["eng-probe"] }],
-      evaluator:
-        'export const checks = { "check-product": async (req, rt) => (await rt.tools.run({ toolId: "eng-probe", stdin: `${req.publicTask.publicInput.base} ${req.artifact.answer}\\n` })).stdout.trim() === "OK" };\n',
+      evaluator: pythonCheck(`${engineRun("eng-probe", PAIR)}.strip() == "OK"`),
     };
     await runAudited(toctouName, "d-1", "1", putting(engDraft), (t) => {
       const bin = join(t.sandbox?.engines?.tools ?? "", "bin", "eng-probe");

@@ -184,11 +184,10 @@ function examShapeOf(events: readonly LogEvent[]): string | null {
   )?.event.data.args;
   const source = drafted ?? asRecord(inline);
   if (source === null) return null;
-  const mode =
-    source.answerFormat === undefined && source.answer_format === undefined
-      ? "plain-workspace"
-      : "answer_format";
-  const lang = asString(source.evaluatorLanguage) ?? textOf(source.evaluator_language, "ts");
+  const plain = source.answerFormat === undefined && source.answer_format === undefined;
+  const mode = plain ? "plain-workspace" : "answer_format";
+  const lang =
+    asString(source.evaluatorLanguage) ?? textOf(source.evaluator_language, plain ? "python" : "ts");
   return `${mode}, ${lang}${Array.isArray(source.checks) ? `, ${plural(source.checks.length, "check")}` : ""}`;
 }
 

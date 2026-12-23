@@ -15,6 +15,7 @@ import type { AgentTool } from "#src/agent/session.ts";
 import type { Draft } from "#src/examiner/draft.ts";
 import type { ExamRequest } from "#src/examiner/session.ts";
 import type { ExaminerSandbox } from "#src/examiner/shell.ts";
+import { textFiles } from "#src/kernel/answer-files.ts";
 import type { Contract } from "#src/kernel/contract.ts";
 import { type EventKind, read } from "#src/kernel/log.ts";
 import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
@@ -60,6 +61,21 @@ export const EXAMPLE: Task = {
   hidden: { seed: 5 },
 };
 const BASES = [2, 3, 4];
+export const HANDED = "answer.txt";
+export const handed = (text: string) => ({ files: [{ path: HANDED, text }] });
+export const control = (text: string) => ({ answer: { files: [HANDED] }, ...handed(text) });
+export const answered = (text: string) => ({
+  answer: { files: [HANDED] },
+  files: textFiles(handed(text).files),
+});
+export const pythonCheck = (passes: string, rest = ""): string => `def _given(request):
+    return next((f["text"] for f in request.get("files") or [] if f["path"] == "${HANDED}"), "").strip()
+
+def check(check_id, request, runtime):
+    given, public = _given(request), request["publicTask"]["publicInput"]
+    return ${passes}
+
+${rest}`;
 export const SOUND: Draft = {
   domain: "Fixture products",
   scope: "A task gives a base and asks for six times it.",
@@ -67,13 +83,17 @@ export const SOUND: Draft = {
   rules: [
     { id: "R1", statement: "The answer is the base times six.", source: "A fixture: no field states it." },
   ],
-  answerFormat: { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] },
+  evaluatorLanguage: "python",
   submittedDir: "submitted",
   checks: [{ id: "check-product", rule: "R1", assertion: "The answer is six times the base." }],
-  evaluator: `export const checks = {\n  "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6),\n};\n`,
-  tasks: BASES.map((base) => ({ family: "fixture", publicInput: { base }, hidden: null })),
-  accept: BASES.map((base, task) => ({ task, answer: { answer: String(base * 6) } })),
-  reject: [{ task: 0, answer: { answer: "13" }, check: "check-product" }],
+  evaluator: pythonCheck('given == str(public["base"] * 6)'),
+  tasks: BASES.map((base) => ({
+    family: "fixture",
+    publicInput: { instruction: `Write six times the base to ${HANDED}.`, base },
+    hidden: null,
+  })),
+  accept: BASES.map((base, task) => ({ task, ...control(String(base * 6)) })),
+  reject: [{ task: 0, ...control("13"), check: "check-product" }],
 };
 const LIMITS = { wallSeconds: 600, turns: 12, puts: 4 };
 const IDS = { draft: "d-1", write: "x-1" } as const;
@@ -90,13 +110,12 @@ export const instance = (base: number | null) => ({
   hidden: { seed: 1 },
 });
 export const propose = (...bases: (number | null)[]) => call("update_taskset", { add: bases.map(instance) });
+const controlArgs = ({ answer: _answer, ...args }: Draft["accept"][number]) => args;
 export const draftArgs = (draft: Draft): JsonObject => ({
   domain: draft.domain,
   scope: draft.scope,
   conventions: draft.conventions,
   rules: draft.rules.map((rule) => ({ ...rule })),
-  ...keyIfDefined("answer_format", draft.answerFormat),
-  ...keyIfDefined("evaluator_language", draft.evaluatorLanguage),
   checks: draft.checks.map((check) => ({ ...check })),
   evaluator: draft.evaluator,
   tasks: draft.tasks.map(({ family, publicInput, hidden }) => ({
@@ -104,12 +123,9 @@ export const draftArgs = (draft: Draft): JsonObject => ({
     public_input: publicInput,
     hidden,
   })),
-  accept_controls: draft.accept.map((control) => ({ ...control })),
-  ...keyIfDefined(
-    "baseline_controls",
-    draft.baseline?.map((control) => ({ ...control })),
-  ),
-  reject_controls: draft.reject.map((control) => ({ ...control })),
+  accept_controls: draft.accept.map(controlArgs),
+  ...keyIfDefined("baseline_controls", draft.baseline?.map(controlArgs)),
+  reject_controls: draft.reject.map(controlArgs),
   objective: { ...draft.objective, ...keyIfDefined("tools", draft.objectiveTools) },
 });
 export const drafted = (draft: Draft) => call("draft_exam", draftArgs(draft));

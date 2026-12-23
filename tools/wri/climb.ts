@@ -288,7 +288,7 @@ export function inheritedPracticeReleases(events: readonly LogEvent[]): string[]
     if (kind === "task.proposed" && isString(data.version) && !proposedAt.has(data.version)) {
       proposedAt.set(data.version, i);
     } else if (kind === "task.state" && data.state === "released") {
-      const activeAt = activePromotionAt(events, i - 1);
+      const activeAt = activePromotionAt(events, i);
       if (activeAt === null) continue;
       for (const v of releasedVersions(data)) {
         const p = proposedAt.get(v);
@@ -304,11 +304,10 @@ export function transferRows(events: readonly LogEvent[]): string[] {
   const reportAt = new Map(lastReports(events).map(({ session, index }) => [session, index]));
   const splits = reads.map((read) => {
     const rep = reportAt.get(read.session) ?? events.length;
-    const promo =
-      eventsOf(events, "harness.promoted", rep - 1).findLast(
-        ({ event: { data } }) => data.harness === read.reference,
-      )?.index ?? -1;
-    const practised = releasedFamiliesOf(events, families, (promo === -1 ? rep : promo) - 1);
+    const promoted = eventsOf(events, "harness.promoted", rep).findLast(
+      ({ event: { data } }) => data.harness === read.reference,
+    );
+    const practised = releasedFamiliesOf(events, families, promoted?.index ?? rep);
     const byCohort = new Map<TaskCohort, typeof EMPTY_CELL>();
     for (const cohort of TASK_COHORTS) {
       const rows = read.rows.filter((r) => r.cohort === cohort);

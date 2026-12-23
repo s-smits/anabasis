@@ -99,7 +99,7 @@ function cohortVerdict(
 ): string | null {
   if (target === undefined) return null;
   const band = baselineBand(baselines);
-  if (band.k < 2 || band.mean === null || band.sd === null || band.halfWidth === null)
+  if (band.halfWidth === null)
     return `insufficient-baseline (k=${String(band.k)} same-runtime ${tier}; direction only)`;
   const { k, mean, sd, halfWidth: w } = band;
   const label = `${tier} band ${(mean - w).toFixed(1)}–${(mean + w).toFixed(1)} (k=${String(k)}, mean ${mean.toFixed(1)}, s ${sd.toFixed(1)}, one-sided 10%)`;

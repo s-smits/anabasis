@@ -44,8 +44,7 @@ const isZip = (bytes: Buffer): boolean =>
   bytes[1] === 0x4b &&
   (bytes[2] === 0x03 || bytes[2] === 0x05 || bytes[2] === 0x07);
 
-const isSqlite = (bytes: Buffer): boolean =>
-  bytes.length >= 16 && bytes.subarray(0, 16).toString("utf8") === SQLITE_MAGIC;
+const isSqlite = (bytes: Buffer): boolean => bytes.subarray(0, 16).toString("utf8") === SQLITE_MAGIC;
 
 const lastLine = (text: string): string => text.trim().split(/\r?\n/u).at(-1)?.trim() ?? "";
 

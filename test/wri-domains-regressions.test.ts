@@ -711,6 +711,23 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     expect(cc?.targetVerdict).toContain(
       "regressed vs best (cc-old, gap -40 > 27) within baseStarter band 28.3–81.7",
     );
+    for (const [points, verdict, tally] of [
+      [90, "above baseStarter band", [2, 0, 0]],
+      [60, "within baseStarter band", [1, 0, 1]],
+      [20, "below baseStarter band", [1, 1, 0]],
+    ] as const) {
+      writeBenchArm({
+        store,
+        arm: "cc-new",
+        harness: PROMO_2,
+        runtime: "claude-code",
+        tasks: [{ task: SOC_TASK, points, total: 116 }],
+      });
+      const [cohort] = scoredReport(ready, events, campaignDir).cohorts;
+      expect(cohort?.targetVerdict).toStartWith(verdict);
+      const row = cohort?.rows.find(({ arm }) => arm === "cc-new");
+      expect([row?.wins, row?.losses, row?.ties]).toEqual([...tally]);
+    }
 
     const fallbackStore = tempDir("bench-cohort-fallback-");
     writeBenchArm({
@@ -1006,6 +1023,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       ["time 7z x", ["7z"]],
       ["timeout -v 30 boot", ["boot"]],
       ["timeout -k 5 30 boot", ["boot"]],
+      ["timeout -k 5 boot", ["boot"]],
       ['timeout -s TERM 30 "${HOME}/.toolchain/bin/boot" data.csv', ["boot"]],
       ["boot --help -- x", ["boot"], { helpOnly: ["boot"] }],
       ["boot --help && boot run data.csv && boot -- --help", ["boot", "boot", "boot"], { compound }],
@@ -1014,12 +1032,14 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       ["tools/boot x", ["boot"], { interpreted: ["tools/boot"], unshipped: ["boot"] }],
       [".toolchain/bin/boot x", ["boot"]],
       ["python3 -m", ["python3"], { interpreted: ["python3"] }],
+      ["python3 -m foo", ["foo"], { interpreted: ["python3"], unshipped: ["foo"] }],
       ["python3 --help", ["python3"], { helpOnly: ["python3"] }],
       ["python3 -c 'print(1)'", ["python3"], { interpreted: ["python3"] }],
       ["node -e 'x()'", ["node"], { interpreted: ["node"] }],
       ["python3 -m foo a b", ["foo"], { interpreted: ["python3"], unshipped: ["foo"] }],
       ["python3 -m foo --help a b", ["foo"], { helpOnly: ["foo"], unshipped: ["foo"] }],
       ["python3 -- a.py", ["a.py"], { interpreted: ["a.py"], unshipped: ["a.py"] }],
+      ["python3 -- run a.csv", ["run"], { interpreted: ["run"], unshipped: ["run"] }],
       ["bun run a.ts --help", ["a.ts"], { helpOnly: ["a.ts"], unshipped: ["a.ts"] }],
       ["bun --help a.ts", ["a.ts"], { interpreted: ["a.ts"], unshipped: ["a.ts"] }],
       ["python3 .toolchain/bin/foo.py -c x", ["foo.py"], { interpreted: [".toolchain/bin/foo.py"] }],

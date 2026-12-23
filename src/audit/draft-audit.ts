@@ -154,7 +154,7 @@ function systemPromptOf(
     "Record `sound` when the exam can distinguish good work. Block a demonstrated grading error that matters to the recipient or a missing essential requirement. List every defect you can show, since the author repairs them together. Put speculative risks and optional extensions in `summary`.",
     "Use `verify_dir` for evidence. Cite the probe for each defect except coverage.",
     "- `check-defect` — work that one fair reading of the public files allows is refused or makes a check throw.",
-    "- `vacuous-pass` — work passes that misses a required file, breaks a stated limit, or contradicts its own files or a governing source where that changes what the recipient does or reuses. For other wrong values, ask in `summary` for a higher cost.",
+    "- `vacuous-pass` — work passes that misses a required file or breaks a stated limit. Wrong or contradicting figures belong in the score. Report one that ties the original as `objective-defect`.",
     `- \`objective-defect\` — worse work passes and ties or beats the original overall (tolerance ${threshold}).`,
     `- \`coverage-defect\` — an essential part of the operator brief escapes evaluation, or a valid answer loses credit for its method, not its result, where the brief leaves that open. For a checker extension, limit this finding to requirements the new work must meet under the frozen contract. For lost credit, cite the probe whose changed answer passes and scores lower.`,
     `Call \`record_draft_review\` with \`sound\` or \`defects\`. Budget: ${String(BUDGET.turns)} turns, ${String(probes)} probes, ${String(BUDGET.seconds / 60)} min.`,

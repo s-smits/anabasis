@@ -393,9 +393,8 @@ function tracesAndFaults(
 
 const DETAIL_BYTES = 240;
 
-export function referenceTrial(events: readonly LogEvent[], from = 0) {
+export function referenceTrial(events: readonly LogEvent[], tried = calibrationsOf(events)) {
   const verdicts = verdictsOf(events);
-  const tried = calibrationsOf(events).filter(({ started }) => started >= from);
   const lines = new Map(
     tried.flatMap(({ id, start, ending, end }) => {
       const task = textOf(start.task);
@@ -439,7 +438,7 @@ export function referenceTrial(events: readonly LogEvent[], from = 0) {
             },
           ];
     }),
-    whole: tried.length > 0 && tried.every(({ ending }) => ending !== null && ending.kind !== "killed"),
+    whole: tried[0] !== undefined && tried.every(({ ending }) => ending !== null && ending.kind !== "killed"),
   };
 }
 
@@ -532,12 +531,12 @@ function rowDetail(
     (id, v) =>
       `${id}=${measured(v)}${authorItems?.[id] === undefined ? "" : ` (author ${measured(authorItems[id])})`}`,
   );
+  const [turns, measures] = [asc(ans.turns).join(", "), asc(ans.measures).map(measured).join(", ")];
   return keep([
-    ans.turns.length > 0 &&
-      `in ${asc(ans.turns).join(", ")}${ctx.budget === undefined ? "" : ` of ${String(ctx.budget)}`} turns`,
-    ans.measures.length > 0 && `measured ${asc(ans.measures).map(measured).join(", ")}`,
+    turns !== "" && `in ${turns}${ctx.budget === undefined ? "" : ` of ${String(ctx.budget)}`} turns`,
+    measures !== "" && `measured ${measures}`,
     rubric !== "" && `rubric ${rubric}`,
-    ans.measures.length > 0 && best !== undefined && `author ${measured(best)}`,
+    measures !== "" && best !== undefined && `author ${measured(best)}`,
   ]);
 }
 

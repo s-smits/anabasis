@@ -538,6 +538,11 @@ describe("scheduler decision boundaries", () => {
         practice: null,
       }),
     ).toMatchObject({ code: "tasks", move: "examine" });
+    const fresh = [ev("campaign.opened", { freshIncumbent: true }), CHECKED, FROZEN, ...manyHeld("t", 1)];
+    expect([PLAN, { ...PLAN, practice: null }].map((plan) => nextAction(fresh, plan).move)).toEqual([
+      "prepare",
+      "build",
+    ]);
     expect(tasksToAskFor([CHECKED, FROZEN, ...manyHeld("t", 5)], PLAN)).toBe(5);
     expect(
       tasksToAskFor(

@@ -442,10 +442,11 @@ describe("the starter comparison in an epoch's row", () => {
       { reading: "step", fresh: "h2", points },
       { reading: "step", fresh: "S", points, valid: { old: [1, 2, 6] } },
       { reading: "step", fresh: "h3", points: { validity: 0 }, valid: { old: [0, 0, 4] } },
+      { reading: "step", fresh: "h5", points: { validity: 1 } },
       { reading: "no-step", fresh: "h4", points, valid: null },
     ];
-    expect(validityOf(steps, [opened])).toEqual({ scored: 13, room: 3, stepped: 2, onValidity: 1 });
-    expect(validityOf(steps, [promoted])).toMatchObject({ stepped: 3, onValidity: 2 });
+    expect(validityOf(steps, [opened])).toEqual({ scored: 13, room: 3, stepped: 3, onValidity: 2 });
+    expect(validityOf(steps, [promoted])).toMatchObject({ stepped: 4, onValidity: 3 });
   });
 
   it("shows awaiting Starter Pack check before a check reports, and omits it in epoch 1", () => {
@@ -924,6 +925,19 @@ describe("a campaign against its bars", () => {
     const unjudgedLog = [...promotedBase, ...billedSolve];
     expect(campaignState(unjudgedLog, planAt(80)).refused.has("cap-short")).toBe(false);
     expect(campaignState(unjudgedLog, planAt(79)).refused.has("cap-short")).toBe(true);
+    const rebuilt = event("build.checkpoint", { session: "b-9", harness: "h9" });
+    const reference = campaignState(unjudgedLog, planAt(80)).reference;
+    const against = (old: string | null, challenger: string) => {
+      const sides = { session: ["g", old, challenger].join("-"), old, fresh: challenger };
+      return [
+        event("comparison.started", { ...sides, starter: "S" }),
+        event("comparison.reported", { ...sides, reading: "no-step" }),
+      ];
+    };
+    const readOf = (...compared: LogEvent[][]) =>
+      campaignState([...unjudgedLog, rebuilt, ...compared.flat()], planAt(80)).read?.fresh;
+    expect(readOf(against("older", "h9"), against(reference, "h8"))).toBeUndefined();
+    expect(readOf(against(reference, "h9"), against(reference, "h8"))).toBe("h9");
     const drawUnjudged = drawLines(
       [
         event("campaign.opened", { patience: 2, budget: { dollars: 81, reserve: 1 } }),

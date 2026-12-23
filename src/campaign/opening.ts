@@ -32,7 +32,7 @@ import { hashJsonValue } from "../meta/digest.ts";
 import type { Plan } from "./admission.ts";
 import { TRACE_ROLES, traceKind, unfinished } from "../kernel/trace.ts";
 import { plural } from "../meta/text.ts";
-import { epochsOf, starterIn } from "./climb.ts";
+import { epochSlices, starterIn } from "./climb.ts";
 
 export interface Recorded {
   readonly solver: { readonly model: string; readonly effort: string; readonly window?: number } | null;
@@ -265,18 +265,17 @@ export const pauseCountOf = (
 
 export function stepAwaitsPromotion(events: readonly LogEvent[], upTo = events.length): boolean {
   const [reference, starter] = [referenceOf(events, upTo), starterIn(events, upTo)];
-  const since = epochsOf(events, false, upTo).at(-1)?.from ?? 0;
+  const epoch = epochSlices(events, lastReports(events, "current", upTo), upTo).at(-1);
   return (
     reference !== null &&
-    lastReports(events, "current", upTo).some(
-      ({ index, data }) =>
-        index >= since &&
+    epoch?.reports.some(
+      ({ data }) =>
         data.old === reference &&
         isString(data.fresh) &&
         data.fresh !== reference &&
         data.fresh !== starter &&
         data.reading === "step",
-    )
+    ) === true
   );
 }
 
@@ -289,14 +288,11 @@ export const pausePointReached = (
   pauseCountOf(events, pauseKindsOf(after), upTo) > base &&
   (after !== "reported" || !stepAwaitsPromotion(events, upTo));
 
+const asksAblation = ({ event: { kind, data } }: ReturnType<typeof eventsOf>[number]) =>
+  kind === "campaign.word" && data.word === PAUSE && data.after === ABLATION_AFTER;
+
 export function ablationPause(events: readonly LogEvent[]): string | null {
-  if (
-    eventsOf(events, "campaign.word").some(
-      ({ event: { data } }) => data.word === PAUSE && data.after === ABLATION_AFTER,
-    ) ||
-    stepAwaitsPromotion(events)
-  )
-    return null;
+  if (eventsOf(events, "campaign.word").some(asksAblation) || stepAwaitsPromotion(events)) return null;
   const reports = lastReports(events);
   const starter = starterIn(events);
   const candidates = reports.filter(({ data }) => starter === null || data.fresh !== starter).length;
@@ -304,12 +300,10 @@ export function ablationPause(events: readonly LogEvent[]): string | null {
 }
 
 export function isAblationPaused(events: readonly LogEvent[]): boolean {
-  const ablationAt =
-    eventsOf(events, "campaign.word").findLast(
-      ({ event: { data } }) => data.word === PAUSE && data.after === ABLATION_AFTER,
-    )?.index ?? -1;
-  if (ablationAt === -1 || eventsOf(events, RESUMED_KINDS).some(({ index }) => index > ablationAt))
-    return false;
+  const last = eventsOf(events, ["campaign.word", ...RESUMED_KINDS]).findLast(
+    (each) => each.event.kind !== "campaign.word" || asksAblation(each),
+  );
+  if (last?.event.kind !== "campaign.word") return false;
   const durable = eventsOf(events, "build.started")[0]?.event.data.durable === true;
   return !unfinished(events).some(({ of }) => of === "exam" || (of === "build" && !durable));
 }
@@ -336,17 +330,14 @@ function pauseReachedAt(
     return { ...baseHit, bounded: true };
   }
   if (!pausePointReached(events, after, base, upTo)) return null;
-  let [reachedAt, reachedIndex] = [event.at, index];
   const affectKinds: readonly EventKind[] =
     after === "reported" ? [...kinds, "harness.promoted", "harness.reverted"] : kinds;
-  for (const step of eventsOf(events, affectKinds, upTo).toReversed()) {
-    if (step.index <= index) break;
-    if (!pausePointReached(events, after, base, step.index - 1)) {
-      [reachedAt, reachedIndex] = [step.event.at, step.index];
-      break;
-    }
-  }
-  return { reached: Date.parse(reachedAt), reachedIndex, bounded: true };
+  const step = eventsOf(events, affectKinds, upTo).findLast(
+    ({ index: at }) => at > index && !pausePointReached(events, after, base, at - 1),
+  );
+  return step === undefined
+    ? { ...baseHit, bounded: true }
+    : { reached: Date.parse(step.event.at), reachedIndex: step.index, bounded: true };
 }
 
 export const pauseWaitMs = (wallSeconds: number): number => wallSeconds * 1000 + 60_000;

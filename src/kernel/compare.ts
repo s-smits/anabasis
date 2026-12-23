@@ -1,4 +1,4 @@
-import { checkerVerdict, countedSolves, ended, passed, ranUnder, settingId } from "./solves.ts";
+import { countedSolves, ended, passed, ranUnder, settingId, verdictsOf } from "./solves.ts";
 import { compareCodeUnits, sha256 } from "../meta/digest.ts";
 import {
   asNumber,
@@ -81,7 +81,6 @@ const ZERO_FLOOR = 1e-12;
 const POINTS_SCALE = 1000;
 export const JUDGE_STEP = 0.15;
 export const TIE_BREAK_STEP = 0.05;
-const LEGACY_TIE_BREAK_STEP = 0.002;
 const BOUND_TAIL = 0.05;
 
 const sumOf = (values: Iterable<number>): number => {
@@ -96,11 +95,10 @@ const isZeroGain = (total: number) => Math.abs(total) <= ZERO_FLOOR;
 export function judgeIn(data: JsonObject): JudgeWeights | undefined {
   const { code, judge, step, tieBreak } = asRecord(asRecord(data.judge)?.weights) ?? {};
   if (!isNumber(code) || !isNumber(judge)) return undefined;
-  const resolvedStep = isNumber(step) ? step : tieBreak === true ? LEGACY_TIE_BREAK_STEP : undefined;
   return {
     code,
     judge,
-    ...keyIfDefined("step", resolvedStep),
+    ...keyIfDefined("step", asNumber(step) ?? undefined),
     ...keyIfDefined("tieBreak", tieBreak === true ? true : undefined),
   };
 }
@@ -183,9 +181,7 @@ export function signFlipP(differences: readonly number[]): number {
   const sizes = differences.flatMap((one) => (one === 0 ? [] : [Math.abs(one)]));
   const total = sumOf(sizes);
   const from = Math.ceil((sumOf(differences) + total) / 2);
-  return from === total
-    ? 0.5 ** sizes.length
-    : Math.min(1, sumOf(plusTotalChances(sizes, 0.5).subarray(from)));
+  return from === total ? 0.5 ** sizes.length : sumOf(plusTotalChances(sizes, 0.5).subarray(from));
 }
 
 export const signTestP = (differences: readonly number[]) =>
@@ -240,7 +236,7 @@ export const power = (
   method: StepTest = "wilcoxon",
 ) => {
   const sizes = testSizes(differences, method);
-  return Math.min(1, sumOf(plusTotalChances(sizes, share).subarray(stepThreshold(sizes, level))));
+  return sumOf(plusTotalChances(sizes, share).subarray(stepThreshold(sizes, level)));
 };
 
 export function minDetectableWinRate(
@@ -500,15 +496,19 @@ export function wholePoints(points: number): number {
   return rounded === 0 ? 0 : rounded;
 }
 export function hasMaterialRegression(pairs: readonly Paired[]): boolean {
-  const regressed = (diffs: readonly number[]) =>
-    diffs.filter((d) => d < 0).length - diffs.filter((d) => d > 0).length >= 2 &&
-    diffs.reduce((s, d) => s + d, 0) < 0;
+  const regressed = (diffs: readonly number[]) => {
+    const { wins, losses } = testOf(diffs, "sign");
+    return losses - wins >= 2 && sumOf(diffs) < 0;
+  };
   const [valid, code]: [number[], number[]] = [[], []];
   for (const { judged: _judged, ...pair } of pairs) {
     const { validity, objective } = pointsOf(pair);
     const delta = wholePoints(validity);
     if (delta !== 0) valid.push(delta);
-    else if (objective >= 0 || codeGains(pair).every((gain) => gain < 0)) code.push(wholePoints(objective));
+    else {
+      const agreed = codeGains(pair).every((gain) => gain < 0);
+      code.push(wholePoints(agreed ? objective : Math.max(0, objective)));
+    }
   }
   return regressed(valid) || regressed(code);
 }
@@ -621,16 +621,7 @@ function collectPairs(
       .toSorted((a, b) => a.started - b.started),
   );
   const byKey = Map.groupBy(counted, ({ under }) => `${under.task}\u0000${under.harness}`);
-  const countedIds = objective === undefined ? null : new Set(counted.map(({ id }) => id));
-  const measures = new Map(
-    countedIds === null
-      ? []
-      : eventsOf(events, "verdict", upTo).flatMap(({ event: { data } }) =>
-          isString(data.solve) && countedIds.has(data.solve)
-            ? [[data.solve, objectiveOf(checkerVerdict(data))] as const]
-            : [],
-        ),
-  );
+  const verdicts = objective === undefined ? null : verdictsOf(events, upTo);
   const [disputed, short]: [string[], string[]] = [[], []];
   const cast = judge === undefined ? null : votesIn(events, comparison, upTo);
   const pairs = versions.flatMap((task, place): Paired[] => {
@@ -678,7 +669,7 @@ function collectPairs(
           "objective",
           objective === undefined
             ? undefined
-            : { ...objective, ...side(({ id }) => measures.get(id) ?? null) },
+            : { ...objective, ...side(({ id }) => objectiveOf(verdicts?.get(id)?.checker)) },
         ),
       },
     ];

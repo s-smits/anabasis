@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isString, keyIfDefined } from "../meta/json-shape.ts";
+import { asRecord, asString, keyIfDefined } from "../meta/json-shape.ts";
 import { homedir } from "../meta/os.ts";
 import { dirname, isAbsolute, join, normalize, resolve } from "../meta/path.ts";
 import { errorMessage, runtimeProcess } from "../meta/process.ts";
@@ -107,15 +107,14 @@ function detectedPythonVersion(): string {
 
 function toolchainCacheKey(toolTree: string) {
   const treeDigest = hashJsonValue(sourceTreeContent(realpathSync(toolTree)));
-  const python = detectedPythonVersion();
   const key = hashJsonValue({
     setupVersion: SETUP_CACHE_VERSION,
     platform: runtimeProcess.platform,
     arch: runtimeProcess.arch,
-    python,
+    python: detectedPythonVersion(),
     treeDigest,
   }).slice(0, 32);
-  return { key, treeDigest, python };
+  return { key, treeDigest };
 }
 
 export const solverToolsIdentity = (
@@ -146,36 +145,19 @@ const isPlainEntry = (path: string, kind: "dir" | "file"): boolean => {
   );
 };
 
-const READY_STRING_FIELDS = ["outputDigest", "platform", "arch", "python", "createdAt"] as const;
-
-function readReadyMarker(
-  cacheDir: string,
-  key: string,
-  treeDigest: string,
-  forbidden: readonly string[],
-): ToolchainBuild | null {
+function readReadyMarker(cacheDir: string, forbidden: readonly string[]): ToolchainBuild | null {
   const readyFile = join(cacheDir, READY_FILE);
   if (!isPlainEntry(cacheDir, "dir") || !isPlainEntry(readyFile, "file")) return null;
   try {
-    const parsed = asRecord(capturedJsonParse(readFileSync(readyFile, "utf8")));
-    const outputDigest = asString(parsed?.outputDigest);
-    if (
-      parsed === null ||
-      parsed.version !== SETUP_CACHE_VERSION ||
-      parsed.key !== key ||
-      parsed.treeDigest !== treeDigest ||
-      !isString(parsed.dir) ||
-      !GEN_DIR_RE.test(parsed.dir) ||
-      !isNumber(parsed.durationMs) ||
-      !READY_STRING_FIELDS.every((field) => isString(parsed[field])) ||
-      outputDigest === null ||
-      outputDigest === ""
-    ) {
-      return null;
-    }
-    const buildDir = join(cacheDir, parsed.dir);
-    if (!isPlainEntry(buildDir, "dir") || verifyBuildTree(buildDir, forbidden) !== outputDigest) return null;
-    return { buildDir, outputDigest, cached: true, durationMs: 0 };
+    const marker = asRecord(capturedJsonParse(readFileSync(readyFile, "utf8")));
+    const dir = asString(marker?.dir);
+    if (dir === null || !GEN_DIR_RE.test(dir)) return null;
+    const buildDir = join(cacheDir, dir);
+    if (!isPlainEntry(buildDir, "dir")) return null;
+    const outputDigest = verifyBuildTree(buildDir, forbidden);
+    return outputDigest === marker?.outputDigest
+      ? { buildDir, outputDigest, cached: true, durationMs: 0 }
+      : null;
   } catch {
     return null;
   }
@@ -223,10 +205,9 @@ function verifyBuildTree(buildDir: string, forbidden: readonly string[]): string
 async function runSetupBuild(
   realTree: string,
   cacheDir: string,
-  meta: ReturnType<typeof toolchainCacheKey>,
+  treeDigest: string,
   options: MaterializeOptions,
 ): Promise<ToolchainBuild> {
-  const { key, treeDigest, python } = meta;
   const started = performance.now();
   const dirs = solveDirsAt(hostScratch("ana-setup-"));
   const timeout = options.timeoutSeconds ?? DEFAULT_SETUP_TIMEOUT;
@@ -271,20 +252,8 @@ async function runSetupBuild(
     const forbidden = forbiddenSetupRoots(options, realTree, dirs.root);
     const outputDigest = verifyBuildTree(genDir, forbidden);
     const durationMs = Math.round(performance.now() - started);
-    const marker = {
-      version: SETUP_CACHE_VERSION,
-      key,
-      dir: genName,
-      treeDigest,
-      outputDigest,
-      platform: runtimeProcess.platform,
-      arch: runtimeProcess.arch,
-      python,
-      durationMs,
-      createdAt: new Date().toISOString(),
-    };
     const part = join(cacheDir, `${READY_FILE}.part-${String(runtimeProcess.pid)}`);
-    writeFileSync(part, `${capturedJsonStringify(marker, null, 2)}\n`);
+    writeFileSync(part, `${capturedJsonStringify({ dir: genName, outputDigest }, null, 2)}\n`);
     renameSync(part, join(cacheDir, READY_FILE));
     return { buildDir: genDir, outputDigest, cached: false, durationMs };
   } catch (error) {
@@ -308,18 +277,16 @@ export async function materializeToolchain(
   const realTree = realpathSync(toolTree);
   const cacheRoot = resolve(options.cacheRoot ?? toolchainBuildCacheRoot());
   mkdirSync(cacheRoot, { recursive: true, mode: 0o700 });
-  const meta = toolchainCacheKey(realTree);
-  const { key, treeDigest } = meta;
+  const { key, treeDigest } = toolchainCacheKey(realTree);
   const cacheDir = join(cacheRoot, key);
   const forbidden = forbiddenSetupRoots(options, realTree);
-  const warm = readReadyMarker(cacheDir, key, treeDigest, forbidden);
+  const warm = readReadyMarker(cacheDir, forbidden);
   if (warm !== null) return warm;
   const timeout = options.timeoutSeconds ?? DEFAULT_SETUP_TIMEOUT;
   return await withAsyncFileLock(
     join(cacheRoot, `.lock-${key}`),
     async () =>
-      readReadyMarker(cacheDir, key, treeDigest, forbidden) ??
-      (await runSetupBuild(realTree, cacheDir, meta, options)),
+      readReadyMarker(cacheDir, forbidden) ?? (await runSetupBuild(realTree, cacheDir, treeDigest, options)),
     { signal: options.signal, deadlineMs: Date.now() + timeout * 1000 },
   );
 }

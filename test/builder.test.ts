@@ -3015,7 +3015,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     const helper = String.raw`printf '#!/bin/sh\n[ "$1" = --help ] || exit 127\n' > "$ANA_TOOLCHAIN_BUILD/bin/engine"`;
     await withSetup(
       s,
-      `mkdir -p "$ANA_TOOLCHAIN_BUILD/bin"\n${helper}\nchmod +x "$ANA_TOOLCHAIN_BUILD/bin/engine"`,
+      `mkdir -p "$ANA_TOOLCHAIN_BUILD/bin"\n${helper}\nchmod +x "$ANA_TOOLCHAIN_BUILD/bin/engine"\ncp "$ANA_TOOLCHAIN_BUILD/bin/engine" "$ANA_TOOLCHAIN_BUILD/bin/aide"`,
       async () => {
         await build({ ...s.request, id: `b-built-${s.scratch.slice(-6)}` });
       },
@@ -3023,6 +3023,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     const checked = s.of(BUILD_CALL)[0]?.text;
     expect(checked).toContain("The harness opens.");
     expect(checked).toContain("Solver tools: engine. Definitions:");
+    expect(checked).toContain("\nPrograms: engine, hello, aide.\n");
     expect(checked).not.toContain("Startup check");
   }, 60_000);
 
@@ -4291,6 +4292,7 @@ describe("harness file checks and practice task mentions", () => {
             tools: [{ name: over45, description: "Too long for MCP.", parameters: {} }],
           }),
         }),
+        call(WRITE_FILE, { path: "harness/.toolchain/env.sh", content: "exit 0\n" }),
         call("check_harness", {}),
         call("practice", { tasks: ["t-1"] }),
         finish,
@@ -4302,6 +4304,7 @@ describe("harness file checks and practice task mentions", () => {
     const checked = s.of(BUILD_CALL).find(({ tool: name }) => name === "check_harness");
     const practised = s.of(BUILD_CALL).find(({ tool: name }) => name === "practice");
     expect(checked?.text).toContain("Practice and comparisons refuse tool names over 45 characters");
+    expect(checked?.text).toContain("harness/.toolchain/env.sh exited early when sourced");
     expect(practised?.isError).toBe(true);
     expect(practised?.text).toContain("exceeds the 64-character MCP tool name limit");
   });

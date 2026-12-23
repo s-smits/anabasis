@@ -1128,8 +1128,20 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       reader: "judge-secret-inc",
       readers: [],
       swap: "skipped",
-      judge: null,
+      judge: 1,
       holistic: null,
+    });
+    log.add("referee.pair", {
+      comparison: "c-1",
+      task: "t-2",
+      solve: "s-old-1",
+      old: "s-old-2",
+      reader: "judge-secret-one",
+      readers: [],
+      judge: 0.5,
+      holistic: 1,
+      criteria: { clarity: 0.5 },
+      disagreed: [],
     });
     log.add("referee.pair", {
       comparison: "c-open",
@@ -1240,11 +1252,9 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       reusedFrom: "s-fail-2",
     });
     expect(reviewsOf(log.events)).toEqual(reviews);
-    expect(reviews).toHaveLength(5);
+    expect(reviews).toHaveLength(6);
     expect(all).not.toMatch(/cross|check-unseen-primary|extracts: 4 files|reused/u);
     for (const line of [
-      "[pair] c-1 | task=t-1 | mirror |",
-      "| extracts: 3 files (1 empty, 0 faults, 2 truncated)",
       "ruling=check-defect | standing=solver-fail | check=check-units | evidence=replayed",
       "probe #1: fail->pass moved=[check-units]",
       "[draft] d-1 pass=1 | verdict=defects | probes=1",
@@ -1256,12 +1266,18 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     expect(all.indexOf("[draft] d-1 pass=2")).toBeLessThan(all.indexOf("[draft] d-1 pass=1"));
     const pairs = reviews.filter(({ source }) => source === "pair");
     expect(pairs.map(({ outcomes }) => outcomes.toSorted())).toEqual([
+      ["complete", "mirror"],
       ["incomplete", "mirror", "swap-skipped"],
       ["complete", "disagreed", "holistic-oppose", "mirror"],
     ]);
-    expect(pairs.map(({ text }) => text.split("\n").slice(1))).toEqual([
-      [],
+    expect(pairs.map(({ text }) => text.split("\n"))).toEqual([
       [
+        "[pair] c-1 | task=t-2 | mirror | judge-gap=0.5 holistic-gap=1 (aligned)",
+        "  - clarity: gap=0.5, swap-consistent, holistic=aligned",
+      ],
+      ["[pair] c-1 | task=t-1 | mirror | incomplete"],
+      [
+        "[pair] c-1 | task=t-1 | mirror | judge-gap=0 holistic-gap=1 (tie) | extracts: 3 files (1 empty, 0 faults, 2 truncated)",
         "  - clarity: tie, swap-disagreed, holistic=tie",
         "  - depth: gap=0.1235, swap-consistent, holistic=opposed",
         "  - breadth: gap=0.5, swap-consistent, holistic=aligned",

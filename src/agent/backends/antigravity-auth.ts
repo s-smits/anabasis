@@ -161,7 +161,8 @@ export function antigravityDepletedResetUnix(
     .filter((bucket) => isNumber(bucket?.remaining_fraction) && bucket.remaining_fraction <= 0)
     .map((bucket) => Date.parse(textOf(bucket?.reset_time)))
     .filter(Number.isFinite);
-  return resets.length === 0 ? null : Math.ceil(Math.max(...resets) / 1000);
+  const last = Math.max(...resets);
+  return Number.isFinite(last) ? Math.ceil(last / 1000) : null;
 }
 
 export function stageAntigravityHome(): { readonly home: string; readonly cleanup: () => void } {

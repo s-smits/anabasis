@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { JsonObject as PiJsonObject, JsonValue as PiJsonValue } from "@earendil-works/pi-ai";
-import { resolveJsonPath, resolveJsonPointer } from "../src/meta/json-runtime.ts";
+import { decodedJsonText, resolveJsonPath, resolveJsonPointer } from "../src/meta/json-runtime.ts";
 import { asRecord, type JsonValue, typeName } from "../src/meta/json-shape.ts";
 
 interface SdkToolUseBlock {
@@ -54,5 +54,6 @@ describe("the JSON shape this repository names and the one pi names", () => {
       ["rows", undefined],
     ] as const)
       expect([pointer, resolveJsonPointer(root, pointer)]).toEqual([pointer, found]);
+    expect(['{"a":1}', "{a", ["1"]].map(decodedJsonText)).toEqual([{ a: 1 }, "{a", ["1"]]);
   });
 });

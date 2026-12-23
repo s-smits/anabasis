@@ -129,51 +129,29 @@ function isInterpreterHome(dir: string): boolean {
   );
 }
 
-function walkTree(
-  state: string,
-  scope: "full" | "own",
-): { root: string; paths: string[]; brokenLinks: number; treeFiles: number } {
+export function ownFiles(state: string): { readonly root: string; readonly paths: readonly string[] } {
   const tree = join(state, TOOL_TREE_DIR);
-  if (!existsSync(tree)) return { root: tree, paths: [], brokenLinks: 0, treeFiles: 0 };
+  if (!existsSync(tree)) return { root: tree, paths: [] };
   const root = realpathSync(tree);
   const files: { path: string; bytes: number }[] = [];
   const marks = new Map<string, { site: string; name: string }>();
-  let [brokenLinks, treeFiles] = [0, 0];
-  const walk = (dir: string, prefix: string, mode: "all" | "site" | "count"): void => {
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      treeFiles += 1;
-      const child = join(dir, e.name);
+  const walk = (site: string, inSite: boolean): void => {
+    for (const e of readdirSync(join(root, site), { withFileTypes: true })) {
+      const path = `${site}${e.name}`;
+      const child = join(root, path);
       if (e.isDirectory()) {
-        const isMeta = METADATA.test(e.name);
-        if (mode !== "count" && isMeta) {
-          const site = prefix === "" ? "" : `${prefix}/`;
-          marks.set(`${site}${e.name}/`, { site, name: e.name.replace(PAST_NAME, "") });
-        }
-        const next =
-          mode !== "all" ||
-          SKIP_DIR.test(e.name) ||
-          e.name.endsWith(".libs") ||
-          isMeta ||
-          isInterpreterHome(child)
-            ? "count"
-            : SITE_DIR.test(e.name)
-              ? "site"
-              : "all";
-        if (next !== "count" || scope === "full")
-          walk(child, next === "count" ? "" : join(prefix, e.name), next);
-      } else if (e.isSymbolicLink()) {
-        if (!existsSync(child)) brokenLinks += 1;
-        else if (mode === "all") {
-          const target = realpathSync(child);
-          if (target.startsWith(`${root}/`) && lstatSync(target).isFile())
-            files.push({ path: join(prefix, e.name), bytes: 0 });
-        }
-      } else if (mode === "all" && e.isFile()) {
-        files.push({ path: join(prefix, e.name), bytes: lstatSync(child).size });
+        if (METADATA.test(e.name)) marks.set(`${path}/`, { site, name: e.name.replace(PAST_NAME, "") });
+        else if (!inSite && !SKIP_DIR.test(e.name) && !e.name.endsWith(".libs") && !isInterpreterHome(child))
+          walk(`${path}/`, SITE_DIR.test(e.name));
+      } else if (!inSite && e.isFile()) {
+        files.push({ path, bytes: lstatSync(child).size });
+      } else if (!inSite && e.isSymbolicLink() && existsSync(child)) {
+        const target = realpathSync(child);
+        if (target.startsWith(`${root}/`) && lstatSync(target).isFile()) files.push({ path, bytes: 0 });
       }
     }
   };
-  walk(root, "", "all");
+  walk("", false);
   const recordOf = (p: string) => (existsSync(join(root, p)) ? readFileSync(join(root, p), "utf8") : null);
   const [installedPaths, installedFolders] = [new Set<string>(), new Set<string>()];
   for (const [meta, { site, name }] of marks) {
@@ -202,11 +180,15 @@ function walkTree(
         : [],
     )
     .toSorted();
-  return { root, paths, brokenLinks, treeFiles };
+  return { root, paths };
 }
 
-export const ownFiles = (state: string): { readonly root: string; readonly paths: readonly string[] } =>
-  walkTree(state, "own");
+const brokenLinksIn = (root: string): number =>
+  existsSync(root)
+    ? readdirSync(root, { recursive: true, withFileTypes: true }).filter(
+        (e) => e.isSymbolicLink() && !existsSync(join(e.parentPath, e.name)),
+      ).length
+    : 0;
 
 export function agentPath(dir: string, name: string): string | null {
   const file = join(dir, name);
@@ -258,7 +240,7 @@ export function readHarnessFiles(
   answerKeys: readonly string[],
   ruleIds: readonly string[],
 ) {
-  const { root, paths, brokenLinks, treeFiles } = walkTree(stateDir, "full");
+  const { root, paths } = ownFiles(stateDir);
   const written: { readonly path: string; readonly text: string; readonly executable: boolean }[] = [];
   let lines = 0;
   for (const path of paths) {
@@ -311,8 +293,7 @@ export function readHarnessFiles(
   ];
   return {
     written,
-    brokenLinks,
-    treeFiles,
+    brokenLinks: brokenLinksIn(root),
     size,
     hasSplit: kept.length < rawGuide.length,
     keptLines: nonblankLines(kept),

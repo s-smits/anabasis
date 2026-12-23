@@ -261,7 +261,7 @@ export function zipMembers(
       if (used > most || bytes.readUInt32LE(local) !== LOCAL) return NONE;
       const start = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
       const raw = bytes.subarray(start, start + packed);
-      const data = method === 0 ? raw : inflateRawSync(raw, { maxOutputLength: Math.max(size, 1) });
+      const data = method === 0 ? raw : inflateRawSync(raw, { maxOutputLength: most });
       if (data.length !== size) return NONE;
       members.push({ path, data });
     }
@@ -302,18 +302,16 @@ export function storedZip(
   for (const { path, text } of members) {
     const name = Buffer.from(path);
     const data = Buffer.from(text);
-    const fields = Buffer.alloc(24);
-    fields.writeUInt16LE(0x08_00, 0);
-    fields.writeUInt32LE(crc32(data), 8);
-    fields.writeUInt32LE(data.length, 12);
-    fields.writeUInt32LE(data.length, 16);
-    fields.writeUInt16LE(name.length, 20);
     const head = Buffer.alloc(30);
     head.writeUInt32LE(LOCAL, 0);
-    fields.copy(head, 6);
+    head.writeUInt16LE(0x08_00, 6);
+    head.writeUInt32LE(crc32(data), 14);
+    head.writeUInt32LE(data.length, 18);
+    head.writeUInt32LE(data.length, 22);
+    head.writeUInt16LE(name.length, 26);
     const central = Buffer.alloc(46);
     central.writeUInt32LE(CENTRAL, 0);
-    fields.copy(central, 8);
+    head.copy(central, 8, 6);
     central.writeUInt32LE(offset, 42);
     locals.push(head, name, data);
     centrals.push(central, name);

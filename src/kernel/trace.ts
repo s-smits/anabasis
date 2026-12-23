@@ -362,17 +362,13 @@ export function unfinished(events: readonly LogEvent[], upTo = events.length, mi
   const active = TRACE_ROLES.flatMap((of) => {
     const id = SESSION_ID_FIELD[of];
     const ended = new Set<JsonValue | undefined>(
-      eventsOf(events, ROLE_ENDS[of]).flatMap(({ index, event }) =>
-        index < minStart || index > upTo
-          ? []
-          : of === "referee"
-            ? [event.data[id], ...readerIds(event.data)]
-            : [event.data[id]],
+      eventsOf(events, ROLE_ENDS[of], upTo).flatMap(({ event }) =>
+        of === "referee" ? [event.data[id], ...readerIds(event.data)] : [event.data[id]],
       ),
     );
-    const first = eventsOf(events, startsOf(of)).find(
-      ({ index, event }) => index >= minStart && index <= upTo && !ended.has(event.data[id]),
-    );
+    const first = eventsOf(events, startsOf(of), upTo)
+      .filter(({ index }) => index >= minStart)
+      .find(({ event }) => !ended.has(event.data[id]));
     if (first === undefined) return [];
     from = Math.min(from, first.index);
     return [{ of, id, ended, open: new Map<JsonValue | undefined, Unfinished>() }];

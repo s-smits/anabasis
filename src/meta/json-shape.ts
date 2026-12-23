@@ -60,13 +60,11 @@ export function unitScore(value: number): number | null {
 }
 
 export function deepFreeze(root: unknown): void {
-  const stack: unknown[] = [root];
-  while (stack.length > 0) {
-    const cur = stack.pop();
-    const node = Array.isArray(cur) ? cur : asRecord(cur);
-    if (node === null || Object.isFrozen(node)) continue;
+  const found = isObject(root) ? [root] : [];
+  for (const node of found) {
+    if (Object.isFrozen(node)) continue;
     Object.freeze(node);
-    for (const child of Object.values(node)) if (isObject(child)) stack.push(child);
+    for (const child of Object.values(node)) if (isObject(child)) found.push(child);
   }
 }
 
@@ -78,7 +76,6 @@ export function recordOf<T>(
   const record = asRecord(value);
   if (record === null) return null;
   const out: Record<string, T> = {};
-  let count = 0;
   for (const [key, entry] of Object.entries(record)) {
     const parsed = read(entry);
     if (parsed === null) {
@@ -86,9 +83,8 @@ export function recordOf<T>(
       continue;
     }
     out[key] = parsed;
-    count += 1;
   }
-  return count > 0 ? out : null;
+  return Object.keys(out).length > 0 ? out : null;
 }
 
 export function typeName(value: unknown): string {

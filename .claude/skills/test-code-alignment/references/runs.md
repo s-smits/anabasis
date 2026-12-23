@@ -12,7 +12,7 @@ bun .claude/skills/test-code-alignment/scripts/nightly.ts <tree> --state <dir> [
 
 ## Which tests a fault meets
 
-`--suites quick` tries the eight likeliest tests that reach the file and are not known to take over five seconds, by the times in `test/.test-timings.json`. A test without a time counts as quick, so run the suite once on this machine first. A fault they let pass reads as unread, because scoring code is entered by 80 tests and trying them all twice took most of a run. Follow it with `auto` and the same `--out`, which gives what is left every test.
+`--suites quick` tries the eight likeliest tests that reach the file and are not known to take over five seconds, by the times in `test/.test-timings.json`. The test named after the file is always one of them, as it catches most. A test without a time counts as quick, so run the suite once on this machine first. A fault they let pass reads as unread, because scoring code is entered by 80 tests and trying them all twice took most of a run. Follow it with `auto` and the same `--out`, which gives what is left every test.
 
 `--suites auto` tries every test that reaches the file: by import, also indirectly, by starting a program that imports it, and by naming a program in the same folder. A file imported only through `import type`, or started in a way the scan cannot see, needs its test named by hand.
 

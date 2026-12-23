@@ -273,9 +273,7 @@ function examStep(events: readonly LogEvent[], index: number, id: string, shared
       billed: numberOf(end.billed) + billedParts(events, id).comparison,
     };
   }
-  const admitted = proposalsOf(window)
-    .filter(({ session }) => session === id)
-    .map(({ version }) => shared.admissions.get(version));
+  const admitted = proposalsOf(window).map(({ version }) => shared.admissions.get(version));
   return {
     ...step,
     proposed: admitted.length,

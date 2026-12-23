@@ -78,7 +78,7 @@ export interface HarnessCapabilities {
   readonly envScript: boolean;
   readonly docs: readonly string[];
   readonly hook: boolean;
-  readonly hasBuild?: boolean;
+  readonly hasBuild: boolean;
 }
 
 export interface HarnessInventory {
@@ -222,20 +222,20 @@ export function harnessCapabilities(
   toolBuild: string | null = null,
 ): HarnessCapabilities {
   if (toolTree === null || !existsSync(toolTree)) {
-    return { programs: [], libraries: [], envScript: false, docs: [], hook: false };
+    return { programs: [], libraries: [], envScript: false, docs: [], hook: false, hasBuild: false };
   }
   const bash = presets.includes("bash");
   const own = bash ? installedPrograms(toolTree) : [];
   return {
     editable:
-      (bash || presets.includes("edit") || presets.includes("write")) && (tools.length > 0 || own.length > 0),
+      (bash || presets.includes("edit") || presets.includes("write")) && tools.length + own.length > 0,
     toolCli: bash && tools.length > 0,
-    programs: bash && toolBuild !== null ? installedPrograms(toolTree, toolBuild) : own,
+    programs: bash ? installedPrograms(toolTree, toolBuild) : [],
     libraries: bash || presets.includes("read") ? ownFiles(stateDir).paths.filter(isLibraryPath) : [],
     envScript: toolTreeEnv(toolTree) !== undefined,
     docs: installedDocs(toolTree).map(({ name }) => name),
     hook: beforeSubmitHook(toolTree) !== null,
-    ...(toolBuild === null ? {} : { hasBuild: true }),
+    hasBuild: toolBuild !== null,
   };
 }
 

@@ -533,12 +533,9 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       const env = new NodeExecutionEnv({ cwd: home, shellPath: "/bin/sh", shellEnv: {} });
       const desk = openDesk();
       let calls = 0;
-      expect(
-        Object.hasOwn(
-          seededDigests({ files: [{ path: "public/note.txt", text: "hi" }] }, [], true),
-          "public/files/public/note.txt",
-        ),
-      ).toBe(true);
+      const given = { files: ["public/note.txt", "a.csv"].map((path) => ({ path, text: "hi" })) };
+      expect(Object.keys(seededDigests(given, [], true))).toContain("public/files/public/note.txt");
+      expect(Object.keys(seededDigests(given, [], false))).toEqual(["a.csv"]);
       const submit = submitTool(desk, contract, seededDigests(task.publicInput, [], true), async () => {
         calls += 1;
         if (calls === 2) writeFileSync(join(home, "formatted.txt"), "ok\n");

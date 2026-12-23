@@ -25,6 +25,7 @@ import {
   type VerifyResult,
 } from "../kernel/verify.ts";
 import {
+  appendFileSync,
   containsPath,
   copyFileSync,
   existsSync,
@@ -270,8 +271,7 @@ function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]
     copyFileSync(join(checks, rel), dest);
   }
   writeFileSync(join(caseDir, "contract.json"), `${capturedJsonStringify(contract)}\n`);
-  if (given.earlier !== undefined && given.earlier.length > 0)
-    writeFileSync(join(caseDir, "earlier.txt"), given.earlier.join("\n"));
+  for (const finding of given.earlier ?? []) appendFileSync(join(caseDir, "earlier.txt"), `${finding}\n`);
   if (previous !== undefined) {
     writeFileSync(
       join(caseDir, "changes.diff"),

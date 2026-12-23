@@ -4,7 +4,6 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -114,6 +113,7 @@ describe("what an installer wrote, beside what the harness wrote", () => {
   put("bin/open-task", "#!/bin/sh\necho opened\n");
   symlinkSync("check-answer", join(tree, "bin", "pack-answer"));
   symlinkSync("/etc/hosts", join(tree, "bin", "outside"));
+  symlinkSync("gone.py", join(tree, "py", "cp312", "lib", "python3.12", "broken.py"));
 
   it("counts what the harness wrote, never an installed package or a bundled Python", () => {
     const own = [
@@ -124,10 +124,7 @@ describe("what an installer wrote, beside what the harness wrote", () => {
       "pylib/statkit.py",
     ];
     expect(ownFiles(state).paths).toEqual(own);
-    expect(readHarnessFiles(state, [], [])).toMatchObject({
-      size: { files: own.length },
-      treeFiles: readdirSync(tree, { recursive: true }).length,
-    });
+    expect(readHarnessFiles(state, [], [])).toMatchObject({ size: { files: own.length }, brokenLinks: 1 });
   });
 
   it("diffs a link as the name it points to, never its target's text", () => {

@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -85,7 +86,8 @@ exit 0
     expect(seen).not.toContain("--tmp-overlay");
     const staged = readFileSync(probePath, "utf8").trim();
     expect(staged).toContain("bwrap-attest-");
-    expect(() => readFileSync(join(staged, "work"))).toThrow();
+    expect(existsSync(staged)).toBe(false);
+    expect(seen).toContain("--unshare-net");
 
     const bwrapFail = join(root, "bwrap-overlay-einval");
     writeFileSync(bwrapFail, '#!/bin/sh\necho "bwrap: Can\'t mount overlay: Invalid argument" >&2\nexit 1\n');
@@ -93,6 +95,18 @@ exit 0
     const refused = linuxBwrapSupport({ bwrapPath: bwrapFail, outerSandboxed: false });
     expect(refused).toHaveProperty("unsupported");
     expect(JSON.stringify(refused)).toContain("Invalid argument");
+  });
+
+  it("refuses inside another sandbox, without bubblewrap, and with one that cannot start", () => {
+    const broken = join(root, "bwrap-not-executable");
+    writeFileSync(broken, "");
+    for (const [runtime, told] of [
+      [{ bwrapPath: broken, outerSandboxed: true }, "refuses to nest"],
+      [{ bwrapPath: join(root, "absent"), outerSandboxed: false }, "is not installed"],
+      [{ bwrapPath: broken, outerSandboxed: false }, "refused its baseline policy"],
+    ] as const) {
+      expect(JSON.stringify(linuxBwrapSupport(runtime))).toContain(told);
+    }
   });
 
   it("classifies unknown option, user-namespace, and generic bwrap canary refusals", () => {

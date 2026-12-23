@@ -346,18 +346,12 @@ function tracesAndFaults(
     if (solve.end !== null && (held === undefined || passed(solve.id) || !passed(held.id)))
       chosen.set(solve.under.task, solve);
   }
-  const bySolve = new Set([...chosen.values()].map((s) => s.id));
-  const [tools, faulted] = [new Map<string, Record<string, number>>(), new Map<string, Set<string>>()];
+  const faulted = new Map<string, Set<string>>();
   const lastFinding = new Map<string, { readonly task: string; readonly check: string }>();
   for (const {
     event: { kind, data },
-  } of eventsOf(events, ["solve.call", FINDING, "verdict"])) {
-    if (kind === "solve.call" && bySolve.has(textOf(data.solve))) {
-      const [id, name] = [textOf(data.solve), textOf(data.tool, UNK)];
-      const counts = tools.get(id) ?? {};
-      counts[name] = (counts[name] ?? 0) + 1;
-      tools.set(id, counts);
-    } else if (kind === FINDING && isString(data.solve) && isString(data.task) && isString(data.check))
+  } of eventsOf(events, [FINDING, "verdict"])) {
+    if (kind === FINDING && isString(data.solve) && isString(data.task) && isString(data.check))
       lastFinding.set(data.solve, { task: data.task, check: data.check });
     else if (
       kind === "verdict" &&
@@ -382,7 +376,6 @@ function tracesAndFaults(
         {
           valid: passed(solve.id),
           turns: asNumber(solve.end?.turns),
-          tools: tools.get(solve.id) ?? {},
           ...keyIfDefined("deliveredFiles", files.length > 0 ? files.length : undefined),
           ...keyIfDefined("emptyDeliverables", empty > 0 ? empty : undefined),
         },
@@ -397,7 +390,8 @@ const DETAIL_BYTES = 240;
 export function plainWork(events: readonly LogEvent[]) {
   const starter = starterIn(events);
   const report = lastReports(events, "all").findLast(
-    ({ data }) => starter !== null && (data.old === starter || data.fresh === starter),
+    ({ data }) =>
+      starter !== null && data.scored !== null && (data.old === starter || data.fresh === starter),
   );
   if (report === undefined) return null;
   const side = report.data.old === starter ? "old" : "fresh";

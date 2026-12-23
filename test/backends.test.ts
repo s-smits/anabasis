@@ -60,6 +60,7 @@ describe("the three backends", () => {
   const catalog = backends(options);
   it("serve Codex, OpenRouter and Claude Code from pi's catalogs", () => {
     expect(catalog.getModel("openai-codex", "gpt-6.1-sol")?.api).toBe("openai-codex-responses");
+    expect(catalog.getAllModels("openrouter").length).toBeGreaterThan(catalog.getModels("openrouter").length);
     expect(catalog.getModel("openai-codex", "gpt-6.1-terra")).toMatchObject({
       contextWindow: 500_000,
       maxTokens: 128_000,
@@ -365,6 +366,17 @@ describe("the three backends", () => {
     if (model === undefined) throw new Error("gpt-6.2-sol is missing");
     const resetUnix = 1_791_811_800;
     const expectedIso = new Date(resetUnix * 1000).toISOString();
+    const at = (unix: number) => (msg: string) =>
+      expect(resetOf(msg, new Date())?.getTime()).toBe(unix * 1000);
+    const inSeconds = (seconds: number) => (msg: string) =>
+      expect((resetOf(msg, new Date())?.getTime() ?? 0) - Date.now()).toBeWithin(
+        (seconds - 10) * 1000,
+        (seconds + 1) * 1000,
+      );
+    const windows = {
+      "x-codex-primary-reset-at": String(resetUnix),
+      "x-codex-secondary-reset-at": String(resetUnix + 60),
+    };
     const cases: readonly { readonly make: () => Response; readonly check: (msg: string) => void }[] = [
       {
         make: () =>
@@ -399,12 +411,20 @@ describe("the three backends", () => {
             })}\n\n`,
             { headers: { "Content-Type": "text/event-stream" } },
           ),
-        check: (msg) => {
-          const parsed = resetOf(msg, new Date());
-          expect(parsed).not.toBeNull();
-          expect((parsed?.getTime() ?? 0) - Date.now()).toBeGreaterThan(5_000_000);
-        },
+        check: inSeconds(5400),
       },
+      ...(
+        [
+          [{ "x-codex-primary-reset-after-seconds": "600", "retry-after": "900" }, inSeconds(600)],
+          [{ "x-codex-primary-reset-at": "0", "retry-after": "900" }, inSeconds(900)],
+          [{ "x-codex-secondary-used-percent": "99", ...windows }, at(resetUnix)],
+          [{ "x-codex-secondary-used-percent": "100", ...windows }, at(resetUnix + 60)],
+          [{}, (msg: string) => expect(resetOf(msg, new Date())).toBeNull()],
+        ] as const
+      ).map(([headers, check]) => ({
+        make: () => Response.json({ error: { message: "Too many requests" } }, { status: 429, headers }),
+        check,
+      })),
       {
         make: () =>
           Response.json(
@@ -546,10 +566,12 @@ describe("the three backends", () => {
       expect(isRetryableAssistantError(runtimeAborted)).toBe(true);
     }
 
-    const noTimeout = await models
-      .streamSimple(model, { messages: [] }, { transport: "sse", fetch, timeoutMs: 0 })
+    const midway = new AbortController();
+    const abortedMidway = models
+      .streamSimple(model, { messages: [] }, { transport: "sse", fetch: hungSseFetch, signal: midway.signal })
       .result();
-    expect(noTimeout.stopReason).toBe("stop");
+    setTimeout(() => midway.abort(), 20);
+    expect(await abortedMidway).toMatchObject({ stopReason: "aborted", errorMessage: "Request was aborted" });
 
     const server = Bun.serve({
       hostname: "127.0.0.1",

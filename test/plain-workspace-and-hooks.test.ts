@@ -1373,7 +1373,9 @@ CHECKS = {"check-paths": check_paths}
     const nudged = await pause(BACKGROUND_CONTEXT);
     expect(calls).toBe(1);
     expect(nudged?.output?.[0]).toMatchObject({ type: "text" });
-    const fakeEnv = (mode: "timeout" | "throw" | "fail"): Parameters<typeof BEFORE_SUBMIT.run>[0] => ({
+    const fakeEnv = (
+      mode: "timeout" | "throw" | "fail" | "pass",
+    ): Parameters<typeof BEFORE_SUBMIT.run>[0] => ({
       exec: async () => {
         if (mode === "throw") throw new Error("spawn EACCES");
         if (mode === "timeout") {
@@ -1385,11 +1387,11 @@ CHECKS = {"check-paths": check_paths}
             }),
           };
         }
-        return { ok: true, value: { exitCode: 1, output: "", truncated: false } };
+        return { ok: true, value: { exitCode: mode === "pass" ? 0 : 1, output: "", truncated: false } };
       },
     });
-    expect(await BEFORE_SUBMIT.run(fakeEnv("timeout"), "hook", BACKGROUND_CONTEXT)).toBeNull();
-    expect(await BEFORE_SUBMIT.run(fakeEnv("throw"), "hook", BACKGROUND_CONTEXT)).toBeNull();
+    for (const quiet of ["timeout", "throw", "pass"] as const)
+      expect(await BEFORE_SUBMIT.run(fakeEnv(quiet), "hook", BACKGROUND_CONTEXT)).toBeNull();
     expect(await BEFORE_SUBMIT.run(fakeEnv("fail"), "hook", BACKGROUND_CONTEXT)).toContain(
       "exited with status 1",
     );

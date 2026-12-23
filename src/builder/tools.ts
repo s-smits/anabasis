@@ -148,12 +148,12 @@ export function againstOf(
   if (rule === undefined) return () => null;
   const codeItems = (rule.items ?? []).map(({ id }) => id);
   const { bests, bestScores } = poolOf(events);
-  return (version) => {
-    const [author, itemAuthors] = [bests.get(version) ?? null, bestScores.get(version) ?? null];
-    return author === null && !(codeItems.length > 0 && rule.scale === "unit")
-      ? null
-      : { rule, author, itemAuthors, codeItems };
-  };
+  return (version) => ({
+    rule,
+    author: bests.get(version) ?? null,
+    itemAuthors: bestScores.get(version) ?? null,
+    codeItems,
+  });
 }
 
 const endingText = (ending: Ending): string =>

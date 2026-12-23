@@ -1,20 +1,10 @@
 // no fix
 import { defineRule, type ESTree } from "@oxlint/plugins";
 import type { RuleExample } from "#tools/oxlint/rule-examples.ts";
-import {
-  argumentOf,
-  calleeName,
-  forwardingTracker,
-  identifierName,
-  isNamedMember,
-  isOneOf,
-  isTestFile,
-  isUnder,
-} from "../shared.ts";
+import { identifierName, isNamedMember, isOneOf, isTestFile, isUnder } from "../shared.ts";
 
 const OWNER = ".claude/skills/main/cli.ts";
 const ARGV_OWNERS = new Set(["Bun", "process", "runtimeProcess"]);
-const LIBRARY = /(?:^|\/)main\/cli(?:\.ts)?$/u;
 
 const isArgv = (node: ESTree.MemberExpression): boolean =>
   !node.computed &&
@@ -65,45 +55,20 @@ export const noHandReadArgvRule = defineRule({
     },
   },
   createOnce(context) {
-    let library = new Set<string>();
-    let reads: ESTree.MemberExpression[] = [];
-    const local = forwardingTracker();
-    const isLibrary = (name: string): boolean => library.has(name);
-
     return {
       before: () =>
         isUnder(context.filename, ".claude/skills") &&
         !isTestFile(context.filename) &&
         !isOneOf(context.filename, [OWNER]),
-      Program(program) {
-        library = new Set();
-        for (const statement of program.body) {
-          if (statement.type !== "ImportDeclaration" || !LIBRARY.test(statement.source.value)) continue;
-          for (const specifier of statement.specifiers) library.add(specifier.local.name);
-        }
-        local.reset();
-        reads = [];
-      },
-      FunctionDeclaration: (node) => local.declareFunction(node),
-      VariableDeclarator: (node) => local.declareBinding(node),
-      CallExpression: (node) => local.call(node),
       MemberExpression(node) {
-        if (isArgv(node) && !isExecutable(node)) reads.push(node);
-      },
-      "Program:exit": () => {
-        for (const argv of reads) {
-          const slice = sliceCall(argv);
-          const target = slice === null ? null : argumentOf(slice);
-          const callee = target === null ? null : calleeName(target.call);
-          if (target !== null && callee !== null && local.reaches(callee, target.index, isLibrary)) continue;
-          const indexed =
-            argv.parent.type === "MemberExpression" && !isNamedMember(argv.parent) ? argv.parent : argv;
-          context.report({
-            node: argv,
-            messageId: "handRead",
-            data: { read: context.sourceCode.getText(slice ?? indexed) },
-          });
-        }
+        if (!isArgv(node) || isExecutable(node)) return;
+        const indexed =
+          node.parent.type === "MemberExpression" && !isNamedMember(node.parent) ? node.parent : node;
+        context.report({
+          node,
+          messageId: "handRead",
+          data: { read: context.sourceCode.getText(sliceCall(node) ?? indexed) },
+        });
       },
     };
   },

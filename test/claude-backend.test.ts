@@ -942,6 +942,8 @@ describe.concurrent("Claude live spend via claudeSpendNow", () => {
       expect(sat.crash).toBeNull();
       const init = valid.launched().stdin.find((line) => asRecord(line.request)?.subtype === "initialize");
       expect(asRecord(init?.request)?.sdkMcpServers).toBeUndefined();
+      const asked = valid.launched().stdin.find((line) => asRecord(line.request)?.subtype === "get_usage");
+      expect(asRecord(asked?.request)).toMatchObject({ skip_behaviors: true });
       expect(spent?.billed).toBeCloseTo((haiku.cost.input * 41_000) / 1_000_000, 10);
       expect(await claudeSpendNow("no-such-session")).toBeNull();
     } finally {

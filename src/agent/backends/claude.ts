@@ -38,7 +38,7 @@ import { updateUsage } from "../../../vendor/pi-claude-bridge/usage.ts";
 import { sameServedModel, TRACE_TEXT_BYTES } from "../../kernel/trace.ts";
 import { boundText } from "../../meta/text.ts";
 import { sha256 } from "../../meta/digest.ts";
-import { existsSync, mkdirSync } from "../../meta/filesystem.ts";
+import { mkdirSync } from "../../meta/filesystem.ts";
 import { asRecord, isString, type JsonObject, keyIfDefined, keysIf } from "../../meta/json-shape.ts";
 import { dirname, join } from "../../meta/path.ts";
 import { errorMessage, runtimeProcess, warn } from "../../meta/process.ts";
@@ -170,9 +170,7 @@ export const servedByClaude = (provider: string): boolean => ACCOUNTS.has(provid
 export function claudeExecutable(): string {
   const sdk = dirname(Bun.resolveSync("@anthropic-ai/claude-agent-sdk", import.meta.dir));
   const platform = `@anthropic-ai/claude-agent-sdk-${runtimeProcess.platform}-${runtimeProcess.arch}`;
-  const cli = join(dirname(Bun.resolveSync(`${platform}/package.json`, sdk)), "claude");
-  if (!existsSync(cli)) throw new Error(`${platform} ships no Claude Code binary at ${cli}`);
-  return cli;
+  return Bun.resolveSync(`${platform}/claude`, sdk);
 }
 
 export function claudeProvider(options: ClaudeOptions, id: string = CLAUDE_PROVIDER): Provider {
@@ -332,7 +330,7 @@ function open(
   const early: Session["early"] = new Map();
   const resolved = new Map<string, string>();
   const wire = (name: string) =>
-    name.length <= MAX_MCP_TOOL_NAME
+    name.slice(0, MAX_MCP_TOOL_NAME) === name
       ? name
       : `${name.slice(0, MAX_MCP_TOOL_NAME - 9)}_${sha256(name).slice(0, 8)}`;
   const tools = getCurrentTools(context.messages).map((tool) => {

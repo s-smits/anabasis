@@ -199,13 +199,7 @@ function exam(state: CampaignState): Move | null {
             "exam",
             `the reviewer's audit of the frozen draft failed ${plural(retries, "recovery attempt")} (${error}): the exam is not frozen unaudited`,
           )
-        : {
-            move: "draft",
-            why:
-              error === INSTRUMENT_MISMATCH
-                ? "re-auditing the standing draft after exam instrument drift"
-                : "re-auditing the frozen draft after a retryable reviewer error",
-          };
+        : { move: "draft", why: `re-auditing the frozen draft: ${error}` };
     }
     if (!unread && plan.attended === true) {
       return end(

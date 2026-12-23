@@ -340,11 +340,11 @@ export function Inspector({
         label={LABELS[shown?.kind ?? named.kind]}
         path={shown?.path ?? named.path}
         payload={shown?.kind === "file" ? payloadOf(shown.answer) : null}
-        loading={ready === null}
+        loading={ready === null && named.error === null}
         error={named.error}
         onClose={close}
       >
-        {slow ? <p className="ana-faint">Reading {named.path}.</p> : null}
+        {slow && named.error === null ? <p className="ana-faint">Reading {named.path}.</p> : null}
         <div aria-busy={stale} inert={stale}>
           {shown === null ? null : shown.kind === "file" ? (
             <AnswerIssues answer={shown.answer} />

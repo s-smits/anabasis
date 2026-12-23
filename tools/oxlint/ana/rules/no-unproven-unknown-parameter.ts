@@ -130,6 +130,10 @@ export const noUnprovenUnknownParameterRule = defineRule({
           after:
             "function taskIdOf(value: unknown): string | null {\n  return isRecord(value) && isString(value.id) ? value.id : null;\n}",
         },
+        {
+          before: "function given(value: unknown): boolean {\n  return Boolean(value);\n}",
+          after: "function given(value: unknown): boolean {\n  return value !== undefined;\n}",
+        },
       ] satisfies RuleExample[],
     },
     messages: {

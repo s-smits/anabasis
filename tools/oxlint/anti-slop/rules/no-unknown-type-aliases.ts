@@ -158,6 +158,16 @@ export const noUnknownTypeAliasesRule = defineRule({
           before: "export interface Request {\n  artifact: unknown;\n}",
           after: "export interface Request {\n  artifact: JsonValue;\n}",
         },
+        {
+          before:
+            "interface Row {\n  readonly held: unknown;\n}\nexport class Table {\n  readonly first: readonly [Row, string] | null = null;\n}",
+          after:
+            "interface Row {\n  readonly held: number;\n}\nexport class Table {\n  readonly first: readonly [Row, string] | null = null;\n}",
+        },
+        {
+          before: "type Held<Value> = Value | null;\nexport type Payload = Held<unknown>;",
+          after: "type Held<Value> = Value | null;\nexport type Payload = Held<SolveStarted>;",
+        },
       ] satisfies RuleExample[],
     },
     messages: {

@@ -33,6 +33,10 @@ export const noObjectParametersRule = defineRule({
           before: "type Reader = (event: object) => void;",
           after: "type Reader = (event: LogEvent) => void;",
         },
+        {
+          before: "type Reader = (event: { readonly held: object }) => void;",
+          after: "type Reader = (event: { readonly held: LogEvent }) => void;",
+        },
       ] satisfies RuleExample[],
     },
     messages: {

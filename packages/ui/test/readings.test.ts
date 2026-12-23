@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { read } from "#src/kernel/log.ts";
+import { type LogEvent, read } from "#src/kernel/log.ts";
 import { poolOf } from "#src/kernel/reports.ts";
 import {
   appendFileSync,
@@ -30,6 +30,7 @@ interface Copied {
 const TOKEN = "fake-token-of-the-readings-test";
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "ana-ui-readings-")));
 let fixture: Fixture;
+let logged: readonly LogEvent[] = [];
 let copies = 0;
 
 let KEY = "";
@@ -37,6 +38,7 @@ let KEY = "";
 beforeAll(() => {
   fixture = writeFixtureCampaign(join(scratch, "main"));
   KEY = fixture.key;
+  logged = read(fixture.log);
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -267,7 +269,7 @@ describe("the wall between the tiers", () => {
 
 describe("what a page says is what the log holds, in the tier that may see it", () => {
   const of = (kind: string, field: string, id: string) =>
-    read(fixture.log).flatMap(({ kind: each, data }) => (each === kind && data[field] === id ? [data] : []));
+    logged.flatMap(({ kind: each, data }) => (each === kind && data[field] === id ? [data] : []));
   const trace = (seat: string, field: string, id: string) => ({
     turns: of(`${seat}.turn`, field, id).map(({ turn, text }) => ({ turn, text })),
     calls: of(`${seat}.call`, field, id).map(({ turn, tool, text }, at) => ({
@@ -280,7 +282,7 @@ describe("what a page says is what the log holds, in the tier that may see it", 
   });
 
   test("of a move", async () => {
-    const events = read(fixture.log);
+    const events = logged;
     for (const tier of ["default", "exam"] as const) {
       const exam = tier === "exam";
       const { moves } = (await ask("campaign", { key: KEY }, tier)).answer;
@@ -346,7 +348,7 @@ describe("what a page says is what the log holds, in the tier that may see it", 
   });
 
   test("of a solve", async () => {
-    const events = read(fixture.log);
+    const events = logged;
     const conditions = new Map(
       events.flatMap(({ kind, data }) =>
         kind === "condition.recorded" ? [[data.id, asRecord(data.condition)] as const] : [],
@@ -396,7 +398,7 @@ describe("what a page says is what the log holds, in the tier that may see it", 
   });
 
   test("of a task", async () => {
-    const events = read(fixture.log);
+    const events = logged;
     const released = new Set(
       events.flatMap(({ kind, data }) =>
         kind === "task.state" && data.state === "released" ? [data.version] : [],

@@ -31,6 +31,7 @@ import {
   isWorkspaceContract,
 } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
+import { EXAMINER_HOMES, restoreHome } from "../src/sandbox/policy.ts";
 import { openVerifier, readBrief } from "../src/kernel/verify.ts";
 import { packageGate } from "../src/kernel/task.ts";
 import { firstTurn, seededDigests, seedHome, systemPrompt } from "../src/solver/prompt.ts";
@@ -956,9 +957,13 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
           expect(await naming()).toEqual(["bash"]);
           rmSync(join(shell.dirs.home, "seeds"), { recursive: true });
           expect(await naming()).toEqual([]);
+          for (const session of ["s-1", "s-2"]) append(log, "exam.finished", { session });
         },
       );
       expect(existsSync(join(keep, "seeds"))).toBe(false);
+      const saved = (session: string) =>
+        restoreHome(join(root, "campaign", EXAMINER_HOMES), session, join(root, session, "home"));
+      expect(["d-1", "s-1", "s-2"].map(saved)).toEqual([false, false, true]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -18,10 +18,15 @@ import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
 import { runCaptured, runSync } from "../src/meta/subprocess.ts";
 import { containing } from "./helpers/matchers.ts";
+import { derivedOf, folderOf } from "../tools/wri/derive.ts";
 import { debriefsSummaryOf, parseDebriefRoles, planDebriefs } from "../tools/wri/debrief.ts";
 
 const root = mkdtempSync(join(tmpdir(), "wri-debrief-"));
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+const investigated: string[] = [];
+afterAll(() => {
+  const folders = investigated.map((log) => folderOf(derivedOf(import.meta.dir), log));
+  for (const path of [root, ...folders]) rmSync(path, { recursive: true, force: true });
+});
 
 const AGY = join(root, "agy");
 writeFileSync(
@@ -383,6 +388,7 @@ describe("WRI agent self-debrief", () => {
 
   it("interviews each active role through the command, keeps earlier leads when a rerun fails, and feeds synthesis", async () => {
     const log = makeFullLog(join(root, "full"));
+    investigated.push(log);
     const recorded = readFileSync(log, "utf8");
     const out = join(root, "wri-full");
     const started = runSync([capturedExecPath, "tools/wri/wri.ts", "start", "--log", log, "--out", out]);
@@ -457,8 +463,10 @@ describe("WRI agent self-debrief", () => {
 
   it("walks an investigation from its blank sections through its lanes to every report", () => {
     const [log, out] = [makeFullLog(join(root, "walk")), join(root, "wri-walk")];
+    investigated.push(log);
+    const env = { PATH: runtimeProcess.env.PATH, HOME: root, TMPDIR: root };
     const step = (verb: string, ...args: readonly string[]) => {
-      const ran = runSync([capturedExecPath, "tools/wri/wri.ts", verb, "--out", out, ...args]);
+      const ran = runSync([capturedExecPath, "tools/wri/wri.ts", verb, "--out", out, ...args], { env });
       return { code: ran.exitCode, said: String(ran.stdout) + String(ran.stderr) };
     };
     expect(step("start", "--log", log).code).toBe(0);

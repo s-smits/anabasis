@@ -116,6 +116,13 @@ describe("the router", () => {
     ] as const) {
       expect((await get(path)).status, path).toBe(status);
     }
+    const broken = await get("/api/campaigns", {
+      ...options,
+      now: () => {
+        throw new Error("the disk is gone");
+      },
+    });
+    expect([broken.status, await broken.json()]).toEqual([500, { error: "the disk is gone" }]);
     const post = new Request("http://127.0.0.1:5173/api/campaigns", {
       method: "POST",
       headers: DEFAULT_HEADERS,

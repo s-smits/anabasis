@@ -21,7 +21,7 @@ import {
 } from "../kernel/answer-files.ts";
 import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { boundText, hasText, plural } from "../meta/text.ts";
-import { canonicalJson, compareCodeUnits, hashJsonValue, sha256 } from "../meta/digest.ts";
+import { compareCodeUnits, hashJsonValue, sha256 } from "../meta/digest.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
 import {
   asRecord,
@@ -96,7 +96,7 @@ export const openDesk = (): Desk => ({ submitted: undefined, flagged: undefined 
 export const publicResource = (name: string, content: JsonValue): PublicResource => ({
   name,
   content,
-  digest: sha256(canonicalJson({ schema: "public-resource/v1", name, content })),
+  digest: hashJsonValue({ schema: "public-resource/v1", name, content }),
 });
 
 function answerIn(bytes: Uint8Array, contract: Contract): { answer: JsonValue } | { fault: string } {

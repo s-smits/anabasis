@@ -21,7 +21,7 @@ import {
   runtimeProcess,
 } from "../src/meta/process.ts";
 import { join, sep } from "../src/meta/path.ts";
-import { hashJsonValue, sameJsonValue, sha256 } from "../src/meta/digest.ts";
+import { hashJsonValue, requireJsonValue, sameJsonValue, sha256 } from "../src/meta/digest.ts";
 import { isObject, type JsonValue, keyIfDefined, keyIfNotNull, keysIf } from "../src/meta/json-shape.ts";
 import { hasText, textOr } from "../src/meta/text.ts";
 import {
@@ -95,6 +95,10 @@ describe("stable JSON identity", () => {
     expect(hashJsonValue(left)).toBe(hashJsonValue(right));
     expect(sameJsonValue(left, right)).toBe(true);
     expect(sameJsonValue(left, { ...right, a: ["second", "first"] })).toBe(false);
+    expect(sameJsonValue({ a: undefined, b: 1, c: [true, null] }, { b: 1, c: [true, null] })).toBe(true);
+    expect(sameJsonValue(undefined, null)).toBe(true);
+    expect(requireJsonValue(left)).toBe(left);
+    expect(() => requireJsonValue({ a: undefined })).toThrow(/not plain finite JSON/u);
   });
 
   it("rejects values whose JSON identity would be lossy or surprising", () => {

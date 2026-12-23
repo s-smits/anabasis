@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "./path.ts";
-import { runtimeProcess } from "./process.ts";
+import { errorCode, runtimeProcess } from "./process.ts";
 import { crc32, inflateRawSync } from "node:zlib";
 
 export {
@@ -203,8 +203,8 @@ function symlinkEscapesRoot(absRoot: string, full: string): boolean {
   if (isAbsolute(target) || !containsPath(resolve(dirname(full), target), absRoot)) return true;
   try {
     return !containsPath(realpathSync(full), absRoot);
-  } catch {
-    return false;
+  } catch (error) {
+    return errorCode(error) !== "ENOENT";
   }
 }
 

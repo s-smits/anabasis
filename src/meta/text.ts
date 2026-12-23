@@ -1,5 +1,3 @@
-import { compareCodeUnits } from "./digest.ts";
-
 const TOKEN_CHAR = /[A-Za-z0-9_-]/u;
 const NL = 0x0a;
 
@@ -66,7 +64,7 @@ export function countBy<T>(values: readonly T[], key: (value: T) => string): Rec
 
 export function byFrequency<T, K extends string>(values: readonly T[], key: (value: T) => K) {
   return [...Map.groupBy(values, key)].toSorted(
-    ([a, left], [b, right]) => right.length - left.length || compareCodeUnits(a, b),
+    ([a, left], [b, right]) => right.length - left.length || (a < b ? -1 : 1),
   );
 }
 

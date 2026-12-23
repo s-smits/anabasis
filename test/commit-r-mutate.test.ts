@@ -575,7 +575,7 @@ it("adds nothing", () => { note("nothing"); expect(last).toBe(6); });
     expect(untested.map((said) => said.includes("no suites for"))).toEqual([true, false]);
   }, 60_000);
 
-  it("records a mutant that hangs past --timeout as unread, never as a kill, stops it at the second hang, and ends what its test started", () => {
+  it("counts a mutant as caught once a test hangs on it twice and ends without it, and ends what that test started", () => {
     const tree = join(root, "hang-tree");
     const [starts, marker] = [join(root, "hang-starts"), join(root, "hang-kid")];
     mkdirSync(tree);
@@ -585,7 +585,7 @@ it("adds nothing", () => { note("nothing"); expect(last).toBe(6); });
       `import { appendFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nimport { done } from "./c.ts";\nit("ends", () => {\n  Bun.spawn([process.execPath, "-e", "await Bun.sleep(300000)", ${JSON.stringify(marker)}], { stdio: ["ignore", "ignore", "ignore"] });\n  appendFileSync(${JSON.stringify(starts)}, "started\\n");\n  while (!done(2)) {}\n  expect(done(2)).toBe(true);\n});\n`,
     );
     const suites = join(root, "hang-suites.json");
-    writeFileSync(suites, JSON.stringify({ old: ["c.test.ts"], new: ["c.test.ts"], more: ["c.test.ts"] }));
+    writeFileSync(suites, JSON.stringify({ old: ["c.test.ts"], new: ["c.test.ts"] }));
     const out = join(root, "hang-out.jsonl");
     const run = runScript(
       "run",
@@ -604,20 +604,20 @@ it("adds nothing", () => { note("nothing"); expect(last).toBe(6); });
     const rows = rowsOf(out);
     const verdicts = Object.fromEntries(rows.map(({ label, killed }) => [label, killed]));
     expect(verdicts).toStrictEqual({
-      "> -> >=": { old: false, new: false, more: false },
-      "1 -> 2": { old: null, new: null, more: null },
+      "> -> >=": { old: false, new: false },
+      "1 -> 2": { old: true, new: true },
     });
     expect(runScript("report", out, "--old", "old").stdout.toString().trim()).toBe(
-      "file  ON  O-  -N  --  unread\nc.ts  0  0  0  1  1",
+      "file  ON  O-  -N  --  unread\nc.ts  1  0  0  1  0",
     );
-    expect(runScript("report", out, "--old", "old", "--survivors").stdout.toString().trim()).toBe(
+    expect(runScript("report", out, "--survivors").stdout.toString().trim()).toBe(
       rows
-        .filter(({ label }) => label === "1 -> 2")
+        .filter(({ label }) => label === "> -> >=")
         .map(({ id }) => id)
         .join("\n"),
     );
-    const [survived, hung] = [3, 2];
-    expect(readFileSync(starts, "utf8").trim().split("\n")).toHaveLength(survived + hung);
+    const [survived, hung, sound] = [2, 4, 1];
+    expect(readFileSync(starts, "utf8").trim().split("\n")).toHaveLength(survived + hung + sound);
     const control = Bun.spawn([capturedExecPath, "-e", "await Bun.sleep(300000)", marker], {
       stdio: ["ignore", "ignore", "ignore"],
     });

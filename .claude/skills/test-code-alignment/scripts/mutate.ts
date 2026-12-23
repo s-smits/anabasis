@@ -167,9 +167,7 @@ function restoreCloneTarget(
   const targetSt = lstatSync(targetPath, { throwIfNoEntry: false });
   if (targetSt !== undefined && !targetSt.isFile()) rmSync(targetPath, { recursive: true, force: true });
   writeFileSync(targetPath, original);
-  if (existsSync(join(clone, ".git")) && (gitMaybe(clone, "status", "--porcelain") ?? "") !== "") {
-    resetOwnedClone(clone);
-  }
+  if (existsSync(join(clone, ".git"))) resetOwnedClone(clone);
 }
 
 function quickest(
@@ -223,7 +221,7 @@ async function runMutantOnClone(req: {
       note(name, paths, "no verdict");
   const passesUnmutated = async ([name, paths]: readonly [string, readonly string[]]) => {
     if (ctx.health.of(paths) === undefined && !stopped(settings)) {
-      writeSafe(original);
+      restoreCloneTarget(clone, realClone, targetPath, original, mutant.file);
       const { said, stderr } = await runBunTest(clone, [[name, paths]], limits);
       if (stopped(settings)) return false;
       note(name, paths, said === null ? "no verdict" : said ? "failed" : "passes", stderr);

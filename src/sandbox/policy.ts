@@ -15,7 +15,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
-import { held, hold, processTable, recordIn, release, take } from "../meta/subprocess.ts";
+import { processTable } from "../meta/darwin.ts";
+import { held, hold, recordIn, release, take } from "../meta/subprocess.ts";
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import { tmpdir } from "../meta/os.ts";
 import { runtimeProcess } from "../meta/process.ts";

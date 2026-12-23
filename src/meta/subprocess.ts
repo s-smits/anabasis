@@ -1,6 +1,5 @@
 import {
   closeSync,
-  existsSync,
   lockExclusiveSync,
   lstatSync,
   mkdirSync,
@@ -10,11 +9,11 @@ import {
   rmSync,
   symlinkSync,
 } from "./filesystem.ts";
+import { developerTool } from "./darwin.ts";
 import { keyIfDefined } from "./json-shape.ts";
 import { basename, dirname, join } from "./path.ts";
 import { hostname, tmpdir } from "./os.ts";
 import { asError, capturedSpawn, errorCode, errorMessage, raceTimed, runtimeProcess } from "./process.ts";
-import { dlopen, FFIType } from "bun:ffi";
 
 export { raceTimed };
 
@@ -26,11 +25,9 @@ export const CAPTURE_MAX_BYTES = 64 * 1024 * 1024;
 const EMPTY = new Uint8Array();
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
-const TERM_GRACE_MS = 100;
-const REAP_STEPS = [
-  ["SIGTERM", TERM_GRACE_MS],
-  ["SIGKILL", 500],
-] as const;
+const GRACE_MS = 500;
+const POLL_MS = 10;
+const INIT_PID = 1;
 
 interface RunSyncOptions {
   input?: string | Uint8Array;
@@ -48,47 +45,45 @@ interface RunSyncResult {
   stderr: Uint8Array;
 }
 
-export function killProcessGroupId(processGroupId: number, signal: RuntimeSignal): boolean {
-  if (!Number.isSafeInteger(processGroupId) || processGroupId <= 1) return false;
-  for (const target of [-processGroupId, processGroupId]) {
+const targetsOf = (group: number): number[] =>
+  Number.isSafeInteger(group) && group > INIT_PID ? [-group, group] : [];
+
+function answers(target: number): boolean {
+  try {
+    processKill(target, 0);
+    return true;
+  } catch (error) {
+    return errorCode(error) === "EPERM";
+  }
+}
+
+const within = (ms: number): (() => boolean) => {
+  const until = performance.now() + ms;
+  return () => performance.now() < until;
+};
+
+export function killProcessGroupId(processGroupId: number, signal: RuntimeSignal): void {
+  for (const target of targetsOf(processGroupId)) {
     try {
       processKill(target, signal);
-      return true;
+      return;
     } catch {
-      // an exited group is reported as false below
+      // the group has ended, or the process leads none
     }
-  }
-  return false;
-}
-
-export function killProcessGroup(child: Bun.Subprocess, signal: RuntimeSignal): void {
-  if (killProcessGroupId(child.pid, signal)) return;
-  try {
-    child.kill(signal);
-  } catch {
-    // the child may already have exited
   }
 }
 
-export function processGroupExists(processGroupId: number): boolean {
-  if (!Number.isSafeInteger(processGroupId) || processGroupId <= 1) return false;
-  return [-processGroupId, processGroupId].some((target) => {
-    try {
-      processKill(target, 0);
-      return true;
-    } catch (error) {
-      return errorCode(error) === "EPERM";
-    }
-  });
-}
+export const killProcessGroup = (child: Bun.Subprocess, signal: RuntimeSignal): void =>
+  killProcessGroupId(child.pid, signal);
+
+export const processGroupExists = (processGroupId: number): boolean =>
+  targetsOf(processGroupId).some(answers);
 
 export async function terminateAndReapProcessGroupId(processGroupId: number): Promise<boolean> {
-  for (const [signal, waitMs] of REAP_STEPS) {
-    if (!processGroupExists(processGroupId)) return true;
+  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
     killProcessGroupId(processGroupId, signal);
-    for (let elapsed = 0; elapsed < waitMs && processGroupExists(processGroupId); elapsed += 10) {
-      await Bun.sleep(10);
-    }
+    const waiting = within(GRACE_MS);
+    while (processGroupExists(processGroupId) && waiting()) await Bun.sleep(POLL_MS);
   }
   return !processGroupExists(processGroupId);
 }
@@ -187,14 +182,12 @@ async function drainBounded(stream: ReadableStream<Uint8Array>, exited: Promise<
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let done = false;
   let text = "";
   const cut = (): void => {
     reader.cancel().catch(() => undefined);
   };
   exited.then(
     () => {
-      if (done) return;
       timer = setTimeout(cut, PIPES_AFTER_EXIT_MS);
       timer.unref();
     },
@@ -205,7 +198,6 @@ async function drainBounded(stream: ReadableStream<Uint8Array>, exited: Promise<
       text += decoder.decode(next.value, { stream: true });
     return text + decoder.decode();
   } finally {
-    done = true;
     clearTimeout(timer);
     reader.releaseLock();
   }
@@ -215,8 +207,8 @@ const LIVE_GROUPS = new Set<number>();
 const FORWARDERS = (["SIGHUP", "SIGINT", "SIGTERM"] as const).map((signal) => {
   const forward = (): void => {
     for (const id of LIVE_GROUPS) killProcessGroupId(id, signal);
-    const until = performance.now() + TERM_GRACE_MS;
-    while (performance.now() < until && [...LIVE_GROUPS].some(processGroupExists)) Bun.sleepSync(10);
+    const waiting = within(GRACE_MS);
+    while ([...LIVE_GROUPS].some(processGroupExists) && waiting()) Bun.sleepSync(POLL_MS);
     for (const id of LIVE_GROUPS) killProcessGroupId(id, "SIGKILL");
     for (const [name, handler] of FORWARDERS) runtimeProcess.off(name, handler);
     if (runtimeProcess.listenerCount(signal) === 0) processKill(runtimeProcess.pid, signal);
@@ -290,60 +282,30 @@ export async function runTextOrThrow(
 }
 
 const resolvedTools = new Map<string, string>();
-let developerBinDirs: string[] | undefined;
-
-export function activeDeveloperBinDirs(): string[] {
-  if (developerBinDirs !== undefined) return developerBinDirs;
-  developerBinDirs = [];
-  if (runtimeProcess.platform !== "darwin") return developerBinDirs;
-  try {
-    const found = Bun.spawnSync({ cmd: ["xcode-select", "-p"], stdout: "pipe", stderr: "pipe" });
-    const directory = found.success ? found.stdout.toString().trim() : "";
-    if (directory !== "") {
-      developerBinDirs = [
-        join(directory, "usr", "bin"),
-        join(directory, "Toolchains", "XcodeDefault.xctoolchain", "usr", "bin"),
-      ];
-    }
-  } catch {
-    // No xcode-select on this host: the bare name is the answer and PATH resolves it.
-  }
-  return developerBinDirs;
-}
 
 export function hostTool(name: string): string {
-  const remembered = resolvedTools.get(name);
-  if (remembered !== undefined) return remembered;
-  const fromPath = (Bun.env.PATH ?? "")
-    .split(":")
-    .filter(Boolean)
-    .map((dir) => join(dir, name))
-    .find(existsSync);
-  const direct =
-    fromPath === join("/usr/bin", name)
-      ? activeDeveloperBinDirs()
-          .map((dir) => join(dir, name))
-          .find(existsSync)
-      : undefined;
-  const answer = direct ?? fromPath ?? name;
-  resolvedTools.set(name, answer);
+  let answer = resolvedTools.get(name);
+  if (answer === undefined) {
+    answer = developerTool(Bun.which(name, { PATH: Bun.env.PATH ?? "" }) ?? name);
+    resolvedTools.set(name, answer);
+  }
   return answer;
 }
 
+const PRIVATE = 0o700;
+const LONGEST_SOCKET = 86;
+
 export function sshOptions(destination: string): string[] {
   const uid = runtimeProcess.getuid?.();
-  const directory = join(tmpdir(), `ana-ssh-${String(uid ?? runtimeProcess.pid)}`);
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const directory = join(tmpdir(), `ana-ssh-${String(uid)}`);
+  mkdirSync(directory, { recursive: true, mode: PRIVATE });
   const info = lstatSync(directory);
-  if (!info.isDirectory() || (info.mode & 0o077) !== 0 || (uid !== undefined && info.uid !== uid)) {
+  if (!info.isDirectory() || (info.mode & 0o077) !== 0 || info.uid !== uid) {
     throw new Error("the SSH control directory must be private and owned by this user");
   }
-  const socket = join(
-    directory,
-    new Bun.CryptoHasher("sha256").update(destination).digest("hex").slice(0, 16),
-  );
+  const socket = join(directory, Bun.hash(destination).toString(16));
   const control =
-    ENCODER.encode(socket).length + 17 < 104
+    ENCODER.encode(socket).length <= LONGEST_SOCKET
       ? ["ControlMaster=auto", "ControlPersist=300", `ControlPath=${socket}`]
       : ["ControlPath=none"];
   return [
@@ -355,25 +317,24 @@ export function sshOptions(destination: string): string[] {
   ].flatMap((option) => ["-o", option]);
 }
 
-let ownHolder = "";
-const MAX_PID = runtimeProcess.platform === "darwin" ? 99_998 : 4_194_304;
+let ownHolder: string | null = null;
 
 function recordOf(pid: number): string | null {
-  const { exitCode, stdout, stderr } = runSync(["/bin/ps", "-o", "lstart=", "-p", String(pid)], {
+  const { stdout } = runSync(["/bin/ps", "-o", "lstart=", "-p", String(pid)], {
     env: { ...runtimeProcess.env, TZ: "UTC", LC_ALL: "C" },
   });
-  if (exitCode !== 0 && (exitCode !== 1 || stderr.length > 0)) return null;
   const start = decodeOutput(stdout).trim();
-  return start === "" ? "" : `${String(pid)} ${hostname()} ${start}`;
+  return start === "" ? null : `${String(pid)} ${hostname()} ${start}`;
 }
 
 function ownRecord(): string {
-  if (ownHolder === "") ownHolder = recordOf(runtimeProcess.pid) ?? "";
+  ownHolder ??= recordOf(runtimeProcess.pid);
+  if (ownHolder === null) throw new Error("cannot identify current process for lock");
   return ownHolder;
 }
 
 const matchesRecord = (record: string, live: string): boolean =>
-  live !== "" && (record === live || record.startsWith(`${live} `));
+  record === live || record.startsWith(`${live} `);
 
 export function recordIn(file: string): string {
   try {
@@ -386,9 +347,8 @@ export function recordIn(file: string): string {
 export function holderOf(file: string): { readonly pid: number; readonly note: string } | null {
   const record = recordIn(file);
   const pid = Number.parseInt(record, 10);
-  if (!(pid > 0 && pid <= MAX_PID) || !record.startsWith(`${String(pid)} ${hostname()} `)) return null;
-  const live = recordOf(pid);
-  if (live === null) return { pid, note: "" };
+  if (!(pid > 0 && answers(pid))) return null;
+  const live = recordOf(pid) ?? record;
   return matchesRecord(record, live) ? { pid, note: record.slice(live.length + 1) } : null;
 }
 
@@ -418,7 +378,6 @@ export function take(
   allow: (replaced: string) => boolean = () => true,
 ): string | null {
   const mine = ownRecord();
-  if (mine === "") throw new Error("cannot identify current process for lock");
   return locked(file, () => {
     if (held(file)) return null;
     const replaced = recordIn(file);
@@ -440,72 +399,6 @@ export function release(file: string, restore = ""): void {
   }
 }
 
-const PROC_ALL_PIDS = 1;
-const PROC_RUID_ONLY = 5;
-const VNODE_PATH_INFO = 9;
-const VNODE_INFO_BYTES = 152;
-const PATH_BYTES = 1024;
-const VNODE_PATH_INFO_BYTES = 2 * (VNODE_INFO_BYTES + PATH_BYTES);
-const SHORT_BSD_INFO = 13;
-const SHORT_BSD_INFO_BYTES = 64;
-const PROGRAM_BYTES = 4096;
-const FIRST_PIDS = 4096;
-const SYMBOLS = {
-  proc_listpids: { args: [FFIType.u32, FFIType.u32, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
-  proc_pidinfo: {
-    args: [FFIType.i32, FFIType.i32, FFIType.u64, FFIType.ptr, FFIType.i32],
-    returns: FFIType.i32,
-  },
-  proc_pidpath: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
-  proc_regionfilename: { args: [FFIType.i32, FFIType.u64, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
-} as const;
-let libproc: ReturnType<typeof dlopen<typeof SYMBOLS>>["symbols"] | null = null;
-
-function cString(buffer: Uint8Array): string | null {
-  const end = buffer.indexOf(0);
-  const text = DECODER.decode(end === -1 ? buffer : buffer.subarray(0, end));
-  return text === "" ? null : text;
-}
-
-function listedPids(lib: NonNullable<typeof libproc>): Int32Array {
-  const uid = runtimeProcess.getuid?.();
-  const type = uid === undefined ? PROC_ALL_PIDS : PROC_RUID_ONLY;
-  for (let room = FIRST_PIDS; ; room *= 2) {
-    const pids = new Int32Array(room);
-    const bytes = lib.proc_listpids(type, uid ?? 0, pids, pids.byteLength);
-    if (bytes < 0) throw new Error("libproc could not list the host's processes");
-    const count = Math.trunc(bytes / 4);
-    if (count < room) return pids.subarray(0, count);
-  }
-}
-
-export function processTable() {
-  libproc ??= dlopen("/usr/lib/libproc.dylib", SYMBOLS).symbols;
-  const lib = libproc;
-  const info = new Uint8Array(VNODE_PATH_INFO_BYTES);
-  const bsd = new DataView(new ArrayBuffer(SHORT_BSD_INFO_BYTES));
-  const bsdBytes = new Uint8Array(bsd.buffer);
-  const path = new Uint8Array(PROGRAM_BYTES);
-  return [...listedPids(lib)].map((pid) => {
-    const filled = lib.proc_pidinfo(pid, VNODE_PATH_INFO, 0, info, info.byteLength);
-    const cwd =
-      filled === info.byteLength
-        ? cString(info.subarray(VNODE_INFO_BYTES, VNODE_INFO_BYTES + PATH_BYTES))
-        : null;
-    const pathLen = lib.proc_pidpath(pid, path, path.byteLength);
-    const regionLen = pathLen > 0 ? pathLen : lib.proc_regionfilename(pid, 0, path, path.byteLength);
-    const kin =
-      lib.proc_pidinfo(pid, SHORT_BSD_INFO, 0, bsdBytes, SHORT_BSD_INFO_BYTES) === SHORT_BSD_INFO_BYTES;
-    return {
-      pid,
-      ppid: kin ? bsd.getUint32(4, true) : 0,
-      pgid: kin ? bsd.getUint32(8, true) : 0,
-      cwd,
-      program: regionLen > 0 ? cString(path.subarray(0, regionLen)) : null,
-    };
-  });
-}
-
 export async function pooled<Item, Result>(
   items: readonly Item[],
   width: number,
@@ -524,7 +417,7 @@ export async function pooled<Item, Result>(
       }
     }
   };
-  const places = Math.max(1, Math.min(Math.floor(width) || 1, items.length));
+  const places = Math.min(Math.max(1, Math.floor(width) || 1), items.length);
   await Promise.all(Array.from({ length: places }, worker));
   if (failure !== undefined) throw asError(failure.thrown);
   return results;

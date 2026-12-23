@@ -18,6 +18,7 @@ import { taskSets } from "#src/kernel/task.ts";
 import { unfinished } from "#src/kernel/trace.ts";
 import {
   containsPath,
+  copyTree,
   cpSync,
   existsSync,
   mkdirSync,
@@ -737,7 +738,7 @@ export function seedCampaign(from: string, to: string, cut: SeedCut) {
     );
     const copy = (part: string) => {
       if (existsSync(join(from, part))) {
-        cpSync(join(from, part), join(to, part), { recursive: true, verbatimSymlinks: true });
+        copyTree(join(from, part), join(to, part));
       }
     };
     for (const part of ["exams", "states"]) copy(part);

@@ -13,10 +13,10 @@ import {
   symlinkSync,
   utimesSync,
 } from "../src/meta/filesystem.ts";
-import { tmpdir } from "../src/meta/os.ts";
+import { hostname, tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";
-import { processTable } from "../src/meta/subprocess.ts";
+import { processTable } from "../src/meta/darwin.ts";
 import {
   claimed,
   claimRoot,
@@ -402,6 +402,8 @@ describe("what a seat left", () => {
       gone.kill("SIGKILL");
       await gone.exited;
       rmSync(home, { recursive: true });
+      rmSync(claimOf(root));
+      symlinkSync(`${String(process.pid)} ${hostname()} Thu Jan  1 00:00:00 1970`, claimOf(root));
       const late = script(
         `const [parent, root] = [${quoted(parent)}, ${quoted(root)}];`,
         "const { spawnSync } = Bun;",
@@ -410,7 +412,7 @@ describe("what a seat left", () => {
         "};",
         "Bun.spawnSync = (options) => {",
         "  const result = spawnSync(options);",
-        `  if (options.cmd.includes("${String(gone.pid)}") && !existsSync(${quoted(checked)})) {`,
+        `  if (options.cmd.includes("${String(process.pid)}") && !existsSync(${quoted(checked)})) {`,
         `    writeFileSync(${quoted(checked)}, "");`,
         `    wait(${quoted(tried)}, 10_000);`,
         `    wait(${quoted(home)}, ${String(patience)});`,

@@ -25,3 +25,5 @@ src/tools/answer.ts	2 -> 3	const lines = RESULT.lines - 2;	unit-only	A shortened
 src/kernel/solves.ts	delete if	if (missing.size === 0) return false;	equivalent	Once every answer is found, the rest of the log adds none, so reading on finds the same.
 src/kernel/solves.ts	false -> true	if (missing.size === 0) return false;	equivalent	Once every answer is found, the rest of the log adds none, so reading on finds the same.
 src/tools/answer.ts	493 -> 986	writeFileSync(join(bin, "ana-tool"), CLI, { mode: 0o755 });	equivalent	0o1732 also lets the owner read, write and run the file, and only the owner runs it.
+src/builder/store.ts	0 -> 1	let bytes = 0;	unit-only	One byte of 100 MB decides only whether a tree is linked or copied, and the harness opens the same either way.
+src/builder/store.ts	> -> >=	if (bytes > LINKED_TREE_BYTES) return true;	unit-only	One byte of 100 MB decides only whether a tree is linked or copied, and the harness opens the same either way.

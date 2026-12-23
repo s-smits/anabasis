@@ -410,10 +410,7 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
     onRow: (task, row) => {
       rows.push({ task: task.taskId, ...row });
     },
-    onReset: () => {
-      rows.length = 0;
-    },
-    used: () => rows.length,
+    rows,
     recordTool: recordDraftTool(target, rows, recorded, tasks),
     session: {
       reader,

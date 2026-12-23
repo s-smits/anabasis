@@ -845,7 +845,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     const said: unknown = expect.stringContaining("ex-002: no valid answer; failed check-product");
     expect([dropped.audits, dropped.tried]).toEqual([[3], [["ex-002", { answer: "17", said }]]]);
     const shown = join(dirname(campaignLog(ruled)), "examiner-home", "plain-answers");
-    expect(readdirSync(shown)).toEqual(["ex-002"]);
+    expect(readdirSync(shown).toSorted()).toEqual(["ex-001", "ex-002", "ex-003"]);
     expect(readFileSync(join(shown, "ex-002", HANDED), "utf8")).toContain("17");
 
     const poor = `${STEM}-trial-poor`;

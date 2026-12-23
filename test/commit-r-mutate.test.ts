@@ -242,6 +242,7 @@ describe("the mutation oracle", () => {
       writeFileSync(join(tree, "a.ts"), lines.join("\n"));
       return mutantsOf(tree, "a.ts").map(({ id }) => id);
     };
+    const labelOf = (id: string) => id.split(":").slice(2).join(":");
     const run = (name: string, ...body: string[]) => [
       `class ${name} {`,
       "  run(x: number) {",
@@ -249,6 +250,13 @@ describe("the mutation oracle", () => {
       "  }",
       "}",
     ];
+    expect(namesOf("const f = (n?: number) => [n ?? -1, n ? -1 : 0, n === -1];").map(labelOf)).toEqual([
+      "?? -> &&",
+      "swap ?:",
+      "0 -> 1",
+      "=== -> !==",
+      "1 -> 2",
+    ]);
     const [above, other, two] = ["    return x > 1;", "    return x > 2;", "    if (x > 1) x += 1;"];
     const [a, b] = namesOf(...run("A", above), ...run("B", above)).filter((id) => id.includes("> -> >="));
     expect(namesOf("", "const n = 4;", ...run("A", above))).toContain(a ?? "");

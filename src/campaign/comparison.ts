@@ -15,6 +15,7 @@ import {
 import {
   decidedBy,
   type DecidingFactor,
+  differenceOf,
   expectedVotes,
   firstBuilds,
   hasMaterialRegression,
@@ -389,15 +390,14 @@ function coverageData(all: readonly LogEvent[], fixed: ComparisonSpec, labels: L
     rejectedRows,
     short: first.short,
     aside: live.filter((task) => open.has(task)),
-    disputed: fixed.tasks.filter((task) => states.get(task) === "disputed"),
     withdrawn: scorable.filter((task) => !held.has(task)),
     pairs: first.pairs,
   };
 }
 
 export const coverageOf = (all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels = NO_LABELS) => {
-  const { short, aside, disputed, withdrawn, pairs } = coverageData(all, fixed, labels);
-  return { short, aside, disputed, withdrawn, pairs };
+  const { short, aside, withdrawn, pairs } = coverageData(all, fixed, labels);
+  return { short, aside, withdrawn, pairs };
 };
 
 function scoredPairs(all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels = NO_LABELS) {
@@ -510,11 +510,11 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
   const carried: Record<DecidingFactor, [number, number]> = { validity: [0, 0], code: [0, 0], judge: [0, 0] };
   const familyDiffs = new Map<string, number[]>();
   let [validitySum, objectiveSum] = [0, 0];
-  for (const [at, p] of pairs.entries()) {
+  for (const p of pairs) {
     const pts = pointsOf(p);
     validitySum += pts.validity;
     objectiveSum += pts.objective;
-    const diff = tested.differences[at] ?? 0;
+    const diff = differenceOf(p);
     pushTo(familyDiffs, familyOf(p.task), diff);
     if (diff !== 0) {
       const by = decidedBy(p);

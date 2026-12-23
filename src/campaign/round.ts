@@ -359,7 +359,7 @@ async function judgeAll(
     }
   };
   for (let rest = left; rest.length > 0;) {
-    if (fatal !== null || silent >= SILENT) break;
+    if (fatal !== null || silent >= SILENT || !going()) break;
     const size = open(rest.slice(0, width).length);
     if (size === 0) break;
     await Promise.all(rest.slice(0, size).map(ask));
@@ -460,7 +460,7 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
             capped = true;
             return "reserve";
           }
-          if (!kill.aborted || error !== kill.reason) thrown ??= asError(error);
+          if (error !== kill.reason) thrown ??= asError(error);
           halt.abort();
         } finally {
           running -= 1;
@@ -475,7 +475,6 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
     await Promise.all(Array.from({ length: request.concurrency }, worker));
   };
   const openJudge = (laneSize: number) => {
-    if (!going()) return 0;
     const now = readCompact(log, CALL_KINDS);
     const cost = judgePairCost(now);
     const fits = (size: number) => !capReached(now, id, cap, size - 1, cost);
@@ -649,12 +648,6 @@ export function settleReading(
   if (fixed === null) {
     throw new Error(
       `comparison ${id} reads ${report.reading} and compared nothing, so there is nothing to settle`,
-    );
-  }
-  const began = startOf(before, id)?.budgets;
-  if (Array.isArray(began) && began.length > 0) {
-    throw new Error(
-      `comparison ${id} began with ${String(began.length)} shorter budgets, which this source reads no longer: its report stands as it was written. Settle it from the commit it was made at`,
     );
   }
   const { aside, others } = toLabel(before, id);

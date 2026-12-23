@@ -2069,15 +2069,18 @@ describe("a judged comparison", () => {
     expect(drained.capped).not.toBe(true);
     const k = await setup([], () => PASS);
     const kill = new AbortController();
+    let asked = 0;
     const killing: Judging = {
       ...judging(k.log, k.paired("g-kill").fresh.digest),
       pair: async () => {
+        asked += 1;
         kill.abort();
         throw new Error("aborted");
       },
     };
-    const request = k.paired("g-kill", { judge: killing, kill: kill.signal });
+    const request = k.paired("g-kill", { judge: killing, kill: kill.signal, concurrency: 1 });
     await expect(checkpoint(request)).rejects.toThrow("the comparison was killed");
+    expect(asked).toBe(1);
     const resumed = await checkpoint(
       k.paired("g-kill", { judge: judging(k.log, k.paired("g-kill").fresh.digest) }),
     );

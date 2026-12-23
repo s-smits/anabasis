@@ -201,6 +201,7 @@ it("reviews a stopped draw with five short tasks and seventeen rejected answers 
   expect(passesIn(events, ID)).toHaveLength(25);
   const settled = settleReading(s.log, ID, s.labels, passes);
   unscored(settled);
+  expect(settled.aside).toEqual([]);
   expect(settled.short).toEqual(report.short);
   expect(settled.settled).toMatchObject({
     labelled: 17,

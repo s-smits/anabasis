@@ -1259,27 +1259,28 @@ if Path("a b.txt").read_text() == "damaged":
   );
 
   it.concurrent(
-    "bypasses before_submit on last turn, warns on hook timeout, and reads live $ANA_TOOLCHAIN hook edits",
+    "bypasses before_submit on the last turn or in the last half minute, warns on hook timeout, and reads live $ANA_TOOLCHAIN hook edits",
     async () => {
-      const lastTurn = setup(
-        [
-          fauxAssistantMessage(
-            [
-              fauxToolCall("bash", { command: `printf '{"answer":"42"}\\n' > answer.json` }),
-              fauxToolCall("submit", {}),
-            ],
-            toolUse,
-          ),
-        ],
-        { limits: { ...LIMITS, modelTurns: 1 } },
-      );
-      mkdirSync(join(lastTurn.request.harness, ".toolchain", "hooks"), { recursive: true });
-      writeFileSync(
-        join(lastTurn.request.harness, ".toolchain", "hooks", "before_submit"),
-        "#!/bin/sh\necho always-refuse\nexit 1\n",
-        { mode: 0o755 },
-      );
-      expect(await solve(lastTurn.request, noWait)).toEqual({ outcome: "pass" });
+      for (const last of [{ modelTurns: 1 }, { wallSeconds: 31 }]) {
+        const ending = setup(
+          [
+            fauxAssistantMessage(
+              [
+                fauxToolCall("bash", { command: `sleep 1; printf '{"answer":"42"}\\n' > answer.json` }),
+                fauxToolCall("submit", {}),
+              ],
+              toolUse,
+            ),
+          ],
+          { limits: { ...LIMITS, ...last } },
+        );
+        const hooks = join(ending.request.harness, ".toolchain", "hooks");
+        mkdirSync(hooks, { recursive: true });
+        writeFileSync(join(hooks, "before_submit"), "#!/bin/sh\necho always-refuse\nexit 1\n", {
+          mode: 0o755,
+        });
+        expect(await solve(ending.request, noWait)).toEqual({ outcome: "pass" });
+      }
 
       const timedOut = setup(
         [

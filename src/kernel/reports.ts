@@ -197,9 +197,7 @@ export function pairsReported(
     return [];
   }
   const started = eventsOf(events, STARTED).find(({ event }) => event.data.session === session)?.event.data;
-  const aaOnly = started?.noise === true;
-  const halved = sides !== "both" && !aaOnly;
-  if ((sides === "fresh" && aaOnly) || (halved && solves % 2 !== 0)) return [];
+  if (sides !== "both" && solves % 2 !== 0) return [];
   const versions = asStrings(data.versions);
   const wrong = wrongPasses(asRecord(asRecord(data.settled)?.passes) ?? {});
   const source = failWrongPasses(events, wrong);
@@ -210,17 +208,15 @@ export function pairsReported(
     judge: started === undefined ? undefined : judgeIn(started),
     upTo: index,
   };
-  if (aaOnly || halved) {
-    const harness = sides === "fresh" ? fresh : old;
+  if (sides !== "both") {
     const first = eventsOf(events, REPORTED).find(({ event }) => event.data.session === session)?.event.data
       .versions;
-    const prior = aaOnly ? [] : asStrings(first);
     const kept = new Set(versions);
     return splitMirroredAA(
       source,
-      [...new Set([...prior, ...versions])],
-      { ...shared, harness },
-      halved ? solves / 2 : solves,
+      [...new Set([...asStrings(first), ...versions])],
+      { ...shared, harness: sides === "fresh" ? fresh : old },
+      solves / 2,
     ).pairs.filter(({ task }) => kept.has(task));
   }
   return pairArms(source, versions, { ...shared, old, fresh }, solves).pairs;
@@ -416,11 +412,6 @@ export function publicDraw(events: readonly LogEvent[], versions: readonly strin
 function referenceFailedTasks(events: readonly LogEvent[]): Set<string> {
   const reference = referenceOf(events);
   const rulings = effectiveRulings(events);
-  const started = new Map(
-    eventsOf(events, STARTED).flatMap(({ event: { data } }) =>
-      isString(data.session) ? [[data.session, data] as const] : [],
-    ),
-  );
   const byComparison = Map.groupBy(
     ranUnder(events).filter(
       (solve) =>
@@ -430,7 +421,7 @@ function referenceFailedTasks(events: readonly LogEvent[]): Set<string> {
   );
   const failed = new Set<string>();
   for (const { session, data } of lastReports(events, "all")) {
-    const required = (started.get(session)?.noise === true ? 2 : 1) * Number(data.solves);
+    const required = Number(data.solves);
     const wrong = wrongPasses(asRecord(asRecord(data.settled)?.passes) ?? {});
     const own = (byComparison.get(session) ?? []).filter((solve) => settingId(solve.under) === data.setting);
     for (const [task, list] of Map.groupBy(own, (solve) => solve.under.task)) {

@@ -53,6 +53,22 @@ const standsForNone = (node: ts.NumericLiteral) => {
   );
 };
 
+const holdsValue = (node: ts.Node) =>
+  ts.isNumericLiteral(node) ||
+  ts.isArrayLiteralExpression(node) ||
+  ts.isObjectLiteralExpression(node) ||
+  ts.isPropertyAssignment(node) ||
+  ts.isAsExpression(node) ||
+  ts.isSatisfiesExpression(node) ||
+  ts.isPrefixUnaryExpression(node) ||
+  ts.isBinaryExpression(node);
+
+function isSetting(node: ts.NumericLiteral): boolean {
+  let at: ts.Node = node;
+  while (holdsValue(at)) at = at.parent;
+  return ts.isVariableDeclaration(at) && ts.isSourceFile(at.parent.parent.parent);
+}
+
 function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, string][] {
   const at = (n: ts.Node) => n.getStart(tree);
   const text = (n: ts.Node) => n.getText(tree);
@@ -73,6 +89,7 @@ function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, str
   if (
     ts.isNumericLiteral(node) &&
     !standsForNone(node) &&
+    !isSetting(node) &&
     Number.isFinite(Number(node.text.replaceAll("_", "")))
   ) {
     const value = Number(node.text.replaceAll("_", ""));
@@ -111,66 +128,10 @@ function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, str
   });
 }
 
-function isPureInit(node: ts.Node): boolean {
-  if (
-    ts.isCallExpression(node) ||
-    ts.isNewExpression(node) ||
-    ts.isTaggedTemplateExpression(node) ||
-    ts.isAwaitExpression(node) ||
-    ts.isYieldExpression(node) ||
-    ts.isDeleteExpression(node) ||
-    ts.isFunctionLike(node) ||
-    ts.isPostfixUnaryExpression(node) ||
-    (ts.isPrefixUnaryExpression(node) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)) ||
-    (ts.isBinaryExpression(node) &&
-      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment)
-  ) {
-    return false;
-  }
-  return ts.forEachChild(node, (child) => (isPureInit(child) ? undefined : false)) ?? true;
-}
-
-function privateFnOnlyConsts(tree: ts.SourceFile): ReadonlySet<string> {
-  const candidates = new Set<string>();
-  for (const stmt of tree.statements) {
-    if (!ts.isVariableStatement(stmt)) continue;
-    const isConst = (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0;
-    const exported = stmt.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) === true;
-    if (!isConst || exported) continue;
-    for (const decl of stmt.declarationList.declarations) {
-      if (ts.isIdentifier(decl.name) && decl.initializer !== undefined && isPureInit(decl.initializer)) {
-        candidates.add(decl.name.text);
-      }
-    }
-  }
-  if (candidates.size === 0) return candidates;
-  const usedTop = new Set<string>();
-  const scanTop = (node: ts.Node): void => {
-    if (ts.isFunctionLike(node)) {
-      if (node.name !== undefined) scanTop(node.name);
-      return;
-    }
-    if (ts.isIdentifier(node) && candidates.has(node.text)) {
-      const parent = node.parent;
-      const isDeclName = ts.isVariableDeclaration(parent) && parent.name === node;
-      const isPropKey =
-        (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-        (ts.isPropertyAssignment(parent) && parent.name === node);
-      if (!isDeclName && !isPropKey) usedTop.add(node.text);
-    }
-    ts.forEachChild(node, scanTop);
-  };
-  scanTop(tree);
-  return new Set([...candidates].filter((name) => !usedTop.has(name)));
-}
-
 export function mutantsOf(root: string, file: string): Mutant[] {
   const source = readFileSync(join(root, file), "utf8");
   const lines = source.split("\n");
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindOf(file));
-  const fnConsts = privateFnOnlyConsts(tree);
   const found: Omit<Mutant, "id">[] = [];
   const names: string[] = [];
   const pathOf = (node: ts.SignatureDeclaration | ts.ClassLikeDeclaration, outer: string): string => {
@@ -185,24 +146,16 @@ export function mutantsOf(root: string, file: string): Mutant[] {
   };
   const visit = (node: ts.Node, fn: string, fnOnly: boolean): void => {
     if (inert(node)) return;
-    const nextFnOnly =
-      fnOnly ||
-      (ts.isVariableDeclaration(node) &&
-        ts.isVariableDeclarationList(node.parent) &&
-        ts.isVariableStatement(node.parent.parent) &&
-        node.parent.parent.parent === tree &&
-        ts.isIdentifier(node.name) &&
-        fnConsts.has(node.name.text));
     for (const [start, end, text, label] of edits(node, tree)) {
       const line = lineOf(tree, start);
       names.push(hashJsonValue([fn, lines[line - 1]?.trim() ?? "", node.getText(tree), label]).slice(0, 10));
-      found.push({ file, line, label, start, end, text, fn, fnOnly: nextFnOnly });
+      found.push({ file, line, label, start, end, text, fn, fnOnly });
     }
     if (ts.isFunctionLike(node)) {
       const innerFn = pathOf(node, fn);
       ts.forEachChild(node, (child) => {
         const isComputedName = child === node.name;
-        visit(child, isComputedName ? fn : innerFn, isComputedName ? nextFnOnly : true);
+        visit(child, isComputedName ? fn : innerFn, isComputedName ? fnOnly : true);
       });
       return;
     }
@@ -213,7 +166,7 @@ export function mutantsOf(root: string, file: string): Mutant[] {
       !ts.isFunctionLike(node.initializer) &&
       !ts.isClassLike(node.initializer);
     const owner = wraps ? node.name.getText(tree) : ts.isClassLike(node) ? pathOf(node, fn) : fn;
-    ts.forEachChild(node, (child) => visit(child, owner, nextFnOnly));
+    ts.forEachChild(node, (child) => visit(child, owner, fnOnly));
   };
   visit(tree, "<module>", false);
   const [alike, seen] = [countBy(names, (name) => name), new Map<string, number>()];

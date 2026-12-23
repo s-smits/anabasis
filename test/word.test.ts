@@ -187,6 +187,8 @@ describe("an operator's word", () => {
     const twoNoStep = [...oneNoStep, ...comp(2, "no-step")];
     expect(ablationPause(twoNoStep)).toBe("--ablation (2 comparisons)");
 
+    expect(ablationPause([...oneNoStep, ...comp(2, "check-defects")])).toBeNull();
+
     const unpromoted = [...oneNoStep, ...comp(2, "step")];
     expect(ablationPause(unpromoted)).toBeNull();
     expect(ablationPause([...unpromoted, event("harness.promoted", { harness: "h2" }, 2600)])).toBe(

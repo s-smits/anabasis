@@ -360,9 +360,11 @@ describe("scheduler decision boundaries", () => {
       ev("referee.draft", { session: "d-1", verdict: "skipped" }),
     ];
     expect(nextAction(twoRetries, PLAN)).toMatchObject({ move: "draft" });
-    expect(
-      nextAction([...twoRetries, ev("draft.finished", { session: "d-2", ended: "killed", tries: 0 })], PLAN),
-    ).toMatchObject({ move: "end", ending: "exam" });
+    for (const third of [
+      ev("draft.finished", { session: "d-2", ended: "killed", tries: 0 }),
+      ev("referee.draft", { session: "d-1", verdict: "skipped" }),
+    ])
+      expect(nextAction([...twoRetries, third], PLAN)).toMatchObject({ move: "end", ending: "exam" });
     const tooWideFamilies = [
       CHECKED,
       FROZEN,

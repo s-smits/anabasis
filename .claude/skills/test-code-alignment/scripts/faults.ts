@@ -73,7 +73,7 @@ function isSetting(node: ts.NumericLiteral): boolean {
 const readsClock = (node: ts.Node): boolean =>
   (ts.isCallExpression(node) &&
     node.arguments.length === 0 &&
-    /(?:now|seconds)$/iu.test(node.expression.getText())) ||
+    /(?:\.now|^ownSeconds)$/u.test(node.expression.getText())) ||
   node.getChildren().some(readsClock);
 const movesEdge = (op: string, to: string) => op === `${to}=` || to === `${op}=`;
 

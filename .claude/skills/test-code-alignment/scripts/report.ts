@@ -6,6 +6,7 @@ import { byFrequency, countBy } from "#src/meta/text.ts";
 import { type Mutant, mutantsById } from "./faults.ts";
 import { suiteSelector } from "./reach.ts";
 import { answeredBy, functionsOf, LEDGER, linesOf, type Result, resultsOf, verdictOf } from "./shared.ts";
+import { TYPES } from "./types.ts";
 
 const ANSWERED_SHARE = 0.1;
 type Site = Pick<Result, "id" | "file" | "line" | "label">;
@@ -71,6 +72,7 @@ export function clustersOf(
 function comparison({ killed }: Result, old: string) {
   const others = new Set(Object.entries(killed).flatMap(([n, k]) => (n === old ? [] : [k])));
   const kept = others.has(true);
+  if (killed[TYPES] === true) return "ON";
   if (!kept && (killed[old] == null || others.has(null))) return "unread";
   return `${killed[old] === true ? "O" : "-"}${kept ? "N" : "-"}`;
 }

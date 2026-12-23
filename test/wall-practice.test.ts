@@ -160,7 +160,7 @@ function groups(campaigns: readonly Campaign[]) {
 
 async function reviewed(
   seed: readonly LogEvent[],
-  { dollars = 5, aborted = false, again = false, crash = false } = {},
+  { dollars = 5, aborted = false, again = false, crash = false, halt = false } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "ana-practice-review-"));
   const [log, sharedDir] = [join(dir, "log.jsonl"), join(dir, "shared")];
@@ -168,6 +168,7 @@ async function reviewed(
   append(log, "campaign.opened", { prompt: "Build a harness.", budget: { dollars, reserve: 1 } });
   for (const { kind, data } of seed) append(log, kind, data);
   const views: string[][] = [];
+  const halted = new AbortController();
   const reviewer = scriptedModel(
     crash
       ? [{ error: "the provider is gone" }, { error: "the provider is gone" }]
@@ -177,6 +178,7 @@ async function reviewed(
               role === "user" || role === "toolResult" ? [JSON.stringify(content)] : [],
             );
             const listed = [...opening.matchAll(/(s-\d+) · task/gu)].map(([, id]) => id ?? "");
+            if (halt && !halted.signal.aborted) halted.abort();
             if (results.length > 3) return null;
             const solve = [listed.at(0), listed.at(-1), "s-9"][results.length];
             if (solve !== undefined) return ["read_trace", { solve }];
@@ -187,7 +189,7 @@ async function reviewed(
     4,
   );
   const bench = { tasks: [], request: { log } };
-  const review = async () =>
+  const review = async (signal = new AbortController().signal) =>
     await auditPractice({
       log,
       repoRoot: join(import.meta.dir, ".."),
@@ -200,11 +202,11 @@ async function reviewed(
       fresh: OTHER,
       // SAFETY: `read_trace` reads the bench's tasks and log only.
       trace: (listed) => traceTool(bench as unknown as Parameters<typeof traceTool>[0], listed),
-      signal: aborted ? AbortSignal.abort() : new AbortController().signal,
+      signal,
       reviewer: { ...reviewer, effort: "medium", wallSeconds: 75 },
     });
   try {
-    await review();
+    await review(aborted ? AbortSignal.abort() : halted.signal);
     if (again) await review();
     return { events: read(log), views: views.toSorted(([a = ""], [b = ""]) => a.length - b.length) };
   } finally {
@@ -248,13 +250,12 @@ describe("the Practice Auditor", () => {
     expect(forBuilder[0]).toContain("candidate h2 · compared");
     expect(practiceAdvice(events, "builder")).toBe("Seen 8.");
     expect(practiceAdvice([...events, event("build.turn", {})], "builder")).toBe("");
-    const started = [...events, event("exam.started", { session: "x-1" })];
-    expect(practiceAdvice(started, "examiner")).toBe("Seen 4.");
-    const failed = event("exam.turn", { session: "x-1", stopReason: "error" });
-    expect(practiceAdvice([...started, failed], "examiner")).toBe("Seen 4.");
+    const written = [...events, event("exam.started", { session: "x-1" }), event("exam.turn", {})];
+    expect(practiceAdvice(written, "examiner")).toBe("Seen 4.");
+    const next = [...written, event("comparison.started", { session: "g-2" })];
+    expect(practiceAdvice(next, "examiner")).toBe("");
     const later = event("referee.practice", { to: "both", message: "Later." });
-    const written = [...started, later, event("exam.turn", { session: "x-1" })];
-    expect(practiceAdvice(written, "examiner")).toBe("Later.");
+    expect(practiceAdvice([...next, later], "examiner")).toBe("Later.");
   });
 
   it("reads the same bytes whichever harness won and whatever a compared solve scored", async () => {
@@ -290,12 +291,15 @@ describe("the Practice Auditor", () => {
     expect(new Set(failing.map(({ views }) => JSON.stringify(views.map(([first]) => first)))).size).toBe(1);
   });
 
-  it("records a crash as the review it was, and spends nothing without budget or after a stop", async () => {
+  it("records a crash as the review it was, repeats a stopped one, and spends nothing without budget", async () => {
     const crashed = notesIn((await reviewed(seedOf({}), { crash: true, again: true })).events);
     expect(crashed).toHaveLength(2);
     for (const note of crashed) expect(note).toMatchObject({ crash: "the provider is gone", cut: true });
     expect(notesIn((await reviewed(seedOf({}), { dollars: 1 })).events)).toHaveLength(0);
     expect(notesIn((await reviewed(seedOf({}), { aborted: true })).events)).toHaveLength(0);
+    expect(notesIn((await reviewed(seedOf({}), { halt: true })).events)).toHaveLength(0);
+    const resumed = notesIn((await reviewed(seedOf({}), { halt: true, again: true })).events);
+    expect(resumed.map(({ crash }) => crash)).toEqual([null, null]);
   });
 });
 

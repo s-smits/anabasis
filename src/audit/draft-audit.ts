@@ -32,6 +32,7 @@ import {
 } from "./probe.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "../agent/session.ts";
 import type { PracticeTask } from "../builder/session.ts";
+import { parentToolTree } from "../builder/store.ts";
 import { solveLines } from "../builder/tools.ts";
 import { affords, flying, openingOf } from "../campaign/opening.ts";
 import { starterIn } from "../campaign/climb.ts";
@@ -452,15 +453,13 @@ const messagesTo = (events: readonly LogEvent[], to: Recipient, since = -1): str
     .filter(Boolean);
 
 export function practiceAdvice(events: readonly LogEvent[], to: Recipient): string {
-  const turn =
-    eventsOf(events, to === "examiner" ? "exam.turn" : "build.turn").findLast(
-      ({ event: { data } }) => data.stopReason !== "error" && data.stopReason !== "aborted",
-    )?.index ?? -1;
-  const since =
-    to === "builder"
-      ? turn
-      : (eventsOf(events, "exam.started").findLast(({ index }) => index < turn)?.index ?? -1);
-  return messagesTo(events, to, since).join("\n\n");
+  const heard =
+    to === "examiner"
+      ? eventsOf(events, "comparison.started").at(-1)
+      : eventsOf(events, "build.turn").findLast(
+          ({ event: { data } }) => data.stopReason !== "error" && data.stopReason !== "aborted",
+        );
+  return messagesTo(events, to, heard?.index).join("\n\n");
 }
 
 interface PracticeReview {
@@ -512,14 +511,14 @@ async function criticise(input: PracticeReview, to: Recipient): Promise<void> {
         ? "The Builder asks for a comparison. After this review the host freezes its harness and the Examiner writes the tasks that count."
         : `Comparison ${last ?? ""} is over. Its released tasks are now practice.`,
       `You have up to ${clockText(wallSeconds)}.`,
-      `${plural(released.length, "task")} released, ${String(held.length)} not. After a comparison the host releases each family in which the reference lost credit.`,
+      `${plural(released.length, "task")} released, ${String(held.length)} not. After a comparison the host releases each family in which the reference lost credit, or every family when it lost none.`,
       ...(hasText(brief) ? [`The operator’s brief:\n${brief}`] : []),
       ...(earlier.length === 0 ? [] : [`Your earlier messages:\n${earlier.join("\n\n")}`]),
-      ...(solves.length === 0 ? [] : [`The Solver’s work:`, ...solveLines(input, events, solves, titled)]),
+      solves.length === 0 ? "There is no work of the Solver to read yet." : "The Solver’s work:",
+      ...solveLines(input, events, solves, titled),
     ].join("\n");
-    const states = join(dirname(log), "states");
-    const harnesses =
-      to === "examiner" ? [] : [["reference", input.old] as const, ["candidate", input.fresh] as const];
+    const kept = (name: string, digest: string) => ({ name, dir: join(dirname(log), "states", digest) });
+    const harnesses = to === "examiner" ? [] : [kept("reference", input.old), kept("candidate", input.fresh)];
     const send = sendMessage({
       recipients: [to],
       description: `Send the ${to === "builder" ? "Builder" : "Examiner"} a finding. You can send several.`,
@@ -534,7 +533,11 @@ async function criticise(input: PracticeReview, to: Recipient): Promise<void> {
           repoRoot: input.repoRoot,
           otherTrees: input.otherTrees,
           packRoots: input.packRoots,
-          readAllowRoots: [input.sharedDir, ...harnesses.map(([, digest]) => join(states, digest))],
+          readAllowRoots: [
+            input.sharedDir,
+            ...harnesses.flatMap(({ dir }) => [dir, parentToolTree(dir)]),
+          ].filter(isString),
+          network: to === "builder",
         },
         who: "the Practice Auditor",
         limits: AUDIT_LIMITS,
@@ -543,8 +546,7 @@ async function criticise(input: PracticeReview, to: Recipient): Promise<void> {
         stage: ({ home }) => {
           linkInput(join(home, "shared"), input.sharedDir);
           if (harnesses.length > 0) mkdirSync(join(home, "harnesses"));
-          for (const [name, digest] of harnesses)
-            linkInput(join(home, "harnesses", name), join(states, digest));
+          for (const { name, dir } of harnesses) linkInput(join(home, "harnesses", name), dir);
         },
       },
       (ws) =>
@@ -566,14 +568,19 @@ async function criticise(input: PracticeReview, to: Recipient): Promise<void> {
         }),
     );
   };
-  const { crash } = await flying(log, run).catch((error: unknown) => ({ crash: errorMessage(error) }));
+  const { crash, spent } = await flying(log, run).catch((error: unknown) => ({
+    crash: errorMessage(error),
+    spent: null,
+  }));
+  if (signal.aborted && messages.length === 0) return;
+  const traced = unfinished(readCompact(log, CALL_KINDS)).find(({ id }) => id === reader)?.dollars ?? 0;
   append(log, AUDIT, {
     reader,
     after: last,
     model: priceKey(reviewer.model),
     turns: turns.length,
     seconds: (performance.now() - began) / 1000,
-    billed: unfinished(readCompact(log, CALL_KINDS)).find(({ id }) => id === reader)?.dollars ?? 0,
+    billed: Math.max(traced, spent?.billed ?? 0),
     solves: solves.length,
     crash,
     cut: turns.at(-1)?.stopReason !== "stop",

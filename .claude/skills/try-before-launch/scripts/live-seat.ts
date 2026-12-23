@@ -11,6 +11,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  replaceFile,
   statSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
@@ -501,7 +502,7 @@ async function start(args: CommandArgs, command: readonly string[]): Promise<num
   for (const [signal, halt] of halts) runtimeProcess.on(signal, halt);
   let limit: string | null = null;
   try {
-    writeFileSync(
+    replaceFile(
       `${out}.json`,
       `${capturedJsonStringify({ tree, name, commit, edited, command: fullCommand, from, pid: child.pid, wrapper: runtimeProcess.pid, at: new Date().toISOString(), ...keyIfDefined("debriefTarget", debriefTarget) }, null, 2)}\n`,
     );

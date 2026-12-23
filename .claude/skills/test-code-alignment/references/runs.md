@@ -40,7 +40,7 @@ On a Linux host with bubblewrap each test run is shut in (`box.ts`). It sees its
 - **Only shut in (`boxOnly`):** files that end processes, delete folders or handle process numbers, and all of `src/meta`, `tools/runs` and these scripts. Such a fault once ended every program on four machines. With `--fleet` and no such host they stay unrun, and the run says how many. Without `--fleet` a Mac refuses them.
 - **Two runs side by side** keep every host busy: the files of `boxOnly` on the Linux hosts, the others on the Macs. In one run the Macs wait for the last of them.
 - **Servers outside** stand in `ANA_REMOTE_HOSTS`. They take faults like any host, and never a campaign.
-- **macOS:** `src/meta/darwin.ts` runs only on a Mac and hands process numbers to code that ends processes, so no fault is planted there and `test/process-table.test.ts` alone guards it. The Seatbelt side of `src/sandbox/isolation.ts` has no pass, so change its test first. Run `src/sandbox/linux-bwrap.ts` on Linux hosts alone, with `--exclude` for the others: a Mac skips its tests, and a file that passes with skipped tests counts as a miss.
+- **macOS:** `src/meta/darwin.ts` runs only on a Mac and hands process numbers to code that ends processes, so no fault is planted there and `test/process-table.test.ts` alone guards it. `src/sandbox/darwin-seatbelt.ts` holds the macOS wall. A box never takes a file whose name begins with `darwin`, so only Macs read its faults. Run `src/sandbox/linux-bwrap.ts` on Linux hosts alone, with `--exclude` for the others: a Mac skips its tests, and a file that passes with skipped tests counts as a miss.
 
 ## What a test must do
 

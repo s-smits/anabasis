@@ -50,6 +50,7 @@ it("keeps to a box what ends processes, deletes folders or hands either a path o
   }
   for (const file of [
     "src/examiner/prompt.ts",
+    "src/sandbox/darwin-seatbelt.ts",
     "src/kernel/compare.ts",
     "src/campaign/climb.ts",
     "src/campaign/round.ts",

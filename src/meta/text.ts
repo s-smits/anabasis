@@ -108,9 +108,7 @@ export function boundText(
   const totalBytes = bytes.length;
   const head = keep === "head";
   const lines = cutBytes(bytes, maxBytes, head).toString().split("\n");
-  const bounded = (head ? lines.slice(0, maxLines) : lines.slice(Math.max(0, lines.length - maxLines)))
-    .join("\n")
-    .trim();
+  const bounded = (head ? lines.slice(0, maxLines) : lines.slice(-maxLines)).join("\n").trim();
   const truncated = bounded.length < whole.length;
   if (!truncated) return { text: bounded, truncated, totalBytes, shown: bounded };
   const left = totalBytes - Buffer.byteLength(bounded, "utf8");
@@ -125,6 +123,6 @@ export const HOUR_MS = 60 * MINUTE_MS;
 export const DAY_MS = 24 * HOUR_MS;
 
 export function clockText(seconds: number): string {
-  const whole = Math.max(0, Math.floor(seconds));
+  const whole = Math.floor(seconds);
   return `${String(Math.floor(whole / 60))}:${String(whole % 60).padStart(2, "0")}`;
 }

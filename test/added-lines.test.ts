@@ -19,5 +19,15 @@ describe("added lines of staged files", () => {
     expect(new Map([...lines].map(([path, set]) => [path, [...set]]))).toStrictEqual(
       new Map(names.map((name) => [name, [1, 2]])),
     );
+    gitText(co, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "all");
+    writeFileSync(join(co, "plain.ts"), "new\na\nb\n++ b/other.ts\n@@ -1 +9 @@\n");
+    writeFileSync(join(co, "café.ts"), "b\n");
+    rmSync(join(co, "we[ir]d.ts"));
+    expect(addedLines(co, "HEAD")).toStrictEqual(
+      new Map([
+        ["café.ts", new Set()],
+        ["plain.ts", new Set([1, 4, 5])],
+      ]),
+    );
   });
 });

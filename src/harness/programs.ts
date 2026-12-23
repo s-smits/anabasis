@@ -28,7 +28,7 @@ import {
   type JsonValue,
   keysIf,
 } from "../meta/json-shape.ts";
-import { dirname, join, relative, resolve } from "../meta/path.ts";
+import { basename, join, relative, resolve } from "../meta/path.ts";
 import { nonblankLines, plural } from "../meta/text.ts";
 import { toolchainSearchDirs, toolTreeEnv } from "../sandbox/isolation.ts";
 import type { ProgramTool } from "../tools/answer.ts";
@@ -41,7 +41,6 @@ import {
   isLibraryPath,
   ownFiles,
   portableGuide,
-  SKIP_DIR,
   toolSpec,
 } from "./files.ts";
 
@@ -187,12 +186,7 @@ export function installedDocs(
 function accountAt(at: string, tree: string): string | null {
   try {
     const real = containedReal(at, tree);
-    if (
-      real === null ||
-      !statSync(real).isFile() ||
-      real.slice(tree.length).includes(`/${CORRECTNESS_MODEL_DIR}`)
-    )
-      return null;
+    if (real === null || real.slice(tree.length).includes(`/${CORRECTNESS_MODEL_DIR}`)) return null;
     const head = readHeadSync(real, HEAD_BYTES).toString("utf8");
     const said =
       (head.includes(NUL) ? null : OPENING.exec(head.replace(SHEBANG, "")))
@@ -209,43 +203,16 @@ function accountAt(at: string, tree: string): string | null {
   }
 }
 
-export function programsOf(toolTree: string | null) {
-  const found = programsAt(toolTree);
-  if (toolTree === null || found.size === 0) return [];
-  const tree = realpathSync(toolTree);
-  const dirs = new Map<string, readonly string[]>();
-  const files = new Map<string, readonly string[]>();
-  const list = (dir: string, kind: "dirs" | "files") => {
-    const cache = kind === "dirs" ? dirs : files;
-    const hit = cache.get(dir);
-    if (hit !== undefined) return hit;
-    let names: string[];
-    try {
-      const entries = readdirSync(dir);
-      names =
-        kind === "dirs"
-          ? entries
-              .filter((e) => !e.startsWith(".") && !SKIP_DIR.test(e) && isLibraryPath(`${e}/x`))
-              .toSorted((a, b) => (a === "lib" ? -1 : b === "lib" ? 1 : compareCodeUnits(a, b)))
-          : entries.toSorted(compareCodeUnits);
-    } catch {
-      names = kind === "dirs" ? ["lib"] : [];
+export function programsOf(stateDir: string) {
+  const { root, paths } = ownFiles(stateDir);
+  const library = paths.filter(isLibraryPath);
+  return [...programsAt(join(stateDir, TOOL_TREE_DIR))].map(([name, at]) => {
+    const beside = library.filter((path) => basename(path).replaceAll("_", "-").startsWith(`${name}.`));
+    for (const path of [at, ...beside.map((file) => join(root, file))]) {
+      const account = accountAt(path, root);
+      if (account !== null) return { name, at, account };
     }
-    cache.set(dir, names);
-    return names;
-  };
-  return [...found].map(([name, at]) => {
-    let account = accountAt(at, tree);
-    if (account !== null) return { name, at, account };
-    const parent = dirname(dirname(at));
-    for (const dir of list(parent, "dirs")) {
-      const beside = list(join(parent, dir), "files").find((f) =>
-        f.replaceAll("_", "-").startsWith(`${name}.`),
-      );
-      if (beside !== undefined) account = accountAt(join(parent, dir, beside), tree);
-      if (account !== null) break;
-    }
-    return { name, at, account };
+    return { name, at, account: null };
   });
 }
 

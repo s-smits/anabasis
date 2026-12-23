@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
+import { join, relative } from "../src/meta/path.ts";
 import {
   formatBytes,
   formatHarnessInventory,
@@ -40,7 +40,12 @@ function program(path: string, body: string | Buffer, mode = 0o755): void {
   chmodSync(path, mode);
 }
 
-const accounts = (tree: string | null) => programsOf(tree).map(({ name, account }) => [name, account]);
+function described(tree: string) {
+  const state = folder();
+  symlinkSync(tree, join(state, ".toolchain"));
+  return programsOf(state).map(({ name, at, account }) => ({ name, at: relative(state, at), account }));
+}
+const accounts = (tree: string) => described(tree).map(({ name, account }) => [name, account]);
 
 describe("the programs a harness installed", () => {
   it("are the names a command's PATH runs, in its order, each once, and none without a tree", () => {
@@ -53,10 +58,10 @@ describe("the programs a harness installed", () => {
     }
     program(join(tree, "venv", "bin", "activate"), "#!/bin/sh\n", 0o644);
     const names = ["pynite-python", "python3", "f2py", "numpy-config"];
-    const programs = programsOf(tree);
+    const programs = described(tree);
     expect([installedPrograms(tree), programs.map(({ name }) => name)]).toEqual([names, names]);
-    expect(programs.find(({ name }) => name === "python3")?.at).toBe(join(tree, "bin", "python3"));
-    expect([installedPrograms(null), accounts(null)]).toEqual([[], []]);
+    expect(programs.find(({ name }) => name === "python3")?.at).toBe(".toolchain/bin/python3");
+    expect([installedPrograms(null), programsOf(folder())]).toEqual([[], []]);
   });
 
   it("leave the top-level host folder, and every folder under it, off the search path", () => {
@@ -95,6 +100,7 @@ describe("the programs a harness installed", () => {
       '#!/bin/sh\nd="$(cd "$(dirname "$0")/../lib" && pwd)"\nexec python3 "$d/x"\n',
     );
     program(join(tree, "lib", "check_recipe.py"), '"""check-recipe <answer.json>"""\n', 0o644);
+    program(join(tree, "docs", "bare.md"), "# not the program's own words\n", 0o644);
     expect(accounts(tree)).toEqual([
       ["bare", null],
       ["check-plan", "check-plan <answer.json>\nTests a plan."],
@@ -155,7 +161,7 @@ describe("the programs a harness installed", () => {
   it("inventories bin, authored lib, docs, and guide while skipping installed packages, bytecode, binaries, and escaping links", () => {
     const [state, linkedState, tree, host, badTree] = [folder(), folder(), folder(), folder(), folder()];
     program(join(tree, "bin", "stat-scan"), "#!/bin/sh\necho scan\n");
-    program(join(tree, "bin", "native-bin"), Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 1, 2]));
+    program(join(tree, "bin", "native-bin"), Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 2, 2]));
     program(join(tree, "lib", "core.py"), "def fit():\n    return 1\n\n# done\n", 0o644);
     program(join(tree, "python", "extra.py"), "def helper():\n    return 2\n", 0o644);
     program(join(tree, "README.md"), "# Top-level readme is not a library file\n", 0o644);

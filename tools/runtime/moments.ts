@@ -40,7 +40,7 @@ const ROUTES: readonly Route[] = [
     said: "Paid runs (AGENTS.md §10): obtain authorisation for the named run, launch in a dedicated clean worktree (never main), prove the path model-free and record one falsifiable prediction before solving. Never print `--env-file`; account limits follow rule 15.",
     skill: "run-management",
     also: [
-      ["lifecycle thresholds, WRI2P2 cycles or runs bench", "run-improvement-campaign"],
+      ["continue or pause, or runs bench", "run-improvement-campaign"],
       ["kept-harness audit or handover", "design-and-seats"],
     ],
   },
@@ -52,7 +52,7 @@ const ROUTES: readonly Route[] = [
     skill: "whole-run-investigation",
     also: [
       ["claims & transfer framing", "comparison-reading"],
-      ["WRI2P2 steps, pause or eviction thresholds", "run-improvement-campaign"],
+      ["forecasts, continue or pause, repairs", "run-improvement-campaign"],
       ["comparison, external-bench or cross-solver diagnosis", "comparison-review"],
       ["archiving a run or an external review bundle", "oracle-handover"],
     ],
@@ -131,7 +131,7 @@ const ROUTES: readonly Route[] = [
     path: /(?:^|\/)studies\/harness2\//u,
     said: "External benchmarks (AGENTS.md §1 & §10): measure out-of-distribution transfer rather than gating promotions; verify experimental conditions and Starter rollout variance before attributing deficits to a harness.",
     skill: "comparison-review",
-    also: [["WRI2P2 external evaluation", "run-improvement-campaign"]],
+    also: [["external evaluation", "run-improvement-campaign"]],
   },
   {
     id: "code",

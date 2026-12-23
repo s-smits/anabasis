@@ -20,7 +20,7 @@ import { availableParallelism, cpus, tmpdir } from "#src/meta/os.ts";
 import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { boxOnly, inBox } from "./box.ts";
-import { type EnteredMap, testsOf } from "./entered.ts";
+import { type EnteredMap, onlyThese, testsOf } from "./entered.ts";
 import { collectMutantTasks, mutantIds } from "./faults.ts";
 import {
   type FleetJob,
@@ -42,6 +42,7 @@ import {
   resetOwnedClone,
   runBunTest,
   runOrderedSuites,
+  type SuiteGroup,
 } from "./local-runner.ts";
 import { suiteSelector, suitesOf } from "./reach.ts";
 import {
@@ -172,7 +173,7 @@ function restoreCloneTarget(
 }
 
 function quickest(
-  ordered: ReturnType<typeof orderSuitesForMutant>,
+  ordered: SuiteGroup,
   { times, yields }: Pick<LocalContext, "times" | "yields">,
   { file, fn }: Pick<Result, "file" | "fn">,
 ) {
@@ -199,7 +200,11 @@ async function runMutantOnClone(req: {
   const { clone, ctx, job, norm, mutant, original, settings } = req;
   const who = testsOf(job.entered, mutant.fn);
   const all = Object.entries(job.suites);
-  const entries = all.filter(([, paths]) => who === undefined || paths.some((path) => who.includes(path)));
+  const entries = all.flatMap(([name, paths]): SuiteGroup => {
+    if (who === undefined) return [[name, paths]];
+    const met = who.some((by) => paths.includes(by.split("#")[0] ?? by));
+    return met ? [[name, paths, onlyThese(who, paths, job.names)]] : [];
+  });
   const targetPath = join(clone, norm);
   const realClone = realpathSync(clone);
   const writeSafe = (content: string) => {
@@ -225,15 +230,18 @@ async function runMutantOnClone(req: {
   for (const [name, paths] of entries)
     if (ctx.health.of(paths) === undefined && !paths.every((path) => existsSync(join(clone, path))))
       note(name, paths, "no verdict");
-  const passesUnmutated = async ([name, paths]: readonly [string, readonly string[]]) => {
-    if (ctx.health.of(paths) === undefined && !stopped(settings)) {
+  const passesUnmutated = async ([name, paths, only]: SuiteGroup[number]) => {
+    const part = only === undefined ? paths : [...paths, only];
+    if (ctx.health.of(part) === undefined && !stopped(settings)) {
       restoreCloneTarget(clone, realClone, targetPath, original, mutant.file);
-      const { said, stderr } = await runBunTest(clone, [[name, paths]], limits);
+      const { said, stderr } = await runBunTest(clone, [[name, paths, only]], limits);
       if (stopped(settings)) return false;
-      note(name, paths, said === null ? "no verdict" : said ? "failed" : "passes", stderr);
+      const health = said === null ? "no verdict" : said ? "failed" : "passes";
+      if (only === undefined) note(name, paths, health, stderr);
+      else ctx.health.set(part, health);
       writeSafe(mutated);
     }
-    return ctx.health.of(paths) === "passes";
+    return ctx.health.of(part) === "passes";
   };
   const ordered = orderSuitesForMutant({
     entries: entries.filter(([, paths]) => (ctx.health.of(paths) ?? "passes") === "passes"),
@@ -522,7 +530,7 @@ function askedJobs(
   const suitesFor = selectionOf(root, source);
   const tries = source === "quick" ? QUICK_TRIES : undefined;
   const [only, map] = [args.value("only"), args.value("entered")];
-  const { commit, entered } =
+  const { commit, entered, names }: EnteredMap =
     map === null ? { commit: null, entered: {} } : parseJsonAs<EnteredMap>(readFileSync(map, "utf8"));
   if (map !== null && commit !== gitMaybe(root, "rev-parse", "HEAD"))
     return args.die(`--entered was made on commit ${String(commit)}, so it misses the tests written since`);
@@ -539,6 +547,7 @@ function askedJobs(
         out,
         suites,
         ...keyIfDefined("tries", tries),
+        names,
         ...keyIfDefined("entered", entered[file]),
         ...keyIfDefined("ids", selected),
       },
@@ -610,6 +619,7 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
       file: safeNorm(first, j.file, real),
       out: "",
       suites: j.suites,
+      names: batch.names,
       ...keyIfDefined("entered", j.entered),
       ...keyIfDefined("tries", j.tries),
       ...keysIf(j.ids !== undefined, () => ({ ids: new Set(j.ids) })),

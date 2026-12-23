@@ -306,20 +306,14 @@ const billedIndex = memoByArray((events: readonly LogEvent[]): Map<string, Parts
       if (session !== null) active.add(session);
     } else if (isNumber(own)) {
       const of = isString(event.data.solve) ? event.data.solve : event.data.reader;
-      const asked = isString(event.data.comparison) ? { by: event.data.comparison, asked: true } : undefined;
-      const owner = (isString(of) ? owners.get(of) : undefined) ?? asked;
+      const owner = isString(of) ? owners.get(of) : undefined;
+      const by = owner?.by ?? asString(event.data.comparison);
       for (const build of active) {
         add(build, "span", own);
-        if ((session === null || session === build) && (owner === undefined || owner.by === build))
+        if ((session === null || session === build) && (by === null || by === build))
           add(build, "session", own);
       }
-      if (
-        (isString(event.data.solve) || asked !== undefined) &&
-        owner?.asked === true &&
-        owner.by !== undefined &&
-        !active.has(owner.by)
-      )
-        add(owner.by, "comparison", own);
+      if (by !== null && owner?.asked !== false && !active.has(by)) add(by, "comparison", own);
     }
     if (event.kind === "build.finished" && session !== null) active.delete(session);
   }

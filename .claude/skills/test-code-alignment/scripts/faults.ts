@@ -40,6 +40,19 @@ const inert = (n: ts.Node) =>
     ts.isIdentifier(n.expression.expression) &&
     n.expression.expression.text === "console");
 
+const standsForNone = (node: ts.NumericLiteral) => {
+  const { parent } = node;
+  if (node.text !== "1" || !ts.isPrefixUnaryExpression(parent)) return false;
+  if (parent.operator !== ts.SyntaxKind.MinusToken) return false;
+  const { parent: around } = parent;
+  return (
+    (ts.isBinaryExpression(around) &&
+      around.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+      around.right === parent) ||
+    (ts.isConditionalExpression(around) && around.condition !== parent)
+  );
+};
+
 function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, string][] {
   const at = (n: ts.Node) => n.getStart(tree);
   const text = (n: ts.Node) => n.getText(tree);
@@ -57,7 +70,11 @@ function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, str
     const to = String(node.kind !== ts.SyntaxKind.TrueKeyword);
     return [[at(node), node.getEnd(), to, `${text(node)} -> ${to}`]];
   }
-  if (ts.isNumericLiteral(node) && Number.isFinite(Number(node.text.replaceAll("_", "")))) {
+  if (
+    ts.isNumericLiteral(node) &&
+    !standsForNone(node) &&
+    Number.isFinite(Number(node.text.replaceAll("_", "")))
+  ) {
     const value = Number(node.text.replaceAll("_", ""));
     const to = String(value < 10 ? value + 1 : 2 * value);
     return [[at(node), node.getEnd(), `(${to})`, `${node.text} -> ${to}`]];

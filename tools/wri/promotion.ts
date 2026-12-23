@@ -22,14 +22,7 @@ import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
 import type { Call, TraceRole } from "#src/kernel/trace.ts";
 import { countBy, HOUR_MS, median, plural } from "#src/meta/text.ts";
-import {
-  asNumbers,
-  asRecord,
-  isNumber,
-  isString,
-  type JsonObject,
-  type JsonValue,
-} from "#src/meta/json-shape.ts";
+import { asNumbers, asRecord, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import {
   type Compared,
   count,
@@ -50,7 +43,6 @@ import {
 } from "./folds.ts";
 
 const MOST_TASKS = 4096;
-const UNITS = ["turns", "prompts", "cpu", "seconds"] as const;
 const WALL_DENIED_RE = /\b(?:Operation not permitted|EPERM|Read-only file system)\b/u;
 const BARE = 0.5;
 const SHARED_PATH =
@@ -205,11 +197,6 @@ function formatSupporting(log: Index, { session, last, test }: Compared): string
     asRecord(last.noise) === null
       ? ""
       : `, against the reference's own ${untied(last.noise)} (${formatTestSummary(last.noise, test)})`;
-  const budgets = items(last.budgets).flatMap((b) => {
-    const r = asRecord(b);
-    const u = UNITS.find((each) => isNumber(r?.[each]));
-    return r === null || u === undefined ? [] : [`${u} ${String(count(r[u]))} ${formatTestSummary(r, test)}`];
-  });
   const solves = log.solves.filter((s) => s.comparison === session && measured(s));
   const loads = solves.flatMap(({ load }) => (load === null ? [] : [load]));
   const cores = solves.find((s) => s.cores !== null)?.cores ?? null;
@@ -217,7 +204,7 @@ function formatSupporting(log: Index, { session, last, test }: Compared): string
     loads.length === 0
       ? ""
       : `; load median ${(median(loads) ?? 0).toFixed(1)}${cores === null ? "" : ` on ${String(cores)} cores`}`;
-  return `${session} ${formatTestSummary(last.scored, test)} at level ${String(count(last.level))}, untied ${untied(last.scored)}${noise}${budgets.length > 0 ? `; by budget ${budgets.join(", ")}` : ""}${load}`;
+  return `${session} ${formatTestSummary(last.scored, test)} at level ${String(count(last.level))}, untied ${untied(last.scored)}${noise}${load}`;
 }
 
 function restTriggers(

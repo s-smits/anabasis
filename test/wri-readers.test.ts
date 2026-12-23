@@ -2987,7 +2987,6 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
           frontier: { differences: [1000, 0], of: ["t-1", "t-2"] },
           scored: { wins: 1, losses: 0, ties: 1, p: 0.5 },
           noise: { wins: 0, losses: 0, ties: 2, p: 1, differences: [0, 0] },
-          budgets: [{ turns: 10, wins: 1, losses: 0, ties: 1, p: 0.5 }],
           ...r1.terms,
         },
       },

@@ -29,6 +29,7 @@ const SWAPS: Readonly<Record<string, string>> = {
   "-": "+",
   "??": "&&",
 };
+const WAITS_AND_SIZES_FROM = 1000;
 const inert = (n: ts.Node) =>
   ts.isTypeNode(n) ||
   ts.isImportDeclaration(n) ||
@@ -91,14 +92,9 @@ function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, str
     const to = String(node.kind !== ts.SyntaxKind.TrueKeyword);
     return [[at(node), node.getEnd(), to, `${text(node)} -> ${to}`]];
   }
-  if (
-    ts.isNumericLiteral(node) &&
-    !standsForNone(node) &&
-    !isSetting(node) &&
-    !isFormLimit(node) &&
-    Number.isFinite(Number(node.text.replaceAll("_", "")))
-  ) {
-    const value = Number(node.text.replaceAll("_", ""));
+  if (ts.isNumericLiteral(node) && !standsForNone(node) && !isSetting(node) && !isFormLimit(node)) {
+    const value = Number(node.text);
+    if (value >= WAITS_AND_SIZES_FROM) return [];
     const to = String(value < 10 ? value + 1 : 2 * value);
     return [[at(node), node.getEnd(), `(${to})`, `${node.text} -> ${to}`]];
   }

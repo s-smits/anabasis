@@ -62,6 +62,7 @@ describe("the Starter and its worked harness", () => {
   it("has pi's coding tools selected, no boilerplate guide, optional tools-spec.json, and no program", async () => {
     expect(starter.presets).toEqual([...CODING_TOOLS]);
     expect(selectedCodingTools(starter.presets)).toEqual(["read", "bash", "edit", "write"]);
+    expect(() => selectedCodingTools(["read", "grep"])).toThrow("not grep");
     expect(starter.toolTree).toBeNull();
     expect(starter.guide).toBeNull();
     expect(HARNESS_ACCOUNT).toContain(`\`\`\`markdown\n${EXAMPLE.guide.trimEnd()}\n\`\`\``);

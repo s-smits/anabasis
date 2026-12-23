@@ -616,22 +616,22 @@ function assembleCodingTools(
   ];
 }
 
+const optionOf = (property: string) =>
+  property
+    .replaceAll(/([A-Z])([A-Z][a-z])/gu, "$1-$2")
+    .replaceAll(/([a-z0-9])([A-Z])/gu, "$1-$2")
+    .toLowerCase()
+    .replaceAll(/[_-]+/gu, "-")
+    .replaceAll(/^-|-$/gu, "");
+
 function extractOptions({ name, description, parameters }: ProgramTool) {
   const schema = asRecord(parameters) ?? {};
   const fields = Object.entries(asRecord(schema.properties) ?? {});
   const required = new Set(Array.isArray(schema.required) ? schema.required : []);
-  const natural = fields.map(([property]) =>
-    property
-      .replaceAll(/([A-Z])([A-Z][a-z])/gu, "$1-$2")
-      .replaceAll(/([a-z0-9])([A-Z])/gu, "$1-$2")
-      .toLowerCase()
-      .replaceAll(/[_-]+/gu, "-")
-      .replaceAll(/^-|-$/gu, ""),
-  );
-  const claimed = new Set(natural);
+  const claimed = new Set(fields.map(([property]) => optionOf(property)));
   const used = new Set(["help"]);
-  const options = fields.map(([property, field], i) => {
-    const base = natural[i] ?? property;
+  const options = fields.map(([property, field]) => {
+    const base = optionOf(property);
     let cliName = base;
     let suffix = 2;
     while (used.has(cliName) || (cliName !== base && claimed.has(cliName))) {

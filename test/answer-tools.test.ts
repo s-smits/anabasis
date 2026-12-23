@@ -28,9 +28,18 @@ import {
 import { append, read } from "../src/kernel/log.ts";
 import { verdictsOf } from "../src/kernel/solves.ts";
 import { hashJsonValue, sha256 } from "../src/meta/digest.ts";
+import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { type Desk, openDesk, submitTool, text, tool } from "../src/tools/answer.ts";
+import {
+  type Desk,
+  endingWith,
+  installToolCli,
+  openDesk,
+  submitTool,
+  text,
+  tool,
+} from "../src/tools/answer.ts";
 import { sandboxBase } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { zipOf } from "./helpers/zip.ts";
@@ -366,6 +375,62 @@ describe("submit", () => {
     expect(lines.length).toBeLessThanOrEqual(2000);
   });
 
+  it("gives every field of a tool an option name of its own", () => {
+    const { home } = solving();
+    const fields = ["fooBar", "foo_bar", "foo-bar-2", "help", "HTTPServer_"];
+    const properties = Object.fromEntries(fields.map((name) => [name, { type: "string" }]));
+    installToolCli(home, [
+      { name: "one", description: "One.", parameters: { type: "object", properties, required: ["help"] } },
+      { name: "two", description: "Two.", parameters: { type: "object", properties: { n: {} } } },
+    ]);
+    const kept = readdirSync(home, { recursive: true, encoding: "utf8" }).find((path) =>
+      path.endsWith("tools.json"),
+    );
+    const [one, two] = parseJsonAs<{ options: { cliName: string; required: boolean }[] }[]>(
+      readFileSync(join(home, kept ?? ""), "utf8"),
+    );
+    expect(one?.options.map(({ cliName, required }) => [cliName, required])).toEqual([
+      ["foo-bar", false],
+      ["foo-bar-3", false],
+      ["foo-bar-2", false],
+      ["help-2", true],
+      ["http-server", false],
+    ]);
+    expect(two?.options.map(({ required }) => required)).toEqual([false]);
+  });
+
+  it("leaves a result at the limit whole, and adds a closing note only where there is one", async () => {
+    // SAFETY: a result without a place to spill reads nothing from the execution API.
+    const api = { callId: "call" } as ToolExecutionApi;
+    const saying = (said: string) =>
+      tool({
+        name: "say",
+        description: "Says it.",
+        parameters: submitTool(openDesk(), CONTRACT).parameters,
+        execute: async () => {
+          if (said === "") throw new Error("nothing to say");
+          return text(said);
+        },
+      });
+    for (const [most, whole] of [
+      ["x".repeat(50 * 1024 - 512), true],
+      ["x".repeat(50 * 1024 - 511), false],
+      ["\n".repeat(1997), true],
+      ["\n".repeat(1998), false],
+    ] as const) {
+      const { output } = await saying(most).execute({}, api, BACKGROUND_CONTEXT);
+      expect(Bun.deepEquals(output, text(most).output)).toBe(whole);
+    }
+    for (const [note, noted, failed] of [
+      ["", ["said"], "nothing to say"],
+      ["2 left", ["said", "2 left"], "nothing to say\n\n2 left"],
+    ] as const) {
+      const run = (said: string) => endingWith(saying(said), () => note).execute({}, api, BACKGROUND_CONTEXT);
+      expect((await run("said")).output).toEqual(noted.map((part) => ({ type: "text", text: part })));
+      await expect(run("")).rejects.toThrow(new Error(failed));
+    }
+  });
+
   it("reads literal shell metacharacters safely without invoking a shell", async () => {
     const { desk, submit, answer } = solving();
     answer('{"span": 4, "note": "$(touch ran); `id`"}');
@@ -499,6 +564,13 @@ describe("submit", () => {
       submit.execute({}, execApi, BACKGROUND_CONTEXT),
       submit.execute({ malformed: "conflicting call" }, execApi, BACKGROUND_CONTEXT),
     ]);
+    const stopped = { ...BACKGROUND_CONTEXT, abortSignal: AbortSignal.abort() };
+    await expect(submit.execute({}, execApi, stopped)).rejects.toThrow("cancelled");
+    // SAFETY: a call without a place to work is refused before anything else is read.
+    const nowhere = { callId: "nowhere" } as ToolExecutionApi;
+    await expect(submitTool(openDesk(), CONTRACT).execute({}, nowhere, BACKGROUND_CONTEXT)).rejects.toThrow(
+      "environment",
+    );
     expect(maxHooks).toBe(1);
     expect(desk.submitted).toEqual({ span: 9 });
     expect(desk.flagged).toBeUndefined();

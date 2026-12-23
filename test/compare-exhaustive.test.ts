@@ -287,6 +287,7 @@ describe("the test's power", () => {
         expect(share === 0.5 || power(scores, below, level) < 0.8).toBe(true);
       }
     }
+    expect(minDetectableWinRate([1], 0.5)).toBe(0.8);
     expect(
       minDetectableWinRate(
         Array.from({ length: 25 }, () => 1),

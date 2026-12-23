@@ -329,13 +329,14 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
         request = { type: "continue" };
         continue;
       }
-      if (status.status !== "unanswered" || frame.thrown !== null || shutdown.aborted) break;
+      if (status.status !== "unanswered" || shutdown.aborted) break;
       const reason = last?.errorMessage ?? textOf(status.detail, "the model run failed");
-      if ((await spec.waitForProvider?.(reason)) !== true) {
-        if (last?.stopReason !== "error") frame.fail(new Error(reason));
-        break;
+      if (spec.waitForProvider !== undefined && (await spec.waitForProvider(reason))) {
+        request = { type: "continue" };
+        continue;
       }
-      request = { type: "continue" };
+      if (last?.stopReason !== "error") frame.fail(new Error(reason));
+      break;
     }
     await conversation.abort(BACKGROUND_CONTEXT);
   } catch (error) {

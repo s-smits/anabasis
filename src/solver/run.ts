@@ -157,13 +157,14 @@ export async function waitOut(
   { kill, ...owner }: WaitingSeat & { readonly kill?: AbortSignal } = {},
 ): Promise<boolean> {
   const text = errorMessage(cause);
+  const stopped = () => kill?.aborted === true;
   const reset = resetOf(text, now);
   const bare = reset === null && isBareProviderLimit(text);
   const bareAttempt = bare ? consecutiveBareWaits(log) : 0;
   const bareMs = bare ? BARE_LIMIT_WAITS[bareAttempt] : undefined;
   const until = bareMs === undefined ? reset : new Date(now.getTime() + bareMs);
   const ms = bareMs ?? (until === null ? 0 : until.getTime() - now.getTime() + 60_000);
-  if (until === null || ms <= 0 || kill?.aborted === true) return false;
+  if (until === null || ms <= 0 || stopped()) return false;
   console.log(
     bareMs === undefined
       ? `the provider's limit resets at ${until.toISOString()}: the campaign waits for it, then goes on`
@@ -177,7 +178,7 @@ export async function waitOut(
     ...owner,
   });
   await waiting(ms, kill, wait);
-  return true;
+  return !stopped();
 }
 
 export async function solve(request: SolveRequest, wait?: (ms: number) => Promise<void>): Promise<Ending> {
@@ -193,10 +194,8 @@ export async function solve(request: SolveRequest, wait?: (ms: number) => Promis
         ...keyIfDefined("kill", request.kill),
         solve: attemptId,
       }))
-    ) {
-      if (request.kill?.aborted === true) return ending;
+    )
       continue;
-    }
     if (reruns === RERUNS || (ending.kind === "provider" && nonRetryableProvider(ending.reason))) {
       return ending;
     }

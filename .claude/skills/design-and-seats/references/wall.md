@@ -6,7 +6,8 @@ required by any diff.
 
 ### Two sides and one wall
 
-Practice families are permanently excluded from held-out evaluation. The Builder sees released
+Practice families are permanently excluded from held-out evaluation. Their kind of work may return
+in a new family with other data, sources and another decision. The Builder sees released
 practice tasks, their outcomes and traces. The host gives it a coarse band against the author
 and a paired sign or tally against the reference. Exact scores could allow reconstruction of
 hidden values. Held-out feedback stays aggregate, so the host never names which tasks a candidate won.

@@ -563,7 +563,7 @@ function collectTaskRows(
     const version = proposals.get(taskId)?.version ?? "";
     const state = states.get(version);
     const inFrontier = state === "held" && frontier.has(version);
-    if (inFrontier || (frontier.size === 0 && state === "held")) heldFamilies.push(family);
+    if (inFrontier) heldFamilies.push(family);
     if (inFrontier || (ctx.drawing && state === "held")) heldIdByVersion.set(version, taskId);
     if (state === "refused" || compared?.has(version) === false) continue;
     const [ans, fault, flaggedReason] = [answered.get(version), faulted.get(taskId), flagged.get(version)];
@@ -713,7 +713,8 @@ export function taskHistory(
       keep([
         active && formatInventory(cut !== undefined),
         (active || ctx.isFresh) && health !== "" && health,
-        active && releasedFamilies.length > 0 && `Closed practice families: ${releasedFamilies.join(", ")}.`,
+        releasedFamilies.length > 0 &&
+          `Practised families, closed for good: ${releasedFamilies.join(", ")}. The Builder prepares for these kinds of work. Let about half of the next exam ask for them again, each in a new family whose data, sources and decision make the practised answer useless, and the rest for kinds not practised. Where a checker you already have fits the new data, use it again.`,
       ]).join("\n") || null;
     const promotion = cut === undefined || since > cut ? events[since] : undefined;
     let promoted: string | null = null;

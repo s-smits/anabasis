@@ -207,8 +207,8 @@ const combinedSignal = (stop: AbortSignal, inner?: AbortSignal) =>
 
 const releasedFamilyFault = (family: string, released: ReadonlySet<string>): string | null => {
   const key = canonicalFamily(family);
-  return key !== "" && released.has(key)
-    ? `family "${family}" was already released for practice; held-out tasks must use a new family`
+  return key !== "" && [...released].some((name) => canonicalFamily(name) === key)
+    ? `family "${family}" was already released for practice; a held-out task needs a new family with its own data and decision`
     : null;
 };
 
@@ -806,7 +806,7 @@ export function writing(
     enters: "Nothing in your home enters the exam: a task enters it through update_taskset alone",
     nudge: "Update the task set",
     finish:
-      "Finish when further tasks would add little. In the private note to the operator, give the task ID and reproduction for any defect in admitted work.",
+      "Finish when the target is met or you cannot write another sound task. In the private note to the operator, give the task ID and reproduction for any defect in admitted work.",
     done: () => null,
     supplied: () => desk.request.wanted > 0 && desk.held.length >= desk.request.wanted,
     counted: () => ({ proposed: desk.proposed, held: desk.held, refused: desk.refused }),

@@ -573,6 +573,7 @@ function checkSummary(
   const calls = readSolveCalls(bench.request.log, exactSolves);
   const toolBytes = harness.tools.length === 0 ? 0 : Buffer.byteLength(capturedJsonStringify(harness.tools));
   const guideBytes = Buffer.byteLength(harness.guide ?? "", "utf8");
+  const opening = Math.ceil((toolBytes + guideBytes) / 4);
   return [
     "The harness opens.",
     harness.tools.length > 0 &&
@@ -586,8 +587,7 @@ function checkSummary(
     harness.guide === null
       ? "Guide: none."
       : `Guide: ${plural(nonblankLines(harness.guide), "line")} (${formatBytes(guideBytes)})${info.hasSplit ? ` (text after "Validity and score" is ignored)` : ""}.`,
-    toolBytes + guideBytes > 0 &&
-      `Opening overhead: ~${String(Math.ceil((toolBytes + guideBytes) / 4))} tokens/turn (guide + tool schemas).`,
+    opening !== 0 && `Opening overhead: ~${String(opening)} tokens/turn (guide + tool schemas).`,
     env,
     listed("Startup check (clean PYTHONPATH)", bins, "; "),
     formatForeignFiles(harness.toolTree),
@@ -645,14 +645,12 @@ const [BIN_SMOKE_CAP, BIN_SMOKE_TIMEOUT] = [12, 5];
 
 async function checkBinSmoke(
   sandbox: CommandSandbox,
-  home: string,
-  { toolTree, tools }: Harness,
+  tools: Harness["tools"],
   signal?: AbortSignal,
 ): Promise<string[]> {
-  if (toolTree === null) return [];
-  const build = sandbox.toolBuild ?? null;
-  const tree = build === null ? join(home, HOME_TOOL_TREE) : toolTree;
-  const binsIn = (base: string, prefix: string, native: Harness["tools"]) => {
+  const { toolTree, toolBuild: build = null } = sandbox;
+  const binsIn = (base: string | null, prefix: string, native: Harness["tools"]) => {
+    if (base === null) return [];
     const dir = join(base, "bin");
     if (!existsSync(dir)) return [];
     return readdirSync(dir)
@@ -667,11 +665,8 @@ async function checkBinSmoke(
         arg: native.some((entry) => entry.name === name) ? "{}" : "--help",
       }));
   };
-  const targets = [...binsIn(tree, "", tools), ...(build === null ? [] : binsIn(build, "build/", []))].slice(
-    0,
-    BIN_SMOKE_CAP,
-  );
-  const hook = beforeSubmitHook(tree);
+  const targets = [...binsIn(toolTree, "", tools), ...binsIn(build, "build/", [])].slice(0, BIN_SMOKE_CAP);
+  const hook = beforeSubmitHook(toolTree);
   if (hook !== null) targets.push({ label: "hooks/before_submit", path: hook, arg: "" });
   const issues = await pooled(targets, 3, async (target): Promise<string | null> => {
     try {
@@ -690,13 +685,11 @@ async function checkBinSmoke(
       if (exitCode !== 126 && exitCode !== 127) return null;
       return `${target.label}: ${(lines.findLast(Boolean) ?? `exit ${String(exitCode)}`).slice(0, 140)}`;
     } catch (error) {
-      const msg = errorMessage(error);
-      const timed = /^timeout:(\d+)$/u.exec(msg);
-      if (timed === null) return `${target.label}: ${msg.slice(0, 140)}`;
-      const secs = Number(timed[1]);
-      return secs >= BIN_SMOKE_TIMEOUT
-        ? `${target.label}: timed out after ${String(secs)}s on ${target.arg || "empty workspace"}`
-        : null;
+      const said = errorMessage(error).replace(
+        /^timeout:(\d+)$/u,
+        `timed out after $1s on ${target.arg || "empty workspace"}`,
+      );
+      return `${target.label}: ${said.slice(0, 140)}`;
     }
   });
   return issues.filter(isString);
@@ -745,7 +738,7 @@ export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool 
             : sandbox;
         const [env, bins] = await Promise.all([
           checkEnvScript(checkSandbox, harness.toolTree, context.abortSignal),
-          checkBinSmoke(checkSandbox, bench.home, harness, context.abortSignal),
+          checkBinSmoke(checkSandbox, harness.tools, context.abortSignal),
         ]);
         context.abortSignal?.throwIfAborted();
         return text(checkSummary(bench, { harness, dir, toolBuild: built?.buildDir ?? null, env, bins }));

@@ -131,8 +131,10 @@ describe("the programs a harness installed", () => {
   });
 
   it("walks .toolchain/docs/ up to depth 2 while skipping dotfiles, non-directories, and escaping symlinks", () => {
-    const [tree, host, fileTree, linkTree] = [folder(), folder(), folder(), folder()];
+    const [tree, host, fileTree] = [folder(), folder(), folder()];
+    const linkTree = join(host, "tree");
     program(join(host, "secret.md"), "# secret\n", 0o644);
+    program(join(linkTree, "a.md"), "# a\n", 0o644);
     program(join(tree, "docs", ".hidden.md"), "# hidden\n", 0o644);
     program(join(tree, "docs", "a.md"), "# a\n", 0o644);
     program(join(tree, "docs", "d1", "b.md"), "# b\n", 0o644);

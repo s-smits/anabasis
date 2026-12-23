@@ -51,7 +51,7 @@ export function portableGuide(guide: string): string {
 
 const SKIP_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/u;
 const SITE_DIR = /^(?:site|dist)-packages$/u;
-const PYTHON_LIB = new Bun.Glob("lib/python[0-9]*/*");
+const PYTHON_LIB = new Bun.Glob("lib/python[0-9]{,.[0-9],.[0-9][0-9]}/*");
 const METADATA = /\.(?:dist-info|egg-info)$/u;
 const PAST_NAME = /(?:-[^/]*)?\.(?:dist-info|egg-info)$/u;
 const MAX_WRITTEN_BYTES = 256 * 1024;

@@ -137,6 +137,7 @@ describe("the solve isolation's policy", () => {
     };
     const allows = (toolTree: string) => commandIsolationPolicy(base, { ...dirs, toolTree }).readAllowRoots;
     expect(allows(keptTree)).toContain(join(states, "tree-abc"));
+    expect(allows(join(states, "missing"))).not.toContain(join(states, "missing"));
     const bundleTree = join(realpathSync(workRepo()), "bundle", ".toolchain");
     mkdirSync(join(bundleTree, ".."));
     mkdirSync(join(repoRoot, "shared-tree"));

@@ -869,6 +869,20 @@ async function checkBenchPreview(dir: string) {
     if (reason.startsWith("escaping")) symlinkSync(made.root, join(refused, "outside"));
     expect(probeStore(dir).badExports).toEqual([`pi-refused: ${reason}`]);
   }
+  const link = join(refused, "outside");
+  symlinkSync(".", join(refused, "here"));
+  for (const [target, escapes] of [
+    ["not-made-yet", false],
+    ["here/real.json", false],
+    [join(refused, "real.json"), true],
+    ["../not-made-yet", true],
+    ["here/../pi-prog-nodigest", true],
+  ] as const) {
+    rmSync(link);
+    symlinkSync(target, link);
+    const { badExports } = probeStore(dir);
+    expect([target, badExports.some((each) => each.includes("escaping symlink"))]).toEqual([target, escapes]);
+  }
   rmSync(refused, { recursive: true });
   mkdirSync(join(dir, "trees", ".part-being-exported"));
   expect(made.runScript("tools/runs/bench-store.ts", ["probe", dir])).toMatchObject({

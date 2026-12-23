@@ -206,9 +206,8 @@ function withTests(whole: EnteredFiles, slow: readonly string[], byTest: Entered
   );
 }
 
-function withSilentChildren(root: string, files: readonly string[], entered: EnteredFiles): EnteredFiles {
-  const children = [...productionSpawners(root, files)].filter(([child]) => entered[child] === undefined);
-  const added = children.flatMap(([child, hosts]) => {
+function withShutInChildren(root: string, files: readonly string[], entered: EnteredFiles): EnteredFiles {
+  const added = [...productionSpawners(root, files)].flatMap(([child, hosts]) => {
     const starts = hosts.flatMap((host) => {
       const text = readFileSync(join(root, host), "utf8");
       return functionsOf(root, host)
@@ -289,7 +288,7 @@ export async function runMarked(
     if (failed !== null && ran.exitCode !== 1) throw new Error(failed);
     const names = byTest ? namesIn(readFileSync(report, "utf8")) : {};
     const entered = enteredFrom(readFileSync(marks, "utf8"), marked);
-    return { entered: withSilentChildren(root, files, entered), names, failed };
+    return { entered: withShutInChildren(root, files, entered), names, failed };
   } finally {
     await Promise.all([copy.release(), scratch.release()]);
   }

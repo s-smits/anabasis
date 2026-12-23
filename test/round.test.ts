@@ -33,6 +33,7 @@ import {
   scoredSet,
   settleReading,
 } from "../src/campaign/round.ts";
+import { BudgetExhausted } from "../src/campaign/opening.ts";
 import {
   type BuildRequest,
   type Built,
@@ -1388,6 +1389,10 @@ describe("a round", () => {
       expect(report).toMatchObject({ reading: "not-scored", capped: true });
       expect(s.asked).toHaveLength(solves);
     }
+    const unpaid = await setup([], () => {
+      throw new BudgetExhausted();
+    });
+    expect(await checkpoint(unpaid.paired("g0"))).toMatchObject({ reading: "not-scored", capped: true });
   });
 
   it("keeps a kill as the reason when a reset wait returns its provider ending", async () => {

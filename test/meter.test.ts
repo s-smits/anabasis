@@ -470,6 +470,7 @@ describe("what a log holds billed", () => {
       event("solve.turn", { solve: "s-2", usage: { cost: { total: 0.25 } } }),
     ];
     expect(billedParts(events, "b-1")).toEqual({ session: 1.5, span: 5.5, comparison: 2.25 });
+    expect(billedParts(events, "b-unknown")).toEqual({ session: 0, span: 0, comparison: 0 });
     expect(billedFor(events, "b-1")).toBe(5.5 + 2.25);
   });
 

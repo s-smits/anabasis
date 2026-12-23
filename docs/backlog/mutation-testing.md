@@ -43,6 +43,7 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 | Of a test file over ten seconds, a fault meets only the tests that enter its function | Eight files are that slow. Where a chosen test does not pass alone on sound code, the whole file runs |
 | A test fails on its own time limit before the run is cut | A fault that makes a test wait for ever now gets an answer. A loop that blocks the program stays unread |
 | A fault is left after its second hang | One endless loop hung each suite it met, twice, for up to five minutes a time, while the host's other places stood empty |
+| A test that costs over an hour of running per fault it caught is left out where a nearer test enters the function (`withoutPassersBy`) | Read from earlier results on every run, so no list to keep. A file where the test caught something keeps it. Ten tests came out, at 1.1 to 13 hours per catch, and they took most of the time on faults nothing catches |
 | A pass keeps a catch while the fault's own line and the test file that caught it are unchanged | An edit elsewhere in the file no longer costs a full round. A change in another function can undo a catch unseen, so ask every fault again before a release |
 | Not planted: numbers from 1000 up, the edge of a comparison with the running clock, settings at the top of a file, the options of a tool's form, the layout of printed JSON | A third of the misses in `src/` stood in such numbers, and no test should pin them |
 | Not planted: `src/meta/darwin.ts` | Only macOS runs it, and its faults may run only in a box, which is Linux |
@@ -86,7 +87,7 @@ Take up the rest only when one of these files changes for another reason, and th
 
 ## Working rules that came out of it
 
-- A map of entered functions that was shortened by hand calls faults missed that no test was run on. Give the run the whole map.
+- Do not shorten the map of entered functions by hand. The run itself leaves out a test that costs far more than it catches.
 - A missed fault is a lead. Check that the right test ran, in its present form, before writing another.
 - On a file many tests reach, start with `--suites quick`: up to eight tests that enter the function and take under five seconds. Then `--suites auto` on what is left. On nine core files `auto` alone gave 2 verdicts in ten minutes. A miss counts once the second round has it too.
 - A number that only sets speed, memory or how soon a hint appears needs no test of its exact value.

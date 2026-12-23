@@ -13,7 +13,7 @@ describe("deterministic function reachability (reach.ts)", () => {
   it("finds every row of the repository's answered-reach ledger on a live named function", () => {
     const repoRoot = join(import.meta.dir, "..");
     const none = join(root, "none.json");
-    writeFileSync(none, "{}");
+    writeFileSync(none, JSON.stringify({ entered: {} }));
     const scoped = runReach(repoRoot, "--entered", none, "--json");
     expect([0, 1]).toContain(scoped.exitCode ?? -1);
     expect(scoped.stderr.toString()).toBe("");
@@ -416,7 +416,10 @@ describe("deterministic function reachability (reach.ts)", () => {
       ].join("\n"),
     );
     const traced = join(root, "edge.json");
-    writeFileSync(traced, JSON.stringify({ "src/edge-shapes.ts": { wrap: [], shortCircuitArrow: ["a"] } }));
+    writeFileSync(
+      traced,
+      JSON.stringify({ entered: { "src/edge-shapes.ts": { wrap: [], shortCircuitArrow: ["a"] } } }),
+    );
     const edgeRun = runReach(treeLink, "src/edge-shapes.ts", "--entered", traced, "--unentered");
     expect(edgeRun.stdout.toString().trim().split("\n")).toEqual([
       "src/edge-shapes.ts:3\twrapped.innerHelper",

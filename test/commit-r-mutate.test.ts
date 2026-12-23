@@ -20,7 +20,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { gitText, gitTextInEnv } from "../src/meta/git.ts";
+import { gitMaybe, gitText, gitTextInEnv } from "../src/meta/git.ts";
 import { hold, release, runCaptured } from "../src/meta/subprocess.ts";
 import { capturedJsonParse } from "../src/meta/json-runtime.ts";
 import { asRecord } from "../src/meta/json-shape.ts";
@@ -302,7 +302,9 @@ describe("the mutation oracle", () => {
     const by = ["test/nested.test.ts"];
     writeFileSync(
       entered,
-      JSON.stringify({ [file]: { parent: by, "parent.left": by, "parent.right": by, independent: by } }),
+      JSON.stringify({
+        entered: { [file]: { parent: by, "parent.left": by, "parent.right": by, independent: by } },
+      }),
     );
     const reached = runReach(tree, file, "--entered", entered, "--json");
     expect(capturedJsonParse(reached.stdout.toString())).toMatchObject({
@@ -546,26 +548,24 @@ describe("the mutation oracle", () => {
       [under, { pass: false, fail: null, spawned: true }],
     ]);
     const entered = join(root, "entered.json");
-    writeFileSync(
-      entered,
-      JSON.stringify({ "m.ts": { direct: ["pass.test.ts"], unused: ["pass.test.ts"] } }),
-    );
+    const by = ["pass.test.ts"];
     const known = join(root, "entered-out.jsonl");
-    runScript(
-      "run",
-      tree,
-      "m.ts",
-      "--out",
-      known,
-      "--suites",
-      suites,
-      "--only",
-      only,
-      "--jobs",
-      "1",
-      "--entered",
-      entered,
-    );
+    const runKnown = (commit: string | null) => {
+      writeFileSync(entered, JSON.stringify({ commit, entered: { "m.ts": { direct: by, unused: by } } }));
+      return runScript(
+        "run",
+        tree,
+        "m.ts",
+        `--out=${known}`,
+        `--suites=${suites}`,
+        `--only=${only}`,
+        "--jobs=1",
+        `--entered=${entered}`,
+      );
+    };
+    expect(runKnown("0".repeat(40)).exitCode).toBe(2);
+    expect(existsSync(known)).toBe(false);
+    runKnown(gitMaybe(tree, "rev-parse", "HEAD"));
     expect(rowsOf(known).map(({ killed }) => killed)).toStrictEqual([
       { pass: true, fail: false, spawned: false },
       { pass: false, fail: false, spawned: false },

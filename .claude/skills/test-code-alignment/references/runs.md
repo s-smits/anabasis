@@ -18,7 +18,7 @@ bun .claude/skills/test-code-alignment/scripts/nightly.ts <tree> --state <dir> [
 
 With `--stop-at-kill` the tests that caught most on that function and file go first, and the run stops at the first catch. Tests not reached stay `null`. Nothing is tried on healthy code beforehand. Once a test fails on a fault, it runs once without the fault. If it fails there too, it is named and left out from then on. The answer is kept per commit.
 
-`--entered <json>` names, per file and function, the tests seen to enter it. Save it with `reach.ts <tree> --save-entered <json>` on the same commit. A fault in such a function meets only those, also when they start programs. A function the list does not name meets every test. On the core files this left 2 to 36 tests a function, by file, where a fault met 31 to 84.
+`--entered <json>` names, per file and function, the tests seen to enter it. Save it with `reach.ts <tree> --save-entered <json>` on the same commit, in about three minutes. A map from another commit is refused, because a test written since would count as a miss without having run. A fault in such a function meets only those, also when they start programs. A function the list does not name meets every test. On the core files this left 2 to 36 tests a function, by file, where a fault met 31 to 84.
 
 ## Where it runs
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { gitMaybe } from "#src/meta/git.ts";
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import {
   containsPath,
@@ -20,7 +21,7 @@ import { byFrequency } from "#src/meta/text.ts";
 import { treeFindings } from "#tools/oxlint/tree-findings.ts";
 import { isTestPath } from "#tools/oxlint/tree-ast.ts";
 import { within } from "#tools/runtime/gate.ts";
-import { type EnteredFiles, joinEntered, runMarked, testsOf } from "./entered.ts";
+import { type EnteredFiles, type EnteredMap, joinEntered, runMarked, testsOf } from "./entered.ts";
 import { orphanBlocks } from "./reverse.ts";
 import {
   changedLines,
@@ -452,14 +453,15 @@ async function runReach(args: CommandArgs): Promise<number> {
     if (saved.length === 0 && plan.suites.length === 0 && saveTo !== null) {
       return args.die("cannot write --save-entered when no suites run");
     }
-    const read = saved.map((path) => parseJsonAs<EnteredFiles>(readFileSync(resolve(path), "utf8")));
+    const read = saved.map((path) => parseJsonAs<EnteredMap>(readFileSync(resolve(path), "utf8")).entered);
     const { entered, failed } =
       saved.length > 0 || plan.suites.length === 0
         ? { entered: joinEntered(read), failed: null }
         : await runMarked(root, plan.files, plan.suites, timeout);
     if (saveTo !== null) {
       mkdirSync(dirname(saveTo), { recursive: true });
-      writeFileSync(saveTo, `${capturedJsonStringify(entered)}\n`);
+      const map = { commit: gitMaybe(root, "rev-parse", "HEAD"), entered };
+      writeFileSync(saveTo, `${capturedJsonStringify(map)}\n`);
     }
     const ledger = readLedger(root);
     const { results, redundant } = classifyFunctions(plan.allFunctions, entered, ledger.byKey);

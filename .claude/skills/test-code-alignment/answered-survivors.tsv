@@ -21,8 +21,6 @@ src/campaign/opening.ts	> -> >=	({ index: at }) => at > index && !pausePointReac
 src/kernel/reports.ts	< -> <=	const at = changes.findLast(({ index }) => index < started)?.event.data;	equivalent	started is the index of a solve's start and index that of a build's start or a change of the reference, so they are never equal.
 src/kernel/solves.ts	> -> >=	if (started !== undefined && index > started.started) {	equivalent	A solve's end and its start are different events, so they never share a position in the log.
 src/tools/answer.ts	2 -> 3	const lines = RESULT.lines - 2;	unit-only	A shortened result shows one line less. The tests hold its bound of 2,000 lines.
-src/kernel/solves.ts	delete if	if (missing.size === 0) return false;	equivalent	Once every answer is found, the rest of the log adds none, so reading on finds the same.
-src/kernel/solves.ts	false -> true	if (missing.size === 0) return false;	equivalent	Once every answer is found, the rest of the log adds none, so reading on finds the same.
 src/tools/answer.ts	493 -> 986	writeFileSync(join(bin, "ana-tool"), CLI, { mode: 0o755 });	equivalent	0o1732 also lets the owner read, write and run the file, and only the owner runs it.
 src/builder/store.ts	0 -> 1	let bytes = 0;	unit-only	One byte of 100 MB decides only whether a tree is linked or copied, and the harness opens the same either way.
 src/builder/store.ts	> -> >=	if (bytes > LINKED_TREE_BYTES) return true;	unit-only	One byte of 100 MB decides only whether a tree is linked or copied, and the harness opens the same either way.

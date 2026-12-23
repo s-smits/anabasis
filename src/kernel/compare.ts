@@ -137,24 +137,22 @@ function binomialAtMost(k: number, n: number, p: number): number {
 }
 
 function plusTotalChances(sizes: readonly number[], share: number): Float64Array {
-  const chances = new Float64Array(sumOf(sizes) + 1);
-  chances[0] = 1;
-  const keep = 1 - share;
-  let reached = 0;
+  let chances = Float64Array.of(1);
   for (const size of sizes) {
-    for (let at = reached; at >= 0; at -= 1) {
-      const mass = chances[at] ?? 0;
-      chances[at] = mass * keep;
-      chances[at + size] = (chances[at + size] ?? 0) + mass * share;
-    }
-    reached += size;
+    const before = chances;
+    const won = new Float64Array(before.length + size);
+    won.set(
+      before.map((mass) => mass * share),
+      size,
+    );
+    chances = won.map((mass, at) => mass + (before[at] ?? 0) * (1 - share));
   }
   return chances;
 }
 
 export function upperBound(hits: number, trials: number): number {
   let [lo, hi] = [0, 1];
-  for (let halving = 0; halving < 40; halving += 1) {
+  while (hi - lo > ZERO_FLOOR) {
     const mid = (lo + hi) / 2;
     if (binomialAtMost(hits, trials, mid) > BOUND_TAIL) lo = mid;
     else hi = mid;
@@ -164,7 +162,7 @@ export function upperBound(hits: number, trials: number): number {
 
 export function signedRanks(differences: readonly number[]): number[] {
   const untied = differences.filter((one) => one !== 0);
-  const sizes = untied.map(Math.abs).toSorted((one, other) => one - other);
+  const sizes = Float64Array.from(untied, Math.abs).toSorted();
   return untied.map((one) => {
     const size = Math.abs(one);
     return Math.sign(one) * (sizes.indexOf(size) + sizes.lastIndexOf(size) + 2);
@@ -196,12 +194,12 @@ export const signTestP = (differences: readonly number[]) =>
     differences.filter((one) => one !== 0).length,
     0.5,
   );
+const ranksFor = (differences: readonly number[], method: StepTest) =>
+  method === "sign" ? differences.map(Math.sign).filter((one) => one !== 0) : signedRanks(differences);
 export const wilcoxonP = (differences: readonly number[]) => signFlipP(signedRanks(differences));
 export function isScreenLosing(differences: readonly number[], method: StepTest = "wilcoxon"): boolean {
-  const untied = differences.filter((one) => one !== 0);
-  return (
-    untied.length >= 2 && sumOf(method === "sign" ? untied.map(Math.sign) : signedRanks(differences)) < 0
-  );
+  const ranks = ranksFor(differences, method);
+  return ranks.length >= 2 && sumOf(ranks) < 0;
 }
 export const isSignificant = (scores: readonly number[], level: number, method: StepTest = "wilcoxon") =>
   (method === "sign" ? signTestP(scores) : wilcoxonP(scores)) <= level;
@@ -233,9 +231,7 @@ export const scoresIn = (test: unknown): number[] => {
 };
 
 const testSizes = (differences: readonly number[], method: StepTest) =>
-  method === "sign"
-    ? differences.flatMap((one) => (one === 0 ? [] : [1]))
-    : signedRanks(differences).map(Math.abs);
+  ranksFor(differences, method).map(Math.abs);
 
 export const power = (
   differences: readonly number[],
@@ -397,10 +393,10 @@ export function objectiveScoreDelta(
 
 function orderFreeSum(gains: readonly number[]): number {
   const sizes = (sign: number) =>
-    gains
-      .filter((gain) => Math.sign(gain) === sign)
-      .map(Math.abs)
-      .toSorted((one, other) => one - other);
+    Float64Array.from(
+      gains.filter((gain) => Math.sign(gain) === sign),
+      Math.abs,
+    ).toSorted();
   return sumOf(sizes(1)) - sumOf(sizes(-1));
 }
 
@@ -410,7 +406,6 @@ const codeGain = (pair: Paired, f: number, o: number): number =>
     : objectiveScoreDelta(pair.objective, pair.objective.fresh[f], pair.objective.old[o]);
 
 function codeGains(pair: Paired): number[] {
-  if (pair.objective === undefined) return [];
   const gains: number[] = [];
   for (const [f, okF] of pair.fresh.entries())
     for (const [o, okO] of pair.old.entries())

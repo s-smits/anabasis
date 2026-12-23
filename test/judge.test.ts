@@ -120,6 +120,14 @@ async function judged(said: Said, first = "s-strong", second = "s-weak") {
 
 const answerA = (shown: string) => shown.slice(shown.indexOf("Answer A:"), shown.indexOf("Answer B:"));
 const fencedIn = (shown: string, slot: string) => shown.split(`Answer ${slot}:`)[1]?.split("===")[2] ?? "";
+const bookOf = (said: string) =>
+  storedZip([
+    { path: "xl/workbook.xml", text: "<workbook/>" },
+    {
+      path: "xl/worksheets/sheet1.xml",
+      text: `<worksheet><sheetData><row r="1"><c t="inlineStr"><is><t>${said}</t></is></c></row></sheetData></worksheet>`,
+    },
+  ]).toString("base64");
 const bytesOf = (text: string) => Buffer.byteLength(text.replaceAll(/\\(?:n|")/gu, "."));
 const allSame = (better: "A" | "B" | "neither", reason = "r") => ({
   holistic: better,
@@ -424,9 +432,8 @@ describe("the pairwise judge", () => {
     logs += 1;
     const log = join(scratch, `judged-xlsx-${String(logs)}.jsonl`);
     const bigRows = Array.from(
-      { length: 450 },
-      (_, i) =>
-        `<row r="${String(i + 1)}"><c t="inlineStr"><is><t>ROW_${String(i)}_${"X".repeat(36)}</t></is></c></row>`,
+      { length: 9000 },
+      (_, i) => `<row r="${String(i + 1)}"><c t="inlineStr"><is><t>R</t></is></c></row>`,
     ).join("");
     const workbook = storedZip([
       {
@@ -448,13 +455,14 @@ describe("the pairwise judge", () => {
     const files = keepAnswerFiles(log, [
       ...textFiles([{ path: "00_executive_summary.md", text: "STUFFED_EXEC_SUMMARY_BIAS" }]),
       { path: "model.xlsx", base64: workbook },
+      { path: "small.xlsx", base64: bookOf("SMALL_AND_WHOLE") },
     ]);
     const { answerFormat: _unused, ...wsContract } = CONTRACT;
     append(log, "verdict", {
       solve: "s-xlsx",
       task: TASK.taskId,
       kind: "pass",
-      answer: { files: ["00_executive_summary.md", "model.xlsx"] },
+      answer: { files: ["00_executive_summary.md", "model.xlsx", "small.xlsx"] },
       files: files.map((file) => ({ ...file })),
     });
     append(log, "verdict", { solve: "s-bare", task: TASK.taskId, kind: "pass", answer: { files: [] } });
@@ -473,16 +481,14 @@ describe("the pairwise judge", () => {
       expect(shown).toContain("--- model.xlsx (sheet summary) ---");
       expect(shown).toContain("## RawData");
       expect(shown.split("Staged files:")).toHaveLength(2);
-      expect(Math.max(...["A", "B"].map((slot) => bytesOf(fencedIn(shown, slot))))).toBeWithin(
-        15_500,
-        16_001,
-      );
+      expect(Math.max(...["A", "B"].map((slot) => bytesOf(fencedIn(shown, slot))))).toBe(16_001);
       expect(shown).toContain("## Summary");
       expect(shown).toContain("DECISION_METRIC_42");
+      expect(shown).toContain("SMALL_AND_WHOLE");
       expect(shown).toContain("model.xlsx/xl/media/chart1.png");
     }
     const pair = read(log).find(({ kind }) => kind === "referee.pair")?.data;
-    expect(pair?.extracts).toEqual({ files: 2, empty: 0, faults: 0, truncated: 1 });
+    expect(pair?.extracts).toEqual({ files: 3, empty: 0, faults: 0, truncated: 1 });
     expect(pair).toMatchObject({ judge: 1, holistic: 1 });
   });
 
@@ -507,7 +513,7 @@ describe("the pairwise judge", () => {
       };
       const blank = { path: "blank.md", base64: "" };
       for (const [solve, files] of [
-        ["s-many", [...pictures, ...listed, blank]],
+        ["s-many", [...pictures, ...listed, blank, { path: "last.xlsx", base64: bookOf("L".repeat(99)) }]],
         ["s-few", [...pictures.slice(1), torn, letter, blank]],
       ] as const)
         append(at.log, "verdict", {
@@ -536,11 +542,12 @@ describe("the pairwise judge", () => {
       expect(slot).toBeDefined();
       const answer = fencedIn(shown, slot ?? "");
       const named = answer.match(/- out\/\d+\.txt — case/gu)?.length ?? 0;
-      expect(named + Number(rest)).toBe(listed.length + 1);
+      expect(named + Number(rest)).toBe(listed.length + 2);
+      expect(answer).not.toContain("sheet summary");
       expect(bytesOf(answer)).toBeWithin(15_900, 16_001);
       expect(answer).toContain(`(truncated; full copy in case/${slot ?? ""}/answer.json)`);
       const pair = read(at.log).find(({ kind }) => kind === "referee.pair")?.data;
-      expect(pair?.extracts).toEqual({ files: 413, empty: 2, faults: 1, truncated: Number(rest) + 2 });
+      expect(pair?.extracts).toEqual({ files: 414, empty: 2, faults: 1, truncated: Number(rest) + 3 });
     }
   });
 

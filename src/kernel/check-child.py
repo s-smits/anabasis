@@ -133,7 +133,7 @@ def _main():
     dn = os.open(os.devnull, os.O_RDONLY); os.dup2(dn, 0); os.close(dn)
     secret = [out_fd, cell.pop("sentinel")]; del out_fd
     prog, rdir, tmap, ceil_ms, check_ms = cell["program"], cell["running"], cell["tools"], float(cell["toolCeilingMs"]), int(cell["checkMs"])
-    width, scale, all_files, seq = max(1, int(cell.get("width", 4))), cell.get("objectiveScale"), cell.get("files") or [], 0
+    width, scale, all_files, seq = max(1, int(cell.get("width", 4))), cell.get("objectiveScale"), cell["files"], 0
     shared = {p: _read_json(p) for i in [*cell["checks"], *filter(None, [cell["objective"]])] for p in i["inputs"].values() if os.path.dirname(p) != i["dir"]}
 
     def sig_child(pid, sig):
@@ -243,10 +243,10 @@ def _main():
 
     results, measured = run_batch(cell["checks"], "check"), None
     if all(r.get("passed") is True for r in results) and cell.get("objective") is not None:
-        obj, items = cell["objective"], cell.get("rubricItems")
+        obj, items = cell["objective"], cell["rubricItems"]
         if items:
             ran = run_batch([{**obj, "checkId": it["id"]} for it in items], "score")
-            measured = next((o for o in ran if "value" not in o), None) or {"value": 0, "scores": {it["id"]: o["value"] for it, o in zip(items, ran)}}
+            measured = next((o for o in ran if "value" not in o), None) or {"scores": {it["id"]: o["value"] for it, o in zip(items, ran)}}
         else: measured = run_batch([obj], "objective")[0]
     _write_all(secret[0], ("\n" + secret[1] + "\n" + json.dumps({"results": results, "measured": measured}, allow_nan=False) + "\n").encode("utf-8"))
     os.close(secret[0]); os._exit(0)

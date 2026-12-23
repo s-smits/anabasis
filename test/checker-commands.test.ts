@@ -316,7 +316,7 @@ export const checks = { c0, c1: () => true, c2: () => true, c3: () => Bun.sleep(
         checkMs: 1000,
         width: 1,
         sentinel: "SENTINEL",
-        files: null,
+        files: [],
         checks: Array.from({ length: 4 }, (_, i) => ({
           checkId: `c${String(i)}`,
           dir,
@@ -329,7 +329,7 @@ export const checks = { c0, c1: () => true, c2: () => true, c3: () => Bun.sleep(
           },
         })),
         objective: null,
-        rubricItems: null,
+        rubricItems: [],
       };
       const ran = Bun.spawnSync([...child], { cwd: dir, stdin: Buffer.from(JSON.stringify(cell)) });
       const told: unknown = JSON.parse(ran.stdout.toString().split("SENTINEL\n")[1] ?? "null");

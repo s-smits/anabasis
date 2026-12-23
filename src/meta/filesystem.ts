@@ -237,12 +237,14 @@ export function zipMembers(
 ): { members: { readonly path: string; readonly data: Buffer }[]; used: number } {
   try {
     if (bytes.readUInt32LE(0) !== LOCAL) return NONE;
-    const end = bytes.lastIndexOf(END);
+    const end = bytes.lastIndexOf(END, bytes.length - 22);
+    if (end === -1 || end < bytes.length - 22 - 0xff_ff) return NONE;
     const members: { readonly path: string; readonly data: Buffer }[] = [];
     const seen = new Set<string>();
     let used = 0;
     let at = bytes.readUInt32LE(end + 16);
     for (let left = bytes.readUInt16LE(end + 10); left > 0; left -= 1) {
+      if (bytes.readUInt32LE(at) !== CENTRAL) return NONE;
       const method = bytes.readUInt16LE(at + 10);
       const packed = bytes.readUInt32LE(at + 20);
       const size = bytes.readUInt32LE(at + 24);

@@ -49,6 +49,9 @@ describe("the log", () => {
     const path = fresh();
     appendFileSync(path, '{"at":"2026-10-07T00:00:00.000Z","kind":"solve.retried","data":{}}\n');
     expect(() => read(path)).toThrow(`${path}:1 is not a log event`);
+    const short = fresh();
+    writeFileSync(short, `${"x".repeat(30)}\n","kind":"solve.call","data":{}}\n`);
+    expect(() => read(short, TRACE_KINDS)).toThrow(`${short}:1 is not a log event`);
   });
 
   it("leaves out the kinds a reader names, and still refuses a line that is no event", () => {

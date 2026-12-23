@@ -296,14 +296,20 @@ describe("the offline file extractor", () => {
     expect(zipMembers(made, 24)).toEqual({ members, used: 24 });
     const own = storedZip(members.map(({ path, data }) => ({ path, text: data })));
     expect(zipMembers(own, 24)).toEqual({ members, used: 24 });
+    const noted = Buffer.concat([own, Buffer.from("PK\u0005\u0006!!")]);
+    noted.writeUInt16LE(6, own.length - 2);
+    expect(zipMembers(noted, 24)).toEqual({ members, used: 24 });
     expect([storedZip([]).length, own.readUInt16LE(own.length - 14)]).toEqual([22, 3]);
     const lying = Buffer.from(own);
     lying.writeUInt32LE(22, own.indexOf("PK\u0001\u0002") + 24);
+    const unlisted = Buffer.from(own);
+    unlisted.write("XX", own.indexOf("PK\u0001\u0002"));
     const twice = storedZip(["same", "same"].map((path) => ({ path, text: "x" })));
     for (const [bytes, most] of [
       [made, 23],
       [lying, 24],
       [twice, 24],
+      [unlisted, 24],
       [own.subarray(0, -30), 24],
     ] as const)
       expect(zipMembers(bytes, most)).toEqual({ members: [], used: 0 });

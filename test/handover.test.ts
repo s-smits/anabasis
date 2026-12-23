@@ -444,7 +444,7 @@ describe("the Builder's filter over that reading", () => {
     expect(formatComparisonHistory(campaignOf(c.events()).steps).at(-1)).toMatch(
       /bbbbbbbb.*aaaaaaaa.*4 tasks.*5 turns.*2 won.*0 lost.*2 tied.*inconclusive/u,
     );
-    expect(told.join("\n")).not.toMatch(/s[1-4]\b|0\.0625|valid|earned/u);
+    expect(told.join("\n")).not.toMatch(/s[1-4]\b|0\.0625|valid|earned|Decided by|Candidate fails/u);
     expect(told[0]).toContain(
       "Mean solve: $1.50 / 14.0 turns / 222.4s vs reference $1.50 / 14.0 turns / 222.4s.",
     );

@@ -755,7 +755,7 @@ describe("the mutation oracle", () => {
     expect(batch()).toMatchObject({ killed: { broken: null, sharp: true } });
   }, 60_000);
 
-  it("leaves a constant's own value alone, snapshots dirty trees cleanly, detects spawner gates, and honours AbortSignal and --until", async () => {
+  it("leaves a constant's own value and the limits of an input form alone, snapshots dirty trees cleanly, detects spawner gates, and honours AbortSignal and --until", async () => {
     const tree = join(root, "fnonly-tree");
     mkdirSync(tree);
     writeFileSync(
@@ -765,6 +765,7 @@ describe("the mutation oracle", () => {
         "export const PUBLIC_TAG = [1, { most: 2 * 3 }] as const;",
         "export function above(x: number) { return x > CAP; }",
         "export function unused(x: number) { return x < 0; }",
+        "export const form = (Type: { Integer(limits: object): object }) => Type.Integer({ minimum: 1 });",
       ].join("\n")}\n`,
     );
     writeFileSync(
@@ -780,7 +781,7 @@ describe("the mutation oracle", () => {
     const out = join(root, "fnonly.jsonl");
     expect(runScript("run", tree, "m.ts", "--out", out, "--suites", suites, "--jobs", "1").exitCode).toBe(0);
     const byLine = new Map(rowsOf(out).map((r) => [r.line, r.killed]));
-    expect([byLine.has(1), byLine.has(2)]).toEqual([false, false]);
+    expect(new Set(byLine.keys())).toEqual(new Set([3, 4]));
     expect(byLine.get(3)).toStrictEqual({ order: true, tag: false });
     expect(byLine.get(4)).toStrictEqual({ order: false, tag: false });
 

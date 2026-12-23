@@ -87,15 +87,12 @@ const LEAK_IDENTIFIER = /\d|[_.:]|^.+\p{Lu}/u;
 export const QUOTE_WORDS = 6;
 const RARE_TASKS = 2;
 
-export const isBinPath = (rel: string): boolean =>
-  rel.startsWith("bin/") || rel.startsWith("shims/") || rel.startsWith("sbin/");
+const BIN_DIRS = ["bin/", "shims/", "sbin/"];
+const NAMED_DIRS = [...BIN_DIRS, "docs/", "hooks/", `${TOOL_HOST_DIR}/`];
 
+export const isBinPath = (rel: string): boolean => BIN_DIRS.some((dir) => rel.startsWith(dir));
 export const isLibraryPath = (rel: string): boolean =>
-  rel.includes("/") &&
-  !isBinPath(rel) &&
-  !rel.startsWith("docs/") &&
-  !rel.startsWith("hooks/") &&
-  !rel.startsWith(`${TOOL_HOST_DIR}/`);
+  rel.includes("/") && !NAMED_DIRS.some((dir) => rel.startsWith(dir));
 
 const isShellSource = (path: string, text: string, executable: boolean): boolean =>
   path.endsWith(".sh") ||

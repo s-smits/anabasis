@@ -40,6 +40,8 @@ export interface SolvePromptContext {
 
 export const NUDGE = "Finish the task with the available tools, then submit your answer.";
 const LISTED_CAPABILITIES = 20;
+const LISTED_FOLDERS = 8;
+const LISTED_FILES = 12;
 
 const jsonText = (value: JsonValue): string => capturedJsonStringify(value, null, 2);
 const jsonBlock = (value: JsonValue): string => `\`\`\`json\n${jsonText(value)}\n\`\`\``;
@@ -85,23 +87,28 @@ function duty({ wallSeconds, limits, resources, files, workspace }: SolvePromptC
   ].join(" ");
 }
 
-const listedInline = (items: readonly string[], limit = LISTED_CAPABILITIES): string =>
-  items
-    .slice(0, limit)
-    .map((name) => `\`${name}\``)
-    .join(", ") + (items.length > limit ? `, and ${String(items.length - limit)} more` : "");
+const upTo = (limit: number, lines: readonly string[], rest: (left: number) => string): string[] =>
+  lines.length > limit ? [...lines.slice(0, limit), rest(lines.length - limit)] : [...lines];
 
-function groupedLibraries(paths: readonly string[]): string[] {
-  const byDir = [...Map.groupBy(paths, (rel) => dirname(rel)).entries()];
-  const shown = byDir.slice(0, 8).map(
-    ([dir, files]) =>
-      `- \`${dir}/\`: ${listedInline(
-        files.map((file) => basename(file)),
-        12,
-      )}`,
+const listedInline = (items: readonly string[], limit = LISTED_CAPABILITIES): string =>
+  upTo(
+    limit,
+    items.map((name) => `\`${name}\``),
+    (left) => `and ${String(left)} more`,
+  ).join(", ");
+
+const groupedLibraries = (paths: readonly string[]): string[] =>
+  upTo(
+    LISTED_FOLDERS,
+    [...Map.groupBy(paths, (rel) => dirname(rel))].map(
+      ([dir, files]) =>
+        `- \`${dir}/\`: ${listedInline(
+          files.map((file) => basename(file)),
+          LISTED_FILES,
+        )}`,
+    ),
+    (left) => `- ...and ${String(left)} more directories`,
   );
-  return byDir.length > 8 ? [...shown, `- ...and ${String(byDir.length - 8)} more directories`] : shown;
-}
 
 function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined): string | null {
   if (capabilities === undefined) return null;
@@ -120,7 +127,7 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
             `Harness executables on PATH: ${listedInline(capabilities.programs)}. You can also use them in scripts and pipelines.`,
           ]
         : []),
-    ...(capabilities.libraries.length === 0 && !capabilities.envScript && capabilities.hasBuild !== true
+    ...(capabilities.libraries.length === 0 && !capabilities.envScript && !capabilities.hasBuild
       ? []
       : [
           [
@@ -128,7 +135,7 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
             ...(capabilities.envScript
               ? ["`$ANA_TOOLCHAIN/env.sh` is sourced automatically (`BASH_ENV`)."]
               : []),
-            ...(capabilities.hasBuild === true
+            ...(capabilities.hasBuild
               ? ["Per-machine build artifacts are read-only under `$ANA_TOOLCHAIN_BUILD`."]
               : []),
             ...(capabilities.libraries.length === 0
@@ -248,8 +255,8 @@ export function firstTurn(
 
 export const seededDigests = (
   publicInput: JsonValue,
-  resources: readonly PublicResource[] = [],
-  workspace = false,
+  resources: readonly PublicResource[],
+  workspace: boolean,
 ): Readonly<Record<string, string>> => ({
   ...Object.fromEntries(
     [...taskFiles(publicInput)]

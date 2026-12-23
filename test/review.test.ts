@@ -1281,6 +1281,7 @@ describe("adversarial draft audit", () => {
       expect(pass2.sent[1]).toContain(needle);
     }
     expect(verifiedInputLen).toBe(bigCsv.length);
+    for (const slot of ["t-1", "t-2"]) expect(pass2.sent.at(-1)).toContain(String.raw`"task ${slot}\n`);
 
     const toctou = setup([
       writeAnswer({ span: -1, members: [{ area: 3 }] }, "t-1"),

@@ -28,7 +28,7 @@ import {
   lastPractice,
   snapshot,
 } from "../src/builder/store.ts";
-import { MODE_PROMPTS } from "../src/builder/prompt.ts";
+import { MODE_PROMPTS, sandboxNotice } from "../src/builder/prompt.ts";
 import { affords, BudgetExhausted } from "../src/campaign/opening.ts";
 import { type Bench, listedPractice, PRACTICE_WAIT_SECONDS, practiceLeft } from "../src/builder/tools.ts";
 import { formatKeys, readHarnessFiles, scanTaskLeaks } from "../src/harness/files.ts";
@@ -63,6 +63,7 @@ import {
   type JsonObject,
   type JsonValue,
   keysIf,
+  numberOf,
   textOf,
 } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
@@ -382,6 +383,10 @@ describe.concurrent("the Builder running its campaign", () => {
     expect(budgeted.sent.join("\n")).toContain(
       `$${(40 - first - second).toFixed(2)} campaign budget left ($2 reserve/solve)`,
     );
+
+    const capped = await setup([finish]);
+    await session({ ...capped.request, cap: { dollars: 0, reserve: 1 } }, capped, capped.walled);
+    expect(capped.sent).toEqual([]);
 
     const standalone = await setup([finish]);
     append(standalone.request.log, "campaign.opened", { budget: { dollars: 30, reserve: 1 } });
@@ -2294,11 +2299,15 @@ describe.concurrent("a Builder session", () => {
   );
 
   it("remembers a failed practice check and the last practised harness after a durable interruption", async () => {
-    const practice = call("practice", { tasks: ["t-2"] });
+    const practice = fauxAssistantMessage(
+      [fauxToolCall("practice", { tasks: ["t-2"] }), fauxToolCall(READ_FILE, { path: "opening.md" })],
+      toolUse,
+    );
     const s = await setup(
       [
         edit,
         practice,
+        call(WRITE_FILE, { path: GUIDE_PATH, content: "A later guide.\n" }),
         fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded" }),
         practice,
         call(WRITE_FILE, { path: "harness/agent/tools-spec.json", content: "{" }),
@@ -2311,10 +2320,24 @@ describe.concurrent("a Builder session", () => {
     await expect(session(s.request, dirs, s.walled)).rejects.toThrow("overloaded");
     expect(s.ran).toHaveLength(1);
     expect(s.of(BUILD_FINISHED)).toEqual([]);
-    const resumed = await session(s.request, dirs, s.walled);
+    const kept = readdirSync(s.request.states).filter((name) => name !== "deliverables");
+    expect(kept).toEqual([s.ran[0]?.digest ?? ""]);
+    const limits = { ...LIMITS, turns: 7 };
+    const resumed = await session({ ...s.request, limits }, dirs, s.walled);
     expect(resumed.harness).toBe(s.ran[0]?.digest ?? "");
     expect(s.ran).toHaveLength(1);
-    expect(s.of(BUILD_FINISHED)).toMatchObject([{ practiceSolves: 1, faultyChecks: ["v2"] }]);
+    expect(s.of(BUILD_FINISHED)).toMatchObject([
+      { ended: "turns", turns: 7, practiceSolves: 1, faultyChecks: ["v2"] },
+    ]);
+    const footers = s.of(BUILD_CALL).flatMap(({ turn, text: said }) => {
+      const at = /\[Session: turn (\d+) of/u.exec(textOf(said))?.[1];
+      return at === undefined ? [] : [[turn, Number(at)]];
+    });
+    expect(footers).toEqual([1, 2, 3, 5, 6, 7].map((turn) => [turn, turn]));
+    expect(s.sent.at(-1)).toContain("[Session: turn 5 of 7");
+    const clock = s.of("build.turn").map(({ activeSeconds }) => numberOf(activeSeconds));
+    expect(clock).toEqual(clock.toSorted((a, b) => a - b));
+    expect(numberOf(s.of(BUILD_FINISHED)[0]?.seconds)).toBeWithin(clock.at(-1) ?? 0, 60);
     expect(s.of(BUILD_CALL).findLast(({ tool: name }) => name === "practice")?.text).toContain(
       "t-2 is no longer a practice task",
     );
@@ -2829,7 +2852,7 @@ describe.concurrent("what a practice solve used", () => {
         return compacted ? withFirstTurnCompaction(served) : served;
       };
       const campaign: typeof s.request.campaign = (bench) => ({
-        hook: () => "",
+        hook: (omitBudget) => (omitBudget === true ? "" : "Opening budget."),
         tools: [],
         start: async () => {
           await Promise.all(["First hint", "Second hint"].map((hint) => bench.steer(hint)));
@@ -2839,6 +2862,7 @@ describe.concurrent("what a practice solve used", () => {
       await session({ ...s.request, models, campaign }, s, s.walled);
       expect(s.sent[1]).toMatch(/First hint[^]*Second hint/u);
       expect(s.sent[1]?.includes("Context compacted.")).toBe(compacted);
+      expect(s.sent[1]?.split("Opening budget.")).toHaveLength(2);
     },
   );
 
@@ -2931,7 +2955,8 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         await expect(session(again, cut, cut.walled)).rejects.toThrow(refusal);
         expect(await session(again, dirs, cut.walled)).toMatchObject({ ended: "finished", changed: true });
         await expect(session(again, dirs, cut.walled)).rejects.toThrow(refusal);
-        expect(cut.of(BUILD_FINISHED)).toHaveLength(1);
+        expect(cut.of(BUILD_FINISHED)).toMatchObject([{ environmentNotes: environment_notes }]);
+        expect(cut.sent).toHaveLength(2);
       });
     }
   }, 60_000);
@@ -3565,6 +3590,10 @@ describe("harness file checks and practice task mentions", () => {
               ],
         );
       }
+
+      const kin = { ...untitled("abcdefgh-1"), family: "tide gauges" };
+      const named = scanTaskLeaks([{ digest: "h-2", entries: [["guide.md", "On tide gauges."]] }], [kin]);
+      expect(named.scanned[0]?.hits).toMatchObject([{ kind: "family", text: kin.family }]);
 
       const envHome = join(dir, "env-home");
       const envStates = join(dir, "env-states");
@@ -4297,6 +4326,13 @@ describe("harness file checks and practice task mentions", () => {
     const built = await building(s.request);
     expect(built.opening).toContain("fresh-new-1");
     expect(built.opening).not.toContain("stale-old-1");
+    expect(built.nudge).toContain("0 of 12 turns, 0 of 10 minutes active");
+    const noticed = built.tools.filter(({ description }) => description.includes(sandboxNotice("uv")));
+    expect(noticed.map(({ name }) => name)).toEqual(["bash"]);
+    append(s.request.log, "exam.finished", { session: "x-1", billed: 10 });
+    append(s.request.log, "campaign.opened", { budget: { dollars: 1, reserve: 1 } });
+    const overspent = await building({ ...s.request, campaign: () => ({ tools: [], hook: () => "" }) });
+    expect(overspent.nudge).toContain("$0.00 campaign budget left");
     await session(s.request, s, s.walled);
     const readCall = s.of(BUILD_CALL).find(({ tool: name }) => name === READ_TRACE);
     expect(readCall).toMatchObject({ isError: false });

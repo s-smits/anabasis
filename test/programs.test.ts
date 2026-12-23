@@ -245,6 +245,7 @@ describe("the programs a harness installed", () => {
       envScript: true,
       docs: ["survey.md"],
       hook: true,
+      hasBuild: false,
     });
     const withTool = {
       name: "svy_est",
@@ -260,6 +261,17 @@ describe("the programs a harness installed", () => {
     expect(harnessCapabilities(state, { presets: [], tools: [withTool], toolTree: tree }).libraries).toEqual(
       [],
     );
+    const plain = join(folder(), ".toolchain");
+    mkdirSync(plain);
+    for (const [presets, tools, toolTree, editable, toolCli] of [
+      [["edit"], [], tree, false, false],
+      [["edit"], [withTool], plain, true, false],
+      [["write"], [withTool], plain, true, false],
+      [["read"], [withTool], plain, false, false],
+      [["bash"], [], plain, false, false],
+      [["bash"], [withTool], plain, true, true],
+    ] as const)
+      expect(harnessCapabilities(state, { presets, tools, toolTree })).toMatchObject({ editable, toolCli });
     for (const absent of [null, join(state, "missing")]) {
       expect(harnessCapabilities(state, { ...harness, toolTree: absent })).toEqual({
         programs: [],
@@ -267,6 +279,7 @@ describe("the programs a harness installed", () => {
         envScript: false,
         docs: [],
         hook: false,
+        hasBuild: false,
       });
     }
   });

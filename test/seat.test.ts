@@ -154,6 +154,9 @@ describe("a seat's session", () => {
     );
     expect(await runAgent(failed.seat)).toMatchObject({ cut: false, thrown: null, crash: "session limit" });
     expect(told).toEqual(["error"]);
+    const errorMessage = "prompt is too long: 213462 tokens > 200000 maximum";
+    const full = seated([fauxAssistantMessage("", { stopReason: "error", errorMessage })]);
+    expect(await runAgent(full.seat)).toMatchObject({ cut: false, thrown: null, crash: errorMessage });
 
     for (const [hook, message] of [
       ["models", "no backend"],

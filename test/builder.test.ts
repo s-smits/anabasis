@@ -3065,6 +3065,8 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(paired).toContain(`Previous candidate ${a}: passed 1 of 1.`);
     expect(paired).toContain(`Working candidate ${b}: passed 1 of 1.`);
     expect(paired).not.toMatch(/provisional across|no repeated pairs|won,|lost,/u);
+    rmSync(join(s.scratch, "builder-work/home"), { recursive: true });
+    await expect(run()).rejects.toThrow("workspace is missing");
   }, 60_000);
 
   it("starts a native tool on {} and a built helper of the same name on --help", async () => {

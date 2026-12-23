@@ -634,12 +634,21 @@ async function finishSession(
   };
 }
 
-async function left(events: readonly LogEvent[], request: BuildRequest, parent: string) {
+interface Left {
+  readonly kept: { readonly dir: string; readonly digest: string } | null;
+  readonly broken: string | null;
+}
+
+async function left(
+  events: readonly LogEvent[],
+  request: BuildRequest,
+  parent: string,
+): Promise<Left | undefined> {
   const started = eventsOf(events, BUILD_STARTED).find(({ event }) => event.data.session === request.id)
     ?.event.data;
   const finished = eventsOf(events, BUILD_FINISHED).findLast(({ event }) => event.data.session === request.id)
     ?.event.data;
-  if (started === undefined) return;
+  if (started === undefined) return undefined;
   if (started.parent !== parent) {
     throw new Error(`session ${request.id} started from another harness than ${request.parent}`);
   }
@@ -657,7 +666,7 @@ async function left(events: readonly LogEvent[], request: BuildRequest, parent: 
 export async function sessionOnce(
   request: BuildRequest,
   builder?: (request: BuildRequest) => Promise<Built>,
-) {
+): Promise<Left> {
   const parent = (await openHarness(request.parent)).digest;
   const existing = await left(readCompact(request.log, TRACE_KINDS), request, parent);
   if (existing !== undefined) return existing;
@@ -675,10 +684,16 @@ export async function build(request: BuildRequest): Promise<Built> {
     const durable = request.campaign !== undefined && !servedByAntigravity(request.model.provider);
     const dirs = {
       ...scratch,
-      staged: request.campaign === undefined ? scratch.staged : join(root, "staged"),
-      ...(durable ? { root, home: join(root, "home"), store: join(dirname(request.log), "builder-pi") } : {}),
+      ...(durable
+        ? {
+            root,
+            home: join(root, "home"),
+            staged: join(root, "staged"),
+            store: join(dirname(request.log), "builder-pi"),
+          }
+        : {}),
     };
-    if (durable) endHolders(root);
+    endHolders(root);
     if (
       durable &&
       lstatSync(dirs.home, { throwIfNoEntry: false })?.isDirectory() !== true &&
@@ -704,7 +719,7 @@ export async function build(request: BuildRequest): Promise<Built> {
       await env.cleanup(BACKGROUND_CONTEXT).catch(() => undefined);
     }
   } finally {
-    if (request.campaign !== undefined) endHolders(root);
+    endHolders(root);
     await release();
   }
 }

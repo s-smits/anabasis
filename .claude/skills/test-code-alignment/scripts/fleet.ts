@@ -26,7 +26,7 @@ import {
   taskOn,
 } from "#tools/runtime/router/slot.ts";
 import { boxable, inBox } from "./box.ts";
-import type { Entered } from "./entered.ts";
+import type { Entered, TestNames } from "./entered.ts";
 import type { Result, Yields } from "./shared.ts";
 
 type Timings = Readonly<Record<string, number>>;
@@ -36,6 +36,7 @@ export interface FleetJob {
   readonly out: string;
   readonly suites: Readonly<Record<string, readonly string[]>>;
   readonly entered?: Entered;
+  readonly names?: TestNames | undefined;
   readonly tries?: number;
 }
 
@@ -284,6 +285,7 @@ function batchInput<J extends FleetJob>(
     watchStdin: true,
     timings,
     yields: [...yields].filter(([key, { kills }]) => kills > 0 && byFile.has(key.split("\0", 1)[0] ?? "")),
+    names: batch.find(({ job }) => job.names !== undefined)?.job.names,
     jobs: [...byFile.values()].map(({ job, mutants }) => ({
       file: job.file,
       suites: job.suites,

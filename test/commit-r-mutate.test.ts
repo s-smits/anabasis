@@ -290,6 +290,64 @@ describe("the mutation oracle", () => {
     expect(rowsOf(out)).toHaveLength(tried.length);
   }, 60_000);
 
+  it("runs of a slow file only the tests that enter the function, and all of it where those fail alone", () => {
+    const tree = join(root, "by-test");
+    const at = (name: string) => join(root, `by-test-${name}`);
+    const [ran, map, out] = [at("ran"), at("map.json"), at("out.jsonl")];
+    for (const folder of ["src", "test"]) mkdirSync(join(tree, folder), { recursive: true });
+    writeFileSync(
+      join(tree, "src/a.ts"),
+      "export const up = (x: number) => x + 5;\nexport const down = (x: number) => x - 5;\nexport const ready = () => 5 + 5;\n",
+    );
+    writeFileSync(
+      join(tree, "test/a.test.ts"),
+      `import { appendFileSync } from "node:fs";
+import { beforeAll, describe, expect, it } from "bun:test";
+import { down, ready, up } from "../src/a.ts";
+let last = 0;
+const note = (name: string) => appendFileSync(${JSON.stringify(ran)}, name + "\\n");
+describe("goes (a|b) & 'up'", () => {
+  beforeAll(() => { last = ready() - 10; });
+  it.each([1])("from %d", (x) => { note("up"); last += up(x); expect(up(x)).toBe(6); });
+});
+it.skip("is left out", () => {});
+it("goes down", () => { note("down"); expect(down(last)).toBe(1); });
+it("adds nothing", () => { note("nothing"); expect(last).toBe(6); });
+`,
+    );
+    writeFileSync(
+      join(tree, "test/.test-timings.json"),
+      JSON.stringify({ version: 1, files: { "test/a.test.ts": 10_001 } }),
+    );
+    writeFileSync(join(tree, ".gitignore"), "test/.test-timings.json\n");
+    const git = (...args: readonly string[]) =>
+      gitText(tree, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args);
+    for (const args of [
+      ["init", "-q"],
+      ["add", "-A"],
+      ["commit", "-q", "--no-verify", "-m", "a"],
+    ])
+      git(...args);
+    runReach(tree, "src/a.ts", "--suites", "test/a.test.ts", "--save-entered", map);
+    const { entered, names } = asRecord(capturedJsonParse(readFileSync(map, "utf8"))) ?? {};
+    const file = "test/a.test.ts";
+    expect([entered, names]).toEqual([
+      { "src/a.ts": { up: [`${file}#0`], down: [`${file}#1`], ready: [file] } },
+      { [file]: ["goes (a|b) & 'up' > from 1", "goes down", "adds nothing"] },
+    ]);
+    writeFileSync(ran, "");
+    const args = ["run", tree, "src/a.ts", "--out", out, "--suites", file, "--entered", map, "--local", "1"];
+    expect(runScript(...args).exitCode).toBe(0);
+    expect(rowsOf(out).map(({ killed }) => killed)).toEqual(Array.from({ length: 7 }, () => ({ a: true })));
+    const order = [
+      "up up up",
+      "down down up down up down nothing",
+      "down up down",
+      "up down up down up down",
+    ];
+    expect(readFileSync(ran, "utf8").trim().replaceAll("\n", " ")).toBe(order.join(" "));
+  }, 60_000);
+
   it("keeps a fault's name through edits elsewhere, and never gives it to another fault", () => {
     const tree = join(root, "names");
     mkdirSync(tree);

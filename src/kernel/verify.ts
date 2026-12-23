@@ -471,6 +471,24 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
   return Object.assign(verifyFn, { identity: { checks: checksDigest, tools: toolsDigest } });
 }
 
+const VERDICTS = new Map<string, Promise<VerifyResult>>();
+
+export function remembering(verify: Verifier): Verifier {
+  const { identity } = verify;
+  if (identity === undefined) return verify;
+  return async (task, answer, signal, files) => {
+    const asked = hashJsonValue([identity, task, answer ?? null, files ?? null]);
+    const verdict = VERDICTS.get(asked) ?? verify(task, answer, signal, files);
+    VERDICTS.set(asked, verdict);
+    const settled = await verdict.then(
+      ({ kind }) => kind === "pass" || kind === "fail",
+      () => false,
+    );
+    if (!settled) VERDICTS.delete(asked);
+    return await verdict;
+  };
+}
+
 export async function decided(
   verify: Verifier,
   task: Task,

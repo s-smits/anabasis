@@ -50,6 +50,7 @@ import {
   formatFailureDetails,
   OBJECTIVE,
   objectiveOf,
+  remembering,
   requiredToolsOf,
   scoresOf,
   spelled,
@@ -389,11 +390,12 @@ export async function probeWitnessFiles(input: {
 
 async function runProbes(given: Read, accepted: readonly ControlAnswerRun[], unchanged: Unchanged) {
   const { tasks, width } = given;
+  const verify = remembering(given.verify);
   const runBatch = async <P extends BaseProbe>(probes: readonly P[]): Promise<Probed<P>[]> =>
     (
       await pooled(probes, width, async (probe) => ({
         ...probe,
-        verdict: await given.verify(probe.task, probe.answer ?? probe.run.answer, undefined, probe.files),
+        verdict: await verify(probe.task, probe.answer ?? probe.run.answer, undefined, probe.files),
       }))
     ).filter(({ verdict }) => verdict.kind !== "non-result");
   const others = (run: ControlAnswerRun) => tasks.filter((other) => other.taskId !== run.taskId);

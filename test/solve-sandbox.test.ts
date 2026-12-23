@@ -27,7 +27,8 @@ import {
   runSandboxed,
   sandboxBase,
 } from "../src/tools/command.ts";
-import { claimRoot, solveDirs, userTempRules } from "../src/sandbox/policy.ts";
+import { claimRoot, solveDirs } from "../src/sandbox/policy.ts";
+import { userTempRules } from "../src/sandbox/toolchain.ts";
 import { LINUX_BWRAP_ID } from "../src/sandbox/linux-bwrap.ts";
 import {
   commandIsolationPolicy,

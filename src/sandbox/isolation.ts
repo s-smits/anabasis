@@ -23,6 +23,7 @@ import {
   nodeRuntimeReadRoots,
   type ToolOverlay,
 } from "./linux-bwrap.ts";
+import { type SandboxSupport, SCRATCH_ROOTS, surroundingSandbox } from "./policy.ts";
 import {
   ancestorDirectories,
   canonicalForms,
@@ -30,12 +31,9 @@ import {
   closedHome,
   darwinToolchainInstallRoots,
   hostToolchainEnv,
-  type SandboxSupport,
-  SCRATCH_ROOTS,
-  surroundingSandbox,
   toolchainPathDirs,
   userTempRules,
-} from "./policy.ts";
+} from "./toolchain.ts";
 
 const DARWIN_SEATBELT_ID = "darwin-seatbelt/v1" as const;
 const DARWIN_SANDBOX_EXEC = "/usr/bin/sandbox-exec";

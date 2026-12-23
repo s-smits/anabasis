@@ -13,7 +13,7 @@ import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
-import { pinnedPythonDir } from "../src/sandbox/policy.ts";
+import { pinnedPythonDir } from "../src/sandbox/toolchain.ts";
 import { toolchainTemp } from "./helpers/toolchain-temp.ts";
 
 const REPO = realpathSync(join(import.meta.dir, ".."));
@@ -43,7 +43,7 @@ function inSeat(home: string, commands: readonly string[]): string[] {
 }
 
 function wallPath(home: string, cwd = REPO): string[] {
-  const script = `import { toolchainPathDirs } from "${join(REPO, "src/sandbox/policy.ts")}";
+  const script = `import { toolchainPathDirs } from "${join(REPO, "src/sandbox/toolchain.ts")}";
 console.log(JSON.stringify(toolchainPathDirs()));`;
   const { stdout } = runSync([capturedExecPath, "-e", script], {
     cwd,

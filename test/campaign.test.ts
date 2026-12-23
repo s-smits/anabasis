@@ -201,6 +201,10 @@ describe("a campaign", () => {
     expect(read(campaign.log).map(({ kind }) => kind)).toEqual(["campaign.opened", "exam.drafted"]);
     expect(readFileSync(join(dirname(campaign.log), "package.json"), "utf8")).toBe("{}\n");
 
+    const seated = async () => campaign.seat(root, new AbortController().signal).getProviders().length > 0;
+    const fault = treeFault(REPO);
+    await (fault === null ? expect(seated()).resolves.toBe(true) : expect(seated()).rejects.toThrow(fault));
+
     const packageOf = packaged(campaign);
     const written = { taskId: "x-1-001", family: "fixture", publicInput: { base: 40 }, hidden: { seed: 1 } };
     const extra = taskVersion(campaign.pack(written));

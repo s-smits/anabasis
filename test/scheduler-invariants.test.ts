@@ -133,6 +133,33 @@ describe("scheduler decision boundaries", () => {
       id: "g-open",
     });
 
+    const decidesOpen = [
+      ...base,
+      ev("build.checkpoint", { session: "b-1", harness: "h-1", incumbent: STARTER }),
+      ev("comparison.started", { session: "g-open", old: STARTER, fresh: "h-1", starter: STARTER }),
+    ];
+    expect(nextAction(decidesOpen, PLAN)).toMatchObject({
+      move: "compare",
+      id: "g-open",
+      code: "unfinished",
+    });
+
+    const full = { old: [0, 0, 2], fresh: [0, 0, 2], informative: { old: 0, fresh: 0 } };
+    const noRoomOverUnread = [
+      ...base,
+      checkpoint("b-1", "h-1"),
+      ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
+      promotedH1(),
+      ...manyHeld("e", 8),
+      checkpoint("b-2", "h-2"),
+      ...compared("g-2", "h-1", "h-2", "no-step", { valid: full }),
+      ...manyHeld("f", 8),
+    ];
+    expect(nextAction(noRoomOverUnread, PLAN)).toMatchObject({ move: "compare", code: "unread" });
+    expect(
+      nextAction([...noRoomOverUnread, ...compared("g-3", "h-1", STARTER, "no-step", { valid: full })], PLAN),
+    ).toMatchObject({ move: "examine", code: "no-room" });
+
     const stepOverRevert = [
       ...base,
       checkpoint("b-1", "h-1"),

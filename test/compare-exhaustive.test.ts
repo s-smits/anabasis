@@ -6,6 +6,7 @@ import {
   differenceOf,
   draw,
   EXAMINE_BATCH,
+  hasMaterialRegression,
   informative,
   isReferenceSaturated,
   isScreenLosing,
@@ -1067,6 +1068,42 @@ describe("the protocol's measured constants", () => {
       1,
       false,
     ]);
+  });
+
+  it("vetoes a step where two more tasks were lost than won and the losses weigh more", () => {
+    const byValidity = (by: number): Paired => ({
+      task: "v",
+      old: [0, 1, 2].map((at) => at < -by),
+      fresh: [0, 1, 2].map((at) => at < by),
+    });
+    const byCode = (by: number, apart = 0): Paired => ({
+      task: "c",
+      old: [true, true],
+      fresh: [true, true],
+      objective: {
+        direction: "higher",
+        scale: "unit",
+        old: [0.5, 0.5],
+        fresh: [0.5 + by / 10 - apart, 0.5 + by / 10 + apart],
+      },
+    });
+    for (const of of [byValidity, byCode]) {
+      for (const [moves, vetoed] of [
+        [[-1], false],
+        [[-1, -1], true],
+        [[-1, -1, 0], true],
+        [[-1, -1, 2], false],
+        [[-1, -1, -1, 2], true],
+        [[-1, -1, -1, 3], false],
+      ] as const) {
+        expect([of.name, moves, hasMaterialRegression(moves.map((by) => of(by)))]).toEqual([
+          of.name,
+          moves,
+          vetoed,
+        ]);
+      }
+    }
+    expect(hasMaterialRegression([-1, -1].map((by) => byCode(by, 0.2)))).toBe(false);
   });
 
   it("keeps pre-registered sign vs wilcoxon invariant when an identical margin comes from code instead of Judge, and enforces unified step/veto semantics", () => {

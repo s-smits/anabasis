@@ -414,6 +414,11 @@ describe("referee.pair extract telemetry", () => {
     expect(needsTieBreak(fourSolveSingleValid)).toBe(true);
     expect(differenceOf(fourSolveSingleValid)).toBe(3);
     expect(differenceOf(fourSolveFlipped)).toBe(-3);
+    const faint = {
+      weights: { ...weights, step: 0.002 },
+      votes: [{ fresh: 0, old: 0, judge: 1, holistic: 1 }],
+    };
+    expect(differenceOf({ ...fourSolveSingleValid, judged: faint })).toBe(1);
     expect(decidedBy(fourSolveSingleValid)).toBe("judge");
 
     const cancelRows: readonly [readonly [number, number], boolean, number][] = [

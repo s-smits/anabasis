@@ -112,7 +112,7 @@ const MOVE_SAY: Readonly<Partial<Record<ScheduledAction["move"], string>>> = {
 };
 const NAMING: readonly (readonly [EventKind, readonly string[]])[] = [
   ["build.started", ["parent"]],
-  ["harness.version", ["parent", "version"]],
+  ["harness.version", ["version"]],
   ["build.finished", ["harness"]],
   ["build.checkpoint", ["harness"]],
   ["harness.imported", ["harness"]],
@@ -470,7 +470,7 @@ export function namesOf(events: readonly LogEvent[]): ReadonlyMap<string, string
     for (const field of NAMING_FIELDS.get(kind) ?? []) {
       const digest = data[field];
       if (!isString(digest) || !DIGEST.test(digest) || names.has(digest)) continue;
-      if (field === "starter" || (kind === "build.started" && field === "parent")) names.set(digest, "A");
+      if (field === "starter" || field === "parent") names.set(digest, "A");
       else names.set(digest, letters(next++));
     }
   }

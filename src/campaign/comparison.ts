@@ -296,11 +296,14 @@ function turnsOf(solves: readonly Solve[], pairs: readonly Paired[]): NonNullabl
   return Object.fromEntries(pairs.map((p) => [p.task, { old: side(p, "old"), fresh: side(p, "fresh") }]));
 }
 
-export function reported(events: readonly LogEvent[], id: string): Report | null {
-  const found = eventsOf(events, REPORTED).findLast(({ event }) => event.data.session === id)?.event.data;
-  if (found === undefined) return null;
+export function reportIn(found: JsonObject): Report {
   const data: JsonObject = { ...NOTHING, ...found, counted: asRecord(found.counted) };
   return parseJsonAs<Report>(Object.fromEntries(REPORT_KEYS.map((key) => [key, data[key] ?? null])));
+}
+
+export function reported(events: readonly LogEvent[], id: string): Report | null {
+  const found = eventsOf(events, REPORTED).findLast(({ event }) => event.data.session === id);
+  return found === undefined ? null : reportIn(found.event.data);
 }
 
 export function comparisonToolsPinner(readEvents: () => readonly LogEvent[]) {

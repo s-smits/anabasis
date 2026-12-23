@@ -1107,7 +1107,7 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     }
   });
 
-  it("releases spent practice once after a pause, keeps paused 9+11 checkpoints intact on resume, releases genuine stalls without synthetic reports, and avoids duplicate post-report work on resume", async () => {
+  it("releases spent practice once after a pause, keeps paused 9+11 checkpoints intact on resume, ends a genuine stall with its harness still frozen, and avoids duplicate post-report work on resume", async () => {
     const freshSeed = (stem: string, extra: readonly string[] = []) => {
       const name = `${STEM}-${stem}`;
       names.push(name);
@@ -1299,22 +1299,16 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
         ...IDLE,
       ]),
       examine: (request, wall) =>
-        examine(
-          {
-            ...request,
-            ...scripted([proposing(9, 200), FINISH_IDLE, FINISH_IDLE, FINISH_IDLE]),
-            rest: request.rest,
-          },
-          wall,
-        ),
+        examine({ ...request, ...scripted([proposing(9, 200), FINISH_IDLE]), rest: request.rest }, wall),
     });
     const stalledEvents = logOf(stalled.name);
-    expect(pendingDecision(stalledEvents)).toBeNull();
+    expect(pendingDecision(stalledEvents)).not.toBeNull();
+    expect(poolOf(stalledEvents).frontier).toHaveLength(9);
     expect(of(stalled.name, REPORTED)).toHaveLength(0);
-    expect(stalledEvents.some(({ kind, data }) => kind === "build.checkpoint" && data.harness === null)).toBe(
-      true,
+    expect(of(stalled.name, "build.checkpoint").filter(({ incumbent }) => isString(incumbent))).toHaveLength(
+      1,
     );
-    expect(said(stalled.name, "compare").join("\n")).toContain("9 tasks ready, need at least 15");
+    expect(of(stalled.name, "campaign.ended").at(-1)).toMatchObject({ ending: "exam" });
   });
 
   it("climbs A->B->C in one conversation: refreshes kept/ and compares the next candidate without a starter read", async () => {

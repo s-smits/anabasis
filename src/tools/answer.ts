@@ -446,7 +446,6 @@ export function sendMessage<const Target extends string>(options: {
   readonly recipients: readonly [Target, ...Target[]];
   readonly description: string;
   readonly deliver: (to: Target, message: string) => void | Promise<void>;
-  readonly finish?: boolean;
 }): AgentTool {
   const { recipients, deliver } = options;
   return tool({
@@ -463,8 +462,7 @@ export function sendMessage<const Target extends string>(options: {
     }),
     execute: async ({ to = recipients[0], message }) => {
       await deliver(to, message.trim());
-      const result = text("Message submitted.");
-      return options.finish === true ? ending(result) : result;
+      return text("Message submitted.");
     },
   });
 }

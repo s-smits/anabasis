@@ -503,11 +503,7 @@ function practiceLines(
   const key = ({ under }: Ran, harness: string) =>
     capturedJsonStringify([under.task, settingId(under), harness]);
   const passing = new Map(
-    available.flatMap((s) =>
-      (s.under.harness === old || s.under.harness === fresh) && passed(s) === true
-        ? [[key(s, s.under.harness), s] as const]
-        : [],
-    ),
+    available.flatMap((s) => (passed(s) === true ? [[key(s, s.under.harness), s] as const] : [])),
   );
   const [names, againstFor, verdicts, rulings, calls] = [
     new Map(tasks.map(({ version, task }) => [version, task.taskId])),
@@ -578,7 +574,6 @@ export async function auditPractice(input: PracticeReview): Promise<void> {
   const send = sendMessage({
     recipients: ["both", "builder", "examiner"],
     description: "Finish this review and send a finding to the Builder, the Examiner, or both (default).",
-    finish: true,
     deliver: (to, message) => {
       if (messages.length > 0) throw new Error("This review already has a handover.");
       messages.push({ to, message });
@@ -623,23 +618,21 @@ export async function auditPractice(input: PracticeReview): Promise<void> {
           over: () => messages.length > 0 || !affords(log, 0),
         }),
     ),
-  ).catch((error: unknown) => ({ crash: errorMessage(error), cut: false, spent: null }));
-  const usage = unfinished(readCompact(log, CALL_KINDS)).find(
-    (entry) => entry.of === "referee" && entry.id === reader,
-  ) ?? { turns: 0, dollars: 0 };
+  ).catch((error: unknown) => ({ crash: errorMessage(error), spent: null }));
+  const usage = unfinished(readCompact(log, CALL_KINDS)).find(({ id }) => id === reader);
   const note = messages[0];
-  const cut = turn.cut || (note === undefined && turns.at(-1)?.stopReason !== "stop");
+  const finished = note !== undefined || turns.at(-1)?.stopReason === "stop";
   append(log, AUDIT, {
     reader,
     after: comparison.id,
     model: priceKey(reviewer.model),
-    turns: usage.turns,
+    turns: turns.length,
     seconds: elapsed(),
-    billed: (offset === 0 ? turn.spent?.billed : undefined) ?? usage.dollars,
+    billed: (offset === 0 ? turn.spent?.billed : undefined) ?? numberOf(usage?.dollars),
     solves: solves.length,
     crash: turn.crash,
-    cut,
-    ...(note !== undefined || (!cut && turn.crash === null) ? { through: solves.at(-1)?.id ?? null } : {}),
+    cut: !finished,
+    ...(finished ? { through: solves.at(-1)?.id ?? null } : {}),
     ...note,
   });
   if (note !== undefined && note.to !== "examiner" && !signal.aborted)

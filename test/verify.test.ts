@@ -11,6 +11,7 @@ import {
   resolveVerifierTool,
   spelled,
   type Task,
+  validScores,
   type VerifyResult,
 } from "../src/kernel/verify.ts";
 import {
@@ -641,6 +642,8 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
         check: "objective",
       });
     }
+
+    expect([validScores({ a: 0.5, b: 1 }), validScores({ a: 0.5, b: 2 })]).toEqual([{ a: 0.5, b: 1 }, null]);
 
     const edgeDir = join(root, "rubric-edge-checks");
     mkdirSync(edgeDir, { recursive: true });

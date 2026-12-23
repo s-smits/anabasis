@@ -32,13 +32,21 @@ describe("boundText", () => {
 
   it("never exceeds the byte bound or breaks Unicode at either edge", () => {
     const source = "a🙂é\n終\n🙂last";
+    const chars = Array.from(source);
     for (const keep of ["head", "tail"] as const) {
       for (let bytes = 0; bytes <= 24; bytes++) {
         const cut = boundText(source, bytes, keep);
-        expect(new TextEncoder().encode(cut.text).byteLength).toBeLessThanOrEqual(bytes);
-        expect(cut.text).not.toContain("�");
-        expect(cut.text).toBe(cut.text.trim());
-        expect(keep === "head" ? source.startsWith(cut.text) : source.endsWith(cut.text)).toBe(true);
+        const fits = (from: number, to: number) =>
+          Buffer.byteLength(chars.slice(from, to).join("")) <= bytes ? [chars.slice(from, to).join("")] : [];
+        const [whole = ""] =
+          keep === "head"
+            ? chars.flatMap((_, at) => fits(0, chars.length - at))
+            : chars.flatMap((_, at) => fits(at, chars.length));
+        const lines = whole.split("\n");
+        const partial =
+          whole !== source && (keep === "head" || chars.at(-Array.from(whole).length - 1) !== "\n");
+        if (partial && lines.length > 1) lines.splice(keep === "head" ? -1 : 0, 1);
+        expect(cut.text).toBe(lines.join("\n").trim());
       }
     }
   });

@@ -160,35 +160,26 @@ function unpackEmbedded(raw: AnswerFile, unpacked: EmbeddedImage[]): EmbeddedIma
 function buildWorkbookSummaries(
   workbooks: readonly { readonly path: string; readonly sheets: readonly string[] }[],
   budget: number,
-): { readonly blocks: string[]; readonly truncated: number } {
-  const headingOf = (path: string) => `\n\n--- ${path} (sheet summary) ---\n`;
-  const wbCap = fairCapLengths(
-    workbooks.map(({ path, sheets }) => Buffer.byteLength(headingOf(path) + sheets.join("\n\n"))),
+): { readonly text: string; readonly truncated: number } {
+  const bytesOf = (s: string) => Buffer.byteLength(s);
+  const books = workbooks.map(({ path, sheets }) => {
+    const heading = `\n\n--- ${path} (sheet summary) ---\n`;
+    return { heading, sheets, whole: heading + sheets.join("\n\n") };
+  });
+  const share = fairCapLengths(
+    books.map(({ whole }) => bytesOf(whole)),
     budget,
   );
-  let truncated = 0;
-  const blocks: string[] = [];
-  for (const { path, sheets } of workbooks) {
-    const heading = headingOf(path);
-    const sheetBudget = wbCap - Buffer.byteLength(heading) - 2 * (sheets.length - 1);
-    if (sheetBudget < 32) {
-      truncated += 1;
-      continue;
-    }
-    const cap = fairCapLengths(
-      sheets.map((s) => Buffer.byteLength(s)),
-      sheetBudget,
-    );
-    let clipped = false;
-    const shown = sheets.map((s) => {
-      if (Buffer.byteLength(s) <= cap) return s;
-      clipped = true;
-      return `${boundText(s, Math.max(0, cap - 4)).text.trimEnd()}\n…`;
-    });
-    if (clipped) truncated += 1;
-    blocks.push(`${heading}${shown.join("\n\n")}`);
-  }
-  return { blocks, truncated };
+  const cut = books.filter(({ whole }) => bytesOf(whole) > share);
+  const shown = books.map((book) => {
+    if (!cut.includes(book)) return book.whole;
+    const room = share - bytesOf(book.whole) + bytesOf(book.sheets.join(""));
+    const cap = fairCapLengths(book.sheets.map(bytesOf), room);
+    const clip = (s: string) =>
+      bytesOf(s) <= cap ? s : `${boundText(s, Math.max(0, cap - 4)).text.trimEnd()}\n…`;
+    return room < 32 ? "" : book.heading + book.sheets.map(clip).join("\n\n");
+  });
+  return { text: shown.join(""), truncated: cut.length };
 }
 
 function answerOf(
@@ -263,7 +254,7 @@ function answerOf(
     rawFiles,
     embeddedImages,
     imageCount: given.vision ? entries.filter(({ isImage }) => isImage).length + embeddedImages.length : 0,
-    textFor: (slot: "A" | "B") => [renderManifest(slot).text, ...summaries.blocks].join(""),
+    textFor: (slot: "A" | "B") => renderManifest(slot).text + summaries.text,
     extracts: {
       files: verdict.files.length,
       empty,

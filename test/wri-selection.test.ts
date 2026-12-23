@@ -9,6 +9,7 @@ import { asRecord, isString, type JsonObject, keyIfDefined } from "../src/meta/j
 import { indexOf } from "../tools/wri/folds.ts";
 import { promotionTriggers } from "../tools/wri/promotion.ts";
 import { roundSolves } from "./helpers/logged-round.ts";
+import { logged } from "./helpers/logged.ts";
 
 const STARTER = "a".repeat(64);
 const NEW = "b".repeat(64);
@@ -69,17 +70,13 @@ describe("how many sign draws of the tasks written after read a step", () => {
 });
 
 const gate = (version: string, session?: string): LogEvent[] => [
-  {
-    at: AT,
-    kind: "task.proposed",
-    data: {
-      version,
-      taskId: version,
-      task: { taskId: version, family: "fixture", publicInput: {}, hidden: null },
-      ...keyIfDefined("session", session),
-    },
-  },
-  { at: AT, kind: "task.gate", data: { version, gate: 1, outcome: "passed" } },
+  logged(AT, "task.proposed", {
+    version,
+    taskId: version,
+    task: { taskId: version, family: "fixture", publicInput: {}, hidden: null },
+    ...keyIfDefined("session", session),
+  }),
+  logged(AT, "task.gate", { version, gate: 1, outcome: "passed" }),
 ];
 
 const DEFAULT_MORE: JsonObject = { level: 0.02 };
@@ -94,20 +91,26 @@ function comparison(
   const { events, terms } = roundSolves(session, sides, outcomes);
   const [old, fresh] = sides;
   return [
-    { at: AT, kind: "comparison.started", data: { session, old, fresh, starter: STARTER } },
+    logged(AT, "comparison.started", { session, old, fresh, starter: STARTER }),
     ...events,
-    {
-      at: AT,
-      kind: "comparison.reported",
-      data: { session, old, fresh, starter: STARTER, reading, noise: null, scored: {}, ...terms, ...more },
-    },
+    logged(AT, "comparison.reported", {
+      session,
+      old,
+      fresh,
+      starter: STARTER,
+      reading,
+      noise: null,
+      scored: {},
+      ...terms,
+      ...more,
+    }),
   ];
 }
 
 const promotion: LogEvent[] = [
   ...chose.flatMap((task) => gate(task)),
   ...comparison("g-1", [STARTER, NEW], Object.fromEntries(chose.map((task) => [task, "FF PP"])), "step"),
-  { at: AT, kind: "harness.promoted", data: { harness: NEW, from: STARTER, rests: [] } },
+  logged(AT, "harness.promoted", { harness: NEW, from: STARTER, rests: [] }),
 ];
 
 describe("a starter read on the tasks no step chose", () => {
@@ -119,7 +122,7 @@ describe("a starter read on the tasks no step chose", () => {
     ...promotion,
     ...second.flatMap((task) => gate(task, "x-2")),
     ...comparison("g-2", [NEW, THIRD], Object.fromEntries(second.map((task) => [task, "FF PP"])), "step"),
-    { at: AT, kind: "harness.promoted", data: { harness: THIRD, from: NEW, rests: [] } },
+    logged(AT, "harness.promoted", { harness: THIRD, from: NEW, rests: [] }),
     ...after.flatMap((task) => gate(task, "x-3")),
   ];
   const log: LogEvent[] = [
@@ -146,7 +149,7 @@ describe("a starter read on the tasks no step chose", () => {
       ...comparison("g-1s", [NEW, STARTER], Object.fromEntries(lost.map((task) => [task, "FF PP"])), "step"),
       ...second.flatMap((task) => gate(task, "x-2")),
       ...comparison("g-2", [NEW, THIRD], Object.fromEntries(second.map((task) => [task, "FF PP"])), "step"),
-      { at: AT, kind: "harness.promoted", data: { harness: THIRD, from: NEW, rests: [] } },
+      logged(AT, "harness.promoted", { harness: THIRD, from: NEW, rests: [] }),
       ...after.flatMap((task) => gate(task, "x-3")),
       ...comparison(
         "g-3",
@@ -167,7 +170,7 @@ describe("a starter read on the tasks no step chose", () => {
     const objLog: LogEvent[] = [
       ...gate("open-0"),
       ...comparison("g-1", [STARTER, NEW], { "open-0": "FF PP" }, "step"),
-      { at: AT, kind: "harness.promoted", data: { harness: NEW, from: STARTER, rests: [] } },
+      logged(AT, "harness.promoted", { harness: NEW, from: STARTER, rests: [] }),
       ...[...afterValTasks, "a-obj", "a-mix", "a-loss"].flatMap((task) => gate(task, "x-after")),
       ...comparisonWithObjectives(
         "g-2",
@@ -206,7 +209,7 @@ describe("a starter read on the tasks no step chose", () => {
       ...gate("p-0"),
       eventBuild("b-0"),
       ...comparison("g-1", [STARTER, NEW], { "p-0": "FF PP" }, "step"),
-      { at: AT, kind: "harness.promoted", data: { harness: NEW, from: STARTER, rests: [] } },
+      logged(AT, "harness.promoted", { harness: NEW, from: STARTER, rests: [] }),
       eventBuild("b-1"),
       eventBuild("b-2"),
       ...confirmedTasks.flatMap((task) => gate(task, "x-1")),
@@ -226,14 +229,14 @@ describe("a starter read on the tasks no step chose", () => {
     const unconfirmedLog: LogEvent[] = [
       ...gate("u-0"),
       ...comparison("g-1", [STARTER, NEW], { "u-0": "FF PP" }, "step"),
-      { at: AT, kind: "harness.promoted", data: { harness: NEW, from: STARTER, rests: [] } },
+      logged(AT, "harness.promoted", { harness: NEW, from: STARTER, rests: [] }),
       ...gate("u-1", "x-1"),
       ...comparison("g-2", [NEW, STARTER], { "u-1": "PP FF" }, "no-step", {
         level: 0.02,
         scored: { differences: [-600] },
       }),
-      { at: AT, kind: "harness.promoted", data: { harness: THIRD, from: NEW, rests: [] } },
-      { at: AT, kind: "harness.reverted", data: { harness: NEW, from: THIRD } },
+      logged(AT, "harness.promoted", { harness: THIRD, from: NEW, rests: [] }),
+      logged(AT, "harness.reverted", { harness: NEW, from: THIRD }),
     ];
     expect(starterReads(unconfirmedLog)[0]?.confirmed).toBe(false);
     expect(epochsOf(unconfirmedLog).at(-2)?.promoted).toBeNull();
@@ -255,7 +258,7 @@ describe("a starter read on the tasks no step chose", () => {
 });
 
 function eventBuild(session: string): LogEvent {
-  return { at: AT, kind: "build.started", data: { session } };
+  return logged(AT, "build.started", { session });
 }
 
 function comparisonWithObjectives(
@@ -307,30 +310,22 @@ function comparisonWithObjectives(
     if (obj === undefined) return [ev];
     return [
       ev,
-      {
-        at: AT,
-        kind: "verdict",
-        data: { solve: ev.data.solve, kind: "pass", objective: obj },
-      } satisfies LogEvent,
+      logged(AT, "verdict", { solve: ev.data.solve, kind: "pass", objective: obj }) satisfies LogEvent,
     ];
   });
   return [
-    { at: AT, kind: "comparison.started", data: { session, old, fresh, starter: STARTER } },
+    logged(AT, "comparison.started", { session, old, fresh, starter: STARTER }),
     ...withVerdicts,
-    {
-      at: AT,
-      kind: "comparison.reported",
-      data: {
-        session,
-        old,
-        fresh,
-        starter: STARTER,
-        reading: "no-step",
-        noise: null,
-        objective: { direction: "higher" },
-        ...terms,
-        ...more,
-      },
-    },
+    logged(AT, "comparison.reported", {
+      session,
+      old,
+      fresh,
+      starter: STARTER,
+      reading: "no-step",
+      noise: null,
+      objective: { direction: "higher" },
+      ...terms,
+      ...more,
+    }),
   ];
 }

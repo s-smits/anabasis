@@ -10,6 +10,7 @@ import { capturedExecPath } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { roundSolves } from "./helpers/logged-round.ts";
+import { logged } from "./helpers/logged.ts";
 
 const STARTER = "a".repeat(64);
 const NEW = "b".repeat(64);
@@ -33,17 +34,13 @@ function set(differences: readonly number[], unbilled: readonly number[] | null)
 
 describe("a promotion's starter read, split by what its tasks had been through", () => {
   const gate = (version: string, session?: string): LogEvent[] => [
-    {
-      at: AT,
-      kind: "task.proposed",
-      data: {
-        version,
-        taskId: version,
-        task: { taskId: version, family: "fixture", publicInput: {}, hidden: null },
-        ...keyIfDefined("session", session),
-      },
-    },
-    { at: AT, kind: "task.gate", data: { version, gate: 1, outcome: "passed" } },
+    logged(AT, "task.proposed", {
+      version,
+      taskId: version,
+      task: { taskId: version, family: "fixture", publicInput: {}, hidden: null },
+      ...keyIfDefined("session", session),
+    }),
+    logged(AT, "task.gate", { version, gate: 1, outcome: "passed" }),
   ];
   const comparison = (
     session: string,
@@ -54,23 +51,19 @@ describe("a promotion's starter read, split by what its tasks had been through",
     const { events, terms } = roundSolves(session, sides, outcomes);
     const [old, fresh] = sides;
     return [
-      { at: AT, kind: "comparison.started", data: { session, old, fresh, starter: STARTER } },
+      logged(AT, "comparison.started", { session, old, fresh, starter: STARTER }),
       ...events,
-      {
-        at: AT,
-        kind: "comparison.reported",
-        data: {
-          session,
-          old,
-          fresh,
-          starter: STARTER,
-          level: 0.02,
-          reading: tested.reading,
-          noise: null,
-          scored: set(tested.differences, null),
-          ...terms,
-        },
-      },
+      logged(AT, "comparison.reported", {
+        session,
+        old,
+        fresh,
+        starter: STARTER,
+        level: 0.02,
+        reading: tested.reading,
+        noise: null,
+        scored: set(tested.differences, null),
+        ...terms,
+      }),
     ];
   };
   const chose = Array.from({ length: 7 }, (_, nth) => `chose-${String(nth)}`);
@@ -80,7 +73,7 @@ describe("a promotion's starter read, split by what its tasks had been through",
       reading: "step",
       differences: scores(7, 0),
     }),
-    { at: AT, kind: "harness.promoted", data: { harness: NEW, from: STARTER, rests: [] } },
+    logged(AT, "harness.promoted", { harness: NEW, from: STARTER, rests: [] }),
     ...gate("lost", "x-1"),
     ...gate("tied", "x-2"),
     ...comparison(
@@ -178,25 +171,17 @@ describe("what the next comparison would score", () => {
     const dir = mkdtempSync(join(tmpdir(), "reading-sign-"));
     const diffs = [1000, 1000, 1000, 1000, 1000, 1000, -100, -100];
     const events: LogEvent[] = [
-      {
-        at: AT,
-        kind: "comparison.started",
-        data: { session: "g-1", old: STARTER, fresh: NEW, test: "sign" },
-      },
-      {
-        at: AT,
-        kind: "comparison.reported",
-        data: {
-          session: "g-1",
-          old: STARTER,
-          fresh: NEW,
-          level: 0.02,
-          reading: "no-step",
-          screened: true,
-          noise: null,
-          scored: { wins: 6, losses: 2, ties: 0, p: 0.1445, differences: diffs },
-        },
-      },
+      logged(AT, "comparison.started", { session: "g-1", old: STARTER, fresh: NEW, test: "sign" }),
+      logged(AT, "comparison.reported", {
+        session: "g-1",
+        old: STARTER,
+        fresh: NEW,
+        level: 0.02,
+        reading: "no-step",
+        screened: true,
+        noise: null,
+        scored: { wins: 6, losses: 2, ties: 0, p: 0.1445, differences: diffs },
+      }),
     ];
     writeFileSync(join(dir, LOG_FILE), `${events.map((e) => capturedJsonStringify(e)).join("\n")}\n`);
     const ran = runSync([capturedExecPath, readingScript, dir]);
@@ -208,24 +193,16 @@ describe("what the next comparison would score", () => {
     const vetoDir = mkdtempSync(join(tmpdir(), "reading-veto-"));
     const vetoDiffs = [...Array<number>(16).fill(50), ...Array<number>(4).fill(-20)];
     const vetoEvents: LogEvent[] = [
-      {
-        at: AT,
-        kind: "comparison.started",
-        data: { session: "g-veto", old: STARTER, fresh: NEW, test: "sign" },
-      },
-      {
-        at: AT,
-        kind: "comparison.reported",
-        data: {
-          session: "g-veto",
-          old: STARTER,
-          fresh: NEW,
-          level: 0.05,
-          reading: "no-step",
-          scored: { wins: 16, losses: 4, ties: 0, p: 0.0059, differences: vetoDiffs, vetoed: true },
-          noise: { wins: 16, losses: 4, ties: 0, p: 0.0059, differences: vetoDiffs, flips: 0, vetoed: true },
-        },
-      },
+      logged(AT, "comparison.started", { session: "g-veto", old: STARTER, fresh: NEW, test: "sign" }),
+      logged(AT, "comparison.reported", {
+        session: "g-veto",
+        old: STARTER,
+        fresh: NEW,
+        level: 0.05,
+        reading: "no-step",
+        scored: { wins: 16, losses: 4, ties: 0, p: 0.0059, differences: vetoDiffs, vetoed: true },
+        noise: { wins: 16, losses: 4, ties: 0, p: 0.0059, differences: vetoDiffs, flips: 0, vetoed: true },
+      }),
     ];
     writeFileSync(join(vetoDir, LOG_FILE), `${vetoEvents.map((e) => capturedJsonStringify(e)).join("\n")}\n`);
     const vetoRan = runSync([capturedExecPath, readingScript, vetoDir]);

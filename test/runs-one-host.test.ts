@@ -16,6 +16,7 @@ import { capturedExecPath } from "../src/meta/process.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { decodeOutput, runSync, runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import { writeReceipt } from "../tools/runs/receipt.ts";
+import { logged } from "./helpers/logged.ts";
 
 const REPO = join(import.meta.dir, "..");
 const CLI = join(REPO, "tools/runs/cli.ts");
@@ -77,7 +78,7 @@ describe("a clone with no hosts", () => {
   test("a named fetch that can ask no host refuses, though a copy of that campaign is held", () => {
     const copy = join(clone, "data/runs/peer/held");
     mkdirSync(copy, { recursive: true });
-    const opened = { at: "2026-11-15T00:00:00.000Z", kind: "campaign.opened", data: { project: "held" } };
+    const opened = logged("2026-11-15T00:00:00.000Z", "campaign.opened", { project: "held" });
     writeFileSync(join(copy, "log.jsonl"), `${JSON.stringify(opened)}\n`);
     try {
       const result = runs(["fetch", "held"]);

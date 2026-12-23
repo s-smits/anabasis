@@ -49,6 +49,7 @@ import {
   poolOf,
   releaseOrder,
 } from "../src/kernel/reports.ts";
+import { logged } from "./helpers/logged.ts";
 
 const LEVELS = [0.02, 0.05, 0.1, 0.25];
 
@@ -795,11 +796,9 @@ describe("the protocol's measured constants", () => {
       SCREEN_TASKS: 10,
     });
     expect(maxStalledRoundsOf([])).toBe(MAX_STALLED_ROUNDS);
-    expect(
-      maxStalledRoundsOf([
-        { at: "2026-11-21T00:00:00.000Z", kind: "campaign.opened", data: { patience: 2 } },
-      ]),
-    ).toBe(2);
+    expect(maxStalledRoundsOf([logged("2026-11-21T00:00:00.000Z", "campaign.opened", { patience: 2 })])).toBe(
+      2,
+    );
   });
 
   it("scores unit-scale objectives by antisymmetric absolute difference on [0, 1] without a cliff at zero", () => {

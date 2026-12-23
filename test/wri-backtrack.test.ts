@@ -18,6 +18,7 @@ import {
 } from "#tools/wri/backtrack.ts";
 import type { SynthesisRef } from "#tools/wri/index.ts";
 import { lay } from "./helpers/lay.ts";
+import { logged } from "./helpers/logged.ts";
 
 const SETTING_A = "claude-opus-5-5/medium 30m 20t 24x2";
 const SETTING_B = "claude-sonnet-5-5/high 30m 20t 24x2";
@@ -268,17 +269,15 @@ describe("buildBacktrack and formatBacktrack (seeded LCG archive properties)", (
         lay(dir, {
           "launch-1.json": JSON.stringify({ commit: sha, at }),
           "log.jsonl": `${[
-            JSON.stringify({
-              at,
-              kind: "campaign.opened",
-              data: {
+            JSON.stringify(
+              logged(at, "campaign.opened", {
                 pack: "jobstat",
                 seats: { solver: { model: "claude/claude-opus-5-5", effort: "medium" } },
                 limits: { wallSeconds: 1800, turns: 20 },
                 terms: { solves: 2, target: 24 },
-              },
-            }),
-            JSON.stringify({ at: endedAt, kind: "campaign.ended", data: { ending: "finished" } }),
+              }),
+            ),
+            JSON.stringify(logged(endedAt, "campaign.ended", { ending: "finished" })),
           ].join("\n")}\n`,
         });
       };

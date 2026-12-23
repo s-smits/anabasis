@@ -13,6 +13,7 @@ import { packOf, type Run, runNamed } from "../tools/runs/registry.ts";
 import { seed } from "../tools/runs/manage.ts";
 import { decidedOn, firstComparisonDelay, planOn } from "../tools/runs/view.ts";
 import { EVENT_FORMATTERS } from "../tools/runs/summary.ts";
+import { logged } from "./helpers/logged.ts";
 
 describe("each login's live runs, on every host", () => {
   it("counts a kept run between two starts as live and unwritten, and not once its log has ended on its own terms", () => {
@@ -313,10 +314,10 @@ describe("the machines a kept harness's programs run on", () => {
   it("reads a prompt-opened campaign with a frozen exam and zero tasks as examine, not prepare", () => {
     const at = "2026-11-22T00:00:00.000Z";
     const events = [
-      { at, kind: "campaign.opened", data: { prompt: "statistical diagnostics", attended: false } },
-      { at, kind: "exam.drafted", data: { session: "d-1", draft: { tasks: [] } } },
-      { at, kind: "checker.read", data: { contract: "c1", checks: "k1", faults: [] } },
-      { at, kind: "contract.frozen", data: { contract: "c1", checks: "k1" } },
+      logged(at, "campaign.opened", { prompt: "statistical diagnostics", attended: false }),
+      logged(at, "exam.drafted", { session: "d-1", draft: { tasks: [] } }),
+      logged(at, "checker.read", { contract: "c1", checks: "k1", faults: [] }),
+      logged(at, "contract.frozen", { contract: "c1", checks: "k1" }),
     ] as const;
     expect(planOn(events).unprepared).toBe(false);
     expect(decidedOn(events).move).toBe("examine");
@@ -374,32 +375,20 @@ describe("runs seed --points", () => {
     try {
       const at = "2026-11-26T00:00:00.000Z";
       const rows = [
-        { at, kind: "build.started", data: { session: "b-1" } },
-        { at, kind: "build.checkpoint", data: { session: "b-1", harness: "h1" } },
-        {
-          at,
-          kind: "comparison.started",
-          data: { session: "g-1", old: "starter", fresh: "h1", starter: "starter" },
-        },
-        { at, kind: "harness.promoted", data: { from: "starter", harness: "h1" } },
-        {
-          at,
-          kind: "comparison.started",
-          data: { session: "g-2", old: "h1", fresh: "starter", starter: "starter" },
-        },
-        {
-          at,
-          kind: "comparison.reported",
-          data: {
-            session: "g-2",
-            old: "h1",
-            fresh: "starter",
-            starter: "starter",
-            reading: "no-step",
-            level: 0.02,
-            scored: { wins: 0, losses: 5, ties: 0, differences: [-1, -1, -1, -1, -1] },
-          },
-        },
+        logged(at, "build.started", { session: "b-1" }),
+        logged(at, "build.checkpoint", { session: "b-1", harness: "h1" }),
+        logged(at, "comparison.started", { session: "g-1", old: "starter", fresh: "h1", starter: "starter" }),
+        logged(at, "harness.promoted", { from: "starter", harness: "h1" }),
+        logged(at, "comparison.started", { session: "g-2", old: "h1", fresh: "starter", starter: "starter" }),
+        logged(at, "comparison.reported", {
+          session: "g-2",
+          old: "h1",
+          fresh: "starter",
+          starter: "starter",
+          reading: "no-step",
+          level: 0.02,
+          scored: { wins: 0, losses: 5, ties: 0, differences: [-1, -1, -1, -1, -1] },
+        }),
       ];
       writeFileSync(join(dir, "log.jsonl"), `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`);
       await seed(["--from", dir, "--points"]);
@@ -423,18 +412,18 @@ describe("firstComparisonDelay", () => {
     const at = (minutes: number) =>
       new Date(Date.parse("2026-12-10T00:00:00.000Z") + minutes * 60_000).toISOString();
     const build = (target: number | undefined, gatesAt: readonly number[], comparedAt: number) => [
-      { at: at(0), kind: "campaign.opened" as const, data: { terms: { level: "0.02" } } },
-      ...(target === undefined ? [] : [{ at: at(0), kind: "campaign.setting" as const, data: { target } }]),
-      { at: at(1), kind: "checker.read" as const, data: { faults: [] } },
-      { at: at(2), kind: "contract.frozen" as const, data: { contract: "c", checks: "k" } },
+      logged(at(0), "campaign.opened" as const, { terms: { level: "0.02" } }),
+      ...(target === undefined ? [] : [logged(at(0), "campaign.setting" as const, { target })]),
+      logged(at(1), "checker.read" as const, { faults: [] }),
+      logged(at(2), "contract.frozen" as const, { contract: "c", checks: "k" }),
       ...gatesAt.flatMap((minute, index) => {
         const version = `v-${String(index)}`;
         return [
-          { at: at(minute), kind: "task.proposed" as const, data: { version } },
-          { at: at(minute), kind: "task.gate" as const, data: { version, gate: 1, outcome: "passed" } },
+          logged(at(minute), "task.proposed" as const, { version }),
+          logged(at(minute), "task.gate" as const, { version, gate: 1, outcome: "passed" }),
         ];
       }),
-      { at: at(comparedAt), kind: "comparison.started" as const, data: { session: "g-1" } },
+      logged(at(comparedAt), "comparison.started" as const, { session: "g-1" }),
     ];
 
     const subPowered = build(
@@ -472,20 +461,20 @@ describe("firstComparisonDelay", () => {
     expect(small?.hours).toBeCloseTo(136 / 60, 2);
 
     const releasedBelowFloor = [
-      { at: at(0), kind: "campaign.opened" as const, data: { terms: { level: "0.02" } } },
-      { at: at(1), kind: "checker.read" as const, data: { faults: [] } },
-      { at: at(2), kind: "contract.frozen" as const, data: { contract: "c", checks: "k" } },
+      logged(at(0), "campaign.opened" as const, { terms: { level: "0.02" } }),
+      logged(at(1), "checker.read" as const, { faults: [] }),
+      logged(at(2), "contract.frozen" as const, { contract: "c", checks: "k" }),
       ...Array.from({ length: 15 }, (_, index) => {
         const version = `r-${String(index)}`;
         return [
-          { at: at(5 + index), kind: "task.proposed" as const, data: { version } },
-          { at: at(5 + index), kind: "task.gate" as const, data: { version, gate: 1, outcome: "passed" } },
+          logged(at(5 + index), "task.proposed" as const, { version }),
+          logged(at(5 + index), "task.gate" as const, { version, gate: 1, outcome: "passed" }),
           ...(index < 2
-            ? [{ at: at(5 + index), kind: "task.state" as const, data: { version, state: "released" } }]
+            ? [logged(at(5 + index), "task.state" as const, { version, state: "released" })]
             : []),
         ];
       }).flat(),
-      { at: at(150), kind: "comparison.started" as const, data: { session: "g-1" } },
+      logged(at(150), "comparison.started" as const, { session: "g-1" }),
     ];
     expect(firstComparisonDelay(releasedBelowFloor)).toBeNull();
 
@@ -495,45 +484,45 @@ describe("firstComparisonDelay", () => {
         Array.from({ length: 10 }, (_, i) => 5 + i),
         150,
       ).slice(0, -1),
-      { at: at(100), kind: "campaign.setting" as const, data: { target: 10 } },
-      { at: at(150), kind: "comparison.started" as const, data: { session: "g-1" } },
+      logged(at(100), "campaign.setting" as const, { target: 10 }),
+      logged(at(150), "comparison.started" as const, { session: "g-1" }),
     ];
     const fromSetting = firstComparisonDelay(lateSetting);
     expect(fromSetting?.long).toBe(false);
     expect(fromSetting?.hours).toBeCloseTo(50 / 60, 2);
 
     const lateChecker = [
-      { at: at(0), kind: "campaign.opened" as const, data: { terms: { level: "-0.02" } } },
+      logged(at(0), "campaign.opened" as const, { terms: { level: "-0.02" } }),
       ...Array.from({ length: 15 }, (_, index) => {
         const version = `c-${String(index)}`;
         return [
-          { at: at(5 + index), kind: "task.proposed" as const, data: { version } },
-          { at: at(5 + index), kind: "task.gate" as const, data: { version, gate: 1, outcome: "passed" } },
+          logged(at(5 + index), "task.proposed" as const, { version }),
+          logged(at(5 + index), "task.gate" as const, { version, gate: 1, outcome: "passed" }),
         ];
       }).flat(),
-      { at: at(90), kind: "contract.frozen" as const, data: { contract: "c", checks: "k" } },
-      { at: at(90), kind: "checker.read" as const, data: { faults: [] } },
-      { at: at(150), kind: "comparison.started" as const, data: { session: "g-1" } },
+      logged(at(90), "contract.frozen" as const, { contract: "c", checks: "k" }),
+      logged(at(90), "checker.read" as const, { faults: [] }),
+      logged(at(150), "comparison.started" as const, { session: "g-1" }),
     ];
     const fromChecker = firstComparisonDelay(lateChecker);
     expect(fromChecker?.long).toBe(false);
     expect(fromChecker?.hours).toBeCloseTo(60 / 60, 2);
 
     const duringOpenExam = [
-      { at: at(0), kind: "campaign.opened" as const, data: { terms: { level: "0.02" } } },
-      { at: at(1), kind: "checker.read" as const, data: { faults: [] } },
-      { at: at(2), kind: "contract.frozen" as const, data: { contract: "c", checks: "k" } },
-      { at: at(3), kind: "exam.started" as const, data: { session: "x-1" } },
+      logged(at(0), "campaign.opened" as const, { terms: { level: "0.02" } }),
+      logged(at(1), "checker.read" as const, { faults: [] }),
+      logged(at(2), "contract.frozen" as const, { contract: "c", checks: "k" }),
+      logged(at(3), "exam.started" as const, { session: "x-1" }),
       ...Array.from({ length: 15 }, (_, index) => {
         const version = `x-${String(index)}`;
         return [
-          { at: at(5 + index), kind: "task.proposed" as const, data: { version } },
-          { at: at(5 + index), kind: "task.gate" as const, data: { version, gate: 1, outcome: "passed" } },
+          logged(at(5 + index), "task.proposed" as const, { version }),
+          logged(at(5 + index), "task.gate" as const, { version, gate: 1, outcome: "passed" }),
         ];
       }).flat(),
-      { at: at(90), kind: "exam.finished" as const, data: { session: "x-1" } },
-      { at: at(175), kind: "build.call" as const, data: { tool: "compare", ms: 40 * 60_000 } },
-      { at: at(180), kind: "comparison.started" as const, data: { session: "g-1" } },
+      logged(at(90), "exam.finished" as const, { session: "x-1" }),
+      logged(at(175), "build.call" as const, { tool: "compare", ms: 40 * 60_000 }),
+      logged(at(180), "comparison.started" as const, { session: "g-1" }),
     ];
     const examWait = firstComparisonDelay(duringOpenExam);
     expect(examWait?.long).toBe(false);
@@ -545,7 +534,7 @@ describe("firstComparisonDelay", () => {
 
     const crashedExam = [
       ...stillExamining,
-      { at: at(200), kind: "comparison.started" as const, data: { session: "g-1" } },
+      logged(at(200), "comparison.started" as const, { session: "g-1" }),
     ];
     const crashedDelay = firstComparisonDelay(crashedExam);
     expect(crashedDelay?.long).toBe(true);

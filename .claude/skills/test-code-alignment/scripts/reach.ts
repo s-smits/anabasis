@@ -15,7 +15,7 @@ import {
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { errorMessage } from "#src/meta/process.ts";
-import { dirname, join, relative, resolve } from "#src/meta/path.ts";
+import { basename, dirname, join, relative, resolve } from "#src/meta/path.ts";
 import { compareCodeUnits } from "#src/meta/digest.ts";
 import { byFrequency } from "#src/meta/text.ts";
 import { treeFindings } from "#tools/oxlint/tree-findings.ts";
@@ -375,8 +375,11 @@ export function suiteSelector(root: string, files = alignmentScope(root).files) 
   const ordered = (file: string) => reach.orderedFor(file, suiteMap.get(file));
   const suitesFor = (file: string) => suitesOf(ordered(file));
   const timings = timingsOf(tree);
-  const quickFor = (file: string) =>
-    suitesOf(ordered(file).filter((suite) => (timings.get(suite) ?? 0) <= QUICK_MS));
+  const quickFor = (file: string) => {
+    const own = basename(file, ".ts");
+    const quick = (suite: string) => (timings.get(suite) ?? 0) <= QUICK_MS;
+    return suitesOf(ordered(file).filter((suite) => quick(suite) || basename(suite, ".test.ts") === own));
+  };
   return { suitesFor, quickFor, suiteMap };
 }
 

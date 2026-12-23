@@ -16,6 +16,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -234,6 +235,9 @@ describe("the mutation oracle", () => {
     const { suitesFor, quickFor } = suiteSelector(tree);
     expect(Object.keys(suitesFor("src/a.ts")).toSorted()).toEqual(["strong", "untimed", "weak"]);
     expect(Object.keys(quickFor("src/a.ts")).toSorted()).toEqual(["strong", "untimed"]);
+    renameSync(join(tree, "src/a.ts"), join(tree, "src/weak.ts"));
+    expect(Object.keys(suiteSelector(tree).quickFor("src/weak.ts"))).toContain("weak");
+    renameSync(join(tree, "src/weak.ts"), join(tree, "src/a.ts"));
     for (let nth = 0; nth < 9; nth += 1) testOf(`more-${String(nth)}`, "cap(1)");
     rmSync(out);
     readWith("quick");

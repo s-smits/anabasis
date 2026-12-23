@@ -160,8 +160,7 @@ const FORMATTERS: Record<string, (d: LogEvent["data"], kind: string) => string> 
   "harness.promoted": (d) => `Promoted ${digest(d)} to reference`,
   "harness.reverted": (d) => `Reverted reference to ${digest(d)}`,
   "harness.imported": (d) => `Imported ${digest(d)}`,
-  "build.checkpoint": (d) =>
-    d.harness === null ? "Pending checkpoint released" : "Harness kept before a comparison",
+  "build.checkpoint": () => "Harness kept before a comparison",
   "comparison.started": (d) =>
     joined(
       "Comparison started",
@@ -169,9 +168,7 @@ const FORMATTERS: Record<string, (d: LogEvent["data"], kind: string) => string> 
       when(asNumber(d.solves), (n) => `${plural(n, "rollout")} per arm`),
     ),
   "comparison.reported": (d) =>
-    d.abandoned === true
-      ? "Pending comparison abandoned"
-      : `Comparison read ${textOf(d.reading, "nothing")}${d.screened === true ? " (screened)" : ""}`,
+    `Comparison read ${textOf(d.reading, "nothing")}${d.screened === true ? " (screened)" : ""}`,
 };
 
 function handedOver(seat: string, d: LogEvent["data"]): string | null {

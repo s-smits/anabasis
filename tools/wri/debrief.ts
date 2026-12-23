@@ -133,8 +133,7 @@ function samplePairs(pairs: readonly LogEvent[]): readonly LogEvent[] {
 const milestonesOf =
   (always: readonly string[], own: readonly string[], ids: ReadonlySet<string>) =>
   ({ kind, data }: LogEvent) =>
-    (always.includes(kind) && (kind !== "comparison.reported" || isString(data.session))) ||
-    (own.includes(kind) && ids.has(textOf(data.session)));
+    always.includes(kind) || (own.includes(kind) && ids.has(textOf(data.session)));
 
 function discoverSeatTarget(
   events: readonly LogEvent[],

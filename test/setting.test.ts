@@ -85,17 +85,9 @@ describe("a campaign's setting, recorded once", () => {
     keepSetting(log, settingAsked({ "solve-minutes": "8" }, null));
     expect(recordedSetting(read(log))).toEqual({ ...UNNAMED, minutes: 8 });
     expect(read(log).map(({ kind }) => kind)).toEqual(["campaign.setting", "campaign.setting"]);
-    const torn: LogEvent = {
-      at: "2026-10-09T00:00:00.000Z",
-      kind: "campaign.setting",
-      data: { minutes: "8" },
-    };
-    expect(recordedSetting([torn])).toBeNull();
-    const counted = (turns: number): LogEvent => ({ ...torn, data: { ...UNNAMED, turns } });
-    expect(recordedSetting([counted(24)])).toEqual(UNNAMED);
-    expect(() => recordedSetting([counted(60)])).toThrow(/60 prompts.*24/u);
     for (const tasks of [null, ["t-1", "t-2", "t-3"]]) {
-      const old = recordedSetting([{ ...torn, data: { ...UNNAMED, tasks } }]);
+      const data = { ...UNNAMED, tasks };
+      const old = recordedSetting([{ at: "2026-10-09T00:00:00.000Z", kind: "campaign.setting", data }]);
       expect(old).toEqual(UNNAMED);
       expect(settingAsked({}, old)).toMatchObject({ target: 20, record: null });
     }

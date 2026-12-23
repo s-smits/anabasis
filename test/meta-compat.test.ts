@@ -339,7 +339,11 @@ describe("runCaptured", () => {
       rmSync(own, { recursive: true });
       mkdirSync(join(short, "real"), { mode: 0o700 });
       symlinkSync(join(short, "real"), own);
-      expect([own, join(short, "real")].map(hasSymlinkInTree)).toEqual([true, false]);
+      expect([own, join(short, "real"), join(short, "none")].map(hasSymlinkInTree)).toEqual([
+        true,
+        false,
+        false,
+      ]);
       expect(() => control(short)).toThrow("private");
       rmSync(short, { recursive: true });
     } finally {

@@ -2,9 +2,11 @@ import {
   auditErrorOf,
   deliverablesSummary,
   effectiveRulings,
+  ended,
   isExcludedRejection,
   labelsIn,
   settingId,
+  solvesIn,
 } from "../src/kernel/solves.ts";
 import { describe, expect, it } from "bun:test";
 import { type ComparisonSpec, rejections } from "../src/campaign/comparison.ts";
@@ -45,6 +47,24 @@ const finding = (ruling: string | null): LogEvent => ({
   at,
   kind: "referee.finding",
   data: { solve: "s-1", ruling },
+});
+
+describe("the solves of a log", () => {
+  it("are read up to a position, and once ended in the order they ended", () => {
+    const event = (kind: "solve.started" | "solve.finished", solve: string) => ({
+      at,
+      kind,
+      data: { solve },
+    });
+    const events = [
+      event("solve.started", "s-1"),
+      event("solve.started", "s-2"),
+      event("solve.finished", "s-2"),
+      event("solve.finished", "s-1"),
+    ];
+    const endedAt = (upTo?: number) => ended(solvesIn(events, upTo)).map(({ id }) => id);
+    expect([1, 2, 3, undefined].map(endedAt)).toEqual([[], ["s-2"], ["s-2", "s-1"], ["s-2", "s-1"]]);
+  });
 });
 
 describe("a rejection's standing", () => {

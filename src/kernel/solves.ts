@@ -234,7 +234,6 @@ export function ranUnder(
   solves = countedSolves(events),
   upTo = events.length,
 ): Ran[] {
-  if (solves.length === 0) return [];
   const conditions = conditionsOf(events, new Set(solves.map(({ condition }) => condition)), upTo);
   return solves.flatMap((solve) => {
     const under = conditions.get(solve.condition);
@@ -384,7 +383,6 @@ export function deliverablesSummary(events: readonly LogEvent[], solveIds?: Read
 
 const RECORDED: EventKind = "condition.recorded";
 const VERIFIED = new WeakMap<LogEvent, { readonly id: string; readonly condition: Condition }>();
-const SETTING_OF = new WeakMap<Setting, string>();
 
 export type Limits = {
   readonly wallSeconds: number;
@@ -423,8 +421,6 @@ function conditionId(condition: Condition): string {
 }
 
 export function settingId(setting: Setting): string {
-  const cached = SETTING_OF.get(setting);
-  if (cached !== undefined) return cached;
   const {
     contract,
     model,
@@ -439,7 +435,7 @@ export function settingId(setting: Setting): string {
     side,
     externalWebSearch,
   } = setting;
-  const id = hashJsonValue({
+  return hashJsonValue({
     contract,
     model,
     effort,
@@ -453,8 +449,6 @@ export function settingId(setting: Setting): string {
     side,
     ...keyIfDefined("externalWebSearch", externalWebSearch),
   });
-  SETTING_OF.set(setting, id);
-  return id;
 }
 
 export function recordCondition(log: string, condition: Condition): string {

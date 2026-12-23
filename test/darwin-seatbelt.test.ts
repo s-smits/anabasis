@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { solveIsolationPolicy } from "../src/sandbox/isolation.ts";
+import { commandIsolationPolicy, solveIsolationPolicy } from "../src/sandbox/isolation.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-seatbelt-support-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -17,6 +17,14 @@ describe("Darwin Seatbelt support", () => {
       mechanismId: "darwin-seatbelt/v1",
       mechanismPath: realpathSync.native(executable),
     });
+    const dirs = { root, staged: root, home: root, temp: root };
+    const none = { toolTree: null, toolBuild: null, toolBuildWrite: null };
+    const trusts = [true, false].map((network) => {
+      const base = solveIsolationPolicy({ repoRoot: root, runtime, network });
+      if ("unsupported" in base) throw new Error(base.unsupported);
+      return commandIsolationPolicy(base, { ...dirs, ...none }).profile?.includes("trustd");
+    });
+    expect(trusts).toEqual([true, false]);
     for (const override of [
       { platform: "win32" as const },
       { sandboxExecPath: join(root, "absent") },

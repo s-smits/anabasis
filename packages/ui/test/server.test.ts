@@ -38,10 +38,15 @@ function pathOf<Name extends Endpoint>(endpoint: Name, query: Query<Name>): stri
 
 describe("the API's refusals", () => {
   test("refuses a request with no token or another token, before reading anything", async () => {
-    for (const headers of [
-      { host: "127.0.0.1:5173" },
-      { host: "127.0.0.1:5173", [TOKEN_HEADER]: "fake-token-that-is-wrong" },
+    const host = "127.0.0.1:5173";
+    for (const offered of [
+      "",
+      `x${TOKEN.slice(1)}`,
+      `${TOKEN.slice(0, -1)}x`,
+      `${TOKEN}x`,
+      TOKEN.slice(0, -1),
     ]) {
+      const headers = offered === "" ? { host } : { host, [TOKEN_HEADER]: offered };
       const response = await get("/api/campaigns", options, headers);
       expect(response.status).toBe(403);
       expect(await response.json()).toMatchObject({ refused: "token" });
@@ -49,8 +54,9 @@ describe("the API's refusals", () => {
   });
 
   test("refuses a Host that is not the loopback, whatever the token, and answers the loopback names", async () => {
-    for (const host of ["evil.example", "127.0.0.1.evil.example:5173", "192.168.1.4:5173"]) {
-      const response = await get("/api/campaigns", options, { host, [TOKEN_HEADER]: TOKEN });
+    for (const host of [null, "evil.example", "127.0.0.1.evil.example:5173", "192.168.1.4:5173"]) {
+      const headers = host === null ? { [TOKEN_HEADER]: TOKEN } : { host, [TOKEN_HEADER]: TOKEN };
+      const response = await get("/api/campaigns", options, headers);
       expect(response.status).toBe(403);
       expect(await response.json()).toMatchObject({ refused: "host" });
     }

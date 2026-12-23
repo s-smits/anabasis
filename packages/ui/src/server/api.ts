@@ -583,19 +583,9 @@ function json(status: number, body: AnswerOf<Endpoint> | ApiError): Response {
 const refusal = (refused: Refusal, error: string): Response => json(403, { error, refused });
 
 function loopbackHost(host: string | null): boolean {
-  if (host === null) return false;
-  const named = host.trim().toLowerCase();
+  const named = (host ?? "").trim().toLowerCase();
   const name = named.startsWith("[") ? named.slice(1, named.indexOf("]")) : named.replace(/:\d+$/u, "");
   return LOOPBACK.has(name);
-}
-
-function sameToken(offered: string | null, token: string): boolean {
-  if (offered === null || offered.length !== token.length) return false;
-  let differs = 0;
-  for (let index = 0; index < token.length; index += 1) {
-    differs |= offered.charCodeAt(index) ^ token.charCodeAt(index);
-  }
-  return differs === 0;
 }
 
 const isEndpoint = (name: string): name is Endpoint => Object.hasOwn(PARAMETERS, name);
@@ -637,7 +627,8 @@ export async function handleApiRequest(options: ServerOptions, request: Request)
   if (!loopbackHost(request.headers.get("host"))) {
     return refusal("host", "the API answers a loopback Host alone");
   }
-  if (!sameToken(request.headers.get(TOKEN_HEADER), options.token)) {
+  const offered = request.headers.get(TOKEN_HEADER);
+  if (offered === null || sha256(offered) !== sha256(options.token)) {
     return refusal("token", "the API needs the token the server printed at its start");
   }
   if (request.method !== "GET") return json(405, { error: "the API reads and writes nothing" });

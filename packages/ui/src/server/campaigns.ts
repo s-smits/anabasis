@@ -678,8 +678,6 @@ export async function readAll(reading: Pick<Reading, "repo" | "trees" | "now">):
 
 export function campaignsAnswer(reading: Reading, _query: Query<"campaigns">): CampaignList {
   const { found, issues: looked } = campaignsFound(reading);
-  const paths = new Set(found.map(({ path }) => path));
-  for (const path of listed.keys()) if (!paths.has(path)) listed.delete(path);
   const issues: Issue[] = [...looked];
   let unlisted = false;
   const rows = found.flatMap((each) => {

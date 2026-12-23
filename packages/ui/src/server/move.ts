@@ -112,9 +112,9 @@ function rulingOf(
   if (label !== undefined) {
     return { ruling: label, by: "label", reason: "a person's label, which stands over the ruling" };
   }
-  const finding = findingsIn(log).get(solve)?.event.data;
-  const ruling = RULINGS.find((each) => each === normalizeRuling(finding?.ruling));
-  if (finding === undefined || ruling === undefined) return null;
+  const finding = findingsIn(log).get(solve)?.event.data ?? {};
+  const ruling = RULINGS.find((each) => each === normalizeRuling(finding.ruling));
+  if (ruling === undefined) return null;
   return {
     ruling,
     by: Object.hasOwn(finding, "probeRows") ? "referee" : "host",
@@ -258,17 +258,22 @@ function scoredTasks(log: Log, move: ComparisonMove, tier: Tier): ScoredTask[] {
   ];
 }
 
+const untiedOf = ({ wins, losses }: { readonly wins: number; readonly losses: number }) => wins + losses;
+
 function sensitivityOf(report: Report): Sensitivity | null {
   const { scored, frontier, valid, noise, families, overlap } = report;
   if (scored === null) return null;
-  const untied = Object.values(families ?? {}).map(({ frontier: { wins, losses } }) => wins + losses);
+  const untied = Object.values(families ?? {}).map((family) => untiedOf(family.frontier));
   const test = testedSet(scored, frontier);
-  const { wins, losses } = test === null ? { wins: 0, losses: 0 } : steppedOf(test).tally;
   return {
     frontier:
       test?.falseRate === undefined
         ? null
-        : { untied: wins + losses, detectable: test.detectable ?? null, falseRate: test.falseRate },
+        : {
+            untied: untiedOf(steppedOf(test).tally),
+            detectable: test.detectable ?? null,
+            falseRate: test.falseRate,
+          },
     informative: valid?.informative ?? null,
     unsolved: scored.unsolved,
     flagged: report.flagged.length,

@@ -124,8 +124,8 @@ export function continuation(
   working: string,
   modePrompts: ModePrompts,
 ): string {
-  const minutes = (seconds: number) => String(Math.floor(seconds / 60));
-  const active = `${minutes(used.seconds)} of ${plural(Number(minutes(limits.wallSeconds)), "minute")} active`;
+  const minutes = (seconds: number) => Math.floor(seconds / 60);
+  const active = `${String(minutes(used.seconds))} of ${plural(minutes(limits.wallSeconds), "minute")} active`;
   return [
     `You have not called finish, and the session goes on: ending a turn does not end it. It ends when you call finish or at its limits, and what harness/ holds then is ${modePrompts.frozen}.`,
     GOAL,

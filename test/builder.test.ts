@@ -1608,7 +1608,9 @@ describe.concurrent("a Builder session", () => {
     const preview = await building(withAuthor.request);
     expect(preview.tools.map(({ name }) => name)).toContain("practice");
     expect(preview.opening).toContain("t-1");
-    expect(preview.nudge).toContain("0 of ");
+    expect(preview.nudge).toContain(
+      `, 0 of ${String(withAuthor.request.limits.wallSeconds / 60)} minutes active`,
+    );
     expect(preview.finish).not.toContain("compare");
 
     const refScores = { accuracy: 0.9, coverage: 0.875, diagnostics: 0.65 };

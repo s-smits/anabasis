@@ -522,32 +522,22 @@ export function standingEpochs(
 ): Epoch[] {
   const starters = starterDigestsOf(events, upTo);
   const isStarter = (ref: string) => ref === "starter" || starters.has(ref);
-  const standing: Epoch[] = [];
-  const seenPromoted = new Map<string, Epoch>();
+  let standing: Epoch[] = [];
+  const promoted = new Map<string, Epoch>();
   for (const epoch of epochs.slice(1)) {
-    if (isStarter(epoch.reference)) {
-      standing.length = 0;
+    const { reference } = epoch;
+    if (isStarter(reference)) {
+      standing = [];
     } else if (epoch.reverted === true) {
-      standing.length = standing.findLastIndex(({ reference }) => reference === epoch.reference) + 1;
-      const historical = seenPromoted.get(epoch.reference);
-      if (historical === undefined && starters.size > 0) {
-        throw new Error(`revert target ${epoch.reference.slice(0, 8)} is not in standing chain`);
+      const target = promoted.get(reference);
+      if (target === undefined && starters.size > 0) {
+        throw new Error(`revert target ${reference.slice(0, 8)} is not in standing chain`);
       }
-      if (standing.length === 0 && historical !== undefined) standing.push(historical);
+      const kept = standing.slice(0, standing.findLastIndex((each) => each.reference === reference) + 1);
+      standing = kept.length > 0 || target === undefined ? kept : [target];
     } else {
       standing.push(epoch);
-      seenPromoted.set(epoch.reference, epoch);
-    }
-  }
-  const latest = epochs.at(-1);
-  if (latest !== undefined) {
-    const unknownStarterRevert = latest.reverted === true && standing.length === 0 && starters.size === 0;
-    if (
-      isStarter(latest.reference)
-        ? standing.length > 0
-        : !unknownStarterRevert && standing.at(-1)?.reference !== latest.reference
-    ) {
-      throw new Error(`standing promotions disagree with active reference ${latest.reference}`);
+      promoted.set(reference, epoch);
     }
   }
   return standing;

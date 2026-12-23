@@ -541,7 +541,9 @@ describe("runs bench", () => {
       expect(benchEligibilityOf(reverted, 2)).toMatchObject({ retained: ["h1"], eligible: false });
       append(log, "harness.reverted", { harness: "s", from: "h1" });
       expect(benchEligibilityOf(read(log), 1).retained).toEqual([]);
-      append(log, "harness.reverted", { harness: "unknown", from: "s" });
+      append(log, "harness.reverted", { harness: "h2", from: "s" });
+      expect(benchEligibilityOf(read(log), 1).retained).toEqual(["h2"]);
+      append(log, "harness.reverted", { harness: "unknown", from: "h2" });
       if (source === "none") expect(benchEligibilityOf(read(log), 1).retained).toEqual([]);
       else expect(() => benchEligibilityOf(read(log), 1)).toThrow(/not in standing chain/u);
     }

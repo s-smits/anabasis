@@ -529,6 +529,7 @@ describe("the decision table, searched", () => {
       const events = [...until, ...later, ...heldOut("late")];
       expect(pendingDecision(events)).toEqual(waits);
       expect(poolOf(events).frontier).toEqual(waits === null ? ["early", "late"] : ["late"]);
+      expect(poolOf(events, pair.after).frontier).toEqual([]);
     }
     expect(pendingDecision([opened, report(STARTER, "h1")])).toBeNull();
     expect(pendingDecision([report(STARTER, "h1"), frozen])).not.toBeNull();

@@ -395,49 +395,37 @@ const DETAIL_BYTES = 240;
 
 export function referenceTrial(events: readonly LogEvent[], tried = calibrationsOf(events)) {
   const verdicts = verdictsOf(events);
-  const lines = new Map(
-    tried.flatMap(({ id, start, ending, end }) => {
-      const task = textOf(start.task);
-      const crashed = checkCouldNotRun(ending);
-      if (ending === null || (ending.outcome === "non-result" && !crashed))
-        return [[task, `${task}: no result, which says nothing about the exam`] as const];
-      const checker = verdicts.get(id)?.checker;
-      const [measure, turns, failed] = [objectiveOf(checker), asNumber(end?.turns), blockingOf(checker)];
-      const details = checker?.kind === "fail" ? checker.details : undefined;
-      const said = (check: string) =>
-        details?.[check] === undefined ? "" : ` (${boundText(details[check], DETAIL_BYTES).text})`;
-      const rubric = formatScores(scoresOf(checker) ?? {}, (item, v) => `${item}=${measured(v)}`);
-      const parts = keep([
-        crashed ? "a check crashed on its answer" : ending.outcome === "pass" ? "valid" : "no valid answer",
-        crashed
-          ? `check ${checker?.kind === "faulty" ? checker.check : "unnamed"}`
-          : failed.length > 0
-            ? `failed ${failed.map((check) => `${check}${said(check)}`).join(", ")}`
-            : textOf(ending.kind),
-        measure !== null && `measured ${measured(measure)}`,
-        rubric !== "" && `rubric ${rubric}`,
-        turns !== null && plural(turns, "turn"),
-      ]).filter((part) => part !== "");
-      return [[task, `${task}: ${parts.join("; ")}`] as const];
-    }),
-  );
+  const trials = tried.map(({ id, start, ending, end }) => {
+    const task = textOf(start.task);
+    const crashed = checkCouldNotRun(ending);
+    if (ending === null || (ending.outcome === "non-result" && !crashed))
+      return { line: [task, `${task}: no result, which says nothing about the exam`] as const, answers: [] };
+    const { checker, answer, files = [] } = verdicts.get(id) ?? {};
+    const [measure, turns, failed] = [objectiveOf(checker), asNumber(end?.turns), blockingOf(checker)];
+    const details = checker?.kind === "fail" ? checker.details : undefined;
+    const said = (check: string) =>
+      details?.[check] === undefined ? "" : ` (${boundText(details[check], DETAIL_BYTES).text})`;
+    const rubric = formatScores(scoresOf(checker) ?? {}, (item, v) => `${item}=${measured(v)}`);
+    const parts = keep([
+      crashed ? "a check crashed on its answer" : ending.outcome === "pass" ? "valid" : "no valid answer",
+      crashed
+        ? `check ${checker?.kind === "faulty" ? checker.check : "unnamed"}`
+        : failed.length > 0
+          ? `failed ${failed.map((check) => `${check}${said(check)}`).join(", ")}`
+          : textOf(ending.kind),
+      measure !== null && `measured ${measured(measure)}`,
+      rubric !== "" && `rubric ${rubric}`,
+      turns !== null && plural(turns, "turn"),
+    ]).filter((part) => part !== "");
+    const valid = ending.outcome === "pass";
+    return {
+      line: [task, `${task}: ${parts.join("; ")}`] as const,
+      answers: answer === undefined ? [] : [{ taskId: task, answer, files, valid, measure }],
+    };
+  });
   return {
-    lines,
-    answers: tried.flatMap(({ id, start, ending }) => {
-      const { answer, files = [] } = verdicts.get(id) ?? {};
-      const unread = ending === null || (ending.outcome === "non-result" && !checkCouldNotRun(ending));
-      return answer === undefined || unread
-        ? []
-        : [
-            {
-              taskId: textOf(start.task),
-              answer,
-              files,
-              valid: ending.outcome === "pass",
-              measure: objectiveOf(verdicts.get(id)?.checker),
-            },
-          ];
-    }),
+    lines: new Map(trials.map(({ line }) => line)),
+    answers: trials.flatMap(({ answers }) => answers),
     whole: tried[0] !== undefined && tried.every(({ ending }) => ending !== null && ending.kind !== "killed"),
   };
 }
@@ -645,17 +633,16 @@ function supplyHealthLines(
 export function taskHistory(
   events: readonly LogEvent[],
   tasks: readonly Pick<Task, "taskId" | "family">[],
-  after?: number,
-  opts?: { readonly wakeAfter?: number | undefined; readonly reviews?: readonly Review[] },
+  opts: { readonly wakeAfter?: number | undefined; readonly reviews?: readonly Review[] } = {},
 ): HistoryView & { readonly wake?: HistoryView } {
   const ctx = buildContext(events);
   const { drafts, pool, reference, reports: currentReports, pairsOf, budget } = ctx;
-  const since = eventsOf(events, REFERENCE_KINDS).at(-1)?.index ?? -1;
-  const { wakeAfter, reviews: providedReviews } = opts ?? {};
-  const reviewList = providedReviews ?? reviewsOf(events);
+  const promotion = eventsOf(events, REFERENCE_KINDS).at(-1);
+  const { wakeAfter, reviews: reviewList = reviewsOf(events) } = opts;
   const releasedFamilies = [...releasedFamiliesOf(events)].toSorted();
-  const full = after === undefined ? collectTaskRows(ctx, tasks, null) : undefined;
-  const refReports = currentReports.filter(({ data }) => data.old === reference || data.fresh === reference);
+  const full = collectTaskRows(ctx, tasks, null);
+  const ofReference = ({ data }: (typeof currentReports)[number]) =>
+    data.old === reference || data.fresh === reference;
   const formatInventory = (postDraftOnly: boolean) => {
     const chunks = INVENTORY.flatMap(([source, noun, flags]) => {
       if (postDraftOnly && source === "draft") return [];
@@ -669,18 +656,14 @@ export function taskHistory(
     });
     return chunks.length === 0 ? null : `reviews.json (newest first): ${chunks.join(", ")}.`;
   };
-  const project = (cut?: number, precollected?: ReturnType<typeof collectTaskRows>): HistoryView => {
-    const compared =
+  const project = (cut?: number): HistoryView => {
+    const later = (from: number) => currentReports.filter(({ index }) => index >= from);
+    const collected =
       cut === undefined
-        ? null
-        : new Set(
-            currentReports
-              .filter(({ index }) => index >= cut)
-              .flatMap(({ data }) => asStrings(data.versions)),
-          );
-    const collected = precollected ?? collectTaskRows(ctx, tasks, compared);
+        ? full
+        : collectTaskRows(ctx, tasks, new Set(later(cut).flatMap(({ data }) => asStrings(data.versions))));
     const selected =
-      cut === undefined ? refReports.slice(-1) : refReports.filter(({ index }) => index >= cut);
+      cut === undefined ? currentReports.filter(ofReference).slice(-1) : later(cut).filter(ofReference);
     const latestComparison =
       selected
         .map((r) =>
@@ -693,7 +676,7 @@ export function taskHistory(
         )
         .join("\n\n") || null;
     const active = cut === undefined || latestComparison !== null;
-    const health = supplyHealthLines(ctx, full ?? collected).join("\n");
+    const health = supplyHealthLines(ctx, full).join("\n");
     const reviews =
       keep([
         active && formatInventory(cut !== undefined),
@@ -701,14 +684,13 @@ export function taskHistory(
         releasedFamilies.length > 0 &&
           `Practised families, closed for good: ${releasedFamilies.join(", ")}. The Builder prepares for these kinds of work. Let about half of the next exam ask for them again, each in a new family whose data, sources and decision make the practised answer useless, and the rest for kinds not practised.`,
       ]).join("\n") || null;
-    const promotion = cut === undefined || since > cut ? events[since] : undefined;
     let promoted: string | null = null;
-    if (promotion !== undefined) {
-      const under = new Set(gatedSince(events, since));
+    if (promotion !== undefined && (cut === undefined || promotion.index >= cut)) {
+      const under = new Set(gatedSince(events, promotion.index));
       const before = collected.listed.filter((v) => !under.has(v)).length;
-      const on = asRecord(asArray(promotion.data.rests)[0])?.comparison;
+      const on = asRecord(asArray(promotion.event.data.rests)[0])?.comparison;
       const lead =
-        promotion.kind === "harness.reverted"
+        promotion.event.kind === "harness.reverted"
           ? "The reference harness was reverted to an earlier harness."
           : `The reference harness was promoted${isString(on) ? ` on the step of comparison ${on}` : ""}.`;
       promoted = `${lead} ${ratio(before, collected.listed.length)} listed predate it. Prior home files are from the old reference.`;
@@ -716,8 +698,7 @@ export function taskHistory(
     const refusedRows =
       cut !== undefined
         ? []
-        : eventsOf(events, "task.gate").flatMap(({ index, event: { data } }) => {
-            if (index <= since) return [];
+        : eventsOf(events.slice(promotion?.index), "task.gate").flatMap(({ event: { data } }) => {
             const task = isString(data.version) ? drafts.get(data.version) : undefined;
             return data.outcome === "refused" && isString(data.reason) && task != null
               ? [[data.reason, `${task.taskId} (${task.family})`] as const]
@@ -744,6 +725,6 @@ export function taskHistory(
       ),
     };
   };
-  const main = project(after, full);
+  const main = project();
   return wakeAfter === undefined ? main : { ...main, wake: project(wakeAfter) };
 }

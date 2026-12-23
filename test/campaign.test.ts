@@ -297,7 +297,7 @@ describe("a campaign", () => {
     expect(taskSets(read(log)).held).toEqual(["v3"]);
   });
 
-  it("releases every task no comparison can count, and none that a frozen pair waits for", async () => {
+  it("releases every opening example, and never the whole exam once a pair is frozen or reported", async () => {
     const campaign = await openCampaign(ARGS);
     const pair = { harness: "new", incumbent: "ref" };
     const reported = { session: "g", reading: "no-step", old: "ref", fresh: "new" };
@@ -312,7 +312,7 @@ describe("a campaign", () => {
           ["build.checkpoint", pair],
           ["comparison.reported", reported],
         ],
-        ["a", "b", "c"],
+        [],
       ],
       ["an unfinished draw", 3, [["comparison.started", { ...reported, tasks: ["a"] }]], []],
     ] as const;

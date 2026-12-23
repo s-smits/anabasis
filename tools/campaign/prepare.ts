@@ -5,7 +5,7 @@ import { textFiles } from "#src/kernel/answer-files.ts";
 import { publicContractHash } from "#src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { proposalsOf } from "#src/kernel/solves.ts";
-import { freshIncumbent, pendingDecision, poolOf, releaseOrder } from "#src/kernel/reports.ts";
+import { freshIncumbent, freshPractice, poolOf, releaseOrder } from "#src/kernel/reports.ts";
 import { SIZE, sizeLines } from "#src/kernel/compare.ts";
 import { admissionsOf, packageGate, taskSets, taskStates, taskVersion } from "#src/kernel/task.ts";
 import { basename, dirname } from "#src/meta/path.ts";
@@ -161,21 +161,21 @@ export async function prepare(input: PrepareRequest): Promise<number> {
   const pool = currentPool.frontier;
   const blocked = infeasible.length > 0 || pendingDraws(events).length > 0;
   const newOnly = freshIncumbent(events);
-  const neverCounts = newOnly && !blocked && practice > 0 && pendingDecision(events) === null;
   const missing = newOnly || blocked ? 0 : Math.max(0, practice - before.released.length);
   const poolSet = new Set(pool);
   const limit = Math.min(missing, Math.floor(pool.length / 2));
-  const picked = neverCounts
-    ? pool.map((version) => [version, ":"] as const)
+  const seed = `${publicContractHash(contract)}:practice`;
+  const picked = newOnly
+    ? (blocked ? [] : freshPractice(events, practice, seed)).map((version) => [version, ":"] as const)
     : limit === 0
       ? []
       : input.picked === undefined
-        ? releaseOrder(events, pool, limit, `${publicContractHash(contract)}:practice`)
+        ? releaseOrder(events, pool, limit, seed)
         : input.picked.filter(([version]) => poolSet.has(version)).slice(0, limit);
-  for (const [version, why] of picked) {
-    record("task.state", { version, state: "released" });
+  if (picked.length > 0)
+    record("task.state", { versions: picked.map(([version]) => version), state: "released" });
+  for (const [version, why] of picked)
     console.log(`${packages.get(version)?.taskId ?? version}${why} released for practice, and never scored`);
-  }
   if (picked.length < missing)
     console.log(
       `practice is ${String(missing - picked.length)} short of ${String(practice)}: a release takes whole families up to half of the ${String(pool.length)} held out, so that a comparison has tasks to score`,

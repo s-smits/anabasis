@@ -27,7 +27,7 @@ Every campaign persists all state in a single append-only `log.jsonl` file (`AGE
    7. `no-room` / `unread` / `build`: request tasks when the reference has no room; compare newly written tasks (at least `minUnanimousTasks(level)` held out since the last reading) before paying for another Builder session; otherwise run Builder.
 
 3. **Practice release bounds (`src/campaign/scheduler.ts`, `practiceDue`, `tasksToAskFor`)**
-   Each new reference is owed its own practice on top of its frontier. `practiceDue` caps releases at half of newly written tasks (preventing small Examiner sessions from losing their entire frontier), requires leaving `comparisonFloor` frontier tasks held once practice or a promotion exists, and subtracts released tasks that were already outside the practice frontier so they do not re-grant allowance.
+   Each new reference is owed its own practice on top of its frontier. `practiceDue` caps releases at half of newly written tasks (preventing small Examiner sessions from losing their entire frontier), requires leaving `comparisonFloor` frontier tasks held once practice or a promotion exists, and subtracts released tasks that were already outside the practice frontier so they do not re-grant allowance. These bounds hold for older openings. With `freshIncumbent` a release takes what no later comparison can count (`freshPractice`, `src/kernel/reports.ts`).
 
 4. **Interrupted session recovery and attribution (`src/kernel/trace.ts`, `openSeats`, `cutSessions`, `cutCounts`, `ownersOf`, `ownedBy`)**
    - Unfinished sessions and solves are billed from their metered turn and compaction events rather than zero so crashes cannot bypass caps.

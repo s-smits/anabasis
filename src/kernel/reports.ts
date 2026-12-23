@@ -10,6 +10,7 @@ import {
   ranUnder,
   rejected,
   settingId,
+  verdictsOf,
   wrongPasses,
   wrongPassesIn,
 } from "./solves.ts";
@@ -27,14 +28,17 @@ import {
   numberOf,
   textOf,
 } from "../meta/json-shape.ts";
-import { countBy, hasText, pushTo } from "../meta/text.ts";
+import { countBy, hasText, mean, pushTo } from "../meta/text.ts";
 import {
   judgeIn,
   minUnanimousTasks,
+  objectiveCeiling,
   objectiveRuleIn,
+  objectiveScoreDelta,
   pairArms,
   type Paired,
   splitMirroredAA,
+  TIE_TOLERANCE,
   validityConsistency,
 } from "./compare.ts";
 import {
@@ -46,7 +50,7 @@ import {
   REFERENCE_KINDS,
 } from "./log.ts";
 import { releasedVersions, taskSets, taskStates } from "./task.ts";
-import { validScores } from "./verify.ts";
+import { objectiveOf, validScores } from "./verify.ts";
 
 export interface ComparisonReport {
   readonly session: string;
@@ -520,6 +524,72 @@ export function releaseOrder(
     v,
     failedSet.has(v) ? ": the reference harness failed it in the last comparison, and it is" : ":",
   ]);
+}
+
+function creditLost(events: readonly LogEvent[], { session, data }: ComparisonReport): Map<string, number> {
+  const rule = objectiveRuleIn(data);
+  const { bests } = poolOf(events);
+  const [rulings, verdicts] = [effectiveRulings(events), verdictsOf(events)];
+  const wrong = wrongPasses(asRecord(asRecord(data.settled)?.passes) ?? {});
+  const own = ranUnder(events).filter(
+    (solve) =>
+      solve.under.side === "test" &&
+      solve.start.comparison === session &&
+      solve.under.harness === data.old &&
+      passed(solve) !== null &&
+      !isExcludedRejection(events, solve, rulings),
+  );
+  const lostBy = (solve: (typeof own)[number]): number => {
+    if (passed(solve) !== true || wrong.has(solve.id)) return 1;
+    if (rule === undefined) return 0;
+    const ceiling = objectiveCeiling(rule, bests.get(solve.under.task));
+    return Math.max(0, objectiveScoreDelta(rule, ceiling, objectiveOf(verdicts.get(solve.id)?.checker)));
+  };
+  return new Map(
+    [...Map.groupBy(own, ({ under }) => under.task)].map(([task, list]) => {
+      const lost = mean(list.map(lostBy)) ?? 0;
+      return [task, lost < TIE_TOLERANCE ? 0 : lost];
+    }),
+  );
+}
+
+export function freshPractice(events: readonly LogEvent[], count: number, seed: string): string[] {
+  if (count === 0 || pendingDecision(events) !== null) return [];
+  const last = lastReports(events).at(-1);
+  const written = new Set(
+    eventsOf(events, "task.gate").flatMap(({ index, event }) =>
+      index > (last?.index ?? -1) ? [event.data.version] : [],
+    ),
+  );
+  const { frontier } = poolOf(events);
+  const chosen = frontier.filter((version) => written.has(version));
+  if (last === undefined || last.data.reading === "check-defects") return chosen;
+  const lost = creditLost(events, last);
+  const answered = eventsOf(events, "task.state").some(({ event }) =>
+    releasedVersions(event.data).some((version) => lost.has(version)),
+  );
+  if (answered) return chosen;
+  const families = familiesOf(events);
+  const familyOf = (version: string) => {
+    const family = families.get(version);
+    return hasText(family) ? canonicalFamily(family) : version;
+  };
+  const compared = publicDraw(
+    events,
+    frontier.filter((version) => !written.has(version)),
+    seed,
+  );
+  const ranked = [...Map.groupBy(compared, familyOf).values()]
+    .filter((members) => members.some((version) => lost.has(version)))
+    .map((members) => ({ members, lost: members.reduce((sum, v) => sum + (lost.get(v) ?? 0), 0) }))
+    .toSorted((one, other) => other.lost - one.lost);
+  let size = 0;
+  for (const family of ranked) {
+    if (size > 0 && (family.lost === 0 || size + family.members.length > count)) continue;
+    size += family.members.length;
+    chosen.push(...family.members);
+  }
+  return chosen;
 }
 
 export function familyConcentration(families: readonly (string | null | undefined)[], minPool = 6) {

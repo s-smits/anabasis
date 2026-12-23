@@ -579,7 +579,7 @@ export function exactPracticeSummary(
 const BIN_SMOKE_ERR_RE =
   /(?:ModuleNotFoundError|ImportError|SyntaxError|syntax error|Cannot find (?:module|package)|command not found|bad interpreter|No solution found|Failed to (?:fetch|download))/u;
 const [BIN_SMOKE_CAP, BIN_SMOKE_TIMEOUT] = [12, 5];
-const CANNOT_START: ReadonlySet<number> = new Set([126, 127]);
+const CANNOT_START: ReadonlySet<number | null> = new Set([126, 127]);
 
 async function checkBinSmoke(
   sandbox: CommandSandbox,
@@ -614,10 +614,10 @@ async function checkBinSmoke(
       });
       if (exitCode === 0) return null;
       const lines = output.split("\n").map((each) => each.trim());
-      const line = lines.find((each) => BIN_SMOKE_ERR_RE.test(each));
-      if (line !== undefined) return `${target.label}: ${line.slice(0, 140)}`;
-      if (exitCode === null || !CANNOT_START.has(exitCode)) return null;
-      return `${target.label}: ${(lines.findLast(Boolean) ?? `exit ${String(exitCode)}`).slice(0, 140)}`;
+      const line =
+        lines.find((each) => BIN_SMOKE_ERR_RE.test(each)) ??
+        (CANNOT_START.has(exitCode) ? (lines.findLast(Boolean) ?? `exit ${String(exitCode)}`) : null);
+      return line === null ? null : `${target.label}: ${line.slice(0, 140)}`;
     } catch (error) {
       const said = errorMessage(error).replace(/^timeout:(\d+)$/u, `timed out after $1s on ${target.arg}`);
       return `${target.label}: ${said.slice(0, 140)}`;

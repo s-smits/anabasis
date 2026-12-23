@@ -7,13 +7,14 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { asRecord, isString } from "../src/meta/json-shape.ts";
 import { hashJsonValue } from "../src/meta/digest.ts";
 import {
@@ -90,7 +91,7 @@ mkdir -p "$ANA_TOOLCHAIN_BUILD/bin" "$ANA_TOOLCHAIN_BUILD/pylib"
 cc -O2 "$ANA_TOOLCHAIN/src/hello.c" -o "$ANA_TOOLCHAIN_BUILD/bin/hello"
 cp "$ANA_TOOLCHAIN/src/mod.py" "$ANA_TOOLCHAIN_BUILD/pylib/mod.py"
 python3 -m venv --without-pip "$ANA_TOOLCHAIN_BUILD/.venv"
-echo "built-$$" > "$ANA_TOOLCHAIN_BUILD/stamp.txt"
+echo "built-$$-\${ANA_DEMO_ENV:-bare}" > "$ANA_TOOLCHAIN_BUILD/stamp.txt"
 `,
   );
   chmodSync(setup, 0o755);
@@ -114,10 +115,8 @@ describe("per-machine .toolchain/setup build cache", () => {
       const first = await materializeToolchain(toolTree, {
         repoRoot: REPO_ROOT,
         cacheRoot,
-        network: false,
         timeoutSeconds: 60,
       });
-      expect(first.cached).toBe(false);
       expect(first.buildDir).not.toBeNull();
       expect(first.outputDigest).not.toBeNull();
       expect(solverToolsIdentity(before.digest, first)).toBe(
@@ -138,20 +137,15 @@ describe("per-machine .toolchain/setup build cache", () => {
       expect(caps.programs).toContain("run-hello");
 
       const stampFirst = readFileSync(join(first.buildDir ?? "", "stamp.txt"), "utf8");
-      const second = await materializeToolchain(toolTree, { repoRoot: REPO_ROOT, cacheRoot, network: false });
-      expect(second.cached).toBe(true);
+      expect(stampFirst).toEndWith("-bare\n");
+      const second = await materializeToolchain(toolTree, { repoRoot: REPO_ROOT, cacheRoot });
       expect(second.buildDir).toBe(first.buildDir);
       expect(second.outputDigest).toBe(first.outputDigest);
-      expect(second.durationMs).toBe(0);
       expect(readFileSync(join(second.buildDir ?? "", "stamp.txt"), "utf8")).toBe(stampFirst);
 
       rmSync(join(first.buildDir ?? "", "pylib", "mod.py"));
-      const rebuilt = await materializeToolchain(toolTree, {
-        repoRoot: REPO_ROOT,
-        cacheRoot,
-        network: false,
-      });
-      expect(rebuilt.cached).toBe(false);
+      const rebuilt = await materializeToolchain(toolTree, { repoRoot: REPO_ROOT, cacheRoot });
+      expect(rebuilt.buildDir).not.toBe(first.buildDir);
       expect(existsSync(join(rebuilt.buildDir ?? "", "pylib", "mod.py"))).toBe(true);
       expect(rebuilt.outputDigest).toBeTruthy();
       const stampAfterRebuild = readFileSync(join(rebuilt.buildDir ?? "", "stamp.txt"), "utf8");
@@ -226,12 +220,12 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
       );
       chmodSync(setup, 0o755);
       const results = await Promise.all([
-        materializeToolchain(toolTree, { repoRoot: REPO_ROOT, cacheRoot, network: false }),
-        materializeToolchain(toolTree, { repoRoot: REPO_ROOT, cacheRoot, network: false }),
-        materializeToolchain(toolTree, { repoRoot: REPO_ROOT, cacheRoot, network: false }),
+        materializeToolchain(toolTree, { repoRoot: REPO_ROOT, cacheRoot }),
+        materializeToolchain(toolTree, { repoRoot: REPO_ROOT, cacheRoot }),
+        materializeToolchain(toolTree, { repoRoot: REPO_ROOT, cacheRoot }),
       ]);
-      expect(results.filter((r) => !r.cached)).toHaveLength(1);
-      expect(results.filter((r) => r.cached)).toHaveLength(2);
+      const builds = readdirSync(dirname(results[0]?.buildDir ?? "")).filter((name) => name.startsWith("b-"));
+      expect(builds).toHaveLength(1);
       expect(new Set(results.map((r) => r.buildDir)).size).toBe(1);
       expect(new Set(results.map((r) => r.outputDigest)).size).toBe(1);
 
@@ -247,16 +241,11 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
       );
       chmodSync(join(abortTree, "setup"), 0o755);
       const ac = new AbortController();
-      const firstRun = materializeToolchain(abortTree, { repoRoot: REPO_ROOT, cacheRoot, network: false });
-      const waiter = materializeToolchain(abortTree, {
-        repoRoot: REPO_ROOT,
-        cacheRoot,
-        network: false,
-        signal: ac.signal,
-      });
+      const firstRun = materializeToolchain(abortTree, { repoRoot: REPO_ROOT, cacheRoot });
+      const waiter = materializeToolchain(abortTree, { repoRoot: REPO_ROOT, cacheRoot, signal: ac.signal });
       setTimeout(() => ac.abort(), 30);
       await expect(waiter).rejects.toThrow("aborted");
-      expect((await firstRun).cached).toBe(false);
+      expect((await firstRun).buildDir).not.toBeNull();
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
@@ -271,8 +260,6 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
       expect(await materializeToolchain(missing, { repoRoot: REPO_ROOT, cacheRoot })).toEqual({
         buildDir: null,
         outputDigest: null,
-        cached: false,
-        durationMs: 0,
       });
 
       const badMode = join(work, "non-exec");
@@ -280,6 +267,9 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
       writeFileSync(join(badMode, "setup"), "#!/usr/bin/env bash\necho hi\n");
       expect(setupFault(badMode)).toContain("must be executable");
       expect(foreignTreeFiles(badMode, placeOf("linux-x64"))[0]?.why).toContain("executable");
+      await expect(materializeToolchain(badMode, { repoRoot: REPO_ROOT, cacheRoot })).rejects.toThrow(
+        "must be executable",
+      );
 
       const symSetup = join(work, "sym-setup");
       mkdirSync(symSetup, { recursive: true });
@@ -305,18 +295,27 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
         '#!/usr/bin/env bash\nln -s /etc/hosts "$ANA_TOOLCHAIN_BUILD/leak"\n',
       );
       chmodSync(join(escapeTree, "setup"), 0o755);
-      await expect(
-        materializeToolchain(escapeTree, { repoRoot: REPO_ROOT, cacheRoot, network: false }),
-      ).rejects.toThrow("escaping build cache");
+      await expect(materializeToolchain(escapeTree, { repoRoot: REPO_ROOT, cacheRoot })).rejects.toThrow(
+        "escaping build cache",
+      );
 
       const mutateTree = join(work, "mutate-tree");
       mkdirSync(mutateTree, { recursive: true });
       writeFileSync(join(mutateTree, "setup"), '#!/usr/bin/env bash\ntouch "$ANA_TOOLCHAIN/pwned"\n');
       chmodSync(join(mutateTree, "setup"), 0o755);
-      await expect(
-        materializeToolchain(mutateTree, { repoRoot: REPO_ROOT, cacheRoot, network: false }),
-      ).rejects.toThrow("toolchain setup failed");
+      await expect(materializeToolchain(mutateTree, { repoRoot: REPO_ROOT, cacheRoot })).rejects.toThrow(
+        "toolchain setup failed",
+      );
       expect(existsSync(join(mutateTree, "pwned"))).toBe(false);
+
+      const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("open") });
+      const askTree = join(work, "ask-tree");
+      mkdirSync(askTree);
+      const ask = `exec 3<>/dev/tcp/127.0.0.1/${String(server.port)}\necho asked > "$ANA_TOOLCHAIN_BUILD/net"`;
+      writeFileSync(join(askTree, "setup"), `#!/usr/bin/env bash\nset -e\n${ask}\n`, { mode: 0o755 });
+      const asked = await materializeToolchain(askTree, { repoRoot: REPO_ROOT, cacheRoot });
+      await server.stop(true);
+      expect(readFileSync(join(asked.buildDir ?? "", "net"), "utf8")).toBe("asked\n");
 
       const secretDir = join(work, "secret");
       mkdirSync(secretDir, { recursive: true });
@@ -329,12 +328,7 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
       );
       chmodSync(join(stealTree, "setup"), 0o755);
       await expect(
-        materializeToolchain(stealTree, {
-          repoRoot: REPO_ROOT,
-          otherTrees: [secretDir],
-          cacheRoot,
-          network: false,
-        }),
+        materializeToolchain(stealTree, { repoRoot: REPO_ROOT, otherTrees: [secretDir], cacheRoot }),
       ).rejects.toThrow("toolchain setup failed");
     } finally {
       rmSync(work, { recursive: true, force: true });
@@ -652,7 +646,6 @@ ln -s /bin/sh "$ANA_TOOLCHAIN_BUILD/bin/sh-link"
       const firstDir = first.buildDir ?? "";
       writeFileSync(join(firstDir, "gen.txt"), "corrupted\n");
       const repaired = await materializeToolchain(repairTool, { repoRoot: REPO_ROOT, cacheRoot });
-      expect(repaired.cached).toBe(false);
       expect(repaired.buildDir).not.toBe(firstDir);
       expect(existsSync(join(firstDir, "gen.txt"))).toBe(true);
 
@@ -667,7 +660,6 @@ ln -s /bin/sh "$ANA_TOOLCHAIN_BUILD/bin/sh-link"
       };
       writeFileSync(markerPath, `${JSON.stringify(nextMarker, null, 2)}\n`);
       const warmAfterBrokenLink = await materializeToolchain(repairTool, { repoRoot: REPO_ROOT, cacheRoot });
-      expect(warmAfterBrokenLink.cached).toBe(false);
       expect(warmAfterBrokenLink.buildDir).not.toBe(repaired.buildDir);
 
       const probeDirs = solveDirs(`setup-probe-${String(process.pid)}`);

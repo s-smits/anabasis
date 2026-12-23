@@ -47,6 +47,6 @@ src/kernel/log.ts	false -> true	const { events, offset } = collect([0, 0], false
 src/tools/answer.ts	1 -> 2	const raw = await readStart(env, ANSWER_FILE, ANSWER_MAX_BYTES + 1, undefined, context);	equivalent	One byte over the limit is refused, and so are two.
 src/kernel/log.ts	< -> <=	return n < want;	equivalent	The wanted line is found, so reading on changes nothing but the time it takes.
 src/kernel/compare.ts	>= -> >	if (sumOf(plusTotalChances(sizes, mid / 100).subarray(threshold)) >= DETECTION_CHANCE) hi = mid;	equivalent	No chance on this grid equals the wanted one to its last bit.
-src/audit/judge.ts	0 -> 1	const [PAIRED, HOLISTIC, FIXED_MTIME] = ["referee.pair", "holistic", new Date(0)] as const;	unit-only	Any one time will do, as long as every staged file has the same.
 src/audit/judge.ts	32 -> 64	return room < 32 ? "" : book.heading + book.sheets.map(clip).join("\n\n");	unit-only	How little room is worth a heading is a choice.
 src/audit/judge.ts	< -> <=	return room < 32 ? "" : book.heading + book.sheets.map(clip).join("\n\n");	unit-only	How little room is worth a heading is a choice.
+src/harness/setup.ts	delete if	if (warm !== null) return warm;	equivalent	The same marker is read again under the lock, only later.

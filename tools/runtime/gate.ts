@@ -467,7 +467,7 @@ export async function proveCommits(
       stderr: fd,
     });
     const end = (): void => killProcessGroup(child, "SIGTERM");
-    stop?.addEventListener("abort", end, { once: true });
+    stop?.addEventListener("abort", end);
     const code = await child.exited;
     stop?.removeEventListener("abort", end);
     clearInterval(pulsing);

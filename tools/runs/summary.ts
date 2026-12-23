@@ -333,11 +333,3 @@ export function triggerOf(row: Progress): string | null {
     return `closed${row.ending === null ? "" : ` (${row.ending})`}`;
   return null;
 }
-
-export const clockTurns = (row: Pick<Progress, "hours">, now: number): string =>
-  new Date(Math.ceil((now + (TRIGGER_AT.hours - row.hours) * HOUR_MS) / 1000) * 1000)
-    .toISOString()
-    .replace(".000Z", "Z");
-
-export const openingCommand = (run: { readonly name: string; readonly live: boolean }, on = ""): string =>
-  run.live ? `bun run runs ${on}pause ${run.name} --after reported --yes` : `bun ${DRIVER} open ${run.name}`;

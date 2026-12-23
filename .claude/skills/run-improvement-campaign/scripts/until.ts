@@ -6,7 +6,7 @@ import { type EventKind, eventsOf, isKind, type LogEvent } from "#src/kernel/log
 import { effectiveEndedOf } from "#src/kernel/reports.ts";
 import { HOUR_MS } from "#src/meta/text.ts";
 import { logEvents } from "#tools/runs/registry.ts";
-import { PROMOTED, REPORTED, TRIGGER_AT } from "#tools/runs/summary.ts";
+import { PROMOTED, REPORTED } from "#tools/runs/summary.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 
 type BoundSpec = { readonly kind: EventKind; readonly target: number | "next" };
@@ -53,9 +53,9 @@ function untilLine(name: string, events: readonly LogEvent[], wait: Wait, now: n
   const raw = since === null ? "no opening in the log" : `${since.toFixed(1)} raw hours since it opened`;
   const at = `${new Date(now).toISOString().slice(0, 16)}Z`;
   const decision = ablationPaused
-    ? " Run rests on --ablation: open WRI2P2 (and queue `runs bench` on jobstat if promoted)."
-    : bound?.kind === PROMOTED
-      ? ` Backtrack predictions-${name}.md against the log and decide pause (--after reported) vs continue (up to ${String(TRIGGER_AT.ceilingPromotions)}).`
+    ? " The run rests on --ablation: read its comparisons and settle its forecasts."
+    : bound?.kind === PROMOTED || bound?.kind === REPORTED
+      ? " Read the comparison and settle the forecasts it can settle, then continue or pause."
       : "";
   return `UNTIL (automated, not operator input) at ${at}: ${name} reached ${why}${counted}${summary}; ${raw}.${decision}${say === null ? "" : ` ${say}`}`;
 }

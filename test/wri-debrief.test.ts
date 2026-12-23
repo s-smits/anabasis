@@ -20,7 +20,7 @@ import { runCaptured, runSync } from "../src/meta/subprocess.ts";
 import { containing } from "./helpers/matchers.ts";
 import { derivedOf, folderOf } from "../tools/wri/derive.ts";
 import { debriefsSummaryOf, parseDebriefRoles, planDebriefs } from "../tools/wri/debrief.ts";
-import { checkedStepsOf } from "../tools/wri/findings.ts";
+import { recordWith } from "../tools/wri/findings.ts";
 
 const root = mkdtempSync(join(tmpdir(), "wri-debrief-"));
 const investigated: string[] = [];
@@ -516,7 +516,16 @@ describe("WRI agent self-debrief", () => {
       ),
     ).toEqual([1, 1, 0]);
     expect(step("climb", "--log", log)).toMatchObject({ code: 0, said: containing("walk") });
-    const steps = checkedStepsOf(["walk"]);
+    const steps: (readonly string[])[] = [];
+    recordWith(
+      "",
+      ["walk"],
+      () => "noon",
+      (words) => {
+        steps.push(words);
+        return { exitCode: 0, text: "" };
+      },
+    );
     const last = steps.find((words) => words.includes("--totals")) ?? [];
     const done = steps.filter((words) => words !== last);
     const record = join(out, "record.md");

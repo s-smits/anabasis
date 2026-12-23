@@ -63,7 +63,6 @@ import {
   ENDED,
   EVENT_FORMATTERS,
   minutes,
-  openingCommand,
   progressOf,
   PROMOTED,
   promotionsOf,
@@ -172,7 +171,12 @@ function stage(log: readonly LogEvent[], stand: Standing, state: RunState, open:
   return report !== undefined ? `reported ${word(report.data.reading)}` : running > 0 ? "solving" : "working";
 }
 
-function armedPauseLabel(log: readonly LogEvent[], begun: number, open: boolean, now: number): string | null {
+export function armedPauseLabel(
+  log: readonly LogEvent[],
+  begun: number,
+  open: boolean,
+  now: number,
+): string | null {
   if (isAblationPaused(log)) return "ablation paused";
   if (!open) return null;
   const windowMs = pauseDrainWindowMs(log);
@@ -356,7 +360,6 @@ function folded(
 }
 
 function dueNotice(
-  name: string,
   live: boolean,
   log: readonly LogEvent[],
   before: Seen | undefined,
@@ -377,10 +380,7 @@ function dueNotice(
     live && progress.promotions > 0 && progress.promotions < TRIGGER_AT.ceilingPromotions
       ? "decision point"
       : "investigation due";
-  return {
-    dueKey,
-    line: `⚠ ${label}, ${due}: ${live ? `bun ${DRIVER} due` : openingCommand({ name, live })}`,
-  };
+  return { dueKey, line: `⚠ ${label}, ${due}: bun ${DRIVER} due` };
 }
 
 function eventLines(
@@ -440,7 +440,7 @@ export function pulse(
       : []),
   ];
   const read = isCampaign(run) && run.seed !== true;
-  const due = read ? dueNotice(run.name, open || life.kept, log, before, now) : null;
+  const due = read ? dueNotice(open || life.kept, log, before, now) : null;
   if (due?.line != null) lines.push(due.line);
   const waits = read && open && before?.heldOff !== true && eventsOf(log, BEGAN).length === 0;
   const delay = waits ? firstComparisonDelay(log) : null;

@@ -30,19 +30,15 @@ import { taskSets } from "../src/kernel/task.ts";
 import { aimRows, nearnessRows, practiceRows } from "../tools/wri/tasks.ts";
 import {
   catalogueText,
-  cycleViewOf,
-  droppedOf,
   findingsLedger,
   type Lane,
   lanesOf,
-  ledgerOf,
   ownersOf,
   recordWith,
   REFERENCES,
   rowsOf,
   section,
   standingLines,
-  stillMissingOf,
   vettingFaults,
 } from "../tools/wri/findings.ts";
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "../tools/wri/components.ts";
@@ -2932,21 +2928,6 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       expect(rec.failed).toEqual([]);
       expect(rec.text).toContain("# The record across runs");
       expect(standingLines("| key | finding |\n| --- | --- |\n| k1 | real gap |\n")).toBe("- `k1`: real gap");
-      writeFileSync(join(work, "still-missing.md"), "## Intentionally opposed\n- P2\n");
-      expect(ledgerOf(work, work, "still-missing.md")).toBe(join(work, "still-missing.md"));
-      const runLedger = {
-        name: "demo-fresh",
-        predictions: "| id | claim |\n| --- | --- |\n| P1 | wins |\n| P2 | holds |\n",
-        outcomes: "| id | outcome |\n| --- | --- |\n| P1 | refuted |\n| P2 | confirmed |\n",
-        plan: "## Not done\n- item\n\n## Intentionally opposed\n- P3\n",
-        older: "",
-        events: 10,
-        awaited: true,
-        stale: false,
-      };
-      expect(cycleViewOf([runLedger]).join("\n")).toContain("P1");
-      expect(droppedOf([runLedger], []).join("\n")).toContain("P1 (refuted)");
-      expect(stillMissingOf(runLedger).join("\n")).toContain("P1: refuted");
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

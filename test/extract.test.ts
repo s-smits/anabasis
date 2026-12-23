@@ -9,6 +9,7 @@ import {
   deliverableAnomalies,
   EXTRACT,
   extract,
+  fairCapLengths,
   formatDeliveredFiles,
   headOf,
 } from "../src/kernel/extract.ts";
@@ -51,6 +52,18 @@ const sqliteBytes = (setup: (db: Database) => void): string => {
 };
 
 describe("the offline file extractor", () => {
+  it("shares a budget so that small files are whole and the rest are cut alike", () => {
+    for (const [sizes, budget, cap] of [
+      [[], 7, 7],
+      [[2, 3], 9, 9],
+      [[2, 8], 5, 3],
+      [[8, 1, 8], 9, 4],
+      [[8, 8], 9, 4],
+      [[5], -3, 0],
+    ] as const)
+      expect(fairCapLengths(sizes, budget)).toBe(cap);
+  });
+
   it("classifies uncached and error formula cells while accepting evaluated table, column-range, and constant formulas cleanly", () => {
     const cases: [string, string[]][] = [
       [cell("A1", "<f>SUM(B1:B3)</f><v>6</v>"), []],
@@ -174,6 +187,7 @@ describe("the offline file extractor", () => {
     ].join("\n");
     const okFile: AnswerFile = { path: "ok.pdf", base64: Buffer.from(validPdf).toString("base64") };
     const okPdf = extract(okFile);
+    expect(extract(okFile)).toBe(okPdf);
     if (okPdf.hostFault === undefined) {
       expect([okPdf.kind, okPdf.fault, okPdf.text.trim()]).toEqual(["pdf", null, "Hello PDF"]);
       expect(extract(okFile, { ...EXTRACT, maxChars: okPdf.text.length }).text).toBe(okPdf.text);
@@ -240,6 +254,13 @@ describe("the offline file extractor", () => {
     expect(corrupt.kind).toBe("binary");
     expect(corrupt.fault).toContain("could not read broken.xlsx");
     expect(corrupt.fault).not.toContain("\n");
+    for (const [opening, kind] of [
+      ["PK\u0005\u0006", "binary"],
+      ["PK\u0007\u0008", "binary"],
+      ["PK\u0004\u0003", "text"],
+      ["PQ\u0003\u0004", "text"],
+    ] as const)
+      expect(extract(plain("opening.xlsx", `${opening}rest`)).kind).toBe(kind);
   });
 
   it("reads SQLite databases safely in memory across WAL headers, BLOBs, invalid UTF-8, and generated-column bombs", () => {
@@ -360,6 +381,19 @@ describe("the offline file extractor", () => {
     expect(answerImages(nbFile).map(({ path }) => path)).toEqual(["diag.ipynb#cell-0-out-0.png"]);
     for (const text of ["{not json", "{}", '{"cells":{}}']) {
       expect(answerImages(plain("odd.ipynb", text))).toEqual([]);
+    }
+    for (const [data, images] of [
+      ["QQ==", 1],
+      ["QUI=", 1],
+      ["QUJD", 1],
+      ["QUJDQQ==", 1],
+      ["", 0],
+      ["QUJ", 0],
+      ["Q===", 0],
+      ["QU D%", 0],
+    ] as const) {
+      const cells = [{ outputs: [{ data: { "image/png": data } }] }];
+      expect(answerImages(plain("one.ipynb", JSON.stringify({ cells })))).toHaveLength(images);
     }
     expect(answerImages({ path: "empty.png", base64: "" })).toEqual([]);
     expect(answerImages({ path: "pic.png", base64: "AAAA" }).map(({ path }) => path)).toEqual(["pic.png"]);

@@ -20,7 +20,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import type { Kept } from "../tools/campaign/campaign.ts";
-import { waitOut } from "../src/solver/run.ts";
+import { waiting, waitOut } from "../src/solver/run.ts";
 import { gated, HOST, type Host, waitCrashed, waitPaused } from "../tools/campaign/campaign-terms.ts";
 import type { Campaign, Seats } from "../tools/campaign/round.ts";
 import { seat as examinerSeat, EXAMPLE, sweep } from "./helpers/examiner-seat.ts";
@@ -509,9 +509,14 @@ describe("the provider's named reset", () => {
     expect(await waitOut(logIn("stopped"), weekly, stopping, NOW, { kill: kill.signal })).toBe(false);
     const owners = [{ referee: "r1" }, { exam: "e1" }];
     for (const owner of owners) expect(await waitOut(log, weekly, host.sleep, NOW, owner)).toBe(true);
-    expect(await waitOut(log, "limit reached|1791811800", host.sleep, new Date("2026-10-12T14:00:00Z"))).toBe(
-      false,
-    );
+    for (const [at, waited] of [
+      ["2026-10-12T13:31:00.000Z", false],
+      ["2026-10-12T13:30:59.000Z", true],
+    ] as const) {
+      const passed = await waitOut(logIn(at), "limit reached|1791811800", async () => {}, new Date(at));
+      expect(passed).toBe(waited);
+    }
+    await waiting(60_000, AbortSignal.abort());
     expect(await waitOut(log, new Error("exited 1"), host.sleep, NOW)).toBe(false);
     expect(await waitOut(log, null, host.sleep, NOW)).toBe(false);
     const minutes = 101 * 60_000 + 60_000;
@@ -533,6 +538,10 @@ describe("the provider's named reset", () => {
     }
     expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(false);
     expect(bareHost.slept).toEqual([5, 10, 20].map((each) => each * 60_000));
+    expect(waits(bareLog)[0]?.data).toMatchObject({
+      until: new Date(NOW.getTime() + 5 * 60_000).toISOString(),
+      estimated: true,
+    });
     const between: [EventKind, LogEvent["data"], number][] = [
       ["comparison.reported", { session: "g-1", reading: "not-scored" }, 5],
       ["campaign.ended", { ending: "environment", why: "limit" }, 5],

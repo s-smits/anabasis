@@ -4,8 +4,7 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { keyIfDefined } from "../meta/json-shape.ts";
 import { homedir } from "../meta/os.ts";
 import { basename, dirname, isAbsolute, join, resolve } from "../meta/path.ts";
-import { runtimeProcess } from "../meta/process.ts";
-import { activeDeveloperBinDirs } from "../meta/subprocess.ts";
+import { activeDeveloperBinDirs, decodeOutput, runSync } from "../meta/subprocess.ts";
 
 const darwinAnswers = new Map<string, string | undefined>();
 
@@ -41,11 +40,10 @@ export const toolchainBins = (root: string): string[] =>
   basename(root) === "bin" ? [root] : [join(root, "bin"), join(root, "shims")];
 
 function darwinAnswer(...command: string[]): string | undefined {
-  if (runtimeProcess.platform !== "darwin") return undefined;
   const asked = command.join(" ");
   if (!darwinAnswers.has(asked)) {
-    const probe = Bun.spawnSync(command, { stdout: "pipe", stderr: "ignore" });
-    const found = probe.exitCode === 0 ? probe.stdout.toString().trim() : "";
+    const probe = runSync(command);
+    const found = probe.exitCode === 0 ? decodeOutput(probe.stdout).trim() : "";
     darwinAnswers.set(asked, found === "" ? undefined : found);
   }
   return darwinAnswers.get(asked);
@@ -99,7 +97,7 @@ export function hostToolchainEnv(): { RUSTUP_HOME?: string; SDKROOT?: string } {
   const rustup = join(homedir(), ".rustup");
   return {
     ...keyIfDefined("SDKROOT", darwinAnswer("/usr/bin/xcrun", "--show-sdk-path")),
-    ...keyIfDefined("RUSTUP_HOME", present(rustup) ? rustup : undefined),
+    ...keyIfDefined("RUSTUP_HOME", [rustup].find(present)),
   };
 }
 

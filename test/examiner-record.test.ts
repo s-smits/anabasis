@@ -152,6 +152,7 @@ describe("the tasks a writing session hears", () => {
       aside: ["aside"],
       differences: [300, 600, 0, 0],
     });
+    log.add("comparison.reported", { session: "l-1", ladder: true, old: "h1", fresh: "h2", versions: [] });
     log.add(TASK_STATE, { version: "v-practice", state: "released" });
     log.add(TASK_STATE, { version: "v-faulted", state: "disputed" });
     log.add(TASK_STATE, { version: "v-refused", state: "refused" });
@@ -169,6 +170,7 @@ describe("the tasks a writing session hears", () => {
       "earlier harnesses",
       "practice",
     ];
+    expect(told.latestComparison).toContain("Latest comparison (b-1)");
     expect(told.groups.map(({ heading }) => order.findIndex((word) => heading.includes(word)))).toEqual([
       0, 1, 2, 3, 4, 5, 6, 7,
     ]);

@@ -218,7 +218,7 @@ function keptTree(bench: Freezing): string | null {
     const setupIssue = setupFault(dir);
     if (setupIssue !== null) throw new Error(`${HOME_TOOL_TREE}/${setupIssue}`);
   } catch (error) {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true });
     throw error;
   }
   bench.tree = { stamp, dir };
@@ -231,33 +231,37 @@ export function stagedState(source: string, states: string, tree: string | null,
   try {
     const own = resolve(source, TOOL_TREE_DIR);
     cpSync(source, dir, { recursive: true, verbatimSymlinks: true, filter: (each) => resolve(each) !== own });
-    if (!lstatSync(dir).isDirectory()) throw new Error("harness/ is not a directory");
     if (tree !== null) symlinkSync(join("..", basename(tree)), join(dir, TOOL_TREE_DIR));
     return dir;
   } catch (error) {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true });
     throw error;
   }
 }
 
-async function frozen<T>(bench: Freezing, use: (kept: HarnessSnapshot) => T | Promise<T>): Promise<T> {
+async function openedCopy(bench: Freezing): Promise<HarnessSnapshot> {
   const { states } = bench.request;
   mkdirSync(states, { recursive: true });
   let dir: string | null = null;
-  let opened = false;
   try {
     dir = stagedState(join(bench.home, "harness"), states, keptTree(bench), "freezing-");
     refuseNamingHome(dir, bench.home, "harness");
     const harness = await openHarness(dir);
     selectedCodingTools(harness.presets);
-    opened = true;
-    return await use({ dir, harness });
+    return { dir, harness };
   } catch (error) {
-    if (opened) throw error;
+    if (dir !== null) rmSync(dir, { recursive: true });
     const why = errorMessage(error).replaceAll(dir ?? realpathSync(states), "harness");
     throw new Error(`the harness does not open: ${why}`, { cause: error });
+  }
+}
+
+async function frozen<T>(bench: Freezing, use: (kept: HarnessSnapshot) => T | Promise<T>): Promise<T> {
+  const kept = await openedCopy(bench);
+  try {
+    return await use(kept);
   } finally {
-    if (dir !== null) rmSync(dir, { recursive: true, force: true });
+    rmSync(kept.dir, { recursive: true, force: true });
   }
 }
 

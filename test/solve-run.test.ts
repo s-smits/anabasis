@@ -44,6 +44,7 @@ import {
 import { tool as seatTool, text as toolText } from "../src/tools/answer.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
 import { openHarness } from "../src/harness/programs.ts";
+import { practised } from "../src/builder/session.ts";
 import { materializeToolchain } from "../src/harness/setup.ts";
 import { writeStarter } from "../src/harness/starter.ts";
 
@@ -656,6 +657,11 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
     const seconds = Number(finished()[0]?.data.seconds);
     expect(seconds).toBeGreaterThan(0);
     expect(seconds).toBeLessThanOrEqual((checking - start) / 1000);
+  });
+
+  it("is refused as practice under a condition that names another harness, or none", async () => {
+    const { request } = setup(answer.slice(-2));
+    await expect(practised(request)).rejects.toThrow("under a condition that names none");
   });
 
   it("accepts a complete answer on the last turn when the optional hook times out", async () => {

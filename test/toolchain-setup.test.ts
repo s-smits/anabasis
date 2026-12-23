@@ -135,6 +135,7 @@ describe("per-machine .toolchain/setup build cache", () => {
       );
       expect(caps.programs).toContain("hello");
       expect(caps.programs).toContain("run-hello");
+      expect(caps.hasBuild).toBe(true);
 
       const stampFirst = readFileSync(join(first.buildDir ?? "", "stamp.txt"), "utf8");
       expect(stampFirst).toEndWith("-bare\n");

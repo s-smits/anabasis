@@ -113,6 +113,7 @@ describe.concurrent("Claude transcript forks and saves", () => {
   it("adds one turn's use to another's, and a long cache write only where one was told", () => {
     const into = { ...usageOf(1, 2, 3, 4) };
     addUsage(into, { ...usageOf(10, 20, 30, 40), cacheWrite1h: 5 });
+    addUsage(into, usageOf());
     expect<object>(into).toEqual({ ...usageOf(11, 22, 33, 44), cacheWrite1h: 5 });
   });
 

@@ -462,13 +462,11 @@ function sessionHooks(
             tools.reset();
             recordTurn(message);
             spec.onTurn?.(message);
-            if (message.stopReason === "error" && over()) await fence(context, halt);
           }),
         afterTools: async (_assistant, _results, _api, context) => {
           await guarded(context, async () => {
             const wake = await spec.afterTools?.();
             if (wake != null && !shutdown.aborted) await steer()?.(wake);
-            if (over()) await fence(context, halt);
           });
         },
         onYield: async (_message, _api, context) =>

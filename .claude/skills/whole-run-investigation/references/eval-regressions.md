@@ -18,7 +18,7 @@ bun run wri regressions --log <run-or-log> [--min-promo N] [--bench <name>] [--a
 ```
 
 1. **Check domain and `minPromo`:** confirm promotion count, matched benchmark store, paired arm (`builtSolver` vs `bareSolver`), and any local `/.wri/domains/<domain>/` lanes.
-2. **Identify missing pairs.** If `promotions >= minPromo` and `check` / `regressions` exits `1` (`ablation-needed`), record the owed `bun run runs bench <run>` command for the operator ([outside.md](../../run-improvement-campaign/references/outside.md)). The primary records the outstanding read in `outside-reads.md`. Lanes can continue. For eligible jobstat campaigns, hold final synthesis until the pair is scored or the primary records an explicit skip or fault.
+2. **Identify missing pairs.** If `promotions >= minPromo` and `check` / `regressions` exits `1` (`ablation-needed`), record the owed `bun run runs bench <run>` command for the operator ([outside.md](../../run-improvement-campaign/references/outside.md)). The primary records the outstanding read in the run's forecast file. Lanes can continue. For eligible jobstat campaigns, hold final synthesis until the pair is scored or the primary records an explicit skip or fault.
 3. **Run the deterministic join (`wri regressions`):** inspect:
    - Internal starter confirmation (`overall` and `written-after`) beside external paired delta (`built - baseline`, W-L-T, spend, `CUT` counts).
    - Per-task regressions sorted worst-first with missed rubric indices, weights, and criteria counts (`R<n>(w<W>,<passed>/<total>)`).

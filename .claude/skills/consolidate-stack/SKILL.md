@@ -36,7 +36,7 @@ Mark each PR `keep` | `simplify` | `merge` | `rewrite` | `drop`; report before/a
 ## 4. Order dependencies & trial on a detached worktree
 
 Target 5–10 groups (`I0`/`I1` -> `I2` -> `I3`), enforcing four hard ordering edges:
-- **1–2 disjoint compartment overhauls per ablation:** keep unexercised compartment overhauls as separate stacked PRs on disjoint prod files (`run-improvement-campaign` §5).
+- **1–2 disjoint compartment overhauls per ablation:** keep unexercised compartment overhauls as separate stacked PRs on disjoint prod files.
 - **Gates above judged sites:** violation fixes beneath the lint rule promoting them.
 - **Ledger rows (`not-slop.tsv`) above their rule:** rebuild via `formatLedger` or `bun run not-slop -- prune` (`.gitattributes` `merge=union` silently creates stale rows).
 - **Exports with first external reader:** `simplify -- --gate` (`tree/no-unused-export`) fails intermediate commits exporting symbols before an external caller exists.
@@ -62,4 +62,4 @@ Target 5–10 groups (`I0`/`I1` -> `I2` -> `I3`), enforcing four hard ordering e
 | Branching, pushing, restacking, or landing the consolidated stack | [stack-pr](../stack-pr/SKILL.md) (`republish.ts`, `land --sanitize`, release notes) |
 | Applying `H1`–`H11` cuts and complexity measurements inside Mode B groups | [simplify](../simplify/SKILL.md) (`stack-complexity.py`, `not-slop`) |
 | Rewriting a high-churn or multi-patch compartment cleanly from scratch | [commit-r](../commit-r/SKILL.md) → [test-code-alignment](../test-code-alignment/SKILL.md) (step 5) |
-| Keeping open stacks `<= 12` PRs with `1–2` disjoint overhauls per ablation | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) |
+| Choosing which changes the next run should measure | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) |

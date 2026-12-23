@@ -330,6 +330,8 @@ function stagePairCase(
   symlinkSync("../staged/case", join(homeDir, "case"));
 }
 
+type Meter = Awaited<ReturnType<typeof runAuditSession>>;
+
 async function voted(
   reader: AuditorConfig,
   given: PairCase & {
@@ -341,71 +343,66 @@ async function voted(
   },
   focus: string,
   pair: readonly [PairAnswer, PairAnswer],
+  meters: Meter[],
 ) {
   const [a, b] = pair;
   const kept: ("A" | "B" | "neither")[] = [];
   const fenced = (answer: string) => `${given.fence}\n${answer}\n${given.fence}`;
-  let completed: Awaited<ReturnType<typeof runAuditSession>> | null = null;
-  try {
-    const meter = await inRoleWorkspace(
-      {
-        id: `judge-${crypto.randomUUID()}`,
-        sandbox:
-          given.sandbox === undefined
-            ? undefined
-            : {
-                repoRoot: given.sandbox.repoRoot,
-                ...keyIfDefined("otherTrees", given.sandbox.otherTrees),
-                ...keyIfDefined("packRoots", given.sandbox.packRoots),
-                network: false,
-              },
-        who: "a Pairwise Judge",
-        limits: { shellDefaultSeconds: 30, shellMaxSeconds: 90 },
-        directTools: ["read", "bash"],
-        sandboxTools: ["read", "bash"],
-        stage: ({ staged, home }) => stagePairCase(staged, home, given, pair),
-      },
-      async (ws) => {
-        completed = await runAuditSession({
-          id: given.id,
-          cacheSessionId: given.cacheSessionId,
-          reader,
-          cwd: ws.cwd,
-          ...keyIfDefined("home", ws.home),
-          env: ws.env,
-          system: PAIR_SYSTEM,
-          opening: [
-            ...given.lines,
-            `Answer A:\n${fenced(a.textFor("A"))}`,
-            `Answer B:\n${fenced(b.textFor("B"))}`,
-            `Criteria to judge:\n- ${HOLISTIC}: ${focus}`,
-          ].join("\n\n"),
-          tools: () => [
-            ...ws.tools,
-            tool({
-              name: "record_vote",
-              description: "Provide both `holistic_reason` (evidence) and `holistic` (A, B or neither).",
-              parameters: VOTE_PARAMETERS,
-              execute: async (args) => {
-                kept.push(args.holistic);
-                return text("Recorded.");
-              },
-            }),
-          ],
-          log: given.log,
-          over: () => kept.length > 0,
-          most: given.most,
-          defaultSeconds: SECONDS,
-          next: "Nothing is recorded until you call record_vote.",
-        });
-        return completed;
-      },
-    );
-    return { choice: kept.at(-1) ?? null, meter, cleanupError: null };
-  } catch (error) {
-    if (completed !== null) return { choice: null, meter: completed, cleanupError: errorMessage(error) };
-    throw error;
-  }
+  await inRoleWorkspace(
+    {
+      id: `judge-${crypto.randomUUID()}`,
+      sandbox:
+        given.sandbox === undefined
+          ? undefined
+          : {
+              repoRoot: given.sandbox.repoRoot,
+              ...keyIfDefined("otherTrees", given.sandbox.otherTrees),
+              ...keyIfDefined("packRoots", given.sandbox.packRoots),
+              network: false,
+            },
+      who: "a Pairwise Judge",
+      limits: { shellDefaultSeconds: 30, shellMaxSeconds: 90 },
+      directTools: ["read", "bash"],
+      sandboxTools: ["read", "bash"],
+      stage: ({ staged, home }) => stagePairCase(staged, home, given, pair),
+    },
+    async (ws) => {
+      const meter = await runAuditSession({
+        id: given.id,
+        cacheSessionId: given.cacheSessionId,
+        reader,
+        cwd: ws.cwd,
+        ...keyIfDefined("home", ws.home),
+        env: ws.env,
+        system: PAIR_SYSTEM,
+        opening: [
+          ...given.lines,
+          `Answer A:\n${fenced(a.textFor("A"))}`,
+          `Answer B:\n${fenced(b.textFor("B"))}`,
+          `Criteria to judge:\n- ${HOLISTIC}: ${focus}`,
+        ].join("\n\n"),
+        tools: () => [
+          ...ws.tools,
+          tool({
+            name: "record_vote",
+            description: "Provide both `holistic_reason` (evidence) and `holistic` (A, B or neither).",
+            parameters: VOTE_PARAMETERS,
+            execute: async (args) => {
+              kept.push(args.holistic);
+              return text("Recorded.");
+            },
+          }),
+        ],
+        log: given.log,
+        over: () => kept.length > 0,
+        most: given.most,
+        defaultSeconds: SECONDS,
+        next: "Nothing is recorded until you call record_vote.",
+      });
+      meters.push(meter);
+    },
+  );
+  return kept.at(-1);
 }
 
 export async function judgePair(reader: AuditorConfig, given: PairCase): Promise<void> {
@@ -420,10 +417,7 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
     `=== ${crypto.randomUUID()} ===`,
   ];
   const readers: string[] = [];
-  const passes: {
-    readonly sign: number | null;
-    readonly meter: Awaited<ReturnType<typeof runAuditSession>>;
-  }[] = [];
+  const [meters, signs]: [Meter[], number[]] = [[], []];
   let thrown: string | null = null;
   const most = Math.min(MAX_TURNS, Math.max(MIN_TURNS, TURNS + first.imageCount + second.imageCount));
   for (const [aIsFirst, voteId] of [
@@ -433,16 +427,16 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
     if (reader.kill?.aborted === true) break;
     readers.push(voteId);
     try {
-      const { choice, meter, cleanupError } = await voted(
+      const choice = await voted(
         reader,
         { ...given, id: voteId, cacheSessionId: id, lines, fence, most },
         focus,
         aIsFirst ? [first, second] : [second, first],
+        meters,
       );
-      const sign = choice === null ? null : VOTE[choice] * (aIsFirst ? 1 : -1);
-      passes.push({ sign, meter });
-      thrown = cleanupError;
-      if (sign === null || (passes.length === 1 && sign === 0)) break;
+      if (choice === undefined) break;
+      signs.push(VOTE[choice] * (aIsFirst ? 1 : -1));
+      if (signs[0] === 0) break;
     } catch (error) {
       thrown = errorMessage(error);
       break;
@@ -464,9 +458,8 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
     effort: reader.effort,
     extracts,
     readers,
-    ...sumSpent(passes.map(({ meter }) => meter)),
+    ...sumSpent(meters),
   };
-  const signs = passes.flatMap((p) => (p.sign === null ? [] : [p.sign]));
   const writePair = (score: number, extra: Record<string, JsonValue> = {}) =>
     append(given.log, PAIRED, {
       ...record,
@@ -475,7 +468,7 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
       criteria: { [HOLISTIC]: score },
       ...extra,
     });
-  if (readers.length === 1 && signs[0] === 0) {
+  if (signs[0] === 0) {
     writePair(0, { disagreed: [], swap: "skipped" });
     return;
   }
@@ -483,7 +476,7 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
     append(given.log, PAIRED, { ...record, judge: null, holistic: null });
     const failed =
       thrown ??
-      passes.map(({ meter }) => meter.error).find((err) => err !== null) ??
+      meters.map(({ error }) => error).find((error) => error !== null) ??
       `a session cast no vote within ${String(most)} turns and ${String(reader.wallSeconds ?? SECONDS)} s`;
     throw new Error(`the judge recorded no vote on ${given.first} against ${given.second} (${failed})`);
   }

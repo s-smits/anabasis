@@ -119,6 +119,8 @@ async function judged(said: Said, first = "s-strong", second = "s-weak") {
 }
 
 const answerA = (shown: string) => shown.slice(shown.indexOf("Answer A:"), shown.indexOf("Answer B:"));
+const fencedIn = (shown: string, slot: string) => shown.split(`Answer ${slot}:`)[1]?.split("===")[2] ?? "";
+const bytesOf = (text: string) => Buffer.byteLength(text.replaceAll(/\\(?:n|")/gu, "."));
 const allSame = (better: "A" | "B" | "neither", reason = "r") => ({
   holistic: better,
   holistic_reason: reason,
@@ -168,7 +170,7 @@ describe("the pairwise judge", () => {
         first: "s-strong",
         second: "s-weak",
       }),
-    ).rejects.toThrow("recorded no vote");
+    ).rejects.toThrow("the judge's login is at its limit");
     const failedPair = read(failedAt.log).find(({ kind }) => kind === "referee.pair")?.data;
     expect(failedPair).toMatchObject({ judge: null, holistic: null });
     expect(Number(failedPair?.billed)).toBeGreaterThan(0);
@@ -471,6 +473,10 @@ describe("the pairwise judge", () => {
       expect(shown).toContain("--- model.xlsx (sheet summary) ---");
       expect(shown).toContain("## RawData");
       expect(shown.split("Staged files:")).toHaveLength(2);
+      expect(Math.max(...["A", "B"].map((slot) => bytesOf(fencedIn(shown, slot))))).toBeWithin(
+        15_500,
+        16_001,
+      );
       expect(shown).toContain("## Summary");
       expect(shown).toContain("DECISION_METRIC_42");
       expect(shown).toContain("model.xlsx/xl/media/chart1.png");
@@ -526,11 +532,10 @@ describe("the pairwise judge", () => {
       expect(shown.includes("letter.docx/word/media/seal.png")).toBe(turns === 13);
       const [, rest, slot] = /…(\d+) more staged files under case\/([AB])\/deliverables\//u.exec(shown) ?? [];
       expect(slot).toBeDefined();
-      const answer = shown.split(`Answer ${slot ?? ""}:`)[1]?.split("===")[2] ?? "";
+      const answer = fencedIn(shown, slot ?? "");
       const named = answer.match(/- out\/\d+\.txt — case/gu)?.length ?? 0;
       expect(named + Number(rest)).toBe(listed.length);
-      const bytes = Buffer.byteLength(answer.replaceAll(/\\(?:n|")/gu, "."));
-      expect(bytes).toBeWithin(15_900, 16_001);
+      expect(bytesOf(answer)).toBeWithin(15_900, 16_001);
       expect(answer).toContain(`(truncated; full copy in case/${slot ?? ""}/answer.json)`);
       const pair = read(at.log).find(({ kind }) => kind === "referee.pair")?.data;
       expect(pair?.extracts).toEqual({ files: 411, empty: 0, faults: 1, truncated: Number(rest) + 2 });

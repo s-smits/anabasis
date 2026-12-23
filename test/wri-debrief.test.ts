@@ -444,11 +444,15 @@ describe("WRI agent self-debrief", () => {
 
     const foreign = await debrief(["--out", out, "--log", makeTurn0Log(join(root, "foreign")), "--dry-run"]);
     expect(foreign).toMatchObject({ code: 2, err: containing("is not part of the investigation") });
-    const synth = runSync([capturedExecPath, "tools/wri/wri.ts", "synthesis", "--out", out]);
+    const synthesise = () => runSync([capturedExecPath, "tools/wri/wri.ts", "synthesis", "--out", out]);
+    const synth = synthesise();
     expect(synth.exitCode).toBe(0);
+    expect(String(synth.stdout)).not.toContain("without a debrief");
     const prompt = readFileSync(join(out, "synthesis-prompt.md"), "utf8");
     expect(prompt).toContain("| full | builder | completed | b-1 |");
     expect(prompt).not.toContain("{debriefs}");
+    rmSync(join(out, "debriefs"), { recursive: true });
+    expect(String(synthesise().stdout)).toContain("without a debrief");
   });
 
   it("separates campaigns, reports inactive roles, and publishes nothing over an edited log or a symlinked folder", async () => {

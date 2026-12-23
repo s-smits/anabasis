@@ -256,7 +256,7 @@ export function minDetectableWinRate(
   const threshold = stepThreshold(sizes, level);
   if (threshold > sumOf(sizes)) return null;
   let [lo, hi] = [50, 100];
-  for (let step = 0; step < 6; step += 1) {
+  while (lo < hi) {
     const mid = Math.floor((lo + hi) / 2);
     if (sumOf(plusTotalChances(sizes, mid / 100).subarray(threshold)) >= DETECTION_CHANCE) hi = mid;
     else lo = mid + 1;

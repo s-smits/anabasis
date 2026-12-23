@@ -96,7 +96,7 @@ const FAULT_LINES = 4;
 // SAFETY: a host whose input ends stops its tests and cleans its folder itself; a slot freed before that is given to a check that then shares the folder.
 const WIND_DOWN_MS = 10_000;
 
-export const mutantsAtOnce = (cores: number): number => Math.min(4, Math.max(1, Math.floor(cores / 4)));
+export const mutantsAtOnce = (cores: number): number => Math.min(4, Math.max(1, Math.floor(cores / 2)));
 
 function takeFreeSlot({ host }: RemoteWorker): Slot | null {
   const { folder, count } = queueOf(host);

@@ -35,6 +35,9 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 | A fault meets only the tests that enter its function (`--entered`) | By file 2 to 36 tests on average, from 31 to 84 |
 | A test runs on healthy code only once it failed on a fault | A host starts on faults at once after a new commit, instead of after minutes |
 | The map of entered functions names its commit, and another commit's is refused | An older map called faults missed that a newer test catches |
+| The map run keeps the time each test takes | 107 of 160 tests had none and counted as quick; the Macs went from about 8 to 40 verdicts a minute |
+| The quick round chooses per fault, and takes the shortest test where only slow ones enter the function | Before, such a fault met no test and still read as missed |
+| A host gets a place per two cores, and the second half start a fault only while half the host is idle | With a place per four cores the hosts stood 70 to 95% idle during tests that wait |
 | The skill is one page with the loop, and three references | From 26 KB to 6 KB before a reference is opened |
 
 ## What to build next
@@ -68,7 +71,7 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 ## Working rules that came out of it
 
 - A missed fault is a lead. Check that the right test ran, in its present form, before writing another.
-- On a file many tests reach, start with `--suites quick`: every test that reaches it and takes under five seconds. Then `--suites auto` on what is left. On nine core files `auto` alone gave 2 verdicts in ten minutes. A miss counts once the second round has it too.
+- On a file many tests reach, start with `--suites quick`: up to eight tests that enter the function and take under five seconds. Then `--suites auto` on what is left. On nine core files `auto` alone gave 2 verdicts in ten minutes. A miss counts once the second round has it too.
 - A number that only sets speed, memory or how soon a hint appears needs no test of its exact value.
 - Delete first. Several misses first put down as harmless were guards that could simply go.
 - Prove a simplification on recorded input before trusting the tests.

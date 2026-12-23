@@ -36,6 +36,7 @@ import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
 import { hasText } from "../src/meta/text.ts";
 import { leftAlive, waitFor } from "./helpers/processes.ts";
+import { lay } from "./helpers/lay.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-agy-test-"));
 const CLAUDE_TOKENS = [
@@ -155,8 +156,7 @@ describe("the Antigravity CLI backend", () => {
   it.each([false, true])("shares one tool tree (overlay %s)", async (overlay) => {
     const workDir = mkdtempSync(join(root, "work-"));
     const toolTree = mkdtempSync(join(root, "tools-"));
-    mkdirSync(join(toolTree, "bin"), { recursive: true });
-    writeFileSync(join(toolTree, "env.sh"), "export TOOL_ENV=1\n");
+    lay(toolTree, { "bin": null, "env.sh": "export TOOL_ENV=1\n" });
     const staging = mkdtempSync(join(root, "staging-"));
     const programs = [
       { name: "echo_args", description: "Show arguments.", parameters: Type.Object({ n: Type.Integer() }) },
@@ -165,8 +165,7 @@ describe("the Antigravity CLI backend", () => {
     writeFileSync(join(toolTree, "bin", "echo_args"), '#!/bin/sh\nprintf "%s" "$1"\n', { mode: 0o755 });
     const logPath = join(workDir, "log.jsonl");
     const recordPath = join(root, "captured-run.json");
-    mkdirSync(join(workDir, ".agents"), { recursive: true });
-    writeFileSync(join(workDir, "ans.txt"), "42");
+    lay(workDir, { ".agents": null, "ans.txt": "42" });
     const existingMcp = JSON.stringify({ mcpServers: { existing: { serverUrl: "http://127.0.0.1:9" } } });
     writeFileSync(join(workDir, ".agents", "mcp_config.json"), existingMcp);
     const toolBuild = mkdtempSync(join(root, "build-"));

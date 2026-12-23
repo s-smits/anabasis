@@ -46,6 +46,7 @@ import {
 } from "./helpers/fixture-pack.ts";
 import { answered, HANDED, handed, pythonCheck } from "./helpers/examiner-seat.ts";
 import { anyOf, arrayWith, containing, objectWith } from "./helpers/matchers.ts";
+import { lay } from "./helpers/lay.ts";
 
 const REPO = resolve(import.meta.dir, "..");
 const FIXTURE = join(REPO, "test", "fixtures", "harness-min");
@@ -497,8 +498,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     const handover = await closeCommand([...pack, "--to", to]);
     expect((await closeCommand([...pack, "--to", to])).harness).toBe(handover.harness);
     const other = join(root, "other");
-    mkdirSync(other);
-    writeFileSync(join(other, "notes.txt"), "");
+    lay(other, { "notes.txt": "" });
     await expect(closeCommand([...pack, "--to", other])).rejects.toThrow(
       "holds something besides a handover",
     );
@@ -561,8 +561,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     const name = `${STEM}-prompt`;
     names.push(name);
     const folder = join(REPO, ".ana", "d2", name);
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, "seed.json"), `${JSON.stringify({ from: null, events: 0 })}\n`);
+    lay(folder, { "seed.json": `${JSON.stringify({ from: null, events: 0 })}\n` });
     const prompt = "Multiplying a base by six, as a fixture.";
     const solver = ["--solver", "claude/claude-opus-5-5"];
     const flags = [

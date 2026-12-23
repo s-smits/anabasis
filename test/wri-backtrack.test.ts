@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { gitText } from "#src/meta/git.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { join } from "#src/meta/path.ts";
@@ -17,6 +17,7 @@ import {
   versionGap,
 } from "#tools/wri/backtrack.ts";
 import type { SynthesisRef } from "#tools/wri/index.ts";
+import { lay } from "./helpers/lay.ts";
 
 const SETTING_A = "claude-opus-5-5/medium 30m 20t 24x2";
 const SETTING_B = "claude-sonnet-5-5/high 30m 20t 24x2";
@@ -264,11 +265,9 @@ describe("buildBacktrack and formatBacktrack (seeded LCG archive properties)", (
       gitText(repo, "tag", "v0.13.0");
 
       const writeLog = (dir: string, sha: string, at: string, endedAt: string) => {
-        mkdirSync(dir, { recursive: true });
-        writeFileSync(join(dir, "launch-1.json"), JSON.stringify({ commit: sha, at }));
-        writeFileSync(
-          join(dir, "log.jsonl"),
-          `${[
+        lay(dir, {
+          "launch-1.json": JSON.stringify({ commit: sha, at }),
+          "log.jsonl": `${[
             JSON.stringify({
               at,
               kind: "campaign.opened",
@@ -281,7 +280,7 @@ describe("buildBacktrack and formatBacktrack (seeded LCG archive properties)", (
             }),
             JSON.stringify({ at: endedAt, kind: "campaign.ended", data: { ending: "finished" } }),
           ].join("\n")}\n`,
-        );
+        });
       };
       const oldLog = join(repo, "data", "runs", "host-a", "jobstat-fresh-old");
       const newLog = join(repo, "data", "runs", "host-a", "jobstat-fresh-new");
@@ -289,12 +288,10 @@ describe("buildBacktrack and formatBacktrack (seeded LCG archive properties)", (
       writeLog(newLog, sha2, "2026-11-10T10:00:00Z", "2026-11-10T10:15:00Z");
 
       const wriDir = join(repo, ".ana", "wri", "2026-11-02-old");
-      mkdirSync(wriDir, { recursive: true });
-      writeFileSync(join(wriDir, "investigation.json"), JSON.stringify({ log: join(oldLog, "log.jsonl") }));
-      writeFileSync(
-        join(wriDir, "synthesis.md"),
-        "## 1. Binding constraint\n\nOlder cohort stalled on headroom.\n",
-      );
+      lay(wriDir, {
+        "investigation.json": JSON.stringify({ log: join(oldLog, "log.jsonl") }),
+        "synthesis.md": "## 1. Binding constraint\n\nOlder cohort stalled on headroom.\n",
+      });
       writeFileSync(
         join(repo, ".ana", "wri", "outside-reads.md"),
         "| run | domain | arm | baseline | raw | fair | status |\n| --- | --- | --- | --- | --- | --- | --- |\n| jobstat-fresh-old | jobstat | a | b | 50 | +4.0 pts | read |\n",

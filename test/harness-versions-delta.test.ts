@@ -19,6 +19,7 @@ import { openHarness } from "../src/harness/programs.ts";
 import { EXAMPLE, writeStarter } from "../src/harness/starter.ts";
 import { diffOf } from "../tools/wri/trajectory.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
+import { lay } from "./helpers/lay.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-harness-delta-test-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -46,10 +47,10 @@ const grand = await keep((dir) => {
     guide: "Use the checker.\nRead the task twice.\n",
     programs: { ...EXAMPLE.programs, "plan-shifts": "#!/bin/sh\necho planned\n" },
   });
-  mkdirSync(join(dir, ".toolchain", "bin", "__pycache__"), { recursive: true });
-  writeFileSync(join(dir, ".toolchain", "bin", "__pycache__", "cache.pyc"), "bytes");
-  mkdirSync(join(dir, ".toolchain", "lib", "python", "site-packages", "pkg"), { recursive: true });
-  writeFileSync(join(dir, ".toolchain", "lib", "python", "site-packages", "pkg", "mod.py"), "x = 1\n");
+  lay(dir, {
+    ".toolchain/bin/__pycache__/cache.pyc": "bytes",
+    ".toolchain/lib/python/site-packages/pkg/mod.py": "x = 1\n",
+  });
 });
 
 append(log, "build.started", { session: "b-1", parent: starter });

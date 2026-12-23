@@ -19,6 +19,7 @@ import {
   shutIn,
 } from "../.claude/skills/test-code-alignment/scripts/box.ts";
 import { runBunTest } from "../.claude/skills/test-code-alignment/scripts/local-runner.ts";
+import { lay } from "./helpers/lay.ts";
 
 const home = mkdtempSync(join(tmpdir(), "ana-box-"));
 afterAll(() => rmSync(home, { recursive: true, force: true }));
@@ -144,8 +145,7 @@ it("ends what a test started apart and left behind, and nothing that merely name
 
 it.skipIf(inBox())("refuses a server outside that no login fits, or that is listed twice", () => {
   const tree = join(home, "asked");
-  mkdirSync(tree);
-  writeFileSync(join(tree, "keep.ts"), "export const keep = (n: number) => n > 0;\n");
+  lay(tree, { "keep.ts": "export const keep = (n: number) => n > 0;\n" });
   writeFileSync(join(home, "none.json"), JSON.stringify({ keep: ["test/keep.test.ts"] }));
   writeFileSync(join(tree, "package.json"), JSON.stringify({ name: "anabasis" }));
   commit(tree);

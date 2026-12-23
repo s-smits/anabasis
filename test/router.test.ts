@@ -21,6 +21,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 
 import { execTextSync, spawnTextSync } from "./helpers/bun-spawn-sync.ts";
 import { waitFor } from "./helpers/processes.ts";
+import { lay } from "./helpers/lay.ts";
 
 const ROUTER = join(import.meta.dir, "..", "tools", "runtime", "router");
 const ROUTER_ENTRY = `import ${JSON.stringify(join(ROUTER, "run.ts"))}; // hostsFor\n`;
@@ -450,8 +451,7 @@ describe.concurrent("the router on the command line", () => {
     const sb = makeCase({ copySource: true });
     const nested = join(sb.source, "packages", "nested");
     const link = join(sb.dir, "source-link");
-    mkdirSync(nested, { recursive: true });
-    writeFileSync(join(nested, "package.json"), '{\n  "name": "nested"\n}\n');
+    lay(nested, { "package.json": '{\n  "name": "nested"\n}\n' });
     symlinkSync(sb.source, link);
     const cases: [readonly string[], string, boolean, string][] = [
       [["--cwd", sb.source, "run", "typecheck"], sb.dir, true, "run typecheck"],
@@ -1099,9 +1099,7 @@ describe.concurrent("which host runs a task", () => {
 
   it("spreads sharded chunks under all by live occupancy across cool hosts (even when slot-2 is held)", async () => {
     const sb = makeCase({ copySource: true });
-    mkdirSync(join(sb.source, "test"), { recursive: true });
-    writeFileSync(join(sb.source, "test/a.test.ts"), "");
-    writeFileSync(join(sb.source, "test/b.test.ts"), "");
+    lay(sb.source, { "test/a.test.ts": "", "test/b.test.ts": "" });
     const hosts = JSON.stringify([
       { name: "m1", ssh: "fake-mac", tree: "~/anabasis", bun: "~/.bun/bin/bun", checks: 2 },
       { name: "zbook", ssh: "fake-linux", tree: "~/anabasis", bun: "~/.bun/bin/bun", checks: 2 },
@@ -1134,8 +1132,7 @@ describe.concurrent("which host runs a task", () => {
 
   it("tries a chunk's places under all least busy first, breaking a tie by load rank, whatever the load rank says", async () => {
     const sb = makeCase({ copySource: true });
-    mkdirSync(join(sb.source, "test"), { recursive: true });
-    writeFileSync(join(sb.source, "test/a.test.ts"), "");
+    lay(sb.source, { "test/a.test.ts": "" });
     const places = ["fake-mac", "fake-linux", "fake-peer"] as const;
     const hosts = JSON.stringify(
       places.map((ssh) => ({ name: ssh, ssh, tree: "~/anabasis", bun: "~/.bun/bin/bun", checks: 4 })),
@@ -1233,8 +1230,7 @@ describe.concurrent("what reaches the host", () => {
     const head = git(sb.source, "rev-parse", "HEAD").trim();
     writeFileSync(join(sb.source, "edited"), "unstaged");
     unlinkSync(join(sb.source, "deleted"));
-    writeFileSync(join(sb.source, "new file"), "new");
-    writeFileSync(join(sb.source, "staged"), "staged");
+    lay(sb.source, { "new file": "new", "staged": "staged" });
     git(sb.source, "add", "staged");
     const hidden = [".env", ".env.local", "nested/.env", "ignored/private"];
     for (const name of [...hidden, "node_modules/local", "runs/state", "nested/tools/runs/state"]) {
@@ -1482,8 +1478,7 @@ describe.concurrent("the slots", () => {
       expect((await sb.run(["test"], { ANA_CHECK_HOST: "m1", ANA_RUNNER_QUEUE_WAIT: "0" })).status).toBe(75);
       rmSync(join(queue, "slot-1"), { recursive: true, force: true });
       rmSync(join(queue, "slot-2"), { recursive: true, force: true });
-      writeFileSync(join(queue, "slot-1"), "stray");
-      writeFileSync(join(queue, "slot-2"), "stray");
+      lay(queue, { "slot-1": "stray", "slot-2": "stray" });
       expect((await sb.run(["test"], { ANA_CHECK_HOST: "m1", ANA_RUNNER_QUEUE_WAIT: "0" })).status).toBe(0);
     } finally {
       await slots.released();

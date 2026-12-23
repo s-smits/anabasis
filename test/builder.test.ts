@@ -79,6 +79,7 @@ import { CLOSED, osIsolationSupport } from "./helpers/wall.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT } from "../src/sandbox/policy.ts";
 import { resolveCheckpoint } from "../tools/campaign/campaign.ts";
 import { endCut } from "../tools/campaign/harness-builder.ts";
+import { lay } from "./helpers/lay.ts";
 
 const BUILD_CALL = "build.call";
 const BUILD_FINISHED = "build.finished";
@@ -143,8 +144,7 @@ async function setup(
   const log = join(scratch, "log.jsonl");
   cpSync(FIXTURE, parent, { recursive: true });
   if (tree) {
-    mkdirSync(join(parent, ".toolchain", "bin"), { recursive: true });
-    writeFileSync(join(parent, ".toolchain", "bin", "hello"), "#!/bin/sh\necho hello-from-the-tool-tree\n");
+    lay(parent, { ".toolchain/bin/hello": "#!/bin/sh\necho hello-from-the-tool-tree\n" });
     chmodSync(join(parent, ".toolchain", "bin", "hello"), 0o755);
   }
   mkdirSync(home);
@@ -552,8 +552,7 @@ describe.concurrent("a Builder session", () => {
     scratches.push(scratch);
     const [home, outside] = [join(scratch, "home"), join(scratch, "outside")];
     mkdirSync(home);
-    mkdirSync(outside);
-    writeFileSync(join(outside, "kept.json"), "OUTSIDE");
+    lay(outside, { "kept.json": "OUTSIDE" });
     const sharedDir = join(scratch, "staged", "shared");
     mkdirSync(sharedDir, { recursive: true });
     const practice = join(home, "shared", "practice");
@@ -2079,8 +2078,7 @@ describe.concurrent("a Builder session", () => {
       [
         () => {
           const outside = join(dirname(s.home), "outside");
-          mkdirSync(outside);
-          writeFileSync(join(outside, "secret.txt"), "OUTSIDE-CANARY\n");
+          lay(outside, { "secret.txt": "OUTSIDE-CANARY\n" });
           rmSync(tree(s), { recursive: true });
           symlinkSync(outside, tree(s));
           return call("practice", { tasks: ["t-1"] });
@@ -3629,12 +3627,10 @@ describe("harness file checks and practice task mentions", () => {
       );
       writeFileSync(join(envDir, "env.sh"), 'export PYTHONPATH="${BASH_SOURCE%/*}/lib"\n');
       expect((await snapEnv()).harness.digest).toHaveLength(64);
-      mkdirSync(join(envDir, "bin"), { recursive: true });
-      mkdirSync(join(envDir, "lib"), { recursive: true });
-      writeFileSync(
-        join(envDir, "lib", "notes.py"),
-        '"""\n  pip install pandas\n  exec uv run --with numpy\n"""\nX = 1\n',
-      );
+      lay(envDir, {
+        "bin": null,
+        "lib/notes.py": '"""\n  pip install pandas\n  exec uv run --with numpy\n"""\nX = 1\n',
+      });
       expect((await snapEnv()).harness.digest).toHaveLength(64);
       for (const script of [
         '#!/usr/bin/env bash\nexec uv run --with numpy python3 "$@"\n',

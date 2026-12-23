@@ -39,6 +39,7 @@ import { inspectRunIntegrity } from "#tools/runtime/release-proof.ts";
 import { SEED_FILE } from "#tools/runs/registry.ts";
 import { baselineBand } from "#tools/wri/regressions.ts";
 import { roundSolves } from "./helpers/logged-round.ts";
+import { lay } from "./helpers/lay.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-anti-regression-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -428,8 +429,7 @@ describe("last-5 WRI syntheses wrapper", () => {
 describe("resolution, active exposure, symlink containment, provenance, and population isolation", () => {
   it("enforces receipt/log symlink containment, equal active exposure, provenance transfer filtering, same-origin dedup, and offline breakers", async () => {
     const runsDir = join(root, "active-runs");
-    mkdirSync(runsDir, { recursive: true });
-    writeFileSync(join(runsDir, "README.txt"), "ordinary file must not cause ENOTDIR\n");
+    lay(runsDir, { "README.txt": "ordinary file must not cause ENOTDIR\n" });
     const log = (name: string, opts: FixtureOpts) => makeCampaignLog(join(runsDir, name), opts);
 
     log("buffer-v1-older", { commit: OLD_SHA, baseIso: "2026-11-01T00:00:00.000Z" });
@@ -730,16 +730,14 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
       scores["statisticians/task1"] = (bareScores[i] ?? 290) - 5 * 35 - 40;
       writeArm(`base-extra-${String(i)}`, REAL_CANONICAL_TASKS, scores);
     }
-    mkdirSync(join(store, "comparisons", "conf-blind"), { recursive: true });
-    writeFileSync(
-      join(store, "comparisons", "conf-blind", "terms.json"),
-      capturedJsonStringify({
+    lay(store, {
+      "comparisons/conf-blind/terms.json": capturedJsonStringify({
         id: "conf-blind",
         confirm: true,
         sides: ["x999999r1"],
         tasks: REAL_CANONICAL_TASKS.map((t) => t.task),
       }),
-    );
+    });
     writeArm("x999999r1", REAL_CANONICAL_TASKS, scaled(310), (_task, rec) => {
       rec.harness = BARE_HARNESS_DIGEST;
       rec.build = { of: "base", usd: 0 };
@@ -859,11 +857,9 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
       JSON.stringify({ at: "2026-12-10T00:00:00.000Z", commit: HEAD_SHA, dirty: false }),
     );
     const symlinkLogDir = join(dir, "a-symlink-log");
-    mkdirSync(symlinkLogDir, { recursive: true });
-    writeFileSync(
-      join(symlinkLogDir, "launch-run-1.json"),
-      JSON.stringify({ at: "2026-12-10T00:00:00.000Z", commit: HEAD_SHA, dirty: false }),
-    );
+    lay(symlinkLogDir, {
+      "launch-run-1.json": JSON.stringify({ at: "2026-12-10T00:00:00.000Z", commit: HEAD_SHA, dirty: false }),
+    });
     symlinkSync(stale.path, join(symlinkLogDir, "log.jsonl"));
     const symlinkLog = { name: "a-symlink-log", path: join(symlinkLogDir, "log.jsonl") };
     expect(rawLocalLogs(dir, root).some((r) => r.name === "a-symlink-log")).toBe(false);
@@ -931,11 +927,9 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
     expect(multiFamily.lines.map((l) => l.family)).toEqual(["claude", "openai-codex", "antigravity"]);
 
     const symlinkToCleanDir = join(dir, "a-symlink-clean");
-    mkdirSync(symlinkToCleanDir, { recursive: true });
-    writeFileSync(
-      join(symlinkToCleanDir, "launch-run-1.json"),
-      JSON.stringify({ at: "2026-12-10T00:00:00.000Z", commit: HEAD_SHA, dirty: false }),
-    );
+    lay(symlinkToCleanDir, {
+      "launch-run-1.json": JSON.stringify({ at: "2026-12-10T00:00:00.000Z", commit: HEAD_SHA, dirty: false }),
+    });
     symlinkSync(cleanClaude.path, join(symlinkToCleanDir, "log.jsonl"));
     const beforeDir = treeDigest(dir);
     const proofs = [

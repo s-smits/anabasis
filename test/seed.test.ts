@@ -26,6 +26,7 @@ import { runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import { codeOf } from "../tools/campaign/campaign.ts";
 import { atCommit } from "../tools/runs/registry.ts";
 import { codeLine, seedCampaign, treeAsRan } from "../tools/runs/manage.ts";
+import { lay } from "./helpers/lay.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-seed-test-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -122,8 +123,7 @@ describe("the points a seed can be cut at", () => {
 
   it("lists each session, comparison, promotion, starter read and first Referee turn", () => {
     const folder = join(root, "points");
-    mkdirSync(folder);
-    writeFileSync(join(folder, "log.jsonl"), `${events.map((one) => JSON.stringify(one)).join("\n")}\n`);
+    lay(folder, { "log.jsonl": `${events.map((one) => JSON.stringify(one)).join("\n")}\n` });
     expect(points(folder)).toEqual([
       "0 build.started b-1",
       "2 build.finished b-1",
@@ -150,12 +150,13 @@ describe("deduped examiner-home snapshots", () => {
     const source = join(root, "snap-source");
     const home = join(source, "examiner-home");
     const store = join(source, EXAMINER_HOMES);
-    mkdirSync(join(home, "sub"), { recursive: true });
-
-    writeFileSync(join(home, "shared.txt"), "unchanged across sessions\n");
-    writeFileSync(join(home, "NOTES.md"), "draft notes\n");
-    writeFileSync(join(home, ".environment"), "keep benign lookalike\n");
-    writeFileSync(join(home, "auth.json.bak"), "keep benign lookalike\n");
+    lay(home, {
+      "sub": null,
+      "shared.txt": "unchanged across sessions\n",
+      "NOTES.md": "draft notes\n",
+      ".environment": "keep benign lookalike\n",
+      "auth.json.bak": "keep benign lookalike\n",
+    });
     for (const secret of [
       ".env",
       ".env.local",
@@ -166,8 +167,7 @@ describe("deduped examiner-home snapshots", () => {
     ]) {
       writeFileSync(join(home, secret), "SECRET=1\n");
     }
-    mkdirSync(join(home, "node_modules", "pkg"), { recursive: true });
-    writeFileSync(join(home, "node_modules", "pkg", "index.js"), "ignored\n");
+    lay(home, { "node_modules/pkg/index.js": "ignored\n" });
     for (const skipped of ["build", ".venv", "venv", "target", ".pio", "dist", ".pytest_cache"]) {
       mkdirSync(join(home, skipped), { recursive: true });
       writeFileSync(join(home, skipped, "artifact.bin"), "ignored\n");
@@ -177,8 +177,7 @@ describe("deduped examiner-home snapshots", () => {
     symlinkSync("shared.txt", join(home, "link.txt"));
     snapshotHome(home, store, "d-1");
 
-    writeFileSync(join(home, "NOTES.md"), "x-1 notes\n");
-    writeFileSync(join(home, "gen.py"), "print('x-1')\n");
+    lay(home, { "NOTES.md": "x-1 notes\n", "gen.py": "print('x-1')\n" });
     snapshotHome(home, store, "x-1");
     snapshotHome(home, store, "x-crash");
 
@@ -267,8 +266,7 @@ describe("deduped examiner-home snapshots", () => {
       "unsafe examiner home snapshot id",
     );
     const binHome = join(root, "from-file-utf8");
-    mkdirSync(binHome, { recursive: true });
-    writeFileSync(join(binHome, "raw.bin"), Buffer.from([0xff, 0xfe, 0x00]));
+    lay(binHome, { "raw.bin": Buffer.from([0xff, 0xfe, 0x00]) });
     const wrapped = fromHome(binHome, {
       name: "probe",
       description: "Probe.",

@@ -4,6 +4,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { importSpecifier, subpathAlias } from "../tools/oxlint/ana/shared.ts";
 import { unreadModules } from "../tools/oxlint/tree-findings.ts";
+import { lay } from "./helpers/lay.ts";
 
 const SKILL_SCRIPT = ".claude/skills/launch-run/scripts/fixture.ts";
 const REPO = resolve(import.meta.dirname, "..");
@@ -51,11 +52,11 @@ describe("the fixers that write an import", () => {
     mkdirSync(join(clone, "tools", "runtime"), { recursive: true });
     mkdirSync(join(uiDir, "src", "server"), { recursive: true });
     writeFileSync(join(clone, "package.json"), JSON.stringify({ imports: { "#src/*": "./src/*" } }));
-    writeFileSync(join(uiDir, "package.json"), JSON.stringify({ name: "@ana/ui" }));
-    writeFileSync(
-      join(uiDir, "tsconfig.json"),
-      '{\n  // JSONC comment and trailing comma\n  "compilerOptions": { "paths": { "#src/*": ["../../src/*"], }, },\n}\n',
-    );
+    lay(uiDir, {
+      "package.json": JSON.stringify({ name: "@ana/ui" }),
+      "tsconfig.json":
+        '{\n  // JSONC comment and trailing comma\n  "compilerOptions": { "paths": { "#src/*": ["../../src/*"], }, },\n}\n',
+    });
     expect(
       subpathAlias(join(uiDir, "src", "server", "campaigns.ts"), "../../../../src/meta/os.ts", [
         "src",
@@ -79,35 +80,31 @@ describe("the fixers that write an import", () => {
     writeFileSync(join(outer, "package.json"), JSON.stringify({ name: "stray-parent" }));
 
     const conflict = join(outer, "conflict");
-    mkdirSync(join(conflict, "tools", "a"), { recursive: true });
-    writeFileSync(join(conflict, "package.json"), JSON.stringify({ imports: { "#src/*": "./src/*" } }));
-    writeFileSync(
-      join(conflict, "tsconfig.json"),
-      JSON.stringify({ compilerOptions: { paths: { "#src/*": ["./other/*"] } } }),
-    );
+    lay(conflict, {
+      "tools/a": null,
+      "package.json": JSON.stringify({ imports: { "#src/*": "./src/*" } }),
+      "tsconfig.json": JSON.stringify({ compilerOptions: { paths: { "#src/*": ["./other/*"] } } }),
+    });
     expect(subpathAlias(join(conflict, "tools", "a", "x.ts"), "../../src/meta/os.ts")).toBeNull();
 
     const overlap = join(outer, "overlap");
-    mkdirSync(join(overlap, "tools", "a"), { recursive: true });
-    writeFileSync(join(overlap, "package.json"), JSON.stringify({ imports: { "#src/*": "./src/*" } }));
-    writeFileSync(
-      join(overlap, "tsconfig.json"),
-      JSON.stringify({ compilerOptions: { paths: { "#src/meta/*": ["./other/*"] } } }),
-    );
+    lay(overlap, {
+      "tools/a": null,
+      "package.json": JSON.stringify({ imports: { "#src/*": "./src/*" } }),
+      "tsconfig.json": JSON.stringify({ compilerOptions: { paths: { "#src/meta/*": ["./other/*"] } } }),
+    });
     expect(subpathAlias(join(overlap, "tools", "a", "x.ts"), "../../src/meta/os.ts")).toBeNull();
 
     const nearer = join(outer, "nearer");
-    mkdirSync(join(nearer, "sub", "deep"), { recursive: true });
-    writeFileSync(join(nearer, "package.json"), JSON.stringify({ imports: { "#src/*": "./src/*" } }));
-    writeFileSync(
-      join(nearer, "sub", "tsconfig.json"),
-      JSON.stringify({ compilerOptions: { paths: { "#src/*": ["../other/*"] } } }),
-    );
+    lay(nearer, {
+      "sub/deep": null,
+      "package.json": JSON.stringify({ imports: { "#src/*": "./src/*" } }),
+      "sub/tsconfig.json": JSON.stringify({ compilerOptions: { paths: { "#src/*": ["../other/*"] } } }),
+    });
     expect(subpathAlias(join(nearer, "sub", "deep", "x.ts"), "../../src/meta/os.ts")).toBeNull();
 
     const archive = join(outer, "archive");
-    mkdirSync(join(archive, "src", "a", "b"), { recursive: true });
-    writeFileSync(join(archive, "package.json"), JSON.stringify({ imports: { "#src/*": "./src/*" } }));
+    lay(archive, { "src/a/b": null, "package.json": JSON.stringify({ imports: { "#src/*": "./src/*" } }) });
     expect(
       subpathAlias(join(archive, "src", "a", "b", "x.ts"), "../../../src/meta/os.ts", ["src", "vendor"]),
     ).toBeNull();

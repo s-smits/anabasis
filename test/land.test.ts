@@ -18,6 +18,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { execTextSync, spawnTextSync } from "./helpers/bun-spawn-sync.ts";
 import { fakeBun, gatesRun, logLines, wherePassesRan } from "./helpers/fake-bun.ts";
 import { STACK_MEMBERS } from "../tools/runtime/pulls.ts";
+import { lay } from "./helpers/lay.ts";
 
 const land = join(import.meta.dir, "..", "tools", "runtime", "land.ts");
 const fixture = mkdtempSync(join(tmpdir(), "ana-land-"));
@@ -98,11 +99,10 @@ initGit("config", "user.email", "fixture@localhost");
 initGit("config", "user.name", "fixture");
 const workflow = (dispatch: string): string => `name: ci\non:\n  pull_request:\n${dispatch}jobs: {}\n`;
 writeFileSync(join(templateWork, ".github", "workflows", "ci.yml"), workflow("  workflow_dispatch:\n"));
-writeFileSync(join(templateWork, "README.md"), "one\n");
-writeFileSync(
-  join(templateWork, "test", "owner.test.ts"),
-  'import { owner } from "../src/owner.ts";\nexport { owner };\n',
-);
+lay(templateWork, {
+  "README.md": "one\n",
+  "test/owner.test.ts": 'import { owner } from "../src/owner.ts";\nexport { owner };\n',
+});
 initCommit("src/owner.ts", "export const owner = 1;\n", "base");
 initGit("checkout", "-q", "-b", "a");
 const lower = initCommit("src/a.ts", "export const a = 1;\n", "a");
@@ -123,18 +123,18 @@ const noDispatch = initCommit(".github/workflows/ci.yml", workflow(""), "no disp
 initGit("checkout", "-q", "-b", "c", "b");
 const stacked = initCommit("src/e.ts", "export const e = 1;\n", "c");
 initGit("checkout", "-q", "-b", "fix", "b");
-writeFileSync(join(templateWork, "test", "a.test.ts"), 'import { a } from "../src/a.ts";\nexport { a };\n');
-writeFileSync(join(templateWork, "test", "far.test.ts"), "export {};\n");
+lay(templateWork, {
+  "test/a.test.ts": 'import { a } from "../src/a.ts";\nexport { a };\n',
+  "test/far.test.ts": "export {};\n",
+});
 const fixesWorkflow = workflow("  workflow_dispatch:\n    inputs:\n      tests:\n      ui_tests:\n");
 const broken = initCommit(".github/workflows/ci.yml", fixesWorkflow, "a head ci.yml failed on");
 const fixed = initCommit("src/a.ts", "export const a = 2;\n", "the fix");
 initGit("checkout", "-q", "-b", "wallfix", "b");
-mkdirSync(join(templateWork, "src", "sandbox"), { recursive: true });
-writeFileSync(join(templateWork, "test", "a.test.ts"), 'import { a } from "../src/a.ts";\nexport { a };\n');
-writeFileSync(
-  join(templateWork, "src", "sandbox", "policy.ts"),
-  'import { a } from "../a.ts";\nexport { a };\n',
-);
+lay(templateWork, {
+  "test/a.test.ts": 'import { a } from "../src/a.ts";\nexport { a };\n',
+  "src/sandbox/policy.ts": 'import { a } from "../a.ts";\nexport { a };\n',
+});
 const wallBroken = initCommit(
   ".github/workflows/ci.yml",
   fixesWorkflow,

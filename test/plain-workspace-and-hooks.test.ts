@@ -46,6 +46,7 @@ import {
 } from "../tools/campaign/exam.ts";
 import { flagsOf, opened } from "../tools/campaign/campaign-terms.ts";
 import { REPO } from "../tools/campaign/campaign.ts";
+import { lay } from "./helpers/lay.ts";
 // SAFETY: test-only stub for `AgentTool.execute` calls where tools ignore `api` or cap output locally.
 const DUMMY_API = {
   output: () => undefined,
@@ -71,11 +72,9 @@ const checkSpec = (id: string, extra: JsonObject = {}) => ({
   },
 });
 const writeBrief = (dir: string, truthChecks: readonly unknown[], extra: JsonObject = {}) => {
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, "brief.json"),
-    JSON.stringify({ correctnessContract: "check-program/v1", truthChecks, ...extra }),
-  );
+  lay(dir, {
+    "brief.json": JSON.stringify({ correctnessContract: "check-program/v1", truthChecks, ...extra }),
+  });
 };
 const BASE_COND = {
   contract: "c1",
@@ -415,10 +414,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       ).toBe("pass");
 
       const auditDir = join(root, "audit-del");
-      mkdirSync(join(auditDir, "work"), { recursive: true });
-      mkdirSync(join(auditDir, "probes", "p1"), { recursive: true });
-      writeFileSync(join(auditDir, "work", "result.txt"), "10.0\n");
-      writeFileSync(join(auditDir, "probes", "p1", "alt.txt"), "20.0\n");
+      lay(auditDir, { "work/result.txt": "10.0\n", "probes/p1/alt.txt": "20.0\n" });
       let auditedAnswer: unknown = null;
       const vdir = verifyDirTool({
         cwd: auditDir,
@@ -514,12 +510,12 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       expect(isPythonEvaluator({})).toBe(false);
 
       rmSync(join(home, "old.txt"));
-      writeFileSync(join(home, "report.txt"), "done\n");
-      writeFileSync(join(home, ".gitignore"), "*.log\n");
-      mkdirSync(join(home, ".github/workflows"), { recursive: true });
-      writeFileSync(join(home, ".github/workflows/ci.yml"), "name: ci\n");
-      mkdirSync(join(home, ".cache"), { recursive: true });
-      writeFileSync(join(home, ".cache/skip.txt"), "host\n");
+      lay(home, {
+        "report.txt": "done\n",
+        ".gitignore": "*.log\n",
+        ".github/workflows/ci.yml": "name: ci\n",
+        ".cache/skip.txt": "host\n",
+      });
       const env = new NodeExecutionEnv({ cwd: home, shellPath: "/bin/sh", shellEnv: {} });
       const desk = openDesk();
       let calls = 0;
@@ -893,8 +889,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
     const root = mkdtempSync(join(tmpdir(), "ana-seeddir-"));
     try {
       const seeds = join(root, "public-seeds");
-      mkdirSync(seeds, { recursive: true });
-      writeFileSync(join(seeds, "sample.csv"), "a,b\n1,2\n");
+      lay(seeds, { "sample.csv": "a,b\n1,2\n" });
       const log = join(root, "campaign", "log.jsonl");
       mkdirSync(join(root, "campaign"), { recursive: true });
       const opening = opened(
@@ -962,8 +957,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
     const root = mkdtempSync(join(tmpdir(), "ana-audit-conc-"));
     try {
       const checksDir = join(root, "checks");
-      mkdirSync(checksDir, { recursive: true });
-      writeFileSync(join(checksDir, "evaluator.py"), PY_EVAL);
+      lay(checksDir, { "evaluator.py": PY_EVAL });
       const contract: Contract = {
         scope: WORKSPACE_DRAFT.scope,
         conventions: WORKSPACE_DRAFT.conventions,
@@ -1305,15 +1299,13 @@ CHECKS = {"check-paths": check_paths}
         ["num", 123, "unsupported submittedDir: 123"],
       ] as const) {
         const badDir = join(root, `bad-submitted-dir-${slug}`);
-        mkdirSync(badDir, { recursive: true });
-        writeFileSync(
-          join(badDir, "brief.json"),
-          JSON.stringify({
+        lay(badDir, {
+          "brief.json": JSON.stringify({
             correctnessContract: "check-program/v1",
             submittedDir: badValue,
             truthChecks: [],
           }),
-        );
+        });
         expect(() => openVerifier({ checks: badDir, tools: emptyTools })).toThrow(wantMsg);
       }
     } finally {

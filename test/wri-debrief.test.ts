@@ -21,6 +21,7 @@ import { containing } from "./helpers/matchers.ts";
 import { derivedOf, folderOf } from "../tools/wri/derive.ts";
 import { debriefsSummaryOf, parseDebriefRoles, planDebriefs } from "../tools/wri/debrief.ts";
 import { recordWith } from "../tools/wri/findings.ts";
+import { lay } from "./helpers/lay.ts";
 
 const root = mkdtempSync(join(tmpdir(), "wri-debrief-"));
 const investigated: string[] = [];
@@ -72,9 +73,10 @@ async function debrief(args: readonly string[], env: Record<string, string> = {}
 }
 
 function makeTurn0Log(dir: string): string {
-  mkdirSync(join(dir, "examiner-home"), { recursive: true });
-  writeFileSync(join(dir, "examiner-home", "opening.md"), "# Turn-0 Opening\n");
-  writeFileSync(join(dir, "examiner-home", "evaluator.py"), "CHECKS = {}\n");
+  lay(dir, {
+    "examiner-home/opening.md": "# Turn-0 Opening\n",
+    "examiner-home/evaluator.py": "CHECKS = {}\n",
+  });
   const log = join(dir, "log.jsonl");
   append(log, "campaign.opened", {
     seats: {
@@ -122,9 +124,7 @@ function makeTurn0Log(dir: string): string {
 function makeFullLog(dir: string): string {
   const log = makeTurn0Log(dir);
   const draftStage = join(dir, ".draft-stage");
-  mkdirSync(draftStage, { recursive: true });
-  writeFileSync(join(draftStage, "evaluator.py"), "DRAFT_ARCHIVED_EVAL = True\n");
-  writeFileSync(join(draftStage, "opening.md"), "# Archived Opening\n");
+  lay(draftStage, { "evaluator.py": "DRAFT_ARCHIVED_EVAL = True\n", "opening.md": "# Archived Opening\n" });
   snapshotHome(draftStage, join(dir, "examiner-homes"), "d-1");
   rmSync(draftStage, { recursive: true, force: true });
   writeFileSync(join(dir, "examiner-home", "evaluator.py"), "POST_FREEZE_LIVE_EVAL = True\n");

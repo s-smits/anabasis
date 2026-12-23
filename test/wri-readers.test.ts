@@ -99,6 +99,7 @@ import { overview } from "../tools/wri/read.ts";
 import { activeClockOf as clockOf } from "#skills/main/logs.ts";
 import { conditionOf, roundSolves } from "./helpers/logged-round.ts";
 import { wriCampaign } from "./helpers/wri-campaign.ts";
+import { lay } from "./helpers/lay.ts";
 
 const [SOLVE_STARTED, SOLVE_FINISHED, SOLVE_CALL] = [
   "solve.started",
@@ -697,8 +698,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     const binDir = join(states, digest, ".toolchain", "bin");
     const agentDir = join(states, digest, "agent");
     mkdirSync(binDir, { recursive: true });
-    mkdirSync(agentDir, { recursive: true });
-    writeFileSync(join(agentDir, "BUILT_AGENTS.md"), "Run /Users/dev/helper for secretKeyAlpha.\n");
+    lay(agentDir, { "BUILT_AGENTS.md": "Run /Users/dev/helper for secretKeyAlpha.\n" });
     writeFileSync(join(binDir, "unused-tool"), "#!/opt/homebrew/bin/python3\nprint('hi')\n");
     chmodSync(join(binDir, "unused-tool"), 0o644);
 
@@ -792,8 +792,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       ],
     ] as const) {
       const agentDir = join(states, d, "agent");
-      mkdirSync(agentDir, { recursive: true });
-      writeFileSync(join(agentDir, "BUILT_AGENTS.md"), guide);
+      lay(agentDir, { "BUILT_AGENTS.md": guide });
     }
     const portText = portabilityRows(
       [
@@ -1141,8 +1140,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(groundingRows(compLog, examsDir)[1]).toEndWith("staged-bins=0");
     writeFileSync(join(tcDir, HOST_TOOLS_FILE), JSON.stringify({ origin: "", tools: ["python3"] }));
     expect(groundingRows(compLog, examsDir)[1]).toContain("origin=unknown, host-tools=1");
-    mkdirSync(join(tcDir, "bin"), { recursive: true });
-    writeFileSync(join(tcDir, "bin", "sim"), "#!/bin/sh\n");
+    lay(tcDir, { "bin/sim": "#!/bin/sh\n" });
     expect(groundingRows(compLog, examsDir)[1]).toEndWith("staged-bins=1 (sim)");
     const waText = wallAuditRows(compLog).join("\n");
     expect(waText).toContain("check-ids 1, held-tasks 1");
@@ -1420,17 +1418,15 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     const binDir = join(states, candDigest, ".toolchain", "bin");
     const agentDir = join(states, candDigest, "agent");
     mkdirSync(binDir, { recursive: true });
-    mkdirSync(agentDir, { recursive: true });
-    writeFileSync(
-      join(agentDir, "BUILT_AGENTS.md"),
-      "# Guide\nEnsure record_id obeys R1 and check output.\n\n## Validity and score\nSubmit answer.json.\n",
-    );
-    writeFileSync(
-      join(binDir, "write-package"),
-      "#!/usr/bin/env python3\nimport subprocess\nsubprocess.run(['check-package'])\n",
-    );
-    writeFileSync(join(binDir, "check-package"), "#!/usr/bin/env python3\nprint('ok')\n");
-    writeFileSync(join(binDir, "dead-cli"), "#!/usr/bin/env python3\nprint('dead')\n");
+    lay(agentDir, {
+      "BUILT_AGENTS.md":
+        "# Guide\nEnsure record_id obeys R1 and check output.\n\n## Validity and score\nSubmit answer.json.\n",
+    });
+    lay(binDir, {
+      "write-package": "#!/usr/bin/env python3\nimport subprocess\nsubprocess.run(['check-package'])\n",
+      "check-package": "#!/usr/bin/env python3\nprint('ok')\n",
+      "dead-cli": "#!/usr/bin/env python3\nprint('dead')\n",
+    });
     chmodSync(join(binDir, "write-package"), 0o755);
     chmodSync(join(binDir, "check-package"), 0o755);
     chmodSync(join(binDir, "dead-cli"), 0o755);
@@ -1855,10 +1851,8 @@ describe("the findings ledger", () => {
         ["operator", "repair"].map((fate) => ({ verdict, importance, fate })),
       ),
     );
-    mkdirSync(join(root, "2026-11-26-run"));
-    writeFileSync(
-      join(root, "2026-11-26-run", "vetting.md"),
-      [
+    lay(root, {
+      "2026-11-26-run/vetting.md": [
         "| id | finding | lanes | standing | owner | importance | verdict | fate |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
         ...vetted.map(
@@ -1866,7 +1860,7 @@ describe("the findings ledger", () => {
             `| vet-${String(at + 1)} | f | primary | new | operator | ${importance} | ${verdict} | ${fate}: why |`,
         ),
       ].join("\n"),
-    );
+    });
     const listed = findingsLedger(root, Date.parse("2026-11-26T00:00:00Z"), 7).filter((line) =>
       /^- I[0-3]: 2026-/u.test(line),
     );
@@ -2043,8 +2037,7 @@ describe("the findings ledger", () => {
         ["jobstat-seed", true],
       ] as const) {
         const folder = join(runsDir, "here", name);
-        mkdirSync(folder, { recursive: true });
-        writeFileSync(join(folder, "log.jsonl"), opened);
+        lay(folder, { "log.jsonl": opened });
         if (seeded) writeFileSync(join(folder, "seed.json"), '{"from":"prior"}\n');
       }
       const repo = join(import.meta.dir, "..");
@@ -2883,18 +2876,15 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       expect(
         investigationEntries(wriRoot).find((entry) => entry.folder === "2026-11-01-alpha")?.findings,
       ).toEqual({ patch: 1 });
-      writeFileSync(join(invA, "vetting.md"), "| id | verdict |\n| --- | --- |\n| vet-1 | confirmed |\n");
-      writeFileSync(join(invA, "lanes", "01-report.md"), "# Lane 1\n");
+      lay(invA, {
+        "vetting.md": "| id | verdict |\n| --- | --- |\n| vet-1 | confirmed |\n",
+        "lanes/01-report.md": "# Lane 1\n",
+      });
       const invC = join(wriRoot, "2026-11-03-multi");
-      mkdirSync(invC, { recursive: true });
-      writeFileSync(
-        join(invC, "investigation.json"),
-        JSON.stringify({ logs: [logPath, join(work, "other-run", "log.jsonl")] }),
-      );
-      writeFileSync(
-        join(invC, "synthesis.md"),
-        "## 1. Binding constraint\n\nMixed multi-campaign diagnosis.\n",
-      );
+      lay(invC, {
+        "investigation.json": JSON.stringify({ logs: [logPath, join(work, "other-run", "log.jsonl")] }),
+        "synthesis.md": "## 1. Binding constraint\n\nMixed multi-campaign diagnosis.\n",
+      });
       const byCamp = synthesesByCampaign(wriRoot);
       expect(byCamp.get("demo-fresh")?.folder).toBe("2026-11-03-multi");
       expect(byCamp.get("demo-fresh")?.constraint).toBeNull();
@@ -3085,8 +3075,7 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       const ansFile = join(work, "ans.json");
       writeFileSync(ansFile, JSON.stringify({ v: 1 }));
       const ansDir = join(work, "answers");
-      mkdirSync(ansDir, { recursive: true });
-      writeFileSync(join(ansDir, "t-grade--1.json"), JSON.stringify({ v: 1 }));
+      lay(ansDir, { "t-grade--1.json": JSON.stringify({ v: 1 }) });
       const gradeLines: string[] = [];
       const emit = (line: string) => {
         gradeLines.push(line);

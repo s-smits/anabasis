@@ -47,6 +47,7 @@ import { openHarness } from "../src/harness/programs.ts";
 import { practised } from "../src/builder/session.ts";
 import { materializeToolchain } from "../src/harness/setup.ts";
 import { writeStarter } from "../src/harness/starter.ts";
+import { lay } from "./helpers/lay.ts";
 
 const FIXTURE = new URL("./fixtures/harness-min", import.meta.url).pathname;
 const CANARY = "hidden-canary-7f3a";
@@ -68,18 +69,18 @@ const scratches: string[] = [];
 
 function linkLauncher(harness: string, names: string[]): void {
   const tree = join(harness, ".toolchain");
-  mkdirSync(join(tree, "lib"), { recursive: true });
-  mkdirSync(join(tree, "bin"), { recursive: true });
-  writeFileSync(
-    join(tree, "lib/dispatch"),
-    `#!/usr/bin/env python3
+  lay(tree, {
+    "bin": null,
+    "lib/dispatch": [
+      `#!/usr/bin/env python3
 from pathlib import Path
 import sys
 print(Path(sys.argv[0]).name, sys.argv[1])
 Path("answer.json").write_text('{"answer":"42"}')
 `,
-    { mode: 0o755 },
-  );
+      0o755,
+    ],
+  });
   for (const name of names) symlinkSync("../lib/dispatch", join(tree, "bin", name));
 }
 
@@ -449,9 +450,8 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     const checks = join(s.scratch, "checks");
     mkdirSync(checks);
     mkdirSync(join(s.scratch, "tools"));
-    writeFileSync(
-      join(checks, "brief.json"),
-      JSON.stringify({
+    lay(checks, {
+      "brief.json": JSON.stringify({
         correctnessContract: "check-program/v1",
         truthChecks: [
           {
@@ -467,11 +467,8 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
           },
         ],
       }),
-    );
-    writeFileSync(
-      join(checks, "evaluator.ts"),
-      `export const checks = { report: req => req.artifact.answer === "42" && (req.files.length === 0 || req.files[0].text === "good") };`,
-    );
+      "evaluator.ts": `export const checks = { report: req => req.artifact.answer === "42" && (req.files.length === 0 || req.files[0].text === "good") };`,
+    });
     const verify = openVerifier({ checks, tools: join(s.scratch, "tools") });
     expect(await verify(s.request.task, { answer: "42" })).toEqual({ kind: "pass" });
     expect(await solve({ ...s.request, verify })).toEqual({ outcome: "fail", kind: "rejected" });
@@ -680,8 +677,7 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
       limits: { ...LIMITS, modelTurns: 2, shellMaxSeconds: 1, shellDefaultSeconds: 1 },
     });
     const hooks = join(request.harness, ".toolchain/hooks");
-    mkdirSync(hooks, { recursive: true });
-    writeFileSync(join(hooks, "before_submit"), "#!/bin/sh\nsleep 10\nexit 1\n", { mode: 0o755 });
+    lay(hooks, { "before_submit": ["#!/bin/sh\nsleep 10\nexit 1\n", 0o755] });
     const ending = await solve(request, noWait);
     const calls = events().filter(({ kind }) => kind === "solve.call");
     expect(calls.at(-1)?.data.text).toContain("Submitted.");
@@ -712,10 +708,9 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
       },
     );
     const hooks = join(request.harness, ".toolchain/hooks");
-    mkdirSync(hooks, { recursive: true });
-    writeFileSync(
-      join(hooks, "before_submit"),
-      `#!/usr/bin/env python3
+    lay(hooks, {
+      "before_submit": [
+        `#!/usr/bin/env python3
 from pathlib import Path
 import hashlib, json, os
 manifest = Path(os.environ["ANA_INPUTS"])
@@ -732,8 +727,9 @@ if Path("a b.txt").read_text() == "damaged":
     print("damaged output")
     raise SystemExit(1)
 `,
-      { mode: 0o755 },
-    );
+        0o755,
+      ],
+    });
     expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
     const submits = events().filter(({ kind, data }) => kind === "solve.call" && data.tool === "submit");
     expect(submits).toHaveLength(2);
@@ -1294,10 +1290,7 @@ if Path("a b.txt").read_text() == "damaged":
           { limits: { ...LIMITS, ...last } },
         );
         const hooks = join(ending.request.harness, ".toolchain", "hooks");
-        mkdirSync(hooks, { recursive: true });
-        writeFileSync(join(hooks, "before_submit"), "#!/bin/sh\necho always-refuse\nexit 1\n", {
-          mode: 0o755,
-        });
+        lay(hooks, { "before_submit": ["#!/bin/sh\necho always-refuse\nexit 1\n", 0o755] });
         expect(await solve(ending.request, noWait)).toEqual({ outcome: "pass" });
       }
 
@@ -1311,12 +1304,7 @@ if Path("a b.txt").read_text() == "damaged":
         ],
         { limits: { ...LIMITS, shellDefaultSeconds: 1, shellMaxSeconds: 1, modelTurns: 4 } },
       );
-      mkdirSync(join(timedOut.request.harness, ".toolchain", "hooks"), { recursive: true });
-      writeFileSync(
-        join(timedOut.request.harness, ".toolchain", "hooks", "before_submit"),
-        "#!/bin/sh\nsleep 5\n",
-        { mode: 0o755 },
-      );
+      lay(timedOut.request.harness, { ".toolchain/hooks/before_submit": ["#!/bin/sh\nsleep 5\n", 0o755] });
       expect(await solve(timedOut.request, noWait)).toEqual({ outcome: "pass" });
       const timedSubmits = timedOut
         .events()

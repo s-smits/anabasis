@@ -40,6 +40,7 @@ import { EXAMPLE, writeBare, writeStarter } from "../src/harness/starter.ts";
 import { TOOL_HOST_DIR, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { shellQuote, toolTreeSearchDirs } from "../src/sandbox/isolation.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
+import { lay } from "./helpers/lay.ts";
 
 const HOST_ONLY = "## Validity and score";
 
@@ -304,8 +305,7 @@ describe("a harness's programs, checked against the container", () => {
 
   it("refuses a tool tree holding foreign programs by path, and passes one the container runs", async () => {
     const tree = join(root, "programs");
-    mkdirSync(join(tree, "venv", "bin"), { recursive: true });
-    writeFileSync(join(tree, "fine"), "#!/bin/sh\necho ok\n");
+    lay(tree, { "venv/bin": null, "fine": "#!/bin/sh\necho ok\n" });
     writeFileSync(join(tree, "linux"), elf(62));
     symlinkSync("fine", join(tree, "venv", "bin", "sh"));
     symlinkSync("bin", join(tree, "venv", "lib64"));
@@ -341,9 +341,11 @@ describe("a harness tree staged for a benchmark rollout", () => {
       mkdirSync(join(dir, "harness", ".toolchain", "bin"), { recursive: true });
       mkdirSync(join(site, "fine-1.0.dist-info"), { recursive: true });
       writeFileSync(join(dir, "harness", ".toolchain", "bin", "python3"), launcher, { mode: 0o755 });
-      writeFileSync(join(site, "fine.py"), fine);
-      writeFileSync(join(site, "broken.py"), "import a_module_no_machine_has\n");
-      writeFileSync(join(site, "fine-1.0.dist-info", "RECORD"), "fine.py,,\nbroken.py,,\n");
+      lay(site, {
+        "fine.py": fine,
+        "broken.py": "import a_module_no_machine_has\n",
+        "fine-1.0.dist-info/RECORD": "fine.py,,\nbroken.py,,\n",
+      });
       return dir;
     };
     const env = { PATH: runtimeProcess.env.PATH ?? "" };
@@ -586,8 +588,10 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     for (const dir of [join(jb, "eval"), join(jb, ".venv", "bin"), join(place, "tmp")]) {
       mkdirSync(dir, { recursive: true });
     }
-    writeFileSync(join(jb, "eval", "judge.py"), "# a stand-in that nothing here runs\n");
-    writeFileSync(join(jb, ".venv", "bin", "python"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    lay(jb, {
+      "eval/judge.py": "# a stand-in that nothing here runs\n",
+      ".venv/bin/python": ["#!/bin/sh\nexit 1\n", 0o755],
+    });
     const score = (...args: string[]) =>
       runSync([capturedExecPath, SCORE, "score", ...args, "--out", out, "--jb", jb, "--tasks", task], {
         env: { ...runtimeProcess.env, TMPDIR: join(place, "tmp") },
@@ -682,8 +686,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     expect(legacy.exitCode).not.toBe(0);
     expect(decodeOutput(legacy.stderr)).toContain("Anabasis arms run natively as --arm pi:");
     const staleTree = join(out, "trees", "stale-cc");
-    mkdirSync(join(staleTree, "harness"), { recursive: true });
-    writeFileSync(join(staleTree, "export.json"), `${capturedJsonStringify({ harness: made.child })}\n`);
+    lay(staleTree, { "harness": null, "export.json": `${capturedJsonStringify({ harness: made.child })}\n` });
     const staleReuse = score("--arm", "pi:starter", "--name", "stale-cc", "--dry-run");
     expect(staleReuse.exitCode).not.toBe(0);
     expect(decodeOutput(staleReuse.stderr)).toContain("is not a native pi tree");
@@ -781,62 +784,31 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
         "This task has no input.json, public/ folder, or answer.json",
       );
       const instructionTree = join(root, "pi-instruction-tree");
-      mkdirSync(join(instructionTree, "harness", "agent"), { recursive: true });
-      mkdirSync(join(instructionTree, "harness", ".toolchain", "bin"), { recursive: true });
-      mkdirSync(join(instructionTree, "harness", ".toolchain", "lib"), { recursive: true });
-      mkdirSync(join(instructionTree, "harness", ".toolchain", "hooks"), { recursive: true });
-      writeFileSync(
-        join(instructionTree, "harness", "agent", "BUILT_AGENTS.md"),
-        "Read INSTRUCTION.md before starting.\n",
-      );
-      writeFileSync(
-        join(instructionTree, "harness", ".toolchain", "lib", "campaign_helper.py"),
-        'TEXT = open("INSTRUCTION.md").read()\n',
-      );
-      writeFileSync(
-        join(instructionTree, "harness", ".toolchain", "lib", "audit"),
-        'TEXT = open("INSTRUCTION.md").read()\n',
-      );
-      writeFileSync(
-        join(instructionTree, "harness", ".toolchain", "bin", "wrap-campaign"),
-        '#!/bin/sh\nexec python3 -c "import campaign_helper"\n',
-        { mode: 0o755 },
-      );
+      lay(instructionTree, {
+        "harness/.toolchain/hooks": null,
+        "harness/agent/BUILT_AGENTS.md": "Read INSTRUCTION.md before starting.\n",
+        "harness/.toolchain/lib/campaign_helper.py": 'TEXT = open("INSTRUCTION.md").read()\n',
+        "harness/.toolchain/lib/audit": 'TEXT = open("INSTRUCTION.md").read()\n',
+        "harness/.toolchain/bin/wrap-campaign": [
+          '#!/bin/sh\nexec python3 -c "import campaign_helper"\n',
+          0o755,
+        ],
+      });
       symlinkSync(
         "../lib/campaign_helper.py",
         join(instructionTree, "harness", ".toolchain", "bin", "link-campaign"),
       );
-      writeFileSync(
-        join(instructionTree, "harness", ".toolchain", "lib", "portable_stats.py"),
-        "def ci(): return (0, 1)\n",
-      );
-      writeFileSync(
-        join(instructionTree, "harness", ".toolchain", "bin", "portable-tool"),
-        "#!/bin/sh\necho ok\n",
-        { mode: 0o755 },
-      );
-      writeFileSync(
-        join(instructionTree, "harness", ".toolchain", "bin", "audit"),
-        "#!/bin/sh\necho portable-audit\n",
-        { mode: 0o755 },
-      );
-      mkdirSync(join(instructionTree, "harness", ".toolchain", "docs"), { recursive: true });
-      writeFileSync(
-        join(instructionTree, "harness", ".toolchain", "docs", "methods.md"),
-        "# Domain methods\nDetails.\n",
-      );
-      writeFileSync(
-        join(instructionTree, "harness", ".toolchain", "hooks", "before_submit"),
-        '#!/bin/sh\npython3 -c "import campaign_helper"\n',
-        { mode: 0o755 },
-      );
-      writeFileSync(
-        join(instructionTree, "harness", "agent", "tools-spec.json"),
-        JSON.stringify({
+      lay(instructionTree, {
+        "harness/.toolchain/lib/portable_stats.py": "def ci(): return (0, 1)\n",
+        "harness/.toolchain/bin/portable-tool": ["#!/bin/sh\necho ok\n", 0o755],
+        "harness/.toolchain/bin/audit": ["#!/bin/sh\necho portable-audit\n", 0o755],
+        "harness/.toolchain/docs/methods.md": "# Domain methods\nDetails.\n",
+        "harness/.toolchain/hooks/before_submit": ['#!/bin/sh\npython3 -c "import campaign_helper"\n', 0o755],
+        "harness/agent/tools-spec.json": JSON.stringify({
           presets: ["read"],
           tools: [{ name: "audit", description: "Inspect the draft.", parameters: {} }],
         }),
-      );
+      });
       const { argv: instructionArgv, result: instructionDry } = dryRun("instruction", instructionTree);
       const stagedInstruction = instructionArgv[instructionArgv.indexOf("--harness") + 1] ?? "";
       expect(instructionDry.prompt).toContain("This task has no input.json, public/ folder, or answer.json");
@@ -1141,16 +1113,14 @@ describe("the arms table over a store of judged records", () => {
       );
       if (rubrics === null) return;
       const place = join(out, "dataset", task, "eval_result", `eval_${label}`);
-      mkdirSync(place, { recursive: true });
-      writeFileSync(
-        join(place, "claude-opus-5-5_judge.json"),
-        capturedJsonStringify({
+      lay(place, {
+        "claude-opus-5-5_judge.json": capturedJsonStringify({
           rubrics: rubrics?.map(([passed, count], index) => ({
             index,
             result: { criteria_passed: passed, criteria_count: count },
           })),
         }),
-      );
+      });
     };
     judged(
       "near",

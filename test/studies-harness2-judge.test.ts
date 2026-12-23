@@ -37,6 +37,7 @@ import {
 import { score } from "../studies/harness2/score.ts";
 import { writeConditionLock } from "../tools/runs/bench-contract.ts";
 import { readJudgedStoreSnapshot } from "../tools/runs/bench-store.ts";
+import { lay } from "./helpers/lay.ts";
 
 const PNG_1X1 = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -187,11 +188,10 @@ def convert_file_to_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 `,
     );
-    writeFileSync(
-      join(outDir, "a_report.md"),
-      `Header data:image/png;base64,AAAA1234== end ${"x".repeat(60)}`,
-    );
-    writeFileSync(join(outDir, "b_data.sqlite"), "y".repeat(120));
+    lay(outDir, {
+      "a_report.md": `Header data:image/png;base64,AAAA1234== end ${"x".repeat(60)}`,
+      "b_data.sqlite": "y".repeat(120),
+    });
     for (let i = 0; i < 10; i += 1) {
       writeFileSync(join(outDir, `fig_${String(i).padStart(2, "0")}.png`), PNG_1X1);
     }
@@ -509,11 +509,9 @@ def convert_file_to_text(path: Path) -> str:
         ],
       }),
     );
-    writeFileSync(join(jb, "eval", "judge.py"), "# extractor fixture\n");
-    writeFileSync(join(jb, ".venv", "bin", "python"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    lay(jb, { "eval/judge.py": "# extractor fixture\n", ".venv/bin/python": ["#!/bin/sh\nexit 0\n", 0o755] });
     const outputDir = join(out, "dataset", task, "model_output", "haiku-rejudge__alpha__task1");
-    mkdirSync(outputDir, { recursive: true });
-    writeFileSync(join(outputDir, "report.md"), "# Analysis\n");
+    lay(outputDir, { "report.md": "# Analysis\n" });
     const models = fakeModels(async ({ index }) => ({
       text: '{"criteria_results":[{"index":0,"passed":true,"reasoning":"ok","evidence":"Analysis"}],"rubric_passed":true,"overall_reasoning":"ok"}',
       input: 10,
@@ -677,8 +675,7 @@ def convert_file_to_text(path: Path) -> str:
         ],
       }),
     );
-    writeFileSync(join(jb, "eval", "judge.py"), "# extractor fixture\n");
-    writeFileSync(join(jb, ".venv", "bin", "python"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    lay(jb, { "eval/judge.py": "# extractor fixture\n", ".venv/bin/python": ["#!/bin/sh\nexit 0\n", 0o755] });
     let siblingAborted = false;
     const cancelModels = fakeModels(async ({ index, signal }) => {
       if (index === 0) {
@@ -734,11 +731,9 @@ def convert_file_to_text(path: Path) -> str:
       judgeHash: judgeHashOf(jb),
     });
     const srcTraj = join(out, "dataset", task, "model_traj", `${srcArm}__alpha__task1`);
-    mkdirSync(srcTraj, { recursive: true });
-    writeFileSync(join(srcTraj, "attempt1.jsonl"), "read RUBRICS.json from store\n");
+    lay(srcTraj, { "attempt1.jsonl": "read RUBRICS.json from store\n" });
     const dstOut = join(out, "dataset", task, "model_output", "pi-rejudged__alpha__task1");
-    mkdirSync(dstOut, { recursive: true });
-    writeFileSync(join(dstOut, "report.md"), "# Report\n");
+    lay(dstOut, { "report.md": "# Report\n" });
     const okModels = fakeModels(async () => ({
       text: '{"criteria_results":[{"index":0,"evidence":"e","reasoning":"ok","passed":true}],"overall_reasoning":"ok","rubric_passed":true}',
     }));
@@ -780,11 +775,9 @@ def convert_file_to_text(path: Path) -> str:
       rubricsFile,
       capturedJsonStringify({ rubrics: [{ rubric: "R0", weight: 10, criterion: ["c0"] }] }),
     );
-    writeFileSync(join(jb, "eval", "judge.py"), "# extractor fixture\n");
-    writeFileSync(join(jb, ".venv", "bin", "python"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    lay(jb, { "eval/judge.py": "# extractor fixture\n", ".venv/bin/python": ["#!/bin/sh\nexit 0\n", 0o755] });
     const dstOut = join(out, "dataset", task, "model_output", "warn-arm__alpha__task1");
-    mkdirSync(dstOut, { recursive: true });
-    writeFileSync(join(dstOut, "report.md"), "# Report\n");
+    lay(dstOut, { "report.md": "# Report\n" });
 
     const seenSystems: string[] = [];
     const seenUsers: string[] = [];
@@ -843,8 +836,7 @@ def convert_file_to_text(path: Path) -> str:
     const cacheOut = join(cacheDir, "out");
     const cacheRubrics = join(cacheDir, "RUBRICS.json");
     const cacheDetails = join(cacheDir, "eval", "claude-opus-5-5_judge.json");
-    mkdirSync(cacheOut, { recursive: true });
-    writeFileSync(join(cacheOut, "report.md"), "v1\n");
+    lay(cacheOut, { "report.md": "v1\n" });
     writeFileSync(
       cacheRubrics,
       capturedJsonStringify({ rubrics: [{ rubric: "R0", weight: 5, criterion: ["c0"] }] }),

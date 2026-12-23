@@ -18,6 +18,7 @@ import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { containing, matching, present } from "./helpers/matchers.ts";
+import { lay } from "./helpers/lay.ts";
 
 const CONTRACT: Contract = {
   answerFormat: {
@@ -56,11 +57,10 @@ function program(families: string[] | "all", cited: string[] | undefined): strin
       evidence: { kind: "authored" },
     },
   };
-  writeFileSync(
-    join(dir, "brief.json"),
-    JSON.stringify({ correctnessContract: "check-program/v1", truthChecks: [check] }),
-  );
-  writeFileSync(join(dir, "evaluator.ts"), "export const checks = {};");
+  lay(dir, {
+    "brief.json": JSON.stringify({ correctnessContract: "check-program/v1", truthChecks: [check] }),
+    "evaluator.ts": "export const checks = {};",
+  });
   return dir;
 }
 
@@ -82,8 +82,7 @@ describe("the shape check", () => {
   it("changes task identity when a nested checker file changes", () => {
     const versions = ["one", "one", "two"].map((content) => {
       const dir = program(["beams"], ["span-rule"]);
-      mkdirSync(join(dir, "reference"));
-      writeFileSync(join(dir, "reference", "model.ts"), content);
+      lay(dir, { "reference/model.ts": content });
       return taskVersion(pkg({ checks: dir }));
     });
     expect(versions[0]).toBe(versions[1]);

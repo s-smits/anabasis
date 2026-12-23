@@ -15,14 +15,13 @@ import { runCaptured } from "../src/meta/subprocess.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 
 import { execTextSync } from "./helpers/bun-spawn-sync.ts";
+import { lay } from "./helpers/lay.ts";
 
 const script = join(import.meta.dir, "..", "tools", "runtime", "split.ts");
 const fixture = mkdtempSync(join(tmpdir(), "ana-split-"));
 const bin = join(fixture, "bin");
-mkdirSync(bin);
-writeFileSync(
-  join(bin, "gh"),
-  `#!/bin/sh
+lay(bin, {
+  "gh": `#!/bin/sh
 printf '%s\\n' "$*" >> "$ANA_GH_LOG"
 case "$*" in
 "pr view"*) printf '%s\\n' "$ANA_FAKE_CUT" ;;
@@ -33,7 +32,7 @@ case "$*" in
 "api"*) grep -q '^stack unstack' "$ANA_GH_LOG" || printf '%s\\n' "$ANA_FAKE_STACK" ;;
 esac
 `,
-);
+});
 chmodSync(join(bin, "gh"), 0o755);
 
 const templateWork = join(fixture, "template-work");

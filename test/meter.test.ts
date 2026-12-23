@@ -85,7 +85,9 @@ describe("prices", () => {
     expect(bill).toEqual(nearly(4 + 0.42 + 0.01, 10));
   });
 
-  it("refuses to freeze a model with no input or no output price", () => {
+  it("refuses to freeze a model with no input or no output price, and takes one of a few cents", () => {
+    const cents = freezePrices([{ ...opus, cost: { ...opus.cost, input: 0.1, output: 0.4 } }]);
+    expect(cents["claude/claude-opus-5-5"]).toMatchObject({ input: 0.1, output: 0.4 });
     expect(() => freezePrices([{ ...opus, cost: { ...opus.cost, input: 0 } }])).toThrow(/no list price/u);
     expect(() => freezePrices([{ ...opus, cost: { ...opus.cost, output: 0 } }])).toThrow(/no list price/u);
     expect(() =>
@@ -116,10 +118,11 @@ describe("prices", () => {
 
 describe("ledgers", () => {
   it("adds a backend's usages by the key they are filed under, with the dollars it reported", () => {
+    const { cacheWrite1h: _unreported, ...short } = usage({ input: 7, output: 1 }, 0.01);
     const ledger = ledgerOf([
       ["codex/a", usage({ input: 100, output: 20, cacheRead: 1000, cacheWrite: 50 }, 0.25)],
       ["codex/a", usage({ input: 300, output: 40, cacheWrite: 10, cacheWrite1h: 10 }, 0.5)],
-      ["codex/b", usage({ input: 7, output: 1 }, 0.01)],
+      ["codex/b", short],
     ]);
     expect(ledger).toEqual({
       "codex/a": { input: 400, output: 60, cacheRead: 1000, cacheWrite: 60, cacheWrite1h: 10, dollars: 0.75 },

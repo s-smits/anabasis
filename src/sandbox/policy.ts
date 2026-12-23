@@ -75,13 +75,14 @@ export function canonicalForms(path: string): string[] {
 export const canonicalRoots = (paths: readonly string[]): string[] =>
   [...new Set(paths.flatMap(canonicalForms))].toSorted();
 
+const present = (path: string): boolean => isAbsolute(path) && existsSync(path);
+
 export function darwinToolchainInstallRoots(): string[] {
-  const home = closedHome();
-  const homeRoots =
-    home === undefined
-      ? []
-      : [...TOOLCHAIN_HOME_ROOTS.map((rel) => join(home, rel)), dirname(pinnedPythonDir(home))];
-  return ["/usr/local", ...homeRoots].filter(existsSync).toSorted(compareCodeUnits);
+  const home = homedir();
+  const homeRoots = TOOLCHAIN_HOME_ROOTS.map((rel) => join(home, rel));
+  return ["/usr/local", ...homeRoots, dirname(pinnedPythonDir(home))]
+    .filter(present)
+    .toSorted(compareCodeUnits);
 }
 
 export const toolchainBins = (root: string): string[] =>
@@ -118,17 +119,14 @@ export function userTempRules(): { roots: string[]; shared: string[]; rules: str
 }
 
 export function toolchainPathDirs(): string[] {
-  const home = closedHome();
-  const pinned = home === undefined ? [] : [pinnedPythonDir(home)];
   const user = ["/usr/local/bin", "/opt/homebrew/bin", "/opt/zerobrew/bin"];
   const installed = darwinToolchainInstallRoots().flatMap(toolchainBins);
   const system = [...activeDeveloperBinDirs(), "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
   const scan = { onlyFiles: false, absolute: true, followSymlinks: true };
   const glob = (cwd: string) => [...new Bun.Glob("opt/python*/libexec/bin").scanSync({ ...scan, cwd })];
   const brewed = user.map(dirname).filter(existsSync).flatMap(glob).toSorted(compareCodeUnits);
-  return [...new Set([...pinned, ...user, ...brewed.toReversed(), ...installed, ...system])].filter(
-    existsSync,
-  );
+  const pinned = pinnedPythonDir(homedir());
+  return [...new Set([pinned, ...user, ...brewed.toReversed(), ...installed, ...system])].filter(present);
 }
 
 export function closedHome(): string | undefined {
@@ -140,23 +138,18 @@ export function pinnedPythonDir(home: string): string {
 }
 
 export function hostToolchainEnv(): { RUSTUP_HOME?: string; SDKROOT?: string } {
-  const [sdk, home] = [darwinAnswer("/usr/bin/xcrun", "--show-sdk-path"), closedHome()];
-  const rustup = home === undefined ? undefined : join(home, ".rustup");
+  const rustup = join(homedir(), ".rustup");
   return {
-    ...keyIfDefined("SDKROOT", sdk),
-    ...keyIfDefined("RUSTUP_HOME", rustup !== undefined && existsSync(rustup) ? rustup : undefined),
+    ...keyIfDefined("SDKROOT", darwinAnswer("/usr/bin/xcrun", "--show-sdk-path")),
+    ...keyIfDefined("RUSTUP_HOME", present(rustup) ? rustup : undefined),
   };
 }
 
-export function ancestorDirectories(path: string): string[] {
-  const ancestors: string[] = [];
-  for (let current = dirname(path), parent = dirname(current); current !== "/" && current !== ".";) {
-    ancestors.push(current);
-    if (parent === current) break;
-    [current, parent] = [parent, dirname(parent)];
-  }
-  return ancestors.toReversed();
-}
+export const ancestorDirectories = (path: string): string[] =>
+  resolve(path)
+    .split("/")
+    .slice(1, -1)
+    .map((_, depth, names) => `/${names.slice(0, depth + 1).join("/")}`);
 
 export const surroundingSandbox = (env: OptionalEnvValues): boolean =>
   Object.hasOwn(env, "CODEX_SANDBOX") || Object.hasOwn(env, "HARNESS_INNER_UNSANDBOXED");

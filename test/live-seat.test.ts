@@ -206,16 +206,8 @@ describe("live-seat draft visibility", () => {
       "prompt",
       "--tree",
       tree,
-      "--name",
-      "sim-draft-prompt",
-      "--model",
-      "gpt-6.2-sol",
-      "--effort",
-      "high",
-      "--",
-      "tools/eval/draft.ts",
-      "--session",
-      "d-1",
+      ..."--name sim-draft-prompt --model gpt-6.2-sol --effort high -- tools/eval/draft.ts".split(" "),
+      ..."--session d-1".split(" "),
     ]);
     expect(out).toContain("=== SYSTEM");
     expect(out).toContain('"const": "code"');
@@ -234,18 +226,8 @@ describe("live-seat draft visibility", () => {
       "sim-draft-prompt",
       "--out",
       seat,
-      "--cap",
-      "1",
-      "--minutes",
-      "1",
-      "--model",
-      "gpt-6.2-sol",
-      "--effort",
-      "high",
-      "--",
-      "tools/eval/draft.ts",
-      "--examiner",
-      "openai-codex/gpt-6.2-sol",
+      ..."--cap 1 --minutes 1 --model gpt-6.2-sol --effort high -- tools/eval/draft.ts".split(" "),
+      ..."--examiner openai-codex/gpt-6.2-sol".split(" "),
     ]);
     expect(refused.stderr).toContain("do not repeat seat flags");
     expect(existsSync(`${seat}.stopped`)).toBe(false);
@@ -259,14 +241,8 @@ describe("live-seat draft visibility", () => {
     const seats = (model: string | null, effort: string | null, command: readonly string[]) =>
       prepareSeatCommand({ model, effort, command, die }).slice(command.length);
     expect(seats("gpt-6.2-sol", "high", ["tools/eval/draft.ts", "--session", "d-1"])).toEqual([
-      "--examiner",
-      "openai-codex/gpt-6.2-sol",
-      "--examiner-effort",
-      "high",
-      "--reviewer",
-      "openai-codex/gpt-6.2-sol",
-      "--reviewer-effort",
-      "high",
+      ..."--examiner openai-codex/gpt-6.2-sol --examiner-effort high".split(" "),
+      ..."--reviewer openai-codex/gpt-6.2-sol --reviewer-effort high".split(" "),
     ]);
     expect(seats("gpt", null, ["tools/eval/examine.ts", "--session", "x-1"])).toEqual([
       "--examiner",
@@ -293,14 +269,8 @@ describe("live-seat draft visibility", () => {
       "medium",
     ]);
     expect(seats("gpt-6.2-sol", "high", ["tools/campaign/session.ts", "--session", "b-1"])).toEqual([
-      "--builder",
-      "openai-codex/gpt-6.2-sol",
-      "--builder-effort",
-      "high",
-      "--reviewer",
-      "openai-codex/gpt-6.2-sol",
-      "--reviewer-effort",
-      "high",
+      ..."--builder openai-codex/gpt-6.2-sol --builder-effort high".split(" "),
+      ..."--reviewer openai-codex/gpt-6.2-sol --reviewer-effort high".split(" "),
     ]);
     expect(seats("gpt-6.2-sol", "high", ["tools/campaign/checkpoint.ts", "--id", "g-1"])).toEqual([
       "--reviewer",
@@ -309,22 +279,10 @@ describe("live-seat draft visibility", () => {
       "high",
     ]);
     expect(seats("gpt-6.2-sol", "high", ["tools/campaign/harness-builder.ts"])).toEqual([
-      "--builder",
-      "openai-codex/gpt-6.2-sol",
-      "--builder-effort",
-      "high",
-      "--examiner",
-      "openai-codex/gpt-6.2-sol",
-      "--examiner-effort",
-      "high",
-      "--reviewer",
-      "openai-codex/gpt-6.2-sol",
-      "--reviewer-effort",
-      "high",
-      "--solver",
-      "openai-codex/gpt-6.2-sol",
-      "--solver-effort",
-      "high",
+      ..."--builder openai-codex/gpt-6.2-sol --builder-effort high".split(" "),
+      ..."--examiner openai-codex/gpt-6.2-sol --examiner-effort high".split(" "),
+      ..."--reviewer openai-codex/gpt-6.2-sol --reviewer-effort high".split(" "),
+      ..."--solver openai-codex/gpt-6.2-sol --solver-effort high".split(" "),
     ]);
     expect(() => seats("gpt-6.2-sol", "high", ["tools/other.ts"])).toThrow("seat harness-builder.ts");
     for (const [model, env, auth, refused] of [
@@ -561,19 +519,8 @@ describe("live-seat draft visibility", () => {
         die,
       }),
     ).toEqual([
-      "tools/campaign/session.ts",
-      "--session",
-      "b-1",
-      "--cap",
-      "10",
-      "--builder",
-      "openai-codex/gpt-6.2-sol",
-      "--builder-effort",
-      "high",
-      "--reviewer",
-      "openai-codex/gpt-6.2-sol",
-      "--reviewer-effort",
-      "high",
+      ..."tools/campaign/session.ts --session b-1 --cap 10 --builder openai-codex/gpt-6.2-sol".split(" "),
+      ..."--builder-effort high --reviewer openai-codex/gpt-6.2-sol --reviewer-effort high".split(" "),
     ]);
     const legacyAstraSeed: LogEvent[] = [
       logged("2026-12-09T09:59:00Z", "campaign.setting", {
@@ -590,23 +537,10 @@ describe("live-seat draft visibility", () => {
         die,
       }),
     ).toEqual([
-      "tools/campaign/harness-builder.ts",
-      "--builder",
-      "openai-codex/gpt-6.2-astra",
-      "--builder-effort",
-      "high",
-      "--examiner",
-      "openai-codex/gpt-6.2-astra",
-      "--examiner-effort",
-      "high",
-      "--reviewer",
-      "openai-codex/gpt-6.2-astra",
-      "--reviewer-effort",
-      "medium",
-      "--solver",
-      "openai-codex/gpt-6.2-astra",
-      "--solver-effort",
-      "medium",
+      ..."tools/campaign/harness-builder.ts --builder openai-codex/gpt-6.2-astra".split(" "),
+      ..."--builder-effort high --examiner openai-codex/gpt-6.2-astra --examiner-effort high".split(" "),
+      ..."--reviewer openai-codex/gpt-6.2-astra --reviewer-effort medium".split(" "),
+      ..."--solver openai-codex/gpt-6.2-astra --solver-effort medium".split(" "),
     ]);
     expect(
       prepareSeatCommand({
@@ -618,23 +552,10 @@ describe("live-seat draft visibility", () => {
         die,
       }),
     ).toEqual([
-      "tools/campaign/harness-builder.ts",
-      "--builder",
-      "openai-codex/gpt-6.2-astra",
-      "--builder-effort",
-      "high",
-      "--examiner",
-      "openai-codex/gpt-6.2-astra",
-      "--examiner-effort",
-      "high",
-      "--reviewer",
-      "openai-codex/gpt-6.2-astra",
-      "--reviewer-effort",
-      "high",
-      "--solver",
-      "openai-codex/gpt-6.2-astra",
-      "--solver-effort",
-      "high",
+      ..."tools/campaign/harness-builder.ts --builder openai-codex/gpt-6.2-astra".split(" "),
+      ..."--builder-effort high --examiner openai-codex/gpt-6.2-astra --examiner-effort high".split(" "),
+      ..."--reviewer openai-codex/gpt-6.2-astra --reviewer-effort high".split(" "),
+      ..."--solver openai-codex/gpt-6.2-astra --solver-effort high".split(" "),
     ]);
     expect(
       prepareSeatCommand({
@@ -720,16 +641,8 @@ describe("live-seat draft visibility", () => {
       "actor",
       "--tree",
       tree,
-      "--name",
-      "sim-actor-draft",
-      "--model",
-      "gpt-6.2-sol",
-      "--effort",
-      "high",
-      "--",
-      "tools/eval/draft.ts",
-      "--session",
-      "d-1",
+      ..."--name sim-actor-draft --model gpt-6.2-sol --effort high -- tools/eval/draft.ts".split(" "),
+      ..."--session d-1".split(" "),
     ]);
     expect(draftPacket).toContain("=== ACTOR SIMULATION BRIEF");
     expect(draftPacket).toContain("=== HOME SNAPSHOT");
@@ -800,16 +713,8 @@ describe("live-seat draft visibility", () => {
       "actor",
       "--tree",
       tree,
-      "--name",
-      "sim-actor-build",
-      "--model",
-      "gpt-6.2-sol",
-      "--effort",
-      "high",
-      "--",
-      "tools/eval/examine.ts",
-      "--session",
-      "x-2",
+      ..."--name sim-actor-build --model gpt-6.2-sol --effort high -- tools/eval/examine.ts".split(" "),
+      ..."--session x-2".split(" "),
     ]);
     expect(examPacket).toContain("=== HOME SNAPSHOT");
     expect(examPacket).toContain("metrics.json");
@@ -827,18 +732,8 @@ describe("live-seat draft visibility", () => {
       "actor",
       "--tree",
       tree,
-      "--name",
-      "sim-actor-build",
-      "--",
-      "tools/campaign/session.ts",
-      "--session",
-      "b-1",
-      "--practice-solves",
-      "7",
-      "--cap",
-      "10",
-      "--reserve",
-      "3",
+      ..."--name sim-actor-build -- tools/campaign/session.ts --session b-1".split(" "),
+      ..."--practice-solves 7 --cap 10 --reserve 3".split(" "),
     ]);
     expect(buildPacket).toContain("This session has 3 practice solves");
     expect(buildPacket).toContain("3 practice solves left");
@@ -861,18 +756,8 @@ describe("live-seat draft visibility", () => {
       "actor",
       "--tree",
       tree,
-      "--name",
-      "sim-actor-build",
-      "--",
-      "tools/campaign/harness-builder.ts",
-      "--project",
-      "p",
-      "--budget",
-      "60",
-      "--reserve",
-      "3",
-      "--moves",
-      "1",
+      ..."--name sim-actor-build -- tools/campaign/harness-builder.ts --project p --budget 60".split(" "),
+      ..."--reserve 3 --moves 1".split(" "),
     ]);
     expect(campaignPacket).toContain("This session has up to 3 practice solves");
     expect(campaignPacket).toContain("$10.00 campaign budget left");
@@ -1170,11 +1055,7 @@ describe("live-seat draft visibility", () => {
       "sim-debrief-cli",
       "--out",
       join(tmp, "bad-start"),
-      "--cap",
-      "1",
-      "--minutes",
-      "1",
-      "--target",
+      ..."--cap 1 --minutes 1 --target".split(" "),
       "wrong flag",
       "--",
       "tools/eval/draft.ts",

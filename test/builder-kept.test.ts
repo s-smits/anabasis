@@ -21,9 +21,10 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { dirname, join } from "../src/meta/path.ts";
+import { join } from "../src/meta/path.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { errorMessage } from "../src/meta/process.ts";
+import { lay } from "./helpers/lay.ts";
 import { logged } from "./helpers/logged.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-kept-")));
@@ -48,11 +49,10 @@ function keep(kept: string, digest: string, tree: { name: string; bytes: number 
 type Written = readonly [path: string, text: (at: string) => string, mode?: number];
 function building(files: readonly Written[]): Freezing {
   const at = mkdtempSync(join(root, "building-"));
-  for (const [path, text, mode = 0o644] of files) {
-    const file = join(at, "harness", path);
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, text(at), { mode });
-  }
+  lay(
+    join(at, "harness"),
+    Object.fromEntries(files.map(([path, text, mode = 0o644]) => [path, [text(at), mode] as const])),
+  );
   return { home: at, request: { states: `${at}-states` }, tree: null };
 }
 const inTree = (path: string, text: Written[1], mode = 0o644) =>

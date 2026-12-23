@@ -58,17 +58,7 @@ describe("parseCliArgs", () => {
 
 describe("hostRoute", () => {
   test("takes --host out before any --, and writes this home's paths as ~/", () => {
-    const argv = [
-      "pairs",
-      "--host",
-      "far",
-      "/h/me/a,/h/me/b",
-      "--tree=/h/me/t",
-      "/h/mend",
-      "--",
-      "--host",
-      "x",
-    ];
+    const argv = "pairs --host far /h/me/a,/h/me/b --tree=/h/me/t /h/mend -- --host x".split(" ");
     expect(hostRoute(argv, "/h/me")).toEqual({
       host: "far",
       args: ["pairs", "~/a,~/b", "--tree=~/t", "/h/mend", "--", "--host", "x"],

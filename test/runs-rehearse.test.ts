@@ -137,11 +137,7 @@ describe("simulation CLI seams", () => {
           [
             "--name",
             name,
-            "--session",
-            "d-1",
-            "--examiner",
-            "claude/claude-opus-5-5",
-            "--reviewer",
+            ..."--session d-1 --examiner claude/claude-opus-5-5 --reviewer".split(" "),
             reviewer,
             "--reviewer-effort",
             "low",

@@ -549,12 +549,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     const built = runSync([
       capturedExecPath,
       scoreScript,
-      "tree",
-      "--arm",
-      "pi:starter",
-      "--name",
-      "prov-ok",
-      "--out",
+      ..."tree --arm pi:starter --name prov-ok --out".split(" "),
       provOut,
       "--for",
       `${runtimeProcess.platform}-${runtimeProcess.arch}`,
@@ -647,26 +642,13 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     expect(score(...piStarter, "--dry-run").exitCode).toBe(0);
     expect(score("--arm", "pi:base", "--name", "base-pi-tooled", "--dry-run").exitCode).toBe(0);
     const codexDry = score(
-      "--arm",
-      "pi:base",
-      "--name",
-      "base-codex-dry",
-      "--solver",
-      "openai-codex/gpt-6.2-sol",
-      "--effort",
-      "high",
-      "--dry-run",
+      ..."--arm pi:base --name base-codex-dry --solver openai-codex/gpt-6.2-sol --effort high".split(" "),
+      ..."--dry-run".split(" "),
     );
     expect(codexDry.exitCode).toBe(0);
     expect(decodeOutput(codexDry.stdout)).toContain("openai-codex/gpt-6.2-sol at high on pi-durable");
     const badSolverArm = score(
-      "--arm",
-      "base",
-      "--name",
-      "bad-codex",
-      "--solver",
-      "openai-codex/gpt-6.2-sol",
-      "--dry-run",
+      ..."--arm base --name bad-codex --solver openai-codex/gpt-6.2-sol --dry-run".split(" "),
     );
     expect(badSolverArm.exitCode).not.toBe(0);
     expect(decodeOutput(badSolverArm.stderr)).toContain(

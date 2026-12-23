@@ -896,11 +896,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
       const opening = opened(
         log,
         flagsOf([
-          "--name",
-          "seed-test",
-          "--project",
-          "p",
-          "--prompt",
+          ..."--name seed-test --project p --prompt".split(" "),
           "Analyze tabular data.",
           "--solver",
           "claude/claude-opus-5-5",
@@ -914,15 +910,8 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         opened(
           join(root, "campaign2", "log.jsonl"),
           flagsOf([
-            "--name",
-            "seed-bad",
-            "--project",
-            "p",
-            "--prompt",
-            "Analyze.",
-            "--solver",
-            "claude/claude-opus-5-5",
-            "--seed-dir",
+            ..."--name seed-bad --project p --prompt Analyze. --solver claude/claude-opus-5-5".split(" "),
+            ..."--seed-dir".split(" "),
             join(root, "does-not-exist"),
           ]),
           "scripted",

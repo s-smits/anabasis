@@ -55,14 +55,7 @@ it("reads two comparisons from one stream, each with its whole draw, and scores 
   const result = runSync(
     [
       capturedExecPath,
-      "--no-env-file",
-      "studies/transitivity/read.ts",
-      "--log",
-      "/dev/stdin",
-      "--id",
-      "r-1",
-      "--id",
-      "f-1",
+      ..."--no-env-file studies/transitivity/read.ts --log /dev/stdin --id r-1 --id f-1".split(" "),
     ],
     {
       cwd: new URL("..", import.meta.url).pathname,

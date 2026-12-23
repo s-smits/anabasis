@@ -926,12 +926,7 @@ async function checkBenchPreview(dir: string) {
     {},
     "--harness",
     DIGEST,
-    "--as",
-    "pi-fresh",
-    "--login",
-    "3",
-    "--max-usd",
-    "0.5",
+    ..."--as pi-fresh --login 3 --max-usd 0.5".split(" "),
   );
   expect(capped.out).toContain("cap $0.5");
   const [c2, sealed] = [join(dir, "comparisons", "c2"), join(dir, "sealed-professions.json")];

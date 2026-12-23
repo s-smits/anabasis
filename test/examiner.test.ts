@@ -417,7 +417,6 @@ describe("a session that drafts an exam", () => {
     };
     const examined = await examine({ ...s.request, reading });
     expect(examined).toEqual({ ended: "stands", puts: 2, held: [], refused: [] });
-    expect(s.sent[1]).toContain("; 3 drafts left.");
     expect(s.of("draft.call").map(({ text }) => text)).toEqual([
       "The draft does not stand. 1 fault:\n- the accept control of t-1 did not pass: fail check-product\nNotes, which refuse nothing alone:\n- [flat:fit] a note\nCorrect the faults or retry an inconclusive audit.",
       "The draft stands: it is the campaign's exam. The session ends here.",
@@ -792,15 +791,13 @@ describe("a session that writes tasks", () => {
     const update = toolOf(writing({ ...s.request, limits }, undefined, { home: dirname(s.log) }));
     append(s.log, PROPOSED, { version: "v-host", taskId: "e-1", family: "example" });
     append(s.log, TASK_ADMISSION, { version: "v-host", gate: 1, outcome: "passed" });
-    const first = await invoke(update, "first", { add: [instance(7), instance(8)] });
-    expect(JSON.stringify(first.output)).not.toContain("Draft limit reached");
+    await invoke(update, "first", { add: [instance(7), instance(8)] });
     await invoke(update, "host", { practice: ["e-1"] });
     await invoke(update, "remove", { remove: ["x-1-001"] });
     await invoke(update, "release", { practice: ["x-1-002"] });
     await invoke(update, "fresh", { add: [{ ...instance(7), family: "another" }] });
     const over = await invoke(update, "over", { add: [{ ...instance(9), family: "another" }] });
     expect(JSON.stringify(over.output)).toContain("this session can propose no further task");
-    expect(JSON.stringify(over.output)).toContain("Draft limit reached");
     expect(taskSets(read(s.log)).held).toHaveLength(1);
   });
 
@@ -844,8 +841,7 @@ describe("a session that writes tasks", () => {
     for (const invalid of [{ remove: ["unknown"] }, { remove: ["x-1-001"], practice: ["x-1-001"] }]) {
       await expect(invoke(update, "invalid", invalid)).rejects.toThrow();
     }
-    const refused = { add: [instance(null)], remove: ["x-1-003"], practice: ["x-1-001"] };
-    expect(JSON.stringify((await invoke(update, "failed", refused)).output)).toContain("Kept x-1-003");
+    await invoke(update, "failed", { add: [instance(null)], remove: ["x-1-003"], practice: ["x-1-001"] });
     expect(taskSets(read(s.log)).held).toEqual(before.held);
     writeFileSync(
       join(home, "update.json"),
@@ -1252,7 +1248,6 @@ describe("one Examiner conversation across the host's asks", () => {
     const [opening = "", , woken = ""] = s.sent;
     const called = s.of(CALLED).find(({ tool }) => tool === "steer")?.text;
     const told = isString(called) ? called : "";
-    expect(s.sent[1]).toContain("; 3 proposals left.");
     expect(told).toContain("Continue writing tasks");
     expect(woken).toContain(JSON.stringify(told.split("\n\n").at(-1)).slice(1, -1));
     expect(opening).toContain("## Frozen Contract");

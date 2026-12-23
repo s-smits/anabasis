@@ -9,7 +9,6 @@ tools/runtime/setup.ts	readHiddenToken	live-only	reads a pasted token from an in
 tools/runtime/setup.ts	readHiddenToken.onData	live-only	terminal data handler inside readHiddenToken, which only runs on an interactive terminal
 tools/campaign/harness-builder.ts	keepReceipt	live-only	writes the receipt of a paid start from the command itself; writeReceipt and standing are tested in test/runs-receipt.test.ts
 tools/loc/source-policy.ts	sourcePolicyFindings	spawn-boundary	reads the whole tree, which bun run gate and every commit do; sourceTextFindings and breaches are tested in test/repository-source-policy.test.ts
-tools/runs/logins.ts	readNotClosed	live-only	asks the providers how full each login is and notes it in the main checkout; notClosed and noted are tested in test/runs-login-state.test.ts
 tools/runtime/lint.ts	lintRoots	spawn-boundary	whole-tree lint, which bun run gate and every commit run
 tools/runtime/lint.ts	main	spawn-boundary	whole-tree lint, which bun run gate and every commit run
 tools/runtime/lint.ts	main.linted	spawn-boundary	whole-tree lint, which bun run gate and every commit run

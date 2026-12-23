@@ -89,6 +89,7 @@ interface LocalContext {
 }
 
 const [SEED_SUITES, WAVE_SUITES] = [2, 6];
+const QUICK_TRIES = SEED_SUITES + WAVE_SUITES;
 const TURN_MS = 5 * 60_000;
 
 const stopped = ({ deadline, signal }: Settings): boolean =>
@@ -231,7 +232,7 @@ async function runMutantOnClone(req: {
         file: mutant.file,
         fn: mutant.fn,
         stopAtKill: settings.stopAtKill,
-      }),
+      }).slice(0, job.tries),
       killed,
       times: ctx.times,
       stopAtKill: settings.stopAtKill,
@@ -462,7 +463,9 @@ function askedJobs(
   out: string,
   changedIds: ((file: string) => ReadonlySet<string>) | null,
 ): Job[] {
-  const suitesFor = selectionOf(root, args.required("suites"));
+  const source = args.required("suites");
+  const suitesFor = selectionOf(root, source);
+  const tries = source === "quick" ? QUICK_TRIES : undefined;
   const [only, map] = [args.value("only"), args.value("entered")];
   const entered = map === null ? {} : parseJsonAs<EnteredFiles>(readFileSync(map, "utf8"));
   if (only !== null && !existsSync(only)) return args.die(`--only file does not exist: ${only}`);
@@ -473,7 +476,14 @@ function askedJobs(
     const suites = suitesFor(file);
     if (Object.keys(suites).length === 0) return args.die(`no suites for ${file}`);
     return [
-      { file, out, suites, ...keyIfDefined("entered", entered[file]), ...keyIfDefined("ids", selected) },
+      {
+        file,
+        out,
+        suites,
+        ...keyIfDefined("tries", tries),
+        ...keyIfDefined("entered", entered[file]),
+        ...keyIfDefined("ids", selected),
+      },
     ];
   });
 }
@@ -543,6 +553,7 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
       out: "",
       suites: j.suites,
       ...keyIfDefined("entered", j.entered),
+      ...keyIfDefined("tries", j.tries),
       ...keysIf(j.ids !== undefined, () => ({ ids: new Set(j.ids) })),
     }));
   } else {

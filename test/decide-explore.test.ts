@@ -1066,6 +1066,13 @@ describe("the decision table, searched", () => {
     expect(
       nextAction([...frozen, event("campaign.word", { word: "tasks", why: "more" })], freshPlan),
     ).toMatchObject({ move: "examine", code: "decision", answers: [frozen.length] });
+    const underway = event("comparison.started", {
+      session: "g-open",
+      old: STARTER,
+      fresh: "h1",
+      starter: STARTER,
+    });
+    expect(nextAction([...frozen, underway], freshPlan)).toMatchObject({ move: "compare", id: "g-open" });
 
     const twoPromos: LogEvent[] = [
       ...base,

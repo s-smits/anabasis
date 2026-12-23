@@ -692,6 +692,16 @@ describe("scheduler decision boundaries", () => {
       why: "harness starter- is the current reference and comparison g-2 left too little scoring headroom for it: waking Examiner to write harder tasks",
     });
 
+    const full = { old: [0, 0, 2], fresh: [0, 0, 2], informative: { old: 0, fresh: 0 } };
+    const writtenBeforeLastRead = [
+      ...base,
+      checkpoint("b-1", "h-1"),
+      ...compared("g-1", STARTER, "h-1", "no-step", { valid: full }),
+      ...manyHeld("e", 6),
+      ...compared("g-2", STARTER, "h-0", "no-step", { valid: full }),
+    ];
+    expect(nextAction(writtenBeforeLastRead, PLAN)).toMatchObject({ move: "examine", code: "no-room" });
+
     const revertedWithRoom = [
       ...base,
       checkpoint("b-1", "h-1"),

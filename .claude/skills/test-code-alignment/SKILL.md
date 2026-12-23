@@ -28,7 +28,7 @@ A fault nobody notices is a lead. It means one of three things, and the order ma
    ```sh
    bun $M report <scratch>/kills.jsonl --clusters
    ```
-4. **Doubt the miss.** `quick` leaves out tests known to take over five seconds. The report names every test that reaches the file and was not tried. Run those first (`--suites auto --stop-at-kill`, same `--out`). A miss from an incomplete selection proves nothing.
+4. **Doubt the miss.** `quick` tries the eight likeliest tests and none known to take over five seconds. What they let pass is mostly unread. Give it every test before you judge it (`--suites auto --stop-at-kill`, same `--out`). A miss from an incomplete selection proves nothing.
 5. **Delete.** Start with the list "no test notices these going". Remove the guard, the second condition or the fallback, or rewrite the function ([simplify](../simplify/SKILL.md), [commit-r](../commit-r/SKILL.md)). Prove it on real input: run the old and the new version on recorded data plus a few hundred thousand made-up cases, and compare every result.
 6. **Repair a fixture that stops short** of the branch it was written for.
 7. **Only then extend a test**, at an existing entry point. One table with many rows, or one walk through a whole command, beats an example per fault.

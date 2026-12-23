@@ -36,6 +36,7 @@ export interface FleetJob {
   readonly out: string;
   readonly suites: Readonly<Record<string, readonly string[]>>;
   readonly entered?: Entered;
+  readonly tries?: number;
 }
 
 export interface FleetTask<J extends FleetJob> {
@@ -289,6 +290,7 @@ function batchInput<J extends FleetJob>(
       file: job.file,
       suites: job.suites,
       ...keyIfDefined("entered", job.entered),
+      ...keyIfDefined("tries", job.tries),
       ids: [...mutants.keys()],
     })),
   })}\n`;

@@ -408,6 +408,7 @@ export interface BatchStdinPayload {
     readonly file: string;
     readonly suites: Readonly<Record<string, readonly string[]>>;
     readonly entered?: Entered;
+    readonly tries?: number;
     readonly ids?: readonly string[];
   }[];
 }

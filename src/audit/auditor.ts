@@ -290,7 +290,7 @@ function normalizeField(
     return !workspace && !hasFile(answered, rows, raw) && hasFile(answered, rows, bare) ? bare : raw;
   }
   const dotted = `$.${raw}`;
-  return resolveJsonPath(answered.answer, dotted).found ? dotted : raw;
+  return resolveJsonPath(answered.answer, dotted) === undefined ? raw : dotted;
 }
 
 const clearedCheck = (row: ProbeRow, check: string): boolean =>
@@ -322,7 +322,7 @@ function refusal(
   const field = args.field ?? "";
   const held = field.startsWith(FILE)
     ? hasFile(answered, rows, field)
-    : resolveJsonPath(answered.answer, field).found;
+    : resolveJsonPath(answered.answer, field) !== undefined;
   if (!held) {
     return "a solver-fail ruling names where the answer breaks the rule: `field`, a path that exists in the answer, a file the solve submitted or a member of one, or a file the answer lacks once a probe has added it";
   }

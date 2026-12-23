@@ -55,7 +55,15 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { isFunction, isNumber, isString, type JsonObject, keysIf, textOf } from "../src/meta/json-shape.ts";
+import {
+  isFunction,
+  isNumber,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  keysIf,
+  textOf,
+} from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { dirname, join } from "../src/meta/path.ts";
@@ -2868,6 +2876,8 @@ async function withSetup<T>(
 }
 
 describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command wall", () => {
+  const told = (check: JsonValue | undefined) => textOf(check).split("\nDigest: ")[0]?.split("\n");
+
   it("records the deadline, or leaves a durable session open on a kill, when either ends the final toolchain build", async () => {
     const script = 'touch "$ANA_TOOLCHAIN_BUILD/started"\nsleep 60';
     const late = await setup([edit], [], true);
@@ -2974,6 +2984,12 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     const checked = calls.filter(({ tool: name }) => name === "check_harness");
     expect(checked).toHaveLength(3);
     for (const row of checked) expect(row.text).toContain(`Digest: ${b} (1 practice solve across 1 task`);
+    expect(told(checked[0]?.text)).toEqual([
+      "The harness opens.",
+      "Programs: none.",
+      "Guide: 1 line (13 B).",
+      "Opening overhead: ~4 tokens/turn (guide + tool schemas).",
+    ]);
     expect(checked[1]?.text).toContain(compacted.trim());
     const paired = calls.findLast(({ tool: name }) => name === "practice")?.text;
     expect(paired).toContain(`Previous candidate ${a}: passed 1 of 1.`);
@@ -3129,7 +3145,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         install("run", String.raw`#!/bin/sh\n# json.loads answer\n# import usedmod\n`),
         call("bash", {
           command:
-            'mkdir -p "$HOME/harness/.toolchain/lib" "$HOME/harness/.toolchain/docs" "$HOME/harness/.toolchain/hooks" && printf "x = 1\\n" > "$HOME/harness/.toolchain/lib/usedmod.py" && printf "z = 3\\n" > "$HOME/harness/.toolchain/lib/editmod.py" && printf "y = 2\\n" > "$HOME/harness/.toolchain/lib/deadmod.py" && printf "#!/usr/bin/env python3\\n" > "$HOME/harness/.toolchain/bin/cli.py" && printf "# Guide\\n" > "$HOME/harness/.toolchain/docs/unused-guide.md" && printf "# Used\\n" > "$HOME/harness/.toolchain/docs/used-guide.md" && printf "#!/bin/sh\\ngrep -Fxq {} \\"\\$ANA_INPUTS\\" || exit 127; test -f result.txt || { echo missing result.txt; exit 1; }\\n" > "$HOME/harness/.toolchain/hooks/before_submit" && chmod +x "$HOME/harness/.toolchain/hooks/before_submit"',
+            'mkdir -p "$HOME/harness/.toolchain/lib" "$HOME/harness/.toolchain/docs" "$HOME/harness/.toolchain/hooks" && printf "x = 1\\n" > "$HOME/harness/.toolchain/lib/usedmod.py" && printf "z = 3\\n" > "$HOME/harness/.toolchain/lib/editmod.py" && printf "y = 2\\n" > "$HOME/harness/.toolchain/lib/deadmod.py" && printf "#!/usr/bin/env python3\\n" > "$HOME/harness/.toolchain/bin/cli.py" && printf "# Guide\\n" > "$HOME/harness/.toolchain/docs/unused-guide.md" && printf "# Used\\n" > "$HOME/harness/.toolchain/docs/used-guide.md" && printf "#!/bin/sh\\ngrep -Fxq {} \\"\\$ANA_INPUTS\\" || exit 127; test -f result.txt || { echo missing result.txt; exit 1; }\\n" > "$HOME/harness/.toolchain/hooks/before_submit" && chmod +x "$HOME/harness/.toolchain/hooks/before_submit" && cd "$HOME/harness/.toolchain/bin" && printf "#!/bin/sh\\n" | tee idle once >/dev/null && chmod +x idle once',
         }),
         call("practice", { tasks: ["t-1"] }),
         call("check_harness", {}),
@@ -3148,7 +3164,11 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         call("check_harness", {}),
         call("bash", {
           command:
-            'rm "$HOME"/harness/.toolchain/bin/* "$HOME"/harness/.toolchain/lib/*.py "$HOME"/harness/.toolchain/docs/*.md "$HOME/harness/agent/tools-spec.json" && printf "#!/usr/bin/env python3\\nimport no_such_hook_dep_xyz\\n" > "$HOME/harness/.toolchain/hooks/before_submit" && chmod +x "$HOME/harness/.toolchain/hooks/before_submit"',
+            'rm "$HOME"/harness/.toolchain/bin/* "$HOME"/harness/.toolchain/lib/*.py "$HOME"/harness/.toolchain/docs/*.md "$HOME/harness/agent/tools-spec.json" && mkdir "$HOME/harness/.toolchain/bin/nested" && printf "# json.loads answer cohortSummary\\n" > "$HOME/harness/.toolchain/lib/one.py" && printf "Follow R1.\\n" > "$HOME/harness/agent/BUILT_AGENTS.md" && printf "#!/usr/bin/env python3\\nimport no_such_hook_dep_xyz\\n" > "$HOME/harness/.toolchain/hooks/before_submit" && chmod +x "$HOME/harness/.toolchain/hooks/before_submit"',
+        }),
+        call("check_harness", {}),
+        call("bash", {
+          command: "rm -r harness/.toolchain/lib harness/.toolchain/hooks harness/agent/BUILT_AGENTS.md",
         }),
         call("check_harness", {}),
         finish,
@@ -3159,7 +3179,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     );
     await build({
       ...s.request,
-      limits: { ...s.request.limits, turns: 16 },
+      limits: { ...s.request.limits, turns: 18 },
       id: `b-use-${s.scratch.slice(-6)}`,
       practise: async (task, dir, digest, kill) => {
         const ran = await s.request.practise(task, dir, digest, kill);
@@ -3169,6 +3189,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
           [4, "edit", { edits: [{ newText: "import editmod" }] }, false, ""],
           [5, "bash", { command: "cd work && run" }, true, ""],
           [6, "bash", { command: "hello --help" }, true, ""],
+          [6, "bash", { command: "once" }, false, ""],
           [7, "submit", {}, false, "Submit paused by harness before_submit hook (check 1 of 2):\nmissing"],
         ] as const) {
           append(s.request.log, "solve.call", {
@@ -3211,13 +3232,13 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         },
       },
     });
-    const [practisedCheck, checked, emptied] = s
+    const [practisedCheck, checked, emptied, bare] = s
       .of(BUILD_CALL)
       .filter(({ tool: name }) => name === "check_harness")
       .map((row) => row.text);
     for (const needle of [
       "Hooks: before_submit (1/1 nudged in practice).\n",
-      "Practice use: run 1/1 (1 failed call, 1 multi-cmd failed call). Help-only: hello 1/1.\n",
+      "Practice use: once 1/1, run 1/1 (1 failed call, 1 multi-cmd failed call). Help-only: hello 1/1. No direct call observed: idle 0/1.\n",
     ]) {
       expect(practisedCheck).toContain(needle);
     }
@@ -3248,15 +3269,18 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     ]) {
       expect(checked).not.toContain(absent);
     }
-    for (const needle of [
+    expect(told(emptied)).toEqual([
+      "The harness opens.",
       "Programs: none.",
+      "Libraries: lib/one.py.",
+      "Hooks: before_submit (no practice on this version).",
+      "Guide: 1 line (11 B).",
+      "Opening overhead: ~3 tokens/turn (guide + tool schemas).",
       "Startup check (clean PYTHONPATH): hooks/before_submit: ModuleNotFoundError: No module named 'no_such_hook_dep_xyz'.",
-    ]) {
-      expect(emptied).toContain(needle);
-    }
-    for (const absent of ["Practice use", "Unused Python modules", "Unused docs"]) {
-      expect(emptied).not.toContain(absent);
-    }
+      "Advisory (non-blocking): guide names campaign rule ids (R1); keep BUILT_AGENTS.md portable to unseen domain tasks.",
+      "Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (lib/one.py): exported harnesses run without this exam's schema.",
+    ]);
+    expect(told(bare)).toEqual(["The harness opens.", "Programs: none.", "Guide: none."]);
   }, 120_000);
 
   it("keeps the shared view read-only and omits private Judge criteria", async () => {

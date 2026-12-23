@@ -441,6 +441,9 @@ export function solveCalls(events: readonly LogEvent[], solves: Iterable<string>
   );
 }
 
+const listed = (label: string, items: readonly string[], between = ", ") =>
+  items.length === 0 ? null : `${label}: ${items.join(between)}.`;
+
 function programUsageLine(
   callsBySolve: ReadonlyMap<string, readonly Call[]>,
   solves: readonly string[],
@@ -470,8 +473,8 @@ function programUsageLine(
   }
   return [
     `${label}: ${used.join(", ") || "none"}.`,
-    help.length > 0 && `Help-only: ${help.join(", ")}.`,
-    unseen.length > 0 && `No direct call observed: ${unseen.join(", ")}.`,
+    listed("Help-only", help),
+    listed("No direct call observed", unseen),
   ]
     .filter(Boolean)
     .join(" ");
@@ -569,7 +572,7 @@ function checkSummary(
   );
   const calls = readSolveCalls(bench.request.log, exactSolves);
   const toolBytes = harness.tools.length === 0 ? 0 : Buffer.byteLength(capturedJsonStringify(harness.tools));
-  const guideBytes = harness.guide === null ? 0 : Buffer.byteLength(harness.guide, "utf8");
+  const guideBytes = Buffer.byteLength(harness.guide ?? "", "utf8");
   return [
     "The harness opens.",
     harness.tools.length > 0 &&
@@ -578,7 +581,7 @@ function checkSummary(
     (libraries.length > 0 || envScript) &&
       `Libraries: ${shortList(libraries, 8) || "none"}${envScript ? " (env.sh auto-sourced)" : ""}.`,
     ...hookLine(calls, exactSolves, hook),
-    docs.length > 0 && `Docs: ${docs.join(", ")}.`,
+    listed("Docs", docs),
     programUsageLine(calls, exactSolves, programs),
     harness.guide === null
       ? "Guide: none."
@@ -586,15 +589,15 @@ function checkSummary(
     toolBytes + guideBytes > 0 &&
       `Opening overhead: ~${String(Math.ceil((toolBytes + guideBytes) / 4))} tokens/turn (guide + tool schemas).`,
     env,
-    bins.length > 0 && `Startup check (clean PYTHONPATH): ${bins.join("; ")}.`,
+    listed("Startup check (clean PYTHONPATH)", bins, "; "),
     formatForeignFiles(harness.toolTree),
-    faults.length > 0 && `Tree faults: ${faults.join(", ")}.`,
+    listed("Tree faults", faults),
     ...portability,
     guideCoupling.length > 0 &&
       `Advisory (non-blocking): guide names campaign ${guideCoupling.join(" and ")}; keep BUILT_AGENTS.md portable to unseen domain tasks.`,
     info.coupledBins.length > 0 &&
       `Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (${info.coupledBins.join(", ")}): exported harnesses run without this exam's schema.`,
-    mentions.length > 0 && `Names a practice task id: ${mentions.join("; ")}.`,
+    listed("Names a practice task id", mentions, "; "),
     ...leaks,
     `Digest: ${harness.digest.slice(0, 8)} (${exactSummary}).`,
   ]
@@ -646,8 +649,7 @@ async function checkBinSmoke(
   { toolTree, tools }: Harness,
   signal?: AbortSignal,
 ): Promise<string[]> {
-  const aborted = () => signal?.aborted === true;
-  if (toolTree === null || aborted()) return [];
+  if (toolTree === null) return [];
   const build = sandbox.toolBuild ?? null;
   const tree = build === null ? join(home, HOME_TOOL_TREE) : toolTree;
   const binsIn = (base: string, prefix: string, native: Harness["tools"]) => {
@@ -672,7 +674,6 @@ async function checkBinSmoke(
   const hook = beforeSubmitHook(tree);
   if (hook !== null) targets.push({ label: "hooks/before_submit", path: hook, arg: "" });
   const issues = await pooled(targets, 3, async (target): Promise<string | null> => {
-    if (aborted()) return null;
     try {
       const program =
         target.path === hook ? submitHookCommand(sandbox.dirs.staged, hook, {}) : shellQuote(target.path);
@@ -689,7 +690,6 @@ async function checkBinSmoke(
       if (exitCode !== 126 && exitCode !== 127) return null;
       return `${target.label}: ${(lines.findLast(Boolean) ?? `exit ${String(exitCode)}`).slice(0, 140)}`;
     } catch (error) {
-      if (aborted()) return null;
       const msg = errorMessage(error);
       const timed = /^timeout:(\d+)$/u.exec(msg);
       if (timed === null) return `${target.label}: ${msg.slice(0, 140)}`;
@@ -747,6 +747,7 @@ export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool 
           checkEnvScript(checkSandbox, harness.toolTree, context.abortSignal),
           checkBinSmoke(checkSandbox, bench.home, harness, context.abortSignal),
         ]);
+        context.abortSignal?.throwIfAborted();
         return text(checkSummary(bench, { harness, dir, toolBuild: built?.buildDir ?? null, env, bins }));
       }),
   });

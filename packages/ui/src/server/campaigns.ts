@@ -12,7 +12,7 @@ import {
   testedSet,
   testOf,
 } from "#src/kernel/compare.ts";
-import { eventsOf } from "#src/kernel/log.ts";
+import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { billedAll, billedParts, spendOf } from "#src/kernel/meter.ts";
 import { comparedAs, effectiveEndedOf, maxStalledRoundsOf, pairsReported } from "#src/kernel/reports.ts";
 import { passed, type Ran } from "#src/kernel/solves.ts";
@@ -62,13 +62,13 @@ import {
 type Step = Move["step"];
 type ComparisonMove = Extract<Move, { readonly step: "comparison" }>;
 
-const STARTS = new Map<string, Step>([
+const STARTS = new Map<EventKind, Step>([
   ["exam.started", "examiner"],
   ["build.started", "builder"],
   ["comparison.started", "comparison"],
   ["comparison.reported", "comparison"],
 ]);
-const ENDS = new Map<string, Step>([
+const ENDS = new Map<EventKind, Step>([
   ["exam.finished", "examiner"],
   ["build.finished", "builder"],
   ["comparison.reported", "comparison"],
@@ -79,29 +79,16 @@ const STEP_OF = new Map([
   ["compare", "comparison"],
 ]);
 
-const PLACE_KINDS = [
-  "exam.started",
-  "build.started",
-  "comparison.started",
-  "comparison.reported",
-  "exam.finished",
-  "build.finished",
-] as const;
-
-const placesIn = once(({ events }) => {
-  const [starts, ends] = [new Map<string, number>(), new Map<string, number>()];
-  for (const {
-    index,
-    event: { kind, data },
-  } of eventsOf(events, PLACE_KINDS)) {
-    if (!isString(data.session)) continue;
-    const s = STARTS.get(kind);
-    if (s !== undefined && !starts.has(`${s} ${data.session}`)) starts.set(`${s} ${data.session}`, index);
-    const e = ENDS.get(kind);
-    if (e !== undefined && !ends.has(`${e} ${data.session}`)) ends.set(`${e} ${data.session}`, index);
-  }
-  return { starts, ends };
-});
+const firstOf = (events: readonly LogEvent[], steps: ReadonlyMap<EventKind, Step>) =>
+  new Map(
+    eventsOf(events, [...steps.keys()])
+      .toReversed()
+      .map(({ index, event: { kind, data } }) => [
+        `${String(steps.get(kind))} ${textOf(data.session)}`,
+        index,
+      ]),
+  );
+const placesIn = once(({ events }) => ({ starts: firstOf(events, STARTS), ends: firstOf(events, ENDS) }));
 
 const recordsIn = once(
   ({ events }) =>

@@ -4,8 +4,12 @@ import { EVALUATOR_FILE } from "../src/meta/bundle-layout.ts";
 import {
   checkEvaluationRequest,
   engineReadRoots,
+  formatFailureDetails,
+  HOST_TOOLS_FILE,
   openVerifier,
   pinnedEngines,
+  resolveVerifierTool,
+  spelled,
   type Task,
   type VerifyResult,
 } from "../src/kernel/verify.ts";
@@ -352,10 +356,10 @@ describe.skipIf(!osIsolationSupport().ok)("a check's tools", () => {
   });
 
   it("come from the verifier's tree only, never the host's", async () => {
-    expect(await verify(task("hostShell"), {})).toEqual({
-      kind: "non-result",
-      reason: "hostShell: sh is not on the verifier's tool path",
-    });
+    const reason = "hostShell: sh is not on the verifier's tool path";
+    const unread = await verify(task("hostShell"), {});
+    expect(unread).toEqual({ kind: "non-result", reason });
+    expect(spelled(unread)).toContain(reason);
   });
 
   it("accept empty tool files array for compatibility and fault non-empty arrays or non-string entries clearly", async () => {
@@ -414,6 +418,17 @@ describe.skipIf(!osIsolationSupport().ok)("a cancel", () => {
 });
 
 describe("a check program", () => {
+  it("finds a tool in the tree first, then among the host programs its list names", () => {
+    const own = join(root, "own-tools");
+    mkdirSync(join(own, "bin"), { recursive: true });
+    writeFileSync(join(own, "bin", "engine"), "#!/bin/sh\n", { mode: 0o755 });
+    const kinds = () =>
+      ["engine", "sh", "env", "/bin/sh"].map((name) => resolveVerifierTool(own, name)?.kind);
+    expect(kinds()).toEqual(["pack", undefined, undefined, undefined]);
+    writeFileSync(join(own, HOST_TOOLS_FILE), JSON.stringify({ origin: "draft", tools: ["sh", "/bin/sh"] }));
+    expect(kinds()).toEqual(["draft", "host", undefined, undefined]);
+  });
+
   it("with a symlink in it is refused at the opening", () => {
     const linked = join(root, "linked");
     cpSync(checks, linked, { recursive: true });
@@ -840,7 +855,9 @@ export const checks = {
     };
     const deliv = [{ path: "report.txt", base64: Buffer.from("final").toString("base64"), text: "final" }];
     expect(await verifyCell(cellTask, { mode: "ok" }, undefined, deliv)).toEqual({ kind: "pass" });
-    expect(await verifyCell(cellTask, { mode: "short" }, undefined, deliv)).toEqual({
+    const short = await verifyCell(cellTask, { mode: "short" }, undefined, deliv);
+    expect(formatFailureDetails(short)).toContain("detailCheck: sum 98 != 100");
+    expect(short).toEqual({
       kind: "fail",
       blocking: ["detailCheck"],
       details: { detailCheck: "sum 98 != 100" },

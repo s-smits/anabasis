@@ -176,7 +176,7 @@ export function formatFailureDetails(verdict: VerifyResult | null | undefined): 
   const lines = Object.entries(verdict.details)
     .toSorted(([a], [b]) => compareCodeUnits(a, b))
     .map(([id, detail]) => `${id}: ${detail}`);
-  return lines.length === 0 ? "" : ` (${lines.join("; ")})`;
+  return ` (${lines.join("; ")})`;
 }
 
 export function spelled(verdict: VerifyResult): string {
@@ -198,7 +198,7 @@ function toolLookup(toolsDir: string) {
     toolPath: toolTreeSearchDirs(toolsDir).join(":"),
     hostPath: toolchainPathDirs().join(":"),
     draft: parsed?.origin === "draft",
-    tools: new Set(listed.filter((entry): entry is string => isString(entry) && isSafePathSegment(entry))),
+    tools: new Set(listed.filter(isString)),
   };
 }
 

@@ -12,15 +12,7 @@ import { sameServedModel } from "../kernel/trace.ts";
 import { boundText, hasText, plural } from "../meta/text.ts";
 import { type JsonObject, keyIfDefined } from "../meta/json-shape.ts";
 import { join } from "../meta/path.ts";
-import {
-  ending,
-  endingWith,
-  ENVIRONMENT_NOTES,
-  environmentNotesOf,
-  tavilySearchTools,
-  text,
-  tool,
-} from "../tools/answer.ts";
+import { ending, endingWith, ENVIRONMENT_NOTES, tavilySearchTools, text, tool } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
 import { drafting } from "./draft.ts";
 import { type ExaminerRuntime, type ExaminerSandbox, examinerShell, inExaminerSandbox } from "./shell.ts";
@@ -121,7 +113,7 @@ function finishTool(
     parameters: Type.Object({ note: Type.String({ minLength: 1 }), environment_notes: ENVIRONMENT_NOTES }),
     execute: async (args) => {
       finish.note = boundText(args.note, 700).shown;
-      const notes = environmentNotesOf(args.environment_notes);
+      const notes = args.environment_notes;
       if (notes !== undefined) finish.environmentNotes = notes;
       const reason = mode.supplied?.() === true ? "supplied" : "finished";
       return queueRest(reason) ? text("Finished.") : ending(text("Finished."));

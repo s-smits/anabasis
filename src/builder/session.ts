@@ -344,8 +344,7 @@ export async function session(
     const args = asRecord(last.args);
     active.bench.note = asString(args?.note)?.trim() ?? null;
     const notes = args?.environment_notes;
-    if (Array.isArray(notes) && notes.length > 0 && notes.every(isString))
-      active.bench.environmentNotes = notes;
+    if (Array.isArray(notes) && notes.every(isString)) active.bench.environmentNotes = notes;
   }
   return await converse(active, dirs.host, persistence, (b) => [...walled(b), ...searchTools], env);
 }

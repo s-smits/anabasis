@@ -316,7 +316,7 @@ async function solverTools(
         beforeSubmitRunner(sandbox, env, workspace ? digests : undefined),
         {
           remainingTurns: () => (modelTurns === undefined ? undefined : modelTurns - turns.length),
-          remainingWallSeconds: () => clock.seconds - (usedSeconds(clock) ?? 0),
+          remainingWallSeconds: () => clock.seconds - usedSeconds(clock),
         },
       ),
     ])
@@ -484,7 +484,7 @@ export function timed(
   { clock, turns, modelTurns }: { clock: SolveClock; turns: () => number; modelTurns: number | undefined },
 ): AgentTool {
   const line = () =>
-    `[Solve time used: ${clockText(usedSeconds(clock) ?? 0)} of ${clockText(clock.seconds)}${
+    `[Solve time used: ${clockText(usedSeconds(clock))} of ${clockText(clock.seconds)}${
       modelTurns === undefined ? "" : `. Turn ${String(turns())} of ${String(modelTurns)}`
     }]`;
   return {
@@ -506,21 +506,21 @@ export function timed(
 }
 
 export function initialFiles(home: string): Record<string, string> | undefined {
-  const inputs = new Map<string, string>();
-  let bytes = 0;
-  let entries = 0;
   try {
-    for (const path of new Bun.Glob("**").scanSync({ cwd: home, dot: true, onlyFiles: false })) {
-      if (path === ".git" || path.startsWith(".git/")) continue;
-      if (++entries > DELIVERABLES.count) return undefined;
+    const found = new Bun.Glob("**").scanSync({ cwd: home, dot: true, onlyFiles: false });
+    const paths = Iterator.from(found).filter((path) => !/^\.git(?:\/|$)/u.test(path));
+    const entries = [...paths.take(DELIVERABLES.count + 1)].map((path) => {
       const full = join(home, path);
-      const stat = lstatSync(full);
-      if (stat.isDirectory()) continue;
-      bytes += stat.size;
-      if (!stat.isFile() || bytes > DELIVERABLES.bytes) return undefined;
-      inputs.set(path, sha256OfFile(full));
-    }
-    return Object.fromEntries(inputs);
+      return { path, full, stat: lstatSync(full) };
+    });
+    const files = entries.filter(({ stat }) => !stat.isDirectory());
+    let bytes = 0;
+    for (const { stat } of files) bytes += stat.size;
+    return entries.length <= DELIVERABLES.count &&
+      bytes <= DELIVERABLES.bytes &&
+      files.every(({ stat }) => stat.isFile())
+      ? Object.fromEntries(files.map(({ path, full }) => [path, sha256OfFile(full)]))
+      : undefined;
   } catch {
     return undefined;
   }

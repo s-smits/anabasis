@@ -92,14 +92,8 @@ export function recordOf<T>(
 }
 
 export function typeName(value: unknown): string {
-  if (value === undefined) return "undefined";
   if (value === null) return "null";
-  if (Array.isArray(value)) return "array";
-  if (isRecord(value)) return "object";
-  if (isBoolean(value)) return "boolean";
-  if (isNumber(value)) return "number";
-  if (isString(value)) return "string";
-  return isFunction(value) ? "function" : "bigint or symbol";
+  return Array.isArray(value) ? "array" : typeof value;
 }
 
 type Key<K extends string, V> = { [P in K]?: Exclude<V, null | undefined> };

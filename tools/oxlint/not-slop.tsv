@@ -1,2 +1,3 @@
 id	rule	path	answered	reason	excerpt
 d3ce13d4cbd9	anti-slop/no-module-mocking	packages/ui/test/fixture-campaign.ts	2026-11-08	the fixture writes its history through the production writers (append, recordCondition, settleReading), which stamp each event with the host's clock at the append (LogEvent.at, src/kernel/log.ts) and take no clock; moving the host clock is the one way to put minutes between events without writing an event by hand, and no code under test reads it	setSystemTime(new Date(now));
+933b87135e49	anti-slop/no-runtime-typeof	src/meta/json-shape.ts	2026-12-23	typeName names the runtime type of any value for a fault message, so there is no contract to parse it into.	return Array.isArray(value) ? "array" : typeof value;

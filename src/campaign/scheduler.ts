@@ -177,10 +177,10 @@ function stop({ events, plan, signals }: CampaignState): Move | null {
 }
 
 function exam(state: CampaignState): Move | null {
-  const { events, plan, supply, refused } = state;
+  const { events, plan, supply } = state;
   if (plan.prompted && draftRecord(events) === null) return bound(state) ?? drafting(events);
   if (supply.frozen) return null;
-  const unread = refused.has("unread");
+  const unread = supply.faults === null;
   if (unread || supply.faults === 0) {
     const error = unaudited(events, plan.currentInstrument, openingOf(events)?.seats.reviewer != null);
     if (error !== null) {
@@ -220,7 +220,6 @@ function exam(state: CampaignState): Move | null {
         : "checker read passed without freezing: completing freeze before spending on solves",
     };
   }
-  if (supply.faults === null) return null;
   const admittedBefore = eventsOf(events, "checker.read").at(-1)?.event.data.admitted;
   const newlyAdmitted = plan.admits.filter(
     (id) => !(Array.isArray(admittedBefore) && admittedBefore.includes(id)),

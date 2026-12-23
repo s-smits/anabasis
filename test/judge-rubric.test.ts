@@ -254,6 +254,13 @@ describe("referee.pair extract telemetry", () => {
       task: "t-1",
       kind: "pass",
       answer: { note: "Y".repeat(100_000) },
+      files: keepAnswerFiles(
+        log,
+        textFiles([
+          { path: "blank.txt", text: "" },
+          { path: "torn.ipynb", text: "{not json" },
+        ]),
+      ).map((file) => ({ ...file })),
     });
     const contract: Contract = {
       answerFormat: {},
@@ -277,7 +284,7 @@ describe("referee.pair extract telemetry", () => {
       },
     );
     const pair = read(log).find(({ kind }) => kind === "referee.pair")?.data;
-    expect(pair?.extracts).toEqual({ files: 3, empty: 0, faults: 1, truncated: 1 });
+    expect(pair?.extracts).toEqual({ files: 5, empty: 1, faults: 2, truncated: 1 });
     expect(pair?.effort).toBe("low");
     expect(pair?.model).toBe(priceKey(faux.getModel()));
     expect(Number.isFinite(pair?.judge)).toBe(true);

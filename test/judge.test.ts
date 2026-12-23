@@ -505,9 +505,10 @@ describe("the pairwise judge", () => {
           { path: "word/media/seal.png", text: Buffer.from(PNG_1X1, "base64") },
         ]).toString("base64"),
       };
+      const blank = { path: "blank.md", base64: "" };
       for (const [solve, files] of [
-        ["s-many", [...pictures, ...listed]],
-        ["s-few", [...pictures.slice(1), torn, letter, { path: "blank.md", base64: "" }]],
+        ["s-many", [...pictures, ...listed, blank]],
+        ["s-few", [...pictures.slice(1), torn, letter, blank]],
       ] as const)
         append(at.log, "verdict", {
           solve,
@@ -535,11 +536,11 @@ describe("the pairwise judge", () => {
       expect(slot).toBeDefined();
       const answer = fencedIn(shown, slot ?? "");
       const named = answer.match(/- out\/\d+\.txt — case/gu)?.length ?? 0;
-      expect(named + Number(rest)).toBe(listed.length);
+      expect(named + Number(rest)).toBe(listed.length + 1);
       expect(bytesOf(answer)).toBeWithin(15_900, 16_001);
       expect(answer).toContain(`(truncated; full copy in case/${slot ?? ""}/answer.json)`);
       const pair = read(at.log).find(({ kind }) => kind === "referee.pair")?.data;
-      expect(pair?.extracts).toEqual({ files: 412, empty: 1, faults: 1, truncated: Number(rest) + 2 });
+      expect(pair?.extracts).toEqual({ files: 413, empty: 2, faults: 1, truncated: Number(rest) + 2 });
     }
   });
 

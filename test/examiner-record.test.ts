@@ -1116,15 +1116,15 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       readers: ["judge-secret-aa:clarity:ab", "judge-secret-aa:clarity:ba"],
       judge: 0,
       holistic: 1,
-      criteria: { clarity: 0, holistic: 1 },
+      criteria: { clarity: 0, depth: -0.123456, breadth: 0.5, holistic: 1 },
       disagreed: ["clarity"],
       extracts: { files: 3, empty: 1, truncated: 2 },
     });
     log.add("referee.pair", {
       comparison: "c-1",
       task: "t-1",
-      solve: "s-fresh-1",
-      old: "s-old-1",
+      solve: "s-old-1",
+      old: "s-old-2",
       reader: "judge-secret-inc",
       readers: [],
       swap: "skipped",
@@ -1240,7 +1240,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       reusedFrom: "s-fail-2",
     });
     expect(reviewsOf(log.events)).toEqual(reviews);
-    expect(reviews).toHaveLength(4);
+    expect(reviews).toHaveLength(5);
     expect(all).not.toMatch(/cross|check-unseen-primary|extracts: 4 files|reused/u);
     for (const line of [
       "[pair] c-1 | task=t-1 | mirror |",
@@ -1255,7 +1255,19 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     }
     expect(all.indexOf("[draft] d-1 pass=2")).toBeLessThan(all.indexOf("[draft] d-1 pass=1"));
     const pairs = reviews.filter(({ source }) => source === "pair");
-    expect(pairs.map(({ outcomes }) => outcomes.toSorted())).toEqual([["complete", "disagreed", "mirror"]]);
+    expect(pairs.map(({ outcomes }) => outcomes.toSorted())).toEqual([
+      ["incomplete", "mirror", "swap-skipped"],
+      ["complete", "disagreed", "holistic-oppose", "mirror"],
+    ]);
+    expect(pairs.map(({ text }) => text.split("\n").slice(1))).toEqual([
+      [],
+      [
+        "  - clarity: tie, swap-disagreed, holistic=tie",
+        "  - depth: gap=0.1235, swap-consistent, holistic=opposed",
+        "  - breadth: gap=0.5, swap-consistent, holistic=aligned",
+        "  - holistic: gap=1, swap-consistent",
+      ],
+    ]);
     const primary = reviews.find(({ source }) => source === "finding");
     expect(primary?.outcomes.toSorted()).toEqual(["originally-check-defect", "replayed", "solver-fail"]);
     expect(primary?.text).toContain("Check rejects valid ISO unit notation allowed by R2.");

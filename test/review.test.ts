@@ -1102,6 +1102,7 @@ describe("adversarial draft audit", () => {
     expect(s.sent[0]).toContain("note-1");
     expect(s.sent[0]).toContain("prior-finding-1");
     expect(s.sent[0]).toContain("Verify work/<task>/");
+    expect(s.sent[0]).not.toContain("case/earlier.txt");
     expect(s.sent[1]).toContain(String.raw`a,b\n1,2\n`);
     expect(persistedDraftDefects(read(s.log)).attempts).toBe(1);
 
@@ -1176,7 +1177,11 @@ describe("adversarial draft audit", () => {
     );
     expect(pass2Res.verdict).toBe("sound");
     expect(refusedIn(pass2.log, "referee.draft.refused")).toHaveLength(0);
-    for (const needle of ["case/changes.diff", "reject-2 (expected refusal by span)"])
+    for (const needle of [
+      "case/changes.diff",
+      "reject-2 (expected refusal by span)",
+      "Earlier findings are in case/earlier.txt.",
+    ])
       expect(pass2.sent[0]).toContain(needle);
     for (const needle of ["baseline-only.txt", "earlier regression", bigTail])
       expect(pass2.sent[0]).not.toContain(needle);
@@ -1846,6 +1851,7 @@ describe("hand-label agreement", () => {
     expect([allUnclearDefects.caught, clears(allUnclearDefects, VERDICT_BAR)]).toEqual([0, false]);
     expect(agreement(events, new Map())).toMatchObject({ observed: null, kappa: null, pabak: null });
     expect(agreement(events, new Map([["c", "solver-fail"]] as const))).toMatchObject({
+      voided: 0,
       specific: { "solver-fail": 1, "check-defect": null, unclear: null },
       unclearEarned: null,
       observed: 1,

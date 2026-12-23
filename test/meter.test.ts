@@ -405,6 +405,7 @@ describe("what a log holds billed", () => {
       event("solve.started", { solve: "s-2", billed: 7, reportedCost: 7 }),
     ]);
     expect(line).toMatch(/\$3\.30\D+2\D+3\D+\$3\.00\D+\+10\.0%/u);
+    expect(costLine([])).not.toContain("NaN");
   });
 
   it("gives each ask of one conversation its own share of the backend's total, and none where a read gave no total", () => {

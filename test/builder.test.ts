@@ -2794,6 +2794,28 @@ describe.concurrent("what a practice solve used", () => {
     expect(practised[1]?.text).toContain("harness/ ties the guide (public/task.json) to this campaign");
   });
 
+  it.each([true, false])(
+    "answers a turn without a tool with what was waiting, compacted: %j",
+    async (compacted) => {
+      const s = await setup([fauxAssistantMessage("Thinking."), finish], [], true);
+      const models: typeof s.request.models = (...given) => {
+        const served = s.request.models(...given);
+        return compacted ? withFirstTurnCompaction(served) : served;
+      };
+      const campaign: typeof s.request.campaign = (bench) => ({
+        hook: () => "",
+        tools: [],
+        start: async () => {
+          await Promise.all(["First hint", "Second hint"].map((hint) => bench.steer(hint)));
+          return "";
+        },
+      });
+      await session({ ...s.request, models, campaign }, s, s.walled);
+      expect(s.sent[1]).toMatch(/First hint[^]*Second hint/u);
+      expect(s.sent[1]?.includes("Context compacted.")).toBe(compacted);
+    },
+  );
+
   it("delivers the Builder opening record once inline after compaction and preserves reusability facts in systemPrompt", async () => {
     const s = await setup(
       [

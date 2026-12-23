@@ -672,7 +672,7 @@ function collectPairs(
   return { pairs, short, disputed };
 }
 
-export const SIZE = { tasks: 20, solves: 2 } as const;
+export const SIZE = { tasks: 40, solves: 2 } as const;
 export const EXAMINE_BATCH = SIZE.tasks;
 export const MIN_POWERED_TASKS = 15;
 

@@ -790,8 +790,8 @@ describe("the protocol's measured constants", () => {
     expect({ DEFAULT_LEVEL, TIE_TOLERANCE, SIZE, EXAMINE_BATCH, MAX_STALLED_ROUNDS, SCREEN_TASKS }).toEqual({
       DEFAULT_LEVEL: 0.05,
       TIE_TOLERANCE: 0.01,
-      SIZE: { tasks: 20, solves: 2 },
-      EXAMINE_BATCH: 20,
+      SIZE: { tasks: 40, solves: 2 },
+      EXAMINE_BATCH: 40,
       MAX_STALLED_ROUNDS: 6,
       SCREEN_TASKS: 10,
     });

@@ -172,12 +172,17 @@ function restoreCloneTarget(
 
 function quickest(
   ordered: ReturnType<typeof orderSuitesForMutant>,
-  times: LocalContext["times"],
-  file: string,
+  { times, yields }: Pick<LocalContext, "times" | "yields">,
+  { file, fn }: Pick<Result, "file" | "fn">,
 ) {
   const msOf = (name: string) => times.get(name) ?? 0;
   const own = basename(file, ".ts");
-  const fast = ordered.filter(([name]) => msOf(name) <= QUICK_MS || basename(name) === own);
+  const fast = ordered.filter(
+    ([name]) =>
+      msOf(name) <= QUICK_MS ||
+      basename(name) === own ||
+      (yields.get(`${file}\0${fn ?? ""}\0${name}`)?.kills ?? 0) > 0,
+  );
   return fast.length > 0 ? fast : ordered.toSorted(([a], [b]) => msOf(a) - msOf(b)).slice(0, 1);
 }
 
@@ -242,8 +247,7 @@ async function runMutantOnClone(req: {
     const hitDeadline = await runOrderedSuites({
       ...limits,
       clone,
-      ordered:
-        job.tries === undefined ? ordered : quickest(ordered, ctx.times, mutant.file).slice(0, job.tries),
+      ordered: job.tries === undefined ? ordered : quickest(ordered, ctx, mutant).slice(0, job.tries),
       killed,
       times: ctx.times,
       stopAtKill: settings.stopAtKill,

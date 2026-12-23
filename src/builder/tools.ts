@@ -59,7 +59,6 @@ import {
   codingTools,
   ending as endSession,
   ENVIRONMENT_NOTES,
-  environmentNotesOf,
   prepareImage,
   text,
   tool,
@@ -785,7 +784,7 @@ export function finishTool(bench: Bench, unmeasured?: Unmeasured): AgentTool {
       const stands = await finishNotice(bench, unmeasured);
       if (stands !== null) throw new Error(`Not finished. ${stands}`);
       bench.note = args.note.trim();
-      const notes = environmentNotesOf(args.environment_notes);
+      const notes = args.environment_notes;
       if (notes !== undefined) bench.environmentNotes = notes;
       return endSession(text("Finished."));
     },

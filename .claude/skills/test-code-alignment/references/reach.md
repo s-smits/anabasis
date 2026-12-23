@@ -9,7 +9,7 @@ bun $R <tree> --save-entered <scratch>/mac.json
 bun $R <tree> [--entered <scratch>/mac.json]...
 ```
 
-`reach.ts` takes its folders, exclusions and tests from `reach-config.json` (or `--config`, or the paths given). It collects every named function from the syntax tree and puts one call at the start of each in a private copy. That call notes the function and the test that led to it, also from a program the test started. Nothing is noted from a browser or from the sandbox of a check. Then the tests run once, and the functions nobody noted are listed, largest group first. Anonymous inline callbacks are left out. Exit `0` is clean, `1` means open or stale rows, `2` means the command or a test failed.
+`reach.ts` takes its folders, exclusions and tests from `reach-config.json` (or `--config`, or the paths given). It collects every named function from the syntax tree and puts one call at the start of each in a private copy. That call notes the function and the test that led to it, also from a program the test started. Functions inside objects count as well. A program that cannot be traced counts for the tests running at that moment. Nothing is noted from a browser or from the sandbox of a check. Then the tests run once, and the functions nobody noted are listed, largest group first. Anonymous inline callbacks are left out. Exit `0` is clean, `1` means open or stale rows, `2` means the command or a test failed. After a failed test the list is still saved.
 
 | Class | Meaning |
 | --- | --- |

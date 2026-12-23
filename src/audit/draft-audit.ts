@@ -29,7 +29,7 @@ import {
 import { boundText } from "../meta/text.ts";
 import { asArray, asString, isString, keyIfDefined, numberOf } from "../meta/json-shape.ts";
 import { basename, dirname, join } from "../meta/path.ts";
-import { ending, ENVIRONMENT_NOTES, environmentNotesOf, sendMessage, text, tool } from "../tools/answer.ts";
+import { ending, ENVIRONMENT_NOTES, sendMessage, text, tool } from "../tools/answer.ts";
 import { type ExaminerSandboxPolicy, linkInput } from "../tools/command.ts";
 import { type AuditorConfig, REASON_DISPLAY_BYTES, runWorkspaceAudit } from "./auditor.ts";
 import { conclusive, type DraftProbeRow, inRoleWorkspace, type SlotContent, throwsIn } from "./probe.ts";
@@ -371,7 +371,7 @@ function recordDraftTool(
           return { ...rest, ...(task === undefined ? {} : { family: task.family }), reason: reason.trim() };
         }),
         summary: args.summary.trim(),
-        ...keyIfDefined("environmentNotes", environmentNotesOf(args.environment_notes)),
+        ...keyIfDefined("environmentNotes", args.environment_notes),
       });
       return ending(text(`recorded ${args.verdict}`));
     },

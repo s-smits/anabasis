@@ -210,8 +210,7 @@ function itemSensitivityNotes(
   acceptScores: readonly number[],
 ): string[] {
   const span = seen.length < 2 ? -1 : objectiveScoreDelta(UNIT_HIGHER, Math.max(...seen), Math.min(...seen));
-  const [pairSpan, maxDrop] =
-    drops.length === 0 ? [-1, -1] : [Math.max(...drops.map(Math.abs)), Math.max(...drops)];
+  const [pairSpan, maxDrop] = [Math.max(...drops.map(Math.abs)), Math.max(...drops)];
   const flatDetail = hasPairs
     ? pairSpan >= 0 && pairSpan < TIE_TOLERANCE
       ? `(max ${String(pairSpan)}) across ${plural(drops.length, "paired control")}`

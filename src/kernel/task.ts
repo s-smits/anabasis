@@ -127,19 +127,18 @@ function scanPublicFiles(publicInput: JsonValue) {
 export const taskFiles = (publicInput: JsonValue): Map<string, Buffer> => scanPublicFiles(publicInput).files;
 
 export function publicInputIdentity(input: JsonValue): string {
-  const rec = asRecord(input);
   const { files } = scanPublicFiles(input);
-  return rec === null || files.size === 0
+  return files.size === 0
     ? hashJsonValue(input)
     : hashJsonValue({
-        ...rec,
+        ...asRecord(input),
         files: Object.fromEntries([...files].map(([path, bytes]) => [path, sha256(bytes)])),
       });
 }
 
 function openedFrom(publicInput: JsonValue, byIndex: ReadonlyMap<number, Buffer>, filesDir = ""): JsonValue {
   const record = asRecord(publicInput);
-  if (record === null || !Array.isArray(record.files) || byIndex.size === 0) return publicInput;
+  if (!Array.isArray(record?.files)) return publicInput;
   return {
     ...record,
     files: record.files.map((row, index) => {

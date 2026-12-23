@@ -322,7 +322,7 @@ export async function openCampaign(args: CampaignArgs) {
   if (draft === null) throw new Error(`${log}: holds no drafted exam`);
   const { bundle, checks } = stageExam(dir, draft);
   const tools = join(bundle, ".toolchain");
-  const { verify, pack, packages, admit, brief, tasks, contract, checker } = taskCheckers({
+  const { verify, pack, packages, brief, tasks, contract, checker } = taskCheckers({
     log,
     draft,
     bundle,
@@ -366,7 +366,6 @@ export async function openCampaign(args: CampaignArgs) {
     test: { ...testSolverOf(args, events), side: "test" } as const,
     verify,
     pack,
-    admit,
     packages,
     solveOnce,
     conditionOf,

@@ -1,4 +1,3 @@
-import type { AuditorConfig } from "#src/audit/auditor.ts";
 import { practiceAdvice } from "#src/audit/draft-audit.ts";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { layPractice, publishShared } from "#src/builder/session.ts";
@@ -32,7 +31,6 @@ import {
   stayAwake,
 } from "../campaign/campaign.ts";
 import { type Campaign, packaged, releasedPractice } from "../campaign/round.ts";
-import { referenceTrialOf, type Scripted } from "./draft.ts";
 
 const EXAMINE_OPTIONS = {
   ...PACK_OPTIONS,
@@ -94,11 +92,9 @@ export async function runExamine(input: {
   readonly fork?: Parameters<typeof seatFork>[3] | undefined;
   readonly session?: Session<"write"> | undefined;
   readonly requireWitness?: boolean | undefined;
-  readonly checkerReviewer?: AuditorConfig;
-  readonly solver?: Scripted["solver"];
   readonly kill?: AbortSignal | undefined;
 }): Promise<void> {
-  const { campaign, setting, id, examiner, session = examine, checkerReviewer, kill } = input;
+  const { campaign, setting, id, examiner, session = examine, kill } = input;
   const tasks = input.tasks ?? Number(EXAMINE_OPTIONS.tasks.default);
   const proposals = input.proposals ?? Number(EXAMINE_OPTIONS.proposals.default);
   const minutes = input.minutes ?? Number(EXAMINE_OPTIONS.minutes.default);
@@ -110,25 +106,6 @@ export async function runExamine(input: {
   const before = taskStates(beforeEvents);
   const model = modelNamed(examiner.model);
   const forked = input.fork === undefined ? null : seatFork(campaign.log, "exam", model, input.fork);
-  const liveReviewer = opening !== null && !opening.attended ? opening.seats.reviewer : null;
-  const readerFor =
-    checkerReviewer !== undefined
-      ? () => checkerReviewer
-      : liveReviewer === null
-        ? null
-        : () =>
-            // SAFETY: effort is a pi thinking level; unsupported values are rejected by the backend.
-            campaign.reader(modelNamed(liveReviewer.model), liveReviewer.effort as ThinkingLevel);
-  const admitChecker =
-    readerFor === null
-      ? undefined
-      : (source: Parameters<Campaign["admit"]>[0], signal: AbortSignal, home?: string) =>
-          campaign.admit(source, signal, {
-            ...keyIfDefined("home", home),
-            reader: readerFor(),
-            repoRoot: REPO,
-            ...(requireWitness ? { trial: referenceTrialOf(campaign.log, id, setting, input.solver) } : {}),
-          });
   stayAwake();
   const shared = forked === null ? null : mkdtempSync(join(tmpdir(), "ana-shared-"));
   if (shared !== null) {
@@ -142,7 +119,6 @@ export async function runExamine(input: {
       mode: "write",
       practiceAdvice: () => practiceAdvice(read(campaign.log), "examiner"),
       verify: campaign.verify,
-      ...keyIfDefined("admitChecker", admitChecker),
       requireWitness,
       budget: {
         modelTurns: setting.named.limits.modelTurns ?? null,

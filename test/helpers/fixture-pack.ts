@@ -34,7 +34,7 @@ export interface FixtureTask {
   readonly taskId: string;
   readonly family: string;
   readonly publicInput: { readonly base: number };
-  readonly hidden: null;
+  readonly hidden: { readonly seed: number };
 }
 
 export const fixtureTasks = (count: number): FixtureTask[] =>
@@ -42,7 +42,7 @@ export const fixtureTasks = (count: number): FixtureTask[] =>
     taskId: exampleId(index),
     family: `fixture-${String(index + 1)}`,
     publicInput: { base: index + 2 },
-    hidden: null,
+    hidden: { seed: 1 },
   }));
 
 export const gradedOf = (tasks: readonly FixtureTask[]) =>

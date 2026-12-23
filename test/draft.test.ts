@@ -42,7 +42,7 @@ import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts"
 import { asRecord, isString, type JsonObject, type JsonValue, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
-import { dirname, join } from "../src/meta/path.ts";
+import { basename, dirname, join } from "../src/meta/path.ts";
 import { campaignLog, openCampaign, packNamed } from "../tools/campaign/campaign.ts";
 import {
   contractOf,
@@ -544,6 +544,8 @@ describe.concurrent("staging and offline verifier cell reading", () => {
       stageExam(join(root, "staged"), SOUND),
       stagedExamOf(join(root, "staged", "empty.jsonl")),
     ]).toEqual([staged, null]);
+    expect(hashJsonValue(SOUND)).toStartWith(basename(dirname(staged.bundle)));
+    expect(basename(dirname(staged.bundle))).toHaveLength(16);
     const unstaged = join(root, "unstaged");
     mkdirSync(unstaged, { recursive: true });
     const draftLog = join(unstaged, "log.jsonl");

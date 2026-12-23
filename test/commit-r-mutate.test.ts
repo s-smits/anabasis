@@ -193,6 +193,39 @@ describe("the mutation oracle", () => {
     );
   }, 60_000);
 
+  it("tries one named test before all of them, and lists the code no test would miss", () => {
+    const tree = join(root, "one-first");
+    const testOf = (name: string, body: string) =>
+      writeFileSync(
+        join(tree, "test", `${name}.test.ts`),
+        `import { expect, it } from "bun:test";\nimport { cap } from "../src/a.ts";\nit("caps", () => ${body});\n`,
+      );
+    for (const folder of ["src", "test"]) mkdirSync(join(tree, folder), { recursive: true });
+    writeFileSync(
+      join(tree, "src/a.ts"),
+      "export const cap = (x: number) => {\n  if (x === 7) return 7;\n  return x > 9 ? 0 : x;\n};\n",
+    );
+    testOf("weak", "expect(cap(12)).toBe(0)");
+    testOf("strong", "expect([7, 8, 9, 10].map(cap)).toEqual([7, 8, 9, 0])");
+    const out = join(root, "one-first.jsonl");
+    const readWith = (suites: string) => {
+      const run = runScript("run", tree, "src/a.ts", "--out", out, "--suites", suites, "--stop-at-kill");
+      expect(run.exitCode).toBe(0);
+      return Bun.spawnSync([capturedExecPath, SCRIPT, "report", out, "--clusters"], {
+        ...localPipe(),
+        cwd: tree,
+      });
+    };
+    expect(readWith("test/weak.test.ts").stderr.toString()).toContain(
+      "missed without 1 of the 2 tests that reach it (strong)",
+    );
+    const all = readWith("auto");
+    expect(all.stderr.toString()).not.toContain("missed without");
+    expect(all.stdout.toString()).toContain(
+      "name what they protect:\n  src/a.ts:2 if (x === 7) return 7;\n1/",
+    );
+  }, 60_000);
+
   it("assigns same-line mutants to their local arrows and reports the unentered one through reach", () => {
     const tree = join(root, "nested");
     mkdirSync(tree);

@@ -20,15 +20,22 @@ Counted on 23 December 2026 over 18,050 stored verdicts of the full passes.
 
 A rerun of 13 faults that a pass had reported as missed found 8 that an existing test catches. The pass had not tried that test. In `tools/runtime/router/slot.ts` 63 faults read as missed because the router's own test was never tried.
 
-## What to build, in this order
+## Built
 
-1. **Give a fault a name that survives edits.** Its id holds the offset in the file, so one added line above it makes the verdict worthless. Use the function, the text of the line, the operator and its place among equal ones. Then a pass can keep a verdict while the line, the file's other code it depends on and the catching test are unchanged, and `run --only` accepts older lists. *Reverses if* fewer than a third of the verdicts survive an ordinary day of commits.
-2. **Say how sure a miss is.** Print beside each missed fault how many tests ran, how many can reach the file, and which were left out. A miss for which a reachable test was left out is unread, not missed. *Reverses if* the list of doubtful misses stays empty over three passes.
-3. **Label the misses that ask for deletion.** A guard whose removal nobody notices, a second condition that never decides, a loop bound beside `?? ""`: print these first, as code to delete, apart from behaviour to test. Of 246 misses that still match the code, 17 are guards against `undefined` or `null`.
-4. **Try the new test alone first.** While closing misses, `run --suites` with only the test just written gives an answer in seconds, and the full selection is needed only for what it still misses. Make this one option instead of a hand-written JSON file.
-5. **Compare old and new code directly.** Every simplification so far was proved by running both versions on recorded and made-up input. Offer this as a small script that takes two checkouts, a function and a source of inputs.
-6. **One queue for several runs.** Runs started beside each other compete for the same slots, and the last one waits for all the others. Let a new run join the one that is going.
-7. **Make the skill shorter.** The text is 26 KB. State the working loop on one page and move the reference material to `references/`.
+| Change | What it showed |
+| --- | --- |
+| A fault is named by its function, line text and operator | 92% of the names survive 40 commits, against 13% by offset; 72% survive 120 commits |
+| The report names the tests that reach a file and were not tried | Reverse it if it stays silent over three passes |
+| Misses whose code can go are listed on their own, apart from unchecked decisions | |
+| `--suites test/<one>.test.ts` tries one test, and `--suites auto` on the same file runs only what is left | |
+| The tests of a program are also tried on the files beside it | 60 of 195 files gain a test, for 2% more time on a missed fault |
+| The skill is one page with the loop, and three references | From 26 KB to 6 KB before a reference is opened |
+
+## What to build next
+
+1. **Keep a verdict across an edit of the same file.** The names now allow it. The pass still drops every verdict of a file once the file or an import changes. Keep a catch while the function and the catching test are unchanged. *Do this only if* a pass that was cut off has to redo more than a quarter of its faults.
+2. **Let a second run join the first.** Runs started beside each other compete for the same places, and the last one waits for all the others. Until then, give one run all the files.
+3. **A script to compare old and new code.** Every simplification was proved by running both versions on recorded and made-up input, with a small script each time. Write one once the same script has been needed on three more owners.
 
 ## Rejected
 
@@ -49,7 +56,7 @@ A rerun of 13 faults that a pass had reported as missed found 8 that an existing
 ## Working rules that came out of it
 
 - A missed fault is a lead. Check that the right test ran before writing another.
-- Delete first. In the last ten files most dense clusters held code that did nothing.
+- Delete first. Several misses first put down as harmless were guards that could simply go.
 - Prove a simplification on recorded input before trusting the tests.
 - One table with many rows beats several written-out results, and is shorter.
 - A run works on the copy taken when it starts. The checkout may change while it goes on.

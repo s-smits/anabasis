@@ -34,7 +34,7 @@ import {
   runOrderedSuites,
   saveBaselineStore,
 } from "./local-runner.ts";
-import { suiteSelector } from "./reach.ts";
+import { suiteSelector, suitesOf } from "./reach.ts";
 import {
   changedLines,
   indexActiveSuites,
@@ -645,9 +645,17 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
 
 const USAGE = [
   "usage: mutate.ts list <worktree> <file>... [--ids] [--diff <base>]",
-  "       mutate.ts run <worktree> <file>... --out <jsonl> --suites <json|auto> [--diff <base>] [--fleet] [--exclude <host>]... [--jobs N] [--local N] [--only <ids>] [--stop-at-kill] [--timeout s] [--until <time>] [--clones <prefix>]",
+  "       mutate.ts run <worktree> <file>... --out <jsonl> --suites <auto|test.ts,...|json> [--diff <base>] [--fleet] [--exclude <host>]... [--jobs N] [--local N] [--only <ids>] [--stop-at-kill] [--timeout s] [--until <time>] [--clones <prefix>]",
   "       mutate.ts report <jsonl>... [--old <suite>] [--before <jsonl>] [--survivors | --clusters]",
 ].join("\n");
+
+function selectionOf(root: string, source: string): (file: string) => Job["suites"] {
+  if (source === "auto") return suiteSelector(root).suitesFor;
+  const suites = source.endsWith(".test.ts")
+    ? suitesOf(source.split(","))
+    : parseJsonAs<Job["suites"]>(readFileSync(source, "utf8"));
+  return () => suites;
+}
 
 async function runCli(args: CommandArgs): Promise<number | undefined> {
   const [sub = "", first = "", ...rest] = args.positionals;
@@ -716,9 +724,7 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
   } else {
     const out = args.required("out");
     const source = args.required("suites");
-    const suites =
-      source === "auto" ? null : parseJsonAs<Record<string, string[]>>(readFileSync(source, "utf8"));
-    const suitesFor = suites === null ? suiteSelector(first).suitesFor : () => suites;
+    const suitesFor = selectionOf(first, source);
     const only = args.value("only");
     if (only !== null && !existsSync(only)) return args.die(`--only file does not exist: ${only}`);
     const ids = only === null ? undefined : new Set(linesOf(only).map((id) => id.replace(/^(?:\.\/)+/u, "")));

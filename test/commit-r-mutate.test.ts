@@ -1422,16 +1422,19 @@ esac
       },
     );
     const batchesAsked = readFileSync(join(fakeHome, "asked.txt"), "utf8").match(/'--local' '\d+'/gu);
-    expect(batchesAsked).toEqual(["'--local' '2'"]);
+    expect(batchesAsked).toEqual(["'--local' '2'", "'--local' '2'"]);
     expect([1, 2, 3, 4].map((n) => readdirSync(join(slotsHeld, `slot-${String(n)}`)))).toEqual([
       [],
       [],
       [],
       [String(process.pid)],
     ]);
-    expect(dropped.stderr.toString()).toContain("drop-box gave no verdict");
+    expect(dropped.stderr.toString()).not.toContain("drop-box gave no verdict");
     expect(dropped.stderr.toString().match(/drop-box: baseline suite "sour" did not pass/gu)).toHaveLength(1);
-    expect(rowsOf(dropOut).map((row) => row.killed)).toEqual([{ good: true, sour: null }]);
+    expect(rowsOf(dropOut).map((row) => row.killed)).toEqual([
+      { good: true, sour: null },
+      { good: true, sour: null },
+    ]);
 
     const started = join(root, "stop-started.txt");
     writeFileSync(

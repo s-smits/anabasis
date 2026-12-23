@@ -451,8 +451,9 @@ async function runBatch<J extends FleetJob>(
   }
   try {
     const { completed, baselineFailed, ok } = await runRemoteBatch({ ...req, worker, slots, tree, batch });
-    if (!ok) console.error(`${worker.name} gave no verdict, so takes no more mutants`);
-    return { completed, baselineFailed, leaves: !ok };
+    const leaves = !ok && completed.size === 0;
+    if (leaves) console.error(`${worker.name} gave no verdict, so takes no more mutants`);
+    return { completed, baselineFailed, leaves };
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;
     console.error(`${worker.name}: ${error.message}, so takes no more mutants`);

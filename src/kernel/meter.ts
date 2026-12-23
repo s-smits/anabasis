@@ -256,23 +256,20 @@ export function sessionMeter(model: Model<Api>) {
 export const roleOf = (kind: string): string | undefined => ROLES.get(kind.split(".")[0] ?? "");
 const billedOn = ({ kind, data }: LogEvent) => (kind === BUILD_STARTED ? null : asNumber(data.billed));
 
-function computeBilledAll(events: readonly LogEvent[], upTo: number): number {
-  if (upTo < 0) return 0;
+function computeBilledAll(events: readonly LogEvent[], upTo = events.length): number {
   let total = 0;
   for (const { event } of eventsOf(events, BILLED_KINDS, upTo)) total += billedOn(event) ?? 0;
   return unfinished(events, upTo).reduce((all, { dollars }) => all + dollars, total);
 }
 
-const fullBilledAll = memoByArray((events: readonly LogEvent[]) =>
-  computeBilledAll(events, events.length - 1),
-);
-export const billedAll = (events: readonly LogEvent[], upTo = events.length): number =>
-  upTo >= events.length - 1 ? fullBilledAll(events) : computeBilledAll(events, upTo);
+const fullBilledAll = memoByArray((events: readonly LogEvent[]) => computeBilledAll(events));
+export const billedAll = (events: readonly LogEvent[], upTo?: number): number =>
+  upTo === undefined ? fullBilledAll(events) : computeBilledAll(events, upTo);
 export const reportedShare = (total: number | null, before: number | null): number | null =>
   total === null || before === null ? null : Math.max(0, total - before);
 export const billedBetween = (events: readonly LogEvent[], from: number, to = events.length): number => {
-  const prefix = (at: number) => billedAll(events, Math.min(at, events.length) - 1);
-  return from === 0 ? prefix(to) : prefix(to) - prefix(from);
+  const before = (at: number) => (at < events.length ? billedAll(events, at - 1) : billedAll(events));
+  return before(to) - before(from);
 };
 
 export function costLine(events: readonly LogEvent[]): string {
@@ -345,7 +342,6 @@ export function billedParts(events: readonly LogEvent[], id: string): Readonly<P
 }
 
 export function spendOf(events: readonly LogEvent[], upTo = events.length): [string, number][] {
-  if (upTo < 0) return [];
   const [sessions, owners, billed] = [
     examinerSessions(events, upTo),
     ownersOf(events),

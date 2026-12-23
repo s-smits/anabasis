@@ -297,6 +297,7 @@ describe.concurrent("Claude SDK 0.3.332 launch surface", () => {
         for (const arg of [
           "--allow-dangerously-skip-permissions",
           "--strict-mcp-config",
+          "--include-partial-messages",
           "--setting-sources=",
           "--no-session-persistence",
         ]) {
@@ -656,6 +657,10 @@ describe.concurrent("Claude turn protocol and provider error mapping", () => {
         expect(failed.stopReason).toBe("error");
         expect(failed.errorMessage).toContain(expected);
         expect(failed.errorMessage?.includes("limit reached|")).toBe(expected.includes("limit reached|"));
+        const again = await box.turn([OPENING, failed, { role: "user", content: "Again.", timestamp: 0 }]);
+        expect(again.errorMessage?.includes("no live Claude Code query")).toBe(
+          !expected.includes("limit reached|"),
+        );
       } finally {
         box.shutdown.abort();
       }
@@ -707,13 +712,17 @@ describe.concurrent("Claude pre-turn guards, interrupts, and quiet timeouts", ()
             },
           ])
         ).errorMessage,
-      ).toContain("takes these tool results");
+      ).toContain("no live Claude Code query");
       box.shutdown.abort();
       expect((await box.turn([OPENING])).stopReason).toBe("aborted");
       expect(box.launches()).toBe(0);
     } finally {
       box.shutdown.abort();
     }
+
+    const left = sandbox();
+    writeFileSync(join(left.home, "leave"), "");
+    expect((await left.turn([OPENING])).errorMessage).toBe("Claude Code ended the query without a result");
 
     const vision = sandbox({ compaction: "off", webSearch: false });
     vision.replay(TEXT);
@@ -931,6 +940,8 @@ describe.concurrent("Claude live spend via claudeSpendNow", () => {
         },
       });
       expect(sat.crash).toBeNull();
+      const init = valid.launched().stdin.find((line) => asRecord(line.request)?.subtype === "initialize");
+      expect(asRecord(init?.request)?.sdkMcpServers).toBeUndefined();
       expect(spent?.billed).toBeCloseTo((haiku.cost.input * 41_000) / 1_000_000, 10);
       expect(await claudeSpendNow("no-such-session")).toBeNull();
     } finally {
@@ -1525,7 +1536,8 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
       { compaction: "off" },
       "claude",
       TEXT,
-      (raw) => `${[raw.split("\n")[0], degradedMsg, matchedMsg, tail].join("\n")}\n`,
+      (raw) =>
+        `${[raw.split("\n")[0], degradedMsg, matchedMsg, degradedMsg.replace("sonnet-4-8", "sonnet-4-7"), tail].join("\n")}\n`,
     );
     try {
       const turn = await degradedFirst.turn([OPENING]);
@@ -1533,7 +1545,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
       expect(turn.diagnostics).toEqual([
         expect.objectContaining({
           type: CLAUDE_RESPONSE_MODELS,
-          details: { models: ["claude-sonnet-4-8", haiku.id] },
+          details: { models: ["claude-sonnet-4-8", haiku.id, "claude-sonnet-4-7"] },
         }),
       ]);
     } finally {
@@ -1690,6 +1702,24 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
       okBox.shutdown.abort();
     }
 
+    const stopped = sandbox(
+      { compaction: "off", quiet: 2000, persist: { dir, seat: "tool-stopped" } },
+      "claude",
+      TEXT,
+      makeReplay,
+    );
+    try {
+      const began = performance.now();
+      const turn = stopped.turn([OPENING]);
+      while (!stopped.launched().stdin.some((line) => line.type === "user")) await Bun.sleep(10);
+      await Bun.sleep(200);
+      stopped.signal.abort();
+      expect((await turn).stopReason).toBe("aborted");
+      expect(performance.now() - began).toBeLessThan(8000);
+    } finally {
+      stopped.shutdown.abort();
+    }
+
     const badBox = sandbox(
       { compaction: "off", persist: { dir, seat: "tool-bad" } },
       "claude",
@@ -1730,6 +1760,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
     const longTool = `analyze_${"historical_metric_".repeat(2)}v1`;
     expect(longTool.length).toBeGreaterThan(45);
     const wire = `${longTool.slice(0, 36)}_${sha256(longTool).slice(0, 8)}`;
+    const fits = "f".repeat(45);
     expect(`mcp__custom-tools__${wire}`.length).toBe(64);
     const callReplay = [
       JSON.stringify({
@@ -1739,6 +1770,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
           model: haiku.id,
           content: [
             { type: "tool_use", id: "toolu_long", name: `mcp__custom-tools__${wire}`, input: { x: "1" } },
+            { type: "tool_use", id: "toolu_fits", name: `mcp__custom-tools__${fits}` },
           ],
           usage: { input_tokens: 4, output_tokens: 2 },
         },
@@ -1762,13 +1794,11 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
           normalizeContext({
             systemPrompt: "You are a solver.",
             messages: [OPENING],
-            tools: [
-              {
-                name: longTool,
-                description: "Long historical tool",
-                parameters: Type.Object({ x: Type.String() }),
-              },
-            ],
+            tools: [longTool, fits].map((name) => ({
+              name,
+              description: "Historical tool",
+              parameters: Type.Object({ x: Type.String() }),
+            })),
           }),
           { sessionId: box.id, apiKey: "token", signal: box.signal.signal },
         )
@@ -1780,6 +1810,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
         name: longTool,
         arguments: { x: "1" },
       });
+      expect(turn.content).toContainEqual({ type: "toolCall", id: "toolu_fits", name: fits, arguments: {} });
     } finally {
       box.shutdown.abort();
     }

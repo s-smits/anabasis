@@ -53,6 +53,10 @@ function answer(line: string): void {
     const response = { ...answered, request_id: message.request_id };
     process.stdout.write(`${JSON.stringify({ type: "control_response", response })}\n`);
   } else if (message.type === "user" && message.priority !== "next") {
+    if (existsSync(join(home, "leave"))) {
+      process.stdin.destroy();
+      return;
+    }
     process.stdout.write(readFileSync(join(home, "replay.jsonl"), "utf8"));
     const delayed = join(home, "delayed.jsonl");
     if (existsSync(delayed)) {

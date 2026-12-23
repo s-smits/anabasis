@@ -13,7 +13,6 @@ src/tools/answer.ts	1 -> 2	DELIVERABLES.bytes + 1,	equivalent	One byte past the 
 src/tools/answer.ts	2 -> 3	out = (out + chunk).slice(0, BEFORE_SUBMIT.bytes * 2);	unit-only	It only bounds the memory of a hook that prints without end; far less of it is shown.
 src/kernel/acceptance.ts	4 -> 5	const probed = await pooled(singleFileOmissions(witness, true), 4, async (probe) => ({	unit-only	How many probes run at once changes how long acceptance takes, not what it finds.
 src/builder/session.ts	true -> false	network: true,	equivalent	The preview describes the tools and never runs one, so nothing reads this flag.
-src/sandbox/policy.ts	< -> <=	for (let settled = true; performance.now() < until;) {	equivalent	The clock never lands on the exact end of the second.
 src/kernel/reports.ts	> -> >=	index > after && (isReferenceChange(kind) || (data.old === old && data.fresh === fresh)),	equivalent	after is the index of a build.checkpoint and index that of a promotion, a revert or a report, so they are never equal.
 src/kernel/meter.ts	< -> <=	const before = (at: number) => (at < events.length ? billedAll(events, at - 1) : billedAll(events));	equivalent	At the log's length both branches bill every event.
 src/campaign/opening.ts	> -> >=	({ index: at }) => at > index && !pausePointReached(events, after, base, at - 1),	equivalent	index is that of the operator's word and at that of an event a pause waits for, which is never a word.
@@ -31,7 +30,6 @@ src/audit/judge.ts	> -> >=	if (used + size > ANSWER_BYTES - 96) {	unit-only	One 
 src/audit/judge.ts	0 -> 1	imageCount: given.vision ? entries.filter(({ isImage }) => isImage).length + embeddedImages.length : 0,	equivalent	Three turns and one for each answer stay under the fewest turns a judge gets.
 src/agent/backends/claude.ts	false -> true	reading: false,	equivalent	Its one caller sets it before anything reads it.
 src/agent/backends/claude.ts	delete if	if (signal?.aborted === true) interrupt();	unit-only	It covers an abort in the few promise steps between writing a message and listening for the abort; no test can land there on purpose.
-src/agent/backends/claude.ts	> -> >=	if (performance.now() > deadline) throw new Error(`Claude did not persist the last turn (${fault})`);	equivalent	The clock never lands on the exact deadline.
 src/agent/backends/claude.ts	50 -> 100	await Bun.sleep(50);	unit-only	The pause between two looks at the transcript.
 src/agent/backends/claude.ts	delete if	if (sessions.get(key) !== session) return;	unit-only	It keeps a late failure of an old query from closing the one that replaced it, within the second the old one takes to end.
 src/agent/backends/antigravity.ts	0 -> 1	idleTimeout: 0,	unit-only	A quiet connection of one second would be closed; only a slow tool shows it.
@@ -48,9 +46,7 @@ src/kernel/log.ts	0 -> 1	Buffer.concat([0, end >>> 1, end - Math.min(end, FP_BYT
 src/kernel/log.ts	false -> true	const { events, offset } = collect([0, 0], false);	equivalent	Freezing an uncached read changes no value a reader sees, it only costs time.
 src/tools/answer.ts	1 -> 2	const raw = await readStart(env, ANSWER_FILE, ANSWER_MAX_BYTES + 1, undefined, context);	equivalent	One byte over the limit is refused, and so are two.
 src/kernel/log.ts	< -> <=	return n < want;	equivalent	The wanted line is found, so reading on changes nothing but the time it takes.
-src/agent/backends/models.ts	> -> >=	if (fresh?.type === "oauth" && fresh.expires > Date.now()) return fresh;	unit-only	A login that ends in this very millisecond is over either way.
 src/kernel/compare.ts	>= -> >	if (sumOf(plusTotalChances(sizes, mid / 100).subarray(threshold)) >= DETECTION_CHANCE) hi = mid;	equivalent	No chance on this grid equals the wanted one to its last bit.
 src/audit/judge.ts	0 -> 1	const [PAIRED, HOLISTIC, FIXED_MTIME] = ["referee.pair", "holistic", new Date(0)] as const;	unit-only	Any one time will do, as long as every staged file has the same.
-src/audit/judge.ts	> -> >=	const cut = books.filter(({ whole }) => bytesOf(whole) > share);	unit-only	A workbook of exactly the room left is shown whole either way and only counts as cut.
 src/audit/judge.ts	32 -> 64	return room < 32 ? "" : book.heading + book.sheets.map(clip).join("\n\n");	unit-only	How little room is worth a heading is a choice.
 src/audit/judge.ts	< -> <=	return room < 32 ? "" : book.heading + book.sheets.map(clip).join("\n\n");	unit-only	How little room is worth a heading is a choice.

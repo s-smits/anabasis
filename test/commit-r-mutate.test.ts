@@ -381,6 +381,13 @@ it("adds nothing", () => { note("nothing"); expect(last).toBe(6); });
     expect(twice.filter((id) => once.includes(id))).toEqual([]);
     const wait = (ms: number) => namesOf(...run("A", `    return x + ${String(ms)};`)).length;
     expect([wait(999), wait(1000)]).toEqual([2, 1]);
+    expect(namesOf("const f = (x: number) => x > 1 || Date.now() - x >= 9;").map(labelOf)).toEqual([
+      "|| -> &&",
+      "> -> >=",
+      "1 -> 2",
+      "- -> +",
+      "9 -> 10",
+    ]);
     const held = (name: string) => [`const ${name} = once((x: number) => {`, above, "});"];
     const [, second] = namesOf(...held("f"), ...held("g")).filter((id) => id.includes("> -> >="));
     expect(namesOf(...held("g"))).toContain(second ?? "");

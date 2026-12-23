@@ -145,10 +145,10 @@ const TASK_FIELDS = {
   public_input: Type.Unknown(),
   hidden: Type.Unknown({ description: "What the evaluator scores this task from." }),
 };
-export const CHECKER_EXTENSION = Type.Object(
-  { ...CHECKER_FIELDS, tasks: Type.Array(Type.Object(TASK_FIELDS), { minItems: 2 }) },
-  { additionalProperties: false },
-);
+export const CHECKER_EXTENSION = Type.Object({
+  ...CHECKER_FIELDS,
+  tasks: Type.Array(Type.Object(TASK_FIELDS), { minItems: 2 }),
+});
 export type CheckerExtension = Static<typeof CHECKER_EXTENSION>;
 
 const DRAFT_COMMON = {

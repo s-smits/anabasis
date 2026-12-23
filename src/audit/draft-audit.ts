@@ -122,7 +122,7 @@ function systemPromptOf(
   canJudge: boolean,
 ): string {
   const code = codeObjective(objective);
-  const judge = canJudge && hasJudge(objective);
+  const judge = hasJudge(objective);
   const basis = code?.scale === "unit" ? gapBasis(code) : "of the larger absolute measure";
   const threshold = `${FLOOR} ${basis}${code?.direction === "lower" ? " (higher values are worse)" : ""}`;
   return [
@@ -210,10 +210,9 @@ function findingRefusal(
     const judged = (contract.objective?.items ?? []).some((i) => i.kind === "judge" && i.id === f.item);
     return f.item !== undefined && !judged ? "coverage-defect item must name a judged rubric item" : null;
   }
-  if (f.probe === undefined) return `${f.kind} requires a verify_dir probe`;
   const p = String(f.probe);
   if (row === undefined || !(conclusive(row) || throwsIn(row) !== null))
-    return `probe ${p} is not a conclusive probe run in this review`;
+    return `${f.kind} requires a conclusive verify_dir probe from this review`;
   if (row.task !== f.task) return `probe ${p} ran on ${row.task}, not ${f.task}`;
   if (f.kind === "vacuous-pass") {
     const ruleIds = new Set(contract.rules.map(({ id }) => id));
@@ -303,7 +302,7 @@ function packet(target: DraftAuditCase, examples: ReturnType<typeof draftExample
       ];
       return `- case/${slot}/ (${task.family}) — ${["original", ...paths].join(", ")}`;
     }),
-    ...(judge && target.canJudge !== false ? [`Judge criterion (${judge.id}): ${judge.criterion}`] : []),
+    ...(judge ? [`Judge criterion (${judge.id}): ${judge.criterion}`] : []),
     ...section("Host acceptance notes", target.notes),
     ...section("Last review. Verify before reporting again", target.priorFindings),
     ...((target.earlier?.length ?? 0) > 0
@@ -396,10 +395,9 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
   const err = isString(meter.error) ? meter.error : undefined;
   const recordedDigest = draftInstrumentDigest(contract, verifierTree);
   const mutated = recordedDigest !== beforeDigest;
-  const verdict = recorded.review;
   const review: RecordedReview = mutated
     ? { verdict: "skipped", findings: [], summary: "exam instrument changed during draft audit" }
-    : ((verdict?.verdict === "sound" && err !== undefined ? undefined : verdict) ?? {
+    : (recorded.review ?? {
         verdict: "skipped",
         findings: [],
         summary: err === undefined ? "draft audit recorded no verdict" : `draft audit skipped: ${err}`,

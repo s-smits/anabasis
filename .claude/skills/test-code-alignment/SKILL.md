@@ -60,7 +60,7 @@ Every fault in the files you chose ends in one of three ways. None is left open.
 
 1. **Caught** by a test that passes on the healthy code, or by the type checker.
 2. **Gone**, because the code became simpler and the place no longer exists.
-3. **Not planted any more**, because its kind says nothing. Change `faults.ts`, with a count of what that kind caught and missed over all of `src/`. A kind goes only when its misses stand far above the rest: in `src/` 5% of the faults were missed, and a third of those in numbers from 1000 up.
+3. **Not planted any more**, because its kind says nothing. Change `faults.ts`, with a count of what that kind caught and missed over all of `src/`. A kind goes only when its misses stand far above the rest: in `src/` 5% of the faults were missed, and a third of those in numbers from 1000 up. A comparison with the running clock keeps its edge too: no test lands on the exact millisecond, and none of the nine in `src/` was caught.
 
 An answer in the ledger is the exception, for a single fault that is proved to change nothing.
 

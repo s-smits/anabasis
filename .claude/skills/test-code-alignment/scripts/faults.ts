@@ -70,6 +70,13 @@ function isSetting(node: ts.NumericLiteral): boolean {
   return ts.isVariableDeclaration(at) && ts.isSourceFile(at.parent.parent.parent);
 }
 
+const readsClock = (node: ts.Node): boolean =>
+  (ts.isCallExpression(node) &&
+    node.arguments.length === 0 &&
+    /(?:now|seconds)$/iu.test(node.expression.getText())) ||
+  node.getChildren().some(readsClock);
+const movesEdge = (op: string, to: string) => op === `${to}=` || to === `${op}=`;
+
 const isFormLimit = ({ parent }: ts.NumericLiteral): boolean =>
   ts.isPropertyAssignment(parent) &&
   ts.isCallExpression(parent.parent.parent) &&
@@ -81,7 +88,7 @@ function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, str
   if (ts.isBinaryExpression(node)) {
     const op = text(node.operatorToken);
     const to = SWAPS[op];
-    return to === undefined
+    return to === undefined || (movesEdge(op, to) && readsClock(node))
       ? []
       : [[at(node.operatorToken), node.operatorToken.getEnd(), to, `${op} -> ${to}`]];
   }

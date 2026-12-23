@@ -9,13 +9,14 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { inAuditWorkspace, verifyDirTool } from "../src/audit/probe.ts";
-import { formatComparisonHistory, replicateDivergence } from "../src/builder/prompt.ts";
+import { firstMessage, formatComparisonHistory, replicateDivergence } from "../src/builder/prompt.ts";
 import { stopRule } from "../src/campaign/admission.ts";
 import { fixedIn } from "../src/campaign/comparison.ts";
 import { checkpoint, frontierOverlap, scoredSet, settleReading } from "../src/campaign/round.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import { type Draft, draftFaults, drafting, isPythonEvaluator } from "../src/examiner/draft.ts";
+import { firstMessage as examinerOpening } from "../src/examiner/prompt.ts";
 import { inExaminerSandbox } from "../src/examiner/shell.ts";
 import { writing } from "../src/examiner/write.ts";
 import { readHarnessFiles } from "../src/harness/files.ts";
@@ -582,6 +583,38 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
     }
   });
 
+  it("tells the Builder and the Examiner the answer schema, or that the work is files, and never both", () => {
+    const limits = {
+      wallSeconds: 600,
+      turns: 5,
+      puts: 2,
+      practiceSolves: 4,
+      solve: { wallSeconds: 600 },
+      solver: { model: "m", effort: "low" },
+    };
+    const history = {
+      health: "",
+      latestComparison: null,
+      reviews: null,
+      groups: [],
+      promoted: null,
+      refused: [],
+      metrics: { activeFrontier: 0, turnBudget: null, summary: null, releasedFamilies: [], tasks: [] },
+    };
+    const past = { brief: null, start: "", fails: [], comparisons: [] };
+    const files: Contract = { conventions: "", rules: [], scope: "beams" };
+    const answerFormat = { type: "object", properties: { load: { type: "number" } } };
+    for (const contract of [files, { ...files, answerFormat }]) {
+      for (const told of [
+        firstMessage(contract, [], limits, past),
+        examinerOpening(contract, [], history, limits, { brief: null, budget: null }),
+      ]) {
+        const says = [told.includes(JSON.stringify(answerFormat)), told.includes("INSTRUCTION.md")];
+        expect(says).toEqual([contract !== files, contract === files]);
+      }
+    }
+  });
+
   it("reports replicate divergence for outcome splits and omitted files without treating file length as quality", () => {
     expect(replicateDivergence([{ passed: true, files: [] }])).toBe("");
     expect(
@@ -603,6 +636,12 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
     expect(diff).toContain("outcome split (1/2 passed)");
     expect(diff).toContain("audit.sqlite (1/2)");
     expect(diff).not.toContain("memo.md");
+    const rollout = (...names: string[]) => ({
+      passed: true,
+      files: names.map((path) => ({ path, bytes: 1, sha256: path })),
+    });
+    expect(replicateDivergence([rollout("a", "b", "c", "d"), rollout()])).not.toContain("more");
+    expect(replicateDivergence([rollout("a", "b", "c", "d", "e", "f"), rollout()])).toContain("+2 more");
   });
 });
 

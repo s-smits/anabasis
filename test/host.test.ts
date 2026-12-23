@@ -504,6 +504,9 @@ describe("the provider's named reset", () => {
     expect(await waitOut(log, daily, host.sleep, NOW, { solve: "s1" })).toBe(true);
     const weekly = "Weekly limit reached|1792416600";
     expect(await waitOut(log, weekly, host.sleep, NOW, { kill: AbortSignal.abort() })).toBe(false);
+    const kill = new AbortController();
+    const stopping = async () => kill.abort();
+    expect(await waitOut(logIn("stopped"), weekly, stopping, NOW, { kill: kill.signal })).toBe(false);
     const owners = [{ referee: "r1" }, { exam: "e1" }];
     for (const owner of owners) expect(await waitOut(log, weekly, host.sleep, NOW, owner)).toBe(true);
     expect(await waitOut(log, "limit reached|1791811800", host.sleep, new Date("2026-10-12T14:00:00Z"))).toBe(

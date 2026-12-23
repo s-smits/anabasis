@@ -503,6 +503,7 @@ describe("the Builder's filter over that reading", () => {
     });
     const [told] = formatComparisonHistory(campaignOf(c.events()).steps);
     expect(told).toContain("(inconclusive: behind).");
+    expect(told).not.toMatch(/Decided by|Candidate fails|also appeared/u);
     expect(told).toContain(
       `Mean solve: $2.40 / 18.0 turns / 37.0s / 1800 tokens written vs reference $1.20 / 10.0 turns / ${expected} / 1000 tokens written.`,
     );

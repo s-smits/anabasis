@@ -49,9 +49,6 @@ import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type Ruling, RULINGS } from "./agreement.ts";
 import { conclusive, FILE, inAuditWorkspace, type ProbeRow, reaches, verifyDirTool } from "./probe.ts";
 
-const inFile = (path: string, file: string): boolean =>
-  path === `${FILE}${file}` || path.startsWith(`${FILE}${file}/`);
-
 const formedOnly =
   (contract: Contract, verify: Verifier): Verifier =>
   async (task, answer, signal, files) =>
@@ -153,10 +150,13 @@ function hostRuling(verdict: LoggedVerdict, replay: VerifyResult | null): AuditF
     reason,
     probes: [],
   });
-  if (verdict.fault !== null) {
-    return ruled("solver-fail", null, `the answer does not follow the contract's format: ${verdict.fault}`);
+  if (replay === null) {
+    return ruled(
+      "solver-fail",
+      null,
+      `the answer does not follow the contract's format: ${String(verdict.fault)}`,
+    );
   }
-  if (replay === null) return null;
   if (!decides(replay)) return ruled(null, null, `the replay reached no verdict: ${replay.reason}`);
   const [moved] = [...new Set(verdict.blocking).symmetricDifference(new Set(blockingOf(replay)))].toSorted();
   return moved === undefined
@@ -300,9 +300,8 @@ function normalizeField(
   workspace: boolean,
 ): string {
   if (raw.startsWith(FILE)) {
-    if (workspace || !raw.startsWith(DELIVERABLE_FILE) || hasFile(answered, rows, raw)) return raw;
-    const bare = `${FILE}${raw.slice(DELIVERABLE_FILE.length)}`;
-    return hasFile(answered, rows, bare) ? bare : raw;
+    const bare = raw.replace(DELIVERABLE_FILE, FILE);
+    return !workspace && !hasFile(answered, rows, raw) && hasFile(answered, rows, bare) ? bare : raw;
   }
   const dotted = `$.${raw}`;
   return resolveJsonPath(answered.answer, dotted).found ? dotted : raw;
@@ -351,10 +350,7 @@ function refusal(
     (row) =>
       conclusive(row) &&
       args.probes.includes(row.id) &&
-      row.changes.some(
-        ({ path }) =>
-          reaches(path, [field]) || (path.startsWith(FILE) && inFile(field, path.slice(FILE.length))),
-      ) &&
+      row.changes.some(({ path }) => reaches(path, [field]) || field.startsWith(`${path}/`)) &&
       covering.some(([check]) => clearedCheck(row, check)),
   );
   return moved
@@ -474,8 +470,7 @@ export async function runAuditSession(given: {
       !(await waitOut(log, error, reader.sleep, new Date(), {
         ...keyIfDefined("kill", reader.kill),
         referee: id,
-      })) ||
-      reader.kill?.aborted === true
+      }))
     ) {
       return {
         reader: id,

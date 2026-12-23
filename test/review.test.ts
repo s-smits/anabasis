@@ -563,13 +563,14 @@ describe("rejection adjudication and host shortcuts", () => {
       ruling({ ruling: "check-defect", check: "depth", reason: "Wrong check.", probes: [3] }),
       ruling({ ruling: "check-defect", check: "span", reason: "Did not move.", probes: [1, 2] }),
       fauxAssistantMessage("Thinking aloud."),
-      ruling({ ruling: "check-defect", check: "span", reason: "R1 allows 12.", probes: [3] }),
+      ruling({ ruling: "check-defect", check: "span", reason: "R1 allows 12.", probes: [3, 1, 3] }),
     ]);
     expect(await auditRejection(gate.reader, gate.fail({ verify: threw }))).toMatchObject({
       ruling: "check-defect",
       check: "span",
-      probes: [3],
+      probes: [1, 3],
     });
+    expect(gate.sent[1]).toMatch(/\[Turn 1 of \d+, 0:\d\d of [\d:]+ used\]/u);
     expect(refusedIn(gate.log).map(({ data }) => data.why)).toEqual([
       matching(/solver-fail.*\$\.span.*R1.*refusal/u),
       matching(/refusing checks.*span/u),
@@ -930,6 +931,7 @@ describe("rejection adjudication and host shortcuts", () => {
     const paid = writeAnswer({ span: 11, members: [{ area: 3 }] });
     for (const [turns, waited] of [
       [[refused, refused], 2],
+      [[refused, paid, refused], 2],
       [[paid, refused, refused], 2],
       [[paid, refused, paid, refused], 1],
     ] as const) {

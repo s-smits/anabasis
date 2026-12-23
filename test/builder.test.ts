@@ -591,7 +591,7 @@ describe.concurrent("a Builder session", () => {
       [
         edit,
         call("practice", { tasks: ["t-1", "t-2"] }),
-        call(READ_TRACE, { solve: "s-3" }),
+        call(READ_TRACE, { solve: "s-3", from: 0 }),
         call(READ_TRACE, { solve: "s-3", call: 1 }),
         call(READ_TRACE, { solve: "s-3", file: "memo.md", from: 16_384 }),
         finish,
@@ -3408,7 +3408,7 @@ describe("harness file checks and practice task mentions", () => {
         await expect(snapEnv()).rejects.toThrow(/unvendored package fetchers.*\.toolchain\/bin\/pyrun/u);
       }
       for (const script of [
-        "#!/bin/sh\nuv tool list\nnpm run -w web build\n",
+        "#!/bin/sh\nuv tool list\nuv run --python 3.12\nnpm run -w web build\n",
         '#!/usr/bin/env python3\nUSAGE = """\nuv run --with numpy pyrun\n"""\nprint(USAGE)\n',
       ]) {
         writeFileSync(join(envDir, "bin", "pyrun"), script, { mode: 0o755 });

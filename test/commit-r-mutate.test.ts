@@ -228,6 +228,11 @@ describe("the mutation oracle", () => {
     const [before, rows] = [caught(), rowsOf(out).length];
     readWith("test/weak.test.ts");
     expect([caught(), rowsOf(out).length - rows]).toEqual([before, 1]);
+    for (let i = 0; i < 9; i += 1) testOf(`more-${String(i)}`, "cap(1)");
+    const { suitesFor, nearestFor } = suiteSelector(tree);
+    const ordered = Object.keys(suitesFor("src/a.ts"));
+    expect(ordered).toHaveLength(11);
+    expect(Object.keys(nearestFor("src/a.ts"))).toEqual(ordered.slice(0, 8));
   }, 60_000);
 
   it("keeps a fault's name through edits elsewhere, and never gives it to another fault", () => {

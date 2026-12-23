@@ -462,6 +462,8 @@ export function alignmentScope(rawRoot: string) {
 export const suitesOf = (paths: readonly string[]): Record<string, readonly string[]> =>
   Object.fromEntries(paths.map((path) => [path.replaceAll(/^test\/|\.test\.ts$/gu, ""), [path]]));
 
+const NEAREST = 8;
+
 export function suiteSelector(root: string, files = alignmentScope(root).files) {
   const tree = realpathSync(root);
   const suites = discoverSuites(tree, readConfig(tree, null).suites);
@@ -474,8 +476,10 @@ export function suiteSelector(root: string, files = alignmentScope(root).files) 
       if (known !== undefined) suiteMap.set(dep, [...new Set([...known, ...named])]);
     }
   }
-  const suitesFor = (file: string) => suitesOf(reach.orderedFor(file, suiteMap.get(file)));
-  return { suitesFor, suiteMap };
+  const ordered = (file: string) => reach.orderedFor(file, suiteMap.get(file));
+  const suitesFor = (file: string) => suitesOf(ordered(file));
+  const nearestFor = (file: string) => suitesOf(ordered(file).slice(0, NEAREST));
+  return { suitesFor, nearestFor, suiteMap };
 }
 
 function planReach(

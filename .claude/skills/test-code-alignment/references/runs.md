@@ -3,7 +3,7 @@
 ```sh
 M=.claude/skills/test-code-alignment/scripts/mutate.ts
 bun $M list <tree> <files...> [--diff <base>] [--ids]
-bun $M run <tree> <files...> --out <kills.jsonl> --suites auto|<a.test.ts,b.test.ts>|<suites.json> [--fleet] [--exclude <host>]... [--local N] [--diff <base> | --only <ids>] [--stop-at-kill] [--timeout 120] [--until <date and time>]
+bun $M run <tree> <files...> --out <kills.jsonl> --suites auto|nearest|<a.test.ts,b.test.ts>|<suites.json> [--fleet] [--exclude <host>]... [--local N] [--diff <base> | --only <ids>] [--stop-at-kill] [--timeout 120] [--until <date and time>]
 bun $M report <kills.jsonl>... [--old old] [--before <pass.jsonl>] [--survivors | --clusters]
 bun .claude/skills/test-code-alignment/scripts/nightly.ts <tree> --state <dir> [--until HH:MM] [--timeout s] [--diff <base>] [--local N] [--exclude <host>]...
 ```
@@ -11,6 +11,8 @@ bun .claude/skills/test-code-alignment/scripts/nightly.ts <tree> --state <dir> [
 `--diff <base>` takes the changed lines, new files included.
 
 ## Which tests a fault meets
+
+`--suites nearest` tries the eight tests closest to the file: first those that carry its name, then those that import it directly, the quickest first. Follow it with `auto` and the same `--out`, which then tries only what the first run missed.
 
 `--suites auto` tries every test that reaches the file: by import, also indirectly, by starting a program that imports it, and by naming a program in the same folder. A file imported only through `import type`, or started in a way the scan cannot see, needs its test named by hand.
 

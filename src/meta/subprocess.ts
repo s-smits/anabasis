@@ -317,7 +317,7 @@ export function sshOptions(destination: string): string[] {
   if (!info.isDirectory() || (info.mode & 0o077) !== 0 || info.uid !== uid) {
     throw new Error("the SSH control directory must be private and owned by this user");
   }
-  const socket = join(directory, Bun.hash(destination).toString(16));
+  const socket = join(directory, String(Bun.hash(destination)));
   const control =
     ENCODER.encode(socket).length <= LONGEST_SOCKET
       ? ["ControlMaster=auto", "ControlPersist=300", `ControlPath=${socket}`]

@@ -4,18 +4,7 @@ import { crashedRun } from "../src/campaign/admission.ts";
 import { affords, BudgetExhausted, flying } from "../src/campaign/opening.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import type { TaskPackage } from "../src/kernel/task.ts";
-import {
-  cloneDirectory,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "../src/meta/filesystem.ts";
+import { mkdtempSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { dirname, join } from "../src/meta/path.ts";
@@ -680,32 +669,6 @@ describe("the wait after a session the network failed", () => {
         true,
       );
       expect(slept).toEqual([expected, expected]);
-    }
-  });
-
-  it("clones directories via native clonefile and falls back to a copy that appears whole", () => {
-    const dir = mkdtempSync(join(tmpdir(), "ana-clone-dir-"));
-    try {
-      const source = join(dir, "src");
-      mkdirSync(join(source, "sub"), { recursive: true });
-      writeFileSync(join(source, "sub", "file.txt"), "payload\n");
-      symlinkSync("file.txt", join(source, "sub", "link.txt"));
-
-      const nativeDest = join(dir, "native-dest");
-      cloneDirectory(source, nativeDest);
-      expect(readFileSync(join(nativeDest, "sub", "file.txt"), "utf8")).toBe("payload\n");
-      expect(readlinkSync(join(nativeDest, "sub", "link.txt"))).toBe("file.txt");
-
-      const dest = join(dir, "later", "copied");
-      cloneDirectory(source, dest, () => false);
-      expect(readFileSync(join(dest, "sub", "file.txt"), "utf8")).toBe("payload\n");
-      expect(readlinkSync(join(dest, "sub", "link.txt"))).toBe("file.txt");
-      expect(() => cloneDirectory(source, dest)).toThrow("already exists");
-      expect(() => cloneDirectory(join(dir, "missing"), join(dir, "none"), () => false)).toThrow("ENOENT");
-      expect(existsSync(join(dir, "none"))).toBe(false);
-      expect(readdirSync(dir).filter((name) => name.startsWith(".clone-"))).toEqual([]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

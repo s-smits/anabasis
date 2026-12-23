@@ -69,7 +69,7 @@ export interface AgentSpec {
   readonly opening: string;
   readonly tools: readonly AgentTool[];
   readonly env?: ExecutionEnv;
-  readonly toolTree?: string | ToolOverlay | null | undefined;
+  readonly toolTree?: string | ToolOverlay | null;
   readonly toolCliStaging?: string | undefined;
   readonly toolBuild?: string | null | undefined;
   readonly trace?: { readonly log: string; readonly of: TraceRole; readonly as?: () => string };

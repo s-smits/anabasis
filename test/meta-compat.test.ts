@@ -1,9 +1,11 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import {
+  assertContainedNoSymlink,
   chmodSync,
   closeSync,
   containsPath,
   existsSync,
+  hasSymlinkInTree,
   lockExclusiveSync,
   mkdirSync,
   mkdtempSync,
@@ -34,6 +36,7 @@ import {
   killProcessGroup,
   pooled,
   processGroupExists,
+  raceTimed,
   runCaptured,
   runSync,
   runTextOrThrow,
@@ -71,6 +74,7 @@ describe("path containment", () => {
     expect(containsPath(`${root}${sep}nested`, root)).toBe(true);
     expect(containsPath(`${root}${sep}nested`, `${root}${sep}`)).toBe(true);
     expect(containsPath(`${root}-sibling`, root)).toBe(false);
+    expect(() => assertContainedNoSymlink(root, dirname(root))).toThrow("outside");
   });
 
   it("keeps POSIX profile paths separate from host or backslash spelling", () => {
@@ -262,15 +266,20 @@ describe("runCaptured", () => {
       const pieces = Array.from({ length: Math.ceil(bytes.length / size) }, (_, at) =>
         bytes.slice(at * size, (at + 1) * size),
       );
-      const reader = createLineReader(new Response(new Blob(pieces).stream()).body ?? new ReadableStream(), {
-        maxBytes: bytes.length,
-        overflow: "too long",
+      const arriving = new ReadableStream<Uint8Array>({
+        start: (into) => {
+          for (const piece of pieces) into.enqueue(piece);
+          into.close();
+        },
       });
+      const reader = createLineReader(arriving, { maxBytes: bytes.length, overflow: "too long" });
       const lines: (string | null)[] = [];
       do lines.push(await reader.nextLine(wait));
       while (lines.at(-1) !== null);
       expect(lines).toEqual(["é1", "", "zwei", "rest", null]);
     }
+    const never = raceTimed(new Promise(() => {}), { ...wait, ms: 20, signal: AbortSignal.abort() });
+    await expect(never).rejects.toThrow("aborted");
     const reading = (text: string, maxBytes: number) =>
       createLineReader(new Blob([text]).stream(), { maxBytes, overflow: "too long" });
     expect(await reading("four", 4).nextLine(wait)).toBe("four");
@@ -330,6 +339,7 @@ describe("runCaptured", () => {
       rmSync(own, { recursive: true });
       mkdirSync(join(short, "real"), { mode: 0o700 });
       symlinkSync(join(short, "real"), own);
+      expect([own, join(short, "real")].map(hasSymlinkInTree)).toEqual([true, false]);
       expect(() => control(short)).toThrow("private");
       rmSync(short, { recursive: true });
     } finally {

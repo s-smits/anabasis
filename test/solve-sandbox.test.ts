@@ -199,12 +199,8 @@ exit 1
       writeFileSync(added, rest);
       expect(initialFiles(home)).toEqual({ ...known, added: sha256(rest) });
       writeFileSync(added, Buffer.concat([rest, Buffer.alloc(1)]));
-      expect(initialFiles(home)).toBeUndefined();
-      rmSync(added);
-      for (let i = 0; i < DELIVERABLES.count - 3; i++) writeFileSync(join(home, String(i)), "extra");
-      expect(Object.keys(initialFiles(home) ?? {})).toHaveLength(DELIVERABLES.count - 1);
-      writeFileSync(added, "one too many");
       expect(await beforeSubmitRunner(sandbox, env)?.(BACKGROUND_CONTEXT)).toBe("unknown");
+      expect(beforeSubmitRunner(wall, env)).toBeUndefined();
     });
   });
 

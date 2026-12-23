@@ -1,7 +1,7 @@
 import { existsSync } from "./filesystem.ts";
 import { basename, dirname, join } from "./path.ts";
 import { runtimeProcess } from "./process.ts";
-import { dlopen, FFIType } from "bun:ffi";
+import { dlopen, FFIType, ptr } from "bun:ffi";
 
 const DECODER = new TextDecoder();
 let developerBinDirs: string[] | undefined;
@@ -29,6 +29,19 @@ export const developerTool = (found: string): string =>
   (dirname(found) === "/usr/bin" ? activeDeveloperBinDirs() : [])
     .map((dir) => join(dir, basename(found)))
     .find(existsSync) ?? found;
+
+let clone: ((from: string, to: string) => boolean) | undefined;
+
+export function clonedAtOnce(source: string, destination: string): boolean {
+  clone ??= (() => {
+    const { clonefile } = dlopen("/usr/lib/libSystem.B.dylib", {
+      clonefile: { args: [FFIType.cstring, FFIType.cstring, FFIType.u32], returns: FFIType.i32 },
+    }).symbols;
+    return (from: string, to: string) =>
+      clonefile(ptr(Buffer.from(`${from}\0`)), ptr(Buffer.from(`${to}\0`)), 0) === 0;
+  })();
+  return clone(source, destination);
+}
 
 const PROC_ALL_PIDS = 1;
 const PROC_RUID_ONLY = 5;

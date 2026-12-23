@@ -1,4 +1,5 @@
-const TOKEN_CHAR = /[A-Za-z0-9_-]/u;
+import { compareCodeUnits } from "./digest.ts";
+
 const NL = 0x0a;
 
 export function hasText(value: string | null | undefined): value is string {
@@ -34,15 +35,8 @@ export function textOr(value: string | null | undefined, fallback: string): stri
   return hasText(value) ? value : fallback;
 }
 
-export function hasWholeToken(haystack: string, needle: string): boolean {
-  if (needle === "") return false;
-  for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) {
-    if (!TOKEN_CHAR.test(haystack.charAt(at - 1)) && !TOKEN_CHAR.test(haystack.charAt(at + needle.length))) {
-      return true;
-    }
-  }
-  return false;
-}
+export const hasWholeToken = (haystack: string, needle: string): boolean =>
+  needle !== "" && new RegExp(`(?<![\\w-])${RegExp.escape(needle)}(?![\\w-])`, "u").test(haystack);
 
 export function percent(value: number | null): string {
   return value === null ? "none" : `${String(Math.round(value * 100))}%`;
@@ -62,22 +56,20 @@ export function countBy<T>(values: readonly T[], key: (value: T) => string): Rec
   return Object.fromEntries(counts);
 }
 
-export function byFrequency<T, K extends string>(values: readonly T[], key: (value: T) => K) {
-  return [...Map.groupBy(values, key)].toSorted(
-    ([a, left], [b, right]) => right.length - left.length || (a < b ? -1 : 1),
-  );
-}
-
-export function median(values: readonly number[]): number | null {
-  if (values.length === 0) return null;
-  const sorted = values.toSorted((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  const upper = sorted[middle] ?? 0;
-  return sorted.length % 2 === 1 ? upper : ((sorted[middle - 1] ?? 0) + upper) / 2;
-}
+export const byFrequency = <T, K extends string>(values: readonly T[], key: (value: T) => K) =>
+  [...Map.groupBy(values, key)]
+    .toSorted(([a], [b]) => compareCodeUnits(a, b))
+    .toSorted(([, left], [, right]) => right.length - left.length);
 
 export const mean = (values: readonly number[]): number | null =>
   values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length;
+
+export const median = (values: readonly number[]): number | null =>
+  mean(
+    values
+      .toSorted((a, b) => a - b)
+      .slice(Math.ceil(values.length / 2) - 1, Math.floor(values.length / 2) + 1),
+  );
 
 export function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   const list = map.get(key);
@@ -85,20 +77,20 @@ export function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   else list.push(value);
 }
 
-export function addToSet<K, V>(map: Map<K, Set<V>>, key: K, value: V): boolean {
-  let set = map.get(key);
-  if (set === undefined) map.set(key, (set = new Set()));
-  if (set.has(value)) return false;
-  set.add(value);
-  return true;
+export function addToSet<K, V>(map: Map<K, Set<V>>, key: K, value: V): void {
+  const set = map.get(key);
+  if (set === undefined) map.set(key, new Set([value]));
+  else set.add(value);
 }
+
+const continues = (byte: number | undefined): boolean => byte !== undefined && (byte & 0xc0) === 0x80;
 
 function cutBytes(bytes: Buffer, most: number, head: boolean): Buffer {
   if (bytes.length <= most) return bytes;
   let at = head ? most : bytes.length - most;
   const line = head ? bytes.subarray(0, at).lastIndexOf(NL) : bytes.indexOf(NL, at - 1);
   if (line !== -1) at = line;
-  while (((bytes[at] ?? 0) & 0xc0) === 0x80) at += head ? -1 : 1;
+  while (continues(bytes[at])) at += head ? -1 : 1;
   return head ? bytes.subarray(0, at) : bytes.subarray(at);
 }
 

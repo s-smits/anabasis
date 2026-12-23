@@ -18,7 +18,6 @@ import {
 } from "../kernel/solve.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
 import { clockText } from "../meta/text.ts";
-import { lstatSync } from "../meta/filesystem.ts";
 import { asRecord, asStrings, type JsonValue, keyIfDefined, numberOf } from "../meta/json-shape.ts";
 import { availableParallelism, loadavg } from "../meta/os.ts";
 import { errorMessage } from "../meta/process.ts";
@@ -45,9 +44,9 @@ import {
   solverSandbox,
   usedSeconds,
 } from "../tools/command.ts";
-import { beforeSubmitHook, type Harness, harnessCapabilities, openHarness } from "../harness/programs.ts";
+import { type Harness, harnessCapabilities, openHarness } from "../harness/programs.ts";
 import { materializeToolchain } from "../harness/setup.ts";
-import { pathsUnder, sha256OfFile, treeStamp } from "../meta/digest.ts";
+import { sha256OfFile, statEntries, treeStamp } from "../meta/digest.ts";
 import { firstTurn, NUDGE, seededDigests, seedHome, systemPrompt } from "./prompt.ts";
 
 export interface SolveRequest {
@@ -308,16 +307,10 @@ async function solverTools(
     .then(() => [
       ...codingTools(sandbox, selectedCodingTools(harness.presets), harness.tools),
       ...searchTools,
-      submitTool(
-        desk,
-        request.contract,
-        digests,
-        beforeSubmitRunner(sandbox, env, workspace ? digests : undefined),
-        {
-          remainingTurns: () => (modelTurns === undefined ? undefined : modelTurns - turns.length),
-          remainingWallSeconds: () => clock.seconds - usedSeconds(clock),
-        },
-      ),
+      submitTool(desk, request.contract, digests, beforeSubmitRunner(sandbox, env), {
+        remainingTurns: () => (modelTurns === undefined ? undefined : modelTurns - turns.length),
+        remainingWallSeconds: () => clock.seconds - usedSeconds(clock),
+      }),
     ])
     .catch(rethrowAs(BrokenHarness));
 }
@@ -453,7 +446,7 @@ export function startDeadline(seconds: number, clock: DeadlineClock = PROCESS_CL
   const arm = () => {
     cancel = clock.after(due - clock.now(), () => {
       if (clock.now() < due) return arm();
-      if (running === 0) silentSeconds = (clock.now() - lastActivity) / 1000;
+      if (running <= 0) silentSeconds = (clock.now() - lastActivity) / 1000;
       controller.abort();
     });
   };
@@ -500,20 +493,15 @@ export function timed(
   };
 }
 
+const bytesOf = (entries: ReturnType<typeof statEntries>): number =>
+  entries.reduce((total, { stat }) => total + stat.size, 0);
+
 export function initialFiles(home: string): Record<string, string> | undefined {
   try {
-    const found = new Bun.Glob("**").scanSync({ cwd: home, dot: true, onlyFiles: false });
-    const paths = Iterator.from(found).filter((path) => !/^\.git(?:\/|$)/u.test(path));
-    const entries = [...paths.take(DELIVERABLES.count + 1)].map((path) => {
-      const full = join(home, path);
-      return { path, full, stat: lstatSync(full) };
-    });
-    const files = entries.filter(({ stat }) => !stat.isDirectory());
-    let bytes = 0;
-    for (const { stat } of files) bytes += stat.size;
-    return entries.length <= DELIVERABLES.count &&
-      bytes <= DELIVERABLES.bytes &&
-      files.every(({ stat }) => stat.isFile())
+    const files = statEntries(home).filter(
+      ({ path, stat }) => !stat.isDirectory() && !/^\.git(?:\/|$)/u.test(path),
+    );
+    return bytesOf(files) <= DELIVERABLES.bytes && files.every(({ stat }) => stat.isFile())
       ? Object.fromEntries(files.map(({ path, full }) => [path, sha256OfFile(full)]))
       : undefined;
   } catch {
@@ -526,23 +514,14 @@ const LIVE_HOOK = 'h="$ANA_TOOLCHAIN/hooks/before_submit";[ -f "$h" ]&&[ -x "$h"
 export function beforeSubmitRunner(
   sandbox: CommandSandbox,
   env: ExecutionEnv,
-  seeded?: Readonly<Record<string, string>>,
 ): ((context: Context) => Promise<string | null>) | undefined {
   if (sandbox.toolTree === null) return undefined;
-  const inputs = seeded ?? initialFiles(sandbox.dirs.home);
+  const inputs = initialFiles(sandbox.dirs.home);
   const command =
     inputs === undefined
       ? LIVE_HOOK
       : `${submitHookCommand(sandbox.dirs.staged, "true", inputs).replace(/ 'true'$/u, "")} /bin/sh -c ${shellQuote(LIVE_HOOK)}`;
-  return async (context) => {
-    const { overlay } = sandbox.dirs;
-    const present =
-      overlay === undefined
-        ? beforeSubmitHook(sandbox.toolTree) !== null
-        : beforeSubmitHook(overlay.lower) !== null ||
-          lstatSync(join(overlay.upper, "hooks", "before_submit"), { throwIfNoEntry: false }) !== undefined;
-    return present ? await BEFORE_SUBMIT.run(env, command, context) : null;
-  };
+  return (context) => BEFORE_SUBMIT.run(env, command, context);
 }
 
 const isAborted = (signal: AbortSignal | undefined): signal is AbortSignal => signal?.aborted === true;
@@ -594,7 +573,7 @@ export async function judge(request: SolveRequest, id: string, run: SolveRun): P
 
 function bytesUnder(dir: string): number | null {
   try {
-    return pathsUnder(dir).reduce((total, path) => total + lstatSync(join(dir, path)).size, 0);
+    return bytesOf(statEntries(dir));
   } catch {
     return null;
   }

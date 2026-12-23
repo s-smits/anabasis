@@ -4,7 +4,7 @@ import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { type Engine, engineReadRoots, pinnedEngines, type VerifierTree } from "../kernel/verify.ts";
 import {
   chmodSync,
-  cloneDirectory,
+  copyTree,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -18,6 +18,7 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
+import { clonedAtOnce } from "../meta/darwin.ts";
 import { basename, dirname, join, resolve } from "../meta/path.ts";
 import { errorMessage, runtimeProcess } from "../meta/process.ts";
 import { killProcessGroupId } from "../meta/subprocess.ts";
@@ -133,7 +134,7 @@ export function solverSandbox(sandbox: CommandSandbox): CommandSandbox {
   const lower = realpathSync(sandbox.toolTree);
   const toolTree = join(dirs.root, TOOL_TREE_DIR);
   if (runtimeProcess.platform === "darwin") {
-    cloneDirectory(lower, toolTree);
+    if (!clonedAtOnce(lower, toolTree)) copyTree(lower, toolTree);
     return { ...sandbox, toolTree };
   }
   const overlay = { lower, target: toolTree, upper: join(dirs.host, "upper"), work: join(dirs.host, "work") };

@@ -40,9 +40,10 @@ describe("a trace", () => {
       sink.afterTool({ type: "toolCall", id, name, arguments: {} }, { output: [], isError });
     }
     append(log, "draft.started", { session: "d-2" });
-    expect(cutSessions(read(log))).toMatchObject([
-      { of: "draft", session: "d-1", tries: 3 },
-      { of: "draft", session: "d-2", tries: 0 },
+    const timed = read(log).map((event, at) => ({ ...event, at: new Date(at * 1000).toISOString() }));
+    expect(cutSessions(timed)).toMatchObject([
+      { of: "draft", session: "d-1", tries: 3, seconds: 5 },
+      { of: "draft", session: "d-2", tries: 0, seconds: 0 },
     ]);
     append(log, "draft.finished", { session: "d-1", ended: "killed", tries: 3 });
     expect(cutSessions(read(log))).toMatchObject([{ session: "d-2", tries: 0 }]);
@@ -53,9 +54,9 @@ describe("a trace", () => {
     const sink = traceSink(log, "draft", "d-1", () => 1);
     append(log, "solve.started", { solve: "s-1", comparison: "d-1" });
     sink.afterTool({ type: "toolCall", id: "c-1", name: "draft_exam", arguments: {} }, { output: [] });
+    append(log, "solve.started", { solve: "s-3", comparison: "d-9" });
     expect(cutSessions(read(log))).toMatchObject([{ session: "d-1", tries: 1 }]);
     append(log, "solve.started", { solve: "s-2", comparison: "d-1" });
-    append(log, "solve.started", { solve: "s-3", comparison: "d-9" });
     expect(cutSessions(read(log))).toMatchObject([{ session: "d-1", tries: 2 }]);
   });
   it("ends a cut Examiner session with what its task admissions held out and refused", () => {

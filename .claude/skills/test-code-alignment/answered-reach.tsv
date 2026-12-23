@@ -1,13 +1,1 @@
 path	name	kind	reason
-src/meta/json-runtime.ts	lockJsonGlobals	spawn-boundary	freezes global Array/JSON/Object irreversibly inside spawned check-child; executed on every verification in test/verify.test.ts
-src/kernel/check-child.ts	markRunning	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
-src/kernel/check-child.ts	parseOutcome	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
-src/kernel/check-child.ts	runTool	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
-src/kernel/check-child.ts	runTool.lapse	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
-src/kernel/check-child.ts	targetName	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
-src/kernel/check-child.ts	requestOf	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
-src/kernel/check-child.ts	requestOf.load	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
-src/kernel/check-child.ts	runTarget	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
-src/kernel/check-child.ts	runTarget.execute	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
-src/kernel/check-child.ts	invoke	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
-src/kernel/check-child.ts	runTarget.execute.run	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it

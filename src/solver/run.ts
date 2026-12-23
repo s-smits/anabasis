@@ -5,7 +5,7 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { type AnswerFile, DELIVERABLES, keepAnswerFiles } from "../kernel/answer-files.ts";
-import { append, CALL_KINDS, readCompact } from "../kernel/log.ts";
+import { append, CALL_KINDS, type LogEvent, readCompact } from "../kernel/log.ts";
 import { NOTHING_SPENT, priceKey } from "../kernel/meter.ts";
 import {
   Cancellation,
@@ -117,34 +117,25 @@ export async function waiting(
 
 const BARE_LIMIT_WAITS = [5 * 60_000, 10 * 60_000, 20 * 60_000] as const;
 
+const isEstimatedWait = ({ kind, data }: LogEvent): boolean =>
+  kind === "campaign.waited" && data.for === "provider" && data.estimated === true;
+const answeredAgain = (event: LogEvent): boolean => {
+  const { kind, data } = event;
+  return (
+    (kind === "campaign.waited" && data.for === "provider" && !isEstimatedWait(event)) ||
+    kind === "campaign.ended" ||
+    kind === "exam.drafted" ||
+    kind === "comparison.reported" ||
+    (kind === "referee.draft" && data.verdict !== "skipped") ||
+    (kind === "solve.finished" && asRecord(data.ending)?.outcome !== "non-result") ||
+    numberOf(data.billed) > 0 ||
+    numberOf(asRecord(data.usage)?.totalTokens) > 0
+  );
+};
+
 function consecutiveBareWaits(log: string): number {
-  let count = 0;
   const events = readCompact(log, CALL_KINDS);
-  for (let i = events.length - 1; i >= 0; i -= 1) {
-    const event = events[i];
-    if (event === undefined) continue;
-    const { kind, data } = event;
-    if (kind === "campaign.waited") {
-      if (data.for !== "provider") continue;
-      if (data.estimated === true) {
-        count += 1;
-        continue;
-      }
-      break;
-    }
-    if (
-      kind === "campaign.ended" ||
-      kind === "exam.drafted" ||
-      kind === "comparison.reported" ||
-      (kind === "referee.draft" && data.verdict !== "skipped") ||
-      (kind === "solve.finished" && asRecord(data.ending)?.outcome !== "non-result") ||
-      numberOf(data.billed) > 0 ||
-      numberOf(asRecord(data.usage)?.totalTokens) > 0
-    ) {
-      break;
-    }
-  }
-  return count;
+  return events.slice(events.findLastIndex(answeredAgain) + 1).filter(isEstimatedWait).length;
 }
 
 export type WaitingSeat = Partial<Readonly<Record<"solve" | "referee" | "exam" | "build", string>>>;
@@ -235,7 +226,7 @@ async function attemptSolve(
     responseModels: [
       ...new Set(
         run.turns.flatMap((turn) => [
-          ...(turn.responseModel === undefined ? [] : [turn.responseModel]),
+          ...asStrings([turn.responseModel]),
           ...(turn.diagnostics ?? []).flatMap((d) =>
             d.type === CLAUDE_RESPONSE_MODELS ? asStrings(asRecord(d.details)?.models) : [],
           ),

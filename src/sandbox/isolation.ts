@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { keyIfDefined, keyIfNotNull } from "../meta/json-shape.ts";
+import { isString, keyIfDefined, keyIfNotNull } from "../meta/json-shape.ts";
 import { availableParallelism, tmpdir } from "../meta/os.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { capturedExecPath, type RuntimePlatform, runtimeProcess } from "../meta/process.ts";
@@ -316,7 +316,7 @@ function commandIsolationEnvironment(
     PYTHONPYCACHEPREFIX: join(dirs.temp, "pycache"),
     GIT_CEILING_DIRECTORIES: canonicalRoots([
       dirs.root,
-      ...(dirs.toolBuildWrite == null ? [] : [dirname(dirs.toolBuildWrite)]),
+      ...(dirs.toolBuildWrite === null ? [] : [dirname(dirs.toolBuildWrite)]),
     ]).join(":"),
     LANG: "en_US.UTF-8",
     MPLBACKEND: "Agg",
@@ -420,17 +420,11 @@ export function commandIsolationPolicy(
   base: SolveIsolationPolicy,
   dirs: CommandDirectories,
 ): CommandIsolationPolicy {
-  const writeRoots =
-    dirs.toolBuildWrite == null ? [dirs.home, dirs.temp] : [dirs.home, dirs.temp, dirs.toolBuildWrite];
-  const roStaged =
-    dirs.toolBuild == null || dirs.toolBuild === dirs.toolBuildWrite
-      ? [dirs.staged]
-      : [dirs.staged, dirs.toolBuild];
   const shared = {
     mechanismPath: base.mechanismPath,
     network: base.network,
-    scratchRoots: canonicalRoots(writeRoots),
-    stagedRoots: canonicalRoots(roStaged),
+    scratchRoots: canonicalRoots([dirs.home, dirs.temp, dirs.toolBuildWrite].filter(isString)),
+    stagedRoots: canonicalRoots([dirs.staged, dirs.toolBuild].filter(isString)),
     environment: commandIsolationEnvironment(dirs),
   };
   if (base.mechanismId !== LINUX_BWRAP_ID) {

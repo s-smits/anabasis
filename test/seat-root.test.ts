@@ -332,7 +332,7 @@ describe("what a seat left", () => {
     }
   }, 20_000);
 
-  it("is released by the next claim of it once its claimant is gone, whatever cannot be deleted in it, and refused to it while that process lives", async () => {
+  it("is released by the next claim of it once its claimant is gone, whatever cannot be moved or deleted in it, and refused to it while that process lives", async () => {
     const { parent, root } = unclaimed();
     const holder = claimant(root);
     try {
@@ -343,7 +343,12 @@ describe("what a seat left", () => {
       await holder.exited;
       symlinkSync("half written", `${claimOf(root)}.next`);
       if (onDarwin) {
-        expect(Bun.spawnSync(["/usr/bin/chflags", "uchg", join(root, "home")]).exitCode).toBe(0);
+        const flag = (value: "uchg" | "nouchg", path: string) =>
+          expect(Bun.spawnSync(["/usr/bin/chflags", value, path]).exitCode).toBe(0);
+        flag("uchg", root);
+        await expect(claimRoot(root)).rejects.toThrow("EPERM");
+        flag("nouchg", root);
+        flag("uchg", join(root, "home"));
       }
       const raced = await Promise.allSettled([claimRoot(root), claimRoot(root)]);
       const won = raced.flatMap((each) => (each.status === "fulfilled" ? [each.value] : []));

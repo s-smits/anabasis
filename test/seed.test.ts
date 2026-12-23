@@ -258,7 +258,7 @@ describe("deduped examiner-home snapshots", () => {
     expect(restoreHome(store, "absent", join(root, "out-0"))).toBe(false);
     mkdirSync(join(root, "bare-home"));
     snapshotHome(join(root, "bare-home"), store, "bare");
-    expect(restoreHome(store, "bare", join(root, "out-1"))).toBe(true);
+    expect(restoreHome(store, "bare", join(root, "out-1", "home"))).toBe(true);
     expect(() => snapshotHome(join(root, "does-not-exist"), store, "../escape")).toThrow(
       "unsafe examiner home snapshot id",
     );

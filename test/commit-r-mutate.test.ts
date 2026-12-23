@@ -710,6 +710,11 @@ describe("the mutation oracle", () => {
     spawning("blind", "/true$/u");
     spawning("broken", "/never/u");
     spawning("sharp", "/^false,false,true$/u");
+    writeFileSync(join(tree, ".gitignore"), "left\n");
+    writeFileSync(
+      join(tree, "sharp.test.ts"),
+      `import { mkdirSync } from "node:fs";\nmkdirSync("left");\n${readFileSync(join(tree, "sharp.test.ts"), "utf8")}`,
+    );
     gitText(tree, "init", "-q");
     gitText(tree, "add", ".");
     gitText(tree, "-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "-m", "init");

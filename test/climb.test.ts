@@ -89,14 +89,7 @@ describe("the climb", () => {
         "--project",
         "climb",
         ...OPENED_FROM,
-        "--admit",
-        "check-product",
-        "--practice",
-        "2",
-        "--target",
-        "8",
-        "--patience",
-        "3",
+        ..."--admit check-product --practice 2 --target 8 --patience 3".split(" "),
       ];
       let written = 0;
       const seats: Seats = {

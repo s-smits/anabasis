@@ -397,18 +397,7 @@ describe("WRI agent self-debrief", () => {
     expect(debriefsSummaryOf(out)).toBe("No agent was asked. Name that as a gap.");
 
     const first = await debrief(
-      [
-        "--out",
-        out,
-        "--model",
-        "agy",
-        "--effort",
-        "high",
-        "--login",
-        "9",
-        "--question",
-        " What blocked you? ",
-      ],
+      ["--out", out, ..."--model agy --effort high --login 9 --question".split(" "), " What blocked you? "],
       { CLAUDE_CODE_OAUTH_TOKEN: "plain", CLAUDE_CODE_OAUTH_TOKEN3: "numbered" },
     );
     expect(first.code).toBe(1);

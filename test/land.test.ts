@@ -934,11 +934,7 @@ describe.concurrent("bun run land", () => {
   it("keeps 0.x release proofs advisory, blocks major >= 1 without met proofs unless --waive-proof is passed, refuses missing --proof paths, and refuses a tag origin holds before gating", async () => {
     const { dir, origin, git, runLand, ghLog, writes } = await provedSandbox();
     const missingProof = await runLand([
-      "12",
-      "--merge",
-      "--tag",
-      "v0.9.9",
-      "--proof",
+      ..."12 --merge --tag v0.9.9 --proof".split(" "),
       join(dir, "no-such-run"),
     ]);
     expect(missingProof.status).toBe(1);

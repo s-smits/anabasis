@@ -34,10 +34,10 @@ export const expect = web.configure({ timeout: ACTION_MS });
 const DESKTOP = { width: 1440, height: 1000 } as const;
 export const PHONE = { width: 390, height: 844 } as const;
 
-export async function serveFixture(): Promise<Served> {
+export async function serveFixture(...flags: string[]): Promise<Served> {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), "ana-ui-browser-")));
   const fixture = writeFixtureCampaign(join(scratch, "repo"));
-  const child = Bun.spawn(["bun", "serve.ts", "--repo", fixture.root], {
+  const child = Bun.spawn(["bun", "serve.ts", "--repo", fixture.root, ...flags], {
     cwd: PACKAGE,
     env: { ...Bun.env, PORT: "0" },
     stdin: "pipe",

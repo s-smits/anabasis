@@ -516,7 +516,9 @@ describe("WRI agent self-debrief", () => {
       ),
     ).toEqual([1, 1, 0]);
     expect(step("climb", "--log", log)).toMatchObject({ code: 0, said: containing("walk") });
-    const [last = [], ...done] = checkedStepsOf(["walk"]).toReversed();
+    const steps = checkedStepsOf(["walk"]);
+    const last = steps.find((words) => words.includes("--totals")) ?? [];
+    const done = steps.filter((words) => words !== last);
     const record = join(out, "record.md");
     writeFileSync(
       record,

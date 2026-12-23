@@ -40,8 +40,11 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 3. **Say when a miss is older than its tests.** The report names tests that were not tried. It does not yet say that a test which reaches the file changed after the verdict. Until then, rerun old misses with `--only` before reading them.
 4. **A script to compare old and new code.** Every simplification was proved by running both versions on recorded and made-up input, with a small script each time. Write one once the same script has been needed on three more owners.
 
+5. **Reach by marking instead of by line coverage.** A call put at the start of every function in a throwaway clone, noted from any process and from the browser, tells exactly which functions the tests enter. On 3,808 functions it found 91 that no test entered, and after new cases 27, all explained. `reach.ts` still guesses for functions on one line and for programs a test starts. Two limits: `check-child.ts` cannot write from its sandbox, and a page left quickly loses its last marks.
+
 ## Rejected
 
+- **Marking functions while a module loads.** A program started with a cleaned environment leaves no mark.
 - **Leaving a function after five misses.** It saves 8% of the test runs and hides 42 of 246 misses.
 - **Cutting the list of tests for a missed fault.** 4% of the caught faults need a test beyond the first forty.
 - **Counting every test that names a file for all its imports.** It costs 11% more time for missed faults, nearly all on core files with about a hundred tests. The program's own folder is enough, at 2%.
@@ -50,9 +53,8 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 
 - **Investigation tools:** `tasks.ts` (`nearnessRows`, `feedbackRows`, `handoverRows`, `duplicateRows`), `climb.ts` (`transferRows`, `solveEconomyOf`, `epochSpendLines`), then `drafted.ts`, `pairs.ts`, `regressions.ts`, `promotion.ts`, `folds.ts`, `signals.ts`, `findings.ts`, `names.ts`, `backtrack.ts`.
 - **Campaign page:** `campaign-data.ts`, and small display cases in `server/move.ts`. `route.ts` runs in a browser. `bun run ui:gate` opens a pane and goes back there, and does not check what the page remembers. The status 500 of a failed read has no test.
-- **Core files without any stored result:** 27 of the 71 files in `src/`, because a pass reads only changed lines. Among them `kernel/log.ts`, `sandbox/policy.ts`, `sandbox/isolation.ts`, `harness/{files,setup,starter}.ts`, `tools/{answer,env}.ts`, `agent/session.ts`, `agent/backends/{claude,antigravity}.ts`, `examiner/shell.ts` and most of `src/meta/`. Read these first.
+- **Core files:** the first full round over 26 of them runs now, 6,943 faults. Not in it yet: `agent/backends/{antigravity-auth,antigravity,claude}.ts`, `examiner/shell.ts`, `harness/starter.ts`, `sandbox/isolation.ts` and `src/meta/`.
 - **macOS rules in `src/sandbox/policy.ts`:** 13 of the 438 faults in it, `src/tools/env.ts` and `src/examiner/shell.ts`. The file runs only in the box, which is Linux.
-- **Core files measured before:** the other 44. Of 14,919 stored results on core code, 4,392 still fit a fault of today. The code under the rest has changed. Rerun old misses before reading them: of 50 in `src/kernel/` and `src/harness/`, 33 are caught today.
 - **The repository's own checks:** `tools/loc/source-policy.ts` (34 of 122 missed), `tools/secrets/scan.ts`.
 - **The Examiner's session:** `src/examiner/session.ts` (11 of 40 missed).
 - **Only in the box, as their faults can end other programs:** `src/audit/auditor.ts`, `src/audit/probe.ts`, `tools/campaign/harness-builder.ts`, `tools/campaign/campaign-actions.ts`.
@@ -63,10 +65,13 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 ## Working rules that came out of it
 
 - A missed fault is a lead. Check that the right test ran, in its present form, before writing another.
-- On a file many tests reach, try its closest tests first and `--suites auto` only on what is left. On nine core files `auto` alone gave 2 verdicts in ten minutes. A miss counts once the second round has it too.
+- On a file many tests reach, start with `--suites quick`: every test that reaches it and takes under five seconds. Then `--suites auto` on what is left. On nine core files `auto` alone gave 2 verdicts in ten minutes. A miss counts once the second round has it too.
 - A number that only sets speed, memory or how soon a hint appears needs no test of its exact value.
 - Delete first. Several misses first put down as harmless were guards that could simply go.
 - Prove a simplification on recorded input before trusting the tests.
 - One table with many rows beats several written-out results, and is shorter.
-- A run works on the copy taken when it starts. The checkout may change while it goes on.
+- Start a run from a worktree nobody edits. It takes the code once, and its own scripts from the worktree on every turn.
+- A test that fails without a fault leaves every fault it reaches unread. Run the suite in a fresh clone first. One test read this machine's own files, and hid every miss of a run.
+- `> -> >=` between the places of two different events in a log changes nothing, since no two events share a place. Look for `findLastIndex` first, which needs no made-up number for "none".
+- Where two branches differ only in the sentence they log, put the differing fact into one sentence.
 - A test may not leave files in the main checkout.

@@ -97,7 +97,11 @@ const UNREAD =
 const UNFROZEN =
   "exam checker is not frozen: freeze via tools/eval/accept.ts --freeze before spending on solves";
 const UNRELEASED = "no task is released: the Builder has nothing to practise on";
-const SESSION_FINISHED_KINDS: readonly EventKind[] = ["build.finished", "exam.finished", "draft.finished"];
+export const SESSION_FINISHED_KINDS: readonly EventKind[] = [
+  "build.finished",
+  "exam.finished",
+  "draft.finished",
+];
 const SESSION_TURN_KINDS: readonly EventKind[] = ["build.turn", "exam.turn", "draft.turn"];
 const MOVE_SAY: Readonly<Partial<Record<ScheduledAction["move"], string>>> = {
   draft: "Examiner drafts the exam",
@@ -335,16 +339,11 @@ export function admitSession(
 
 export function comparisonsOf(events: readonly LogEvent[]): Compared[] {
   const reports = new Map(lastReports(events).map((report) => [report.session, report]));
-  const begun = new Map<string, Compared>();
-  for (const {
-    index: at,
-    event: {
-      data: { session, old, fresh, ladder },
-    },
-  } of eventsOf(events, STARTED)) {
-    if (!isString(session) || !isString(old) || !isString(fresh) || ladder === true) continue;
+  return eventsOf(events, STARTED).flatMap(({ index: at, event: { data } }) => {
+    const { session, old, fresh, ladder } = data;
+    if (!isString(session) || !isString(old) || !isString(fresh) || ladder === true) return [];
     const last = reports.get(session);
-    begun.set(session, {
+    return {
       id: session,
       at,
       old,
@@ -352,9 +351,8 @@ export function comparisonsOf(events: readonly LogEvent[]): Compared[] {
       ...(last === undefined
         ? { report: null, reported: null }
         : { report: last.data, reported: last.index }),
-    });
-  }
-  return [...begun.values()].toSorted((one, other) => one.at - other.at);
+    };
+  });
 }
 
 export function referenceRoom(reports: readonly Compared[], reference: string | null) {
@@ -367,48 +365,29 @@ export function referenceRoom(reports: readonly Compared[], reference: string | 
   return { last, side, status: headroomStatus(last.report, side) } as const;
 }
 
-export const sessionEnded = ({ kind, data }: LogEvent): boolean =>
-  kind.endsWith(".finished") && isString(data.session);
 export const heldOut = (data: JsonObject): boolean => asArray(data.held).length > 0;
-export const sessionInterrupted = (event: LogEvent): boolean =>
-  sessionEnded(event) && INTERRUPTED.has(event.data.ended) && !heldOut(event.data);
+export const sessionInterrupted = ({ data }: LogEvent): boolean =>
+  INTERRUPTED.has(data.ended) && !heldOut(data);
 
 export function crashedRun(events: readonly LogEvent[]) {
-  const since = Math.max(
-    eventsOf(events, "campaign.ended").at(-1)?.index ?? -1,
-    eventsOf(events, "campaign.waited").findLast(({ event: { data } }) => data.for === "provider")?.index ??
-      -1,
+  const cleared = events.findLastIndex(
+    ({ kind, data }) => kind === "campaign.ended" || (kind === "campaign.waited" && data.for === "provider"),
   );
-  const endedList = eventsOf(events, SESSION_FINISHED_KINDS).filter(
-    ({ index, event }) => index > since && sessionEnded(event),
-  );
+  const recent = events.slice(cleared + 1);
+  const finished = eventsOf(recent, SESSION_FINISHED_KINDS);
   const crashed = new Set(
-    endedList.flatMap(({ event: { data } }) => (data.ended === "crashed" ? [data.session] : [])),
+    finished.flatMap(({ event: { data } }) => (data.ended === "crashed" ? [data.session] : [])),
   );
-  if (crashed.size === 0) return { count: 0, crash: null };
-  const firstTurn = new Map<string, number>();
-  for (const {
-    index,
-    event: { data },
-  } of eventsOf(events, SESSION_TURN_KINDS)) {
-    if (
-      index > since &&
-      isString(data.session) &&
-      !isString(data.error) &&
-      !crashed.has(data.session) &&
-      !firstTurn.has(data.session)
-    )
-      firstTurn.set(data.session, index);
+  const working = new Map<unknown, number>();
+  for (const { index, event } of eventsOf(recent, SESSION_TURN_KINDS).toReversed()) {
+    const { session, error } = event.data;
+    if (!isString(error) && !crashed.has(session)) working.set(session, index);
   }
-  const back = Math.max(since, ...firstTurn.values());
-  const sessions = endedList
+  const back = Math.max(-1, ...working.values());
+  const sessions = finished
     .flatMap(({ index, event }) => (index > back && event.data.ended !== "stopped" ? [event] : []))
     .toReversed();
-  const kept = new Set(
-    eventsOf(events, "build.checkpoint").flatMap(({ index, event: { data } }) =>
-      index > since ? [data.session] : [],
-    ),
-  );
+  const kept = new Set(eventsOf(recent, "build.checkpoint").map(({ event }) => event.data.session));
   const whole = sessions.findIndex(
     ({ data }) =>
       data.ended !== "crashed" ||

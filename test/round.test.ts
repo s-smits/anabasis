@@ -575,21 +575,22 @@ describe("a task's ordered solves", () => {
       ),
     ).toEqual([s.old, s.old]);
 
+    const second = draw(HELD, HELD.length, "g-resume-mirror")[1] ?? "";
     let failOnce = true;
     const resumed = await setup([], (version, side, nth) => {
-      if (version === "s1" && side === "fresh" && failOnce && nth < 2) {
+      if (version === second && side === "fresh" && failOnce) {
         return { outcome: "non-result", kind: "provider", reason: "WebSocket closed 1000" };
       }
-      if (version === "s2" && failOnce) throw new Error(STOPS);
+      if (version === second && nth === 1 && failOnce) throw new Error(STOPS);
       return PASS;
     });
     const req = resumed.paired("g-resume-mirror", { solves: 2 });
     await expect(checkpoint(req)).rejects.toThrow(STOPS);
     failOnce = false;
     const after = await checkpoint(req);
-    expect(after.short).toContain("s1");
-    expect(after.versions).not.toContain("s1");
-    expect(countedStarts(req, "s1").map(({ under }) => under.harness)).toEqual([resumed.old, resumed.old]);
+    expect(after.short).toContain(second);
+    expect(after.versions).not.toContain(second);
+    expect(countedStarts(req, second).map(({ under }) => under.harness)).toEqual([resumed.old, resumed.old]);
 
     const extra12 = Array.from({ length: 8 }, (_, idx) => `m-${String(idx + 1)}`);
     const tasks12 = [...HELD, ...extra12];

@@ -27,7 +27,7 @@ With `--stop-at-kill` the tests that caught most on that function and file go fi
 
 ## The box
 
-A box is an ordinary host whose login lands in a lasting Debian 13 container (`box.ts`, `box/Dockerfile`). The run knows it by a file in the image and never builds, starts or stops it. Inside it each test run sees its own processes alone, writes in its own folders alone and has no network, so a fault that ends or deletes everything harms that run alone and counts as caught. A run during which the box ran out of memory is unread.
+A box is an ordinary host whose login lands in a lasting Debian 13 container (`box.ts`, `box/Dockerfile`). The run knows it by a file in the image and never builds, starts or stops it. Inside it each test run sees its own processes alone, writes in its own folders alone or in a layer over the home folder that ends with it, and has no network, so a fault that ends or deletes everything harms that run alone and counts as caught. A run during which the box ran out of memory is unread.
 
 - **Only in a box (`boxOnly`):** files that end processes, delete folders or handle process numbers, and all of `src/meta`, `tools/runs` and these scripts. Such a fault once ended every program on four machines. With `--fleet` and no box they stay unrun, and the run says how many. Without `--fleet` the run refuses them.
 - **Servers outside** stand in `ANA_REMOTE_HOSTS`. They take faults like any host, and never a campaign.

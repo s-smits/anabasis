@@ -286,7 +286,7 @@ function formatOutcomeLine(
     const ok = pair[side].filter(Boolean).length;
     refPassed += ok;
     refTotal += pair[side].length;
-    if (pair[side].length > 0 && ok === pair[side].length) refEvery += 1;
+    if (ok === pair[side].length) refEvery += 1;
   }
   const own = side === "old" ? scoresIn(report.data.noise) : [];
   const pairStats = pairs.flatMap((p) => byPair.get(p) ?? []);
@@ -312,7 +312,7 @@ function formatOutcomeLine(
     `${namedReport} scored ${plural(pairs.length, "task")}.`,
     sizes.length > 0 &&
       `Named families seen once in this draw: ${ratio(sizes.filter((s) => s === 1).length, sizes.length)}. Largest family: ${String(sizes[0])}.`,
-    refTotal > 0 &&
+    refTotal !== 0 &&
       `Ref validity: ${ratio(refPassed, refTotal)} (${pct(refPassed, refTotal)}; ${ratio(refEvery, pairs.length)} all-pass).`,
     headrooms.length > 0 &&
       `Ref code headroom: ${ratio(headrooms.filter((h) => h >= TIE_TOLERANCE).length, headrooms.length)}.`,

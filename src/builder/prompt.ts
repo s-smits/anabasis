@@ -268,10 +268,10 @@ export function replicateDivergence(
     replicates.flatMap((row) => [...new Set(row.files.map((file) => file.path))]),
     (path) => path,
   );
-  const partial = [...byPath.keys()].toSorted(compareCodeUnits).flatMap((path) => {
-    const count = byPath.get(path)?.length ?? 0;
-    return count < total ? [`${path} (${String(count)}/${String(total)})`] : [];
-  });
+  const partial = [...byPath]
+    .filter(([, { length }]) => length < total)
+    .toSorted(([a], [b]) => compareCodeUnits(a, b))
+    .map(([path, { length }]) => `${path} (${String(length)}/${String(total)})`);
   const parts = [
     ...(passed > 0 && passed < total ? [`outcome split (${String(passed)}/${String(total)} passed)`] : []),
     ...(partial.length > 0 ? [`files omitted in some rollouts: ${shortList(partial, 4)}`] : []),

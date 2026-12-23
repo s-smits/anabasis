@@ -3073,7 +3073,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         call("check_harness", {}),
         call("bash", { command: "ana-tool greet --help && ana-tool greet" }),
         call("bash", {
-          command: String.raw`cp harness/.toolchain/env.sh env-save && printf 'echo one\necho no library\nfalse\n' >> harness/.toolchain/env.sh && mv harness/.toolchain/bin/greet greet-save && printf '#!/bin/sh\n[ "$1" = "{}" ] && [ ! -e harness ] || exit 1\nexec ./missing-tool\n' > harness/.toolchain/bin/greet && chmod +x harness/.toolchain/bin/greet`,
+          command: String.raw`cp harness/.toolchain/env.sh env-save && printf 'export SOURCED=1\necho one\necho no library\nfalse\n' >> harness/.toolchain/env.sh && mv harness/.toolchain/bin/greet greet-save && printf '#!/bin/sh\n[ "$1$SOURCED" = "{}" ] && [ ! -e harness ] || exit 1\nexec ./missing-tool\n' > harness/.toolchain/bin/greet && chmod +x harness/.toolchain/bin/greet`,
         }),
         call("check_harness", {}),
         call("bash", {
@@ -3145,7 +3145,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         install("run", String.raw`#!/bin/sh\n# json.loads answer\n# import usedmod\n`),
         call("bash", {
           command:
-            'mkdir -p "$HOME/harness/.toolchain/lib" "$HOME/harness/.toolchain/docs" "$HOME/harness/.toolchain/hooks" && printf "x = 1\\n" > "$HOME/harness/.toolchain/lib/usedmod.py" && printf "z = 3\\n" > "$HOME/harness/.toolchain/lib/editmod.py" && printf "y = 2\\n" > "$HOME/harness/.toolchain/lib/deadmod.py" && printf "#!/usr/bin/env python3\\n" > "$HOME/harness/.toolchain/bin/cli.py" && printf "# Guide\\n" > "$HOME/harness/.toolchain/docs/unused-guide.md" && printf "# Used\\n" > "$HOME/harness/.toolchain/docs/used-guide.md" && printf "#!/bin/sh\\ngrep -Fxq {} \\"\\$ANA_INPUTS\\" || exit 127; test -f result.txt || { echo missing result.txt; exit 1; }\\n" > "$HOME/harness/.toolchain/hooks/before_submit" && chmod +x "$HOME/harness/.toolchain/hooks/before_submit" && cd "$HOME/harness/.toolchain/bin" && printf "#!/bin/sh\\n" | tee idle once >/dev/null && chmod +x idle once',
+            'mkdir -p "$HOME/harness/.toolchain/lib" "$HOME/harness/.toolchain/docs" "$HOME/harness/.toolchain/hooks" && printf "x = 1\\n" > "$HOME/harness/.toolchain/lib/usedmod.py" && printf "z = 3\\n" > "$HOME/harness/.toolchain/lib/editmod.py" && printf "y = 2\\n" > "$HOME/harness/.toolchain/lib/deadmod.py" && printf "#!/usr/bin/env python3\\n" > "$HOME/harness/.toolchain/bin/cli.py" && printf "# Guide\\n" > "$HOME/harness/.toolchain/docs/unused-guide.md" && printf "# Used\\n" > "$HOME/harness/.toolchain/docs/used-guide.md" && printf "#!/bin/sh\\ngrep -Fxq {} \\"\\$ANA_INPUTS\\" || exit 127; test -f result.txt || { echo missing result.txt; exit 1; }\\n" > "$HOME/harness/.toolchain/hooks/before_submit" && chmod +x "$HOME/harness/.toolchain/hooks/before_submit" && cd "$HOME/harness/.toolchain/bin" && printf "#!/bin/sh\\n" | tee idle once >/dev/null && echo "echo ImportError: optional >&2" >> idle && chmod +x idle once',
         }),
         call("practice", { tasks: ["t-1"] }),
         call("check_harness", {}),
@@ -3167,9 +3167,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
             'rm "$HOME"/harness/.toolchain/bin/* "$HOME"/harness/.toolchain/lib/*.py "$HOME"/harness/.toolchain/docs/*.md "$HOME/harness/agent/tools-spec.json" && mkdir "$HOME/harness/.toolchain/bin/nested" && printf "# json.loads answer cohortSummary\\n" > "$HOME/harness/.toolchain/lib/one.py" && printf "Follow R1.\\n" > "$HOME/harness/agent/BUILT_AGENTS.md" && printf "#!/usr/bin/env python3\\nimport no_such_hook_dep_xyz\\n" > "$HOME/harness/.toolchain/hooks/before_submit" && chmod +x "$HOME/harness/.toolchain/hooks/before_submit"',
         }),
         call("check_harness", {}),
-        call("bash", {
-          command: "rm -r harness/.toolchain/lib harness/.toolchain/hooks harness/agent/BUILT_AGENTS.md",
-        }),
+        call("bash", { command: "rm -r harness/.toolchain harness/agent/BUILT_AGENTS.md" }),
         call("check_harness", {}),
         finish,
         finish,
@@ -3265,6 +3263,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       "Names a practice task id",
       "Unused Python modules",
       "Unused docs",
+      "bin/idle",
       "bin/run",
     ]) {
       expect(checked).not.toContain(absent);
@@ -3393,14 +3392,20 @@ describe("harness file checks and practice task mentions", () => {
       const answerKeys = formatKeys({
         properties: {
           estimateValue: { type: "number" },
-          notes: { type: "string" },
+          site: { type: "string" },
+          day: { type: "number" },
           anomalyCode: { type: "string", enum: ["MISSING_COHORT", "DUPLICATE_ID", "SKIP", "OK"] },
         },
       });
-      expect(answerKeys).toContain("MISSING_COHORT");
-      expect(answerKeys).toContain("DUPLICATE_ID");
-      expect(answerKeys).toContain("SKIP");
-      expect(answerKeys).not.toContain("OK");
+      expect(answerKeys).toEqual([
+        "estimateValue",
+        "site",
+        "anomalyCode",
+        "MISSING_COHORT",
+        "DUPLICATE_ID",
+        "SKIP",
+      ]);
+      symlinkSync("README.md", join(clean, TOOL_TREE_DIR, "again.md"));
       const starterDir = join(dir, "starter-check");
       writeStarter(starterDir);
       expect(readHarnessFiles(starterDir, answerKeys, ["R-1"])).toMatchObject({
@@ -3409,6 +3414,7 @@ describe("harness file checks and practice task mentions", () => {
       });
       const cleanInfo = readHarnessFiles(clean, answerKeys, ["R-1"]);
       expect(cleanInfo).toMatchObject({
+        size: { guide: 4, files: 5, lines: 22 },
         hasSplit: true,
         keptLines: 2,
         keptHostRefs: 0,

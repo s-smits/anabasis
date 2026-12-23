@@ -443,7 +443,7 @@ async function keepGoing(run: Run, pool: () => Promise<readonly string[]>, waitM
     start: (login, guard) =>
       start(run, rerun(lastRun(run).flags, undefined), { login, at: undefined, guard }),
     say: (line) => console.log(line),
-    clock: () => Date.now(),
+    clock: Date.now,
     env: runtimeProcess.env,
   });
   while (!(await look(Date.now()))) await Bun.sleep(LOOK_MS);

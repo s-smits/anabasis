@@ -72,7 +72,7 @@ An answer in the ledger is the exception, for a single fault that is proved to c
 
 - **killed:** a test that passes on the healthy code failed, or `bun check` refuses the fault.
 - **survived:** every test tried still passed.
-- **unread:** no verdict, from a hang, a broken connection or a test that also fails without the fault.
+- **unread:** no verdict, from a broken connection or a test that also fails without the fault. A test that hangs twice on a fault and passes without it has caught it.
 
 A fault is named by its function, its text, its line and its operator (`<file>:<name>:<label>`). Identical faults in one function also carry their place and number (`-1of2`), so all of them get new names when one is added or removed. Swapping two of them, or replacing one by another, keeps the names and so moves their results: run those again. The name survives edits elsewhere in the file, so an older list still works with `--only` and an older result can still be reported. Such a verdict is about the code as it was then: rerun it when the function or its helpers changed. A miss whose name matches nothing is reported as stale.
 

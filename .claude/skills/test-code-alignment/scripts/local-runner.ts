@@ -125,23 +125,23 @@ export async function runBunTest(cwd: string, group: SuiteGroup, limits: TestLim
       ...paths.map(exactPath),
     ];
     const killsBefore = memoryKills();
+    const began = performance.now();
     const ran = await runCaptured(shutIn(argv, [cwd, runTmp.path], boxed), {
       cwd,
       env: cleanLocalTestEnv(runTmp.path),
       timeout: seconds * 1000,
       ...keyIfDefined("signal", limits.signal),
     });
+    const cut = ran.exitCode === null && performance.now() - began >= allowed * 1000;
     const ended = boxed ? boxVerdict(ran.exitCode, killsBefore, memoryKills()) : undefined;
     const said =
       ended === undefined ? parseBunVerdict(ran.exitCode, ran.stderr, paths.length, grouped) : ended;
-    return { said, stderr: ran.stderr, cut: ran.exitCode === null };
+    return { said, stderr: ran.stderr, cut };
   } finally {
     endOrphansOf(folders);
     await runTmp.release();
   }
 }
-
-const MOST_CUTS = 2;
 
 export async function runOrderedSuites(
   req: TestLimits & {
@@ -155,23 +155,16 @@ export async function runOrderedSuites(
     readonly passesUnmutated: (entry: SuiteGroup[number]) => Promise<boolean>;
   },
 ): Promise<boolean> {
-  let cuts = 0;
-  const run = async (group: SuiteGroup) => {
-    const ran = await runBunTest(req.clone, group, req);
-    if (ran.cut) cuts += 1;
-    return ran;
-  };
   const verdictOf = async (entry: SuiteGroup[number]) => {
-    const { said } = await run([entry]);
-    return said === true && !(await req.passesUnmutated(entry)) ? null : said;
+    const once = await runBunTest(req.clone, [entry], req);
+    const { said, cut } = once.cut ? await runBunTest(req.clone, [entry], req) : once;
+    return cut || said === true ? (await req.passesUnmutated(entry)) || null : said;
   };
   const runSolo = async (entries: SuiteGroup) => {
     for (const [name, paths, only] of entries) {
       if (Date.now() >= req.deadline) return "deadline" as const;
-      if (cuts >= MOST_CUTS) return "hangs" as const;
-      const before = cuts;
       const part = only === undefined ? null : await verdictOf([name, paths, only]);
-      const verdict = part ?? (cuts > before ? null : await verdictOf([name, paths]));
+      const verdict = part ?? (await verdictOf([name, paths]));
       if (req.signal?.aborted === true) return "deadline" as const;
       req.killed[name] = verdict;
       if (verdict === true && req.stopAtKill) return "killed" as const;
@@ -185,14 +178,13 @@ export async function runOrderedSuites(
   const tail = rest.filter((entry) => entry[2] === undefined);
   for (let i = 0; i < tail.length; i += req.waveSize) {
     if (Date.now() >= req.deadline) return true;
-    if (cuts >= MOST_CUTS) return false;
     const chunk = tail.slice(i, i + req.waveSize);
     if (chunk.length === 1) {
       const step = await runSolo(chunk);
       if (step !== "next") return step === "deadline";
       continue;
     }
-    const { said, stderr } = await run(chunk);
+    const { said, stderr } = await runBunTest(req.clone, chunk, req);
     if (req.signal?.aborted === true) return true;
     if (said === false) {
       for (const [name] of chunk) req.killed[name] = false;

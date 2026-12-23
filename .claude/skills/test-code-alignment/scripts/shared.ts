@@ -229,30 +229,22 @@ export function indexSuites(rawRoot: string, explicitSuites?: readonly string[])
   };
 }
 
-function unwrapInit(expr: ts.Expression): ts.Expression {
-  let cur = expr;
-  while (
-    ts.isAsExpression(cur) ||
-    ts.isSatisfiesExpression(cur) ||
-    ts.isParenthesizedExpression(cur) ||
-    ts.isTypeAssertionExpression(cur)
-  ) {
-    cur = cur.expression;
-  }
-  return cur;
-}
+export const MODULE = "<module>";
 
-function classBodyOf(node: ts.Node, tree: ts.SourceFile): readonly [string, ts.Block] | null {
-  if (ts.isConstructorDeclaration(node) && node.body !== undefined) return ["constructor", node.body];
-  if (ts.isGetAccessorDeclaration(node) && node.body !== undefined) {
-    return [`get ${node.name.getText(tree)}`, node.body];
+export function scopeWithin(node: ts.Node, outer: string, tree: ts.SourceFile): string {
+  if (!ts.isFunctionLike(node) && !ts.isClassLike(node)) {
+    if (outer !== MODULE || !ts.isVariableDeclaration(node) || node.initializer === undefined) return outer;
+    const named = ts.isFunctionLike(node.initializer) || ts.isClassLike(node.initializer);
+    return named ? outer : node.name.getText(tree);
   }
-  if (ts.isSetAccessorDeclaration(node) && node.body !== undefined) {
-    return [`set ${node.name.getText(tree)}`, node.body];
-  }
-  return ts.isMethodDeclaration(node) && node.body !== undefined
-    ? [node.name.getText(tree), node.body]
-    : null;
+  const { parent } = node;
+  const named = ts.isVariableDeclaration(parent) || ts.isPropertyDeclaration(parent) ? parent : node;
+  const name = ts.isConstructorDeclaration(node)
+    ? "constructor"
+    : ts.getNameOfDeclaration(named)?.getText(tree);
+  const kind = ts.isGetAccessor(node) ? "get " : ts.isSetAccessor(node) ? "set " : "";
+  if (name === undefined) return outer;
+  return `${outer === MODULE ? "" : `${outer}.`}${kind}${name}`;
 }
 
 export function functionsOf(root: string, file: string): NamedFunction[] {
@@ -264,66 +256,24 @@ export function functionsOf(root: string, file: string): NamedFunction[] {
     scriptKindOf(file),
   );
   const found: NamedFunction[] = [];
-  const push = (name: string, decl: ts.Node, body: ts.ConciseBody, end = body.getEnd()) =>
-    found.push({
-      file,
-      name,
-      start: decl.getStart(tree),
-      end,
-      declLine: lineOf(tree, decl.getStart(tree)),
-      endLine: lineOf(tree, body.getEnd()),
-      body: { start: body.getStart(tree), end: body.getEnd(), block: ts.isBlock(body) },
-    });
-  const pushInit = (name: string, decl: ts.Node, expr: ts.Expression | undefined, cls: string | null) => {
-    if (expr === undefined) return false;
-    const init = unwrapInit(expr);
-    if (!ts.isArrowFunction(init) && !ts.isFunctionExpression(init)) return false;
-    push(name, decl, init.body, init.getEnd());
-    ts.forEachChild(init, (c) => visit(c, cls, name));
-    return true;
+  const visit = (node: ts.Node, outer: string): void => {
+    const scope = scopeWithin(node, outer, tree);
+    const body = ts.isFunctionLike(node) && "body" in node ? node.body : undefined;
+    if (scope !== outer && body !== undefined) {
+      const [start, end] = [node.getStart(tree), node.getEnd()];
+      found.push({
+        file,
+        name: scope,
+        start,
+        end,
+        declLine: lineOf(tree, start),
+        endLine: lineOf(tree, end),
+        body: { start: body.getStart(tree), end: body.getEnd(), block: ts.isBlock(body) },
+      });
+    }
+    ts.forEachChild(node, (child) => visit(child, scope));
   };
-  function visit(node: ts.Node, cls: string | null, scope: string | null): void {
-    if (ts.isFunctionDeclaration(node) && node.body !== undefined) {
-      const name = `${scope === null ? "" : `${scope}.`}${node.name?.text ?? "<default>"}`;
-      push(name, node, node.body);
-      return ts.forEachChild(node, (c) => visit(c, cls, name));
-    }
-    if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
-      const next = node.name?.text ?? `<class>@${String(lineOf(tree, node.getStart(tree)))}`;
-      return ts.forEachChild(node, (c) => visit(c, next, null));
-    }
-    if (cls !== null && ts.isClassLike(node.parent)) {
-      const member = classBodyOf(node, tree);
-      if (member !== null) {
-        const name = `${cls}.${member[0]}`;
-        push(name, node, member[1]);
-        return ts.forEachChild(node, (c) => visit(c, cls, name));
-      }
-      if (
-        ts.isPropertyDeclaration(node) &&
-        pushInit(`${cls}.${node.name.getText(tree)}`, node, node.initializer, cls)
-      ) {
-        return;
-      }
-    } else if (ts.isVariableStatement(node)) {
-      for (const decl of node.declarationList.declarations) {
-        if (
-          !ts.isIdentifier(decl.name) ||
-          !pushInit(
-            scope === null ? decl.name.text : `${scope}.${decl.name.text}`,
-            decl,
-            decl.initializer,
-            cls,
-          )
-        ) {
-          ts.forEachChild(decl, (c) => visit(c, cls, scope));
-        }
-      }
-      return;
-    }
-    ts.forEachChild(node, (c) => visit(c, cls, scope));
-  }
-  visit(tree, null, null);
+  visit(tree, MODULE);
   const names = Map.groupBy(found, (fn) => fn.name);
   return found.map((fn) =>
     names.get(fn.name)?.length === 1 ? fn : { ...fn, name: `${fn.name}@${String(fn.start)}` },

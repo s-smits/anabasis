@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { join } from "#src/meta/path.ts";
 import { countBy } from "#src/meta/text.ts";
 import * as ts from "typescript5";
-import { lineOf, scriptKindOf } from "./shared.ts";
+import { lineOf, MODULE, scopeWithin, scriptKindOf } from "./shared.ts";
 
 export interface Mutant {
   readonly id: string;
@@ -134,16 +134,6 @@ export function mutantsOf(root: string, file: string): Mutant[] {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindOf(file));
   const found: Omit<Mutant, "id">[] = [];
   const names: string[] = [];
-  const pathOf = (node: ts.SignatureDeclaration | ts.ClassLikeDeclaration, outer: string): string => {
-    const { parent } = node;
-    const named = ts.isVariableDeclaration(parent) || ts.isPropertyDeclaration(parent) ? parent : node;
-    const name = ts.isConstructorDeclaration(node)
-      ? "constructor"
-      : ts.getNameOfDeclaration(named)?.getText(tree);
-    const kind = ts.isGetAccessor(node) ? "get " : ts.isSetAccessor(node) ? "set " : "";
-    if (name === undefined) return outer;
-    return `${outer === "<module>" ? "" : `${outer}.`}${kind}${name}`;
-  };
   const visit = (node: ts.Node, fn: string, fnOnly: boolean): void => {
     if (inert(node)) return;
     for (const [start, end, text, label] of edits(node, tree)) {
@@ -151,24 +141,13 @@ export function mutantsOf(root: string, file: string): Mutant[] {
       names.push(hashJsonValue([fn, lines[line - 1]?.trim() ?? "", node.getText(tree), label]).slice(0, 10));
       found.push({ file, line, label, start, end, text, fn, fnOnly });
     }
-    if (ts.isFunctionLike(node)) {
-      const innerFn = pathOf(node, fn);
-      ts.forEachChild(node, (child) => {
-        const isComputedName = child === node.name;
-        visit(child, isComputedName ? fn : innerFn, isComputedName ? fnOnly : true);
-      });
-      return;
-    }
-    const wraps =
-      fn === "<module>" &&
-      ts.isVariableDeclaration(node) &&
-      node.initializer !== undefined &&
-      !ts.isFunctionLike(node.initializer) &&
-      !ts.isClassLike(node.initializer);
-    const owner = wraps ? node.name.getText(tree) : ts.isClassLike(node) ? pathOf(node, fn) : fn;
-    ts.forEachChild(node, (child) => visit(child, owner, fnOnly));
+    const scope = scopeWithin(node, fn, tree);
+    ts.forEachChild(node, (child) => {
+      const outside = !ts.isFunctionLike(node) || child === node.name;
+      visit(child, ts.isFunctionLike(node) && outside ? fn : scope, outside ? fnOnly : true);
+    });
   };
-  visit(tree, "<module>", false);
+  visit(tree, MODULE, false);
   const [alike, seen] = [countBy(names, (name) => name), new Map<string, number>()];
   return found.map((one, at) => {
     const name = names[at] ?? "";

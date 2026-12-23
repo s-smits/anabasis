@@ -270,10 +270,12 @@ async function withEntered(tree: string, jobs: ReturnType<typeof planOf>["jobs"]
   if (open.length === 0) return jobs;
   const suites = new Set(open.flatMap((job) => Object.values(job.suites).flat()));
   const files = open.map(({ file }) => file);
-  const entered = await runMarked(tree, files, [...suites], 1800).catch((error: unknown): EnteredFiles => {
-    console.error(`nightly: every fault meets all its suites, as ${errorMessage(error)}`);
-    return {};
-  });
+  const none: EnteredFiles = {};
+  const { entered, failed } = await runMarked(tree, files, [...suites], 1800).catch((error: unknown) => ({
+    entered: none,
+    failed: `every fault meets all its suites, as ${errorMessage(error)}`,
+  }));
+  if (failed !== null) console.error(`nightly: ${failed}`);
   return jobs.map((job) => ({ ...job, ...keyIfDefined("entered", entered[job.file]) }));
 }
 

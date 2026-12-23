@@ -585,9 +585,9 @@ export function practiceRecords(
   for (const solve of finished) {
     const { harness, task } = solve.under;
     if (activeSetting !== null && settingId(solve.under) !== activeSetting) continue;
-    if (solve.ending?.outcome === "non-result") continue;
     const pass = passed(solve);
-    if (isExcludedRejection(events, solve, stands) || pass === null) {
+    if (pass === null) continue;
+    if (isExcludedRejection(events, solve, stands)) {
       if (harness === digest) excluded += 1;
       continue;
     }
@@ -601,8 +601,7 @@ export function practiceRecords(
     }
   }
   const candidateFor = (task: string, previous: boolean) => {
-    const key = previous ? selected.get(task) : digest;
-    if (!isString(key)) return null;
+    const key = (previous ? selected.get(task) : digest) ?? "";
     const record = candidates.get(task)?.get(key);
     return record === undefined ? null : { digest: key, ...record };
   };

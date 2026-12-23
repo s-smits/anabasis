@@ -3910,9 +3910,9 @@ describe("harness file checks and practice task mentions", () => {
     const refId = recordCondition(skippedAfterFinish.request.log, refCond);
     const candId = recordCondition(skippedAfterFinish.request.log, candCond);
     const at = "2026-12-12T00:00:00.000Z";
-    const mkSolve = (id: string, cond: string) => [
+    const mkSolve = (id: string, cond: string, ending?: JsonObject) => [
       { at, kind: "solve.started" as const, data: { solve: id, condition: cond, task: "t-fault" } },
-      { at, kind: "solve.finished" as const, data: { solve: id, ending: { outcome: "pass" } } },
+      { at, kind: "solve.finished" as const, data: { solve: id, ending: ending ?? { outcome: "pass" } } },
     ];
     const condEvents = read(skippedAfterFinish.request.log).filter(
       ({ kind, data }) => kind === "condition.recorded" && (data.id === refId || data.id === candId),
@@ -3928,6 +3928,15 @@ describe("harness file checks and practice task mentions", () => {
     expect(exactPracticeSummary(faultyLog, "cand-h", "ref-h", new Set(["v-fault"]))).toContain(
       "0 replicated pairs vs reference",
     );
+    const excludedLog = [
+      ...faultyLog,
+      ...mkSolve("k-refused", candId, { outcome: "fail", kind: "rejected" }),
+      ...mkSolve("r-refused", refId, { outcome: "fail", kind: "rejected" }),
+      ...mkSolve("r-refused-2", refId, { outcome: "fail", kind: "rejected" }),
+      ...mkSolve("k-lost", candId, { outcome: "non-result" }),
+    ];
+    expect(exactPracticeSummary(excludedLog, "cand-h", "ref-h")).toContain("2 practice solves across 1 task");
+    expect(exactPracticeSummary(excludedLog, "cand-h", "ref-h")).toContain(", 1 excluded on");
     const otherSettingRefId = recordCondition(skippedAfterFinish.request.log, {
       ...refCond,
       limits: { ...refCond.limits, wallSeconds: refCond.limits.wallSeconds + 60 },
@@ -3960,16 +3969,29 @@ describe("harness file checks and practice task mentions", () => {
     ).toEqual([
       "- t-fault (family f): Working candidate cand-h: passed 2 of 2. Solves: k-1, k-2. No reference practice.",
     ]);
+    const pastId = recordCondition(
+      skippedAfterFinish.request.log,
+      skippedAfterFinish.condition("v-fault", "past-h"),
+    );
     const staleCandLog = [
       ...condEvents,
       ...otherSettingEvents,
+      ...read(skippedAfterFinish.request.log).filter(
+        ({ kind, data }) => kind === "condition.recorded" && data.id === pastId,
+      ),
       ...mkSolve("k-old-1", candId),
       ...mkSolve("k-old-2", candId),
       ...mkSolve("r-old-1", refId),
       ...mkSolve("r-old-2", refId),
       ...mkSolve("r-new-1", otherSettingRefId),
       ...mkSolve("r-new-2", otherSettingRefId),
+      ...mkSolve("p-old", pastId),
     ];
+    expect([...(practiceRecords(staleCandLog, "new-h").records.get("v-fault")?.keys() ?? [])]).toEqual([
+      "cand-h",
+      "ref-h",
+      "past-h",
+    ]);
     expect(exactPracticeSummary(staleCandLog, "cand-h", "ref-h")).toBe(
       "0 practice solves on these exact bytes",
     );

@@ -24,8 +24,10 @@ export function refusedByTypes(copy: string, mutants: readonly Mutant[]): Readon
     .filter(([file]) => !healthy.has(file))
     .map(([file, faults]) => ({ file, faults, whole: readFileSync(join(copy, file), "utf8") }));
   const refused = (allowed: (id: string) => boolean, shift: number): ReadonlySet<string> => {
-    const asked = files.map((each) => ({ ...each, faults: each.faults.filter(({ id }) => allowed(id)) }));
-    const rounds = Math.max(0, ...asked.map(({ faults }) => faults.length));
+    const asked = files
+      .map((each) => ({ ...each, faults: each.faults.filter(({ id }) => allowed(id)) }))
+      .filter(({ faults }) => faults.length > 0);
+    const rounds = Math.max(shift * asked.length, ...asked.map(({ faults }) => faults.length));
     const found = new Set<string>();
     for (let round = 0; round < rounds; round += 1) {
       const planted = asked.map(({ file, faults, whole }, at) => {
@@ -38,10 +40,9 @@ export function refusedByTypes(copy: string, mutants: readonly Mutant[]): Readon
       const wrong = filesWithErrors(copy);
       for (const { file, id } of planted) if (id !== undefined && wrong.has(file)) found.add(id);
     }
+    for (const { file, whole } of files) writeFileSync(join(copy, file), whole);
     return found;
   };
   const once = refused(() => true, 0);
-  const twice = refused((id) => once.has(id), 7);
-  for (const { file, whole } of files) writeFileSync(join(copy, file), whole);
-  return twice;
+  return refused((id) => once.has(id), 1);
 }

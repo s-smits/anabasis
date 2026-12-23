@@ -107,7 +107,7 @@ export interface Bench extends Freezing {
   readonly within: <T>(action: () => Promise<T>) => Promise<T>;
   fatal: Error | null;
   note: string | null;
-  environmentNotes?: readonly string[];
+  environmentNotes?: readonly string[] | undefined;
   readonly shown: Map<"broken" | "unread", Set<string>>;
 }
 
@@ -628,11 +628,8 @@ export function practiceTool(bench: Bench): AgentTool {
           bench.spent -= unstarted;
           if (budgetStopped) {
             bench.halt.abort();
-            if (results.length === 0)
-              throw new Error("No practice solve could start: campaign budget exhausted.");
             return `${await formatPracticeResults(bench, ran, under, results)}\n\nCampaign budget exhausted before ${plural(unstarted, "remaining practice solve")} could start.`;
           }
-          if (unstarted > 0) throw new Error("The session has ended.");
           return formatPracticeResults(bench, ran, under, results);
         })
         .finally(() => {
@@ -803,8 +800,7 @@ export function finishTool(bench: Bench, unmeasured?: Unmeasured): AgentTool {
       const stands = await finishNotice(bench, unmeasured);
       if (stands !== null) throw new Error(`Not finished. ${stands}`);
       bench.note = args.note.trim();
-      const notes = args.environment_notes;
-      if (notes !== undefined) bench.environmentNotes = notes;
+      bench.environmentNotes = args.environment_notes;
       return endSession(text("Finished."));
     },
   });

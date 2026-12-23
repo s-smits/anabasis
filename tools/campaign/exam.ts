@@ -1,6 +1,6 @@
 import { type SlotContent, writeSlot } from "#src/audit/probe.ts";
 import { examStaged, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
-import { proposalsOf, writtenTasks } from "#src/kernel/solves.ts";
+import { calibrationsOf, proposalsOf, writtenTasks } from "#src/kernel/solves.ts";
 import { canonicalFamily, requireBetweenDraws } from "#src/kernel/reports.ts";
 import { hashJsonValue, sha256 } from "#src/meta/digest.ts";
 import { refuseNamingHome } from "#src/builder/store.ts";
@@ -413,7 +413,11 @@ export function plainAnswers(log: string) {
     hashJsonValue({ contract: publicContractHash(contract), publicInput });
   return {
     keep({ contract, tasks }: PublicExam, from: number, home?: string): string[] {
-      const { answers, lines } = referenceTrial(read(log, TRACE_KINDS), from);
+      const events = read(log, TRACE_KINDS);
+      const { answers, lines } = referenceTrial(
+        events,
+        calibrationsOf(events).filter(({ started }) => started >= from),
+      );
       for (const task of tasks)
         for (const { answer, files, valid, measure } of answers.filter(
           ({ taskId }) => taskId === task.taskId,

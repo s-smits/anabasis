@@ -17,6 +17,7 @@ import { ownedBy, ownersOf, traceKind } from "../kernel/trace.ts";
 import { billedAll, billedParts } from "../kernel/meter.ts";
 import { admissionsOf, taskSets } from "../kernel/task.ts";
 import {
+  asArray,
   asNumber,
   asRecord,
   asString,
@@ -115,8 +116,6 @@ function sharedOf(events: readonly LogEvent[]) {
     ended: endedAt,
   };
 }
-
-const listed = (value: unknown): number => (Array.isArray(value) ? value.length : 0);
 
 export const nextBound = (events: readonly LogEvent[], index: number): number =>
   eventsOf(events, BOUND_KINDS).find(({ index: at }) => at > index)?.index ?? events.length;
@@ -270,8 +269,8 @@ function examStep(events: readonly LogEvent[], index: number, id: string, shared
     return {
       ...step,
       proposed: numberOf(end.proposed),
-      held: listed(end.held),
-      refused: listed(end.refused),
+      held: asArray(end.held).length,
+      refused: asArray(end.refused).length,
       billed: numberOf(end.billed) + billedParts(events, id).comparison,
     };
   }

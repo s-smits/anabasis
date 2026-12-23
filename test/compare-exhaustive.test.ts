@@ -1107,6 +1107,7 @@ describe("the protocol's measured constants", () => {
     for (const of of [byValidity, byCode]) {
       for (const [moves, vetoed] of [
         [[-1], false],
+        [[1, -2], false],
         [[-1, -1], true],
         [[-1, -1, 0], true],
         [[-1, -1, 2], false],

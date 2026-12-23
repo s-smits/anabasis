@@ -6,6 +6,7 @@ import {
   INLINE_INPUT_BYTES,
   opened,
   packageGate,
+  publicInputIdentity,
   releasedVersions,
   type TaskPackage,
   taskSets,
@@ -87,6 +88,14 @@ describe("the shape check", () => {
     });
     expect(versions[0]).toBe(versions[1]);
     expect(versions[2]).not.toBe(versions[0]);
+  });
+
+  it("knows a public file by its bytes, however they are written", () => {
+    const [plain, encoded, other] = [{ text: "a" }, { base64: "YQ==" }, { text: "b" }].map((held) =>
+      publicInputIdentity({ files: [{ path: "in.txt", ...held }] }),
+    );
+    expect(encoded).toBe(present(plain));
+    expect(other).not.toBe(present(plain));
   });
 
   it("refuses a task that gives a check no hidden value of its own to run on", () => {

@@ -200,13 +200,11 @@ export const isContainedRealDir = (root: string, dir: string): boolean => isCont
 
 function symlinkEscapesRoot(absRoot: string, full: string): boolean {
   const target = readlinkSync(full);
-  const named = resolve(dirname(full), target);
-  if (isAbsolute(target) || !containsPath(named, absRoot)) return true;
-  if (lstatSync(named, { throwIfNoEntry: false }) === undefined) return false;
+  if (isAbsolute(target) || !containsPath(resolve(dirname(full), target), absRoot)) return true;
   try {
     return !containsPath(realpathSync(full), absRoot);
   } catch {
-    return true;
+    return false;
   }
 }
 

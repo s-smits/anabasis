@@ -61,3 +61,4 @@ src/kernel/log.ts	false -> true	const { events, offset } = collect([0, 0], false
 src/tools/answer.ts	1 -> 2	const raw = await readStart(env, ANSWER_FILE, ANSWER_MAX_BYTES + 1, undefined, context);	equivalent	One byte over the limit is refused, and so are two.
 src/kernel/log.ts	< -> <=	return n < want;	equivalent	The wanted line is found, so reading on changes nothing but the time it takes.
 src/agent/backends/models.ts	> -> >=	if (fresh?.type === "oauth" && fresh.expires > Date.now()) return fresh;	unit-only	A login that ends in this very millisecond is over either way.
+src/kernel/compare.ts	>= -> >	if (sumOf(plusTotalChances(sizes, mid / 100).subarray(threshold)) >= DETECTION_CHANCE) hi = mid;	equivalent	No chance on this grid equals the wanted one to its last bit.

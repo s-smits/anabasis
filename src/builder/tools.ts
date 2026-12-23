@@ -67,7 +67,7 @@ import {
 import { CODING_TOOLS } from "../meta/bundle-layout.ts";
 import type { CommandSandbox, NetworkReach } from "../tools/command.ts";
 import { installedPrograms } from "../harness/programs.ts";
-import { affords, BudgetExhausted, budgetLeft, inFlight as solvesInFlight } from "../campaign/opening.ts";
+import { BudgetExhausted, budgetLeft } from "../campaign/opening.ts";
 import {
   checkTool,
   exactPracticeSummary,
@@ -177,7 +177,6 @@ function measuredText(verdicts: Verdicts, solve: string, against: Against | null
       ? ""
       : ` Measured ${name()} against the author's answer on record: ${bandOf(against.rule, against.author, measure)}.`;
   const scores = scoresOf(checker);
-  if (scores === null) return overall;
   const parts = against.codeItems.flatMap((id) => {
     const score = ownScore(scores, id);
     const ref = ownScore(against.itemAuthors, id) ?? (against.rule.scale === "unit" ? 1 : undefined);
@@ -255,22 +254,19 @@ async function practise(bench: Bench, task: PracticeTask, kept: HarnessSnapshot,
   return { task, solve, ending, lines };
 }
 
+const sharedLeft = ({ campaign }: BuildRequest, events: readonly LogEvent[]) =>
+  campaign === undefined ? null : budgetLeft(events);
+
+const capRoom = ({ cap, id }: BuildRequest, events: readonly LogEvent[]) =>
+  cap === undefined ? Infinity : Math.floor((cap.dollars - billedParts(events, id).session) / cap.reserve);
+
 export function practiceLeft(
   { request, spent }: Bench,
   events: readonly LogEvent[],
-  left = request.campaign === undefined ? null : budgetLeft(events),
+  left = sharedLeft(request, events),
 ): number {
   if (left !== null) return Math.max(0, Math.floor(left.dollars / left.reserve));
-  const counted = request.limits.practiceSolves - spent;
-  return request.cap === undefined
-    ? counted
-    : Math.max(
-        0,
-        Math.min(
-          counted,
-          Math.floor((request.cap.dollars - billedParts(events, request.id).session) / request.cap.reserve),
-        ),
-      );
+  return Math.max(0, Math.min(request.limits.practiceSolves - spent, capRoom(request, events)));
 }
 
 export async function practiceFeedback(bench: Bench, events: readonly LogEvent[], ran?: string) {
@@ -342,6 +338,9 @@ function practiceOutcome({ objective }: Contract, pair: Paired, diff: number): s
     : "Equal validity rates, quality unassessed";
 }
 
+const passedIn = (solves: ReadonlyMap<string, Solve>) => (id: string) =>
+  solves.get(id)?.ending?.outcome === "pass";
+
 function pairedSummary(
   bench: Pick<Bench, "request" | "tasks" | "reference" | "faulty">,
   folded: {
@@ -355,7 +354,7 @@ function pairedSummary(
   const { objective } = bench.request.contract;
   const rule = codeObjective(objective);
   const codeItems = (rule?.items ?? []).map(({ id }) => id);
-  const passOf = (id: string) => folded.solves.get(id)?.ending?.outcome === "pass";
+  const passOf = passedIn(folded.solves);
   const measureOf = (id: string) => objectiveOf(folded.verdicts.get(id)?.checker);
   const pairOf = (task: string, old: readonly string[], fresh: readonly string[]) => ({
     task,
@@ -513,10 +512,7 @@ async function formatPracticeResults(
   flat: readonly Awaited<ReturnType<typeof practise>>[],
 ): Promise<string> {
   const { request } = bench;
-  const events = readCompact(
-    request.log,
-    request.cap === undefined && request.campaign === undefined ? TRACE_KINDS : CALL_KINDS,
-  );
+  const events = readCompact(request.log, CALL_KINDS);
   const { practice: focused, line: exactTag } = await practiceFeedback(
     bench,
     events,
@@ -531,6 +527,7 @@ async function formatPracticeResults(
     flat.map(({ solve }) => solve),
   );
   const folded = { practice: focused, solves, verdicts: verdictsOf(events) };
+  const passOf = passedIn(solves);
   const last = new Map(flat.map(({ task }, at) => [task.version, at]));
   const programs = installedPrograms(ran.harness.toolTree);
   const { lineFor, summary } = pairedSummary(bench, folded, under);
@@ -549,7 +546,7 @@ async function formatPracticeResults(
             lineFor(task.version),
             replicateDivergence(
               (focused.records.get(task.version)?.get(ran.harness.digest)?.solves ?? []).map((id) => ({
-                passed: solves.get(id)?.ending?.outcome === "pass",
+                passed: passOf(id),
                 files: folded.verdicts.get(id)?.files ?? [],
               })),
             ),
@@ -559,11 +556,11 @@ async function formatPracticeResults(
         : "";
     return [header, ...(record === "" ? [] : [record]), ...lines].join("\n");
   });
-  const after = practiceLeft(bench, events);
-  const shared = request.campaign !== undefined && budgetLeft(events) !== null;
+  const shared = sharedLeft(request, events);
+  const after = practiceLeft(bench, events, shared);
   const leftLine =
     after > 0
-      ? shared
+      ? shared !== null
         ? `Up to ${plural(after, "practice solve")} left at current shared campaign budget.`
         : `${plural(after, "practice solve")} left.`
       : "No practice solve is left: what you change from here on is measured without a solve having run it.";
@@ -600,39 +597,36 @@ export function practiceTool(bench: Bench): AgentTool {
           const failed = new AbortController();
           const kill = AbortSignal.any([bench.kill, failed.signal]);
           bench.spent += chosen.length;
-          let [unstarted, budgetStopped, active] = [0, 0, 0];
-          const skip = (budget: boolean) => {
-            unstarted += 1;
-            budgetStopped += Number(budget);
-            return [];
-          };
-          const budgetOut = () =>
-            request.campaign !== undefined
-              ? solvesInFlight(request.log) === 0 && !affords(request.log, 1)
-              : request.cap !== undefined &&
-                billedParts(readCompact(request.log, CALL_KINDS), request.id).session +
-                  request.cap.reserve * (active + 1) >
-                  request.cap.dollars;
-          const solved = await pooled(chosen, request.limits.concurrency, async (task) => {
-            if (bench.fatal !== null) return [];
-            if (kill.aborted || budgetStopped > 0 || budgetOut()) return skip(!kill.aborted);
+          let [unstarted, active] = [0, 0];
+          let budgetStopped = false;
+          const capReached = () =>
+            request.campaign === undefined &&
+            active >= capRoom(request, readCompact(request.log, CALL_KINDS));
+          const started = async (task: PracticeTask) => {
+            kill.throwIfAborted();
+            if (budgetStopped || capReached()) throw new BudgetExhausted();
             active += 1;
             try {
               return [await practise(bench, task, ran, kill)];
-            } catch (error) {
-              if (error instanceof BudgetExhausted || error === kill.reason)
-                return skip(error instanceof BudgetExhausted);
-              bench.fatal ??= asError(error);
-              failed.abort();
-              return [];
             } finally {
               active -= 1;
             }
-          });
+          };
+          const solved = await pooled(chosen, request.limits.concurrency, (task) =>
+            started(task).catch((error: unknown) => {
+              if (error instanceof BudgetExhausted) budgetStopped = true;
+              else if (error !== kill.reason) {
+                bench.fatal ??= asError(error);
+                failed.abort();
+              }
+              unstarted += 1;
+              return [];
+            }),
+          );
           if (bench.fatal !== null) throw new Error(PRACTICE_FAULT);
           const results = solved.flat();
           bench.spent -= unstarted;
-          if (budgetStopped > 0) {
+          if (budgetStopped) {
             bench.halt.abort();
             if (results.length === 0)
               throw new Error("No practice solve could start: campaign budget exhausted.");

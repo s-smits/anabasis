@@ -102,7 +102,7 @@ export const unpromoted = (events: readonly LogEvent[], plan: Plan, harness: str
 
 function heldOutAfter(events: readonly LogEvent[], after: number): number {
   const held = new Set(poolOf(events).frontier);
-  return gatedSince(events, after + 1).filter((v) => held.has(v)).length;
+  return gatedSince(events, after).filter((v) => held.has(v)).length;
 }
 
 const enoughWrittenSince = (state: CampaignState, reading: Reading): boolean =>
@@ -575,11 +575,11 @@ export function practiceDue(
   const last =
     eventsOf(events, [PROMOTED, "task.state"], since).findLast(
       ({ event: { kind, data } }) => kind === PROMOTED || data.state === "released",
-    )?.index ?? -1;
-  const written = gatedSince(events, last + 1).filter(
+    )?.index ?? 0;
+  const written = gatedSince(events, last).filter(
     (v) => sets.states.get(v) === "held" || sets.states.get(v) === "released",
   ).length;
-  const baseline = promotedAt >= Math.max(0, last) ? 0 : 1;
+  const baseline = promotedAt >= last ? 0 : 1;
   const owed = Math.min(
     Math.max(0, practice - count),
     allowance,

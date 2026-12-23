@@ -1523,7 +1523,8 @@ describe("a round", () => {
       [{ tasks: [] }, "no held-out task to score"],
       [{ concurrency: Number("four") }, "whole numbers"],
       [{ solves: 0 }, "whole numbers"],
-      [{ level: 10 }, "level lies between 0 and 1"],
+      [{ level: 0 }, "level lies between 0 and 1"],
+      [{ level: 1 }, "level lies between 0 and 1"],
       [{ cap: { dollars: Number("many"), reserve: 10 } }, "a cap and its reserve are dollars"],
       [{ cap: { dollars: 100, reserve: 0 } }, "a cap and its reserve are dollars"],
     ] as const) {
@@ -1834,6 +1835,7 @@ describe("the scored set", () => {
       total: 5,
       priorSession: "g-1",
     });
+    expect(frontierOverlap(samePool, 1, "contract-a", "S")).toMatchObject({ total: 1 });
     const withTwoFresh = frontierOverlap([...samePool, ...heldOut(["n1", "n2"])], 5, "contract-a", "S");
     expect(withTwoFresh).toMatchObject({ overlap: 2, total: 5, priorSession: "g-1" });
     expect(withTwoFresh?.ratio).toBeLessThan(OVERLAP_LIMIT);

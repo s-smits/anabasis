@@ -26,8 +26,9 @@ export const CAPTURE_MAX_BYTES = 64 * 1024 * 1024;
 const EMPTY = new Uint8Array();
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
+const TERM_GRACE_MS = 100;
 const REAP_STEPS = [
-  ["SIGTERM", 100],
+  ["SIGTERM", TERM_GRACE_MS],
   ["SIGKILL", 500],
 ] as const;
 
@@ -213,14 +214,10 @@ async function drainBounded(stream: ReadableStream<Uint8Array>, exited: Promise<
 const LIVE_GROUPS = new Set<number>();
 const FORWARDERS = (["SIGHUP", "SIGINT", "SIGTERM"] as const).map((signal) => {
   const forward = (): void => {
-    for (const [step, waitMs] of [
-      [signal, REAP_STEPS[0][1]],
-      ["SIGKILL", 0],
-    ] as const) {
-      for (const id of LIVE_GROUPS) killProcessGroupId(id, step);
-      for (let waited = 0; waited < waitMs && [...LIVE_GROUPS].some(processGroupExists); waited += 10)
-        Bun.sleepSync(10);
-    }
+    for (const id of LIVE_GROUPS) killProcessGroupId(id, signal);
+    const until = performance.now() + TERM_GRACE_MS;
+    while (performance.now() < until && [...LIVE_GROUPS].some(processGroupExists)) Bun.sleepSync(10);
+    for (const id of LIVE_GROUPS) killProcessGroupId(id, "SIGKILL");
     for (const [name, handler] of FORWARDERS) runtimeProcess.off(name, handler);
     if (runtimeProcess.listenerCount(signal) === 0) processKill(runtimeProcess.pid, signal);
   };

@@ -590,10 +590,10 @@ export const draftContentDigest = (
 export function auditRecordFault(
   prior: readonly LogEvent[],
   want: { readonly session: string; readonly instrument: string; readonly draftDigest: string },
-  before = prior.length,
+  upTo?: number,
 ): string | null {
-  const audit = eventsOf(prior, "referee.draft").findLast(
-    ({ index, event }) => index < before && event.data.session === want.session,
+  const audit = eventsOf(prior, "referee.draft", upTo).findLast(
+    ({ event }) => event.data.session === want.session,
   )?.event.data;
   return audit?.verdict !== "sound" ||
     isString(audit.error) ||

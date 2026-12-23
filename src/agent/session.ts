@@ -437,7 +437,7 @@ function sessionHooks(
     before,
     committed: tools.committed,
     flushRetried: () => {
-      if (lastRetried !== null && retried.length > 0) recordTurn(lastRetried);
+      if (lastRetried !== null) recordTurn(lastRetried);
     },
     hooks: [
       hook(GenerationTask, {
@@ -449,7 +449,7 @@ function sessionHooks(
               spec.onCompact?.();
             }
             const attempt =
-              (await api.snapshot(LiveDoc, api.conversationId, context))?.generation?.attempt ?? 1;
+              (await api.snapshot(LiveDoc, api.conversationId, context))?.generation?.attempt ?? Infinity;
             if (
               message.stopReason === "error" &&
               !isContextOverflow(message) &&

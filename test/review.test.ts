@@ -1310,6 +1310,7 @@ describe("adversarial draft audit", () => {
       }),
     );
     expect(wsPathRes.verdict).toBe("defects");
+    expect(wsPathDefect.sent[0]).not.toContain("original-extracted/");
     expect(wsPathRes.findings).toMatchObject([
       { kind: "check-defect", task: "t-1", check: "span", probe: 1 },
     ]);
@@ -1434,6 +1435,7 @@ describe("adversarial draft audit", () => {
       reviewCall({ verdict: "sound", findings: [], summary: "no conclusive probe yet" }),
       writeAnswer({ span: 11, members: [{ area: 3 }] }, "t-1"),
       verifyTask("t-1"),
+      badDefect({ kind: "objective-defect", probe: 2, reason: "no objective to keep" }, "unscored"),
       reviewCall({ verdict: "sound", findings: [], summary: "unreachable" }),
     ]);
     const formRes = await reviewDraft(
@@ -1450,7 +1452,7 @@ describe("adversarial draft audit", () => {
       formRes.verdict,
       formRes.findings.length,
       refusedIn(formThrow.log, "referee.draft.refused").length,
-    ]).toEqual(["sound", 0, 2]);
+    ]).toEqual(["sound", 0, 3]);
 
     const itemVerify: Verifier = async (_t, a) => ({
       kind: "pass",
@@ -1543,22 +1545,30 @@ describe("adversarial draft audit", () => {
       ...CONTRACT,
       objective: { quantity: "score", direction: "higher", scale: "unit", items: [{ id: "acc", weight: 1 }] },
     };
-    const boundary035Verify: Verifier = async (_t, a) => {
-      const val = asRecord(a)?.span === 12 ? 0.35 : 0.34;
-      return { kind: "pass", objective: val, scores: { acc: val } };
-    };
-    const boundarySeat = setup([
-      writeAnswer({ span: 13, members: [{ area: 3 }] }, "t-1"),
-      verifyTask("t-1"),
-      badDefect({ kind: "objective-defect", item: "acc", probe: 1, reason: "0.35 to 0.34" }, "exact edge"),
-      reviewCall({ verdict: "sound", findings: [], summary: "exact 0.35->0.34 drop" }),
-    ]);
-    const boundaryRes = await reviewDraft(
-      boundarySeat.reader,
-      boundarySeat.draftCase({ contract: unitContract, verify: boundary035Verify }),
-    );
-    expect(boundaryRes.verdict).toBe("sound");
-    expect(refusedIn(boundarySeat.log, "referee.draft.refused")).toHaveLength(1);
+    for (const [objective, acc, verdict, refused] of [
+      [0.34, 0.35, "defects", 1],
+      [0.35, 0.34, "sound", 2],
+    ] as const) {
+      const seat = setup([
+        writeAnswer({ span: 13, members: [{ area: 3 }] }, "t-1"),
+        verifyTask("t-1"),
+        badDefect({ kind: "objective-defect", item: "acc", probe: 1, reason: "keeps its score" }, "edge"),
+        badDefect({ kind: "coverage-defect", probe: 1, reason: "loses credit" }, "edge"),
+        reviewCall({ verdict: "sound", findings: [], summary: "a drop of 0.01" }),
+      ]);
+      const result = await reviewDraft(
+        seat.reader,
+        seat.draftCase({
+          contract: unitContract,
+          verify: async (_t, a) =>
+            asRecord(a)?.span === 12
+              ? { kind: "pass", objective: 0.35, scores: { acc: 0.35 } }
+              : { kind: "pass", objective, scores: { acc } },
+        }),
+      );
+      expect(result.verdict).toBe(verdict);
+      expect(refusedIn(seat.log, "referee.draft.refused")).toHaveLength(refused);
+    }
 
     const scalarPromptSeat = setup([
       writeAnswer({ span: 12.5, members: [{ area: 3 }] }, "t-1"),

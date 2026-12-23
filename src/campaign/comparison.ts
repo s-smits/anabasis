@@ -217,9 +217,8 @@ function validOf(
     readonly scorable: (t: string) => boolean;
   },
 ): Valid {
-  const start =
-    eventsOf(events, STARTED, upTo).find(({ event: { data } }) => data.session === fixed.id)?.index ?? -1;
-  const { referenceFeasible, bests } = poolOf(events, start < 0 ? upTo : start - 1);
+  const start = eventsOf(events, STARTED, upTo).find(({ event: { data } }) => data.session === fixed.id);
+  const { referenceFeasible, bests } = poolOf(events, start?.index ?? upTo);
   const { objective, judge, solves } = fixed;
   const verdicts = objective === undefined ? undefined : verdictsOf(events, upTo);
   const live = fixed.tasks.filter((task) => held.has(task) && scorable(task));

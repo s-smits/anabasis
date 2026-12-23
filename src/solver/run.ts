@@ -325,10 +325,7 @@ async function solverTools(
         beforeSubmitRunner(sandbox, env, workspace ? digests : undefined),
         {
           remainingTurns: () => (modelTurns === undefined ? undefined : modelTurns - turns.length),
-          remainingWallSeconds: () => {
-            const elapsed = usedSeconds(clock);
-            return elapsed === null ? undefined : clock.seconds - elapsed;
-          },
+          remainingWallSeconds: () => clock.seconds - (usedSeconds(clock) ?? 0),
         },
       ),
     ])

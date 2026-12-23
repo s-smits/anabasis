@@ -2170,7 +2170,7 @@ describe("a judged comparison", () => {
     expect(spec === null ? null : compareLog(stripped, spec, NO_LABELS).noise?.judging).toBe("omitted");
   });
 
-  it("counts every numerical loss but only vetoes losses across every valid pairing", async () => {
+  it("counts a numerical loss only when every valid pairing agrees, and vetoes a pair of them", async () => {
     const tasks = Array.from({ length: 20 }, (_, i) => `loss-${String(i)}`);
     for (const direction of ["higher", "lower"] as const) {
       for (const repeated of [false, true]) {
@@ -2196,7 +2196,11 @@ describe("a judged comparison", () => {
             weights: { code: 1, judge: 1, step: 0.05, tieBreak: true },
           },
         });
-        expect(report.scored).toMatchObject({ wins: 12, losses: 3, ties: 5, p: 0.017578125 });
+        expect(report.scored).toMatchObject(
+          repeated
+            ? { wins: 13, losses: 2, ties: 5, p: 0.003692626953125 }
+            : { wins: 14, losses: 1, ties: 5, p: 0.00048828125 },
+        );
         expect(report.scored?.vetoed === true).toBe(repeated);
         expect(report.reading).toBe(repeated ? NO_STEP : "step");
       }

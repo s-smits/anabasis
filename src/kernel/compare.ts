@@ -429,8 +429,10 @@ function judgedGainTotal(
   );
 }
 
-const roundedCodePoints = (pair: Paired): number =>
-  wholePoints(codeGainTotal(pair) * (POINTS_SCALE / (pair.fresh.length * pair.old.length)));
+function codeAgrees(pair: Paired): boolean {
+  const gains = codeGains(pair);
+  return gains.every((gain) => gain > 0) || gains.every((gain) => gain < 0);
+}
 
 export const validTied = ({ fresh, old }: Paired): boolean => {
   const freshValid = validCount(fresh) * old.length;
@@ -438,7 +440,7 @@ export const validTied = ({ fresh, old }: Paired): boolean => {
 };
 
 export const needsTieBreak = (pair: Paired): boolean =>
-  pair.judged?.weights.tieBreak === true && validTied(pair) && roundedCodePoints(pair) === 0;
+  pair.judged?.weights.tieBreak === true && validTied(pair) && !codeAgrees(pair);
 
 export function judgedGain(weights: JudgeWeights, code: number, vote?: Vote): number {
   const meanVote = vote === undefined ? 0 : 0.5 * (vote.judge + vote.holistic);
@@ -477,7 +479,7 @@ function scoreComponents(pair: Paired) {
   if (pair.judged !== undefined) {
     const { weights, votes } = pair.judged;
     const tieBreak = weights.tieBreak === true;
-    if (votes.length > 0 && (!tieBreak || roundedCodePoints(pair) === 0)) {
+    if (votes.length > 0 && (!tieBreak || !codeAgrees(pair))) {
       const scale = (freshValid * oldValid * each) / votes.length;
       const raw = judgedGainTotal(pair, weights, votes) * scale;
       const objective = tieBreak ? Math.sign(raw) * Math.max(1, Math.abs(raw)) : raw;
@@ -505,10 +507,7 @@ export function hasMaterialRegression(pairs: readonly Paired[]): boolean {
     const { validity, objective } = pointsOf(pair);
     const delta = wholePoints(validity);
     if (delta !== 0) valid.push(delta);
-    else {
-      const agreed = codeGains(pair).every((gain) => gain < 0);
-      code.push(wholePoints(agreed ? objective : Math.max(0, objective)));
-    }
+    else code.push(wholePoints(codeAgrees(pair) ? objective : 0));
   }
   return regressed(valid) || regressed(code);
 }

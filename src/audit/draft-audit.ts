@@ -153,7 +153,7 @@ function systemPromptOf(
       ? canJudge
         ? "This exam has no Judge. If an essential judgement was lost in drafting, show how a misleading answer could earn full credit."
         : "This campaign has no Judge. Test verifiable consequences and put distinctions that require judgement alone in `summary`."
-      : `${code === undefined ? "The Judge ranks valid work" : "The Judge sees only code ties. Check whether a misleading answer could win by just enough to bypass the Judge"}. A code pass alone does not establish a defect in judged work. Could the wrong work still win under the full rule?`,
+      : `${code === undefined ? "The Judge ranks valid work" : "The Judge decides unless code favours one harness in every pair of solves. Check whether a misleading answer could win by just enough to bypass the Judge"}. A code pass alone does not establish a defect in judged work. Could the wrong work still win under the full rule?`,
     `A \`sound\` verdict needs a conclusive probe on every example.${revision ? " Use `case/changes.diff` to retest the last findings and check what the fix could break." : ""}`,
     "Record `sound` when the exam can distinguish good work. Block a demonstrated grading error that matters to the recipient or a missing essential requirement. List every defect you can show, since the author repairs them together. Put speculative risks and optional extensions in `summary`.",
     "Use `verify_dir` for evidence. Cite the probe for each defect except coverage.",

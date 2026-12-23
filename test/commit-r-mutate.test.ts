@@ -234,6 +234,13 @@ describe("the mutation oracle", () => {
     const { suitesFor, quickFor } = suiteSelector(tree);
     expect(Object.keys(suitesFor("src/a.ts")).toSorted()).toEqual(["strong", "untimed", "weak"]);
     expect(Object.keys(quickFor("src/a.ts")).toSorted()).toEqual(["strong", "untimed"]);
+    for (let nth = 0; nth < 9; nth += 1) testOf(`more-${String(nth)}`, "cap(1)");
+    rmSync(out);
+    readWith("quick");
+    const tried = rowsOf(out).map(
+      ({ killed }) => Object.values(killed).filter((said) => said !== null).length,
+    );
+    expect(Math.max(...tried)).toBe(8);
   }, 60_000);
 
   it("keeps a fault's name through edits elsewhere, and never gives it to another fault", () => {

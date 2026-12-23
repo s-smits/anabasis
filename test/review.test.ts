@@ -1544,12 +1544,12 @@ describe("adversarial draft audit", () => {
     const itemVerify: Verifier = async (_t, a) => ({
       kind: "pass",
       objective: 0.9,
-      scores: { accuracy: 0.9, report: asRecord(a)?.span === 12 ? 1 : 0.5 },
+      scores: { accuracy: 0.9, ...(asRecord(a)?.span === 12 ? { report: 1 } : { report: 0.5, late: 1 }) },
     });
     const itemRun = setup([
       writeAnswer({ span: 13, members: [{ area: 3 }] }, "t-1"),
       verifyTask("t-1"),
-      ...["report", "missing", "toString", "", undefined, "accuracy"].map((item) =>
+      ...["report", "missing", "late", "toString", "", undefined, "accuracy"].map((item) =>
         badDefect(
           { kind: "objective-defect", ...keyIfDefined("item", item), probe: 1, reason: "span=13" },
           item ?? "unnamed",
@@ -1564,7 +1564,7 @@ describe("adversarial draft audit", () => {
       }),
     );
     expect(itemRes.findings).toMatchObject([{ item: "accuracy" }]);
-    expect(refusedIn(itemRun.log, "referee.draft.refused")).toHaveLength(4);
+    expect(refusedIn(itemRun.log, "referee.draft.refused")).toHaveLength(5);
 
     const rubricTask2: Task = {
       taskId: "t-2",
@@ -1632,9 +1632,10 @@ describe("adversarial draft audit", () => {
       ...CONTRACT,
       objective: { quantity: "score", direction: "higher", scale: "unit", items: [{ id: "acc", weight: 1 }] },
     };
-    for (const [objective, acc, verdict, refused] of [
-      [0.34, 0.35, "defects", 1],
-      [0.35, 0.34, "sound", 2],
+    for (const [before, objective, acc, verdict, refused] of [
+      [{ objective: 0.35 }, 0.34, 0.35, "defects", 1],
+      [{ objective: 0.35 }, 0.35, 0.34, "sound", 2],
+      [{}, 0.35, 0.35, "sound", 2],
     ] as const) {
       const seat = setup([
         writeAnswer({ span: 13, members: [{ area: 3 }] }, "t-1"),
@@ -1649,7 +1650,7 @@ describe("adversarial draft audit", () => {
           contract: unitContract,
           verify: async (_t, a) =>
             asRecord(a)?.span === 12
-              ? { kind: "pass", objective: 0.35, scores: { acc: 0.35 } }
+              ? { kind: "pass", ...before, scores: { acc: 0.35 } }
               : { kind: "pass", objective, scores: { acc } },
         }),
       );

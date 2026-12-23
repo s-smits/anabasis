@@ -119,6 +119,7 @@ describe("what an installer wrote, beside what the harness wrote", () => {
   put("py/cp312/bin/python3.12", "installed\n");
   put("py/cp313/lib/python3.13/json/tool.py", "installed\n");
   put("kit/lib/parts/own.py", "def part(): pass\n");
+  put("more/lib/python3_helpers/own.py", "def part(): pass\n");
   mkdirSync(join(tree, "kit", "lib", "python3.12"));
   put("bin/check-answer", "#!/bin/sh\necho checked\n");
   put("bin/open-task", "#!/bin/sh\necho opened\n");
@@ -132,6 +133,7 @@ describe("what an installer wrote, beside what the harness wrote", () => {
       "bin/open-task",
       "bin/pack-answer",
       "kit/lib/parts/own.py",
+      "more/lib/python3_helpers/own.py",
       "pylib/statkit.py",
     ];
     expect(ownFiles(state).paths).toEqual(own);

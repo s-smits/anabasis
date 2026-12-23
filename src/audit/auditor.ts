@@ -198,6 +198,7 @@ function exactReplicateRuling(
         });
   };
   const wanted = digestOf(solve);
+  if (wanted === solve) return null;
   const sameReplicate = (prior: string) => {
     const m = ran.get(prior);
     return prior !== solve &&
@@ -215,8 +216,8 @@ function exactReplicateRuling(
     event: { data },
   } of eventsOf(scoped, "referee.finding").toReversed()) {
     const [from, ruled] = [textOf(data.solve), directRuling(data)];
-    const priorComp = sameReplicate(from);
-    if (ruled === null || priorComp === null) continue;
+    const priorComp = ruled === null ? null : sameReplicate(from);
+    if (priorComp === null) continue;
     if ([...labels].some(([id, label]) => label !== ruled && sameReplicate(id) !== null)) return null;
     return {
       from,

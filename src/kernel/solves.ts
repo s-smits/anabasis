@@ -91,12 +91,12 @@ export function acceptedAnswers(
     rows.flatMap(({ logIndex, data }) => (data.answer === undefined ? [logIndex] : [])),
   );
   const recovered = new Map<number, JsonValue | undefined>();
-  if (log !== undefined) {
+  if (missing.size > 0 && log !== undefined) {
     eachEvent(
       log,
       (event, index) => {
-        if (missing.size === 0) return false;
         if (missing.delete(index)) recovered.set(index, event.data.answer);
+        return missing.size > 0;
       },
       (kind) => kind !== "task.feasible" && kind !== "verdict",
     );

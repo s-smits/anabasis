@@ -203,11 +203,12 @@ const losesCredit = (row: DraftProbeRow, objective: Contract["objective"]): bool
   objectiveScoreDelta(objective, objectiveOf(row.changed), objectiveOf(row.original)) <= -TIE_TOLERANCE;
 
 function keepsCredit({ item }: DraftDefect, row: DraftProbeRow, objective: Contract["objective"]): boolean {
-  if (objective === undefined || losesCredit(row, objective)) return false;
+  const scored = objectiveOf(row.original) !== null && objectiveOf(row.changed) !== null;
+  if (objective === undefined || !scored || losesCredit(row, objective)) return false;
   if (item === undefined) return true;
-  const now = ownScore(row.changed, item);
+  const [was, now] = [ownScore(row.original, item), ownScore(row.changed, item)];
   return (
-    now !== undefined && objectiveScoreDelta(UNIT_HIGHER, now, ownScore(row.original, item)) > -TIE_TOLERANCE
+    was !== undefined && now !== undefined && objectiveScoreDelta(UNIT_HIGHER, now, was) > -TIE_TOLERANCE
   );
 }
 

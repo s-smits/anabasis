@@ -30,7 +30,7 @@ export interface CheckInput {
   readonly dir: string;
   readonly tools: readonly string[];
   readonly fileIndices: readonly number[] | null;
-  readonly shared: readonly [boolean, boolean, boolean];
+  readonly inputs: Readonly<Record<"input" | "answer" | "hidden", string>>;
 }
 export interface CellInput {
   readonly program: string;
@@ -39,7 +39,6 @@ export interface CellInput {
   readonly toolCeilingMs: number;
   readonly checkMs: number;
   readonly width: number;
-  readonly sharedDir: string;
   readonly files: readonly AnswerFile[] | null;
   readonly checks: readonly CheckInput[];
   readonly objective: CheckInput | null;
@@ -175,7 +174,7 @@ async function runTool(cell: CellInput, port: Port, call: ToolCall) {
   let timedOut = false;
   const timer =
     timeoutMs === null
-      ? null
+      ? undefined
       : setTimeout(() => {
           timedOut = true;
           killProcessGroupId(child.pid, "SIGKILL");
@@ -185,7 +184,7 @@ async function runTool(cell: CellInput, port: Port, call: ToolCall) {
     new Response(child.stderr).text(),
     child.exited,
   ]);
-  if (timer !== null) clearTimeout(timer);
+  clearTimeout(timer);
   await terminateAndReapProcessGroupId(child.pid);
   port.live.delete(child.pid);
   markRunning(port);
@@ -210,8 +209,7 @@ const targetName = (kind: RunKind, checkId: string): string =>
   kind === "objective" ? "the objective" : kind === "score" ? `score ${checkId}` : "the check";
 
 function requestOf(cell: CellInput, check: CheckInput, cache: Map<string, JsonValue>): EvaluationRequest {
-  const load = (shared: boolean, file: string) => {
-    const path = join(shared ? cell.sharedDir : check.dir, file);
+  const load = (path: string) => {
     let hit = cache.get(path);
     if (hit === undefined) {
       hit = capturedJsonParse(readFileSync(path, "utf8"));
@@ -220,7 +218,7 @@ function requestOf(cell: CellInput, check: CheckInput, cache: Map<string, JsonVa
     }
     return hit;
   };
-  const rawTask = asRecord(load(check.shared[0], "input.json"));
+  const rawTask = asRecord(load(check.inputs.input));
   const allFiles = cell.files ?? [];
   const files =
     check.fileIndices === null
@@ -234,8 +232,8 @@ function requestOf(cell: CellInput, check: CheckInput, cache: Map<string, JsonVa
       family: textOf(rawTask?.family),
       publicInput: rawTask?.publicInput ?? null,
     }),
-    artifact: load(check.shared[1], "answer.json"),
-    hidden: load(check.shared[2], "hidden.json"),
+    artifact: load(check.inputs.answer),
+    hidden: load(check.inputs.hidden),
     ...keyIfDefined("files", files),
     dir: check.dir,
   };

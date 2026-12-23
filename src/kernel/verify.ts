@@ -553,13 +553,12 @@ function inputOf(
   shared: ReturnType<typeof stageSharedFiles>,
 ): CheckInput {
   const { execution } = check;
-  const flags = [
-    execution.publicInputPaths.includes("$"),
-    execution.artifactPaths.includes("$"),
-    execution.hidden === "whole",
-  ] as const;
-  const [wholeInput, wholeAnswer, wholeHidden] = flags;
-  const projected = flags.every(Boolean) ? request : checkEvaluationRequest(check, request);
+  const whole = {
+    input: execution.publicInputPaths.includes("$"),
+    answer: execution.artifactPaths.includes("$"),
+    hidden: execution.hidden === "whole",
+  };
+  const projected = Object.values(whole).every(Boolean) ? request : checkEvaluationRequest(check, request);
   const link = (sub: string, rels: Iterable<string>, sources: ReadonlyMap<string, string>) =>
     [...rels].flatMap((r): (readonly [string, string])[] => {
       const src = sources.get(r);
@@ -574,17 +573,17 @@ function inputOf(
           matchesFilePaths(filePaths, f.path) ? [[i, f.path] as const] : [],
         );
   const jsonEntry = (
-    name: string,
-    whole: boolean,
+    name: keyof typeof whole,
     val: JsonValue | PublicTask<JsonValue>,
   ): readonly [string, Buffer | string] => [
-    name,
-    (whole ? shared.json.get(name) : undefined) ?? jsonBuf(val),
+    `${name}.json`,
+    (whole[name] ? shared.json.get(`${name}.json`) : undefined) ?? jsonBuf(val),
   ];
+  const inputAt = (name: keyof typeof whole) => join(whole[name] ? shared.dir : dir, `${name}.json`);
   stageTree(dir, [
-    jsonEntry("input.json", wholeInput, projected.publicTask),
-    jsonEntry("answer.json", wholeAnswer, projected.artifact),
-    jsonEntry("hidden.json", wholeHidden, projected.hidden),
+    jsonEntry("input", projected.publicTask),
+    jsonEntry("answer", projected.artifact),
+    jsonEntry("hidden", projected.hidden),
     ...link("workspace", ws, shared.workspace),
     ...(files === null
       ? []
@@ -599,7 +598,7 @@ function inputOf(
     dir,
     tools: requiredToolsOf(execution),
     fileIndices: files === null ? null : files.map(([i]) => i),
-    shared: flags,
+    inputs: { input: inputAt("input"), answer: inputAt("answer"), hidden: inputAt("hidden") },
   };
 }
 
@@ -667,7 +666,6 @@ async function runCell(
       toolCeilingMs: sandbox.checkMs,
       checkMs: sandbox.checkMs,
       width: CHECKS_AT_ONCE,
-      sharedDir: shared.dir,
       files: request.files ?? null,
       checks: checks.map((check, i) => inputOf(check, request, join(evalRoot, `c-${String(i)}`), shared)),
       objective: objective === null ? null : inputOf(objective, request, join(evalRoot, "objective"), shared),

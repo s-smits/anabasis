@@ -466,6 +466,19 @@ describe("verify_dir workspace probes", () => {
       expect(asRecord(deck)?.unlisted).toBe(count - length);
       if (expectedShown !== null) expect(length).toBe(expectedShown);
     }
+    const bare = Buffer.byteLength(JSON.stringify({ path: "0", text: "" })) + 1;
+    for (const [last, room] of [
+      [4096 - bare, 64],
+      [4097 - bare, 63],
+    ] as const) {
+      const entries = Array.from({ length: 64 }, (_none, at) => ({
+        path: String(at % 10),
+        text: "x".repeat(at === 63 ? last : 4096 - bare),
+      }));
+      expect(shownFiles("unread.jsonl", [], [{ path: "a.zip", base64: "", entries }])).toMatchObject([
+        { unlisted: 64 - room },
+      ]);
+    }
     const one = [{ path: "a.xml", text: "<a/>" }];
     expect(
       shownFiles(

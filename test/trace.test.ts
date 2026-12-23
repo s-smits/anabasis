@@ -9,6 +9,7 @@ import {
   cutSessions,
   failedCallPreviews,
   isHighToolErrorRate,
+  modelService,
   requestedModels,
   traceOf,
   tracesIn,
@@ -99,7 +100,7 @@ describe("a trace", () => {
     }
     append(log, "build.compacted", {
       session: "b-1",
-      usages: [{ cost: { total: 0.5 } }, { cost: { total: 0.25 } }],
+      usages: [{ cost: { total: 0.5 } }, { cost: { total: 0.25 } }, {}],
     });
     append(log, "solve.finished", { solve: "s-1", billed: 1 });
     const events = read(log);
@@ -164,6 +165,42 @@ describe("a trace", () => {
     expect(many).toHaveLength(4);
     expect(many[1]).toBe(`  #2 bash: a ${"x".repeat(238)}`);
   });
+  it("reads who served each turn from a position on, and no stretch of turns without a number", () => {
+    const log = join(home, "service.jsonl");
+    const responseModel = "other";
+    const model = "p/asked";
+    append(log, "solve.turn", { solve: "s-0", turn: 1, responseModel });
+    append(log, "solve.started", { solve: "s-1", model });
+    append(log, "solve.turn", { solve: "s-1", turn: 1, responseModel });
+    append(log, "solve.turn", { solve: "s-1", turn: 2 });
+    append(log, "exam.started", { session: "x-1", model });
+    append(log, "exam.turn", { session: "x-1", responseModel });
+    append(log, "exam.turn", { session: "x-1", turn: 7, responseModel });
+    append(log, "build.started", { session: "b-1", model });
+    append(log, "build.turn", { session: "b-1", turn: 1, responseModel });
+    append(log, "build.turn", { session: "b-1", responseModel });
+    const events = read(log);
+    const rowsFrom = (from?: number) =>
+      modelService(events, from).rows.map(({ id, turns, longest }) => [id, turns, longest]);
+    expect(rowsFrom()).toEqual([
+      ["s-1", 1, 1],
+      ["x-1", 2, 0],
+      ["b-1", 2, 0],
+    ]);
+    expect(rowsFrom(6)).toEqual([
+      ["x-1", 1, 1],
+      ["b-1", 2, 0],
+    ]);
+    const { solves, unknown } = modelService(events);
+    expect([[...solves], unknown]).toEqual([
+      [
+        ["s-0", false],
+        ["s-1", false],
+      ],
+      1,
+    ]);
+  });
+
   it("records only native calls with a tool name in a mixed diagnostic stream", () => {
     const log = join(home, "native.jsonl");
     const sink = traceSink(log, "solve", "s-1", () => 2);

@@ -106,17 +106,16 @@ function segmentsOf(command: string): Word[][] {
       current = [];
     }
   };
-  for (let at = 0; at < command.length; at += 1) {
+  for (let at = 0; command[at] !== undefined; at += 1) {
     const char = command[at] ?? "";
     if (inDouble) {
       if (char === '"') inDouble = false;
       else word += char === "\\" ? (command[(at += 1)] ?? "") : char;
     } else if (char === "'") {
       quoted = true;
-      const close = command.indexOf("'", at + 1);
-      const stop = close === -1 ? command.length : close;
-      word += command.slice(at + 1, stop);
-      at = stop;
+      const [inner = ""] = command.slice(at + 1).split("'", 1);
+      word += inner;
+      at += inner.length + 1;
     } else if (char === '"') [inDouble, quoted] = [true, true];
     else if (char === "\\") word += command[(at += 1)] ?? "";
     else if (SPACE_CHARS.has(char)) end();
@@ -139,25 +138,25 @@ function withoutRedirections(words: readonly Word[]): Word[] {
   return kept;
 }
 
-function afterPrefixes(words: readonly Word[]): number {
-  let at = words.findIndex(({ text, quoted }) => quoted || (!/^\w+=/u.test(text) && !SHELL_WORDS.has(text)));
-  while (at >= 0) {
-    const prefix = words[at]?.text;
-    if (prefix === undefined || !PREFIXES.has(prefix)) return at;
+function afterPrefixes(words: readonly Word[]): readonly Word[] {
+  let at = 0;
+  const here = () => words[at]?.text ?? "";
+  while (words[at]?.quoted === false && (/^\w+=/u.test(here()) || SHELL_WORDS.has(here()))) at += 1;
+  while (PREFIXES.has(here())) {
+    const prefix = here();
     at += 1;
-    while (/^-|^\w+=/u.test(words[at]?.text ?? "")) {
-      const flag = words[at]?.text ?? "";
-      if (prefix === "command" && /^-[vV]$/u.test(flag)) return -1;
-      at += prefix === "timeout" && TIMEOUT_VALUE_FLAGS.has(flag) ? 2 : 1;
+    while (/^-|^\w+=/u.test(here())) {
+      if (prefix === "command" && /^-[vV]$/u.test(here())) return [];
+      at += prefix === "timeout" && TIMEOUT_VALUE_FLAGS.has(here()) ? 2 : 1;
     }
-    if (prefix === "timeout" && /^\d/u.test(words[at]?.text ?? "")) at += 1;
+    if (prefix === "timeout" && /^\d/u.test(here())) at += 1;
   }
-  return -1;
+  return words.slice(at);
 }
 
 function interpreterSegment(program: string, rest: readonly Word[]): SegmentResult {
   let at = 0;
-  for (; at < rest.length; at += 1) {
+  for (; rest[at] !== undefined; at += 1) {
     const text = rest[at]?.text ?? "";
     if (text === "--") {
       at += 1;
@@ -180,15 +179,12 @@ function interpreterSegment(program: string, rest: readonly Word[]): SegmentResu
 }
 
 function segmentPrograms(all: readonly Word[]): SegmentResult | null {
-  const words = withoutRedirections(all);
-  const at = afterPrefixes(words);
-  const first = words[at];
+  const [first, ...rest] = afterPrefixes(withoutRedirections(all));
   if (first === undefined) return EMPTY_SEGMENT;
   if (!(VAR_PATH.test(first.text) || (!first.quoted && PROGRAM_WORD.test(first.text)))) return null;
   const program = base(first.text);
   if (NO_PROGRAM.has(program)) return EMPTY_SEGMENT;
   if (!NAME.test(program)) return null;
-  const rest = words.slice(at + 1);
   if (first.text === "ana-tool") {
     const target = rest[0]?.text;
     return target !== undefined && NAME.test(target)

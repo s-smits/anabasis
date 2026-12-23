@@ -278,8 +278,6 @@ async function runTarget(
       returned = await (found as CheckFn)({ ...request, runtime }, runtime);
     } catch (error) {
       threw = errorMessage(error);
-    } finally {
-      rmSync(port.marker, { force: true });
     }
     if (port.lapses.length > 0) return { nonResult: port.lapses.join("; ") };
     return threw !== null
@@ -320,20 +318,18 @@ if (results.every((r) => "passed" in r && r.passed) && cell.objective !== null &
   const items = cell.rubricItems;
   if (items !== null && items.length > 0) {
     const { objective } = cell;
-    // SAFETY: `invoke` returns `Measure` when `kind` is `"score"`.
-    const ran = (await pooled(items, cell.width, (item) =>
-      invoke({ ...objective, checkId: item.id }, "score", objectiveRequest),
-    )) as Measure[];
-    const scores: Record<string, number> = {};
-    measured = { value: 0, scores };
-    for (const [i, item] of items.entries()) {
-      const outcome = ran[i];
-      if (outcome !== undefined && "value" in outcome) scores[item.id] = outcome.value;
-      else {
-        measured = outcome ?? { faulty: `score ${item.id} returned no result` };
-        break;
-      }
-    }
+    const ran = await pooled(items, cell.width, async ({ id }) => {
+      // SAFETY: `invoke` returns `Measure` when `kind` is `"score"`.
+      const outcome = (await invoke({ ...objective, checkId: id }, "score", objectiveRequest)) as Measure;
+      return { id, outcome };
+    });
+    const scores = ran.flatMap(({ id, outcome }) =>
+      "value" in outcome ? [[id, outcome.value] as const] : [],
+    );
+    measured = ran.find(({ outcome }) => !("value" in outcome))?.outcome ?? {
+      value: 0,
+      scores: Object.fromEntries(scores),
+    };
   } else {
     // SAFETY: `invoke` returns `Measure` when `kind` is `"objective"`.
     measured = (await invoke(cell.objective, "objective", objectiveRequest)) as Measure;

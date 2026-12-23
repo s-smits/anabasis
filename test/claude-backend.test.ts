@@ -1059,7 +1059,6 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
       const send = sendMessage({
         recipients: ["both"],
         description: "Finish the audit",
-        finish: true,
         deliver: (_to, message) => {
           delivered.push(message);
         },

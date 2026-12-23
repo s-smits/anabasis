@@ -88,12 +88,8 @@ export function acceptedAnswers(
   version: string | undefined,
   log?: string,
 ): { readonly answer: JsonValue; readonly files: FileManifest[] }[] {
-  if (version === undefined) return [];
   const taskId = proposalsOf(events).findLast((proposal) => proposal.version === version)?.taskId ?? null;
-  const wrong =
-    taskId === null
-      ? new Set<string>()
-      : new Set([...wrongPassesIn(events), ...calibrationsOf(events).map(({ id }) => id)]);
+  const wrong = new Set<unknown>([...wrongPassesIn(events), ...calibrationsOf(events).map(({ id }) => id)]);
   const rows = eventsOf(events, ["task.feasible", "verdict"]).flatMap(({ index, event }) => {
     const { kind, data } = event;
     const matched =
@@ -102,21 +98,19 @@ export function acceptedAnswers(
         taskId !== null &&
         data.task === taskId &&
         data.kind === "pass" &&
-        !(isString(data.solve) && wrong.has(data.solve)));
+        !wrong.has(data.solve));
     return matched ? [{ logIndex: logIndexOf(event, index), data }] : [];
   });
   const missing = new Set(
     rows.flatMap(({ logIndex, data }) => (data.answer === undefined ? [logIndex] : [])),
   );
-  const recovered = new Map<number, JsonValue>();
-  if (missing.size > 0 && log !== undefined) {
+  const recovered = new Map<number, JsonValue | undefined>();
+  if (log !== undefined) {
     eachEvent(
       log,
       (event, index) => {
-        if (!missing.has(index)) return;
-        if (event.data.answer !== undefined) recovered.set(index, event.data.answer);
-        missing.delete(index);
         if (missing.size === 0) return false;
+        if (missing.delete(index)) recovered.set(index, event.data.answer);
       },
       (kind) => kind !== "task.feasible" && kind !== "verdict",
     );

@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { acceptedAnswers, writtenTasks } from "../src/kernel/solves.ts";
+import { acceptedAnswers, contentOf, familySizes, writtenTasks } from "../src/kernel/solves.ts";
 import { type TaskPackage, taskVersion } from "../src/kernel/task.ts";
 import type { Task } from "../src/kernel/verify.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
@@ -15,6 +15,7 @@ it("removes a pass labelled wrong from accepted answers and keeps a sound pass",
   const log = [
     event("task.proposed", { version: "v1", taskId: "t1" }),
     event("task.feasible", { version: "v1", answer: { author: true } }),
+    event("task.feasible", { version: "v2", answer: { rival: true } }),
     event("verdict", { solve: "s1", task: "t1", kind: "pass", answer: { solver: true } }),
     event("verdict", { solve: "s2", task: "t2", kind: "pass", answer: { other: true } }),
     event("comparison.reported", { session: "g1", settled: "unsettled" }),
@@ -41,6 +42,17 @@ it("carries the files an author's valid answer delivered, so the Referee reads i
     event("task.feasible", { version: "v1", answer: { author: true }, files }),
   ];
   expect(acceptedAnswers(log, "v1")).toEqual([{ answer: { author: true }, files }]);
+});
+
+it("tells tasks apart by their hidden values, and counts tasks by family with those that name none", () => {
+  const task = { family: "f", publicInput: { q: 1 }, hidden: null };
+  const contents = [task, { ...task, hidden: { a: 1 } }, { ...task, hidden: { a: 2 } }].map(contentOf);
+  expect(new Set(contents).size).toBe(3);
+  const log = ["f", "f", "g", null].map((family, i) =>
+    event("task.proposed", { version: `v${String(i)}`, family }),
+  );
+  expect(familySizes(log, ["v2", "v0", "v1", "v3", "v9"])).toEqual({ sizes: [2, 1], unnamed: 2 });
+  expect(familySizes(log, ["v0"])).toEqual({ sizes: [1], unnamed: 0 });
 });
 
 it("packages a task written with a per-task rubric under the version its proposal logged", () => {

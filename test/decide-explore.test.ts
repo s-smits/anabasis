@@ -15,7 +15,9 @@ import {
   endedOf,
   endingOf,
   latestBuilt,
+  pendingDecision,
   poolOf,
+  publicDraw,
   referenceOf,
   releasedFamiliesOf,
   releaseOrder,
@@ -505,6 +507,32 @@ describe("the decision table, searched", () => {
       { frontier: [], awaitingReview: ["d-1"] },
       { frontier: ["d-1"], awaitingReview: [] },
     ]);
+  });
+
+  it("keeps a frozen pair waiting until its own comparison or a change of reference", () => {
+    const opened = event("campaign.opened", { starter: STARTER, freshIncumbent: true });
+    const frozen = event(CHECKPOINT_EVENT, { harness: "h1", incumbent: STARTER });
+    const report = (old: string, fresh: string) =>
+      event(REPORTED_EVENT, { session: "g-1", old, fresh, scored: null, versions: [] });
+    const until = [opened, ...heldOut("early"), frozen];
+    const pair = { after: 3, old: STARTER, fresh: "h1" };
+    for (const [later, waits] of [
+      [[], pair],
+      [[event(CHECKPOINT_EVENT, { harness: "h2" })], pair],
+      [[report(STARTER, "h2")], pair],
+      [[report("h0", "h1")], pair],
+      [[report(STARTER, "h1")], null],
+      [[event(PROMOTED_EVENT, { harness: "h2", from: STARTER })], null],
+      [[event(REVERTED_EVENT, { harness: STARTER, from: "h2" })], null],
+      [[event(CHECKPOINT_EVENT, { harness: null, incumbent: STARTER })], null],
+    ] as const) {
+      const events = [...until, ...later, ...heldOut("late")];
+      expect(pendingDecision(events)).toEqual(waits);
+      expect(poolOf(events).frontier).toEqual(waits === null ? ["early", "late"] : ["late"]);
+    }
+    expect(pendingDecision([opened, report(STARTER, "h1")])).toBeNull();
+    expect(pendingDecision([report(STARTER, "h1"), frozen])).not.toBeNull();
+    expect(publicDraw(until, ["early", "early", "unknown"], "seed").toSorted()).toEqual(["early", "unknown"]);
   });
 
   it("reaches every row, every kind of move and every ending the table names", () => {

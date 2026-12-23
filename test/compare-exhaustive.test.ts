@@ -1023,6 +1023,7 @@ describe("the protocol's measured constants", () => {
         }
       }
     }
+    expect(objectiveScoreDelta({ direction: "higher" }, 1, 1 - 3e-13)).toBe(0);
     const edge = [0, 0.0099999995] as const;
     const perms = [edge, [edge[1], edge[0]] as const];
     const equalPairs: Paired[] = [];

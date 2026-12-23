@@ -501,17 +501,17 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
   const flags = new Set(solves.flatMap((s) => (s.ending?.outcome === "flagged" ? [s.id] : [])));
   const named = familiesOf(all);
   const familyOf = (task: string) => named.get(task) ?? "unnamed";
-  const carried: Record<DecidingFactor, [number, number]> = { validity: [0, 0], code: [0, 0], judge: [0, 0] };
+  const carriedBy = (factor: DecidingFactor) => {
+    const { wins, losses } = testOf(pairs.filter((p) => decidedBy(p) === factor).map(differenceOf));
+    return [wins, losses] as const;
+  };
   const familyDiffs = new Map<string, number[]>();
   let [validitySum, objectiveSum] = [0, 0];
   for (const p of pairs) {
     const pts = pointsOf(p);
     validitySum += pts.validity;
     objectiveSum += pts.objective;
-    const diff = differenceOf(p);
-    pushTo(familyDiffs, familyOf(p.task), diff);
-    const by = decidedBy(p);
-    if (by !== null) carried[by][diff > 0 ? 0 : 1] += 1;
+    pushTo(familyDiffs, familyOf(p.task), differenceOf(p));
   }
   const billedMean = (side: "old" | "fresh") =>
     mean(pairs.flatMap((p) => (p.used?.[side] ?? []).flatMap((u) => u.billed ?? [])));
@@ -551,11 +551,12 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
     reading,
     turns: turnsOf(solves, pairs),
     objective: fixed.objective ?? null,
-    points:
-      pairs.length === 0
-        ? null
-        : { validity: wholePoints(validitySum), objective: wholePoints(objectiveSum) },
-    carried: pairs.length === 0 ? null : carried,
+    ...(reading === "not-scored"
+      ? { points: null, carried: null }
+      : {
+          points: { validity: wholePoints(validitySum), objective: wholePoints(objectiveSum) },
+          carried: { validity: carriedBy("validity"), code: carriedBy("code"), judge: carriedBy("judge") },
+        }),
   };
 }
 

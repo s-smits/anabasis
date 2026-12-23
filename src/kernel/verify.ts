@@ -433,7 +433,7 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
       checks,
       objective,
       ...keyIfDefined("objectiveScale", scored?.scale),
-      ...keyIfDefined("rubricItems", scored?.items),
+      rubricItems: scored?.items ?? [],
       request: { publicTask: task, artifact: answer, hidden: task.hidden, ...keyIfDefined("files", files) },
       signal,
     });
@@ -631,7 +631,7 @@ async function runCell(
     readonly checks: readonly BriefTruthCheck[];
     readonly objective: BriefTruthCheck | null;
     readonly objectiveScale?: "unit";
-    readonly rubricItems?: readonly RubricItem[];
+    readonly rubricItems: readonly RubricItem[];
     readonly request: EvaluationRequest;
     readonly signal: AbortSignal | undefined;
   },
@@ -642,7 +642,7 @@ async function runCell(
   const dirs = solveDirsAt(hostScratch("cell-"));
   const { root } = dirs;
   const cellMs =
-    (Math.ceil(checks.length / CHECKS_AT_ONCE) + Math.ceil((rubricItems?.length ?? 1) / CHECKS_AT_ONCE) + 1) *
+    (Math.ceil(checks.length / CHECKS_AT_ONCE) + Math.ceil(rubricItems.length / CHECKS_AT_ONCE) + 2) *
     sandbox.checkMs;
   const late = AbortSignal.timeout(cellMs);
   const stop = signal === undefined ? late : AbortSignal.any([signal, late]);
@@ -666,11 +666,11 @@ async function runCell(
       toolCeilingMs: sandbox.checkMs,
       checkMs: sandbox.checkMs,
       width: CHECKS_AT_ONCE,
-      files: request.files ?? null,
+      files: request.files ?? [],
       checks: checks.map((check, i) => inputOf(check, request, join(evalRoot, `c-${String(i)}`), shared)),
       objective: objective === null ? null : inputOf(objective, request, join(evalRoot, "objective"), shared),
       ...keyIfDefined("objectiveScale", objectiveScale),
-      rubricItems: rubricItems ?? null,
+      rubricItems,
       running: runningDir,
     };
     const policy = commandIsolationPolicy(base, {
@@ -740,11 +740,11 @@ const undecided = (value: unknown) => {
 
 function readMeasured(
   raw: JsonValue | undefined,
-  objectiveScale?: "unit",
-  rubricItems?: readonly RubricItem[],
+  objectiveScale: "unit" | undefined,
+  rubricItems: readonly RubricItem[],
 ) {
   const rec = asRecord(raw);
-  if (rubricItems !== undefined) {
+  if (rubricItems.length > 0) {
     const given = asRecord(rec?.scores);
     const maxW = Math.max(...rubricItems.map(({ weight }) => numberOf(weight)));
     const scores: Record<string, number> = {};
@@ -771,7 +771,7 @@ function readCellOutput(
   expect: {
     readonly count: number;
     readonly objectiveScale: "unit" | undefined;
-    readonly rubricItems: readonly RubricItem[] | undefined;
+    readonly rubricItems: readonly RubricItem[];
   },
 ): CellResult | null {
   const line = stdout.split(`\n${sentinel}\n`)[1]?.split("\n")[0] ?? "";

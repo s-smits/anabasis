@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { planOf } from "../.claude/skills/test-code-alignment/scripts/nightly.ts";
 import { LEDGER } from "../.claude/skills/test-code-alignment/scripts/shared.ts";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -248,13 +249,17 @@ describe("the nightly pass", () => {
     const extended = commit("another reader cannot undo a proven kill");
     expect(runNightly(tree, partial).exitCode).toBe(3);
     const retained = rowsOf(join(partial, extended, "src_builder_practice.jsonl"));
-    expect(retained.map((row) => row.killed)).toEqual([
-      { journey: true, another: null },
-      { journey: true, another: null },
-    ]);
+    expect(retained.map((row) => row.killed)).toEqual([{ journey: true }, { journey: true }]);
     expect(existsSync(marker)).toBe(false);
     cli("[0,1,2,4]");
-    const altered = commit("change the spawned entry point");
+    const entered = commit("change the spawned entry point");
+    expect(runNightly(tree, partial).exitCode).toBe(3);
+    expect(rowsOf(join(partial, entered, "tools_campaign_start.jsonl")).map(({ id }) => id)).toEqual(
+      rowsOf(join(partial, extended, "tools_campaign_start.jsonl")).map(({ id }) => id),
+    );
+    expect(existsSync(marker)).toBe(false);
+    appendFileSync(join(tree, "test/journey.test.ts"), "\n");
+    const altered = commit("change the test that caught it");
     expect(runNightly(tree, partial).exitCode).toBe(3);
     const changedRows = rowsOf(join(partial, altered, "tools_campaign_start.jsonl"));
     expect(changedRows.some((row) => row.killed.journey === false)).toBe(true);

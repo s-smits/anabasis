@@ -229,7 +229,6 @@ export function stageResume(
   persist: ClaudePersist,
   results: readonly { readonly tool_use_id: string | undefined }[],
 ): string {
-  if (!isSafePathSegment(persist.seat)) throw new Error("Invalid transcript name");
   const source = join(persist.dir, `${persist.seat}.jsonl`);
   const { sessionId, turns, lines } = transcriptTurns(readFileSync(source, "utf8"));
   const last = turns.at(-1);
@@ -285,6 +284,8 @@ export function saveTranscript(
   return null;
 }
 
+const NO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+
 export const usageOf = (input = 0, output = 0, cacheRead = 0, reasoning = 0) => ({
   input,
   output,
@@ -292,7 +293,7 @@ export const usageOf = (input = 0, output = 0, cacheRead = 0, reasoning = 0) => 
   cacheWrite: 0,
   totalTokens: input + output + cacheRead,
   reasoning,
-  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  cost: { ...NO_COST },
 });
 
 const USAGE_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] as const;

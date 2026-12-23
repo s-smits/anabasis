@@ -1097,7 +1097,7 @@ describe("the decision table, searched", () => {
     });
     expect(nextAction(twoPromos, freshPlan)).toMatchObject({ move: "build" });
     expect(tasksToAskFor(base, { ...freshPlan, practice: 4 })).toBe(0);
-    const closedComp = (id: string) => [
+    const closedComp = (id: string, over: JsonObject = {}) => [
       event("comparison.started", {
         session: id,
         old: "h2",
@@ -1114,8 +1114,19 @@ describe("the decision table, searched", () => {
         reading: "no-step",
         versions: ["v-1", "v-2"],
         valid: { old: [0, 0, 2], fresh: [0, 0, 2], informative: { old: 0, fresh: 0 } },
+        ...over,
       }),
     ];
+    const screened = [...twoPromos, ...closedComp("g-3", { screened: true }), ...closedComp("g-4")];
+    expect(nextAction(screened, { ...freshPlan, patience: 2 }).move).toBe("build");
+    const rebuilt = event("build.finished", {
+      session: "b-2",
+      harness: "c-g-4",
+      changed: true,
+      ended: "finished",
+    });
+    const writtenSince = [...screened, rebuilt, ...p1Tasks.flatMap(admitTask)];
+    expect(nextAction(writtenSince, { ...freshPlan, patience: 2 }).move).toBe("build");
     const saturated = [...twoPromos, ...closedComp("g-3"), ...closedComp("g-4"), ...closedComp("g-5")];
     expect(nextAction(saturated, { ...freshPlan, patience: 3 })).toMatchObject({
       move: "end",

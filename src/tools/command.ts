@@ -21,7 +21,7 @@ import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { join, resolve } from "../meta/path.ts";
 import { errorMessage, runtimeProcess } from "../meta/process.ts";
 import { killProcessGroupId } from "../meta/subprocess.ts";
-import { claimRoot, endHolders, type SolveDirs } from "../sandbox/policy.ts";
+import { claimRoot, closedHome, endHolders, type SolveDirs } from "../sandbox/policy.ts";
 import {
   commandIsolationPolicy,
   shellQuote,
@@ -200,6 +200,7 @@ export async function inExamSandbox<T>(
           ...engineReadRoots(
             engines.tools,
             pinned.map(({ path }) => path),
+            closedHome(),
           ),
         ];
   const tree = join(dirs.staged, "engines");

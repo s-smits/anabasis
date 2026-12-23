@@ -3,7 +3,7 @@
 ```sh
 M=.claude/skills/test-code-alignment/scripts/mutate.ts
 bun $M list <tree> <files...> [--diff <base>] [--ids]
-bun $M run <tree> <files...> --out <kills.jsonl> --suites auto|nearest|<a.test.ts,b.test.ts>|<suites.json> [--fleet] [--exclude <host>]... [--local N] [--diff <base> | --only <ids>] [--stop-at-kill] [--timeout 120] [--until <date and time>]
+bun $M run <tree> <files...> --out <kills.jsonl> --suites auto|quick|<a.test.ts,b.test.ts>|<suites.json> [--fleet] [--exclude <host>]... [--local N] [--diff <base> | --only <ids>] [--entered <json>] [--stop-at-kill] [--timeout 120] [--until <date and time>]
 bun $M report <kills.jsonl>... [--old old] [--before <pass.jsonl>] [--survivors | --clusters]
 bun .claude/skills/test-code-alignment/scripts/nightly.ts <tree> --state <dir> [--until HH:MM] [--timeout s] [--diff <base>] [--local N] [--exclude <host>]...
 ```
@@ -18,9 +18,11 @@ bun .claude/skills/test-code-alignment/scripts/nightly.ts <tree> --state <dir> [
 
 With `--stop-at-kill` the tests that caught most on that function and file go first, and the run stops at the first catch. Tests not reached stay `null`. Each test must pass on healthy code, or it is left out and named. Of the tests that start programs, all but the first two are checked only once a fault fails in them. A test that starts no program is skipped for lines it never runs.
 
+`--entered <json>` names, per file and function, the tests seen to enter it. A fault in such a function meets only those, also when they start programs. A function the list does not name meets every test. On the core files this left 2 to 36 tests a function, by file, where a fault met 31 to 84.
+
 ## Where it runs
 
-- **`--fleet`** sends one snapshot, taken when the run starts, to every free host. The checkout may change while the run goes on. `--local 0` keeps this machine out. A host that cannot join is named with its reason, and one that a benchmark holds is skipped.
+- **`--fleet`** sends one snapshot, taken when the run starts, to every free host. The code measured stays that snapshot, but the scripts are read again on every turn, so run from a worktree nobody edits. `--local 0` keeps this machine out. A host that cannot join is named with its reason, and one that a benchmark holds is skipped.
 - **Slots.** A batch takes one free slot of the check runner (`tools/runtime/router/slot.ts`) and tries one fault per four cores at once in it, at most four. The heavy suites start programs of their own: with one per two cores, a host with eight cores stopped answering. A host with two or more slots keeps one for checks. After five minutes a host finishes its fault, hands the slot back and waits its turn.
 - **One run with all files** beats several beside each other: they compete for the same slots.
 - **Results arrive line by line** in the output file, in the order they finish. Work on finished files meanwhile. Starting the same command again continues where it stopped.

@@ -28,10 +28,13 @@ import {
 import { boxable, inBox, INSIDE } from "./box.ts";
 import type { Result, Yields } from "./shared.ts";
 
+export type Entered = Readonly<Record<string, readonly string[]>>;
+
 export interface FleetJob {
   readonly file: string;
   readonly out: string;
   readonly suites: Readonly<Record<string, readonly string[]>>;
+  readonly entered?: Entered;
 }
 
 export interface FleetTask<J extends FleetJob> {
@@ -278,6 +281,7 @@ function batchInput<J extends FleetJob>(commit: string, batch: readonly FleetTas
     jobs: [...byFile.values()].map(({ job, mutants }) => ({
       file: job.file,
       suites: job.suites,
+      ...keyIfDefined("entered", job.entered),
       ids: [...mutants.keys()],
     })),
   })}\n`;

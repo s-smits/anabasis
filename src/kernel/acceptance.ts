@@ -261,7 +261,7 @@ function rubricSensitivity(
       const [acceptObj, baseObj] = [objectiveOf(firstVerdict(specialist)), objectiveOf(firstVerdict(base))];
       return when(
         objectiveScoreDelta(coded, acceptObj, baseObj) < TIE_TOLERANCE,
-        `[baseline:${base.taskId}] Baseline control for ${base.taskId} scored within ${FLOOR} of (or above) the accept control (${String(baseObj)} vs ${String(acceptObj)}). Fix: calibrate objective/scores so specialist work clearly beats baseline work.`,
+        `[baseline:${base.taskId}] Baseline control for ${base.taskId} scored within ${FLOOR} of (or above) the accept control (${String(baseObj)} vs ${String(acceptObj)}). Fix: leave the solver a decision on which specialist work clearly beats it, never a weaker baseline.`,
       );
     }),
     ...(coded.scale === "unit" && coded.direction === "higher"
@@ -269,7 +269,7 @@ function rubricSensitivity(
           const vals = candidates.map((run) => objectiveOf(firstVerdict(run)));
           return when(
             !vals.some((v) => v !== null && v > 0.05 && v < 0.95),
-            `[baseline-interior:${taskId}] Baseline control for ${taskId} scored outside the (0.05, 0.95) interior (${String(vals[0])}); supply a partial-credit baseline scoring between 0.05 and 0.95 and replace tight cutoffs with smooth linear spans.`,
+            `[baseline-interior:${taskId}] Baseline control for ${taskId} scored ${String(vals[0])}, outside 0.05 to 0.95. Above it, the strongest ordinary answer already solves the example: keep that answer and leave the solver a harder decision. Below it, replace tight cutoffs with smooth linear spans.`,
           );
         })
       : []),

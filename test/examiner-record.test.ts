@@ -852,6 +852,9 @@ describe("a task the reference passed every attempt on", () => {
       fixture("t-split"),
     ]);
     expect(afterSecond.reviews ?? "").not.toContain("High-variance held");
+    expect(
+      [told, afterSecond].map(({ health }) => /attempt \(comparisons\): ([^.]*)\./u.exec(health)?.[1]),
+    ).toEqual([undefined, "t-split (2)"]);
 
     const concLog = logged();
     for (let i = 1; i <= 6; i += 1) {

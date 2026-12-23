@@ -228,29 +228,22 @@ describe("the mutation oracle", () => {
     const [before, rows] = [caught(), rowsOf(out).length];
     readWith("test/weak.test.ts");
     expect([caught(), rowsOf(out).length - rows]).toEqual([before, 1]);
-    const files = { "test/weak.test.ts": 5001, "test/strong.test.ts": 5000 };
-    writeFileSync(join(tree, "test/.test-timings.json"), JSON.stringify({ version: 1, files }));
-    testOf("untimed", "cap(1)");
-    const { suitesFor, quickFor } = suiteSelector(tree);
-    expect(Object.keys(suitesFor("src/a.ts")).toSorted()).toEqual(["strong", "untimed", "weak"]);
-    expect(Object.keys(quickFor("src/a.ts")).toSorted()).toEqual(["strong", "untimed"]);
-    testOf("a", "cap(1)");
-    writeFileSync(
-      join(tree, "test/.test-timings.json"),
-      JSON.stringify({ version: 1, files: { ...files, "test/a.test.ts": 5001 } }),
-    );
-    expect(Object.keys(suiteSelector(tree).quickFor("src/a.ts")).toSorted()).toEqual([
-      "a",
-      "strong",
-      "untimed",
-    ]);
-    for (let nth = 0; nth < 9; nth += 1) testOf(`more-${String(nth)}`, "cap(1)");
-    rmSync(out);
-    readWith("quick");
-    const tried = rowsOf(out).map(
-      ({ killed }) => Object.values(killed).filter((said) => said !== null).length,
-    );
-    expect(Math.max(...tried)).toBe(8);
+    const quickly = (ms: Readonly<Record<string, number>>) => {
+      const files = Object.fromEntries(Object.entries(ms).map(([name, at]) => [`test/${name}.test.ts`, at]));
+      writeFileSync(join(tree, "test/.test-timings.json"), JSON.stringify({ version: 1, files }));
+      rmSync(out);
+      readWith("quick");
+      return rowsOf(out).map(({ killed }) =>
+        Object.entries(killed).flatMap(([name, said]) => (said === null ? [] : [name])),
+      );
+    };
+    expect(new Set(quickly({ weak: 6000, strong: 7000 }).flat())).toEqual(new Set(["weak"]));
+    for (const name of ["a", ...Array.from({ length: 9 }, (_, nth) => `more-${String(nth)}`)])
+      testOf(name, "cap(1)");
+    const tried = quickly({ weak: 5001, strong: 5000, a: 5001 });
+    expect(new Set(tried.flat())).toContain("a");
+    expect(new Set(tried.flat())).not.toContain("weak");
+    expect(Math.max(...tried.map(({ length }) => length))).toBe(8);
   }, 60_000);
 
   it("keeps a fault's name through edits elsewhere, and never gives it to another fault", () => {

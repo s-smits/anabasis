@@ -18,7 +18,7 @@ import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { isString, keyIfDefined, keysIf } from "#src/meta/json-shape.ts";
 import { availableParallelism, tmpdir } from "#src/meta/os.ts";
 import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
-import { dirname, join, resolve } from "#src/meta/path.ts";
+import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { boxOnly, inBox } from "./box.ts";
 import { type EnteredMap, testsOf } from "./entered.ts";
 import { collectMutantTasks, mutantIds } from "./faults.ts";
@@ -89,7 +89,7 @@ interface LocalContext {
 }
 
 const [SEED_SUITES, WAVE_SUITES] = [2, 6];
-const QUICK_TRIES = SEED_SUITES + WAVE_SUITES;
+const [QUICK_TRIES, QUICK_MS] = [SEED_SUITES + WAVE_SUITES, 5000];
 const TURN_MS = 5 * 60_000;
 
 const stopped = ({ deadline, signal }: Settings): boolean =>
@@ -172,6 +172,17 @@ function restoreCloneTarget(
   }
 }
 
+function quickest(
+  ordered: ReturnType<typeof orderSuitesForMutant>,
+  times: LocalContext["times"],
+  file: string,
+) {
+  const msOf = (name: string) => times.get(name) ?? 0;
+  const own = basename(file, ".ts");
+  const fast = ordered.filter(([name]) => msOf(name) <= QUICK_MS || basename(name) === own);
+  return fast.length > 0 ? fast : ordered.toSorted(([a], [b]) => msOf(a) - msOf(b)).slice(0, 1);
+}
+
 async function runMutantOnClone(req: {
   readonly clone: string;
   readonly ctx: LocalContext;
@@ -220,19 +231,21 @@ async function runMutantOnClone(req: {
     }
     return ctx.health.of(paths) === "passes";
   };
+  const ordered = orderSuitesForMutant({
+    entries: entries.filter(([, paths]) => (ctx.health.of(paths) ?? "passes") === "passes"),
+    times: ctx.times,
+    yields: ctx.yields,
+    file: mutant.file,
+    fn: mutant.fn,
+    stopAtKill: settings.stopAtKill,
+  });
   writeSafe(mutated);
   try {
     const hitDeadline = await runOrderedSuites({
       ...limits,
       clone,
-      ordered: orderSuitesForMutant({
-        entries: entries.filter(([, paths]) => (ctx.health.of(paths) ?? "passes") === "passes"),
-        times: ctx.times,
-        yields: ctx.yields,
-        file: mutant.file,
-        fn: mutant.fn,
-        stopAtKill: settings.stopAtKill,
-      }).slice(0, job.tries),
+      ordered:
+        job.tries === undefined ? ordered : quickest(ordered, ctx.times, mutant.file).slice(0, job.tries),
       killed,
       times: ctx.times,
       stopAtKill: settings.stopAtKill,
@@ -447,8 +460,7 @@ const USAGE = [
 ].join("\n");
 
 function selectionOf(root: string, source: string): (file: string) => Job["suites"] {
-  if (source === "auto") return suiteSelector(root).suitesFor;
-  if (source === "quick") return suiteSelector(root).quickFor;
+  if (source === "auto" || source === "quick") return suiteSelector(root).suitesFor;
   const paths = source.split(",").map((path) => path.trim());
   const suites = paths.every((path) => path.endsWith(".test.ts"))
     ? suitesOf(paths.map((path) => safeNorm(root, path, realpathSync(root))))

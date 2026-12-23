@@ -6,6 +6,7 @@ import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { Contract } from "../src/kernel/contract.ts";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -106,8 +107,8 @@ describe("submit", () => {
     expect(() => readAnswerFiles(s.log, manifest)).toThrow("does not match its manifest");
   });
 
-  it.each(["root", "file", "directory"])(
-    "refuses a %s symlink out of the deliverables folder, then permits a retry",
+  it.each(["root", "file", "directory", "backslash"])(
+    "refuses a %s symlink out of the deliverables folder or a backslash in a name, then permits a retry",
     async (kind) => {
       const s = solving();
       s.answer('{"span":4}');
@@ -115,11 +116,12 @@ describe("submit", () => {
       if (kind === "root") symlinkSync(s.home, folder);
       else {
         mkdirSync(folder);
-        symlinkSync(kind === "file" ? join(s.home, "answer.json") : s.home, join(folder, "escape"));
+        if (kind === "backslash") writeFileSync(join(folder, String.raw`a\b`), "");
+        else symlinkSync(kind === "file" ? join(s.home, "answer.json") : s.home, join(folder, "escape"));
       }
       const result = await s.submit();
       expect(result.terminate).toBe(false);
-      expect(result.text).toMatch(/symlink|symbolic|directory/u);
+      expect(result.text).toMatch(/symlink|symbolic|directory|a\\b holds a backslash/u);
       expect(s.desk.submitted).toBeUndefined();
       rmSync(folder, { recursive: true, force: true });
       expect((await s.submit()).terminate).toBe(true);
@@ -338,7 +340,7 @@ describe("submit", () => {
     expect(desk.submitted).toBeUndefined();
   });
 
-  it("captures new and modified plain workspace files when deliverables/ is absent, skipping unchanged inputs and host metadata", async () => {
+  it("captures new and modified plain workspace files when deliverables/ is absent, skipping unchanged inputs, host metadata and what it may not read", async () => {
     const unchangedBytes = Buffer.from("a,b\n1,2\n");
     const editedBytes = Buffer.from("x,y\n3,4\n");
     const seeded = { "data/in.csv": sha256(unchangedBytes), "data/edit.csv": sha256(editedBytes) };
@@ -351,8 +353,11 @@ describe("submit", () => {
     writeFileSync(join(s.home, "report.md"), "# Summary\n");
     writeFileSync(join(s.home, "public", "task.json"), "{}");
     writeFileSync(join(s.home, ".cache", "tmp.txt"), "skip");
+    writeFileSync(join(s.home, "closed.txt"), "skip", { mode: 0 });
+    mkdirSync(join(s.home, "closed"), { mode: 0 });
     s.answer('{"span":4}');
     expect((await s.submit()).terminate).toBe(true);
+    chmodSync(join(s.home, "closed"), 0o700);
     expect(s.desk.files?.map(({ path, text: body }) => [path, body])).toEqual([
       ["data/edit.csv", "x,y\n3,99\n"],
       ["report.md", "# Summary\n"],
@@ -387,12 +392,14 @@ describe("submit", () => {
         writeFileSync(join(dirs.home, "~"), "tilde-file");
         const desk = openDesk();
         const api: Pick<ToolExecutionApi, "callId" | "env"> = { callId: "call", env };
-        // SAFETY: submit reads only `api.env` from the execution API.
-        const submitted = await submitTool(desk, CONTRACT).execute(
-          {},
-          api as ToolExecutionApi,
-          BACKGROUND_CONTEXT,
-        );
+        const submit = () =>
+          // SAFETY: submit reads only `api.env` from the execution API.
+          submitTool(desk, CONTRACT).execute({}, api as ToolExecutionApi, BACKGROUND_CONTEXT);
+        const large = join(dirs.home, "large.bin");
+        writeFileSync(large, Buffer.alloc(DELIVERABLES.bytes + 1));
+        expect(JSON.stringify((await submit()).output)).toContain("large.bin is larger than");
+        rmSync(large);
+        const submitted = await submit();
         expect(submitted.control?.terminate).toBe(true);
         expect(desk.submitted).toEqual({ span: 7 });
         expect(desk.files?.map(({ path, text: body }) => [path, body])).toEqual([

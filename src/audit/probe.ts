@@ -179,6 +179,11 @@ function rowText(row: ProbeRow): string {
   return lines.join("\n");
 }
 
+export function previewOf(file: AnswerFile) {
+  const read = file.text === undefined ? extract(file) : null;
+  return read !== null && (read.kind !== "binary" || read.fault !== null) ? read : null;
+}
+
 export function writeSlot(dir: string, slot: SlotContent, workspace: boolean, withExtracts: boolean): void {
   const folder = deliverableDir(dir, workspace);
   mkdirSync(folder, { recursive: true });
@@ -188,15 +193,13 @@ export function writeSlot(dir: string, slot: SlotContent, workspace: boolean, wi
     const dest = join(folder, file.path);
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, Buffer.from(file.base64, "base64"));
-    if (extractDir !== null && file.text === undefined) {
-      const ext = extract(file);
-      if (ext.kind !== "binary" || ext.fault !== null) {
-        mkdirSync(extractDir, { recursive: true });
-        writeFileSync(
-          join(extractDir, `${file.path.replaceAll("/", "__")}.extracted.txt`),
-          [...headOf(ext), ext.text].join("\n"),
-        );
-      }
+    const preview = extractDir === null ? null : previewOf(file);
+    if (extractDir !== null && preview !== null) {
+      mkdirSync(extractDir, { recursive: true });
+      writeFileSync(
+        join(extractDir, `${file.path.replaceAll("/", "__")}.extracted.txt`),
+        [...headOf(preview), preview.text].join("\n"),
+      );
     }
   }
 }

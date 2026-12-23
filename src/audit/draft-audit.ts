@@ -1,10 +1,8 @@
 import { type Static, Type } from "typebox";
 import { draftContentDigest } from "../examiner/draft.ts";
 import { checkerDigest, type Control, liveChecker } from "../kernel/acceptance.ts";
-import type { AnswerFile } from "../kernel/answer-files.ts";
 import { gapBasis, objectiveScoreDelta, TIE_TOLERANCE } from "../kernel/compare.ts";
 import { codeObjective, type Contract, hasJudge, isWorkspaceContract } from "../kernel/contract.ts";
-import { extract } from "../kernel/extract.ts";
 import { append, CALL_KINDS, eventsOf, type LogEvent, readCompact } from "../kernel/log.ts";
 import {
   effectiveRulings,
@@ -32,7 +30,14 @@ import { basename, dirname, join } from "../meta/path.ts";
 import { ending, ENVIRONMENT_NOTES, sendMessage, text, tool } from "../tools/answer.ts";
 import { type ExaminerSandboxPolicy, linkInput } from "../tools/command.ts";
 import { type AuditorConfig, REASON_DISPLAY_BYTES, runWorkspaceAudit } from "./auditor.ts";
-import { conclusive, type DraftProbeRow, inRoleWorkspace, type SlotContent, throwsIn } from "./probe.ts";
+import {
+  conclusive,
+  type DraftProbeRow,
+  inRoleWorkspace,
+  previewOf,
+  type SlotContent,
+  throwsIn,
+} from "./probe.ts";
 import { servedByAntigravity } from "../agent/backends/antigravity-auth.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "../agent/session.ts";
 import type { PracticeTask } from "../builder/session.ts";
@@ -194,32 +199,17 @@ const ownScore = (verdict: VerifyResult, item: string): number | undefined => {
   return scores !== null && Object.hasOwn(scores, item) ? scores[item] : undefined;
 };
 
-const losesCredit = (row: DraftProbeRow, objective: Contract["objective"]): boolean => {
-  const [before, after] = [objectiveOf(row.original), objectiveOf(row.changed)];
-  return (
-    objective !== undefined &&
-    before !== null &&
-    after !== null &&
-    objectiveScoreDelta(objective, after, before) <= -TIE_TOLERANCE
-  );
-};
+const losesCredit = (row: DraftProbeRow, objective: Contract["objective"]): boolean =>
+  objective !== undefined &&
+  objectiveScoreDelta(objective, objectiveOf(row.changed), objectiveOf(row.original)) <= -TIE_TOLERANCE;
 
-function reproducesObjectiveDefect(
-  finding: DraftDefect,
-  row: DraftProbeRow,
-  objective: Contract["objective"],
-): boolean {
-  if (objective === undefined) return false;
-  const [before, after] = [objectiveOf(row.original), objectiveOf(row.changed)];
-  if (before === null || after === null || objectiveScoreDelta(objective, after, before) <= -TIE_TOLERANCE)
-    return false;
-  if (finding.item !== undefined) {
-    const [was, now] = [ownScore(row.original, finding.item), ownScore(row.changed, finding.item)];
-    return (
-      was !== undefined && now !== undefined && objectiveScoreDelta(UNIT_HIGHER, now, was) > -TIE_TOLERANCE
-    );
-  }
-  return true;
+function keepsCredit({ item }: DraftDefect, row: DraftProbeRow, objective: Contract["objective"]): boolean {
+  if (objective === undefined || losesCredit(row, objective)) return false;
+  if (item === undefined) return true;
+  const now = ownScore(row.changed, item);
+  return (
+    now !== undefined && objectiveScoreDelta(UNIT_HIGHER, now, ownScore(row.original, item)) > -TIE_TOLERANCE
+  );
 }
 
 function findingRefusal(
@@ -263,7 +253,7 @@ function findingRefusal(
     return hasScores
       ? `objective-defect on probe ${p} requires naming the score item that kept its score`
       : `objective-defect on probe ${p} has a single scalar objective with no named score items: omit item`;
-  return reproducesObjectiveDefect(f, row, codeObjective(contract.objective)) ? null : failed;
+  return keepsCredit(f, row, codeObjective(contract.objective)) ? null : failed;
 }
 
 function refusal(
@@ -317,11 +307,6 @@ function packet(target: DraftAuditCase, examples: ReturnType<typeof draftExample
   const section = (heading: string, rows?: readonly string[]) =>
     rows !== undefined && rows.length > 0 ? [`${heading}:\n${rows.map((r) => `- ${r}`).join("\n")}`] : [];
   const judge = target.contract.objective?.items?.find((item) => item.kind === "judge");
-  const hasPreview = (f: AnswerFile) => {
-    if (f.text !== undefined) return false;
-    const ext = extract(f);
-    return ext.kind !== "binary" || ext.fault !== null;
-  };
   return [
     `Operator prompt: ${target.prompt}`,
     "`case/` holds local copies of contract.json, checks/ and each task’s task.json, input/ and answers. `verify_dir` always uses the original task and checker.",
@@ -329,7 +314,9 @@ function packet(target: DraftAuditCase, examples: ReturnType<typeof draftExample
     ...examples.map(({ slot, task, files, extras }) => {
       const paths = [
         ...Object.entries(extras).map(([n, { note }]) => (note === undefined ? n : `${n} (${note})`)),
-        ...(workspace && files.some(hasPreview) ? [`case/${slot}/original-extracted/`] : []),
+        ...(workspace && files.some((file) => previewOf(file) !== null)
+          ? [`case/${slot}/original-extracted/`]
+          : []),
       ];
       return `- case/${slot}/ (${task.family}) — ${["original", ...paths].join(", ")}`;
     }),

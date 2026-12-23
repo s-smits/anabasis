@@ -31,7 +31,8 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 | Misses whose code can go are listed on their own, apart from unchecked decisions | |
 | `--suites test/<one>.test.ts` tries one test, and `--suites auto` on the same file runs only what is left | |
 | The tests of a program are also tried on the files beside it | 60 of 195 files gain a test, for 2% more time on a missed fault |
-| `reach.ts` marks every function instead of reading line coverage | Exact for functions on one line and in started programs. Nothing is noted from a browser or from the sandbox of `check-child.ts` |
+| `reach.ts` marks every function instead of reading line coverage | Exact for functions on one line and in started programs. Nothing is noted from a browser |
+| A child behind the wall counts as entered by the tests that start it | `check-child.ts` cannot leave a mark, so each of its faults met every suite. Twelve written exemptions went, the last in the ledger |
 | A fault meets only the tests that enter its function (`--entered`) | By file 2 to 36 tests on average, from 31 to 84 |
 | A test runs on healthy code only once it failed on a fault | A host starts on faults at once after a new commit, instead of after minutes |
 | The map of entered functions names its commit, and another commit's is refused | An older map called faults missed that a newer test catches |
@@ -41,6 +42,7 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 | The type checker answers first (`types.ts`), and a refused fault needs no test | It refuses 3,002 of about 11,300 faults in `src/`, in seconds for the whole tree |
 | Of a test file over ten seconds, a fault meets only the tests that enter its function | Eight files are that slow. Where a chosen test does not pass alone on sound code, the whole file runs |
 | A test fails on its own time limit before the run is cut | A fault that makes a test wait for ever now gets an answer. A loop that blocks the program stays unread |
+| A fault is left after its second hang | One endless loop hung each suite it met, twice, for up to five minutes a time, while the host's other places stood empty |
 | A pass keeps a catch while the fault's own line and the test file that caught it are unchanged | An edit elsewhere in the file no longer costs a full round. A change in another function can undo a catch unseen, so ask every fault again before a release |
 | Not planted: numbers from 1000 up, the edge of a comparison with the running clock, settings at the top of a file, the options of a tool's form, the layout of printed JSON | A third of the misses in `src/` stood in such numbers, and no test should pin them |
 | Not planted: `src/meta/darwin.ts` | Only macOS runs it, and its faults may run only in a box, which is Linux |

@@ -1478,7 +1478,7 @@ esac
 `,
       { mode: 0o755 },
     );
-    writeFileSync(join(fakeBin, "getconf"), "#!/bin/sh\necho 5\n", { mode: 0o755 });
+    writeFileSync(join(fakeBin, "getconf"), "#!/bin/sh\necho 8\n", { mode: 0o755 });
     const [dropped, mute] = [
       [dropOut, ""],
       [join(root, "mute.jsonl"), "mute"],

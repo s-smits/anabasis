@@ -422,6 +422,12 @@ describe("the mutation oracle", () => {
       2,
     );
     expect(runScript("run", tree, "m.ts", "--out", out, "--suites", suites, "--jobs", "0").exitCode).toBe(2);
+    writeFileSync(suites, "{}");
+    writeFileSync(join(tree, "types.ts"), "export type Name = string;\n");
+    const untested = ["m.ts", "types.ts"].map((file) =>
+      runScript("run", tree, file, "--out", out, "--suites", suites).stderr.toString(),
+    );
+    expect(untested.map((said) => said.includes("no suites for"))).toEqual([true, false]);
   }, 60_000);
 
   it("records a mutant that hangs past --timeout as unread, never as a kill, and ends what its test started", () => {

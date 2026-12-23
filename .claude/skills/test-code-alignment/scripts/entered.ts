@@ -1,10 +1,10 @@
 import { join } from "#src/meta/path.ts";
-import { readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
+import { existsSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { availableParallelism } from "#src/meta/os.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
 import { TEST_COMMAND } from "#tools/runtime/test-suite.ts";
 import { mutationScratch, prepareClones } from "./local-runner.ts";
-import { cleanLocalTestEnv, functionsOf } from "./shared.ts";
+import { cleanLocalTestEnv, functionsOf, LEDGER } from "./shared.ts";
 
 export type Entered = Readonly<Record<string, readonly string[]>>;
 export type EnteredFiles = Readonly<Record<string, Entered>>;
@@ -117,6 +117,8 @@ export async function runMarked(
     writeFileSync(marks, "");
     const marked: Marked[] = [];
     for (const file of files) marked.push(...markFile(clone, file, marked.length, marks));
+    if (existsSync(join(clone, LEDGER)))
+      writeFileSync(join(clone, LEDGER), "path\tlabel\tsource\tkind\treason\n");
     for (const [at, suite] of suites.entries()) announce(clone, suite, at, marks);
     const ran = await runCaptured(
       [

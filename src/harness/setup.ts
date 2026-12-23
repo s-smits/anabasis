@@ -172,9 +172,9 @@ async function runSetupBuild(
   const genName = `b-${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
   const genDir = join(cacheDir, genName);
   const dirs = solveDirsAt(hostScratch("ana-setup-"));
-  mkdirSync(genDir, { recursive: true, mode: 0o700 });
   let captured = "";
   try {
+    mkdirSync(genDir, { recursive: true, mode: 0o700 });
     const base = await sandboxBase(
       dirs,
       {

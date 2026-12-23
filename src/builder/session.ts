@@ -479,7 +479,7 @@ async function converse(
     if (toldAt === turns.length && name !== "compare") return "";
     toldAt = turns.length;
     return joinSections(
-      usedLine(used(offset + turns.length - 1), limits),
+      usedLine(used(offset + Math.max(0, turns.length - 1)), limits),
       compacted ? await refreshedOpening() : undefined,
     );
   };

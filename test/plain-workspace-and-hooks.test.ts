@@ -17,7 +17,7 @@ import { nextAction } from "../src/campaign/scheduler.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import { type Draft, draftFaults, drafting, isPythonEvaluator } from "../src/examiner/draft.ts";
 import { firstMessage as examinerOpening } from "../src/examiner/prompt.ts";
-import { inExaminerSandbox } from "../src/examiner/shell.ts";
+import { examinerShell, inExaminerSandbox } from "../src/examiner/shell.ts";
 import { writing } from "../src/examiner/write.ts";
 import { readHarnessFiles } from "../src/harness/files.ts";
 import { beforeSubmitHook } from "../src/harness/programs.ts";
@@ -949,6 +949,13 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         { repoRoot: REPO, keep, seedDir: seeds },
         async ({ shell }) => {
           expect(existsSync(join(shell.dirs.home, "seeds", "sample.csv"))).toBe(true);
+          const naming = async () =>
+            (await examinerShell(shell, "")).flatMap(({ name, description }) =>
+              description.includes("seeds/") ? [name] : [],
+            );
+          expect(await naming()).toEqual(["bash"]);
+          rmSync(join(shell.dirs.home, "seeds"), { recursive: true });
+          expect(await naming()).toEqual([]);
         },
       );
       expect(existsSync(join(keep, "seeds"))).toBe(false);

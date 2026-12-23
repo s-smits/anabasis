@@ -37,6 +37,8 @@ import { installedPrograms } from "../harness/programs.ts";
 const FROM_FILE =
   'Any JSON value may be given as { "from_file": "<path>" } relative to your home (e.g. "text": { "from_file": "a.csv" } loads raw UTF-8 text including .json files, "base64": { "from_file": "a.xlsx" } loads raw bytes as base64, other .json files load as JSON, and other files load as UTF-8 text).';
 
+const EXAMINER_LIMITS = { shellDefaultSeconds: 300, shellMaxSeconds: 900 };
+
 export interface ExaminerSandbox extends ExaminerSandboxPolicy {
   readonly keep?: string | undefined;
   readonly seedDir?: string | undefined;
@@ -89,7 +91,7 @@ export async function inExaminerSandbox<T>(
           readAllowRoots: [...(sandbox.readAllowRoots ?? []), ...readonlyLinks.map(([, target]) => target)],
         };
   return inExamSandbox(
-    { dirs, sandbox: policy, who: "an Examiner", limits: { shellDefaultSeconds: 300, shellMaxSeconds: 900 } },
+    { dirs, sandbox: policy, who: "an Examiner", limits: EXAMINER_LIMITS },
     async ({ shell, pinned }) => {
       const { home } = dirs;
       if (keep !== undefined && existsSync(keep)) copyTree(keep, home);

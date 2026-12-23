@@ -810,12 +810,14 @@ async function checkBenchPreview(dir: string) {
   writeFileSync(sitting, "#!/bin/sh\necho Python 3.12\n");
   chmodSync(sitting, 0o755);
   const repo = join(import.meta.dir, "..");
-  const preview = (entry: Partial<typeof STATS> & { minPromo?: number }, ...flags: string[]) =>
-    made.runScriptAsync("tools/runs/cli.ts", ["bench", RUN, ...flags], {
+  const runs = (entry: Partial<typeof STATS> & { minPromo?: number }, ...args: string[]) =>
+    made.runScriptAsync("tools/runs/cli.ts", args, {
       ANA_HOSTS: JSON.stringify([{ name: "bench", ssh: "you@bench", tree: repo, bun: capturedExecPath }]),
       EVAL_RUNNER: JSON.stringify([{ ...STATS, store: dir, sitting, ...entry }]),
       FAKE_EXECUTE: "1",
     });
+  const preview = (entry: Parameters<typeof runs>[0], ...flags: string[]) =>
+    runs(entry, "bench", RUN, ...flags);
   append(log, "campaign.opened", { starter: "s" });
   append(log, "comparison.started", { starter: "s" });
   append(log, "harness.promoted", { harness: DIGEST, from: "s" });
@@ -897,6 +899,13 @@ async function checkBenchPreview(dir: string) {
     mkdirSync(tree);
     writeFileSync(join(tree, "export.json"), JSON.stringify({ harness: DIGEST, mode: "pi" }));
   }
+  expect((await runs({}, "active")).out).toContain("bench statbench (bench): Python 3.12");
+  expect(await runs({}, "pause", RUN, "--after", "reported", "--eval")).toMatchObject({
+    code: 0,
+    out: containing(
+      "nothing is done without --yes\nstats-fresh-opus-builder: aaaaaaaa is read already as pi-q2",
+    ),
+  });
   const base = await preview({});
   expect(base.code).toBe(0);
   expect(base.out).toContain("aaaaaaaa is read already as pi-q2");

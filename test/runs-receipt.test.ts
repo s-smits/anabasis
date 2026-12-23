@@ -4,10 +4,17 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../
 import { gitText } from "../src/meta/git.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
-import { join } from "../src/meta/path.ts";
+import { dirname, join } from "../src/meta/path.ts";
 import { runTextSyncOrThrow, terminateAndReapProcessGroupId } from "../src/meta/subprocess.ts";
 import { append, read, TRACE_KINDS } from "../src/kernel/log.ts";
-import { activePauseSince, launchOf, launchRun, ranWith, writeReceipt } from "../tools/runs/receipt.ts";
+import {
+  activePauseSince,
+  hostPython,
+  launchOf,
+  launchRun,
+  ranWith,
+  writeReceipt,
+} from "../tools/runs/receipt.ts";
 import { localCatalogue } from "../tools/runs/snapshots.ts";
 import { source } from "../tools/runs/view.ts";
 
@@ -111,6 +118,13 @@ describe("run provenance selectors", () => {
 });
 
 describe("a launched run", () => {
+  it("records the Python its checks would find, and none where a folder holds none", () => {
+    const python = Bun.which("python3") ?? "/usr/bin/python3";
+    const [, version] = /Python (\S+)/u.exec(runTextSyncOrThrow([python, "--version"])) ?? [];
+    expect(hostPython([root, dirname(python)])?.version).toBe(version ?? "");
+    expect(hostPython([root])).toBeNull();
+  });
+
   it("runs in a process group of its own, its output named for the log's next run", async () => {
     campaign("launched", ["c1"]);
     const log = join(repo, "data", "runs", "here", "launched", "log.jsonl");

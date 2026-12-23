@@ -135,9 +135,12 @@ describe("the Examiner command", () => {
     append(log, "task.proposed", { version });
     append(log, "task.gate", { version, gate: 1, outcome: "passed" });
     expect(taskSets(read(log)).held).toEqual([version]);
-    for (const message of [`Look at ${taskId} closely.`, `A tip: ${criterion}`]) {
+    const words = criterion.split(" ");
+    const quotes = [words.slice(0, 6), words.slice(-6)].map((six) => six.join(" "));
+    for (const message of [`Look at ${taskId} closely.`, `A tip: ${criterion}`, ...quotes]) {
       await expect(invoke(send, "m-2", { message })).rejects.toThrow("names unreleased held-out");
     }
+    expect(await invoke(send, "m-3", { message: words.slice(-5).join(" ") })).toBeDefined();
   });
 
   it("preserves checker extension schemas on preview callbacks for unattended campaigns and omits them on attended ones", async () => {

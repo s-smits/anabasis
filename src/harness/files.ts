@@ -253,7 +253,6 @@ export function readHarnessFiles(
   const size = existsSync(stateDir) ? { guide: nonblankLines(rawGuide), files: paths.length, lines } : null;
   const examKeys = [...new Set(answerKeys)];
   const specificKeys = examKeys.filter((k) => !GENERIC_KEY_RE.test(k));
-  const minKeys = specificKeys.length === 0 ? 0 : examKeys.length >= 2 ? 2 : 1;
   let [hostPaths, hostShebangs, plainBins] = [0, 0, 0];
   const [campaignRefFiles, coupledBins, unvendoredFetchers]: [string[], string[], string[]] = [[], [], []];
   for (const { path, text, executable } of written) {
@@ -271,9 +270,10 @@ export function readHarnessFiles(
     ) {
       unvendoredFetchers.push(path);
     }
-    if (minKeys > 0 && codeFile && JSON_CLI_RE.test(text)) {
+    if (codeFile && JSON_CLI_RE.test(text)) {
       const matched = examKeys.filter((k) => hasWholeToken(text, k));
-      if (matched.length >= minKeys && matched.some((k) => !GENERIC_KEY_RE.test(k))) coupledBins.push(path);
+      if (matched.length >= Math.min(2, examKeys.length) && matched.some((k) => specificKeys.includes(k)))
+        coupledBins.push(path);
     }
   }
   const kept = portableGuide(rawGuide);
@@ -329,39 +329,27 @@ function stringsIn(value: JsonValue | undefined): string[] {
 }
 
 const wordsOf = (text: string): string[] => text.replaceAll(URL_RE, " ").toLowerCase().match(WORD_RE) ?? [];
-const eachSpan = (words: readonly string[], visit: (start: string, span: string) => void): void => {
-  for (let i = 0; i + QUOTE_WORDS <= words.length; i += 1) {
-    visit(words[i] ?? "", words.slice(i, i + QUOTE_WORDS).join(" "));
-  }
-};
+const spansIn = (words: readonly string[]): string[] =>
+  words.slice(QUOTE_WORDS - 1).map((_, at) => words.slice(at, at + QUOTE_WORDS).join(" "));
 
-function matchPhrases(
-  whole: string,
-  spans: ReadonlyMap<string, ReadonlySet<string>>,
-  starts: ReadonlySet<string>,
-) {
-  if (spans.size === 0) return [];
-  const words = [...whole.matchAll(WORD_RE)].map((m) => ({ word: m[0].toLowerCase(), at: m.index }));
-  const plain = words.map(({ word }) => word);
-  const [hits, tasks]: [Omit<TaskLeakHit, "path">[], Set<string>] = [[], new Set()];
-  let from = -1;
-  for (let at = 0; at <= plain.length; at += 1) {
-    const holders =
-      at + QUOTE_WORDS <= plain.length && starts.has(plain[at] ?? "")
-        ? spans.get(plain.slice(at, at + QUOTE_WORDS).join(" "))
-        : undefined;
-    if (holders !== undefined) {
-      from = from === -1 ? at : from;
-      for (const t of holders) tasks.add(t);
-    } else if (from !== -1) {
+function matchPhrases(whole: string, phrases: ReadonlyMap<string, ReadonlySet<string>>) {
+  const words = [...whole.matchAll(WORD_RE)];
+  const plain = words.map(([word]) => word.toLowerCase());
+  const hits: Omit<TaskLeakHit, "path">[] = [];
+  let run: { readonly from: number; readonly tasks: Set<string> } | null = null;
+  for (const [at, span] of [...spansIn(plain), ""].entries()) {
+    const holders = [...(phrases.get(span) ?? [])];
+    if (holders.length > 0) {
+      run ??= { from: at, tasks: new Set() };
+      for (const task of holders) run.tasks.add(task);
+    } else if (run !== null) {
       hits.push({
-        line: whole.slice(0, words[from]?.at ?? 0).split("\n").length,
+        line: whole.slice(0, words[run.from]?.index).split("\n").length,
         kind: "phrase",
-        text: plain.slice(from, at - 1 + QUOTE_WORDS).join(" "),
-        tasks: [...tasks],
+        text: plain.slice(run.from, at - 1 + QUOTE_WORDS).join(" "),
+        tasks: [...run.tasks],
       });
-      tasks.clear();
-      from = -1;
+      run = null;
     }
   }
   return hits;
@@ -372,59 +360,44 @@ export function scanTaskLeaks(
   tasks: readonly TaskLeakTarget[],
   dropCommon = true,
 ) {
-  const [wantedWords, wantedSpans, spanStarts] = [new Set<string>(), new Set<string>(), new Set<string>()];
+  const [words, phrases, families, taskIds, versions] = [
+    new Set<string>(),
+    new Map<string, Set<string>>(),
+    new Map<string, Set<string>>(),
+    new Map<string, Set<string>>(),
+    new Map<string, string>(),
+  ];
   for (const whole of new Set(harnesses.flatMap(({ entries }) => entries.map(([, body]) => body)))) {
     for (const w of whole.match(TOKEN_RE) ?? [])
-      if (w.length >= LEAK_MIN_TOKEN && LEAK_IDENTIFIER.test(w)) wantedWords.add(w);
-    eachSpan(wordsOf(whole), (start, span) => {
-      spanStarts.add(start);
-      wantedSpans.add(span);
-    });
+      if (w.length >= LEAK_MIN_TOKEN && LEAK_IDENTIFIER.test(w)) words.add(w);
+    for (const span of spansIn(wordsOf(whole))) phrases.set(span, new Set());
   }
-  const [publics, families, taskIds, phraseSpans] = [
-    new Map<string, Set<string>>(),
-    new Map<string, Set<string>>(),
-    new Map<string, Set<string>>(),
-    new Map<string, Set<string>>(),
-  ];
-  const [versions, scanWords, taskNames] = [
-    new Map<string, string>(),
-    new Set(wantedWords),
-    new Set<string>(),
-  ];
-  for (const { taskId, family } of tasks) {
-    if (taskId !== null) scanWords.add(taskId);
-    if (family !== null) scanWords.add(family);
-  }
-  const hasKept = wantedWords.size > 0 || wantedSpans.size > 0;
-  for (const { version, taskId, family, publicInput } of tasks) {
+  for (const { version, taskId, family } of tasks) {
     const name = taskId ?? version.slice(0, LEAK_PREFIX_CHARS);
     versions.set(version, name);
     if (taskId !== null) addToSet(taskIds, taskId, name);
     if (family !== null) addToSet(families, family, name);
-    if (!hasKept) continue;
-    taskNames.add(name);
+  }
+  const publics = new Map(
+    [...words, ...taskIds.keys(), ...families.keys()].map((word) => [word, new Set<string>()]),
+  );
+  for (const { version, publicInput } of tasks) {
+    const name = versions.get(version) ?? "";
     for (const text of stringsIn(publicInput)) {
-      for (const w of text.match(TOKEN_RE) ?? []) if (scanWords.has(w)) addToSet(publics, w, name);
-      if (wantedSpans.size > 0) {
-        eachSpan(wordsOf(text), (start, span) => {
-          if (spanStarts.has(start) && wantedSpans.has(span)) addToSet(phraseSpans, span, name);
-        });
-      }
+      for (const w of text.match(TOKEN_RE) ?? []) publics.get(w)?.add(name);
+      for (const span of spansIn(wordsOf(text))) phrases.get(span)?.add(name);
     }
   }
-  if (dropCommon && taskNames.size >= 2) {
-    for (const [span, holders] of phraseSpans) if (holders.size === taskNames.size) phraseSpans.delete(span);
+  const names = new Set(versions.values());
+  if (dropCommon && names.size >= 2) {
+    for (const holders of phrases.values()) if (holders.size === names.size) holders.clear();
   }
   const tokens = new Map<string, readonly string[]>(
-    [...publics].flatMap(([word, holders]) =>
-      !taskIds.has(word) &&
-      wantedWords.has(word) &&
-      holders.size <= RARE_TASKS &&
-      (tasks.length < 2 || holders.size < tasks.length)
-        ? [[word, [...holders]]]
-        : [],
-    ),
+    [...words.difference(taskIds)].flatMap((word) => {
+      const holders = [...(publics.get(word) ?? [])];
+      const rare = holders.length <= RARE_TASKS && (tasks.length < 2 || holders.length < tasks.length);
+      return holders.length > 0 && rare ? [[word, holders]] : [];
+    }),
   );
   const esc = (s: string) => s.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
   const bounded = (body: string) => new RegExp(`(?<![\\p{L}\\p{N}_-])${body}(?![\\p{L}\\p{N}_-])`, "iu");
@@ -433,10 +406,7 @@ export function scanTaskLeaks(
     tasks: [...holders],
     rule: bounded(esc(family)),
   }));
-  const familyAny =
-    familyRules.length === 0 ? null : bounded(`(?:${familyRules.map((f) => esc(f.family)).join("|")})`);
   const idEntries = [...taskIds].map(([id, holders]) => [id, [...holders]] as const);
-  const phraseStarts = new Set([...phraseSpans.keys()].map((s) => s.split(" ", 1)[0] ?? ""));
   const scanOne = (whole: string): Omit<TaskLeakHit, "path">[] => [
     ...whole.split("\n").flatMap((text, at): Omit<TaskLeakHit, "path">[] => {
       const line = at + 1;
@@ -448,15 +418,13 @@ export function scanTaskLeaks(
           const holders = tokens.get(word);
           return holders === undefined ? [] : [{ line, kind: "public" as const, text: word, tasks: holders }];
         }),
-        ...(familyAny?.test(text) === true
-          ? familyRules.flatMap((f) =>
-              f.rule.test(text) ? [{ line, kind: "family" as const, text: f.family, tasks: f.tasks }] : [],
-            )
-          : []),
+        ...familyRules.flatMap((f) =>
+          f.rule.test(text) ? [{ line, kind: "family" as const, text: f.family, tasks: f.tasks }] : [],
+        ),
       ];
       return hits;
     }),
-    ...matchPhrases(whole, phraseSpans, phraseStarts),
+    ...matchPhrases(whole, phrases),
   ];
   const byContent = new Map<string, Omit<TaskLeakHit, "path">[]>();
   const scanned = harnesses.map(({ digest, entries }) => ({
@@ -474,8 +442,7 @@ export function namedTaskIds(
   written: readonly { readonly path: string; readonly text: string }[],
   tasks: readonly { readonly task: { readonly taskId: string } }[],
 ): string[] {
-  const ids = tasks.map(({ task: { taskId } }) => taskId).filter((id) => id !== "");
-  if (ids.length === 0) return [];
+  const ids = tasks.map(({ task: { taskId } }) => taskId);
   return written.flatMap(({ path, text: content }) => {
     const hits = ids.filter((id) => hasWholeToken(content, id)).toSorted();
     return hits.length === 0 ? [] : [`${path} names ${hits.join(", ")}`];
@@ -488,18 +455,17 @@ export function practiceLeakNotes(
     readonly task: { readonly taskId: string; readonly family: string; readonly publicInput: JsonValue };
   }[],
 ): string[] {
-  if (tasks.length < 2 || written.length === 0) return [];
+  if (tasks.length < 2) return [];
   const entries = written.map(({ path, text: body }) => [path, body] as const);
-  const targets = tasks.map(({ task }, index) => ({
-    version: task.taskId || `p-${String(index)}`,
-    taskId: task.taskId || null,
-    family: task.family || null,
-    publicInput: task.publicInput,
+  const targets = tasks.map(({ task: { taskId, publicInput } }) => ({
+    version: taskId,
+    taskId,
+    family: null,
+    publicInput,
   }));
   const hits = (scanTaskLeaks([{ digest: "current", entries }], targets).scanned[0]?.hits ?? []).filter(
     ({ kind, tasks: matched }) =>
-      kind === "phrase" ||
-      (kind === "public" && matched.length < tasks.length && (tasks.length > 4 || matched.length === 1)),
+      kind === "phrase" || (kind === "public" && (tasks.length > 4 || matched.length === 1)),
   );
   if (hits.length === 0) return [];
   const places = hits.map(

@@ -363,19 +363,10 @@ export const barsIn = once((log): ComparisonBar[] => {
   });
 });
 
-const SHOWN_ENDINGS: readonly ShownEnding[] = [
-  "budget",
-  "stop",
-  "exam",
-  "no-room",
-  "operator",
-  "control",
-  "finished",
-  "environment",
-  "revise",
-];
-const PUBLIC_ENDINGS: ReadonlySet<string> = new Set(SHOWN_ENDINGS.slice(0, -2));
-const WITHHELD_ENV = "withheld in the default tier: it quotes the error that ended a session";
+const OPEN_ENDINGS = ["budget", "stop", "no-room", "operator", "control", "finished"] as const;
+const SHOWN_ENDINGS: readonly ShownEnding[] = [...OPEN_ENDINGS, "exam", "environment", "revise"];
+export const PUBLIC_ENDINGS: ReadonlySet<string> = new Set(OPEN_ENDINGS);
+const WITHHELD_WHY = "withheld in the default tier: it may name a check or quote an error of the exam side";
 
 const showsEndingWhy = (ending: ShownEnding, tier: Tier): boolean =>
   examTier(tier) || PUBLIC_ENDINGS.has(ending);
@@ -627,10 +618,12 @@ export function campaignReading(
   const warnings: Issue[] = [next.issue, setting.issue].flatMap((message): Issue[] =>
     message === null ? [] : [{ level: "warning", source, message }],
   );
-  const shown =
-    next.value?.move === "end" && !showsEndingWhy(next.value.ending, tier)
-      ? { ...next.value, why: WITHHELD_ENV }
-      : next.value;
+  const decided = next.value;
+  const open =
+    decided?.move === "end"
+      ? showsEndingWhy(decided.ending, tier)
+      : decided?.move !== "accept" || examTier(tier);
+  const shown = decided === null || open ? decided : { ...decided, why: WITHHELD_WHY };
   return {
     tier,
     issues: [...issues, ...warnings],

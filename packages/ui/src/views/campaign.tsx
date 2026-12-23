@@ -420,7 +420,9 @@ function Readouts({ reading }: { reading: CampaignReading }) {
         <MetricCard
           label="Ending"
           value={ended.ending}
-          detail={ended.why ?? "its reason is the error that ended it, which the default tier leaves out"}
+          detail={
+            ended.why ?? "its reason may name a check or quote an error, which the default tier leaves out"
+          }
           tone="warn"
         />
       )}

@@ -552,14 +552,13 @@ export function practiceDue(
     sets.released.length === 0 && promotedAt === -1 && frontier.length < reserve
       ? 1
       : Math.max(0, frontier.length - reserve - nonFrontier);
-  const last =
-    eventsOf(events, [PROMOTED, "task.state"], since).findLast(
-      ({ event: { kind, data } }) => kind === PROMOTED || data.state === "released",
-    )?.index ?? 0;
+  const last = eventsOf(events, [PROMOTED, "task.state"], since).findLast(
+    ({ event: { kind, data } }) => kind === PROMOTED || data.state === "released",
+  )?.index;
   const written = gatedSince(events, last).filter(
     (v) => sets.states.get(v) === "held" || sets.states.get(v) === "released",
   ).length;
-  const baseline = promotedAt >= last ? 0 : 1;
+  const baseline = last !== undefined && promotedAt >= last ? 0 : 1;
   const owed = Math.min(
     Math.max(0, practice - count),
     allowance,

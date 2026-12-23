@@ -383,7 +383,7 @@ export function crashedRun(events: readonly LogEvent[]) {
     const { session, error } = event.data;
     if (!isString(error) && !crashed.has(session)) working.set(session, index);
   }
-  const back = Math.max(-1, ...working.values());
+  const back = Math.max(...working.values());
   const sessions = finished
     .flatMap(({ index, event }) => (index > back && event.data.ended !== "stopped" ? [event] : []))
     .toReversed();
@@ -444,11 +444,10 @@ export function campaignState(events: readonly LogEvent[], plan: Plan) {
 }
 
 export function decidedLine(decided: ScheduledAction): string {
-  const named = (harness: string) => (harness === "starter" ? "the Starter Pack" : short(harness));
   const what =
     MOVE_SAY[decided.move] ??
     (decided.move === "compare"
-      ? `compare ${named(decided.fresh)} against ${named(decided.reference)}`
+      ? `compare ${short(decided.fresh)} against ${short(decided.reference)}`
       : decided.move === "promote"
         ? `promote harness ${short(decided.harness)}`
         : `campaign ends (${decided.move === "end" ? decided.ending : ""})`);
@@ -481,9 +480,5 @@ export const calledBy =
   (names: ReadonlyMap<string, string>): Called =>
   (harness) => {
     const letter = names.get(harness);
-    return letter !== undefined
-      ? `${letter} (${short(harness)})`
-      : DIGEST.test(harness)
-        ? short(harness)
-        : harness;
+    return letter === undefined ? short(harness) : `${letter} (${short(harness)})`;
   };

@@ -970,96 +970,78 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     expect(cli("ana-tool --help").programs).toEqual([]);
   });
 
-  it("handles quoted paths with spaces, help-flag-only, interpreter provenance, command -v, compound commands, and long non-matching head tokens in callPrograms without backtracking", () => {
+  it("names the programs of a shell command, and which only showed help, were interpreted or did not ship", () => {
     const start = performance.now();
-    for (const command of [
-      '"/Users/someone/Library/Application Support/tool" --version',
-      `${"results_by_configuration_name".repeat(4)}[0]=x`,
-    ]) {
-      expect(callPrograms({ tool: "bash", args: { command } })).toEqual({
-        programs: [],
-        helpOnly: [],
-        interpreted: [],
-        unshipped: [],
-        compound: false,
-        unattributed: 1,
-      });
+    const none = { helpOnly: [], interpreted: [], unshipped: [], compound: false, unattributed: 0 };
+    const compound = true;
+    for (const [command, programs, more = {}] of [
+      ['"/Users/someone/Library/Application Support/tool" --version', [], { unattributed: 1 }],
+      [`${"results_by_configuration_name".repeat(4)}[0]=x`, [], { unattributed: 1 }],
+      ["'' boot", [], { unattributed: 1 }],
+      ['"" boot', [], { unattributed: 1 }],
+      ['"boot" x', [], { unattributed: 1 }],
+      ["7 x", [], { unattributed: 1 }],
+      ["7z x", ["7z"]],
+      ["boot;", ["boot"]],
+      ["boot 'a b", ["boot"]],
+      ["boot 'a;b' '' && check", ["boot", "check"], { compound }],
+      ["b\\oot \\; x", ["boot"]],
+      ["boot $HOME/x", ["boot"]],
+      ["boot $(check x)", ["boot", "check"], { compound }],
+      ["$(check x)", ["check"]],
+      ["boot &>log", ["boot"]],
+      ["boot >&2 x", ["boot"]],
+      ["boot 2>&1 | check", ["boot", "check"], { compound }],
+      ["> log boot --help", ["boot"], { helpOnly: ["boot"] }],
+      ["2>log boot", ["boot"]],
+      ["> '>' boot", ["boot"]],
+      ["A=1 boot", ["boot"]],
+      ["if boot; then check; fi", ["boot", "check"], { compound }],
+      ["env", []],
+      ["cd /missing && boot run", ["boot"], { compound }],
+      ["command -v boot", []],
+      ["command -p boot", ["boot"]],
+      ["nice -v boot", ["boot"]],
+      ["nice -k boot", ["boot"]],
+      ["time 7z x", ["7z"]],
+      ["timeout -v 30 boot", ["boot"]],
+      ["timeout -k 5 30 boot", ["boot"]],
+      ['timeout -s TERM 30 "${HOME}/.toolchain/bin/boot" data.csv', ["boot"]],
+      ["boot --help -- x", ["boot"], { helpOnly: ["boot"] }],
+      ["boot --help && boot run data.csv && boot -- --help", ["boot", "boot", "boot"], { compound }],
+      ["/usr/bin/boot x", ["boot"]],
+      ["./boot x", ["boot"], { interpreted: ["./boot"], unshipped: ["boot"] }],
+      ["tools/boot x", ["boot"], { interpreted: ["tools/boot"], unshipped: ["boot"] }],
+      [".toolchain/bin/boot x", ["boot"]],
+      ["python3 -m", ["python3"], { interpreted: ["python3"] }],
+      ["python3 --help", ["python3"], { helpOnly: ["python3"] }],
+      ["python3 -c 'print(1)'", ["python3"], { interpreted: ["python3"] }],
+      ["node -e 'x()'", ["node"], { interpreted: ["node"] }],
+      ["python3 -m foo a b", ["foo"], { interpreted: ["python3"], unshipped: ["foo"] }],
+      ["python3 -m foo --help a b", ["foo"], { helpOnly: ["foo"], unshipped: ["foo"] }],
+      ["python3 -- a.py", ["a.py"], { interpreted: ["a.py"], unshipped: ["a.py"] }],
+      ["bun run a.ts --help", ["a.ts"], { helpOnly: ["a.ts"], unshipped: ["a.ts"] }],
+      ["bun --help a.ts", ["a.ts"], { interpreted: ["a.ts"], unshipped: ["a.ts"] }],
+      ["python3 .toolchain/bin/foo.py -c x", ["foo.py"], { interpreted: [".toolchain/bin/foo.py"] }],
+      ["bash .toolchain/bin/check", ["check"], { interpreted: [".toolchain/bin/check"] }],
+      ["sh -e ./run.sh", ["run.sh"], { interpreted: ["./run.sh"], unshipped: ["run.sh"] }],
+      ["bash run.sh 'boot x'", ["run.sh"], { interpreted: ["run.sh"], unshipped: ["run.sh"] }],
+      ["bash 'my dir/run.sh'", ["bash"], { interpreted: ["my dir/run.sh"], unshipped: ["bash"] }],
+      ["bash 1", ["bash"], { interpreted: ["1"], unshipped: ["bash"] }],
+      ["bash -c boot", ["boot"]],
+      ["bash -c 'boot && check'", ["boot", "check"], { compound }],
+      ["bash -c '\"my tool\" x'", [], { compound }],
+      ['sh -c "b\\oot \\"a;b\\""', ["boot"]],
+      [
+        "one --help && sh -c 'two -h' && command -v x",
+        ["one", "two"],
+        { helpOnly: ["one", "two"], compound },
+      ],
+    ] as const) {
+      const found = callPrograms({ tool: "bash", args: { command } });
+      expect([command, found]).toEqual([command, { ...none, programs, ...more }]);
     }
-    expect(
-      callPrograms({
-        tool: "bash",
-        args: { command: 'timeout -s TERM 30 "${HOME}/.toolchain/bin/boot" data.csv' },
-      }),
-    ).toEqual({
-      programs: ["boot"],
-      helpOnly: [],
-      interpreted: [],
-      unshipped: [],
-      compound: false,
-      unattributed: 0,
-    });
-    expect(
-      callPrograms({
-        tool: "bash",
-        args: { command: "extra-est --help && sh -c 'other-est -h' && command -v ignored-bin" },
-      }),
-    ).toEqual({
-      programs: ["extra-est", "other-est"],
-      helpOnly: ["extra-est", "other-est"],
-      interpreted: [],
-      unshipped: [],
-      compound: true,
-      unattributed: 0,
-    });
-    expect(
-      callPrograms({ tool: "bash", args: { command: "boot --help && boot run data.csv && boot -- --help" } }),
-    ).toEqual({
-      programs: ["boot", "boot", "boot"],
-      helpOnly: [],
-      interpreted: [],
-      unshipped: [],
-      compound: true,
-      unattributed: 0,
-    });
-    expect(
-      callPrograms({
-        tool: "bash",
-        args: {
-          command: "python3 .toolchain/bin/foo.py -c config.json && python3 .toolchain/bin/foo.py -m fast",
-        },
-      }),
-    ).toEqual({
-      programs: ["foo.py", "foo.py"],
-      helpOnly: [],
-      interpreted: [".toolchain/bin/foo.py"],
-      unshipped: [],
-      compound: true,
-      unattributed: 0,
-    });
-    expect(
-      callPrograms({
-        tool: "bash",
-        args: {
-          command:
-            "python3 scratch.py && python3 --help && python3 -m foo && sh -e ./run.sh && bash .toolchain/bin/check",
-        },
-      }),
-    ).toEqual({
-      programs: ["scratch.py", "python3", "foo", "run.sh", "check"],
-      helpOnly: ["python3"],
-      interpreted: ["scratch.py", "python3", "./run.sh", ".toolchain/bin/check"],
-      unshipped: ["scratch.py", "foo", "run.sh"],
-      compound: true,
-      unattributed: 0,
-    });
-    expect(callPrograms({ tool: "bash", args: { command: "cd /missing && boot run" } })).toEqual({
-      programs: ["boot"],
-      helpOnly: [],
-      interpreted: [],
-      unshipped: [],
-      compound: true,
-      unattributed: 0,
-    });
+    expect(callPrograms({ tool: "bash", args: {} })).toEqual({ ...none, programs: [], unattributed: 1 });
     expect(
       summarizeSolvePrograms(
         [

@@ -83,9 +83,8 @@ async function runFileOp(env, { op, args, content, max }) {
     await probe.value.close(ctx);
     return env.readTextLines(...args, ctx);
   }
-  if (op === "createTempDir") return env.createTempDir(args[0] ?? undefined, ctx);
   if (op === "writeFile" || op === "appendFile") return env[op](args[0], Buffer.from(content ?? "", "base64"), ctx);
-  return env[op](...args, ctx);
+  return env[op](...args.map((arg) => arg ?? undefined), ctx);
 }
 if (process.argv[2] === "--exec") {
   const { args, cwd, envScript } = JSON.parse(readFileSync("request", "utf8"));
@@ -455,8 +454,7 @@ class SandboxedEnv implements ExecutionEnv {
 
   openTextLineReader: ExecutionEnv["openTextLineReader"] = () =>
     unsupported("The command sandbox has no streaming text line reader");
-  readTextLines: ExecutionEnv["readTextLines"] = (p, opts, ctx) =>
-    this.file("readTextLines", p, [opts ?? {}], ctx);
+  readTextLines: ExecutionEnv["readTextLines"] = (p, opts, ctx) => this.file("readTextLines", p, [opts], ctx);
   writeFile: ExecutionEnv["writeFile"] = (p, data, ctx) => this.file("writeFile", p, [], ctx, data);
   appendFile: ExecutionEnv["appendFile"] = (p, data, ctx) => this.file("appendFile", p, [], ctx, data);
   truncateFile: ExecutionEnv["truncateFile"] = (p, size, ctx) => this.file("truncateFile", p, [size], ctx);
@@ -470,7 +468,7 @@ class SandboxedEnv implements ExecutionEnv {
     const listed = await this.listDir(path, context);
     if (!listed.ok) return listed;
     const names = listed.value.map((entry) => entry.name);
-    let [index, closed] = [0, false];
+    let closed = false;
     return {
       ok: true,
       value: {
@@ -479,16 +477,11 @@ class SandboxedEnv implements ExecutionEnv {
           if (refused !== undefined) return refused;
           if (closed || !Number.isSafeInteger(maxEntries) || maxEntries <= 0)
             return { ok: false, error: new FileError("invalid", "Closed reader or invalid page size", path) };
-          if (index >= names.length) return { ok: true, value: { entries: [], done: true } };
           const now = await this.listDir(path, ctx);
           if (!now.ok) return now;
-          const present = new Map(now.value.map((entry) => [entry.name, entry]));
-          const entries: FileInfo[] = [];
-          for (; index < names.length && entries.length < maxEntries; index += 1) {
-            const entry = present.get(names[index] ?? "");
-            if (entry !== undefined) entries.push(entry);
-          }
-          return { ok: true, value: { entries, done: index >= names.length } };
+          const page = new Set(names.splice(0, maxEntries));
+          const entries = now.value.filter(({ name }) => page.has(name));
+          return { ok: true, value: { entries, done: names.length === 0 } };
         },
         close: async () => {
           closed = true;
@@ -499,16 +492,14 @@ class SandboxedEnv implements ExecutionEnv {
   watch: ExecutionEnv["watch"] = () => unsupported("The command sandbox has no persistent watcher");
   canonicalPath: ExecutionEnv["canonicalPath"] = (p, ctx) => this.file("canonicalPath", p, [], ctx);
   exists: ExecutionEnv["exists"] = (p, ctx) => this.file("exists", p, [], ctx);
-  createDir: ExecutionEnv["createDir"] = (p, opts, ctx) => this.file("createDir", p, [opts ?? {}], ctx);
-  remove: ExecutionEnv["remove"] = (p, opts, ctx) => this.file("remove", p, [opts ?? {}], ctx);
+  createDir: ExecutionEnv["createDir"] = (p, opts, ctx) => this.file("createDir", p, [opts], ctx);
+  remove: ExecutionEnv["remove"] = (p, opts, ctx) => this.file("remove", p, [opts], ctx);
   private async temp(op: string, args: unknown[], context: Context): Promise<Result<string, FileError>> {
     const result = await this.callFile<string>(op, args, context);
     return result.ok ? result : { ok: false, error: fileError(result.error) };
   }
-  createTempDir: ExecutionEnv["createTempDir"] = (prefix, ctx) =>
-    this.temp("createTempDir", [prefix ?? null], ctx);
-  createTempFile: ExecutionEnv["createTempFile"] = (opts, ctx) =>
-    this.temp("createTempFile", [opts ?? {}], ctx);
+  createTempDir: ExecutionEnv["createTempDir"] = (prefix, ctx) => this.temp("createTempDir", [prefix], ctx);
+  createTempFile: ExecutionEnv["createTempFile"] = (opts, ctx) => this.temp("createTempFile", [opts], ctx);
 
   async exec(
     command: string | readonly string[],

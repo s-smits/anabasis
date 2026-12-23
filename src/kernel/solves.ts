@@ -241,7 +241,7 @@ export function calibrationsOf(events: readonly LogEvent[]): Ran[] {
   return ranUnder(events, solvesIn(events)).filter(({ under }) => under.side === "calibrate");
 }
 
-export function practiceRan(events: readonly LogEvent[], upTo = events.length): Ran[] {
+export function practiceRan(events: readonly LogEvent[], upTo?: number): Ran[] {
   const uncompared = countedSolves(events, upTo).filter(({ start }) => start.comparison === undefined);
   return ranUnder(events, uncompared, upTo).filter(({ under }) => under.side === "test");
 }

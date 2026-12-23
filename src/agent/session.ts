@@ -324,11 +324,12 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
     while (!shutdown.aborted && spec.over?.() !== true) {
       const input = await conversation.submit(request, BACKGROUND_CONTEXT);
       await Promise.race([conversation.waitForIdle(BACKGROUND_CONTEXT), halt.promise]);
+      if (frame.thrown !== null) break;
       const status = await input.status(BACKGROUND_CONTEXT);
       const last = frame.failed ?? spec.turns.at(-1);
       const waiting =
         status.status === "queued" || (status.status === "unanswered" && request.requestId === "opening");
-      if (waiting && last === undefined && frame.thrown === null) {
+      if (waiting && last === undefined) {
         request = { type: "continue" };
         continue;
       }

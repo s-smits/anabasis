@@ -228,16 +228,20 @@ describe("the mutation oracle", () => {
     const [before, rows] = [caught(), rowsOf(out).length];
     readWith("test/weak.test.ts");
     expect([caught(), rowsOf(out).length - rows]).toEqual([before, 1]);
-    const quickly = (ms: Readonly<Record<string, number>>) => {
+    const quickly = (ms: Readonly<Record<string, number>>, seen = "") => {
       const files = Object.fromEntries(Object.entries(ms).map(([name, at]) => [`test/${name}.test.ts`, at]));
       writeFileSync(join(tree, "test/.test-timings.json"), JSON.stringify({ version: 1, files }));
-      rmSync(out);
+      writeFileSync(out, seen);
       readWith("quick");
       return rowsOf(out).map(({ killed }) =>
         Object.entries(killed).flatMap(([name, said]) => (said === null ? [] : [name])),
       );
     };
-    expect(new Set(quickly({ weak: 6000, strong: 7000 }).flat())).toEqual(new Set(["weak"]));
+    const slow = { weak: 6000, strong: 7000 };
+    expect(new Set(quickly(slow).flat())).toEqual(new Set(["weak"]));
+    const earlier = { id: "src/a.ts:0:gone", file: "src/a.ts", line: 1, label: "gone", fn: "cap" };
+    const once = `${JSON.stringify({ ...earlier, killed: { strong: true } })}\n`;
+    expect(new Set(quickly(slow, once).slice(1).flat())).toEqual(new Set(["strong"]));
     for (const name of ["a", ...Array.from({ length: 9 }, (_, nth) => `more-${String(nth)}`)])
       testOf(name, "cap(1)");
     const tried = quickly({ weak: 5001, strong: 5000, a: 5001 });

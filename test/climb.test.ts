@@ -440,10 +440,12 @@ describe("the starter comparison in an epoch's row", () => {
     const points = { validity: 4 };
     const steps = [
       { reading: "step", fresh: "h2", points },
-      { reading: "step", fresh: "S", points },
+      { reading: "step", fresh: "S", points, valid: { old: [1, 2, 6] } },
+      { reading: "step", fresh: "h3", points: { validity: 0 }, valid: { old: [0, 0, 4] } },
+      { reading: "no-step", fresh: "h4", points, valid: null },
     ];
-    expect(validityOf(steps, [opened])).toMatchObject({ stepped: 1, onValidity: 1 });
-    expect(validityOf(steps, [promoted])).toMatchObject({ stepped: 2, onValidity: 2 });
+    expect(validityOf(steps, [opened])).toEqual({ scored: 13, room: 3, stepped: 2, onValidity: 1 });
+    expect(validityOf(steps, [promoted])).toMatchObject({ stepped: 3, onValidity: 2 });
   });
 
   it("shows awaiting Starter Pack check before a check reports, and omits it in epoch 1", () => {

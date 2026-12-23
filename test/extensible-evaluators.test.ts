@@ -409,6 +409,18 @@ it("unifies admission authority across admittedExtensions and reopen, rejecting 
   const frozenAt = history.findLastIndex((e) => e.kind === "contract.frozen");
   const frozen = route.checker;
   expect(admittedExtensions(history, frozen, frozenAt).fault).toBeNull();
+  for (const [patch, approved] of [
+    [{ probeRows: [null] }, true],
+    [{ probeRows: [] }, false],
+    [{ probeRows: null }, false],
+    [{ error: "The audit broke off." }, false],
+    [{ verdict: "defects" }, false],
+  ] as const) {
+    const audited = history.map((e) =>
+      e.kind === "referee.draft" ? { ...e, data: { ...e.data, ...patch } } : e,
+    );
+    expect([patch, admittedExtensions(audited, frozen, frozenAt).fault === null]).toEqual([patch, approved]);
+  }
   expect(
     admittedExtensions(
       history.filter((e) => e.kind !== "referee.draft"),
@@ -617,6 +629,13 @@ it("validates add payloads before paying for admitChecker and rejects opening-ch
   const openTask = { family: "totals", public_input: { method: "sum", values: [4, 5] }, hidden: null };
   expect(await ask({ ...openTask, answer: { answer: "9" } }, "try_answer")).toContain("passed");
   await expect(ask({ add: [openTask], checker: extension })).rejects.toThrow("inline witness");
+  await ask({ add: [{ ...openTask, answer: { answer: "9" } }] });
+  await ask({ practice: [present(proposalsOf(read(log))[0]?.taskId)] });
+  for (const [task, why] of [
+    [{ ...openTask, family: "other", answer: { answer: "9" } }, "released for practice"],
+    [proposed(20, "Totals"), "family"],
+  ] as const)
+    await expect(ask({ add: [task], checker: extension })).rejects.toThrow(why);
   const dup = proposed(18);
   await expect(ask({ add: [dup, dup], checker: extension })).rejects.toThrow("not taken again");
   expect(audited).toBe(0);

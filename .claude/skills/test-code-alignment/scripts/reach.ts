@@ -4,41 +4,34 @@ import {
   containsPath,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   posixContainsPath,
   readdirSync,
   readFileSync,
   realpathSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
-import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
+import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
-import { availableParallelism, tmpdir } from "#src/meta/os.ts";
 import { errorMessage } from "#src/meta/process.ts";
 import { dirname, join, relative, resolve } from "#src/meta/path.ts";
-import { pooled, runCaptured } from "#src/meta/subprocess.ts";
 import { compareCodeUnits } from "#src/meta/digest.ts";
 import { byFrequency } from "#src/meta/text.ts";
 import { treeFindings } from "#tools/oxlint/tree-findings.ts";
 import { isTestPath } from "#tools/oxlint/tree-ast.ts";
 import { within } from "#tools/runtime/gate.ts";
-import { TEST_COMMAND } from "#tools/runtime/test-suite.ts";
+import { type EnteredFiles, joinEntered, runMarked, testsOf } from "./entered.ts";
 import { orphanBlocks } from "./reverse.ts";
 import {
   changedLines,
-  cleanLocalTestEnv,
-  type FileCoverage,
   functionsOf,
   indexSuites,
   type NamedFunction,
-  parseLcov,
   productionSpawners,
   timingsOf,
 } from "./shared.ts";
 
-type ReachBucket = "entered" | "answered" | "unentered" | "spawn-only" | "inline-arrow";
+type ReachBucket = "entered" | "answered" | "unentered";
 interface FunctionReach {
   readonly fn: NamedFunction;
   readonly bucket: ReachBucket;
@@ -55,7 +48,6 @@ const LEDGER = ".claude/skills/test-code-alignment/answered-reach.tsv";
 const TEST_FILE_RE = /\.(?:test|spec|bun-tests)\.[cm]?[jt]sx?$/u;
 const SOURCE_FILE_RE = /\.[cm]?tsx?$/u;
 const ANSWER_KINDS = new Set(["spawn-boundary", "live-only", "os-only"]);
-const ENTRYPOINT_RE = /^#!|\bimport\.meta\.main\b|\b(?:Bun|runtimeProcess)\.argv\b|\beslintCompatPlugin\b/u;
 
 interface ReachConfig {
   readonly roots: readonly string[];
@@ -167,59 +159,6 @@ function targetFiles(root: string, asked: readonly string[], config: ReachConfig
   return { files, prefixes, excluded };
 }
 
-function workerCount() {
-  const envW = Number(Bun.env.ANA_TEST_WORKERS);
-  return Number.isInteger(envW) && envW > 0
-    ? envW
-    : Math.max(2, Math.min(6, Math.floor(availableParallelism() / 2)));
-}
-
-async function collectLcov(
-  root: string,
-  suites: readonly string[],
-  timeout: number,
-  saveTo: string | null,
-  single = false,
-) {
-  const covDir = mkdtempSync(join(tmpdir(), "ana-reach-cov-"));
-  const requested = suites.map((s) => (s.startsWith("./") ? s : `./${s}`));
-  try {
-    const runTmp = join(covDir, "tmp");
-    mkdirSync(runTmp, { recursive: true });
-    const argv = [
-      ...TEST_COMMAND,
-      ...(single ? [] : [`--parallel=${String(workerCount())}`]),
-      "--max-concurrency=4",
-      "--timeout=60000",
-      "--coverage",
-      "--coverage-reporter=lcov",
-      `--coverage-dir=${covDir}`,
-      ...requested,
-    ];
-    const ran = await runCaptured(argv, {
-      cwd: root,
-      env: cleanLocalTestEnv(runTmp),
-      timeout: timeout * 1000,
-    });
-    const lcovPath = join(covDir, "lcov.info");
-    if (ran.exitCode !== 0) {
-      const why = ran.signal === null ? `exit ${String(ran.exitCode)}` : `signal ${ran.signal}`;
-      throw new Error(
-        `test run failed (${why}) ${requested.join(", ")}:\n${(ran.stderr || ran.stdout).trim().split("\n").slice(-20).join("\n")}`,
-      );
-    }
-    if (!existsSync(lcovPath)) throw new Error("test run succeeded but produced no lcov.info");
-    const text = readFileSync(lcovPath, "utf8");
-    if (saveTo !== null) {
-      mkdirSync(dirname(saveTo), { recursive: true });
-      writeFileSync(saveTo, text);
-    }
-    return text;
-  } finally {
-    rmSync(covDir, { recursive: true, force: true });
-  }
-}
-
 function expandSubtreeSpawnClosure(root: string, entries: Iterable<string>): Set<string> {
   const reachable = new Set<string>();
   for (const entry of entries) {
@@ -263,62 +202,33 @@ function readLedger(root: string) {
 
 function classifyFunctions(
   functions: readonly NamedFunction[],
-  coverage: ReadonlyMap<string, FileCoverage>,
-  spawnReachable: ReadonlySet<string>,
+  entered: EnteredFiles,
   ledger: ReadonlyMap<string, LedgerRow>,
 ) {
   const redundant: LedgerRow[] = [];
   const results = functions.map((fn): FunctionReach => {
     const answered = ledger.get(fnKey(fn.file, fn.name));
-    const fileCov = coverage.get(fn.file);
-    let bucket: ReachBucket;
-    if (fileCov === undefined || !fileCov.anyHit) {
-      bucket = spawnReachable.has(fn.file) ? "spawn-only" : "unentered";
-    } else {
-      let observed = false;
-      let hit = false;
-      for (let line = fn.firstBodyLine; line <= fn.endLine && !hit; line += 1) {
-        const hits = fileCov.lines.get(line);
-        observed ||= hits !== undefined;
-        hit = (hits ?? 0) > 0;
-      }
-      bucket = hit
-        ? "entered"
-        : fn.ambiguousSigLine
-          ? fileCov.allHit
-            ? "entered"
-            : "inline-arrow"
-          : !observed && fileCov.allHit
-            ? "entered"
-            : "unentered";
-    }
-    if (bucket !== "unentered" && answered !== undefined) redundant.push(answered);
-    if (bucket === "unentered" && answered !== undefined) bucket = "answered";
-    return { fn, bucket };
+    if (testsOf(entered[fn.file], fn.name) === undefined)
+      return { fn, bucket: answered === undefined ? "unentered" : "answered" };
+    if (answered !== undefined) redundant.push(answered);
+    return { fn, bucket: "entered" };
   });
   return { results, redundant };
 }
 
 function countBuckets(results: readonly FunctionReach[]): Record<ReachBucket, number> {
-  const counts: Record<ReachBucket, number> = {
-    entered: 0,
-    answered: 0,
-    unentered: 0,
-    "spawn-only": 0,
-    "inline-arrow": 0,
-  };
+  const counts: Record<ReachBucket, number> = { entered: 0, answered: 0, unentered: 0 };
   for (const row of results) counts[row.bucket] += 1;
   return counts;
 }
 
 const fmtCounts = (c: Record<ReachBucket, number>) => {
-  const ch = c.entered + c.unentered;
-  return ch === 0
-    ? "0/0 (unmeasured)"
-    : `${String(c.entered)}/${String(ch)} (${((c.entered / ch) * 100).toFixed(1)}%)`;
+  const all = c.entered + c.unentered;
+  const share = all === 0 ? "unmeasured" : `${((c.entered / all) * 100).toFixed(1)}%`;
+  return `${String(c.entered)}/${String(all)} (${share})`;
 };
 const fmtDetail = (c: Record<ReachBucket, number>) =>
-  `(answered=${String(c.answered)}, unentered=${String(c.unentered)}, spawn-only=${String(c["spawn-only"])}, inline-arrow=${String(c["inline-arrow"])})`;
+  `(answered=${String(c.answered)}, unentered=${String(c.unentered)})`;
 
 function summarize(
   results: readonly FunctionReach[],
@@ -329,7 +239,6 @@ function summarize(
 ): number {
   const counts = countBuckets(results);
   const unentered = results.filter(({ bucket }) => bucket === "unentered");
-  const inlineArrows = results.filter(({ bucket }) => bucket === "inline-arrow");
   const byArea = (area: (file: string) => string) => {
     const grouped = Map.groupBy(results, ({ fn }) => area(fn.file));
     return [...new Set(files.map(area))]
@@ -346,7 +255,6 @@ function summarize(
         totals: { functions: results.length, ...counts },
         compartments: Object.fromEntries(compartments),
         unentered: unentered.map(fnRef),
-        inlineArrows: inlineArrows.map(fnRef),
         stale: audit.stale.map(rowRef),
         redundant: audit.redundant.map(rowRef),
         ...(opts.suitesMap ? { suites: Object.fromEntries(map) } : {}),
@@ -405,27 +313,16 @@ function suiteGraph(
   activeSuites: readonly string[],
   repoFiles: readonly string[],
   files: readonly string[],
-  fullSpawnClosure = false,
 ) {
   const reach = indexSuites(root, activeSuites);
   const byFile = new Map(repoFiles.map((f) => [f, reach.byFile(f)] as const));
   const ofFile = (f: string) => byFile.get(f) ?? { direct: [], spawned: [] };
-  const prodSpawners = productionSpawners(root, repoFiles);
-  const [spawnedEntries, entrySuites] = [new Set<string>(), new Map<string, string[]>()];
+  const entrySuites = new Map<string, string[]>();
   const merge = (m: Map<string, string[]>, k: string, xs: readonly string[]) => {
     if (xs.length > 0) m.set(k, [...new Set([...(m.get(k) ?? []), ...xs])]);
   };
-  for (const f of repoFiles) {
-    const { direct, spawned } = ofFile(f);
-    if (
-      spawned.length > 0 &&
-      (fullSpawnClosure || direct.length === 0 || ENTRYPOINT_RE.test(readFileSync(join(root, f), "utf8")))
-    ) {
-      spawnedEntries.add(f);
-      merge(entrySuites, f, spawned);
-    }
-  }
-  for (const [child, hosts] of prodSpawners) {
+  for (const f of repoFiles) merge(entrySuites, f, ofFile(f).spawned);
+  for (const [child, hosts] of productionSpawners(root, repoFiles)) {
     merge(
       entrySuites,
       child,
@@ -434,10 +331,7 @@ function suiteGraph(
   }
   const spawnedSubtreeSuites = new Map<string, string[]>();
   for (const [entry, suites] of entrySuites) {
-    const deps = fullSpawnClosure
-      ? within(root, entry, Number.POSITIVE_INFINITY)
-      : expandSubtreeSpawnClosure(root, [entry]);
-    for (const dep of deps) merge(spawnedSubtreeSuites, dep, suites);
+    for (const dep of within(root, entry, Number.POSITIVE_INFINITY)) merge(spawnedSubtreeSuites, dep, suites);
   }
   const suiteMap = new Map(
     files.map((f) => {
@@ -445,7 +339,7 @@ function suiteGraph(
       return [f, [...new Set([...direct, ...spawned, ...(spawnedSubtreeSuites.get(f) ?? [])])]] as const;
     }),
   );
-  return { reach, prodSpawners, spawnedEntries, suiteMap };
+  return { reach, suiteMap };
 }
 
 const discoverSuites = (root: string, dirs: readonly string[]) =>
@@ -468,7 +362,7 @@ const QUICK_MS = 5000;
 export function suiteSelector(root: string, files = alignmentScope(root).files) {
   const tree = realpathSync(root);
   const suites = discoverSuites(tree, readConfig(tree, null).suites);
-  const { reach, suiteMap } = suiteGraph(tree, suites, files, files, true);
+  const { reach, suiteMap } = suiteGraph(tree, suites, files, files);
   for (const entry of files) {
     const named = reach.namedBy(entry);
     if (named.length === 0) continue;
@@ -502,7 +396,6 @@ function planReach(
       ? parsed
       : parsed.filter((fn) => [...changed].some((ln) => ln >= fn.declLine && ln <= fn.endLine));
   });
-  const suiteDirs = [...new Set(config.suites)].filter((s) => walkFiles(root, s, TEST_FILE_RE).length > 0);
   const activeSuites =
     askedSuites.length > 0
       ? askedSuites.map((s) => {
@@ -510,33 +403,14 @@ function planReach(
           if (!statSync(join(root, rel)).isFile()) throw new Error(`--suites target is not a file: ${s}`);
           return rel;
         })
-      : discoverSuites(root, suiteDirs);
+      : discoverSuites(root, config.suites);
   const repoFiles =
     paths.length === 0 ? allTargets : [...new Set([...targetFiles(root, [], config).files, ...files])];
-  const { prodSpawners, spawnedEntries, suiteMap } = suiteGraph(root, activeSuites, repoFiles, files);
-  const selected =
-    askedSuites.length > 0
-      ? activeSuites
-      : base !== null || paths.length > 0
-        ? [...new Set(files.flatMap((f) => suiteMap.get(f) ?? []))].toSorted(compareCodeUnits)
-        : [];
-  const noRun =
-    allFunctions.length === 0 ||
-    activeSuites.length === 0 ||
-    ((base !== null || paths.length > 0) && askedSuites.length === 0 && selected.length === 0);
-  return {
-    prefixes,
-    excluded,
-    suiteDirs,
-    files,
-    parsedByFile,
-    allFunctions,
-    prodSpawners,
-    spawnedEntries,
-    suiteMap,
-    selected,
-    noRun,
-  };
+  const { suiteMap } = suiteGraph(root, activeSuites, repoFiles, files);
+  const scoped = askedSuites.length === 0 && (base !== null || paths.length > 0);
+  const reaching = new Set(scoped ? files.flatMap((f) => suiteMap.get(f) ?? []) : activeSuites);
+  const suites = allFunctions.length === 0 ? [] : activeSuites.filter((suite) => reaching.has(suite));
+  return { prefixes, excluded, files, parsedByFile, allFunctions, suiteMap, suites };
 }
 
 async function runReach(args: CommandArgs): Promise<number> {
@@ -547,16 +421,16 @@ async function runReach(args: CommandArgs): Promise<number> {
   }
   const root = realpathSync(resolvedTree);
   const base = args.value("diff");
-  const timeout = args.int("timeout") ?? 300;
+  const timeout = args.int("timeout") ?? 900;
   if (timeout <= 0) return args.die(`--timeout must be positive: ${String(timeout)}`);
-  const [lcovPaths, askedSuites, saveTo, configPath] = [
-    args.list("lcov"),
+  const [saved, askedSuites, saveTo, configPath] = [
+    args.list("entered"),
     args.list("suites"),
-    args.value("save-lcov"),
+    args.value("save-entered"),
     args.value("config"),
   ];
-  if (lcovPaths.length > 0 && (askedSuites.length > 0 || saveTo !== null)) {
-    return args.die("--lcov cannot be combined with --suites or --save-lcov");
+  if (saved.length > 0 && (askedSuites.length > 0 || saveTo !== null)) {
+    return args.die("--entered cannot be combined with --suites or --save-entered");
   }
   try {
     const config = readConfig(root, configPath);
@@ -566,46 +440,30 @@ async function runReach(args: CommandArgs): Promise<number> {
         paths.length > 0 ||
         base !== null ||
         askedSuites.length > 0 ||
-        lcovPaths.length > 0 ||
+        saved.length > 0 ||
         saveTo !== null ||
         args.flag("suites-map") ||
         args.flag("unentered")
       )
-        return args.die("reverse reach needs a full tree and fresh per-suite coverage");
+        return args.die("reverse reach needs a full tree and a run of its own");
       return await reverseReach(root, config, args.flag("reverse") ? timeout : null, args.flag("json"));
     }
     const plan = planReach(root, paths, base, askedSuites, config);
-    if (lcovPaths.length === 0 && plan.noRun && saveTo !== null) {
-      return args.die("cannot write --save-lcov when no suites run");
+    if (saved.length === 0 && plan.suites.length === 0 && saveTo !== null) {
+      return args.die("cannot write --save-entered when no suites run");
     }
-    const lcovTexts =
-      lcovPaths.length > 0
-        ? lcovPaths.map((p) => {
-            const abs = resolve(p);
-            if (!existsSync(abs)) throw new Error(`LCOV file does not exist: ${p}`);
-            return readFileSync(abs, "utf8");
-          })
-        : plan.noRun
-          ? []
-          : [
-              await collectLcov(
-                root,
-                plan.selected.length > 0 ? plan.selected : plan.suiteDirs,
-                timeout,
-                saveTo,
-              ),
-            ];
-    const coverage = parseLcov(root, lcovTexts);
-    for (const [child, hosts] of plan.prodSpawners) {
-      if (hosts.some((h) => coverage.get(h)?.anyHit === true)) plan.spawnedEntries.add(child);
+    const entered =
+      saved.length > 0
+        ? joinEntered(saved.map((path) => parseJsonAs<EnteredFiles>(readFileSync(resolve(path), "utf8"))))
+        : plan.suites.length === 0
+          ? {}
+          : await runMarked(root, plan.files, plan.suites, timeout);
+    if (saveTo !== null) {
+      mkdirSync(dirname(saveTo), { recursive: true });
+      writeFileSync(saveTo, `${capturedJsonStringify(entered)}\n`);
     }
     const ledger = readLedger(root);
-    const { results, redundant } = classifyFunctions(
-      plan.allFunctions,
-      coverage,
-      expandSubtreeSpawnClosure(root, plan.spawnedEntries),
-      ledger.byKey,
-    );
+    const { results, redundant } = classifyFunctions(plan.allFunctions, entered, ledger.byKey);
     const liveKeys = new Set(
       [...plan.parsedByFile.values()].flatMap((fns) => fns.map((fn) => fnKey(fn.file, fn.name))),
     );
@@ -630,33 +488,22 @@ async function runReach(args: CommandArgs): Promise<number> {
   }
 }
 
-async function suiteLines(
+async function suiteFunctions(
   root: string,
   suites: readonly string[],
-  live: ReadonlySet<string>,
+  files: readonly string[],
   timeout: number,
 ) {
-  const owners = new Map<string, string | null>();
-  const rows = await pooled(suites, workerCount(), async (suite) => {
-    const text = await collectLcov(root, [suite], timeout, null, true);
-    let lines = 0;
-    for (const [file, cov] of parseLcov(root, [text])) {
-      if (!live.has(file)) continue;
-      for (const [line, hits] of cov.lines) {
-        if (hits === 0) continue;
-        const key = fnKey(file, String(line));
-        owners.set(key, owners.has(key) ? null : suite);
-        lines++;
-      }
+  const rows = new Map(suites.map((suite) => [suite, { suite, functions: 0, unique: 0 }]));
+  const entered = await runMarked(root, files, suites, timeout);
+  for (const by of Object.values(entered).flatMap((functions) => Object.values(functions)))
+    for (const suite of by ?? []) {
+      const row = rows.get(suite);
+      if (row === undefined) continue;
+      row.functions++;
+      if (by?.length === 1) row.unique++;
     }
-    return { suite, lines, unique: 0 };
-  });
-  const bySuite = new Map(rows.map((row) => [row.suite, row]));
-  for (const owner of owners.values()) {
-    const row = owner === null ? undefined : bySuite.get(owner);
-    if (row !== undefined) row.unique++;
-  }
-  return rows;
+  return [...rows.values()];
 }
 
 async function reverseReach(root: string, config: ReachConfig, timeout: number | null, json: boolean) {
@@ -678,7 +525,7 @@ async function reverseReach(root: string, config: ReachConfig, timeout: number |
     exclude: [],
   }).files.filter((f) => !isTestPath(f) && !dead.has(f));
   const support = walkFiles(root, "test/helpers", /\.[cm]?[jt]sx?$/u).filter((f) => !TEST_FILE_RE.test(f));
-  const { reach, suiteMap } = suiteGraph(root, [...suites, ...support], files, files, true);
+  const { reach, suiteMap } = suiteGraph(root, [...suites, ...support], files, files);
   const users = new Map(support.map((f) => [f, Object.values(reach.byFile(f)).flat()]));
   const readers = (paths: Iterable<string>) => {
     const found = new Set(paths);
@@ -699,16 +546,16 @@ async function reverseReach(root: string, config: ReachConfig, timeout: number |
   for (const user of used) for (const [helper, paths] of users) if (paths.includes(user)) used.add(helper);
   const helpers = support.filter((f) => !used.has(f));
   const blocks = orphanBlocks(root, suites, new Set([...files, ...connected]));
-  const coverage = timeout === null ? [] : await suiteLines(root, configured, new Set(files), timeout);
+  const coverage = timeout === null ? [] : await suiteFunctions(root, configured, files, timeout);
   const report = { suites: suites.length, disconnected, tooling, outside, helpers, blocks, coverage };
   if (json) console.log(capturedJsonStringify(report));
   else {
     console.log(`reverse: ${String(suites.length)} suites, ${String(coverage.length)} measured`);
     for (const [label, paths] of Object.entries({ disconnected, tooling, outside, helpers, blocks }))
       for (const path of paths) console.log(`${label}\t${path}`);
-    for (const { suite, lines, unique } of coverage)
+    for (const { suite, functions, unique } of coverage)
       console.log(
-        `${lines === 0 ? "zero-production" : unique === 0 ? "zero-unique" : "covered"}\t${suite}\t${String(lines)} lines\t${String(unique)} unique`,
+        `${functions === 0 ? "zero-production" : unique === 0 ? "zero-unique" : "covered"}\t${suite}\t${String(functions)} functions\t${String(unique)} unique`,
       );
   }
   return Number(disconnected.length + helpers.length > 0);
@@ -719,14 +566,14 @@ if (import.meta.main) {
     {
       name: "reach",
       usage:
-        "usage: reach.ts <worktree> [path]... [--reverse | --orphan-tests] [--config <file>] [--diff <base>] [--lcov <file>]... [--save-lcov <file>] [--suites <file>]... [--suites-map] [--unentered] [--json] [--timeout s]",
+        "usage: reach.ts <worktree> [path]... [--reverse | --orphan-tests] [--config <file>] [--diff <base>] [--entered <json>]... [--save-entered <json>] [--suites <file>]... [--suites-map] [--unentered] [--json] [--timeout s]",
       options: {
         reverse: "flag",
         "orphan-tests": "flag",
         config: "text",
         diff: "text",
-        lcov: "list",
-        "save-lcov": "text",
+        entered: "list",
+        "save-entered": "text",
         suites: "list",
         "suites-map": "flag",
         unentered: "flag",

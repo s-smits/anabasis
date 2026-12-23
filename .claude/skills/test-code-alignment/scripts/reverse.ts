@@ -23,7 +23,6 @@ const SPAWN_CALLS = new Set([
   "capturedExecPath",
   "child_process",
 ]);
-export const SPAWN_HINT_RE = new RegExp(`\\b(?:${[...SPAWN_CALLS].join("|")})\\b`, "u");
 
 function registration(node: ts.CallExpression) {
   if (ts.isCallExpression(node.parent) && node.parent.expression === node) return false;
@@ -115,7 +114,6 @@ export function parseLiterals(file: string, source: string) {
     file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
   let spawns = false;
-  const spawnLines = new Set<number>();
   const [strings, joinedPaths, codeChunks]: [string[], string[], string[]] = [[], [], []];
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
@@ -125,10 +123,6 @@ export function parseLiterals(file: string, source: string) {
       if (staticStr(node) !== null) strings.push(node.text);
     } else if (ts.isCallExpression(node)) {
       collectJoinArgPaths(node, joinedPaths);
-      const callee = calleeName(node.expression);
-      if (callee !== null && SPAWN_CALLS.has(callee)) {
-        spawnLines.add(tree.getLineAndCharacterOfPosition(node.expression.getStart(tree)).line + 1);
-      }
     }
     ts.forEachChild(node, visit);
   };
@@ -136,7 +130,6 @@ export function parseLiterals(file: string, source: string) {
   const spawnLit = spawns ? spawnPathLiterals(tree) : { strings: [], joinedPaths: [] };
   return {
     spawns,
-    spawnLines,
     strings,
     joinedPaths,
     spawnStrings: spawnLit.strings,

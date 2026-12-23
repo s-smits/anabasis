@@ -26,9 +26,10 @@ import {
   taskOn,
 } from "#tools/runtime/router/slot.ts";
 import { boxable, inBox, INSIDE } from "./box.ts";
+import type { Entered } from "./entered.ts";
 import type { Result, Yields } from "./shared.ts";
 
-export type Entered = Readonly<Record<string, readonly string[]>>;
+type Timings = Readonly<Record<string, number>>;
 
 export interface FleetJob {
   readonly file: string;
@@ -76,7 +77,7 @@ const ANSWER_MS = 25_000;
 const HERE = "here";
 const RESULT_PREFIX = "@RESULT ";
 const BASELINE_FAIL_PREFIX = "@BASELINE_FAIL ";
-const UNMUTATED_FAILURE = "did not pass unmutated";
+export const UNMUTATED_FAILURE = "did not pass unmutated";
 const DONE_PREFIX = "@DONE";
 const DONE_LINE = /^@DONE (\d+) (\d+)$/u;
 
@@ -264,7 +265,12 @@ export function handleStreamLine<J extends FleetJob>(
   return false;
 }
 
-function batchInput<J extends FleetJob>(commit: string, batch: readonly FleetTask<J>[], yields: Yields) {
+function batchInput<J extends FleetJob>(
+  commit: string,
+  batch: readonly FleetTask<J>[],
+  yields: Yields,
+  timings: Timings,
+) {
   const byFile = new Map<
     string,
     { job: J; mutants: Map<string, { readonly line: number; readonly label: string }> }
@@ -277,6 +283,7 @@ function batchInput<J extends FleetJob>(commit: string, batch: readonly FleetTas
   const payload = `${capturedJsonStringify({
     commit,
     watchStdin: true,
+    timings,
     yields: [...yields].filter(([key, { kills }]) => kills > 0 && byFile.has(key.split("\0", 1)[0] ?? "")),
     jobs: [...byFile.values()].map(({ job, mutants }) => ({
       file: job.file,
@@ -297,18 +304,19 @@ async function runRemoteBatch<J extends FleetJob>(req: {
   readonly seconds: number;
   readonly deadline: number;
   readonly yields: Yields;
+  readonly timings: Timings;
   readonly signal: AbortSignal;
   readonly recordResult: (job: J, result: Result) => void;
 }) {
   const { worker, slot, tree, batch, stopAtKill, seconds, deadline, yields, signal, recordResult } = req;
   const dir = await prepareSlot(worker.host, slot, tree, () => tree.commit);
   if (signal.aborted) return { completed: NONE, baselineFailed: NONE, ok: false };
-  const { byFile, payload } = batchInput(tree.commit, batch, yields);
+  const { byFile, payload } = batchInput(tree.commit, batch, yields, req.timings);
   const side = `../${basename(dir)}.mutate`;
   const flags = `--batch-stdin --stream --local ${String(worker.workers)} --timeout ${String(seconds)}`;
   const words = [
     `.claude/skills/test-code-alignment/scripts/mutate.ts run . ${flags}`.split(" "),
-    ["--clones", `${side}/clones`, "--baseline-cache", `${side}/baselines.json`],
+    ["--clones", `${side}/clones`, "--health-cache", `${side}/health.json`],
     stopAtKill ? ["--stop-at-kill"] : [],
     Number.isFinite(deadline) ? ["--until", new Date(deadline).toISOString()] : [],
   ].flat();
@@ -434,7 +442,7 @@ async function fleetWorkers(
 async function runBatch<J extends FleetJob>(
   req: Pick<
     FleetRequest<J>,
-    "stopAtKill" | "seconds" | "deadline" | "yields" | "signal" | "recordResult" | "runLocal"
+    "stopAtKill" | "seconds" | "deadline" | "yields" | "timings" | "signal" | "recordResult" | "runLocal"
   >,
   given: {
     readonly worker: Worker;
@@ -475,6 +483,7 @@ interface FleetRequest<J extends FleetJob> {
   readonly deadline: number;
   readonly exclude?: ReadonlySet<string> | undefined;
   readonly yields: Yields;
+  readonly timings: Timings;
   readonly signal: AbortSignal;
   readonly runLocal: (batch: readonly FleetTask<J>[]) => Promise<LocalBatchOutcome>;
   readonly recordResult: (job: J, result: Result) => void;

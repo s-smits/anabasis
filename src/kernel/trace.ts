@@ -357,11 +357,7 @@ export function callText(calls: readonly Call[], number: number): string {
   ].join("\n");
 }
 
-export function unfinished(
-  events: readonly LogEvent[],
-  upTo = events.length - 1,
-  minStart = 0,
-): Unfinished[] {
+export function unfinished(events: readonly LogEvent[], upTo = events.length, minStart = 0): Unfinished[] {
   const last = Math.min(upTo, events.length - 1);
   if (last < minStart) return [];
   let from = last + 1;

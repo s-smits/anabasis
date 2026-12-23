@@ -533,10 +533,10 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
     const cacheRoot = join(work, "cache");
     try {
       const pinned = pinComparisonBuilds([
-        { id: "s1", started: 1, under: { harness: "h1", solverTools: "h1+build:aaaa" } },
-        { id: "s2", started: 2, under: { harness: "h1", solverTools: "h1+build:bbbb" } },
-        { id: "s3", started: 3, under: { harness: "h1", solverTools: "h1+build:aaaa" } },
-        { id: "s4", started: 4, under: { harness: "h2", solverTools: "h2+build:cccc" } },
+        { id: "s1", under: { harness: "h1", solverTools: "h1+build:aaaa" } },
+        { id: "s2", under: { harness: "h1", solverTools: "h1+build:bbbb" } },
+        { id: "s3", under: { harness: "h1", solverTools: "h1+build:aaaa" } },
+        { id: "s4", under: { harness: "h2", solverTools: "h2+build:cccc" } },
       ]);
       expect(pinned.map((s) => s.id)).toEqual(["s1", "s3", "s4"]);
       const pinner = comparisonToolsPinner(() => []);
@@ -607,6 +607,20 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
         objective: undefined,
       };
       expect(rejections(events, spec, new Map())).toEqual([]);
+      const later = events.filter(({ data }) => data.solve !== "s1");
+      const counted = (over: Partial<typeof spec>) =>
+        rejections(later, { ...spec, ...over }, new Map()).length;
+      expect([{}, { setting: "other" }, { old: "h3", starter: "h3" }].map(counted)).toEqual([1, 0, 0]);
+
+      const resumed = comparisonToolsPinner(() => events);
+      expect(() => resumed("g-1", "h1", "h1+build:bbbb")).toThrow("changed from h1+build:aaaa");
+      resumed("g-2", "h1", "h1+build:bbbb");
+      const silent = events.map((event) =>
+        event.kind === "solve.finished" && event.data.solve === "s1"
+          ? { ...event, data: { ...event.data, ending: { outcome: "non-result" } } }
+          : event,
+      );
+      comparisonToolsPinner(() => silent)("g-1", "h1", "h1+build:bbbb");
 
       const javaHarness = join(work, "java-h");
       writeBare(javaHarness);

@@ -18,6 +18,8 @@ bun .claude/skills/test-code-alignment/scripts/nightly.ts <tree> --state <dir> [
 
 A repair round has three passes on one commit, with one map and the same `--out`: `--only <open ids> --suites auto`, then `quick` on all files, then `auto` on what is left. So the answer on a repair comes first.
 
+In a tree with a `tsconfig.json` the type checker goes first (`types.ts`). What it refuses can never be merged, so it counts as caught by `bun check` and meets no test. Each check holds one fault per file, and what it refuses is tried again beside other faults, since an error can come from a neighbour. 2,483 open faults took 109 seconds, and 485 were refused. An error about an unused name does not count.
+
 With `--stop-at-kill` the tests that caught most on that function and file go first, and the run stops at the first catch. Tests not reached stay `null`. Nothing is tried on healthy code beforehand. Once a test fails on a fault, it runs once without the fault. If it fails there too, it is named and left out from then on. The answer is kept per commit.
 
 `--entered <json>` names, per file and function, the tests seen to enter it. Save it with `reach.ts <tree> --save-entered <json>` on the same commit, in about three minutes. A map from another commit is refused, because a test written since would count as a miss without having run. A fault in such a function meets only those, also when they start programs. A function the list does not name meets every test. On the core files this left 2 to 36 tests a function, by file, where a fault met 31 to 84.

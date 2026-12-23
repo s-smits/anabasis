@@ -9,6 +9,7 @@ import {
   LEDGER,
   productionSpawners,
 } from "../.claude/skills/test-code-alignment/scripts/shared.ts";
+import { TYPES } from "../.claude/skills/test-code-alignment/scripts/types.ts";
 import {
   existsSync,
   lstatSync,
@@ -44,6 +45,43 @@ describe("the mutation oracle", () => {
       cwd: join(import.meta.dir, ".."),
     });
     expect([read.exitCode, read.stderr.toString()]).toEqual([0, ""]);
+  });
+
+  it("counts a fault the type checker refuses as caught, without running a test on it", () => {
+    const tree = join(root, "typed");
+    mkdirSync(tree);
+    const compilerOptions = {
+      strict: true,
+      noUnusedLocals: true,
+      noEmit: true,
+      types: [],
+      module: "preserve",
+    };
+    writeFileSync(
+      join(tree, "tsconfig.json"),
+      JSON.stringify({ compilerOptions, include: ["a.ts", "b.ts"] }),
+    );
+    writeFileSync(
+      join(tree, "a.ts"),
+      "export function size(text: string | null) {\n  if (text === null) return 0;\n  return text.length;\n}\n",
+    );
+    writeFileSync(
+      join(tree, "b.ts"),
+      'import { size } from "./a.ts";\nexport const both = (): number => size("a") + size("b");\n',
+    );
+    writeFileSync(
+      join(tree, "a.test.ts"),
+      'import { expect, it } from "bun:test";\nit("tries nothing", () => expect(1).toBe(1));\n',
+    );
+    const out = join(root, "typed.jsonl");
+    const run = runScript("run", tree, "a.ts", "b.ts", "--out", out, "--suites", "a.test.ts", "--jobs", "1");
+    expect([run.exitCode, run.stderr.toString()]).toEqual([0, ""]);
+    expect(Object.fromEntries(rowsOf(out).map(({ label, killed }) => [label, killed]))).toEqual({
+      "delete if": { [TYPES]: true },
+      "=== -> !==": { [TYPES]: true },
+      "0 -> 1": { a: false },
+      "+ -> -": { a: false },
+    });
   });
 
   it("records bailed kills, solo and comparative reports, survivor IDs, and answers above a tenth of the earlier pass's survivors", () => {
@@ -283,6 +321,8 @@ describe("the mutation oracle", () => {
     const twice = namesOf(...run("A", two, two));
     expect(new Set(twice).size).toBe(2 * once.length);
     expect(twice.filter((id) => once.includes(id))).toEqual([]);
+    const wait = (ms: number) => namesOf(...run("A", `    return x + ${String(ms)};`)).length;
+    expect([wait(999), wait(1000)]).toEqual([2, 1]);
     const held = (name: string) => [`const ${name} = once((x: number) => {`, above, "});"];
     const [, second] = namesOf(...held("f"), ...held("g")).filter((id) => id.includes("> -> >="));
     expect(namesOf(...held("g"))).toContain(second ?? "");

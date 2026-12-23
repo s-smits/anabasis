@@ -350,7 +350,7 @@ export function append(path: string, kind: EventKind, data: JsonObject): LogEven
 }
 
 function wholeSize(fd: number, total: number): number {
-  for (let from = Math.floor((total - 1) / TAIL) * TAIL; from >= 0; from -= TAIL) {
+  for (let from = Math.floor(total / TAIL) * TAIL; from >= 0; from -= TAIL) {
     const newline = sliceAt(fd, from, TAIL).lastIndexOf(NL);
     if (newline !== -1) return from + newline + 1;
   }

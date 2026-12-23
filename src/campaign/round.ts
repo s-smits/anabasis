@@ -480,8 +480,9 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
     if (!going()) return 0;
     const now = readCompact(log, CALL_KINDS);
     const cost = judgePairCost(now);
-    if (laneSize > 1 && !capReached(now, id, cap, laneSize - 1, cost)) return laneSize;
-    capped = capReached(now, id, cap, 0, cost);
+    const fits = (size: number) => !capReached(now, id, cap, size - 1, cost);
+    if (fits(laneSize)) return laneSize;
+    capped = !fits(1);
     return capped ? 0 : 1;
   };
   const killed = () => {

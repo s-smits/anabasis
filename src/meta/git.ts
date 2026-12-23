@@ -1,6 +1,5 @@
 import { CAPTURE_MAX_BYTES, hostTool, runTextSyncOrThrow } from "./subprocess.ts";
 import { parseJsonAs } from "./json-runtime.ts";
-import { basename, dirname } from "./path.ts";
 import { runtimeProcess } from "./process.ts";
 
 export interface Worktree {
@@ -54,31 +53,23 @@ export const worktreeList = (repo: string): Worktree[] =>
 
 export const worktrees = (repo: string): string[] => worktreeList(repo).map(({ path }) => path);
 
-export function mainTree(repo: string): string {
-  const common = gitText(repo, "rev-parse", "--path-format=absolute", "--git-common-dir");
-  return basename(common) === ".git" ? dirname(common) : (worktrees(repo)[0] ?? repo);
-}
+export const mainTree = (repo: string): string => worktrees(repo)[0] ?? repo;
+
+const ADDED_LINES = "--unified=0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/".split(" ");
 
 export function addedLines(repo: string, ...args: readonly string[]): Map<string, Set<number>> {
-  const flags = ["--unified=0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"];
   const changed = new Map<string, Set<number>>();
-  let lines: Set<number> | undefined;
-  let header = false;
-  for (const row of gitOutput(repo, "-c", "core.quotePath=false", "diff", ...flags, ...args).split("\n")) {
-    if (row.startsWith("diff --git ")) [header, lines] = [true, undefined];
-    if (header && (row.startsWith("+++ b/") || row.startsWith('+++ "b/'))) {
-      lines = new Set();
-      const quoted = row.startsWith('+++ "');
-      changed.set(
-        quoted ? parseJsonAs<string>(row.slice(4)).slice(2) : row.slice(6).replace(/\t$/u, ""),
-        lines,
-      );
-    }
-    const hunk = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/u.exec(row);
-    if (hunk === null) continue;
-    header = false;
-    const start = Number(hunk[1]);
-    for (let line = start; line < start + Number(hunk[2] ?? 1); line += 1) lines?.add(line);
+  const shown = gitOutput(repo, "-c", "core.quotePath=false", "diff", ...ADDED_LINES, ...args);
+  for (const file of `\n${shown}`.split("\ndiff --git ").slice(1)) {
+    const [head = "", ...hunks] = file.split("\n@@ ");
+    const [, plain, quoted] = /\n\+\+\+ (?:b\/([^\n]*?)\t?|("[^\n]*"))(?:\n|$)/u.exec(head) ?? [];
+    const path = quoted === undefined ? plain : parseJsonAs<string>(quoted).slice(2);
+    if (path === undefined) continue;
+    const added = hunks.flatMap((hunk) => {
+      const [, start, count = "1"] = /^\S+ \+(\d+)(?:,(\d+))? /u.exec(hunk) ?? [];
+      return Array.from({ length: Number(count) }, (_, at) => Number(start) + at);
+    });
+    changed.set(path, new Set(added));
   }
   return changed;
 }

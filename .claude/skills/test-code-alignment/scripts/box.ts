@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord } from "#src/meta/json-shape.ts";
 import { homedir, systemType } from "#src/meta/os.ts";
-import { join, resolve } from "#src/meta/path.ts";
+import { basename, join, resolve } from "#src/meta/path.ts";
 
 const MEMORY_EVENTS = "/proc/vmstat";
 const SHUT_IN = [
@@ -22,6 +22,8 @@ const DELETES =
 
 const HANDS_ON = /^(?:src\/meta|tools\/run(?:s|time)|\.claude\/skills\/test-code-alignment\/scripts)\//u;
 
+export const isMacOnly = (file: string): boolean => basename(file).startsWith("darwin");
+
 export const inBox = (): boolean => systemType() === "Linux" && Bun.which("bwrap") !== null;
 
 export function boxable(root: string): boolean {
@@ -30,13 +32,13 @@ export function boxable(root: string): boolean {
   return asRecord(capturedJsonParse(readFileSync(manifest, "utf8")))?.name === "anabasis";
 }
 
-// SAFETY: a mutant of code that ends processes or deletes folders can end every program of the user or take their files, and one in HANDS_ON can hand such code a wrong path, number or host, so these files' mutants start only in a box.
+// SAFETY: a mutant of code that ends processes or deletes folders can end every program of the user or take their files, and one in HANDS_ON can hand such code a wrong path, number or host, so these files' mutants start only in a box. A macOS file outside HANDS_ON holds rules alone, and a box cannot run it.
 export function boxOnly(root: string, files: readonly string[]): ReadonlySet<string> {
   if (!boxable(root)) return new Set();
   return new Set(
     files.filter((file) => {
       const text = readFileSync(join(root, file), "utf8");
-      return HANDS_ON.test(file) || ENDS_PROCESSES.test(text) || DELETES.test(text);
+      return HANDS_ON.test(file) || (!isMacOnly(file) && (ENDS_PROCESSES.test(text) || DELETES.test(text)));
     }),
   );
 }

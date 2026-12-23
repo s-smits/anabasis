@@ -510,10 +510,8 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
     objectiveSum += pts.objective;
     const diff = differenceOf(p);
     pushTo(familyDiffs, familyOf(p.task), diff);
-    if (diff !== 0) {
-      const by = decidedBy(p);
-      if (by !== null) carried[by][diff > 0 ? 0 : 1] += 1;
-    }
+    const by = decidedBy(p);
+    if (by !== null) carried[by][diff > 0 ? 0 : 1] += 1;
   }
   const billedMean = (side: "old" | "fresh") =>
     mean(pairs.flatMap((p) => (p.used?.[side] ?? []).flatMap((u) => u.billed ?? [])));

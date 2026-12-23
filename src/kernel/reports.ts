@@ -249,23 +249,21 @@ export const freshIncumbent = (events: readonly LogEvent[], upTo = events.length
   eventsOf(events, "campaign.opened", upTo).at(-1)?.event.data.freshIncumbent === true;
 
 export function pendingDecision(events: readonly LogEvent[], upTo = events.length) {
-  const marker = eventsOf(events, "build.checkpoint", upTo).findLast(({ event }) =>
-    isString(event.data.incumbent),
-  );
-  const { incumbent, harness } = marker?.event.data ?? {};
-  if (marker === undefined || !isString(incumbent) || !isString(harness)) return null;
-  if (
-    eventsOf(events, [...REFERENCE_KINDS, REPORTED], upTo).some(
-      ({ index, event: { kind, data } }) =>
-        index > marker.index &&
-        (isReferenceChange(kind) || (kind === REPORTED && data.old === incumbent && data.fresh === harness)),
+  const frozen = eventsOf(events, "build.checkpoint", upTo)
+    .flatMap(({ index, event: { data } }) =>
+      isString(data.incumbent) ? [{ after: index, old: data.incumbent, fresh: asString(data.harness) }] : [],
     )
-  )
-    return null;
-  return { after: marker.index, old: incumbent, fresh: harness };
+    .at(-1);
+  if (!isString(frozen?.fresh)) return null;
+  const { after, old, fresh } = frozen;
+  const decided = eventsOf(events, [...REFERENCE_KINDS, REPORTED], upTo).some(
+    ({ index, event: { kind, data } }) =>
+      index > after && (isReferenceChange(kind) || (data.old === old && data.fresh === fresh)),
+  );
+  return decided ? null : { after, old, fresh };
 }
 
-function computePool(events: readonly LogEvent[], upTo: number) {
+function computePool(events: readonly LogEvent[], upTo = events.length) {
   const { held, released } = taskSets(events, upTo);
   const heldSet = new Set(held);
   const feasible = new Set<string>();
@@ -348,10 +346,8 @@ function computePool(events: readonly LogEvent[], upTo: number) {
   }
   const pending = pendingDecision(events, upTo);
   const prior = new Set(freshIncumbent(events, upTo) ? [] : beforePromotion(events, upTo).held);
-  if (pending !== null) {
-    for (const { index, event } of eventsOf(events, "task.proposed", upTo)) {
-      if (index <= pending.after && isString(event.data.version)) prior.add(event.data.version);
-    }
+  for (const { event } of eventsOf(events, "task.proposed", pending?.after ?? -1)) {
+    if (isString(event.data.version)) prior.add(event.data.version);
   }
   const awaitingReview = [...awaiting].filter((v) => heldSet.has(v));
   const families = familiesOf(events);
@@ -377,20 +373,19 @@ function computePool(events: readonly LogEvent[], upTo: number) {
   };
 }
 
-const fullPool = memoByArray((events: readonly LogEvent[]) => computePool(events, events.length - 1));
+const fullPool = memoByArray((events: readonly LogEvent[]) => computePool(events));
 
-export function poolOf(events: readonly LogEvent[], upTo = events.length) {
-  return upTo >= events.length - 1 ? fullPool(events) : computePool(events, upTo);
+export function poolOf(events: readonly LogEvent[], upTo?: number) {
+  return upTo === undefined ? fullPool(events) : computePool(events, upTo);
 }
 
 export function activePromotionAt(events: readonly LogEvent[], upTo = events.length): number | null {
-  const installed = new Map<string, number>();
+  const installed = new Map<unknown, number>();
   let current: number | null = null;
   for (const {
     index,
     event: { kind, data },
   } of eventsOf(events, REFERENCE_KINDS, upTo)) {
-    if (!isString(data.harness)) continue;
     if (kind === REVERTED) {
       current = installed.get(data.harness) ?? null;
     } else {
@@ -407,16 +402,11 @@ function beforePromotion(events: readonly LogEvent[], upTo = events.length) {
 }
 
 export function publicDraw(events: readonly LogEvent[], versions: readonly string[], seed: string): string[] {
-  const unique = [...new Set(versions)];
-  const wanted = new Set(unique);
-  const keys = new Map<string, string>();
-  for (const { event } of eventsOf(events, "task.proposed")) {
-    const version = asString(event.data.version);
-    if (version !== null && wanted.has(version)) keys.set(version, publicTaskKey(event, version));
-  }
-  return unique
+  const proposed = new Map(eventsOf(events, "task.proposed").map(({ event }) => [event.data.version, event]));
+  return [...new Set(versions)]
     .map((version) => {
-      const key = keys.get(version) ?? version;
+      const event = proposed.get(version);
+      const key = event === undefined ? version : publicTaskKey(event, version);
       return { version, key, rank: sha256(`${seed}:${key}`) };
     })
     .toSorted((a, b) => compareCodeUnits(a.rank, b.rank) || compareCodeUnits(a.key, b.key))

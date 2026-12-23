@@ -55,18 +55,21 @@ export interface Campaign {
 }
 type Shared = ReturnType<typeof sharedOf>;
 
-const TALLIED_READINGS: ReadonlySet<string> = new Set([
+const TALLIED_READINGS = [
   "step",
   "no-step",
   "regressed",
   "narrow",
   "below-starter",
   "starter-unread",
-]);
+] as const;
+export type TalliedReading = (typeof TALLIED_READINGS)[number];
 export const isTalliedComparison = (
   step: CampaignStep | undefined,
-): step is ReturnType<typeof compared> & { readonly tally: Tally; readonly reading: string } =>
-  step?.step === "comparison" && step.tally !== null && TALLIED_READINGS.has(step.reading ?? "");
+): step is ReturnType<typeof compared> & { readonly tally: Tally; readonly reading: TalliedReading } =>
+  step?.step === "comparison" &&
+  step.tally !== null &&
+  TALLIED_READINGS.some((each) => each === step.reading);
 
 const [EXAM_STARTED, BUILD_STARTED]: readonly [EventKind, EventKind] = ["exam.started", "build.started"];
 const BOUND_KINDS: readonly EventKind[] = [

@@ -355,6 +355,7 @@ describe.concurrent("the Builder running its campaign", () => {
     expect(budgeted.of("build.started")[0]?.limits).not.toHaveProperty("practiceSolves");
     expect(budgeted.sent[0]).toContain("up to 30 practice solves at the current shared campaign budget");
     expect(budgeted.sent[0]).toContain("active and 12 turns.");
+    expect(budgeted.sent[0]).toContain("Call `compare` when ready");
     const capPractice = budgeted.of("build.call").find(({ tool: name }) => name === "practice")?.text;
     expect(capPractice).toContain("Up to 29 practice solves left at current shared campaign budget.");
     const { turns } = traceOf(budgeted.events(), "build", "b-budget");
@@ -612,6 +613,7 @@ describe.concurrent("a Builder session", () => {
     expect(built).toMatchObject({ changed: true, ended: "finished" });
     expect(built.harness).not.toBe(s.digest);
     expect(s.sent[0]).toContain("R1: The answer is the base times six.");
+    expect(s.sent[0]).not.toContain("`compare`");
     expect(s.sent[0]).toContain("Reference: passed 0 of 1. Solves: s-1.");
     expect(s.sent[0]).toContain("t-2 (family fixture): No candidate practice. No reference practice.");
     expect(s.sent[0]).toContain("3 practice solves, 10 minutes and 12 turns");

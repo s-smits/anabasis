@@ -558,11 +558,10 @@ export function practiceDue(
   const written = gatedSince(events, last).filter(
     (v) => sets.states.get(v) === "held" || sets.states.get(v) === "released",
   ).length;
-  const baseline = last !== undefined && promotedAt >= last ? 0 : 1;
   const owed = Math.min(
     Math.max(0, practice - count),
     allowance,
-    Math.max(0, Math.max(baseline, Math.floor(written / 2)) - count),
+    Math.max(0, Math.max(1, Math.floor(written / 2)) - count),
   );
   const picked = releaseOrder(events, frontier, Math.min(owed, Math.floor(frontier.length / 2)), seed);
   return picked.length === 0

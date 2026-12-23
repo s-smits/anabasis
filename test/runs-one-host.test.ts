@@ -99,7 +99,8 @@ describe("a clone with no hosts", () => {
     writeReceipt(log, "run-1", {
       at: new Date().toISOString(),
       pid: 1,
-      flags: ["--project", "held"],
+      flags: ["--project", "held", "--builder", "claude/claude-opus-5-5"],
+      login: "1",
       envFile: null,
       commit: "a".repeat(40),
       dirty: false,
@@ -120,6 +121,8 @@ describe("a clone with no hosts", () => {
     expect(answer([...pulse, "0000"])).toContain(name);
     const [, token = ""] = /^ack ([0-9a-f]+)$/mu.exec(answer([...pulse, "none"])) ?? [];
     expect(answer([...pulse, token])).toBe("");
+    said("campaign.ended", { ending: "environment", why: "disabled Claude subscription access" });
+    expect(answer(["keep", name, "--here", "--logins", "1"])).toContain("on every login: kept no longer");
     said("campaign.ended", { ending: "cap" });
     writeFileSync(join(dirname(log), "keep.out"), `a look\n${name}: continue on login 2\n`);
     const alerted = answer(alerts);

@@ -134,6 +134,10 @@ export const noUnprovenUnknownParameterRule = defineRule({
           before: "function given(value: unknown): boolean {\n  return Boolean(value);\n}",
           after: "function given(value: unknown): boolean {\n  return value !== undefined;\n}",
         },
+        {
+          before: "export const reader = { size(value: unknown) { return String(value).length; } };",
+          after: "export const reader = { size(value: string) { return value.length; } };",
+        },
       ] satisfies RuleExample[],
     },
     messages: {

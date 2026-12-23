@@ -228,7 +228,7 @@ export function formatComparisonHistory(
       step.modelTurns === null
         ? ""
         : `, each solve held to ${plural(step.modelTurns, "turn")} of the solver's`;
-    const [fresh, old] = [validTotals(step.valid?.fresh ?? []), validTotals(step.valid?.old ?? [])];
+    const valid = step.valid && { fresh: validTotals(step.valid.fresh), old: validTotals(step.valid.old) };
     const decided = (["validity", "code", "judge"] as const).flatMap((by) => {
       const [w, l] = step.carried?.[by] ?? [0, 0];
       return w + l > 0 ? [`${by} +${String(w)}/-${String(l)}`] : [];
@@ -242,8 +242,8 @@ export function formatComparisonHistory(
         `- Candidate ${short(step.fresh)} against reference ${short(step.old)} over ${tasks}${held}: ${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied (${reading}${step.screened ? ", screened early after stage 1" : ""}).`,
         step.validity !== null &&
           `Validity differed on ${step.validity === 0 ? "none" : String(step.validity)} of the ${tasks}.`,
-        fresh.total > 0 &&
-          `Valid solves: candidate ${String(fresh.passed)}/${String(fresh.total)} vs reference ${String(old.passed)}/${String(old.total)}.`,
+        valid &&
+          `Valid solves: candidate ${String(valid.fresh.passed)}/${String(valid.fresh.total)} vs reference ${String(valid.old.passed)}/${String(valid.old.total)}.`,
         step.repeat !== null &&
           step.repeat.tasks > 0 &&
           `${String(step.repeat.tasks)} of ${String(step.tasks)} drawn tasks also appeared in ${step.repeat.with}.`,
@@ -251,7 +251,7 @@ export function formatComparisonHistory(
         fails.length > 0 && `Candidate fails: ${fails.join(", ")}.`,
         step.means !== null &&
           `Mean solve: ${meanSolve(step.means.fresh)} vs reference ${meanSolve(step.means.old)}.`,
-        usage !== undefined && usage,
+        usage,
       ]
         .filter(Boolean)
         .join(" "),

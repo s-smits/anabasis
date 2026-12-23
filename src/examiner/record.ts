@@ -232,8 +232,6 @@ export function reviewsOf(events: readonly LogEvent[]): Review[] {
   const harnessOf = new Map(ranUnder(events).map(({ id, under }) => [id, under.harness]));
   const comparisonOf = new Map(solvesIn(events).map(({ id, start }) => [id, asString(start.comparison)]));
   const stands = effectiveRulings(events);
-  const [reuses, primaries] = [new Map<string, number>(), new Set<string>()];
-  const entries = eventsOf(events, [DRAFT, PAIR, FINDING]);
   const findingOf = (data: JsonObject) => {
     const solve = textOf(data.solve);
     const cmp = comparisonOf.get(solve);
@@ -241,16 +239,9 @@ export function reviewsOf(events: readonly LogEvent[]): Review[] {
       return null;
     return { solve, from: asString(data.reusedFrom), cmp };
   };
-  for (const {
-    event: { kind, data },
-  } of entries) {
-    if (kind !== FINDING) continue;
-    const hit = findingOf(data);
-    if (hit === null) continue;
-    if (hit.from === null) primaries.add(hit.solve);
-    else if (harnessOf.get(hit.from) === reference) reuses.set(hit.from, (reuses.get(hit.from) ?? 0) + 1);
-  }
-  return entries
+  const findings = eventsOf(events, FINDING).flatMap(({ event }) => findingOf(event.data) ?? []);
+  const primaries = new Set(findings.filter(({ from }) => from === null).map(({ solve }) => solve));
+  return eventsOf(events, [DRAFT, PAIR, FINDING])
     .flatMap(({ event: { kind, data } }): Review[] => {
       if (kind === DRAFT) return [draftReview(data)];
       if (kind === PAIR) {
@@ -271,7 +262,7 @@ export function reviewsOf(events: readonly LogEvent[]): Review[] {
           data,
           hit.cmp ?? "practice",
           stands.get(hit.solve) ?? textOf(data.ruling, "unruled"),
-          reuses.get(hit.solve) ?? 0,
+          findings.filter(({ from }) => from === hit.solve).length,
         ),
       ];
     })

@@ -44,13 +44,11 @@ import {
   formatKeys,
   isLibraryPath,
   namedTaskIds,
-  practiceLeakNotes,
   readHarnessFiles,
   toolSpec,
   unknownToolSpecKeys,
 } from "../harness/files.ts";
 import {
-  beforeSubmitHook,
   formatBytes,
   type Harness,
   installedDocs,
@@ -67,14 +65,7 @@ import {
   toolTreeSetup,
 } from "../harness/setup.ts";
 import { writeStarter } from "../harness/starter.ts";
-import {
-  BEFORE_SUBMIT,
-  installToolCli,
-  selectedCodingTools,
-  submitHookCommand,
-  text,
-  tool,
-} from "../tools/answer.ts";
+import { installToolCli, selectedCodingTools, text, tool } from "../tools/answer.ts";
 import { captureSandboxed, type CommandSandbox } from "../tools/command.ts";
 import { namesOf, short } from "../campaign/admission.ts";
 
@@ -428,19 +419,6 @@ export function readSolveCalls(log: string, solves: Iterable<string>) {
   return found;
 }
 
-export function solveCalls(events: readonly LogEvent[], solves: Iterable<string>) {
-  const wanted = new Set(solves);
-  if (wanted.size === 0) return new Map<string, Call[]>();
-  return Map.groupBy(
-    eventsOf(events, "solve.call").flatMap(({ index, event }) => {
-      if (!isString(event.data.solve) || !wanted.has(event.data.solve)) return [];
-      const call = traced(event, index);
-      return call?.part === "call" ? [call] : [];
-    }),
-    (call) => call.id,
-  );
-}
-
 const listed = (label: string, items: readonly string[], between = ", ") =>
   items.length === 0 ? null : `${label}: ${items.join(between)}.`;
 
@@ -489,8 +467,8 @@ export function comparisonProgramUsageMap(
   const targets = steps.flatMap(({ id, fresh }) => {
     const tree = join(states, fresh, TOOL_TREE_DIR);
     if (!existsSync(tree)) return [];
-    const [programs, hook] = [installedPrograms(tree), beforeSubmitHook(tree)];
-    return programs.length === 0 && hook === null ? [] : [{ id, fresh, programs, hook }];
+    const programs = installedPrograms(tree);
+    return programs.length === 0 ? [] : [{ id, fresh, programs }];
   });
   if (targets.length === 0) return new Map();
   const wantedByStep = new Map(targets.map(({ id, fresh }) => [id, fresh] as const));
@@ -511,35 +489,13 @@ export function comparisonProgramUsageMap(
   }
   const calls = readSolveCalls(log, allSolves);
   return new Map(
-    targets.flatMap(({ id, programs, hook }) => {
+    targets.flatMap(({ id, programs }) => {
       const solves = solvesByStep.get(id) ?? [];
       if (solves.length === 0) return [];
       const usage = programUsageLine(calls, solves, programs, "Programs run");
-      return [[id, [usage, ...hookLine(calls, solves, hook, "")].filter(Boolean).join(" ")] as const];
+      return usage === null ? [] : [[id, usage] as const];
     }),
   );
-}
-
-function hookLine(
-  calls: ReadonlyMap<string, readonly Call[]>,
-  solves: readonly string[],
-  hook: string | null,
-  where = " in practice",
-): string[] {
-  if (hook === null) return [];
-  if (solves.length === 0) return ["Hooks: before_submit (no practice on this version)."];
-  const paused = solves.flatMap((id) => {
-    const made = calls.get(id) ?? [];
-    const next = made.flatMap((call, i) =>
-      call.text.startsWith(BEFORE_SUBMIT.nudgePrefix) ? [made[i + 1]?.tool] : [],
-    );
-    return next.length === 0 ? [] : [next];
-  });
-  const next = paused.flat();
-  const again = next.filter((name) => name === "submit").length;
-  return [
-    `Hooks: before_submit paused ${String(paused.length)}/${String(solves.length)} solves${where} (pauses ${String(next.length)}, followed directly by another submit ${String(again)}).`,
-  ];
 }
 
 function checkSummary(
@@ -554,7 +510,6 @@ function checkSummary(
 ): string {
   const { harness, dir, env, bins } = checked;
   const programs = installedPrograms(harness.toolTree, checked.toolBuild);
-  const hook = beforeSubmitHook(harness.toolTree);
   const docs = installedDocs(harness.toolTree).map(({ name }) => name);
   const ruleIds = [...new Set(bench.request.contract.rules.map(({ id }) => id).filter((id) => id !== ""))];
   const info = readHarnessFiles(dir, [...new Set(formatKeys(bench.request.contract.answerFormat))], ruleIds);
@@ -571,11 +526,10 @@ function checkSummary(
   ].filter(isString);
   const faults = [
     info.hostShebangs > 0 && plural(info.hostShebangs, "host-specific shebang"),
-    info.plainBins > 0 && `${plural(info.plainBins, "non-executable file")} in bin/ or hooks/`,
+    info.plainBins > 0 && `${plural(info.plainBins, "non-executable file")} in bin/`,
     info.brokenLinks > 0 && plural(info.brokenLinks, "broken link"),
   ].filter(isString);
   const mentions = namedTaskIds(info.written, bench.tasks);
-  const leaks = practiceLeakNotes(info.written, bench.tasks);
   const ref = bench.reference.harness.digest;
   const practice = practiceRecords(events, harness.digest, ref);
   const exactSummary = exactPracticeSummary(events, harness.digest, ref, bench.faulty, practice);
@@ -593,7 +547,6 @@ function checkSummary(
     `Programs: ${programs.join(", ") || "none"}.`,
     (libraries.length > 0 || envScript) &&
       `Libraries: ${shortList(libraries, 8) || "none"}${envScript ? " (env.sh auto-sourced)" : ""}.`,
-    ...hookLine(calls, exactSolves, hook),
     listed("Docs", docs),
     programUsageLine(calls, exactSolves, programs),
     harness.guide === null
@@ -610,7 +563,6 @@ function checkSummary(
     info.coupledBins.length > 0 &&
       `Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (${info.coupledBins.join(", ")}): exported harnesses run without this exam's schema.`,
     listed("Names a practice task id", mentions, "; "),
-    ...leaks,
     `Digest: ${harness.digest.slice(0, 8)} (${exactSummary}).`,
   ]
     .filter(isString)
@@ -678,13 +630,9 @@ async function checkBinSmoke(
       }));
   };
   const targets = [...binsIn(toolTree, "", tools), ...binsIn(build, "build/", [])].slice(0, BIN_SMOKE_CAP);
-  const hook = beforeSubmitHook(toolTree);
-  if (hook !== null) targets.push({ label: "hooks/before_submit", path: hook, arg: "" });
   const issues = await pooled(targets, 3, async (target): Promise<string | null> => {
     try {
-      const program =
-        target.path === hook ? submitHookCommand(sandbox.dirs.staged, hook, {}) : shellQuote(target.path);
-      const cmd = `w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$w"' EXIT && mkdir "$w/cache" "$w/home" && (cd "$w/home" && env ${build === null ? "-u PYTHONPATH " : ""}UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$w/cache" ${program} ${target.arg}) </dev/null >/dev/null`;
+      const cmd = `w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$w"' EXIT && mkdir "$w/cache" "$w/home" && (cd "$w/home" && env ${build === null ? "-u PYTHONPATH " : ""}UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$w/cache" ${shellQuote(target.path)} ${target.arg}) </dev/null >/dev/null`;
       const { exitCode, output } = await captureSandboxed(sandbox, cmd, {
         timeout: BIN_SMOKE_TIMEOUT,
         envScript: build !== null,
@@ -697,10 +645,7 @@ async function checkBinSmoke(
       if (exitCode !== 126 && exitCode !== 127) return null;
       return `${target.label}: ${(lines.findLast(Boolean) ?? `exit ${String(exitCode)}`).slice(0, 140)}`;
     } catch (error) {
-      const said = errorMessage(error).replace(
-        /^timeout:(\d+)$/u,
-        `timed out after $1s on ${target.arg || "empty workspace"}`,
-      );
+      const said = errorMessage(error).replace(/^timeout:(\d+)$/u, `timed out after $1s on ${target.arg}`);
       return `${target.label}: ${said.slice(0, 140)}`;
     }
   });

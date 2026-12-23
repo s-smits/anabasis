@@ -3,23 +3,25 @@
 ```sh
 M=.claude/skills/test-code-alignment/scripts/mutate.ts
 bun $M list <tree> <files...> [--diff <base>] [--ids]
-bun $M run <tree> <files...> --out <kills.jsonl> --suites auto|<a.test.ts,b.test.ts>|<suites.json> [--fleet] [--exclude <host>]... [--local N] [--diff <base> | --only <ids>] [--stop-at-kill] [--timeout 120] [--until HH:MM]
+bun $M run <tree> <files...> --out <kills.jsonl> --suites auto|<a.test.ts,b.test.ts>|<suites.json> [--fleet] [--exclude <host>]... [--local N] [--diff <base> | --only <ids>] [--stop-at-kill] [--timeout 120] [--until <date and time>]
 bun $M report <kills.jsonl>... [--old old] [--before <pass.jsonl>] [--survivors | --clusters]
 bun .claude/skills/test-code-alignment/scripts/nightly.ts <tree> --state <dir> [--until HH:MM] [--timeout s] [--diff <base>] [--local N] [--exclude <host>]...
 ```
+
+`--diff <base>` takes the changed lines, new files included.
 
 ## Which tests a fault meets
 
 `--suites auto` tries every test that reaches the file: by import, also indirectly, by starting a program that imports it, and by naming a program in the same folder. A file imported only through `import type`, or started in a way the scan cannot see, needs its test named by hand.
 
-With `--stop-at-kill` the tests that caught most on that function and file go first, and the run stops at the first catch. Tests not reached stay `null`. Each test must pass on healthy code, or it is left out and named. One that starts programs is checked only once a fault fails in it. A test that starts no program is skipped for lines it never runs.
+With `--stop-at-kill` the tests that caught most on that function and file go first, and the run stops at the first catch. Tests not reached stay `null`. Each test must pass on healthy code, or it is left out and named. Of the tests that start programs, all but the first two are checked only once a fault fails in them. A test that starts no program is skipped for lines it never runs.
 
 ## Where it runs
 
 - **`--fleet`** sends one snapshot, taken when the run starts, to every free host. The checkout may change while the run goes on. `--local 0` keeps this machine out. A host that cannot join is named with its reason, and one that a benchmark holds is skipped.
 - **Slots.** A batch takes free slots of the check runner (`tools/runtime/router/slot.ts`). A host with two or more keeps one for checks. After five minutes a host finishes its fault, hands the slot back and waits its turn.
 - **One run with all files** beats several beside each other: they compete for the same slots.
-- **Results arrive line by line** in the output file, in line order per file. Work on finished files meanwhile. Starting the same command again continues where it stopped.
+- **Results arrive line by line** in the output file, in the order they finish. Work on finished files meanwhile. Starting the same command again continues where it stopped.
 - **Without `--fleet`** it uses private copies here, default `min(4, cores/2)`. On Linux they stand in the test scratch and leave on exit, or with the next `runs retire --yes` after a crash; `--clones` keeps them. Hold the nightly lock folder when a scheduled pass could start.
 - **Broken connections.** Verdicts received before the break count, and that host goes on. A host that brought none takes no more, and its batch goes to the others. A stream that contradicts itself does not count.
 
@@ -27,7 +29,7 @@ With `--stop-at-kill` the tests that caught most on that function and file go fi
 
 A box is an ordinary host whose login lands in a lasting Debian 13 container (`box.ts`, `box/Dockerfile`). The run knows it by a file in the image and never builds, starts or stops it. Inside it each test run sees its own processes alone, writes in its own folders alone and has no network, so a fault that ends or deletes everything harms that run alone and counts as caught. A run during which the box ran out of memory is unread.
 
-- **Only in a box (`boxOnly`):** files that end processes, delete folders or handle process numbers, and all of `src/meta`, `tools/runs` and these scripts. Such a fault once ended every program on four machines. Without a box they stay unrun, and the run says how many.
+- **Only in a box (`boxOnly`):** files that end processes, delete folders or handle process numbers, and all of `src/meta`, `tools/runs` and these scripts. Such a fault once ended every program on four machines. With `--fleet` and no box they stay unrun, and the run says how many. Without `--fleet` the run refuses them.
 - **Servers outside** stand in `ANA_REMOTE_HOSTS`. They take faults like any host, and never a campaign.
 - **Own system:** the box is Linux. The macOS side of `src/sandbox/isolation.ts` has no pass, so change its test first. Run `src/sandbox/linux-bwrap.ts` on Linux.
 

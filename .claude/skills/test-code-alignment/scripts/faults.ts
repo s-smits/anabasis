@@ -1,6 +1,7 @@
 import { hashJsonValue } from "#src/meta/digest.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { join } from "#src/meta/path.ts";
+import { countBy } from "#src/meta/text.ts";
 import * as ts from "typescript5";
 import { lineOf, scriptKindOf } from "./shared.ts";
 
@@ -150,27 +151,20 @@ function privateFnOnlyConsts(tree: ts.SourceFile): ReadonlySet<string> {
 
 export function mutantsOf(root: string, file: string): Mutant[] {
   const source = readFileSync(join(root, file), "utf8");
-  const [lines, twins] = [source.split("\n"), new Map<string, number>()];
+  const lines = source.split("\n");
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindOf(file));
   const fnConsts = privateFnOnlyConsts(tree);
-  const found: Mutant[] = [];
-  const fnNameOf = (node: ts.Node, fallback: string): string => {
-    if (ts.isFunctionDeclaration(node)) return node.name?.text ?? fallback;
-    if (ts.isConstructorDeclaration(node)) return "constructor";
-    if (
-      ts.isMethodDeclaration(node) ||
-      ts.isGetAccessorDeclaration(node) ||
-      ts.isSetAccessorDeclaration(node)
-    ) {
-      return node.name.getText(tree);
-    }
-    if (
-      (ts.isVariableDeclaration(node.parent) || ts.isPropertyDeclaration(node.parent)) &&
-      ts.isIdentifier(node.parent.name)
-    ) {
-      return node.parent.name.text;
-    }
-    return fallback;
+  const found: Omit<Mutant, "id">[] = [];
+  const names: string[] = [];
+  const pathOf = (node: ts.SignatureDeclaration | ts.ClassLikeDeclaration, outer: string): string => {
+    const { parent } = node;
+    const named = ts.isVariableDeclaration(parent) || ts.isPropertyDeclaration(parent) ? parent : node;
+    const name = ts.isConstructorDeclaration(node)
+      ? "constructor"
+      : ts.getNameOfDeclaration(named)?.getText(tree);
+    const kind = ts.isGetAccessor(node) ? "get " : ts.isSetAccessor(node) ? "set " : "";
+    if (name === undefined) return outer;
+    return `${outer === "<module>" ? "" : `${outer}.`}${kind}${name}`;
   };
   const visit = (node: ts.Node, fn: string, fnOnly: boolean): void => {
     if (inert(node)) return;
@@ -184,33 +178,30 @@ export function mutantsOf(root: string, file: string): Mutant[] {
         fnConsts.has(node.name.text));
     for (const [start, end, text, label] of edits(node, tree)) {
       const line = lineOf(tree, start);
-      const name = hashJsonValue([fn, lines[line - 1]?.trim() ?? "", label]).slice(0, 10);
-      const twin = twins.get(name) ?? 0;
-      twins.set(name, twin + 1);
-      found.push({
-        id: `${file}:${name}${twin === 0 ? "" : `-${String(twin)}`}:${label}`,
-        file,
-        line,
-        label,
-        start,
-        end,
-        text,
-        fn,
-        fnOnly: nextFnOnly,
-      });
+      names.push(hashJsonValue([fn, lines[line - 1]?.trim() ?? "", node.getText(tree), label]).slice(0, 10));
+      found.push({ file, line, label, start, end, text, fn, fnOnly: nextFnOnly });
     }
     if (ts.isFunctionLike(node)) {
-      const innerFn = fnNameOf(node, fn);
+      const innerFn = pathOf(node, fn);
       ts.forEachChild(node, (child) => {
         const isComputedName = child === node.name;
         visit(child, isComputedName ? fn : innerFn, isComputedName ? nextFnOnly : true);
       });
       return;
     }
-    ts.forEachChild(node, (child) => visit(child, fn, nextFnOnly));
+    const owner = ts.isClassLike(node) ? pathOf(node, fn) : fn;
+    ts.forEachChild(node, (child) => visit(child, owner, nextFnOnly));
   };
   visit(tree, "<module>", false);
-  return found;
+  const [alike, seen] = [countBy(names, (name) => name), new Map<string, number>()];
+  return found.map((one, at) => {
+    const name = names[at] ?? "";
+    const place = (seen.get(name) ?? 0) + 1;
+    seen.set(name, place);
+    const many = alike[name] ?? 1;
+    const twin = many === 1 ? "" : `-${String(place)}of${String(many)}`;
+    return { ...one, id: `${file}:${name}${twin}:${one.label}` };
+  });
 }
 
 export const mutantsById = (root: string, file: string): ReadonlyMap<string, Mutant> =>

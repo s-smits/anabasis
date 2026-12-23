@@ -13,15 +13,18 @@ type Site = Pick<Result, "id" | "file" | "line" | "label">;
 export const removes = ({ label }: Pick<Site, "label">) => label.startsWith("delete ");
 
 function leftOut(root: string, survivors: readonly Result[]): string[] {
-  const { suitesFor, suiteMap } = suiteSelector(root);
-  return [...Map.groupBy(survivors, ({ file }) => file)].flatMap(([file, rows]) => {
-    const reaching = suiteMap.has(file) ? Object.keys(suitesFor(file)) : [];
+  const { suitesFor } = suiteSelector(root);
+  const isTest = (name: string) =>
+    ["", "test"].some((folder) => existsSync(join(root, folder, `${name}.test.ts`)));
+  const byTest = survivors.filter(({ killed }) => Object.keys(killed).every(isTest));
+  return [...Map.groupBy(byTest, ({ file }) => file)].flatMap(([file, rows]) => {
+    const reaching = Object.keys(suitesFor(file));
     const short = rows.filter(({ killed }) => reaching.some((name) => !Object.hasOwn(killed, name)));
     const names = reaching.filter((name) => short.some(({ killed }) => !Object.hasOwn(killed, name)));
     return short.length === 0
       ? []
       : [
-          `${file}: ${String(short.length)} of ${String(rows.length)} missed without ${String(names.length)} of the ${String(reaching.length)} tests that reach it (${names.slice(0, 5).join(", ")}); run them with --suites auto`,
+          `${file}: ${String(short.length)} of ${String(rows.length)} missed without ${String(names.length)} of the ${String(reaching.length)} tests that reach it (${names.join(", ")}); run them with --suites auto`,
         ];
   });
 }

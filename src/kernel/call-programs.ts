@@ -94,7 +94,7 @@ const targetSeg = (
 function segmentsOf(command: string): Word[][] {
   const segments: Word[][] = [];
   let current: Word[] = [];
-  let [word, quoted, inDouble] = ["", false, false];
+  let [word, quoted, inside] = ["", false, ""];
   const end = () => {
     if (word !== "" || quoted) current.push({ text: word, quoted });
     [word, quoted] = ["", false];
@@ -108,16 +108,11 @@ function segmentsOf(command: string): Word[][] {
   };
   for (let at = 0; command[at] !== undefined; at += 1) {
     const char = command[at] ?? "";
-    if (inDouble) {
-      if (char === '"') inDouble = false;
-      else word += char === "\\" ? (command[(at += 1)] ?? "") : char;
-    } else if (char === "'") {
-      quoted = true;
-      const [inner = ""] = command.slice(at + 1).split("'", 1);
-      word += inner;
-      at += inner.length + 1;
-    } else if (char === '"') [inDouble, quoted] = [true, true];
+    if (char === inside) inside = "";
+    else if (inside === "'") word += char;
     else if (char === "\\") word += command[(at += 1)] ?? "";
+    else if (inside !== "") word += char;
+    else if (char === "'" || char === '"') [inside, quoted] = [char, true];
     else if (SPACE_CHARS.has(char)) end();
     else if (char === "&" && (/[<>]$/u.test(word) || command[at + 1] === ">")) word += char;
     else if (BREAK_CHARS.has(char) || (char === "$" && command[at + 1] === "(")) flush();

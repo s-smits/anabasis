@@ -15,7 +15,7 @@ import {
 } from "../tools/campaign/campaign.ts";
 import { logged } from "./helpers/logged.ts";
 
-const UNNAMED: Recorded = { solver: null, minutes: 30, modelTurns: 50, target: 20, solves: 2 };
+const UNNAMED: Recorded = { solver: null, minutes: 30, modelTurns: 50, target: 40, solves: 2 };
 const UNLIMITED: Recorded = { ...UNNAMED, minutes: 120, modelTurns: null };
 const SHORT: Recorded = {
   solver: { model: "claude/claude-sonnet-5-5", effort: "low" },
@@ -65,7 +65,7 @@ describe("a campaign's setting, recorded once", () => {
         SHORT,
         /--solver claude\/claude-opus-5-5 --solver-effort low.*--solver claude\/claude-sonnet-5-5 --solver-effort low/u,
       ],
-      [{ target: "8" }, UNLIMITED, /--target 8.*--target 20/u],
+      [{ target: "8" }, UNLIMITED, /--target 8.*--target 40/u],
       [{ solves: "2" }, SHORT, /--solves 2.*--solves 4/u],
       [{ "solve-model-turns": "40" }, UNLIMITED, /--solve-model-turns 40.*no --solve-model-turns/u],
     ] as const) {
@@ -90,7 +90,7 @@ describe("a campaign's setting, recorded once", () => {
       const data = { ...UNNAMED, tasks };
       const old = recordedSetting([logged("2026-10-09T00:00:00.000Z", "campaign.setting", data)]);
       expect(old).toEqual(UNNAMED);
-      expect(settingAsked({}, old)).toMatchObject({ target: 20, record: null });
+      expect(settingAsked({}, old)).toMatchObject({ target: 40, record: null });
     }
   });
 

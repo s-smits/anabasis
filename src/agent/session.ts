@@ -536,10 +536,8 @@ export function sessionClock(began: number, seconds: number) {
   const arm = () => {
     clearTimeout(timer);
     if (closed) return;
-    timer = setTimeout(
-      () => deadline.abort(new Cancellation("session-wall")),
-      Math.max(0, (seconds - ownSeconds()) * 1000),
-    );
+    if (ownSeconds() >= seconds) deadline.abort(new Cancellation("session-wall"));
+    else if (depth === 0) timer = setTimeout(arm, (seconds - ownSeconds()) * 1000);
   };
   arm();
   return {
@@ -549,11 +547,9 @@ export function sessionClock(began: number, seconds: number) {
     nearEnd: (turnsLeft: number) =>
       turnsLeft <= 2 || seconds - ownSeconds() <= Math.min(LAST_SECONDS, seconds / LAST_SHARE),
     within: async <T>(action: () => Promise<T>): Promise<T> => {
-      if (depth === 0) {
-        clearTimeout(timer);
-        since = performance.now();
-      }
+      if (depth === 0) since = performance.now();
       depth += 1;
+      arm();
       try {
         return await action();
       } finally {

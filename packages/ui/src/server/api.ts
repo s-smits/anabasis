@@ -1,7 +1,6 @@
 import { programsOf } from "#src/harness/programs.ts";
 import { type LogEvent, readEventAt, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { TraceRole } from "#src/kernel/trace.ts";
-import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import {
   closeSync,
@@ -476,9 +475,7 @@ function rooted(reading: Reading, key: string, hash: string) {
 function harnessAnswer(reading: Reading, query: Query<"harness">): HarnessFiles {
   const { kept, issues } = rooted(reading, query.key, query.digest);
   if (kept === null) return { tier: reading.tier, issues, files: [] };
-  const about = new Map(
-    programsOf(join(kept.root, TOOL_TREE_DIR)).map(({ at, account }) => [relative(kept.root, at), account]),
-  );
+  const about = new Map(programsOf(kept.root).map(({ at, account }) => [relative(kept.root, at), account]));
   return {
     tier: reading.tier,
     issues,

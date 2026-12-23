@@ -1,5 +1,11 @@
 import { afterAll, expect, it } from "bun:test";
-import { acceptedAnswers, contentOf, familySizes, writtenTasks } from "../src/kernel/solves.ts";
+import {
+  acceptedAnswers,
+  contentOf,
+  failWrongPasses,
+  familySizes,
+  writtenTasks,
+} from "../src/kernel/solves.ts";
 import { type TaskPackage, taskVersion } from "../src/kernel/task.ts";
 import type { Task } from "../src/kernel/verify.ts";
 import { type EventKind, type LogEvent, readCompact } from "../src/kernel/log.ts";
@@ -44,6 +50,20 @@ it("removes a pass labelled wrong from accepted answers and keeps a sound pass",
   const compact = readCompact(path);
   expect(acceptedAnswers(compact, "v1")).toEqual([]);
   expect(acceptedAnswers(compact, "v1", path)).toEqual(accepted);
+});
+
+it("fails a pass a person labelled wrong in its ending and its verdict, and leaves every other row alone", () => {
+  const log = [
+    event("solve.finished", { solve: "s1", ending: { outcome: "pass" } }),
+    event("verdict", { solve: "s1", kind: "pass" }),
+    event("solve.call", { solve: "s1", kind: "pass" }),
+    event("verdict", { solve: "s2", kind: "pass" }),
+  ];
+  expect(failWrongPasses(log, new Set())).toBe(log);
+  const [ended, verdict, ...rest] = failWrongPasses(log, new Set(["s1"]));
+  expect(ended?.data.ending).toMatchObject({ outcome: "fail", kind: "rejected" });
+  expect(verdict?.data.kind).toBe("fail");
+  expect(rest).toEqual(log.slice(2));
 });
 
 it("carries the files an author's valid answer delivered, so the Referee reads it whole", () => {

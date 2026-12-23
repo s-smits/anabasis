@@ -15,6 +15,7 @@ import {
   type JsonObject,
   type JsonValue,
   keyIfDefined,
+  keysIf,
 } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { boundText } from "../meta/text.ts";
@@ -124,19 +125,6 @@ export function capturedBuffers(
   return files;
 }
 
-export function capturedFiles(value: JsonValue | undefined): AnswerFile[] {
-  if (!Array.isArray(value)) throw new Error("invalid answer file capture");
-  return capturedBuffers(
-    value.map((entry) => {
-      const row = asRecord(entry);
-      if (!isString(row?.path) || !isString(row.base64)) throw new Error("invalid captured file");
-      const bytes = Buffer.from(row.base64, "base64");
-      if (bytes.toString("base64") !== row.base64) throw new Error("invalid file base64");
-      return { path: row.path, bytes };
-    }),
-  );
-}
-
 export function fileRowBytes(row: Record<string, JsonValue | undefined>): Buffer | null {
   if (!isString(row.path) || !safePaths([row.path])) return null;
   if (isString(row.text)) return Buffer.from(row.text, "utf8");
@@ -235,7 +223,6 @@ export function shownFiles(
   for (const text of texts) left -= Buffer.byteLength(text ?? "");
   return files.map(({ path, entries = [] }, at) => {
     const listed = entries.flatMap((member) => {
-      if (left < 0) return [];
       const item = { path: member.path, text: shown(member.text) };
       left -= Buffer.byteLength(capturedJsonStringify(item)) + 1;
       return left < 0 ? [] : [item];
@@ -244,11 +231,7 @@ export function shownFiles(
       ...manifest[at],
       path,
       ...keyIfDefined("text", texts[at]),
-      ...keyIfDefined("entries", listed.length > 0 ? listed : undefined),
-      ...keyIfDefined(
-        "unlisted",
-        entries.length > listed.length ? entries.length - listed.length : undefined,
-      ),
+      ...keysIf(entries.length > 0, () => ({ entries: listed, unlisted: entries.length - listed.length })),
     };
   });
 }

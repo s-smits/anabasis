@@ -2,7 +2,7 @@ import { runCommand } from "#skills/main/cli.ts";
 import { DRAFT_NOTES_HEADING, draftOf, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
 import { type Draft, draftFaults } from "#src/examiner/draft.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
-import { type AnswerFile, capturedFiles, readAnswerFiles } from "#src/kernel/answer-files.ts";
+import { type AnswerFile, readAnswerFiles, textFiles } from "#src/kernel/answer-files.ts";
 import { answerFormatFault } from "#src/kernel/contract.ts";
 import { ranUnder, solvesIn, verdictsOf, writtenTasks } from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
@@ -255,7 +255,7 @@ function answersOf(options: GradeOptions, events: ReturnType<typeof read>): Grad
         return {
           task: stem.split("--")[0] ?? "",
           answer: capturedJsonParse(bytes),
-          files: capturedFiles(files),
+          files: textFiles(files),
           label: `${file}  ${sha256(bytes + capturedJsonStringify(files)).slice(0, 8)}${files.length > 0 ? ` + ${String(files.length)} files` : ""}`,
           recorded: null,
           repeat: [...base, "--answers", quoted(dir)],

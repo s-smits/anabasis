@@ -258,6 +258,8 @@ describe("the task states", () => {
       [[stateAs("v1", "held")], /v1.*not proposed/u],
       [[proposedAs("v1"), proposedAs("v1")], /v1.*twice/u],
       [[{ at, kind: "task.state", data: { state: "held" } }], /task.state.*version/u],
+      [[{ at, kind: "task.state", data: { state: "held", versions: [] } }], /task.state.*versions/u],
+      [[{ at, kind: "task.state", data: { state: "held", versions: ["v1", 2] } }], /task.state.*versions/u],
       [[...held, admissionAs("v1", 1)], /v1.*gate twice/u],
       [[proposedAs("v1"), stateAs("v1", "released")], /held.*released.*gate/u],
       [

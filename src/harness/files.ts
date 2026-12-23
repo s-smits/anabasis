@@ -49,7 +49,7 @@ export function portableGuide(guide: string): string {
   return match === null ? guide : guide.slice(0, match.index);
 }
 
-export const SKIP_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/u;
+const SKIP_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/u;
 const SITE_DIR = /^(?:site|dist)-packages$/u;
 const PYTHON_LIB = new Bun.Glob("lib/python[0-9]*/*");
 const METADATA = /\.(?:dist-info|egg-info)$/u;

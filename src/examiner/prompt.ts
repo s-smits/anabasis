@@ -36,7 +36,9 @@ function ranking(objective?: Objective): string {
     "In `hidden`, identify the evidence that supports a decision and where a different conclusion would be defensible.";
   if (!code) return `The Judge compares valid work directly. ${scope}`;
   const rule = `The numerical comparison ignores gaps below ${String(TIE_TOLERANCE * 100)}% ${gapBasis(code)}.`;
-  return hasJudge(objective) ? `${rule} The Judge resolves aggregate ties. ${scope}` : `${rule} Ties stand.`;
+  return hasJudge(objective)
+    ? `${rule} The Judge decides unless code favours one harness in every pair of solves. ${scope}`
+    : `${rule} Ties stand.`;
 }
 
 export function systemPrompt(objective?: Objective, workspace = false): string {

@@ -339,9 +339,7 @@ describe("draft shape and session gate", () => {
       );
       expect(mode.opening).toContain(prompt);
       expect(mode.system).toContain("treat any grading formula in the brief as a proposal");
-      expect(mode.system.includes("score the computed work and let a Judge settle ties")).toBe(
-        lane === "judged",
-      );
+      expect(mode.system.includes("score the computed work and let a Judge decide")).toBe(lane === "judged");
       const put = toolOf(mode);
       const check = (args: JsonObject): void => {
         validateToolArguments(put, { type: "toolCall", id: "draft", name: put.name, arguments: args });
@@ -379,7 +377,7 @@ describe("draft shape and session gate", () => {
       const tied = code.length > 0;
       expect(codeObjective(frozen)).toEqual(tied ? RUBRIC_OBJECTIVE : undefined);
       expect(judgeWeightsFor(frozen)?.tieBreak === true).toBe(tied);
-      expect(objectiveLine(frozen).includes("on code ties")).toBe(tied);
+      expect(objectiveLine(frozen).includes("where code does not decide")).toBe(tied);
       expect(JSON.stringify(publicObjective(frozen))).not.toContain(judgeItem.criterion);
       expect(draftFaults(draft, "code-only").join(" ")).toContain("first-party judging reviewer");
     }

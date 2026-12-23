@@ -183,7 +183,7 @@ async function runMutantOnClone(req: {
   const { clone, ctx, job, norm, mutant, original, settings } = req;
   const who = testsOf(job.entered, mutant.fn);
   const all = Object.entries(job.suites);
-  const entries = all.filter(([, paths]) => who == null || paths.some((path) => who.includes(path)));
+  const entries = all.filter(([, paths]) => who === undefined || paths.some((path) => who.includes(path)));
   const targetPath = join(clone, norm);
   const realClone = realpathSync(clone);
   const writeSafe = (content: string) => {
@@ -200,9 +200,10 @@ async function runMutantOnClone(req: {
     deadline: settings.deadline,
     signal: settings.signal,
   };
-  const note = (name: string, paths: readonly string[], health: Health) => {
+  const note = (name: string, paths: readonly string[], health: Health, said = "") => {
+    const why = /^\(fail\) .*/mu.exec(said)?.[0] ?? "";
     if (ctx.health.of(paths) === undefined && health !== "passes")
-      console.error(`suite "${name}" ${UNMUTATED_FAILURE} (${health}); here skips it`);
+      console.error(`suite "${name}" ${UNMUTATED_FAILURE} (${health}); here skips it ${why}`.trim());
     ctx.health.set(paths, health);
   };
   for (const [name, paths] of entries)
@@ -211,9 +212,9 @@ async function runMutantOnClone(req: {
   const passesUnmutated = async ([name, paths]: readonly [string, readonly string[]]) => {
     if (ctx.health.of(paths) === undefined && !stopped(settings)) {
       writeSafe(original);
-      const { said } = await runBunTest(clone, [[name, paths]], limits);
+      const { said, stderr } = await runBunTest(clone, [[name, paths]], limits);
       if (stopped(settings)) return false;
-      note(name, paths, said === null ? "no verdict" : said ? "failed" : "passes");
+      note(name, paths, said === null ? "no verdict" : said ? "failed" : "passes", stderr);
       writeSafe(mutated);
     }
     return ctx.health.of(paths) === "passes";

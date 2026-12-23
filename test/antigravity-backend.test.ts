@@ -548,12 +548,61 @@ console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", respo
     ]);
   });
 
+  const quick = (name: string, act: () => Promise<void>) => ({
+    name,
+    description: name,
+    parameters: Type.Object({}),
+    execute: async () => {
+      await act();
+      return { output: [{ type: "text" as const, text: "ok" }] };
+    },
+  });
+
+  it("logs a nudge as heard while the program reads, and as refused once the seat has ended", async () => {
+    const log = join(root, "nudged.jsonl");
+    const executable = makeFakeAgy(
+      "seat-nudged",
+      `${MCP_HELPER}
+import { createInterface } from "node:readline";
+const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+await lines.next();
+await mcpCall(1, "work");
+const { message } = JSON.parse((await lines.next()).value);
+console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: message.content } }));`,
+    );
+    let send = async (_said: string) => {};
+    const turns: AssistantMessage[] = [];
+    const run = await runAgent({
+      ...neonOf({ executable }),
+      id: "seat-nudged",
+      effort: "medium",
+      system: "Work.",
+      opening: "Go",
+      cwd: mkdtempSync(join(root, "work-nudged-")),
+      turns,
+      trace: { log, of: "build" },
+      steer: (given) => {
+        send = given;
+      },
+      tools: [quick("work", async () => send("Look here"))],
+      stops: [],
+    });
+    await send("Too late");
+    expect([run.crash, turns.at(-1)?.content]).toEqual([null, [{ type: "text", text: "Look here" }]]);
+    expect(
+      read(log).flatMap(({ data }) => (data.tool === "steer" ? [[data.text, data.isError]] : [])),
+    ).toEqual([
+      ["Look here", false],
+      ["Too late", true],
+    ]);
+  });
+
   const told = (update: JsonObject) => JSON.stringify({ event: "step_update", step_update: update });
   const steps = (name: string, updates: readonly JsonObject[], first = "") =>
     makeFakeAgy(
       name,
       `${first}
-console.log(${JSON.stringify([...updates.map(told), JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "late" } })].join("\n"))});`,
+process.stdout.write(${JSON.stringify([...updates.map(told), JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "late" } })].join("\n"))});`,
     );
   const says = (step_index: number, state: string, text_delta: string, usage?: JsonObject) => ({
     step_index,
@@ -748,7 +797,9 @@ for (const [id, name] of ["note", "quiet", "refuse", "broken", "absent"].entries
   console.log(JSON.stringify({ status: "SUCCESS", command: { data: { groups: [{ name: "Gemini 4", buckets: [null, { reset_time: "2027-01-01T00:00:00Z" }, { remaining_fraction: 0.5, reset_time: "2027-01-01T00:00:00Z" }, { remaining_fraction: 0, reset_time: "2026-12-17T11:00:00Z" }, { id: "gemini-4-neon", remaining_fraction: 0, reset_time: "${resetIso}" }, { remaining_fraction: 0, reset_time: "soon" }] }, { name: "Claude", buckets: [{ remaining_fraction: 0, reset_time: "2027-01-01T00:00:00Z" }] }] } } }));
   process.exit(0);
 }
-require("node:fs").rmSync(${JSON.stringify(join(workDir, ".agents"))}, { recursive: true });
+const { existsSync, rmSync } = require("node:fs");
+if (existsSync(${JSON.stringify(join(workDir, ".agents", "mcp_config.json"))})) process.exit(7);
+rmSync(${JSON.stringify(join(workDir, ".agents"))}, { recursive: true });
 console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: ${JSON.stringify(error)} } }));`,
       );
       let asked = 0;
@@ -760,7 +811,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
         opening: "Go",
         cwd: workDir,
         turns: [],
-        tools: [],
+        tools: [quick("read", async () => {})],
         next: async () => {
           asked += 1;
           return null;
@@ -770,7 +821,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
       expect([run.cut, asked, existsSync(join(workDir, ".agents"))]).toEqual([false, 0, false]);
       expect(run.crash).toContain(error);
       expect(resetOf(run.crash ?? "", new Date("2026-12-17T10:00:00Z"))?.toISOString()).toBe(reset);
-      expect(permissionsOf("seat-limit")).toEqual({ deny: ["command(*)", "write_file(*)", "read_file(*)"] });
+      expect(permissionsOf("seat-limit")).toEqual({ deny: ["command(*)", "write_file(*)"] });
     },
   );
 
@@ -779,6 +830,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
     { input: 0, most: 1, reply: false, waits: 1 },
     { input: 1, most: 1, reply: false, waits: 0 },
     { input: 1, most: 2, reply: true, waits: 1 },
+    { input: 1, most: 2, reply: false, waits: 1 },
   ])("handles quota in the same CLI process with %j", async ({ input, most, reply, waits }) => {
     const executable = makeFakeAgy(
       "seat-wait",
@@ -817,7 +869,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (reply) {
       expect(run.crash).toBeNull();
       expect(turns.at(-1)?.content).toEqual([{ type: "text", text: "2:Continue." }]);
-    } else expect(run.crash).toContain(waits === 0 ? "Quota limit exceeded" : "before a result");
+    } else expect(run.crash).toContain(input === 1 ? "Quota limit exceeded" : "before a result");
   });
 
   it("stops cleanly and reaps the child process when aborted", async () => {
@@ -847,7 +899,7 @@ setInterval(() => {}, 60_000);
     await waitFor(() => existsSync(pidFile));
     stop.abort();
     const run = await pending;
-    expect([run.cut, run.crash, existsSync(join(workDir, ".agents"))]).toEqual([true, null, false]);
+    expect([run.cut, run.thrown, existsSync(join(workDir, ".agents"))]).toEqual([true, null, false]);
     expect(await leftAlive(readFileSync(pidFile, "utf8").split(" ").map(Number))).toEqual([]);
   });
 

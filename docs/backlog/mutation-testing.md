@@ -51,6 +51,7 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 - **Investigation tools:** `tasks.ts` (`nearnessRows`, `feedbackRows`, `handoverRows`, `duplicateRows`), `climb.ts` (`transferRows`, `solveEconomyOf`, `epochSpendLines`), then `drafted.ts`, `pairs.ts`, `regressions.ts`, `promotion.ts`, `folds.ts`, `signals.ts`, `findings.ts`, `names.ts`, `backtrack.ts`.
 - **Campaign page:** `campaign-data.ts`, and small display cases in `server/move.ts`. `route.ts` runs in a browser. `bun run ui:gate` opens a pane and goes back there, and does not check what the page remembers. The status 500 of a failed read has no test.
 - **Core files without any stored result:** 27 of the 71 files in `src/`, because a pass reads only changed lines. Among them `kernel/log.ts`, `sandbox/policy.ts`, `sandbox/isolation.ts`, `harness/{files,setup,starter}.ts`, `tools/{answer,env}.ts`, `agent/session.ts`, `agent/backends/{claude,antigravity}.ts`, `examiner/shell.ts` and most of `src/meta/`. Read these first.
+- **macOS rules in `src/sandbox/policy.ts`:** 13 of the 438 faults in it, `src/tools/env.ts` and `src/examiner/shell.ts`. The file runs only in the box, which is Linux.
 - **Core files measured before:** the other 44. Of 14,919 stored results on core code, 4,392 still fit a fault of today. The code under the rest has changed. Rerun old misses before reading them: of 50 in `src/kernel/` and `src/harness/`, 33 are caught today.
 - **The repository's own checks:** `tools/loc/source-policy.ts` (34 of 122 missed), `tools/secrets/scan.ts`.
 - **The Examiner's session:** `src/examiner/session.ts` (11 of 40 missed).
@@ -62,6 +63,8 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 ## Working rules that came out of it
 
 - A missed fault is a lead. Check that the right test ran, in its present form, before writing another.
+- On a file many tests reach, try its closest tests first and `--suites auto` only on what is left. On nine core files `auto` alone gave 2 verdicts in ten minutes. A miss counts once the second round has it too.
+- A number that only sets speed, memory or how soon a hint appears needs no test of its exact value.
 - Delete first. Several misses first put down as harmless were guards that could simply go.
 - Prove a simplification on recorded input before trusting the tests.
 - One table with many rows beats several written-out results, and is shorter.

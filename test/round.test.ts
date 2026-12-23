@@ -1365,11 +1365,19 @@ describe("a round", () => {
   });
 
   it("enforces the campaign's total opening budget beside the comparison's own cap", async () => {
-    const s = await setup([], (version, side, nth, digest) => step(version, side, nth, digest));
-    append(s.log, "campaign.opened", { budget: { dollars: 5, reserve: 2 } });
-    append(s.log, "exam.turn", { session: "x-1", turn: 1, usage: { cost: { total: 4 } } });
-    const report = await checkpoint({ ...s.paired("g0"), cap: { dollars: 100, reserve: 2 } });
-    expect(report).toMatchObject({ reading: "not-scored", capped: true });
+    for (const [dollars, concurrency, solves] of [
+      [5, 1, 0],
+      [15, 1, 5],
+      [15, 4, 5],
+    ] as const) {
+      const s = await setup([], step);
+      append(s.log, "campaign.opened", { budget: { dollars, reserve: 3 } });
+      append(s.log, "exam.started", { session: "x-1" });
+      append(s.log, "exam.turn", { session: "x-1", turn: 1, usage: { cost: { total: 4 } } });
+      const report = await checkpoint(s.paired("g0", { cap: { dollars: 100, reserve: 2 }, concurrency }));
+      expect(report).toMatchObject({ reading: "not-scored", capped: true });
+      expect(s.asked).toHaveLength(solves);
+    }
   });
 
   it("keeps a kill as the reason when a reset wait returns its provider ending", async () => {

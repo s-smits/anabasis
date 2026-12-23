@@ -434,11 +434,12 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
   };
   const drain = async (tasks: Job[][]): Promise<void> => {
     const sequence = async (jobs: Job[]): Promise<"reserve" | void> => {
-      for (let job = jobs[0]; job !== undefined && going(); job = jobs[0]) {
+      let left = jobs;
+      for (let job = left.shift(); job !== undefined && going(); job = left.shift()) {
         const events = readCompact(log, CALL_KINDS);
         if (!taskSets(events).held.includes(job.task)) return;
         if (capReached(events, id, cap, running)) {
-          tasks.unshift(jobs);
+          tasks.unshift([job, ...left]);
           capped = running === 0;
           return "reserve";
         }
@@ -448,15 +449,11 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
           quiet.note(job.task, unanswered(log, id, solved), solved.ending);
           if (checkCouldNotRun(solved.ending)) checkFailure(job.task, job.under.digest, solved.solve);
           if (rejected(solved.ending)) await rule(solved.solve, job.task);
-          if (solved.ending.outcome !== "non-result") jobs.shift();
-          else {
-            const left =
-              job.under.digest === fixed.old ? [] : jobs.filter(({ under }) => under.digest === fixed.old);
-            jobs.splice(0, jobs.length, ...left);
-          }
+          if (solved.ending.outcome === "non-result")
+            left = job.under.digest === fixed.old ? [] : left.filter((one) => one.under.digest === fixed.old);
         } catch (error) {
           if (error instanceof BudgetExhausted) {
-            tasks.unshift(jobs);
+            tasks.unshift([job, ...left]);
             capped = true;
             return "reserve";
           }

@@ -749,19 +749,23 @@ describe("a round", () => {
   });
 
   it("reports a task short when its solves end in nothing countable, and tallies the rest", async () => {
-    const { s, report } = await compared((version, side, nth, digest) =>
-      version === "s4" && side === "fresh"
-        ? { outcome: "non-result", kind: "sandbox-crash", reason: "x" }
-        : step(version, side, nth, digest),
-    );
-    expect(report).toMatchObject({
-      scored: { wins: 3, losses: 0 },
-      versions: ["s1", "s2", "s3"],
-      short: ["s4"],
-      reading: NO_STEP,
-    });
-    expect(s.asked.filter(({ version, side }) => version === "s4" && side === "fresh")).toHaveLength(1);
-    expect(s.asked.filter(({ version, side }) => version === "s4" && side === "old")).toHaveLength(2);
+    for (const lost of ["fresh", "old"]) {
+      const { s, report } = await compared((version, side, nth, digest) =>
+        version === "s4" && side === lost
+          ? { outcome: "non-result", kind: "sandbox-crash", reason: "x" }
+          : step(version, side, nth, digest),
+      );
+      expect(report).toMatchObject({
+        scored: { wins: 3, losses: 0 },
+        versions: ["s1", "s2", "s3"],
+        short: ["s4"],
+        reading: NO_STEP,
+      });
+      const asked = (which: string) =>
+        s.asked.filter(({ version, side }) => version === "s4" && side === which).length;
+      expect(asked(lost)).toBe(1);
+      if (lost === "fresh") expect(asked("old")).toBe(2);
+    }
   });
 
   it("sets every rejection aside where no reviewer is seated, which reads not scored and is no test that found no gain, and reads it once a person has labelled them", async () => {

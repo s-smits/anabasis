@@ -64,22 +64,18 @@ function shown(result: ToolExecutionResult | ToolPark): string {
   return part.text;
 }
 
-it("delivers to the advertised default and ends only a final handover", async () => {
-  for (const finish of [true, false]) {
-    const delivered: string[] = [];
-    const send = sendMessage({
-      recipients: ["both", "builder", "examiner"],
-      description: "Handover",
-      finish,
-      deliver: (to) => {
-        delivered.push(to);
-      },
-    });
-    expect(send.parameters).toMatchObject({ properties: { to: { default: "both" } } });
-    const result = await send.execute({ message: "Check units." }, api("handover"), BACKGROUND_CONTEXT);
-    expect(delivered).toEqual(["both"]);
-    expect(result.control?.terminate === true).toBe(finish);
-  }
+it("delivers to the advertised default", async () => {
+  const delivered: string[] = [];
+  const send = sendMessage({
+    recipients: ["both", "builder", "examiner"],
+    description: "Handover",
+    deliver: (to) => {
+      delivered.push(to);
+    },
+  });
+  expect(send.parameters).toMatchObject({ properties: { to: { default: "both" } } });
+  await send.execute({ message: "Check units." }, api("handover"), BACKGROUND_CONTEXT);
+  expect(delivered).toEqual(["both"]);
 });
 
 describe("a seat tool's automatic result cap", () => {

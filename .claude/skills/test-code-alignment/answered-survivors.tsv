@@ -50,3 +50,4 @@ src/kernel/compare.ts	>= -> >	if (sumOf(plusTotalChances(sizes, mid / 100).subar
 src/audit/judge.ts	0 -> 1	const [PAIRED, HOLISTIC, FIXED_MTIME] = ["referee.pair", "holistic", new Date(0)] as const;	unit-only	Any one time will do, as long as every staged file has the same.
 src/audit/judge.ts	32 -> 64	return room < 32 ? "" : book.heading + book.sheets.map(clip).join("\n\n");	unit-only	How little room is worth a heading is a choice.
 src/audit/judge.ts	< -> <=	return room < 32 ? "" : book.heading + book.sheets.map(clip).join("\n\n");	unit-only	How little room is worth a heading is a choice.
+src/agent/session.ts	0 -> 1	Math.max(0, (seconds - ownSeconds()) * 1000),	equivalent	a timer of 0 ms waits 1 ms

@@ -100,6 +100,23 @@ describe("a seat's session", () => {
     expect([nears(3000, 2878, 9), nears(3000, 2881, 9)]).toEqual([false, true]);
   });
 
+  it("stops its clock while the host works, and ends at its own limit unless it was closed", async () => {
+    const [clock, closed, late] = [9.6, 9.6, 11].map((used) =>
+      sessionClock(performance.now() - used * 1000, 10),
+    );
+    if (clock === undefined || closed === undefined || late === undefined) throw new Error("no clock");
+    await closed.within(async () => closed.close());
+    await clock.within(async () => {
+      await clock.within(() => Bun.sleep(300));
+      await Bun.sleep(300);
+      expect(clock.seconds()).toBeWithin(9.6, 9.9);
+    });
+    expect(clock.seconds()).toBeWithin(9.6, 9.9);
+    expect([clock, closed, late].map(({ signal }) => signal.aborted)).toEqual([false, false, true]);
+    await Bun.sleep(600);
+    expect([clock, closed].map(({ signal }) => signal.aborted)).toEqual([true, false]);
+  });
+
   it("ends when its work is over or when a stop fires, and a cut one has no crash", async () => {
     const done = seated([look, look, look]);
     Object.assign(done.seat, { over: () => done.seat.turns.length >= 2 });

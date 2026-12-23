@@ -10,6 +10,7 @@ import {
   HOST_TOOLS_FILE,
   openVerifier,
   pinnedEngines,
+  remembering,
   resolveVerifierTool,
   spelled,
   type Task,
@@ -1097,4 +1098,40 @@ export const checks = {
     );
     expect(unreadable.kind).toBe("non-result");
   });
+});
+
+it("answers the same question once in a process, and asks again after no pass or fail", async () => {
+  const question: Task = { taskId: "t-1", family: "f", publicInput: 1, hidden: null };
+  const said: VerifyResult[] = [
+    { kind: "non-result", reason: "wall" },
+    { kind: "faulty", check: "ok", reason: "late" },
+    { kind: "fail", blocking: ["ok"] },
+  ];
+  let asked = 0;
+  const checkerOf = (program: string) =>
+    remembering(
+      Object.assign(
+        () => {
+          asked += 1;
+          const verdict = said[asked - 1];
+          return asked === 4
+            ? Promise.reject(new Error("gone"))
+            : Promise.resolve<VerifyResult>(verdict ?? { kind: "pass" });
+        },
+        { identity: { checks: program, tools: "t" } },
+      ),
+    );
+  const checker = `once-${crypto.randomUUID()}`;
+  const [one, again] = [checkerOf(checker), checkerOf(checker)];
+  const kinds = [];
+  for (const ask of [one, again, one, again]) kinds.push((await ask(question, "a")).kind);
+  expect([kinds, asked]).toEqual([["non-result", "faulty", "fail", "fail"], 3]);
+  await expect(one(question, "b")).rejects.toThrow("gone");
+  const others = [
+    one(question, "b"),
+    one(question, "a", undefined, []),
+    one({ ...question, hidden: 1 }, "a"),
+    checkerOf("o")(question, "a"),
+  ];
+  expect([(await Promise.all(others)).map(({ kind }) => kind), asked]).toEqual([Array(4).fill("pass"), 8]);
 });

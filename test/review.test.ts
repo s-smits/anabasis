@@ -193,7 +193,7 @@ beforeAll(() => {
 });
 
 function setup(
-  responses: ReturnType<typeof fauxAssistantMessage>[],
+  responses: Parameters<typeof fauxReader>[0],
   key = JSON.stringify([SPAN]),
   seeded: "answer" | "empty" = "answer",
 ) {
@@ -923,6 +923,24 @@ describe("rejection adjudication and host shortcuts", () => {
       ruling: "check-defect",
       probeRows: [objectWith({ id: 1, moved: ["span"] })],
     });
+
+    const refused = () => {
+      throw new Error(`limit resets at ${new Date(Date.now() + 60_000).toISOString()}`);
+    };
+    const paid = writeAnswer({ span: 11, members: [{ area: 3 }] });
+    for (const [turns, waited] of [
+      [[refused, refused], 2],
+      [[paid, refused, refused], 2],
+      [[paid, refused, paid, refused], 1],
+    ] as const) {
+      const limited = setup([...turns, ruling(UNSETTLED)]);
+      let slept = 0;
+      const sleep = async () => {
+        slept += 1;
+      };
+      const { ruling: found } = await auditRejection({ ...limited.reader, sleep }, limited.fail());
+      expect([slept, found]).toEqual([waited, waited === 1 ? null : "unclear"]);
+    }
 
     const limit = "the account's session limit is reached";
     const errored = setup([fauxAssistantMessage("", { stopReason: "error", errorMessage: limit })]);

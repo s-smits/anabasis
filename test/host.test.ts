@@ -397,7 +397,7 @@ describe("shared solve reserve", () => {
   it("counts the reserve over the solves in flight in this process, whoever started them", async () => {
     const log = logIn("reserve");
     expect(affords(log, 99)).toBe(true);
-    append(log, "campaign.opened", { budget: { dollars: 1, reserve: 0.4 } });
+    append(log, "campaign.opened", { budget: { dollars: 1, reserve: 0.5 } });
     append(log, "checker.admitted", { digest: "e".repeat(64), billed: 99 });
     expect([affords(log, 2), affords(log, 3)]).toEqual([true, false]);
     await flying(log, async () => {

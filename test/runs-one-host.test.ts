@@ -125,6 +125,7 @@ describe("a clone with no hosts", () => {
     expect(answer(alerts)).toBe("");
     expect(answer([...pulse, "none"])).toContain("cap");
     expect(answer(["replay"])).toContain("1 of 1 logs read");
+    expect(answer(["holds", "nowhere", name])).toBe(`${name}\n`);
     expect(answer(["keep", name, "--here"])).toContain("kept no longer");
     runTextSyncOrThrow(["git", "worktree", "add", "-q", "--detach", other], { cwd: clone, env: scrubbed });
     expect(runs(["copy", name, "--to", root, "--yes"]).code).toBe(1);

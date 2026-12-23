@@ -6,6 +6,8 @@ import { scoredSet } from "../src/campaign/round.ts";
 import { isSignificant, wilcoxonP } from "../src/kernel/compare.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { asRecord, isString, type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
+import { indexOf } from "../tools/wri/folds.ts";
+import { promotionTriggers } from "../tools/wri/promotion.ts";
 import { roundSolves } from "./helpers/logged-round.ts";
 
 const STARTER = "a".repeat(64);
@@ -237,6 +239,15 @@ describe("a starter read on the tasks no step chose", () => {
       confirmed: false,
       reverted: true,
     });
+
+    const behind: LogEvent[] = [
+      ...unconfirmedLog.slice(0, -1),
+      ...["u-2", "u-3"].flatMap((task) => gate(task, "x-2")),
+      ...comparison("g-3", [THIRD, STARTER], { "u-2": "FF PP", "u-3": "FF PP" }, "no-step"),
+    ];
+    expect(
+      promotionTriggers(indexOf(behind)).find(({ name }) => name === "CHAIN AGAINST THE STARTER")?.detail,
+    ).toMatch(/g-2 .*g-3 .*summed 1-2-0/u);
   });
 });
 

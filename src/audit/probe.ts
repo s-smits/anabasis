@@ -254,7 +254,8 @@ function renderDraftDiff(prev: PriorDraftSnapshot, curr: Omit<PriorDraftSnapshot
   const notices = [...(prev.summary === null ? [] : [`Prior audit summary: ${prev.summary}`]), ...moves];
   const body = same ? "(no check, contract, verifier tool, or example task changes)\n" : patches.join("\n");
   const full = `${notices.length === 0 ? "" : `${notices.join("\n")}\n\n`}${body}`;
-  return full.length > DIFF_MAX_CHARS ? `${full.slice(0, DIFF_MAX_CHARS)}\n... (truncated)\n` : full;
+  const shown = full.slice(0, DIFF_MAX_CHARS);
+  return shown === full ? full : `${shown}\n... (truncated)\n`;
 }
 
 function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]): void {

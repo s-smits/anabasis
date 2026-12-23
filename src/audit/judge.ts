@@ -167,16 +167,14 @@ function buildWorkbookSummaries(
     books.map(({ whole }) => bytesOf(whole)),
     budget,
   );
-  const cut = books.filter(({ whole }) => bytesOf(whole) > share);
   const shown = books.map((book) => {
-    if (!cut.includes(book)) return book.whole;
     const room = share - bytesOf(book.whole) + bytesOf(book.sheets.join(""));
     const cap = fairCapLengths(book.sheets.map(bytesOf), room);
     const clip = (s: string) =>
-      bytesOf(s) <= cap ? s : `${boundText(s, Math.max(0, cap - 4)).text.trimEnd()}\n…`;
+      boundText(s, cap).truncated ? `${boundText(s, Math.max(0, cap - 4)).text}\n…` : s;
     return room < 32 ? "" : book.heading + book.sheets.map(clip).join("\n\n");
   });
-  return { text: shown.join(""), truncated: cut.length };
+  return { text: shown.join(""), truncated: books.filter(({ whole }) => !shown.includes(whole)).length };
 }
 
 function answerOf(

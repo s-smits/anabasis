@@ -1482,7 +1482,7 @@ describe("adversarial draft audit", () => {
     );
     expect([skippedEmpty.verdict, emptyControls.calls()]).toEqual(["skipped", 0]);
     for (const [msgs, wantSummary, wantErr] of [
-      [copies(36, fauxAssistantMessage("No tool call.")), "draft audit recorded no verdict", undefined],
+      [copies(36, verifyTask("t-1")), "draft audit recorded no verdict", undefined],
       [
         [fauxAssistantMessage("", { stopReason: "error", errorMessage: "provider down" })],
         "draft audit skipped: provider down",
@@ -1493,6 +1493,7 @@ describe("adversarial draft audit", () => {
       const { pass: _none, ...unnumbered } = open.draftCase();
       const skipped = await reviewDraft(open.reader, unnumbered);
       expect([skipped.verdict, skipped.summary, skipped.error]).toEqual(["skipped", wantSummary, wantErr]);
+      expect(open.sent.findIndex((said) => said.includes("wrap up"))).toBe(wantErr === undefined ? 34 : -1);
       const logged = read(open.log).find(({ kind }) => kind === "referee.draft")?.data;
       expect([logged?.pass, logged?.error]).toEqual([1, wantErr ?? null]);
     }
@@ -1695,6 +1696,7 @@ describe("adversarial draft audit", () => {
       badDefect({ kind: "coverage-defect", task: "t-999", reason: "unknown task" }, "bad2"),
       badDefect({ kind: "coverage-defect", item: "acc", reason: "code item" }, "bad3"),
       badDefect({ kind: "vacuous-pass", rule: "R1", reason: "missing probe" }, "bad4"),
+      writeAnswer({ span: 99, members: [{ area: 1 }] }, "t-1"),
       verifyTask("t-1"),
       reviewCall({
         verdict: "sound",

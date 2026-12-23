@@ -52,6 +52,8 @@ it("keeps to a box what ends processes, deletes folders or hands either a path o
     "src/kernel/compare.ts",
     "src/campaign/climb.ts",
     "src/campaign/round.ts",
+    "src/solver/run.ts",
+    "src/agent/backends/claude-transcript.ts",
   ]) {
     expect([file, guarded(file)]).toEqual([file, false]);
   }

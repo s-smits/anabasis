@@ -621,19 +621,14 @@ function supplyHealthLines(
   for (const [v, id] of heldIdByVersion) {
     const row = ctx.answered.get(v);
     if (pool.outcomes.get(v) === "reference-all" && row?.spread === true) highVariance.push(id);
-    if (row !== undefined && row.comparisons > 1 && row.attempted > 0 && row.passed === row.attempted)
+    if (row !== undefined && row.comparisons > 1 && row.passed === row.attempted)
       repeated.push(`${id} (${String(row.comparisons)})`);
   }
   const conc = familyConcentration(heldFamilies, target);
-  let [heldCount, spent] = [0, 0];
-  for (const [v, state] of ctx.states) {
-    if (state !== "held") continue;
-    heldCount += 1;
-    if (pool.outcomes.has(v)) spent += 1;
-  }
+  const unseen = [...ctx.states].filter(([v, state]) => state === "held" && !pool.outcomes.has(v)).length;
   return keep([
     current &&
-      `${String(pool.held)} held, ${String(heldCount - spent)} without a recorded outcome, ${String(pool.released)} in practice.`,
+      `${String(pool.held)} held, ${String(unseen)} without a recorded outcome, ${String(pool.released)} in practice.`,
     current &&
       (ctx.drawing
         ? `${String(ready)} of ${plural(target, "new task")} ready. ${request}`

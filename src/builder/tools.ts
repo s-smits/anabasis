@@ -317,17 +317,17 @@ function itemDeltaText(
       const value = ownScore(scoresOf(verdicts.get(id)?.checker), item);
       return value === undefined ? [] : [value];
     });
-  let weak = false;
+  let fewest = Infinity;
   const parts = codeItems.flatMap((item) => {
     const [oldVals, freshVals] = [valsFor(pair.old, item), valsFor(pair.fresh, item)];
     const [oldVal, freshVal] = [mean(oldVals), mean(freshVals)];
     if (oldVal === null || freshVal === null) return [];
-    if (oldVals.length < 2 || freshVals.length < 2) weak = true;
+    fewest = Math.min(fewest, oldVals.length, freshVals.length);
     return [`${item} ${dirOf(objectiveScoreDelta(UNIT_RULE, freshVal, oldVal))}`];
   });
   return parts.length === 0
     ? ""
-    : ` Items vs reference${pair.repeated && weak ? " (under 2 valid observations per arm; weak evidence)" : ""}: ${parts.join(", ")}.`;
+    : ` Items vs reference${pair.repeated && fewest < 2 ? " (under 2 valid observations per arm; weak evidence)" : ""}: ${parts.join(", ")}.`;
 }
 
 function practiceOutcome({ objective }: Contract, pair: Paired, diff: number): string {
@@ -335,7 +335,7 @@ function practiceOutcome({ objective }: Contract, pair: Paired, diff: number): s
   if (unsolved(pair)) return "Neither valid, quality unassessed";
   if (!validTied(pair)) return `Validity ${dirOf(diff)}, quality unassessed`;
   if (codeObjective(objective) !== undefined) return `Code ${dirOf(diff)}, qualitative work unassessed`;
-  return pair.old.every(Boolean) && pair.fresh.every(Boolean)
+  return pair.old.every(Boolean)
     ? "Both valid, quality unassessed"
     : "Equal validity rates, quality unassessed";
 }
@@ -715,7 +715,6 @@ export function traceTool(bench: Bench): AgentTool {
         });
       const turns: Turn[] = [];
       const calls: Call[] = [];
-      const wantTurns = args.call === undefined;
       eachEvent(
         bench.request.log,
         (event, index) => {
@@ -724,7 +723,7 @@ export function traceTool(bench: Bench): AgentTool {
           if (found?.part === "turn") turns.push(found);
           else if (found?.part === "call") calls.push(found);
         },
-        (kind) => kind !== "solve.call" && (!wantTurns || kind !== "solve.turn"),
+        (kind) => kind !== "solve.call" && kind !== "solve.turn",
       );
       if (args.call !== undefined) return text(callText(calls, args.call));
       const answer =

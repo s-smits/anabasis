@@ -368,7 +368,10 @@ describe("the log", () => {
     const [first] = compact;
     expect([Object.isFrozen(first), Object.isFrozen(first?.data)]).toEqual([true, true]);
     expect(() => Object.assign(first?.data ?? {}, { version: "mutated" })).toThrow();
-    expect(readCompact(path, TRACE_KINDS)[0]?.data.version).toBe("v1");
+    expect(readCompact(path, TRACE_KINDS)[0]).toBe(first);
+    appendFileSync(path, line(5, "campaign.word", { word: "stop" }));
+    const grown = readCompact(path, TRACE_KINDS);
+    expect([grown.length, grown[0] === first, grown[5]?.data.word]).toEqual([6, true, "stop"]);
 
     for (const [body, reader] of [
       [`publicInput":BROKEN${medium}`, (p: string) => readCompact(p, TRACE_KINDS)],

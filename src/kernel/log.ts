@@ -364,12 +364,12 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
   return keep(entry);
 }
 
-function trimTail(fd: number, sync = false): number {
+function trimTail(fd: number): number {
   const full = fstatSync(fd).size;
   const size = wholeSize(fd, full);
   if (size !== full) {
     ftruncateSync(fd, size);
-    if (sync) fsyncSync(fd);
+    fsyncSync(fd);
   }
   return size;
 }
@@ -408,7 +408,7 @@ export function truncatePartial(path: string): number {
   if (got.stat.nlink > 1) detachHardlink(path);
   return withFd(path, "r+", (fd) => {
     lockExclusiveSync(fd);
-    return trimTail(fd, true);
+    return trimTail(fd);
   });
 }
 
@@ -464,7 +464,6 @@ export function readFirstOfKind(path: string, kind: EventKind): LogEvent | null 
 }
 
 export function readEventAt(path: string, targetIndex: number): LogEvent | null {
-  if (targetIndex < 0) return null;
   const want = targetIndex + 1;
   let found: LogEvent | null = null;
   withOpen(path, null, (fd) => {

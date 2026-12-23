@@ -92,11 +92,10 @@ export interface LogEvent {
 }
 type KindFilter = ReadonlySet<EventKind> | ((kind: EventKind) => boolean);
 type SkipFn = (kind: EventKind) => boolean;
-type ParseOpts = readonly [path: string, skip: SkipFn | null, compact: boolean, seek: boolean];
-type Cursor = readonly [boolean, number, number];
+type ParseOpts = readonly [path: string, skip: SkipFn | null, compact: boolean];
+type Cursor = readonly [offset: number, lineNo: number];
 type IndexedEvent = { readonly index: number; readonly event: LogEvent };
 type TailEntry = {
-  mtimeMs: number;
   ctimeMs: number;
   fileSize: number;
   offset: number;
@@ -106,7 +105,7 @@ type TailEntry = {
 };
 
 const [NL, QUOTE, CHUNK] = [0x0a, 0x22, 1_048_576];
-const [AT_END, FP_BYTES, LAZY_KEY, MAX_CACHE, MAX_FULL_CACHE] = [31, 64, 2048, 2, 16 * 1024 * 1024];
+const [AT_END, FP_BYTES, MAX_CACHE, MAX_FULL_CACHE] = [31, 64, 2, 16 * 1024 * 1024];
 const KIND_B = Buffer.from(`","kind":"`, "utf8");
 const KINDS: ReadonlySet<string> = new Set(EVENT_KINDS);
 export const REFERENCE_KINDS: readonly EventKind[] = ["harness.promoted", "harness.reverted"];
@@ -132,7 +131,6 @@ const indexByKind = memoByArray((events: readonly LogEvent[]) => {
 });
 const ORIGINAL_INDEX = new WeakMap<LogEvent, number>();
 const PUBLIC_TASK_KEYS = new WeakMap<LogEvent, string>();
-const COMPACT_PUBLIC_SPAN = new WeakMap<LogEvent, readonly [path: string, offset: number, len: number]>();
 const TAIL_CACHE = new Map<string, TailEntry>();
 
 export const logIndexOf = (event: LogEvent, fallback: number): number =>
@@ -184,24 +182,7 @@ function computePublicTaskKey(data: JsonObject): string | null {
 }
 
 export function publicTaskKey(event: LogEvent, version: string): string {
-  const cached = PUBLIC_TASK_KEYS.get(event);
-  if (cached !== undefined) return cached;
-  const span = COMPACT_PUBLIC_SPAN.get(event);
-  let { data } = event;
-  if (span !== undefined) {
-    const [path, offset, len] = span;
-    const restored = withOpen(path, null, (fd) => {
-      const raw = asRecord(parsed(sliceAt(fd, offset, len).toString("utf8")));
-      return raw?.at === event.at ? asRecord(raw.data) : null;
-    });
-    if (restored === null || restored.version !== event.data.version)
-      throw new Error(`${path}: cannot restore compact task.proposed at byte ${String(offset)}`);
-    data = restored;
-  }
-  const key = computePublicTaskKey(data);
-  if (key === null) return version;
-  PUBLIC_TASK_KEYS.set(event, key);
-  return key;
+  return PUBLIC_TASK_KEYS.get(event) ?? computePublicTaskKey(event.data) ?? version;
 }
 
 function stripCompactEvent(event: LogEvent): LogEvent {
@@ -241,9 +222,9 @@ function parseLine(
   opts: ParseOpts,
   buf: Buffer,
   [from, end]: readonly [number, number],
-  [lineNo, fileOffset]: readonly [number, number],
+  lineNo: number,
 ): LogEvent | null {
-  const [path, skip, compact, seek] = opts;
+  const [path, skip, compact] = opts;
   const kind = kindAt(buf, from, end);
   if (kind !== null && skip?.(kind) === true) return null;
   const raw = asRecord(parsed(buf.toString("utf8", from, end)));
@@ -255,11 +236,8 @@ function parseLine(
   const base: LogEvent = { at: raw.at, kind: raw.kind, data };
   const event = compact ? stripCompactEvent(base) : base;
   if (compact && base.kind === "task.proposed") {
-    if (seek && end - from > LAZY_KEY) COMPACT_PUBLIC_SPAN.set(event, [path, fileOffset, end - from]);
-    else {
-      const key = computePublicTaskKey(base.data);
-      if (key !== null) PUBLIC_TASK_KEYS.set(event, key);
-    }
+    const key = computePublicTaskKey(base.data);
+    if (key !== null) PUBLIC_TASK_KEYS.set(event, key);
   }
   ORIGINAL_INDEX.set(event, lineNo - 1);
   return event;
@@ -267,12 +245,12 @@ function parseLine(
 
 function scanLines(
   fd: number,
-  cursor: Cursor,
+  [startOffset, startLine]: Cursor,
   skipLongLine: ((chunk: Buffer, s: number, end: number, lineNo: number) => boolean) | null,
-  onLine: (buf: Buffer, s: number, e: number, lineNo: number, fileOffset: number) => boolean | void,
+  onLine: (buf: Buffer, s: number, e: number, lineNo: number) => boolean | void,
 ): { readonly offset: number; readonly lineNo: number } {
   const buf = Buffer.allocUnsafe(CHUNK);
-  const [seek, startOffset, startLine] = cursor;
+  const seek = fstatSync(fd).isFile();
   let [pos, offset, lineNo, skipLong] = [startOffset, startOffset, startLine, false];
   let held: Buffer[] = [];
   for (
@@ -286,11 +264,11 @@ function scanLines(
       lineNo += 1;
       let cont: boolean | void = true;
       if (skipLong) skipLong = false;
-      else if (held.length === 0) cont = onLine(chunk, s, nl, lineNo, offset);
+      else if (held.length === 0) cont = onLine(chunk, s, nl, lineNo);
       else {
         const whole = Buffer.concat([...held, chunk.subarray(s, nl)]);
         held = [];
-        cont = onLine(whole, 0, whole.length, lineNo, offset);
+        cont = onLine(whole, 0, whole.length, lineNo);
       }
       s = nl + 1;
       offset = pos + s;
@@ -315,53 +293,44 @@ const skipByKind = (skip: SkipFn | null) =>
 
 function readCachedFd(fd: number, path: string, without: KindFilter | null, compact: boolean) {
   const stat = fstatSync(fd);
-  const [seek, skip] = [stat.isFile(), toSkip(without)];
-  const opts: ParseOpts = [path, skip, compact, seek];
-  const baseTag = seek ? CACHE_TAGS.get(without) : undefined;
-  const collect = (startOffset: number, startLine: number, freeze: boolean) => {
-    const out: LogEvent[] = [];
-    const scanned = scanLines(fd, [seek, startOffset, startLine], skipByKind(skip), (b, s, e, n, off) => {
-      const ev = parseLine(opts, b, [s, e], [n, off]);
+  const skip = toSkip(without);
+  const baseTag = stat.isFile() ? CACHE_TAGS.get(without) : undefined;
+  const collect = (from: Cursor, freeze: boolean) => {
+    const events: LogEvent[] = [];
+    const scanned = scanLines(fd, from, skipByKind(skip), (b, s, e, n) => {
+      const ev = parseLine([path, skip, compact], b, [s, e], n);
       if (ev === null) return;
       if (freeze) deepFreeze(ev);
-      out.push(ev);
+      events.push(ev);
     });
-    return { out, scanned };
+    return { events, ...scanned };
   };
   if (baseTag === undefined || (!compact && stat.size > MAX_FULL_CACHE)) {
-    const { out, scanned } = collect(0, 0, false);
-    return { events: out, torn: stat.size > scanned.offset, stat };
+    const { events, offset } = collect([0, 0], false);
+    return { events, torn: stat.size > offset, stat };
   }
   const key = `${compact ? "1" : "0"}${baseTag}\0${path}`;
   const cached = TAIL_CACHE.get(key);
-  const ok = cached !== undefined && sampleOf(fd, cached.offset).equals(cached.sample);
-  const keep = (entry: TailEntry) => {
-    TAIL_CACHE.delete(key);
-    TAIL_CACHE.set(key, entry);
-    if (TAIL_CACHE.size > MAX_CACHE) TAIL_CACHE.delete(TAIL_CACHE.keys().next().value ?? "");
-    return { events: entry.events.slice(), torn: stat.size > entry.offset, stat };
-  };
-  if (
-    ok &&
-    cached.fileSize === cached.offset &&
-    stat.size === cached.fileSize &&
-    stat.mtimeMs === cached.mtimeMs &&
-    stat.ctimeMs === cached.ctimeMs
-  )
-    return keep(cached);
-  const base = ok && stat.size > cached.fileSize ? cached : null;
-  const { out: added, scanned } = collect(base?.offset ?? 0, base?.lineNo ?? 0, true);
-  const meta = {
+  const base: Pick<TailEntry, "offset" | "lineNo" | "events"> =
+    cached !== undefined &&
+    (stat.size > cached.fileSize || stat.ctimeMs === cached.ctimeMs) &&
+    sampleOf(fd, cached.offset).equals(cached.sample)
+      ? cached
+      : { offset: 0, lineNo: 0, events: [] };
+  const { events: added, offset, lineNo } = collect([base.offset, base.lineNo], true);
+  const { events } = base;
+  for (const event of added) events.push(event);
+  TAIL_CACHE.delete(key);
+  TAIL_CACHE.set(key, {
     fileSize: stat.size,
-    offset: scanned.offset,
-    lineNo: scanned.lineNo,
-    mtimeMs: stat.mtimeMs,
     ctimeMs: stat.ctimeMs,
-    sample: sampleOf(fd, scanned.offset),
-  };
-  const entry: TailEntry = base !== null ? Object.assign(base, meta) : { ...meta, events: added };
-  if (base !== null) entry.events.push(...added);
-  return keep(entry);
+    offset,
+    lineNo,
+    sample: sampleOf(fd, offset),
+    events,
+  });
+  if (TAIL_CACHE.size > MAX_CACHE) TAIL_CACHE.delete(TAIL_CACHE.keys().next().value ?? "");
+  return { events: events.slice(), torn: stat.size > offset, stat };
 }
 
 function trimTail(fd: number): number {
@@ -419,10 +388,8 @@ export function eachEvent(
 ): void {
   const skip = toSkip(without);
   withOpen(path, undefined, (fd) => {
-    const seek = fstatSync(fd).isFile();
-    const opts: ParseOpts = [path, skip, false, seek];
-    scanLines(fd, [seek, 0, 0], skipByKind(skip), (b, s, e, n, off) => {
-      const ev = parseLine(opts, b, [s, e], [n, off]);
+    scanLines(fd, [0, 0], skipByKind(skip), (b, s, e, n) => {
+      const ev = parseLine([path, skip, false], b, [s, e], n);
       return ev === null ? true : visit(ev, n - 1);
     });
   });
@@ -438,17 +405,7 @@ export const readLog = (path: string, without: KindFilter | null = TRACE_KINDS) 
   withFd(path, "r", (fd) => readCachedFd(fd, path, without, true));
 
 export const countLogLines = (path: string): number =>
-  withOpen(
-    path,
-    0,
-    (fd) =>
-      scanLines(
-        fd,
-        [false, 0, 0],
-        () => true,
-        () => {},
-      ).lineNo,
-  );
+  withOpen(path, 0, (fd) => scanLines(fd, [0, 0], null, () => {}).lineNo);
 
 export function readFirstOfKind(path: string, kind: EventKind): LogEvent | null {
   let found: LogEvent | null = null;
@@ -469,11 +426,11 @@ export function readEventAt(path: string, targetIndex: number): LogEvent | null 
   withOpen(path, null, (fd) => {
     scanLines(
       fd,
-      [fstatSync(fd).isFile(), 0, 0],
+      [0, 0],
       (_c, _s, _e, n) => n !== want,
       (b, s, e, n) => {
         if (n !== want) return true;
-        found = parseLine([path, null, false, true], b, [s, e], [n, 0]);
+        found = parseLine([path, null, false], b, [s, e], n);
         return false;
       },
     );

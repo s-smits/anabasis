@@ -525,10 +525,11 @@ async function converse(
     over: () => bench.note !== null || bench.fatal !== null,
     next: async () => {
       await bench.practising;
-      if (compacted) return joinSections(await refreshedOpening(), ...early.splice(0));
+      const waiting = early.splice(0);
+      if (compacted) return joinSections(await refreshedOpening(), ...waiting);
       const hook = campaign?.hook(true);
       const { line } = await practiceFeedback(bench, readCompact(log, TRACE_KINDS));
-      return joinSections(continuation(used(), limits, line, bench.modePrompts), hook, ...early.splice(0));
+      return joinSections(continuation(used(), limits, line, bench.modePrompts), hook, ...waiting);
     },
     onTurn: () => {
       footerSent = false;

@@ -568,6 +568,9 @@ describe.concurrent("a Builder session", () => {
     expect(openedJson).not.toContain(encoded);
     layPractice({ home, sharedDir, tasks: TASKS });
     expect(readdirSync(practice).toSorted()).toEqual(["t-1.json", "t-2.json"]);
+    const climbing = { version: "v-up", task: { taskId: "..", family: "fixture", publicInput: {} } };
+    expect(() => layPractice({ home, sharedDir, tasks: [climbing] })).toThrow();
+    expect(existsSync(join(practice, "t-1.json"))).toBe(true);
   });
 
   it("refuses a held task handed to a session before showing it to the Builder", async () => {

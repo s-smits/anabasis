@@ -500,8 +500,7 @@ export async function runWorkspaceAudit(given: {
   readonly verify: Verifier;
   readonly probeBudget?: number;
   readonly onRow: (task: Task, row: ProbeRow) => void;
-  readonly onReset?: () => void;
-  readonly used: () => number;
+  readonly rows: unknown[];
   readonly recordTool: AgentTool;
   readonly session: Omit<Parameters<typeof runAuditSession>[0], "id" | "tools" | "cwd" | "env" | "home">;
 }) {
@@ -511,7 +510,7 @@ export async function runWorkspaceAudit(given: {
       id: given.workspace.id,
       onRetry: () => {
         ws.resetWork();
-        given.onReset?.();
+        given.rows.length = 0;
       },
       tools: (progress) =>
         [
@@ -524,7 +523,7 @@ export async function runWorkspaceAudit(given: {
             workspace: isWorkspaceContract(given.workspace.contract),
             ...keyIfDefined("budget", given.probeBudget),
             onRow: given.onRow,
-            used: given.used,
+            used: () => given.rows.length,
           }),
           given.recordTool,
         ].map((each) => endingWith(each, progress)),
@@ -589,10 +588,7 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
       onRow: (_task, row) => {
         rows.push(row);
       },
-      onReset: () => {
-        rows.length = 0;
-      },
-      used: () => rows.length,
+      rows,
       recordTool: rulingTool({ readerId, fail, refusing, answered: verdict, rows, found }),
       session: {
         reader,

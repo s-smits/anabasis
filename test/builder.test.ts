@@ -28,6 +28,7 @@ import {
   lastPractice,
   snapshot,
 } from "../src/builder/store.ts";
+import { MODE_PROMPTS } from "../src/builder/prompt.ts";
 import { type Bench, listedPractice, PRACTICE_WAIT_SECONDS, practiceLeft } from "../src/builder/tools.ts";
 import { formatKeys, readHarnessFiles } from "../src/harness/files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
@@ -1032,6 +1033,7 @@ describe.concurrent("a Builder session", () => {
       s.walled,
     );
     expect(s.sent).toHaveLength(row.requests);
+    expect(s.sent[0]).toContain(MODE_PROMPTS[row.led ? "builder" : "host"].finish);
     expect(built).toMatchObject({ changed: row.changed, ended: row.ended });
     expect(s.of(BUILD_FINISHED)[0]).toMatchObject({ ended: row.ended, crash: null, practiceSolves: 1 });
   });
@@ -1919,6 +1921,27 @@ describe.concurrent("a Builder session", () => {
     renameSync(s.request.states, moved);
     const reopened = await openHarness(join(moved, s.ran[1]?.digest ?? ""));
     expect(reopened.digest).toBe(s.ran[1]?.digest ?? "");
+
+    const practise = call("practice", { tasks: ["t-1"] });
+    const undone = await setup(
+      [
+        practise,
+        () => {
+          writeFileSync(join(bin(undone), "extra"), "");
+          return practise;
+        },
+        () => {
+          rmSync(join(bin(undone), "extra"));
+          return practise;
+        },
+        finish,
+      ],
+      [],
+      true,
+    );
+    await session(undone.request, undone, undone.walled);
+    expect(new Set(undone.ran.map(({ digest }) => digest)).size).toBe(2);
+    expect(readdirSync(undone.request.states).filter((name) => name.startsWith("tree-"))).toHaveLength(2);
   });
 
   it("freezes no tool tree that is a link out of its home, and copies nothing it names", async () => {

@@ -613,6 +613,20 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
         expect(says).toEqual([contract !== files, contract === files]);
       }
     }
+    for (const given of ["", "GIVEN-TEXT"]) {
+      const [contract, text] = [{ ...files, conventions: given }, given === "" ? null : given];
+      const told = [
+        firstMessage(contract, [], limits, { ...past, brief: text }),
+        examinerOpening(contract, [], { ...history, reviews: text }, limits, { brief: text, budget: null }),
+      ];
+      const headings = told.map(
+        (message) => message.split(/conventions:|brief|review observations/iu).length,
+      );
+      expect(told.map((message) => message.split("GIVEN-TEXT").length)).toEqual(
+        given === "" ? [1, 1] : [3, 4],
+      );
+      expect(headings).toEqual(given === "" ? [1, 1] : [3, 4]);
+    }
   });
 
   it("reports replicate divergence for outcome splits and omitted files without treating file length as quality", () => {

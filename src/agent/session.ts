@@ -1,7 +1,6 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Api, AssistantMessage, Message, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
-import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import {
   type CommitPublication,
   CompactionTask,
@@ -11,7 +10,6 @@ import {
   Harness,
   hook,
   type HookApi,
-  LiveDoc,
   MemoryStorage,
   ProviderDoc,
   section,
@@ -39,7 +37,7 @@ import { append } from "../kernel/log.ts";
 import { durableSpend, sessionMeter, type Spent } from "../kernel/meter.ts";
 import { sessionIdField, TRACE_TEXT_BYTES, traceKind, type TraceRole } from "../kernel/trace.ts";
 import { boundText } from "../meta/text.ts";
-import { Cancellation, waitableProviderReason } from "../kernel/solve.ts";
+import { Cancellation } from "../kernel/solve.ts";
 import {
   asNumber,
   asRecord,
@@ -324,7 +322,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
       const input = await conversation.submit(request, BACKGROUND_CONTEXT);
       await Promise.race([conversation.waitForIdle(BACKGROUND_CONTEXT), halt.promise]);
       const status = await input.status(BACKGROUND_CONTEXT);
-      const last = frame.retrying ?? spec.turns.at(-1);
+      const last = frame.failed ?? spec.turns.at(-1);
       const waiting =
         status.status === "queued" || (status.status === "unanswered" && request.requestId === "opening");
       if (waiting && last === undefined && frame.thrown === null) {
@@ -348,7 +346,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
       usage = await harness.usage(BACKGROUND_CONTEXT).catch(() => null);
       await harness.close(BACKGROUND_CONTEXT).catch(frame.fail);
     }
-    frame.flushRetried();
+    frame.settle();
     shutdown.removeEventListener("abort", wakeOnStop);
   }
   const ledger = await claudeLedger(spec.id);
@@ -379,13 +377,11 @@ function sessionHooks(
   steer: () => ((content: string) => Promise<void>) | undefined,
 ) {
   const tools = toolHooks(spec, sink);
-  const retry = retryPolicy(spec.model.provider);
-  const retried: string[] = [];
-  let lastRetried: AssistantMessage | null = null;
+  const failed: AssistantMessage[] = [];
   let thrown: string | null = null;
   const frame = {
-    get retrying() {
-      return lastRetried;
+    get failed() {
+      return failed.at(-1);
     },
     get thrown(): string | null {
       return thrown;
@@ -408,8 +404,11 @@ function sessionHooks(
   const recordTurn = (message: AssistantMessage) => {
     message.usage.cost = { ...message.usage.cost, total: meter.turn(message) };
     spec.turns.push(message);
-    sink?.turn(message, retried.splice(0));
-    lastRetried = null;
+    sink?.turn(
+      message,
+      failed.splice(0).map(({ errorMessage: said }) => said ?? "provider failure"),
+    );
+    spec.onTurn?.(message);
   };
   const before = async (
     _event: { readonly messages: readonly Message[] },
@@ -434,34 +433,25 @@ function sessionHooks(
     compactions,
     before,
     committed: tools.committed,
-    flushRetried: () => {
-      if (lastRetried !== null) recordTurn(lastRetried);
+    settle: () => {
+      const last = failed.pop();
+      if (last !== undefined) recordTurn(last);
     },
     hooks: [
       hook(GenerationTask, {
         beforeRequest: before,
-        afterResponse: (message, api, context) =>
+        afterResponse: (message, _api, context) =>
           guarded(context, async () => {
             if (message.diagnostics?.some(({ type }) => type === CLAUDE_COMPACTED) === true) {
               sink?.compact(message);
               spec.onCompact?.();
             }
-            const attempt =
-              (await api.snapshot(LiveDoc, api.conversationId, context))?.generation?.attempt ?? Infinity;
-            if (
-              message.stopReason === "error" &&
-              !isContextOverflow(message) &&
-              ((isRetryableAssistantError(message) && retry.enabled && attempt <= retry.maxRetries) ||
-                (spec.waitForProvider !== undefined &&
-                  waitableProviderReason(message.errorMessage ?? "", new Date())))
-            ) {
-              lastRetried = message;
-              retried.push(message.errorMessage ?? "provider failure");
+            if (message.stopReason === "error" && !isContextOverflow(message)) {
+              failed.push(message);
               return;
             }
             tools.reset();
             recordTurn(message);
-            spec.onTurn?.(message);
           }),
         afterTools: async (_assistant, _results, _api, context) => {
           await guarded(context, async () => {

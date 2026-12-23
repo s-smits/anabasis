@@ -343,10 +343,7 @@ describe("the three backends", () => {
       ({ kind, data }) => kind === "solve.turn" && data.solve === "aborted-mid-retry",
     );
     expect(abortedTurns).toHaveLength(1);
-    expect(abortedTurns[0]?.data.turn).toBe(1);
-    expect(
-      Array.isArray(abortedTurns[0]?.data.retried) ? abortedTurns[0].data.retried.length : 0,
-    ).toBeGreaterThanOrEqual(1);
+    expect(abortedTurns[0]?.data).toMatchObject({ turn: 1, stopReason: "error" });
 
     const claudeSeen: (string | undefined)[] = [];
     const claudeStub = backends(options);

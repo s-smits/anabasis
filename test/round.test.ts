@@ -106,7 +106,8 @@ const LATE: Ending = { outcome: "fail", kind: "wall-ended" };
 const BILLED = 2;
 const NOT_SCORED = "not-scored";
 const NO_STEP = "no-step";
-const LIMITED: Ending = { outcome: "non-result", kind: "provider", reason: "You've hit your session limit" };
+const SESSION_LIMIT = "You've hit your session limit";
+const LIMITED: Ending = { outcome: "non-result", kind: "provider", reason: SESSION_LIMIT };
 const MIRRORED: Side[] = ["old", "fresh", "fresh", "old", "fresh", "old", "old", "fresh"];
 const scratches: string[] = [];
 const toolUse = { stopReason: "toolUse" } as const;
@@ -197,7 +198,7 @@ async function setup(responses: FauxResponseStep[], table: Table, from?: string)
       const answer = { answer: "41" };
       record("verdict", { solve: id, task: version, kind: "fail", answer, blocking: ["check-a"] });
     }
-    const output = ending === LIMITED ? 0 : 900;
+    const output = ending.outcome === "non-result" && ending.reason === SESSION_LIMIT ? 0 : 900;
     record("solve.finished", { solve: id, ending, tokens: { output }, turns, billed: BILLED, seconds: 60 });
     return { solve: id, ending };
   };
@@ -1311,6 +1312,8 @@ describe("a round", () => {
         side === "fresh" ? cut : step(version, side, nth, digest),
       );
       expect(worked.report).toMatchObject({ short: HELD, versions: [], reading: NOT_SCORED });
+      const moved: Ending = { outcome: "non-result", kind: "moved-files", reason: SESSION_LIMIT };
+      expect((await compared(() => moved)).report).toMatchObject({ short: HELD, reading: NOT_SCORED });
     }
     {
       const unwalled: Ending = {
@@ -1553,6 +1556,8 @@ describe("a round", () => {
     ] as const) {
       await expect(checkpoint(s.compare("g0", more))).rejects.toThrow(refused);
     }
+    const { old } = s.compare("g0");
+    await expect(checkpoint(s.compare("g0", { fresh: old }))).rejects.toThrow("both sides are");
     await expect(checkpoint(s.compare("g0", { tasks: [] }))).rejects.toBeInstanceOf(Refused);
     await expect(checkpoint(s.compare("g0", { tasks: ["s5"] }))).rejects.not.toBeInstanceOf(Refused);
     expect(s.of(COMPARISON_STARTED)).toEqual([]);
@@ -1817,8 +1822,9 @@ describe("the scored set", () => {
       5,
     );
     expect([newest.get("a")?.length, [...newest.values()].flat().length]).toEqual([2, 5]);
-    expect(share(many, 8).get("a")).toHaveLength(4);
-    expect(share([...family("a", 6), ...family("b", 2)], 5).get("a")).toHaveLength(3);
+    expect([8, 10].map((target) => share(many, target).get("a")?.length)).toEqual([4, 6]);
+    const two = [...family("a", 6), ...family("b", 2)];
+    expect([2, 5].map((target) => share(two, target).get("a")?.length)).toEqual([1, 3]);
     expect(drawn([...family("c", 2), ...family("b", 2), ...family("a", 6)], 5).toSorted()).toEqual(
       drawn(many, 5).toSorted(),
     );
@@ -1874,6 +1880,14 @@ describe("the scored set", () => {
     expect(
       frontierOverlap([...samePool, ev("harness.promoted", { harness: "h1" })], 5, "contract-a", "h1"),
     ).toBeNull();
+    const now = (harness: string) => ev("harness.promoted", { harness });
+    for (const between of [
+      [...base, started, reported(), now("h1"), now("S")],
+      [...base, started, now("h1"), reported(), now("S")],
+      [...samePool, ...held.map((version) => ev(TASK_STATE, { version, state: "released" }))],
+    ]) {
+      expect(frontierOverlap(between, 5, "contract-a", "S")).toBeNull();
+    }
   });
 });
 
@@ -1976,26 +1990,31 @@ describe("a judged comparison", () => {
 
   it("stops asking after three silent pairs, and after the first refusal no retry clears", async () => {
     const asked = [];
-    for (const [at, said] of ["the judge's session ended", "the model is not supported"].entries()) {
+    const ended = "the judge's session ended";
+    for (const [at, [said, answers]] of (
+      [
+        [ended, Infinity],
+        ["the model is not supported", Infinity],
+        [ended, 3],
+      ] as const
+    ).entries()) {
       const s = await setup([], () => PASS);
       const judge = judging(s.log, s.paired(`g-silent-${String(at)}`).fresh.digest);
       let calls = 0;
       const silent: Judging = {
         ...judge,
-        pair: async () => {
+        pair: async (...pair) => {
           calls += 1;
-          throw new Error(said);
+          if (calls % answers !== 0) throw new Error(said);
+          await judge.pair(...pair);
         },
       };
-      await expect(checkpoint(s.paired(`g-silent-${String(at)}`, { judge: silent }))).rejects.toThrow(
-        "the judge gave no vote on",
-      );
+      await expect(
+        checkpoint(s.paired(`g-silent-${String(at)}`, { judge: silent, concurrency: 1 })),
+      ).rejects.toThrow("the judge gave no vote on");
       asked.push(calls);
     }
-    const [quiet = 0, refused = 0] = asked;
-    expect(quiet).toBeGreaterThanOrEqual(3);
-    expect(quiet).toBeLessThan(HELD.length * 3);
-    expect(refused).toBeLessThan(quiet);
+    expect(asked).toEqual([3, 1, HELD.length * 3]);
   });
 
   it("asks the Judge as many pairs at once as the price of earlier votes and retries leaves room for", async () => {
@@ -2023,7 +2042,7 @@ describe("a judged comparison", () => {
         open -= 1;
       };
       const cap = { dollars: HELD.length * 4 * BILLED + room, reserve: 1 };
-      const report = await checkpoint(s.paired(id, { judge: { ...judge, pair }, concurrency: 2, cap }));
+      const report = await checkpoint(s.paired(id, { judge: { ...judge, pair }, concurrency: 4, cap }));
       expect(report.capped).toBe(true);
       expect([pairs(s.log) - 2, most]).toEqual([votes, atOnce]);
     }

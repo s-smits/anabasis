@@ -278,7 +278,7 @@ export const admissionsOf = (events: readonly LogEvent[]): Map<string, boolean> 
     ),
   );
 
-export function taskSets(events: readonly LogEvent[], upTo = events.length - 1) {
+export function taskSets(events: readonly LogEvent[], upTo = events.length) {
   const tasks = new Map<string, Folded>();
   for (const {
     index,
@@ -321,5 +321,5 @@ export function taskSets(events: readonly LogEvent[], upTo = events.length - 1) 
   return { states, held, released };
 }
 
-export const taskStates = (events: readonly LogEvent[], upTo = events.length - 1): Map<string, TaskState> =>
+export const taskStates = (events: readonly LogEvent[], upTo = events.length): Map<string, TaskState> =>
   taskSets(events, upTo).states;

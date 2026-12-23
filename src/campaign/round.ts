@@ -1,5 +1,5 @@
 import { isScreenLosing, type JudgeWeights, type ObjectiveRule, type StepTest } from "../kernel/compare.ts";
-import { auditErrorOf, familiesOf, ranUnder, rejected, solvesIn } from "../kernel/solves.ts";
+import { auditErrorOf, familiesOf, passed, ranUnder, rejected, solvesIn } from "../kernel/solves.ts";
 import {
   append,
   CALL_KINDS,
@@ -290,8 +290,7 @@ function silence(log: string, id: string, from: number) {
       [...last.values()].flatMap(({ task, kind }) => (kind === "provider" ? [task] : [])),
     );
     return (
-      earlier.some(({ ending }) => ending !== null && ending.outcome !== "non-result") &&
-      [...provider].some((task) => !silentBefore.has(task))
+      earlier.some((solve) => passed(solve) !== null) && [...provider].some((task) => !silentBefore.has(task))
     );
   };
   return {

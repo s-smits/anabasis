@@ -26,7 +26,8 @@ const STALE = `${NAME}-stale`;
 const UNFORMED = `${NAME}-unformed`;
 const SOURCE = `${NAME}-source`;
 const SEED = `sim-${NAME}`;
-const NAMES = [ACCEPTED, MISLABELLED, STALE, UNFORMED, SOURCE, SEED];
+const WHOLE = `${SEED}-whole`;
+const NAMES = [ACCEPTED, MISLABELLED, STALE, UNFORMED, SOURCE, SEED, WHOLE];
 const folder = (name: string) => join(REPO, ".ana", "d2", name);
 
 const suite = describe.skipIf(!osIsolationSupport().ok);
@@ -226,6 +227,11 @@ suite("rehearsal over a drafted exam", () => {
     const rehearse = (...more: string[]) => cli("rehearse", "--name", SEED, ...more);
     const of = (kind: string) => held(SEED, kind);
 
+    expect((await cli("seed", "--from", folder(SOURCE), "--name", WHOLE)).code).toBe(0);
+    const whole = await cli("rehearse", "--name", WHOLE, "--project", "fixture", "--held", "none:none");
+    expect([whole.code, whole.said.includes("the rehearsal went as scripted")]).toEqual([0, true]);
+    expect(held(WHOLE, "exam.finished").length).toBeGreaterThan(0);
+    expect(held(WHOLE, "comparison.reported")).toMatchObject([{ scored: { wins: 0, losses: 0, ties: 1 } }]);
     const lines = () => read(join(seeded, LOG)).length;
     const before = lines();
     expect((await rehearse("--id", "g-0", "--target", "0")).said).toMatch(/--target 0.*at least one/u);

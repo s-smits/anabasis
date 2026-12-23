@@ -274,8 +274,8 @@ describe("tokenCommandRefusal and CLI guards", () => {
         join(codexHome, "auth.json"),
         JSON.stringify({ tokens: { access_token: jwt, refresh_token: "fake-refresh" } }),
       );
-      const probe = () =>
-        runSync([capturedExecPath, join(dir, "tools", "runtime", "setup.ts")], {
+      const probe = (...args: readonly string[]) =>
+        runSync([capturedExecPath, join(dir, "tools", "runtime", "setup.ts"), ...args], {
           cwd: dir,
           env: {
             ...runtimeProcess.env,
@@ -301,6 +301,27 @@ describe("tokenCommandRefusal and CLI guards", () => {
         }
       }
       expect(readdirSync(cache)).toEqual([]);
+
+      const manifest = (hooks: string) =>
+        writeFileSync(
+          join(dir, "package.json"),
+          JSON.stringify({
+            packageManager: `bun@${Bun.version}`,
+            engines: { bun: Bun.version },
+            imports: { "#src/*": "./src/*" },
+            scripts: { "hooks:install": hooks, test: "echo wall" },
+          }),
+        );
+      writeFileSync(join(dir, ".env.example"), "A=\n");
+      manifest("exit 3");
+      expect(probe("--apply").exitCode).toBe(3);
+      manifest("echo hooked");
+      const applied = probe("--apply");
+      expect(applied.exitCode).toBe(0);
+      expect(decodeOutput(applied.stdout)).toMatch(
+        /hooked[^]*wall test\/walled-env\.test\.ts[^]*Dependencies/u,
+      );
+      expect(readFileSync(join(dir, ".env"), "utf8")).toBe("A=\n");
     } finally {
       rmSync(dir, { recursive: true, force: true });
       rmSync(cache, { recursive: true, force: true });

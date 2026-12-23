@@ -175,20 +175,14 @@ function scriptedJudge(): AuditorConfig {
   const faux = fauxProvider({ models: [{ id: "script-judge", contextWindow: 200_000, cost: PRICE }] });
   const vote: FauxResponseFactory = (context) => {
     faux.appendResponses([vote]);
-    const shown = JSON.stringify(context.messages);
-    const after = (label: string) => shown.indexOf(label) + label.length;
-    const [one, other] = [
-      hashJsonValue(shown.slice(after("Answer A:"), shown.indexOf("Answer B:"))),
-      hashJsonValue(shown.slice(after("Answer B:"), shown.indexOf("Criteria to judge:"))),
-    ];
-    const better = one === other ? "neither" : one < other ? "A" : "B";
-    const ids = [
-      ...shown.slice(after("Criteria to judge:")).matchAll(/(?:\\n|\n)- ([a-z][a-z0-9-]*):/gu),
-    ].map(([, id = ""]) => id);
-    const payload = Object.fromEntries(
-      ids.flatMap((id) => Object.entries({ [`${id}_reason`]: "scripted", [id]: better })),
+    const shown = JSON.stringify(context.messages).replaceAll(/=== [0-9a-f-]{36} ===|case\/[AB]\b/gu, "");
+    const [, rest = ""] = shown.split("Answer A:");
+    const [one = "", other = ""] = (rest.split("Criteria to judge:")[0] ?? "").split("Answer B:");
+    const holistic = one === other ? "neither" : one < other ? "A" : "B";
+    return fauxAssistantMessage(
+      fauxToolCall("record_vote", { holistic_reason: "scripted", holistic }),
+      TOOL_USE,
     );
-    return fauxAssistantMessage(fauxToolCall("record_vote", payload), TOOL_USE);
   };
   faux.setResponses(Array.from({ length: VOTES_IN_FLIGHT }, () => vote));
   const models = createModels();

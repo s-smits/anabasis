@@ -90,6 +90,7 @@ interface LocalContext {
 }
 
 const [SEED_SUITES, WAVE_SUITES] = [2, 6];
+const TURN_MS = 5 * 60_000;
 
 const stopped = ({ deadline, signal }: Settings): boolean =>
   Date.now() >= deadline || signal?.aborted === true;
@@ -481,6 +482,7 @@ async function runLocalBatch(req: {
   );
   const runnableTasks = batch.filter(({ job }) => !baselineFailed.has(job.file));
   const completed = new Set<string>();
+  const began = Date.now();
   let [cursor, timedOut] = [0, false];
   const settled = await Promise.allSettled(
     ctx.clones.map(async (clone) => {
@@ -489,6 +491,7 @@ async function runLocalBatch(req: {
           timedOut = true;
           return;
         }
+        if (settings.stream === true && completed.size > 0 && Date.now() - began >= TURN_MS) return;
         const item = runnableTasks[cursor];
         cursor += 1;
         if (item === undefined) return;

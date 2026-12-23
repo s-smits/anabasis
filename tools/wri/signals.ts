@@ -6,7 +6,7 @@ import { deliverablesSummary, familiesOf } from "#src/kernel/solves.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { costLine, roleOf, spendOf } from "#src/kernel/meter.ts";
 import { familyConcentration } from "#src/kernel/reports.ts";
-import { isUnderpoweredPool, MIN_POWERED_TASKS } from "#src/kernel/compare.ts";
+import { isUnderpoweredPool, MIN_POWERED_TASKS, SIZE } from "#src/kernel/compare.ts";
 import {
   type Call,
   isHighToolErrorRate,
@@ -62,8 +62,6 @@ const END_KINDS: readonly EventKind[] = [
 ];
 const REPEATED_PRACTICE = 4;
 const MAX_SHOWN = 6;
-const MIN_FAMILY_POOL = 8;
-const MIN_SESSION_FAMILY_POOL = 6;
 const UNDERPOWERED_MIN_RUNS = 2;
 const UNDERPOWERED_DETECTABLE = 0.86;
 const RESIDUAL_PCT = 5;
@@ -162,10 +160,10 @@ function examinerSignalTriggers(log: Index): Trigger[] {
   });
   const familyOf = familiesOf(log.events);
   const fam = (v: string) => familyOf.get(v) ?? undefined;
-  const run = familyConcentration(log.held.map(fam), MIN_FAMILY_POOL);
+  const run = familyConcentration(log.held.map(fam), SIZE.tasks);
   const bySession = log.of(EXAM_END).flatMap((d) => {
     const held = strings(d.held);
-    const c = familyConcentration(held.map(fam), MIN_SESSION_FAMILY_POOL);
+    const c = familyConcentration(held.map(fam), SIZE.tasks);
     return c.concentrated
       ? [
           `${text(d.session) || "x-?"} ${share(c.top, held.length)} (${plural(c.distinct, "family", "families")})`,

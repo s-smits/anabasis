@@ -30,7 +30,7 @@ import {
 import { durableSpend, type Ledger, minus } from "../../kernel/meter.ts";
 import { resetOf } from "../../kernel/solve.ts";
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject, numberOf } from "../../meta/json-shape.ts";
+import { asRecord, asString, isString, type JsonObject, textOf } from "../../meta/json-shape.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 import { raceTimed } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
@@ -85,8 +85,8 @@ const codexLogin: CredentialStore = {
   read: async (id) => (id === CODEX && hasCodexAuth() ? codexCredential() : undefined),
   list: readOnly("codex login status", "see it"),
   modify: async (id) => {
-    if (id !== CODEX || !hasCodexAuth()) return await renew();
-    const fresh = codexCredential();
+    const fresh = await codexLogin.read(id);
+    if (fresh?.type !== "oauth") return await renew();
     if (fresh.expires > Date.now()) return fresh;
     throw new ModelsError("oauth", `${id}: Codex CLI login expired; run \`codex\` to renew it`);
   },
@@ -129,90 +129,58 @@ export function backends(options: BackendOptions): MutableModels {
   return models;
 }
 
+const positive = (values: readonly unknown[]): number | undefined =>
+  values.map(Number).find((value) => value > 0);
+
+function resetAt(at: readonly unknown[], secondsLeft: readonly unknown[]): number | undefined {
+  const left = positive(secondsLeft);
+  return positive(at) ?? (left === undefined ? undefined : Date.now() / 1000 + left);
+}
+
 function codexEventResetAt(data: JsonObject | null): number | undefined {
-  for (const source of [data, asRecord(data?.error), asRecord(asRecord(data?.response)?.error)]) {
-    const resetAt = numberOf(source?.resets_at);
-    if (resetAt > 0) return Math.floor(resetAt);
-    const resetIn = numberOf(source?.resets_in_seconds);
-    if (resetIn > 0) return Math.ceil(Date.now() / 1000 + resetIn);
-  }
-  return undefined;
+  const sources = [data, asRecord(data?.error), asRecord(asRecord(data?.response)?.error)];
+  return resetAt(
+    sources.map((source) => source?.resets_at),
+    sources.map((source) => source?.resets_in_seconds),
+  );
 }
 
 function codexResponseResetAt(headers: Readonly<Record<string, string>>): number | undefined {
-  const lower = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
-  const [first, second] =
-    Number(lower["x-codex-secondary-used-percent"]) >= 100
-      ? ["secondary", "primary"]
-      : ["primary", "secondary"];
-  const pos = (key: string) => {
-    const v = Number(lower[key]);
-    return Number.isFinite(v) && v > 0 ? v : null;
-  };
-  for (const key of [`x-codex-${first}-reset-at`, `x-codex-${second}-reset-at`]) {
-    const v = pos(key);
-    if (v !== null) return Math.floor(v);
-  }
-  for (const key of [
-    `x-codex-${first}-reset-after-seconds`,
-    `x-codex-${second}-reset-after-seconds`,
-    "retry-after",
-  ]) {
-    const v = pos(key);
-    if (v !== null) return Math.ceil(Date.now() / 1000 + v);
-  }
-  const parsedDate = Date.parse(lower["retry-after"]?.trim() ?? "");
-  return Number.isFinite(parsedDate) && parsedDate > Date.now() ? Math.ceil(parsedDate / 1000) : undefined;
+  const given = new Headers(headers);
+  const windows = ["primary", "secondary"];
+  if (Number(given.get("x-codex-secondary-used-percent")) >= 100) windows.reverse();
+  const retry = given.get("retry-after");
+  return resetAt(
+    windows.map((one) => given.get(`x-codex-${one}-reset-at`)),
+    [
+      ...windows.map((one) => given.get(`x-codex-${one}-reset-after-seconds`)),
+      retry,
+      (Date.parse(retry ?? "") - Date.now()) / 1000,
+    ],
+  );
 }
 
-function normalizeCodexError<
-  T extends {
-    readonly reason: string;
-    readonly error: { stopReason: string; errorMessage?: string; responseModel?: string };
-  },
->(
-  event: T,
-  ctx: {
-    readonly idleAborted: boolean;
-    readonly callerAborted: boolean;
-    readonly idleMessage: string;
-    readonly responseModel: string | undefined;
-    readonly resetsAt: number | undefined;
-  },
-): T {
-  const msg = event.error.errorMessage ?? "";
-  const runtimeAbort = /the operation was aborted|request was aborted/iu.test(msg);
-  const abortedTimeout =
-    (event.reason === "aborted" || event.error.stopReason === "aborted") &&
-    /timed?\s*out|timeout|idle/iu.test(msg);
-  const out =
-    !ctx.callerAborted && (ctx.idleAborted || runtimeAbort || abortedTimeout)
-      ? {
-          ...event,
-          reason: "error",
-          error: {
-            ...event.error,
-            stopReason: "error",
-            errorMessage: ctx.idleAborted
-              ? ctx.idleMessage
-              : runtimeAbort
-                ? `stream was interrupted (${msg})`
-                : msg || ctx.idleMessage,
-          },
-        }
-      : event;
-  if (ctx.responseModel !== undefined) out.error.responseModel = ctx.responseModel;
-  const finalMsg = out.error.errorMessage;
-  if (finalMsg !== undefined && resetOf(finalMsg, new Date()) === null) {
-    const hint =
-      ctx.resetsAt ??
-      (/\b(?:resets_(?:at|in_seconds)|retry-after)\b/iu.test(finalMsg)
-        ? Math.ceil((resetOf(`limit ${finalMsg}`, new Date())?.getTime() ?? 0) / 1000)
-        : 0);
-    if (hint > 0) out.error.errorMessage = `${finalMsg} (limit reached|${String(hint)})`;
-  }
-  return out;
+function codexError(said: string, idle: string | null, reset: number | undefined): string {
+  const message =
+    idle ??
+    (/the operation was aborted|request was aborted/iu.test(said)
+      ? `stream was interrupted (${said})`
+      : said);
+  const now = new Date();
+  if (resetOf(message, now) !== null) return message;
+  const named = /\b(?:resets_(?:at|in_seconds)|retry-after)\b/iu.test(message)
+    ? resetOf(`limit ${message}`, now)
+    : null;
+  const at = reset ?? (named === null ? undefined : named.getTime() / 1000);
+  return at === undefined ? message : `${message} (limit reached|${String(Math.ceil(at))})`;
 }
+
+const CODEX_ENDINGS = new Set([
+  "response.done",
+  "response.completed",
+  "response.incomplete",
+  "response.failed",
+]);
 
 function codexStream(
   model: Model<Api>,
@@ -222,8 +190,6 @@ function codexStream(
   request: StreamOptions | undefined,
 ): AssistantMessageEventStream {
   const timeoutMs = request?.timeoutMs ?? CODEX_STREAM_TIMEOUT_MS;
-  const outerTimeoutMs =
-    timeoutMs > 0 ? timeoutMs + Math.min(30_000, Math.max(10, Math.round(timeoutMs * 0.1))) : 0;
   return lazyStream(
     model,
     async () => {
@@ -241,15 +207,8 @@ function codexStream(
         },
         onProviderStreamEvent: async (event, asked) => {
           const data = asRecord(event);
-          if (
-            isString(data?.type) &&
-            ["response.done", "response.completed", "response.incomplete", "response.failed"].includes(
-              data.type,
-            )
-          ) {
-            const served = asRecord(data.response)?.model;
-            responseModel = isString(served) ? served : undefined;
-          }
+          if (CODEX_ENDINGS.has(textOf(data?.type)))
+            responseModel = asString(asRecord(data?.response)?.model) ?? undefined;
           resetsAt = codexEventResetAt(data) ?? resetsAt;
           await request?.onProviderStreamEvent?.(event, asked);
         },
@@ -257,39 +216,40 @@ function codexStream(
       return {
         async *[Symbol.asyncIterator]() {
           const iterator = stream[Symbol.asyncIterator]();
-          const idleError = () => new Error(`Codex stream idle timeout after ${String(outerTimeoutMs)}ms`);
+          const idleError = new Error(`Codex stream idle timeout after ${String(timeoutMs)}ms`);
+          const advance = () =>
+            raceTimed(iterator.next(), {
+              ms: timeoutMs,
+              signal: null,
+              onAbort: "",
+              onTimeout: () => {
+                idle.abort(idleError);
+                return idleError;
+              },
+            });
           try {
-            for (;;) {
-              const next =
-                outerTimeoutMs > 0
-                  ? await raceTimed(iterator.next(), {
-                      ms: outerTimeoutMs,
-                      signal: null,
-                      onAbort: "",
-                      onTimeout: () => {
-                        const err = idleError();
-                        idle.abort(err);
-                        return err;
-                      },
-                    })
-                  : await iterator.next();
-              if (next.done === true) break;
-              let event = next.value;
-              if (event.type === "done") {
-                if (responseModel !== undefined) event.message.responseModel = responseModel;
-              } else if (event.type === "error") {
-                event = normalizeCodexError(event, {
-                  idleAborted: idle.signal.aborted,
-                  callerAborted: request?.signal?.aborted === true,
-                  idleMessage: idleError().message,
-                  responseModel,
-                  resetsAt,
-                });
+            for (let next = await advance(); next.done !== true; next = await advance()) {
+              const event = next.value;
+              const message =
+                event.type === "done" ? event.message : event.type === "error" ? event.error : undefined;
+              if (message !== undefined && responseModel !== undefined) message.responseModel = responseModel;
+              if (event.type !== "error" || request?.signal?.aborted === true) {
+                yield event;
+                continue;
               }
-              yield event;
+              const errorMessage = codexError(
+                event.error.errorMessage ?? "",
+                idle.signal.aborted ? idleError.message : null,
+                resetsAt,
+              );
+              yield {
+                ...event,
+                reason: "error",
+                error: { ...event.error, stopReason: "error", errorMessage },
+              };
             }
           } finally {
-            if (!idle.signal.aborted) idle.abort();
+            idle.abort();
             iterator.return?.().catch(() => undefined);
           }
         },

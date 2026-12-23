@@ -235,6 +235,7 @@ describe("a led Builder's lifetime and bill", () => {
   it("reads a led Builder as live while an Examiner session and a comparison run inside it", () => {
     const c = campaign();
     c.record("campaign.opened", { led: true });
+    c.solved("p1", HA, "fail");
     c.began("b-1");
     for (const harness of [STARTER, HA]) {
       expect(steps(c, "builder")).toMatchObject([{ changed: false, unfinished: null }]);
@@ -270,12 +271,11 @@ describe("a led Builder's lifetime and bill", () => {
       ["n1", "passed"],
       ["n2", "refused"],
       ["n3", null],
-      ["n4", "passed"],
     ] as const) {
       c.record("task.proposed", { version, session: "x-2" });
       if (outcome !== null) c.record("task.gate", { version, gate: 1, outcome });
     }
-    expect(steps(c, "examiner").at(-1)).toMatchObject({ ended: null, proposed: 4, held: 2, refused: 1 });
+    expect(steps(c, "examiner").at(-1)).toMatchObject({ ended: null, proposed: 3, held: 1, refused: 1 });
   });
 
   it("bills an open led Builder the readings of its own practice, and a comparison's to the comparison", () => {

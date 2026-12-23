@@ -2224,6 +2224,25 @@ describe.concurrent("a Builder session", () => {
     },
   );
 
+  it("freezes nothing of a killed session that can go on", async () => {
+    const kill = new AbortController();
+    const s = await setup([
+      edit,
+      () => {
+        kill.abort();
+        return fauxAssistantMessage("");
+      },
+    ]);
+    const before = readdirSync(s.request.states);
+    const dirs = { ...s, store: join(s.scratch, "pi") };
+    expect(await session({ ...s.request, kill: kill.signal }, dirs, s.walled)).toMatchObject({
+      ended: "killed",
+      harness: null,
+    });
+    expect(s.of(BUILD_FINISHED)).toEqual([]);
+    expect(readdirSync(s.request.states)).toEqual(before);
+  });
+
   it.each(["practised", "unpractised"])(
     "keeps only practised bytes when a live session is killed: %s",
     async (state) => {
@@ -2317,6 +2336,7 @@ describe.concurrent("a Builder session", () => {
       [{ outcome: "non-result", kind: "check", reason: "check failed" }],
     );
     const dirs = { ...s, store: join(s.scratch, "pi") };
+    const opened = performance.now();
     await expect(session(s.request, dirs, s.walled)).rejects.toThrow("overloaded");
     expect(s.ran).toHaveLength(1);
     expect(s.of(BUILD_FINISHED)).toEqual([]);
@@ -2337,7 +2357,10 @@ describe.concurrent("a Builder session", () => {
     expect(s.sent.at(-1)).toContain("[Session: turn 5 of 7");
     const clock = s.of("build.turn").map(({ activeSeconds }) => numberOf(activeSeconds));
     expect(clock).toEqual(clock.toSorted((a, b) => a - b));
-    expect(numberOf(s.of(BUILD_FINISHED)[0]?.seconds)).toBeWithin(clock.at(-1) ?? 0, 60);
+    expect(numberOf(s.of(BUILD_FINISHED)[0]?.seconds)).toBeWithin(
+      clock.at(-1) ?? 0,
+      (performance.now() - opened) / 1000,
+    );
     expect(s.of(BUILD_CALL).findLast(({ tool: name }) => name === "practice")?.text).toContain(
       "t-2 is no longer a practice task",
     );
@@ -2862,6 +2885,7 @@ describe.concurrent("what a practice solve used", () => {
       await session({ ...s.request, models, campaign }, s, s.walled);
       expect(s.sent[1]).toMatch(/First hint[^]*Second hint/u);
       expect(s.sent[1]?.includes("Context compacted.")).toBe(compacted);
+      expect(s.sent[1]?.includes("This session so far: 1 of")).toBe(!compacted);
       expect(s.sent[1]?.split("Opening budget.")).toHaveLength(2);
     },
   );
@@ -3023,7 +3047,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(s.sent.at(-1)?.split(marker)).toHaveLength(2);
     await run();
     expect(s.of("build.started")).toHaveLength(1);
-    expect(s.of("build.compacted")).toHaveLength(1);
+    expect(s.of("build.compacted")).toMatchObject([{ session: "b-1" }]);
     expect(opening()).toBe(compacted);
     expect(s.sent.at(-1)?.split(marker)).toHaveLength(2);
     const calls = s.of(BUILD_CALL);
@@ -4280,6 +4304,17 @@ describe("harness file checks and practice task mentions", () => {
           kind: "solve.started" as const,
           data: { solve: "c-open", condition: candId, task: "t-3", comparison: "g-1" },
         },
+        {
+          at,
+          kind: "solve.started" as const,
+          data: { solve: "c-old", condition: refId, task: "t-1", comparison: "g-1" },
+        },
+        {
+          at,
+          kind: "solve.call" as const,
+          data: { solve: "c-old", tool: "bash", args: { command: "did-est" }, isError: false },
+        },
+        { at, kind: "solve.finished" as const, data: { solve: "c-old", ending: { outcome: "pass" } } },
       ];
       const expectedLine =
         "Programs run: pyrun 1/1 (1 multi-cmd failed call). Help-only: extra-est 1/1. No direct call observed: did-est 0/1.";

@@ -120,13 +120,15 @@ describe("opening a harness", () => {
     await expect(openHarness(capDir)).rejects.toThrow("agent/tools-spec.json");
     writeHarness(dir, { spec: { presets: [], tools: [{ ...tool, description: "Check hours." }] } });
     expect((await openHarness(dir)).digest).not.toBe(original.digest);
-    for (const parameters of [
-      { start_date: "integer", startDate: "string" },
-      { startDate: "string", start_date: "integer" },
-    ]) {
+    for (const [parameters, required] of [
+      [{ start_date: "integer", startDate: "string" }, ["startDate", "start_date"]],
+      [{ startDate: "string", start_date: "integer" }, ["startDate", "start_date"]],
+      [{ startDate: "string" }, ["startDate"]],
+    ] as const) {
       writeHarness(dir, { spec: { presets: ["bash"], tools: [{ ...tool, parameters }] } });
       expect((await openHarness(dir)).tools[0]?.parameters).toMatchObject({
-        required: ["startDate", "start_date"],
+        required,
+        additionalProperties: false,
       });
     }
     for (const parameters of [{}, { rota: { type: "string", description: "Path", optional: true } }]) {

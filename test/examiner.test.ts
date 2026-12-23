@@ -320,6 +320,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
     const drafted = seat("draft", [bash("ls; echo gen > generate.py"), PUT.draft, finish]);
     await examine(drafted.request, { ...WALL, keep });
     expect(drafted.of("draft.call")[0]?.text).toBe("half.txt\nmetrics.json\nopening.md\nreviews.json\ntasks");
+    expect(drafted.sent[0]).toContain(JSON.stringify(readFileSync(join(keep, "opening.md"), "utf8").trim()));
     expect(readdirSync(keep).toSorted()).toEqual([
       "generate.py",
       "half.txt",
@@ -1290,6 +1291,7 @@ describe("one Examiner conversation across the host's asks", () => {
     );
     const served = s.of(CALLED).flatMap(({ tool, text }) => (tool === "bash" ? [text] : []));
     expect(served).toHaveLength(2);
+    expect(s.of("exam.finished").map(({ ended }) => ended)).toEqual(["supplied", "finished"]);
     const [first, second] = served.map((text) => (isString(text) ? text : ""));
     const promotion = "The reference harness was promoted on the step of comparison c-1";
     expect(first).toContain("12 turns");

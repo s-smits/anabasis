@@ -252,6 +252,10 @@ describe("the offline file extractor", () => {
       base64: Buffer.from("PK\u0003\u0004not-a-valid-zip").toString("base64"),
     });
     expect(corrupt.kind).toBe("binary");
+    expect(extract(zipped("notes.zip", { "a.txt": "one" }))).toMatchObject({
+      kind: "archive",
+      text: "## a.txt\none",
+    });
     expect(corrupt.fault).toContain("could not read broken.xlsx");
     expect(corrupt.fault).not.toContain("\n");
     for (const [opening, kind] of [

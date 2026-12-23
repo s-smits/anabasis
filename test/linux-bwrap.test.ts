@@ -35,16 +35,16 @@ describe("Linux bubblewrap support", () => {
     const script = (marker: string) => `#!/bin/sh\n# ${marker}\necho ran >> "${log}"\nexit 0\n`;
     writeFileSync(bwrap, script("one"));
     chmodSync(bwrap, 0o755);
-    const runtime = { platform: "linux" as const, bwrapPath: bwrap, outerSandboxed: false };
+    const runtime = { bwrapPath: bwrap, outerSandboxed: false };
     const first = linuxBwrapSupport(runtime);
-    expect(first.ok).toBe(true);
+    expect(first).toMatchObject({ mechanismId: "linux-bwrap/v1", mechanismPath: bwrap });
     expect(linuxBwrapSupport(runtime)).toEqual(first);
     expect(readFileSync(log, "utf8")).toBe("ran\n");
 
     writeFileSync(bwrap, script("two-with-more-bytes"));
     const rewritten = linuxBwrapSupport(runtime);
-    expect(rewritten.ok).toBe(true);
-    expect(rewritten.mechanismDigest).not.toBe(first.mechanismDigest);
+    expect(rewritten).toHaveProperty("mechanismDigest");
+    expect(rewritten).not.toEqual(first);
     expect(readFileSync(log, "utf8")).toBe("ran\nran\n");
   });
 
@@ -77,8 +77,8 @@ exit 0
 `,
     );
     chmodSync(bwrapOk, 0o755);
-    const ok = linuxBwrapSupport({ platform: "linux", bwrapPath: bwrapOk, outerSandboxed: false });
-    expect(ok.ok).toBe(true);
+    const ok = linuxBwrapSupport({ bwrapPath: bwrapOk, outerSandboxed: false });
+    expect(ok).toHaveProperty("mechanismDigest");
     const seen = readFileSync(argsFile, "utf8").trim().split("\n");
     expect(seen).toContain("--overlay-src");
     expect(seen).toContain("--overlay");
@@ -90,9 +90,9 @@ exit 0
     const bwrapFail = join(root, "bwrap-overlay-einval");
     writeFileSync(bwrapFail, '#!/bin/sh\necho "bwrap: Can\'t mount overlay: Invalid argument" >&2\nexit 1\n');
     chmodSync(bwrapFail, 0o755);
-    const refused = linuxBwrapSupport({ platform: "linux", bwrapPath: bwrapFail, outerSandboxed: false });
-    expect(refused.ok).toBe(false);
-    expect(refused.reason).toContain("Invalid argument");
+    const refused = linuxBwrapSupport({ bwrapPath: bwrapFail, outerSandboxed: false });
+    expect(refused).toHaveProperty("unsupported");
+    expect(JSON.stringify(refused)).toContain("Invalid argument");
   });
 
   it("classifies unknown option, user-namespace, and generic bwrap canary refusals", () => {
@@ -120,10 +120,8 @@ exit 0
       const bwrap = join(root, `bwrap-${name}`);
       writeFileSync(bwrap, `#!/bin/sh\n${body}`);
       chmodSync(bwrap, 0o755);
-      const res = linuxBwrapSupport({ platform: "linux", bwrapPath: bwrap, outerSandboxed: false });
-      expect(res.ok).toBe(false);
-      expect(res.reason).toContain(wantA);
-      expect(res.reason).toContain(wantB);
+      const res = linuxBwrapSupport({ bwrapPath: bwrap, outerSandboxed: false });
+      for (const want of ["unsupported", wantA, wantB]) expect(JSON.stringify(res)).toContain(want);
     }
   });
 });

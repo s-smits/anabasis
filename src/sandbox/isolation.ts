@@ -8,7 +8,6 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
@@ -41,52 +40,28 @@ import {
 const DARWIN_SEATBELT_ID = "darwin-seatbelt/v1" as const;
 const DARWIN_SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 
-interface DarwinSeatbeltRuntime {
+interface OsIsolationRuntime extends LinuxBwrapRuntime {
   platform?: RuntimePlatform;
   sandboxExecPath?: string;
-  outerSandboxed?: boolean;
 }
 
-const SEATBELT_DIGESTS = new Map<string, string>();
-
-function darwinSeatbeltSupport(runtime: DarwinSeatbeltRuntime = {}): SandboxSupport {
-  const sandboxExecPath = runtime.sandboxExecPath ?? DARWIN_SANDBOX_EXEC;
-  const unavailable = (reason: string): SandboxSupport => ({
-    ok: false,
-    reason,
-    mechanismPath: sandboxExecPath,
-    mechanismDigest: null,
-  });
-  if ((runtime.platform ?? runtimeProcess.platform) !== "darwin") {
-    return unavailable("Darwin Seatbelt is unavailable on this platform");
-  }
+function darwinSeatbeltSupport(runtime: OsIsolationRuntime): SandboxSupport {
   if (runtime.outerSandboxed ?? surroundingSandbox(Bun.env)) {
-    return unavailable("a surrounding sandbox is not this wall and nested Seatbelt is unsupported");
+    return { unsupported: "a surrounding sandbox is not this wall and nested Seatbelt is unsupported" };
   }
   try {
-    const mechanismPath = realpathSync.native(sandboxExecPath);
-    if (!statSync(mechanismPath).isFile()) throw new Error("not a file");
-    const mechanismDigest = SEATBELT_DIGESTS.get(mechanismPath) ?? sha256OfFile(mechanismPath);
-    SEATBELT_DIGESTS.set(mechanismPath, mechanismDigest);
-    return { ok: true, reason: null, mechanismPath, mechanismDigest };
+    const mechanismPath = realpathSync.native(runtime.sandboxExecPath ?? DARWIN_SANDBOX_EXEC);
+    return { mechanismId: DARWIN_SEATBELT_ID, mechanismPath, mechanismDigest: sha256OfFile(mechanismPath) };
   } catch {
-    return unavailable("the Darwin Seatbelt executable is unavailable");
+    return { unsupported: "the Darwin Seatbelt executable is unavailable" };
   }
 }
 
-type OsIsolationRuntime = DarwinSeatbeltRuntime & LinuxBwrapRuntime;
-
-function osIsolationSupport(runtime: OsIsolationRuntime = {}) {
+function osIsolationSupport(runtime: OsIsolationRuntime = {}): SandboxSupport {
   const platform = runtime.platform ?? runtimeProcess.platform;
-  if (platform === "darwin") return { mechanismId: DARWIN_SEATBELT_ID, ...darwinSeatbeltSupport(runtime) };
-  if (platform === "linux") return { mechanismId: LINUX_BWRAP_ID, ...linuxBwrapSupport(runtime) };
-  return {
-    ok: false,
-    reason: "no OS isolation mechanism is available on this platform",
-    mechanismId: "none",
-    mechanismPath: "",
-    mechanismDigest: null,
-  };
+  if (platform === "darwin") return darwinSeatbeltSupport(runtime);
+  if (platform === "linux") return linuxBwrapSupport(runtime);
+  return { unsupported: "no OS isolation mechanism is available on this platform" };
 }
 
 export const HOST_SOLVE_ISOLATION_PROFILE_ID = "harness-host-solve-isolated";
@@ -110,9 +85,7 @@ export function solveIsolationPolicy(input: {
   network?: boolean;
 }): SolveIsolationPolicy | { unsupported: string } {
   const support = osIsolationSupport(input.runtime);
-  if (!support.ok || support.mechanismDigest === null) {
-    return { unsupported: support.reason ?? "the OS isolation mechanism is unavailable" };
-  }
+  if ("unsupported" in support) return support;
   const home = closedHome();
   if (home === undefined) {
     return { unsupported: "HOME is a relative path, so the wall cannot name the home it closes" };

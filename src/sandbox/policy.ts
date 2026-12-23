@@ -33,12 +33,9 @@ import type { ToolOverlay } from "./linux-bwrap.ts";
 
 export type OptionalEnvValues = Record<string, string | undefined>;
 
-export interface SandboxSupport {
-  ok: boolean;
-  reason: string | null;
-  mechanismPath: string;
-  mechanismDigest: string | null;
-}
+export type SandboxSupport =
+  | { readonly unsupported: string }
+  | { readonly mechanismId: string; readonly mechanismPath: string; readonly mechanismDigest: string };
 
 const darwinAnswers = new Map<string, string | undefined>();
 

@@ -23,7 +23,6 @@ import { asRecord, asStrings, type JsonValue, keyIfDefined, numberOf } from "../
 import { availableParallelism, loadavg } from "../meta/os.ts";
 import { errorMessage } from "../meta/process.ts";
 import { join } from "../meta/path.ts";
-import { CLAUDE_RESPONSE_MODELS } from "../agent/backends/claude.ts";
 import { type AgentRun, type AgentTool, runAgent } from "../agent/session.ts";
 import { shellQuote } from "../sandbox/isolation.ts";
 import {
@@ -88,7 +87,7 @@ export interface SolveRun {
   readonly files?: readonly AnswerFile[];
   readonly flagged: string | undefined;
   readonly wallEnded: boolean;
-  readonly silentSeconds: number;
+  readonly silentSeconds: number | null;
   readonly turnsEnded: boolean;
   readonly moved: boolean;
   readonly movedReason?: string | undefined;
@@ -115,6 +114,7 @@ export async function waiting(
   }
 }
 
+const RESET_SLACK_MS = 60_000;
 const BARE_LIMIT_WAITS = [5 * 60_000, 10 * 60_000, 20 * 60_000] as const;
 
 const isEstimatedWait = ({ kind, data }: LogEvent): boolean =>
@@ -155,8 +155,8 @@ export async function waitOut(
   const bareMs = bare ? BARE_LIMIT_WAITS[bareAttempt] : undefined;
   const until = bareMs === undefined ? reset : new Date(now.getTime() + bareMs);
   if (until === null) return false;
-  const ms = bareMs ?? until.getTime() - now.getTime() + 60_000;
-  if (ms <= 0 || stopped()) return false;
+  const ms = bareMs ?? until.getTime() - now.getTime() + RESET_SLACK_MS;
+  if (until.getTime() + RESET_SLACK_MS <= now.getTime() || stopped()) return false;
   console.log(
     bareMs === undefined
       ? `the provider's limit resets at ${until.toISOString()}: the campaign waits for it, then goes on`
@@ -228,9 +228,7 @@ async function attemptSolve(
       ...new Set(
         run.turns.flatMap((turn) => [
           ...asStrings([turn.responseModel]),
-          ...(turn.diagnostics ?? []).flatMap((d) =>
-            d.type === CLAUDE_RESPONSE_MODELS ? asStrings(asRecord(d.details)?.models) : [],
-          ),
+          ...(turn.diagnostics ?? []).flatMap(({ details }) => asStrings(asRecord(details)?.models)),
         ]),
       ),
     ],
@@ -390,7 +388,7 @@ async function executeSolve(
       tools: defined.map((tool) => timed(tool, used)),
       env,
       toolTree: sandbox.dirs.overlay ?? sandbox.toolTree,
-      toolCliStaging: capabilities.toolCli === true ? dirs.staged : undefined,
+      toolCliStaging: dirs.staged,
       toolBuild: built.buildDir,
       trace: { log: request.log, of: "solve" },
       turns,
@@ -399,8 +397,7 @@ async function executeSolve(
       onTool: timer.onTool,
       over: () => desk.submitted !== undefined || desk.flagged !== undefined,
       next: async () => {
-        if (desk.submitted !== undefined || desk.flagged !== undefined || prompts >= limits.turns)
-          return null;
+        if (prompts >= limits.turns) return null;
         prompts += 1;
         return NUDGE;
       },
@@ -428,8 +425,8 @@ async function executeSolve(
     submitted: desk.submitted,
     ...keyIfDefined("files", desk.files),
     flagged: desk.flagged,
-    wallEnded: deadline?.signal.aborted ?? false,
-    silentSeconds: deadline?.silentSeconds ?? 0,
+    wallEnded: deadline?.signal.aborted === true,
+    silentSeconds: deadline?.silentSeconds ?? null,
     turnsEnded: limits.modelTurns !== undefined && turns.length >= limits.modelTurns,
     moved: treeStamp(request.harness) !== before || buildMoved !== null,
     ...keyIfDefined("movedReason", buildMoved ?? undefined),
@@ -449,21 +446,18 @@ const PROCESS_CLOCK: DeadlineClock = {
 
 export function startDeadline(seconds: number, clock: DeadlineClock = PROCESS_CLOCK) {
   const controller = new AbortController();
-  const startedAt = clock.now();
-  let [lastActivity, running, silentSeconds] = [startedAt, 0, 0];
+  const due = clock.now() + seconds * 1000;
+  let [lastActivity, running] = [clock.now(), 0];
+  let silentSeconds: number | null = null;
   let cancel: (() => void) | null = null;
-  const arm = (ms: number) => {
-    cancel = clock.after(ms, () => {
-      const left = seconds * 1000 - (clock.now() - startedAt);
-      if (left > 0) {
-        arm(left);
-        return;
-      }
+  const arm = () => {
+    cancel = clock.after(due - clock.now(), () => {
+      if (clock.now() < due) return arm();
       if (running === 0) silentSeconds = (clock.now() - lastActivity) / 1000;
       controller.abort();
     });
   };
-  arm(seconds * 1000);
+  arm();
   return {
     signal: controller.signal,
     onTurn: () => {

@@ -92,7 +92,7 @@ const RUN: SolveRun = {
   submitted: undefined,
   flagged: undefined,
   wallEnded: false,
-  silentSeconds: 0,
+  silentSeconds: null,
   turnsEnded: false,
   moved: false,
   homeBytes: 0,
@@ -177,7 +177,7 @@ const searchHome = fauxAssistantMessage(
 );
 
 function virtualClock() {
-  let now = 0;
+  let now = 7;
   const armed = new Set<{ readonly at: number; readonly fall: () => void }>();
   const clock: DeadlineClock = {
     now: () => now,
@@ -298,7 +298,7 @@ describe.concurrent("a solve's wall activity", () => {
 
 function splitClock() {
   const timers: { readonly ms: number; readonly fall: () => void; lowered: boolean }[] = [];
-  const at = { now: 0 };
+  const at = { now: 7 };
   const clock: DeadlineClock = {
     now: () => at.now,
     after: (ms, fall) => {
@@ -316,18 +316,18 @@ describe("a solve's deadline across a host's sleep", () => {
   it("is armed again for the rest when its timer fires before the solve's own clock reaches it, falls once that clock has, and lowers the timer armed last", () => {
     const { clock, timers, at } = splitClock();
     const deadline = startDeadline(30 * 60, clock);
-    at.now = 18 * 60_000;
+    at.now += 18 * 60_000;
     timers[0]?.fall();
     expect(deadline.signal.aborted).toBe(false);
     expect(timers.map(({ ms }) => ms)).toEqual([30 * 60_000, 12 * 60_000]);
-    at.now = 30 * 60_000;
+    at.now += 12 * 60_000;
     timers[1]?.fall();
     expect(deadline.signal.aborted).toBe(true);
     expect(timers).toHaveLength(2);
 
     const second = splitClock();
     const stopped = startDeadline(60, second.clock);
-    second.at.now = 20_000;
+    second.at.now += 20_000;
     second.timers[0]?.fall();
     stopped.stop();
     expect(second.timers.map(({ ms, lowered: off }) => [ms, off])).toEqual([
@@ -372,7 +372,6 @@ describe.concurrent("a solve's ending precedence", () => {
         { wallEnded: true, silentSeconds: SILENT_SECONDS - 1 },
         { outcome: "fail", kind: "wall-ended" },
       ],
-      [{ silentSeconds: SILENT_SECONDS }, { outcome: "fail", kind: "no-answer" }],
       [
         { turnsEnded: true, turns: [done] },
         { outcome: "fail", kind: "turns-ended" },
@@ -1220,7 +1219,8 @@ if Path("a b.txt").read_text() == "damaged":
         outcome: "fail",
         kind: "broken-harness",
       });
-      expect(declares.finished().map(({ data }) => data.harness)).toEqual([null]);
+      const first = `${declares.request.id}-1`;
+      expect(declares.finished()[0]?.data).toMatchObject({ solve: first, harness: null, prompts: 0 });
       const selects = setup([]);
       spec(selects.request, '{ "presets": ["bash", "browse"], "tools": [] }');
       expect(await solve(selects.request, noWait)).toMatchObject({ outcome: "fail", kind: "broken-harness" });

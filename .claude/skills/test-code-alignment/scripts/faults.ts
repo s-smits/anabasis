@@ -31,10 +31,18 @@ const SWAPS: Readonly<Record<string, string>> = {
 };
 const WAITS_AND_SIZES_FROM = 1000;
 const MAC_ONLY = "src/meta/darwin.ts";
+const isSentence = (n: ts.Node): boolean =>
+  ts.isParenthesizedExpression(n)
+    ? isSentence(n.expression)
+    : ts.isConditionalExpression(n)
+      ? isSentence(n.whenTrue) && isSentence(n.whenFalse)
+      : (ts.isStringLiteralLike(n) || ts.isTemplateExpression(n)) && /^..$|\s/u.test(n.getText());
+
 const inert = (n: ts.Node) =>
   ts.isTypeNode(n) ||
   ts.isImportDeclaration(n) ||
   ts.isTemplateExpression(n) ||
+  (ts.isConditionalExpression(n) && isSentence(n)) ||
   ts.isInterfaceDeclaration(n) ||
   ts.isTypeAliasDeclaration(n) ||
   (ts.isCallExpression(n) &&

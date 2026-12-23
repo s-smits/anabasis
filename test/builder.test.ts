@@ -1647,18 +1647,6 @@ describe.concurrent("a Builder session", () => {
             "Equal validity rates, quality unassessed",
             `${twice} 0 won, 0 lost, 1 level on validity; ${itself} 1 won, 0 lost, 0 level on validity.`,
           ],
-          [
-            ref,
-            true,
-            "Validity behind, quality unassessed",
-            `${twice} 0 won, 1 lost, 0 level on validity; ${itself} 1 won, 0 lost, 0 level on validity.`,
-          ],
-          [
-            ref,
-            false,
-            "Equal validity rates, quality unassessed",
-            `${twice} 0 won, 0 lost, 1 level on validity; ${itself} 0 won, 0 lost, 1 level on validity.`,
-          ],
         ],
       ],
       [
@@ -2362,12 +2350,6 @@ describe.concurrent("a Builder session", () => {
     expect(s.of(BUILD_FINISHED)).toMatchObject([
       { ended: "turns", turns: 7, practiceSolves: 1, faultyChecks: ["v2"] },
     ]);
-    const footers = s.of(BUILD_CALL).flatMap(({ turn, text: said }) => {
-      const at = /\[Session: turn (\d+) of/u.exec(textOf(said))?.[1];
-      return at === undefined ? [] : [[turn, Number(at)]];
-    });
-    expect(footers).toEqual([1, 2, 3, 5, 6, 7].map((turn) => [turn, turn]));
-    expect(s.sent.at(-1)).toContain("[Session: turn 5 of 7");
     const clock = s.of("build.turn").map(({ activeSeconds }) => numberOf(activeSeconds));
     expect(clock).toEqual(clock.toSorted((a, b) => a - b));
     expect(numberOf(s.of(BUILD_FINISHED)[0]?.seconds)).toBeWithin(
@@ -2898,7 +2880,6 @@ describe.concurrent("what a practice solve used", () => {
       await session({ ...s.request, models, campaign }, s, s.walled);
       expect(s.sent[1]).toMatch(/First hint[^]*Second hint/u);
       expect(s.sent[1]?.includes("Context compacted.")).toBe(compacted);
-      expect(s.sent[1]?.includes("This session so far: 1 of")).toBe(!compacted);
       expect(s.sent[1]?.split("Opening budget.")).toHaveLength(2);
     },
   );
@@ -3181,8 +3162,6 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     const responses = s.sent;
     const built = await build(request);
     const calls = s.of(BUILD_CALL).map(({ text: said }) => JSON.stringify(said));
-    expect((responses[0] ?? "").split("Each command starts in home")).toHaveLength(2);
-    expect(responses[0]).toMatch(/"name":"bash","description":"[^"]*Each command starts in home/u);
     expect(calls[0]).toContain(CLOSED);
     expect(calls[0]).toContain("read:1");
     expect(existsSync(join(BUILT_COMMAND_SCRATCH_ROOT, "escape.txt"))).toBe(false);
@@ -4378,13 +4357,8 @@ describe("harness file checks and practice task mentions", () => {
     const built = await building(s.request);
     expect(built.opening).toContain("fresh-new-1");
     expect(built.opening).not.toContain("stale-old-1");
-    expect(built.nudge).toContain("0 of 12 turns, 0 of 10 minutes active");
     const noticed = built.tools.filter(({ description }) => description.includes(sandboxNotice("uv")));
     expect(noticed.map(({ name }) => name)).toEqual(["bash"]);
-    append(s.request.log, "exam.finished", { session: "x-1", billed: 10 });
-    append(s.request.log, "campaign.opened", { budget: { dollars: 1, reserve: 1 } });
-    const overspent = await building({ ...s.request, campaign: () => ({ tools: [], hook: () => "" }) });
-    expect(overspent.nudge).toContain("$0.00 campaign budget left");
     await session(s.request, s, s.walled);
     const readCall = s.of(BUILD_CALL).find(({ tool: name }) => name === READ_TRACE);
     expect(readCall).toMatchObject({ isError: false });

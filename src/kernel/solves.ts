@@ -3,7 +3,6 @@ import {
   asRecord,
   asString,
   asStrings,
-  isNumber,
   isString,
   type JsonObject,
   type JsonValue,
@@ -34,39 +33,26 @@ export const OPENING = "the opening exam";
 export const contentOf = ({ family, publicInput, hidden }: Omit<Task, "taskId">): string =>
   hashJsonValue({ family, publicInput, hidden: hidden ?? null });
 
-const pastRubric = (rubric: unknown) =>
-  Array.isArray(rubric)
-    ? {
-        rubric: rubric.flatMap((row) => {
-          const { id, criterion } = asRecord(row) ?? {};
-          return isString(id) && isString(criterion) ? [{ id, criterion }] : [];
-        }),
-      }
-    : {};
-
 export function proposalsOf(events: readonly LogEvent[]) {
-  return eventsOf(events, "task.proposed").flatMap(({ event: { data } }) => {
-    if (!isString(data.version)) return [];
+  return eventsOf(events, "task.proposed").map(({ event: { data } }) => {
     const task = asRecord(data.task);
-    return [
-      {
-        version: data.version,
-        taskId: asString(data.taskId),
-        family: asString(task?.family ?? data.family),
-        session: asString(data.session),
-        task:
-          task !== null && isString(task.taskId) && isString(task.family)
-            ? ({
-                taskId: task.taskId,
-                family: task.family,
-                publicInput: task.publicInput ?? null,
-                hidden: task.hidden ?? null,
-                ...(isString(data.checker) ? { checker: data.checker } : {}),
-                ...pastRubric(task.rubric),
-              } satisfies Task)
-            : null,
-      },
-    ];
+    return {
+      version: textOf(data.version),
+      taskId: asString(data.taskId),
+      family: asString(task?.family ?? data.family),
+      session: asString(data.session),
+      task:
+        task !== null && isString(task.taskId) && isString(task.family)
+          ? ({
+              taskId: task.taskId,
+              family: task.family,
+              publicInput: task.publicInput ?? null,
+              hidden: task.hidden ?? null,
+              ...(isString(data.checker) ? { checker: data.checker } : {}),
+              ...keyIfNotNull("rubric", task.rubric ?? null),
+            } satisfies Task)
+          : null,
+    };
   });
 }
 
@@ -266,25 +252,8 @@ export function practiceRan(events: readonly LogEvent[], upTo = events.length): 
   return ranUnder(events, uncompared, upTo).filter(({ under }) => under.side === "test");
 }
 
-export function solverLast(
-  events: readonly LogEvent[],
-): { readonly model: string; readonly effort: string; readonly limits: Limits } | null {
-  const tested = new Map(
-    eventsOf(events, "condition.recorded").flatMap(({ event: { data } }) => {
-      const condition = asRecord(data.condition);
-      return isString(data.id) && condition?.side === "test" ? [[data.id, condition] as const] : [];
-    }),
-  );
-  const started = eventsOf(events, "solve.started").findLast(
-    ({ event: { data } }) => isString(data.condition) && tested.has(data.condition),
-  )?.event.data.condition;
-  const ran = isString(started) ? tested.get(started) : undefined;
-  if (ran === undefined) return null;
-  const limits = limitsIn(ran.limits);
-  return isString(ran.model) && isString(ran.effort) && limits !== null
-    ? { model: ran.model, effort: ran.effort, limits }
-    : null;
-}
+export const solverLast = (events: readonly LogEvent[]): Condition | null =>
+  ranUnder(events, solvesIn(events)).findLast(({ under }) => under.side === "test")?.under ?? null;
 
 export function ended<Each extends Solve>(solves: readonly Each[]): (Each & Ended)[] {
   return solves
@@ -445,26 +414,6 @@ export interface Condition {
 }
 
 export type Setting = Omit<Condition, "task" | "harness" | "solverTools">;
-
-export function limitsIn(value: JsonValue | undefined): Limits | null {
-  const held = asRecord(value);
-  if (held === null) return null;
-  const { wallSeconds, turns, shellDefaultSeconds, shellMaxSeconds, concurrency, modelTurns } = held;
-  return isNumber(wallSeconds) &&
-    isNumber(turns) &&
-    isNumber(shellDefaultSeconds) &&
-    isNumber(shellMaxSeconds) &&
-    isNumber(concurrency)
-    ? {
-        wallSeconds,
-        turns,
-        shellDefaultSeconds,
-        shellMaxSeconds,
-        concurrency,
-        ...keyIfNotNull("modelTurns", asNumber(modelTurns)),
-      }
-    : null;
-}
 
 function conditionId(condition: Condition): string {
   if (condition.prices[condition.model] === undefined) {

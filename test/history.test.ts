@@ -1,9 +1,15 @@
-import { expect, it } from "bun:test";
+import { afterAll, expect, it } from "bun:test";
 import { acceptedAnswers, contentOf, familySizes, writtenTasks } from "../src/kernel/solves.ts";
 import { type TaskPackage, taskVersion } from "../src/kernel/task.ts";
 import type { Task } from "../src/kernel/verify.ts";
-import type { EventKind, LogEvent } from "../src/kernel/log.ts";
+import { type EventKind, type LogEvent, readCompact } from "../src/kernel/log.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { tmpdir } from "../src/meta/os.ts";
+import { join } from "../src/meta/path.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
+
+const dir = mkdtempSync(join(tmpdir(), "ana-history-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const event = (kind: EventKind, data: JsonObject): LogEvent => ({
   at: "2026-10-29T00:00:00.000Z",
@@ -33,6 +39,11 @@ it("removes a pass labelled wrong from accepted answers and keeps a sound pass",
     expect(acceptedAnswers(settled, "v1")).toEqual(label === "wrong" ? accepted.slice(0, 1) : accepted);
   }
   expect(acceptedAnswers(log, undefined)).toEqual([]);
+  const path = join(dir, "log.jsonl");
+  writeFileSync(path, log.map((one) => `${JSON.stringify(one)}\n`).join(""));
+  const compact = readCompact(path);
+  expect(acceptedAnswers(compact, "v1")).toEqual([]);
+  expect(acceptedAnswers(compact, "v1", path)).toEqual(accepted);
 });
 
 it("carries the files an author's valid answer delivered, so the Referee reads it whole", () => {

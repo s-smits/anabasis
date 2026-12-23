@@ -9,7 +9,7 @@ determined (`AGENTS.md` section 7).
 
 1. Check operator stops, exam admission and resource bounds. A recorded win may still settle at the budget boundary.
 2. Resume any unfinished comparison on its registered draw. A frozen pair awaiting its draw asks the Examiner for the missing tasks, then compares the same digests.
-3. Prepare the pack, handle explicit task requests and let the Examiner choose initial practice.
+3. Prepare the pack, handle explicit task requests and release practice.
 4. Promote a qualifying challenger. Otherwise continue the same Builder conversation with the current incumbent.
 
 For historical openings and static packs, the scheduler also handles automatic practice selection

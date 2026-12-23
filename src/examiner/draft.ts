@@ -443,7 +443,7 @@ export function drafting(
         const { faults, auditsLeft, trial } = reading;
         if (trial !== undefined)
           return text(
-            `${trialText(trial)}\nRevise the exam where this shows a problem, or put the same draft again. Either goes on to the review, and this one is not counted.`,
+            `${trialText(trial)}\nA part of the score that every answer earns in full ranks nobody and shrinks the gaps in the rest, so give it only the weight that makes leaving it out lose. Revise the exam where this shows a problem, or put the same draft again. Either goes on to the review, and this one is not counted.`,
           );
         if (unformed.length === 0) tries += 1;
         if (faults.length === 0) {

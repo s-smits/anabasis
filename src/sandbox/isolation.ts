@@ -156,25 +156,21 @@ const sbRule = (verb: string, form: "subpath" | "literal", paths: readonly strin
     ? []
     : [`(${verb}`, ...paths.map((path) => `  (${form} ${capturedJsonStringify(path)})`), ")"];
 
-const traversalMetadataRules = (paths: readonly string[]): string[] =>
-  [...new Set(paths.flatMap(ancestorDirectories))]
-    .filter((path) => path !== "/")
-    .toSorted(compareCodeUnits)
-    .map((path) => `(allow file-read-metadata file-test-existence (literal ${capturedJsonStringify(path)}))`);
+const foldersAbove = (paths: readonly string[]): string[] =>
+  [...new Set(paths.flatMap(ancestorDirectories))].filter((path) => path !== "/").toSorted(compareCodeUnits);
 
-function moveBlockingRules(protectedRoots: readonly string[]): string[] {
-  const roots = [...new Set(protectedRoots)].toSorted();
-  if (roots.length === 0) return [];
-  const ancestors = [...new Set(roots.flatMap(ancestorDirectories))]
-    .filter((path) => path !== "/")
-    .toSorted();
-  return MOVE_OPS.flatMap((op) => [
+const traversalMetadataRules = (paths: readonly string[]): string[] =>
+  foldersAbove(paths).map(
+    (path) => `(allow file-read-metadata file-test-existence (literal ${capturedJsonStringify(path)}))`,
+  );
+
+const moveBlockingRules = (roots: readonly string[]): string[] =>
+  MOVE_OPS.flatMap((op) => [
     `(deny ${op}`,
     ...roots.map((path) => `  (subpath ${capturedJsonStringify(path)})`),
-    ...ancestors.map((path) => `  (literal ${capturedJsonStringify(path)})`),
+    ...foldersAbove(roots).map((path) => `  (literal ${capturedJsonStringify(path)})`),
     ")",
   ]);
-}
 
 const SEATBELT_MACH_SERVICES = [
   "com.apple.audio.systemsoundserver",

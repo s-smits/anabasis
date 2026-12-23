@@ -544,8 +544,7 @@ describe("runs bench", () => {
       append(log, "harness.reverted", { harness: "h2", from: "s" });
       expect(benchEligibilityOf(read(log), 1).retained).toEqual(["h2"]);
       append(log, "harness.reverted", { harness: "unknown", from: "h2" });
-      if (source === "none") expect(benchEligibilityOf(read(log), 1).retained).toEqual([]);
-      else expect(() => benchEligibilityOf(read(log), 1)).toThrow(/not in standing chain/u);
+      expect(benchEligibilityOf(read(log), 1)).toMatchObject({ retained: [], eligible: false });
     }
     const store = new Map([
       ["aaaaaaaa", DIGEST],

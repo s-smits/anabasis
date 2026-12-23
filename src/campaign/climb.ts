@@ -506,35 +506,15 @@ export function climbReportData(events: readonly LogEvent[]) {
   return { reports, splits, controls, epochs, reads };
 }
 
-const starterDigestsOf = (events: readonly LogEvent[], upTo = events.length): Set<string> =>
-  new Set(
-    [
-      eventsOf(events, "campaign.opened", upTo)[0]?.event.data.starter,
-      starterIn(events, upTo),
-      eventsOf(events, "harness.promoted", upTo)[0]?.event.data.from,
-    ].filter((value): value is string => isString(value) && value !== ""),
-  );
-
-export function standingEpochs(
-  events: readonly LogEvent[],
-  epochs: readonly Epoch[],
-  upTo = events.length,
-): Epoch[] {
-  const starters = starterDigestsOf(events, upTo);
-  const isStarter = (ref: string) => ref === "starter" || starters.has(ref);
+export function standingEpochs(epochs: readonly Epoch[]): Epoch[] {
   let standing: Epoch[] = [];
   const promoted = new Map<string, Epoch>();
   for (const epoch of epochs.slice(1)) {
     const { reference } = epoch;
-    if (isStarter(reference)) {
-      standing = [];
-    } else if (epoch.reverted === true) {
-      const target = promoted.get(reference);
-      if (target === undefined && starters.size > 0) {
-        throw new Error(`revert target ${reference.slice(0, 8)} is not in standing chain`);
-      }
+    if (epoch.reverted === true) {
       const kept = standing.slice(0, standing.findLastIndex((each) => each.reference === reference) + 1);
-      standing = kept.length > 0 || target === undefined ? kept : [target];
+      const earlier = promoted.get(reference);
+      standing = kept.length > 0 || earlier === undefined ? kept : [earlier];
     } else {
       standing.push(epoch);
       promoted.set(reference, epoch);
@@ -544,7 +524,7 @@ export function standingEpochs(
 }
 
 export const retainedPromotedDigests = (events: readonly LogEvent[]): string[] =>
-  standingEpochs(events, epochsOf(events, false)).map(({ reference }) => reference);
+  standingEpochs(epochsOf(events, false)).map(({ reference }) => reference);
 
 export function validityOf(
   steps: readonly Partial<{
@@ -556,19 +536,15 @@ export function validityOf(
   }>[],
   events: readonly LogEvent[],
 ) {
-  let [scored, allValid] = [0, 0];
-  for (const { valid } of steps) {
-    if (valid == null) continue;
-    for (const count of valid.old) scored += count;
-    allValid += valid.old.at(-1) ?? 0;
-  }
+  const solves = steps.flatMap(({ valid }) => (valid == null ? [] : [valid.old]));
+  const counted = (counts: readonly number[]) => counts.reduce((sum, count) => sum + count, 0);
   const starter = starterIn(events);
   const stepped = steps.flatMap(({ fresh, reading, points }) =>
     reading === "step" && fresh !== starter && points != null ? [points] : [],
   );
   return {
-    scored,
-    room: scored - allValid,
+    scored: counted(solves.flat()),
+    room: counted(solves.flatMap((byPasses) => byPasses.slice(0, -1))),
     onValidity: stepped.filter(({ validity }) => validity > 0).length,
     stepped: stepped.length,
   };

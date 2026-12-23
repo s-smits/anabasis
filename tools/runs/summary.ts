@@ -219,7 +219,7 @@ function promotionsAt(
   upTo = events.length,
   climb: ReturnType<typeof climbReportData> | null = null,
 ): Promotion[] {
-  const standing = standingEpochs(events, climb?.epochs ?? epochsOf(events, false, upTo), upTo);
+  const standing = standingEpochs(climb?.epochs ?? epochsOf(events, false, upTo));
   const reads =
     climb?.reads ?? (standing.some((epoch) => epoch.starter_read !== null) ? starterReads(events, upTo) : []);
   return standing.map(

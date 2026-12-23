@@ -167,39 +167,53 @@ describe("a seat's root", () => {
     20_000,
   );
 
-  it.skipIf(!onDarwin)(
-    "ends a child no listing held until its parent read as gone",
-    async () => {
-      const { parent, root } = unclaimed();
-      await claimRoot(root);
-      const home = join(root, "home");
-      mkdirSync(home);
-      const working = () =>
-        Bun.spawn(["/bin/sleep", "60"], { cwd: home, stdio: ["ignore", "ignore", "ignore"] });
-      const first = working();
-      const child = working();
-      const reads = (pid: number, rows = processTable()) =>
-        rows.some((row) => row.pid === pid && row.cwd !== null);
-      let gone = false;
-      const listing = () => {
-        const rows = processTable();
-        const shown = gone ? rows : rows.filter(({ pid }) => pid !== child.pid);
-        gone ||= !reads(first.pid, rows);
-        return shown;
-      };
-      try {
-        await ready(() => reads(first.pid) && reads(child.pid));
-        endHolders(root, { table: listing });
-        await ready(() => first.signalCode === "SIGKILL" && child.signalCode === "SIGKILL");
-      } finally {
-        first.kill("SIGKILL");
-        child.kill("SIGKILL");
-        await releaseRoot(root);
-        rmSync(parent, { recursive: true, force: true });
-      }
-    },
-    20_000,
-  );
+  it.each([
+    ["everything in it", {}, [101, 102, 103, 104, 106, 110, 111, 112, 120, 130]],
+    ["a command's group too", { group: 120 }, [101, 102, 103, 104, 106, 110, 111, 112, 120, 121, 130]],
+    [
+      "none that this process started for itself",
+      { group: 120, spareOwn: true },
+      [101, 102, 103, 104, 106, 112, 120, 121, 130],
+    ],
+  ])("ends %s, and looks again until two listings in a row are empty", (_, options, expected) => {
+    const { parent, root } = unclaimed();
+    mkdirSync(root);
+    const [real, self] = [realpathSync(root), runtimeProcess.pid];
+    const row = (
+      pid: number,
+      ppid: number,
+      cwd: string | null,
+      pgid = pid,
+      program: string | null = null,
+    ) => ({ pid, ppid, pgid, cwd, program });
+    const first = [
+      row(1, 0, real),
+      row(self, 1, real),
+      row(103, 102, null),
+      row(102, 101, null),
+      row(101, 1, join(real, "home")),
+      row(104, 1, null, 104, join(real, "tool")),
+      row(105, 1, `${real}-beside`),
+      row(106, 1, real),
+      row(110, self, real),
+      row(111, 110, real),
+      row(112, self, null, 112, join(real, "tool")),
+      row(120, self, real, 0),
+      row(121, self, null, 120),
+    ];
+    const listings = [first, [], [row(130, 1, real)], [], []];
+    const ended: number[] = [];
+    const end = (pid: number) => {
+      ended.push(pid);
+      if (pid === 104) throw new Error("it is gone already");
+    };
+    endHolders(join(parent, "absent"), { table: () => first, end });
+    expect(ended).toEqual([]);
+    endHolders([root, join(parent, "absent")], { ...options, table: () => listings.shift() ?? first, end });
+    rmSync(parent, { recursive: true, force: true });
+    expect(ended.toSorted((a, b) => a - b)).toEqual(expected);
+    expect(listings).toEqual([]);
+  });
 
   it.skipIf(!onDarwin)(
     "ends a loop that forks children which live on, and every child it forked",

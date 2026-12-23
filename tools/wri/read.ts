@@ -323,7 +323,6 @@ function comparisonTriggers(log: Index): Trigger[] {
         judged > 0 &&
           own.old !== own.fresh &&
           own.fresh !== own.starter &&
-          log.events[start]?.data.noise !== true &&
           log.events[start]?.data.ladder !== true,
         "JUDGE DECIDED HELD-OUT TASKS",
         `${session}: Judge decided ${share(judged, total)} held-out tasks. Check paired practice, audit evidence and the next revision.`,

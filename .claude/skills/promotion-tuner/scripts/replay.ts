@@ -67,7 +67,6 @@ interface Reading {
   readonly screened: boolean;
   readonly step: boolean;
   readonly starter: boolean;
-  readonly noise: boolean;
   readonly wonBy: Readonly<Record<Measure, number>>;
   readonly aa: {
     readonly differences: readonly number[];
@@ -216,7 +215,6 @@ function readingsOf(tree: Tree, events: readonly LogEvent[], totals: Totals): Re
     const weighted = isNumber(pts?.validity) && isNumber(pts?.objective);
     const aa = aaOf(tree, events, report, level, method);
     const starter = readsStarter(events, report);
-    const noiseOnly = !starter && old === fresh;
     totals.readings += 1;
     totals.weighted += weighted ? 1 : 0;
     if (weighted) {
@@ -224,7 +222,7 @@ function readingsOf(tree: Tree, events: readonly LogEvent[], totals: Totals): Re
       totals.aaMoved +=
         aa !== null && aa.differences.join(",") !== numbers(asRecord(noise)?.differences).join(",") ? 1 : 0;
     }
-    if (!starter && !noiseOnly && step !== (reading === "step")) {
+    if (!starter && step !== (reading === "step")) {
       totals.toStep += step ? 1 : 0;
       totals.fromStep += step ? 0 : 1;
       totals.byTest +=
@@ -253,7 +251,6 @@ function readingsOf(tree: Tree, events: readonly LogEvent[], totals: Totals): Re
         screened,
         step,
         starter,
-        noise: noiseOnly,
         wonBy,
         aa,
       },
@@ -370,7 +367,7 @@ function pairLines(
   totals: Totals,
 ) {
   const pairs = Map.groupBy(
-    readings.filter(({ starter, noise }) => !starter && !noise),
+    readings.filter(({ starter }) => !starter),
     ({ key }) => key,
   );
   const lines: string[] = [];

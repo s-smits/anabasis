@@ -709,13 +709,7 @@ describe("the decision table, searched", () => {
       event("task.state", { version: "old-1", state: "released" }),
       event(PROMOTED_EVENT, { harness: "h1", from: STARTER, rests: [] }),
       ...epochTasks.flatMap(heldOut),
-      event("comparison.started", {
-        session: "g-2",
-        old: "h1",
-        fresh: STARTER,
-        starter: STARTER,
-        noise: true,
-      }),
+      event("comparison.started", { session: "g-2", old: "h1", fresh: STARTER, starter: STARTER }),
       ...g2Solves,
       event(REPORTED_EVENT, {
         session: "g-2",
@@ -723,7 +717,7 @@ describe("the decision table, searched", () => {
         fresh: STARTER,
         starter: STARTER,
         setting,
-        solves: 1,
+        solves: 2,
         versions: epochTasks,
         reading: "no-step",
         scored: { wins: 0, losses: 0, ties: 4, p: 1, unsolved: 4 },

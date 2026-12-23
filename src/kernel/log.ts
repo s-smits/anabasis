@@ -403,9 +403,8 @@ export function readEventAt(path: string, targetIndex: number): LogEvent | null 
   let found: LogEvent | null = null;
   withOpen(path, null, (fd) => {
     scanLines(fd, [0, 0], (b, s, e, n) => {
-      if (n !== want) return true;
-      found = parseLine([path, null, false], b, [s, e], n);
-      return false;
+      if (n === want) found = parseLine([path, null, false], b, [s, e], n);
+      return n < want;
     });
     return null;
   });
@@ -415,7 +414,7 @@ export function readEventAt(path: string, targetIndex: number): LogEvent | null 
 export function eventsOf(
   events: readonly LogEvent[],
   kinds: EventKind | readonly EventKind[],
-  upTo = events.length,
+  upTo?: number,
 ): readonly IndexedEvent[] {
   const cached = indexByKind(events);
   let list: IndexedEvent[];
@@ -429,7 +428,7 @@ export function eventsOf(
       cached.multi.set(key, list);
     }
   }
-  return upTo >= events.length - 1 ? list : list.filter(({ index }) => index <= upTo);
+  return upTo === undefined ? list : list.filter(({ index }) => index <= upTo);
 }
 
 function kindAt(chunk: Buffer, start: number, end: number): EventKind | null {

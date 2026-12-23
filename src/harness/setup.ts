@@ -201,16 +201,15 @@ async function runSetupBuild(
   realTree: string,
   cacheDir: string,
   treeDigest: string,
+  timeout: number,
   options: MaterializeOptions,
 ): Promise<ToolchainBuild> {
   const started = performance.now();
   const dirs = solveDirsAt(hostScratch("ana-setup-"));
-  const timeout = options.timeoutSeconds ?? DEFAULT_SETUP_TIMEOUT;
   const genName = `b-${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
   const genDir = join(cacheDir, genName);
   let captured = "";
   try {
-    mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
     mkdirSync(genDir, { recursive: true, mode: 0o700 });
     const base = await sandboxBase(
       dirs,
@@ -281,7 +280,8 @@ export async function materializeToolchain(
   return await withAsyncFileLock(
     join(cacheRoot, `.lock-${key}`),
     async () =>
-      readReadyMarker(cacheDir, forbidden) ?? (await runSetupBuild(realTree, cacheDir, treeDigest, options)),
+      readReadyMarker(cacheDir, forbidden) ??
+      (await runSetupBuild(realTree, cacheDir, treeDigest, timeout, options)),
     { signal: options.signal, deadlineMs: Date.now() + timeout * 1000 },
   );
 }

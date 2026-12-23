@@ -244,6 +244,8 @@ describe("the mutation oracle", () => {
     expect(new Set(tried.flat())).toContain("a");
     expect(new Set(tried.flat())).not.toContain("weak");
     expect(Math.max(...tried.map(({ length }) => length))).toBe(8);
+    readWith("quick");
+    expect(rowsOf(out)).toHaveLength(tried.length);
   }, 60_000);
 
   it("keeps a fault's name through edits elsewhere, and never gives it to another fault", () => {

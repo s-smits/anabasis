@@ -19,7 +19,7 @@ With `--stop-at-kill` the tests that caught most on that function and file go fi
 ## Where it runs
 
 - **`--fleet`** sends one snapshot, taken when the run starts, to every free host. The checkout may change while the run goes on. `--local 0` keeps this machine out. A host that cannot join is named with its reason, and one that a benchmark holds is skipped.
-- **Slots.** A batch takes free slots of the check runner (`tools/runtime/router/slot.ts`). A host with two or more keeps one for checks. After five minutes a host finishes its fault, hands the slot back and waits its turn.
+- **Slots.** A batch takes one free slot of the check runner (`tools/runtime/router/slot.ts`) and tries `min(4, cores/2)` faults at once in it, about the load of one test suite. A host with two or more slots keeps one for checks. After five minutes a host finishes its fault, hands the slot back and waits its turn.
 - **One run with all files** beats several beside each other: they compete for the same slots.
 - **Results arrive line by line** in the output file, in the order they finish. Work on finished files meanwhile. Starting the same command again continues where it stopped.
 - **Without `--fleet`** it uses private copies here, default `min(4, cores/2)`. On Linux they stand in the test scratch and leave on exit, or with the next `runs retire --yes` after a crash; `--clones` keeps them. Hold the nightly lock folder when a scheduled pass could start.

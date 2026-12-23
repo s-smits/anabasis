@@ -9,7 +9,6 @@ import {
   type Bench,
   benchesForRoot,
   checkHost,
-  checkSlots,
   type Host,
   hostsFor,
   remoteHostsFor,
@@ -92,37 +91,37 @@ const FAULT_LINES = 4;
 // SAFETY: a host whose input ends stops its tests and cleans its folder itself; a slot freed before that is given to a check that then shares the folder.
 const WIND_DOWN_MS = 10_000;
 
-function takeFreeSlots({ host, workers }: RemoteWorker): Slot[] {
+export const mutantsAtOnce = (cores: number): number => Math.min(4, Math.max(1, Math.floor(cores / 2)));
+
+function takeFreeSlot({ host }: RemoteWorker): Slot | null {
   const { folder, count } = queueOf(host);
   mkdirSync(folder, { recursive: true });
-  const slots: Slot[] = [];
-  while (slots.length < workers) {
-    const slot = takeSlot(folder, count);
-    if (slot === null) break;
-    if (count > 1 && busyCount(folder, count) === count) {
-      releaseSlot(slot);
-      break;
-    }
-    slots.push(slot);
-  }
-  return slots;
+  const slot = takeSlot(folder, count);
+  // SAFETY: a batch can hold its slot for minutes, so on a host with two or more a run gives the last free one back.
+  if (slot === null || count === 1 || busyCount(folder, count) < count) return slot;
+  releaseSlot(slot);
+  return null;
 }
 
 async function joinFleet(host: Host, benches: readonly Bench[]): Promise<RemoteWorker | string> {
   if (await armHolds(host, benches, "no mutant goes there", ANSWER_MS)) return "a benchmark holds it";
   const { exitCode, stdout, stderr } = await runCaptured(
-    ["ssh", ...sshOptions(host.ssh), host.ssh, `if [ -e ${INSIDE} ]; then echo boxed; else echo bare; fi`],
+    [
+      "ssh",
+      ...sshOptions(host.ssh),
+      host.ssh,
+      `if [ -e ${INSIDE} ]; then echo boxed; else echo bare; fi; getconf _NPROCESSORS_ONLN`,
+    ],
     { timeout: ANSWER_MS },
   );
-  const said = stdout.trim();
+  const [said, cores] = stdout.trim().split("\n");
   if (exitCode !== 0 || (said !== "boxed" && said !== "bare")) return `no answer: ${firstLine(stderr)}`;
   return {
     kind: "remote",
     passedOn: new Set(),
     name: host.name,
     host,
-    // SAFETY: a batch can hold its slots for minutes, so on a host with two or more a run gives the last free one back.
-    workers: Math.max(1, checkSlots(host) - 1),
+    workers: mutantsAtOnce(Number(cores)),
     boxed: said === "boxed",
   };
 }
@@ -287,7 +286,7 @@ function batchInput<J extends FleetJob>(commit: string, batch: readonly FleetTas
 
 async function runRemoteBatch<J extends FleetJob>(req: {
   readonly worker: RemoteWorker;
-  readonly slots: readonly Slot[];
+  readonly slot: Slot;
   readonly tree: { readonly root: string; readonly pin: string; readonly commit: string };
   readonly batch: readonly FleetTask<J>[];
   readonly stopAtKill: boolean;
@@ -297,14 +296,12 @@ async function runRemoteBatch<J extends FleetJob>(req: {
   readonly signal: AbortSignal;
   readonly recordResult: (job: J, result: Result) => void;
 }) {
-  const { worker, slots, tree, batch, stopAtKill, seconds, deadline, yields, signal, recordResult } = req;
-  const [slot] = slots;
-  if (slot === undefined) throw new Error(`${worker.name}: a batch without a slot`);
+  const { worker, slot, tree, batch, stopAtKill, seconds, deadline, yields, signal, recordResult } = req;
   const dir = await prepareSlot(worker.host, slot, tree, () => tree.commit);
   if (signal.aborted) return { completed: NONE, baselineFailed: NONE, ok: false };
   const { byFile, payload } = batchInput(tree.commit, batch, yields);
   const side = `../${basename(dir)}.mutate`;
-  const flags = `--batch-stdin --stream --local ${String(slots.length)} --timeout ${String(seconds)}`;
+  const flags = `--batch-stdin --stream --local ${String(worker.workers)} --timeout ${String(seconds)}`;
   const words = [
     `.claude/skills/test-code-alignment/scripts/mutate.ts run . ${flags}`.split(" "),
     ["--clones", `${side}/clones`, "--baseline-cache", `${side}/baselines.json`],
@@ -437,20 +434,21 @@ async function runBatch<J extends FleetJob>(
   >,
   given: {
     readonly worker: Worker;
-    readonly slots: readonly Slot[];
+    readonly slot: Slot | null;
     readonly tree: Parameters<typeof runRemoteBatch<J>>[0]["tree"];
     readonly batch: readonly FleetTask<J>[];
   },
 ) {
-  const { worker, slots, tree, batch } = given;
+  const { worker, slot, tree, batch } = given;
   if (worker.kind === "local") {
     const { completed, baselineFailed, timedOut } = await req.runLocal(batch);
     const idle = completed.size === 0 && baselineFailed.size === 0 && !timedOut;
     if (idle) console.error(`${worker.name} made no progress on batch, so takes no more mutants`);
     return { completed, baselineFailed, leaves: idle || timedOut };
   }
+  if (slot === null) throw new Error(`${worker.name}: a batch without a slot`);
   try {
-    const { completed, baselineFailed, ok } = await runRemoteBatch({ ...req, worker, slots, tree, batch });
+    const { completed, baselineFailed, ok } = await runRemoteBatch({ ...req, worker, slot, tree, batch });
     const leaves = !ok && completed.size === 0;
     if (leaves) console.error(`${worker.name} gave no verdict, so takes no more mutants`);
     return { completed, baselineFailed, leaves };
@@ -459,7 +457,7 @@ async function runBatch<J extends FleetJob>(
     console.error(`${worker.name}: ${error.message}, so takes no more mutants`);
     return { completed: NONE, baselineFailed: NONE, leaves: true };
   } finally {
-    for (const slot of slots) releaseSlot(slot);
+    releaseSlot(slot);
   }
 }
 
@@ -511,19 +509,15 @@ export async function runFleetMutants<J extends FleetJob>(
       while (Date.now() < deadline && live.has(worker) && !signal.aborted) {
         const wanted =
           worker.kind === "remote" && queue.some(({ job }) => !ineligible.has(`${worker.name}\0${job.file}`));
-        const slots = wanted ? takeFreeSlots(worker) : [];
-        if (wanted && slots.length === 0) {
+        const slot = wanted ? takeFreeSlot(worker) : null;
+        if (wanted && slot === null) {
           await Bun.sleep(TURN_MS);
           continue;
         }
         const totalW = [...live].reduce((sum, w) => sum + w.workers, 0);
-        const takes = {
-          name: worker.name,
-          workers: worker.kind === "remote" ? slots.length : worker.workers,
-        };
-        const batch = takeFleetBatch(queue, takes, totalW, ineligible);
+        const batch = takeFleetBatch(queue, worker, totalW, ineligible);
         if (batch.length === 0) {
-          for (const slot of slots) releaseSlot(slot);
+          if (slot !== null) releaseSlot(slot);
           if (inFlight === 0) {
             wake();
             return;
@@ -535,7 +529,7 @@ export async function runFleetMutants<J extends FleetJob>(
         }
         inFlight += 1;
         try {
-          const { completed, baselineFailed, leaves } = await runBatch(req, { worker, slots, tree, batch });
+          const { completed, baselineFailed, leaves } = await runBatch(req, { worker, slot, tree, batch });
           if (leaves) live.delete(worker);
           for (const id of completed) if (expected.has(id)) doneIds.add(id);
           for (const file of baselineFailed) ineligible.add(`${worker.name}\0${file}`);

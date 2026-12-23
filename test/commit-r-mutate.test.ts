@@ -1473,6 +1473,7 @@ esac
 `,
       { mode: 0o755 },
     );
+    writeFileSync(join(fakeBin, "getconf"), "#!/bin/sh\necho 5\n", { mode: 0o755 });
     const [dropped, mute] = [
       [dropOut, ""],
       [join(root, "mute.jsonl"), "mute"],
@@ -1504,12 +1505,8 @@ esac
     expect(batchesAsked?.join(",")).toBe("'--local' '2','--local' '2','--local' '2'");
     expect(mute?.exitCode).toBe(2);
     expect(String(mute?.stderr)).toContain("drop-box gave no verdict");
-    expect([1, 2, 3, 4].map((n) => readdirSync(join(slotsHeld, `slot-${String(n)}`)))).toEqual([
-      [],
-      [],
-      [],
-      [String(process.pid)],
-    ]);
+    const holders = readdirSync(slotsHeld).flatMap((slot) => readdirSync(join(slotsHeld, slot)));
+    expect(holders).toEqual([String(process.pid)]);
     expect(String(dropped?.stderr)).not.toContain("drop-box gave no verdict");
     expect(String(dropped?.stderr).match(/drop-box: baseline suite "sour" did not pass/gu)).toHaveLength(1);
     expect(rowsOf(dropOut).map((row) => row.killed)).toEqual([

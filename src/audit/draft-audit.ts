@@ -143,7 +143,7 @@ function systemPromptOf(
     "Before accepting the draft's framing, read the operator prompt. Across the examples and proposed contract, did the author make a consequential choice the Solver was meant to justify, or omit an interpretation the recipient needs?",
     "Where interpretation matters, consider two submissions that agree on every computed result. If one would mislead the recipient, identify the evidence and trace whether validity, scoring or the Judge distinguishes them. A fully determined task needs no extra interpretation. Absence of a Judge alone is never a defect.",
     "Trace one consequential fact from source through the accepted work to the decision. Try a plausible mistake and a sound alternative. Where the brief leaves the method open, use a different method for it, not a relabelled copy. Round an accepted answer as a professional would report it. Check required files and the data behind figures. A `solver` answer used only the public files. Where it differs from `original` or was refused, decide from the brief which is right.",
-    "Choose probes for the likely failure. A small change within tolerance might reverse a decision. Where a key must be unique, try conflicting values in opposite orders and distinguish that ambiguity from harmless reordering.",
+    "Probe mistakes and layouts a competent solver might really hand in, and small changes within tolerance that reverse a decision. Note a planted row that repeats a key in `summary`, unless it can raise a score.",
     "Challenge any grading formula, even in the brief, that rewards worse work.",
     !judge
       ? canJudge

@@ -12,7 +12,6 @@ import {
   type TextContent,
   type ThinkingLevel,
   type ThinkingLevelMap,
-  type Usage,
 } from "@earendil-works/pi-ai";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
@@ -28,8 +27,8 @@ import { CODING_TOOLS as CODING_TOOL_NAMES } from "../../meta/bundle-layout.ts";
 import {
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from "../../meta/filesystem.ts";
@@ -113,7 +112,7 @@ interface StreamState {
   readonly writePrompt: (content: string) => Promise<void>;
   readonly activeTools: Set<string>;
   readonly textByStep: Map<number, string>;
-  readonly recorded: Usage;
+  readonly recorded: ReturnType<typeof usageOf>;
   servedModel: string | undefined;
   turnRecorded: boolean;
 }
@@ -126,8 +125,7 @@ export function antigravityOptionsOf(models: Pick<Models, "getProvider">): Antig
 }
 
 function modelSlug(model: Pick<Model<Api>, "id" | "thinkingLevelMap">, effort: ThinkingLevel): string {
-  const level = model.thinkingLevelMap?.[effort] ?? (effort === "minimal" ? "low" : effort);
-  return `${model.id}-${level}`;
+  return `${model.id}-${model.thinkingLevelMap?.[effort] ?? effort}`;
 }
 
 function annotateLimitReset(
@@ -140,7 +138,7 @@ function annotateLimitReset(
   return resetUnix === null ? message : `${message} (limit reached|${String(resetUnix)})`;
 }
 
-function parseUsage(value: unknown): Usage | null {
+function parseUsage(value: unknown) {
   const r = asRecord(value);
   return r === null
     ? null
@@ -349,7 +347,7 @@ function stageWorkspace(
 ): () => void {
   mkdirSync(workDir, { recursive: true });
   const dirs = [".agents", ".agents/agents", `.agents/agents/${AGENT_NAME}`].map((d) => join(workDir, d));
-  const existed = dirs.map(existsSync);
+  const made = dirs.filter((dir) => !existsSync(dir));
   const [mcpDir = workDir, , agentDir = workDir] = dirs;
   const [agentFile, mcpFile] = [join(agentDir, "agent.md"), join(mcpDir, "mcp_config.json")];
   const priorMcp = existsSync(mcpFile) ? readFileSync(mcpFile, "utf8") : null;
@@ -368,13 +366,17 @@ function stageWorkspace(
   }
   return () => {
     rmSync(agentFile, { force: true });
-    if (mcp !== null) {
-      if (priorMcp === null) rmSync(mcpFile, { force: true });
-      else writeFileSync(mcpFile, priorMcp);
+    if (priorMcp === null) rmSync(mcpFile, { force: true });
+    else {
+      mkdirSync(mcpDir, { recursive: true });
+      writeFileSync(mcpFile, priorMcp);
     }
-    for (const [i, dir] of dirs.entries().toArray().toReversed()) {
-      if (existed[i] !== true && existsSync(dir) && readdirSync(dir).length === 0)
-        rmSync(dir, { recursive: true, force: true });
+    for (const dir of made.toReversed()) {
+      try {
+        rmdirSync(dir);
+      } catch {
+        // the seat removed it, or left files of its own in it
+      }
     }
   };
 }
@@ -423,7 +425,7 @@ function spawnAntigravity(
     if (toolBuild !== null) env.ANA_TOOLCHAIN_BUILD = toolBuild;
   }
   const bins = [...(cli === null ? [] : [cli]), ...toolchainSearchDirs(toolTree, toolBuild)];
-  if (bins.length > 0) env.PATH = [...bins, ...(hasText(env.PATH) ? [env.PATH] : [])].join(":");
+  env.PATH = [...bins, env.PATH].filter(hasText).join(":");
   const args = [
     executable,
     "--input-format",
@@ -529,16 +531,15 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
   let retry = false;
   const status = textOf(result.status, "ERROR");
   const total = parseUsage(result.usage);
-  const residual =
-    total === null
-      ? null
-      : usageOf(
-          Math.max(0, total.input - state.recorded.input),
-          Math.max(0, total.output - state.recorded.output),
-          Math.max(0, total.cacheRead - state.recorded.cacheRead),
-          Math.max(0, (total.reasoning ?? 0) - (state.recorded.reasoning ?? 0)),
-        );
-  const used = residual !== null && residual.totalTokens + (residual.reasoning ?? 0) > 0;
+  const unrecorded = (field: "input" | "output" | "cacheRead" | "reasoning") =>
+    total === null ? 0 : Math.max(0, total[field] - state.recorded[field]);
+  const residual = usageOf(
+    unrecorded("input"),
+    unrecorded("output"),
+    unrecorded("cacheRead"),
+    unrecorded("reasoning"),
+  );
+  const used = residual.totalTokens > 0;
   if (status !== "SUCCESS" || !state.turnRecorded) {
     const turn = emptyTurn(seat.model, state.servedModel);
     if (status === "SUCCESS") {
@@ -563,10 +564,6 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
       !stopped() &&
       (await seat.waitForProvider?.(turn.errorMessage ?? "")) === true;
     if (!used && !retry) recordTurn(state, turn);
-    if (!retry && status !== "SUCCESS") {
-      await state.endStdin();
-      return false;
-    }
   } else if (used) {
     const last = seat.turns.at(-1);
     if (last !== undefined) {
@@ -576,8 +573,9 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
     }
   }
   state.turnRecorded = false;
-  const wake = retry ? "Continue." : run.shutdown.aborted ? null : await seat.afterTools?.();
-  const nextPrompt = wake ?? (stopped() ? null : await seat.next?.());
+  const lost = status !== "SUCCESS" && !retry;
+  const wake = retry ? "Continue." : lost || run.shutdown.aborted ? null : await seat.afterTools?.();
+  const nextPrompt = wake ?? (lost || stopped() ? null : await seat.next?.());
   if (nextPrompt == null || stopped()) {
     await state.endStdin();
     return false;
@@ -725,7 +723,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
     await stopProcess();
     await mcp?.close();
     unstage();
-    isolated?.cleanup();
+    await isolated?.cleanup();
   }
 
   return finishAgentRun(run.stops, seat.turns, thrown, run.meter.spent(seat.turns, null));

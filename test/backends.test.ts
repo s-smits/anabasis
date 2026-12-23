@@ -661,6 +661,10 @@ it("classifies Codex auth state without exposing tokens", () => {
     });
     expect(codexCredential().refresh).toBe("disk-refresh");
     Bun.env[CODEX_AUTH_ENV] = JSON.stringify({
+      tokens: { access_token: jwt(2000, "acct-a"), refresh_token: "env-refresh" },
+    });
+    expect(codexCredential().refresh).toBe("env-refresh");
+    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({
       tokens: { access_token: jwt(1000, "acct-b"), refresh_token: "env-refresh" },
     });
     expect(codexCredential().refresh).toBe("env-refresh");

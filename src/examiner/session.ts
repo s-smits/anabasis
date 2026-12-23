@@ -40,7 +40,9 @@ export type Ask = Extract<ExamRequest, { readonly mode: "write" }>;
 
 export function withAdvice(prompt: string, request: SessionBase): string {
   const advice = request.practiceAdvice?.();
-  return hasText(advice) ? `${prompt}\n\nPractice Auditor (optional):\n${advice}` : prompt;
+  return hasText(advice)
+    ? `The Practice Auditor, who has read the released tasks and the Solver’s work on them, says:\n${advice}\n\n${prompt}`
+    : prompt;
 }
 
 type DraftTerms = { readonly mode: "draft" } & Omit<Parameters<typeof drafting>[0], keyof SessionBase>;

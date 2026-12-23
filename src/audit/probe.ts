@@ -524,7 +524,6 @@ export async function inRoleWorkspace<T>(
     readonly limits: { readonly shellDefaultSeconds: number; readonly shellMaxSeconds: number };
     readonly directTools: readonly ToolName[];
     readonly sandboxTools: readonly ToolName[];
-    readonly homeDir?: string | undefined;
     readonly stage: (dirs: { readonly staged: string; readonly home: string }) => void;
     readonly wrapTools?: (shell: CommandSandbox, tools: AgentTool[]) => Promise<AgentTool[]> | AgentTool[];
   },
@@ -546,8 +545,7 @@ export async function inRoleWorkspace<T>(
       rmSync(root, { recursive: true });
     }
   }
-  const scratch = solveDirs(given.id);
-  const dirs = given.homeDir === undefined ? scratch : { ...scratch, home: given.homeDir };
+  const dirs = solveDirs(given.id);
   endHolders(dirs.home);
   return inExamSandbox(
     { dirs, sandbox: given.sandbox, who: given.who, limits: given.limits },

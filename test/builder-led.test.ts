@@ -1,11 +1,10 @@
-import { practiceRan, proposalsOf, recordCondition } from "../src/kernel/solves.ts";
+import { proposalsOf, recordCondition } from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { crashedRun, short } from "../src/campaign/admission.ts";
 import { isAblationPaused, pendingSignals } from "../src/campaign/opening.ts";
 import { examine } from "../src/examiner/session.ts";
 import { append, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
-import { practiceAdvice } from "../src/audit/draft-audit.ts";
 import { pendingDecision, poolOf } from "../src/kernel/reports.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import {
@@ -19,7 +18,7 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
-import { asRecord, asStrings, isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { asRecord, asStrings, isString, type JsonObject, textOf } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";
@@ -55,6 +54,7 @@ import {
   scriptedModel,
   type Step,
 } from "./helpers/fixture-pack.ts";
+import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { containing, present } from "./helpers/matchers.ts";
 
 const REPO = resolve(import.meta.dir, "..");
@@ -123,6 +123,31 @@ async function prepared(name: string, tasks: readonly FixtureTask[] = TASKS): Pr
   names.push(name);
   cpSync(await ready, join(REPO, ".ana", "d2", name), { recursive: true });
   return ["--name", name, "--project", PROJECT, ...OPENED_FROM, "--admit", "check-product"];
+}
+
+function freshSeed(stem: string, extra: readonly string[] = []) {
+  const name = `${STEM}-${stem}`;
+  names.push(name);
+  const log = join(REPO, ".ana", "d2", name, LOG_FILE);
+  const flags = [
+    "--name",
+    name,
+    "--project",
+    PROJECT,
+    ...OPENED_FROM,
+    "--admit",
+    "check-product",
+    "--examiner",
+    "claude/claude-opus-5-5",
+    ...extra,
+  ];
+  opened(log, flagsOf(flags), "scripted");
+  writeFileSync(join(REPO, ".ana", "d2", name, "seed.json"), JSON.stringify({ from: null, events: 0 }));
+  append(log, "exam.drafted", {
+    session: "d-1",
+    draft: parseJsonAs<JsonObject>(capturedJsonStringify(fixtureDraft(MANY))),
+  });
+  return { name, log, flags };
 }
 
 const logOf = (name: string): LogEvent[] => read(join(REPO, ".ana", "d2", name, LOG_FILE));
@@ -249,22 +274,6 @@ describe.concurrent("the host's practice release", () => {
     haltedBench?.halt.abort();
     expect(await releasePendingPractice(abortedCtx, "while halted", haltedBench)).toBe(false);
     expect([released(failedCtx), released(cappedCtx), released(abortedCtx)]).toEqual([2, 2, 2]);
-
-    const reviewCtx = await owing(`${STEM}-closing-review`);
-    const reviewGate = Promise.withResolvers<void>();
-    reviewCtx.reviewing = reviewGate.promise;
-    let withinCalls = 0;
-    // SAFETY: `closing()` awaits only `bench.within` when `examining` and `examiner` are absent.
-    const bench = {
-      within: async <T>(work: () => Promise<T>): Promise<T> => {
-        withinCalls += 1;
-        return await work();
-      },
-    } as Parameters<ReturnType<typeof campaignTools>>[0];
-    const closingDone = campaignTools(reviewCtx)(bench).closing?.();
-    reviewGate.resolve();
-    await closingDone;
-    expect(withinCalls).toBe(1);
   });
 
   it("hears an operator word after the Builder's tool calls until a move answers it, and not after", async () => {
@@ -457,119 +466,122 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(finishes[0]?.text).toContain("Finished.");
   });
 
-  it("reviews passing practice independently and sends optional advice to the same Builder and next Examiner", async () => {
-    const name = `${STEM}-practice-audit`;
-    const log = join(REPO, ".ana", "d2", name, LOG_FILE);
-    const notes = [
-      "Test whether a changed unit upsets the totals.",
-      "Check for an equally sound layout.",
-    ] as const;
-    const seen: string[] = [];
-    const examiner: string[] = [];
-    let builder = "";
-    const continued = Promise.withResolvers<void>();
-    let overlapped = false;
-    const reviewer = scripted([
-      {
-        wait: async (ctx) => {
-          seen.push(capturedJsonStringify(ctx.messages));
-          overlapped = await Promise.race([
-            continued.promise.then(() => true),
-            Bun.sleep(5000).then(() => false),
-          ]);
-          return ["read_trace", { solve: "private-case" }];
-        },
-      },
-      { wait: async () => ["read_trace", { solve: practiceRan(read(log))[0]?.id ?? "" }] },
-      ["write", { path: "notes.txt", content: "Try a second unit." }],
-      ["edit", { path: "notes.txt", edits: [{ oldText: "second unit", newText: "second scale" }] }],
-      [
-        "bash",
-        {
-          command:
-            "set -e; test -s shared/contract.json; test -s shared/resources.json; ls shared/practice/*.json; if cat ../log.jsonl >/dev/null 2>&1 || (echo bad >shared/contract.json) 2>/dev/null; then exit 1; fi; echo wall-ok",
-        },
-      ],
-      ["send_message", { message: notes[0] }],
-      ["read", { path: "notes.txt" }],
-      {
-        wait: async (ctx) => {
-          seen.push(capturedJsonStringify(ctx.messages));
-          return ["send_message", { to: "examiner", message: notes[1] }];
-        },
-      },
+  it("reviews once before each freeze and once after each report, also at a pause, with one critic per recipient", async () => {
+    const { name, log, flags } = freshSeed("practice-audit", [
+      "--target",
+      "12",
+      "--practice",
+      "1",
+      "--ablation",
     ]);
-    const pair: Step = {
-      wait: async () => {
-        const events = read(log);
-        const version = taskSets(events).released[0];
-        return [
-          "practice",
-          { tasks: [proposalsOf(events).find((x) => x.version === version)?.taskId ?? ""] },
-        ];
-      },
-    };
-    const solver = scriptedSeats({ held: { old: "pass", fresh: "pass" }, starter: "pass" }, GRADED_MANY, []);
-    const base = builderScript(solver, [
+    const openings: string[] = [];
+    const examiner: string[] = [];
+    let warned = 0;
+    const states = join(log, "..", "states");
+    const probe = [
+      "test -s shared/contract.json && ls shared/practice/*.json >/dev/null && echo shared",
+      "ls harnesses/candidate/agent harnesses/reference/agent >/dev/null 2>&1 && echo built",
+      `echo "kept $(ls "${states}" 2>/dev/null | wc -l | tr -d ' ')"`,
+      `cat "${log}" >/dev/null 2>&1 && echo leak-log`,
+      "(echo changed >shared/contract.json) 2>/dev/null && echo leak-shared",
+      "(echo changed >harnesses/candidate/agent/new) 2>/dev/null && echo leak-harness",
+      "true",
+    ].join("\n");
+    const reviewer = scripted(
+      Array.from({ length: 18 }, () => ({
+        wait: async (ctx: TranscriptContext): Promise<readonly [string, JsonObject]> => {
+          const answers = ctx.messages.filter(({ role }) => role === "toolResult").length;
+          if (answers > 1) throw new Error("the reviewer is gone");
+          if (answers === 1) {
+            warned += 1;
+            return ["send_message", { message: `Warning ${String(warned)}.` }];
+          }
+          openings.push(capturedJsonStringify(ctx.messages));
+          return ["bash", { command: probe }];
+        },
+      })),
+    );
+    const base = builderScript(winning(GRADED_MANY), [
       CHANGE_GUIDE,
-      pair,
       ["compare", {}],
-      {
-        wait: async () => {
-          continued.resolve();
-          return ["compare", {}];
-        },
-      },
-      {
-        wait: async (ctx) => {
-          builder = capturedJsonStringify(ctx.messages);
-          return CHANGE_AGAIN;
-        },
-      },
-      pair,
+      ["compare", {}],
+      CHANGE_AGAIN,
       ["compare", {}],
       ["compare", {}],
       ...IDLE,
     ]);
-    await harnessBuilder([...(await prepared(name, MANY)), ...FLAGS, "--moves", "12"], {
+    const seats: Seats = {
       seated: (c, g) => ({ ...base(c, g), practiceReviewer: { ...reviewer, effort: "medium" } }),
-      examine: (request) =>
-        examine({
-          ...request,
-          ...scripted([
-            {
-              wait: async (ctx) => {
-                examiner.push(capturedJsonStringify(ctx.messages));
-                return proposing(6);
-              },
-            },
-            FINISH_IDLE,
-          ]),
-        }),
-    });
-    const findings = of(name, "referee.practice");
-    expect(findings).toMatchObject([
-      { to: "both", solves: 1, turns: 6, crash: null },
-      { to: "examiner", solves: 1, turns: 2, crash: null },
+      examine: (request, wall) =>
+        examine(
+          {
+            ...request,
+            ...scripted(
+              [20, 40].flatMap((from) => [
+                {
+                  wait: async (ctx: TranscriptContext) => {
+                    examiner.push(capturedJsonStringify(ctx.messages));
+                    return proposing(12, from);
+                  },
+                },
+                FINISH_IDLE,
+              ]),
+            ),
+            rest: request.rest,
+          },
+          wall,
+        ),
+    };
+    await harnessBuilder(flags, seats);
+    const events = logOf(name);
+    const at = (kind: string, holds: (data: JsonObject) => boolean = () => true) =>
+      events.flatMap((each, index) => (each.kind === kind && holds(each.data) ? [index] : []));
+    const reviews = of(name, "referee.practice");
+    expect(reviews.map(({ reader }) => textOf(reader)).toSorted((a, b) => a.localeCompare(b))).toEqual([
+      "practice-g-1-after-builder",
+      "practice-g-1-before-builder",
+      "practice-g-1-before-examiner",
+      "practice-g-2-after-builder",
+      "practice-opening-before-builder",
+      "practice-opening-before-examiner",
     ]);
-    expect(overlapped).toBe(true);
-    expect(said(name, "compare").join(" ")).toContain("Practice advice arrived");
-    expect(seen).toHaveLength(2);
-    expect(seen[0]).toContain("Review these released");
-    expect(seen[0]).not.toContain("A live Builder change");
-    expect(seen[1]).toContain("Continue your audit");
-    expect(seen[1]).toContain(notes[0]);
-    expect(seen[1]).toContain("is not a solve");
-    expect(seen[1]).toContain("ending: pass");
-    const calls = of(name, "referee.call");
-    expect(calls.find((call) => call.tool === "bash")?.text).toContain("wall-ok");
-    expect(calls.find((call) => call.tool === "read")?.text).toContain("Try a second scale.");
-    expect(builder).not.toContain("Try a second scale.");
-    expect(builder).toContain(notes[0]);
-    expect(said(name, "steer").join(" ")).toContain(notes[0]);
-    expect(said(name, "steer").join(" ")).not.toContain(notes[1]);
-    expect(examiner.join(" ")).toContain(notes[0]);
-    expect([...examiner, practiceAdvice(read(log), "examiner")].join(" ")).toContain(notes[1]);
+    expect(reviews.map(({ crash }) => crash)).toEqual(
+      Array.from({ length: 6 }, () => "the reviewer is gone"),
+    );
+    const probes = of(name, "referee.call").filter(({ tool }) => tool === "bash");
+    expect(probes).toHaveLength(6);
+    for (const { reader, text } of probes) {
+      expect(text).toContain("shared");
+      const forBuilder = textOf(reader).endsWith("builder");
+      expect(textOf(text).includes("built")).toBe(forBuilder);
+      expect(Number(/kept (\d+)/u.exec(textOf(text))?.[1])).toBeLessThanOrEqual(forBuilder ? 2 : 0);
+      expect(text).not.toContain("leak");
+    }
+    const order = [
+      ...at("build.checkpoint", (data) => isString(data.incumbent)).map(
+        (index) => [index, "freeze"] as const,
+      ),
+      ...at(REPORTED).map((index) => [index, "report"] as const),
+      ...at("task.state", (data) => data.state === "released").map((index) => [index, "release"] as const),
+      ...at("referee.practice").map((index) => [index, "review"] as const),
+      ...at("campaign.word", (data) => data.word === "pause").map((index) => [index, "pause"] as const),
+    ].toSorted(([a], [b]) => a - b);
+    const round: readonly string[] = ["review", "review", "freeze", "report", "release", "review"];
+    expect(order.map(([, what]): string => what)).toEqual(["release", ...round, ...round, "pause"]);
+    const told = said(name, "compare").join("\n");
+    const heard = { builder: told, examiner: examiner.join("\n") };
+    for (const { to, message } of reviews) {
+      expect(heard[to === "builder" ? "builder" : "examiner"]).toContain(textOf(message));
+      expect(heard[to === "builder" ? "examiner" : "builder"]).not.toContain(textOf(message));
+    }
+    expect(openings.join("\n")).toContain("compared, result withheld");
+    expect(openings.join("\n")).not.toContain(" won, ");
+    const idle = builderScript(winning(GRADED_MANY), IDLE);
+    await harnessBuilder([...flags, "--moves", "2"], {
+      seated: (c, g) => ({ ...idle(c, g), practiceReviewer: { ...reviewer, effort: "medium" } }),
+      examine: unwritten,
+    });
+    expect(of(name, "referee.practice")).toHaveLength(6);
   });
   it("lets Builder practise while Examiner writes, declines unmeasured finish once, and guards practice symlinks", async () => {
     const name = `${STEM}-beside`;
@@ -1108,31 +1120,6 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
   });
 
   it("releases spent practice once after a pause, keeps paused 9+11 checkpoints intact on resume, ends a genuine stall with its harness still frozen, and avoids duplicate post-report work on resume", async () => {
-    const freshSeed = (stem: string, extra: readonly string[] = []) => {
-      const name = `${STEM}-${stem}`;
-      names.push(name);
-      const log = join(REPO, ".ana", "d2", name, LOG_FILE);
-      const flags = [
-        "--name",
-        name,
-        "--project",
-        PROJECT,
-        ...OPENED_FROM,
-        "--admit",
-        "check-product",
-        "--examiner",
-        "claude/claude-opus-5-5",
-        ...extra,
-      ];
-      opened(log, flagsOf(flags), "scripted");
-      writeFileSync(join(REPO, ".ana", "d2", name, "seed.json"), JSON.stringify({ from: null, events: 0 }));
-      append(log, "exam.drafted", {
-        session: "d-1",
-        draft: parseJsonAs<JsonObject>(capturedJsonStringify(fixtureDraft(MANY))),
-      });
-      return { name, log, flags };
-    };
-
     const spent = freshSeed("spent-pause", ["--target", "12", "--practice", "2", "--promotions", "2"]);
     let pauseClock = Date.now();
     const fastHost = {
@@ -1169,9 +1156,15 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     for (const moves of ["4", "2"]) {
       await harnessBuilder([...spent.flags, "--moves", moves], {
         host: fastHost,
-        seated: builderScript(winning(GRADED_MANY), IDLE),
+        seated: (c, g) => ({
+          ...builderScript(winning(GRADED_MANY), IDLE)(c, g),
+          practiceReviewer: { ...scripted([["send_message", { message: "Caught up." }]]), effort: "medium" },
+        }),
         examine: unwritten,
       });
+      expect(of(spent.name, "referee.practice").map(({ reader, message }) => [reader, message])).toEqual([
+        ["practice-g-1-after-builder", "Caught up."],
+      ]);
       expect(of(spent.name, "harness.promoted")).toHaveLength(1);
       expect(of(spent.name, EXAMINED)).toHaveLength(examSessionsBefore);
       expect(taskSets(logOf(spent.name)).released).toHaveLength(MANY.length + 12);
@@ -2124,7 +2117,7 @@ describe.concurrent("a campaign's endings", () => {
         const notice = said(name, "compare")[0];
         expect(notice).toContain("In-flight practice solves finished while compare waited.");
         if (mode === "edited-in-flight") {
-          expect(notice).toContain("Practice advice arrived");
+          expect(notice).toContain("Practice Auditor:\nCheck units.");
           expect(notice).toContain("1 new practice task");
           expect(notice).toContain("0 practice solves on these exact bytes");
           expect(notice?.match(/call compare again/gu)).toHaveLength(1);

@@ -107,11 +107,11 @@ export async function runBunTest(cwd: string, group: SuiteGroup, limits: TestLim
   const maxConcurrency = grouped ? Math.max(limits.maxConcurrency, 4) : limits.maxConcurrency;
   const remaining = Math.max(1, Math.ceil((limits.deadline - Date.now()) / 1000));
   const estimate = group.reduce((sum, [name]) => sum + (limits.times?.get(name) ?? UNMEASURED_MS), 0);
-  const seconds = Math.min(
+  const allowed = Math.min(
     limits.seconds,
-    remaining,
     limits.times === undefined ? Infinity : 30 + Math.ceil(estimate / 100),
   );
+  const seconds = Math.min(allowed, remaining);
   const runTmp = await mutationScratch("tmp");
   const folders = [cwd, runTmp.path].flatMap((path) => [resolve(path), realpathSync(path)]);
   const boxed = inBox() && boxable(cwd);
@@ -120,7 +120,7 @@ export async function runBunTest(cwd: string, group: SuiteGroup, limits: TestLim
       ...TEST_COMMAND,
       "--bail",
       `--max-concurrency=${String(maxConcurrency)}`,
-      `--timeout=${String(Math.min(PER_TEST_WALL_MS, seconds * 600))}`,
+      `--timeout=${String(Math.min(PER_TEST_WALL_MS, allowed * 600))}`,
       ...group.flatMap((entry) => (entry[2] === undefined ? [] : ["-t", entry[2]])),
       ...paths.map(exactPath),
     ];

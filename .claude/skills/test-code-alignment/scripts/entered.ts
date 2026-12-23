@@ -168,7 +168,9 @@ export async function mapEntered(
   const slow = suites.filter((suite) => (times.get(suite) ?? 0) > SLOW_MS);
   if (slow.length === 0) return whole;
   const { entered, names, failed } = await runMarked(root, files, slow, seconds, true);
-  return { entered: withTests(whole.entered, slow, entered), names, failed: whole.failed ?? failed };
+  return failed === null
+    ? { entered: withTests(whole.entered, slow, entered), names, failed: whole.failed }
+    : { ...whole, failed };
 }
 
 export async function runMarked(

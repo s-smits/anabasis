@@ -73,7 +73,7 @@ interface PairScope {
 
 const DETECTION_CHANCE = 0.8;
 export const UNMEASURED = "unmeasured" as const;
-export const DEFAULT_LEVEL = 0.05;
+export const DEFAULT_LEVEL = 0.15;
 export const SCREEN_TASKS = 10;
 export const SCREEN_MIN_TASKS = 12;
 export const TIE_TOLERANCE = 0.01;
@@ -672,7 +672,7 @@ function collectPairs(
   return { pairs, short, disputed };
 }
 
-export const SIZE = { tasks: 40, solves: 2 } as const;
+export const SIZE = { tasks: 20, solves: 2 } as const;
 export const EXAMINE_BATCH = SIZE.tasks;
 export const MIN_POWERED_TASKS = 15;
 

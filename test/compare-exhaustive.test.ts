@@ -788,10 +788,10 @@ describe("a comparison's size, said before it runs", () => {
 describe("the protocol's measured constants", () => {
   it("hold the values chosen from measurement, pinned once, since a check derived from them would only restate them", () => {
     expect({ DEFAULT_LEVEL, TIE_TOLERANCE, SIZE, EXAMINE_BATCH, MAX_STALLED_ROUNDS, SCREEN_TASKS }).toEqual({
-      DEFAULT_LEVEL: 0.05,
+      DEFAULT_LEVEL: 0.15,
       TIE_TOLERANCE: 0.01,
-      SIZE: { tasks: 40, solves: 2 },
-      EXAMINE_BATCH: 40,
+      SIZE: { tasks: 20, solves: 2 },
+      EXAMINE_BATCH: 20,
       MAX_STALLED_ROUNDS: 6,
       SCREEN_TASKS: 10,
     });
@@ -1166,7 +1166,7 @@ describe("the protocol's measured constants", () => {
       expect(sign.differences).toEqual(scores);
       expect(sign.p).toBeCloseTo(0.08978271484375, 12);
       expect(wilx.p).toBeCloseTo(0.424560546875, 12);
-      expect(isStepResult(sign.differences, DEFAULT_LEVEL, "sign")).toBe(false);
+      expect(isStepResult(sign.differences, 0.05, "sign")).toBe(false);
       expect(isStepResult(sign.differences, 0.1, "sign")).toBe(true);
       expect(isStepResult(sign.differences, 0.1, "sign", true)).toBe(false);
       expect(isStepResult(wilx.differences, DEFAULT_LEVEL, "wilcoxon")).toBe(false);
@@ -1178,6 +1178,16 @@ describe("the protocol's measured constants", () => {
     ];
     expect(isStepResult(tenThree, DEFAULT_LEVEL, "sign")).toBe(true);
     expect(isStepResult(tenThree, DEFAULT_LEVEL, "sign", true)).toBe(false);
+    const tally = (wins: number, losses: number) => [
+      ...Array<number>(wins).fill(50),
+      ...Array<number>(losses).fill(-50),
+      ...Array<number>(20 - wins - losses).fill(0),
+    ];
+    expect(
+      [tally(9, 4), tally(8, 4), tally(3, 0), tally(2, 0)].map((one) =>
+        isStepResult(one, DEFAULT_LEVEL, "sign"),
+      ),
+    ).toEqual([true, false, true, false]);
     const vetoedAa = [
       ...Array<number>(10).fill(50),
       ...Array<number>(2).fill(-1000),

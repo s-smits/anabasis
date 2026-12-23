@@ -163,7 +163,7 @@ function sliceAt(fd: number, pos: number, len: number): Buffer {
 }
 
 const sampleOf = (fd: number, end: number): Buffer =>
-  Buffer.concat([0, end >>> 1, Math.max(0, end - FP_BYTES)].map((from) => sliceAt(fd, from, FP_BYTES)));
+  Buffer.concat([0, end >>> 1, end - Math.min(end, FP_BYTES)].map((from) => sliceAt(fd, from, FP_BYTES)));
 
 function computePublicTaskKey(data: JsonObject): string | null {
   const task = asRecord(data.task);

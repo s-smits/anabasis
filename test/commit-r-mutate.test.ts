@@ -538,6 +538,28 @@ describe("the mutation oracle", () => {
       [over, { pass: true, fail: null, spawned: false }],
       [under, { pass: false, fail: null, spawned: true }],
     ]);
+    const entered = join(root, "entered.json");
+    writeFileSync(entered, JSON.stringify({ "m.ts": { direct: ["pass"], unused: ["pass"] } }));
+    const known = join(root, "entered-out.jsonl");
+    runScript(
+      "run",
+      tree,
+      "m.ts",
+      "--out",
+      known,
+      "--suites",
+      suites,
+      "--only",
+      only,
+      "--jobs",
+      "1",
+      "--entered",
+      entered,
+    );
+    expect(rowsOf(known).map(({ killed }) => killed)).toStrictEqual([
+      { pass: true, fail: false, spawned: false },
+      { pass: false, fail: false, spawned: false },
+    ]);
     writeFileSync(only, "m.ts:999:moved\n");
     const none = runScript("run", tree, "m.ts", "--out", out, "--suites", suites, "--only", only);
     expect(none.exitCode).toBe(2);

@@ -487,6 +487,7 @@ export interface BatchStdinPayload {
   readonly jobs: readonly {
     readonly file: string;
     readonly suites: Readonly<Record<string, readonly string[]>>;
+    readonly entered?: Readonly<Record<string, readonly string[]>>;
     readonly ids?: readonly string[];
   }[];
 }

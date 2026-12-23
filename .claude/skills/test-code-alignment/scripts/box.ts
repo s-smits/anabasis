@@ -1,13 +1,12 @@
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord } from "#src/meta/json-shape.ts";
-import { homedir } from "#src/meta/os.ts";
+import { homedir, systemType } from "#src/meta/os.ts";
 import { join, resolve } from "#src/meta/path.ts";
 
-export const INSIDE = "/etc/ana-mutate-box";
-const MEMORY_EVENTS = "/sys/fs/cgroup/memory.events";
+const MEMORY_EVENTS = "/proc/vmstat";
 const SHUT_IN = [
-  ..."bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --unshare-user --unshare-pid --unshare-net --die-with-parent".split(
+  ..."bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run --ro-bind-try /run/systemd/resolve /run/systemd/resolve --unshare-user --unshare-pid --unshare-net --die-with-parent".split(
     " ",
   ),
   "--overlay-src",
@@ -23,7 +22,7 @@ const DELETES =
 
 const HANDS_ON = /^(?:src\/meta|tools\/runs|\.claude\/skills\/test-code-alignment\/scripts)\//u;
 
-export const inBox = (): boolean => existsSync(INSIDE);
+export const inBox = (): boolean => systemType() === "Linux" && Bun.which("bwrap") !== null;
 
 export function boxable(root: string): boolean {
   const manifest = join(root, "package.json");

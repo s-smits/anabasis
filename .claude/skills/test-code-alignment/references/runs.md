@@ -31,13 +31,14 @@ With `--stop-at-kill` the tests that caught most on that function and file go fi
 - **Without `--fleet`** it uses private copies here, by default as many as a slot takes. On Linux they stand in the test scratch and leave on exit, or with the next `runs retire --yes` after a crash; `--clones` keeps them. Hold the nightly lock folder when a scheduled pass could start.
 - **Broken connections.** Verdicts received before the break count, and that host goes on. A host that brought none takes no more, and its batch goes to the others. A stream that contradicts itself does not count.
 
-## The box
+## Shut in
 
-A box is an ordinary host whose login lands in a lasting Debian 13 container (`box.ts`, `box/Dockerfile`). The run knows it by a file in the image and never builds, starts or stops it. Inside it each test run sees its own processes alone, writes in its own folders alone or in a layer over the home folder that ends with it, and has no network, so a fault that ends or deletes everything harms that run alone and counts as caught. A run during which the box ran out of memory is unread.
+On a Linux host with bubblewrap each test run is shut in (`box.ts`). It sees its own processes alone, writes in its own folders alone or in a layer over the home folder that ends with it, and has no network, so a fault that ends or deletes everything harms that run alone and counts as caught. A run during which the host ran out of memory is unread. A public server runs all of this in one lasting container (`box/Dockerfile`), whose login is an ordinary host to the run.
 
-- **Only in a box (`boxOnly`):** files that end processes, delete folders or handle process numbers, and all of `src/meta`, `tools/runs` and these scripts. Such a fault once ended every program on four machines. With `--fleet` and no box they stay unrun, and the run says how many. Without `--fleet` the run refuses them.
+- **Only shut in (`boxOnly`):** files that end processes, delete folders or handle process numbers, and all of `src/meta`, `tools/runs` and these scripts. Such a fault once ended every program on four machines. With `--fleet` and no such host they stay unrun, and the run says how many. Without `--fleet` a Mac refuses them.
+- **Two runs side by side** keep every host busy: the files of `boxOnly` on the Linux hosts, the others on the Macs. In one run the Macs wait for the last of them.
 - **Servers outside** stand in `ANA_REMOTE_HOSTS`. They take faults like any host, and never a campaign.
-- **Own system:** the box is Linux. The macOS side of `src/sandbox/isolation.ts` has no pass, so change its test first. Run `src/sandbox/linux-bwrap.ts` on Linux hosts alone, with `--exclude` for the others: a Mac skips its tests, and a file that passes with skipped tests counts as a miss.
+- **macOS:** the Seatbelt side of `src/sandbox/isolation.ts` has no pass, so change its test first. Run `src/sandbox/linux-bwrap.ts` on Linux hosts alone, with `--exclude` for the others: a Mac skips its tests, and a file that passes with skipped tests counts as a miss.
 
 ## What a test must do
 

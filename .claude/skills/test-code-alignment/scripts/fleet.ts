@@ -25,7 +25,7 @@ import {
   takeSlot,
   taskOn,
 } from "#tools/runtime/router/slot.ts";
-import { boxable, inBox, INSIDE } from "./box.ts";
+import { boxable, inBox } from "./box.ts";
 import type { Entered } from "./entered.ts";
 import type { Result, Yields } from "./shared.ts";
 
@@ -115,7 +115,7 @@ async function joinFleet(host: Host, benches: readonly Bench[]): Promise<RemoteW
       "ssh",
       ...sshOptions(host.ssh),
       host.ssh,
-      `if [ -e ${INSIDE} ]; then echo boxed; else echo bare; fi; getconf _NPROCESSORS_ONLN`,
+      "if [ `uname` = Linux ] && command -v bwrap >/dev/null; then echo boxed; else echo bare; fi; getconf _NPROCESSORS_ONLN",
     ],
     { timeout: ANSWER_MS },
   );

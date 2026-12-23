@@ -1,5 +1,5 @@
 # A lasting box for mutants and checks: Debian 13 with the programs the suite calls. Run it with limits
-# of its own and let an SSH login land in it; the pass knows it by /etc/ana-mutate-box.
+# of its own and let an SSH login land in it.
 FROM debian:trixie-slim AS programs
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
@@ -26,7 +26,7 @@ RUN build="bun-linux-$(uname -m | sed s/x86_64/x64/)" \
   && unzip -q /tmp/bun.zip -d /tmp \
   && install -m 755 "/tmp/${build}/bun" /usr/local/bin/bun \
   && rm -rf /tmp/bun.zip "/tmp/${build}"
-RUN ln -s /usr/local/bin/git /usr/bin/git && touch /etc/ana-mutate-box
+RUN ln -s /usr/local/bin/git /usr/bin/git
 RUN useradd --create-home --home-dir /box --uid 1000 box
 USER box
 WORKDIR /box

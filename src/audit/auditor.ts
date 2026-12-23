@@ -435,9 +435,8 @@ export async function runAuditSession(given: {
       tools: given.tools(() => {
         if (nudgedTurn === turns.length) return "";
         nudgedTurn = turns.length;
-        const elapsed = clock.seconds();
-        const wrap = most - turns.length <= 2 || wallSeconds - elapsed <= Math.min(120, wallSeconds / 5);
-        return `[Turn ${String(turns.length)} of ${String(most)}, ${clockText(elapsed)} of ${clockText(wallSeconds)} used${wrap ? "; wrap up and record your verdict now" : ""}]`;
+        const wrap = clock.nearEnd(most - turns.length);
+        return `[Turn ${String(turns.length)} of ${String(most)}, ${clockText(clock.seconds())} of ${clockText(wallSeconds)} used${wrap ? "; wrap up and record your verdict now" : ""}]`;
       }),
       trace: { log, of: "referee" },
       over,

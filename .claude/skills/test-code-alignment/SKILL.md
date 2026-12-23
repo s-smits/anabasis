@@ -1,13 +1,13 @@
 ---
 name: test-code-alignment
-description: "Verify deterministic test-to-code alignment on demand via function reachability (`reach.ts`, `answered-reach.tsv`) and mutation testing (`mutate.ts`, `nightly.ts`, `commit-r` step 5): ensure every live production function is entered by at least one component/property/boundary test, delete or simplify cold code and dense survivor clusters via `commit-r` before adding tests, keep test growth net-flat or falling, and keep exemptions lean and verified."
+description: "Verify deterministic test-to-code alignment on demand via function reachability (`reach.ts`, `answered-reach.tsv`) and mutation testing (`mutate.ts`, `nightly.ts`, `commit-r` step 5): ensure tests enter every live function of the core and every file of the tools, delete or simplify cold code and dense survivor clusters via `commit-r` before adding tests, keep test growth net-flat or falling, and keep exemptions lean and verified."
 ---
 
 # Test-to-Code Alignment
 
 Two questions, asked when auditing a PR, a compartment or the whole tree (`AGENTS.md` §8 rules 12–13, §12). Neither is a coverage gate.
 
-- **Reach (`reach.ts`):** does any test enter this function? Takes one run of the tests.
+- **Reach (`reach.ts`):** does any test enter this function? Takes one run of the tests. In `src/` every function counts. Elsewhere a file counts, and functions no test enters are only listed with their component.
 - **Mutation (`mutate.ts`):** plant one small fault. Does any test notice? Takes minutes to hours.
 
 A fault nobody notices is a lead. It means one of three things, and the order matters: the right test was not tried, the code does nothing, or a decision has no test. Several misses first put down as harmless were guards that could simply go.
@@ -53,6 +53,15 @@ A fault nobody notices is a lead. It means one of three things, and the order ma
 | Clear logic would become less clear | Leave it. No rewriting `!(a && b)` to dodge an operator |
 
 An answer goes into `answered-survivors.tsv` (`path`, `label`, `source`, `kind`, `reason`) and must match exactly one fault. `equivalent` needs a proof over every input that can occur. `presentation` and `unit-only` come after showing that deletion is worse. Prune a row once its line changes.
+
+## When to stop
+
+Mutation testing pays most at the start. Ask it for the decisions of the core: scoring, the walls, the log, the schedule, the budget and the checks. Texts, reports and tools get simpler code at most.
+
+- **Set the end before the start:** the files, the hours and the hosts. A sweep over all of `src/` is not a goal.
+- **Stop a file** when what is left changes only a text, a limit or a speed. Leave those misses unanswered. The 10% and zero unread hold for the files you chose.
+- **Stop the sweep** once two owners in a row gave no defect and no code to delete.
+- **Count test lines on every commit.** When tests have grown by more than the code shrank, the next step is a deletion.
 
 ## Reading a result
 

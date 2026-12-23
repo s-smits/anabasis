@@ -270,6 +270,13 @@ describe("deterministic function reachability (reach.ts)", () => {
       "unentered clusters (8 across 4 files):\n  src/shapes.ts (5): oneLineMiss:2, blockArrowMiss:6, multiExprMiss:11, singleArrow:13, Box.miss:25",
     );
 
+    const loose = join(root, "loose.json");
+    writeFileSync(loose, JSON.stringify({ roots: ["src", "tools"], strict: ["tools"] }));
+    const partly = runReach(treeLink, "src/shapes.ts", "--entered", fromA, "--config", loose);
+    expect([partly.exitCode, partly.stdout.toString().includes("listed=5")]).toEqual([0, true]);
+    for (const untouched of ["src/worker.ts", "tools/cli.ts"])
+      expect(runReach(treeLink, untouched, "--entered", fromA, "--config", loose).exitCode).toBe(1);
+
     const scopedSubtree = runReach(treeLink, "tools/plug/rules", "--entered", fromA, "--json");
     expect(scopedSubtree.exitCode).toBe(0);
     expect(capturedJsonParse(scopedSubtree.stdout.toString())).toMatchObject({

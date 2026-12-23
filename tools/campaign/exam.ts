@@ -445,7 +445,7 @@ export function plainAnswers(log: string) {
       const open = kept.filter(({ valid }) => !valid).toReversed();
       if (home !== undefined)
         for (const [taskId, plain] of new Map(open.map((each) => [each.plain.taskId, each.plain])))
-          writeSlot(join(home, SHOWN, taskId), plain, isWorkspaceContract(contract), false);
+          writeSlot(join(home, SHOWN, taskId), plain, isWorkspaceContract(contract));
       return lines.size === 0 ? null : tasks.map(({ taskId }) => lines.get(taskId) ?? `${taskId}: not tried`);
     },
     of({ contract, tasks }: PublicExam) {

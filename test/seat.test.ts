@@ -15,7 +15,7 @@ import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { cpSync, existsSync, mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { type AgentSpec, runAgent } from "../src/agent/session.ts";
+import { type AgentSpec, runAgent, sessionClock } from "../src/agent/session.ts";
 import { text, tool } from "../src/tools/answer.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "ana-seat-"));
@@ -86,6 +86,20 @@ function seated(responses: readonly FauxResponseStep[], over: Partial<AgentSpec>
 }
 
 describe("a seat's session", () => {
+  it("nears its end at two turns left, or in the last fifth of its time and at most two minutes", () => {
+    const nears = (seconds: number, used: number, turnsLeft: number) => {
+      const clock = sessionClock(performance.now() - used * 1000, seconds);
+      try {
+        return clock.nearEnd(turnsLeft);
+      } finally {
+        clock.close();
+      }
+    };
+    expect([nears(600, 0, 3), nears(600, 0, 2)]).toEqual([false, true]);
+    expect([nears(300, 238, 9), nears(300, 241, 9)]).toEqual([false, true]);
+    expect([nears(3000, 2878, 9), nears(3000, 2881, 9)]).toEqual([false, true]);
+  });
+
   it("ends when its work is over or when a stop fires, and a cut one has no crash", async () => {
     const done = seated([look, look, look]);
     Object.assign(done.seat, { over: () => done.seat.turns.length >= 2 });

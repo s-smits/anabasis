@@ -41,7 +41,8 @@ import {
   solveIsolationPolicy,
   toolTreeSearchDirs,
 } from "../sandbox/isolation.ts";
-import { closedHome, hostScratch, releaseRoot, solveDirsAt, toolchainPathDirs } from "../sandbox/policy.ts";
+import { hostScratch, releaseRoot, solveDirsAt } from "../sandbox/policy.ts";
+import { closedHome, toolchainPathDirs } from "../sandbox/toolchain.ts";
 import type { CellInput, CellResult, CheckInput, CheckResult } from "./check-child.ts";
 import { codeObjective, type Objective, rubricFaults, type RubricItem } from "./contract.ts";
 import { type AnswerFile, publicInputFiles } from "./answer-files.ts";

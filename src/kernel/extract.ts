@@ -4,7 +4,7 @@ import { delimiter } from "../meta/path.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { zipMembers } from "../meta/filesystem.ts";
-import { toolchainPathDirs } from "../sandbox/policy.ts";
+import { toolchainPathDirs } from "../sandbox/toolchain.ts";
 import { type AnswerFile, DELIVERABLES, type FileManifest, readAnswerFiles } from "./answer-files.ts";
 import EXTRACT_PY from "./extract.py" with { type: "text" };
 

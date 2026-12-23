@@ -463,6 +463,14 @@ export function suiteSelector(root: string, files = alignmentScope(root).files) 
   const tree = realpathSync(root);
   const suites = discoverSuites(tree, readConfig(tree, null).suites);
   const { reach, suiteMap } = suiteGraph(tree, suites, files, files, true);
+  for (const entry of files) {
+    const named = reach.namedBy(entry);
+    if (named.length === 0) continue;
+    for (const dep of expandSubtreeSpawnClosure(tree, [entry])) {
+      const known = suiteMap.get(dep);
+      if (known !== undefined) suiteMap.set(dep, [...new Set([...known, ...named])]);
+    }
+  }
   const suitesFor = (file: string) =>
     Object.fromEntries(
       reach

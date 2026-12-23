@@ -646,7 +646,7 @@ describe("report folds over ladder reports, checkpoints, references and release 
     ).toBe(true);
 
     for (const family of ["__proto__", "constructor", "toString"]) {
-      expect(familyConcentration([family, "a", family, "b", family, "c"])).toEqual({
+      expect(familyConcentration([family, "a", family, "b", family, "c"], 11)).toEqual({
         total: 6,
         distinct: 4,
         top: 3,
@@ -654,8 +654,8 @@ describe("report folds over ladder reports, checkpoints, references and release 
         concentrated: true,
       });
     }
-    expect(familyConcentration([])).toMatchObject({ topFamily: null, top: 0, concentrated: false });
-    expect(familyConcentration(["a", "b", "b", "b", "", null, "a", "b"], 8)).toMatchObject({
+    expect(familyConcentration([], 0)).toMatchObject({ topFamily: null, top: 0, concentrated: false });
+    expect(familyConcentration(["a", "b", "b", "b", "", null, "a", "b"], 16)).toMatchObject({
       total: 8,
       distinct: 2,
       topFamily: "b",
@@ -663,17 +663,21 @@ describe("report folds over ladder reports, checkpoints, references and release 
       concentrated: false,
     });
     for (const [families, expected] of [
-      [["a", "a", "a", "b", "c", "d"], true],
-      [["a", "a", "b", "c", "d", "e"], false],
-      [["a", "a", "b", "b", "c", "c"], false],
-      [["a", "a", "a", "b", "b", "c", "c", "d", "d"], true],
+      [["a", "a", "a", "b", "b", "b"], false],
+      [Array.from({ length: 5 }, () => "a"), false],
+      [Array.from({ length: 6 }, () => "a"), true],
+      [["a", "b", "c", "d"].flatMap((family) => Array.from({ length: 5 }, () => family)), false],
       [
-        [...Array.from({ length: 7 }, () => "a"), ...Array.from({ length: 13 }, (_, i) => `f${String(i)}`)],
+        [...Array.from({ length: 6 }, () => "a"), ...Array.from({ length: 14 }, (_, i) => `f${String(i)}`)],
         true,
+      ],
+      [
+        [...Array.from({ length: 6 }, () => "a"), ...Array.from({ length: 18 }, (_, i) => `f${String(i)}`)],
+        false,
       ],
       [Array.from({ length: 10 }, () => null), false],
     ] as const) {
-      expect(familyConcentration(families).concentrated).toBe(expected);
+      expect(familyConcentration(families, 20).concentrated).toBe(expected);
     }
     const admittedTask = (version: string): LogEvent[] => [
       ...famTask(version),

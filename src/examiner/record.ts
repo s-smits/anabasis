@@ -616,7 +616,7 @@ function supplyHealthLines(
   const ready = pool.frontier.length;
   const request =
     ready < target
-      ? "Write fresh tasks for the frozen candidate."
+      ? "Write fresh tasks for the frozen candidate. Where a kind of work leaves the reference room, write several tasks of it, each with other data and another decision, before you build the next checker."
       : "Target met. Call `finish` when satisfied with coverage.";
   const [highVariance, repeated]: [string[], string[]] = [[], []];
   for (const [v, id] of heldIdByVersion) {
@@ -625,7 +625,7 @@ function supplyHealthLines(
     if (row !== undefined && row.comparisons > 1 && row.attempted > 0 && row.passed === row.attempted)
       repeated.push(`${id} (${String(row.comparisons)})`);
   }
-  const conc = familyConcentration(heldFamilies);
+  const conc = familyConcentration(heldFamilies, target);
   let [heldCount, spent] = [0, 0];
   for (const [v, state] of ctx.states) {
     if (state !== "held") continue;

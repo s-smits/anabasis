@@ -285,27 +285,8 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       expect(proposed?.output?.[0]?.type === "text" ? proposed.output[0].text : "").toContain("held out");
 
       const [killDir, killTools] = [join(root, "kill-checks"), join(root, "kill-tools")];
-      const extCheck = (id: string, toolId: string) =>
-        checkSpec(id, {
-          requiredToolIds: [toolId],
-          evidence: { kind: "external", requiredToolIds: [toolId] },
-        });
       const task = { taskId: "tk", family: "f1", publicInput: {}, hidden: {} };
-      for (const [toolId, script, checkMs] of [
-        ["die-tool", "kill -9 $$", undefined],
-        ["wrap-sleep", "sleep 5 &\nwait", 3000],
-      ] as const) {
-        writeExec(join(killTools, "bin", toolId), `#!/bin/sh\n${script}\n`);
-        writeBrief(killDir, [extCheck("check-kill", toolId)]);
-        const call = JSON.stringify({ toolId, timeoutMs: checkMs === undefined ? undefined : 80 });
-        writeFileSync(
-          join(killDir, "evaluator.py"),
-          `CHECKS = {"check-kill": lambda req, rt: rt.tools.run(${call})["exitCode"] == 0}\n`,
-        );
-        const got = await openVerifier({ checks: killDir, tools: killTools, checkMs })(task, { files: [] });
-        expect(got.kind).toBe("non-result");
-        if (checkMs !== undefined && got.kind === "non-result") expect(got.reason).toContain("timed out");
-      }
+      writeBrief(killDir, [checkSpec("check-kill")]);
 
       const isoDir = join(root, "py-iso");
       const checkNames = Array.from({ length: 8 }, (_, idx) => `c${String(idx)}`);
@@ -414,7 +395,12 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
         join(killTools, "bin", "sig-check"),
         '#!/usr/bin/env python3\nimport signal\nprint("UNBLOCKED" if signal.SIGTERM not in signal.pthread_sigmask(signal.SIG_BLOCK, set()) else "BLOCKED")\n',
       );
-      writeBrief(killDir, [extCheck("check-sig", "sig-check")]);
+      writeBrief(killDir, [
+        checkSpec("check-sig", {
+          requiredToolIds: ["sig-check"],
+          evidence: { kind: "external", requiredToolIds: ["sig-check"] },
+        }),
+      ]);
       writeFileSync(
         join(killDir, "evaluator.py"),
         'CHECKS = {"check-sig": lambda req, rt: rt.tools.run({"toolId": "sig-check"})["stdout"].strip() == "UNBLOCKED"}\n',
@@ -1059,72 +1045,55 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
       expect(draftSession.done()).toBe("stands");
 
       const toolTree = join(root, "tool-tree");
-      writeExec(
-        join(toolTree, "bin", "bad-launch"),
-        "#!/bin/sh\necho 'env: missing-bin: No such file or directory' >&2\nexit 127\n",
-      );
-      writeExec(join(toolTree, "bin", "emit-crlf"), "#!/bin/sh\nprintf 'a\\r\\nb\\r\\n'\n");
-      writeExec(join(toolTree, "bin", "emit-bom"), "#!/bin/sh\nprintf '\\357\\273\\277A\\r\\n'\n");
-      const longName = "a".repeat(129);
-      const parityCases: readonly (readonly [
-        string,
-        string,
-        string,
-        "faulty" | "non-result" | "pass",
-        RegExp,
-      ])[] = [
-        [
-          "non-string-file",
-          `export const checks = { "check-ok": async (_req, rt) => { await rt.tools.run({ toolId: "bad-launch", files: { "a.txt": 123 } }); return true; } };\n`,
-          `def _c(req, rt):\n    rt.tools.run({"toolId": "bad-launch", "files": {"a.txt": 123}})\n    return True\nCHECKS = {"check-ok": _c}\n`,
-          "faulty",
-          /non-string content for tool file/u,
-        ],
-        [
-          "unsafe-file",
-          `export const checks = { "check-ok": async (_req, rt) => { await rt.tools.run({ toolId: "bad-launch", files: { "../x": "hi" } }); return true; } };\n`,
-          `def _c(req, rt):\n    rt.tools.run({"toolId": "bad-launch", "files": {"../x": "hi"}})\n    return True\nCHECKS = {"check-ok": _c}\n`,
-          "faulty",
-          /tool file/u,
-        ],
-        ...[".config", "a..b", "x y.txt", longName].map(
-          (name, idx) =>
-            [
-              `unsafe-seg-${String(idx)}`,
-              `export const checks = { "check-ok": async (_req, rt) => { await rt.tools.run({ toolId: "bad-launch", files: { ${JSON.stringify(name)}: "hi" } }); return true; } };\n`,
-              `def _c(req, rt):\n    rt.tools.run({"toolId": "bad-launch", "files": {${JSON.stringify(name)}: "hi"}})\n    return True\nCHECKS = {"check-ok": _c}\n`,
-              "faulty",
-              /tool file/u,
-            ] as const,
+      const lost = "env: missing-bin: No such file or directory";
+      const scripts: Readonly<Record<string, string>> = {
+        "bad-launch": `echo first >&2; echo '${lost}' >&2; exit 127`,
+        "no-leave": "echo 'env: held-bin: Permission denied' >&2; exit 126",
+        "py-init": "echo 'Fatal Python error: init_fs_encoding' >&2; exit 1",
+        "quiet-127": "exit 127",
+        "spoke-127": `echo said; echo '${lost}' >&2; exit 127`,
+        "own-3": `echo '${lost}' >&2; exit 3`,
+        warned: `echo '${lost}' >&2`,
+        "die-tool": "kill -9 $$",
+        "wrap-sleep": "sleep 5 &\nwait",
+        "emit-crlf": String.raw`printf 'a\r\nb\r\n'`,
+        "emit-bom": String.raw`printf '\357\273\277A\r\n'`,
+      };
+      for (const [name, script] of Object.entries(scripts))
+        writeExec(join(toolTree, "bin", name), `#!/bin/sh\n${script}\n`);
+      writeExec(join(toolTree, "bin", "unnamed"), "#!/bin/sh\n");
+      type ParityCase = readonly [string, string, string, "fail" | "faulty" | "non-result" | "pass", RegExp];
+      const toolCalls: readonly (readonly [JsonObject, ParityCase[3], RegExp])[] = [
+        [{ toolId: "bad-launch", files: { "a.txt": 123 } }, "faulty", /non-string content for tool file/u],
+        ...["../x", ".config", "a..b", "x y.txt", "a".repeat(129)].map(
+          (name) => [{ toolId: "bad-launch", files: { [name]: "hi" } }, "faulty", /tool file/u] as const,
         ),
-        [
-          "timeout-bool",
-          `export const checks = { "check-ok": async (_req, rt) => { await rt.tools.run({ toolId: "bad-launch", timeoutMs: true }); return true; } };\n`,
-          `def _c(req, rt):\n    rt.tools.run({"toolId": "bad-launch", "timeoutMs": True})\n    return True\nCHECKS = {"check-ok": _c}\n`,
-          "faulty",
-          /non-finite tool timeoutMs/u,
-        ],
-        [
-          "timeout-string",
-          `export const checks = { "check-ok": async (_req, rt) => { await rt.tools.run({ toolId: "bad-launch", timeoutMs: "10" }); return true; } };\n`,
-          `def _c(req, rt):\n    rt.tools.run({"toolId": "bad-launch", "timeoutMs": "10"})\n    return True\nCHECKS = {"check-ok": _c}\n`,
-          "faulty",
-          /non-finite tool timeoutMs/u,
-        ],
-        [
-          "files-null",
-          `export const checks = { "check-ok": async (_req, rt) => { await rt.tools.run({ toolId: "bad-launch", files: null }); return true; } };\n`,
-          `def _c(req, rt):\n    rt.tools.run({"toolId": "bad-launch", "files": None})\n    return True\nCHECKS = {"check-ok": _c}\n`,
-          "faulty",
-          /passed tool files as/u,
-        ],
-        [
-          "launch-127",
-          `export const checks = { "check-ok": async (_req, rt) => { const r = await rt.tools.run({ toolId: "bad-launch" }); return r.exitCode === 0; } };\n`,
-          `def _c(req, rt):\n    r = rt.tools.run({"toolId": "bad-launch"})\n    return r["exitCode"] == 0\nCHECKS = {"check-ok": _c}\n`,
-          "non-result",
-          /before its program ran/u,
-        ],
+        [{ toolId: "bad-launch", files: null }, "faulty", /passed tool files as/u],
+        [{ toolId: "bad-launch", timeoutMs: true }, "faulty", /non-finite tool timeoutMs/u],
+        [{ toolId: "bad-launch", timeoutMs: "10" }, "faulty", /non-finite tool timeoutMs/u],
+        [{ toolId: "unnamed" }, "faulty", /does not declare/u],
+        [{ toolId: "bad-launch" }, "non-result", /before its program ran/u],
+        [{ toolId: "no-leave" }, "non-result", /before its program ran/u],
+        [{ toolId: "py-init" }, "non-result", /before its program ran/u],
+        [{ toolId: "die-tool" }, "non-result", /was ended by/u],
+        [{ toolId: "wrap-sleep", timeoutMs: 40 }, "non-result", /wrap-sleep (?:ran past 40 ms|timed out)/u],
+        [{ toolId: "wrap-sleep", timeoutMs: 0 }, "non-result", /wrap-sleep (?:ran past 1 ms|timed out)/u],
+        [{ toolId: "quiet-127" }, "fail", /^$/u],
+        [{ toolId: "spoke-127" }, "fail", /^$/u],
+        [{ toolId: "own-3" }, "fail", /^$/u],
+        [{ toolId: "warned" }, "pass", /^$/u],
+      ];
+      const parityCases: readonly ParityCase[] = [
+        ...toolCalls.map(([given, kind, reason], at): ParityCase => {
+          const json = JSON.stringify(given);
+          return [
+            `call-${String(at)}`,
+            `export const checks = { "check-ok": async (_req, rt) => (await rt.tools.run(${json})).exitCode === 0 };\n`,
+            `import json\nCHECKS = {"check-ok": lambda req, rt: rt.tools.run(json.loads(${JSON.stringify(json)}))["exitCode"] == 0}\n`,
+            kind,
+            reason,
+          ];
+        }),
         [
           "crlf-raw",
           `export const checks = { "check-ok": async (_req, rt) => { const r = await rt.tools.run({ toolId: "emit-crlf" }); return r.stdout === "a\\r\\nb\\r\\n"; } };\n`,
@@ -1158,12 +1127,12 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
               publicInputPaths: [],
               artifactPaths: [],
               hidden: "none",
-              requiredToolIds: ["bad-launch", "emit-crlf", "emit-bom"],
+              requiredToolIds: Object.keys(scripts),
               evidence: { kind: "authored" },
             }),
           ]);
           writeFileSync(join(dir, file), src);
-          const verifyFn = openVerifier({ checks: dir, tools: toolTree });
+          const verifyFn = openVerifier({ checks: dir, tools: toolTree, checkMs: 3000 });
           const res = await verifyFn({ taskId: "t-1", family: "f", publicInput: {}, hidden: null }, {});
           expect([slug, lang, res.kind]).toEqual([slug, lang, wantKind]);
           expect("reason" in res ? res.reason : "").toMatch(pattern);

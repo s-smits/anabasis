@@ -18,7 +18,7 @@ import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.t
 import { asArray, asRecord, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "../meta/path.ts";
 import { hashJsonValue } from "../meta/digest.ts";
-import { addToSet, hasWholeToken, nonblankLines, plural, shortList } from "../meta/text.ts";
+import { addToSet, hasWholeToken, nonblankLines } from "../meta/text.ts";
 
 const HOST_ONLY_LINE = /(?:^|\r?\n)#{1,6}[ \t]+Validity and score[ \t]*(?:#+[ \t]*)?(?=\r?\n|$)/iu;
 
@@ -441,31 +441,4 @@ export function namedTaskIds(
     const hits = ids.filter((id) => hasWholeToken(content, id)).toSorted();
     return hits.length === 0 ? [] : [`${path} names ${hits.join(", ")}`];
   });
-}
-
-export function practiceLeakNotes(
-  written: readonly { readonly path: string; readonly text: string }[],
-  tasks: readonly {
-    readonly task: { readonly taskId: string; readonly family: string; readonly publicInput: JsonValue };
-  }[],
-): string[] {
-  if (tasks.length < 2) return [];
-  const entries = written.map(({ path, text: body }) => [path, body] as const);
-  const targets = tasks.map(({ task: { taskId, publicInput } }) => ({
-    version: taskId,
-    taskId,
-    family: null,
-    publicInput,
-  }));
-  const hits = (scanTaskLeaks([{ digest: "current", entries }], targets).scanned[0]?.hits ?? []).filter(
-    ({ kind, tasks: matched }) =>
-      kind === "phrase" || (kind === "public" && (tasks.length > 4 || matched.length === 1)),
-  );
-  if (hits.length === 0) return [];
-  const places = hits.map(
-    ({ path, line, tasks: matched }) => `${path}:${String(line)} (${matched.join(",")})`,
-  );
-  return [
-    `Practice-task literals in harness (${plural(hits.length, "hit")}: ${shortList(places, 4, "; ")}): generalise instead of hardcoding practice schemas or phrasing.`,
-  ];
 }

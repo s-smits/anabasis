@@ -147,6 +147,7 @@ describe("a seat's session", () => {
           told.push(stopReason);
         },
       },
+      "openai-codex",
     );
     expect(await runAgent(failed.seat)).toMatchObject({ cut: false, thrown: null, crash: "session limit" });
     expect(told).toEqual(["error"]);

@@ -20,6 +20,7 @@ import { availableParallelism, tmpdir } from "#src/meta/os.ts";
 import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { boxOnly, inBox } from "./box.ts";
+import { collectMutantTasks, mutantIds } from "./faults.ts";
 import { isCompleteResult, type LocalBatchOutcome, runFleetMutants } from "./fleet.ts";
 import { report } from "./report.ts";
 import {
@@ -36,11 +37,9 @@ import {
 import { suiteSelector } from "./reach.ts";
 import {
   changedLines,
-  collectMutantTasks,
   indexActiveSuites,
   learn,
   linesOf,
-  mutantIds,
   normRel,
   orderSuitesForMutant,
   parseLcov,

@@ -22,7 +22,8 @@ import { isCompleteResult } from "./fleet.ts";
 import { clustersOf } from "./report.ts";
 import { type Job, runMutants } from "./mutate.ts";
 import { alignmentScope, suiteSelector } from "./reach.ts";
-import { answeredBy, LEDGER, mutantIds, mutantsOf, type Result, resultsOf, verdictOf } from "./shared.ts";
+import { mutantIds, mutantsOf } from "./faults.ts";
+import { answeredBy, LEDGER, type Result, resultsOf, verdictOf } from "./shared.ts";
 
 const slug = (owner: string) => owner.replaceAll("/", "_").replace(/\.ts$/u, "");
 const stem = (owner: string, base: string | null) =>

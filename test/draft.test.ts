@@ -443,6 +443,13 @@ describe("draft shape and session gate", () => {
       systemPrompt(OBJECTIVE).includes("of the larger measure"),
       systemPrompt(RUBRIC_OBJECTIVE).includes("on the [0, 1] scale"),
     ]).toEqual([true, true, true, true, true]);
+    const judged = { id: "clarity", kind: "judge" as const, criterion: "Explain each step." };
+    expect(
+      [RUBRIC_OBJECTIVE.items, [...RUBRIC_OBJECTIVE.items, judged], [judged]].map(
+        (items) =>
+          /The Judge (decides|compares)/u.exec(systemPrompt({ ...RUBRIC_OBJECTIVE, items }))?.[1] ?? null,
+      ),
+    ).toEqual([null, "decides", "compares"]);
 
     const walledSeat = seat("draft", [drafted(SOUND), finish]);
     const seenPaths: { home: string; cwd: string | undefined }[] = [];

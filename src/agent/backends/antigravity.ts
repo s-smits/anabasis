@@ -47,6 +47,7 @@ import { join } from "../../meta/path.ts";
 import { capturedSpawn, errorMessage } from "../../meta/process.ts";
 import { createLineReader, decodeOutput, terminateAndReapProcessGroupId } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
+import { removeWhole } from "../../sandbox/policy.ts";
 import { toolchainSearchDirs, toolCliDir, toolTreeEnv } from "../../sandbox/isolation.ts";
 import { addUsage, emptyTurn, finishAgentRun, usageOf } from "./claude-transcript.ts";
 import type { AgentRun, AgentSpec, traceSink } from "../session.ts";
@@ -670,7 +671,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
     if (ready()) {
       await seat.before?.();
       if (ready()) {
-        proc = spawnAntigravity(executable, run, domainTools, isolated?.home ?? null);
+        proc = spawnAntigravity(executable, run, domainTools, isolated);
         const stderrPromise = new Response(proc.stderr)
           .text()
           .then((text) => text.trim())
@@ -711,7 +712,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
     await stopProcess();
     await mcp?.close();
     unstage();
-    await isolated?.cleanup();
+    if (isolated !== null) await removeWhole(isolated);
   }
 
   if (isCut(run.stops)) thrown = null;

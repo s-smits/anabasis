@@ -368,23 +368,26 @@ interface EndHoldersOptions {
   readonly group?: number | undefined;
   readonly spareOwn?: boolean;
   readonly table?: typeof processTable;
+  readonly end?: (pid: number) => void;
 }
 
+const kill = (pid: number) => runtimeProcess.kill(pid, "SIGKILL");
+
 export function endHolders(roots: string | readonly string[], options: EndHoldersOptions = {}): void {
-  const { group, spareOwn = false, table = processTable } = options;
-  if (runtimeProcess.platform !== "darwin") return;
+  const { group, spareOwn = false, table, end = kill } = options;
+  if (table === undefined && runtimeProcess.platform !== "darwin") return;
   const real = (Array.isArray(roots) ? roots : [roots])
     .filter(existsSync)
     .map((root) => realpathSync.native(root));
   if (real.length === 0) return;
   const until = performance.now() + 1000;
   for (let settled = true; performance.now() < until;) {
-    const holders = holdersOf(real, { group, spareOwn }, table());
-    if (holders.length === 0 && settled) return;
-    settled = holders.length === 0;
+    const holders = holdersOf(real, { group, spareOwn }, (table ?? processTable)());
+    if (holders.size === 0 && settled) return;
+    settled = holders.size === 0;
     for (const pid of holders) {
       try {
-        runtimeProcess.kill(pid, "SIGKILL");
+        end(pid);
       } catch {
         // Process exited between listing and `SIGKILL`.
       }
@@ -392,8 +395,10 @@ export function endHolders(roots: string | readonly string[], options: EndHolder
   }
 }
 
-function descendantsOf(table: ReturnType<typeof processTable>, seed: Iterable<number>): Set<number> {
-  const found = new Set(seed);
+type ProcessRow = ReturnType<typeof processTable>[number];
+
+function withDescendants(table: readonly ProcessRow[], seeds: (row: ProcessRow) => boolean): Set<number> {
+  const found = new Set(table.filter(seeds).map(({ pid }) => pid));
   for (let size = -1; size !== found.size;) {
     size = found.size;
     for (const { pid, ppid } of table) if (found.has(ppid)) found.add(pid);
@@ -404,32 +409,18 @@ function descendantsOf(table: ReturnType<typeof processTable>, seed: Iterable<nu
 function holdersOf(
   roots: readonly string[],
   { group, spareOwn }: { readonly group: number | undefined; readonly spareOwn: boolean },
-  rows: ReturnType<typeof processTable>,
-): number[] {
+  rows: readonly ProcessRow[],
+): Set<number> {
   const inRoot = (path: string | null) =>
     path !== null && roots.some((root) => path === root || path.startsWith(`${root}/`));
   const table = rows.filter(({ pid }) => pid > 1 && pid !== runtimeProcess.pid);
-  const spared = spareOwn
-    ? descendantsOf(
-        table,
-        table
-          .filter(
-            (row) =>
-              row.ppid === runtimeProcess.pid &&
-              row.pid !== group &&
-              row.pgid !== group &&
-              !inRoot(row.program),
-          )
-          .map(({ pid }) => pid),
-      )
-    : new Set<number>();
-  const active = spared.size === 0 ? table : table.filter(({ pid }) => !spared.has(pid));
-  return [
-    ...descendantsOf(
-      active,
-      active
-        .filter((row) => row.pgid === group || inRoot(row.cwd) || inRoot(row.program))
-        .map(({ pid }) => pid),
-    ),
-  ];
+  const spared = withDescendants(
+    table,
+    ({ pid, ppid, pgid, program }) =>
+      spareOwn && ppid === runtimeProcess.pid && pid !== group && pgid !== group && !inRoot(program),
+  );
+  return withDescendants(
+    table.filter(({ pid }) => !spared.has(pid)),
+    ({ pgid, cwd, program }) => pgid === group || inRoot(cwd) || inRoot(program),
+  );
 }

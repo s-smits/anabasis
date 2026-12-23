@@ -21,7 +21,7 @@ import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { boxOnly, inBox } from "./box.ts";
 import { collectMutantTasks, mutantIds } from "./faults.ts";
-import { isCompleteResult, type LocalBatchOutcome, runFleetMutants } from "./fleet.ts";
+import { isCompleteResult, type LocalBatchOutcome, mutantsAtOnce, runFleetMutants } from "./fleet.ts";
 import { report } from "./report.ts";
 import {
   type BaselineStore,
@@ -581,7 +581,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     const clones = scratch === undefined ? settings.clones : join(scratch.path, "worker");
     return createLocalContext(root, realRoot, tasks, workers, { ...settings, clones, yields });
   };
-  const defaultLocal = Math.min(4, Math.max(1, Math.floor(availableParallelism() / 2)));
+  const defaultLocal = mutantsAtOnce(availableParallelism());
   try {
     if (settings.fleet === true) {
       const localWorkers = settings.local ?? settings.jobs ?? defaultLocal;

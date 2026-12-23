@@ -264,6 +264,7 @@ it("unifies admission authority across admittedExtensions and reopen, rejecting 
   expect(admittedExtensions(rescuedLate, frozen, frozenAt).fault).toContain("Unapproved");
   expect(() => reopen(rescuedLate)).toThrow("Unapproved");
   const admitIdx = history.findIndex((e) => e.kind === "checker.admitted");
+  expect(admittedExtensions(history, frozen, admitIdx).fault).toBe("invalid checker admission");
   const propIdx = history.findIndex((e) => e.kind === "task.proposed");
   const reordered = [...history];
   const [propEv] = reordered.splice(propIdx, 1);

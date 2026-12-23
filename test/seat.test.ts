@@ -139,8 +139,17 @@ describe("a seat's session", () => {
   });
 
   it("takes its crash from what threw, or from a last turn the provider failed", async () => {
-    const failed = seated([fauxAssistantMessage("", { stopReason: "error", errorMessage: "session limit" })]);
+    const told: string[] = [];
+    const failed = seated(
+      [fauxAssistantMessage("", { stopReason: "error", errorMessage: "session limit" })],
+      {
+        onTurn: ({ stopReason }) => {
+          told.push(stopReason);
+        },
+      },
+    );
     expect(await runAgent(failed.seat)).toMatchObject({ cut: false, thrown: null, crash: "session limit" });
+    expect(told).toEqual(["error"]);
 
     for (const [hook, message] of [
       ["models", "no backend"],

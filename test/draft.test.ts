@@ -10,7 +10,7 @@ import {
 } from "../src/audit/draft-audit.ts";
 import { supplyOf } from "../src/campaign/admission.ts";
 import { judgeWeightsFor } from "../src/campaign/comparison.ts";
-import { draftOf } from "../src/campaign/opening.ts";
+import { DRAFT_NOTES_HEADING, draftOf } from "../src/campaign/opening.ts";
 import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
@@ -334,13 +334,22 @@ describe("draft shape and session gate", () => {
     expect(draftFaults({ ...MEASURED, baseline: [{ task: 0, ...control("00012") }] })).toEqual([]);
   });
 
-  it("admits a single weighted code item and rejects an empty rubric on either lane", () => {
+  it("admits a single weighted code item and rejects an empty rubric on either lane", async () => {
     for (const lane of ["code-only", "judged"] as const) {
+      const extra = lane === "judged" ? ["one line"] : [];
       const prompt = "Rank every answer by the number of pages.";
       const mode = drafting(
-        { ...seat("draft", []).request, prompt, lane, reading: async () => ({ faults: [], notes: [] }) },
+        {
+          ...seat("draft", []).request,
+          prompt,
+          lane,
+          trial: () => extra,
+          previousFindings: () => extra,
+          reading: async () => ({ faults: ["unclear"], notes: extra }),
+        },
         async (act) => act(),
       );
+      expect(mode.opening.split("\n\n")).toHaveLength(4 + 2 * extra.length);
       expect(mode.opening).toContain(prompt);
       expect(mode.system).toContain("treat any grading formula in the brief as a proposal");
       expect(mode.system.includes("score the computed work and let a Judge decide")).toBe(lane === "judged");
@@ -350,6 +359,8 @@ describe("draft shape and session gate", () => {
       };
       const args = draftArgs(PY_HIDDEN_DRAFT);
       expect(() => check(args)).not.toThrow();
+      const reply = JSON.stringify(await invoke(put, "put", args));
+      expect(reply.includes(DRAFT_NOTES_HEADING)).toBe(extra.length > 0);
       const answered = [{ task: 0, answer: { mass: 12 } }];
       for (const kind of ["accept_controls", "baseline_controls", "reject_controls"])
         expect(() => check({ ...args, [kind]: answered })).toThrow("answer");

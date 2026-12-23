@@ -1122,7 +1122,7 @@ describe("a session that writes tasks", () => {
       undefined,
     );
     const shortText = "short-ok";
-    const longText = "inline-planted-workspace-payload-".repeat(3);
+    const longText = "planted!".repeat(8);
     const wsReply = JSON.stringify(
       await invoke(toolOf(wsMode, PROPOSE), "ws-planted", {
         add: [

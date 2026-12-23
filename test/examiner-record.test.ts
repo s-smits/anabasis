@@ -1060,6 +1060,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     solveFor(log, "s-old-2", "t-1", HARNESS_OLD);
     solveFor(log, "s-fail-1", "t-2", HARNESS_OLD, { pass: false });
     solveFor(log, "s-fail-2", "t-2", HARNESS_FRESH, { pass: false });
+    solveFor(log, "s-fail-3", "t-2", HARNESS_OLD, { pass: false });
     solveFor(log, "s-orphan-reuse", "t-2", HARNESS_FRESH, { pass: false });
     solveFor(log, "s-open-1", "t-1", HARNESS_OLD, { comparison: "c-open" });
     solveFor(log, "s-open-2", "t-1", HARNESS_FRESH, { comparison: "c-open" });
@@ -1189,6 +1190,13 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       reason: "reused check-defect on check-units from earlier solve s-fail-1 in comparison c-1",
     });
     log.add("referee.finding", {
+      solve: "s-fail-3",
+      task: "t-2",
+      ruling: "check-defect",
+      check: "check-units",
+      reusedFrom: "s-fail-1",
+    });
+    log.add("referee.finding", {
       solve: "s-orphan-reuse",
       task: "t-2",
       ruling: "solver-fail",
@@ -1253,9 +1261,9 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     });
     expect(reviewsOf(log.events)).toEqual(reviews);
     expect(reviews).toHaveLength(6);
-    expect(all).not.toMatch(/cross|check-unseen-primary|extracts: 4 files|reused/u);
+    expect(all).not.toMatch(/cross|check-unseen-primary|extracts: 4 files|evidence=reused/u);
     for (const line of [
-      "ruling=check-defect | standing=solver-fail | check=check-units | evidence=replayed",
+      "ruling=check-defect | standing=solver-fail | check=check-units | evidence=replayed (+1 reused)",
       "probe #1: fail->pass moved=[check-units]",
       "[draft] d-1 pass=1 | verdict=defects | probes=1",
       "[draft] d-1 pass=2 | verdict=skipped",

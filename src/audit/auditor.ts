@@ -185,11 +185,12 @@ function exactReplicateRuling(
   const ran = new Map(ranUnder(events, solvesIn(events)).map((each) => [each.id, each] as const));
   const current = ran.get(solve);
   if (current === undefined || !isString(current.start.comparison)) return null;
-  const [verdicts, digestCache] = [verdictsOf(scoped), new Map<string, string | null>()];
-  const digestOf = (id: string): string | null => {
-    if (digestCache.has(id)) return digestCache.get(id) ?? null;
+  const [verdicts, digests] = [verdictsOf(scoped), new Map<string, string>()];
+  const digestOf = (id: string): string => {
+    const known = digests.get(id);
+    if (known !== undefined) return known;
     const entry = verdicts.get(id);
-    let digest: string | null = null;
+    let digest = id;
     if (entry?.checker?.kind === "fail") {
       const answer = entry.answer ?? readEventAt(log, entry.index)?.data.answer;
       if (answer !== undefined) {
@@ -200,11 +201,9 @@ function exactReplicateRuling(
         });
       }
     }
-    digestCache.set(id, digest);
+    digests.set(id, digest);
     return digest;
   };
-  const targetDigest = digestOf(solve);
-  if (targetDigest === null) return null;
   const sameReplicate = (prior: string) => {
     const m = ran.get(prior);
     return prior !== solve &&
@@ -215,7 +214,7 @@ function exactReplicateRuling(
       m.under.contract === current.under.contract &&
       m.under.verifierTools === current.under.verifierTools &&
       m.under.side === current.under.side &&
-      digestOf(prior) === targetDigest
+      digestOf(prior) === digestOf(solve)
       ? m.start.comparison
       : null;
   };

@@ -108,7 +108,7 @@ const UNCOMPARED: ReadonlySet<string> = new Set([
 ]);
 
 const screenSplit = ({ screen, tasks }: Pick<ComparisonSpec, "screen" | "tasks">) =>
-  screen !== undefined && screen >= 2 && screen < tasks.length
+  screen !== undefined && screen < tasks.length
     ? ([tasks.slice(0, screen), tasks.slice(screen)] as const)
     : null;
 
@@ -116,19 +116,13 @@ export function scoredSet(events: readonly LogEvent[], target: number, contract:
   const scoredStarts = eventsOf(events, STARTED).filter(({ event: { data } }) => data.ladder !== true);
   const since = new Set(gatedSince(events, scoredStarts.at(-1)?.index));
   const bySession = new Map(lastReports(events).map((report) => [report.session, report.data]));
-  const drawCounts = new Map<string, number>();
-  for (const {
-    event: { data },
-  } of scoredStarts) {
-    for (const version of executedTasks(
-      data,
-      isString(data.session) ? bySession.get(data.session) : undefined,
-    ))
-      drawCounts.set(version, (drawCounts.get(version) ?? 0) + 1);
-  }
+  const drawn = scoredStarts.flatMap(({ event: { data } }) =>
+    executedTasks(data, isString(data.session) ? bySession.get(data.session) : undefined),
+  );
   const held = new Set(poolOf(events).frontier);
   const count = Math.min(target, held.size);
-  const rank = (version: string) => (since.has(version) ? -1 : (drawCounts.get(version) ?? 0));
+  const rank = (version: string) =>
+    since.has(version) ? -1 : drawn.filter((each) => each === version).length;
   const tiers = tasksByEpoch(events)
     .toReversed()
     .flatMap((epoch) => {
@@ -143,8 +137,8 @@ export function scoredSet(events: readonly LogEvent[], target: number, contract:
   const cap = new Set([...held].map(familyOf)).size >= 3 ? Math.ceil(count * FAMILY_SHARE) : count;
   const order = tiers.flatMap((tier) => {
     const groups = [...Map.groupBy(publicDraw(events, tier, contract), familyOf).values()];
-    const most = Math.max(0, ...groups.map((g) => g.length));
-    return Array.from({ length: most }, (_, pass) => groups.flatMap((g) => g.slice(pass, pass + 1))).flat();
+    const inTurn = groups.flatMap((group) => group.map((version, turn) => ({ version, turn })));
+    return inTurn.toSorted((a, b) => a.turn - b.turn).map(({ version }) => version);
   });
   const [picked, taken] = [new Set<string>(), new Map<string, number>()];
   for (const capped of [true, false]) {
@@ -204,13 +198,18 @@ function unsolvedJobs(
       if (!wanted.has(task)) return [];
       const prior = (counted.get(task) ?? []).map(({ under }) => under.harness);
       const mirror = Array.from({ length: solves }, (_, at) =>
-        (index + at) % 2 === 0 ? [old, fresh] : [fresh, old],
+        index % 2 === at % 2 ? [old, fresh] : [fresh, old],
       ).flat();
       if (prior.every((digest, at) => digest === mirror[at]?.digest)) {
         return [mirror.slice(prior.length).map((under) => ({ task, under }))];
       }
       const oldDone = prior.filter((digest) => digest === old.digest).length;
-      return [Array.from({ length: Math.max(0, solves - oldDone) }, () => ({ task, under: old }))];
+      return [
+        mirror
+          .filter((under) => under === old)
+          .slice(oldDone)
+          .map((under) => ({ task, under })),
+      ];
     }),
   );
 }
@@ -265,15 +264,15 @@ function unanswered(log: string, id: string, { solve, ending }: Practised): stri
       `solve ${solve} does not name comparison ${id} at its start, so no reading would count it: the caller's solve hands the comparison on to its solve request`,
     );
   }
-  if (ending.outcome !== "non-result") return null;
-  if (ending.kind === "sandbox-crash") return ending.reason;
-  if (ending.kind !== "provider") return null;
-  if (nonRetryableProvider(ending.reason)) {
+  const lost = ending.outcome === "non-result" ? ending : null;
+  if (lost?.kind === "sandbox-crash") return lost.reason;
+  if (lost?.kind !== "provider") return null;
+  if (nonRetryableProvider(lost.reason)) {
     throw new Error(
-      `the provider refused in a way no retry clears (${ending.reason}), so the comparison stops. Run it again once the login works and it goes on from its log`,
+      `the provider refused in a way no retry clears (${lost.reason}), so the comparison stops. Run it again once the login works and it goes on from its log`,
     );
   }
-  return asRecord(ran.end?.tokens)?.output === 0 ? ending.reason : null;
+  return asRecord(ran.end?.tokens)?.output === 0 ? lost.reason : null;
 }
 
 function silence(log: string, id: string, from: number) {
@@ -342,16 +341,15 @@ async function judgeAll(
   },
 ): Promise<void> {
   const { judge, log, id, concurrency } = request;
-  if (judge === undefined) return;
   const { kill, faults, open, going, includeAA } = within;
-  const width = Math.max(1, Math.min(concurrency, 2));
+  const width = Math.min(concurrency, 2);
   const scope = includeAA ? NO_LABELS : ("cross-only" as const);
   let silent = 0;
   let fatal: string | null = null;
   const left = judgingLeft(readCompact(log, TRACE_KINDS), fixed, scope);
   const ask = async ({ task, first, second }: (typeof left)[number]) => {
     try {
-      await judge.pair(task, { comparison: id, first, second }, kill);
+      await judge?.pair(task, { comparison: id, first, second }, kill);
       silent = 0;
     } catch (error) {
       const message = errorMessage(error);
@@ -360,12 +358,12 @@ async function judgeAll(
       if (nonRetryableProvider(message)) fatal ??= message;
     }
   };
-  for (let at = 0; at < left.length;) {
+  for (let rest = left; rest.length > 0;) {
     if (fatal !== null || silent >= SILENT) break;
-    const size = open(Math.min(width, left.length - at));
+    const size = open(rest.slice(0, width).length);
     if (size === 0) break;
-    await Promise.all(left.slice(at, at + size).map(ask));
-    at += size;
+    await Promise.all(rest.slice(0, size).map(ask));
+    rest = rest.slice(size);
   }
   const still = going() ? judgingLeft(readCompact(log, TRACE_KINDS), fixed, scope) : [];
   if (still.length > 0) {
@@ -474,7 +472,7 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
         if ((await sequence(jobs)) === "reserve") return;
       }
     };
-    await Promise.all(Array.from({ length: Math.max(1, request.concurrency) }, worker));
+    await Promise.all(Array.from({ length: request.concurrency }, worker));
   };
   const openJudge = (laneSize: number) => {
     if (!going()) return 0;
@@ -488,7 +486,7 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
   const killed = () => {
     if (kill.aborted) throw new Error("the comparison was killed; run it again and it goes on from its log");
   };
-  const solveAll = async (tasks: readonly string[], drainTasks = tasks, includeAA = true) => {
+  const solveAll = async (tasks: readonly string[], drainTasks: readonly string[], includeAA: boolean) => {
     const stageFixed: ComparisonSpec = { ...fixed, tasks };
     await drain(unsolvedJobs(request, fixed, drainTasks, readCompact(log, TRACE_KINDS)));
     if (thrown !== null) throw thrown;
@@ -530,12 +528,7 @@ function begin(request: CheckpointRequest): ComparisonSpec {
     append(log, STARTED, { session: id, ...terms, tasks: [...request.tasks] });
   } else {
     const moved = [...new Set([...Object.keys(terms), ...Object.keys(was)])]
-      .filter(
-        (name) =>
-          !UNCOMPARED.has(name) &&
-          !(name === "defects" && was.defects === undefined) &&
-          !sameJsonValue(was[name], terms[name]),
-      )
+      .filter((name) => !UNCOMPARED.has(name) && !sameJsonValue(was[name], terms[name]))
       .toSorted();
     if (moved.length > 0) {
       throw new Error(
@@ -595,7 +588,8 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
     !solvesUnder(readCompact(log, TRACE_KINDS), fixed).some(({ under }) => !split[0].includes(under.task));
   if (runScreen && (await work.solveAll(split[0], split[0], false))) {
     const stage1Events = readCompact(log, TRACE_KINDS);
-    const stage1 = compared(stage1Events, { ...fixed, tasks: split[0] }, NO_LABELS);
+    const screened = { ...fixed, tasks: split[0] };
+    const stage1 = compared(stage1Events, screened, NO_LABELS);
     const { scored } = stage1;
     const scores =
       scored === null
@@ -603,8 +597,13 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
         : fixed.fresh === fixed.starter
           ? scored.differences.map((one) => -one)
           : scored.differences;
-    if (scored !== null && isScreenLosing(scores, scored.test ?? fixed.test)) {
-      return finish(split[0], stage1Events, { ...stage1, reading: "no-step", settled: UNSETTLED }, true);
+    if (scored !== null && isScreenLosing(scores, fixed.test)) {
+      return finish(
+        screened.tasks,
+        stage1Events,
+        { ...stage1, reading: "no-step", settled: UNSETTLED },
+        true,
+      );
     }
   }
   const went = await work.solveAll(fixed.tasks, runScreen ? split[1] : fixed.tasks, true);

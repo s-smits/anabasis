@@ -123,7 +123,7 @@ const EPOCH_SLICE_KINDS: readonly EventKind[] = [
   "comparison.reported",
 ];
 
-export function testsBySession(events: readonly LogEvent[], upTo = events.length - 1): Map<string, StepTest> {
+export function testsBySession(events: readonly LogEvent[], upTo = events.length): Map<string, StepTest> {
   return new Map(
     eventsOf(events, "comparison.started", upTo).flatMap(({ event: { data } }) =>
       isString(data.session) ? [[data.session, stepTestIn(data)] as const] : [],
@@ -139,7 +139,7 @@ const makeSlice = (index: number, harness: string, reverted = false) => {
 function epochSlices(
   events: readonly LogEvent[],
   reports: readonly ComparisonReport[] | null = [],
-  upTo = events.length - 1,
+  upTo = events.length,
   from = 0,
 ) {
   const reportAt = new Map((reports ?? []).map((report) => [report.index, report]));
@@ -165,23 +165,19 @@ function epochSlices(
   return slices;
 }
 
-export const gatedSince = (events: readonly LogEvent[], from = 0, upTo = events.length - 1): string[] =>
+export const gatedSince = (events: readonly LogEvent[], from = 0, upTo = events.length): string[] =>
   eventsOf(events, "task.gate", upTo).flatMap(({ index, event: { data } }) =>
     index >= from && heldAtGate(data.outcome) && isString(data.version) ? [data.version] : [],
   );
 
-export const tasksByEpoch = (events: readonly LogEvent[], from = 0, upTo = events.length - 1): string[][] =>
+export const tasksByEpoch = (events: readonly LogEvent[], from = 0, upTo = events.length): string[][] =>
   epochSlices(events, null, upTo, from).map(({ tasks }) => tasks);
 
-export function starterIn(events: readonly LogEvent[], upTo = events.length - 1): string | null {
+export function starterIn(events: readonly LogEvent[], upTo = events.length): string | null {
   return asString(eventsOf(events, "comparison.started", upTo)[0]?.event.data.starter);
 }
 
-export const epochsOf = (
-  events: readonly LogEvent[],
-  withControls = true,
-  upTo = events.length - 1,
-): Epoch[] => {
+export const epochsOf = (events: readonly LogEvent[], withControls = true, upTo = events.length): Epoch[] => {
   const reports = lastReports(events, "current", upTo);
   const tests = testsBySession(events, upTo);
   return epochsWithReports(
@@ -198,7 +194,7 @@ function epochsWithReports(
   reports: readonly ComparisonReport[],
   tests = testsBySession(events),
   controls: readonly ReturnType<typeof controlOf>[] = [],
-  upTo = events.length - 1,
+  upTo = events.length,
 ) {
   const starter = starterIn(events, upTo);
   const slices = epochSlices(events, reports, upTo);
@@ -410,7 +406,7 @@ export function postPromotionOutcome(
   return isSignificant(ahead.map(Math.abs), level, method) ? "inconclusive" : "underpowered";
 }
 
-export function starterReads(events: readonly LogEvent[], upTo = events.length - 1): StarterRead[] {
+export function starterReads(events: readonly LogEvent[], upTo = events.length): StarterRead[] {
   const reports = lastReports(events, "current", upTo);
   return starterReadsFrom(events, epochsWithReports(events, reports, testsBySession(events, upTo), [], upTo));
 }
@@ -512,7 +508,7 @@ export function climbReportData(events: readonly LogEvent[]) {
   return { reports, splits, controls, epochs, reads };
 }
 
-const starterDigestsOf = (events: readonly LogEvent[], upTo = events.length - 1): Set<string> =>
+const starterDigestsOf = (events: readonly LogEvent[], upTo = events.length): Set<string> =>
   new Set(
     [
       eventsOf(events, "campaign.opened", upTo)[0]?.event.data.starter,
@@ -524,7 +520,7 @@ const starterDigestsOf = (events: readonly LogEvent[], upTo = events.length - 1)
 export function standingEpochs(
   events: readonly LogEvent[],
   epochs: readonly Epoch[] = epochsOf(events, false),
-  upTo = events.length - 1,
+  upTo = events.length,
 ): Epoch[] {
   const starters = starterDigestsOf(events, upTo);
   const isStarter = (ref: string) => ref === "starter" || starters.has(ref);

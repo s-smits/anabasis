@@ -182,7 +182,7 @@ export async function flying<T>(log: string, run: () => Promise<T>): Promise<T> 
   }
 }
 
-export function openingOf(events: readonly LogEvent[], upTo = events.length - 1): Opening | null {
+export function openingOf(events: readonly LogEvent[], upTo = events.length): Opening | null {
   const data = eventsOf(events, "campaign.opened", upTo).at(-1)?.event.data;
   if (data === undefined) return null;
   const budget = asRecord(data.budget);
@@ -282,7 +282,7 @@ export function pauseKindsOf(after: string): readonly EventKind[] {
 export const pauseCountOf = (
   events: readonly LogEvent[],
   kinds: readonly EventKind[],
-  upTo = events.length - 1,
+  upTo = events.length,
 ): number =>
   eventsOf(events, kinds, upTo).filter(({ index, event: { kind, data } }) => {
     if (kind === "comparison.reported")
@@ -294,7 +294,7 @@ export const pauseCountOf = (
     );
   }).length;
 
-export function stepAwaitsPromotion(events: readonly LogEvent[], upTo = events.length - 1): boolean {
+export function stepAwaitsPromotion(events: readonly LogEvent[], upTo = events.length): boolean {
   const [reference, starter] = [referenceOf(events, upTo), starterIn(events, upTo)];
   const since = epochsOf(events, false, upTo).at(-1)?.from ?? 0;
   return (
@@ -315,7 +315,7 @@ export const pausePointReached = (
   events: readonly LogEvent[],
   after: string,
   base: number,
-  upTo = events.length - 1,
+  upTo = events.length,
 ): boolean =>
   pauseCountOf(events, pauseKindsOf(after), upTo) > base &&
   (after !== "reported" || !stepAwaitsPromotion(events, upTo));
@@ -349,7 +349,7 @@ function pauseReachedAt(
   events: readonly LogEvent[],
   event: LogEvent,
   index: number,
-  upTo = events.length - 1,
+  upTo = events.length,
 ): {
   readonly reached: number;
   readonly reachedIndex: number;
@@ -382,7 +382,7 @@ function pauseReachedAt(
 
 export const pauseWaitMs = (wallSeconds: number): number => wallSeconds * 1000 + 60_000;
 
-export function reachedPausesSince(events: readonly LogEvent[], since: number, upTo = events.length - 1) {
+export function reachedPausesSince(events: readonly LogEvent[], since: number, upTo = events.length) {
   const hits: ({ readonly event: LogEvent } & NonNullable<ReturnType<typeof pauseReachedAt>>)[] = [];
   for (const { event, index } of eventsOf(events, "campaign.word", upTo).toReversed()) {
     if (logIndexOf(event, index) < since) break;

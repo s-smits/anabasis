@@ -595,17 +595,19 @@ export const splitMirroredAA = (
   solvesPerHalf: number,
 ) => collectPairs(events, versions, { ...rest, old: harness, fresh: harness, mirrored: true }, solvesPerHalf);
 
-export function pinComparisonBuilds<
-  T extends {
-    readonly started: number;
-    readonly under: { readonly harness: string; readonly solverTools?: string | undefined };
-  },
->(solves: readonly T[]): T[] {
-  const ordered = solves.toSorted((a, b) => a.started - b.started);
-  const pinned = new Map(
-    ordered.toReversed().map(({ under }) => [under.harness, under.solverTools ?? under.harness] as const),
-  );
-  return ordered.filter(({ under }) => (under.solverTools ?? under.harness) === pinned.get(under.harness));
+interface Built {
+  readonly under: { readonly harness: string; readonly solverTools?: string | undefined };
+}
+const buildOf = ({ harness, solverTools }: Built["under"]) => solverTools ?? harness;
+
+export const firstBuilds = (solves: readonly Built[]) =>
+  new Map(solves.toReversed().map(({ under }) => [under.harness, buildOf(under)]));
+
+export function pinComparisonBuilds<T extends Built>(
+  solves: readonly T[],
+  pinned: ReadonlyMap<string, string> = firstBuilds(solves),
+): T[] {
+  return solves.filter(({ under }) => (pinned.get(under.harness) ?? buildOf(under)) === buildOf(under));
 }
 
 function collectPairs(
@@ -619,9 +621,9 @@ function collectPairs(
   const heldOut = new Set(held);
   const ownSolves = countedSolves(events, upTo, comparison).filter((s) => passed(s) !== null);
   const counted = pinComparisonBuilds(
-    ended(ranUnder(events, ownSolves, upTo)).filter(
-      (s) => s.under.side === "test" && settingId(s.under) === setting,
-    ),
+    ended(ranUnder(events, ownSolves, upTo))
+      .filter((s) => s.under.side === "test" && settingId(s.under) === setting)
+      .toSorted((a, b) => a.started - b.started),
   );
   const byKey = Map.groupBy(counted, ({ under }) => `${under.task}\u0000${under.harness}`);
   const countedIds = objective === undefined ? null : new Set(counted.map(({ id }) => id));

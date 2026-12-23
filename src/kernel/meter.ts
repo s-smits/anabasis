@@ -288,7 +288,7 @@ function computeBilledAll(events: readonly LogEvent[], upTo: number): number {
 const fullBilledAll = memoByArray((events: readonly LogEvent[]) =>
   computeBilledAll(events, events.length - 1),
 );
-export const billedAll = (events: readonly LogEvent[], upTo = events.length - 1): number =>
+export const billedAll = (events: readonly LogEvent[], upTo = events.length): number =>
   upTo >= events.length - 1 ? fullBilledAll(events) : computeBilledAll(events, upTo);
 export const reportedShare = (total: number | null, before: number | null): number | null =>
   total === null || before === null ? null : Math.max(0, total - before);
@@ -366,7 +366,7 @@ export function billedParts(events: readonly LogEvent[], id: string): Readonly<P
   return { ...(billedIndex(events).get(id) ?? { session: 0, span: 0, comparison: 0 }) };
 }
 
-export function spendOf(events: readonly LogEvent[], upTo = events.length - 1): [string, number][] {
+export function spendOf(events: readonly LogEvent[], upTo = events.length): [string, number][] {
   if (upTo < 0) return [];
   const [sessions, owners, billed] = [
     examinerSessions(events, upTo),

@@ -485,7 +485,7 @@ export function readEventAt(path: string, targetIndex: number): LogEvent | null 
 export function eventsOf(
   events: readonly LogEvent[],
   kinds: EventKind | readonly EventKind[],
-  upTo = events.length - 1,
+  upTo = events.length,
 ): readonly IndexedEvent[] {
   const cached = indexByKind(events);
   let list: IndexedEvent[];

@@ -216,7 +216,7 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
 
 function promotionsAt(
   events: readonly LogEvent[],
-  upTo = events.length - 1,
+  upTo = events.length,
   climb: ReturnType<typeof climbReportData> | null = null,
 ): Promotion[] {
   const standing = standingEpochs(events, climb?.epochs ?? epochsOf(events, false, upTo), upTo);

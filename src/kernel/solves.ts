@@ -143,7 +143,7 @@ export function failWrongPasses(
   });
 }
 
-export function wrongPassesIn(events: readonly LogEvent[], upTo = events.length - 1): Set<string> {
+export function wrongPassesIn(events: readonly LogEvent[], upTo = events.length): Set<string> {
   return new Set(
     eventsOf(events, "comparison.reported", upTo).flatMap(({ event: { data } }) => [
       ...wrongPasses(asRecord(asRecord(data.settled)?.passes) ?? {}),
@@ -267,7 +267,7 @@ export function calibrationsOf(events: readonly LogEvent[]): Ran[] {
   return ranUnder(events, solvesIn(events)).filter(({ under }) => under.side === "calibrate");
 }
 
-export function practiceRan(events: readonly LogEvent[], upTo = events.length - 1): Ran[] {
+export function practiceRan(events: readonly LogEvent[], upTo = events.length): Ran[] {
   const uncompared = countedSolves(events, upTo).filter(({ start }) => start.comparison === undefined);
   return ranUnder(events, uncompared, upTo).filter(({ under }) => under.side === "test");
 }
@@ -334,7 +334,7 @@ export function auditErrorOf(events: readonly LogEvent[], solves: readonly strin
 export function labelsIn(
   events: readonly LogEvent[],
   field: "labels" | "passes" = "labels",
-  upTo = events.length - 1,
+  upTo = events.length,
 ): Map<string, string> {
   const last = new Map(
     eventsOf(events, "comparison.reported", upTo).flatMap(({ event: { data } }) =>
@@ -350,7 +350,7 @@ export function labelsIn(
 
 export function effectiveRulings(
   events: readonly LogEvent[],
-  upTo = events.length - 1,
+  upTo = events.length,
 ): Map<string, string | null> {
   return new Map([...rulingsOf(events, upTo), ...labelsIn(events, "labels", upTo)]);
 }
@@ -363,7 +363,7 @@ export function isExcludedRejection(
   return rejected(solve.ending) && (rulings ?? effectiveRulings(events)).get(solve.id) !== "solver-fail";
 }
 
-export function verdictsOf(events: readonly LogEvent[], upTo = events.length - 1): Map<string, Judged> {
+export function verdictsOf(events: readonly LogEvent[], upTo = events.length): Map<string, Judged> {
   const found = new Map<string, Judged>();
   for (const { index, event } of eventsOf(events, "verdict", upTo)) {
     const { data } = event;
@@ -530,7 +530,7 @@ export function lastHost(events: readonly LogEvent[]): string | undefined {
 export function conditionsOf(
   events: readonly LogEvent[],
   ids: ReadonlySet<string> | null = null,
-  upTo = events.length - 1,
+  upTo = events.length,
 ): Map<string, Condition> {
   const conditions = new Map<string, Condition>();
   for (const { event } of eventsOf(events, RECORDED, upTo)) {

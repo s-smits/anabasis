@@ -3526,6 +3526,8 @@ describe("harness file checks and practice task mentions", () => {
       const quote = "round every tide reading down to whole centimetres";
       for (const [body, inputs, told] of [
         [column, [column], ""],
+        ["tide_7", ["tide_7", ""], "guide.md:1 (t-0)"],
+        ["tide7", ["tide7", ""], ""],
         [column, [column, ""], "guide.md:1 (t-0)"],
         [column, [column, column, "", ""], ""],
         [column, [column, column, "", "", ""], "guide.md:1 (t-0,t-1)"],

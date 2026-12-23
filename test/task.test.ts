@@ -6,6 +6,7 @@ import {
   INLINE_INPUT_BYTES,
   opened,
   packageGate,
+  releasedVersions,
   type TaskPackage,
   taskSets,
   taskStates,
@@ -234,6 +235,8 @@ describe("the task states", () => {
 
   it("holds a task out once it passes task admission, and no sooner", () => {
     expect(taskStates([proposedAs("v1")])).toEqual(new Map([["v1", "held"]]));
+    for (const versions of [[], ["v1", 1], "v1"])
+      expect(() => releasedVersions({ state: "released", versions })).toThrow("needs task versions");
     expect(taskSets([proposedAs("v1")])).toMatchObject({ held: [], released: [] });
     expect(taskSets(held)).toMatchObject({ held: ["v1"], released: [] });
     const two = [proposedAs("v2"), proposedAs("v1"), admissionAs("v1", 1), admissionAs("v2", 1)];

@@ -1,7 +1,7 @@
 import { type Condition, recordCondition, settingId } from "../src/kernel/solves.ts";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { supplyOf } from "../src/campaign/admission.ts";
-import { campaignOf, type CampaignStep, openSteps } from "../src/campaign/summary.ts";
+import { campaignOf, type CampaignStep, nextBound, openSteps } from "../src/campaign/summary.ts";
 import { formatComparisonHistory, formatPracticeFailures } from "../src/builder/prompt.ts";
 import { append, type EventKind, read } from "../src/kernel/log.ts";
 import { billedAll, billedFor } from "../src/kernel/meter.ts";
@@ -283,6 +283,9 @@ describe("a led Builder's lifetime and bill", () => {
     expect(steps(c, "comparison")).toMatchObject([{ id: "g-1", billed: 3.5 }]);
     const summed = campaignOf(events).steps.reduce((sum, step) => sum + step.billed, 0);
     expect(summed).toBe(billedAll(events));
+    const at = (kind: string) => events.findIndex((event) => event.kind === kind);
+    expect(nextBound(events, at("exam.started"))).toBe(at("exam.finished"));
+    expect(nextBound(events, at("build.finished"))).toBe(events.length);
     expect(billedFor(events, "b-1")).toBe(8);
   });
 });

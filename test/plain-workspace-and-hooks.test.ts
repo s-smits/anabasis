@@ -555,7 +555,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
         if (calls === 2) writeFileSync(join(home, "formatted.txt"), "ok\n");
         return calls <= 2 ? `missing check #${String(calls)}` : null;
       });
-      expect(JSON.stringify(submit.parameters)).not.toContain("answer.json");
+      expect(JSON.stringify([submit.description, submit.parameters])).not.toContain("answer.json");
       // SAFETY: `submitTool` only reads `env` from `ToolExecutionApi`.
       const api = {
         env,
@@ -575,9 +575,11 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
         deleted: ["old.txt"],
       });
       expect(calls).toBe(2);
-      const repeat = submitTool(openDesk(), contract, {}, async () => "same warning");
+      const again = openDesk();
+      const repeat = submitTool(again, contract, {}, async () => "same warning");
       expect((await repeat.execute({}, api, BACKGROUND_CONTEXT)).control?.terminate).not.toBe(true);
       expect((await repeat.execute({}, api, BACKGROUND_CONTEXT)).control?.terminate).toBe(true);
+      expect(again.submitted).not.toHaveProperty("deleted");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1369,6 +1371,7 @@ CHECKS = {"check-paths": check_paths}
     wall = BEFORE_SUBMIT.seconds;
     expect(await pause(BACKGROUND_CONTEXT)).toBeNull();
     expect(calls).toBe(0);
+    remaining = 2;
     wall = BEFORE_SUBMIT.seconds + 5;
     const nudged = await pause(BACKGROUND_CONTEXT);
     expect(calls).toBe(1);

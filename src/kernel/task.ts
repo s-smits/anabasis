@@ -3,6 +3,7 @@ import { hashJsonValue, sha256 } from "../meta/digest.ts";
 import { existsSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import {
+  asArray,
   asRecord,
   asString,
   isString,
@@ -54,10 +55,10 @@ const ONCE_HELD: ReadonlySet<string> = new Set([
 ]);
 
 function stateVersions(data: JsonObject): readonly string[] {
-  if (isString(data.version)) return [data.version];
-  if (!Array.isArray(data.versions) || data.versions.length === 0 || !data.versions.every(isString))
+  const versions = isString(data.version) ? [data.version] : asArray(data.versions);
+  if (versions.length === 0 || !versions.every(isString))
     throw new Error("A task state change needs task versions");
-  return data.versions;
+  return versions;
 }
 
 export const releasedVersions = (data: JsonObject): readonly string[] =>

@@ -1,7 +1,7 @@
 import { recordCondition } from "../src/kernel/solves.ts";
 import { describe, expect, it } from "bun:test";
 import { append } from "../src/kernel/log.ts";
-import { mkdirSync, mkdtempSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { mkdirSync, mkdtempSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
@@ -9,6 +9,7 @@ import { join, resolve } from "../src/meta/path.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { siblingRows } from "../tools/wri/drafted.ts";
 import { inputPaths, VALUE_BYTES } from "../tools/wri/tasks.ts";
+import { lay } from "./helpers/lay.ts";
 
 const TRIS = { volume_L: 1, systems: ["Tris"] };
 const BLIND = [/step/u, /wins/u, /\b7\b/u, /pass/u, /HIDDEN-VALUE/u];
@@ -121,9 +122,11 @@ describe("the scored tasks", () => {
 
   it("ignores plain files in the archive root and inside host folders when scanning siblings", () => {
     const archive = join(dir, "sibling-archive");
-    mkdirSync(join(archive, "here", "camp-a"), { recursive: true });
-    writeFileSync(join(archive, "README.md"), "not a host folder\n");
-    writeFileSync(join(archive, "here", "notes.txt"), "not a campaign folder\n");
+    lay(archive, {
+      "here/camp-a": null,
+      "README.md": "not a host folder\n",
+      "here/notes.txt": "not a campaign folder\n",
+    });
     const siblingLog = join(archive, "here", "camp-a", "log.jsonl");
     append(siblingLog, "campaign.opened", { prompt: "shared prompt" });
     const rows = siblingRows("shared prompt", archive, join(archive, "here", "other", "log.jsonl"));

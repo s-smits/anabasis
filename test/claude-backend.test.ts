@@ -45,6 +45,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
 import { claimed } from "../src/sandbox/policy.ts";
+import { lay } from "./helpers/lay.ts";
 
 interface Launch {
   argv: string[];
@@ -157,8 +158,7 @@ function sandbox(
   const id = `s-${String((seq += 1))}`;
   const home = mkdtempSync(join(root, `${id}-`));
   const [shutdown, signal] = [new AbortController(), new AbortController()];
-  writeFileSync(join(home, "launch.jsonl"), "");
-  writeFileSync(join(home, "usage.jsonl"), "");
+  lay(home, { "launch.jsonl": "", "usage.jsonl": "" });
   const replay = (name = TEXT, mutate: (text: string) => string = (text) => text) =>
     writeFileSync(join(home, "replay.jsonl"), mutate(readFileSync(join(FIXTURES, name), "utf8")));
   replay(replayName, edit);

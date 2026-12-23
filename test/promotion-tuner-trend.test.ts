@@ -25,6 +25,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
+import { lay } from "./helpers/lay.ts";
 
 const DAY_MS = 86_400_000;
 
@@ -282,8 +283,7 @@ const LOSS_DIFFS = [600, 600, 600, 600, 600, 600];
 
 function writeLog(dir: string, name: string, events: readonly LogEvent[]): void {
   const folder = join(dir, name);
-  mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, "log.jsonl"), `${events.map((event) => JSON.stringify(event)).join("\n")}\n`);
+  lay(folder, { "log.jsonl": `${events.map((event) => JSON.stringify(event)).join("\n")}\n` });
 }
 
 function openingEvents(judged: boolean, reviewer: string | null = "openai/gpt-5.4"): LogEvent[] {
@@ -402,16 +402,19 @@ it("tabulates kept harness inventories and marks runs without states/ missing vi
   const runsDir = join(home, "harness-table");
   const digest = "a".repeat(64);
   const keptDir = join(runsDir, "kept-run", "states", digest);
-  mkdirSync(join(keptDir, "agent"), { recursive: true });
-  mkdirSync(join(keptDir, ".toolchain", "bin"), { recursive: true });
-  mkdirSync(join(keptDir, ".toolchain", "lib"), { recursive: true });
-  mkdirSync(join(keptDir, ".toolchain", "docs"), { recursive: true });
-  writeFileSync(join(keptDir, "agent", "BUILT_AGENTS.md"), "# Guide\nUse stat-scan.\n");
+  lay(keptDir, {
+    ".toolchain/bin": null,
+    ".toolchain/lib": null,
+    ".toolchain/docs": null,
+    "agent/BUILT_AGENTS.md": "# Guide\nUse stat-scan.\n",
+  });
   const binPath = join(keptDir, ".toolchain", "bin", "stat-scan");
   writeFileSync(binPath, "#!/bin/sh\necho ok\n");
   chmodSync(binPath, 0o755);
-  writeFileSync(join(keptDir, ".toolchain", "lib", "core.py"), "def run():\n    return 1\n");
-  writeFileSync(join(keptDir, ".toolchain", "docs", "methods.md"), "# Methods\n");
+  lay(keptDir, {
+    ".toolchain/lib/core.py": "def run():\n    return 1\n",
+    ".toolchain/docs/methods.md": "# Methods\n",
+  });
   writeLog(runsDir, "kept-run", [
     { at: "2026-11-26T00:00:00.000Z", kind: "campaign.opened", data: { mode: "fresh" } },
     { at: "2026-11-26T00:05:00.000Z", kind: "build.checkpoint", data: { session: "b-1", harness: digest } },

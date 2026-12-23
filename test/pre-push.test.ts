@@ -14,6 +14,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 
 import { execTextSync } from "./helpers/bun-spawn-sync.ts";
 import { fakeBun, gatesRun, logLines } from "./helpers/fake-bun.ts";
+import { lay } from "./helpers/lay.ts";
 
 const hook = join(import.meta.dir, "..", ".githooks", "pre-push");
 const fixture = mkdtempSync(join(tmpdir(), "ana-pre-push-"));
@@ -44,11 +45,10 @@ mkdirSync(join(template, "test"));
 gitIn(template, "init", "-q", "-b", "main");
 gitIn(template, "config", "user.email", "fixture@localhost");
 gitIn(template, "config", "user.name", "fixture");
-writeFileSync(join(template, "src", "b.ts"), "export const b = 1;\n");
-writeFileSync(
-  join(template, "test", "owner.test.ts"),
-  'import { owner } from "../src/owner.ts";\nexport { owner };\n',
-);
+lay(template, {
+  "src/b.ts": "export const b = 1;\n",
+  "test/owner.test.ts": 'import { owner } from "../src/owner.ts";\nexport { owner };\n',
+});
 gitIn(template, "add", "-A");
 const base = commit(template, "src/owner.ts", "export const owner = 1;\n", "base");
 const docs = commit(template, "README.md", "two\n", "docs");

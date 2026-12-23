@@ -53,6 +53,7 @@ import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { condition as testCondition } from "./helpers/examiner-seat.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 import { sessionCommand } from "../tools/campaign/session.ts";
+import { lay } from "./helpers/lay.ts";
 
 const REPO = resolve(import.meta.dir, "..");
 const FIXTURE = new URL("./fixtures/harness-min", import.meta.url).pathname;
@@ -117,8 +118,10 @@ describe("the code a solve's condition records", () => {
     },
   };
   for (const part of ["src", "vendor"]) mkdirSync(join(tree, part));
-  writeFileSync(join(tree, "src", "a.ts"), "export const a = 1;\n");
-  writeFileSync(join(tree, "package.json"), JSON.stringify({ dependencies: pinned }));
+  lay(tree, {
+    "src/a.ts": "export const a = 1;\n",
+    "package.json": JSON.stringify({ dependencies: pinned }),
+  });
   const hostWith = (packages: Record<string, readonly (string | JsonObject)[]>) => {
     writeFileSync(
       join(tree, "bun.lock"),
@@ -136,8 +139,7 @@ describe("the code a solve's condition records", () => {
     ).toBe(host);
     expect(hostWith({ which: ["which@1.3.2", "", {}, "sha512-i"] })).toBe(host);
     hostWith({});
-    mkdirSync(join(tree, "docs"));
-    writeFileSync(join(tree, "docs", "plan.md"), "a row\n");
+    lay(tree, { "docs/plan.md": "a row\n" });
     expect(codeOf(tree).host).toBe(host);
   });
 
@@ -438,8 +440,7 @@ describe("a campaign", () => {
     expect(await importCommand(flags)).toEqual(imported);
     expect(read(campaign.log).filter(({ kind }) => kind === "harness.imported")).toHaveLength(1);
     const stray = join(root, "stray");
-    mkdirSync(stray, { recursive: true });
-    writeFileSync(join(stray, "note.txt"), "not a harness\n");
+    lay(stray, { "note.txt": "not a harness\n" });
     await expect(importCommand(["--name", NAME, "--harness", stray])).rejects.toThrow();
     expect(readdirSync(campaign.states).filter((name) => name.startsWith("importing-"))).toEqual([]);
     expect(trees()).toBe(treesBefore + 1);
@@ -453,8 +454,7 @@ describe("a campaign", () => {
     const handed = join(root, "linked", "harness");
     cpSync(FIXTURE, handed, { recursive: true });
     const elsewhere = join(root, "elsewhere");
-    mkdirSync(join(elsewhere, "bin"), { recursive: true });
-    writeFileSync(join(elsewhere, "bin", "engine"), "#!/bin/sh\necho elsewhere\n", { mode: 0o755 });
+    lay(elsewhere, { "bin/engine": ["#!/bin/sh\necho elsewhere\n", 0o755] });
     symlinkSync(elsewhere, join(handed, TOOL_TREE_DIR));
     await expect(importCommand(["--name", FRESH, "--harness", handed])).rejects.toThrow("outside");
     const states = join(root, "other-states");

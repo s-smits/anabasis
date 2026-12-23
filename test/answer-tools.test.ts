@@ -43,6 +43,7 @@ import {
 import { sandboxBase } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { zipOf } from "./helpers/zip.ts";
+import { lay } from "./helpers/lay.ts";
 
 const PYTHON_ZIP =
   "UEsDBBQACAAIAKyMcl0AAAAAAAAAAAAAAAAYAAAAeGwvd29ya3NoZWV0cy9zaGVldDEueG1ssynOSE0tcUksSbSzKcovVyiyVTJSsrNJBjGcQKw0u+BQXw1HQytHS00b/TQ7mzI7QyM9Uxv9Mjsb/WQgBuoCkghjAFBLBwgiyBpNQwAAAFIAAABQSwMEFAAIAAgArIxyXQAAAAAAAAAAAAAAAAwAAAB4bC9lbXB0eS54bWwDAFBLBwgAAAAAAgAAAAAAAABQSwMEFAAIAAAAAAAhAAAAAAAAAAAAAAAAAAkAAAB4bC9tZWRpYS9QSwcIAAAAAAAAAAAAAAAAUEsBAhQDFAAIAAgArIxyXSLIGk1DAAAAUgAAABgAAAAAAAAAAAAAAIABAAAAAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbFBLAQIUAxQACAAIAKyMcl0AAAAAAgAAAAAAAAAMAAAAAAAAAAAAAACAAYkAAAB4bC9lbXB0eS54bWxQSwECFAMUAAgAAAAAACEAAAAAAAAAAAAAAAAACQAAAAAAAAAAAAAAgAHFAAAAeGwvbWVkaWEvUEsFBgAAAAADAAMAtwAAAPwAAAAAAA==";
@@ -89,10 +90,11 @@ describe("submit", () => {
   it("captures nested text and binary bytes once and logs only their manifest", async () => {
     const s = solving();
     s.answer('{"span":4}');
-    mkdirSync(join(s.home, "deliverables", "reports"), { recursive: true });
-    writeFileSync(join(s.home, "deliverables", "reports", "a.txt"), "résultat\n");
-    writeFileSync(join(s.home, "deliverables", "copy.txt"), "résultat\n");
-    writeFileSync(join(s.home, "deliverables", "book.bin"), Buffer.from([0xff, 0, 0xfe]));
+    lay(s.home, {
+      "deliverables/reports/a.txt": "résultat\n",
+      "deliverables/copy.txt": "résultat\n",
+      "deliverables/book.bin": Buffer.from([0xff, 0, 0xfe]),
+    });
     expect((await s.submit()).terminate).toBe(true);
     expect(s.desk.files?.find((file) => file.path === "reports/a.txt")?.text).toBe("résultat\n");
     const kept = keepAnswerFiles(s.log, s.desk.files ?? []);
@@ -123,8 +125,7 @@ describe("submit", () => {
       s.answer('{"span":4}');
       const folder = join(s.home, "deliverables");
       const outside = join(s.home, "outside");
-      mkdirSync(outside);
-      writeFileSync(join(outside, "memo.md"), "x");
+      lay(outside, { "memo.md": "x" });
       if (kind === "root") symlinkSync(outside, folder);
       else {
         const sub = join(folder, "sub");
@@ -168,8 +169,7 @@ describe("submit", () => {
 
   it("reads an answer.json that links to the answer, as head -c read it", async () => {
     const s = solving();
-    mkdirSync(join(s.home, "out"));
-    writeFileSync(join(s.home, "out", "answer.json"), '{"span": 5}');
+    lay(s.home, { "out/answer.json": '{"span": 5}' });
     symlinkSync(join(s.home, "out", "answer.json"), join(s.home, "answer.json"));
     expect((await s.submit()).text).toBe("Submitted.");
     expect(s.desk.submitted).toEqual({ span: 5 });
@@ -292,8 +292,10 @@ describe("submit", () => {
     mkdirSync(folder);
     if (kind === "file") writeFileSync(join(folder, "large.bin"), Buffer.alloc(16 * 1024 * 1024 + 1));
     else {
-      writeFileSync(join(folder, "first.bin"), Buffer.alloc(8 * 1024 * 1024));
-      writeFileSync(join(folder, "second.bin"), Buffer.alloc(8 * 1024 * 1024 + 1));
+      lay(folder, {
+        "first.bin": Buffer.alloc(8 * 1024 * 1024),
+        "second.bin": Buffer.alloc(8 * 1024 * 1024 + 1),
+      });
     }
     const result = await s.submit();
     expect(result.terminate).toBe(false);
@@ -459,14 +461,13 @@ describe("submit", () => {
     const editedBytes = Buffer.from("x,y\n3,4\n");
     const seeded = { "data/in.csv": sha256(unchangedBytes), "data/edit.csv": sha256(editedBytes) };
     const s = solving(openDesk(), seeded);
-    mkdirSync(join(s.home, "data"), { recursive: true });
-    mkdirSync(join(s.home, "public"), { recursive: true });
-    mkdirSync(join(s.home, ".cache"), { recursive: true });
-    writeFileSync(join(s.home, "data", "in.csv"), unchangedBytes);
-    writeFileSync(join(s.home, "data", "edit.csv"), "x,y\n3,99\n");
-    writeFileSync(join(s.home, "report.md"), "# Summary\n");
-    writeFileSync(join(s.home, "public", "task.json"), "{}");
-    writeFileSync(join(s.home, ".cache", "tmp.txt"), "skip");
+    lay(s.home, {
+      "data/in.csv": unchangedBytes,
+      "data/edit.csv": "x,y\n3,99\n",
+      "report.md": "# Summary\n",
+      "public/task.json": "{}",
+      ".cache/tmp.txt": "skip",
+    });
     writeFileSync(join(s.home, "closed.txt"), "skip", { mode: 0 });
     mkdirSync(join(s.home, "closed"), { mode: 0 });
     mkdirSync(join(s.home, "deliverables"));
@@ -480,8 +481,7 @@ describe("submit", () => {
 
     const fullSeeded = Buffer.alloc(16 * 1024 * 1024, 97);
     const large = solving(openDesk(), { "z-input.bin": sha256(fullSeeded) });
-    writeFileSync(join(large.home, "a-output.txt"), "x");
-    writeFileSync(join(large.home, "z-input.bin"), fullSeeded);
+    lay(large.home, { "a-output.txt": "x", "z-input.bin": fullSeeded });
     large.answer('{"span":4}');
     writeFileSync(join(large.home, "z-input.bin"), Buffer.alloc(DELIVERABLES.bytes, 98));
     expect((await large.submit()).text).toContain("z-input.bin is larger than");
@@ -505,9 +505,7 @@ describe("submit", () => {
           toolTree: null,
           limits: { shellDefaultSeconds: 10, shellMaxSeconds: 20 },
         });
-        writeFileSync(join(dirs.home, "answer.json"), '{"span":7}');
-        writeFileSync(join(dirs.home, "note.txt"), "walled-output");
-        writeFileSync(join(dirs.home, "~"), "tilde-file");
+        lay(dirs.home, { "answer.json": '{"span":7}', "note.txt": "walled-output", "~": "tilde-file" });
         const desk = openDesk();
         const api: Pick<ToolExecutionApi, "callId" | "env"> = { callId: "call", env };
         const submit = () =>

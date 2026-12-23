@@ -12,6 +12,7 @@ import { join, resolve } from "../src/meta/path.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { execTextSync } from "./helpers/bun-spawn-sync.ts";
+import { lay } from "./helpers/lay.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const CHEAP: Paired[] = Array.from({ length: 6 }, (_, at) => ({
@@ -244,11 +245,10 @@ it("loads a pre-rename worktree exporting readsStep without isSignificant", asyn
     ]);
     expect(unavailable).toContain("A/A controls (release fold) unavailable on this tree");
 
-    mkdirSync(join(tree, "src", "campaign"), { recursive: true });
-    writeFileSync(
-      join(tree, "src", "campaign", "climb.ts"),
-      "export const climbReportData = () => ({ controls: [{ able: true, step: true, level: 2 }] });\n",
-    );
+    lay(tree, {
+      "src/campaign/climb.ts":
+        "export const climbReportData = () => ({ controls: [{ able: true, step: true, level: 2 }] });\n",
+    });
     const badTree = await loadTree(tree);
     expect(() => badTree.releaseControls?.([])).toThrow("malformed A/A control");
   } finally {
@@ -322,11 +322,9 @@ it("scores judged unit-scale tasks through treeMechanism and reconciles via repl
   expect(mechanism.score(judgedTask)).toBeGreaterThan(0);
   const logsDir = mkdtempSync(join(tmpdir(), "ana-tuner-panel-"));
   try {
-    mkdirSync(join(logsDir, "empty-run"), { recursive: true });
-    writeFileSync(
-      join(logsDir, "empty-run", "log.jsonl"),
-      `${JSON.stringify({ at: "2026-11-25T00:00:00.000Z", kind: "campaign.opened", data: { judged: true } })}\n`,
-    );
+    lay(logsDir, {
+      "empty-run/log.jsonl": `${JSON.stringify({ at: "2026-11-25T00:00:00.000Z", kind: "campaign.opened", data: { judged: true } })}\n`,
+    });
     const out = execTextSync(process.execPath, [
       join(ROOT, ".claude/skills/promotion-tuner/scripts/replay.ts"),
       "--logs",

@@ -19,6 +19,7 @@ import { runtimeProcess } from "../src/meta/process.ts";
 import { runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import { type CommandSandbox, sandboxBase, solverSandbox } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
+import { lay } from "./helpers/lay.ts";
 
 const context = BACKGROUND_CONTEXT;
 const SECRET = "repository-canary-must-stay-hidden";
@@ -287,10 +288,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
   it("expands leading $ANA_TOOLCHAIN, $ANA_HARNESS_DOCS, $TMPDIR and $HOME in walled file ops while keeping tool trees read-only and traversal closed", async () => {
     await withSeat(async (bareEnv, wall, canary) => {
       const toolTree = join(dirname(canary), ".ana", "d2", "c", "states", "tree-abc");
-      mkdirSync(join(toolTree, "lib"), { recursive: true });
-      mkdirSync(join(toolTree, "docs"), { recursive: true });
-      writeFileSync(join(toolTree, "lib", "mod.py"), "LIB_OK\n");
-      writeFileSync(join(toolTree, "docs", "guide.md"), "DOC_OK\n");
+      lay(toolTree, { "lib/mod.py": "LIB_OK\n", "docs/guide.md": "DOC_OK\n" });
       expect((await bareEnv.readTextFile("$ANA_TOOLCHAIN/lib/mod.py", context)).ok).toBe(false);
 
       const env = sandboxedEnv({ ...wall, toolTree });
@@ -332,8 +330,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
   it("reuses one persistent overlay file worker across 30 file ops and drops it cleanly before exec", async () => {
     await withSeat(async (_bareEnv, wall, canary) => {
       const lowerTree = join(dirname(canary), ".ana", "d2", "c", "states", "tree-overlay");
-      mkdirSync(join(lowerTree, "lib"), { recursive: true });
-      writeFileSync(join(lowerTree, "lib", "base.py"), "BASE=1\n");
+      lay(lowerTree, { "lib/base.py": "BASE=1\n" });
       const solved = solverSandbox({
         base: wall.base,
         dirs: wall.dirs,

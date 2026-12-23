@@ -15,6 +15,7 @@ import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { pinnedPythonDir } from "../src/sandbox/toolchain.ts";
 import { toolchainTemp } from "./helpers/toolchain-temp.ts";
+import { lay } from "./helpers/lay.ts";
 
 const REPO = realpathSync(join(import.meta.dir, ".."));
 const made: string[] = [];
@@ -101,8 +102,7 @@ console.log(JSON.stringify("unsupported" in policy ? policy.unsupported : policy
     const home = temp("ana-pinned-home");
     const pin = pinnedPythonDir(home);
     const bin = join(dirname(pin), "versions", "stand-in", "bin");
-    mkdirSync(bin, { recursive: true });
-    writeFileSync(join(bin, "python3"), "#!/bin/sh\necho pinned stand-in\n");
+    lay(bin, { "python3": "#!/bin/sh\necho pinned stand-in\n" });
     chmodSync(join(bin, "python3"), 0o755);
     symlinkSync("versions/stand-in/bin", pin);
     writeFileSync(join(home, "held-back"), "the operator's own\n");

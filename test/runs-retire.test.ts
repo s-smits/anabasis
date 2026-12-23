@@ -27,6 +27,7 @@ import {
   trashIdleSlots,
 } from "../tools/runs/retire.ts";
 import { arrayWith } from "./helpers/matchers.ts";
+import { lay } from "./helpers/lay.ts";
 
 const DAY = 86_400_000;
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-runs-retire-test-")));
@@ -42,9 +43,7 @@ const archive = join(main, "data", "runs", "here");
 const branches = () => git(main, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads").split("\n");
 
 function campaign(at: string, name: string, daysAgo: number, folder = join(at, ".ana", "d2", name)): void {
-  mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, "log.jsonl"), "");
-  writeFileSync(join(folder, "launch-run-1.json"), "{}");
+  lay(folder, { "log.jsonl": "", "launch-run-1.json": "{}" });
   const then = new Date(Date.now() - daysAgo * DAY);
   utimesSync(join(folder, "log.jsonl"), then, then);
 }
@@ -139,8 +138,7 @@ describe("retiring", () => {
     const other = join(root, "wt2");
     git(main, "worktree", "add", "-q", "--detach", other, "HEAD");
     for (const at of [main, other]) {
-      mkdirSync(join(at, ".ana", "live"), { recursive: true });
-      writeFileSync(join(at, ".ana", "live", "s.jsonl"), at);
+      lay(at, { ".ana/live/s.jsonl": at });
       const then = new Date(Date.now() - 2 * DAY);
       utimesSync(join(at, ".ana", "live", "s.jsonl"), then, then);
     }
@@ -176,8 +174,7 @@ describe("retiring", () => {
   it("archives a seed a launch went on from, since its log holds paid moves of its own", async () => {
     campaign(main, "sim-launched", 2);
     const folder = join(main, ".ana", "d2", "sim-launched");
-    writeFileSync(join(folder, "seed.json"), "{}");
-    writeFileSync(join(folder, "launch-run-1.json"), JSON.stringify({ at: "2026-11-01T00:00:00Z" }));
+    lay(folder, { "seed.json": "{}", "launch-run-1.json": JSON.stringify({ at: "2026-11-01T00:00:00Z" }) });
     await archiveIdle(sweep(0, true), new Map());
     expect([existsSync(folder), existsSync(join(archive, "sim-launched", "log.jsonl"))]).toEqual([
       false,
@@ -294,8 +291,7 @@ describe("the check runner's slots", () => {
       mkdirSync(join(slots, slot, ".git"), { recursive: true });
       writeFileSync(join(slots, `${slot}.status`), "0\n");
     }
-    writeFileSync(join(slots, "pro-slot-1.run.sh"), "");
-    mkdirSync(join(slots, "pro-slot-1.mutate"));
+    lay(slots, { "pro-slot-1.run.sh": "", "pro-slot-1.mutate": null });
     const recent = new Date(Date.now() + 5 * DAY);
     utimesSync(join(slots, "pro-slot-10.status"), recent, recent);
     const holder = capturedSpawn(["sleep", "30"], { cwd: join(slots, "air-slot-2") });

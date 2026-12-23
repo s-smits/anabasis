@@ -15,6 +15,7 @@ import { gitText } from "../src/meta/git.ts";
 import { capturedJsonParse } from "../src/meta/json-runtime.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { rowsOf, runNightly, runScript, scratchRoot } from "./helpers/mutation.ts";
+import { lay } from "./helpers/lay.ts";
 
 const root = scratchRoot();
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -90,8 +91,7 @@ describe("the nightly pass", () => {
     ]);
 
     const state = join(root, "nightly-state");
-    mkdirSync(state);
-    writeFileSync(join(state, "done.json"), JSON.stringify({ commit: head }));
+    lay(state, { "done.json": JSON.stringify({ commit: head }) });
     expect(runNightly(tree, state).exitCode).toBe(0);
     const rows = rowsOf(join(state, head, "src_kernel_solve.jsonl"));
     expect(rows.length).toBeGreaterThan(0);

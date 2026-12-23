@@ -39,6 +39,7 @@ import {
 } from "../src/sandbox/isolation.ts";
 import { toolchainTemp } from "./helpers/toolchain-temp.ts";
 import { CLOSED } from "./helpers/wall.ts";
+import { lay } from "./helpers/lay.ts";
 
 const onDarwin = runtimeProcess.platform === "darwin";
 const nodePath = Bun.which("node");
@@ -167,15 +168,15 @@ describe("the solve isolation's policy", () => {
   it("snapshots nested standalone inputs before edits and omits an incomplete inventory", async () => {
     const repo = workRepo();
     const toolTree = join(repo, "tools");
-    mkdirSync(join(toolTree, "hooks"), { recursive: true });
-    writeFileSync(
-      join(toolTree, "hooks/before_submit"),
-      `#!/bin/sh
+    lay(toolTree, {
+      "hooks/before_submit": [
+        `#!/bin/sh
 if test -n "$ANA_INPUTS"; then cat "$ANA_INPUTS"; else echo unknown; fi
 exit 1
 `,
-      { mode: 0o755 },
-    );
+        0o755,
+      ],
+    });
     await inSeat(repo, [], async (wall) => {
       const sandbox = { ...wall, toolTree };
       const { home } = wall.dirs;
@@ -186,9 +187,7 @@ exit 1
       const hook = beforeSubmitRunner(sandbox, env);
       writeFileSync(join(home, path), "changed");
       expect(await hook?.(BACKGROUND_CONTEXT)).toBe(JSON.stringify({ [path]: sha256("seed") }));
-      mkdirSync(join(home, ".git"));
-      writeFileSync(join(home, ".git", "HEAD"), "ref");
-      writeFileSync(join(home, ".hidden"), "dot");
+      lay(home, { ".git/HEAD": "ref", ".hidden": "dot" });
       const known = { [path]: sha256("changed"), ".hidden": sha256("dot") };
       expect(initialFiles(home)).toEqual(known);
       const added = join(home, "added");
@@ -254,9 +253,10 @@ exit 1
     async () => {
       const repoRoot = workRepo();
       const tree = join(repoRoot, ".ana", "d2", "c", "states", "tree-abc");
-      mkdirSync(join(tree, "lib"), { recursive: true });
-      writeFileSync(join(tree, "lib", "ana_tree_mod.py"), "SAID = 'tree'\n");
-      writeFileSync(join(tree, "env.sh"), 'export PYTHONPATH="${BASH_SOURCE%/*}/lib:${PYTHONPATH:-}"\n');
+      lay(tree, {
+        "lib/ana_tree_mod.py": "SAID = 'tree'\n",
+        "env.sh": 'export PYTHONPATH="${BASH_SOURCE%/*}/lib:${PYTHONPATH:-}"\n',
+      });
       writeFileSync(join(repoRoot, "ana_repo_mod.py"), "SAID = 'repo'\n");
       await inSeat(repoRoot, [], async (wall, run) => {
         const command =
@@ -416,8 +416,7 @@ describe("the rename guard", () => {
   it("keeps a command from reading the repository by renaming its parent", async () => {
     const outer = workRepo();
     const repoRoot = join(outer, "parent", "repo");
-    mkdirSync(repoRoot, { recursive: true });
-    writeFileSync(join(repoRoot, "canary.txt"), "RENAMED-CANARY\n");
+    lay(repoRoot, { "canary.txt": "RENAMED-CANARY\n" });
     await inSeat(repoRoot, [], async (_wall, run) => {
       const moved = join(outer, "moved");
       const output = await run(
@@ -457,17 +456,12 @@ describe.skipIf(!onDarwin)("the Darwin wall's edges", () => {
     await inSeat(repoRoot, [], async (wall, run) => {
       const app = join(wall.dirs.home, "Probe.app");
       const leak = join(wall.dirs.home, "leak.txt");
-      mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
-      writeFileSync(
-        join(app, "Contents", "MacOS", "Probe"),
-        `#!/bin/sh\ncat ${repoRoot}/secret.txt > ${leak}\n`,
-        { mode: 0o755 },
-      );
-      writeFileSync(
-        join(app, "Contents", "Info.plist"),
-        '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>Probe</string>' +
+      lay(app, {
+        "Contents/MacOS/Probe": [`#!/bin/sh\ncat ${repoRoot}/secret.txt > ${leak}\n`, 0o755],
+        "Contents/Info.plist":
+          '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>Probe</string>' +
           "<key>LSBackgroundOnly</key><true/></dict></plist>",
-      );
+      });
       const output = await run(`echo started; open -g -j ${app} 2>/dev/null; echo "open=$?"; sleep 3`);
       expect(output).toStartWith("started\n");
       expect(output).not.toContain("open=0");

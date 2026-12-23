@@ -17,6 +17,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { EXAMINER_HOMES, snapshotHome } from "../src/sandbox/policy.ts";
 import { spawnTextSync } from "./helpers/bun-spawn-sync.ts";
+import { lay } from "./helpers/lay.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const tmp = mkdtempSync(join(tmpdir(), "ana-cut-test-"));
@@ -115,8 +116,7 @@ describe("cutting a session right before a moment", () => {
   it("gives the resumed seat the files it had at that turn", async () => {
     const { source, events } = campaign("homes", STEPS);
     const ended = join(tmp, "ended");
-    mkdirSync(ended);
-    writeFileSync(join(ended, "kept.txt"), "saved at the end\n");
+    lay(ended, { "kept.txt": "saved at the end\n" });
     snapshotHome(ended, join(source, EXAMINER_HOMES), "x-1");
     const at = async (name: string, atTurn: number) => {
       const target = join(tmp, "seeds", `sim-${name}`);

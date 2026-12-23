@@ -10,6 +10,7 @@ import { standingWaits, stateOf } from "../tools/runs/receipt.ts";
 import { billsLogin, fiveHourWith, type Reading } from "../tools/runs/logins.ts";
 import { WAIT_HOURS } from "../tools/runs/manage.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
+import { lay } from "./helpers/lay.ts";
 
 const NOW = Date.parse("2026-10-15T12:00:00.000Z");
 const HOUR = 3_600_000;
@@ -835,8 +836,7 @@ async function goOnLive(level: string) {
   fixtures.push(made.root);
   const folder = join(made.main, ".ana", "d2", "sample");
   mkdirSync(folder, { recursive: true });
-  mkdirSync(join(made.main, "tools", "campaign"), { recursive: true });
-  writeFileSync(join(made.main, "package.json"), '{ "name": "fixture" }\n');
+  lay(made.main, { "tools/campaign": null, "package.json": '{ "name": "fixture" }\n' });
   const log = join(folder, "log.jsonl");
   const terms = join(import.meta.dir, "..", "tools", "campaign", "campaign-terms.ts");
   writeFileSync(
@@ -905,8 +905,7 @@ describe.concurrent("going on with a live run after a pause", () => {
     fixtures.push(made.root);
     const folder = join(made.main, ".ana", "d2", "early");
     mkdirSync(folder, { recursive: true });
-    mkdirSync(join(made.main, "tools", "campaign"), { recursive: true });
-    writeFileSync(join(made.main, "package.json"), '{ "name": "fixture" }\n');
+    lay(made.main, { "tools/campaign": null, "package.json": '{ "name": "fixture" }\n' });
     const log = join(folder, "log.jsonl");
     writeFileSync(log, `${JSON.stringify(event("campaign.opened", { pack: "buffer" }))}\n`);
     for (const [pid, afterMove, code, got] of [

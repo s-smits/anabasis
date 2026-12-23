@@ -1,5 +1,5 @@
 import { lastHost } from "#src/kernel/solves.ts";
-import { campaignLabel } from "#skills/main/logs.ts";
+import { campaignLabel, canonicalPath } from "#skills/main/logs.ts";
 import { printed } from "#skills/main/cli.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import { CALL_KINDS, LOG_FILE, type LogEvent, read, readCompact } from "#src/kernel/log.ts";
@@ -12,7 +12,7 @@ import { hashJsonValue } from "#src/meta/digest.ts";
 import { runSync } from "#src/meta/subprocess.ts";
 import { hasText, plural } from "#src/meta/text.ts";
 import { receipts, stillRunning } from "../runs/receipt.ts";
-import { hostOf, isCampaign, processes, readable, treeAt } from "../runs/registry.ts";
+import { everyRun, hostOf, isCampaign, processes, readable, treeAt } from "../runs/registry.ts";
 import { logAcross } from "../runs/snapshots.ts";
 import { backtrackForDomain, backtrackForLogs } from "./backtrack.ts";
 import { climbText } from "./climb.ts";
@@ -141,11 +141,11 @@ async function derived(logs: readonly string[]) {
 }
 
 function liveOf(logs: readonly string[]): string[] {
-  const [known, running] = [readable(REPO), processes()];
-  return logs.filter((log) => {
-    const run = known.find(({ path }) => path === log);
-    return run !== undefined && stillRunning(run, running);
-  });
+  const running = processes();
+  const live = new Set(
+    everyRun(REPO).flatMap((run) => (stillRunning(run, running) ? [canonicalPath(run.path)] : [])),
+  );
+  return logs.filter((log) => live.has(canonicalPath(log)));
 }
 
 function refuseRunning(logs: readonly string[]): void {
@@ -239,33 +239,34 @@ async function start(): Promise<number> {
   mkdirSync(join(out, "lanes"), { recursive: true });
   const [{ done, line }, here] = [await derived(logs), hostOf(REPO)];
   const rows = logs.map((log) => {
-    const events = read(log);
+    const [name, events] = [nameOf(log, logs), read(log)];
     return {
+      name,
       log,
       events,
       text: overviewText(log, events, REPO),
-      readiness: readinessOf(nameOf(log, logs), log, events),
+      readiness: readinessOf(name, log, events),
     };
   });
-  const trees = rows.flatMap(({ log, events }) => {
+  const trees = rows.flatMap(({ name, log, events }) => {
     const commit = receipts(log).at(-1)?.commit;
     const tree = commit === undefined || lastHost(events) === here ? null : treeAt(REPO, commit);
     return tree === null
       ? []
-      : [`- ${nameOf(log)}: last launch checked out at \`${tree}\` (\`cd ${tree} && bun tools/...\`).`];
+      : [`- ${name}: last launch checked out at \`${tree}\` (\`cd ${tree} && bun tools/...\`).`];
   });
   const evalReport = formatRegressionsFor(rows);
   const regressionsFile = join(out, REGRESSIONS);
   const campaigns = [
     printed(
       ["campaign", "log", "events", "checkout"],
-      rows.map(({ log, events }) => [nameOf(log), `\`${log}\``, String(events.length), `\`${REPO}\``]),
+      rows.map(({ name, log, events }) => [name, `\`${log}\``, String(events.length), `\`${REPO}\``]),
     ),
     "",
-    ...rows.map(({ log, text: t }) =>
+    ...rows.map(({ name, text: t }) =>
       logs.length === 1
         ? (t.trim().split("\n").at(-1) ?? "")
-        : `- ${nameOf(log)}: ${t.trim().split("\n").at(-1) ?? ""}`,
+        : `- ${name}: ${t.trim().split("\n").at(-1) ?? ""}`,
     ),
     "",
     ...(trees.length > 0 ? [...trees, ""] : []),
@@ -277,7 +278,7 @@ async function start(): Promise<number> {
   const text =
     logs.length === 1
       ? rows.map((r) => r.text).join("")
-      : rows.map((r) => `## ${nameOf(r.log)}\n\n${r.text}`).join("\n");
+      : rows.map((r) => `## ${r.name}\n\n${r.text}`).join("\n");
   writeFileSync(join(out, OVERVIEW), text);
   writeFileSync(join(out, INVESTIGATION), `${JSON.stringify({ logs }, null, 2)}\n`);
   if (evalReport !== null) writeFileSync(regressionsFile, `${evalReport}\n`);

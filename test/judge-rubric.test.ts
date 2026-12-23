@@ -34,6 +34,7 @@ import {
 import { append, read } from "../src/kernel/log.ts";
 import { priceKey } from "../src/kernel/meter.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
+import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { judgePair } from "../src/audit/judge.ts";
@@ -147,6 +148,12 @@ describe("the unified rubric", () => {
     // SAFETY: tests invalid draft JSON where `kind` is an unknown string outside the RubricItem union.
     const odd = ["vote"].map((kind) => ({ id: "j", weight: 1, kind }) as RubricItem);
     expect(rubricFaults(unit(odd))).toEqual(["objective.items.j is of kind code or judge"]);
+    const unnamed = parseJsonAs<RubricItem>({ id: null, kind: "judge", criterion: LINE });
+    expect(rubricFaults(unit([unnamed]))).toHaveLength(1);
+    expect(rubricFaults({ quantity: "mass", direction: "lower", items: [judge("j")] })).toEqual([
+      'objective.items requires direction "higher"',
+      'objective.items requires scale "unit"',
+    ]);
   });
 
   it("refuses a reserved id and more judged items than a contract holds", () => {

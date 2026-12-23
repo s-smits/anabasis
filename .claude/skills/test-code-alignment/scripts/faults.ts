@@ -85,7 +85,7 @@ const isForm = (node: ts.Node, { parent } = node): boolean =>
     ? /stringify$/iu.test(parent.expression.getText()) && parent.arguments[0] !== node
     : ts.isPropertyAssignment(parent) &&
       ts.isCallExpression(parent.parent.parent) &&
-      /^Type\.\w+$/u.test(parent.parent.parent.expression.getText());
+      (parent.name.getText() === "flush" || /^Type\.\w+$/u.test(parent.parent.parent.expression.getText()));
 
 function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, string][] {
   const at = (n: ts.Node) => n.getStart(tree);

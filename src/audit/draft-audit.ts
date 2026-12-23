@@ -108,8 +108,6 @@ export function persistedDraftDefects(events: readonly LogEvent[], session?: str
   let sessionAudits = 0;
   let standing: string | null = null;
   let draftDigest: string | null = null;
-  let exam: string | null = null;
-  let summary: string | null = null;
   const earlier = new Set<string>();
   let latest: readonly DraftDefect[] = [];
   for (const { event } of reviews.slice(reset + 1)) {
@@ -122,10 +120,8 @@ export function persistedDraftDefects(events: readonly LogEvent[], session?: str
     // SAFETY: reviewDraft records the findings of every defect verdict.
     latest = data.findings as readonly DraftDefect[];
     draftDigest = asString(data.draftDigest);
-    exam = asString(data.exam);
-    summary = asString(data.summary);
   }
-  return { attempts, sessionAudits, latest, earlier: [...earlier], draftDigest, exam, summary };
+  return { attempts, sessionAudits, latest, earlier: [...earlier], draftDigest };
 }
 
 const BUDGET = { turns: 36, probes: 12, seconds: 720 } as const;
@@ -149,6 +145,7 @@ function systemPromptOf(
     "Trace one consequential fact from source through the accepted work to the decision. Try a plausible mistake and a sound alternative. Where the brief leaves the method open, use a different method for it, not a relabelled copy. Round an accepted answer as a professional would report it. Check required files and the data behind figures. A `solver` answer used only the public files. Where it differs from `original` or was refused, decide from the brief which is right.",
     "Probe mistakes and layouts a competent solver might really hand in, and small changes within tolerance that reverse a decision. Note a planted row that repeats a key in `summary`, unless it can raise a score.",
     "Challenge any grading formula, even in the brief, that rewards worse work.",
+    "The evaluator also scores later tasks from new families. One that fits only these examples is a `coverage-defect`.",
     !judge
       ? canJudge
         ? "This exam has no Judge. If an essential judgement was lost in drafting, show how a misleading answer could earn full credit."
@@ -160,7 +157,7 @@ function systemPromptOf(
     "- `check-defect` — work that one fair reading of the public files allows is refused or makes a check throw.",
     "- `vacuous-pass` — work passes that misses a required file or breaks a stated limit. Wrong or contradicting figures belong in the score. Report one that ties the original as `objective-defect`.",
     `- \`objective-defect\` — worse work passes and ties or beats the original overall (tolerance ${threshold}).`,
-    `- \`coverage-defect\` — an essential part of the operator brief escapes evaluation, or a valid answer loses credit for its method, not its result, where the brief leaves that open. For a checker extension, limit this finding to requirements the new work must meet under the frozen contract. For lost credit, cite the probe whose changed answer passes and scores lower.`,
+    `- \`coverage-defect\` — an essential part of the operator brief escapes evaluation, or a valid answer loses credit for its method, not its result, where the brief leaves that open. For lost credit, cite the probe whose changed answer passes and scores lower.`,
     `Call \`record_draft_review\` with \`sound\` or \`defects\`. Budget: ${String(BUDGET.turns)} turns, ${String(probes)} probes, ${String(BUDGET.seconds / 60)} min.`,
   ].join("\n");
 }

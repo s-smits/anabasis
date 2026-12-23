@@ -1,5 +1,4 @@
 import { type Static, Type } from "typebox";
-import { Check } from "typebox/value";
 import type { AgentTool } from "../agent/session.ts";
 import { openingOf } from "../campaign/opening.ts";
 import { probeWitnessFiles } from "../kernel/acceptance.ts";
@@ -56,13 +55,7 @@ import { pooled } from "../meta/subprocess.ts";
 import { errorMessage } from "../meta/process.ts";
 import { hashJsonValue } from "../meta/digest.ts";
 import { text, tool } from "../tools/answer.ts";
-import {
-  CHECKER_EXTENSION,
-  normalizeWitness,
-  TEXT_FILES,
-  type Witness,
-  witnessFingerprints,
-} from "./draft.ts";
+import { normalizeWitness, TEXT_FILES, type Witness, witnessFingerprints } from "./draft.ts";
 import { type CheckRow, firstMessage, type SolveBudget, systemPrompt, wakeMessage } from "./prompt.ts";
 import { measured, reviewsOf, taskHistory } from "./record.ts";
 import { type ExaminerRuntime, fromHome, syncExamHome } from "./shell.ts";
@@ -92,11 +85,6 @@ interface Terms {
   readonly checks: readonly CheckRow[];
   readonly tasks: readonly Task[];
   readonly wanted: number;
-  readonly admitChecker?: (
-    source: string | Static<typeof CHECKER_EXTENSION>,
-    signal: AbortSignal,
-    home?: string,
-  ) => Promise<string>;
   readonly pack: (task: Task) => TaskPackage;
   readonly budget: SolveBudget | null;
   readonly verify: Verifier | null;
@@ -112,10 +100,7 @@ interface Desk {
   proposed: number;
   issued: number;
   readonly seen: Map<string, "now" | "earlier">;
-  readonly pending: Map<
-    string,
-    { readonly id: string; readonly checker?: string; readonly witness?: Witness }
-  >;
+  readonly pending: Map<string, { readonly id: string; readonly witness?: Witness }>;
   readonly tried: Map<string, TriedTask>;
   readonly planted: Set<string>;
   held: string[];
@@ -151,18 +136,14 @@ function carries(value: JsonValue, planted: ReadonlySet<string>): boolean {
   return inner.some((each) => carries(each, planted));
 }
 
-const instanceOf = (taskId: string, given: Static<typeof INSTANCE>, checker?: string): Task => ({
+const instanceOf = (taskId: string, given: Static<typeof INSTANCE>): Task => ({
   taskId,
-  ...keyIfDefined("checker", checker),
   family: given.family,
   // SAFETY: update_taskset arguments are JSON values parsed by the provider runtime.
   publicInput: given.public_input as JsonValue,
   // SAFETY: update_taskset hidden field is a JSON value parsed by the provider runtime.
   hidden: decodedJsonText((given.hidden ?? null) as JsonValue),
 });
-
-const trialKey = (task: Omit<Task, "taskId">, content = contentOf(task)) =>
-  task.checker === undefined ? content : hashJsonValue([content, task.checker]);
 
 function measureOf(contract: Contract, verdict: VerifyResult): JsonObject {
   const declared = contract.objective;
@@ -327,15 +308,9 @@ function commitEvaluatedBatch(desk: Desk, evaluated: readonly EvaluatedDraft[]):
     desk.pending.delete(raw.content);
     const {
       version,
-      instance: { taskId, family, publicInput, hidden, checker },
+      instance: { taskId, family, publicInput, hidden },
     } = raw;
-    append(log, "task.proposed", {
-      version,
-      taskId,
-      session,
-      ...keyIfDefined("checker", checker),
-      task: { taskId, family, publicInput, hidden },
-    });
+    append(log, "task.proposed", { version, taskId, session, task: { taskId, family, publicInput, hidden } });
     if (reason !== null) {
       append(log, TASK_ADMISSION, { version, gate: 1, outcome: "refused", reason });
       append(log, "task.state", { version, state: "refused", session });
@@ -345,7 +320,7 @@ function commitEvaluatedBatch(desk: Desk, evaluated: readonly EvaluatedDraft[]):
     let suffix = "";
     if (raw.verified !== undefined) {
       const { verdict, witness, notes } = raw.verified;
-      recordBestWitness(desk, trialKey(raw.instance, raw.content), raw.instance, verdict, witness);
+      recordBestWitness(desk, raw.content, raw.instance, verdict, witness);
       append(log, "task.feasible", {
         version,
         session,
@@ -364,7 +339,6 @@ const spent = (desk: Desk): boolean => desk.proposed >= desk.request.limits.puts
 function prepareInline(
   desk: Desk,
   given: Exclude<Static<typeof GIVEN>, { readonly reference: string }>,
-  checker?: string,
 ): string | { readonly base: Omit<Task, "taskId">; readonly content: string; readonly witness?: Witness } {
   let witness: Witness | undefined;
   if (given.answer !== undefined || given.files !== undefined) {
@@ -372,16 +346,11 @@ function prepareInline(
     if (!prepared.ok) return prepared.reason;
     witness = prepared.witness;
   }
-  const base = instanceOf("", given, checker);
+  const base = instanceOf("", given);
   return { base, content: contentOf(base), ...keyIfDefined("witness", witness) };
 }
 
-function resolvedEntry(
-  desk: Desk,
-  given: Static<typeof GIVEN>,
-  releasedInputs: ReadonlySet<string>,
-  checker?: string,
-) {
+function resolvedEntry(desk: Desk, given: Static<typeof GIVEN>, releasedInputs: ReadonlySet<string>) {
   let base: Omit<Task, "taskId">;
   let content: string;
   let witness: Witness | undefined;
@@ -389,10 +358,9 @@ function resolvedEntry(
     const checked = desk.tried.get(given.reference)?.instance;
     if (checked === undefined)
       return `Unknown instance reference ${given.reference}. Known references: ${desk.tried.size === 0 ? "none" : [...desk.tried.keys()].join(", ")}.`;
-    if (checker !== undefined && checked.checker !== checker) return "The reference uses another checker.";
     [base, content] = [checked, contentOf(checked)];
   } else {
-    const checked = prepareInline(desk, given, checker);
+    const checked = prepareInline(desk, given);
     if (isString(checked)) return checked;
     ({ base, content, witness } = checked);
   }
@@ -407,18 +375,14 @@ function resolvedEntry(
 function takeProposed(
   desk: Desk,
   given: Static<typeof GIVEN>,
-  ctx: {
-    readonly stop: AbortSignal;
-    readonly releasedInputs: ReadonlySet<string>;
-    readonly checker?: string | undefined;
-  },
+  ctx: { readonly stop: AbortSignal; readonly releasedInputs: ReadonlySet<string> },
 ): string | { readonly instance: Task; readonly witness?: Witness } {
-  const ready = resolvedEntry(desk, given, ctx.releasedInputs, ctx.checker);
+  const ready = resolvedEntry(desk, given, ctx.releasedInputs);
   if (isString(ready)) return ready;
   const { base, content, witness, pending } = ready;
-  const resolvedWitness = witness ?? (pending?.checker === base.checker ? pending?.witness : undefined);
-  const activeWitness = resolvedWitness ?? desk.tried.get(trialKey(base, content))?.best;
-  if ((desk.request.requireWitness === true || base.checker !== undefined) && activeWitness === undefined)
+  const resolvedWitness = witness ?? pending?.witness;
+  const activeWitness = resolvedWitness ?? desk.tried.get(content)?.best;
+  if (desk.request.requireWitness === true && activeWitness === undefined)
     return "Run a passing try_answer on this task before calling update_taskset. You can also include an inline witness (answer/files) on the entry.";
   if (pending === undefined && spent(desk))
     return "An instance was not taken: this session can propose no further task.";
@@ -426,11 +390,7 @@ function takeProposed(
   desk.seen.set(content, "now");
   if (!pending) [desk.proposed, desk.issued] = [desk.proposed + 1, desk.issued + 1];
   const taskId = pending?.id ?? `${desk.request.id}-${String(desk.issued).padStart(3, "0")}`;
-  desk.pending.set(content, {
-    id: taskId,
-    ...keyIfDefined("checker", base.checker),
-    ...keyIfDefined("witness", resolvedWitness),
-  });
+  desk.pending.set(content, { id: taskId, ...keyIfDefined("witness", resolvedWitness) });
   return { instance: { ...base, taskId }, ...keyIfDefined("witness", activeWitness) };
 }
 
@@ -483,59 +443,20 @@ function chooseTasks({ log, tasks }: Terms, remove: readonly string[], practice:
   return { removed, released, releasedFamilies, releasedInputs };
 }
 
-function validateExtensionAdds(
-  desk: Desk,
-  add: readonly Static<typeof GIVEN>[],
-  releasedFamilies: ReadonlySet<string>,
-  releasedInputs: ReadonlySet<string>,
-): void {
-  const batchSeen = new Set<string>();
-  const invalid = add.flatMap((given) => {
-    if ("reference" in given)
-      return ["New checker extensions require inline tasks with inline witnesses, not references."];
-    const checked = resolvedEntry(desk, given, releasedInputs);
-    if (isString(checked)) return [checked];
-    const { base, content, witness, pending } = checked;
-    const hasPrior =
-      (pending?.checker !== undefined && pending.witness !== undefined) ||
-      [...desk.tried.values()].some(
-        (e) => e.instance.checker !== undefined && contentOf(e.instance) === content && e.best !== undefined,
-      );
-    if (witness === undefined && !hasPrior)
-      return ["New checker extensions require an inline witness (answer/files) on every added task."];
-    const famFault = releasedFamilyFault(base.family, releasedFamilies);
-    if (famFault !== null) return [famFault];
-    if (batchSeen.has(content)) return ["An instance proposed before was not taken again."];
-    batchSeen.add(content);
-    return [];
-  });
-  if (invalid.length > 0) throw new Error(invalid.join("\n"));
-}
-
 function updateTaskset(desk: Desk): AgentTool {
-  const extensions = desk.request.admitChecker !== undefined;
-  const selector = Type.Union([Type.String({ minLength: 1 }), CHECKER_EXTENSION]);
-  const hint = extensions
-    ? " Optional checker selects an admitted digest for the batch or supplies a Python evaluator with audit-only examples and controls. The frozen rules and tools apply. New code needs acceptance, a plain solve of each example and an audit. Examples whose files you change are solved again until one leaves room."
-    : "";
   const ids = Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1, uniqueItems: true }));
   return tool(
     fromHome(desk.home, {
       name: "update_taskset",
-      description: `Edit the exam. add takes tasks with inline witnesses or try_answer references. remove discards task IDs privately. practice takes task IDs and shares their families' public inputs except those in remove. The whole family leaves evaluation. If additions fail, accepted ones stand and existing tasks stay unchanged. See metrics.json for IDs and reference outcomes. Tasks are added without a solve.${hint}`,
+      description: `Edit the exam. add takes tasks with inline witnesses or try_answer references. remove discards task IDs privately. practice takes task IDs and shares their families' public inputs except those in remove. The whole family leaves evaluation. If additions fail, accepted ones stand and existing tasks stay unchanged. See metrics.json for IDs and reference outcomes. Tasks are added without a solve.`,
       parameters: Type.Object(
-        {
-          add: Type.Optional(Type.Array(GIVEN, { minItems: 1 })),
-          remove: ids,
-          practice: ids,
-          ...(extensions ? { checker: Type.Optional(selector) } : {}),
-        },
+        { add: Type.Optional(Type.Array(GIVEN, { minItems: 1 })), remove: ids, practice: ids },
         { minProperties: 1, additionalProperties: false },
       ),
-      execute: async ({ add = [], remove = [], practice = [], checker }, _api, context) => {
+      execute: async ({ add = [], remove = [], practice = [] }, _api, context) => {
         const signal = combinedSignal(desk.stop, context.abortSignal);
         signal.throwIfAborted();
-        const { log, id: session, admitChecker } = desk.request;
+        const { log, id: session } = desk.request;
         const { removed, released, releasedFamilies, releasedInputs } = chooseTasks(
           desk.request,
           remove,
@@ -545,19 +466,10 @@ function updateTaskset(desk: Desk): AgentTool {
           throw new Error(
             "This session can propose no further task. Release or remove tasks, or call `finish`.",
           );
-        let selected: string | undefined;
-        if (checker !== undefined) {
-          if (!admitChecker || add.length === 0 || !Check(selector, checker))
-            throw new Error("Supply a checker only with new tasks on an enabled exam.");
-          if (!isString(checker)) validateExtensionAdds(desk, add, releasedFamilies, releasedInputs);
-          selected = await desk.within(() => admitChecker(checker, signal, desk.home));
-        }
         let evaluated: EvaluatedDraft[] = [];
         if (add.length > 0) {
           const priorPending = new Set(desk.pending.keys());
-          const instances = add.map((given) =>
-            takeProposed(desk, given, { stop: signal, releasedInputs, checker: selected }),
-          );
+          const instances = add.map((given) => takeProposed(desk, given, { stop: signal, releasedInputs }));
           try {
             evaluated = await desk.within(() =>
               pooled(instances, 4, async (entry): Promise<EvaluatedDraft> =>
@@ -580,7 +492,6 @@ function updateTaskset(desk: Desk): AgentTool {
         }
         const before = desk.held.length;
         const lines = commitEvaluatedBatch(desk, evaluated);
-        if (selected !== undefined) lines.unshift(`Checker: ${selected}`);
         const complete = desk.held.length === before + add.length;
         if (!complete && removed.length + released.length > 0)
           lines.push("Existing tasks unchanged because some additions failed.");
@@ -628,16 +539,6 @@ function tryTool(desk: Desk): AgentTool {
         "Run the checks on a candidate instance with your answer, returning check verdicts and an instance reference for update_taskset (you may call try_answer multiple times in one turn). A try enters no task in the exam; passing answers are kept for the Referee.",
       parameters: Type.Object({
         ...SPELLED,
-        ...(desk.request.admitChecker === undefined
-          ? {}
-          : {
-              checker: Type.Optional(
-                Type.String({
-                  minLength: 1,
-                  description: "Already-admitted checker digest (submit new evaluators via update_taskset).",
-                }),
-              ),
-            }),
         answer: Type.Optional(
           Type.Unknown({
             description: "Answer JSON (required only when the domain declares answer_format).",
@@ -646,15 +547,13 @@ function tryTool(desk: Desk): AgentTool {
         files: TEXT_FILES,
       }),
       execute: async (args, _api, context) => {
-        const { verify, contract, log, admitChecker, tasks } = desk.request;
+        const { verify, contract, log, tasks } = desk.request;
         if (!verify) throw new Error("No verifier for this exam.");
-        if (args.checker !== undefined && (!admitChecker || !isString(args.checker)))
-          throw new Error("Select an admitted checker.");
-        const candidate = instanceOf("try", args, args.checker);
+        const candidate = instanceOf("try", args);
         const prepared = normalizeWitness(contract, args.answer, args.files);
         const events = readExaminerEvents(log, CALL_KINDS);
-        const content = trialKey(candidate);
-        const matches = (task: Task) => trialKey(task) === content;
+        const content = contentOf(candidate);
+        const matches = (task: Task) => contentOf(task) === content;
         const instance = writtenTasks(events).find(matches) ?? tasks.find(matches) ?? candidate;
         const admission = () => {
           const refused = refusalOf(

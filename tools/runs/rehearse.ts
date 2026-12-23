@@ -12,18 +12,11 @@ import type { Control } from "#src/kernel/acceptance.ts";
 import { isWorkspaceContract } from "#src/kernel/contract.ts";
 import { ANSWER_FILE, DELIVERABLES, readAnswerFiles } from "#src/kernel/answer-files.ts";
 import { calibrationsOf, examinerSessions, proposalsOf, verdictsOf } from "#src/kernel/solves.ts";
-import { eventsOf, LOG_FILE, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { LOG_FILE, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { Task } from "#src/kernel/verify.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import {
-  asRecord,
-  isFunction,
-  isString,
-  type JsonObject,
-  keyIfDefined,
-  textOf,
-} from "#src/meta/json-shape.ts";
+import { asRecord, isFunction, isString, type JsonObject, textOf } from "#src/meta/json-shape.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue } from "#src/meta/digest.ts";
@@ -289,14 +282,7 @@ function draftedSource(name: string) {
   const sourceLog = isString(seed?.from) ? join(seed.from, LOG_FILE) : null;
   const source = sourceLog === null ? [] : read(sourceLog);
   const logEvents = readCompact(log, TRACE_KINDS);
-  const admitted = new Set(
-    eventsOf(logEvents, "checker.admitted").flatMap(({ event: { data } }) =>
-      isString(data.digest) ? [data.digest] : [],
-    ),
-  );
-  const proposals = proposalsOf(source).filter(
-    ({ task }) => task?.checker === undefined || admitted.has(task.checker),
-  );
+  const proposals = proposalsOf(source);
   const asked = new Map(
     proposals.flatMap(({ task }) => (task === null ? [] : [[task.taskId, contentOf(task)]])),
   );
@@ -314,11 +300,13 @@ function draftedSource(name: string) {
   return {
     graded: [...controls, ...passes],
     later: proposals.flatMap(({ version, task, session }) =>
-      task !== null && session !== null && !held.has(version) ? [task] : [],
+      task !== null && task.checker === undefined && session !== null && !held.has(version) ? [task] : [],
     ),
     answered: [
       ...opening,
-      ...proposals.flatMap(({ task }) => (task !== null && passed.has(contentOf(task)) ? [task] : [])),
+      ...proposals.flatMap(({ task }) =>
+        task !== null && task.checker === undefined && passed.has(contentOf(task)) ? [task] : [],
+      ),
     ],
   };
 }
@@ -349,7 +337,6 @@ function scriptedExaminer(
       task,
       instance: { family: task.family, public_input: task.publicInput, hidden: task.hidden ?? null },
     }));
-    const groups = Map.groupBy(pairs, ({ task }) => task.checker);
     return [
       ...pairs.flatMap(({ task, instance }): (readonly [string, JsonObject])[] => {
         const source = asRecord(asRecord(task.publicInput)?.[COPY])?.of;
@@ -363,23 +350,14 @@ function scriptedExaminer(
           [
             "try_answer",
             workspace
-              ? { ...instance, ...keyIfDefined("checker", task.checker), files }
-              : {
-                  ...instance,
-                  ...keyIfDefined("checker", task.checker),
-                  answer: answer.answer,
-                  ...(files.length === 0 ? {} : { files }),
-                },
+              ? { ...instance, files }
+              : { ...instance, answer: answer.answer, ...(files.length === 0 ? {} : { files }) },
           ],
         ];
       }),
-      ...[...groups.entries()].map(
-        ([checker, list]) =>
-          [
-            "update_taskset",
-            { add: list.map(({ instance }) => instance), ...keyIfDefined("checker", checker) },
-          ] as const,
-      ),
+      ...(pairs.length === 0
+        ? []
+        : [["update_taskset", { add: pairs.map(({ instance }) => instance) }] as const]),
       [
         "finish",
         { note: pairs.length === 0 ? "The source holds no further task." : "The source's next tasks." },

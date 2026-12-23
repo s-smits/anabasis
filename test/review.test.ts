@@ -1857,15 +1857,7 @@ describe("adversarial draft audit", () => {
         draftEv("defects", "old"),
         { at: "", kind: "exam.drafted", data: { session: "d-1" } },
       ]),
-    ).toEqual({
-      attempts: 1,
-      sessionAudits: 0,
-      latest: [],
-      earlier: [],
-      draftDigest: null,
-      exam: null,
-      summary: null,
-    });
+    ).toEqual({ attempts: 1, sessionAudits: 0, latest: [], earlier: [], draftDigest: null });
     expect(
       persistedDraftDefects([
         draftEv("defects", "kept", { summary: "pass-1 defects" }),

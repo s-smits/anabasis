@@ -19,6 +19,7 @@ import {
   parseJsonAs,
 } from "../meta/json-runtime.ts";
 import {
+  asArray,
   asRecord,
   isBoolean,
   isNumber,
@@ -294,22 +295,11 @@ export function checkEvaluationRequest(
   request: EvaluationRequest,
 ): EvaluationRequest {
   const { execution } = check;
-  const hidden =
-    execution.hidden === "whole"
-      ? request.hidden
-      : execution.hidden === "none" || !Array.isArray(request.hidden)
-        ? []
-        : request.hidden.filter((row: unknown) => isRecord(row) && row.checkId === check.id);
-  if (
-    execution.hidden === "required" &&
-    (!Array.isArray(hidden) ||
-      hidden.length !== 1 ||
-      !isRecord(hidden[0]) ||
-      !Object.hasOwn(hidden[0], "expectation"))
-  ) {
+  const { filePaths, hidden } = execution;
+  const own = asArray(request.hidden).filter((row) => isRecord(row) && row.checkId === check.id);
+  const operands = own.filter((row) => isRecord(row) && Object.hasOwn(row, "expectation"));
+  if (hidden === "required" && (own.length !== 1 || operands.length !== 1))
     throw new Error(`check-hidden-operand-missing: ${check.id}`);
-  }
-  const { filePaths } = execution;
   return {
     ...keyIfDefined(
       "files",
@@ -323,7 +313,7 @@ export function checkEvaluationRequest(
       family: request.publicTask.family,
       publicInput: projectJsonPaths(request.publicTask.publicInput, execution.publicInputPaths),
     },
-    hidden,
+    hidden: hidden === "whole" ? request.hidden : hidden === "none" ? [] : own,
   };
 }
 
@@ -405,17 +395,11 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
   const brief = parseBrief(briefEntry[1].toString("utf8"));
   const checksDigest = hashJsonValue(Object.fromEntries(program.map(([f, bytes]) => [f, sha256(bytes)])));
   const scored = codeObjective(brief.objective);
-  const objectiveTools = brief.objectiveTools ?? [];
+  const requiredToolIds = brief.objectiveTools ?? [];
   const objective: BriefTruthCheck | null =
-    scored === undefined
-      ? null
-      : objectiveTools.length === 0
-        ? OBJECTIVE
-        : { ...OBJECTIVE, execution: { ...OBJECTIVE.execution, requiredToolIds: objectiveTools } };
+    scored === undefined ? null : { ...OBJECTIVE, execution: { ...OBJECTIVE.execution, requiredToolIds } };
   const engines = pinnedEngines(tree, brief);
   const toolsDigest = toolsDigestOf(tree.tools, engines);
-  if (verifierToolsDigest(tree) !== toolsDigest)
-    throw new Error("verifier tools changed while opening verifier");
   const sandbox: VerifySandbox = {
     tree,
     brief,

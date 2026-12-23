@@ -27,3 +27,10 @@ src/kernel/check-child.ts	requestOf.load	spawn-boundary	runs in the sandbox of a
 src/kernel/check-child.ts	runTarget	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
 src/kernel/check-child.ts	runTarget.execute	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
 src/kernel/check-child.ts	invoke	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+tools/runs/keep.ts	keepGoing.checkStart	live-only	stands between the keeper and a running campaign; test/runs-keep.test.ts gives keeperOf its own hands for it
+tools/runs/keep.ts	keepGoing.stop	live-only	stands between the keeper and a running campaign; test/runs-keep.test.ts gives keeperOf its own hands for it
+tools/runs/keep.ts	keepGoing.start	live-only	stands between the keeper and a running campaign; test/runs-keep.test.ts gives keeperOf its own hands for it
+tools/wri/wri.ts	main.index	live-only	reads every campaign log of the machine; test/wri-readers.test.ts reads investigationIndex on logs of its own
+tools/campaign/round.ts	solved.solve	live-only	a paid solve of a comparison; test/campaign.test.ts gives runCheckpoint a scripted one
+tools/campaign/round.ts	runCheckpoint.pair	live-only	a paid judge's vote in a comparison; test/campaign.test.ts calls the campaign's own pair
+src/kernel/check-child.ts	runTarget.execute.run	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it

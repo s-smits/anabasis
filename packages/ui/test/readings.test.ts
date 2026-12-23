@@ -794,9 +794,22 @@ describe("where each task and harness stands", () => {
         },
       })}\n`,
     );
+    const told = {
+      "referee.practice": "Practice audit · To builder",
+      "campaign.waited": "Waited 1 s for a reset",
+      "harness.reverted": "Reverted reference to e1f2a3b4c5d6",
+      "harness.imported": "Imported e1f2a3b4c5d6",
+    };
+    const said = {
+      at: "2026-12-19T22:00:01.000Z",
+      data: { to: "builder", ms: 1000, for: "a reset", harness: digest },
+    };
+    for (const kind of Object.keys(told))
+      appendFileSync(join(dir, "log.jsonl"), `${capturedJsonStringify({ ...said, kind })}\n`);
     const key = `${root.split("/").at(-1) ?? ""}/${fixture.name}`;
     const timeline = await ask("log", { key }, "default", root);
     expect(timeline.status).toBe(200);
+    expect(timeline.answer.rows.slice(-4).map(({ what }) => what)).toEqual(Object.values(told));
     const row = timeline.answer.rows.find(({ what }) => what === "Task checker admitted");
     expect(row).toBeDefined();
     expect(timeline.text.includes(secretSource)).toBe(false);

@@ -334,7 +334,23 @@ describe.concurrent("Claude SDK 0.3.332 launch surface", () => {
 
 describe.concurrent("Claude turn protocol and provider error mapping", () => {
   it("handles parallel tool calls, continuation, compaction diagnostics, and ignores synthetic turns", async () => {
-    const box = sandbox({}, "claude", PARALLEL);
+    const asks = (id: string) => (text: string) =>
+      `${JSON.stringify({
+        type: "control_request",
+        request_id: id,
+        request: {
+          subtype: "mcp_message",
+          server_name: "custom-tools",
+          message: {
+            jsonrpc: "2.0",
+            id,
+            method: "tools/call",
+            params: { name: "read", arguments: {}, _meta: { "claudecode/toolUseId": id } },
+          },
+        },
+      })}\n${text}`;
+    const [before, after] = ["toolu_01NGPi3nrvstMqcxUMzqUBzc", "toolu_01JCvqboLqcpnctFBRKBBszp"];
+    const box = sandbox({}, "claude", PARALLEL, asks(before));
     try {
       const first = await box.turn([OPENING], { reasoning: "high" });
       expect([first.stopReason, first.responseModel]).toEqual(["toolUse", "claude-haiku-4-5-20251001"]);
@@ -346,10 +362,20 @@ describe.concurrent("Claude turn protocol and provider error mapping", () => {
       ]);
       const second = await box.turn([OPENING, first, ...answered(first)]);
       expect(second.stopReason).toBe("stop");
-      box.replay(TEXT);
+      box.replay(TEXT, asks(after));
       const done: Message = { role: "user", content: "Done", timestamp: 0 };
       expect((await box.turn([OPENING, first, ...answered(first), second, done])).stopReason).toBe("stop");
       expect(box.launches()).toBe(1);
+      const replies = () => box.launched().stdin.filter((line) => line.type === "control_response");
+      while (replies().length < 2) await Bun.sleep(5);
+      expect(replies()).toMatchObject(
+        [before, after].map((id) => ({
+          response: {
+            request_id: id,
+            response: { mcp_response: { id, result: { content: [{ type: "text", text: "contents" }] } } },
+          },
+        })),
+      );
       expect(
         box
           .launched()

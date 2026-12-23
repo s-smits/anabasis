@@ -60,6 +60,9 @@ function neonOf(antigravity: AntigravityOptions) {
   return { models: () => models, model, raw: models };
 }
 
+const DOT =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
 const MCP_HELPER = `import { readFileSync } from "node:fs";
 import { join } from "node:path";
 const mcpCfg = JSON.parse(readFileSync(join(process.cwd(), ".agents", "mcp_config.json"), "utf8"));
@@ -182,6 +185,12 @@ const validCall = await (
     bridge.headers.Authorization,
   )
 ).json();
+const imageCall = await (
+  await mcpPost(
+    { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "read", arguments: { path: "dot.png" } } },
+    bridge.headers.Authorization,
+  )
+).json();
 
 const lines: string[] = [];
 const reader = Bun.stdin.stream().getReader();
@@ -294,6 +303,7 @@ writeFileSync(
     listed: listed.result?.tools?.map((t: { name: string }) => t.name) ?? [],
     invalidError: invalidCall.result?.isError ?? false,
     validResult: validCall.result ?? null,
+    image: imageCall.result ?? null,
     prompts: lines,
   }),
 );
@@ -329,11 +339,14 @@ writeFileSync(
           name: "submit",
           description: "Submit answer",
           parameters: Type.Object({ answer: Type.String() }),
-          execute: async (input) => {
+          execute: async (input, api) => {
             submitted = asString(asRecord(input)?.answer) ?? "";
+            api.output("accepted:");
+            api.output(new TextEncoder().encode(submitted));
+            api.diagnostic({ severity: "info", message: "kept" });
             return {
               output: [
-                { type: "text", text: `accepted:${submitted}` },
+                { type: "text", text: api.retainedOutput().text },
                 { type: "image", data: "AA==", mimeType: "image/png" },
               ],
             };
@@ -393,7 +406,7 @@ writeFileSync(
     expect(captured?.invalidError).toBe(true);
     const validResult = asRecord(captured?.validResult);
     expect(validResult?.isError).toBe(false);
-    expect(Array.isArray(validResult?.content) ? validResult.content : []).toHaveLength(2);
+    expect(validResult?.content).toMatchObject([{ text: "accepted:42" }, { type: "image" }]);
     expect(captured?.prompts).toEqual(["First prompt", "Second prompt"]);
 
     expect(toolEvents.filter((event) => event === "end:submit")).toHaveLength(2);
@@ -401,11 +414,16 @@ writeFileSync(
     expect(toolEvents).toContain("end:run_command");
     const trace = traceOf(read(logPath), "solve", "seat-1");
     expect(trace.turns).toHaveLength(2);
-    expect(trace.calls.map((entry) => entry.tool)).toEqual(["submit", "submit", "run_command"]);
+    expect(trace.calls.map(({ tool }) => tool).filter((tool) => tool !== "read")).toEqual([
+      "submit",
+      "submit",
+      "run_command",
+    ]);
 
     expect(existsSync(join(workDir, ".agents", "agents"))).toBe(false);
     expect(readFileSync(join(workDir, ".agents", "mcp_config.json"), "utf8")).toBe(existingMcp);
 
+    writeFileSync(join(workDir, "dot.png"), Buffer.from(DOT, "base64"));
     await runAgent({
       ...neonOf({ executable: fakeAgy, webSearch: false }),
       id: "seat-no-web",
@@ -428,6 +446,7 @@ writeFileSync(
     });
     const audit = asRecord(JSON.parse(readFileSync(recordPath, "utf8")));
     expect(audit?.listed).toEqual(["read", "bash", "write", "submit"]);
+    expect(asRecord(audit?.image)?.content).toMatchObject([{ type: "image", data: DOT }, { type: "text" }]);
     const noWebArgs = audit?.args;
     const noWebList = Array.isArray(noWebArgs) ? noWebArgs.filter(isString) : [];
     const noWebSettings = asRecord(JSON.parse(noWebList[noWebList.indexOf("--settings") + 1] ?? "{}"));

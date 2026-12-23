@@ -516,6 +516,10 @@ describe("WRI agent self-debrief", () => {
       ),
     ).toEqual([1, 1, 0]);
     expect(step("climb", "--log", log)).toMatchObject({ code: 0, said: containing("walk") });
+    expect(step("check", "--log", log).said).toContain("walk");
+    expect(step("regressions", "--log", log).said).toContain("walk");
+    expect(step("grade", "--log", log).code).not.toBe(0);
+    expect(step("findings", "--root", root).said).toContain("investigations with a vetting: 0");
     const steps = checkedStepsOf(["walk"]);
     const last = steps.find((words) => words.includes("--totals")) ?? [];
     const done = steps.filter((words) => words !== last);

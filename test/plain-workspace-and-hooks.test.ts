@@ -1373,6 +1373,12 @@ CHECKS = {"check-paths": check_paths}
     const nudged = await pause(BACKGROUND_CONTEXT);
     expect(calls).toBe(1);
     expect(nudged?.output?.[0]).toMatchObject({ type: "text" });
+    const stop = new AbortController();
+    const stopped = BEFORE_SUBMIT.gate(async () => {
+      stop.abort();
+      return "fix report";
+    })({ ...BACKGROUND_CONTEXT, abortSignal: stop.signal });
+    await expect(stopped).rejects.toThrow("cancelled");
     const fakeEnv = (
       mode: "timeout" | "throw" | "fail" | "pass",
       said = "",

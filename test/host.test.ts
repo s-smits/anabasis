@@ -232,7 +232,7 @@ describe("load and reserve admission", () => {
     const held = gate(log, host);
     await expect(flying(log, () => held.solve(TASK, HARNESS, kill.signal))).rejects.toBe(reason);
     expect(host.slept).toHaveLength(3);
-    expect(held.calls).toEqual([]);
+    expect([held.calls, affords(log, 1)]).toEqual([[], true]);
     await held.solve(TASK, HARNESS, new AbortController().signal);
     expect(held.calls).toEqual([TASK.taskId]);
     expect(host.slept).toHaveLength(3);

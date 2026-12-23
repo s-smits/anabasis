@@ -26,7 +26,7 @@ describe("the JSON shape this repository names and the one pi names", () => {
       "number",
       "boolean",
       "function",
-      "bigint or symbol",
+      "bigint",
     ]);
   });
 

@@ -106,13 +106,12 @@ function segmentFetches(raw: string): boolean {
   const cmd = basename(head);
   if (cmd === "uvx" || (cmd === "uv" && sub === "tool" && rest[0] === "run")) return true;
   if (cmd !== "uv" || sub !== "run") return false;
-  for (let i = 0; i < rest.length; i += 1) {
-    const tok = rest[i] ?? "";
+  for (let i = 0; ; i += 1) {
+    const tok = rest[i] ?? "--";
     if (tok === "--with" || tok.startsWith("--with=") || tok === "-w") return true;
     if (tok === "--" || !tok.startsWith("-")) return false;
     if (UV_RUN_VALUE_OPT_RE.test(tok)) i += 1;
   }
-  return false;
 }
 
 const hasUnvendoredFetch = (text: string): boolean =>

@@ -241,9 +241,8 @@ export function pinnedEngines({ checks, tools }: VerifierTree, brief = readBrief
 }
 
 function toolsDigestOf(tools: string, engines: readonly Engine[]): string {
-  const hasTools = tools !== "" && existsSync(tools);
-  const tree = hasTools ? treeContent(tools) : [];
-  return (hasTools && existsSync(join(tools, HOST_TOOLS_FILE))) || engines.some(({ external }) => external)
+  const tree = existsSync(tools) ? treeContent(tools) : [];
+  return existsSync(join(tools, HOST_TOOLS_FILE)) || engines.some(({ external }) => external)
     ? hashJsonValue([tree, engines.map(({ name, sha256: digest }) => [name, digest])])
     : hashJsonValue(tree);
 }

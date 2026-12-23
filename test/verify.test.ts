@@ -12,6 +12,7 @@ import {
   spelled,
   type Task,
   validScores,
+  verifierToolsDigest,
   type VerifyResult,
 } from "../src/kernel/verify.ts";
 import {
@@ -651,6 +652,18 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
     const local = pinnedEngines({ checks: join(root, "checks"), tools }).find((e) => e.name === "double");
     expect(ext?.external).toBe(true);
     expect(local?.external).toBe(false);
+    const noTools = join(root, "no-tools");
+    mkdirSync(noTools);
+    writeFileSync(join(noTools, "brief.json"), JSON.stringify({ ...BRIEF, truthChecks: [] }));
+    const digest = (dir: string, program = join(root, "checks")) =>
+      verifierToolsDigest({ checks: program, tools: dir });
+    const linked = digest(linkTools);
+    const asksChange = [linkTools, tools, join(root, "absent")].map(
+      (dir) => digest(dir) !== digest(dir, noTools),
+    );
+    expect(asksChange).toEqual([true, false, false]);
+    writeFileSync(d2, "#!/bin/sh\nexit 1\n");
+    expect(digest(linkTools)).not.toBe(linked);
   });
 
   it("computes host-verified weighted rubric scores on [0, 1] and faults missing or out-of-range item scores", async () => {

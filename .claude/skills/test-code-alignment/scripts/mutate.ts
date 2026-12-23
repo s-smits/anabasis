@@ -16,7 +16,7 @@ import { gitMaybe } from "#src/meta/git.ts";
 import { hold, release } from "#src/meta/subprocess.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { isString, keyIfDefined, keysIf } from "#src/meta/json-shape.ts";
-import { availableParallelism, tmpdir } from "#src/meta/os.ts";
+import { availableParallelism, cpus, tmpdir } from "#src/meta/os.ts";
 import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { boxOnly, inBox } from "./box.ts";
@@ -262,6 +262,16 @@ async function runMutantOnClone(req: {
   }
 }
 
+async function isHalfIdle(): Promise<boolean> {
+  const lead = () =>
+    cpus()
+      .flatMap(({ times: { idle, ...busy } }) => [idle, ...Object.values(busy).map((spent) => -spent)])
+      .reduce((sum, each) => sum + each, 0);
+  const before = lead();
+  await Bun.sleep(1000);
+  return lead() > before;
+}
+
 async function runLocalBatch(req: {
   readonly root: string;
   readonly ctx: LocalContext;
@@ -282,13 +292,15 @@ async function runLocalBatch(req: {
   const completed = new Set<string>();
   let [cursor, timedOut] = [0, false];
   const settled = await Promise.allSettled(
-    ctx.clones.map(async (clone) => {
+    ctx.clones.map(async (clone, nth) => {
+      const waits = nth >= ctx.clones.length / 2;
       for (;;) {
         if (stopped(settings)) {
           timedOut = true;
           return;
         }
         if (settings.stream === true && completed.size > 0 && Date.now() - began >= TURN_MS) return;
+        if (waits && cursor < batch.length && !(await isHalfIdle())) continue;
         const item = batch[cursor];
         cursor += 1;
         if (item === undefined) return;

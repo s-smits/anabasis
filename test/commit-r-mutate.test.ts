@@ -1556,7 +1556,7 @@ esac
       ),
     );
     const batchesAsked = readFileSync(join(fakeHome, "asked.txt"), "utf8").match(/'--local' '\d+'/gu);
-    expect(batchesAsked?.join(",")).toBe("'--local' '2','--local' '2','--local' '2'");
+    expect(batchesAsked?.join(",")).toBe("'--local' '4','--local' '4','--local' '4'");
     expect(mute?.exitCode).toBe(2);
     expect(String(mute?.stderr)).toContain("drop-box gave no verdict");
     const holders = readdirSync(slotsHeld).flatMap((slot) => readdirSync(join(slotsHeld, slot)));

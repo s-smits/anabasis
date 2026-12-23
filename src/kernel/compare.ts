@@ -89,7 +89,7 @@ const sumOf = (values: Iterable<number>): number => {
   for (const one of values) total += one;
   return total;
 };
-const validCount = (flags: readonly boolean[]) => flags.filter(Boolean).length;
+export const validCount = (flags: readonly boolean[]) => flags.filter(Boolean).length;
 const applyGapTolerance = (gain: number) => (Math.abs(gain) < TIE_TOLERANCE ? 0 : gain);
 const isZeroGain = (total: number) => Math.abs(total) <= ZERO_FLOOR;
 

@@ -42,6 +42,7 @@ import {
   TIE_BREAK_STEP,
   UNMEASURED,
   unsolved,
+  validCount,
   validTied,
   wholePoints,
 } from "../kernel/compare.ts";
@@ -275,14 +276,8 @@ function validOf(
       );
     }).length;
   };
-  const census = (side: "old" | "fresh") => {
-    const counts = Array.from({ length: solves + 1 }, () => 0);
-    for (const p of pairs) {
-      const k = p[side].filter(Boolean).length;
-      counts[k] = (counts[k] ?? 0) + 1;
-    }
-    return counts;
-  };
+  const census = (side: "old" | "fresh") =>
+    Array.from({ length: solves + 1 }, (_, k) => pairs.filter((p) => validCount(p[side]) === k).length);
   return {
     old: census("old"),
     fresh: census("fresh"),
@@ -502,7 +497,7 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
                 ? ("omitted" as const)
                 : ("measured" as const),
         };
-  const solves = pairs.length === 0 ? [] : solvesIn(all, upTo);
+  const solves = solvesIn(all, upTo);
   const flags = new Set(solves.flatMap((s) => (s.ending?.outcome === "flagged" ? [s.id] : [])));
   const named = familiesOf(all);
   const familyOf = (task: string) => named.get(task) ?? "unnamed";

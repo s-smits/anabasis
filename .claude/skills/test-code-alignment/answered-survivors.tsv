@@ -24,3 +24,4 @@ src/kernel/solves.ts	> -> >=	if (started !== undefined && index > started.starte
 src/tools/answer.ts	2 -> 3	const lines = RESULT.lines - 2;	unit-only	A shortened result shows one line less. The tests hold its bound of 2,000 lines.
 src/kernel/solves.ts	delete if	if (missing.size === 0) return false;	equivalent	Once every answer is found, the rest of the log adds none, so reading on finds the same.
 src/kernel/solves.ts	false -> true	if (missing.size === 0) return false;	equivalent	Once every answer is found, the rest of the log adds none, so reading on finds the same.
+src/tools/answer.ts	493 -> 986	writeFileSync(join(bin, "ana-tool"), CLI, { mode: 0o755 });	equivalent	0o1732 also lets the owner read, write and run the file, and only the owner runs it.

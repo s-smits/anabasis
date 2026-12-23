@@ -107,9 +107,7 @@ function sharedOf(events: readonly LogEvent[]) {
     rulings: rawRulings,
     settings: eventsOf(events, "campaign.setting").map(({ index: at, event: { data } }) => ({ at, data })),
     lastCut: Math.max(eventsOf(events, STARTED).at(-1)?.index ?? -1, endedAt.at(-1)?.index ?? -1),
-    checkpoints: bySession("build.checkpoint"),
     finished: { exam: bySession("exam.finished"), build: bySession("build.finished") },
-    turns: { exam: bySession(traceKind("exam", "turn")), build: bySession(traceKind("build", "turn")) },
     started: { exam: eventsOf(events, EXAM_STARTED), build: eventsOf(events, BUILD_STARTED) },
     ended: endedAt,
   };
@@ -120,40 +118,26 @@ const listed = (value: unknown): number => (Array.isArray(value) ? value.length 
 export const nextBound = (events: readonly LogEvent[], index: number): number =>
   eventsOf(events, BOUND_KINDS).find(({ index: at }) => at > index)?.index ?? events.length;
 
-function soFar(events: readonly LogEvent[], index: number, seat: "exam" | "build", shared: Shared) {
+function stepOf(events: readonly LogEvent[], index: number, seat: "exam" | "build", shared: Shared) {
   const id = textOf(events[index]?.data.session);
   const closed = shared.finished[seat].get(id)?.find(({ index: at }) => at > index);
   const nextAfter = (list: readonly { readonly index: number }[]) =>
     list.find(({ index: at }) => at > index)?.index ?? events.length;
-  const past = Math.min(nextAfter(shared.started[seat]), nextAfter(shared.ended));
-  const endAt = closed === undefined ? past : closed.index + 1;
-  const turns = (shared.turns[seat].get(id) ?? []).filter(
-    ({ index: at }) => at >= index && at < endAt,
-  ).length;
-  if (closed !== undefined) {
-    const empty: readonly LogEvent[] = [];
-    return {
-      read: { ended: asString(closed.event.data.ended), cut: false, turns, last: closed.event.at },
-      end: closed.event.data,
-      until: closed.index,
-      endAt,
-      window: empty,
-      billed: 0,
-    };
-  }
-  const window = events.slice(index, past);
+  const until = closed?.index ?? Math.min(nextAfter(shared.started[seat]), nextAfter(shared.ended));
+  const window = events.slice(index, until);
+  const own = window.filter(({ kind, data }) => kind.startsWith(`${seat}.`) && data.session === id);
   return {
     read: {
-      ended: null,
-      cut: past < events.length,
-      turns,
-      last: window.findLast(({ kind, data }) => kind.startsWith(`${seat}.`) && data.session === id)?.at ?? "",
+      ended: closed === undefined ? null : asString(closed.event.data.ended),
+      cut: closed === undefined && until < events.length,
+      turns: own.filter(({ kind }) => kind === traceKind(seat, "turn")).length,
+      last: (closed?.event ?? own.at(-1))?.at ?? "",
     },
-    end: undefined,
-    until: past,
-    endAt,
+    end: closed?.event.data,
+    until,
     window,
-    billed: billedAll(window.filter(ownedBy(events, id, shared.owners))),
+    own,
+    spent: () => billedAll(window.filter(ownedBy(events, id, shared.owners))),
   };
 }
 
@@ -277,32 +261,33 @@ function compared(events: readonly LogEvent[], id: string, shared: Shared, began
 }
 
 function examStep(events: readonly LogEvent[], index: number, id: string, shared: Shared) {
-  const { read, end, window, billed } = soFar(events, index, "exam", shared);
-  const proposed =
-    end === undefined
-      ? proposalsOf(window).flatMap(({ session, version }) => (session === id ? [version] : []))
-      : [];
-  const counts =
-    end === undefined
-      ? {
-          proposed: proposed.length,
-          held: proposed.filter((version) => shared.admissions.get(version) === true).length,
-          refused: proposed.filter((version) => shared.admissions.get(version) === false).length,
-          billed,
-        }
-      : {
-          proposed: numberOf(end.proposed),
-          held: listed(end.held),
-          refused: listed(end.refused),
-          billed: numberOf(end.billed) + billedParts(events, id).comparison,
-        };
-  return { step: "examiner" as const, id, ...read, ...counts };
+  const { read, end, window, spent } = stepOf(events, index, "exam", shared);
+  const step = { step: "examiner" as const, id, ...read };
+  if (end !== undefined) {
+    return {
+      ...step,
+      proposed: numberOf(end.proposed),
+      held: listed(end.held),
+      refused: listed(end.refused),
+      billed: numberOf(end.billed) + billedParts(events, id).comparison,
+    };
+  }
+  const admitted = proposalsOf(window)
+    .filter(({ session }) => session === id)
+    .map(({ version }) => shared.admissions.get(version));
+  return {
+    ...step,
+    proposed: admitted.length,
+    held: admitted.filter((held) => held === true).length,
+    refused: admitted.filter((held) => held === false).length,
+    billed: spent(),
+  };
 }
 
 function buildStep(events: readonly LogEvent[], index: number, id: string, shared: Shared) {
-  const { read, end, until, endAt, billed } = soFar(events, index, "build", shared);
+  const { read, end, until, own, spent } = stepOf(events, index, "build", shared);
   const within = ({ started }: { readonly started: number }) => started > index && started < until;
-  const frozen = shared.checkpoints.get(id)?.findLast(({ index: at }) => at >= index && at < endAt)?.event;
+  const frozen = own.findLast(({ kind }) => kind === "build.checkpoint");
   const endData = end ?? {};
   const interrupted = INTERRUPTED.has(endData.ended);
   const named = interrupted ? null : asString(endData.harness);
@@ -320,7 +305,7 @@ function buildStep(events: readonly LogEvent[], index: number, id: string, share
       : new Set(shared.practised.filter(within).map((solve) => solve.id.replace(/-\d+$/u, ""))).size,
     until,
     fails: shared.fails.filter(within).length,
-    billed: end === undefined ? billed : billedParts(events, id).session,
+    billed: end === undefined ? spent() : billedParts(events, id).session,
   };
 }
 

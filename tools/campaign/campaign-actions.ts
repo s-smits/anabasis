@@ -551,7 +551,7 @@ async function settleCompare(
       ? []
       : [
           `Compared harness ${short(digest)} (${exactPracticeSummary(ev, digest, asString(started?.old), b.faulty)}).`,
-          comparisonProgramUsageMap(ev, [{ id, fresh: digest }], c.campaign.states).get(id) ?? null,
+          comparisonProgramUsageMap(ev, [{ id, fresh: digest }], c.campaign.states, c.log).get(id) ?? null,
         ]),
     !tallied &&
       (step?.step === "comparison" && step.reading === "check-defects"

@@ -166,7 +166,7 @@ export type CheckerExtension = Static<typeof CHECKER_EXTENSION>;
 const DRAFT_COMMON = {
   domain: nonEmpty("Domain name."),
   scope: nonEmpty(
-    "What tasks may ask; bounds every task written later, so any fixed size bound caps task difficulty.",
+    "What tasks may ask, as broad as the operator's prompt. It bounds every task written later and tells the Builder what to prepare for, so listing only the examples' kinds of work or fixing a size narrows both.",
   ),
   conventions: Type.String({
     description: "Practitioner defaults (units, rounding, notation); avoid stating solution procedures.",
@@ -263,7 +263,7 @@ const systemPromptOf = (lane: RubricLane): string =>
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
 - Validity comes first; pairwise gaps below ${FLOOR} (of the larger magnitude or on [0, 1]) tie. ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
-- ${ORACLE_GROUNDING} Scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands).`,
+- ${ORACLE_GROUNDING}`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
 - Prefer **Python** (\`evaluator_language: "python"\` -> \`evaluator.py\`: \`check(check_id, request, runtime)\` and \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`; \`CHECKS\`/\`SCORES\` dicts take precedence; TypeScript also supported).

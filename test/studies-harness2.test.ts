@@ -271,6 +271,32 @@ describe("a harness's programs, checked against the container", () => {
     expect(foreignHead(head(0xcf, 0xfa, 0xed, 0xfe, 0x07, 0x00, 0x00, 0x01), mac)).toBe(
       "a Mach-O binary for another architecture",
     );
+    const universal = (magic: number, stride: number, cpus: readonly number[]) => {
+      const bytes = Buffer.alloc(8 + cpus.length * stride);
+      bytes.writeUInt32BE(magic, 0);
+      bytes.writeUInt32BE(cpus.length, 4);
+      for (const [at, cpu] of cpus.entries()) bytes.writeUInt32BE(cpu, 8 + at * stride);
+      return bytes;
+    };
+    const [intel, arm, old] = [0x01_00_00_07, 0x01_00_00_0c, 7];
+    for (const [magic, stride] of [
+      [0xca_fe_ba_be, 20],
+      [0xca_fe_ba_bf, 32],
+    ] as const) {
+      const most = Array.from({ length: 31 }, () => old);
+      for (const [cpus, why] of [
+        [[intel, arm], null],
+        [[old, intel], "a Mach-O binary for another architecture"],
+        [[...most, arm], null],
+        [[...most, old, arm], null],
+        [[], null],
+      ] as const)
+        expect([cpus, foreignHead(universal(magic, stride, cpus), mac)]).toEqual([cpus, why]);
+      expect(foreignHead(universal(magic, stride, [...most, old]), linux)).toBe("a Mach-O binary");
+      expect(foreignHead(universal(magic, stride, [...most, old, old]), linux)).toBeNull();
+    }
+    for (const magic of [0xfe_ed_fa_ce, 0xfe_ed_fa_cf, 0xce_fa_ed_fe])
+      expect(foreignHead(universal(magic, 4, []), mac)).toBe("a Mach-O binary for another architecture");
     expect(foreignHead(elf(183), mac)).toBe("an ELF binary for machine 183");
     expect(foreignHead(readFileSync(capturedExecPath).subarray(0, 128), HERE)).toBeNull();
   });

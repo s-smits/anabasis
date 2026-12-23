@@ -168,6 +168,13 @@ describe("a seat's session", () => {
       expect(throwing.faux.state.callCount).toBe(0);
       expect(throwing.looked).toEqual([]);
     }
+    const unread = seated([look]);
+    Object.defineProperty(unread.seat, "system", {
+      get: () => {
+        throw new Error("no prompt");
+      },
+    });
+    expect(await runAgent(unread.seat)).toMatchObject({ thrown: "no prompt" });
   });
 
   it("closes the model's process at the session's end, and removes the scratch home it made", async () => {
@@ -201,6 +208,8 @@ describe("durable session boundaries", () => {
     const s = seated([fauxAssistantMessage("First."), fauxAssistantMessage("Duplicate.")], { persistence });
     expect((await runAgent(s.seat)).crash).toBeNull();
     expect((await runAgent({ ...s.seat, turns: [] })).crash).toBeNull();
+    const lost = { ...persistence, dir: join(scratch, "lost"), offset: 1 };
+    expect((await runAgent({ ...s.seat, turns: [], persistence: lost })).thrown).not.toBeNull();
     expect(s.sent).toHaveLength(1);
   });
 
@@ -263,6 +272,7 @@ describe("durable session boundaries", () => {
     await runAgent(s.seat);
     expect(observed).toBe(true);
     expect(read(log).map(({ kind }) => kind)).toEqual(["build.turn", "build.call", "build.turn"]);
+    expect(read(log)[0]?.data).not.toHaveProperty("retried");
   });
 
   it("bills a retried attempt in the session's bill once, without a turn and without the next turn's dollars", async () => {
@@ -272,22 +282,24 @@ describe("durable session boundaries", () => {
       errorMessage: "WebSocket closed 1000",
     });
     const s = seated(
-      [failed, fauxAssistantMessage("Done.")],
+      [failed, look, fauxAssistantMessage("Done.")],
       { trace: { log, of: "solve" } },
       "openai-codex",
     );
     const sat = await runAgent(s.seat);
-    expect(s.faux.state.callCount).toBe(2);
-    expect(sat.spent.turns).toBe(1);
+    expect(s.faux.state.callCount).toBe(3);
+    expect(sat.spent.turns).toBe(2);
     const events = read(log).filter((event) => event.kind === "solve.turn");
-    expect(events.map(({ data }) => data.retried)).toEqual([["WebSocket closed 1000"]]);
-    const [only] = s.seat.turns;
-    if (only === undefined) throw new Error("the session took no turn");
-    const own = billOf(freezePrices([s.seat.model]), ledgerOf([["openai-codex/faux-seat", only.usage]]));
-    expect(only.usage.cost.total).toBeCloseTo(own, 10);
+    expect(events.map(({ data }) => data.retried)).toEqual([["WebSocket closed 1000"], undefined]);
+    const used = s.seat.turns.map(({ usage }) => usage);
+    const own = billOf(
+      freezePrices([s.seat.model]),
+      ledgerOf(used.map((usage) => ["openai-codex/faux-seat", usage] as const)),
+    );
+    expect(used.reduce((sum, { cost }) => sum + cost.total, 0)).toBeCloseTo(own, 10);
     const prompt = (tokens: { input: number; cacheRead: number; cacheWrite: number }) =>
       tokens.input + tokens.cacheRead + tokens.cacheWrite;
-    expect(prompt(sat.spent.tokens)).toBeGreaterThan(prompt(only.usage));
+    expect(prompt(sat.spent.tokens)).toBeGreaterThan(used.reduce((sum, each) => sum + prompt(each), 0));
     expect(sat.spent.billed).toBeGreaterThan(own);
   });
 

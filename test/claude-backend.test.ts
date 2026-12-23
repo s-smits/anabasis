@@ -1063,7 +1063,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
             is_error: false,
             session_id: sid,
             modelUsage: {},
-            total_cost_usd: 0,
+            total_cost_usd: 0.25,
           }),
           "",
         ].join("\n"),
@@ -1094,6 +1094,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
         over: () => delivered.includes(id),
       });
       expect(result.crash).toBeNull();
+      expect(result.spent.reportedCost).toBe(offset === 0 ? 0.25 : null);
       const saved = transcriptTurns(readFileSync(join(dir, `${seat}.jsonl`), "utf8"));
       expect(saved.turns.map((t) => t.open)).toEqual([
         ...Array.from({ length: offset }, () => []),

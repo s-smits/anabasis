@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { handleStreamLine, takeFleetBatch } from "../.claude/skills/test-code-alignment/scripts/fleet.ts";
+import { suiteSelector } from "../.claude/skills/test-code-alignment/scripts/reach.ts";
 import { clustersOf } from "../.claude/skills/test-code-alignment/scripts/report.ts";
 import { parseBunVerdict } from "../.claude/skills/test-code-alignment/scripts/local-runner.ts";
 import {
@@ -768,6 +769,14 @@ describe("the mutation oracle", () => {
         .get("src/child.ts")
         ?.map((g) => [g.host, [...g.lines]]),
     ).toStrictEqual([["src/host.ts", [1]]]);
+    writeFileSync(join(spawnerTree, "src", "tool.ts"), 'import { ok } from "./child.ts";\nok(1);\n');
+    writeFileSync(
+      join(spawnerTree, "test", "tool.test.ts"),
+      'import { join } from "node:path";\nconst copied = { "src/tool.ts": "" };\nBun.spawnSync(["bun", ...Object.keys(copied).map((path) => join("copy", path))]);\n',
+    );
+    expect(
+      suiteSelector(spawnerTree, ["src/child.ts", "src/tool.ts"]).suitesFor("src/child.ts"),
+    ).toHaveProperty("tool");
 
     const aborted = new AbortController();
     aborted.abort();

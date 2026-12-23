@@ -12,7 +12,7 @@ bun .claude/skills/test-code-alignment/scripts/nightly.ts <tree> --state <dir> [
 
 ## Which tests a fault meets
 
-`--suites nearest` tries the eight tests closest to the file: first those that carry its name, then those that import it directly, the quickest first. Follow it with `auto` and the same `--out`, which then tries only what the first run missed.
+`--suites nearest` tries the eight tests closest to the file: first the test of the same name, then those that import it directly, the quickest first. One test of a minute decides how long a miss takes, so name the tests yourself (`--suites a.test.ts,b.test.ts`) where such a test is among the eight. Follow it with `auto` and the same `--out`, which then tries only what the first run missed.
 
 `--suites auto` tries every test that reaches the file: by import, also indirectly, by starting a program that imports it, and by naming a program in the same folder. A file imported only through `import type`, or started in a way the scan cannot see, needs its test named by hand.
 

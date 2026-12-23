@@ -20,7 +20,7 @@ import { availableParallelism, cpus, tmpdir } from "#src/meta/os.ts";
 import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { boxOnly, inBox } from "./box.ts";
-import { type EnteredMap, onlyThese, testsOf } from "./entered.ts";
+import { type EnteredMap, onlyThese, testsOf, withoutPassersBy } from "./entered.ts";
 import { collectMutantTasks, mutantIds } from "./faults.ts";
 import {
   type FleetJob,
@@ -396,12 +396,15 @@ async function allowedByTypes(root: string, open: Tasks, record: (job: Job, resu
 const BOX_ONLY =
   "it ends processes, deletes folders or hands such code its input, so its mutants run only in a box; add --fleet to use one that takes part";
 
-export async function runMutants(root: string, jobs: readonly Job[], settings: Settings) {
+export async function runMutants(root: string, given: readonly Job[], settings: Settings) {
   const realRoot = realpathSync(root);
   const prior = new Map<string, Map<string, Result>>();
-  for (const { out } of jobs) {
+  for (const { out } of given) {
     if (out !== "" && !prior.has(out)) prior.set(out, new Map(resultsOf(out).map((row) => [row.id, row])));
   }
+  const earlier = [...(settings.seen ?? []), ...[...prior.values()].flatMap((rows) => [...rows.values()])];
+  const timings = settings.timings ?? Object.fromEntries(timingsOf(root));
+  const jobs = withoutPassersBy(given, earlier, timings);
   const selected = collectMutantTasks(root, jobs);
   const open = stillOpen(selected, prior, settings.stopAtKill);
   const held = selected.length - open.length;
@@ -410,15 +413,13 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     return { read: 0, held, unrun: 0 };
   }
   const yields: Yields = new Map(settings.yields);
-  for (const row of [...(settings.seen ?? []), ...[...prior.values()].flatMap((rows) => [...rows.values()])])
-    learn(yields, row);
+  for (const row of earlier) learn(yields, row);
   const recordResult = (job: Job, result: Result) => {
     learn(yields, result);
     const line = JSON.stringify(result);
     if (settings.stream === true) console.log(`@RESULT ${line}`);
     else appendFileSync(job.out, `${line}\n`);
   };
-  const timings = settings.timings ?? Object.fromEntries(timingsOf(root));
   const cloneLock = `${settings.clones}.ana-mutate.lock`;
   const lockSt = lstatSync(cloneLock, { throwIfNoEntry: false });
   if (lockSt !== undefined && !lockSt.isSymbolicLink()) {

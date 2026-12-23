@@ -2,10 +2,20 @@ import { join, resolve } from "#src/meta/path.ts";
 import { existsSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { availableParallelism } from "#src/meta/os.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
+import { isBoolean } from "#src/meta/json-shape.ts";
+import type { FleetJob } from "./fleet.ts";
 import { TEST_COMMAND } from "#tools/runtime/test-suite.ts";
 import { mutationScratch, prepareClones } from "./local-runner.ts";
 import { within } from "#tools/runtime/gate.ts";
-import { cleanLocalTestEnv, functionsOf, LEDGER, MODULE, productionSpawners, timingsOf } from "./shared.ts";
+import {
+  cleanLocalTestEnv,
+  functionsOf,
+  LEDGER,
+  MODULE,
+  productionSpawners,
+  type Result,
+  timingsOf,
+} from "./shared.ts";
 
 export type Entered = Readonly<Record<string, readonly string[]>>;
 export type EnteredFiles = Readonly<Record<string, Entered>>;
@@ -22,6 +32,7 @@ interface Marked {
 }
 
 const SLOW_MS = 10_000;
+const MOST_MS_PER_CATCH = 60 * 60_000;
 const ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
 const said = (what: string, path: string) =>
@@ -104,6 +115,43 @@ export function joinEntered(all: readonly EnteredFiles[]): EnteredFiles {
 
 export const testsOf = (entered: Entered | undefined, name: string) =>
   entered !== undefined && Object.hasOwn(entered, name) ? entered[name] : undefined;
+
+const testFile = (test: string) => test.split("#")[0] ?? test;
+
+export function withoutPassersBy<J extends Pick<FleetJob, "file" | "suites" | "entered">>(
+  jobs: readonly J[],
+  earlier: readonly Pick<Result, "file" | "fn" | "killed">[],
+  timings: Readonly<Record<string, number>>,
+): J[] {
+  const rows = Map.groupBy(earlier, ({ file }) => file);
+  const runs = jobs.flatMap(({ file, suites, entered }) =>
+    (rows.get(file) ?? []).flatMap(({ fn = "", killed }) => {
+      const met = new Set(testsOf(entered, fn)?.map(testFile));
+      return Object.entries(suites).flatMap(([name, paths]) =>
+        isBoolean(killed[name])
+          ? paths.filter((path) => met.has(path)).map((path) => ({ file, path, caught: killed[name] }))
+          : [],
+      );
+    }),
+  );
+  const [spent, caught, useful] = [new Map<string, number>(), new Map<string, number>(), new Set<string>()];
+  for (const run of runs) {
+    spent.set(run.path, (spent.get(run.path) ?? 0) + (timings[run.path] ?? 0));
+    if (run.caught !== true) continue;
+    caught.set(run.path, (caught.get(run.path) ?? 0) + 1);
+    useful.add(`${run.file}\0${run.path}`);
+  }
+  const passes = (file: string, path: string) =>
+    (spent.get(path) ?? 0) / (caught.get(path) ?? 1) > MOST_MS_PER_CATCH && !useful.has(`${file}\0${path}`);
+  return jobs.map((job) => {
+    if (job.entered === undefined) return job;
+    const entered = Object.entries(job.entered).map(([name, by]) => {
+      const near = by.filter((test) => !passes(job.file, testFile(test)));
+      return [name, near.length > 0 ? near : by] as const;
+    });
+    return { ...job, entered: Object.fromEntries(entered) };
+  });
+}
 
 function namesIn(report: string): TestNames {
   const names: Record<string, string[]> = {};

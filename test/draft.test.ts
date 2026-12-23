@@ -303,6 +303,11 @@ describe("draft shape and session gate", () => {
       [{ ...MEASURED, objectiveTools: ["a/b"] }, "invalid verifier tool"],
       [{ ...SOUND, checks: SOUND.checks.map((c) => ({ ...c, rules: ["R99"] })) }, "holds no such rule"],
       [{ ...SOUND, accept: [...SOUND.accept, { task: 0, ...control("12") }] }, "2 accept controls"],
+      [{ ...SOUND, accept: SOUND.accept.slice(1) }, "example 0 has 0 accept controls"],
+      [{ ...SOUND, accept: SOUND.accept.slice(0, -1) }, "has 0 accept controls"],
+      [{ ...SOUND, accept: [...SOUND.accept, { task: 9, ...control("12") }] }, "names example 9"],
+      [{ ...SOUND, reject: SOUND.reject.slice(1) }, "has no reject control"],
+      [{ ...SOUND, checks: SOUND.checks.slice(1) }, "holds no such check"],
       [
         {
           ...SOUND,
@@ -354,6 +359,7 @@ describe("draft shape and session gate", () => {
       expect(mode.system).toContain("treat any grading formula in the brief as a proposal");
       expect(mode.system.includes("score the computed work and let a Judge decide")).toBe(lane === "judged");
       const put = toolOf(mode);
+      expect(/judge/iu.test(JSON.stringify(put.parameters))).toBe(lane === "judged");
       const check = (args: JsonObject): void => {
         validateToolArguments(put, { type: "toolCall", id: "draft", name: put.name, arguments: args });
       };

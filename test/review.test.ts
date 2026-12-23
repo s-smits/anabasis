@@ -1506,12 +1506,16 @@ describe("adversarial draft audit", () => {
       agy,
       `#!${process.execPath}
 const { serverUrl, headers } = (await Bun.file(".agents/mcp_config.json").json()).mcpServers.anabasis;
-const params = { name: "record_draft_review", arguments: { verdict: "sound", findings: [], summary: "read" } };
-await fetch(serverUrl, {
-  method: "POST",
-  headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream" },
-  body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }),
-}).then((said) => said.text());
+for (const params of [
+  { name: "write", arguments: { path: "work/t-1/answer.json", content: '{"span":15,"members":[{"area":3}]}' } },
+  { name: "verify_dir", arguments: { task: "t-1" } },
+  { name: "record_draft_review", arguments: { verdict: "sound", findings: [], summary: "read" } },
+])
+  await fetch(serverUrl, {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }),
+  }).then((said) => said.text());
 console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: "gone" } }));`,
       { mode: 0o755 },
     );
@@ -1522,11 +1526,10 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
     const [model] = models.getModels("antigravity");
     if (model === undefined) throw new Error("no Antigravity model");
     const { draftCase } = setup([]);
-    const { verdict, error } = await reviewDraft(
-      { model, effort: "medium", models: () => models },
-      draftCase(),
-    );
+    const target = draftCase();
+    const { verdict, error } = await reviewDraft({ model, effort: "medium", models: () => models }, target);
     expect([verdict, error]).toEqual(["skipped", "gone"]);
+    expect(refusedIn(target.log, "referee.draft.refused")).toEqual([]);
   });
 
   it("handles throwing checks, multi-item objective-defect gates, and sound verdicts on rubrics", async () => {

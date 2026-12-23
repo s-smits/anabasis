@@ -255,9 +255,8 @@ function controlFaults(draft: Draft): string[] {
       faults.push(
         `${named} names example ${String(task)}, and the examples are 0 to ${String(draft.tasks.length - 1)}`,
       );
-  const acceptCounts = Map.groupBy(draft.accept, ({ task }) => task);
-  for (let i = 0; i < draft.tasks.length; i += 1) {
-    const count = acceptCounts.get(i)?.length ?? 0;
+  for (const i of draft.tasks.keys()) {
+    const count = draft.accept.filter(({ task }) => task === i).length;
     if (count !== 1)
       faults.push(
         `example ${String(i)} has ${plural(count, "accept control")}, and each example takes exactly one`,

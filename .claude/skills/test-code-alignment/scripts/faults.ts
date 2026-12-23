@@ -79,10 +79,12 @@ const readsClock = (node: ts.Node): boolean =>
   node.getChildren().some(readsClock);
 const movesEdge = (op: string, to: string) => op === `${to}=` || to === `${op}=`;
 
-const isFormLimit = ({ parent }: ts.NumericLiteral): boolean =>
-  ts.isPropertyAssignment(parent) &&
-  ts.isCallExpression(parent.parent.parent) &&
-  /^Type\.\w+$/u.test(parent.parent.parent.expression.getText());
+const isForm = ({ parent }: ts.Node): boolean =>
+  ts.isCallExpression(parent)
+    ? /stringify$/iu.test(parent.expression.getText())
+    : ts.isPropertyAssignment(parent) &&
+      ts.isCallExpression(parent.parent.parent) &&
+      /^Type\.\w+$/u.test(parent.parent.parent.expression.getText());
 
 function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, string][] {
   const at = (n: ts.Node) => n.getStart(tree);
@@ -98,10 +100,11 @@ function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, str
     return [[at(node), at(node.operand), "", "drop !"]];
   }
   if (node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword) {
+    if (isForm(node)) return [];
     const to = String(node.kind !== ts.SyntaxKind.TrueKeyword);
     return [[at(node), node.getEnd(), to, `${text(node)} -> ${to}`]];
   }
-  if (ts.isNumericLiteral(node) && !standsForNone(node) && !isSetting(node) && !isFormLimit(node)) {
+  if (ts.isNumericLiteral(node) && !standsForNone(node) && !isSetting(node) && !isForm(node)) {
     const value = Number(node.text);
     if (value >= WAITS_AND_SIZES_FROM) return [];
     const to = String(value < 10 ? value + 1 : 2 * value);

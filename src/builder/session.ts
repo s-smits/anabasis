@@ -146,8 +146,10 @@ export async function practised(request: SolveRequest): Promise<Practised> {
   const last = endedSolves(solvesIn(events).filter(({ id }) => id.startsWith(`${request.id}-`))).at(-1);
   const named = conditionsOf(events).get(request.condition)?.harness;
   const opened = last?.end.harness;
-  if (named !== undefined && isString(opened) && opened !== named) {
-    throw new Error(`solve ${last?.id ?? ""} opened harness ${opened} under a condition that names ${named}`);
+  if (isString(opened) && opened !== named) {
+    throw new Error(
+      `solve ${last?.id ?? ""} opened harness ${opened} under a condition that names ${named ?? "none"}`,
+    );
   }
   return { solve: last?.id ?? request.id, ending };
 }
@@ -205,7 +207,7 @@ export function layPractice(
     }
     replaceFile(join(into, `${slug}.json`), `${json}\n`);
   }
-  for (const name of stale) rmSync(join(into, name), { recursive: true, force: true });
+  for (const name of stale) rmSync(join(into, name), { recursive: true });
   linkInput(join(home, "shared"), sharedDir);
 }
 
@@ -254,16 +256,18 @@ export async function session(
   const { store } = dirs;
   const before = readCompact(log, TRACE_KINDS);
   const prior = eventsOf(before, BUILD_STARTED)[0]?.event.data;
-  if (
-    prior !== undefined &&
-    (store === undefined ||
-      prior.durable !== true ||
-      prior.session !== request.id ||
-      prior.parent !== parent.digest ||
-      prior.model !== priceKey(model) ||
-      prior.effort !== request.effort ||
-      eventsOf(before, BUILD_FINISHED).length > 0)
-  ) {
+  const wanted = {
+    durable: true,
+    session: request.id,
+    parent: parent.digest,
+    model: priceKey(model),
+    effort: request.effort,
+  };
+  const continues =
+    store !== undefined &&
+    eventsOf(before, BUILD_FINISHED).length === 0 &&
+    Object.entries(wanted).every(([field, value]) => prior?.[field] === value);
+  if (prior !== undefined && !continues) {
     throw new Error("This campaign already opened its Builder conversation. The host cannot start another.");
   }
   const states = taskStates(before);

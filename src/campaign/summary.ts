@@ -92,7 +92,6 @@ function sharedOf(events: readonly LogEvent[]) {
   const [practised, rawRulings] = [practiceRan(events), rulingsOf(events)];
   const rulings = new Map([...rawRulings, ...labelsIn(events, "labels")]);
   const released = new Set(taskSets(events).released);
-  const endedAt = eventsOf(events, "campaign.ended");
   return {
     owners: ownersOf(events),
     practised,
@@ -110,10 +109,10 @@ function sharedOf(events: readonly LogEvent[]) {
     solves: Map.groupBy(solvesIn(events), ({ start }) => start.comparison),
     rulings: rawRulings,
     settings: eventsOf(events, "campaign.setting").map(({ index: at, event: { data } }) => ({ at, data })),
-    lastCut: Math.max(eventsOf(events, STARTED).at(-1)?.index ?? -1, endedAt.at(-1)?.index ?? -1),
+    lastCut: eventsOf(events, [STARTED, "campaign.ended"]).at(-1)?.index ?? 0,
     finished: { exam: bySession("exam.finished"), build: bySession("build.finished") },
     started: { exam: eventsOf(events, EXAM_STARTED), build: eventsOf(events, BUILD_STARTED) },
-    ended: endedAt,
+    ended: eventsOf(events, "campaign.ended"),
   };
 }
 
@@ -122,12 +121,12 @@ export const nextBound = (events: readonly LogEvent[], index: number): number =>
 
 function stepOf(events: readonly LogEvent[], index: number, seat: "exam" | "build", shared: Shared) {
   const id = textOf(events[index]?.data.session);
-  const closed = shared.finished[seat].get(id)?.find(({ index: at }) => at > index);
-  const nextAfter = (list: readonly { readonly index: number }[]) =>
-    list.find(({ index: at }) => at > index)?.index ?? events.length;
-  const until = closed?.index ?? Math.min(nextAfter(shared.started[seat]), nextAfter(shared.ended));
+  const next = (list: Shared["ended"] = []) => list.find(({ index: at }) => at > index);
+  const closed = next(shared.finished[seat].get(id));
+  const bounds = [shared.started[seat], shared.ended].map((list) => next(list)?.index ?? events.length);
+  const until = closed?.index ?? Math.min(...bounds);
   const window = events.slice(index, until);
-  const own = window.filter(({ kind, data }) => kind.startsWith(`${seat}.`) && data.session === id);
+  const own = window.filter(({ data }) => data.session === id);
   return {
     read: {
       ended: closed === undefined ? null : asString(closed.event.data.ended),

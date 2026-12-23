@@ -384,7 +384,7 @@ function comparisonTriggers(log: Index): Trigger[] {
 
 function unendedSolves(log: Index) {
   const unended = log.solves.filter((s) => s.outcome === null);
-  const cut = unended.filter((s) => nextBound(log.events, s.index) !== -1).length;
+  const cut = unended.filter((s) => nextBound(log.events, s.index) < log.events.length).length;
   return { cut, open: unended.length - cut };
 }
 

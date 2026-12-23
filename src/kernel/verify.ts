@@ -760,7 +760,7 @@ function readCellOutput(
     readonly rubricItems: readonly RubricItem[] | undefined;
   },
 ): CellResult | null {
-  const line = stdout.split(`\n${sentinel}\n`)[1]?.split("\n", 1)[0] ?? "";
+  const line = stdout.split(`\n${sentinel}\n`)[1]?.split("\n")[0] ?? "";
   let written: ReturnType<typeof asRecord>;
   try {
     written = asRecord(capturedJsonParse(line));

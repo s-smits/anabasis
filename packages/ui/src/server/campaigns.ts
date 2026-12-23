@@ -121,8 +121,7 @@ export const movesIn = once((log): Move[] => {
 function endOf(log: Log, move: Move): number {
   const end = placesIn(log).ends.get(`${move.step} ${move.id}`);
   if (end !== undefined && move.endedAt !== null) return end;
-  const bound = nextBound(log.events, move.index);
-  return bound === -1 ? log.events.length - 1 : bound - 1;
+  return nextBound(log.events, move.index) - 1;
 }
 
 export const pairsIn = once(

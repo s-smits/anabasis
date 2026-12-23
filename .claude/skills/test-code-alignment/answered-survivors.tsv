@@ -40,3 +40,17 @@ src/audit/judge.ts	90 -> 180	limits: { shellDefaultSeconds: 30, shellMaxSeconds:
 src/audit/judge.ts	< -> <=	const firstIsA = sha256(`${given.comparison}:${given.first}:${given.second}`) < "8";	equivalent	A digest has 64 characters, so it never equals one.
 src/audit/judge.ts	> -> >=	if (used + size > ANSWER_BYTES - 96) {	unit-only	One byte of a listing that leaves 96 for its own closing line.
 src/audit/judge.ts	0 -> 1	imageCount: given.vision ? entries.filter(({ isImage }) => isImage).length + embeddedImages.length : 0,	equivalent	Three turns and one for each answer stay under the fewest turns a judge gets.
+src/agent/backends/claude.ts	false -> true	reading: false,	equivalent	Its one caller sets it before anything reads it.
+src/agent/backends/claude.ts	delete if	if (signal?.aborted === true) interrupt();	unit-only	It covers an abort in the few promise steps between writing a message and listening for the abort; no test can land there on purpose.
+src/agent/backends/claude.ts	10000 -> 20000	const deadline = performance.now() + 10_000;	unit-only	How long Claude Code may take to write a turn before it counts as lost.
+src/agent/backends/claude.ts	> -> >=	if (performance.now() > deadline) throw new Error(`Claude did not persist the last turn (${fault})`);	equivalent	The clock never lands on the exact deadline.
+src/agent/backends/claude.ts	50 -> 100	await Bun.sleep(50);	unit-only	The pause between two looks at the transcript.
+src/agent/backends/claude.ts	delete if	if (sessions.get(key) !== session) return;	unit-only	It keeps a late failure of an old query from closing the one that replaced it, within the second the old one takes to end.
+src/agent/backends/antigravity.ts	0 -> 1	idleTimeout: 0,	unit-only	A quiet connection of one second would be closed; only a slow tool shows it.
+src/agent/backends/antigravity.ts	true -> false	await server.stop(true).catch(() => undefined);	unit-only	Whether open connections are cut at once or drained as the seat closes.
+src/agent/backends/antigravity.ts	false -> true	retainedOutput: () => ({ text: streamed, truncated: false }),	unit-only	The bridge keeps all output, and nothing of its own reads the mark.
+src/examiner/record.ts	&& -> ||	const complete = isNumber(judge) && isNumber(holistic);	equivalent	The Judge writes both scores or neither: 2,624 of 2,624 recorded pairs.
+src/examiner/record.ts	600 -> 1200	const clip = (v: JsonValue | undefined): string => boundText(textOf(v), 600).shown;	unit-only	How much of a long reason is quoted.
+src/kernel/verify.ts	|| -> &&	return results.length !== expect.count || (written?.measured !== null && measured === null)	unit-only	The host's own child writes one result a check and a well-formed measure, so either half only refuses a line that child never writes.
+src/audit/draft-audit.ts	> -> >=	index > since && (data.to === "both" || data.to === to) ? [asString(data.message)] : [],	equivalent	A review's message and a turn or a start are different events, so they never share a position in the log.
+src/audit/draft-audit.ts	< -> <=	: (eventsOf(events, "exam.started").findLast(({ index }) => index < turn)?.index ?? -1);	equivalent	A start and a turn are different events, so they never share a position in the log.

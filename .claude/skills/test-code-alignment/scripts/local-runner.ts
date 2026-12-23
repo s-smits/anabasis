@@ -18,8 +18,8 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText } from "#src/meta/git.ts";
-import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, type JsonObject, keyIfDefined } from "#src/meta/json-shape.ts";
+import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "#src/meta/json-runtime.ts";
+import { asRecord, keyIfDefined } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { dirname, isAbsolute, isPrivateEnvPath, join, resolve } from "#src/meta/path.ts";
@@ -27,7 +27,8 @@ import { killProcessGroupId, runCaptured, runTextSyncOrThrow } from "#src/meta/s
 import { claimRoot, SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
 import { PER_TEST_WALL_MS, TEST_COMMAND } from "#tools/runtime/test-suite.ts";
 import { boxable, boxVerdict, inBox, memoryKills, shutIn } from "./box.ts";
-import { cleanLocalTestEnv, type FileCoverage, UNMEASURED_MS } from "./shared.ts";
+import type { Entered } from "./entered.ts";
+import { cleanLocalTestEnv, UNMEASURED_MS } from "./shared.ts";
 
 const BUN_TAIL_BAIL =
   /(?:^|\n)Ran [1-9]\d* tests? across [1-9]\d* files?\. [^\n]+\nBailed out after [1-9]\d* failures?$/u;
@@ -100,12 +101,7 @@ function endOrphansOf(folders: readonly string[]): void {
   }
 }
 
-export async function runBunTest(
-  cwd: string,
-  group: SuiteGroup,
-  limits: TestLimits,
-  coverage: string | null = null,
-) {
+export async function runBunTest(cwd: string, group: SuiteGroup, limits: TestLimits) {
   const grouped = group.length > 1;
   const paths = group.flatMap(([, files]) => files);
   const maxConcurrency = grouped ? Math.max(limits.maxConcurrency, 4) : limits.maxConcurrency;
@@ -125,19 +121,15 @@ export async function runBunTest(
       "--bail",
       `--max-concurrency=${String(maxConcurrency)}`,
       `--timeout=${String(PER_TEST_WALL_MS)}`,
-      ...(coverage === null ? [] : ["--coverage", "--coverage-reporter=lcov", `--coverage-dir=${coverage}`]),
       ...paths.map(exactPath),
     ];
     const killsBefore = memoryKills();
-    const ran = await runCaptured(
-      shutIn(argv, [cwd, runTmp.path, ...(coverage === null ? [] : [coverage])], boxed),
-      {
-        cwd,
-        env: cleanLocalTestEnv(runTmp.path),
-        timeout: seconds * 1000,
-        ...keyIfDefined("signal", limits.signal),
-      },
-    );
+    const ran = await runCaptured(shutIn(argv, [cwd, runTmp.path], boxed), {
+      cwd,
+      env: cleanLocalTestEnv(runTmp.path),
+      timeout: seconds * 1000,
+      ...keyIfDefined("signal", limits.signal),
+    });
     const ended = boxed ? boxVerdict(ran.exitCode, killsBefore, memoryKills()) : undefined;
     const said =
       ended === undefined ? parseBunVerdict(ran.exitCode, ran.stderr, paths.length, grouped) : ended;
@@ -381,113 +373,41 @@ export function prepareClones(
   return clones;
 }
 
-export interface BaselineStore {
-  readonly commit: string | undefined;
-  readonly cachePath: string | undefined;
-  readonly paths: ReadonlyMap<string, readonly string[]>;
-  readonly cached: Readonly<Record<string, CachedSuite>>;
-  readonly times: Map<string, number>;
-  readonly failed: Map<string, "failed" | "no verdict">;
-  readonly lcov: Map<string, Map<string, FileCoverage>>;
-  readonly warned: Set<string>;
+export type Health = "passes" | "failed" | "no verdict";
+export interface HealthStore {
+  readonly of: (paths: readonly string[]) => Health | undefined;
+  readonly set: (paths: readonly string[], health: Health) => void;
 }
 
-interface CachedSuite {
-  readonly ms: number;
-  readonly zero?: Readonly<Record<string, readonly number[]>>;
-}
-
-const suiteCacheKey = (name: string, paths: readonly string[]) =>
-  `${name}\0${[...paths].toSorted().join("\0")}`;
-
-function parseCachedLcov(covRec: JsonObject): Map<string, FileCoverage> {
-  const fileMap = new Map<string, FileCoverage>();
-  for (const [file, rawLines] of Object.entries(covRec)) {
-    if (!Array.isArray(rawLines)) continue;
-    const lines = new Map<number, number>();
-    for (const line of rawLines) if (isNumber(line)) lines.set(line, 0);
-    fileMap.set(file, { lines, anyHit: false, allHit: false });
+export function healthStore(commit: string | undefined, cachePath: string | undefined): HealthStore {
+  const path = commit === undefined ? undefined : cachePath;
+  const known = new Map<string, Health>();
+  if (path !== undefined && existsSync(path)) {
+    const held = asRecord(decodedJsonText(readFileSync(path, "utf8")));
+    const suites = held?.commit === commit ? asRecord(held?.suites) : null;
+    for (const [paths, health] of Object.entries(suites ?? {}))
+      if (health === "passes" || health === "failed" || health === "no verdict") known.set(paths, health);
   }
-  return fileMap;
-}
-
-export function loadBaselineStore(
-  commit: string | undefined,
-  cachePath: string | undefined,
-  paths: ReadonlyMap<string, readonly string[]>,
-): BaselineStore {
-  const cached: Record<string, CachedSuite> = {};
-  const store: BaselineStore = {
-    commit,
-    cachePath,
-    paths,
-    cached,
-    times: new Map(),
-    failed: new Map(),
-    lcov: new Map(),
-    warned: new Set(),
+  return {
+    of: (paths) => known.get(paths.join("\0")),
+    set: (paths, health) => {
+      known.set(paths.join("\0"), health);
+      if (path === undefined) return;
+      mkdirSync(dirname(path), { recursive: true });
+      replaceFile(path, `${capturedJsonStringify({ commit, suites: Object.fromEntries(known) })}\n`);
+    },
   };
-  if (commit === undefined || cachePath === undefined || !existsSync(cachePath)) return store;
-  try {
-    const raw = asRecord(capturedJsonParse(readFileSync(cachePath, "utf8")));
-    const suites = raw?.commit === commit ? asRecord(raw.suites) : null;
-    if (suites === null) return store;
-    for (const [key, entry] of Object.entries(suites)) {
-      const rec = asRecord(entry);
-      if (rec === null || !isNumber(rec.ms)) continue;
-      const covRec = asRecord(rec.zero);
-      const zeroEntries =
-        covRec === null
-          ? []
-          : Object.entries(covRec).flatMap(([file, nums]) =>
-              Array.isArray(nums) ? [[file, nums.filter(isNumber)] as const] : [],
-            );
-      cached[key] = {
-        ms: rec.ms,
-        ...keyIfDefined("zero", zeroEntries.length === 0 ? undefined : Object.fromEntries(zeroEntries)),
-      };
-    }
-    for (const [name, suitePaths] of paths) {
-      const hit = cached[suiteCacheKey(name, suitePaths)];
-      if (hit === undefined) continue;
-      store.times.set(name, hit.ms);
-      if (hit.zero !== undefined) store.lcov.set(name, parseCachedLcov(hit.zero));
-    }
-  } catch {
-    return store;
-  }
-  return store;
-}
-
-export function saveBaselineStore(store: BaselineStore): void {
-  if (store.commit === undefined || store.cachePath === undefined) return;
-  const suites: Record<string, CachedSuite> = { ...store.cached };
-  for (const [name, ms] of store.times) {
-    const suitePaths = store.paths.get(name);
-    if (suitePaths === undefined) continue;
-    const fileMap = store.lcov.get(name);
-    const zeroEntries =
-      fileMap === undefined
-        ? []
-        : [...fileMap].flatMap(([file, cov]) => {
-            const zeros = [...cov.lines].flatMap(([line, hits]) => (hits === 0 ? [line] : []));
-            return zeros.length === 0 ? [] : [[file, zeros] as const];
-          });
-    const zero = zeroEntries.length === 0 ? undefined : Object.fromEntries(zeroEntries);
-    suites[suiteCacheKey(name, suitePaths)] = { ms, ...keyIfDefined("zero", zero) };
-  }
-  mkdirSync(dirname(store.cachePath), { recursive: true });
-  replaceFile(store.cachePath, `${capturedJsonStringify({ commit: store.commit, suites })}\n`);
 }
 
 export interface BatchStdinPayload {
   readonly commit?: string;
   readonly watchStdin?: boolean;
   readonly yields?: readonly (readonly [string, { readonly runs: number; readonly kills: number }])[];
+  readonly timings?: Readonly<Record<string, number>>;
   readonly jobs: readonly {
     readonly file: string;
     readonly suites: Readonly<Record<string, readonly string[]>>;
-    readonly entered?: Readonly<Record<string, readonly string[]>>;
+    readonly entered?: Entered;
     readonly ids?: readonly string[];
   }[];
 }

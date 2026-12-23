@@ -16,9 +16,9 @@ bun .claude/skills/test-code-alignment/scripts/nightly.ts <tree> --state <dir> [
 
 `--suites auto` tries every test that reaches the file: by import, also indirectly, by starting a program that imports it, and by naming a program in the same folder. A file imported only through `import type`, or started in a way the scan cannot see, needs its test named by hand.
 
-With `--stop-at-kill` the tests that caught most on that function and file go first, and the run stops at the first catch. Tests not reached stay `null`. Each test must pass on healthy code, or it is left out and named. Of the tests that start programs, all but the first two are checked only once a fault fails in them. A test that starts no program is skipped for lines it never runs.
+With `--stop-at-kill` the tests that caught most on that function and file go first, and the run stops at the first catch. Tests not reached stay `null`. Nothing is tried on healthy code beforehand. Once a test fails on a fault, it runs once without the fault. If it fails there too, it is named and left out from then on. The answer is kept per commit.
 
-`--entered <json>` names, per file and function, the tests seen to enter it. A fault in such a function meets only those, also when they start programs. A function the list does not name meets every test. On the core files this left 2 to 36 tests a function, by file, where a fault met 31 to 84.
+`--entered <json>` names, per file and function, the tests seen to enter it. Save it with `reach.ts <tree> --save-entered <json>` on the same commit. A fault in such a function meets only those, also when they start programs. A function the list does not name meets every test. On the core files this left 2 to 36 tests a function, by file, where a fault met 31 to 84.
 
 ## Where it runs
 
@@ -47,7 +47,7 @@ A box is an ordinary host whose login lands in a lasting Debian 13 container (`b
 
 `nightly.ts` reads the lines changed since its last complete pass, or since `origin/main`, or every line when `HEAD` adds nothing to it. `--diff` names another base. Its scope is `reach-config.json`: `src/`, `tools/` and the page code without a browser. A change to that file starts the count anew, but a file it brings in is read only where the stack changed it, so name an older base for the rest. Files with the fewest faults go first.
 
-An earlier verdict is kept when the file, what it imports and the catching test are unchanged. A miss needs a verdict from every current test. The pass is complete only with nothing unread and a test for every file. Exit `3` means open misses, unread rows or an incomplete pass. Check the browser views with `bun run ui:gate`.
+An earlier verdict is kept when the file, what it imports and the catching test are unchanged. A miss needs a verdict from every current test. The pass is complete only with nothing unread and a test for every file. Exit `3` means open misses, unread rows or an incomplete pass. It first makes the list of entered functions for the changed files, and goes on without it when that run fails. Check the browser views with `bun run ui:gate`.
 
 Do not start a long pass while much of the stack is being rewritten.
 
@@ -55,7 +55,7 @@ Do not start a long pass while much of the stack is being rewritten.
 
 Optional, once per stack, after consolidation and `land -- <top> --sanitize` and **before** the proof runs, since proofs are tied to the top commit. Skip it for documentation or a small repair.
 
-1. `reach.ts <tree> --diff origin/main`, with Linux coverage added when `src/sandbox/` changed.
+1. `reach.ts <tree> --diff origin/main`, with the list from Linux added when `src/sandbox/` changed.
 2. `nightly.ts <tree> --diff origin/main`, then the loop of the skill.
 
 Reconsider this pass if more than 25% of the misses lead to nothing, or tests grow on balance over two releases.

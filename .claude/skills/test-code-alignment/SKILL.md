@@ -7,7 +7,7 @@ description: "Verify deterministic test-to-code alignment on demand via function
 
 Two questions, asked when auditing a PR, a compartment or the whole tree (`AGENTS.md` §8 rules 12–13, §12). Neither is a coverage gate.
 
-- **Reach (`reach.ts`):** does any test enter this function? Takes seconds.
+- **Reach (`reach.ts`):** does any test enter this function? Takes one run of the tests.
 - **Mutation (`mutate.ts`):** plant one small fault. Does any test notice? Takes minutes to hours.
 
 A fault nobody notices is a lead. It means one of three things, and the order matters: the right test was not tried, the code does nothing, or a decision has no test. Several misses first put down as harmless were guards that could simply go.
@@ -17,12 +17,12 @@ A fault nobody notices is a lead. It means one of three things, and the order ma
 1. **Reach first.** Clear functions no test enters before planting faults in them.
    ```sh
    (cd <tree> && bun run ui:deps)
-   bun .claude/skills/test-code-alignment/scripts/reach.ts <tree> --diff <base>
+   bun .claude/skills/test-code-alignment/scripts/reach.ts <tree> --diff <base> --save-entered <scratch>/entered.json
    ```
-2. **Plant the faults** in the changed lines, or in whole files.
+2. **Plant the faults** in the changed lines, or in whole files. The list from step 1 lets a fault meet only the tests that enter its function.
    ```sh
    M=.claude/skills/test-code-alignment/scripts/mutate.ts
-   bun $M run <tree> <files...> --diff <base> --out <scratch>/kills.jsonl --suites quick --fleet --stop-at-kill --timeout 120
+   bun $M run <tree> <files...> --diff <base> --out <scratch>/kills.jsonl --suites quick --entered <scratch>/entered.json --fleet --stop-at-kill --timeout 120
    ```
 3. **Read the clusters**, never single faults, for the file and its neighbours together. Run `report` from inside `<tree>`: it reads the code and the answers of the folder it runs in.
    ```sh
@@ -68,7 +68,7 @@ Pass the results of one revision to `report` in retry order. The last row of a f
 
 | Read | For |
 | --- | --- |
-| [references/reach.md](references/reach.md) | How `reach.ts` classifies functions, `answered-reach.tsv`, coverage from two systems, finding tests that test nothing |
+| [references/reach.md](references/reach.md) | How `reach.ts` classifies functions, `answered-reach.tsv`, lists from two systems, finding tests that test nothing |
 | [references/runs.md](references/runs.md) | Where faults run, the box, what a run does with hosts and tests, the nightly pass, the pass before a release |
 | [references/patterns.md](references/patterns.md) | Shapes worth fixing and shapes to leave, with the route for each |
 

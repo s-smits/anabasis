@@ -255,6 +255,12 @@ describe("deterministic function reachability (reach.ts)", () => {
       "src/shapes.ts:24\tBox.hit",
     ]);
 
+    const times = asRecord(capturedJsonParse(readFileSync(join(tree, "test/.test-timings.json"), "utf8")));
+    expect(Object.keys(asRecord(times?.files) ?? {}).toSorted()).toEqual([
+      "test/a.test.ts",
+      "test/b.test.ts",
+    ]);
+
     const summaryA = runReach(treeLink, "--entered", fromA);
     expect(summaryA.exitCode).toBe(1);
     const summaryText = summaryA.stdout.toString();

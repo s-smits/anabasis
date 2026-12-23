@@ -22,13 +22,13 @@ A fault nobody notices is a lead. It means one of three things, and the order ma
 2. **Plant the faults** in the changed lines, or in whole files.
    ```sh
    M=.claude/skills/test-code-alignment/scripts/mutate.ts
-   bun $M run <tree> <files...> --diff <base> --out <scratch>/kills.jsonl --suites nearest --fleet --stop-at-kill --timeout 120
+   bun $M run <tree> <files...> --diff <base> --out <scratch>/kills.jsonl --suites quick --fleet --stop-at-kill --timeout 120
    ```
 3. **Read the clusters**, never single faults, for the file and its neighbours together. Run `report` from inside `<tree>`: it reads the code and the answers of the folder it runs in.
    ```sh
    bun $M report <scratch>/kills.jsonl --clusters
    ```
-4. **Doubt the miss.** The report names every test that reaches the file and was not tried. Run those first (`--suites auto --stop-at-kill`, same `--out`). A miss from an incomplete selection proves nothing.
+4. **Doubt the miss.** `quick` leaves out tests known to take over five seconds. The report names every test that reaches the file and was not tried. Run those first (`--suites auto --stop-at-kill`, same `--out`). A miss from an incomplete selection proves nothing.
 5. **Delete.** Start with the list "no test notices these going". Remove the guard, the second condition or the fallback, or rewrite the function ([simplify](../simplify/SKILL.md), [commit-r](../commit-r/SKILL.md)). Prove it on real input: run the old and the new version on recorded data plus a few hundred thousand made-up cases, and compare every result.
 6. **Repair a fixture that stops short** of the branch it was written for.
 7. **Only then extend a test**, at an existing entry point. One table with many rows, or one walk through a whole command, beats an example per fault.

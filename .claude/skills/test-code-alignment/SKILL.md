@@ -28,7 +28,7 @@ A fault nobody notices is a lead. It means one of three things, and the order ma
    ```sh
    bun $M report <scratch>/kills.jsonl --clusters
    ```
-4. **Doubt the miss.** The report names every test that reaches the file and was not tried. Run those first (`--suites auto`, same `--out`). A miss from an incomplete selection proves nothing.
+4. **Doubt the miss.** The report names every test that reaches the file and was not tried. Run those first (`--suites auto --stop-at-kill`, same `--out`). A miss from an incomplete selection proves nothing.
 5. **Delete.** Start with the list "no test notices these going". Remove the guard, the second condition or the fallback, or rewrite the function ([simplify](../simplify/SKILL.md), [commit-r](../commit-r/SKILL.md)). Prove it on real input: run the old and the new version on recorded data plus a few hundred thousand made-up cases, and compare every result.
 6. **Repair a fixture that stops short** of the branch it was written for.
 7. **Only then extend a test**, at an existing entry point. One table with many rows, or one walk through a whole command, beats an example per fault.
@@ -60,7 +60,7 @@ An answer goes into `answered-survivors.tsv` (`path`, `label`, `source`, `kind`,
 - **survived:** every test tried still passed.
 - **unread:** no verdict, from a hang, a broken connection or a test that also fails without the fault.
 
-A fault is named by its function, its text, its line and its operator (`<file>:<name>:<label>`). Identical faults in one function also carry their place and number (`-1of2`), so all of them get new names when one is added or removed. The name survives edits elsewhere in the file, so an older list still works with `--only` and an older result can still be reported. Such a verdict is about the code as it was then: rerun it when the function or its helpers changed. A miss whose name matches nothing is reported as stale.
+A fault is named by its function, its text, its line and its operator (`<file>:<name>:<label>`). Identical faults in one function also carry their place and number (`-1of2`), so all of them get new names when one is added or removed. Swapping two of them, or replacing one by another, keeps the names and so moves their results: run those again. The name survives edits elsewhere in the file, so an older list still works with `--only` and an older result can still be reported. Such a verdict is about the code as it was then: rerun it when the function or its helpers changed. A miss whose name matches nothing is reported as stale.
 
 Pass the results of one revision to `report` in retry order. The last row of a fault counts. Keep different revisions in separate files. Two selections share a file only as in step 8, where the second goes on with what the first missed.
 

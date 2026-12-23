@@ -189,7 +189,13 @@ export function mutantsOf(root: string, file: string): Mutant[] {
       });
       return;
     }
-    const owner = ts.isClassLike(node) ? pathOf(node, fn) : fn;
+    const wraps =
+      fn === "<module>" &&
+      ts.isVariableDeclaration(node) &&
+      node.initializer !== undefined &&
+      !ts.isFunctionLike(node.initializer) &&
+      !ts.isClassLike(node.initializer);
+    const owner = wraps ? node.name.getText(tree) : ts.isClassLike(node) ? pathOf(node, fn) : fn;
     ts.forEachChild(node, (child) => visit(child, owner, nextFnOnly));
   };
   visit(tree, "<module>", false);

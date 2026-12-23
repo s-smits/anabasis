@@ -51,6 +51,8 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 - **Investigation tools:** `tasks.ts` (`nearnessRows`, `feedbackRows`, `handoverRows`, `duplicateRows`), `climb.ts` (`transferRows`, `solveEconomyOf`, `epochSpendLines`), then `drafted.ts`, `pairs.ts`, `regressions.ts`, `promotion.ts`, `folds.ts`, `signals.ts`, `findings.ts`, `names.ts`, `backtrack.ts`.
 - **Campaign page:** `campaign-data.ts`, and small display cases in `server/move.ts`. `route.ts` runs in a browser. `bun run ui:gate` opens a pane and goes back there, and does not check what the page remembers. The status 500 of a failed read has no test.
 - **Core:** `src/builder/store.ts`, `src/kernel/meter.ts`, `src/kernel/compare.ts`, `src/builder/prompt.ts`, the rest of `src/audit/judge.ts`.
+- **The repository's own checks:** `tools/loc/source-policy.ts` (34 of 122 missed), `tools/secrets/scan.ts`.
+- **The Examiner's session:** `src/examiner/session.ts` (11 of 40 missed).
 - **Only in the box, as their faults can end other programs:** `src/audit/auditor.ts`, `src/audit/probe.ts`, `tools/campaign/harness-builder.ts`, `tools/campaign/campaign-actions.ts`.
 - **`tools/wri/wri.ts`:** `record`, freezing the log of a campaign that runs, a log that has moved, and a checkout for a run of another machine.
 - **Mutation tool itself:** no test for the five-minute turn. A retry right after a broken connection can meet the lock of the batch before it, after which the host leaves the run.

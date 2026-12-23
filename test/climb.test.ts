@@ -668,6 +668,8 @@ describe("a campaign against its bars", () => {
       ...promoted,
       ...compared("g-2", "h1", "S", 2, { starter: apart, noise: [1, -1, 1, -1, 1, -1] }),
     ];
+    const { bySession } = climbReportData(poweredRefLog).splits;
+    expect([...bySession.values()].map(({ vetoed }) => vetoed)).toEqual([false]);
     expect(epochsOf(poweredRefLog)[0]?.falsePromotion).toMatchObject({
       controls: 1,
       errors: 0,
@@ -794,6 +796,8 @@ describe("a campaign against its bars", () => {
       confirmed: false,
       starter_tally: { wins: 3, losses: 0, ties: 3 },
     });
+    const back = [...underpowered, event("harness.reverted", { harness: "h2", from: "h2" })];
+    expect(epochsOf(back).at(-1)).toMatchObject({ reference: "h2", confirmed: false, reverted: true });
     const failedStarter = [...base, ...report("g-4", "h2", "S", "no-step", [1, 1, -1, -1, 0, 0])];
     const reverted = [...failedStarter, event("harness.reverted", { harness: "h1", from: "h2" })];
     const epochs = epochsOf(reverted);
@@ -830,8 +834,15 @@ describe("a campaign against its bars", () => {
           noise: { differences: [1, 1, 1, 1, 1, 1], flips: 0, judging: "omitted" },
           valid: { old: [0, 2, 0] },
         }),
-      ]).controls.map(({ slice }) => slice),
-    ).toEqual(["validity", "objective"]);
+        event(REPORTED, { session: "g-even", level: 0.1, noise: { differences: [0], flips: 0 } }),
+        event(REPORTED, { session: "g-none", level: 0.1, noise: { differences: [], flips: 0 } }),
+      ]).controls.map(({ slice, tied, vetoed }) => [slice, tied, vetoed]),
+    ).toEqual([
+      ["validity", false, false],
+      ["objective", false, false],
+      ["objective", true, false],
+      ["objective", false, false],
+    ]);
   });
 
   it("preserves family caps and aligns judged caps", () => {

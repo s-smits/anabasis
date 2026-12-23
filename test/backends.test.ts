@@ -377,7 +377,10 @@ describe("the three backends", () => {
       "x-codex-primary-reset-at": String(resetUnix),
       "x-codex-secondary-reset-at": String(resetUnix + 60),
     };
-    const cases: readonly { readonly make: () => Response; readonly check: (msg: string) => void }[] = [
+    const cases: readonly {
+      readonly make: () => Response;
+      readonly check: (msg: string, served?: string) => void;
+    }[] = [
       {
         make: () =>
           new Response(
@@ -402,6 +405,7 @@ describe("the three backends", () => {
             `data: ${JSON.stringify({
               type: "response.failed",
               response: {
+                model: "gpt-served",
                 error: {
                   code: "usage_limit_reached",
                   message: "The usage limit has been reached",
@@ -411,12 +415,16 @@ describe("the three backends", () => {
             })}\n\n`,
             { headers: { "Content-Type": "text/event-stream" } },
           ),
-        check: inSeconds(5400),
+        check: (msg, served) => {
+          inSeconds(5400)(msg);
+          expect(served).toBe("gpt-served");
+        },
       },
       ...(
         [
           [{ "x-codex-primary-reset-after-seconds": "600", "retry-after": "900" }, inSeconds(600)],
           [{ "x-codex-primary-reset-at": "0", "retry-after": "900" }, inSeconds(900)],
+          [{ "retry-after": "1" }, inSeconds(1)],
           [{ "x-codex-secondary-used-percent": "99", ...windows }, at(resetUnix)],
           [{ "x-codex-secondary-used-percent": "100", ...windows }, at(resetUnix + 60)],
           [{}, (msg: string) => expect(resetOf(msg, new Date())).toBeNull()],
@@ -451,7 +459,7 @@ describe("the three backends", () => {
           const parsed = resetOf(msg, new Date());
           expect(parsed).not.toBeNull();
           expect(waitableProviderReason(msg, new Date())).toBe(true);
-          expect((parsed?.getTime() ?? 0) - Date.now()).toBeGreaterThan(60_000);
+          inSeconds(90)(msg);
         },
       },
       {
@@ -467,6 +475,7 @@ describe("the three backends", () => {
           const parsed = resetOf(msg, new Date());
           expect(parsed).not.toBeNull();
           expect(waitableProviderReason(msg, new Date())).toBe(true);
+          inSeconds(45)(msg);
         },
       },
     ];
@@ -476,7 +485,7 @@ describe("the three backends", () => {
       });
       const result = await models.stream(model, { messages: [] }, { transport: "sse", fetch }).result();
       expect(result.stopReason).toBe("error");
-      entry.check(result.errorMessage ?? "");
+      entry.check(result.errorMessage ?? "", result.responseModel);
     }
   });
 

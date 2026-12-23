@@ -43,11 +43,13 @@ it("cancels a toolchain setup even if the file lock becomes available during the
   try {
     lockExclusiveSync(fd);
     const waiting = withAsyncFileLock(file, () => Promise.resolve("entered"), { signal: stop.signal });
-    await Bun.sleep(5);
+    const late = withAsyncFileLock(file, () => Promise.resolve("entered"), { deadlineMs: Date.now() + 5 });
+    await expect(late).rejects.toThrow("timed out waiting for file lock");
     stop.abort();
     closeSync(fd);
     await expect(waiting).rejects.toThrow("aborted while waiting for file lock");
-    expect(await withAsyncFileLock(file, () => Promise.resolve("entered"))).toBe("entered");
+    const deadlineMs = Date.now() + 5000;
+    expect(await withAsyncFileLock(file, () => Promise.resolve("entered"), { deadlineMs })).toBe("entered");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

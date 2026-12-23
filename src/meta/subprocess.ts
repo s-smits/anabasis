@@ -134,30 +134,44 @@ const endingOf = ({ exitCode, signal }: { exitCode: number | null; signal: strin
 
 export const decodeOutput = (bytes: Uint8Array): string => DECODER.decode(bytes);
 
-export function createLineReader(
-  stream: ReadableStream<Uint8Array>,
-  options: { readonly maxBytes: number; readonly overflow: string; readonly flushTail: boolean },
-) {
-  const [reader, decoder] = [stream.getReader(), new TextDecoder("utf-8")];
-  let buffered = "";
+interface LineBound {
+  readonly maxBytes: number;
+  readonly overflow: string;
+}
+
+export function lineBuffer({ maxBytes, overflow }: LineBound) {
+  let held = "";
+  return {
+    add: (text: string) => {
+      held += text;
+      if (held.length > maxBytes) throw new Error(overflow);
+    },
+    next: () => {
+      const end = held.indexOf("\n");
+      if (end === -1) return null;
+      const line = held.slice(0, end);
+      held = held.slice(end + 1);
+      return line;
+    },
+    rest: () => {
+      const tail = held;
+      held = "";
+      return tail === "" ? null : tail;
+    },
+  };
+}
+
+export function createLineReader(stream: ReadableStream<Uint8Array>, bound: LineBound) {
+  const [reader, decoder, lines] = [stream.getReader(), new TextDecoder("utf-8"), lineBuffer(bound)];
   return {
     nextLine: async (wait: Parameters<typeof raceTimed>[1]) => {
       for (;;) {
-        const nl = buffered.indexOf("\n");
-        if (nl !== -1) {
-          const line = buffered.slice(0, nl);
-          buffered = buffered.slice(nl + 1);
-          return line;
-        }
+        const line = lines.next();
+        if (line !== null) return line;
         if (wait.signal?.aborted === true) return null;
         const chunk = await raceTimed(reader.read(), wait);
-        if (chunk.done) {
-          const tail = options.flushTail ? buffered : "";
-          buffered = "";
-          return tail === "" ? null : tail;
-        }
-        buffered += decoder.decode(chunk.value, { stream: true });
-        if (buffered.length > options.maxBytes) throw new Error(options.overflow);
+        if (chunk.done) return lines.rest();
+        lines.add(decoder.decode(chunk.value, { stream: true }));
       }
     },
     close: () => reader.cancel().catch(() => undefined),

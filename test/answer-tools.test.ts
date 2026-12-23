@@ -107,21 +107,25 @@ describe("submit", () => {
     expect(() => readAnswerFiles(s.log, manifest)).toThrow("does not match its manifest");
   });
 
-  it.each(["root", "file", "directory", "backslash"])(
-    "refuses a %s symlink out of the deliverables folder or a backslash in a name, then permits a retry",
+  it.each(["root", "file", "directory", "backslash", "closed"])(
+    "refuses a %s symlink out of the deliverables folder, a backslash in a name or a closed file, then permits a retry",
     async (kind) => {
       const s = solving();
       s.answer('{"span":4}');
       const folder = join(s.home, "deliverables");
-      if (kind === "root") symlinkSync(s.home, folder);
+      const outside = join(s.home, "outside");
+      mkdirSync(outside);
+      writeFileSync(join(outside, "memo.md"), "x");
+      if (kind === "root") symlinkSync(outside, folder);
       else {
         mkdirSync(folder);
         if (kind === "backslash") writeFileSync(join(folder, String.raw`a\b`), "");
+        else if (kind === "closed") writeFileSync(join(folder, "closed"), "", { mode: 0 });
         else symlinkSync(kind === "file" ? join(s.home, "answer.json") : s.home, join(folder, "escape"));
       }
       const result = await s.submit();
       expect(result.terminate).toBe(false);
-      expect(result.text).toMatch(/symlink|symbolic|directory|a\\b holds a backslash/u);
+      expect(result.text).toMatch(/symlink|symbolic|directory|a\\b holds a backslash|permission denied/u);
       expect(s.desk.submitted).toBeUndefined();
       rmSync(folder, { recursive: true, force: true });
       expect((await s.submit()).terminate).toBe(true);
@@ -340,7 +344,7 @@ describe("submit", () => {
     expect(desk.submitted).toBeUndefined();
   });
 
-  it("captures new and modified plain workspace files when deliverables/ is absent, skipping unchanged inputs, host metadata and what it may not read", async () => {
+  it("captures new and modified plain workspace files when deliverables/ is empty, skipping unchanged inputs, host metadata and what it may not read", async () => {
     const unchangedBytes = Buffer.from("a,b\n1,2\n");
     const editedBytes = Buffer.from("x,y\n3,4\n");
     const seeded = { "data/in.csv": sha256(unchangedBytes), "data/edit.csv": sha256(editedBytes) };
@@ -355,6 +359,7 @@ describe("submit", () => {
     writeFileSync(join(s.home, ".cache", "tmp.txt"), "skip");
     writeFileSync(join(s.home, "closed.txt"), "skip", { mode: 0 });
     mkdirSync(join(s.home, "closed"), { mode: 0 });
+    mkdirSync(join(s.home, "deliverables"));
     s.answer('{"span":4}');
     expect((await s.submit()).terminate).toBe(true);
     chmodSync(join(s.home, "closed"), 0o700);
@@ -368,6 +373,9 @@ describe("submit", () => {
     writeFileSync(join(large.home, "a-output.txt"), "x");
     writeFileSync(join(large.home, "z-input.bin"), fullSeeded);
     large.answer('{"span":4}');
+    writeFileSync(join(large.home, "z-input.bin"), Buffer.alloc(DELIVERABLES.bytes, 98));
+    expect((await large.submit()).text).toContain("z-input.bin is larger than");
+    writeFileSync(join(large.home, "z-input.bin"), fullSeeded);
     expect((await large.submit()).terminate).toBe(true);
     expect(large.desk.files?.map(({ path, text: body }) => [path, body])).toEqual([["a-output.txt", "x"]]);
   });

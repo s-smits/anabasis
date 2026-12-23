@@ -102,9 +102,7 @@ export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule
     "Keep the guide short. Include advice that changes a recurring decision. Omit assumptions about this exam’s grading, layout and limits.",
     `${GOAL} Released practice families are permanently closed to held-out evaluation. Never name a task, copy its text or embed its answer in harness/.`,
     `Validity comes first. Code gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, unanimous judgements in both orders break code ties or decide prose comparisons. A tied task counts for neither harness, so a change must show on several tasks to decide a comparison. Cost, turns and elapsed time are unscored; save time and tokens by removing repeated work without sacrificing accuracy or verification.`,
-    [modePrompts.closing, `Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`]
-      .filter((sentence) => sentence !== "")
-      .join(" "),
+    `${modePrompts.closing} Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`.trim(),
   ].join("\n\n");
 }
 

@@ -242,23 +242,11 @@ export const BEFORE_SUBMIT = {
     timeout = BEFORE_SUBMIT_SECONDS,
   ): Promise<string | null> => {
     let out = "";
-    try {
-      const res = await env.exec(
-        command,
-        {
-          timeout,
-          onOutput: (chunk) => {
-            if (out.length < BEFORE_SUBMIT.bytes * 2) out += chunk;
-          },
-        },
-        context,
-      );
-      if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
-      return res.ok ? BEFORE_SUBMIT.format(res.value.exitCode, out) : null;
-    } catch (error) {
-      if (context.abortSignal?.aborted === true) throw error;
-      return null;
-    }
+    const onOutput = (chunk: string) => {
+      if (out.length < BEFORE_SUBMIT.bytes * 2) out += chunk;
+    };
+    const ran = await env.exec(command, { timeout, onOutput }, context).catch(() => null);
+    return ran?.ok === true ? BEFORE_SUBMIT.format(ran.value.exitCode, out) : null;
   },
   gate: (
     beforeSubmit: ((context: Context) => Promise<string | null>) | undefined,

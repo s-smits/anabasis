@@ -16,7 +16,7 @@ import {
 } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
-import { basename, dirname, join } from "../meta/path.ts";
+import { basename, dirname, join, resolve } from "../meta/path.ts";
 import { hashJsonValue } from "../meta/digest.ts";
 import { addToSet, hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
 
@@ -123,15 +123,6 @@ const hasUnvendoredFetch = (text: string): boolean =>
     .split(/[;\n|&()`]+|\$\(/u)
     .some(segmentFetches);
 
-function resolved(path: string): string {
-  const kept: string[] = [];
-  for (const seg of path.split("/")) {
-    if (seg === "..") kept.pop();
-    else if (seg !== "." && seg !== "") kept.push(seg);
-  }
-  return kept.join("/");
-}
-
 function isInterpreterHome(dir: string): boolean {
   const lib = join(dir, "lib");
   return (
@@ -205,7 +196,7 @@ function walkTree(
     const from = meta.endsWith(".egg-info/") ? meta : site;
     for (const line of record.split("\n")) {
       const entry = line.startsWith('"') ? line.slice(1, line.indexOf('"', 1)) : (line.split(",")[0] ?? "");
-      if (entry.trim() !== "") installedPaths.add(resolved(`${from}${entry}`));
+      if (entry.trim() !== "") installedPaths.add(resolve(`/${from}${entry}`).slice(1));
     }
   }
   const [folders, homes] = [

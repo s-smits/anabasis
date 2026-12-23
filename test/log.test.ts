@@ -298,6 +298,15 @@ describe("the log", () => {
     });
     expect(readEventAt(path, 99)).toBeNull();
     expect(readFirstOfKind(path, "exam.drafted")?.kind).toBe("exam.drafted");
+    expect(readFirstOfKind(path, "task.proposed")?.data.version).toBe("v-big");
+    const drafting = fresh();
+    for (const tool of ["draft_exam", "bash"]) append(drafting, "draft.call", { tool, text: "t", args: {} });
+    append(drafting, "build.call", { tool: "draft_exam", text: "t" });
+    expect(readCompact(drafting, null).map(({ data }) => data)).toEqual([
+      { tool: "draft_exam", text: "t" },
+      { tool: "bash" },
+      { tool: "draft_exam" },
+    ]);
     expect(readFirstOfKind(path, "verdict")?.data).toEqual({
       solve: "s-1",
       valid: true,

@@ -120,7 +120,9 @@ describe("the Starter and its worked harness", () => {
             (result.output ?? []).map((part) => (part.type === "text" ? part.text : "")).join(""),
             ...(result.diagnostics ?? []).map(({ message }) => message),
           ].join("\n\n");
+        codingTools(wall, ["bash"]);
         const [checker] = codingTools(wall, [], (await openHarness(example)).tools);
+        expect(existsSync(join(dirs.staged, "tool-cli"))).toBe(false);
         if (checker?.name !== "check-rota") throw new Error("Missing the worked tool");
         expect(checker.parameters).toMatchObject({
           required: ["limits", "rota"],

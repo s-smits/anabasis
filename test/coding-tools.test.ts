@@ -137,6 +137,16 @@ describe.skipIf(!osIsolationSupport().ok)("the coding tools on the OS wall", () 
       const command = 'i=0; while :; do i=$((i+1)); echo $i > "$HOME/beat"; echo ready; sleep 0.01; done';
       await expect(call("bash", { command })).rejects.toThrow("timed out");
       await stopped(join(wall.dirs.home, "beat"));
+      const cut = [
+        [1, "more time to ask for"],
+        [2, "the whole 2 s"],
+        [3, "3 s is above the 2 s"],
+      ] as const;
+      await Promise.all(
+        cut.map(([timeout, told]) =>
+          expect(call("bash", { command: "sleep 9", timeout })).rejects.toThrow(told),
+        ),
+      );
       const abort = new AbortController();
       const running = call("bash", { command: command.replaceAll("beat", "abort-beat") }, abort.signal);
       const marker = join(wall.dirs.home, "abort-beat");

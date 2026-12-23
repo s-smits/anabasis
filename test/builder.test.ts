@@ -30,14 +30,14 @@ import {
 } from "../src/builder/store.ts";
 import { MODE_PROMPTS } from "../src/builder/prompt.ts";
 import { type Bench, listedPractice, PRACTICE_WAIT_SECONDS, practiceLeft } from "../src/builder/tools.ts";
-import { formatKeys, readHarnessFiles } from "../src/harness/files.ts";
+import { formatKeys, practiceLeakNotes, readHarnessFiles } from "../src/harness/files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, read } from "../src/kernel/log.ts";
 import { DELIVERABLES, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import { traceOf } from "../src/kernel/trace.ts";
 import { latestBuilt, practiceRecords } from "../src/kernel/reports.ts";
 import type { Ending } from "../src/kernel/solve.ts";
-import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
+import { TOOL_TREE_DIR, TOOLS_SPEC_FILE } from "../src/meta/bundle-layout.ts";
 import {
   chmodSync,
   cpSync,
@@ -1944,13 +1944,18 @@ describe.concurrent("a Builder session", () => {
           rmSync(join(bin(undone), "extra"));
           return practise;
         },
-        finish,
+        () => {
+          writeFileSync(join(bin(undone), "late"), "");
+          writeFileSync(join(undone.home, "harness", TOOLS_SPEC_FILE), "{");
+          return finish;
+        },
       ],
       [],
       true,
     );
     await session(undone.request, undone, undone.walled);
     expect(new Set(undone.ran.map(({ digest }) => digest)).size).toBe(2);
+    expect(undone.of(BUILD_FINISHED)[0]?.broken).toStartWith("the harness does not open");
     expect(readdirSync(undone.request.states).filter((name) => name.startsWith("tree-"))).toHaveLength(2);
   });
 
@@ -3378,6 +3383,24 @@ describe("harness file checks and practice task mentions", () => {
       expect(readHarnessFiles(dirty, ["files", "summary"], []).coupledBins).toEqual([]);
       expect(readHarnessFiles(dirty, ["files", "files"], []).coupledBins).toEqual([]);
       expect(readHarnessFiles(dirty, ["files", "estimateValue"], []).coupledBins).toEqual([]);
+
+      const column = "gauge_offset_77";
+      const quote = "round every tide reading down to whole centimetres";
+      for (const [body, inputs, told] of [
+        [column, [column], ""],
+        [column, [column, ""], "guide.md:1 (t-0)"],
+        [column, [column, column, "", ""], ""],
+        [column, [column, column, "", "", ""], "guide.md:1 (t-0,t-1)"],
+        [quote, [quote, quote, ""], "guide.md:1 (t-0,t-1)"],
+        ["Read t-0 first.", ["", ""], ""],
+      ] as const) {
+        const tasks = inputs.map((publicInput, at) => ({
+          task: { taskId: `t-${String(at)}`, family: "tides", publicInput },
+        }));
+        const notes = practiceLeakNotes([{ path: "guide.md", text: body }], tasks);
+        expect(notes).toHaveLength(told === "" ? 0 : 1);
+        expect(notes.join("")).toContain(told);
+      }
 
       const envHome = join(dir, "env-home");
       const envStates = join(dir, "env-states");

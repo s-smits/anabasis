@@ -680,11 +680,7 @@ export const directCodingTools = (
   commandPrefix?: string,
   programs: readonly ProgramTool[] = [],
 ): AgentTool[] =>
-  assembleCodingTools(
-    createBashTool(commandPrefix === undefined ? {} : { commandPrefix }),
-    selected,
-    programs,
-  );
+  assembleCodingTools(createBashTool(keyIfDefined("commandPrefix", commandPrefix)), selected, programs);
 
 const timeoutClause = (
   asked: number,

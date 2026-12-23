@@ -253,6 +253,9 @@ describe("the mutation oracle", () => {
     const twice = namesOf(...run("A", two, two));
     expect(new Set(twice).size).toBe(2 * once.length);
     expect(twice.filter((id) => once.includes(id))).toEqual([]);
+    const held = (name: string) => [`const ${name} = once((x: number) => {`, above, "});"];
+    const [, second] = namesOf(...held("f"), ...held("g")).filter((id) => id.includes("> -> >="));
+    expect(namesOf(...held("g"))).toContain(second ?? "");
   });
 
   it("assigns same-line mutants to their local arrows and reports the unentered one through reach", () => {

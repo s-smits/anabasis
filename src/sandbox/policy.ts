@@ -273,7 +273,6 @@ async function clearAbandoned(root: string): Promise<void> {
       [hostFolder(root), hostFolder(aside)],
     ] as const
   ).filter(([from]) => there(from));
-  if (pairs.length === 0) return;
   endHolders(pairs.map(([from]) => from));
   claim(aside);
   try {

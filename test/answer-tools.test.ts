@@ -107,8 +107,8 @@ describe("submit", () => {
     expect(() => readAnswerFiles(s.log, manifest)).toThrow("does not match its manifest");
   });
 
-  it.each(["root", "file", "directory", "backslash", "closed"])(
-    "refuses a %s symlink out of the deliverables folder, a backslash in a name or a closed file, then permits a retry",
+  it.each(["root", "file", "directory", "backslash", "closed", "locked"])(
+    "refuses a %s symlink out of the deliverables folder, a backslash in a name or a closed file or folder, then permits a retry",
     async (kind) => {
       const s = solving();
       s.answer('{"span":4}');
@@ -118,15 +118,18 @@ describe("submit", () => {
       writeFileSync(join(outside, "memo.md"), "x");
       if (kind === "root") symlinkSync(outside, folder);
       else {
-        mkdirSync(folder);
-        if (kind === "backslash") writeFileSync(join(folder, String.raw`a\b`), "");
-        else if (kind === "closed") writeFileSync(join(folder, "closed"), "", { mode: 0 });
+        const sub = join(folder, "sub");
+        mkdirSync(sub, { recursive: true });
+        if (kind === "backslash") writeFileSync(join(sub, String.raw`a\b`), "");
+        else if (kind === "closed") writeFileSync(join(sub, "closed"), "", { mode: 0 });
+        else if (kind === "locked") chmodSync(sub, 0);
         else symlinkSync(kind === "file" ? join(s.home, "answer.json") : s.home, join(folder, "escape"));
       }
       const result = await s.submit();
       expect(result.terminate).toBe(false);
       expect(result.text).toMatch(/symlink|symbolic|directory|a\\b holds a backslash|permission denied/u);
       expect(s.desk.submitted).toBeUndefined();
+      if (kind === "locked") chmodSync(join(folder, "sub"), 0o700);
       rmSync(folder, { recursive: true, force: true });
       expect((await s.submit()).terminate).toBe(true);
     },

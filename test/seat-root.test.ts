@@ -314,7 +314,8 @@ describe("what a seat left", () => {
     try {
       await ready(() => existsSync(join(root, "home")));
       aged(30, join(root, "home"), root, hostFolder(root));
-      expect(await releaseLeft([parent], Date.now() + DAY, "release")).toEqual([]);
+      for (const act of ["describe", "release"] as const)
+        expect(await releaseLeft([parent], Date.now() + DAY, act)).toEqual([]);
       expect(existsSync(join(root, "home"))).toBe(true);
       holder.kill("SIGKILL");
       await holder.exited;

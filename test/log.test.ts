@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
+import { hashJsonValue } from "../src/meta/digest.ts";
 import { asRecord, type JsonObject } from "../src/meta/json-shape.ts";
 import {
   append,
@@ -422,6 +423,24 @@ describe("the log", () => {
     expect(publicDraw(readCompact(drawPath, TRACE_KINDS), versions, "seed")).toEqual(
       publicDraw(read(drawPath), versions, "seed"),
     );
+
+    const keyPath = fresh();
+    const [family, publicInput, hidden] = ["fam", { n: 1 }, { answer: 2 }];
+    const shapes: readonly (readonly [JsonObject, JsonObject | null])[] = [
+      [{ task: { taskId: "t", family, publicInput, hidden } }, { taskId: "t", family, publicInput }],
+      [{ task: { taskId: "t", publicInput } }, { taskId: "t", publicInput }],
+      [
+        { taskId: "t", family },
+        { taskId: "t", family },
+      ],
+      [{ family }, null],
+    ];
+    for (const [at, [data]] of shapes.entries())
+      append(keyPath, "task.proposed", { version: `v${String(at)}`, ...data });
+    for (const events of [read(keyPath), readCompact(keyPath)])
+      expect(events.map((event) => publicTaskKey(event, "v"))).toEqual(
+        shapes.map(([, kept]) => (kept === null ? "v" : hashJsonValue(kept))),
+      );
 
     append(drawPath, "comparison.reported", { session: "g-1" });
     append(drawPath, "solve.started", { solve: "s-1", task: "v-small-1", harness: "h-1" });

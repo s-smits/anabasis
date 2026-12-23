@@ -128,6 +128,13 @@ describe.concurrent("the test runner", () => {
       "a",
     ],
     [
+      "keeps the repository a git command runs it for from the tests",
+      { a: `expect([process.env.GIT_DIR, process.env.GIT_WORK_TREE]).toEqual([undefined, undefined]);` },
+      { GIT_DIR: "/nowhere", GIT_WORK_TREE: "/nowhere" },
+      0,
+      "a",
+    ],
+    [
       "runs nothing again once a file has failed",
       { a: FAIL, b: HANG },
       { ANA_TEST_IDLE_SECONDS: "3" },

@@ -163,9 +163,9 @@ export function epochSlices(
   return slices;
 }
 
-export const gatedSince = (events: readonly LogEvent[], from = 0, upTo = events.length): string[] =>
-  eventsOf(events, "task.gate", upTo).flatMap(({ index, event: { data } }) =>
-    index >= from && heldAtGate(data.outcome) && isString(data.version) ? [data.version] : [],
+export const gatedSince = (events: readonly LogEvent[], from?: number): string[] =>
+  eventsOf(events.slice(from), "task.gate").flatMap(({ event: { data } }) =>
+    heldAtGate(data.outcome) && isString(data.version) ? [data.version] : [],
   );
 
 export const tasksByEpoch = (events: readonly LogEvent[]): string[][] =>
@@ -175,14 +175,14 @@ export function starterIn(events: readonly LogEvent[], upTo = events.length): st
   return asString(eventsOf(events, "comparison.started", upTo)[0]?.event.data.starter);
 }
 
-export const epochsOf = (events: readonly LogEvent[], withControls = true, upTo = events.length): Epoch[] => {
+export const epochsOf = (events: readonly LogEvent[], upTo = events.length): Epoch[] => {
   const reports = lastReports(events, "current", upTo);
   const tests = testsBySession(events, upTo);
   return epochsWithReports(
     events,
     reports,
     tests,
-    withControls ? controlsIn(reports, starterSplits(events, reports, tests).bySession, tests) : [],
+    controlsIn(reports, starterSplits(events, reports, tests).bySession, tests),
     upTo,
   ).map(({ epoch }) => epoch);
 };
@@ -524,7 +524,7 @@ export function standingEpochs(epochs: readonly Epoch[]): Epoch[] {
 }
 
 export const retainedPromotedDigests = (events: readonly LogEvent[]): string[] =>
-  standingEpochs(epochsOf(events, false)).map(({ reference }) => reference);
+  standingEpochs(epochsOf(events)).map(({ reference }) => reference);
 
 export function validityOf(
   steps: readonly Partial<{

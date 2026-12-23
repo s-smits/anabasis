@@ -545,7 +545,7 @@ export function aimRows(events: readonly LogEvent[]): string[] {
     return ["aim: the log holds no Examiner writing session"];
   }
   const [epochs, admitted, proposalsBy, calls] = [
-    epochsOf(events, false),
+    epochsOf(events),
     new Set(gatedSince(events)),
     Map.groupBy(proposalsOf(events), ({ session }) => session),
     callsOf(log.traces, "exam"),

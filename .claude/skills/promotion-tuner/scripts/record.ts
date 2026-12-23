@@ -159,7 +159,7 @@ function comparisonsIn(name: string, events: readonly LogEvent[]): Comparison[] 
   const opened = Date.parse(events[0]?.at ?? "");
   const reports = lastReports(events);
   const families = familiesOf(events);
-  const epochs = epochsOf(events, false);
+  const epochs = epochsOf(events);
   const promotions = eventsOf(events, "harness.promoted").flatMap(({ index, event: { data } }) =>
     isString(data.harness) ? [{ index, harness: data.harness }] : [],
   );

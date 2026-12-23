@@ -191,7 +191,7 @@ export function expectedBenchCondition(events: readonly LogEvent[]): string {
 
 export function benchEligibilityOf(events: readonly LogEvent[], minPromo: number) {
   const retained = retainedPromotedDigests(events);
-  const last = epochsOf(events, false).at(-1);
+  const last = epochsOf(events).at(-1);
   const unconfirmed =
     last !== undefined &&
     last.reference !== "starter" &&

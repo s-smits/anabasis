@@ -51,7 +51,7 @@ export function portableGuide(guide: string): string {
 
 export const SKIP_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/u;
 const SITE_DIR = /^(?:site|dist)-packages$/u;
-const PYTHON_LIB = /^python\d[\d.]*$/u;
+const PYTHON_LIB = new Bun.Glob("lib/python[0-9]*/*");
 const METADATA = /\.(?:dist-info|egg-info)$/u;
 const PAST_NAME = /(?:-[^/]*)?\.(?:dist-info|egg-info)$/u;
 const MAX_WRITTEN_BYTES = 256 * 1024;
@@ -118,16 +118,8 @@ const hasUnvendoredFetch = (text: string): boolean =>
     .split(/[;\n|&()`]+|\$\(/u)
     .some(segmentFetches);
 
-function isInterpreterHome(dir: string): boolean {
-  const lib = join(dir, "lib");
-  return (
-    existsSync(lib) &&
-    lstatSync(lib).isDirectory() &&
-    readdirSync(lib, { withFileTypes: true }).some(
-      (e) => e.isDirectory() && PYTHON_LIB.test(e.name) && readdirSync(join(lib, e.name)).length > 0,
-    )
-  );
-}
+const isInterpreterHome = (dir: string): boolean =>
+  PYTHON_LIB.scanSync({ cwd: dir, onlyFiles: false }).next().done === false;
 
 export function ownFiles(state: string): { readonly root: string; readonly paths: readonly string[] } {
   const tree = join(state, TOOL_TREE_DIR);

@@ -10,7 +10,7 @@ import {
 } from "../meta/filesystem.ts";
 import { homedir } from "../meta/os.ts";
 import { asError, capturedExecPath } from "../meta/process.ts";
-import { dirname, isAbsolute, join } from "../meta/path.ts";
+import { dirname, join } from "../meta/path.ts";
 import { sha256OfFile } from "../meta/digest.ts";
 import { boundText } from "../meta/text.ts";
 import {
@@ -32,7 +32,7 @@ const UNKNOWN_OPTION = /Unknown option (--[a-z0-9-]+)/u;
 
 const ATTESTED_BWRAP = new Map<string, { metadata: string; mechanismDigest: string }>();
 
-const BWRAP_CANDIDATES = ["/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap"] as const;
+const BWRAP_FOLDERS = "/usr/bin:/bin:/usr/local/bin";
 
 const TMPFS_BYTES = String(4 * 1024 ** 3);
 
@@ -48,7 +48,7 @@ const USER_NAMESPACE_REFUSALS = [
 function networkResolverReadPaths(): string[] {
   try {
     const target = realpathSync.native("/etc/resolv.conf");
-    return target === "/etc/resolv.conf" || underSystemRoot(target) ? [] : [target];
+    return underSystemRoot(target) ? [] : [target];
   } catch {
     return [];
   }
@@ -56,12 +56,7 @@ function networkResolverReadPaths(): string[] {
 
 function resolveBwrap(runtime: LinuxBwrapRuntime): string | null {
   if (runtime.bwrapPath !== undefined) return existsSync(runtime.bwrapPath) ? runtime.bwrapPath : null;
-  const onPath = (Bun.env.PATH ?? "")
-    .split(":")
-    .filter((dir) => dir !== "" && isAbsolute(dir))
-    .map((dir) => join(dir, "bwrap"))
-    .find(existsSync);
-  return onPath ?? BWRAP_CANDIDATES.find(existsSync) ?? null;
+  return Bun.which("bwrap", { PATH: `${Bun.env.PATH ?? ""}:${BWRAP_FOLDERS}`, cwd: "/" });
 }
 
 function underSystemRoot(path: string): boolean {
@@ -133,7 +128,7 @@ function attestBwrap(bwrapPath: string): { mechanismDigest: string } | { unsuppo
     join(probeRoot, "target"),
   ] as const;
   try {
-    for (const dir of [lower, upper, work, target]) mkdirSync(dir, { recursive: true });
+    for (const dir of [lower, upper, work, target]) mkdirSync(dir);
     const canary = runBwrap(
       bwrapPath,
       [...bwrapOpenReadArgs(false), "--overlay-src", lower, "--overlay", upper, work, target, "/bin/true"],
@@ -142,14 +137,10 @@ function attestBwrap(bwrapPath: string): { mechanismDigest: string } | { unsuppo
     if (!canary.ok) return { unsupported: classifyBwrapRefusal(canary.error, bwrapPath) };
   } finally {
     try {
-      rmSync(probeRoot, { recursive: true, force: true });
+      chmodDirsSync(probeRoot);
+      rmSync(probeRoot, { recursive: true });
     } catch {
-      try {
-        chmodDirsSync(probeRoot);
-        rmSync(probeRoot, { recursive: true, force: true });
-      } catch {
-        // Ignore cleanup races on the attestation scratch directory.
-      }
+      // Ignore cleanup races on the attestation scratch directory.
     }
   }
   const mechanismDigest = sha256OfFile(bwrapPath);

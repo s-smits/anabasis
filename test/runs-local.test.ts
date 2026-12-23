@@ -5,6 +5,7 @@ import { antigravityOptionsOf } from "../src/agent/backends/antigravity.ts";
 import { backends, retryPolicy } from "../src/agent/backends/models.ts";
 import { freezePrices } from "../src/kernel/meter.ts";
 import { sweepOptions } from "../tools/campaign/campaign.ts";
+import { modelOf } from "../tools/runs/fresh.ts";
 import {
   chmodSync,
   mkdirSync,
@@ -378,6 +379,9 @@ describe("runs local CLI exposure and behaviour", () => {
     expect(concJson?.concurrency).toBe(3);
     expect(calls.at(-1)?.body?.use_chat_template).toBe(false);
 
+    const spoken = await runCli(["local", "bench", "Hi", "--max-tokens", "16"], cfg);
+    expect(spoken.out).toContain("r1=25.0ms r2=60.0ms");
+
     parityMismatch = false;
     const parityOk = await runCli(["local", "parity", "--max-tokens", "16"], cfg);
     expect(parityOk.code).toBe(0);
@@ -417,6 +421,7 @@ describe("runs local CLI exposure and behaviour", () => {
       runtimeProcess.env.ANA_LOCAL = capturedJsonStringify({ url: baseUrl, model: "custom-local-7b" });
       const withCustom = backends({ claude });
       expect(withCustom.getModel("local", "custom-local-7b")?.baseUrl).toBe(`${baseUrl}/v1`);
+      expect(modelOf("local")).toMatchObject({ id: "local/custom-local-7b", label: "local" });
 
       runtimeProcess.env.ANA_LOCAL = capturedJsonStringify({ url: baseUrl });
       const withLocal = backends({ claude });

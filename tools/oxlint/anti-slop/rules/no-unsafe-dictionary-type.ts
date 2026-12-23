@@ -89,6 +89,10 @@ export const noUnsafeDictionaryTypeRule = defineRule({
           before: "interface Opening {\n  readonly limits: { [limit: string]: any };\n}",
           after: "interface Opening {\n  readonly limits: Readonly<Record<string, number>>;\n}",
         },
+        {
+          before: "interface Limits {\n  readonly [limit: string]: unknown;\n}",
+          after: "interface Limits {\n  readonly [limit: string]: number;\n}",
+        },
       ] satisfies RuleExample[],
     },
     messages: {

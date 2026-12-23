@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { normalizeContext } from "@earendil-works/pi-ai";
-import { LOG_FILE } from "../src/kernel/log.ts";
+import { judgePair } from "../src/audit/judge.ts";
+import { append, LOG_FILE, read } from "../src/kernel/log.ts";
 import type { TaskPackage } from "../src/kernel/task.ts";
 import type { Ending } from "../src/kernel/solve.ts";
 import {
@@ -17,6 +18,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import type { Campaign } from "../tools/campaign/round.ts";
+import { SEED_FILE } from "../tools/runs/registry.ts";
 import { scriptedSeats, sidesOf } from "../tools/runs/rehearse.ts";
 import { sweep } from "./helpers/examiner-seat.ts";
 import { seed, seedCampaign, snapshotCampaign } from "../tools/runs/manage.ts";
@@ -206,5 +208,26 @@ describe("scripted solves", () => {
     expect(() =>
       scriptedSeats(SCRIPT, graded, [])(campaign, { builder: undefined, reference: FIXTURE }),
     ).toThrow("is no seed");
+  });
+
+  it("are judged by their text alone, whichever is shown first", async () => {
+    const folder = campaignAt("judged", []);
+    writeFileSync(join(folder, SEED_FILE), "{}");
+    const { campaign, log } = campaignOver(folder);
+    const { judge } = scriptedSeats(SCRIPT, graded, [])(campaign, { builder: undefined, reference: FIXTURE });
+    if (judge === undefined) throw new Error("no scripted judge");
+    const task = { taskId: "t-1", family: "fixture", publicInput: { base: 2 }, hidden: null };
+    for (const [solve, memo] of Object.entries({ "s-1": "one", "s-2": "two", "s-3": "one" }))
+      append(log, "verdict", { solve, task: "t-1", kind: "pass", answer: { memo } });
+    const contract = { answerFormat: {}, conventions: "", rules: [], scope: "Memos." };
+    for (const [first, second] of [
+      ["s-1", "s-2"],
+      ["s-2", "s-1"],
+      ["s-1", "s-3"],
+    ] as const)
+      await judgePair(judge, { log, comparison: "g-1", task, contract, first, second });
+    const said = read(log).flatMap(({ kind, data }) => (kind === "referee.pair" ? [Number(data.judge)] : []));
+    expect(said.map(Math.abs)).toEqual([1, 1, 0]);
+    expect(said[0]).toBe(-(said[1] ?? 0));
   });
 });

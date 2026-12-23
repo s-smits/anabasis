@@ -1585,6 +1585,12 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(firedNames).not.toContain("PASSES AT A SMALL WALL SHARE");
     expect(firedNames).not.toContain("SHARED TEMPORARY FOLDER");
     expect(firedNames).not.toContain("EXAMINER NEVER FINISHED");
+    const wrote = cluster6Log.map((e) =>
+      e.kind === "build.call" ? { ...e, data: { ...e.data, text: "written" } } : e,
+    );
+    expect(overview(wrote).triggers.find(({ name }) => name === "SHARED TEMPORARY FOLDER")?.detail).toContain(
+      "b-1",
+    );
   });
 
   it("ignores Builder-created program names in own harness tools after creation while catching genuine leaks of the same name", () => {

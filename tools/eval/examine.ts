@@ -40,7 +40,7 @@ const EXAMINE_OPTIONS = {
   tasks: { type: "string", default: String(EXAMINE_BATCH) },
   proposals: { type: "string", default: "36" },
   minutes: { type: "string", default: "240" },
-  turns: { type: "string", default: "200" },
+  turns: { type: "string", default: "400" },
   ...SETTING_OPTIONS,
   ...FORK_OPTIONS,
   target: { type: "string" },

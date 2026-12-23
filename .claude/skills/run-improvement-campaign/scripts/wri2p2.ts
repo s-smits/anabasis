@@ -686,10 +686,9 @@ function open(args: CommandArgs, repo: string): number {
     `${JSON.stringify({ opened: new Date().toISOString(), runs, protocol: PROTOCOL }, null, 2)}\n`,
   );
   const env = existsSync(hosts) ? [`--env-file=${hosts}`] : [];
-  const started = runSync(
-    [capturedExecPath, ...env, WRI, "start", "--log", runs.join(","), "--out", out, "--snapshot"],
-    { cwd: repo },
-  );
+  const started = runSync([capturedExecPath, ...env, WRI, "start", "--log", runs.join(","), "--out", out], {
+    cwd: repo,
+  });
   runtimeProcess.stdout.write(started.stdout);
   runtimeProcess.stderr.write(started.stderr);
   if (started.exitCode !== 0) return started.exitCode ?? 1;

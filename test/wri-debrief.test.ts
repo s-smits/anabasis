@@ -463,6 +463,17 @@ describe("WRI agent self-debrief", () => {
     };
     expect(step("start", "--log", log).code).toBe(0);
     expect(step("start", "--log", log)).toMatchObject({ code: 2, said: containing("already holds") });
+    for (const [said, verb, ...args] of [
+      ["name --log", "start"],
+      ["name one --log", "read"],
+      ["name one --log", "read", "--log", `${log},${makeTurn0Log(join(root, "walk-turn0"))}`],
+      ["names a log twice", "start", "--log", `${log},${log}`],
+    ] as const) {
+      expect(step(verb, "--out", join(root, "wri-refused"), ...args)).toMatchObject({
+        code: 2,
+        said: containing(said),
+      });
+    }
     expect(step("lanes")).toMatchObject({ code: 2, said: containing("Orientation") });
     const shared = join(out, "shared-instructions.md");
     writeFileSync(shared, readFileSync(shared, "utf8").replaceAll(/<!--[\s\S]*?-->/gu, "none"));

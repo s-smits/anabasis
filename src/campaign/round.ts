@@ -275,13 +275,11 @@ function unanswered(log: string, id: string, { solve, ending }: Practised): stri
   return asRecord(ran.end?.tokens)?.output === 0 ? lost.reason : null;
 }
 
-function silence(log: string, id: string, from: number) {
+function silence(before: readonly LogEvent[], id: string) {
   const [silent, provider] = [new Set<string>(), new Set<string>()];
   let answered = false;
+  const earlier = ranUnder(before).filter(({ start }) => start.comparison === id);
   const resumedAnswered = () => {
-    const earlier = ranUnder(readCompact(log, CALL_KINDS)).filter(
-      ({ start, started }) => start.comparison === id && started < from,
-    );
     const last = new Map(
       earlier.map(({ condition, under, ending }) => [condition, { task: under.task, kind: ending?.kind }]),
     );
@@ -426,7 +424,7 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
     if (checkCouldNotRun(ending)) checkFailure(under.task, under.harness, solve);
   }
   const going = () => thrown === null && !kill.aborted && !capped && defects.size <= request.defects;
-  const quiet = silence(log, id, before.length);
+  const quiet = silence(before, id);
   const rule = async (solve: string, task: string): Promise<void> => {
     if (request.auditor === undefined) return;
     try {

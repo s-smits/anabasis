@@ -1341,6 +1341,14 @@ describe("a round", () => {
     await expect(checkpoint(s.paired("g0"))).rejects.toThrow("then wrote nothing for its last 1 task");
     expect(s.of(COMPARISON_REPORTED)).toEqual([]);
     expect(await checkpoint(s.paired("g0"))).toMatchObject({ short: [expect.any(String)] });
+    let ran = 0;
+    const crashed = await compared((version, side, nth, digest) => {
+      ran += 1;
+      return ran > 12
+        ? { outcome: "non-result", kind: "sandbox-crash", reason: "the wall went" }
+        : step(version, side, nth, digest);
+    });
+    expect(crashed.report).toMatchObject({ short: [expect.any(String)] });
     let calls = 0;
     let limited = true;
     const back = await setup([], (version, side, nth, digest) => {

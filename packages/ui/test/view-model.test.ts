@@ -11,6 +11,7 @@ import {
   efficiencyRows,
   headroomRows,
   leftOutText,
+  matchesTerms,
   money,
   moveTitle,
   outcomeLabel,
@@ -427,7 +428,7 @@ describe("what the Campaign pane reads off its comparisons", () => {
       { move: "g-1", label: "B, C", toStarter: true },
     ]);
   });
-  test("groups tool definitions separately from their executable programs", () => {
+  test("groups tool definitions apart from their programs, and finds a file by all words of a search", () => {
     expect(PART_NAMES).toEqual([
       "Guide",
       "Tool definitions",
@@ -448,6 +449,8 @@ describe("what the Campaign pane reads off its comparisons", () => {
       ["notes/readme.txt", "Other"],
     ];
     for (const [path, expected] of cases) expect(partOf(path)).toBe(expected);
+    const found = (query: string) => cases.filter((words) => matchesTerms(words.join(" "), query)).length;
+    expect(["", " SPEC  tool ", "tool notes"].map(found)).toEqual([cases.length, 1, 0]);
   });
 
   test("formats comparison outcomes and session titles cleanly", () => {

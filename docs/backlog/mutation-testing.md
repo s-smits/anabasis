@@ -31,7 +31,7 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 | Misses whose code can go are listed on their own, apart from unchecked decisions | |
 | `--suites test/<one>.test.ts` tries one test, and `--suites auto` on the same file runs only what is left | |
 | The tests of a program are also tried on the files beside it | 60 of 195 files gain a test, for 2% more time on a missed fault |
-| `reach.ts` marks every function instead of reading line coverage | Exact for functions on one line and in started programs. `check-child.ts` cannot write from its sandbox, and a page left quickly loses its last marks |
+| `reach.ts` marks every function instead of reading line coverage | Exact for functions on one line and in started programs. Nothing is noted from a browser or from the sandbox of `check-child.ts` |
 | A fault meets only the tests that enter its function (`--entered`) | By file 2 to 36 tests on average, from 31 to 84 |
 | A test runs on healthy code only once it failed on a fault | A host starts on faults at once after a new commit, instead of after minutes |
 | The skill is one page with the loop, and three references | From 26 KB to 6 KB before a reference is opened |

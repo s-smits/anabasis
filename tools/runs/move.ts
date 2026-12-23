@@ -2,7 +2,7 @@ import { foreignTreeFiles, placeOf, UNAME_PLACES } from "#src/harness/setup.ts";
 import { LOG_FILE } from "#src/kernel/log.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import {
-  cpSync,
+  copyTree,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -307,7 +307,7 @@ export function copy(args: readonly string[]): void {
   const into = join(to, CAMPAIGNS, name);
   if (existsSync(into)) throw new Error(`${into} is there already`);
   if (!values.yes) return said(run, `would be copied whole to ${into}, and its folder here set aside`);
-  cpSync(from, into, { recursive: true, verbatimSymlinks: true });
+  copyTree(from, into);
   if (statSync(join(into, LOG_FILE)).size !== statSync(run.path).size) {
     throw new Error(`the copy of ${run.path} is not whole: ${from} is left as it was`);
   }

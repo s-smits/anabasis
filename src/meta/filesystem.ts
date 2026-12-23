@@ -15,6 +15,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { keyIfDefined } from "./json-shape.ts";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "./path.ts";
 import { errorCode, runtimeProcess } from "./process.ts";
 import { crc32, inflateRawSync } from "node:zlib";
@@ -103,6 +104,9 @@ function clonedAtOnce(source: string, destination: string): boolean {
   return darwinClone(source, destination);
 }
 
+export const copyTree = (from: string, to: string, wanted?: (path: string) => boolean): void =>
+  cpSync(from, to, { recursive: true, verbatimSymlinks: true, ...keyIfDefined("filter", wanted) });
+
 export function cloneDirectory(source: string, destination: string, clone = clonedAtOnce): void {
   if (lstatSync(destination, { throwIfNoEntry: false }) !== undefined)
     throw new Error(`Cannot clone the toolchain: ${destination} already exists.`);
@@ -111,7 +115,7 @@ export function cloneDirectory(source: string, destination: string, clone = clon
   mkdirSync(parent, { recursive: true });
   const staged = join(parent, `.clone-${String(runtimeProcess.pid)}-${crypto.randomUUID().slice(0, 8)}`);
   try {
-    cpSync(source, staged, { recursive: true, verbatimSymlinks: true });
+    copyTree(source, staged);
     renameSync(staged, destination);
   } finally {
     rmSync(staged, { recursive: true, force: true });

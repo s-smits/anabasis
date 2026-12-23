@@ -1,5 +1,5 @@
 import { append } from "#src/kernel/log.ts";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "#src/meta/filesystem.ts";
+import { copyTree, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "#src/meta/filesystem.ts";
 import { keyIfDefined } from "#src/meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
@@ -33,7 +33,7 @@ async function importHarness(
   const tree = own === null ? null : mkdtempSync(join(states, "tree-"));
   let scratch: string | null = null;
   try {
-    if (own !== null && tree !== null) cpSync(own, tree, { recursive: true, verbatimSymlinks: true });
+    if (own !== null && tree !== null) copyTree(own, tree);
     scratch = stagedState(source, states, tree, "importing-");
     const kept = await openHarness(scratch);
     if (kept.digest !== digest) {

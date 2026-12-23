@@ -76,6 +76,7 @@ describe("the harnesses a campaign kept, in a Builder's home", () => {
     ftruncateSync(helper, 101 * 1024 * 1024);
     closeSync(helper);
     const trees = join(home, ".trees", "campaign");
+    symlinkSync("run", join(states, "tree-2", "bin", "alias"));
     for (const into of ["one", "two"]) copyHarness(join(states, large), join(home, into), trees);
     copyHarness(join(states, small), join(home, "three"), trees);
     for (const into of ["one", "two"]) {
@@ -87,6 +88,7 @@ describe("the harnesses a campaign kept, in a Builder's home", () => {
     expect(realpathSync(join(home, "three", ".toolchain", "bin", "run"))).toBe(
       join(home, "three", ".toolchain", "bin", "run"),
     );
+    expect(readlinkSync(join(home, "three", ".toolchain", "bin", "alias"))).toBe("run");
 
     const [largeTwo, parent] = ["e".repeat(64), "f".repeat(64)];
     keep(states, largeTwo, null);

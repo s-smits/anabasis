@@ -72,26 +72,25 @@ export interface BackendOptions {
   readonly antigravity?: AntigravityOptions | undefined;
 }
 
+const readOnly = (command: string, purpose: string) => () =>
+  Promise.reject(
+    new ModelsError(
+      "auth",
+      `${CODEX}: this store only reads the Codex CLI's login; run \`${command}\` to ${purpose}`,
+    ),
+  );
+const renew = readOnly("codex", "renew it");
+
 const codexLogin: CredentialStore = {
   read: async (id) => (id === CODEX && hasCodexAuth() ? codexCredential() : undefined),
-  list: async () => [],
+  list: readOnly("codex login status", "see it"),
   modify: async (id) => {
-    if (id === CODEX && hasCodexAuth()) {
-      const fresh = codexCredential();
-      if (fresh.expires > Date.now()) return fresh;
-      throw new ModelsError("oauth", `${id}: Codex CLI login expired; run \`codex\` to renew it`);
-    }
-    throw new ModelsError(
-      "auth",
-      `${id}: this store only reads the Codex CLI's login; run \`codex\` to renew it`,
-    );
+    if (id !== CODEX || !hasCodexAuth()) return await renew();
+    const fresh = codexCredential();
+    if (fresh.expires > Date.now()) return fresh;
+    throw new ModelsError("oauth", `${id}: Codex CLI login expired; run \`codex\` to renew it`);
   },
-  delete: async (id) => {
-    throw new ModelsError(
-      "auth",
-      `${id}: this store only reads the Codex CLI's login; run \`codex logout\` to end it`,
-    );
-  },
+  delete: readOnly("codex logout", "end it"),
 };
 
 export const CODEX_STREAM_TIMEOUT_MS = 360_000;

@@ -27,7 +27,7 @@ import {
   numberOf,
   textOf,
 } from "../meta/json-shape.ts";
-import { countBy, pushTo } from "../meta/text.ts";
+import { countBy, hasText, pushTo } from "../meta/text.ts";
 import {
   judgeIn,
   minUnanimousTasks,
@@ -253,7 +253,7 @@ export function releasedFamiliesOf(
   for (const { event } of eventsOf(events, "task.state", upTo)) {
     for (const version of releasedVersions(event.data)) {
       const family = families.get(version);
-      if (isString(family) && family !== "") released.add(family);
+      if (hasText(family)) released.add(family);
     }
   }
   return released;

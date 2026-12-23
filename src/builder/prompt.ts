@@ -270,7 +270,6 @@ export function replicateDivergence(
   replicates: readonly { readonly passed: boolean; readonly files: readonly FileManifest[] }[],
 ): string {
   const total = replicates.length;
-  if (total < 2) return "";
   const passed = replicates.filter((row) => row.passed).length;
   const byPath = Map.groupBy(
     replicates.flatMap((row) => [...new Set(row.files.map((file) => file.path))]),

@@ -640,8 +640,12 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       passed: true,
       files: names.map((path) => ({ path, bytes: 1, sha256: path })),
     });
-    expect(replicateDivergence([rollout("a", "b", "c", "d"), rollout()])).not.toContain("more");
-    expect(replicateDivergence([rollout("a", "b", "c", "d", "e", "f"), rollout()])).toContain("+2 more");
+    const four = "a (1/2), b (1/2), c (1/2), d (1/2)";
+    expect(replicateDivergence([rollout("a", "b", "c", "d"), rollout()])).toContain(`${four}. `);
+    expect(replicateDivergence([rollout("a", "b", "c", "d", "e", "f"), rollout()])).toContain(
+      `${four}, +2 more. `,
+    );
+    expect(replicateDivergence([1, 2].map(() => ({ passed: false, files: [] })))).toBe("");
   });
 });
 

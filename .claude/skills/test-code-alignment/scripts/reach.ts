@@ -452,12 +452,11 @@ async function runReach(args: CommandArgs): Promise<number> {
     if (saved.length === 0 && plan.suites.length === 0 && saveTo !== null) {
       return args.die("cannot write --save-entered when no suites run");
     }
-    const entered =
-      saved.length > 0
-        ? joinEntered(saved.map((path) => parseJsonAs<EnteredFiles>(readFileSync(resolve(path), "utf8"))))
-        : plan.suites.length === 0
-          ? {}
-          : await runMarked(root, plan.files, plan.suites, timeout);
+    const read = saved.map((path) => parseJsonAs<EnteredFiles>(readFileSync(resolve(path), "utf8")));
+    const { entered, failed } =
+      saved.length > 0 || plan.suites.length === 0
+        ? { entered: joinEntered(read), failed: null }
+        : await runMarked(root, plan.files, plan.suites, timeout);
     if (saveTo !== null) {
       mkdirSync(dirname(saveTo), { recursive: true });
       writeFileSync(saveTo, `${capturedJsonStringify(entered)}\n`);
@@ -476,13 +475,14 @@ async function runReach(args: CommandArgs): Promise<number> {
         ? false
         : !liveKeys.has(fnKey(row.path, row.name));
     });
-    return summarize(
+    const verdict = summarize(
       results,
       plan.files,
       plan.suiteMap,
       { stale, redundant },
       { unenteredOnly: args.flag("unentered"), suitesMap: args.flag("suites-map"), json: args.flag("json") },
     );
+    return failed === null ? verdict : args.die(failed);
   } catch (error) {
     return args.die(errorMessage(error));
   }
@@ -495,13 +495,14 @@ async function suiteFunctions(
   timeout: number,
 ) {
   const rows = new Map(suites.map((suite) => [suite, { suite, functions: 0, unique: 0 }]));
-  const entered = await runMarked(root, files, suites, timeout);
+  const { entered, failed } = await runMarked(root, files, suites, timeout);
+  if (failed !== null) throw new Error(failed);
   for (const by of Object.values(entered).flatMap((functions) => Object.values(functions)))
-    for (const suite of by ?? []) {
+    for (const suite of by) {
       const row = rows.get(suite);
       if (row === undefined) continue;
       row.functions++;
-      if (by?.length === 1) row.unique++;
+      if (by.length === 1) row.unique++;
     }
   return [...rows.values()];
 }

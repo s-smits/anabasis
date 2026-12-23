@@ -6,8 +6,7 @@ import { TEST_COMMAND } from "#tools/runtime/test-suite.ts";
 import { mutationScratch, prepareClones } from "./local-runner.ts";
 import { cleanLocalTestEnv, functionsOf } from "./shared.ts";
 
-// SAFETY: null stands for a function some test entered through a process nobody could trace, so no test may be left out for it.
-export type Entered = Readonly<Record<string, readonly string[] | null>>;
+export type Entered = Readonly<Record<string, readonly string[]>>;
 export type EnteredFiles = Readonly<Record<string, Entered>>;
 
 interface Marked {
@@ -51,11 +50,13 @@ function announce(clone: string, suite: string, at: number, marks: string) {
   writeFileSync(path, `import ${JSON.stringify(`./${begin}`)};${readFileSync(path, "utf8")}`);
 }
 
-export function enteredFrom(marks: string, marked: readonly Marked[]): EnteredFiles {
-  const [running, parents] = [new Map<string, string>(), new Map<string, string>()];
-  const suiteOf = (pid: string, left = 20): string | null => {
+function enteredFrom(marks: string, marked: readonly Marked[]): EnteredFiles {
+  const [lately, parents] = [new Map<string, readonly string[]>(), new Map<string, string>()];
+  const suiteOf = (pid: string, left = 20): string | undefined => {
     const parent = parents.get(pid);
-    return running.get(pid) ?? (parent === undefined || left === 0 ? null : suiteOf(parent, left - 1));
+    return (
+      lately.get(pid)?.[0] ?? (parent === undefined || left === 0 ? undefined : suiteOf(parent, left - 1))
+    );
   };
   const hits = marks
     .split("\n")
@@ -63,29 +64,28 @@ export function enteredFrom(marks: string, marked: readonly Marked[]): EnteredFi
     .flatMap((line): EnteredFiles[] => {
       const [what = "", pid = "", parent = "", inherited = ""] = line.split("\t");
       parents.set(pid, parent);
-      if (what === "begin") running.set(pid, inherited);
+      if (what === "begin") lately.set(pid, [inherited, ...(lately.get(pid) ?? []).slice(0, 1)]);
       const hit = marked[Number(what)];
       if (hit === undefined) return [];
-      const by = running.get(pid) ?? (inherited || suiteOf(pid));
-      return [{ [hit.file]: { [hit.name]: by === null ? null : [by] } }];
+      const by = inherited || suiteOf(pid);
+      // SAFETY: a process nobody can trace belongs to a test each worker runs now or ran just before.
+      return [{ [hit.file]: { [hit.name]: by === undefined ? [...lately.values()].flat() : [by] } }];
     });
   return joinEntered(hits);
 }
 
 export function joinEntered(all: readonly EnteredFiles[]): EnteredFiles {
-  const files = new Map<string, Map<string, Set<string> | null>>();
+  const files = new Map<string, Map<string, Set<string>>>();
   for (const [file, functions] of all.flatMap((one) => Object.entries(one))) {
-    const into = files.get(file) ?? new Map<string, Set<string> | null>();
+    const into = files.get(file) ?? new Map<string, Set<string>>();
     files.set(file, into);
-    for (const [name, by] of Object.entries(functions)) {
-      const known = into.get(name);
-      into.set(name, by === null || known === null ? null : new Set([...(known ?? []), ...by]));
-    }
+    for (const [name, by] of Object.entries(functions))
+      into.set(name, new Set([...(into.get(name) ?? []), ...by]));
   }
   return Object.fromEntries(
     [...files].map(([file, functions]) => [
       file,
-      Object.fromEntries([...functions].map(([name, by]) => [name, by === null ? null : [...by]])),
+      Object.fromEntries([...functions].map(([name, by]) => [name, [...by]])),
     ]),
   );
 }
@@ -105,7 +105,7 @@ export async function runMarked(
   files: readonly string[],
   suites: readonly string[],
   seconds: number,
-): Promise<EnteredFiles> {
+): Promise<{ readonly entered: EnteredFiles; readonly failed: string | null }> {
   const [copy, scratch] = [await mutationScratch("reach"), await mutationScratch("tmp")];
   try {
     const [clone = ""] = prepareClones(root, join(copy.path, "marked"), 1);
@@ -125,12 +125,11 @@ export async function runMarked(
       ],
       { cwd: clone, env: cleanLocalTestEnv(scratch.path), timeout: seconds * 1000 },
     );
-    if (ran.exitCode !== 0) {
-      const why = ran.signal === null ? `exit ${String(ran.exitCode)}` : `signal ${ran.signal}`;
-      const last = (ran.stderr || ran.stdout).trim().split("\n").slice(-20).join("\n");
-      throw new Error(`test run failed (${why}) ${suites.join(", ")}:\n${last}`);
-    }
-    return enteredFrom(readFileSync(marks, "utf8"), marked);
+    const last = (ran.stderr || ran.stdout).trim().split("\n").slice(-20).join("\n");
+    const failed =
+      ran.exitCode === 0 ? null : `test run failed (${ran.signal ?? String(ran.exitCode)}):\n${last}`;
+    if (failed !== null && ran.exitCode !== 1) throw new Error(failed);
+    return { entered: enteredFrom(readFileSync(marks, "utf8"), marked), failed };
   } finally {
     await Promise.all([copy.release(), scratch.release()]);
   }

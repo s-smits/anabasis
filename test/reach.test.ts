@@ -412,15 +412,17 @@ describe("deterministic function reachability (reach.ts)", () => {
         "    return 2;",
         "  }",
         "}",
+        "export const table = { row: () => 3 };",
       ].join("\n"),
     );
     const traced = join(root, "edge.json");
-    writeFileSync(traced, JSON.stringify({ "src/edge-shapes.ts": { wrap: null, shortCircuitArrow: ["a"] } }));
+    writeFileSync(traced, JSON.stringify({ "src/edge-shapes.ts": { wrap: [], shortCircuitArrow: ["a"] } }));
     const edgeRun = runReach(treeLink, "src/edge-shapes.ts", "--entered", traced, "--unentered");
     expect(edgeRun.stdout.toString().trim().split("\n")).toEqual([
-      "src/edge-shapes.ts:3\tinnerHelper",
+      "src/edge-shapes.ts:3\twrapped.innerHelper",
       "src/edge-shapes.ts:10\temptyMultiArrow",
       "src/edge-shapes.ts:14\tComputed.[KEY]",
+      "src/edge-shapes.ts:18\ttable.row",
     ]);
 
     put("packages/ui/src/server/ui-core.ts", "export function uiCore() {\n  return 1;\n}\n");

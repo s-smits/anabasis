@@ -522,9 +522,7 @@ function hookLine(
   if (hook === null) return [];
   if (solves.length === 0) return ["Hooks: before_submit (no practice on this version)."];
   const nudged = solves.filter((id) =>
-    (calls.get(id) ?? []).some(
-      (call) => call.tool === "submit" && call.text.startsWith(BEFORE_SUBMIT.nudgePrefix),
-    ),
+    (calls.get(id) ?? []).some((call) => call.text.startsWith(BEFORE_SUBMIT.nudgePrefix)),
   ).length;
   return [`Hooks: before_submit (${String(nudged)}/${String(solves.length)} nudged in practice).`];
 }
@@ -534,13 +532,13 @@ function checkSummary(
   checked: {
     readonly harness: Harness;
     readonly dir: string;
-    readonly toolBuild?: string | null;
+    readonly toolBuild: string | null;
     readonly env: string | null;
     readonly bins: readonly string[];
   },
 ): string {
   const { harness, dir, env, bins } = checked;
-  const programs = installedPrograms(harness.toolTree, checked.toolBuild ?? null);
+  const programs = installedPrograms(harness.toolTree, checked.toolBuild);
   const hook = beforeSubmitHook(harness.toolTree);
   const docs = installedDocs(harness.toolTree).map(({ name }) => name);
   const ruleIds = [...new Set(bench.request.contract.rules.map(({ id }) => id).filter((id) => id !== ""))];

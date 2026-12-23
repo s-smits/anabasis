@@ -5,6 +5,7 @@ import {
   takeFleetBatch,
 } from "../.claude/skills/test-code-alignment/scripts/fleet.ts";
 import { suiteSelector } from "../.claude/skills/test-code-alignment/scripts/reach.ts";
+import { withoutPassersBy } from "../.claude/skills/test-code-alignment/scripts/entered.ts";
 import { mutantsOf } from "../.claude/skills/test-code-alignment/scripts/faults.ts";
 import { clustersOf } from "../.claude/skills/test-code-alignment/scripts/report.ts";
 import { parseBunVerdict } from "../.claude/skills/test-code-alignment/scripts/local-runner.ts";
@@ -353,6 +354,23 @@ it("adds nothing", () => { note("nothing"); expect(last).toBe(6); });
     ];
     expect(readFileSync(ran, "utf8").trim().replaceAll("\n", " ")).toBe(order.join(" "));
   }, 60_000);
+
+  it("leaves out a test that costs over an hour per catch, save where it caught or nothing nearer enters", () => {
+    const [near, far] = ["test/near.test.ts", "test/far.test.ts"];
+    const suites = { near: [near], far: [far] };
+    const [whole, cut] = [
+      { f: [near, `${far}#1`], g: [far] },
+      { f: [near], g: [far] },
+    ];
+    const jobs = ["a.ts", "b.ts"].map((file) => ({ file, suites, entered: whole }));
+    const row = (caught: boolean) => ({ file: "a.ts", fn: "f", killed: { near: false, far: caught } });
+    const keptBy = (hours: number, ...caught: boolean[]) =>
+      withoutPassersBy(jobs, caught.map(row), { [far]: hours * 3_600_000 }).map(({ entered }) => entered);
+    expect(keptBy(1, false)).toEqual([whole, whole]);
+    expect(keptBy(1, false, false)).toEqual([cut, cut]);
+    expect(keptBy(1, true, false)).toEqual([whole, cut]);
+    expect(keptBy(1, true, true)).toEqual([whole, whole]);
+  });
 
   it("keeps a fault's name through edits elsewhere, and never gives it to another fault", () => {
     const tree = join(root, "names");

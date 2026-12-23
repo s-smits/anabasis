@@ -1375,8 +1375,10 @@ CHECKS = {"check-paths": check_paths}
     expect(nudged?.output?.[0]).toMatchObject({ type: "text" });
     const fakeEnv = (
       mode: "timeout" | "throw" | "fail" | "pass",
+      said = "",
     ): Parameters<typeof BEFORE_SUBMIT.run>[0] => ({
-      exec: async () => {
+      exec: async (_, options, context) => {
+        for (const char of said) options?.onOutput?.(char, context, { stream: "stdout" });
         if (mode === "throw") throw new Error("spawn EACCES");
         if (mode === "timeout") {
           return {
@@ -1395,6 +1397,8 @@ CHECKS = {"check-paths": check_paths}
     expect(await BEFORE_SUBMIT.run(fakeEnv("fail"), "hook", BACKGROUND_CONTEXT)).toContain(
       "exited with status 1",
     );
+    const long = await BEFORE_SUBMIT.run(fakeEnv("fail", "x".repeat(20_000)), "hook", BACKGROUND_CONTEXT);
+    expect(long).toBe(BEFORE_SUBMIT.format(1, "x".repeat(BEFORE_SUBMIT.bytes * 2)));
     const freshStaged = join(mkdtempSync(join(tmpdir(), "ana-hook-staged-")), "nested", "staged");
     const hookCmd = submitHookCommand(freshStaged, "/bin/true", { "input.csv": "abc" });
     expect(hookCmd).toContain("ANA_INPUTS=");

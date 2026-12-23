@@ -74,10 +74,10 @@ export function capHolds({ dollars, reserve }: Cap): boolean {
   return Number.isFinite(dollars) && dollars > 0 && Number.isFinite(reserve) && reserve > 0;
 }
 
-function computeLastReports(
+export function lastReports(
   events: readonly LogEvent[],
-  read: "all" | "current",
-  upTo: number,
+  read: "all" | "current" = "current",
+  upTo = events.length,
 ): ComparisonReport[] {
   const found = new Map<string, ComparisonReport>();
   for (const {
@@ -88,20 +88,6 @@ function computeLastReports(
     found.set(data.session, { session: data.session, index: found.get(data.session)?.index ?? index, data });
   }
   return [...found.values()];
-}
-
-const currentReports = memoByArray((events: readonly LogEvent[]) =>
-  computeLastReports(events, "current", events.length - 1),
-);
-
-export function lastReports(
-  events: readonly LogEvent[],
-  read: "all" | "current" = "current",
-  upTo = events.length,
-): ComparisonReport[] {
-  return read === "current" && upTo >= events.length - 1
-    ? currentReports(events).slice()
-    : computeLastReports(events, read, upTo);
 }
 
 export const startedComparisons = (events: readonly LogEvent[]): string[] => [

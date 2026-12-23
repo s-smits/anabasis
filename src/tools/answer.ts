@@ -240,7 +240,7 @@ export const BEFORE_SUBMIT = {
   ): Promise<string | null> => {
     let out = "";
     const onOutput = (chunk: string) => {
-      if (out.length < BEFORE_SUBMIT.bytes * 2) out += chunk;
+      out = (out + chunk).slice(0, BEFORE_SUBMIT.bytes * 2);
     };
     const ran = await env.exec(command, { timeout, onOutput }, context).catch(() => null);
     return ran?.ok === true ? BEFORE_SUBMIT.format(ran.value.exitCode, out) : null;
@@ -255,8 +255,8 @@ export const BEFORE_SUBMIT = {
       if (
         beforeSubmit === undefined ||
         warnings.size >= MAX_HOOK_NUDGES ||
-        (remainingTurns?.() ?? 2) <= 1 ||
-        (remainingWallSeconds?.() ?? BEFORE_SUBMIT.seconds + 1) <= BEFORE_SUBMIT.seconds
+        (remainingTurns?.() ?? Number.POSITIVE_INFINITY) <= 1 ||
+        (remainingWallSeconds?.() ?? Number.POSITIVE_INFINITY) <= BEFORE_SUBMIT.seconds
       )
         return null;
       const notice = await beforeSubmit(context);

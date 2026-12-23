@@ -262,11 +262,8 @@ function packet(given: {
   const workspace = isWorkspaceContract(fail.contract);
   const hasBinary = (files: readonly AnswerFile[]) => files.some((file) => file.text === undefined);
   const submitted =
-    verdict.files.length > 0
-      ? verdict.files
-          .map((file) => (workspace ? file.path : `${DELIVERABLES.folder}/${file.path}`))
-          .join(", ")
-      : "none";
+    verdict.files.map((file) => (workspace ? file.path : `${DELIVERABLES.folder}/${file.path}`)).join(", ") ||
+    "none";
   const originalStage = workspace
     ? `case/original/ (${submitted})${hasBinary(verdict.files) ? ", case/original-extracted/" : ""}`
     : `case/original/answer.json, case/original/${DELIVERABLES.folder}/ (${submitted})`;

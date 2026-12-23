@@ -768,94 +768,99 @@ describe.concurrent("a Builder session", () => {
     );
   });
 
-  it("reports paired won/lost/tied only on repeated tasks (>=2 solves per arm), labels single-solve pairs as weak evidence, leaves a disputed task out, and hides raw objective values", async () => {
-    const s = await setup([
-      call("practice", { tasks: ["t-1", "t-2"] }),
-      edit,
-      call("practice", { tasks: ["t-1", "t-2"] }),
-      call("practice", { tasks: ["t-1", "t-2"] }),
-      call("practice", { tasks: ["t-1"], under: "reference" }),
-      finish,
-    ]);
-    const contract = {
-      ...s.request.contract,
-      objective: { quantity: "score", direction: "higher" as const, scale: "unit" as const },
-    };
-    const { log } = s.request;
-    const addSolve = (solve: string, version: string, taskId: string, harness: string, score: number) => {
-      const cond = recordCondition(log, s.condition(version, harness));
-      append(log, SOLVE_STARTED, { solve, condition: cond, task: taskId });
-      append(log, "verdict", { solve, kind: "pass", answer: { answer: 6 }, objective: score });
-      append(log, SOLVE_FINISHED, { solve, ending: { outcome: "pass" } });
-    };
-    addSolve("s-ref-1a", "v1", "t-1", s.digest, 0.72);
-    addSolve("s-ref-1b", "v1", "t-1", s.digest, 0.75);
-    addSolve("s-ref-2a", "v2", "t-2", s.digest, 0.8);
-    let runId = 0;
-    let candIndex = 0;
-    const candScores = [0.76, 0.74, 0.79, 0.73];
-    await session(
-      {
-        ...s.request,
-        contract,
-        limits: { ...s.request.limits, practiceSolves: 8 },
-        practise: async (task, _dir, harness) => {
-          runId += 1;
-          const id = `s-run-${String(runId)}`;
-          let score = 0.73;
-          if (harness !== s.digest) {
-            score = candScores[candIndex] ?? 0.7;
-            candIndex += 1;
-          }
-          addSolve(id, task.version, task.task.taskId, harness, score);
-          if (runId === 7) {
-            append(log, "task.state", {
-              version: "v2",
-              state: "disputed",
-              session: "b-1",
-              solve: "s-ref-2a",
-            });
-          }
-          return { solve: id, ending: { outcome: "pass" as const } };
+  it.each(["disputed", "faulty"])(
+    "reports paired won/lost/tied only on repeated tasks (>=2 solves per arm), labels single-solve pairs as weak evidence, leaves a %s task out, and hides raw objective values",
+    async (left) => {
+      const s = await setup([
+        call("practice", { tasks: ["t-1", "t-2"] }),
+        edit,
+        call("practice", { tasks: ["t-1", "t-2"] }),
+        call("practice", { tasks: ["t-1", "t-2"] }),
+        call("practice", { tasks: left === "faulty" ? ["t-1", "t-2"] : ["t-1"], under: "reference" }),
+        finish,
+      ]);
+      const contract = {
+        ...s.request.contract,
+        objective: { quantity: "score", direction: "higher" as const, scale: "unit" as const },
+      };
+      const { log } = s.request;
+      const addSolve = (solve: string, version: string, taskId: string, harness: string, score: number) => {
+        const cond = recordCondition(log, s.condition(version, harness));
+        append(log, SOLVE_STARTED, { solve, condition: cond, task: taskId });
+        append(log, "verdict", { solve, kind: "pass", answer: { answer: 6 }, objective: score });
+        append(log, SOLVE_FINISHED, { solve, ending: { outcome: "pass" } });
+      };
+      addSolve("s-ref-1a", "v1", "t-1", s.digest, 0.72);
+      addSolve("s-ref-1b", "v1", "t-1", s.digest, 0.75);
+      addSolve("s-ref-2a", "v2", "t-2", s.digest, 0.8);
+      let runId = 0;
+      let candIndex = 0;
+      const candScores = [0.76, 0.74, 0.79, 0.73];
+      await session(
+        {
+          ...s.request,
+          contract,
+          limits: { ...s.request.limits, practiceSolves: 8 },
+          practise: async (task, _dir, harness) => {
+            runId += 1;
+            const id = `s-run-${String(runId)}`;
+            let score = 0.73;
+            if (harness !== s.digest) {
+              score = candScores[candIndex] ?? 0.7;
+              candIndex += 1;
+            }
+            if (left === "faulty" && runId > 6 && task.version === "v2")
+              return { solve: id, ending: { outcome: "non-result", kind: "check", reason: "threw" } };
+            addSolve(id, task.version, task.task.taskId, harness, score);
+            if (left === "disputed" && runId === 7) {
+              append(log, "task.state", {
+                version: "v2",
+                state: "disputed",
+                session: "b-1",
+                solve: "s-ref-2a",
+              });
+            }
+            return { solve: id, ending: { outcome: "pass" as const } };
+          },
         },
-      },
-      s,
-      s.walled,
-    );
-    const [refPractice, firstCandPractice, secondCandPractice, underRefPractice] = s
-      .of(BUILD_CALL)
-      .flatMap(({ tool: name, text: told }) => (name === "practice" && isString(told) ? [told] : []));
-    expect(refPractice).not.toContain("Paired vs reference");
-    expect(secondCandPractice).not.toMatch(
-      /mean turns|mean seconds|mean failed calls|not judged|unassessed/u,
-    );
-    expect(firstCandPractice).toContain(
-      "Paired vs reference: ahead (under 2 solves per arm; weak evidence).",
-    );
-    expect(firstCandPractice).toContain(
-      "Paired vs reference: behind (under 2 solves per arm; weak evidence).",
-    );
-    expect(firstCandPractice).toContain(
-      "Paired vs reference: no repeated pairs yet; provisional across 2 tasks (unreplicated on at least one arm): 1 won, 1 lost, 0 tied; reference against itself on 2 repeated tasks: 1 won, 1 lost, 0 tied.",
-    );
-    expect(firstCandPractice).toMatch(
-      /Harness [0-9a-f]{8}: 2 practice solves across 2 tasks, 0 replicated pairs vs reference on these exact bytes\./u,
-    );
-    expect(secondCandPractice).toContain("Paired vs reference: ahead.");
-    expect(secondCandPractice).toContain("Paired vs reference: behind.");
-    expect(secondCandPractice).toContain(
-      "Paired vs reference across 2 repeated tasks: 1 won, 1 lost, 0 tied; reference against itself on 2 repeated tasks: 1 won, 1 lost, 0 tied.",
-    );
-    expect(secondCandPractice).toMatch(
-      /Harness [0-9a-f]{8}: 4 practice solves across 2 tasks, 2 replicated pairs vs reference on these exact bytes\./u,
-    );
-    expect(underRefPractice).toContain("Paired vs reference: ahead.");
-    expect(underRefPractice).toContain("Paired vs reference across 1 repeated task: 1 won, 0 lost, 0 tied");
-    expect(underRefPractice).toMatch(
-      /Working harness [0-9a-f]{8}: 2 practice solves across 1 task, 1 replicated pair vs reference on these exact bytes\./u,
-    );
-    expect(secondCandPractice).not.toMatch(/0\.72|0\.73|0\.75|0\.76|0\.74|0\.79|0\.8/u);
-  });
+        s,
+        s.walled,
+      );
+      const [refPractice, firstCandPractice, secondCandPractice, underRefPractice] = s
+        .of(BUILD_CALL)
+        .flatMap(({ tool: name, text: told }) => (name === "practice" && isString(told) ? [told] : []));
+      expect(refPractice).not.toContain("Paired vs reference");
+      expect(secondCandPractice).not.toMatch(
+        /mean turns|mean seconds|mean failed calls|not judged|unassessed/u,
+      );
+      expect(firstCandPractice).toContain(
+        "Paired vs reference: ahead (under 2 solves per arm; weak evidence).",
+      );
+      expect(firstCandPractice).toContain(
+        "Paired vs reference: behind (under 2 solves per arm; weak evidence).",
+      );
+      expect(firstCandPractice).toContain(
+        "Paired vs reference: no repeated pairs yet; provisional across 2 tasks (unreplicated on at least one arm): 1 won, 1 lost, 0 tied; reference against itself on 2 repeated tasks: 1 won, 1 lost, 0 tied.",
+      );
+      expect(firstCandPractice).toMatch(
+        /Harness [0-9a-f]{8}: 2 practice solves across 2 tasks, 0 replicated pairs vs reference on these exact bytes\./u,
+      );
+      expect(secondCandPractice).toContain("Paired vs reference: ahead.");
+      expect(secondCandPractice).toContain("Paired vs reference: behind.");
+      expect(secondCandPractice).toContain(
+        "Paired vs reference across 2 repeated tasks: 1 won, 1 lost, 0 tied; reference against itself on 2 repeated tasks: 1 won, 1 lost, 0 tied.",
+      );
+      expect(secondCandPractice).toMatch(
+        /Harness [0-9a-f]{8}: 4 practice solves across 2 tasks, 2 replicated pairs vs reference on these exact bytes\./u,
+      );
+      expect(underRefPractice).toContain("Paired vs reference: ahead.");
+      expect(underRefPractice).toContain("Paired vs reference across 1 repeated task: 1 won, 0 lost, 0 tied");
+      expect(underRefPractice).toMatch(
+        /Working harness [0-9a-f]{8}: \d practice solves across \d tasks?, 1 replicated pair vs reference on these exact bytes\./u,
+      );
+      expect(secondCandPractice).not.toMatch(/0\.72|0\.73|0\.75|0\.76|0\.74|0\.79|0\.8/u);
+    },
+  );
 
   it("re-arms finish notices when harness/ changes to a new digest and opens read_trace on a disputed practice task removed from bench.tasks", async () => {
     const editTwo = call(WRITE_FILE, { path: GUIDE_PATH, content: `${GUIDE}Second variant.\n` });

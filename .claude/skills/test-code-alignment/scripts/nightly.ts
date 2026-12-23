@@ -119,8 +119,9 @@ function carryForward(tree: string, sources: ReturnType<typeof priorRuns>, job: 
     if (change === null) continue;
     const moved = !reach.isDisjointFrom(change.touched);
     const holds = (suite: string, caught: boolean | null) => {
+      if (suite === TYPES) return false;
       const paths = job.suites[suite] ?? [];
-      if (caught === true && suite !== TYPES) return !paths.some((path) => change.edited.has(path));
+      if (caught === true) return !paths.some((path) => change.edited.has(path));
       return !moved && !paths.some((path) => change.touched.has(path));
     };
     for (const row of rows) {

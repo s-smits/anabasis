@@ -28,15 +28,9 @@ class HostExtractorError extends Error {}
 export const EXTRACT = { cellsPerSheet: 100_000, emptyRows: 500, pdfMs: 15_000, maxChars: 500_000 };
 const SQLITE_MAGIC = "SQLite format 3\0";
 const PY_MAX_BUFFER = 16 * 1024 * 1024;
-const cachedBins = new Map<string, string>();
 
-function toolBin(name: string): string {
-  const hit = cachedBins.get(name);
-  if (hit !== undefined) return hit;
-  const resolved = Bun.which(name, { PATH: toolchainPathDirs().join(delimiter) }) ?? name;
-  cachedBins.set(name, resolved);
-  return resolved;
-}
+const toolBin = (name: string): string =>
+  Bun.which(name, { PATH: toolchainPathDirs().join(delimiter) }) ?? name;
 
 const ZIP_OPENINGS = new Set(["PK\u0003", "PK\u0005", "PK\u0007"]);
 const isZip = (bytes: Buffer): boolean => ZIP_OPENINGS.has(bytes.toString("latin1", 0, 3));

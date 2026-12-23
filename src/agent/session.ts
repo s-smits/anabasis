@@ -146,6 +146,9 @@ export function traceSink(
         text,
       });
     },
+    compacted: (event: JsonObject) => {
+      append(log, traceKind(of, "compacted"), { ...named(), ...event });
+    },
     compact: ({ diagnostics }: AssistantMessage) => {
       for (const { type, details } of diagnostics ?? []) {
         if (type !== CLAUDE_COMPACTED) continue;
@@ -423,12 +426,7 @@ function sessionHooks(
   };
   const compactions = compactionTrace(({ spent, ...event }) => {
     spec.onCompact?.();
-    if (spec.trace === undefined) return;
-    append(spec.trace.log, traceKind(spec.trace.of, "compacted"), {
-      [sessionIdField(spec.trace.of)]: spec.trace.as?.() ?? spec.id,
-      ...event,
-      usages: meter.rows(spent),
-    });
+    sink?.compacted({ ...event, usages: meter.rows(spent) });
   });
   return Object.assign(frame, {
     compactions,

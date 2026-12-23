@@ -136,6 +136,7 @@ const indexByKind = memoByArray((events: readonly LogEvent[]) => {
 });
 const ORIGINAL_INDEX = new WeakMap<LogEvent, number>();
 const PUBLIC_TASK_KEYS = new WeakMap<LogEvent, string>();
+const START: Cursor = [0, 0];
 const TAIL_CACHE = new Map<string, TailEntry>();
 
 export const logIndexOf = (event: LogEvent, fallback: number): number =>
@@ -282,19 +283,17 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
   const stat = fstatSync(fd);
   const skip = toSkip(without);
   const baseTag = stat.isFile() ? CACHE_TAGS.get(without) : undefined;
-  const collect = (from: Cursor, freeze: boolean) => {
+  const collect = (from: Cursor) => {
     const events: LogEvent[] = [];
     const scanned = scanLines(fd, from, (b, s, e, n) => {
       const ev = parseLine([path, skip, compact], b, [s, e], n);
-      if (ev === null) return;
-      if (freeze) deepFreeze(ev);
-      events.push(ev);
+      if (ev !== null) events.push(ev);
     });
     return { events, ...scanned };
   };
   if (baseTag === undefined || !compact) {
-    const { events, offset } = collect([0, 0], false);
-    return { events, torn: stat.size > offset, stat };
+    const { events, offset } = collect(START);
+    return { events, offset, stat };
   }
   const key = `${baseTag}\0${path}`;
   const cached = TAIL_CACHE.get(key);
@@ -304,9 +303,12 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
     sampleOf(fd, cached.offset).equals(cached.sample)
       ? cached
       : { offset: 0, lineNo: 0, events: [] };
-  const { events: added, offset, lineNo } = collect([base.offset, base.lineNo], true);
+  const { events: added, offset, lineNo } = collect([base.offset, base.lineNo]);
   const { events } = base;
-  for (const event of added) events.push(event);
+  for (const event of added) {
+    deepFreeze(event);
+    events.push(event);
+  }
   TAIL_CACHE.delete(key);
   TAIL_CACHE.set(key, {
     fileSize: stat.size,
@@ -316,8 +318,8 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
     sample: sampleOf(fd, offset),
     events,
   });
-  if (TAIL_CACHE.size > MAX_CACHE) TAIL_CACHE.delete(TAIL_CACHE.keys().next().value ?? "");
-  return { events: events.slice(), torn: stat.size > offset, stat };
+  for (const old of [...TAIL_CACHE.keys()].toReversed().slice(MAX_CACHE)) TAIL_CACHE.delete(old);
+  return { events: events.slice(), offset, stat };
 }
 
 export const read = (path: string, without: KindFilter | null = null): LogEvent[] =>
@@ -377,7 +379,7 @@ export function eachEvent(
 ): void {
   const skip = toSkip(without);
   withOpen(path, undefined, (fd) => {
-    scanLines(fd, [0, 0], (b, s, e, n) => {
+    scanLines(fd, START, (b, s, e, n) => {
       const ev = parseLine([path, skip, false], b, [s, e], n);
       return ev === null ? true : visit(ev, n - 1);
     });
@@ -385,10 +387,13 @@ export function eachEvent(
 }
 
 export const readLog = (path: string, without: KindFilter | null = TRACE_KINDS) =>
-  withFd(path, "r", (fd) => readCachedFd(fd, path, without, true));
+  withFd(path, "r", (fd) => {
+    const { events, offset, stat } = readCachedFd(fd, path, without, true);
+    return { events, torn: stat.size > offset, stat };
+  });
 
 export const countLogLines = (path: string): number =>
-  withOpen(path, 0, (fd) => scanLines(fd, [0, 0], () => {}).lineNo);
+  withOpen(path, 0, (fd) => scanLines(fd, START, () => {}).lineNo);
 
 export function readFirstOfKind(path: string, kind: EventKind): LogEvent | null {
   let found: LogEvent | null = null;
@@ -407,7 +412,7 @@ export function readEventAt(path: string, targetIndex: number): LogEvent | null 
   const want = targetIndex + 1;
   let found: LogEvent | null = null;
   withOpen(path, null, (fd) => {
-    scanLines(fd, [0, 0], (b, s, e, n) => {
+    scanLines(fd, START, (b, s, e, n) => {
       if (n === want) found = parseLine([path, null, false], b, [s, e], n);
       return n < want;
     });

@@ -369,20 +369,18 @@ interface Checkable extends Freezing {
 export function lastPractice(events: readonly LogEvent[], id: string) {
   const owners = ownersOf(events);
   const runs = practiceRan(events).filter((solve) => owners.get(solve.id)?.by === id);
-  const referenceAt = referenceAtStart(events, events.length - 1, id);
+  const referenceAt = referenceAtStart(events, events.length, id);
   const last = runs.findLast(({ started, finished, under }) => {
     if (finished === null) return false;
     const reference = referenceAt(started);
     return isString(reference) && under.harness !== reference;
   });
   const digest = last?.under.harness ?? null;
-  const kept =
-    last !== undefined &&
-    eventsOf(events, "build.checkpoint").some(
-      ({ index, event: { data } }) =>
-        (!isString(data.session) || data.session === id) &&
-        (index >= last.started || data.harness === digest),
+  const keptSince = (from?: number) =>
+    eventsOf(events.slice(from), "build.checkpoint").flatMap(({ event: { data } }) =>
+      data.session === id ? [data.harness] : [],
     );
+  const kept = keptSince(last?.started).length > 0 || keptSince().includes(digest);
   return { runs, digest, kept };
 }
 
@@ -402,9 +400,8 @@ export function readSolveCalls(log: string, solves: Iterable<string>) {
   eachEvent(
     log,
     (event, index) => {
-      if (!isString(event.data.solve) || !wanted.has(event.data.solve)) return;
       const call = traced(event, index);
-      if (call?.part === "call") pushTo(found, call.id, call);
+      if (call?.part === "call" && wanted.has(call.id)) pushTo(found, call.id, call);
     },
     (kind) => kind !== "solve.call",
   );

@@ -35,3 +35,8 @@ src/audit/draft-audit.ts	1000 -> 2000	const elapsed = () => (performance.now() -
 src/audit/draft-audit.ts	60 -> 120	limits: { shellDefaultSeconds: 60, shellMaxSeconds: 300 },	unit-only	The usual length of one of the auditor's commands.
 src/audit/draft-audit.ts	300 -> 600	limits: { shellDefaultSeconds: 60, shellMaxSeconds: 300 },	unit-only	The most one of the auditor's commands may take.
 src/audit/draft-audit.ts	1000 -> 2000	stops: [signal, AbortSignal.timeout(wallSeconds * 1000)],	unit-only	Seconds to milliseconds; a check would have to wait a review out.
+src/audit/judge.ts	30 -> 60	limits: { shellDefaultSeconds: 30, shellMaxSeconds: 90 },	unit-only	The usual length of one of the Judge's commands.
+src/audit/judge.ts	90 -> 180	limits: { shellDefaultSeconds: 30, shellMaxSeconds: 90 },	unit-only	The most one of the Judge's commands may take.
+src/audit/judge.ts	< -> <=	const firstIsA = sha256(`${given.comparison}:${given.first}:${given.second}`) < "8";	equivalent	A digest has 64 characters, so it never equals one.
+src/audit/judge.ts	> -> >=	if (used + size > ANSWER_BYTES - 96) {	unit-only	One byte of a listing that leaves 96 for its own closing line.
+src/audit/judge.ts	0 -> 1	imageCount: given.vision ? entries.filter(({ isImage }) => isImage).length + embeddedImages.length : 0,	equivalent	Three turns and one for each answer stay under the fewest turns a judge gets.

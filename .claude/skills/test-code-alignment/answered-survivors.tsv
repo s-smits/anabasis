@@ -1,2 +1,8 @@
 path	label	source	kind	reason
 src/campaign/scheduler.ts	< -> <=	const passed = heldOut(event.data) ? lastGate < read : sessionInterrupted(event);	equivalent	comparisonsOf records comparison.started indices. A nonempty held list places lastGate at task.gate or exam.finished, distinct from every start and from the no-start sentinel.
+src/campaign/scheduler.ts	> -> >=	: examined.filter(({ at }) => at > frozen.after);	equivalent	at is the index of an exam.finished event and frozen.after that of a build.checkpoint, so they are never equal.
+src/campaign/scheduler.ts	> -> >=	if (last.verdict === "defects" && audit.index > drafted.index)	equivalent	audit is a referee.draft event and drafted an exam.drafted event, so their indices are never equal.
+src/campaign/scheduler.ts	> -> >=	at > refAt &&	equivalent	at is the index of a comparison.started event and refAt that of a promotion or a revert, or -1, so they are never equal.
+src/kernel/compare.ts	<= -> <	const isZeroGain = (total: number) => Math.abs(total) <= ZERO_FLOOR;	equivalent	A sum of votes is zero up to rounding or at least 0.01, so it is never exactly 1e-12.
+src/kernel/compare.ts	> -> >=	while (hi - lo > ZERO_FLOOR) {	equivalent	hi - lo is a power of two, and 1e-12 is none.
+src/kernel/compare.ts	> -> >=	if (binomialAtMost(hits, trials, mid) > BOUND_TAIL) lo = mid;	equivalent	The chance is never exactly 0.05 at a midpoint: both forms give the same bound for every count up to 400 trials.

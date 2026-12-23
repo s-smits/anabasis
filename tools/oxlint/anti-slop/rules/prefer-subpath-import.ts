@@ -19,6 +19,16 @@ export const preferSubpathImportRule = defineRule({
           after: 'const { receipts } = await import("#tools/runs/receipt.ts");',
           path: ".claude/skills/oracle-handover/scripts/open-pulls.ts",
         },
+        {
+          before: 'export * from "../../src/meta/path.ts";',
+          after: 'export * from "#src/meta/path.ts";',
+          path: "tools/runtime/lint.ts",
+        },
+        {
+          before: 'export type Row = import("../../src/kernel/log.ts").LogEvent;',
+          after: 'export type Row = import("#src/kernel/log.ts").LogEvent;',
+          path: "tools/runtime/lint.ts",
+        },
       ] satisfies RuleExample[],
     },
     messages: {

@@ -326,6 +326,13 @@ describe("the machines a kept harness's programs run on", () => {
   });
 });
 
+describe("the line of an event", () => {
+  it("is some text or none for every kind, also where a record holds nothing", () => {
+    const lines = Object.values(EVENT_FORMATTERS).map((format) => format({}));
+    expect(lines.filter((line) => line !== null && !/^[·◆⚠] \S/u.test(line))).toEqual([]);
+  });
+});
+
 describe("a reported step that rests on set-aside tasks", () => {
   it("says the step fails with their rejections counted exactly when it does", () => {
     const report = EVENT_FORMATTERS["comparison.reported"];

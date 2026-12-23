@@ -767,7 +767,7 @@ describe.concurrent("a Builder session", () => {
     );
   });
 
-  it("reports paired won/lost/tied only on repeated tasks (>=2 solves per arm), labels single-solve pairs as weak evidence, and hides raw objective values", async () => {
+  it("reports paired won/lost/tied only on repeated tasks (>=2 solves per arm), labels single-solve pairs as weak evidence, leaves a disputed task out, and hides raw objective values", async () => {
     const s = await setup([
       call("practice", { tasks: ["t-1", "t-2"] }),
       edit,
@@ -807,6 +807,14 @@ describe.concurrent("a Builder session", () => {
             candIndex += 1;
           }
           addSolve(id, task.version, task.task.taskId, harness, score);
+          if (runId === 7) {
+            append(log, "task.state", {
+              version: "v2",
+              state: "disputed",
+              session: "b-1",
+              solve: "s-ref-2a",
+            });
+          }
           return { solve: id, ending: { outcome: "pass" as const } };
         },
       },
@@ -841,8 +849,9 @@ describe.concurrent("a Builder session", () => {
       /Harness [0-9a-f]{8}: 4 practice solves across 2 tasks, 2 replicated pairs vs reference on these exact bytes\./u,
     );
     expect(underRefPractice).toContain("Paired vs reference: ahead.");
+    expect(underRefPractice).toContain("Paired vs reference across 1 repeated task: 1 won, 0 lost, 0 tied");
     expect(underRefPractice).toMatch(
-      /Working harness [0-9a-f]{8}: 4 practice solves across 2 tasks, 2 replicated pairs vs reference on these exact bytes\./u,
+      /Working harness [0-9a-f]{8}: 2 practice solves across 1 task, 1 replicated pair vs reference on these exact bytes\./u,
     );
     expect(secondCandPractice).not.toMatch(/0\.72|0\.73|0\.75|0\.76|0\.74|0\.79|0\.8/u);
   });

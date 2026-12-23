@@ -1346,6 +1346,16 @@ describe("a round", () => {
     await expect(checkpoint(back.paired("g0"))).rejects.toThrow("then wrote nothing");
     limited = false;
     expect(await checkpoint(back.paired("g0"))).toMatchObject({ short: [], scored: { wins: 4, losses: 0 } });
+    limited = true;
+    expect(await checkpoint(back.paired("g1", { tasks: ["s1"] }))).toMatchObject({ short: ["s1"] });
+    let seen = 0;
+    const stopped = await setup([], (version, side, nth, digest) => {
+      seen += 1;
+      if (seen === 13) throw new Error(STOPS);
+      return seen > 13 ? LIMITED : step(version, side, nth, digest);
+    });
+    await expect(checkpoint(stopped.paired("g0"))).rejects.toThrow(STOPS);
+    await expect(checkpoint(stopped.paired("g0"))).rejects.toThrow("then wrote nothing for its last 1 task");
   });
 
   it("stops a comparison at the first refusal no retry clears", async () => {

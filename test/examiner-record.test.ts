@@ -6,7 +6,8 @@ import { examine } from "../src/examiner/session.ts";
 import { writing } from "../src/examiner/write.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import type { Ending } from "../src/kernel/solve.ts";
-import { mkdtempSync, readFileSync, rmSync } from "../src/meta/filesystem.ts";
+import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "../src/meta/filesystem.ts";
 import { isNumber, isString, type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
@@ -799,6 +800,64 @@ describe("a task the reference passed every attempt on", () => {
     expect(taskHistory(log.events, [fixture("t1")]).metrics.tasks[0]?.referenceTrace).toMatchObject({
       deliveredFiles: 1,
     });
+  });
+
+  it("lays out what the starter delivered in its last comparison, each try with its own score, and no other harness's work", () => {
+    const s = seat("write", [finish]);
+    const home = mkdtempSync(join(tmpdir(), "ana-exam-plain-home-"));
+    const log = logged();
+    let told = 0;
+    const record = () => {
+      for (const { kind, data } of log.events.slice(told)) append(s.log, kind, data);
+      told = log.events.length;
+    };
+    const solved = (session: string, task: string, harness: string, scores: readonly number[]) => {
+      log.solved(session, task, harness, scores);
+      const ids = log.events.slice(-3 * scores.length).filter(({ kind }) => kind === "solve.started");
+      for (const [nth, { data }] of ids.entries())
+        log.add("verdict", {
+          solve: data.solve ?? "",
+          task,
+          kind: "pass",
+          answer: null,
+          objective: scores[nth] ?? 0,
+          files: keepAnswerFiles(
+            s.log,
+            textFiles([{ path: "out/memo.md", text: `${session} ${harness} ${String(nth)}` }]),
+          ).map((file) => ({ ...file })),
+        });
+    };
+    const laid = () =>
+      readdirSync(join(home, "plain-answers"), { recursive: true, encoding: "utf8" })
+        .filter((path) => /\.(?:md|json)$/u.test(path))
+        .toSorted((a, b) => a.localeCompare(b));
+    const laidText = (path: string) => readFileSync(join(home, "plain-answers", path), "utf8");
+    const memo = (path: string) => laidText(path.replace("<files>", "deliverables/out/memo.md"));
+    try {
+      log.hold(["a", "b"]);
+      log.add("comparison.started", { session: "g-1", starter: "h1", old: "h1", fresh: "h-built" });
+      solved("g-1", "a", "h1", [0.4, 0.9]);
+      solved("g-1", "a", "h-built", [1, 1]);
+      log.reported("g-1", ["h1", "h-built"], ["a"]);
+      record();
+      const mode = writing(s.request, undefined, { home });
+      expect(laid()).toHaveLength(5);
+      expect([memo("a/1/<files>"), memo("a/2/<files>")]).toEqual(["g-1 h1 0", "g-1 h1 1"]);
+      expect(laidText("a/scores.json")).toMatch(/"score": 0\.4[^]*"score": 0\.9/u);
+
+      solved("g-2", "b", "h1", [0.7, 0.7]);
+      solved("g-2", "b", "h-next", [1, 1]);
+      log.reported("g-2", ["h1", "h-next"], ["b"]);
+      log.add("harness.promoted", { harness: "h-next", from: "h1", rests: [{ comparison: "g-2" }] });
+      solved("g-3", "a", "h-next", [1, 1]);
+      solved("g-3", "a", "h-last", [1, 1]);
+      log.reported("g-3", ["h-next", "h-last"], ["a"]);
+      record();
+      mode.ask(s.request);
+      expect([memo("b/1/<files>"), laid().some((path) => path.startsWith("a"))]).toEqual(["g-2 h1 0", false]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it("keeps the task writer's history fixed under candidate successes, code gaps and winner changes", () => {

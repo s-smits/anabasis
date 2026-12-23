@@ -394,6 +394,22 @@ function tracesAndFaults(
 
 const DETAIL_BYTES = 240;
 
+export function plainWork(events: readonly LogEvent[]) {
+  const starter = starterIn(events);
+  const report = lastReports(events, "all").findLast(
+    ({ data }) => starter !== null && (data.old === starter || data.fresh === starter),
+  );
+  if (report === undefined) return null;
+  const side = report.data.old === starter ? "old" : "fresh";
+  const names = new Map(proposalsOf(events).map(({ version, taskId }) => [version, taskId]));
+  const verdicts = verdictsOf(events);
+  const tasks = pairsReported(events, report).flatMap(({ task, solves }) => {
+    const [taskId, tries] = [names.get(task), (solves?.[side] ?? []).flatMap((id) => verdicts.get(id) ?? [])];
+    return taskId == null || tries.length === 0 ? [] : [{ taskId, tries }];
+  });
+  return { session: report.session, tasks };
+}
+
 export function referenceTrial(events: readonly LogEvent[], tried = calibrationsOf(events)) {
   const verdicts = verdictsOf(events);
   const trials = tried.map(({ id, start, ending, end }) => {

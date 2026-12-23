@@ -527,13 +527,12 @@ const [LAST_SECONDS, LAST_SHARE] = [120, 5];
 
 export function sessionClock(began: number, seconds: number) {
   const deadline = new AbortController();
-  let aside = 0;
-  let since = 0;
+  let start = began;
+  let since = began;
   let depth = 0;
   let closed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const hostMilliseconds = () => aside + (depth === 0 ? 0 : performance.now() - since);
-  const ownSeconds = () => (performance.now() - began - hostMilliseconds()) / 1000;
+  const ownSeconds = () => ((depth === 0 ? performance.now() : since) - start) / 1000;
   const arm = () => {
     clearTimeout(timer);
     if (closed) return;
@@ -560,7 +559,7 @@ export function sessionClock(began: number, seconds: number) {
       } finally {
         depth -= 1;
         if (depth === 0) {
-          aside += performance.now() - since;
+          start += performance.now() - since;
           arm();
         }
       }

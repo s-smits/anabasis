@@ -29,6 +29,7 @@ import {
   snapshot,
 } from "../src/builder/store.ts";
 import { MODE_PROMPTS } from "../src/builder/prompt.ts";
+import { affords, BudgetExhausted } from "../src/campaign/opening.ts";
 import { type Bench, listedPractice, PRACTICE_WAIT_SECONDS, practiceLeft } from "../src/builder/tools.ts";
 import { formatKeys, readHarnessFiles, scanTaskLeaks } from "../src/harness/files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
@@ -398,6 +399,7 @@ describe.concurrent("the Builder running its campaign", () => {
         id: "b-depleted",
         limits: { ...depleted.request.limits, concurrency: 1 },
         practise: async (task, dir, digest, kill) => {
+          if (!affords(depleted.request.log, 1)) throw new BudgetExhausted();
           ranSolves += 1;
           const out = await depleted.request.practise(task, dir, digest, kill);
           append(depleted.request.log, "solve.finished", {
@@ -1036,15 +1038,17 @@ describe.concurrent("a Builder session", () => {
     { led: false, requests: 1, ended: "stopped", changed: false },
     { led: true, requests: 3, ended: "finished", changed: true },
   ])("stops at its own cap only where it does not lead its campaign: led $led", async (row) => {
-    const s = await setup([call("practice", { tasks: ["t-1"] }), edit, finish]);
+    const s = await setup([call("practice", { tasks: ["t-1", "t-1", "t-2"] }), edit, finish]);
     const built = await session(
       {
         ...s.request,
-        cap: { dollars: 25, reserve: 10 },
+        cap: { dollars: 35, reserve: 10 },
+        limits: { ...LIMITS, concurrency: 3 },
         ...keysIf(row.led, () => ({ campaign: () => ({ tools: [], hook: () => "" }) })),
         practise: async (task, dir, harness, kill) => {
+          const ran = await s.request.practise(task, dir, harness, kill);
           append(s.request.log, "build.turn", { session: "b-1", turn: 1, usage: { cost: { total: 30 } } });
-          return await s.request.practise(task, dir, harness, kill);
+          return ran;
         },
       },
       s,
@@ -1053,7 +1057,7 @@ describe.concurrent("a Builder session", () => {
     expect(s.sent).toHaveLength(row.requests);
     expect(s.sent[0]).toContain(MODE_PROMPTS[row.led ? "builder" : "host"].finish);
     expect(built).toMatchObject({ changed: row.changed, ended: row.ended });
-    expect(s.of(BUILD_FINISHED)[0]).toMatchObject({ ended: row.ended, crash: null, practiceSolves: 1 });
+    expect(s.of(BUILD_FINISHED)[0]).toMatchObject({ ended: row.ended, crash: null, practiceSolves: 3 });
   });
 
   it("refuses a trace of any solve but its practice tasks', and a practice past its budget", async () => {
@@ -1623,6 +1627,18 @@ describe.concurrent("a Builder session", () => {
             "Equal validity rates, quality unassessed",
             `${twice} 0 won, 0 lost, 1 level on validity; ${itself} 1 won, 0 lost, 0 level on validity.`,
           ],
+          [
+            ref,
+            true,
+            "Validity behind, quality unassessed",
+            `${twice} 0 won, 1 lost, 0 level on validity; ${itself} 1 won, 0 lost, 0 level on validity.`,
+          ],
+          [
+            ref,
+            false,
+            "Equal validity rates, quality unassessed",
+            `${twice} 0 won, 0 lost, 1 level on validity; ${itself} 0 won, 0 lost, 1 level on validity.`,
+          ],
         ],
       ],
       [
@@ -1670,7 +1686,7 @@ describe.concurrent("a Builder session", () => {
           append(s.request.log, "verdict", { solve, kind: "pass", scores: { accuracy: 0.9 } });
         return ran;
       };
-      await session({ ...s.request, limits: { ...LIMITS, practiceSolves: 5 }, practise }, s, s.walled);
+      await session({ ...s.request, limits: { ...LIMITS, practiceSolves: 6 }, practise }, s, s.walled);
       const told = s.of(BUILD_CALL).flatMap((row) => (row.tool === "practice" ? [textOf(row.text)] : []));
       expect(told).toHaveLength(runs.length);
       for (const [i, run] of runs.entries()) {

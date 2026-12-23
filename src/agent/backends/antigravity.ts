@@ -575,8 +575,12 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
   }
   state.turnRecorded = false;
   const lost = status !== "SUCCESS" && !retry;
-  const wake = retry ? "Continue." : lost || run.shutdown.aborted ? null : await seat.afterTools?.();
-  const nextPrompt = wake ?? (lost || stopped() ? null : await seat.next?.());
+  if (lost || run.shutdown.aborted) {
+    await state.endStdin();
+    return false;
+  }
+  const wake = retry ? "Continue." : await seat.afterTools?.();
+  const nextPrompt = wake ?? (stopped() ? null : await seat.next?.());
   if (nextPrompt == null || stopped()) {
     await state.endStdin();
     return false;

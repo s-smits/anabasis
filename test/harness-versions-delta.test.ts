@@ -4,6 +4,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -14,6 +15,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
+import { ownFiles, readHarnessFiles } from "../src/harness/files.ts";
 import { openHarness } from "../src/harness/programs.ts";
 import { EXAMPLE, writeStarter } from "../src/harness/starter.ts";
 import { diffOf } from "../tools/wri/trajectory.ts";
@@ -104,10 +106,29 @@ describe("what an installer wrote, beside what the harness wrote", () => {
   put("pylib/scipy/fit.py", "installed\n");
   put("pylib/scipy.libs/libz.so", "installed\n");
   put("pylib/statkit.py", "def own(): pass\n");
+  put("py/cp312/lib/python3.12/os.py", "installed\n");
+  put("py/cp312/bin/python3.12", "installed\n");
+  put("kit/lib/parts/own.py", "def part(): pass\n");
+  mkdirSync(join(tree, "kit", "lib", "python3.12"));
   put("bin/check-answer", "#!/bin/sh\necho checked\n");
   put("bin/open-task", "#!/bin/sh\necho opened\n");
   symlinkSync("check-answer", join(tree, "bin", "pack-answer"));
   symlinkSync("/etc/hosts", join(tree, "bin", "outside"));
+
+  it("counts what the harness wrote, never an installed package or a bundled Python", () => {
+    const own = [
+      "bin/check-answer",
+      "bin/open-task",
+      "bin/pack-answer",
+      "kit/lib/parts/own.py",
+      "pylib/statkit.py",
+    ];
+    expect(ownFiles(state).paths).toEqual(own);
+    expect(readHarnessFiles(state, [], [])).toMatchObject({
+      size: { files: own.length },
+      treeFiles: readdirSync(tree, { recursive: true }).length,
+    });
+  });
 
   it("diffs a link as the name it points to, never its target's text", () => {
     const moved = join(root, "relinked");

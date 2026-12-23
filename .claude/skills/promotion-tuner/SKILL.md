@@ -42,7 +42,7 @@ bun --env-file=.env.runs .claude/skills/promotion-tuner/scripts/trend.ts \
 
 # 5. Judged-lane null and power rates on synthetic solves through production folds
 bun .claude/skills/promotion-tuner/scripts/simulate-scoring.ts \
-  [--trials 5000] [--tasks 24] [--solves 2] [--level 0.05] [--bias 0.3] \
+  [--trials 5000] [--tasks 24] [--solves 2] [--level 0.15] [--bias 0.3] \
   [--mode tiebreak|weighted] [--test wilcoxon|sign] [--weights <c:j>] [--seed 1]
 ```
 

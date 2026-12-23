@@ -162,7 +162,7 @@ describe("what the next comparison would score", () => {
     expect(decodeOutput(wilcoxon.stdout)).toContain("clears 0.05");
     expect(decodeOutput(sign.stdout)).toContain("(sign):");
     expect(decodeOutput(sign.stdout)).toContain("does not clear 0.05");
-    expect(decodeOutput(defaultLevel.stdout)).toContain("clears 0.05");
+    expect(decodeOutput(defaultLevel.stdout)).toContain("clears 0.15");
 
     const dir = mkdtempSync(join(tmpdir(), "reading-sign-"));
     const diffs = [1000, 1000, 1000, 1000, 1000, 1000, -100, -100];

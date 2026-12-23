@@ -14,3 +14,5 @@ src/tools/answer.ts	2 -> 3	out = (out + chunk).slice(0, BEFORE_SUBMIT.bytes * 2)
 src/tools/answer.ts	1 -> 2	Type.Array(Type.String({ minLength: 1 }), {	unit-only	Whether a note of one character is accepted decides nothing.
 src/kernel/acceptance.ts	4 -> 5	const probed = await pooled(singleFileOmissions(witness, true), 4, async (probe) => ({	unit-only	How many probes run at once changes how long acceptance takes, not what it finds.
 src/builder/session.ts	true -> false	network: true,	equivalent	The preview describes the tools and never runs one, so nothing reads this flag.
+src/sandbox/policy.ts	1000 -> 2000	const until = performance.now() + 1000;	unit-only	It bounds how long the search for processes may take; the exact second decides nothing.
+src/sandbox/policy.ts	< -> <=	for (let settled = true; performance.now() < until;) {	equivalent	The clock never lands on the exact end of the second.

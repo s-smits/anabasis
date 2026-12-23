@@ -1,7 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
+  readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -79,6 +81,15 @@ console.log(JSON.stringify("unsupported" in policy ? policy.unsupported : policy
     const home = temp("ana-pinned-home");
     const without = wallPath(home);
     expect(without).not.toContain(pinnedPythonDir(home));
+    const brewed = ["/usr/local/opt", "/opt/homebrew/opt", "/opt/zerobrew/opt"]
+      .filter(existsSync)
+      .flatMap((opt) => readdirSync(opt).map((name) => join(opt, name, "libexec", "bin")))
+      .filter((path) => /\/python[^/]*\/libexec/u.test(path) && existsSync(path));
+    expect(brewed.filter((path) => !without.includes(path))).toEqual([]);
+    const own = [".cargo/bin", ".pyenv/bin", ".pyenv/shims"].map((name) => join(home, name));
+    for (const path of own) mkdirSync(path, { recursive: true });
+    expect(wallPath(home).filter((path) => path.startsWith(home))).toEqual(own);
+    for (const path of own) rmSync(path, { recursive: true });
     mkdirSync(join(dirname(pinnedPythonDir(home)), "versions", "x", "bin"), { recursive: true });
     symlinkSync("versions/x/bin", pinnedPythonDir(home));
     const withPin = wallPath(home);

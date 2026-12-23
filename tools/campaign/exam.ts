@@ -179,13 +179,6 @@ export function sweepResources(brief: PackBrief): PublicResource[] {
         : [{ ...publicObjective(brief.objective), statement: objectiveLine(brief.objective) }],
     ],
     [
-      "public-validity-rules",
-      brief.truthChecks.map((check) => ({
-        assertion: check.assertion,
-        publicInputPaths: check.execution.publicInputPaths,
-      })),
-    ],
-    [
       "public-rule-decisions",
       brief.ruleDecisions
         .filter((decision) => decision.visibility === "public")

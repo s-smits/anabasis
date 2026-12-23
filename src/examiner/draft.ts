@@ -172,7 +172,7 @@ const DRAFT_COMMON = {
       id: Type.String({ pattern: "^check-[a-z0-9-]+$" }),
       rule: Type.String({ description: "Primary rule id enforced." }),
       rules: optStrs("Extra rule ids enforced."),
-      assertion: nonEmpty("Property verified, in a sentence a solver may read."),
+      assertion: nonEmpty("Property verified, in one sentence."),
       tools: optStrs(TOOLS_DESCRIPTION),
     }),
     { minItems: 1 },

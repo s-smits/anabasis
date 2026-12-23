@@ -54,8 +54,9 @@ async function suiteRun(
     readFileSync(notes, "utf8")
       .split("\n")
       .flatMap((line) => (line.startsWith(`${kind} `) ? [line.slice(kind.length + 1)] : []));
-  const files = Object.keys(bodies).map((file) => `./${file}.test.ts`);
-  const run = Bun.spawn([capturedExecPath, SUITE, "--cwd", work, ...files], {
+  const [only = "", ...more] = Object.keys(bodies);
+  const files = more.length === 0 ? `./${only}.test.ts` : "./";
+  const run = Bun.spawn([capturedExecPath, SUITE, "--cwd", work, files], {
     env: { ...Bun.env, ANA_TEST_WORKERS: "1", SUITE_NOTES: notes, ...env },
     stdio: ["ignore", "ignore", "ignore"],
   });

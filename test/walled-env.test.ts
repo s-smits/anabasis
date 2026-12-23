@@ -203,6 +203,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       const refused = await env.readTextFile("batch-0.txt", withAbortSignal(abort.signal, context));
       expect(refused.ok).toBe(false);
       if (!refused.ok) expect(refused.error.code).toBe("aborted");
+      expect((await env.createTempDir("no", withAbortSignal(abort.signal, context))).ok).toBe(false);
       value(await env.writeFile("after-abort.txt", "recovered", context));
       expect(value(await env.readTextFile("after-abort.txt", context))).toBe("recovered");
       const madeFifo = await env.exec(["mkfifo", "pipe"], undefined, context);
@@ -212,6 +213,15 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       expect((await env.readTextFile("pipe", context)).ok).toBe(false);
       const tempDir = value(await env.createTempDir(undefined, context));
       expect(value(await env.fileInfo(tempDir, context)).kind).toBe("directory");
+      for (const name of ["one", "two"]) value(await env.writeFile(`pair/${name}`, name, context));
+      const reader = value(await env.openDirReader("pair", context));
+      expect(value(await reader.next(1, context))).toMatchObject({
+        entries: [{ kind: "file" }],
+        done: false,
+      });
+      expect((await env.remove("pair", { recursive: false }, context)).ok).toBe(false);
+      value(await env.remove("pair", { recursive: true }, context));
+      expect((await reader.next(1, context)).ok).toBe(false);
       expect(value(await env.readTextFile("after-abort.txt", context))).toBe("recovered");
     });
   });

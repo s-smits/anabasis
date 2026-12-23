@@ -1118,6 +1118,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       holistic: 1,
       criteria: { clarity: 0, holistic: 1 },
       disagreed: ["clarity"],
+      extracts: { files: 3, empty: 1, truncated: 2 },
     });
     log.add("referee.pair", {
       comparison: "c-1",
@@ -1243,6 +1244,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     expect(all).not.toMatch(/cross|check-unseen-primary|extracts: 4 files|reused/u);
     for (const line of [
       "[pair] c-1 | task=t-1 | mirror |",
+      "| extracts: 3 files (1 empty, 0 faults, 2 truncated)",
       "ruling=check-defect | standing=solver-fail | check=check-units | evidence=replayed",
       "probe #1: fail->pass moved=[check-units]",
       "[draft] d-1 pass=1 | verdict=defects | probes=1",

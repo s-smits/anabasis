@@ -462,18 +462,19 @@ export function startDeadline(seconds: number, clock: DeadlineClock = PROCESS_CL
   const controller = new AbortController();
   const startedAt = clock.now();
   let [lastActivity, running, silentSeconds] = [startedAt, 0, 0];
-  let cancel: () => void = () => {};
-  const arm = (ms: number): (() => void) =>
-    clock.after(ms, () => {
+  let cancel: (() => void) | null = null;
+  const arm = (ms: number) => {
+    cancel = clock.after(ms, () => {
       const left = seconds * 1000 - (clock.now() - startedAt);
       if (left > 0) {
-        cancel = arm(left);
+        arm(left);
         return;
       }
       if (running === 0) silentSeconds = (clock.now() - lastActivity) / 1000;
       controller.abort();
     });
-  cancel = arm(seconds * 1000);
+  };
+  arm(seconds * 1000);
   return {
     signal: controller.signal,
     onTurn: () => {
@@ -486,7 +487,7 @@ export function startDeadline(seconds: number, clock: DeadlineClock = PROCESS_CL
     get silentSeconds() {
       return silentSeconds;
     },
-    stop: () => cancel(),
+    stop: () => cancel?.(),
   };
 }
 

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "bun:test";
-import { beneath, chainAbove, chains, firstStack, type Pull, stackHolding } from "../tools/runtime/pulls.ts";
+import {
+  beneath,
+  chainAbove,
+  chains,
+  firstStack,
+  formatStackSummary,
+  type Pull,
+  stackHolding,
+} from "../tools/runtime/pulls.ts";
 
 const pull = (number: number, head: string, base: string): Pull => ({
   number,
@@ -39,6 +47,16 @@ describe("the chains of bases", () => {
     const loop = [pull(1, "a", "b"), pull(2, "b", "a")];
     expect(numbers(beneath(loop, pull(1, "a", "b")))).toEqual([2]);
     expect(numbers(chainAbove(loop, pull(1, "a", "b")))).toEqual([2]);
+  });
+
+  it("says every open pull request once, and for one branch its own place and what stands on it", () => {
+    const named = (branch: string | null) =>
+      formatStackSummary(open, branch).map((line) => line.match(/#\d+/gu)?.join(" ") ?? null);
+    expect(named(null)).toEqual(["#1", "#2", "#3", "#3", "#5", "#5", "#7", "#7", null, "#9"]);
+    expect(named("a")).toEqual(["#1", "#3", "#9 #2"]);
+    expect(named("d")).toEqual(["#9", null, null]);
+    expect(formatStackSummary([], null)).toHaveLength(1);
+    expect(() => named("gone")).toThrow("gone");
   });
 
   it("finds the stack that holds a pull request, and none for a fork off the middle", () => {

@@ -13,7 +13,13 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { capturedSpawn, errorCode, processAnswers, runtimeProcess } from "../src/meta/process.ts";
+import {
+  capturedExecPath,
+  capturedSpawn,
+  errorCode,
+  processAnswers,
+  runtimeProcess,
+} from "../src/meta/process.ts";
 import { join, sep } from "../src/meta/path.ts";
 import { hashJsonValue, sameJsonValue, sha256 } from "../src/meta/digest.ts";
 import { isObject, type JsonValue, keyIfDefined, keyIfNotNull, keysIf } from "../src/meta/json-shape.ts";
@@ -221,12 +227,16 @@ describe("runCaptured", () => {
     await expect(runTextOrThrow(cmd(3))).rejects.toThrow();
   });
 
-  it("returns soon after its child exits while a grandchild still holds both pipes", async () => {
+  it("returns soon after its child exits while a grandchild outside its group still holds both pipes", async () => {
     const started = performance.now();
     const result = await runCaptured([
-      "/bin/sh",
-      "-c",
-      `echo out; echo err >&2; sleep 30 & echo $! >> ${leftover}; exit 3`,
+      capturedExecPath,
+      "-e",
+      `const { pid } = Bun.spawn(["sleep", "30"], { detached: true, stdio: ["ignore", "inherit", "inherit"] });
+      require("node:fs").appendFileSync(${JSON.stringify(leftover)}, String(pid) + "\\n");
+      console.log("out");
+      console.error("err");
+      process.exit(3);`,
     ]);
     expect(performance.now() - started).toBeLessThan(5000);
     expect(result).toEqual({ exitCode: 3, signal: null, stdout: "out\n", stderr: "err\n" });

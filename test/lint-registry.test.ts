@@ -15,6 +15,7 @@ import { gitText } from "../src/meta/git.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { dirname, join, resolve } from "../src/meta/path.ts";
+import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import {
   type Answer,
   formatLedger,
@@ -346,18 +347,28 @@ describe("tree findings and CLI boundaries", () => {
       expect(schemaSite.excerpt).toContain("demo/v1");
       expect(treeFindings(fixture).some((site) => site.id === schemaSite.id)).toBe(true);
 
-      put(
-        NOT_SLOP_LEDGER,
-        formatLedger([
-          row({
-            id: schemaSite.id,
-            rule: `${TREE_RULE_PREFIX}${schemaSite.kind}`,
-            path: schemaSite.path,
-            excerpt: schemaSite.excerpt,
-          }),
-        ]),
-      );
+      const tool = (name: string, ...args: string[]) => {
+        const ran = runSync([capturedExecPath, join(OXLINT, name), ...args], { cwd: fixture });
+        return [ran.exitCode, decodeOutput(ran.stdout) + decodeOutput(ran.stderr)] as const;
+      };
+      const [found, census] = tool("simplify-census.ts", "--gate", "schema-tag");
+      expect([found, census.includes(`src/schema.ts:1`), census.includes(`[${schemaSite.id}]`)]).toEqual([
+        1,
+        true,
+        true,
+      ]);
+      expect(tool("not-slop.ts", "answer", "0123456789ab", "no such site here")[0]).toBe(1);
+      expect(tool("not-slop.ts", "answer", schemaSite.id, "short")[0]).toBe(1);
+      expect(tool("not-slop.ts", "answer", schemaSite.id, "old logs carry it")[0]).toBe(0);
+      const { answers } = await ledgerOnDisk(fixture);
+      expect(answers.map(({ id, reason }) => [id, reason])).toEqual([[schemaSite.id, "old logs carry it"]]);
       expect(treeFindings(fixture).some((site) => site.id === schemaSite.id)).toBe(false);
+      expect(tool("simplify-census.ts", "--gate", "schema-tag")[0]).toBe(0);
+      expect(tool("not-slop.ts")[0]).toBe(0);
+      put("src/schema.ts", 'export const TAGS = ["demo/v2"] as const;\n');
+      expect(tool("not-slop.ts")[0]).toBe(1);
+      expect(tool("not-slop.ts", "prune")[0]).toBe(0);
+      expect((await ledgerOnDisk(fixture)).answers).toEqual([]);
     } finally {
       rmSync(fixture, { recursive: true, force: true });
     }

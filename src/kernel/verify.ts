@@ -27,6 +27,7 @@ import {
   isString,
   type JsonValue,
   keyIfDefined,
+  numberOf,
   recordOf,
   unitScore,
 } from "../meta/json-shape.ts";
@@ -354,11 +355,7 @@ export function readBrief(checks: string): Brief {
   return parseBrief(readFileSync(join(checks, CHECK_BRIEF), "utf8"));
 }
 
-export function engineReadRoots(
-  tools: string,
-  paths: readonly string[],
-  home: string | undefined = closedHome(),
-): string[] {
+export function engineReadRoots(tools: string, paths: readonly string[], home: string | undefined): string[] {
   if (home === undefined) return [];
   const canonicalTools = existsSync(tools) ? realpathSync(tools) : null;
   return [
@@ -394,9 +391,13 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
   const brief = parseBrief(briefEntry[1].toString("utf8"));
   const checksDigest = hashJsonValue(Object.fromEntries(program.map(([f, bytes]) => [f, sha256(bytes)])));
   const scored = codeObjective(brief.objective);
-  const requiredToolIds = brief.objectiveTools ?? [];
   const objective: BriefTruthCheck | null =
-    scored === undefined ? null : { ...OBJECTIVE, execution: { ...OBJECTIVE.execution, requiredToolIds } };
+    scored === undefined
+      ? null
+      : {
+          ...OBJECTIVE,
+          execution: { ...OBJECTIVE.execution, ...keyIfDefined("requiredToolIds", brief.objectiveTools) },
+        };
   const engines = pinnedEngines(tree, brief);
   const toolsDigest = toolsDigestOf(tree.tools, engines);
   const sandbox: VerifySandbox = {
@@ -407,13 +408,14 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
     toolsDigest,
     base: solveIsolationPolicy({
       repoRoot: REPO,
-      otherTrees: given.otherTrees ?? [],
-      packRoots: given.packRoots ?? [],
+      ...keyIfDefined("otherTrees", given.otherTrees),
+      ...keyIfDefined("packRoots", given.packRoots),
       readAllowRoots: [
         ...CHECK_CHILD_SOURCES,
         ...engineReadRoots(
           tree.tools,
           engines.map(({ path }) => path),
+          closedHome(),
         ),
       ],
       network: false,
@@ -480,7 +482,6 @@ export async function decided(
   return verdict;
 }
 
-const isWholePath = (paths: readonly string[]): boolean => paths.length === 1 && paths[0] === "$";
 const jsonBuf = (data: JsonValue | PublicTask<JsonValue>): Buffer =>
   Buffer.from(`${capturedJsonStringify(data)}\n`, "utf8");
 
@@ -534,19 +535,18 @@ function inputOf(
 ): CheckInput {
   const { execution } = check;
   const flags = [
-    isWholePath(execution.publicInputPaths),
-    isWholePath(execution.artifactPaths),
+    execution.publicInputPaths.includes("$"),
+    execution.artifactPaths.includes("$"),
     execution.hidden === "whole",
   ] as const;
-  const projected = flags.every(Boolean) ? null : checkEvaluationRequest(check, request);
+  const [wholeInput, wholeAnswer, wholeHidden] = flags;
+  const projected = flags.every(Boolean) ? request : checkEvaluationRequest(check, request);
   const link = (sub: string, rels: Iterable<string>, sources: ReadonlyMap<string, string>) =>
     [...rels].flatMap((r): (readonly [string, string])[] => {
       const src = sources.get(r);
       return src === undefined ? [] : [[`${sub}/${r}`, src]];
     });
-  const ws = flags[0]
-    ? shared.workspace.keys()
-    : publicInputFiles(projected?.publicTask.publicInput ?? null).map(([r]) => r);
+  const ws = publicInputFiles(projected.publicTask.publicInput).map(([r]) => r);
   const { filePaths } = execution;
   const files =
     filePaths === undefined
@@ -563,9 +563,9 @@ function inputOf(
     (whole ? shared.json.get(name) : undefined) ?? jsonBuf(val),
   ];
   stageTree(dir, [
-    jsonEntry("input.json", flags[0], projected?.publicTask ?? null),
-    jsonEntry("answer.json", flags[1], projected?.artifact ?? null),
-    jsonEntry("hidden.json", flags[2], projected?.hidden ?? null),
+    jsonEntry("input.json", wholeInput, projected.publicTask),
+    jsonEntry("answer.json", wholeAnswer, projected.artifact),
+    jsonEntry("hidden.json", wholeHidden, projected.hidden),
     ...link("workspace", ws, shared.workspace),
     ...(files === null
       ? []
@@ -622,8 +622,6 @@ async function runCell(
   const { base } = sandbox;
   if (signal?.aborted === true) return { nonResult: "the verifier was cancelled" };
   if ("unsupported" in base) return { nonResult: `this host cannot sandbox a check: ${base.unsupported}` };
-  const preDrift = toolsIntact(sandbox);
-  if (preDrift !== null) return { nonResult: preDrift };
   const dirs = solveDirsAt(hostScratch("cell-"));
   const { root } = dirs;
   const cellMs =
@@ -664,9 +662,7 @@ async function runCell(
       toolBuild: null,
       toolBuildWrite: null,
     });
-    const runner = isPython
-      ? [Bun.which("python3", { PATH: policy.environment.PATH }) ?? "python3", "-B", CHECK_CHILD_PY]
-      : [capturedExecPath, CHECK_CHILD];
+    const runner = isPython ? ["python3", "-B", CHECK_CHILD_PY] : [capturedExecPath, CHECK_CHILD];
     const process = capturedSpawn({
       cmd: isolatedArgv(policy, join(dirs.host, "check.sb"), runner),
       cwd: dirs.home,
@@ -688,7 +684,7 @@ async function runCell(
       );
     }, cellMs);
     abort = () => stopped.resolve({ nonResult: "the verifier was cancelled" });
-    signal?.addEventListener("abort", abort, { once: true });
+    signal?.addEventListener("abort", abort);
     const outcome = await Promise.race([
       Promise.all([
         new Response(process.stdout).text(),
@@ -697,9 +693,9 @@ async function runCell(
       ]).then(([stdout, stderr, exitCode]) => ({ stdout, stderr, exitCode })),
       stopped.promise,
     ]);
+    const drift = toolsIntact(sandbox);
+    if (drift !== null) return { nonResult: drift };
     if ("nonResult" in outcome || "held" in outcome) return outcome;
-    const postDrift = toolsIntact(sandbox);
-    if (postDrift !== null) return { nonResult: postDrift };
     const parsed = readCellOutput(outcome.stdout, sentinel, {
       count: checks.length,
       objectiveScale,
@@ -734,31 +730,23 @@ function readMeasured(
   rubricItems?: readonly RubricItem[],
 ) {
   const rec = asRecord(raw);
-  if (rubricItems !== undefined && rubricItems.length > 0) {
-    const scoreRec = asRecord(rec?.scores);
-    if (
-      scoreRec === null ||
-      Object.keys(scoreRec).length !== rubricItems.length ||
-      !rubricItems.every((i) => i.kind !== "judge")
-    )
-      return undecided(raw);
-    const maxW = Math.max(...rubricItems.map(({ weight }) => weight));
-    if (!Number.isFinite(maxW) || maxW <= 0) return undecided(raw);
+  if (rubricItems !== undefined) {
+    const given = asRecord(rec?.scores);
+    const maxW = Math.max(...rubricItems.map(({ weight }) => numberOf(weight)));
     const scores: Record<string, number> = {};
     let [weighted, totalW] = [0, 0];
     for (const { id, weight } of rubricItems) {
-      const val = Object.hasOwn(scoreRec, id) ? scoreRec[id] : undefined;
-      const norm = isNumber(val) ? unitScore(val) : null;
+      const norm = unitScore(numberOf(given?.[id], Number.NaN));
       if (norm === null) return undecided(raw);
       scores[id] = norm;
-      weighted += (weight / maxW) * norm;
-      totalW += weight / maxW;
+      const share = numberOf(weight) / maxW;
+      weighted += share * norm;
+      totalW += share;
     }
-    const mean = totalW > 0 ? unitScore(weighted / totalW) : null;
-    return mean === null ? undecided(raw) : { value: mean, scores };
+    return { value: weighted / totalW, scores };
   }
-  const value = rec?.value;
-  if (!isNumber(value) || !Number.isFinite(value)) return undecided(raw);
+  const value = numberOf(rec?.value, Number.NaN);
+  if (!Number.isFinite(value)) return undecided(raw);
   const norm = objectiveScale === "unit" ? unitScore(value) : value === 0 ? 0 : value;
   return norm === null ? undecided(raw) : { value: norm };
 }
@@ -772,12 +760,10 @@ function readCellOutput(
     readonly rubricItems: readonly RubricItem[] | undefined;
   },
 ): CellResult | null {
-  const marker = `\n${sentinel}\n`;
-  const at = stdout.lastIndexOf(marker);
-  if (at === -1) return null;
+  const line = stdout.split(`\n${sentinel}\n`)[1]?.split("\n", 1)[0] ?? "";
   let written: ReturnType<typeof asRecord>;
   try {
-    written = asRecord(capturedJsonParse(stdout.slice(at + marker.length).split("\n", 1)[0] ?? ""));
+    written = asRecord(capturedJsonParse(line));
   } catch {
     return null;
   }
@@ -792,9 +778,7 @@ function readCellOutput(
     return item === null ? [] : [item];
   });
   const measured = readMeasured(written?.measured, expect.objectiveScale, expect.rubricItems);
-  return listed.length !== expect.count ||
-    results.length !== expect.count ||
-    (written?.measured !== null && measured === null)
+  return results.length !== expect.count || (written?.measured !== null && measured === null)
     ? null
     : { results, measured };
 }

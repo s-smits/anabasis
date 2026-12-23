@@ -3,17 +3,8 @@ import { compareCodeUnits } from "#src/meta/digest.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { join } from "#src/meta/path.ts";
 import { byFrequency, countBy } from "#src/meta/text.ts";
-import {
-  answeredBy,
-  functionsOf,
-  LEDGER,
-  linesOf,
-  mutantIds,
-  mutantsOf,
-  type Result,
-  resultsOf,
-  verdictOf,
-} from "./shared.ts";
+import { type Mutant, mutantsById } from "./faults.ts";
+import { answeredBy, functionsOf, LEDGER, linesOf, type Result, resultsOf, verdictOf } from "./shared.ts";
 
 const ANSWERED_SHARE = 0.1;
 type Site = Pick<Result, "id" | "file" | "line" | "label">;
@@ -21,16 +12,17 @@ type Site = Pick<Result, "id" | "file" | "line" | "label">;
 export function clustersOf(
   root: string,
   survivors: readonly Site[],
-  ids = new Map<string, Map<string, Site>>(),
+  known = new Map<string, ReadonlyMap<string, Mutant>>(),
 ) {
   return [...Map.groupBy(survivors, (r) => r.file)]
     .flatMap(([file, rows]) => {
       const fns = existsSync(join(root, file)) ? functionsOf(root, file) : [];
-      const groups = Map.groupBy(rows, (row) => {
-        const offset = Number(row.id.slice(file.length + 1).split(":")[0]);
-        return fns.findLast((fn) => fn.start <= offset && offset < fn.end);
+      const mutants = known.get(file) ?? mutantsById(root, file);
+      const groups = Map.groupBy(rows, ({ id }) => {
+        const at = mutants.get(id)?.start ?? -1;
+        return fns.findLast((fn) => fn.start <= at && at < fn.end);
       });
-      const total = ids.get(file)?.size ?? (existsSync(join(root, file)) ? mutantIds(root, file).size : 0);
+      const total = mutants.size;
       const dense = rows.length >= 10 || (rows.length >= 2 && total > 0 && rows.length / total >= 0.2);
       return [...groups].map(([owner, group]) => ({
         file,
@@ -73,7 +65,7 @@ export function report(args: CommandArgs, results: readonly string[]): number {
     args.value("old"),
     resultsOf(...results),
     new Map<string, string[]>(),
-    new Map<string, Map<string, Site>>(),
+    new Map<string, ReadonlyMap<string, Mutant>>(),
   ];
   const sourceOf = (f: string) => {
     if (!sources.has(f)) sources.set(f, existsSync(f) ? readFileSync(f, "utf8").split("\n") : []);
@@ -84,7 +76,7 @@ export function report(args: CommandArgs, results: readonly string[]): number {
   const sitesOf = (file: string) => {
     const cached = ids.get(file);
     if (cached !== undefined) return cached;
-    const sites = new Map((existsSync(file) ? mutantsOf(".", file) : []).map((m) => [m.id, m]));
+    const sites = mutantsById(".", file);
     ids.set(file, sites);
     return sites;
   };
@@ -93,17 +85,16 @@ export function report(args: CommandArgs, results: readonly string[]): number {
     (f, l) => sourceOf(f)[l - 1] ?? "",
     (file) => sitesOf(file).values(),
   );
-  const current = ({ file, id, label, line }: Result) => {
-    const site = sitesOf(file).get(id);
-    if (site?.line === line && site.label === label) return true;
-    staleIds.add(id);
-    return false;
-  };
-  const classified = rows.map((row) => {
-    const verdict = old === null ? verdictOf(row) : comparison(row, old);
-    if (verdict === "O-" && !current(row)) return { row, verdict: "unread" };
-    if (verdict !== "survived") return { row, verdict };
-    return { row, verdict: !current(row) ? "unread" : answered(row) ? "answered" : verdict };
+  const classified = rows.map((measured) => {
+    const verdict = old === null ? verdictOf(measured) : comparison(measured, old);
+    if (verdict !== "survived" && verdict !== "O-") return { row: measured, verdict };
+    const line = sitesOf(measured.file).get(measured.id)?.line;
+    if (line === undefined) {
+      staleIds.add(measured.id);
+      return { row: measured, verdict: "unread" };
+    }
+    const row = { ...measured, line };
+    return { row, verdict: verdict === "survived" && answered(row) ? "answered" : verdict };
   });
   if (staleIds.size > 0)
     console.error(

@@ -253,10 +253,9 @@ describe("the pairwise judge", () => {
       expect(shown).toContain(CANARY);
       expect(shown).toContain("case/reference/");
       expect(shown).toContain("Domain focus:");
-      expect(shown).toContain("explicitly and accurately covered");
-      expect(shown).toContain("accurate, complete, concise work");
+      expect(shown).toContain("Otherwise choose neither.");
       expect(shown).not.toContain("even if the decision stands");
-      expect(shown).toContain("most consequential difference");
+      expect(shown).toContain("Name the fault that decides it");
       expect(shown.indexOf("Criteria to judge:")).toBeGreaterThan(shown.indexOf("Answer B:"));
     }
     expect(pair?.billed).toBeGreaterThan(0);

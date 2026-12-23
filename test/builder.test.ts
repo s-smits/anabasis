@@ -55,7 +55,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { isFunction, isNumber, isString, type JsonObject, keysIf } from "../src/meta/json-shape.ts";
+import { isFunction, isNumber, isString, type JsonObject, keysIf, textOf } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { dirname, join } from "../src/meta/path.ts";
@@ -1593,6 +1593,66 @@ describe.concurrent("a Builder session", () => {
     expect(opening).not.toContain(criterion);
   });
 
+  it("says what practice leaves open on a judged exam, whichever answers were valid", async () => {
+    const clarity = { id: "clarity", weight: 1, kind: "judge" as const, criterion: "clear" };
+    const weak = "Items vs reference (under 2 valid observations per arm; weak evidence): accuracy tied.";
+    const [ref, own] = ["reference", "harness"];
+    for (const [items, runs] of [
+      [
+        [clarity],
+        [
+          [ref, false, "Validity only."],
+          [own, false, "Neither valid, quality unassessed"],
+          [own, true, "Validity ahead, quality unassessed"],
+          [ref, true, "Equal validity rates, quality unassessed"],
+        ],
+      ],
+      [
+        [
+          { id: "accuracy", weight: 1 },
+          { id: "clarity", kind: "judge", criterion: "clear" },
+        ],
+        [
+          [ref, true, "Validity and code only."],
+          [ref, true, "Validity and code only."],
+          [own, false, "Validity behind, quality unassessed"],
+          [own, true, weak],
+          [own, true, "Items vs reference: accuracy tied."],
+        ],
+      ],
+    ] as const) {
+      const contract: Contract = {
+        ...CONTRACT,
+        objective: { quantity: "quality", direction: "higher", scale: "unit", items },
+      };
+      const s = await setup(
+        [edit, ...runs.map(([under]) => call("practice", { tasks: ["t-2"], under })), finish],
+        runs.map(([, valid]) => (valid ? { outcome: "pass" } : { outcome: "fail", kind: "rejected" })),
+        false,
+        CHECK,
+        contract,
+      );
+      const practise: BuildRequest["practise"] = async (task, ...rest) => {
+        const ran = await s.request.practise(task, ...rest);
+        const { solve } = ran;
+        if (ran.ending.outcome === "fail")
+          append(s.request.log, "referee.finding", { solve, ruling: "solver-fail" });
+        else if (items.length === 2)
+          append(s.request.log, "verdict", { solve, kind: "pass", scores: { accuracy: 0.9 } });
+        return ran;
+      };
+      await session({ ...s.request, limits: { ...LIMITS, practiceSolves: 5 }, practise }, s, s.walled);
+      const told = s.of(BUILD_CALL).flatMap((row) => (row.tool === "practice" ? [textOf(row.text)] : []));
+      expect(told).toHaveLength(runs.length);
+      for (const [i, run] of runs.entries()) {
+        expect(told[i]).toContain(run[2]);
+        const valid = (arm: string) =>
+          runs.slice(0, i + 1).some(([under, passed]) => under === arm && passed);
+        expect(told[i]?.includes("Passing solves")).toBe(valid(ref) && valid(own));
+      }
+    }
+  });
+
   it("reports per-item coarse practice bands against author scores and falls back to 1.0 on unit scale without leaking raw numbers", async () => {
     const rubric: Contract = {
       ...CONTRACT,
@@ -3039,7 +3099,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         install("silent-127", String.raw`#!/bin/sh\nexit 127\n`),
         call("bash", {
           command:
-            'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py" && printf \'import base64\\n# DataFrame regression python3\\n\' > "$HOME/harness/.toolchain/lib/clean_mod.py" && printf \'Follow R1 and emit cohortSummary.\\n\' >> "$HOME/harness/agent/BUILT_AGENTS.md" && printf \'{"presets":["bash"],"tools":[{"name":"run","description":"Run helper.","parameters":{"mode":{"type":"string","description":"Mode","choices":["fast"]}}}]}\' > "$HOME/harness/agent/tools-spec.json"',
+            'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py" && printf \'import base64\\n# DataFrame regression python3\\n\' > "$HOME/harness/.toolchain/lib/clean_mod.py" && printf \'#!/opt/homebrew/bin/python3\\n\' > "$HOME/harness/.toolchain/bin/plain" && ln -s nowhere "$HOME/harness/.toolchain/lib/gone.py" && printf \'Follow R1 and emit cohortSummary.\\n\' >> "$HOME/harness/agent/BUILT_AGENTS.md" && printf \'{"presets":["bash"],"tools":[{"name":"run","description":"Run helper.","parameters":{"mode":{"type":"string","description":"Mode","choices":["fast"]}}}]}\' > "$HOME/harness/agent/tools-spec.json"',
         }),
         call("check_harness", {}),
         call("bash", {
@@ -3117,6 +3177,8 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     ]) {
       expect(practisedCheck).toContain(needle);
     }
+    expect(practisedCheck).toContain("Tree faults: 1 non-executable file in bin/ or hooks/.\n");
+    expect(practisedCheck).not.toContain("guide names campaign");
     for (const needle of [
       "Libraries: lib/clean_mod.py, lib/deadmod.py, lib/editmod.py, lib/helper.py, lib/usedmod.py.\n",
       "Hooks: before_submit (no practice on this version).\n",
@@ -3128,6 +3190,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       "Practice and comparisons refuse unvendored package fetchers (bin/offline-fetch):",
       "Practice and comparisons refuse unknown parameter keys in agent/tools-spec.json (run.mode: choices): use type, description, optional, or enum.",
       "Advisory (non-blocking): guide names campaign rule ids (R1) and answer keys (cohortSummary); keep BUILT_AGENTS.md portable to unseen domain tasks.",
+      "Tree faults: 1 host-specific shebang, 2 non-executable files in bin/ or hooks/, 1 broken link.",
     ]) {
       expect(checked).toContain(needle);
     }

@@ -55,14 +55,17 @@ const PAIR_SYSTEM = [
   "Check both answers against the inputs, starting with the claims that matter most to the recipient. For a requested figure, check whether the plotted values, labels and scale support the claimed conclusion. Inspect relevant files and figures via `read` for text and images or `bash` in your scratch directory or `$TMPDIR`. Call `record_vote` once further inspection is unlikely to change the comparison.",
 ].join("\n");
 
-const HOLISTIC_LINE =
-  "Which answer should the recipient act on? Choose A or B only if the other gives a wrong figure or statement they would use, hides a choice or risk that could reverse the decision, or recommends a worse action. Name that fault and confirm it in the files. Otherwise choose neither. Confirming checks, added tables, scripts and detail do not count.";
+const HOLISTIC_LINE = [
+  "Overall, which answer better serves the intended use? Apply the same standard to both. First check whether every requested deliverable, calculation, intermediate value, definition, and decision implication in the public brief is explicitly and accurately covered, with numbers, tables, formulas, and prose mutually consistent and grounded in the inputs. Allow different sound approaches.",
+  "Compare the evidence behind the decision, even when it appears in different places or takes fewer words. Only when both answers cover the stated requirements and facts equally well, credit extra verification or sensitivity work if it resolves a genuine ambiguity or changes what the recipient should do.",
+  "Length, brevity, code volume, file counts, and unrequested appendices or sensitivity runs have no value on their own over accurate, complete, concise work. Choose A or B for a material advantage under the stated criterion. Choose neither if the answers are equally useful or the evidence shows no clear advantage.",
+].join("\n");
 
 const VOTE_PARAMETERS = Type.Object({
   holistic_reason: Type.String({
     minLength: 1,
     description:
-      "Name the fault that decides it, the file that shows it and how it changes what the recipient does. For neither, say why no difference is such a fault.",
+      "Cite evidence from both answers. Explain how the most consequential difference changes what the recipient can rely on or do, or why neither has an advantage.",
   }),
   holistic: Type.Union([Type.Literal("A"), Type.Literal("B"), Type.Literal("neither")], {
     description: 'Winner: exactly "A", "B", or "neither".',

@@ -562,12 +562,17 @@ console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", respo
     const executable = makeFakeAgy(
       "seat-nudged",
       `${MCP_HELPER}
+import { closeSync, openSync } from "node:fs";
 import { createInterface } from "node:readline";
 const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 await lines.next();
 await mcpCall(1, "work");
 const { message } = JSON.parse((await lines.next()).value);
-console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: message.content } }));`,
+closeSync(0);
+openSync("/dev/null", "r");
+await mcpCall(2, "deaf");
+console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: message.content } }));
+process.exit();`,
     );
     let send = async (_said: string) => {};
     const turns: AssistantMessage[] = [];
@@ -583,7 +588,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", respo
       steer: (given) => {
         send = given;
       },
-      tools: [quick("work", async () => send("Look here"))],
+      tools: [quick("work", async () => send("Look here")), quick("deaf", async () => send("No reader"))],
       stops: [],
     });
     await send("Too late");
@@ -592,6 +597,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", respo
       read(log).flatMap(({ data }) => (data.tool === "steer" ? [[data.text, data.isError]] : [])),
     ).toEqual([
       ["Look here", false],
+      ["No reader", true],
       ["Too late", true],
     ]);
   });

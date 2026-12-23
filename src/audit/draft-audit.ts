@@ -395,9 +395,10 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
   const err = isString(meter.error) ? meter.error : undefined;
   const recordedDigest = draftInstrumentDigest(contract, verifierTree);
   const mutated = recordedDigest !== beforeDigest;
+  const given = recorded.review?.verdict === "sound" && err !== undefined ? undefined : recorded.review;
   const review: RecordedReview = mutated
     ? { verdict: "skipped", findings: [], summary: "exam instrument changed during draft audit" }
-    : (recorded.review ?? {
+    : (given ?? {
         verdict: "skipped",
         findings: [],
         summary: err === undefined ? "draft audit recorded no verdict" : `draft audit skipped: ${err}`,

@@ -109,7 +109,6 @@ interface StreamState {
   readonly executable: string;
   readonly over: () => boolean;
   readonly stopProcess: () => Promise<void>;
-  readonly endStdin: () => Promise<void>;
   readonly writePrompt: (content: string) => Promise<void>;
   readonly activeTools: Set<string>;
   readonly textByStep: Map<number, string>;
@@ -576,13 +575,11 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
   state.turnRecorded = false;
   const lost = status !== "SUCCESS" && !retry;
   if (lost || run.shutdown.aborted) {
-    await state.endStdin();
     return false;
   }
   const wake = retry ? "Continue." : await seat.afterTools?.();
   const nextPrompt = wake ?? (stopped() ? null : await seat.next?.());
   if (nextPrompt == null || stopped()) {
-    await state.endStdin();
     return false;
   }
   await seat.before?.();
@@ -592,7 +589,7 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
 
 async function readFrames(
   reader: ReturnType<typeof createLineReader>,
-  base: Pick<StreamState, "run" | "executable" | "over" | "stopProcess" | "endStdin" | "writePrompt">,
+  base: Pick<StreamState, "run" | "executable" | "over" | "stopProcess" | "writePrompt">,
   quietMs: number,
 ): Promise<boolean> {
   const state: StreamState = {
@@ -691,16 +688,21 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
           await stdin.flush();
         };
         seat.steer?.(async (content) => {
-          const heard = listening;
-          if (heard) await writePrompt(content);
-          run.sink?.steer(content, !heard);
+          const heard = listening
+            ? writePrompt(content).then(
+                () => true,
+                () => false,
+              )
+            : false;
+          run.sink?.steer(content, !(await heard));
         });
         await writePrompt(seat.opening);
         const completed = await readFrames(
           reader,
-          { run, executable, over, stopProcess, endStdin, writePrompt },
+          { run, executable, over, stopProcess, writePrompt },
           run.options.quiet ?? QUIET_MS,
         );
+        await endStdin();
         const [code, stderr] = await Promise.all([proc.exited, stderrPromise]);
         if ((!completed || code !== 0) && !over() && seat.turns.at(-1)?.stopReason !== "error") {
           const exit = code === 0 ? "before a result" : String(code);

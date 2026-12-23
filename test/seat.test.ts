@@ -106,6 +106,9 @@ describe("a seat's session", () => {
     );
     if (clock === undefined || closed === undefined || late === undefined) throw new Error("no clock");
     await closed.within(async () => closed.close());
+    const spent = sessionClock(performance.now(), 0.01);
+    Bun.sleepSync(20);
+    expect(await spent.within(async () => spent.signal.aborted)).toBeTrue();
     await clock.within(async () => {
       await clock.within(() => Bun.sleep(300));
       await Bun.sleep(300);

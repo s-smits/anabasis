@@ -69,6 +69,7 @@ import {
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
+import { backends } from "../src/agent/backends/models.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 import { containing, copies, matching, objectWith } from "./helpers/matchers.ts";
 // SAFETY: verify_dir reads only `context.abortSignal` and touches no execution API methods.
@@ -1497,6 +1498,35 @@ describe("adversarial draft audit", () => {
       const logged = read(open.log).find(({ kind }) => kind === "referee.draft")?.data;
       expect([logged?.pass, logged?.error]).toEqual([1, wantErr ?? null]);
     }
+  });
+
+  it("drops a sound review whose session then failed", async () => {
+    const agy = join(scratch, "agy");
+    writeFileSync(
+      agy,
+      `#!${process.execPath}
+const { serverUrl, headers } = (await Bun.file(".agents/mcp_config.json").json()).mcpServers.anabasis;
+const params = { name: "record_draft_review", arguments: { verdict: "sound", findings: [], summary: "read" } };
+await fetch(serverUrl, {
+  method: "POST",
+  headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream" },
+  body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }),
+}).then((said) => said.text());
+console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: "gone" } }));`,
+      { mode: 0o755 },
+    );
+    const models = backends({
+      claude: { executable: "claude", compaction: "off", home: scratch },
+      antigravity: { executable: agy },
+    });
+    const [model] = models.getModels("antigravity");
+    if (model === undefined) throw new Error("no Antigravity model");
+    const { draftCase } = setup([]);
+    const { verdict, error } = await reviewDraft(
+      { model, effort: "medium", models: () => models },
+      draftCase(),
+    );
+    expect([verdict, error]).toEqual(["skipped", "gone"]);
   });
 
   it("handles throwing checks, multi-item objective-defect gates, and sound verdicts on rubrics", async () => {

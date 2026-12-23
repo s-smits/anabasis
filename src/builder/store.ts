@@ -211,8 +211,7 @@ function keptTree(bench: Freezing): string | null {
     const envFile = join(dir, TOOL_TREE_ENV);
     const envStat = lstatSync(envFile, { throwIfNoEntry: false });
     if (envStat !== undefined) {
-      if (envStat.isSymbolicLink() || !envStat.isFile())
-        throw new Error(`${join(HOME_TOOL_TREE, TOOL_TREE_ENV)} must be a regular file`);
+      if (!envStat.isFile()) throw new Error(`${join(HOME_TOOL_TREE, TOOL_TREE_ENV)} must be a regular file`);
       const syntax = bashSyntaxFault(envFile);
       if (syntax !== null) throw new Error(`${join(HOME_TOOL_TREE, TOOL_TREE_ENV)}: ${syntax}`);
     }
@@ -406,7 +405,6 @@ export async function practisedSnapshot(
 export function readSolveCalls(log: string, solves: Iterable<string>) {
   const wanted = new Set(solves);
   const found = new Map<string, Call[]>();
-  if (wanted.size === 0) return found;
   eachEvent(
     log,
     (event, index) => {
@@ -464,34 +462,20 @@ export function comparisonProgramUsageMap(
   states: string,
   log: string,
 ): Map<string, string> {
-  const targets = steps.flatMap(({ id, fresh }) => {
-    const tree = join(states, fresh, TOOL_TREE_DIR);
-    if (!existsSync(tree)) return [];
-    const programs = installedPrograms(tree);
-    return programs.length === 0 ? [] : [{ id, fresh, programs }];
-  });
-  if (targets.length === 0) return new Map();
-  const wantedByStep = new Map(targets.map(({ id, fresh }) => [id, fresh] as const));
-  const solvesByStep = new Map<string, string[]>();
-  const allSolves: string[] = [];
-  for (const solve of ranUnder(events, solvesIn(events))) {
-    const step = solve.start.comparison;
-    if (
-      isString(step) &&
-      wantedByStep.get(step) === solve.under.harness &&
-      solve.end !== null &&
-      solve.under.side === "test" &&
-      passed(solve) !== null
-    ) {
-      pushTo(solvesByStep, step, solve.id);
-      allSolves.push(solve.id);
-    }
-  }
-  const calls = readSolveCalls(log, allSolves);
+  const ran = ranUnder(events, solvesIn(events)).filter(
+    (solve) => solve.under.side === "test" && passed(solve) !== null,
+  );
+  const runs = steps.map(({ id, fresh }) => ({
+    id,
+    programs: installedPrograms(join(states, fresh, TOOL_TREE_DIR)),
+    solves: ran.filter(({ start }) => start.comparison === id).map((solve) => solve.id),
+  }));
+  const calls = readSolveCalls(
+    log,
+    runs.flatMap(({ solves }) => solves),
+  );
   return new Map(
-    targets.flatMap(({ id, programs }) => {
-      const solves = solvesByStep.get(id) ?? [];
-      if (solves.length === 0) return [];
+    runs.flatMap(({ id, programs, solves }) => {
       const usage = programUsageLine(calls, solves, programs, "Programs run");
       return usage === null ? [] : [[id, usage] as const];
     }),

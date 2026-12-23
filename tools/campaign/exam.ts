@@ -18,8 +18,7 @@ import {
   type RubricLane,
   trialText,
 } from "#src/examiner/draft.ts";
-import { FULL_CREDIT } from "#src/examiner/prompt.ts";
-import { referenceTrial } from "#src/examiner/record.ts";
+import { measured, referenceTrial } from "#src/examiner/record.ts";
 import {
   authoredFaults,
   checkerDigest,
@@ -48,6 +47,8 @@ import {
   CHECK_PROGRAM_CONTRACT,
   checkProgramVersion,
   decided,
+  decides,
+  formatFailureDetails,
   HOST_TOOLS_FILE,
   objectiveOf,
   openVerifier,
@@ -421,47 +422,83 @@ function clearShown(home: string | undefined): void {
   if (home !== undefined) rmSync(join(home, SHOWN), { recursive: true, force: true });
 }
 
+interface PlainAnswer {
+  readonly key: string;
+  readonly task: Task;
+  readonly plain: SlotContent;
+  valid: boolean;
+  measure: number | null;
+  said: string | undefined;
+}
+
 export function plainAnswers(log: string) {
-  const kept: {
-    readonly key: string;
-    readonly slot: string;
-    readonly valid: boolean;
-    readonly plain: SlotContent & { readonly taskId: string; readonly said?: string };
-  }[] = [];
-  const slotOf = ({ family, taskId }: Task) => hashJsonValue([canonicalFamily(family), taskId]);
+  const kept: PlainAnswer[] = [];
+  const sameFamily = (one: Task, other: Task) =>
+    canonicalFamily(one.family) === canonicalFamily(other.family);
   const keyOf = (contract: Contract, { publicInput }: Task) =>
     hashJsonValue({ contract: publicContractHash(contract), publicInput });
   return {
-    keep({ contract, tasks }: PublicExam, from: number, home?: string): string[] | null {
+    keep({ contract, tasks }: PublicExam, from: number, home?: string): string[] {
       const { answers, lines } = referenceTrial(read(log, TRACE_KINDS), from);
       for (const task of tasks)
-        for (const { answer, files, valid } of answers.filter(({ taskId }) => taskId === task.taskId)) {
-          const { taskId } = task;
-          const said = valid ? undefined : lines.get(taskId);
+        for (const { answer, files, valid, measure } of answers.filter(
+          ({ taskId }) => taskId === task.taskId,
+        ))
           kept.unshift({
             key: keyOf(contract, task),
-            slot: slotOf(task),
+            task,
+            plain: { answer, files: readAnswerFiles(log, files) },
             valid,
-            plain: { taskId, answer, files: readAnswerFiles(log, files), ...keyIfDefined("said", said) },
+            measure,
+            said: valid ? undefined : lines.get(task.taskId),
           });
-        }
       clearShown(home);
-      const latest = new Map(kept.map((each) => [each.plain.taskId, each.plain] as const).toReversed());
+      const latest = new Map(kept.map(({ task, plain }) => [task.taskId, plain] as const).toReversed());
       if (home !== undefined)
         for (const [taskId, answered] of latest)
           writeSlot(join(home, SHOWN, taskId), answered, isWorkspaceContract(contract));
-      return lines.size === 0 ? null : tasks.map(({ taskId }) => lines.get(taskId) ?? `${taskId}: not tried`);
+      return lines.size === 0 ? [] : tasks.map(({ taskId }) => lines.get(taskId) ?? `${taskId}: not tried`);
     },
-    answerTo: ({ contract }: PublicExam, task: Task) =>
-      kept.find(({ key }) => key === keyOf(contract, task))?.plain,
+    async remark(
+      { contract, tasks, verify }: Pick<OpenExam, "contract" | "tasks" | "verify">,
+      signal?: AbortSignal,
+    ) {
+      const moved: string[] = [];
+      const shown = (valid: boolean, measure: number | null) =>
+        valid ? `valid${measure === null ? "" : ` at ${measured(measure)}`}` : "refused";
+      for (const one of kept) {
+        const task = tasks.find((each) => keyOf(contract, each) === one.key);
+        if (task === undefined) continue;
+        const verdict = await verify(task, one.plain.answer, signal, one.plain.files);
+        if (!decides(verdict)) continue;
+        const [valid, measure] = [verdict.kind === "pass", objectiveOf(verdict)];
+        if (valid === one.valid && Math.abs((measure ?? 0) - (one.measure ?? 0)) < TIE_TOLERANCE) continue;
+        const line = `${task.taskId}: the same answer was ${shown(one.valid, one.measure)} and is ${shown(valid, measure)} under the changed checker${formatFailureDetails(verdict)}`;
+        moved.push(line);
+        Object.assign(one, { valid, measure, said: valid ? undefined : line });
+      }
+      return moved;
+    },
+    untried({ contract, tasks }: PublicExam) {
+      const graded = codeObjective(contract.objective)?.items !== undefined;
+      const room = kept.filter(
+        ({ valid, measure }) => valid && !(graded && (measure ?? 0) >= 1 - TIE_TOLERANCE),
+      );
+      return tasks.filter(
+        (task) =>
+          !kept.some(({ key }) => key === keyOf(contract, task)) &&
+          !room.some((one) => sameFamily(one.task, task)),
+      );
+    },
     of({ contract, tasks }: PublicExam) {
       const keys = tasks.map((task) => keyOf(contract, task));
       return tasks.flatMap((task, i) => {
         const same = kept.find(({ key }) => key === keys[i]);
+        const refused = kept.filter(({ key, valid }) => !valid && !keys.includes(key));
         const found =
-          same ?? kept.find(({ key, slot, valid }) => !valid && slot === slotOf(task) && !keys.includes(key));
+          same ?? refused.find((one) => one.task.taskId === task.taskId && sameFamily(one.task, task));
         if (found === undefined) return [];
-        const { said, ...plain } = found.plain;
+        const { said, plain } = found;
         const when = same === undefined ? "when tried on an earlier version of these files" : "when tried";
         return [
           { ...plain, taskId: task.taskId, ...(said === undefined ? {} : { said: `${when}, ${said}` }) },
@@ -475,50 +512,27 @@ export function plainAnswers(log: string) {
   };
 }
 
-function plainTrials(log: string) {
-  const plain = plainAnswers(log);
-  const roomy = new Set<string>();
-  async function creditOf(seen: OpenExam, task: Task, signal: AbortSignal): Promise<"full" | "room" | null> {
-    const kept = plain.answerTo(seen, task);
-    if (kept === undefined) return null;
-    const verdict = await seen.verify(task, kept.answer, signal, kept.files);
-    if (verdict.kind !== "pass") return null;
-    const graded = codeObjective(seen.contract.objective)?.items !== undefined;
-    return graded && (objectiveOf(verdict) ?? 0) >= 1 - TIE_TOLERANCE ? "full" : "room";
+async function tryExamples(
+  log: string,
+  plain: ReturnType<typeof plainAnswers>,
+  seen: OpenExam,
+  signal: AbortSignal,
+  { trial, home }: CheckerAudit,
+) {
+  const told = await plain.remark(seen, signal);
+  const tasks = plain.untried(seen);
+  if (trial !== undefined && tasks.length > 0 && affords(log, tasks.length)) {
+    const from = read(log, TRACE_KINDS).length;
+    const untried = { ...seen, tasks };
+    await trial(untried, signal);
+    signal.throwIfAborted();
+    told.push(...plain.keep(untried, from, home));
   }
-  async function solved(seen: OpenExam, signal: AbortSignal): Promise<boolean> {
-    for (const task of seen.tasks) if ((await creditOf(seen, task, signal)) !== "full") return false;
-    roomy.clear();
-    return true;
-  }
-  async function tried(seen: OpenExam, signal: AbortSignal, { trial, home }: CheckerAudit) {
-    const tasks = seen.tasks.filter(
-      (task) => !roomy.has(canonicalFamily(task.family)) && plain.answerTo(seen, task) === undefined,
+  if (told.length > 0)
+    throw new Error(
+      `${trialText(told)}\nNothing is admitted yet. Revise the checker where this shows a problem, or send the same one again to go on to the review.`,
     );
-    if (trial !== undefined && tasks.length > 0 && affords(log, tasks.length)) {
-      const from = read(log, TRACE_KINDS).length;
-      const untried = { ...seen, tasks };
-      await trial(untried, signal);
-      signal.throwIfAborted();
-      const told = plain.keep(untried, from, home);
-      if (told !== null) {
-        for (const task of tasks)
-          if ((await creditOf(seen, task, signal)) === "room") roomy.add(canonicalFamily(task.family));
-        throw new Error(
-          `${trialText(told)}\nNothing is admitted yet. Revise the checker where this shows a problem, or send the same one again.`,
-        );
-      }
-    }
-    return plain.of(seen);
-  }
-  return {
-    tried,
-    solved,
-    clear(home?: string) {
-      roomy.clear();
-      plain.clear(home);
-    },
-  };
+  return plain.of(seen);
 }
 
 function priorReview(log: string, { tasks, contract }: OpenExam, digest: string) {
@@ -543,7 +557,7 @@ export function taskCheckers(exam: Exam) {
     [undefined, base],
     [base.checker.checks, base],
   ]);
-  const trials = plainTrials(log);
+  const plain = plainAnswers(log);
   function resolve(digest: string | undefined) {
     const selected = known.get(digest);
     if (!selected || hashJsonValue(checkProgramVersion(selected.checks)) !== selected.checker.checks)
@@ -597,7 +611,7 @@ export function taskCheckers(exam: Exam) {
     const instrument = checkerDigest(seen.checker);
     const draftDigest = draftContentDigest(instrument, target.tasks, target.controls);
     if (auditRecordFault(readCompact(log, TRACE_KINDS), { session, instrument, draftDigest }) !== null) {
-      const tried = await trials.tried(seen, signal, audit);
+      const tried = await tryExamples(log, plain, seen, signal, audit);
       const review = await reviewDraft(
         { ...audit.reader, kill: signal },
         {
@@ -621,17 +635,13 @@ export function taskCheckers(exam: Exam) {
       );
       if (review.verdict !== "sound")
         throw new Error([review.summary, ...review.findings.map((x) => formatDraftFinding(x))].join("\n"));
-      if (await trials.solved(seen, signal))
-        throw new Error(
-          `The review found no fault, but under this checker the reference's own answers earn full credit on every example. ${FULL_CREDIT}\nNothing is admitted yet. Deepen the work, or send the same checker again to admit it.`,
-        );
     }
     signal.throwIfAborted();
     const latest = readCompact(log, TRACE_KINDS);
     requireApproval(base, seen, session, latest);
     const recorded = eventsOf(latest, "checker.admitted").some(({ event }) => event.data.digest === digest);
     if (!recorded) append(log, "checker.admitted", { session, digest, source: requireJsonValue(source) });
-    trials.clear(audit.home);
+    plain.clear(audit.home);
     known.set(digest, seen);
     return digest;
   }

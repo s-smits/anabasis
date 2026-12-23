@@ -3245,7 +3245,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
           String.raw`#!/bin/sh\ntest "$UV_OFFLINE" = 1 && test -d "$UV_CACHE_DIR" && echo "error: No solution found when resolving --with dependencies" >&2 && exit 1\nuv run --with pandas python3 -c "print(1)"\n`,
         ),
         call("bash", {
-          command: String.raw`cd harness/.toolchain/bin && for n in 126 127; do printf "#!/bin/sh\nexit $n\n" > silent-$n && chmod +x silent-$n; done`,
+          command: String.raw`cd harness/.toolchain/bin && for n in 3 126 127; do printf "#!/bin/sh\nexit $n\n" > silent-$n && chmod +x silent-$n; done`,
         }),
         call("bash", {
           command:

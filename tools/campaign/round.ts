@@ -66,7 +66,6 @@ export interface Seats {
   ) => Promise<Practised>;
   readonly setting: string;
   readonly builder: Pick<BuildRequest, "model" | "models"> | null;
-  readonly practiceReviewer?: AuditorConfig;
   readonly judge?: AuditorConfig;
   readonly paid?: true;
 }
@@ -396,7 +395,6 @@ export async function runSession(input: {
     repoRoot: campaign.repo,
     ...keyIfDefined("externalWebSearch", openingOf(events)?.externalWebSearch),
     otherTrees: campaign.trees,
-    practiceReviewer: seats.practiceReviewer ?? reviewers?.practiceReviewer,
     practise: (task, dir, digest, kill) => seats.solve(packageOf(task.version), { dir, digest }, kill),
     auditor:
       reviewers === null

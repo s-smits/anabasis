@@ -24,7 +24,7 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, asString, isString, keyIfDefined, numberOf } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
-import type { AuditFinding, AuditorConfig } from "../audit/auditor.ts";
+import type { AuditFinding } from "../audit/auditor.ts";
 import { type CommandSandbox, linkInput, networkReach, sandboxBase } from "../tools/command.ts";
 import { endingWith, type PublicResource, tavilySearchTools } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
@@ -116,7 +116,6 @@ export interface BuildRequest {
     digest: string,
     kill: AbortSignal,
   ) => Promise<Practised>;
-  readonly practiceReviewer?: AuditorConfig | undefined;
   readonly auditor?:
     ((solve: string, task: PracticeTask, kill: AbortSignal) => Promise<AuditFinding>) | undefined;
   readonly cap?: Cap | undefined;
@@ -408,7 +407,7 @@ function usedAt(
   };
 }
 
-export async function building(request: BuildRequest, preview?: { opening: Opening; advice: string }) {
+export async function building(request: BuildRequest, preview?: { opening: Opening }) {
   const parent = await openHarness(request.parent);
   const dirs = sessionDirs(request.log, request.id);
   const { bench, clock } = await makeBench(request, parent.digest, 0, dirs.staged);
@@ -440,7 +439,7 @@ export async function building(request: BuildRequest, preview?: { opening: Openi
   );
   return {
     system: systemPrompt(bench.modePrompts, request.contract.objective),
-    opening: joinSections(first, preview?.advice, campaign?.hook()),
+    opening: joinSections(first, campaign?.hook()),
     tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })),
     nudge: continuation(used, request.limits, workingLine(null, ""), bench.modePrompts),
     finish: bench.modePrompts.finish,

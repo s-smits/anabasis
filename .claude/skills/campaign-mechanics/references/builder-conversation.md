@@ -15,16 +15,9 @@ examples for practice and, after each comparison, every family of it that the re
 did not solve with full credit.
 The same Builder conversation receives the result and continues across promotions.
 
-**The Practice Auditor revisits fresh practice after candidate comparisons.** The host starts the
-campaign reviewer in the background while the Builder and Examiner continue. Before freezing,
-`compare` waits for outstanding work. One notice covers any advice, completed practice or new
-releases that arrived while it waited. The Builder can revise the harness or call `compare` again.
-The Auditor can inspect passing attempts as well as failures. A later review asks what changed
-since its previous assessment. Pi retains its own conversation and workspace across reviews.
-Antigravity starts with a fresh workspace and the last explicit handover. `send_message` closes the review
-and addresses the Builder at the next tool boundary, the Examiner on its next writing request, or
-both by default. A plain response sends nothing. `referee.practice` records the cost and any
-handover. Interrupted reviews without a handover leave the evidence available for another pass.
+**`compare` waits for outstanding work.** One notice covers any completed practice or new releases
+that arrived while it waited. The Builder can revise the harness or call `compare` again. An
+Examiner hint reaches the Builder at the next tool boundary.
 
 **The Examiner conversation rests between requests.** An explicit `finish` records `exam.finished`
 and suspends the conversation even if no task was added. The clock stops until the next request.

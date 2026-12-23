@@ -850,8 +850,6 @@ describe("live-seat draft visibility", () => {
       version: heldVer,
     });
     append(buildLog, "task.gate", { session: "x-1", version: heldVer, gate: 1, outcome: "passed" });
-    append(buildLog, "referee.practice", { to: "examiner", message: "Check competing units." });
-    append(buildLog, "referee.practice", { to: "builder", message: "Check the importer." });
     append(buildLog, "campaign.word", { word: "budget", dollars: 10 });
     const beforeBuild = read(buildLog).length;
 
@@ -873,8 +871,6 @@ describe("live-seat draft visibility", () => {
     ]);
     expect(examPacket).toContain("=== HOME SNAPSHOT");
     expect(examPacket).toContain("metrics.json");
-    expect(examPacket).toContain("Practice Auditor (optional):\nCheck competing units.");
-    expect(examPacket).not.toContain("Check the importer.");
     expect(examPacket).toContain("reviews.json");
     expect(examPacket).toContain("=== TOOL update_taskset");
     expect(examPacket).toContain("=== TOOL bash");
@@ -902,7 +898,6 @@ describe("live-seat draft visibility", () => {
     ]);
     expect(buildPacket).toContain("This session has 3 practice solves");
     expect(buildPacket).toContain("3 practice solves left");
-    expect(buildPacket).not.toContain("Check competing units.");
     expect(buildPacket).toContain("=== ACTOR SIMULATION BRIEF");
     expect(buildPacket).toContain("=== HOME SNAPSHOT");
     expect(buildPacket).toContain("harness inventory:");
@@ -936,8 +931,6 @@ describe("live-seat draft visibility", () => {
     ]);
     expect(campaignPacket).toContain("This session has up to 3 practice solves");
     expect(campaignPacket).toContain("$10.00 campaign budget left");
-    expect(campaignPacket).toContain("Practice Auditor (optional):\nCheck the importer.");
-    expect(campaignPacket).not.toContain("Check competing units.");
     expect(read(buildLog)).toHaveLength(beforeBuild);
 
     const removedPairs = spawnTextSync(process.execPath, [

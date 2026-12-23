@@ -1,11 +1,10 @@
-import { practiceRan, proposalsOf, recordCondition } from "../src/kernel/solves.ts";
+import { proposalsOf, recordCondition } from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { crashedRun, short } from "../src/campaign/admission.ts";
 import { isAblationPaused, pendingSignals } from "../src/campaign/opening.ts";
 import { examine } from "../src/examiner/session.ts";
 import { append, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
-import { practiceAdvice } from "../src/audit/draft-audit.ts";
 import { pendingDecision, poolOf } from "../src/kernel/reports.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import {
@@ -249,22 +248,6 @@ describe.concurrent("the host's practice release", () => {
     haltedBench?.halt.abort();
     expect(await releasePendingPractice(abortedCtx, "while halted", haltedBench)).toBe(false);
     expect([released(failedCtx), released(cappedCtx), released(abortedCtx)]).toEqual([2, 2, 2]);
-
-    const reviewCtx = await owing(`${STEM}-closing-review`);
-    const reviewGate = Promise.withResolvers<void>();
-    reviewCtx.reviewing = reviewGate.promise;
-    let withinCalls = 0;
-    // SAFETY: `closing()` awaits only `bench.within` when `examining` and `examiner` are absent.
-    const bench = {
-      within: async <T>(work: () => Promise<T>): Promise<T> => {
-        withinCalls += 1;
-        return await work();
-      },
-    } as Parameters<ReturnType<typeof campaignTools>>[0];
-    const closingDone = campaignTools(reviewCtx)(bench).closing?.();
-    reviewGate.resolve();
-    await closingDone;
-    expect(withinCalls).toBe(1);
   });
 
   it("hears an operator word after the Builder's tool calls until a move answers it, and not after", async () => {
@@ -457,120 +440,6 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(finishes[0]?.text).toContain("Finished.");
   });
 
-  it("reviews passing practice independently and sends optional advice to the same Builder and next Examiner", async () => {
-    const name = `${STEM}-practice-audit`;
-    const log = join(REPO, ".ana", "d2", name, LOG_FILE);
-    const notes = [
-      "Test whether a changed unit upsets the totals.",
-      "Check for an equally sound layout.",
-    ] as const;
-    const seen: string[] = [];
-    const examiner: string[] = [];
-    let builder = "";
-    const continued = Promise.withResolvers<void>();
-    let overlapped = false;
-    const reviewer = scripted([
-      {
-        wait: async (ctx) => {
-          seen.push(capturedJsonStringify(ctx.messages));
-          overlapped = await Promise.race([
-            continued.promise.then(() => true),
-            Bun.sleep(5000).then(() => false),
-          ]);
-          return ["read_trace", { solve: "private-case" }];
-        },
-      },
-      { wait: async () => ["read_trace", { solve: practiceRan(read(log))[0]?.id ?? "" }] },
-      ["write", { path: "notes.txt", content: "Try a second unit." }],
-      ["edit", { path: "notes.txt", edits: [{ oldText: "second unit", newText: "second scale" }] }],
-      [
-        "bash",
-        {
-          command:
-            "set -e; test -s shared/contract.json; test -s shared/resources.json; ls shared/practice/*.json; if cat ../log.jsonl >/dev/null 2>&1 || (echo bad >shared/contract.json) 2>/dev/null; then exit 1; fi; echo wall-ok",
-        },
-      ],
-      ["send_message", { message: notes[0] }],
-      ["read", { path: "notes.txt" }],
-      {
-        wait: async (ctx) => {
-          seen.push(capturedJsonStringify(ctx.messages));
-          return ["send_message", { to: "examiner", message: notes[1] }];
-        },
-      },
-    ]);
-    const pair: Step = {
-      wait: async () => {
-        const events = read(log);
-        const version = taskSets(events).released[0];
-        return [
-          "practice",
-          { tasks: [proposalsOf(events).find((x) => x.version === version)?.taskId ?? ""] },
-        ];
-      },
-    };
-    const solver = scriptedSeats({ held: { old: "pass", fresh: "pass" }, starter: "pass" }, GRADED_MANY, []);
-    const base = builderScript(solver, [
-      CHANGE_GUIDE,
-      pair,
-      ["compare", {}],
-      {
-        wait: async () => {
-          continued.resolve();
-          return ["compare", {}];
-        },
-      },
-      {
-        wait: async (ctx) => {
-          builder = capturedJsonStringify(ctx.messages);
-          return CHANGE_AGAIN;
-        },
-      },
-      pair,
-      ["compare", {}],
-      ["compare", {}],
-      ...IDLE,
-    ]);
-    await harnessBuilder([...(await prepared(name, MANY)), ...FLAGS, "--moves", "12"], {
-      seated: (c, g) => ({ ...base(c, g), practiceReviewer: { ...reviewer, effort: "medium" } }),
-      examine: (request) =>
-        examine({
-          ...request,
-          ...scripted([
-            {
-              wait: async (ctx) => {
-                examiner.push(capturedJsonStringify(ctx.messages));
-                return proposing(6);
-              },
-            },
-            FINISH_IDLE,
-          ]),
-        }),
-    });
-    const findings = of(name, "referee.practice");
-    expect(findings).toMatchObject([
-      { to: "both", solves: 1, turns: 6, crash: null },
-      { to: "examiner", solves: 1, turns: 2, crash: null },
-    ]);
-    expect(overlapped).toBe(true);
-    expect(said(name, "compare").join(" ")).toContain("Practice advice arrived");
-    expect(seen).toHaveLength(2);
-    expect(seen[0]).toContain("Review these released");
-    expect(seen[0]).not.toContain("A live Builder change");
-    expect(seen[1]).toContain("Continue your audit");
-    expect(seen[1]).toContain(notes[0]);
-    expect(seen[1]).toContain("is not a solve");
-    expect(seen[1]).toContain("ending: pass");
-    const calls = of(name, "referee.call");
-    expect(calls.find((call) => call.tool === "bash")?.text).toContain("wall-ok");
-    expect(calls.find((call) => call.tool === "read")?.text).toContain("Try a second scale.");
-    expect(builder).not.toContain("Try a second scale.");
-    expect(builder).toContain(notes[0]);
-    expect(said(name, "steer").join(" ")).toContain(notes[0]);
-    expect(said(name, "steer").join(" ")).not.toContain(notes[1]);
-    expect(examiner.join(" ")).toContain(notes[0]);
-    expect([...examiner, practiceAdvice(read(log), "examiner")].join(" ")).toContain(notes[1]);
-  });
   it("lets Builder practise while Examiner writes, declines unmeasured finish once, and guards practice symlinks", async () => {
     const name = `${STEM}-beside`;
     const log = join(REPO, ".ana", "d2", name, LOG_FILE);
@@ -2073,7 +1942,6 @@ describe.concurrent("a campaign's endings", () => {
                 const held = taskSets(read(log)).held[0];
                 if (held === undefined) throw new Error("expected a held task");
                 append(log, "task.state", { version: held, state: "released" });
-                append(log, "referee.practice", { to: "builder", message: "Check units." });
                 append(log, "solve.finished", {
                   solve: "s-in-flight",
                   harness: digest,
@@ -2124,7 +1992,6 @@ describe.concurrent("a campaign's endings", () => {
         const notice = said(name, "compare")[0];
         expect(notice).toContain("In-flight practice solves finished while compare waited.");
         if (mode === "edited-in-flight") {
-          expect(notice).toContain("Practice advice arrived");
           expect(notice).toContain("1 new practice task");
           expect(notice).toContain("0 practice solves on these exact bytes");
           expect(notice?.match(/call compare again/gu)).toHaveLength(1);

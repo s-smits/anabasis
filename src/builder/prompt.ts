@@ -61,7 +61,7 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
   },
   builder: {
     closing:
-      "The Examiner and Practice Auditor may send one-way suggestions. Call `compare` when ready. After an inconclusive comparison, your edits remain in `harness/` to build on or revert.",
+      "The Examiner may send one-way suggestions. Call `compare` when ready. After an inconclusive comparison, your edits remain in `harness/` to build on or revert.",
     frozen: "frozen",
     finish:
       "End this conversation and freeze harness/ without comparing. Note what changed, what is unmeasured and next steps. Call finish again to acknowledge any notice.",

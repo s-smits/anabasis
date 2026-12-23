@@ -1,12 +1,10 @@
 import { Type } from "typebox";
-import { builderAdvice } from "#tools/campaign/campaign-actions.ts";
 import { type CommandArgs, printed } from "#skills/main/cli.ts";
 import { CODEX, type CodexAuthState, codexAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
 import { CLAUDE_API_PROVIDER } from "#src/agent/backends/claude.ts";
 import { type BuildRequest, practiceDocument } from "#src/builder/session.ts";
 import { EXAMINE, namesOf } from "#src/campaign/admission.ts";
 import { openingOf, pendingSignals } from "#src/campaign/opening.ts";
-import { withAdvice } from "#src/examiner/session.ts";
 import { harnessInventory } from "#src/harness/programs.ts";
 import { countLogLines, eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
@@ -508,7 +506,7 @@ async function composeBuilder(input: {
       : {}),
   };
   const actorHome = mode === "actor" ? builderHomeSnapshot(request, events) : undefined;
-  const preview = opening === null ? undefined : { opening, advice: builderAdvice(log) };
+  const preview = opening === null ? undefined : { opening };
   return printMode(await builderMod.building(request, preview), log, before, name, actorHome);
 }
 
@@ -566,7 +564,7 @@ export async function composePrompt(input: {
     await examineCommand([...flags, "--name", name], (request) => {
       const writer = writing(request, undefined, { home: scratchHome });
       const tools = [...writer.tools, ...(request.messaging === undefined ? [] : [request.messaging])];
-      return show({ ...writer, tools }, withAdvice(request.resumeWith ?? writer.opening, request));
+      return show({ ...writer, tools }, request.resumeWith ?? writer.opening);
     });
     return 0;
   } finally {

@@ -30,18 +30,12 @@ interface SessionBase {
   readonly externalWebSearch?: boolean | undefined;
   readonly kill?: AbortSignal;
   readonly opened?: () => void;
-  readonly practiceAdvice?: () => string;
   readonly messaging?: AgentTool;
   readonly rest?: ((examined: Examined) => Promise<Ask | null>) | undefined;
   readonly resumeWith?: string | undefined;
 }
 
 export type Ask = Extract<ExamRequest, { readonly mode: "write" }>;
-
-export function withAdvice(prompt: string, request: SessionBase): string {
-  const advice = request.practiceAdvice?.();
-  return hasText(advice) ? `${prompt}\n\nPractice Auditor (optional):\n${advice}` : prompt;
-}
 
 type DraftTerms = { readonly mode: "draft" } & Omit<Parameters<typeof drafting>[0], keyof SessionBase>;
 type WriteTerms = { readonly mode: "write" } & Omit<Parameters<typeof writing>[0], keyof SessionBase>;
@@ -259,7 +253,7 @@ function askCycle(given: {
       asks.next(next, turns.length);
       finish.note = null;
       delete finish.environmentNotes;
-      const woken = withAdvice(asking(next), next);
+      const woken = asking(next);
       start();
       next.opened?.();
       return woken;
@@ -310,7 +304,7 @@ async function examining(
     if (dirs !== undefined && mode.kind === "draft") {
       replaceFile(join(dirs.home, "opening.md"), `${mode.opening}\n`);
     }
-    const initialPrompt = withAdvice(request.resumeWith ?? mode.opening, request);
+    const initialPrompt = request.resumeWith ?? mode.opening;
     cycle.start();
     request.opened?.();
     let lastCall: string | undefined;

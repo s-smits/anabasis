@@ -1,4 +1,3 @@
-import { auditPractice, practiceAdvice } from "#src/audit/draft-audit.ts";
 import { Type } from "typebox";
 import { formatComparisonHistory } from "#src/builder/prompt.ts";
 import { type BuildRequest, layPractice, openingFor, writeOpening } from "#src/builder/session.ts";
@@ -8,7 +7,7 @@ import {
   seedSavedHarnesses,
   snapshot,
 } from "#src/builder/store.ts";
-import { type Bench, PRACTICE_FAULT, practiceFeedback, traceTool } from "#src/builder/tools.ts";
+import { type Bench, PRACTICE_FAULT, practiceFeedback } from "#src/builder/tools.ts";
 import {
   comparisonsOf,
   crashedRun,
@@ -95,7 +94,6 @@ export interface CampaignContext {
   failed: { readonly move: string; readonly why: string } | null;
   examining?: { session: string; readonly done: Promise<void>; awaited?: boolean } | null;
   releasing?: Promise<void>;
-  reviewing?: Promise<void>;
   examiner?: ReturnType<typeof conversing>;
   queuedHints?: string[];
 }
@@ -162,7 +160,6 @@ async function practiceWaitNotice(before: readonly LogEvent[], after: readonly L
   const total = taskSets(after).released.length;
   const rel = total - taskSets(before).released.length;
   const updates = [
-    practiceAdvice(after, "builder") && "Practice advice arrived while compare waited.",
     ...(endedSolves(practiceRan(after)).length > endedSolves(practiceRan(before)).length
       ? ["In-flight practice solves finished while compare waited.", (await practiceFeedback(b, after)).line]
       : []),
@@ -331,7 +328,6 @@ async function topUpForCompare(
   before: readonly LogEvent[],
 ) {
   await b.practising;
-  await c.reviewing;
   const probe = async () => {
     if (signal?.aborted === true || c.failed !== null || b.fatal !== null) return null;
     const r = actionTurn(c);
@@ -397,39 +393,6 @@ async function applyPendingPromotions(c: CampaignContext, b: Bench): Promise<str
   ];
 }
 
-function reviewPendingPractice(c: CampaignContext, b: Bench) {
-  const { practiceReviewer: reviewer, repoRoot, otherTrees, packRoots, contract } = b.request;
-  if (reviewer === undefined || spent(c, b)) return;
-  const { turn, decided } = actionTurn(c);
-  const { events } = turn;
-  const comparison = comparisonsOf(events).at(-1);
-  if (
-    decided.move === "end" ||
-    decided.move === "promote" ||
-    boundedPause(events, c.began) ||
-    comparison?.reported == null
-  )
-    return;
-  const full = readCompact(c.log, null);
-  const comp = comparisonsOf(full).at(-1);
-  if (comp?.reported == null) return;
-  c.reviewing = auditPractice({
-    log: c.log,
-    events: full,
-    comparison: comp,
-    repoRoot,
-    otherTrees,
-    packRoots,
-    contract,
-    reviewer,
-    tasks: b.tasks,
-    sharedDir: b.sharedDir,
-    trace: traceTool(b),
-    signal: b.kill,
-    steer: (m) => b.steer(m),
-  }).catch((error: unknown) => failMove(c, b, "build", error));
-}
-
 async function settleCompare(
   c: CampaignContext,
   b: Bench,
@@ -454,7 +417,6 @@ async function settleCompare(
     if ((await releasePendingPractice(c, `comparison ${id} reported`, b)) && freshIncumbent(ev))
       practiceNote = "New practice tasks from this comparison are in shared/practice/.";
     await refreshCampaign(c, b);
-    if (tallied) reviewPendingPractice(c, b);
     if (actionTurn(c).decided.move === "examine") examNote = await startBackgroundExaminer(c, b, signal);
   }
   const started = startOf(ev, id);
@@ -569,11 +531,6 @@ async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | un
   }
 }
 
-export function builderAdvice(log: string): string {
-  const pending = practiceAdvice(readCompact(log, CALL_KINDS), "builder");
-  return pending === "" ? "" : `Practice Auditor (optional):\n${pending}`;
-}
-
 export function campaignTools(
   c: CampaignContext,
   opening: "starts-examiner" | "starts-nothing" = "starts-nothing",
@@ -601,8 +558,7 @@ export function campaignTools(
     return {
       start: async () => {
         const start = opening === "starts-examiner" ? await startBackgroundExaminer(c, b, undefined) : null;
-        reviewPendingPractice(c, b);
-        return [builderAdvice(c.log), start].filter(Boolean).join("\n\n");
+        return start ?? "";
       },
       tools: [compare],
       waitForProvider: (reason) =>
@@ -617,8 +573,6 @@ export function campaignTools(
         halted(c, b);
       },
       closing: async () => {
-        const { reviewing } = c;
-        if (reviewing !== undefined) await b.within(() => reviewing);
         await examEnded(c, b);
         await c.examiner?.close();
       },

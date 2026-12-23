@@ -25,11 +25,6 @@ src/tools/answer.ts	493 -> 986	writeFileSync(join(bin, "ana-tool"), CLI, { mode:
 src/builder/store.ts	0 -> 1	let bytes = 0;	unit-only	One byte of 100 MB decides only whether a tree is linked or copied, and the harness opens the same either way.
 src/builder/store.ts	> -> >=	if (bytes > LINKED_TREE_BYTES) return true;	unit-only	One byte of 100 MB decides only whether a tree is linked or copied, and the harness opens the same either way.
 src/builder/tools.ts	> -> >=	const dirOf = (gain: number) => (Math.abs(gain) < TIE_TOLERANCE ? "tied" : gain > 0 ? "ahead" : "behind");	equivalent	A gain of zero lies within the tolerance and has already read as tied.
-src/audit/draft-audit.ts	< -> <=	(s) => s.finished < comparison.reported && released.has(s.under.task) && passed(s) !== null,	equivalent	A solve's ending and the comparison's report are two different log rows.
-src/audit/draft-audit.ts	1 -> 2	if (solves.length === 0 || signal.aborted || !affords(log, 1)) return;	unit-only	The dollar kept in hand before a review starts is a margin, not a decision.
-src/audit/draft-audit.ts	180 -> 360	const wallSeconds = reviewer.wallSeconds ?? 180;	unit-only	The usual length of a review.
-src/audit/draft-audit.ts	1000 -> 2000	const elapsed = () => (performance.now() - began) / 1000;	unit-only	Milliseconds to seconds, for the recorded duration alone.
-src/audit/draft-audit.ts	1000 -> 2000	stops: [signal, AbortSignal.timeout(wallSeconds * 1000)],	unit-only	Seconds to milliseconds; a check would have to wait a review out.
 src/audit/judge.ts	30 -> 60	limits: { shellDefaultSeconds: 30, shellMaxSeconds: 90 },	unit-only	The usual length of one of the Judge's commands.
 src/audit/judge.ts	90 -> 180	limits: { shellDefaultSeconds: 30, shellMaxSeconds: 90 },	unit-only	The most one of the Judge's commands may take.
 src/audit/judge.ts	< -> <=	const firstIsA = sha256(`${given.comparison}:${given.first}:${given.second}`) < "8";	equivalent	A digest has 64 characters, so it never equals one.
@@ -47,8 +42,6 @@ src/agent/backends/antigravity.ts	false -> true	retainedOutput: () => ({ text: s
 src/examiner/record.ts	&& -> ||	const complete = isNumber(judge) && isNumber(holistic);	equivalent	The Judge writes both scores or neither: 2,624 of 2,624 recorded pairs.
 src/examiner/record.ts	600 -> 1200	const clip = (v: JsonValue | undefined): string => boundText(textOf(v), 600).shown;	unit-only	How much of a long reason is quoted.
 src/kernel/verify.ts	|| -> &&	return results.length !== expect.count || (written?.measured !== null && measured === null)	unit-only	The host's own child writes one result a check and a well-formed measure, so either half only refuses a line that child never writes.
-src/audit/draft-audit.ts	> -> >=	index > since && (data.to === "both" || data.to === to) ? [asString(data.message)] : [],	equivalent	A review's message and a turn or a start are different events, so they never share a position in the log.
-src/audit/draft-audit.ts	< -> <=	: (eventsOf(events, "exam.started").findLast(({ index }) => index < turn)?.index ?? -1);	equivalent	A start and a turn are different events, so they never share a position in the log.
 src/builder/store.ts	3 -> 4	const issues = await pooled(targets, 3, async (target): Promise<string | null> => {	unit-only	How many programs start at once is a pace. Each is judged alone, so the report is the same.
 src/builder/store.ts	15 -> 30	{ timeout: 15, envScript: false, signal },	unit-only	How long env.sh may take is a bound. A test of its exact length would wait it out.
 src/kernel/log.ts	0 -> 1	Buffer.concat([0, end >>> 1, end - Math.min(end, FP_BYTES)].map((from) => sliceAt(fd, from, FP_BYTES)));	equivalent	Every line of a log opens with a brace, so its first byte never differs.

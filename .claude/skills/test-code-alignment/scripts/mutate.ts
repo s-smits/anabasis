@@ -359,9 +359,9 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
   const selected = collectMutantTasks(root, jobs);
   const tasks = selected.filter(({ job, mutant }) => {
     const row = prior.get(job.out)?.get(mutant.id);
-    if (settings.stopAtKill && row !== undefined && verdictOf(row) === "killed") return false;
+    if (row === undefined) return true;
+    if (job.tries !== undefined || (settings.stopAtKill && verdictOf(row) === "killed")) return false;
     return (
-      row === undefined ||
       verdictOf(row) === "unread" ||
       (!settings.stopAtKill && Object.values(row.killed).includes(null)) ||
       !isCompleteResult(row, Object.keys(job.suites), settings.stopAtKill)

@@ -20,11 +20,13 @@ Counted on 23 December 2026 over 18,050 stored verdicts of the full passes.
 
 A rerun of 13 faults that a pass had reported as missed found 8 that an existing test catches. The pass had not tried that test. In `tools/runtime/router/slot.ts` 63 faults read as missed because the router's own test was never tried.
 
+Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported as missed, 71 are caught today. The tests that catch them were written after that pass.
+
 ## Built
 
 | Change | What it showed |
 | --- | --- |
-| A fault is named by its function, line text and operator | 92% of the names survive 40 commits, against 13% by offset; 72% survive 120 commits |
+| A fault is named by its function, line, text and operator, and its number among identical ones | 92% of the names survive 40 commits, against 13% by offset; 71% survive 120 commits |
 | The report names the tests that reach a file and were not tried | Reverse it if it stays silent over three passes |
 | Misses whose code can go are listed on their own, apart from unchecked decisions | |
 | `--suites test/<one>.test.ts` tries one test, and `--suites auto` on the same file runs only what is left | |
@@ -35,7 +37,8 @@ A rerun of 13 faults that a pass had reported as missed found 8 that an existing
 
 1. **Keep a verdict across an edit of the same file.** The names now allow it. The pass still drops every verdict of a file once the file or an import changes. Keep a catch while the function and the catching test are unchanged. *Do this only if* a pass that was cut off has to redo more than a quarter of its faults.
 2. **Let a second run join the first.** Runs started beside each other compete for the same places, and the last one waits for all the others. Until then, give one run all the files.
-3. **A script to compare old and new code.** Every simplification was proved by running both versions on recorded and made-up input, with a small script each time. Write one once the same script has been needed on three more owners.
+3. **Say when a miss is older than its tests.** The report names tests that were not tried. It does not yet say that a test which reaches the file changed after the verdict. Until then, rerun old misses with `--only` before reading them.
+4. **A script to compare old and new code.** Every simplification was proved by running both versions on recorded and made-up input, with a small script each time. Write one once the same script has been needed on three more owners.
 
 ## Rejected
 
@@ -46,7 +49,7 @@ A rerun of 13 faults that a pass had reported as missed found 8 that an existing
 ## Faults still open
 
 - **Investigation tools:** `tasks.ts` (`nearnessRows`, `feedbackRows`, `handoverRows`, `duplicateRows`), `climb.ts` (`transferRows`, `solveEconomyOf`, `epochSpendLines`), then `drafted.ts`, `pairs.ts`, `regressions.ts`, `promotion.ts`, `folds.ts`, `signals.ts`, `findings.ts`, `names.ts`, `backtrack.ts`.
-- **Campaign page:** `server/{move,logs,campaigns,api}.ts`, `route.ts`, `campaign-data.ts`. The status 500 of a failed read has no test.
+- **Campaign page:** `campaign-data.ts`, and small display cases in `server/move.ts`. `route.ts` runs in a browser. `bun run ui:gate` opens a pane and goes back there, and does not check what the page remembers. The status 500 of a failed read has no test.
 - **Core:** `src/builder/store.ts`, `src/kernel/meter.ts`, `src/kernel/compare.ts`, `src/builder/prompt.ts`, the rest of `src/audit/judge.ts`.
 - **Only in the box, as their faults can end other programs:** `src/audit/auditor.ts`, `src/audit/probe.ts`, `tools/campaign/harness-builder.ts`, `tools/campaign/campaign-actions.ts`.
 - **`tools/wri/wri.ts`:** `record`, freezing the log of a campaign that runs, a log that has moved, and a checkout for a run of another machine.
@@ -55,7 +58,7 @@ A rerun of 13 faults that a pass had reported as missed found 8 that an existing
 
 ## Working rules that came out of it
 
-- A missed fault is a lead. Check that the right test ran before writing another.
+- A missed fault is a lead. Check that the right test ran, in its present form, before writing another.
 - Delete first. Several misses first put down as harmless were guards that could simply go.
 - Prove a simplification on recorded input before trusting the tests.
 - One table with many rows beats several written-out results, and is shorter.

@@ -79,15 +79,13 @@ const readOnly = (command: string, purpose: string) => () =>
       `${CODEX}: this store only reads the Codex CLI's login; run \`${command}\` to ${purpose}`,
     ),
   );
-const renew = readOnly("codex", "renew it");
 
 const codexLogin: CredentialStore = {
   read: async (id) => (id === CODEX && hasCodexAuth() ? codexCredential() : undefined),
   list: readOnly("codex login status", "see it"),
   modify: async (id) => {
     const fresh = await codexLogin.read(id);
-    if (fresh?.type !== "oauth") return await renew();
-    if (fresh.expires > Date.now()) return fresh;
+    if (fresh?.type === "oauth" && fresh.expires > Date.now()) return fresh;
     throw new ModelsError("oauth", `${id}: Codex CLI login expired; run \`codex\` to renew it`);
   },
   delete: readOnly("codex logout", "end it"),
@@ -167,7 +165,6 @@ function codexError(said: string, idle: string | null, reset: number | undefined
       ? `stream was interrupted (${said})`
       : said);
   const now = new Date();
-  if (resetOf(message, now) !== null) return message;
   const named = /\b(?:resets_(?:at|in_seconds)|retry-after)\b/iu.test(message)
     ? resetOf(`limit ${message}`, now)
     : null;

@@ -653,7 +653,7 @@ describe("the wait after a session the network failed", () => {
     }
   });
 
-  it("clones directories via native clonefile and falls back atomically on EXDEV or ENOTSUP", () => {
+  it("clones directories via native clonefile and falls back to a copy that appears whole", () => {
     const dir = mkdtempSync(join(tmpdir(), "ana-clone-dir-"));
     try {
       const source = join(dir, "src");
@@ -666,20 +666,13 @@ describe("the wait after a session the network failed", () => {
       expect(readFileSync(join(nativeDest, "sub", "file.txt"), "utf8")).toBe("payload\n");
       expect(readlinkSync(join(nativeDest, "sub", "link.txt"))).toBe("file.txt");
 
-      for (const [label, errno] of [
-        ["exdev", 18],
-        ["enotsup", 45],
-      ] as const) {
-        const dest = join(dir, `${label}-dest`);
-        cloneDirectory(source, dest, () => errno);
-        expect(readFileSync(join(dest, "sub", "file.txt"), "utf8")).toBe("payload\n");
-        expect(readlinkSync(join(dest, "sub", "link.txt"))).toBe("file.txt");
-        expect(() => cloneDirectory(source, dest, () => errno)).toThrow("already exists");
-      }
-
-      const deniedDest = join(dir, "denied-dest");
-      expect(() => cloneDirectory(source, deniedDest, () => 13)).toThrow("errno 13");
-      expect(existsSync(deniedDest)).toBe(false);
+      const dest = join(dir, "later", "copied");
+      cloneDirectory(source, dest, () => false);
+      expect(readFileSync(join(dest, "sub", "file.txt"), "utf8")).toBe("payload\n");
+      expect(readlinkSync(join(dest, "sub", "link.txt"))).toBe("file.txt");
+      expect(() => cloneDirectory(source, dest)).toThrow("already exists");
+      expect(() => cloneDirectory(join(dir, "missing"), join(dir, "none"), () => false)).toThrow("ENOENT");
+      expect(existsSync(join(dir, "none"))).toBe(false);
       expect(readdirSync(dir).filter((name) => name.startsWith(".clone-"))).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });

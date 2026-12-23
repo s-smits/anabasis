@@ -119,7 +119,7 @@ describe("holder", () => {
     expect(there(file)).toBe(true);
   });
 
-  it("keeps the in-process lock queue intact when a tail waiter aborts before the holder exits", async () => {
+  it("lets one caller of this process in at a time, also after another gives up", async () => {
     const lock = join(scratch(), "async.lock");
     const order: string[] = [];
     const gate = Promise.withResolvers<void>();

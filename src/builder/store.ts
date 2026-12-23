@@ -39,7 +39,7 @@ import { asRecord, isString, keyIfDefined } from "../meta/json-shape.ts";
 import { pooled } from "../meta/subprocess.ts";
 import { asError, errorMessage } from "../meta/process.ts";
 import { hasText, nonblankLines, plural, pushTo, shortList } from "../meta/text.ts";
-import { shellQuote, toolCliDir, toolTreeEnv } from "../sandbox/isolation.ts";
+import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
 import {
   formatKeys,
   isLibraryPath,
@@ -729,8 +729,7 @@ export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool 
     parameters: Type.Object({}),
     execute: async (_args, _api, context) =>
       await frozen(bench, async ({ dir, harness }) => {
-        if (harness.tools.length > 0 || existsSync(toolCliDir(sandbox.dirs.staged)))
-          installToolCli(sandbox.dirs.staged, harness.tools);
+        installToolCli(sandbox.dirs.staged, harness.tools);
         const built = await buildToolchain(bench, harness.toolTree, context.abortSignal);
         const checkSandbox =
           built?.buildDir != null

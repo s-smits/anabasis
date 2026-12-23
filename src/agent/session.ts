@@ -258,7 +258,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
   let harness: Harness | undefined;
   let usage: UsageState | null = null;
   const wakeOnStop = () => halt.resolve();
-  shutdown.addEventListener("abort", wakeOnStop, { once: true });
+  shutdown.addEventListener("abort", wakeOnStop);
   try {
     const registry = createRegistry<AgentTool>();
     registry.install(
@@ -368,7 +368,7 @@ async function fence(context: Context, halt: () => void): Promise<never> {
   if (signal === undefined) throw new Error("durable supplied no invocation signal");
   await new Promise<void>((resolve) => {
     if (signal.aborted) resolve();
-    else signal.addEventListener("abort", () => resolve(), { once: true });
+    else signal.addEventListener("abort", () => resolve());
   });
   throw new Error("the session round ended");
 }

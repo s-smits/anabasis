@@ -254,7 +254,7 @@ export async function runCaptured(
     const reap = (): void => {
       stopping ??= terminateAndReapProcessGroupId(child.pid);
     };
-    options.signal?.addEventListener("abort", reap, { once: true });
+    options.signal?.addEventListener("abort", reap);
     const exited = child.exited
       .then(async (code) => {
         reap();

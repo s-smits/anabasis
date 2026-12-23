@@ -38,6 +38,10 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 | The map run keeps the time each test takes | 107 of 160 tests had none and counted as quick; the Macs went from about 8 to 40 verdicts a minute |
 | The quick round chooses per fault, and takes the shortest test where only slow ones enter the function | Before, such a fault met no test and still read as missed |
 | A host gets a place per two cores, and the second half start a fault only while half the host is idle | With a place per four cores the hosts stood 70 to 95% idle during tests that wait |
+| The type checker answers first (`types.ts`), and a refused fault needs no test | It refuses 485 of about 11,500 faults in `src/`, in seconds for the whole tree |
+| Of a test file over ten seconds, a fault meets only the tests that enter its function | Eight files are that slow. Where a chosen test does not pass alone on sound code, the whole file runs |
+| A test fails on its own time limit before the run is cut | A fault that makes a test wait for ever now gets an answer. A loop that blocks the program stays unread |
+| Numbers from 1000 up and the edge of a comparison with the running clock are not planted | A third of the misses in `src/` stood in such numbers, and no test lands on a given millisecond |
 | The skill is one page with the loop, and three references | From 26 KB to 6 KB before a reference is opened |
 
 ## What to build next
@@ -79,6 +83,7 @@ Take up the rest only when one of these files changes for another reason, and th
 
 ## Working rules that came out of it
 
+- A map of entered functions that was shortened by hand calls faults missed that no test was run on. Give the run the whole map.
 - A missed fault is a lead. Check that the right test ran, in its present form, before writing another.
 - On a file many tests reach, start with `--suites quick`: up to eight tests that enter the function and take under five seconds. Then `--suites auto` on what is left. On nine core files `auto` alone gave 2 verdicts in ten minutes. A miss counts once the second round has it too.
 - A number that only sets speed, memory or how soon a hint appears needs no test of its exact value.

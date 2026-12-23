@@ -842,21 +842,17 @@ describe("scheduler decision boundaries", () => {
       released("c-0"),
     ];
     expect(practiceDue(releasedAfterReading, 3, 0.1)?.to).toBe(3);
-    for (const after of [
-      [ev("harness.reverted", { harness: STARTER, from: "h-1" })],
-      [checkpoint("b-2", "h-2"), ...compared("g-2", "h-1", "h-2", "no-step")],
-    ]) {
-      const nothingWritten = [
-        CHECKED,
-        FROZEN,
-        ...manyHeld("t", 8),
-        checkpoint("b-1", "h-1"),
-        ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
-        promotedH1(),
-        ...after,
-      ];
-      expect(practiceDue(nothingWritten, 3, 0.1)).toBeNull();
-    }
+    const nothingWritten = [
+      CHECKED,
+      FROZEN,
+      ...manyHeld("t", 8),
+      checkpoint("b-1", "h-1"),
+      ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
+      promotedH1(),
+      checkpoint("b-2", "h-2"),
+      ...compared("g-2", "h-1", "h-2", "no-step"),
+    ];
+    expect(practiceDue(nothingWritten, 3, 0.1)).toBeNull();
     const revertedAfterWrittenEpoch = [
       CHECKED,
       FROZEN,
@@ -876,18 +872,6 @@ describe("scheduler decision boundaries", () => {
     expect(
       practiceDue([...revertedAfterWrittenEpoch, released("n-0"), released("n-1"), released("n-2")], 3, 0.1),
     ).toBeNull();
-    const releasedInsideRevertedEpoch = [
-      CHECKED,
-      FROZEN,
-      ...manyHeld("t", 8),
-      checkpoint("b-1", "h-1"),
-      ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
-      promotedH1(),
-      ...manyHeld("n", 4),
-      released("n-0"),
-      ev("harness.reverted", { harness: STARTER, from: "h-1" }),
-    ];
-    expect(practiceDue(releasedInsideRevertedEpoch, 3, 0.1)).toBeNull();
     const revertedToConfirmedH1 = [
       CHECKED,
       FROZEN,

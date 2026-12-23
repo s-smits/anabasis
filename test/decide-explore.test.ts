@@ -739,9 +739,10 @@ describe("the decision table, searched", () => {
     expect(practiceDue(plusFive, 6, 0.02)?.to).toBe(3);
     const plusSeven = [...plusFive, ...["n-6", "n-7"].flatMap(heldOut)];
     expect(practiceDue(plusSeven, 6, 0.02)?.to).toBe(4);
+    const promoted = [...afterReport, event(PROMOTED_EVENT, { harness: "h1", from: STARTER, rests: [] })];
+    expect(practiceDue(promoted, 6, 0.02)).toBeNull();
     const afterPromo: LogEvent[] = [
-      ...afterReport,
-      event(PROMOTED_EVENT, { harness: "h1", from: STARTER, rests: [] }),
+      ...promoted,
       ...Array.from({ length: 16 }, (_, index) => `p-${String(index + 1)}`).flatMap(heldOut),
     ];
     expect(practiceDue(afterPromo, 6, 0.02)?.to).toBe(8);

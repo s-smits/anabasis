@@ -3,6 +3,7 @@ import { claimRoot, solveDirs } from "../src/sandbox/policy.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
+import { FileError } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { Contract } from "../src/kernel/contract.ts";
 import {
@@ -136,6 +137,26 @@ describe("submit", () => {
       expect((await s.submit()).terminate).toBe(true);
     },
   );
+
+  it("refuses a file swapped for a link after the listing, and a folder it cannot look at", async () => {
+    const s = solving();
+    s.answer('{"span":4}');
+    mkdirSync(join(s.home, "deliverables"));
+    symlinkSync(join(s.home, "answer.json"), join(s.home, "deliverables", "swapped"));
+    const [listDir, fileInfo] = [s.env.listDir.bind(s.env), s.env.fileInfo.bind(s.env)];
+    s.env.listDir = async (path, context) => {
+      const listed = await listDir(path, context);
+      return listed.ok
+        ? { ...listed, value: listed.value.map((each) => ({ ...each, kind: "file" })) }
+        : listed;
+    };
+    expect((await s.submit()).text).toMatch(/symlink|symbolic/u);
+    s.env.listDir = listDir;
+    s.env.fileInfo = async () => ({ ok: false, error: new FileError("permission_denied", "no entry") });
+    expect((await s.submit()).text).toContain("no entry");
+    s.env.fileInfo = fileInfo;
+    expect(s.desk.submitted).toBeUndefined();
+  });
 
   it("reads an answer.json that links to the answer, as head -c read it", async () => {
     const s = solving();

@@ -18,11 +18,17 @@ import {
   linuxBwrapSupport,
   nodeRuntimeReadRoots,
 } from "../src/sandbox/linux-bwrap.ts";
+import { surroundingSandbox } from "../src/sandbox/policy.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-linux-bwrap-reuse-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("Linux bubblewrap support", () => {
+  it("sees either sign of a sandbox around this process", () => {
+    const signs = ["CODEX_SANDBOX", "HARNESS_INNER_UNSANDBOXED", "PATH"];
+    expect(signs.map((sign) => surroundingSandbox({ [sign]: "" }))).toEqual([true, true, false]);
+  });
+
   it("runs the canary once per unchanged bwrap binary and again after the binary is rewritten", () => {
     const bwrap = join(root, "bwrap");
     const log = join(root, "canary.log");

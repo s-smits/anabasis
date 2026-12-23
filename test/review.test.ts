@@ -1412,7 +1412,7 @@ describe("adversarial draft audit", () => {
     expect([unprobedRes.verdict, unprobedRes.findings.length]).toEqual(["defects", 1]);
     for (const needle of [
       "case/t-1/original-extracted/",
-      "optional extensions in `summary`",
+      "A probe may be artificial",
       "Trace one consequential fact from source through the accepted work",
     ]) {
       expect(crossSession.sent[0]).toContain(needle);

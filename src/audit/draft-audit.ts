@@ -118,7 +118,7 @@ function systemPromptOf(
         : "This campaign has no Judge. Test verifiable consequences and put distinctions that require judgement alone in `summary`."
       : `${code === undefined ? "The Judge ranks valid work" : "The Judge decides unless code favours one harness in every pair of solves. Check whether a misleading answer could win by just enough to bypass the Judge"}. A code pass alone does not establish a defect in judged work. Could the wrong work still win under the full rule?`,
     `A \`sound\` verdict needs a conclusive probe on every example.${revision ? " Use `case/changes.diff` to retest the last findings and check what the fix could break." : ""}`,
-    "Record `sound` when the exam can distinguish good work. Block a demonstrated grading error that matters to the recipient or a missing essential requirement. List every defect you can show, since the author repairs them together. Put speculative risks and optional extensions in `summary`.",
+    "Record `sound` when the exam can distinguish good work. Block only what changes the outcome on realistic work: sound work is refused or loses credit, a likely mistake ties or wins, incomplete or out-of-limit work passes, or an essential part of the brief goes unscored. A probe may be artificial, its mistake may not. List every such defect. Put the rest in `summary`.",
     "Use `verify_dir` for evidence. Cite the probe for each defect except coverage.",
     "- `check-defect` — work that one fair reading of the public files allows is refused or makes a check throw.",
     "- `vacuous-pass` — work passes that misses a required file or breaks a stated limit. Wrong or contradicting figures belong in the score. Report one that ties the original as `objective-defect`.",

@@ -638,7 +638,7 @@ export function writing(
     const known = new Set(asked.tasks.map(({ taskId }) => taskId));
     const tasks = [...asked.tasks, ...writtenTasks(events).filter(({ taskId }) => !known.has(taskId))];
     const reviews = reviewsOf(events);
-    const history = taskHistory(events, tasks, undefined, { wakeAfter, reviews });
+    const history = taskHistory(events, tasks, { wakeAfter, reviews });
     const opening = firstMessage(asked.contract, asked.checks, history, asked.limits, {
       brief: openingOf(events)?.prompt ?? null,
       budget: asked.budget,

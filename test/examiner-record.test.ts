@@ -104,6 +104,15 @@ function logged() {
   };
 }
 const fixture = (taskId: string) => ({ taskId, family: "fixture" });
+const wokenHistory = (
+  events: Parameters<typeof taskHistory>[0],
+  tasks: Parameters<typeof taskHistory>[1],
+  wakeAfter: number,
+) => {
+  const { wake } = taskHistory(events, tasks, { wakeAfter });
+  if (wake === undefined) throw new Error("no history for a wake");
+  return wake;
+};
 function block(told: Told, word: string): Record<string, string> {
   const found = told.groups.filter(({ heading }) => heading.includes(word));
   expect(found).toHaveLength(1);
@@ -399,9 +408,10 @@ describe("after a promotion", () => {
     );
     expect(unpromoted.promoted).toBeNull();
     const at = log.events.findIndex(({ kind }) => kind === "harness.promoted");
-    const woken = taskHistory(log.events, tasks, at - 1);
+    const woken = wokenHistory(log.events, tasks, at - 1);
     expect(woken.promoted).toContain("g-9");
-    expect(taskHistory(log.events, tasks, at).promoted).toBeNull();
+    expect(wokenHistory(log.events, tasks, at).promoted).toBe(woken.promoted);
+    expect(wokenHistory(log.events, tasks, at + 1).promoted).toBeNull();
     expect(woken.refused).toEqual([]);
   });
 });
@@ -472,7 +482,7 @@ describe("a wake", () => {
       log.solved(id, "run", "h2", [true, true]);
       log.reported(id, ["h1", "h2"], ["run"]);
     }
-    const wake = taskHistory(log.events, [fixture("run")], since).latestComparison ?? "";
+    const wake = wokenHistory(log.events, [fixture("run")], since).latestComparison ?? "";
     expect(wake.match(/Ref median turns: \d+/gu)).toEqual(["Ref median turns: 20", "Ref median turns: 5"]);
   });
 
@@ -484,7 +494,9 @@ describe("a wake", () => {
     log.reported("g-4", ["h2", "h3"], ["mixed"], { differences: [600] });
     log.reported("g-5", ["h1", "h3"], ["mixed"], { differences: [-300] });
     const tasks = ["run", "mixed"].map(fixture);
-    const woken = taskHistory(log.events, tasks, since).latestComparison ?? "";
+    expect(wokenHistory(log.events, tasks, since).groups.flatMap(({ lines }) => lines)).toHaveLength(2);
+    expect(wokenHistory(log.events, tasks, since + 1).groups.flatMap(({ lines }) => lines)).toHaveLength(1);
+    const woken = wokenHistory(log.events, tasks, since).latestComparison ?? "";
     const told = woken.split("\n\n");
     expect(told.map((line) => line.split(" scored")[0])).toEqual(["Comparison g-3", "Comparison g-5"]);
     expect(woken).not.toContain("candidate");
@@ -507,16 +519,17 @@ describe("a wake", () => {
     log.solved("b-2", "run", "h1", [true, false]);
     log.solved("b-2", "run", "h2", [false, false]);
     log.reported("b-2", ["h1", "h2"], ["run"]);
-    log.add("referee.finding", { solve: "s-run", task: "run", ruling: "check-defect", check: "check-unit" });
+    log.add("referee.finding", { solve: "t-10", task: "run", ruling: "check-defect", check: "check-unit" });
     const tasks = ["run", "mixed"].map(fixture);
-    const woken = taskHistory(log.events, tasks, since);
+    const woken = wokenHistory(log.events, tasks, since);
     expect(woken.latestComparison).toContain("b-2");
     expect(woken.latestComparison).not.toContain("b-1");
+    expect(woken.reviews).toContain("reviews.json");
     const lines = woken.groups.flatMap((group) => group.lines);
     expect(lines.map((line) => line.split(" ")[0])).toEqual(["run"]);
     expect(lines).toEqual(taskHistory(log.events, [fixture("run")]).groups.flatMap((group) => group.lines));
     expect(lines[0]).toEndWith("; check fault: check-unit");
-    const quiet = taskHistory(log.events, tasks, log.events.length);
+    const quiet = wokenHistory(log.events, tasks, log.events.length);
     expect(quiet).toMatchObject({
       latestComparison: null,
       reviews: null,
@@ -536,7 +549,7 @@ describe("a resumed comparison at a wake", () => {
     log.reported("b-1", ["h1", "h2"], ["run"]);
     const since = log.events.length;
     log.reported("b-1", ["h1", "h2"], ["run"]);
-    expect(taskHistory(log.events, [fixture("run")], since)).toMatchObject({
+    expect(wokenHistory(log.events, [fixture("run")], since)).toMatchObject({
       latestComparison: null,
       reviews: null,
       groups: [],
@@ -793,7 +806,7 @@ describe("a task the reference passed every attempt on", () => {
         objective: { direction: "higher", scale: "unit" },
         differences: [candidate === false ? -1000 : (candidate - ref) * 1000, candidate === false ? 0 : 1000],
       });
-      return taskHistory(log.events, [fixture("rank"), fixture("none")], undefined, { wakeAfter: 0 });
+      return taskHistory(log.events, [fixture("rank"), fixture("none")], { wakeAfter: 0 });
     };
     expect(view(0.7, 1)).toEqual(view(0.7, 0.2));
     expect(view(0.7, false)).toEqual(view(0.7, 1));
@@ -937,9 +950,7 @@ describe("a task the reference passed every attempt on", () => {
       objective: { quantity: "score", direction: "higher", scale: "unit" },
     });
     promoLog.add("harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "g-1" }] });
-    const promoTold = taskHistory(promoLog.events, [{ taskId: "p-1", family: "alpha" }], undefined, {
-      wakeAfter: 0,
-    });
+    const promoTold = taskHistory(promoLog.events, [{ taskId: "p-1", family: "alpha" }], { wakeAfter: 0 });
     for (const summary of [
       promoTold.latestComparison,
       promoTold.metrics.summary,
@@ -997,14 +1008,11 @@ describe("a task the reference passed every attempt on", () => {
     log.solved("c-2", "fresh-hard", "h1", [true, false], [10]);
     log.solved("c-2", "fresh-hard", "h2", [true, true], [8, 9]);
     log.reported("c-2", ["h1", "h2"], ["fresh-hard"]);
-    const low = taskHistory(log.events, [fixture("old-sat"), fixture("fresh-hard")], undefined, {
-      wakeAfter: cut,
-    });
+    const low = taskHistory(log.events, [fixture("old-sat"), fixture("fresh-hard")], { wakeAfter: cut });
     expect(low.wake?.reviews ?? "").not.toContain("Saturated held");
     expect(low.wake?.reviews ?? "").not.toContain("draft audit");
     expect(
-      taskHistory(log.events, [fixture("old-sat")], undefined, { wakeAfter: log.events.length }).wake
-        ?.reviews,
+      taskHistory(log.events, [fixture("old-sat")], { wakeAfter: log.events.length }).wake?.reviews,
     ).toBeNull();
     if (low.wake === undefined) throw new Error("expected wake view");
     expect(wakeMessage(low.wake, { wallSeconds: 600, turns: 10, puts: 5 })).not.toContain(">80%");
@@ -1722,6 +1730,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     const drawing = wake();
     expect(drawing).toContain("0 of 12 new tasks ready");
     expect(drawing).toContain("Reference passed every attempt (comparisons): t-2 (2).");
+    expect(drawing).toContain("2 held, 0 without a recorded outcome, 1 in practice.");
     expect(drawing).toContain("Write fresh tasks for the frozen candidate");
     for (let count = 1; count <= 13; count++) {
       log.hold([`fresh-${String(count)}`]);
@@ -1735,5 +1744,6 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     }
     for (const version of ["v-fresh-1", "v-fresh-2"]) log.add(TASK_STATE, { version, state: "refused" });
     expect(wake()).toContain("11 of 12 new tasks ready. Write fresh tasks");
+    expect(wake()).toContain("13 held, 11 without a recorded outcome, 1 in practice.");
   });
 });

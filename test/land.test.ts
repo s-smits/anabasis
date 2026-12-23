@@ -820,6 +820,41 @@ describe.concurrent("bun run land", () => {
     expect(linkCalls()).toEqual(["stack link 12 15"]);
   });
 
+  it("ends on a signal, and with --watch lands again until its pull request is closed", async () => {
+    const landed = async (
+      { work, landEnv }: Pick<ReturnType<typeof sandbox>, "work" | "landEnv">,
+      env: Record<string, string>,
+      mark: string,
+      onMark: (landing: { kill: (signal: "SIGINT") => void }) => void,
+    ) => {
+      const landing = Bun.spawn(
+        [capturedExecPath, land, "12", ...("ANA_FAKE_SUITE" in env ? [] : ["--watch"])],
+        { cwd: work, env: landEnv({ ANA_LAND_WATCH_MS: "20", ...env }), stdout: "pipe", stderr: "pipe" },
+      );
+      const errors = new Response(landing.stderr).text();
+      let said = "";
+      for await (const chunk of landing.stdout) {
+        const marked = said.includes(mark);
+        said += new TextDecoder().decode(chunk);
+        if (!marked && said.includes(mark)) onMark(landing);
+      }
+      return [await landing.exited, said + (await errors)] as const;
+    };
+    const proved = await provedSandbox();
+    const later = join(proved.dir, "later-pulls");
+    writeFileSync(later, JSON.stringify([pull(13, "beside", "main", beside)]));
+    const follow = { ANA_FAKE_PULLS_LATER: later };
+    const [[proving, why], [waiting]] = await Promise.all([
+      landed(sandbox(), { ANA_FAKE_SUITE: "slow" }, "1 of 4", (landing) => landing.kill("SIGINT")),
+      landed(proved, follow, "Ctrl-C ends", (landing) => landing.kill("SIGINT")),
+    ]);
+    expect([proving, why.includes("interrupted by a signal"), waiting]).toEqual([1, true, 130]);
+    const [code, said] = await landed(proved, follow, "Ctrl-C ends", () =>
+      writeFileSync(`${later}.read`, ""),
+    );
+    expect([code, said.includes("#12 is no longer open")]).toEqual([0, true]);
+  });
+
   it("ends a held landing only where this one proves its pull request, from the trunk or --from", async () => {
     const { work, landEnv } = sandbox();
     const landing = JSON.stringify(join(import.meta.dir, "../tools/runtime/landing.ts"));

@@ -7,13 +7,6 @@ import config from "../../../.oxlintrc.json" with { type: "json" };
 
 type Callable = ESTree.Function | ESTree.ArrowFunctionExpression;
 
-interface CallSite {
-  node: ESTree.CallExpression;
-  callee: string;
-  identifiers: ReadonlyMap<number, string>;
-  within: readonly Callable[];
-}
-
 const ROOTS = ["/src/", "/tools/", "/vendor/", "/test/", "/packages/", "/studies/", "/.claude/"];
 
 const RELATIVE_ONLY = config.rules["anti-slop/prefer-subpath-import"].flatMap((entry) =>
@@ -241,9 +234,6 @@ export const isNamedMember = (
 export const identifierName = (node: ESTree.Node | null | undefined): string | null =>
   node?.type === "Identifier" ? node.name : null;
 
-const bindingName = (node: ESTree.Node | null | undefined): string | null =>
-  node?.type === "AssignmentPattern" ? bindingName(node.left) : identifierName(node);
-
 export const propertyName = (node: ESTree.Node | null | undefined): string | null =>
   node?.type === "MemberExpression" && !node.computed ? identifierName(node.property) : null;
 
@@ -292,74 +282,4 @@ export function calleeName(call: ESTree.CallExpression): string | null {
     return `${callee.object.name}.${callee.property.name}`;
   }
   return null;
-}
-
-export function argumentOf(value: ESTree.Node): { call: ESTree.CallExpression; index: number } | null {
-  let at: ESTree.Node = value;
-  for (let { parent } = at; parent !== null; parent = at.parent) {
-    const through =
-      (parent.type === "ConditionalExpression" && parent.test !== at) || parent.type === "LogicalExpression";
-    if (!through) break;
-    at = parent;
-  }
-  const call = at.parent;
-  if (call?.type !== "CallExpression") return null;
-  const passed: readonly ESTree.Node[] = call.arguments;
-  const index = passed.indexOf(at);
-  return index === -1 ? null : { call, index };
-}
-
-export function forwardingTracker() {
-  const functions = new Map<string, Callable>();
-  const calls: CallSite[] = [];
-
-  function reaches(
-    name: string,
-    index: number,
-    target: (name: string) => boolean,
-    seen: Set<string>,
-  ): boolean {
-    if (target(name)) return true;
-    const fn = functions.get(name);
-    const parameter = bindingName(fn?.params[index]);
-    if (fn === undefined || parameter === null || seen.has(name)) return false;
-    seen.add(name);
-    return calls.some(
-      (site) =>
-        site.within.includes(fn) &&
-        [...site.identifiers].some(
-          ([at, argument]) => argument === parameter && reaches(site.callee, at, target, seen),
-        ),
-    );
-  }
-
-  return {
-    reset(): void {
-      functions.clear();
-      calls.length = 0;
-    },
-    declareFunction(node: ESTree.Function): void {
-      if (node.id !== null) functions.set(node.id.name, node);
-    },
-    declareBinding(node: ESTree.VariableDeclarator): void {
-      if (node.id.type === "Identifier" && node.init !== null && isCallable(node.init)) {
-        functions.set(node.id.name, node.init);
-      }
-    },
-    call(node: ESTree.CallExpression): void {
-      const callee = calleeName(node);
-      if (callee === null) return;
-      const identifiers = new Map<number, string>();
-      for (const [at, argument] of node.arguments.entries()) {
-        if (argument.type === "Identifier") identifiers.set(at, argument.name);
-      }
-      const within: Callable[] = [];
-      for (let at: ESTree.Node | null = node.parent; at !== null; at = at.parent) {
-        if (isCallable(at)) within.push(at);
-      }
-      calls.push({ node, callee, identifiers, within });
-    },
-    reaches: (name: string, index: number, target: (name: string) => boolean): boolean =>
-      reaches(name, index, target, new Set()),
-  };
 }

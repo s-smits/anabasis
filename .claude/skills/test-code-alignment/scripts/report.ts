@@ -4,10 +4,27 @@ import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { join } from "#src/meta/path.ts";
 import { byFrequency, countBy } from "#src/meta/text.ts";
 import { type Mutant, mutantsById } from "./faults.ts";
+import { suiteSelector } from "./reach.ts";
 import { answeredBy, functionsOf, LEDGER, linesOf, type Result, resultsOf, verdictOf } from "./shared.ts";
 
 const ANSWERED_SHARE = 0.1;
 type Site = Pick<Result, "id" | "file" | "line" | "label">;
+
+export const removes = ({ label }: Pick<Site, "label">) => label.startsWith("delete ");
+
+function leftOut(root: string, survivors: readonly Result[]): string[] {
+  const { suitesFor, suiteMap } = suiteSelector(root);
+  return [...Map.groupBy(survivors, ({ file }) => file)].flatMap(([file, rows]) => {
+    const reaching = suiteMap.has(file) ? Object.keys(suitesFor(file)) : [];
+    const short = rows.filter(({ killed }) => reaching.some((name) => !Object.hasOwn(killed, name)));
+    const names = reaching.filter((name) => short.some(({ killed }) => !Object.hasOwn(killed, name)));
+    return short.length === 0
+      ? []
+      : [
+          `${file}: ${String(short.length)} of ${String(rows.length)} missed without ${String(names.length)} of the ${String(reaching.length)} tests that reach it (${names.slice(0, 5).join(", ")}); run them with --suites auto`,
+        ];
+  });
+}
 
 export function clustersOf(
   root: string,
@@ -111,15 +128,16 @@ export function report(args: CommandArgs, results: readonly string[]): number {
     );
   }
   const open = Number(unanswered.length > 0 || overAnswered);
+  const missed = unanswered.flatMap(({ row, verdict }) => (verdict === loss ? [row] : []));
+  if (old === null && missed.length > 0) for (const line of leftOut(".", missed)) console.error(line);
   if (args.flag("survivors")) {
     for (const { row } of unanswered) console.log(row.id);
     return open;
   }
   if (args.flag("clusters")) {
     const measured = classified.filter(({ verdict }) => verdict !== "unread").length;
-    const survived = unanswered.flatMap(({ row, verdict }) => (verdict === loss ? [row] : []));
     console.log("file  function  survived  route  file share  operators");
-    for (const c of clustersOf(".", survived, ids)) {
+    for (const c of clustersOf(".", missed, ids)) {
       console.log(
         `${c.file}  ${c.fn}:${String(c.line)}  ${String(c.count)}  ${c.route}  ${c.share}  ${c.operators}`,
       );
@@ -129,10 +147,14 @@ export function report(args: CommandArgs, results: readonly string[]): number {
         );
       }
     }
+    const spare = missed.filter(removes);
+    if (spare.length > 0) console.log("no test notices these going; delete them or name what they protect:");
+    for (const { file, line } of spare)
+      console.log(`  ${file}:${String(line)} ${sourceOf(file)[line - 1]?.trim() ?? ""}`);
     for (const { row, verdict } of unanswered)
       if (verdict === "unread") console.log(`${staleIds.has(row.id) ? "stale" : "unread"}  ${row.id}`);
     console.log(
-      `${String(survived.length)}/${String(measured)} ${loss}, ${String(rows.length - measured)} unread`,
+      `${String(missed.length)}/${String(measured)} ${loss}, ${String(rows.length - measured)} unread`,
     );
     return open;
   }

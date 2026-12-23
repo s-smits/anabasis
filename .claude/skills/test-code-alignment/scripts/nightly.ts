@@ -19,7 +19,7 @@ import { errorMessage } from "#src/meta/process.ts";
 import { compareCodeUnits } from "#src/meta/digest.ts";
 import { within } from "#tools/runtime/gate.ts";
 import { isCompleteResult } from "./fleet.ts";
-import { clustersOf } from "./report.ts";
+import { clustersOf, removes } from "./report.ts";
 import { type Job, runMutants } from "./mutate.ts";
 import { alignmentScope, suiteSelector } from "./reach.ts";
 import { mutantIds, mutantsOf } from "./faults.ts";
@@ -226,7 +226,12 @@ function writeReport(pass: {
           "",
         ]
       : []),
-    ...openNow.map(({ detail }) => `- \`${detail}\``),
+    ...[...Map.groupBy(openNow, removes)].flatMap(([goes, rows]) => [
+      goes ? "## No test notices these going" : "## No test checks these decisions",
+      "",
+      ...rows.map(({ detail }) => `- \`${detail}\``),
+      "",
+    ]),
   ];
   writeFileSync(join(here, "report.md"), `${lines.join("\n")}\n`);
   return { total: now.length, survived: openNow.length, unread: tally(now, "unread") };

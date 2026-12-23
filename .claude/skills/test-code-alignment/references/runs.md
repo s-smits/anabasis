@@ -1,0 +1,55 @@
+# Running faults
+
+```sh
+M=.claude/skills/test-code-alignment/scripts/mutate.ts
+bun $M list <tree> <files...> [--diff <base>] [--ids]
+bun $M run <tree> <files...> --out <kills.jsonl> --suites auto|<a.test.ts,b.test.ts>|<suites.json> [--fleet] [--exclude <host>]... [--local N] [--diff <base> | --only <ids>] [--stop-at-kill] [--timeout 120] [--until HH:MM]
+bun $M report <kills.jsonl>... [--old old] [--before <pass.jsonl>] [--survivors | --clusters]
+bun .claude/skills/test-code-alignment/scripts/nightly.ts <tree> --state <dir> [--until HH:MM] [--timeout s] [--diff <base>] [--local N] [--exclude <host>]...
+```
+
+## Which tests a fault meets
+
+`--suites auto` tries every test that reaches the file: by import, also indirectly, by starting a program that imports it, and by naming a program in the same folder. A file imported only through `import type`, or started in a way the scan cannot see, needs its test named by hand.
+
+With `--stop-at-kill` the tests that caught most on that function and file go first, and the run stops at the first catch. Tests not reached stay `null`. Each test must pass on healthy code, or it is left out and named. One that starts programs is checked only once a fault fails in it. A test that starts no program is skipped for lines it never runs.
+
+## Where it runs
+
+- **`--fleet`** sends one snapshot, taken when the run starts, to every free host. The checkout may change while the run goes on. `--local 0` keeps this machine out. A host that cannot join is named with its reason, and one that a benchmark holds is skipped.
+- **Slots.** A batch takes free slots of the check runner (`tools/runtime/router/slot.ts`). A host with two or more keeps one for checks. After five minutes a host finishes its fault, hands the slot back and waits its turn.
+- **One run with all files** beats several beside each other: they compete for the same slots.
+- **Results arrive line by line** in the output file, in line order per file. Work on finished files meanwhile. Starting the same command again continues where it stopped.
+- **Without `--fleet`** it uses private copies here, default `min(4, cores/2)`. On Linux they stand in the test scratch and leave on exit, or with the next `runs retire --yes` after a crash; `--clones` keeps them. Hold the nightly lock folder when a scheduled pass could start.
+- **Broken connections.** Verdicts received before the break count, and that host goes on. A host that brought none takes no more, and its batch goes to the others. A stream that contradicts itself does not count.
+
+## The box
+
+A box is an ordinary host whose login lands in a lasting Debian 13 container (`box.ts`, `box/Dockerfile`). The run knows it by a file in the image and never builds, starts or stops it. Inside it each test run sees its own processes alone, writes in its own folders alone and has no network, so a fault that ends or deletes everything harms that run alone and counts as caught. A run during which the box ran out of memory is unread.
+
+- **Only in a box (`boxOnly`):** files that end processes, delete folders or handle process numbers, and all of `src/meta`, `tools/runs` and these scripts. Such a fault once ended every program on four machines. Without a box they stay unrun, and the run says how many.
+- **Servers outside** stand in `ANA_REMOTE_HOSTS`. They take faults like any host, and never a campaign.
+- **Own system:** the box is Linux. The macOS side of `src/sandbox/isolation.ts` has no pass, so change its test first. Run `src/sandbox/linux-bwrap.ts` on Linux.
+
+## What a test must do
+
+- Give its children `stdio: "ignore"` and end them inside the test, since `--bail` skips `afterAll`. Never end processes by pattern.
+- Leave no files in the main checkout.
+- Have a git repository in `<tree>` when it plants faults in git or a tree, and `cp -cRp` copies when it changes files.
+
+## The nightly pass
+
+`nightly.ts` reads the lines changed since its last complete pass, or since `origin/main`, or every line when `HEAD` adds nothing to it. `--diff` names another base. Its scope is `reach-config.json`: `src/`, `tools/` and the page code without a browser. A change to that file starts the count anew, but a file it brings in is read only where the stack changed it, so name an older base for the rest. Files with the fewest faults go first.
+
+An earlier verdict is kept when the file, what it imports and the catching test are unchanged. A miss needs a verdict from every current test. The pass is complete only with nothing unread and a test for every file. Exit `3` means open misses, unread rows or an incomplete pass. Check the browser views with `bun run ui:gate`.
+
+Do not start a long pass while much of the stack is being rewritten.
+
+## Before a release
+
+Optional, once per stack, after consolidation and `land -- <top> --sanitize` and **before** the proof runs, since proofs are tied to the top commit. Skip it for documentation or a small repair.
+
+1. `reach.ts <tree> --diff origin/main`, with Linux coverage added when `src/sandbox/` changed.
+2. `nightly.ts <tree> --diff origin/main`, then the loop of the skill.
+
+Reconsider this pass if more than 25% of the misses lead to nothing, or tests grow on balance over two releases.

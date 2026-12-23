@@ -680,7 +680,6 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
         reader = createLineReader(proc.stdout, {
           maxBytes: MAX_LINE_BYTES,
           overflow: "Antigravity CLI emitted an oversized frame",
-          flushTail: true,
         });
         const { stdin } = proc;
         const writePrompt = async (content: string) => {

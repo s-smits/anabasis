@@ -140,10 +140,8 @@ export function takeFleetBatch<J extends FleetJob>(
   const canTake = (item: FleetTask<J>): boolean => !ineligible.has(`${worker.name}\0${item.job.file}`);
   const firstIdx = queue.findIndex(canTake);
   if (firstIdx === -1) return [];
-  const cap = Math.max(
-    Math.max(8, worker.workers * 4),
-    Math.min(worker.workers * 24, Math.ceil((queue.length * worker.workers) / Math.max(1, totalWorkers * 2))),
-  );
+  const share = Math.ceil((queue.length * worker.workers) / (totalWorkers * 2));
+  const cap = Math.max(worker.workers, Math.min(worker.workers * 24, share));
   const picked: FleetTask<J>[] = [];
   const primaryFile = queue[firstIdx]?.job.file;
   const take = (sameFile: boolean) => {

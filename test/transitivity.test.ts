@@ -1,8 +1,8 @@
 import { expect, it } from "bun:test";
-import { compared, fixedIn, solvesUnder, wrongAsFailed } from "../src/campaign/comparison.ts";
+import { compared, fixedIn, solvesUnder, validTotals, wrongAsFailed } from "../src/campaign/comparison.ts";
 import { differenceOf, type Paired } from "../src/kernel/compare.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
-import { asRecord } from "../src/meta/json-shape.ts";
+import { asRecord, type JsonObject } from "../src/meta/json-shape.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { runSync } from "../src/meta/subprocess.ts";
 import { roundSolves } from "./helpers/logged-round.ts";
@@ -88,6 +88,75 @@ it("reads two comparisons from one stream, each with its whole draw, and scores 
   expect(differenceOf(pair)).toBe(0);
   expect(output.match(/frontier without the bill {2}0-0-1/gu)).toHaveLength(2);
   expect(output.match(/frontier with the bill {5}1-0-0/gu)).toHaveLength(2);
+});
+
+it("totals a histogram of valid answers, and shares none where none was asked", () => {
+  expect(validTotals([1, 0, 2])).toEqual({ none: 1, tasks: 3, passed: 4, total: 6, share: 4 / 6 });
+  expect(validTotals([])).toEqual({ none: 0, tasks: 0, passed: 0, total: 0, share: null });
+});
+
+it("counts valid answers, room, points and overlap from one draw, and steps at exactly its level", () => {
+  const at = "2026-10-26T00:00:00Z";
+  const proposed = (...tasks: string[]): LogEvent[] =>
+    tasks.flatMap((version): LogEvent[] => [
+      { at, kind: "task.proposed", data: { taskId: version, version, family: version.slice(0, 1) } },
+      { at, kind: "task.gate", data: { version, gate: 1, outcome: "passed" } },
+    ]);
+  const draw = (
+    session: string,
+    outcomes: Readonly<Record<string, string>>,
+    more: JsonObject = {},
+    objectives: readonly number[] = [],
+    ruling = "solver-fail",
+  ): LogEvent[] => {
+    const { events, terms } = roundSolves(session, ["old", "fresh"], outcomes);
+    const left = [...objectives];
+    const own = { session, old: "old", fresh: "fresh", starter: "old", level: 1 / 64, ...terms, ...more };
+    return [
+      { at, kind: "comparison.started", data: { ...own, tasks: Object.keys(outcomes) } },
+      ...events.flatMap((event): LogEvent[] => {
+        const solve = event.data.solve ?? "";
+        if (event.kind !== "solve.finished") return [event];
+        if (asRecord(event.data.ending)?.kind === "rejected")
+          return [event, { at, kind: "referee.finding", data: { solve, ruling } }];
+        const objective = left.shift();
+        return objective === undefined
+          ? [event]
+          : [event, { at, kind: "verdict", data: { solve, kind: "pass", objective } }];
+      }),
+    ];
+  };
+  const read = (events: readonly LogEvent[], session: string) =>
+    compared(events, present(fixedIn(events, session)), new Map());
+  const wins = Object.fromEntries(["a1", "a2", "a3", "b1", "b2", "b3"].map((task) => [task, "FF PP"]));
+  const first = [...proposed(...Object.keys(wins)), ...draw("g-1", wins)];
+  expect(read(first, "g-1")).toMatchObject({
+    reading: "step",
+    valid: { old: [6, 0, 0], fresh: [0, 0, 6], informative: { old: 0, fresh: 0 } },
+    points: { validity: 6000, objective: 0 },
+    carried: { validity: [6, 0] },
+    families: { a: { frontier: { wins: 3 } }, b: { frontier: { wins: 3 } } },
+    overlap: null,
+  });
+  const second = [...first, ...proposed("c1"), ...draw("g-2", { a1: "PF FF", b1: "PP PF", c1: "PP PP" })];
+  expect(read(second, "g-2")).toMatchObject({
+    reading: "no-step",
+    valid: { old: [0, 1, 2], fresh: [1, 1, 1], informative: { old: 1, fresh: 1 } },
+    carried: { validity: [0, 2] },
+    overlap: { with: "g-1", tasks: ["a1", "b1"] },
+  });
+  expect(read([...second, ...draw("g-3", { c1: "FF PP", b2: "FF PP" })], "g-3")).toMatchObject({
+    valid: { informative: { old: 1, fresh: 0 } },
+    overlap: { with: "g-2", tasks: ["c1"] },
+  });
+  const unclear = [...second, ...draw("g-3", { c1: "F PP", b1: "PF PP" }, {}, [], "unclear")];
+  expect(read(unclear, "g-3")).toMatchObject({ valid: { informative: { old: 0, fresh: 0 } } });
+  const rule = { objective: { direction: "lower" } };
+  const scoredDraw = [...proposed("a1"), ...draw("g-1", { a1: "PP PP" }, rule, [10, 5, 5, 5])];
+  expect(read(scoredDraw, "g-1")).toMatchObject({
+    valid: { informative: { old: 1, fresh: 0 } },
+    carried: { validity: [0, 0], code: [1, 0] },
+  });
 });
 
 it("reads settled wrong passes as failures and matches the settled report's tally", () => {

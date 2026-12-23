@@ -3,6 +3,7 @@ import {
   admitComparison,
   admitSession,
   billedRate,
+  comparisonsOf,
   JUDGE_PAIR_PRIOR_DOLLARS,
   judgePairCost,
   refusals,
@@ -73,10 +74,22 @@ it("estimates cost per completed Judge pair including failed attempts in either 
     [1, 3],
     [3, 1],
   ] as const) {
-    const events = [bill(done, 0), bill(missed, null), bill(2, 1)];
+    const events = [bill(done, 0), bill(missed, null), bill(2, 1), bill(0, 1)];
     expect(judgePairCost(events)).toBe(3);
     expect(judgePairCost(events.toReversed())).toBe(3);
   }
+});
+
+it("lists each comparison that names both harnesses, and no ladder", () => {
+  const started = (session: string, more: JsonObject) => ev(COMP_STARTED, { session, ...more });
+  const sides = { old: STARTER, fresh: "h-1" };
+  const events = [
+    started("no-old", { fresh: "h-1" }),
+    started("no-fresh", { old: STARTER }),
+    started("ladder", { ...sides, ladder: true }),
+    started("g-1", sides),
+  ];
+  expect(comparisonsOf(events)).toEqual([{ id: "g-1", at: 3, ...sides, report: null, reported: null }]);
 });
 
 describe("admission invariants", () => {
@@ -214,7 +227,7 @@ describe("admission invariants", () => {
       ]),
       { id: "g-fz", wanted: WANTED, seats: "paid", own: () => {} },
     );
-    expect(faultFrozen.some((n) => n.includes("fault(s)"))).toBe(false);
+    expect(faultFrozen[0]).toContain("6 held-out");
 
     expect(() =>
       admitComparison(writeLog("comp-stop", stoppedLog([])), {
@@ -257,7 +270,6 @@ describe("admission invariants", () => {
     });
     expect(noRelNotes.some((n) => n.includes("no task is released"))).toBe(true);
     expect(noRelNotes.some((n) => n.includes("for 2 practice solves"))).toBe(true);
-    expect(noRelNotes.some((n) => n.includes("fault(s)"))).toBe(false);
     const exactPractice = admitSession(unreadNoRel, {
       id: "s-2",
       wanted: { cap: { dollars: 5, reserve: 2 }, practiceSolves: 2 },
@@ -286,7 +298,10 @@ describe("admission invariants", () => {
       seats: "paid",
     });
     expect(cleanNotes.some((n) => n.includes("no task is released"))).toBe(false);
-    expect(cleanNotes.some((n) => n.includes("fault(s)"))).toBe(false);
+    const faulty = writeLog("sess-faulty", [checked(["one"]), ...heldTasks(2)]);
+    const wanted = { cap: { dollars: 10, reserve: 2 } };
+    expect(() => admitSession(faulty, { id: "s-5", wanted, seats: "paid" })).toThrow("not frozen");
+    expect(admitSession(faulty, { id: "s-5", wanted, seats: "scripted" })).toEqual([]);
   });
 
   it("counts distinct harnesses compared since the epoch's last step, over every log of up to four moves", () => {

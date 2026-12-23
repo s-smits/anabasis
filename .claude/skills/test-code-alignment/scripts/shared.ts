@@ -15,7 +15,7 @@ import { basename, dirname, join, relative, resolve } from "#src/meta/path.ts";
 import { pushTo } from "#src/meta/text.ts";
 import { within } from "#tools/runtime/gate.ts";
 import * as ts from "typescript5";
-import { parseLiterals, SPAWN_HINT_RE } from "./reverse.ts";
+import { parseLiterals } from "./reverse.ts";
 
 export interface NamedFunction {
   readonly file: string;
@@ -23,25 +23,14 @@ export interface NamedFunction {
   readonly start: number;
   readonly end: number;
   readonly declLine: number;
-  readonly firstBodyLine: number;
   readonly endLine: number;
-  readonly ambiguousSigLine: boolean;
-}
-export interface FileCoverage {
-  readonly lines: Map<number, number>;
-  anyHit: boolean;
-  allHit: boolean;
+  readonly body: { readonly start: number; readonly end: number; readonly block: boolean };
 }
 type ParsedLiterals = ReturnType<typeof parseLiterals>;
-export interface SpawnerGate {
-  readonly host: string;
-  readonly lines: ReadonlySet<number>;
-}
 
-const DA_RE = /^DA:(?<line>\d+),(?<hits>\d+)(?:,|$)/u;
-const FN_COUNT_RE = /^FN(?<kind>[FH]):(?<count>\d+)$/u;
 const SCRUB_ENV = new Set([
   "ANA_LOCAL",
+  "ANA_ENTERED_BY",
   "ANA_ANTIGRAVITY_CLI",
   "ANA_HOSTS",
   "EVAL_RUNNER",
@@ -79,53 +68,6 @@ export const normRel = (root: string, file: string, realRoot = realpathSync(root
 
 export const scriptKindOf = (file: string) => (file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
 export const lineOf = (tree: ts.SourceFile, pos: number) => tree.getLineAndCharacterOfPosition(pos).line + 1;
-
-export function parseLcov(root: string, texts: readonly string[]): Map<string, FileCoverage> {
-  const realRoot = realpathSync(root);
-  const merged = new Map<string, FileCoverage>();
-  for (const text of texts) {
-    let cur: FileCoverage | undefined;
-    let [fnf, fnh, sawFnh, daHit] = [0, 0, false, false];
-    const finish = () => {
-      if (cur === undefined) return;
-      if (fnf > 0 && fnh === fnf) cur.allHit = true;
-      if (!sawFnh && daHit) cur.anyHit = true;
-    };
-    for (const raw of text.split("\n")) {
-      const row = raw.replace(/\r$/u, "");
-      if (row.startsWith("SF:")) {
-        finish();
-        const norm = normRel(root, row.slice(3).trim(), realRoot);
-        cur = merged.get(norm) ?? { lines: new Map(), anyHit: false, allHit: false };
-        merged.set(norm, cur);
-        [fnf, fnh, sawFnh, daHit] = [0, 0, false, false];
-      } else if (row === "end_of_record") {
-        finish();
-        cur = undefined;
-      } else if (cur === undefined) {
-        continue;
-      } else {
-        const da = DA_RE.exec(row);
-        if (da !== null) {
-          const [line, hits] = [Number(da[1]), Number(da[2])];
-          cur.lines.set(line, (cur.lines.get(line) ?? 0) + hits);
-          daHit ||= hits > 0;
-          continue;
-        }
-        const fnCount = FN_COUNT_RE.exec(row);
-        if (fnCount === null) continue;
-        const n = Number(fnCount[2]);
-        if (fnCount[1] === "F") fnf = n;
-        else {
-          [sawFnh, fnh] = [true, n];
-          cur.anyHit ||= n > 0;
-        }
-      }
-    }
-    finish();
-  }
-  return merged;
-}
 
 export function timingsOf(tree: string): ReadonlyMap<string, number> {
   const dirs = [tree];
@@ -175,27 +117,9 @@ const mentionsPath = (parsed: ParsedLiterals, target: string): boolean =>
 const mentionsSpawnPath = (parsed: ParsedLiterals, target: string): boolean =>
   mentionsIn(parsed.spawnStrings, parsed.spawnJoined, target);
 
-function suiteSpawns(root: string, paths: readonly string[]): boolean {
-  const seen = new Set(
-    paths.flatMap((p) => [
-      p,
-      ...[...within(root, p, Number.POSITIVE_INFINITY)].filter((d) => d.startsWith("test/")),
-    ]),
-  );
-  for (const file of seen) {
-    const abs = join(root, file);
-    if (!existsSync(abs)) continue;
-    const text = readFileSync(abs, "utf8");
-    if (SPAWN_HINT_RE.test(text) && (text.includes("child_process") || parseLiterals(file, text).spawns)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function productionSpawnerGates(root: string, repoFiles: readonly string[]) {
+export function productionSpawners(root: string, repoFiles: readonly string[]) {
   const byDir = Map.groupBy(repoFiles, dirname);
-  const gates = new Map<string, SpawnerGate[]>();
+  const hosts = new Map<string, string[]>();
   for (const host of repoFiles) {
     const siblings = byDir.get(dirname(host)) ?? [];
     if (siblings.length < 2) continue;
@@ -205,24 +129,14 @@ function productionSpawnerGates(root: string, repoFiles: readonly string[]) {
     if (!parsed.spawns) continue;
     for (const c of siblings) {
       if (c !== host && parsed.strings.includes(basename(c))) {
-        pushTo(gates, c, { host, lines: parsed.spawnLines });
+        pushTo(hosts, c, host);
       }
     }
   }
-  return gates;
+  return hosts;
 }
 
-export function productionSpawners(root: string, repoFiles: readonly string[]) {
-  return new Map(
-    [...productionSpawnerGates(root, repoFiles)].map(([child, list]) => [child, list.map((g) => g.host)]),
-  );
-}
-
-function dirSpawnerGates(
-  root: string,
-  dir: string,
-  cache: Map<string, ReadonlyMap<string, readonly SpawnerGate[]>>,
-) {
+function spawnersIn(root: string, dir: string, cache: Map<string, ReadonlyMap<string, readonly string[]>>) {
   let table = cache.get(dir);
   if (table === undefined) {
     const absDir = join(root, dir);
@@ -233,20 +147,10 @@ function dirSpawnerGates(
           )
           .map((name) => (dir === "." ? name : `${dir}/${name}`))
       : [];
-    table = productionSpawnerGates(root, siblings);
+    table = productionSpawners(root, siblings);
     cache.set(dir, table);
   }
   return table;
-}
-
-export function spawnerGatesFor(root: string, files: readonly string[]) {
-  const byDir = new Map<string, ReadonlyMap<string, readonly SpawnerGate[]>>();
-  const out = new Map<string, readonly SpawnerGate[]>();
-  for (const file of files) {
-    const found = dirSpawnerGates(root, dirname(file), byDir).get(file);
-    if (found !== undefined && found.length > 0) out.set(file, found);
-  }
-  return out;
 }
 
 export function indexSuites(rawRoot: string, explicitSuites?: readonly string[]) {
@@ -259,7 +163,7 @@ export function indexSuites(rawRoot: string, explicitSuites?: readonly string[])
   const imported = new Map<string, Set<string>>();
   const direct = new Map<string, Set<string>>();
   const parsed = new Map<string, ParsedLiterals>();
-  const dirSpawners = new Map<string, ReadonlyMap<string, readonly SpawnerGate[]>>();
+  const dirSpawners = new Map<string, ReadonlyMap<string, readonly string[]>>();
   for (const suite of tests) {
     const all = within(root, suite, Number.POSITIVE_INFINITY);
     all.delete(suite);
@@ -270,7 +174,7 @@ export function indexSuites(rawRoot: string, explicitSuites?: readonly string[])
     parsed.set(suite, parseLiterals(suite, readFileSync(join(root, suite), "utf8")));
   }
   const spawnersOf = (owner: string): readonly string[] =>
-    (dirSpawnerGates(root, dirname(owner), dirSpawners).get(owner) ?? []).map((g) => g.host);
+    spawnersIn(root, dirname(owner), dirSpawners).get(owner) ?? [];
   const hooks = join(root, ".githooks");
   const hookTexts = (existsSync(hooks) ? readdirSync(hooks) : []).map(
     (name) => [`.githooks/${name}`, readFileSync(join(hooks, name), "utf8")] as const,
@@ -338,33 +242,6 @@ function unwrapInit(expr: ts.Expression): ts.Expression {
   return cur;
 }
 
-function arrowSpan(tree: ts.SourceFile, decl: ts.Node, init: ts.ArrowFunction | ts.FunctionExpression) {
-  const declLine = lineOf(tree, decl.getStart(tree));
-  const sigEnd = lineOf(
-    tree,
-    ts.isArrowFunction(init) ? init.equalsGreaterThanToken.getEnd() : init.body.getStart(tree),
-  );
-  const [bodyStart, endLine] = [lineOf(tree, init.body.getStart(tree)), lineOf(tree, init.body.getEnd())];
-  if (!ts.isBlock(init.body)) {
-    return {
-      declLine,
-      firstBodyLine: bodyStart > sigEnd ? bodyStart : sigEnd + 1,
-      endLine,
-      ambiguousSigLine: bodyStart <= sigEnd,
-    };
-  }
-  const first = init.body.statements[0];
-  const after = init.body.statements.find((s) => lineOf(tree, s.getStart(tree)) > sigEnd);
-  const firstBodyLine = after === undefined ? bodyStart + 1 : lineOf(tree, after.getStart(tree));
-  return {
-    declLine,
-    firstBodyLine,
-    endLine,
-    ambiguousSigLine:
-      first === undefined || lineOf(tree, first.getStart(tree)) <= sigEnd || firstBodyLine > endLine,
-  };
-}
-
 function classBodyOf(node: ts.Node, tree: ts.SourceFile): readonly [string, ts.Block] | null {
   if (ts.isConstructorDeclaration(node) && node.body !== undefined) return ["constructor", node.body];
   if (ts.isGetAccessorDeclaration(node) && node.body !== undefined) {
@@ -387,35 +264,28 @@ export function functionsOf(root: string, file: string): NamedFunction[] {
     scriptKindOf(file),
   );
   const found: NamedFunction[] = [];
-  const pushBlock = (name: string, decl: ts.Node, body: ts.Block) =>
+  const push = (name: string, decl: ts.Node, body: ts.ConciseBody, end = body.getEnd()) =>
     found.push({
       file,
       name,
       start: decl.getStart(tree),
-      end: body.getEnd(),
+      end,
       declLine: lineOf(tree, decl.getStart(tree)),
-      firstBodyLine: lineOf(tree, (body.statements[0] ?? body).getStart(tree)),
       endLine: lineOf(tree, body.getEnd()),
-      ambiguousSigLine: false,
+      body: { start: body.getStart(tree), end: body.getEnd(), block: ts.isBlock(body) },
     });
   const pushInit = (name: string, decl: ts.Node, expr: ts.Expression | undefined, cls: string | null) => {
     if (expr === undefined) return false;
     const init = unwrapInit(expr);
     if (!ts.isArrowFunction(init) && !ts.isFunctionExpression(init)) return false;
-    found.push({
-      file,
-      name,
-      start: decl.getStart(tree),
-      end: init.getEnd(),
-      ...arrowSpan(tree, decl, init),
-    });
+    push(name, decl, init.body, init.getEnd());
     ts.forEachChild(init, (c) => visit(c, cls, name));
     return true;
   };
   function visit(node: ts.Node, cls: string | null, scope: string | null): void {
     if (ts.isFunctionDeclaration(node) && node.body !== undefined) {
       const name = `${scope === null ? "" : `${scope}.`}${node.name?.text ?? "<default>"}`;
-      pushBlock(name, node, node.body);
+      push(name, node, node.body);
       return ts.forEachChild(node, (c) => visit(c, cls, name));
     }
     if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
@@ -426,7 +296,7 @@ export function functionsOf(root: string, file: string): NamedFunction[] {
       const member = classBodyOf(node, tree);
       if (member !== null) {
         const name = `${cls}.${member[0]}`;
-        pushBlock(name, node, member[1]);
+        push(name, node, member[1]);
         return ts.forEachChild(node, (c) => visit(c, cls, name));
       }
       if (
@@ -458,23 +328,6 @@ export function functionsOf(root: string, file: string): NamedFunction[] {
   return found.map((fn) =>
     names.get(fn.name)?.length === 1 ? fn : { ...fn, name: `${fn.name}@${String(fn.start)}` },
   );
-}
-
-export function indexActiveSuites(
-  root: string,
-  realRoot: string,
-  suites: ReadonlyMap<string, readonly string[]>,
-) {
-  const [staticReach, spawners] = [new Map<string, ReadonlySet<string>>(), new Set<string>()];
-  for (const [name, paths] of suites) {
-    const normPaths = paths.map((p) => normRel(root, p, realRoot));
-    staticReach.set(
-      name,
-      new Set(normPaths.flatMap((p) => [...within(realRoot, p, Number.POSITIVE_INFINITY)])),
-    );
-    if (suiteSpawns(realRoot, normPaths)) spawners.add(name);
-  }
-  return { staticReach, spawners };
 }
 
 export function changedLines(root: string, base: string) {

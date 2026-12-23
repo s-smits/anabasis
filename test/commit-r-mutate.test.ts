@@ -7,7 +7,7 @@ import { parseBunVerdict } from "../.claude/skills/test-code-alignment/scripts/l
 import {
   indexSuites,
   LEDGER,
-  spawnerGatesFor,
+  productionSpawners,
 } from "../.claude/skills/test-code-alignment/scripts/shared.ts";
 import {
   existsSync,
@@ -291,11 +291,15 @@ describe("the mutation oracle", () => {
         "}",
       ].join("\n"),
     );
-    const lcov = join(root, "nested.lcov");
-    writeFileSync(lcov, "SF:nested.ts\nFNF:5\nFNH:4\nDA:2,1\nDA:4,0\nDA:6,1\nDA:9,1\nend_of_record\n");
-    const coverage = runReach(tree, file, "--lcov", lcov, "--json");
-    expect(capturedJsonParse(coverage.stdout.toString())).toMatchObject({
-      totals: { functions: 5, entered: 2, unentered: 1, "inline-arrow": 2 },
+    const entered = join(root, "nested.json");
+    const by = ["test/nested.test.ts"];
+    writeFileSync(
+      entered,
+      JSON.stringify({ [file]: { parent: by, "parent.left": by, "parent.right": by, independent: by } }),
+    );
+    const reached = runReach(tree, file, "--entered", entered, "--json");
+    expect(capturedJsonParse(reached.stdout.toString())).toMatchObject({
+      totals: { functions: 5, entered: 4, unentered: 1 },
       unentered: [{ file, line: 3, name: "parent.missed" }],
     });
     const sites = mutantsOf(tree, file).filter(({ line }) => line === 2);
@@ -462,7 +466,7 @@ describe("the mutation oracle", () => {
     expect(alive.map((line) => Number.parseInt(line, 10))).toStrictEqual([control.pid]);
   }, 60_000);
 
-  it("refuses to run mutants when a baseline suite fails or gives no verdict unmutated", () => {
+  it("refuses to run mutants when a suite fails or gives no verdict unmutated", () => {
     const tree = join(root, "bad-tree");
     mkdirSync(tree);
     writeFileSync(join(tree, "b.ts"), "export const ok = (x: number) => x > 0;\n");
@@ -481,9 +485,7 @@ describe("the mutation oracle", () => {
       writeFileSync(suites, JSON.stringify({ [kind]: [testFile] }));
       const run = runScript("run", tree, "b.ts", "--out", out, "--suites", suites, "--jobs", "1");
       expect(run.exitCode).not.toBe(0);
-      expect(run.stderr.toString()).toContain(
-        `baseline suite "${kind}" did not pass unmutated (${expected})`,
-      );
+      expect(run.stderr.toString()).toContain(`suite "${kind}" did not pass unmutated (${expected})`);
       expect(existsSync(out)).toBe(false);
     }
   }, 60_000);
@@ -530,16 +532,17 @@ describe("the mutation oracle", () => {
       "1",
     );
     expect(run.exitCode).toBe(0);
-    expect(run.stderr.toString()).toContain(
-      'baseline suite "fail" did not pass unmutated (failed); here skips it',
-    );
+    expect(run.stderr.toString()).toContain('suite "fail" did not pass unmutated (failed); here skips it');
     expect(run.stderr.toString()).toContain("stale --only IDs in m.ts: 1/3 matched no current mutant");
     expect(rowsOf(out).map(({ id, killed }) => [id, killed])).toStrictEqual([
       [over, { pass: true, fail: null, spawned: false }],
       [under, { pass: false, fail: null, spawned: true }],
     ]);
     const entered = join(root, "entered.json");
-    writeFileSync(entered, JSON.stringify({ "m.ts": { direct: ["pass"], unused: ["pass"] } }));
+    writeFileSync(
+      entered,
+      JSON.stringify({ "m.ts": { direct: ["pass.test.ts"], unused: ["pass.test.ts"] } }),
+    );
     const known = join(root, "entered-out.jsonl");
     runScript(
       "run",
@@ -574,9 +577,9 @@ describe("the mutation oracle", () => {
     );
   }, 60_000);
 
-  it("collects batch LCOV past 4 suites without skipping non-importing suites, isolates missing files in baseline, and skips baselines of completed jobs", () => {
-    const tree = join(root, "lcov-batch-tree");
-    const runsLog = join(root, "lcov-batch-runs.txt");
+  it("tries every suite once, also one that only reads the file, names a missing one, and leaves completed jobs alone", () => {
+    const tree = join(root, "once-tree");
+    const runsLog = join(root, "once-runs.txt");
     mkdirSync(tree);
     writeFileSync(
       join(tree, "a.ts"),
@@ -597,12 +600,12 @@ describe("the mutation oracle", () => {
     );
     suitesMap.lit = ["lit.test.ts"];
     suitesMap.missing = ["missing.test.ts"];
-    const suites = join(root, "lcov-batch-suites.json");
+    const suites = join(root, "once-suites.json");
     writeFileSync(suites, JSON.stringify(suitesMap));
-    const only = join(root, "lcov-batch-only.txt");
+    const only = join(root, "once-only.txt");
     const below = idOf(tree, "a.ts", "< -> <=");
     writeFileSync(only, `${below}\n`);
-    const out = join(root, "lcov-batch-out.jsonl");
+    const out = join(root, "once-out.jsonl");
     const run = runScript(
       "run",
       tree,
@@ -618,7 +621,7 @@ describe("the mutation oracle", () => {
     );
     expect(run.exitCode).toBe(0);
     expect(run.stderr.toString()).toContain(
-      'baseline suite "missing" did not pass unmutated (no verdict); here skips it',
+      'suite "missing" did not pass unmutated (no verdict); here skips it',
     );
     expect(rowsOf(out).map(({ killed }) => killed)).toStrictEqual([
       { i1: false, i2: false, i3: false, i4: false, lit: true, missing: null },
@@ -697,8 +700,8 @@ describe("the mutation oracle", () => {
     );
     const ids = mutantsOf(tree, "a.ts").flatMap(({ id, label }) => (label === "> -> >=" ? [id] : []));
     const payload = { commit: gitText(tree, "rev-parse", "HEAD"), jobs: [{ file: "a.ts", suites, ids }] };
-    const cache = join(root, "lazy-baselines.json");
-    const flags = ["--batch-stdin", "--stream", "--stop-at-kill", "--local", "1", "--baseline-cache", cache];
+    const cache = join(root, "lazy-health.json");
+    const flags = ["--batch-stdin", "--stream", "--stop-at-kill", "--local", "1", "--health-cache", cache];
     const batch = () => {
       const run = Bun.spawnSync(
         [capturedExecPath, SCRIPT, "run", tree, ...flags, "--clones", join(root, "lazy-clones")],
@@ -719,7 +722,7 @@ describe("the mutation oracle", () => {
     const kept = readFileSync(cache, "utf8");
     expect(["blind", "broken", "sharp"].map((name) => kept.includes(`${name}.test.ts`))).toEqual([
       false,
-      false,
+      true,
       true,
     ]);
     expect(batch()).toMatchObject({ killed: { broken: null, sharp: true } });
@@ -871,11 +874,9 @@ describe("the mutation oracle", () => {
       "test/hook.test.ts",
       "test/host.test.ts",
     ]);
-    expect(
-      spawnerGatesFor(spawnerTree, ["src/child.ts"])
-        .get("src/child.ts")
-        ?.map((g) => [g.host, [...g.lines]]),
-    ).toStrictEqual([["src/host.ts", [1]]]);
+    expect([...productionSpawners(spawnerTree, ["src/child.ts", "src/host.ts"])]).toStrictEqual([
+      ["src/child.ts", ["src/host.ts"]],
+    ]);
     writeFileSync(join(spawnerTree, "src", "tool.ts"), 'import { ok } from "./child.ts";\nok(1);\n');
     writeFileSync(
       join(spawnerTree, "test", "tool.test.ts"),
@@ -909,31 +910,27 @@ describe("the mutation oracle", () => {
       'import { expect, it } from "bun:test";\nimport { flag } from "./x.ts";\nit("prints pass then exits non-zero", () => { expect(true).toBe(true); if (!flag(2)) process.exitCode = 1; });\n',
     );
     writeFileSync(
-      join(errTree, "missing-lcov.test.ts"),
+      join(errTree, "reads.test.ts"),
       'import { readFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nit("static import unexecuted at baseline", async () => { if (Number("0") > 1) await import("./x.ts"); expect(readFileSync("./x.ts", "utf8")).toContain("n > 1"); });\n',
     );
     const errSuites = join(root, "err-suites.json");
     writeFileSync(
       errSuites,
-      JSON.stringify({
-        crash: ["crash.test.ts"],
-        exitcode: ["exitcode.test.ts"],
-        missingLcov: ["missing-lcov.test.ts"],
-      }),
+      JSON.stringify({ crash: ["crash.test.ts"], exitcode: ["exitcode.test.ts"], reads: ["reads.test.ts"] }),
     );
     const errOut = join(root, "err-out.jsonl");
     expect(
       runScript("run", errTree, "x.ts", "--out", errOut, "--suites", errSuites, "--local", "1").exitCode,
     ).toBe(0);
     const byMutant = Object.fromEntries(rowsOf(errOut).map(({ label, killed }) => [label, killed]));
-    expect(byMutant["1 -> 2"]).toStrictEqual({ crash: null, exitcode: null, missingLcov: true });
+    expect(byMutant["1 -> 2"]).toStrictEqual({ crash: null, exitcode: null, reads: true });
     const unreadOut = join(root, "retry-unread.jsonl");
     writeFileSync(
       unreadOut,
-      `${JSON.stringify({ id: idOf(errTree, "x.ts", "1 -> 2"), file: "x.ts", line: 1, label: "1 -> 2", killed: { missingLcov: null } })}\n`,
+      `${JSON.stringify({ id: idOf(errTree, "x.ts", "1 -> 2"), file: "x.ts", line: 1, label: "1 -> 2", killed: { reads: null } })}\n`,
     );
     const retrySuites = join(root, "retry-suites.json");
-    writeFileSync(retrySuites, JSON.stringify({ missingLcov: ["missing-lcov.test.ts"] }));
+    writeFileSync(retrySuites, JSON.stringify({ reads: ["reads.test.ts"] }));
     const retryRun = runScript(
       "run",
       errTree,
@@ -957,7 +954,7 @@ describe("the mutation oracle", () => {
     );
   }, 60_000);
 
-  it("refuses unowned clones, symlink escapes, missing report files, incomplete LCOV pruning, and contradictory Bun summaries", () => {
+  it("refuses unowned clones, symlink escapes, missing report files, and contradictory Bun summaries", () => {
     const missing = runScript("report", join(root, "does-not-exist.jsonl"));
     expect(missing.exitCode).not.toBe(0);
     expect(missing.stderr.toString()).toContain("does not exist");
@@ -1171,7 +1168,7 @@ describe("the mutation oracle", () => {
     }
   });
 
-  it("streams batch-stdin results, isolates per-job baseline failures, reuses commit clones and LCOV baseline cache, schedules OS-affine fleet batches, and fails over unreachable hosts", async () => {
+  it("streams batch-stdin results, isolates per-job baseline failures, reuses commit clones and what it knows of healthy suites, schedules OS-affine fleet batches, and fails over unreachable hosts", async () => {
     const batchTree = join(root, "fleet-batch-tree");
     mkdirSync(batchTree, { recursive: true });
     const baseRuns = join(root, "fleet-baseline-runs.txt");
@@ -1198,7 +1195,7 @@ describe("the mutation oracle", () => {
     const commit = gitText(batchTree, "rev-parse", "HEAD");
     expect(commit).toMatch(/^[0-9a-f]{40}$/u);
 
-    const cacheFile = join(root, "fleet-baselines.json");
+    const cacheFile = join(root, "fleet-health.json");
     const clonesPrefix = join(root, "fleet-clones");
     const runBatch = (
       jobs: readonly { file: string; suites: Record<string, string[]>; ids?: string[] }[],
@@ -1217,7 +1214,7 @@ describe("the mutation oracle", () => {
           "1",
           "--clones",
           clonesPrefix,
-          "--baseline-cache",
+          "--health-cache",
           cacheFile,
         ],
         { ...localPipe(), stdin: new TextEncoder().encode(JSON.stringify({ commit, jobs, yields })) },
@@ -1430,9 +1427,7 @@ describe("the mutation oracle", () => {
     expect(mismatch.stderr.toString()).toContain("batch commit mismatch");
 
     const cachedRaw = asRecord(capturedJsonParse(readFileSync(cacheFile, "utf8")));
-    const cachedSuites = asRecord(cachedRaw?.suites);
-    expect(Object.keys(cachedSuites ?? {}).some((k) => k.startsWith("bad\0"))).toBe(false);
-    expect(Object.keys(cachedSuites ?? {})).toContain("good\0good.test.ts");
+    expect(cachedRaw?.suites).toMatchObject({ "bad.test.ts": "failed", "good.test.ts": "passes" });
     const aliasRun = runBatch([{ file: "good.ts", suites: { good: ["bad.test.ts"] }, ids: [over] }]);
     expect(aliasRun.exitCode).toBe(0);
     expect(aliasRun.stdout.toString()).toContain("@BASELINE_FAIL good.ts\t");
@@ -1543,7 +1538,7 @@ esac
     const holders = readdirSync(slotsHeld).flatMap((slot) => readdirSync(join(slotsHeld, slot)));
     expect(holders).toEqual([String(process.pid)]);
     expect(String(dropped?.stderr)).not.toContain("drop-box gave no verdict");
-    expect(String(dropped?.stderr).match(/drop-box: baseline suite "sour" did not pass/gu)).toHaveLength(1);
+    expect(String(dropped?.stderr).match(/drop-box: suite "sour" did not pass/gu)).toHaveLength(1);
     expect(rowsOf(dropOut).map((row) => row.killed)).toEqual([
       { good: true, sour: null },
       { good: true, sour: null },

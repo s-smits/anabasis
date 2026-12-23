@@ -31,6 +31,9 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 | Misses whose code can go are listed on their own, apart from unchecked decisions | |
 | `--suites test/<one>.test.ts` tries one test, and `--suites auto` on the same file runs only what is left | |
 | The tests of a program are also tried on the files beside it | 60 of 195 files gain a test, for 2% more time on a missed fault |
+| `reach.ts` marks every function instead of reading line coverage | Exact for functions on one line and in started programs. `check-child.ts` cannot write from its sandbox, and a page left quickly loses its last marks |
+| A fault meets only the tests that enter its function (`--entered`) | By file 2 to 36 tests on average, from 31 to 84 |
+| A test runs on healthy code only once it failed on a fault | A host starts on faults at once after a new commit, instead of after minutes |
 | The skill is one page with the loop, and three references | From 26 KB to 6 KB before a reference is opened |
 
 ## What to build next
@@ -39,8 +42,6 @@ Of 104 faults in `packages/ui/src/server/move.ts` that a pass had last reported 
 2. **Let a second run join the first.** Runs started beside each other compete for the same places, and the last one waits for all the others. Until then, give one run all the files.
 3. **Say when a miss is older than its tests.** The report names tests that were not tried. It does not yet say that a test which reaches the file changed after the verdict. Until then, rerun old misses with `--only` before reading them.
 4. **A script to compare old and new code.** Every simplification was proved by running both versions on recorded and made-up input, with a small script each time. Write one once the same script has been needed on three more owners.
-
-5. **Reach by marking instead of by line coverage.** A call put at the start of every function in a throwaway clone, noted from any process and from the browser, tells exactly which functions the tests enter. On 3,808 functions it found 91 that no test entered, and after new cases 27, all explained. `reach.ts` still guesses for functions on one line and for programs a test starts. Two limits: `check-child.ts` cannot write from its sandbox, and a page left quickly loses its last marks.
 
 ## Rejected
 

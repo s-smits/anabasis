@@ -141,6 +141,12 @@ it("counts valid answers, room, points and overlap from one draw, and steps at e
     overlap: null,
   });
   const second = [...first, ...proposed("c1"), ...draw("g-2", { a1: "PF FF", b1: "PP PF", c1: "PP PP" })];
+  const screened = {
+    at,
+    kind: "comparison.reported",
+    data: { session: "g-1", screened: true, tasks: 1 },
+  } as const;
+  expect(read([...second, screened], "g-2").overlap).toEqual({ with: "g-1", tasks: ["a1"] });
   expect(read(second, "g-2")).toMatchObject({
     reading: "no-step",
     valid: { old: [0, 1, 2], fresh: [1, 1, 1], informative: { old: 1, fresh: 1 } },
@@ -165,6 +171,7 @@ it("counts valid answers, room, points and overlap from one draw, and steps at e
   const scoredDraw = [...proposed("a1"), ...draw("g-1", { a1: "PP PP" }, rule, [10, 5, 5, 5])];
   expect(read(scoredDraw, "g-1")).toMatchObject({
     valid: { informative: { old: 1, fresh: 0 } },
+    points: { validity: 0 },
     carried: { validity: [0, 0], code: [1, 0] },
   });
 });

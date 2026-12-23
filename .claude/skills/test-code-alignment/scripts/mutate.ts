@@ -20,7 +20,7 @@ import { availableParallelism, tmpdir } from "#src/meta/os.ts";
 import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { boxOnly, inBox } from "./box.ts";
-import { type EnteredFiles, testsOf } from "./entered.ts";
+import { type EnteredMap, testsOf } from "./entered.ts";
 import { collectMutantTasks, mutantIds } from "./faults.ts";
 import {
   type FleetJob,
@@ -467,7 +467,10 @@ function askedJobs(
   const suitesFor = selectionOf(root, source);
   const tries = source === "quick" ? QUICK_TRIES : undefined;
   const [only, map] = [args.value("only"), args.value("entered")];
-  const entered = map === null ? {} : parseJsonAs<EnteredFiles>(readFileSync(map, "utf8"));
+  const { commit, entered } =
+    map === null ? { commit: null, entered: {} } : parseJsonAs<EnteredMap>(readFileSync(map, "utf8"));
+  if (map !== null && commit !== gitMaybe(root, "rev-parse", "HEAD"))
+    return args.die(`--entered was made on commit ${String(commit)}, so it misses the tests written since`);
   if (only !== null && !existsSync(only)) return args.die(`--only file does not exist: ${only}`);
   const ids = only === null ? undefined : new Set(linesOf(only).map((id) => id.replace(/^(?:\.\/)+/u, "")));
   return files.flatMap((file) => {

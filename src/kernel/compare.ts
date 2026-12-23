@@ -299,7 +299,7 @@ function observedObjectiveCeiling(
   const bestOf = rule.direction === "lower" ? Math.min : Math.max;
   const peak = isNumber(best)
     ? bestOf(best, ...observed)
-    : fallbackToObserved && observed.length > 0
+    : fallbackToObserved
       ? bestOf(...observed)
       : undefined;
   return objectiveCeiling(rule, peak);

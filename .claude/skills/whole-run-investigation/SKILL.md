@@ -56,7 +56,7 @@ Recount confirmed synthesis claims against raw logs, harnesses, checks and the s
 | Scenario | Combine with / hand off to |
 | --- | --- |
 | Fast mid-run pulse, harness-footprint table, or stage check without 6 lanes | [campaign-checkup](../campaign-checkup/SKILL.md) (`runs pulse`, `table.ts --rows harnesses`, `wri read`) |
-| Turning vetted WRI findings into Keep-or-Revert + 1–2 compartment overhauls | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) (`wri2p2.ts`, `plan.md`) |
+| Turning vetted findings into repairs, or withdrawing a change | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) §6 and §8 |
 | Checking unseen `after` starter splits or running a sealed external arm diagnosis | [comparison-reading](../comparison-reading/SKILL.md) + [comparison-review](../comparison-review/SKILL.md) |
 | Inspecting checkpoint diffs, harness portability, or Rule 3 walls found in Lane 5/6 | [design-and-seats](../design-and-seats/SKILL.md) (`harness-versions.ts --diff`, `seat-view.ts`) |
 | Single-seat simulation trace replay or custom-target debrief | [try-before-launch](../try-before-launch/SKILL.md) (`live-seat.ts debrief`) |

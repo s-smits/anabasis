@@ -608,20 +608,19 @@ async function readFrames(
     if (line === null) return false;
     const frame = parseJsonObject(line.trim());
     if (frame === null) continue;
-    const event = asString(frame.event);
+    const event = textOf(frame.event);
+    const given = asRecord(frame[event]);
+    if (given === null) continue;
     if (event === "init") {
-      const raw = asString(asRecord(frame.init)?.model);
+      const raw = asString(given.model);
       if (hasText(raw)) {
         const stripped = raw.replace(/-(?:low|medium|high|xhigh|max)$/u, "");
         state.servedModel = stripped === state.run.seat.model.id ? state.run.seat.model.id : raw;
       }
-    } else if (event === "step_update") {
-      const update = asRecord(frame.step_update);
-      if (update !== null && !(await handleStepUpdate(state, update))) return true;
-    } else if (event === "result") {
-      const result = asRecord(frame.result);
-      if (result !== null && !(await handleResult(state, result))) return true;
+      continue;
     }
+    const handle = { step_update: handleStepUpdate, result: handleResult }[event];
+    if (handle !== undefined && !(await handle(state, given))) return true;
   }
 }
 
@@ -630,7 +629,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
   const executable = antigravityExecutable(run.options.executable);
   if (executable === null) {
     const thrown = "Antigravity CLI (`agy`) not found on PATH: install it or set ANA_ANTIGRAVITY_CLI";
-    return { cut: false, thrown, crash: thrown, spent: run.meter.spent(seat.turns, null) };
+    return finishAgentRun(run.stops, seat.turns, thrown, run.meter.spent(seat.turns, null));
   }
   const domainTools =
     isObject(seat.toolTree) || (seat.env !== undefined && seat.trace?.of !== "solve")
@@ -645,7 +644,9 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
   let proc: Bun.Subprocess<"pipe", "pipe", "pipe"> | undefined;
   let reader: ReturnType<typeof createLineReader> | undefined;
   let stopping: Promise<void> | undefined;
+  let listening = true;
   const endStdin = async () => {
+    listening = false;
     if (proc !== undefined) await Promise.resolve(proc.stdin.end()).catch(() => undefined);
   };
   const stopProcess = async () => {
@@ -661,7 +662,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
   const onShutdown = () => {
     stopProcess().catch(() => undefined);
   };
-  run.shutdown.addEventListener("abort", onShutdown, { once: true });
+  run.shutdown.addEventListener("abort", onShutdown);
 
   try {
     seat.spending?.(async () => run.meter.spent(seat.turns, null));
@@ -685,15 +686,9 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
           await stdin.flush();
         };
         seat.steer?.(async (content) => {
-          let refused = run.shutdown.aborted;
-          if (!refused) {
-            try {
-              await writePrompt(content);
-            } catch {
-              refused = true;
-            }
-          }
-          run.sink?.steer(content, refused);
+          const heard = listening;
+          if (heard) await writePrompt(content);
+          run.sink?.steer(content, !heard);
         });
         await writePrompt(seat.opening);
         const completed = await readFrames(
@@ -702,12 +697,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
           run.options.quiet ?? QUIET_MS,
         );
         const [code, stderr] = await Promise.all([proc.exited, stderrPromise]);
-        if (
-          (!completed || code !== 0) &&
-          !isCut(run.stops) &&
-          !over() &&
-          seat.turns.at(-1)?.stopReason !== "error"
-        ) {
+        if ((!completed || code !== 0) && !over() && seat.turns.at(-1)?.stopReason !== "error") {
           const exit = code === 0 ? "before a result" : String(code);
           const detail = `Antigravity CLI exited ${exit}${hasText(stderr) ? `: ${stderr}` : ""}`;
           thrown = annotateLimitReset(detail, run, executable);
@@ -715,9 +705,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
       }
     }
   } catch (error) {
-    if (!isCut(run.stops)) {
-      thrown ??= annotateLimitReset(errorMessage(error), run, executable);
-    }
+    thrown = annotateLimitReset(errorMessage(error), run, executable);
   } finally {
     run.shutdown.removeEventListener("abort", onShutdown);
     await stopProcess();
@@ -726,5 +714,6 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
     await isolated?.cleanup();
   }
 
+  if (isCut(run.stops)) thrown = null;
   return finishAgentRun(run.stops, seat.turns, thrown, run.meter.spent(seat.turns, null));
 }

@@ -5,7 +5,7 @@ import { layPractice, publishShared } from "#src/builder/session.ts";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
 import { examine, type Session } from "#src/examiner/session.ts";
 import { scanTaskLeaks } from "#src/harness/files.ts";
-import { eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { EXAMINE_BATCH } from "#src/kernel/compare.ts";
 import { canonicalFamily } from "#src/kernel/reports.ts";
 import { taskSets, taskStates } from "#src/kernel/task.ts";
@@ -48,20 +48,10 @@ const EXAMINE_OPTIONS = {
   target: { type: "string" },
 } as const;
 
-export function releaseView(campaign: Campaign, events: readonly LogEvent[]) {
-  const { held, released } = taskSets(events);
-  const packageOf = packaged(campaign);
-  return {
-    held,
-    released,
-    packageOf,
-    releasedFamilies: new Set(released.map((v) => canonicalFamily(packageOf(v).family))),
-  };
-}
-
 export function unreleasedHintLeak(campaign: Campaign, message: string): string | null {
-  const events = readCompact(campaign.log, TRACE_KINDS);
-  const { held, packageOf, releasedFamilies } = releaseView(campaign, events);
+  const { held, released } = taskSets(readCompact(campaign.log, TRACE_KINDS));
+  const packageOf = packaged(campaign);
+  const releasedFamilies = new Set(released.map((v) => canonicalFamily(packageOf(v).family)));
   const unreleased = held.map((version) => ({ version, ...packageOf(version) }));
   const criteria = (campaign.contract.objective?.items ?? []).flatMap((item) =>
     item.kind === "judge" ? [item.criterion] : [],

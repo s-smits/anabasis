@@ -298,7 +298,7 @@ describe("a campaign", () => {
     expect(taskSets(read(log)).held).toEqual(["v3"]);
   });
 
-  it("releases every task no comparison can count, and none that a frozen pair waits for", async () => {
+  it("releases every opening example, nothing while a pair is frozen or solving, and the whole of a reported exam that measured nothing", async () => {
     const campaign = await openCampaign(ARGS);
     const pair = { harness: "new", incumbent: "ref" };
     const reported = { session: "g", reading: "no-step", old: "ref", fresh: "new" };

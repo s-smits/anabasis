@@ -3,6 +3,7 @@ import { comparisonFloor, minUnanimousTasks, poweredFloor } from "../kernel/comp
 import { eventsOf, type LogEvent, REFERENCE_KINDS } from "../kernel/log.ts";
 import {
   freshIncumbent,
+  freshPractice,
   headroomStatus,
   INTERRUPTED,
   pendingDecision,
@@ -517,7 +518,17 @@ export function practiceDue(
   readonly said: string;
   readonly picked: readonly (readonly [string, string])[];
 } | null {
-  if (practice === null || freshIncumbent(events)) return null;
+  if (practice === null) return null;
+  if (freshIncumbent(events)) {
+    const picked = freshPractice(events, practice);
+    return picked.length === 0
+      ? null
+      : {
+          to: practice,
+          said: "no comparison can count these tasks any more",
+          picked: picked.map((version) => [version, ":"] as const),
+        };
+  }
   const sets = taskSets(events);
   const seen = new Set<unknown>();
   let [since, promotedAt] = [-1, -1];

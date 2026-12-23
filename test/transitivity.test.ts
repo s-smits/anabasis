@@ -92,6 +92,8 @@ it("reads two comparisons from one stream, each with its whole draw, and scores 
 
 it("totals a histogram of valid answers, and shares none where none was asked", () => {
   expect(validTotals([1, 0, 2])).toEqual({ none: 1, tasks: 3, passed: 4, total: 6, share: 4 / 6 });
+  expect(validTotals([3])).toEqual({ none: 3, tasks: 3, passed: 0, total: 0, share: null });
+  expect(validTotals([0, 1])).toMatchObject({ total: 1, share: 1 });
   expect(validTotals([])).toEqual({ none: 0, tasks: 0, passed: 0, total: 0, share: null });
 });
 

@@ -438,7 +438,15 @@ export function referenceTrial(events: readonly LogEvent[], from = 0) {
       const unread = ending === null || (ending.outcome === "non-result" && !checkCouldNotRun(ending));
       return answer === undefined || unread
         ? []
-        : [{ taskId: textOf(start.task), answer, files, valid: ending.outcome === "pass" }];
+        : [
+            {
+              taskId: textOf(start.task),
+              answer,
+              files,
+              valid: ending.outcome === "pass",
+              measure: objectiveOf(verdicts.get(id)?.checker),
+            },
+          ];
     }),
     whole: tried.length > 0 && tried.every(({ ending }) => ending !== null && ending.kind !== "killed"),
   };

@@ -57,8 +57,8 @@ import { hashJsonValue } from "../meta/digest.ts";
 import { text, tool } from "../tools/answer.ts";
 import { normalizeWitness, TEXT_FILES, type Witness, witnessFingerprints } from "./draft.ts";
 import { type CheckRow, firstMessage, type SolveBudget, systemPrompt, wakeMessage } from "./prompt.ts";
-import { measured, reviewsOf, taskHistory } from "./record.ts";
-import { type ExaminerRuntime, fromHome, syncExamHome } from "./shell.ts";
+import { measured, plainWork, reviewsOf, taskHistory } from "./record.ts";
+import { type ExaminerRuntime, fromHome, showPlainWork, syncExamHome } from "./shell.ts";
 
 const OPENING_KINDS: ReadonlySet<EventKind> = new Set(
   [...CALL_KINDS].filter((kind) => kind !== "solve.call"),
@@ -622,6 +622,7 @@ export function writing(
 ) {
   const before = readExaminerEvents(request.log, OPENING_KINDS);
   const hostTasks = new Set<string>();
+  let shown: string | undefined;
   const openedOn = (asked: Terms, events: readonly LogEvent[], wakeAfter?: number) => {
     const known = new Set(asked.tasks.map(({ taskId }) => taskId));
     const tasks = [...asked.tasks, ...writtenTasks(events).filter(({ taskId }) => !known.has(taskId))];
@@ -632,6 +633,11 @@ export function writing(
       budget: asked.budget,
     });
     syncExamHome(home, tasks, { metrics: history.metrics, reviews, opening, hostTasks });
+    const plain = home === undefined ? null : plainWork(events);
+    if (home !== undefined && plain !== null && plain.session !== shown) {
+      showPlainWork(home, asked.log, plain, isWorkspaceContract(asked.contract));
+      shown = plain.session;
+    }
     return { opening, health: history.health, wake: history.wake ?? history, refused: history.refused };
   };
   let askSince: number | undefined;

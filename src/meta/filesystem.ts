@@ -240,9 +240,7 @@ export function zipMembers(
   most: number,
 ): { members: { readonly path: string; readonly data: Buffer }[]; used: number } {
   try {
-    if (bytes.readUInt32LE(0) !== LOCAL) return NONE;
     const end = bytes.lastIndexOf(END, bytes.length - 22);
-    if (end === -1 || end < bytes.length - 22 - 0xff_ff) return NONE;
     const members: { readonly path: string; readonly data: Buffer }[] = [];
     const seen = new Set<string>();
     let used = 0;

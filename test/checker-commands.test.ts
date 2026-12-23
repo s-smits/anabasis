@@ -311,7 +311,6 @@ export const checks = { c0, c1: () => true, c2: () => true, c3: () => Bun.sleep(
       const cell = {
         program: join(dir, file),
         running: join(dir, "running"),
-        sharedDir: dir,
         tools: { mark },
         toolCeilingMs: 5000,
         checkMs: 1000,
@@ -323,7 +322,11 @@ export const checks = { c0, c1: () => true, c2: () => true, c3: () => Bun.sleep(
           dir,
           tools: ["mark"],
           fileIndices: null,
-          shared: [true, true, true],
+          inputs: {
+            input: join(dir, "input.json"),
+            answer: join(dir, "answer.json"),
+            hidden: join(dir, "hidden.json"),
+          },
         })),
         objective: null,
         rubricItems: null,

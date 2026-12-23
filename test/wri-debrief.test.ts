@@ -468,22 +468,27 @@ describe("WRI agent self-debrief", () => {
       ["name one --log", "read"],
       ["name one --log", "read", "--log", `${log},${makeTurn0Log(join(root, "walk-turn0"))}`],
       ["names a log twice", "start", "--log", `${log},${log}`],
+      ["name a reader", "reader", "no-such-reader"],
+      ["name --log or --all", "derive"],
+      ["usage: bun run wri", "no-such-step"],
     ] as const) {
       expect(step(verb, "--out", join(root, "wri-refused"), ...args)).toMatchObject({
         code: 2,
         said: containing(said),
       });
     }
-    expect(step("lanes")).toMatchObject({ code: 2, said: containing("Orientation") });
     const shared = join(out, "shared-instructions.md");
-    writeFileSync(shared, readFileSync(shared, "utf8").replaceAll(/<!--[\s\S]*?-->/gu, "none"));
+    const text = readFileSync(shared, "utf8").replaceAll(/<!--[\s\S]*?-->/gu, "none");
+    writeFileSync(shared, text.replace("## Orientation\n\nnone", "## Orientation\n"));
+    expect(step("lanes")).toMatchObject({ code: 2, said: containing("Orientation") });
+    writeFileSync(shared, text);
     expect(step("lanes", "--agents", "0").code).toBe(2);
     expect(step("lanes", "--agents", "2", "--high", "1").code).toBe(0);
     const { sessions } = parseJsonAs<{ sessions: { ownedPaths: string[]; effort: string }[] }>(
       readFileSync(join(out, "launch.json"), "utf8"),
     );
     expect(sessions.map(({ effort }) => effort).toSorted()).toEqual(["high", "medium"]);
-    expect(step("lanes")).toMatchObject({ code: 0, said: containing("nothing to launch") });
+    expect(step("lanes", "--agents", "1")).toMatchObject({ code: 0, said: containing("nothing to launch") });
     expect(step("collect")).toMatchObject({ code: 1, said: containing("missing or invalid") });
     const paths = sessions.flatMap(({ ownedPaths }) => ownedPaths);
     const write = (path: string, verdict: string) => {
@@ -493,7 +498,9 @@ describe("WRI agent self-debrief", () => {
     };
     const [first = "", ...others] = paths.map((path) => write(path, "could not read, a made-up log"));
     expect(step("collect")).toMatchObject({ code: 0, said: containing("every report is in") });
+    expect(step("synthesis").said).not.toContain("over gaps");
     write(paths[0] ?? "", "pending");
+    expect(step("synthesis")).toMatchObject({ code: 0, said: containing(`over gaps: lane ${first}\n`) });
     expect(
       ["", first, others.join(",")].map(
         (some) => step("report", ...(some === "" ? [] : ["--lanes", some])).code,

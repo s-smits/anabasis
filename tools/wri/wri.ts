@@ -332,7 +332,7 @@ function lanes(): number {
   };
   const every = `${sharedPrompt(parts)}\n`;
   const common = join(out, "lanes", `shared-${hashJsonValue(every).slice(0, 8)}.md`);
-  if (built.some((l) => !l.isolated && !l.blind)) writeFileSync(common, every);
+  writeFileSync(common, every);
   const climb = campaigns.length > 1 ? climbOf(campaigns.map(({ log }) => log)) : "";
   for (const lane of built) {
     writeFileSync(

@@ -54,7 +54,8 @@ export async function serve(
   { say, signal }: { readonly say: (said: Said) => void; readonly signal: AbortSignal },
 ): Promise<void> {
   const [began, { spareMs }] = [performance.now(), batch];
-  const stop = () => signal.aborted || performance.now() - began >= batch.turnMs;
+  let idle = false;
+  const stop = () => signal.aborted || idle || performance.now() - began >= batch.turnMs;
   const health = new Map(batch.sound.map((key) => [key, Promise.resolve(true)]));
   const isSound = (copy: string, asked: Asked) => {
     const key = keyOf(asked);
@@ -145,6 +146,8 @@ export async function serve(
         if (signal.aborted && answer.passed.length === 0) return;
         say({ answer });
       }
+      // SAFETY: one hard fault can take minutes, so once a worker has none left the others hand theirs back with what passed.
+      idle ||= batch.faults.length > batch.workers;
     }),
   );
   if (!signal.aborted) say({ done: true });

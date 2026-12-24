@@ -333,6 +333,7 @@ describe("the Practice Auditor", () => {
     expect(changed.slice(0, 4)).toEqual(forExaminer.slice(0, 4));
     expect(forExaminer[4]).toMatch(/checks.*key[^0-9]*41.*valid/u);
     expect(changed[4]).toMatch(/checks.*key[^0-9]*42.*valid.*0\.6.*key[^0-9]*42.*valid/u);
+    expect(forExaminer[4]?.match(/(?<=score[^0-9]*)[\d.]+/gu)).toEqual(["1", "0.6", "1", "1"]);
     expect(forBuilder.join("")).not.toMatch(/key|valid/u);
   });
 

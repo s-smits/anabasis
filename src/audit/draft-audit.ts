@@ -694,13 +694,13 @@ async function criticise(input: PracticeReview, to: Recipient): Promise<void> {
         }),
     );
   };
-  const { crash, spent } = await flying(log, run).catch((error: unknown) => ({
-    crash: errorMessage(error),
-    spent: null,
-  }));
+  const { crash, total } = await flying(log, run).then(
+    ({ crash: fault, spent }) => ({ crash: fault, total: spent.billed }),
+    (error: unknown) => ({ crash: errorMessage(error), total: paid }),
+  );
   clock.close();
   if (signal.aborted && messages.length === 0) return;
-  const billed = Math.max(billIn(readCompact(log, CALL_KINDS)), (spent?.billed ?? 0) - paid);
+  const billed = Math.max(billIn(readCompact(log, CALL_KINDS)), total - paid);
   append(log, AUDIT, {
     reader,
     after: last,

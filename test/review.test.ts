@@ -1515,6 +1515,13 @@ describe("adversarial draft audit", () => {
     }
   });
 
+  it("stops at the turn that used up the budget", async () => {
+    const { reader, log, draftCase } = setup([verifyTask("t-1"), verifyTask("t-1")]);
+    append(log, "campaign.opened", { budget: { dollars: 0, reserve: 1 } });
+    expect((await reviewDraft(reader, draftCase())).verdict).toBe("skipped");
+    expect(read(log).filter(({ kind }) => kind === "referee.turn")).toHaveLength(1);
+  });
+
   it("drops a sound review whose session then failed", async () => {
     const agy = join(scratch, "agy");
     writeFileSync(

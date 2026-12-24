@@ -29,7 +29,7 @@ const SCRIPTS: Readonly<Record<string, string>> = {
   "own-3": `echo '${LOST}' >&2; exit 3`,
   warned: `echo '${LOST}' >&2`,
   "die-tool": "kill -9 $$",
-  "wrap-sleep": "sleep 5 &\nwait",
+  "wrap-sleep": "sleep 60 &\nwait",
   "emit-crlf": String.raw`printf 'a\r\nb\r\n'`,
   "emit-bom": String.raw`printf '\357\273\277A\r\n'`,
 };

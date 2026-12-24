@@ -32,3 +32,7 @@ In the same conversation, send one last message.
 > Step out of the role. This trial was meant to show: `<target>`. From what you just experienced, what steered you towards it? Where did you hit ambiguity, wasted turns or conflicting incentives? Which single change to the prompt, tools or files would help most, and could it be a deletion?
 
 Check its answer against what it did. An account of its own reasons is a lead, not proof.
+
+## A changed reviewer
+
+Before changing what the Draft Auditor, a critic or the Judge is told, give the old and the new text blind to fresh models on the same saved work: one piece it should accept and one with a known fault, at least two tries each. Keep the text that accepts the first and finds the fault in the second. Fewer findings alone prove nothing, because a text can name fewer faults by missing the real one.

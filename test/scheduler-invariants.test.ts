@@ -14,7 +14,7 @@ const PLAN: Plan = {
   patience: 2,
   unprepared: false,
   practice: null,
-  wanted: { target: 8, level: 0.1, solves: 2 },
+  wanted: { target: 8, level: 0.1, solves: 2, judged: false },
   prompted: false,
   admits: [],
   left: null,
@@ -546,7 +546,7 @@ describe("scheduler decision boundaries", () => {
         valid: { old: [0, 5, 10], fresh: [0, 5, 10], informative: { old: 5, fresh: 5 } },
       }),
     ];
-    const strict = { ...PLAN, patience: 1, wanted: { target: 20, level: 0.02, solves: 2 } };
+    const strict = { ...PLAN, patience: 1, wanted: { ...PLAN.wanted, target: 20, level: 0.02 } };
     expect(nextAction(lowRoomAt002, strict)).toMatchObject({ code: "no-room", move: "end" });
     const enoughRoomAt002 = [
       ...defectLog,

@@ -932,7 +932,7 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
       patience: 1,
       unprepared: false,
       practice: 1,
-      wanted: { target: 12, level: 0.15, solves: 2 },
+      wanted: { target: 12, level: 0.15, solves: 2, judged: false },
       prompted: true,
       admits: ["check-product"],
       left: null,

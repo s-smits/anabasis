@@ -114,6 +114,7 @@ describe("a clone with no hosts", () => {
       expect([verb, code, err]).toEqual([verb, 0, ""]);
       return out;
     };
+    expect(JSON.parse(answer(["catalogue"]))).toMatchObject([{ name, path: log, project: "held" }]);
     const alerts = ["alerts", "--state", "held-alerts.json"];
     const pulse = ["pulse", name, "--here", "--ack"];
     expect(answer(alerts)).toContain("first look: recorded 1 run on 1 host");

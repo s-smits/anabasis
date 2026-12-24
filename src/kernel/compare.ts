@@ -337,6 +337,7 @@ export function informative(
   }
   const rule = pair.objective;
   if (rule === undefined) return false;
+  if (pair.marked !== undefined && !rule[side].some(isNumber)) return true;
   const best = topOf(pair, bests.get(pair.task));
   return hasHeadroomAgainst(rule, side, isNumber(best) ? observedObjectiveCeiling(rule, best) : null);
 }
@@ -643,14 +644,11 @@ function collectPairs(
     if (judge.code === 0) return share;
     return code === null ? null : (judge.code * code + judge.judge * share) / (judge.code + judge.judge);
   };
-  const [disputed, short]: [string[], string[]] = [[], []];
+  const short: string[] = [];
   const cast = judge === undefined || shares !== null ? null : votesIn(events, comparison, upTo);
   const pairs = versions.flatMap((task, place): Paired[] => {
     const state = states.get(task);
-    if (state === "disputed") {
-      disputed.push(task);
-      return [];
-    }
+    if (state === "disputed") return [];
     if (!heldOut.has(task)) {
       throw new Error(
         `task ${task} ${state === undefined ? "is not proposed" : state === "held" ? "has not passed its gate" : `is ${state}`}; only a held-out task is scored`,
@@ -709,7 +707,7 @@ function collectPairs(
       },
     ];
   });
-  return { pairs, short, disputed };
+  return { pairs, short };
 }
 
 export const SIZE = { tasks: 20, solves: 2 } as const;

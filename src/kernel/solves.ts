@@ -248,9 +248,6 @@ export function practiceRan(events: readonly LogEvent[], upTo?: number): Ran[] {
   return ranUnder(events, uncompared, upTo).filter(({ under }) => under.side === "test");
 }
 
-export const solverLast = (events: readonly LogEvent[]): Condition | null =>
-  ranUnder(events, solvesIn(events)).findLast(({ under }) => under.side === "test")?.under ?? null;
-
 export function ended<Each extends Solve>(solves: readonly Each[]): (Each & Ended)[] {
   return solves
     .flatMap((s) =>

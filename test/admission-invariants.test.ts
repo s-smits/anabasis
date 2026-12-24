@@ -65,7 +65,7 @@ const stoppedLog = (extra: readonly LogEvent[] = []): LogEvent[] => [
   ...extra,
 ];
 
-const WANTED = { target: 6, solves: 1, level: 0.1, builds: false, cap: { dollars: 20, reserve: 1 } } as const;
+const WANTED = { target: 6, solves: 1, level: 0.1, judged: false, cap: { dollars: 20, reserve: 1 } } as const;
 
 it("prices a marked answer or an older vote with its failed attempts, in either order", () => {
   for (const [kind, result] of [
@@ -186,12 +186,11 @@ describe("admission invariants", () => {
     ] as const) {
       const notes = admitComparison(logPath, {
         id,
-        wanted: { ...WANTED, judged, builds: true, cap: { dollars: 1, reserve: 1 } },
+        wanted: { ...WANTED, judged, cap: { dollars: 1, reserve: 1 } },
         seats: "paid",
         own: () => {},
       });
       expect(notes.some((n) => n.includes(needle))).toBe(true);
-      expect(notes.some((n) => n.includes("no task is released"))).toBe(true);
     }
 
     const oneShortNotes = admitComparison(baseLog, {
@@ -201,19 +200,6 @@ describe("admission invariants", () => {
       own: () => {},
     });
     expect(oneShortNotes.some((n) => n.includes("11 solves guaranteed"))).toBe(true);
-
-    const releasedLog = writeLog("comp-rel", [
-      ...baseEvents,
-      ...heldTasks(7).slice(-2),
-      ev(TASK_STATE, { version: "t-6", state: "released" }),
-    ]);
-    const buildsReleased = admitComparison(releasedLog, {
-      id: "g-rel",
-      wanted: { ...WANTED, builds: true },
-      seats: "paid",
-      own: () => {},
-    });
-    expect(buildsReleased.some((n) => n.includes("no task is released"))).toBe(false);
 
     expect(() =>
       admitComparison(writeLog("comp-fault", [checked(["f1"]), ...heldTasks(6)]), {

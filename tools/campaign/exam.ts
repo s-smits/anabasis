@@ -1,28 +1,13 @@
 import { type SlotContent, writeSlot } from "#src/audit/probe.ts";
-import { examStaged, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
-import { calibrationsOf, proposalsOf, writtenTasks } from "#src/kernel/solves.ts";
-import { canonicalFamily, requireBetweenDraws } from "#src/kernel/reports.ts";
-import { hashJsonValue, sha256 } from "#src/meta/digest.ts";
+import { examStaged, stagedExamOf } from "#src/campaign/opening.ts";
+import { calibrationsOf, writtenTasks } from "#src/kernel/solves.ts";
+import { canonicalFamily } from "#src/kernel/reports.ts";
+import { hashJsonValue } from "#src/meta/digest.ts";
 import { refuseNamingHome } from "#src/builder/store.ts";
-import {
-  admittedExtensions,
-  auditRecordFault,
-  type CheckerExtension,
-  checkerFields,
-  type Draft,
-  draftContentDigest,
-  isPythonEvaluator,
-} from "#src/examiner/draft.ts";
+import { checkerFields, type CheckerSource, type Draft, isPythonEvaluator } from "#src/examiner/draft.ts";
 import { measured, referenceTrial } from "#src/examiner/record.ts";
 import { PLAIN_ANSWERS } from "#src/examiner/shell.ts";
-import {
-  checkerDigest,
-  type Control,
-  frozenChecker,
-  liveChecker,
-  readChecker,
-  type ToolAvailability,
-} from "#src/kernel/acceptance.ts";
+import { type Control, liveChecker, readChecker, type ToolAvailability } from "#src/kernel/acceptance.ts";
 import { type ControlFile, readAnswerFiles, textFiles } from "#src/kernel/answer-files.ts";
 import { TIE_TOLERANCE } from "#src/kernel/compare.ts";
 import {
@@ -71,7 +56,7 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { isString, type JsonObject, type JsonValue, keyIfDefined } from "#src/meta/json-shape.ts";
+import { asRecord, type JsonObject, type JsonValue, keyIfDefined } from "#src/meta/json-shape.ts";
 import { basename, dirname, isSafePathSegment, join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/process.ts";
 import { toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
@@ -356,41 +341,6 @@ export async function draftReading(dir: string, draft: Draft, width: number, sou
   }
 }
 
-function authority(events: readonly LogEvent[]) {
-  requireBetweenDraws(events);
-  const opening = openingOf(events);
-  const frozen = frozenChecker(events);
-  if (!opening || opening.attended || !frozen)
-    throw new Error("Checker extensions require an authorised unattended frozen exam.");
-  const { admitted, faults, despite } = eventsOf(events, "contract.frozen").at(-1)?.event.data ?? {};
-  if (faults !== undefined || despite !== undefined || !Array.isArray(admitted))
-    throw new Error("Missing clean checker approval");
-  return { frozen, admitted: new Set(admitted.filter(isString)) };
-}
-
-function extensionOf(exam: Exam, source: CheckerExtension) {
-  const { baseline: _baseline, ...shared } = exam.draft;
-  const draft = { ...shared, ...checkerFields(source) };
-  const seen = openExam(stageExam(dirname(exam.log), draft), draft, exam);
-  if (seen.program[isPythonEvaluator(draft) ? EVALUATOR_PY_FILE : EVALUATOR_FILE] !== sha256(draft.evaluator))
-    throw new Error("Unapproved or changed checker");
-  return seen;
-}
-
-function requireApproval(base: OpenExam, seen: OpenExam, session: string, prior: readonly LogEvent[]) {
-  const { admitted, frozen } = authority(prior);
-  const instrument = checkerDigest(seen.checker);
-  const draftDigest = draftContentDigest(instrument, seen.tasks, packControls(seen.bundle));
-  if (
-    frozen.contract !== seen.checker.contract ||
-    frozen.tools !== seen.checker.tools ||
-    frozen.checks !== base.checker.checks ||
-    base.brief.truthChecks.some((c) => !admitted.has(c.id)) ||
-    auditRecordFault(prior, { session, instrument, draftDigest }) !== null
-  )
-    throw new Error("Unapproved or changed checker");
-}
-
 type PublicExam = Pick<OpenExam, "contract" | "tasks">;
 
 function clearShown(home: string | undefined): void {
@@ -513,32 +463,15 @@ export function taskCheckers(exam: Exam) {
       throw new Error("Unknown or changed task checker");
     return selected;
   }
-  const hasExtensions =
-    eventsOf(events, "checker.admitted").length > 0 ||
-    eventsOf(events, "task.proposed").some(({ event }) => event.data.checker !== undefined);
-  if (hasExtensions) {
-    const frozenAt = eventsOf(events, "contract.frozen").at(-1)?.index ?? -1;
-    const frozen = frozenChecker(events);
-    if (frozen === null) throw new Error("Unapproved or changed checker");
-    const { fault, admitted } = admittedExtensions(events, frozen, frozenAt);
-    if (fault !== null) throw new Error(fault);
-    for (const { index, session, digest, source } of admitted.values()) {
-      const seen = extensionOf(exam, source);
-      if (digest !== seen.checker.checks) throw new Error("Invalid or changed checker");
-      requireApproval(base, seen, session, events.slice(0, index));
-      known.set(digest, seen);
-    }
-    for (const { event } of eventsOf(events, "task.proposed")) {
-      const row = proposalsOf([event])[0];
-      const task =
-        event.data.task === undefined && event.data.checker === undefined
-          ? base.tasks.find((t) => t.taskId === row?.taskId && t.family === row.family)
-          : row?.task;
-      const seen = known.get(task?.checker);
-      if (!seen) throw new Error("Unknown task checker");
-      if (!task || row?.version !== taskVersion(packageOf(seen.checks, task, seen.brief), seen.program))
-        throw new Error("Task version does not match its checker");
-    }
+  for (const {
+    event: { data },
+  } of eventsOf(events, "checker.admitted")) {
+    const source = parseJsonAs<CheckerSource>(asRecord(data.source) ?? {});
+    const { baseline: _baseline, ...shared } = exam.draft;
+    const later = { ...shared, ...checkerFields(source) };
+    const seen = openExam(stageExam(dirname(log), later), later, exam);
+    if (data.digest !== seen.checker.checks) throw new Error("Invalid or changed checker");
+    known.set(seen.checker.checks, seen);
   }
   const route: Verifier = (task, ...args) =>
     (task.checker === undefined ? base : resolve(task.checker)).verify(task, ...args);

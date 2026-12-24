@@ -35,11 +35,13 @@ import { type Bench, listedPractice, PRACTICE_WAIT_SECONDS, practiceLeft } from 
 import { formatKeys, readHarnessFiles, scanTaskLeaks } from "../src/harness/files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, read, readCompact } from "../src/kernel/log.ts";
-import { DELIVERABLES, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
+import { type ControlFile, DELIVERABLES, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import { traceOf } from "../src/kernel/trace.ts";
 import { latestBuilt, practiceRecords } from "../src/kernel/reports.ts";
 import type { Ending } from "../src/kernel/solve.ts";
 import { TOOL_TREE_DIR, TOOLS_SPEC_FILE } from "../src/meta/bundle-layout.ts";
+import { pathsUnder } from "../src/meta/digest.ts";
+import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import {
   chmodSync,
   cpSync,
@@ -53,7 +55,6 @@ import {
   renameSync,
   rmSync,
   statSync,
-  storedZip,
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
@@ -616,7 +617,7 @@ describe.concurrent("a Builder session", () => {
         call("practice", { tasks: ["t-1", "t-2"] }),
         call(READ_TRACE, { solve: "s-3", from: 0 }),
         call(READ_TRACE, { solve: "s-3", call: 1 }),
-        call(READ_TRACE, { solve: "s-3", file: "memo.md", from: 16_384 }),
+        call(READ_FILE, { path: "delivered/t-1/sides.json" }),
         finish,
       ],
       [{ outcome: "fail", kind: "rejected" }, { outcome: "pass" }],
@@ -662,8 +663,19 @@ describe.concurrent("a Builder session", () => {
     expect(s.sent[3]).toContain(String.raw`\n1 bash (13 characters): run`);
     expect(s.sent[4]).toContain("result: margin of s-3");
     expect(s.sent[3]).toContain("delivered files: memo.md (16808 B)");
-    expect(s.sent[5]).toContain("bytes 16384 to 16808 of 16808");
-    expect(s.sent[5]).toContain("MEMO_END");
+    const made = parseJsonAs<Record<string, JsonObject>>(
+      readFileSync(join(s.home, "delivered", "t-1", "sides.json"), "utf8"),
+    );
+    expect(Object.values(made).toSorted((a, b) => textOf(a.solve).localeCompare(textOf(b.solve)))).toEqual([
+      { solve: "s-1", harness: s.digest.slice(0, 8) },
+      { solve: "s-3", harness: built.harness?.slice(0, 8) ?? "" },
+    ]);
+    for (const name of Object.keys(made)) {
+      expect(name).toMatch(/^[0-9a-f]{8}$/u);
+      expect(readFileSync(join(s.home, "delivered", "t-1", name, "memo.md"), "utf8")).toEndWith("MEMO_END");
+    }
+    expect(readdirSync(join(s.home, "delivered"))).toEqual(["t-1"]);
+    expect(s.sent[5]).toContain("s-3");
     expect(s.sent.join("\n")).not.toContain(CHECK);
     expect(s.sent.join("\n")).not.toContain(REASON);
     expect(readFileSync(join(built.dir ?? "", "agent", "BUILT_AGENTS.md"), "utf8")).toBe(GUIDE);
@@ -683,7 +695,7 @@ describe.concurrent("a Builder session", () => {
       "practice",
       READ_TRACE,
       READ_TRACE,
-      READ_TRACE,
+      READ_FILE,
       "finish",
     ]);
     expect(
@@ -2925,9 +2937,8 @@ describe.concurrent("what a practice solve used", () => {
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
-    expect(s.sent[0]).toContain("Which work does the Solver keep rebuilding");
-    expect(s.sent[0]).toContain("extend, merge or remove tools before adding advice");
-    expect(s.sent[0]).toContain("`agent/tools-spec.json`");
+    for (const fact of ["after_command", "before_submit", "delivered/"]) expect(s.sent[0]).toContain(fact);
+    expect(readFileSync(join(s.home, "HARNESS.md"), "utf8")).toContain("`agent/tools-spec.json`");
   });
 });
 
@@ -3303,14 +3314,6 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         }
         return ran;
       },
-      contract: {
-        ...CONTRACT,
-        answerFormat: {
-          type: "object",
-          properties: { answer: { type: "number" }, cohortSummary: { type: "string" } },
-          required: ["answer"],
-        },
-      },
     });
     const [practisedCheck, checked, emptied, bare] = s
       .of(BUILD_CALL)
@@ -3329,10 +3332,9 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       "Practice tasks that ran each program, in any revision: once 1/1, run 1/1 (1 failed call, 1 multi-cmd failed call). Help-only: hello 1/1. No direct call observed: bad-import 0/1,",
       "Startup check (clean PYTHONPATH): bin/bad-import: ModuleNotFoundError: No module named 'no_such_dep_xyz'; bin/bad-interp:",
       "bin/offline-fetch: error: No solution found when resolving --with dependencies; bin/silent-126: exit 126; bin/silent-127: exit 127.",
-      "Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (bin/late, lib/helper.py): exported harnesses run without this exam's schema.",
       "Practice and comparisons refuse unvendored package fetchers (bin/offline-fetch):",
       "Practice and comparisons refuse unknown parameter keys in agent/tools-spec.json (run.mode: choices): use type, description, optional, or enum.",
-      "Advisory (non-blocking): guide names campaign rule ids (R1) and answer keys (cohortSummary); keep BUILT_AGENTS.md portable to unseen domain tasks.",
+      "Advisory (non-blocking): guide names campaign rule ids (R1); keep BUILT_AGENTS.md portable to unseen domain tasks.",
       "Tree faults: 1 host-specific shebang, 2 non-executable files in bin/, 1 broken link.",
     ]) {
       expect(checked).toContain(needle);
@@ -3353,7 +3355,6 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       "Guide: 1 line (11 B).",
       "Opening overhead: ~3 tokens/turn (guide + tool schemas).",
       "Advisory (non-blocking): guide names campaign rule ids (R1); keep BUILT_AGENTS.md portable to unseen domain tasks.",
-      "Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (lib/one.py): exported harnesses run without this exam's schema.",
     ]);
     expect(told(bare)).toEqual(["The harness opens.", "Programs: none.", "Guide: none."]);
   }, 120_000);
@@ -3495,7 +3496,7 @@ describe("harness file checks and practice task mentions", () => {
         keptLines: 2,
         keptHostRefs: 0,
         keptFormatKeys: 0,
-        keptRuleIds: 0,
+        keptRuleIdNames: [],
         hostPaths: 0,
         hostShebangs: 0,
         plainBins: 0,
@@ -3569,8 +3570,6 @@ describe("harness file checks and practice task mentions", () => {
         keptHostRefs: 1,
         keptHostRefNames: ["public/task.json"],
         keptFormatKeys: 2,
-        keptFormatKeyNames: ["MISSING_COHORT", "estimateValue"],
-        keptRuleIds: 1,
         keptRuleIdNames: ["R-1"],
         hostPaths: 2,
         hostShebangs: 1,
@@ -3687,97 +3686,74 @@ describe("harness file checks and practice task mentions", () => {
     }
   });
 
-  it("reads delivered images and embedded visuals via read_trace with vision gating, byte paging, and refusal on missing refs", async () => {
-    const png1x1 =
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-    const docx = storedZip([
-      {
-        path: "word/document.xml",
-        text: "<w:document><w:body><w:p><w:r><w:t>Summary</w:t></w:r></w:p></w:body></w:document>",
-      },
-      { path: "word/media/chart.png", text: Buffer.from(png1x1, "base64") },
-    ]).toString("base64");
-    const s = await setup([]);
-    const files = keepAnswerFiles(s.request.log, [
-      { path: "plot.png", base64: png1x1 },
-      { path: "report.docx", base64: docx },
-    ]);
-    const cond = recordCondition(s.request.log, {
-      contract: "c1",
-      harness: s.digest,
-      task: "v1",
-      model: "faux/faux-solver",
-      effort: "medium",
-      prices: { "faux/faux-solver": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
-      runtime: {},
-      compaction: "off",
-      solverTools: s.digest,
-      verifierTools: "t1",
-      sandbox: "p1",
-      limits: LIMITS,
-      host: "h1",
-      side: "test",
-    });
-    append(s.request.log, SOLVE_STARTED, { solve: "s-vis", condition: cond, task: "t-1" });
-    append(s.request.log, "verdict", {
-      solve: "s-vis",
-      answer: { answer: "42" },
-      files: files.map((file) => ({ ...file })),
-      kind: "pass",
-    });
-    append(s.request.log, SOLVE_FINISHED, { solve: "s-vis", ending: { outcome: "pass" } });
-    append(s.request.log, SOLVE_STARTED, { solve: "s-nofiles", condition: cond, task: "t-1" });
-    append(s.request.log, "verdict", { solve: "s-nofiles", answer: { answer: "42" }, kind: "pass" });
-    append(s.request.log, SOLVE_FINISHED, { solve: "s-nofiles", ending: { outcome: "pass" } });
-
-    const seen: string[] = [];
-    const fauxVision = fauxProvider({
-      models: [
-        {
-          id: "faux-vision-builder",
-          input: ["text", "image"],
-          contextWindow: 200_000,
-          cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
-        },
-      ],
-    });
-    const steps = [
-      call(READ_TRACE, { solve: "s-vis", file: "plot.png" }),
-      call(READ_TRACE, { solve: "s-vis", file: "plot.png", from: 1 }),
-      call(READ_TRACE, { solve: "s-vis", file: "report.docx" }),
-      call(READ_TRACE, { solve: "s-vis", file: "report.docx#word/media/chart.png" }),
-      call(READ_TRACE, { solve: "s-vis", file: "absent.png" }),
-      call(READ_TRACE, { solve: "s-vis", file: "report.docx#no-such.png" }),
-      call(READ_TRACE, { solve: "s-nofiles" }),
-      call(READ_TRACE, { solve: "s-nofiles", file: "answer.json" }),
-      finish,
-    ];
-    fauxVision.setResponses(
-      steps.map((step): FauxResponseStep => (context) => {
-        seen.push(JSON.stringify(context));
-        return step;
-      }),
+  it("lays practice deliveries as files and never a compared delivery, a held task, a score or a harness name beside them", async () => {
+    const pictures = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 255, 128]);
+    const laid = async (secret: string) => {
+      const s = await setup([finish]);
+      const solvedAs = (
+        solve: string,
+        version: string,
+        comparison: string | null,
+        files: ControlFile[] | null,
+      ) => {
+        const condition = recordCondition(s.request.log, s.condition(version, s.digest));
+        append(s.request.log, SOLVE_STARTED, {
+          solve,
+          condition,
+          task: version,
+          ...keysIf(comparison !== null, () => ({ comparison })),
+        });
+        append(s.request.log, "verdict", {
+          solve,
+          answer: { answer: "42" },
+          kind: "pass",
+          objective: Number(secret),
+          scores: { [`item-${secret}`]: 1 },
+          ...keysIf(files !== null, () => ({
+            files: keepAnswerFiles(s.request.log, textFiles(files ?? [])).map((file) => ({ ...file })),
+          })),
+        });
+        append(s.request.log, SOLVE_FINISHED, { solve, ending: { outcome: "pass" } });
+      };
+      const memo = (path: string, body: string) => ({ path, text: body });
+      solvedAs("s-work", "v2", null, [
+        { path: "out/plot.png", base64: pictures.toString("base64") },
+        memo("report.md", "sound"),
+      ]);
+      solvedAs("s-answer", "v2", null, null);
+      solvedAs("s-compared", "v2", "g-1", [memo("report.md", `compared ${secret}`)]);
+      solvedAs("s-held", "v3", null, [memo("report.md", `held ${secret}`)]);
+      await session(s.request, s, s.walled);
+      const root = join(s.home, "delivered");
+      const files = pathsUnder(root).filter((path) => statSync(join(root, path)).isFile());
+      return {
+        s,
+        tree: new Map(files.map((path) => [path, readFileSync(join(root, path)).toString("latin1")])),
+      };
+    };
+    const [{ s, tree }, { tree: same, s: other }] = [await laid("0.25"), await laid("0.75")];
+    expect([...tree]).toEqual([...same]);
+    const [opened = "", again = ""] = [s, other].map(({ sent, scratch }) =>
+      clockless(sent[0] ?? "")
+        .replaceAll(scratch, "")
+        .replaceAll(/"timestamp":\d+/gu, ""),
     );
-    const models = createModels();
-    models.setProvider(fauxVision.provider);
-    await session({ ...s.request, model: fauxVision.getModel(), models: () => models }, s, s.walled);
-    expect(seen[1]).toContain('"type":"image"');
-    expect(seen[1]).toContain("plot.png");
-    expect(seen[2]).toContain("bytes 0 to 0 of 0");
-    expect(seen[3]).toContain("embedded images: report.docx#word/media/chart.png");
-    expect(seen[4]).toContain("report.docx#word/media/chart.png");
-    const calls = s.of(BUILD_CALL).filter(({ tool: name }) => name === READ_TRACE);
-    expect(calls[0]?.text).toStartWith("plot.png\n");
-    expect(calls[3]?.text).toStartWith("report.docx#word/media/chart.png\n");
-    expect(calls[4]?.isError).toBe(true);
-    expect(calls[4]?.text).toContain("delivered no file absent.png (delivered: plot.png, report.docx)");
-    expect(calls[5]?.isError).toBe(true);
-    expect(calls[5]?.text).toContain("has no viewable image report.docx#no-such.png");
-    expect(calls[6]?.isError).toBe(false);
-    expect(calls[6]?.text).toContain("delivered files: none");
-    expect(calls[7]?.isError).toBe(true);
-    expect(calls[7]?.text).toContain(
-      "delivered no files (submitted answer is shown in read_trace without file)",
+    expect(opened).toContain("Public rules of the domain");
+    expect(again).toBe(opened);
+    const own = [...tree].filter(([path]) => path.startsWith("t-2/") && !path.endsWith("sides.json"));
+    expect(
+      own
+        .map(([path, body]) => [path.replace(/^t-2\/[0-9a-f]{8}\//u, ""), body])
+        .toSorted(([a = ""], [b = ""]) => a.localeCompare(b)),
+    ).toEqual([
+      ["answer.json", '{\n  "answer": "42"\n}\n'],
+      ["out/plot.png", pictures.toString("latin1")],
+      ["report.md", "sound"],
+    ]);
+    for (const [path, body] of tree)
+      expect(`${path}\n${body}`).not.toMatch(/compared|held|0\.25|item-|objective|pass/u);
+    expect([...tree].filter(([, body]) => body.includes(s.digest.slice(0, 8))).map(([path]) => path)).toEqual(
+      ["t-1/sides.json", "t-2/sides.json"],
     );
   });
 

@@ -41,7 +41,6 @@ import { asError, errorMessage } from "../meta/process.ts";
 import { hasText, nonblankLines, plural, pushTo, shortList } from "../meta/text.ts";
 import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
 import {
-  formatKeys,
   isLibraryPath,
   namedTaskIds,
   readHarnessFiles,
@@ -52,6 +51,7 @@ import {
   formatBytes,
   type Harness,
   installedDocs,
+  installedHooks,
   installedPrograms,
   openHarness,
 } from "../harness/programs.ts";
@@ -67,6 +67,7 @@ import {
 import { writeStarter } from "../harness/starter.ts";
 import { installToolCli, selectedCodingTools, text, tool } from "../tools/answer.ts";
 import { captureSandboxed, type CommandSandbox } from "../tools/command.ts";
+import { hookText } from "../tools/hooks.ts";
 import { namesOf, short } from "../campaign/admission.ts";
 
 export interface HarnessSnapshot {
@@ -456,19 +457,20 @@ export function comparisonProgramUsageMap(
   const runs = steps.map(({ id, fresh }) => ({
     id,
     programs: installedPrograms(join(states, fresh, TOOL_TREE_DIR)),
-    solves: ran
-      .filter(({ start, under }) => start.comparison === id && under.harness === fresh)
-      .map((solve) => solve.id),
+    solves: ran.filter(({ start, under }) => start.comparison === id && under.harness === fresh),
   }));
   const calls = readSolveCalls(
     log,
-    runs.flatMap(({ solves }) => solves),
+    runs.flatMap(({ solves }) => solves.map((solve) => solve.id)),
   );
   return new Map(
     runs.flatMap(({ id, programs, solves }) => {
-      const tries = solves.map((solve) => calls.get(solve) ?? []);
-      const usage = programUsageLine(tries, programs, "Programs run");
-      return usage === null ? [] : [[id, usage] as const];
+      const tries = solves.map((solve) => calls.get(solve.id) ?? []);
+      const usage = [
+        programUsageLine(tries, programs, "Programs run"),
+        hookText(solves.map(({ end }) => end)),
+      ].filter(Boolean);
+      return usage.length === 0 ? [] : [[id, usage.join(" ")] as const];
     }),
   );
 }
@@ -487,7 +489,7 @@ function checkSummary(
   const programs = installedPrograms(harness.toolTree, checked.toolBuild);
   const docs = installedDocs(harness.toolTree).map(({ name }) => name);
   const ruleIds = [...new Set(bench.request.contract.rules.map(({ id }) => id).filter((id) => id !== ""))];
-  const info = readHarnessFiles(dir, [...new Set(formatKeys(bench.request.contract.answerFormat))], ruleIds);
+  const info = readHarnessFiles(dir, [], ruleIds);
   const libraries = info.written
     .filter(({ path }) => isLibraryPath(path))
     .map(({ path }) => path)
@@ -495,10 +497,6 @@ function checkSummary(
   const envScript = toolTreeEnv(harness.toolTree) !== undefined;
   const events = readCompact(bench.request.log, TRACE_KINDS);
   const portability = portabilityIssues(dir, info, harness.tools).map(({ summary }) => summary);
-  const guideCoupling = [
-    info.keptRuleIdNames.length > 0 && `rule ids (${info.keptRuleIdNames.join(", ")})`,
-    info.keptFormatKeyNames.length > 0 && `answer keys (${info.keptFormatKeyNames.join(", ")})`,
-  ].filter(isString);
   const faults = [
     info.hostShebangs > 0 && plural(info.hostShebangs, "host-specific shebang"),
     info.plainBins > 0 && `${plural(info.plainBins, "non-executable file")} in bin/`,
@@ -523,6 +521,7 @@ function checkSummary(
     `Programs: ${programs.join(", ") || "none"}.`,
     (libraries.length > 0 || envScript) &&
       `Libraries: ${shortList(libraries, 8) || "none"}${envScript ? " (env.sh auto-sourced)" : ""}.`,
+    listed("Hooks", installedHooks(harness.toolTree)),
     listed("Docs", docs),
     programUsageLine(tries, programs),
     harness.guide === null
@@ -534,10 +533,8 @@ function checkSummary(
     formatForeignFiles(harness.toolTree),
     listed("Tree faults", faults),
     ...portability,
-    guideCoupling.length > 0 &&
-      `Advisory (non-blocking): guide names campaign ${guideCoupling.join(" and ")}; keep BUILT_AGENTS.md portable to unseen domain tasks.`,
-    info.coupledBins.length > 0 &&
-      `Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (${info.coupledBins.join(", ")}): exported harnesses run without this exam's schema.`,
+    info.keptRuleIdNames.length > 0 &&
+      `Advisory (non-blocking): guide names campaign rule ids (${info.keptRuleIdNames.join(", ")}); keep BUILT_AGENTS.md portable to unseen domain tasks.`,
     listed("Names a practice task id", mentions, "; "),
     `Digest: ${harness.digest.slice(0, 8)} (${exactSummary}).`,
   ]
@@ -602,7 +599,13 @@ async function checkBinSmoke(
         arg: native.some((entry) => entry.name === name) ? "{}" : "--help",
       }));
   };
-  const targets = [...binsIn(toolTree, "", tools), ...binsIn(build, "build/", [])].slice(0, BIN_SMOKE_CAP);
+  const hooks = installedHooks(toolTree).map((name) => ({
+    label: `hooks/${name}`,
+    path: join(toolTree ?? "", "hooks", name),
+    arg: "{}",
+  }));
+  const bins = [...binsIn(toolTree, "", tools), ...binsIn(build, "build/", [])];
+  const targets = [...hooks, ...bins].slice(0, BIN_SMOKE_CAP);
   const issues = await pooled(targets, BINS_AT_ONCE, async (target): Promise<string | null> => {
     try {
       const cmd = `w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$w"' EXIT && mkdir "$w/cache" "$w/home" && (cd "$w/home" && env ${build === null ? "-u PYTHONPATH " : ""}UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$w/cache" ${shellQuote(target.path)} ${target.arg}) </dev/null >/dev/null`;
@@ -655,7 +658,7 @@ export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool 
   return tool({
     name: "check_harness",
     description:
-      "Validate harness/ (free): open/freeze check, env.sh, installed programs & docs, practice use, portability, and campaign coupling.",
+      "Validate harness/ (free): open/freeze check, env.sh, installed programs, hooks & docs, practice use, portability, and campaign coupling.",
     parameters: Type.Object({}),
     execute: async (_args, _api, context) =>
       await frozen(bench, async ({ dir, harness }) => {

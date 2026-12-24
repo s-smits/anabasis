@@ -181,7 +181,7 @@ function expectedOf(planned: readonly Planned[], disputed: ReadonlySet<string>, 
       },
     ];
   });
-  return { pairs, short, disputed: TASKS.filter((task) => disputed.has(task)) };
+  return { pairs, short };
 }
 
 describe("the pairs a comparison reads from its log", () => {
@@ -203,7 +203,7 @@ describe("the pairs a comparison reads from its log", () => {
           expect(found).toEqual(expectedOf(planned, disputed, read, solves));
           seen.pairs += found.pairs.length;
           seen.short += found.short.length;
-          seen.disputed += found.disputed.length;
+          seen.disputed += disputed.size;
         }
       }
       const finished = events.filter((one) => one.kind === "solve.finished").map((one) => one.data.solve);

@@ -259,7 +259,7 @@ function renderDraftDiff(prev: PriorDraftSnapshot, curr: Omit<PriorDraftSnapshot
   return shown === full ? full : `${shown}\n... (truncated)\n`;
 }
 
-function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]): void {
+function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]): () => void {
   const { checks, contract, targets, singleSlot, previous, toolsDigest } = given;
   const workspace = isWorkspaceContract(contract);
   const caseDir = join(cwd, "case");
@@ -278,26 +278,24 @@ function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]
       renderDraftDiff(previous, { checks, contract, tasks: targets.map(({ task }) => task), toolsDigest }),
     );
   }
-  for (const target of targets) {
+  const written = targets.map((target) => {
     const caseSlot = singleSlot ? caseDir : join(caseDir, target.slot);
     mkdirSync(caseSlot, { recursive: true });
-    writeFileSync(
-      join(caseSlot, "task.json"),
-      `${capturedJsonStringify(
-        {
-          taskId: target.task.taskId,
-          family: target.task.family,
-          publicInput: unpackPublicInput(target.task.publicInput, join(caseSlot, "input")),
-          hidden: target.task.hidden,
-        },
-        null,
-        2,
-      )}\n`,
-    );
+    const publicInput = unpackPublicInput(target.task.publicInput, join(caseSlot, "input"));
     for (const [name, slot] of Object.entries({ original: target, ...target.extras })) {
       writeReferenceSlot(join(caseSlot, name), slot, workspace);
     }
-  }
+    return () => {
+      const { taskId, family, hidden } = target.task;
+      const shown = capturedJsonStringify({ taskId, family, publicInput, hidden }, null, 2);
+      writeFileSync(join(caseSlot, "task.json"), `${shown}\n`);
+    };
+  });
+  const writeTasks = () => {
+    for (const write of written) write();
+  };
+  writeTasks();
+  return writeTasks;
 }
 
 function collectDeliverables(dir: string, prefix = ""): { readonly path: string; readonly bytes: Buffer }[] {
@@ -588,6 +586,7 @@ export async function inAuditWorkspace<T>(
       resetSlot(join(baseDir, "work", singleSlot ? "" : target.slot), target, workspace);
     }
   };
+  let writeTasks = () => {};
   return inRoleWorkspace(
     {
       id: `audit-${id}-${crypto.randomUUID()}`,
@@ -597,7 +596,7 @@ export async function inAuditWorkspace<T>(
       directTools: ["read", "edit", "write"],
       sandboxTools: CODING_TOOLS,
       stage: ({ home }) => {
-        stageTargets(home, given);
+        writeTasks = stageTargets(home, given);
         resetAll(home);
       },
       wrapTools: async (shell, baseTools) => {
@@ -608,6 +607,13 @@ export async function inAuditWorkspace<T>(
         );
       },
     },
-    (ws) => run({ ...ws, resetWork: () => resetAll(ws.cwd) }),
+    (ws) =>
+      run({
+        ...ws,
+        resetWork: () => {
+          writeTasks();
+          resetAll(ws.cwd);
+        },
+      }),
   );
 }

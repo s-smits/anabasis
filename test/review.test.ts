@@ -1039,8 +1039,9 @@ describe("rejection adjudication and host shortcuts", () => {
     }
 
     const limit = "the account's session limit is reached";
-    const errored = setup([fauxAssistantMessage("", { stopReason: "error", errorMessage: limit })]);
-    expect((await auditRejection(errored.reader, errored.fail())).ruling).toBeNull();
+    const errored = setup(copies(8, fauxAssistantMessage("", { stopReason: "error", errorMessage: limit })));
+    const rest = async () => {};
+    expect((await auditRejection({ ...errored.reader, sleep: rest }, errored.fail())).ruling).toBeNull();
     expect(read(errored.log).findLast((e) => e.kind === FINDING)?.data).toMatchObject({
       ruling: null,
       error: limit,
@@ -1498,14 +1499,14 @@ describe("adversarial draft audit", () => {
     for (const [msgs, wantSummary, wantErr] of [
       [copies(150, verifyTask("t-1")), "draft audit recorded no verdict", undefined],
       [
-        [fauxAssistantMessage("", { stopReason: "error", errorMessage: "provider down" })],
+        copies(8, fauxAssistantMessage("", { stopReason: "error", errorMessage: "provider down" })),
         "draft audit skipped: provider down",
         "provider down",
       ],
     ] as const) {
       const open = setup([...msgs]);
       const { pass: _none, ...unnumbered } = open.draftCase();
-      const skipped = await reviewDraft(open.reader, unnumbered);
+      const skipped = await reviewDraft({ ...open.reader, sleep: async () => {} }, unnumbered);
       expect([skipped.verdict, skipped.summary, skipped.error]).toEqual(["skipped", wantSummary, wantErr]);
       expect(open.sent.findIndex((said) => said.includes("wrap up"))).toBe(wantErr === undefined ? 148 : -1);
       const logged = read(open.log).find(({ kind }) => kind === "referee.draft")?.data;
@@ -2476,7 +2477,7 @@ describe("audit deliverable staging, engine mounts, and exact-byte replicate reu
     );
   });
 
-  it("reuses settled rulings only across exact-byte comparison replicates without cross-answer, file, condition, or human-overturn bleed", async () => {
+  it("reuses a ruling only for the same bytes on the same task in the same comparison", async () => {
     const fChecks = makeFileChecks();
     const log = join(scratch, `reuse-${String(++seq)}.jsonl`);
     const task: Task = { taskId: "t-reuse", family: "ledger", publicInput: { summary: false }, hidden: {} };
@@ -2485,14 +2486,10 @@ describe("audit deliverable staging, engine mounts, and exact-byte replicate reu
       append(log, "condition.recorded", { id, condition: requireJsonValue(cond) });
       return id;
     };
-    const condV1 = conditionOf("v-reuse-1", "h-1");
-    const [cidV1, cidV2, cidContract2, cidTools2, cidWalled, cidDual, cidExhausted] = [
-      reg(condV1),
+    const [cidV1, cidV2, cidWalled, cidExhausted] = [
+      reg(conditionOf("v-reuse-1", "h-1")),
       reg(conditionOf("v-reuse-2", "h-1")),
-      reg({ ...condV1, contract: "contract-2" }),
-      reg({ ...condV1, verifierTools: "tools-2" }),
       reg(conditionOf("v-reuse-walled", "h-1")),
-      reg(conditionOf("v-reuse-dual", "h-1")),
       reg(conditionOf("v-reuse-exhausted", "h-1")),
     ];
     const recordSolve = (
@@ -2540,8 +2537,6 @@ describe("audit deliverable staging, engine mounts, and exact-byte replicate reu
     recordSolve("s-diff-file", "g-1", ["span"], cidV1, { csv: "id,label\n1,bad\n" });
     recordSolve("s-3", "g-1", ["rows"], cidV1);
     recordSolve("s-v2", "g-1", ["span"], cidV2);
-    recordSolve("s-contract2", "g-2", ["span"], cidContract2);
-    recordSolve("s-tools2", "g-2", ["span"], cidTools2);
     recordSolve("s-nocond", "g-1", ["span"], "missing-cond");
     recordSolve("s-5", undefined, ["span"], cidV1);
     recordSolve("s-ef-1", "g-1", ["span"], cidV1, { span: 14, csv: "id\n1\n" });
@@ -2552,17 +2547,11 @@ describe("audit deliverable staging, engine mounts, and exact-byte replicate reu
       reason: "span=14 exceeds 10",
       probes: [1],
     });
-    recordSolve("s-ef-same", "g-2", ["span"], cidV1, { span: 14, csv: "id\n1\n" });
-    recordSolve("s-ef-other-file", "g-2", ["span"], cidV1, { span: 14, csv: "id\n2\n" });
+    recordSolve("s-ef-same", "g-1", ["span"], cidV1, { span: 14, csv: "id\n1\n" });
+    recordSolve("s-ef-other-file", "g-1", ["span"], cidV1, { span: 14, csv: "id\n2\n" });
     recordSolve("s-walled", "g-walled", ["span"], cidWalled);
     defect("s-walled", { walled: true, probes: [] });
     recordSolve("s-after-walled", "g-walled", ["span"], cidWalled);
-    recordSolve("b-1", "g-d1", ["span"], cidDual);
-    defect("b-1");
-    recordSolve("b-2", "g-d2", ["span"], cidDual);
-    defect("b-2");
-    append(log, "comparison.reported", { session: "g-d1", settled: { labels: { "b-1": "solver-fail" } } });
-    recordSolve("b-3", "g-d3", ["span"], cidDual);
     recordSolve("s-exhausted", "g-exh", ["span"], cidExhausted);
     found("s-exhausted", {
       ruling: "unclear",
@@ -2589,8 +2578,7 @@ describe("audit deliverable staging, engine mounts, and exact-byte replicate reu
         verify: async () => ({ kind: "fail", blocking: [...blk] }),
       });
 
-    expect(await run("s-2", ["span"])).toMatchObject({ ruling: "check-defect", check: "span", probes: [] });
-    expect(await run("s-4", ["span"])).toMatchObject({
+    expect(await run("s-2", ["span"])).toMatchObject({
       ruling: "check-defect",
       check: "span",
       probes: [],
@@ -2611,34 +2599,19 @@ describe("audit deliverable staging, engine mounts, and exact-byte replicate reu
       ["s-ef-other-file", ["span"]],
       ["s-3", ["rows"]],
       ["s-v2", ["span"]],
-      ["s-contract2", ["span"]],
-      ["s-tools2", ["span"]],
+      ["s-4", ["span"]],
       ["s-nocond", ["span"]],
       ["s-5", ["span"]],
       ["s-after-walled", ["span"]],
-      ["b-3", ["span"]],
       ["s-after-exhausted", ["span"]],
     ] as const) {
       expect((await run(solve, blk)).ruling).toBe("unclear");
     }
-    expect(llmCalls).toBe(12);
-
-    append(log, "comparison.reported", { session: "g-2", settled: { labels: { "s-4": "solver-fail" } } });
-    recordSolve("s-after-reused-settled", "g-3", ["span"]);
-    expect((await run("s-after-reused-settled", ["span"])).ruling).toBe("unclear");
-    append(log, "checker.read", { checks: "reloaded" });
-    recordSolve("s-after-reload", "g-4", ["span"], cidV2);
-    expect((await run("s-after-reload", ["span"])).ruling).toBe("unclear");
-    expect(llmCalls).toBe(14);
+    expect(llmCalls).toBe(10);
 
     const events = read(log);
     const reusedRow = events.find(({ kind, data }) => kind === FINDING && data.solve === "s-2");
-    const crossCompRow = events.find(({ kind, data }) => kind === FINDING && data.solve === "s-4");
-    expect([reusedRow?.data.reusedFrom, crossCompRow?.data.reusedFrom, reusedRow?.data.reader]).toEqual([
-      "s-1",
-      "s-1",
-      undefined,
-    ]);
+    expect([reusedRow?.data.reusedFrom, reusedRow?.data.reader]).toEqual(["s-1", undefined]);
     const agree = agreement(
       events,
       new Map([

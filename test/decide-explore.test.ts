@@ -47,7 +47,7 @@ const PLAN: Plan = {
   patience: 2,
   unprepared: false,
   practice: null,
-  wanted: { target: 8, level: 0.1, solves: 2 },
+  wanted: { target: 8, level: 0.1, solves: 2, judged: false },
   prompted: false,
   admits: [],
   left: null,
@@ -765,7 +765,7 @@ describe("the decision table, searched", () => {
   });
 
   it("advances a stalled partial freshIncumbent draw once >= floor tasks exist and keeps incumbentOnly promotions free of automatic starter reversion", () => {
-    const freshPlan = { ...PLAN, wanted: { target: 20, solves: 2, level: 0.1 } };
+    const freshPlan = { ...PLAN, wanted: { ...PLAN.wanted, target: 20 } };
     const admitTask = (v: string): LogEvent[] => [
       event("task.proposed", { version: v, taskId: v, family: `fam-${v}` }),
       event("task.gate", { version: v, gate: 1, outcome: "passed" }),

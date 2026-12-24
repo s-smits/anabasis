@@ -7,7 +7,6 @@ import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel
 import {
   acceptedAnswers,
   checkerVerdict,
-  labelsIn,
   proposalsOf,
   ranUnder,
   solvesIn,
@@ -44,7 +43,7 @@ import {
   textOf,
 } from "../meta/json-shape.ts";
 import { hashJsonValue } from "../meta/digest.ts";
-import { waitOut } from "../solver/run.ts";
+import { rested, waitOut } from "../solver/run.ts";
 import { ending, endingWith, ENVIRONMENT_NOTES, text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type Ruling, RULINGS } from "./agreement.ts";
@@ -180,11 +179,11 @@ function exactReplicateRuling(
   log: string,
   solve: string,
 ): { readonly finding: AuditFinding; readonly from: string } | null {
-  const scoped = events.slice(eventsOf(events, "checker.read").at(-1)?.index);
   const ran = new Map(ranUnder(events, solvesIn(events)).map((each) => [each.id, each] as const));
   const current = ran.get(solve);
   if (current === undefined || !isString(current.start.comparison)) return null;
-  const [verdicts, labels] = [verdictsOf(scoped), labelsIn(scoped)];
+  const { comparison } = current.start;
+  const verdicts = verdictsOf(events);
   const digestOf = (id: string): string => {
     const entry = verdicts.get(id);
     if (entry?.checker?.kind !== "fail") return id;
@@ -198,26 +197,20 @@ function exactReplicateRuling(
         });
   };
   const wanted = digestOf(solve);
-  const sameReplicate = (prior: string) => {
-    const m = ran.get(prior);
-    return prior !== solve &&
-      m !== undefined &&
-      isString(m.start.comparison) &&
-      m.under.task === current.under.task &&
-      m.under.contract === current.under.contract &&
-      m.under.verifierTools === current.under.verifierTools &&
-      m.under.side === current.under.side &&
+  const isReplicate = (prior: string) => {
+    const other = ran.get(prior);
+    return (
+      prior !== solve &&
+      other?.start.comparison === comparison &&
+      other.under.task === current.under.task &&
       digestOf(prior) === wanted
-      ? m.start.comparison
-      : null;
+    );
   };
   for (const {
     event: { data },
-  } of eventsOf(scoped, "referee.finding").toReversed()) {
+  } of eventsOf(events, "referee.finding").toReversed()) {
     const [from, ruled] = [textOf(data.solve), directRuling(data)];
-    const priorComp = ruled === null ? null : sameReplicate(from);
-    if (priorComp === null) continue;
-    if ([...labels].some(([id, label]) => label !== ruled && sameReplicate(id) !== null)) return null;
+    if (ruled === null || !isReplicate(from)) continue;
     return {
       from,
       finding: {
@@ -225,7 +218,7 @@ function exactReplicateRuling(
         check: ruled === "check-defect" ? asString(data.check) : null,
         rule: ruled === "solver-fail" ? asString(data.rule) : null,
         field: ruled === "solver-fail" ? asString(data.field) : null,
-        reason: `reused exact-byte ${ruled} ruling from earlier solve ${from} in comparison ${priorComp}`,
+        reason: `reused exact-byte ${ruled} ruling from earlier solve ${from} in comparison ${comparison}`,
         probes: [],
       },
     };
@@ -417,7 +410,7 @@ export async function runAuditSession(given: {
   const { id, reader, log, over, most, defaultSeconds } = given;
   const totals: Spent[] = [];
   const wallSeconds = reader.wallSeconds ?? defaultSeconds;
-  for (;;) {
+  for (let reruns = 0; ; reruns += 1) {
     const clock = sessionClock(performance.now(), wallSeconds);
     const turns: AssistantMessage[] = [];
     let nudgedTurn: number | undefined;
@@ -449,10 +442,13 @@ export async function runAuditSession(given: {
     if (
       over() ||
       totals.filter(({ billed }) => billed > 0).length > 1 ||
-      !(await waitOut(log, error, reader.sleep, new Date(), {
-        ...keyIfDefined("kill", reader.kill),
-        referee: id,
-      }))
+      !(
+        (await waitOut(log, error, reader.sleep, new Date(), {
+          ...keyIfDefined("kill", reader.kill),
+          referee: id,
+        })) ||
+        (error !== null && (await rested(error, reruns, reader.kill, reader.sleep)))
+      )
     ) {
       return {
         reader: id,
@@ -481,6 +477,7 @@ export async function runWorkspaceAudit(given: {
       ...given.session,
       id: given.workspace.id,
       onRetry: () => {
+        given.session.onRetry?.();
         ws.resetWork();
         given.rows.length = 0;
       },

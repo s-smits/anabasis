@@ -579,6 +579,18 @@ describe("votes between two answers in older logs", () => {
       expect(informative(p, "old", new Set())).toBe(open);
     }
 
+    for (const [share, open] of [
+      [null, true],
+      [0.6, true],
+      [1, false],
+    ] as const) {
+      const shares = { old: [share], fresh: [share] };
+      const objective = { direction: "higher", scale: "unit", ...shares } as const;
+      expect(informative({ ...pureProse, objective, marked: { code: null, shares } }, "old", new Set())).toBe(
+        open,
+      );
+    }
+
     const saturatedCode: Paired = {
       task: "t-code",
       fresh: [true],

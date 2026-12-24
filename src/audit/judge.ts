@@ -354,9 +354,11 @@ export async function markAnswer(reader: AuditorConfig, given: MarkCase): Promis
         ...keyIfDefined("home", ws.home),
         env: ws.env,
         system: SYSTEM,
-        opening: [...taskLines(given, points), `The answer:\n${fence}\n${answer.text}\n${fence}`].join(
-          "\n\n",
-        ),
+        opening: [
+          ...taskLines(given, points),
+          `The answer:\n${fence}\n${answer.text}\n${fence}`,
+          `You have ${String(most)} turns and ${String((reader.wallSeconds ?? SECONDS) / 60)} minutes. Only marks you record count.`,
+        ].join("\n\n"),
         tools: () => [
           ...ws.tools,
           marksTool(points, (marks) => {

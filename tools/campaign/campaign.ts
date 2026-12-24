@@ -696,31 +696,6 @@ export function commandSeconds(wallSeconds: number): Pick<Limits, "shellDefaultS
   };
 }
 
-export function firstRecord(
-  asked: Pick<AskedSetting, "record">,
-  named: {
-    readonly solver?: { readonly model: string; readonly effort: string } | undefined;
-    readonly limits: Limits;
-  },
-  ran: Pick<Condition, "model" | "effort" | "limits"> | null,
-): string | undefined {
-  if (asked.record === null || ran === null) return undefined;
-  const { solver, limits } = named;
-  if (
-    (solver === undefined || (solver.model === ran.model && solver.effort === ran.effort)) &&
-    limits.wallSeconds === ran.limits.wallSeconds &&
-    limits.modelTurns === ran.limits.modelTurns
-  ) {
-    return undefined;
-  }
-  const was = [
-    `--solver ${ran.model} --solver-effort ${ran.effort}`,
-    `--solve-minutes ${String(ran.limits.wallSeconds / 60)}`,
-    ...(ran.limits.modelTurns === undefined ? [] : [`--solve-model-turns ${String(ran.limits.modelTurns)}`]),
-  ].join(" ");
-  return `the campaign's log records no setting yet, and this command names another than its last test-side solves ran under, which was ${was}. Name that setting, which is then recorded as the campaign's; another setting is another campaign (tools/campaign/campaign.ts)`;
-}
-
 export async function runLockedCampaign<T>(
   log: string,
   name: string,

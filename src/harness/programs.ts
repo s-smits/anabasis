@@ -4,6 +4,7 @@ import {
   CODING_TOOLS,
   CORRECTNESS_MODEL_DIR,
   GUIDE_FILE,
+  HOOK_NAMES,
   TOOL_TREE_DIR,
   TOOLS_SPEC_FILE,
 } from "../meta/bundle-layout.ts";
@@ -77,7 +78,7 @@ export interface HarnessCapabilities {
   readonly libraries: readonly string[];
   readonly envScript: boolean;
   readonly docs: readonly string[];
-  readonly hook: boolean;
+  readonly hooks: readonly string[];
   readonly hasBuild: boolean;
 }
 
@@ -86,7 +87,7 @@ export interface HarnessInventory {
   readonly binLines: number;
   readonly libFiles: number;
   readonly libLines: number;
-  readonly hook: boolean;
+  readonly hooks: readonly string[];
   readonly docs: readonly string[];
   readonly docBytes: number;
   readonly guideLines: number | null;
@@ -120,8 +121,8 @@ export const installedPrograms = (toolTree: string | null, toolBuild: string | n
   ...programsAt(toolTree, toolBuild).keys(),
 ];
 
-export const beforeSubmitHook = (toolTree: string | null): string | null =>
-  executableIn(toolTree, "hooks/before_submit");
+export const installedHooks = (toolTree: string | null): string[] =>
+  HOOK_NAMES.filter((name) => executableIn(toolTree, `hooks/${name}`));
 
 function containedReal(path: string, root: string): string | null {
   try {
@@ -132,14 +133,13 @@ function containedReal(path: string, root: string): string | null {
   }
 }
 
-function executableIn(toolTree: string | null, path: string): string | null {
-  if (toolTree === null) return null;
-  const candidate = join(toolTree, path);
+function executableIn(toolTree: string | null, path: string): boolean {
+  if (toolTree === null) return false;
   try {
-    const real = realpathSync(candidate);
-    return containsPath(real, realpathSync(toolTree)) && canRun(real) ? candidate : null;
+    const real = realpathSync(join(toolTree, path));
+    return containsPath(real, realpathSync(toolTree)) && canRun(real);
   } catch {
-    return null;
+    return false;
   }
 }
 
@@ -222,7 +222,7 @@ export function harnessCapabilities(
   toolBuild: string | null = null,
 ): HarnessCapabilities {
   if (toolTree === null || !existsSync(toolTree)) {
-    return { programs: [], libraries: [], envScript: false, docs: [], hook: false, hasBuild: false };
+    return { programs: [], libraries: [], envScript: false, docs: [], hooks: [], hasBuild: false };
   }
   const bash = presets.includes("bash");
   const own = bash ? installedPrograms(toolTree) : [];
@@ -234,7 +234,7 @@ export function harnessCapabilities(
     libraries: bash || presets.includes("read") ? ownFiles(stateDir).paths.filter(isLibraryPath) : [],
     envScript: toolTreeEnv(toolTree) !== undefined,
     docs: installedDocs(toolTree).map(({ name }) => name),
-    hook: beforeSubmitHook(toolTree) !== null,
+    hooks: installedHooks(toolTree),
     hasBuild: toolBuild !== null,
   };
 }
@@ -269,7 +269,7 @@ export function harnessInventory(stateDir: string): HarnessInventory | null {
     binLines: linesOf(written.filter(({ path }) => isBinPath(path))),
     libFiles: libraries.length,
     libLines: linesOf(libraries),
-    hook: beforeSubmitHook(tree) !== null,
+    hooks: installedHooks(tree),
     docs: docs.map(({ name }) => name),
     docBytes: docs.reduce((sum, { bytes }) => sum + bytes, 0),
     ...guideSize(stateDir),
@@ -314,7 +314,7 @@ export function formatHarnessInventory(inv: HarnessInventory): string {
   return [
     `${plural(inv.programs.length, "program")}${inv.binLines > 0 || names !== "" ? ` (${String(inv.binLines)}L${names})` : ""}`,
     inv.libFiles > 0 && `${String(inv.libFiles)} lib (${String(inv.libLines)}L)`,
-    inv.hook && "hook",
+    inv.hooks.length > 0 && `hooks: ${inv.hooks.join(", ")}`,
     inv.docs.length > 0 && `${plural(inv.docs.length, "doc")} (${formatBytes(inv.docBytes)})`,
     inv.guideLines === null
       ? "guide none"
@@ -331,7 +331,7 @@ function programTools(declared: readonly JsonValue[], tree: string | null): Prog
     "submit",
     "web_search",
     "WebSearch",
-    "before_submit",
+    ...HOOK_NAMES,
   ]);
   return declared.map((entry) => {
     const { name, description, parameters } = asRecord(entry) ?? {};
@@ -349,7 +349,7 @@ function programTools(declared: readonly JsonValue[], tree: string | null): Prog
     const fields = asRecord(parameters);
     if (!isString(description) || description.trim() === "" || fields === null)
       throw new Error(`${TOOLS_SPEC_FILE} needs a description and parameters for ${name}`);
-    if (executableIn(tree, `bin/${name}`) === null)
+    if (!executableIn(tree, `bin/${name}`))
       throw new Error(`${TOOLS_SPEC_FILE} needs an executable at ${TOOL_TREE_DIR}/bin/${name}`);
     const keys = Object.keys(fields).toSorted(compareCodeUnits);
     const properties = keys.map((field) => {

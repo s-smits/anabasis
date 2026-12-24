@@ -83,6 +83,7 @@ const CLI_TOOLS = ["WebSearch"];
 const INTERRUPT_MS = 1000;
 const USAGE_MS = 5000;
 const LOOK_AGAIN_MS = 50;
+const UNREAD_INPUT = "__unparsedToolInput";
 const INTERRUPTED = "the Claude Code request was interrupted";
 const UNFINISHED_NATIVE = "no result before the turn ended";
 type EffortMap = Readonly<Partial<Record<ThinkingLevel, EffortLevel>>>;
@@ -649,7 +650,8 @@ function take(reader: TurnReader, message: SDKAssistantMessage): void {
       const { id, name } = block;
       const args = asRecord(block.input) ?? {};
       const registered = reader.session.wireNames.get(name);
-      if (registered === undefined) pending.set(id, { tool: name, args, at: performance.now() });
+      if (registered === undefined || UNREAD_INPUT in args)
+        pending.set(id, { tool: registered ?? name, args, at: performance.now() });
       else turn.content.push({ type: "toolCall", id, name: registered, arguments: args });
     }
   }

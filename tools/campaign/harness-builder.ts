@@ -22,7 +22,6 @@ import {
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
 import { endedData, endedOf, pendingDecision } from "#src/kernel/reports.ts";
-import { solverLast } from "#src/kernel/solves.ts";
 import { cutSessions } from "#src/kernel/trace.ts";
 import { comparisonFloor, sizeLines } from "#src/kernel/compare.ts";
 import { existsSync, mkdirSync } from "#src/meta/filesystem.ts";
@@ -46,7 +45,6 @@ import { bunFault, standing } from "../runs/registry.ts";
 import {
   type AskedSetting,
   campaignLog,
-  firstRecord,
   keepSetting,
   LIMITS,
   modelNamed,
@@ -319,7 +317,7 @@ function settingOf(log: string, given: Values): AskedSetting {
   const events = readCompact(log, CALL_KINDS);
   const recorded = recordedSetting(events);
   const solver = recorded === null ? openingOf(events)?.solver : undefined;
-  const asked = settingAsked(
+  return settingAsked(
     {
       solver: given.solver ?? solver?.model,
       "solver-effort": given["solver-effort"] ?? solver?.effort,
@@ -331,9 +329,6 @@ function settingOf(log: string, given: Values): AskedSetting {
     },
     recorded,
   );
-  const unrecorded = firstRecord(asked, asked.named, solverLast(events));
-  if (unrecorded !== undefined) throw new Error(unrecorded);
-  return asked;
 }
 
 async function served(opening: Opening, paid: "paid" | "scripted", named?: string): Promise<void> {

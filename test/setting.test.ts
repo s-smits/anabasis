@@ -4,7 +4,6 @@ import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import {
-  firstRecord,
   keepSetting,
   LIMITS,
   type Recorded,
@@ -108,41 +107,5 @@ describe("a campaign's setting, recorded once", () => {
     const old = recordedSetting([setting, began]);
     expect(old?.solves).toBe(4);
     expect(() => settingAsked({ solves: "2" }, old)).toThrow(/--solves 2.*--solves 4/u);
-  });
-});
-
-describe("the first record of a campaign that already holds solves", () => {
-  const ran = {
-    model: "claude/claude-sonnet-5-5",
-    effort: "high",
-    limits: { ...LIMITS, wallSeconds: 1800, modelTurns: 15 },
-  };
-  const same = { "solve-minutes": "30", "solve-model-turns": "15" };
-  const solver = { model: ran.model, effort: ran.effort };
-
-  it("is the setting those solves ran under, named as flags where a command names another", () => {
-    const forgot = settingAsked({}, null);
-    expect(forgot.record).not.toBeNull();
-    const mismatch = firstRecord(forgot, { ...forgot.named, solver }, ran);
-    for (const fact of [
-      "--solver claude/claude-sonnet-5-5",
-      "--solver-effort high",
-      "--solve-minutes 30",
-      "--solve-model-turns 15",
-    ]) {
-      expect(mismatch).toContain(fact);
-    }
-    const named = settingAsked(same, null);
-    expect(firstRecord(named, { ...named.named, solver }, ran)).toBeUndefined();
-    expect(
-      firstRecord(named, { ...named.named, solver: { model: "p/other", effort: "high" } }, ran),
-    ).toContain("another");
-    const { modelTurns: _, ...unturned } = LIMITS;
-    const unlimited = { ...ran, limits: { ...unturned, wallSeconds: 480 } };
-    const prior = firstRecord(forgot, forgot.named, unlimited);
-    expect(prior).toContain("--solve-minutes 8");
-    expect(prior).not.toContain("--solve-model-turns");
-    const turned = settingAsked({ "solve-minutes": "30", "solve-model-turns": "20" }, null);
-    expect(firstRecord(turned, turned.named, ran)).toContain("another");
   });
 });

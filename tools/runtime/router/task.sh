@@ -19,6 +19,11 @@ if [[ "$where" == host ]]; then
   trap 'printf "%s\n" "$?" >"$dir.status"' EXIT
 fi
 
+# A test that kept starting programs once used up what the account may run on two Macs, and then even SSH
+# could start nothing there. So a task stops at three quarters of it. The steps under `lead` each set their own.
+processes="$(ulimit -u)"
+[[ "$where" == lead || "$processes" == unlimited ]] || ulimit -u "$((processes * 3 / 4))"
+
 # Bun publishes one zip a platform. A Mac sleeps when idle, so its task runs under caffeinate.
 keep_awake=()
 case "$(uname -s)/$(uname -m)" in

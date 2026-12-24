@@ -1,4 +1,4 @@
-import { countedSolves, practiceRan, solverLast, solvesIn } from "../src/kernel/solves.ts";
+import { countedSolves, practiceRan, solvesIn } from "../src/kernel/solves.ts";
 import { cutSessions } from "../src/kernel/trace.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
@@ -124,7 +124,7 @@ const PROMPTED: Parameters<typeof nextAction>[1] = {
   patience: 3,
   unprepared: false,
   practice: null,
-  wanted: { target: 12, level: 0.02, solves: 2 },
+  wanted: { target: 12, level: 0.02, solves: 2, judged: false },
   prompted: true,
   admits: [],
   left: null,
@@ -722,12 +722,11 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     expect([
       countedSolves(calEvents).length,
       practiceRan(calEvents).length,
-      solverLast(calEvents),
       supplyOf(calEvents).billed,
       ungated(camp, calEvents).length,
       history.groups.length,
       history.metrics.tasks.length,
-    ]).toEqual([0, 0, null, null, 3, 1, 3]);
+    ]).toEqual([0, 0, null, 3, 1, 3]);
 
     append(calLog, "exam.drafted", {
       session: "d-2",

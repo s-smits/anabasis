@@ -17,7 +17,7 @@ import {
 } from "../kernel/verify.ts";
 import { readFileSync } from "../meta/filesystem.ts";
 import { capturedJsonParse } from "../meta/json-runtime.ts";
-import { asRecord, asStrings, isString, type JsonValue, numberOf } from "../meta/json-shape.ts";
+import { asRecord, asStrings, isString, type JsonValue, numberOf, textOf } from "../meta/json-shape.ts";
 import { errorMessage } from "../meta/process.ts";
 import { join } from "../meta/path.ts";
 import { pooled } from "../meta/subprocess.ts";
@@ -50,7 +50,7 @@ interface Target {
 
 const REVIEWED = "referee.batch";
 const BUDGET = { turns: 150, seconds: 2700, probes: 60 } as const;
-const BATCH = { tasks: 5, atOnce: 4, tries: 3 } as const;
+const BATCH = { sizes: [5, 2, 1], atOnce: 4 } as const;
 
 const systemOf = (judged: boolean, mayReturn: boolean): string =>
   [
@@ -145,7 +145,12 @@ function penTools(given: BatchReview, targets: readonly Target[], mayReturn: boo
   return mayReturn ? [repair, setAside] : [repair];
 }
 
-function commit({ log, contract, pack }: BatchReview, reader: string, targets: readonly Target[]) {
+function commit(
+  { log, contract, pack }: BatchReview,
+  reader: string,
+  targets: readonly Target[],
+  finished: boolean,
+) {
   const standing: string[] = [];
   const lines: string[] = [];
   for (const { version, session, task, repair, returned, answer, files } of targets) {
@@ -156,8 +161,9 @@ function commit({ log, contract, pack }: BatchReview, reader: string, targets: r
       append(log, "task.gate", { version, gate: 2, outcome: "refused", reason: `Auditor: ${returned}` });
       refuse();
       lines.push(`Returned ${taskId} (${family}): ${returned}`);
-    } else if (repair === undefined || next === version) standing.push(version);
-    else {
+    } else if (repair === undefined || next === version) {
+      if (finished) standing.push(version);
+    } else {
       refuse();
       append(log, "task.proposed", {
         version: next,
@@ -206,10 +212,10 @@ export async function reviewWritten(
     ({ index, event: { data } }) =>
       index < frozen || asStrings(data.reviewed).length + numberOf(data.returned) === 0,
   );
-  const attack = (open: readonly string[]) =>
+  const attack = (open: readonly string[], size: number) =>
     pooled(
-      Array.from({ length: Math.ceil(open.length / BATCH.tasks) }, (_, at) =>
-        open.slice(at * BATCH.tasks, (at + 1) * BATCH.tasks),
+      Array.from({ length: Math.ceil(open.length / size) }, (_, at) =>
+        open.slice(at * size, (at + 1) * size),
       ),
       BATCH.atOnce,
       (batch) => flying(log, () => reviewTasks(batch, mayReturn, kill)),
@@ -217,12 +223,15 @@ export async function reviewWritten(
   for (let tries = 0; ; tries += 1) {
     const open = toReview(log);
     if (open.length === 0) return tries > 0;
-    if (tries === BATCH.tries)
+    const size = BATCH.sizes[tries];
+    if (size === undefined) {
+      const { error } = eventsOf(readCompact(log, TRACE_KINDS), REVIEWED).at(-1)?.event.data ?? {};
       throw new Error(
-        `the Auditor could not read ${plural(open.length, "new task")} in ${String(tries)} tries`,
+        `the Auditor could not read ${plural(open.length, "new task")} in ${String(tries)} tries (${textOf(error, "it ran out of turns or time")})`,
       );
-    await attack(open);
-    if (kill?.aborted === true) return true;
+    }
+    await attack(open, size);
+    if (kill?.aborted === true || !affords(log, 0)) return true;
   }
 }
 
@@ -298,6 +307,9 @@ export async function reviewBatch(
             most: BUDGET.turns,
             defaultSeconds: BUDGET.seconds,
             next: "Go on with the attack, and call finish_review when every task has had its turn.",
+            onRetry: () => {
+              for (const target of targets) delete target.returned;
+            },
           },
         });
   if (closing.report === undefined) {
@@ -307,7 +319,8 @@ export async function reviewBatch(
       return;
     }
   }
-  const { standing, lines } = commit(given, id, targets);
+  const finished = targets.length < 2 || closing.report !== undefined;
+  const { standing, lines } = commit(given, id, targets, finished);
   const covered = new Set(targets.map(({ version }) => version));
   const message = [...lines, closing.report].filter(isString).join("\n");
   append(log, REVIEWED, {

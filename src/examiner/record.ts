@@ -419,11 +419,12 @@ function buildContext(events: readonly LogEvent[]) {
     const side = report.data.fresh === reference ? "fresh" : report.data.old === reference ? "old" : null;
     if (side === null) continue;
     const pairs: Paired[] = pairsReported(events, report).map(
-      ({ task, old, fresh, solves: s, objective }) => ({
+      ({ task, old, fresh, solves: s, objective, marked }) => ({
         task,
         old,
         fresh,
         ...keyIfDefined("solves", s),
+        ...keyIfDefined("marked", marked),
         ...keyIfDefined("objective", objective && { ...objective, [side === "old" ? "fresh" : "old"]: [] }),
       }),
     );
@@ -431,10 +432,9 @@ function buildContext(events: readonly LogEvent[]) {
     for (const pair of pairs) {
       const valid = (pair.solves?.[side] ?? []).filter((_, nth) => pair[side][nth] === true);
       const checkers = valid.flatMap((s) => verdicts.get(s)?.checker ?? []);
-      const prior = answered.get(pair.task) ?? { passed: 0, attempted: 0 };
       const stats: TaskSolveStats = {
-        passed: prior.passed + valid.length,
-        attempted: prior.attempted + pair[side].length,
+        passed: valid.length,
+        attempted: pair[side].length,
         turns: valid.flatMap((s) => took.get(s) ?? []),
         measures: checkers.flatMap((c) => objectiveOf(c) ?? []),
         itemMeans: meanByItem(checkers.flatMap((c) => Object.entries(scoresOf(c) ?? {}))),
@@ -633,11 +633,7 @@ export function taskHistory(
     let promoted: string | null = null;
     if (promotion !== undefined && (cut === undefined || promotion.index >= cut)) {
       const on = asRecord(asArray(promotion.event.data.rests)[0])?.comparison;
-      const lead =
-        promotion.event.kind === "harness.reverted"
-          ? "The reference harness was reverted to an earlier harness."
-          : `The reference harness was promoted${isString(on) ? ` on the step of comparison ${on}` : ""}.`;
-      promoted = `${lead} Prior home files are from the old reference.`;
+      promoted = `The reference harness was promoted${isString(on) ? ` on the step of comparison ${on}` : ""}. Prior home files are from the old reference.`;
     }
     const refusedRows =
       cut !== undefined

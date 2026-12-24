@@ -2512,6 +2512,7 @@ describe("audit deliverable staging, engine mounts, and exact-byte replicate reu
         kind: "fail",
         blocking: [...blocking],
       });
+      append(log, "solve.finished", { solve, ending: { outcome: "fail", kind: "rejected" } });
     };
     const found = (solve: string, data: JsonObject) =>
       append(log, FINDING, { solve, task: task.taskId, ...data });
@@ -2561,10 +2562,10 @@ describe("audit deliverable staging, engine mounts, and exact-byte replicate reu
     });
     recordSolve("s-after-exhausted", "g-exh", ["span"], cidExhausted);
 
-    let llmCalls = 0;
+    const told: (string | undefined)[] = [];
     const reader = fauxReader(
-      Array.from({ length: 16 }, () => () => {
-        llmCalls += 1;
+      Array.from({ length: 16 }, () => (context) => {
+        told.push(/Other tries [^"\\]+/u.exec(JSON.stringify(context))?.[0]);
         return ruling(UNSETTLED);
       }),
     );
@@ -2591,7 +2592,7 @@ describe("audit deliverable staging, engine mounts, and exact-byte replicate reu
       probes: [],
       reason: containing("from earlier solve s-ef-1 in comparison g-1"),
     });
-    expect(llmCalls).toBe(0);
+    expect(told).toEqual([]);
 
     for (const [solve, blk] of [
       ["s-diff-answer", ["span"]],
@@ -2607,7 +2608,15 @@ describe("audit deliverable staging, engine mounts, and exact-byte replicate reu
     ] as const) {
       expect((await run(solve, blk)).ruling).toBe("unclear");
     }
-    expect(llmCalls).toBe(10);
+    expect(told).toHaveLength(10);
+    const counted = (others: number, same: number) =>
+      `Other tries of this task so far: ${String(others)}. Refused by the same check: ${String(same)}.`;
+    expect([told[0], told[3], told[5], told[7]]).toEqual([
+      counted(8, 7),
+      counted(8, 0),
+      counted(0, 0),
+      undefined,
+    ]);
 
     const events = read(log);
     const reusedRow = events.find(({ kind, data }) => kind === FINDING && data.solve === "s-2");

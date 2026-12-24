@@ -14,7 +14,7 @@ Work that does not bear on this comes second.
 
 ## Next, without a new decision
 
-1. **Rule once per task.** Each refused answer is ruled alone, and nobody tells the Auditor that every try failed the same check. The same cause got opposite rulings on 3 tasks since 20 December. Where all solves of a task were refused, the task was at fault in 49 of 52 rulings (reported). One ruling per task and check also lets `exactReplicateRuling` go.
+1. **Rule once per task and check.** The Auditor now rules after the last try of a task and reads how many tries the same check refused. It still rules each answer in a session of its own. Where all solves of a task were refused, the task was at fault in 49 of 52 rulings (reported). One ruling for all of them also lets `exactReplicateRuling` go.
 2. **Let the Examiner write while the Builder works.** They overlapped for 2 to 3 minutes per campaign since `v18`. Writing takes 17 to 126 of 193 minutes per round, and the code for the overlap is there, unused (reported).
 3. **Mark each answer when it is solved**, not after the last solve. About 10 minutes per comparison (reported).
 4. **Reopen a crashed Builder**, under the limit of three that the Examiner has. One crash ends the campaign today. First prove that reopening repeats no tool effect.

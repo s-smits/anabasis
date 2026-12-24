@@ -1023,7 +1023,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
   const transcript = `${[
     row("user", "u0", { message: { role: "user", content: "Open." } }),
     assistant("a1-think", "msg_1", [{ type: "thinking", thinking: "hmm" }]),
-    assistant("a1-tool", "msg_1", [{ type: "tool_use", id: "tu_1", name: "bash" }]),
+    assistant("a1-tool", "msg_1", [{ type: "tool_use", id: "tu_1", name: "mcp__custom-tools__bash" }]),
     row("user", "u1-res", {
       message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: "ok" }] },
     }),

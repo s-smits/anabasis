@@ -14,6 +14,8 @@ import { isSafePathSegment, join } from "../../meta/path.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 
 export const CLAUDE_PROJECT_DIR = "seat";
+export const TOOL_SERVER = "custom-tools";
+export const TOOL_PREFIX = `mcp__${TOOL_SERVER}__`;
 export const CLAUDE_SESSIONS_DIR = "claude-sessions";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
@@ -34,7 +36,7 @@ interface TranscriptTurn {
   readonly endLine: number;
   readonly open: readonly string[];
   readonly calls: readonly string[];
-  readonly searches: readonly string[];
+  readonly native: readonly string[];
   readonly tools: readonly string[];
   readonly thinking: string;
   readonly compactedInside: boolean;
@@ -57,8 +59,6 @@ interface TurnAcc {
   thinking: string;
   compactedInside: boolean;
 }
-
-const TOOL_PREFIX = "mcp__custom-tools__";
 
 function parsedLines(jsonl: string): readonly (readonly [string, JsonObject])[] {
   const lines = jsonl.split("\n").filter((line) => line.trim() !== "");
@@ -161,7 +161,9 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
       endLine: turn.endLine,
       open: [...turn.open.keys()],
       calls: turn.calls,
-      searches: [...turn.open].flatMap(([id, name]) => (name === "WebSearch" ? [id] : [])),
+      native: [...turn.open].flatMap(([id, name]) =>
+        isString(name) && name.startsWith(TOOL_PREFIX) ? [] : [id],
+      ),
       tools: turn.tools,
       thinking: turn.thinking,
       compactedInside: turn.compactedInside,
@@ -222,7 +224,7 @@ export function stageFork(configDir: string, fork: ClaudeFork) {
   };
 }
 
-const hostCalls = (turn: TranscriptTurn) => turn.open.filter((id) => !turn.searches.includes(id));
+const hostCalls = (turn: TranscriptTurn) => turn.open.filter((id) => !turn.native.includes(id));
 
 export function stageResume(
   configDir: string,
@@ -239,12 +241,12 @@ export function stageResume(
       throw new Error("Claude and Pi disagree about the last tool call");
   }
   if (pending.size > 0) throw new Error("Missing results for the last Claude tool calls");
-  if (results.length === 0 && last.searches.length === 0) return stage(configDir, sessionId, lines);
-  const interrupted = last.searches.map((id) => ({
+  if (results.length === 0 && last.native.length === 0) return stage(configDir, sessionId, lines);
+  const interrupted = last.native.map((id) => ({
     type: "tool_result",
     tool_use_id: id,
     is_error: true,
-    content: "WebSearch was interrupted before its result was saved.",
+    content: "The call was interrupted before its result was saved.",
   }));
   const reply = capturedJsonStringify({
     type: "user",

@@ -56,7 +56,7 @@ const transcript = `${[
   done("a2-text", "msg_2"),
   row("user", "u2-nudge", { message: { role: "user", content: "Old nudge." } }),
   row("attachment", "att-after-nudge"),
-  assistant("a3-open", "msg_3", [{ type: "tool_use", id: "tu_orphan", name: "bash" }]),
+  assistant("a3-open", "msg_3", [{ type: "tool_use", id: "tu_orphan", name: "mcp__custom-tools__bash" }]),
   row("system", "sys-fake-result", {
     message: { role: "system", content: [{ type: "tool_result", tool_use_id: "tu_orphan", content: "no" }] },
   }),
@@ -136,12 +136,15 @@ describe.concurrent("Claude transcript forks and saves", () => {
     expect(readFileSync(join(out, "x-1.jsonl"), "utf8")).toBe(transcript);
   });
 
-  it("resumes mixed tool turns without replaying the host or inventing a search result", () => {
+  it("resumes mixed tool turns without replaying the host or inventing Claude's own result", () => {
     const host = { type: "tool_use", id: "host", name: "mcp__custom-tools__update_taskset" };
     const search = { type: "tool_use", id: "search", name: "WebSearch" };
+    const misnamed = { type: "tool_use", id: "search", name: "update_taskset" };
     for (const calls of [
       [host, search],
       [search, host],
+      [host, misnamed],
+      [misnamed, host],
     ]) {
       for (const finished of [true, false]) {
         const dir = mkdtempSync(join(root, "mixed-"));

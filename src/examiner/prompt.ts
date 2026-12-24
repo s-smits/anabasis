@@ -52,7 +52,7 @@ export function systemPrompt(objective?: Objective, workspace?: boolean): string
 - Revisit the operator's purpose as you add families. Test consequences the frozen rules can distinguish. Ask for reasoning in the work itself when the brief or criterion calls for it.
 - ${ORACLE_GROUNDING} Exercise installed reference engines and check for leaked hints.
 - ${FAIR}`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nThe opening evaluator scores every task of the campaign. Vary the data, the circumstances and the decision through each task's files and \`hidden\`, and ask for work it can score in full. Before admission, try two rivals with \`try_answer\`: the strongest ordinary answer, with clean data and a standard method, should lose on the decision; another sound method should not. Then pass the reference or inline witness to \`update_taskset\`. Retire flawed tasks. After a promotion, test decisions the new reference has yet to face.`,
+    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nThe opening evaluator scores every task of the campaign. Vary the data, the circumstances and the decision through each task's files and \`hidden\`, and ask for work it can score in full. Test suspected shortcuts with \`try_answer\` before admission, then pass the reference or inline witness to \`update_taskset\`. Retire flawed tasks. After a promotion, test decisions the new reference has yet to face.`,
   ].join("\n\n");
 }
 

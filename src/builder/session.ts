@@ -1,6 +1,6 @@
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "../sandbox/isolation.ts";
 import { conditionsOf, ended as endedSolves, type Limits, solvesIn } from "../kernel/solves.ts";
-import { claimRoot, endHolders, keepMemory, sessionDirs, type SolveDirs } from "../sandbox/policy.ts";
+import { claimRoot, endHolders, sessionDirs, type SolveDirs } from "../sandbox/policy.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
@@ -104,7 +104,6 @@ export interface BuildRequest {
   readonly parent: string;
   readonly reference: string;
   readonly states: string;
-  readonly memory: string;
   readonly tasks: readonly PracticeTask[];
   readonly contract: Contract;
   readonly resources: readonly PublicResource[];
@@ -631,7 +630,6 @@ async function finishSession(
     });
   }
   if (INTERRUPTED.has(ended)) await keepPractised(log, request.id, request.states);
-  keepMemory(bench.home, request.memory, request.id);
   append(log, BUILD_FINISHED, {
     session: request.id,
     ended,

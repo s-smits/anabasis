@@ -222,7 +222,6 @@ async function setup(
     parent,
     reference: parent,
     states: join(scratch, "states"),
-    memory: join(scratch, "memory"),
     tasks: TASKS,
     contract,
     resources: [publicResource("span table", { maxSpan: 12 })],
@@ -620,9 +619,6 @@ describe.concurrent("a Builder session", () => {
     }
     expect(s.sent[0]).toContain(`\\n- s-1, t-1, harness ${s.digest.slice(0, 8)}: fail (rejected).`);
     expect(s.sent[0]).toContain(String.raw`{"role":"user","content":"Public rules of the domain:`);
-    expect(s.sent[0]).not.toContain("Historical notes");
-    expect(existsSync(join(s.home, "MEMORY.md"))).toBe(false);
-    expect(s.sent[0]).not.toContain("MEMORY.md");
     expect(s.sent[0]).not.toContain("Comparisons so far");
     expect(readFileSync(join(s.home, "shared", "practice", "t-1.json"), "utf8")).toContain('"base": 7');
     expect(readFileSync(join(s.home, "shared", "resources.json"), "utf8")).toContain('"maxSpan": 12');
@@ -672,11 +668,8 @@ describe.concurrent("a Builder session", () => {
     ).toEqual({ solves: ["s-3"], passed: 0 });
   });
 
-  it("previews comparison tallies without importing old notes or starting a second Builder", async () => {
+  it("previews comparison tallies without starting a second Builder", async () => {
     const s = await setup([finish]);
-    const kept = join(s.request.memory, "b-0");
-    mkdirSync(kept, { recursive: true });
-    writeFileSync(join(kept, "MEMORY.md"), "The base is always odd.");
     append(s.request.log, "build.started", { session: "b-0", parent: s.digest, tasks: [] });
     append(s.request.log, "build.finished", {
       session: "b-0",
@@ -696,7 +689,6 @@ describe.concurrent("a Builder session", () => {
     const { opening } = await building(s.request);
     expect(opening).toContain("Build a harness for a printing shop.");
     expect(opening).toContain("Working revision unknown");
-    expect(opening).not.toContain("The base is always odd.");
     expect(opening).toContain(
       `Candidate ffffffff against reference ${s.digest.slice(0, 8)} over 7 tasks: 1 won, 0 lost, 6 tied`,
     );
@@ -708,7 +700,7 @@ describe.concurrent("a Builder session", () => {
   it("writes opening.md without notes written later in the session", async () => {
     const note = "A table of factors did not help.";
     const s = await setup([
-      call(WRITE_FILE, { path: "MEMORY.md", content: `# Builder memory\n\n${note}\n` }),
+      call(WRITE_FILE, { path: "notes.md", content: `${note}\n` }),
       call(READ_FILE, { path: "opening.md" }),
       finish,
     ]);
@@ -718,7 +710,6 @@ describe.concurrent("a Builder session", () => {
     expect(opening).toContain(JSON.stringify(s.request.contract.answerFormat));
     expect(opening).toContain("public/resources/");
     expect(opening).not.toContain(note);
-    expect(readFileSync(join(s.request.memory, "b-1", "MEMORY.md"), "utf8")).toContain(note);
   });
 
   it("shows objective measures, author best and current reference practice records in openings and after a promotion", async () => {

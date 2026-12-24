@@ -362,7 +362,6 @@ export async function openCampaign(args: CampaignArgs) {
     trees,
     log,
     states: join(dir, "states"),
-    memory: join(dir, "memory"),
     checks,
     brief,
     tasks,

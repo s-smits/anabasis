@@ -164,93 +164,38 @@ describe("an operator's word", () => {
     expect(reachedPausesSince(halted, 0)[0]?.event.data.after).toBe("reported");
   });
 
-  it("triggers ablationPause at 2 net promotions or 4 settled comparisons, and yields once on resume", () => {
+  it("triggers ablationPause at 2 settled candidate comparisons, and yields once on resume", () => {
     const minutes = 30 * 60;
-    const comp = (n: number, reading: string, old = "s", fresh = `h${String(n)}`, scored?: JsonObject) => [
+    const comp = (n: number, reading: string, old = "s", fresh = `h${String(n)}`) => [
       event("comparison.started", { session: `g-${String(n)}`, starter: "s" }, n * 1000),
-      event(
-        "comparison.reported",
-        {
-          session: `g-${String(n)}`,
-          old,
-          fresh,
-          reading,
-          ...(scored === undefined ? {} : { level: 0.05, scored }),
-        },
-        n * 1000 + 500,
-      ),
+      event("comparison.reported", { session: `g-${String(n)}`, old, fresh, reading }, n * 1000 + 500),
     ];
-    const confirmed = { differences: [-1, -1, -1, -1, -1] };
 
-    const threeNoStep = [
-      event("campaign.opened", {}),
-      ...comp(1, "no-step"),
-      ...comp(2, "no-step"),
-      ...comp(3, "no-step"),
-    ];
-    expect(ablationPause(threeNoStep)).toBeNull();
+    const oneNoStep = [event("campaign.opened", {}), ...comp(1, "no-step")];
+    expect(ablationPause(oneNoStep)).toBeNull();
 
-    const fourNoStep = [...threeNoStep, ...comp(4, "no-step")];
-    expect(ablationPause(fourNoStep)).toBe("--ablation (4 comparisons, 0 promotions)");
+    const twoNoStep = [...oneNoStep, ...comp(2, "no-step")];
+    expect(ablationPause(twoNoStep)).toBe("--ablation (2 comparisons)");
 
-    const fourUnpromoted = [...threeNoStep, ...comp(4, "step")];
-    expect(ablationPause(fourUnpromoted)).toBeNull();
+    const unpromoted = [...oneNoStep, ...comp(2, "step")];
+    expect(ablationPause(unpromoted)).toBeNull();
+    expect(ablationPause([...unpromoted, event("harness.promoted", { harness: "h2" }, 2600)])).toBe(
+      "--ablation (2 comparisons)",
+    );
 
-    const twoPromos = [
+    const starterAgain = [
       event("campaign.opened", {}),
       ...comp(1, "step", "s", "h1"),
       event("harness.promoted", { harness: "h1" }, 1600),
-      ...comp(2, "step", "h1", "h2"),
+      ...comp(2, "no-step", "h1", "s"),
     ];
-    expect(ablationPause(twoPromos)).toBeNull();
-    expect(ablationPause([...twoPromos, event("harness.promoted", { harness: "h2" }, 2600)])).toBe(
-      "--ablation (2 promotions in 2 comparisons)",
+    expect(ablationPause(starterAgain)).toBeNull();
+    expect(ablationPause([...starterAgain, ...comp(3, "no-step", "h1", "h3")])).toBe(
+      "--ablation (3 comparisons)",
     );
 
-    const oneNetAfterRevert = [
-      event("campaign.opened", {}),
-      ...comp(1, "step", "s", "h1"),
-      event("harness.promoted", { harness: "h1" }, 1600),
-      ...comp(2, "no-step", "h1", "s", confirmed),
-      ...comp(3, "step", "h1", "h2"),
-      event("harness.promoted", { harness: "h2" }, 3600),
-      event("harness.reverted", { harness: "h1", from: "h2" }, 3900),
-    ];
-    expect(ablationPause(oneNetAfterRevert)).toBeNull();
-    const afterRevertWith3Candidates = [...oneNetAfterRevert, ...comp(4, "no-step", "h1", "h3")];
-    expect(ablationPause(afterRevertWith3Candidates)).toBeNull();
-    expect(ablationPause([...afterRevertWith3Candidates, ...comp(5, "no-step", "h1", "h4")])).toBe(
-      "--ablation (5 comparisons, 1 promotion)",
-    );
-
-    const onePromoPlusTwoMisses = [
-      event("campaign.opened", {}),
-      ...comp(1, "no-step", "s", "h1"),
-      ...comp(2, "no-step", "s", "h2"),
-      ...comp(3, "step", "s", "h3"),
-      event("harness.promoted", { harness: "h3" }, 3600),
-      ...comp(4, "no-step", "h3", "s", confirmed),
-    ];
-    expect(ablationPause(onePromoPlusTwoMisses)).toBeNull();
-    expect(ablationPause([...onePromoPlusTwoMisses, ...comp(5, "no-step", "h3", "h4")])).toBe(
-      "--ablation (5 comparisons, 1 promotion)",
-    );
-
-    const resetToStarter = [
-      event("campaign.opened", { starter: "s" }),
-      ...comp(1, "step", "s", "h1"),
-      event("harness.promoted", { harness: "h1", from: "s" }, 1600),
-      ...comp(2, "no-step", "h1", "s", confirmed),
-      ...comp(3, "step", "h1", "s"),
-      event("harness.promoted", { harness: "s", from: "h1" }, 3600),
-    ];
-    expect(ablationPause(resetToStarter)).toBeNull();
-
-    const pausedWord = word(
-      { word: PAUSE, why: "--ablation (4 comparisons, 0 promotions)", after: ABLATION_AFTER },
-      5000,
-    );
-    const afterAblation = [...fourNoStep, pausedWord];
+    const pausedWord = word({ word: PAUSE, why: "--ablation (2 comparisons)", after: ABLATION_AFTER }, 5000);
+    const afterAblation = [...twoNoStep, pausedWord];
     expect(boundedPause(afterAblation, 0)).toBe(true);
     expect(boundedPause([...afterAblation, word({ word: "stop" }, 5100)], 0)).toBe(false);
     expect(reachedPausesSince(afterAblation, 0)[0]?.event.data.after).toBe(ABLATION_AFTER);
@@ -258,10 +203,8 @@ describe("an operator's word", () => {
     expect(ablationPause(afterAblation)).toBeNull();
     expect(ablationPause([...afterAblation, word({ word: "stop" }, 5100)])).toBeNull();
     expect(isAblationPaused([])).toBe(false);
-    expect(isAblationPaused(fourNoStep)).toBe(false);
-    expect(isAblationPaused([...fourNoStep, word({ word: "stop", after: ABLATION_AFTER }, 5000)])).toBe(
-      false,
-    );
+    expect(isAblationPaused(twoNoStep)).toBe(false);
+    expect(isAblationPaused([...twoNoStep, word({ word: "stop", after: ABLATION_AFTER }, 5000)])).toBe(false);
     expect(isAblationPaused(afterAblation)).toBe(true);
     expect(isAblationPaused([...afterAblation, event("comparison.started", { session: "g-5" }, 5100)])).toBe(
       false,
@@ -276,9 +219,7 @@ describe("an operator's word", () => {
       word({ word: PAUSE, why: "runs pause --after reported", after: "reported", base: 0 }, 100),
       ...comp(1, "no-step"),
       ...comp(2, "no-step"),
-      ...comp(3, "no-step"),
-      ...comp(4, "no-step"),
     ];
-    expect(ablationPause(manualEarlier)).toBe("--ablation (4 comparisons, 0 promotions)");
+    expect(ablationPause(manualEarlier)).toBe("--ablation (2 comparisons)");
   });
 });

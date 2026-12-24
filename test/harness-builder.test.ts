@@ -1015,7 +1015,7 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
     const pastAblation = async (name: string) => {
       const flags = [...seeded(name, SMALL), "--practice", "2", "--target", "5", "--level", "0.125"];
       await harnessBuilder([...flags, "--moves", "2"], { seated });
-      for (const n of [1, 2, 3, 4]) {
+      for (const n of [1, 2]) {
         const terms = { session: `g-${String(n)}`, old: "starter", fresh: `h-${String(n)}` };
         append(join(REPO, ".ana", "d2", name, LOG_FILE), "comparison.started", {
           ...terms,
@@ -1036,7 +1036,7 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
     const paused = await harnessBuilder([...doneFlags, "--ablation", "--moves", "5"], { seated });
     expect(paused.move).not.toBe("end");
     expect(of(doneName, "campaign.word")).toMatchObject([
-      { word: "pause", after: "ablation", why: "--ablation (4 comparisons, 0 promotions)" },
+      { word: "pause", after: "ablation", why: "--ablation (2 comparisons)" },
     ]);
     expect(of(doneName, "campaign.ended")).toEqual([]);
     expect(of(doneName, "build.started")).toEqual([]);
@@ -1055,27 +1055,21 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
     const openLog = join(REPO, ".ana", "d2", openName, LOG_FILE);
     const g1Start = of(openName, "comparison.started")[0] ?? {};
     const starterDigest = g1Start.starter ?? "starter";
-    for (const n of [2, 3, 4]) {
-      append(openLog, "comparison.started", {
-        ...g1Start,
-        session: `g-${String(n)}`,
-        fresh: `h-${String(n)}`,
-      });
-      append(openLog, "comparison.reported", {
-        session: `g-${String(n)}`,
-        old: starterDigest,
-        fresh: `h-${String(n)}`,
-        reading: "no-step",
-      });
-    }
-    append(openLog, "comparison.started", { ...g1Start, session: "g-5" });
+    append(openLog, "comparison.started", { ...g1Start, session: "g-2", fresh: "h-2" });
+    append(openLog, "comparison.reported", {
+      session: "g-2",
+      old: starterDigest,
+      fresh: "h-2",
+      reading: "no-step",
+    });
+    append(openLog, "comparison.started", { ...g1Start, session: "g-3" });
     const afterOpen = await harnessBuilder([...openFlags, "--ablation", "--moves", "5"], {
       seated: tiedSeated,
     });
     expect(afterOpen.move).not.toBe("end");
-    expect(of(openName, "comparison.reported").map(({ session }) => session)).toContain("g-5");
+    expect(of(openName, "comparison.reported").map(({ session }) => session)).toContain("g-3");
     expect(of(openName, "campaign.word")).toMatchObject([
-      { word: "pause", after: "ablation", why: "--ablation (5 comparisons, 0 promotions)" },
+      { word: "pause", after: "ablation", why: "--ablation (3 comparisons)" },
     ]);
     expect(of(openName, "campaign.ended")).toEqual([]);
     expect(of(openName, "build.started")).toHaveLength(1);

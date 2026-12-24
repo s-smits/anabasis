@@ -209,12 +209,9 @@ describe("deduped examiner-home snapshots", () => {
         row("exam.finished", { session: "x-3", ended: "supplied" }),
       ].join("\n")}\n`,
     );
-    mkdirSync(join(source, "memory", "b-mem"), { recursive: true });
-    writeFileSync(join(source, "memory", "b-mem", "MEMORY.md"), "safe memory\n");
 
     const seeded = join(root, "sim-before-x2");
     expect(seedCampaign(source, seeded, { before: "x-2" }).before).toBe("x-2");
-    expect(readFileSync(join(seeded, "memory", "b-mem", "MEMORY.md"), "utf8")).toBe("safe memory\n");
     expect(readFileSync(join(seeded, "examiner-home", "NOTES.md"), "utf8")).toBe("x-1 notes\n");
     expect(readFileSync(join(seeded, "examiner-home", "gen.py"), "utf8")).toBe("print('x-1')\n");
     expect(readFileSync(join(seeded, "examiner-home", "shared.txt"), "utf8")).toBe(

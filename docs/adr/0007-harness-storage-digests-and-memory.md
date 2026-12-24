@@ -1,4 +1,4 @@
-# ADR 0007: Content-addressed harness storage, tree stamps, and Builder memory
+# ADR 0007: Content-addressed harness storage, tree stamps, and the Builder's conversation
 
 ## Status
 
@@ -25,8 +25,6 @@ Harnesses contain a guide, a tool-selection manifest, and an optional `.toolchai
    - Tool trees larger than `LINKED_TREE_BYTES` (100 MiB) are deduplicated once under `trees/` and symlinked from `.toolchain` on handovers; unlinked trees from `check_harness` calls are cleaned up by `dropUnlinked`.
    - `layPractice` writes released task JSON files into a fresh sibling directory and atomically renames it into `practice/`, removing any prior directory or planted symlink without following it.
 
-4. **Non-blocking Builder finish and saved notes (`src/builder/session.ts`, `src/builder/tools.ts`)**
+4. **Non-blocking Builder finish (`src/builder/session.ts`, `src/builder/tools.ts`)**
    - Ending a Builder session always freezes whatever `harness/` holds (falling back to the last practised snapshot if the final edit does not open) rather than discarding the session. `finishNotice` warns once on broken, unpractised, or uncompared harnesses and lets a second `finish` proceed.
-   - An interrupted durable Builder retains its Pi conversation and working directory. `keepPractised` and `keepCutNotes` preserve the last practised harness and optional `MEMORY.md` for inspection after a non-resumable interruption. Archived notes stay out of the opening.
-   - Notes longer than 10,000 characters retain the beginning and end, with a count of the omitted characters.
-   - `keepMemory` checks `lstatSync(...).isFile()` (never following symlinks) and swallows filesystem failures so note-saving never aborts a round.
+   - An interrupted durable Builder retains its Pi conversation and working directory, which are its memory. `keepPractised` preserves the last practised harness after a non-resumable interruption. The host keeps no separate notes file.

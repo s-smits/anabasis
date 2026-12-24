@@ -21,7 +21,7 @@ A fault is named by its function, its line, its text and its operator, so the na
 1. **The type checker first.** What it refuses can never be merged, so it counts as caught. One pass plants a fault in every file at once. An error that may come from a fault in a file it reads is tried again without that one.
 2. **The tests that enter the function**, the likeliest first: those that caught most there, in little time. Two run alone, the rest in groups of up to six. A slow test file runs only the tests in it that enter the function.
 3. **A failure is checked** on sound code. A test that fails there too is named and left out on that host. A test that hangs twice on a fault and not without it has caught it.
-4. **A test that costs over an hour for each fault it notices**, and never noticed one in this file, is left out where another test enters the function.
+4. **A test that costs over ten minutes for each fault it notices**, and never noticed one in this file, is left out where another test enters the function.
 5. **Three tries without a verdict** end in `waiting`, with the reason.
 
 ## Where faults run

@@ -13,7 +13,6 @@ import { gitText } from "#src/meta/git.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import type { JsonValue } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
-import { HOUR_MS } from "#src/meta/text.ts";
 import { within } from "#tools/runtime/gate.ts";
 import * as ts from "typescript5";
 import { type Fault, faultsOf, scriptKindOf } from "./faults.ts";
@@ -38,6 +37,7 @@ interface Yield {
   readonly catches: number;
 }
 
+const DEAR_MS = 600_000;
 export const LEDGER = ".claude/skills/test-code-alignment/answered-survivors.tsv";
 export const UNMEASURED_MS = 20_000;
 const KINDS = new Set(["equivalent", "presentation", "unit-only"]);
@@ -175,7 +175,7 @@ export function openNotebook(folder: string, msOf: (test: string) => number) {
     // SAFETY: a test that costs over an hour of running for each fault it noticed, and none in this file, only slows the answer where another test enters the function.
     isPasserBy: (file: string, test: string): boolean => {
       const { runs, catches } = yieldOf(test);
-      return yieldOf(file, test).catches === 0 && (runs * msOf(test)) / Math.max(1, catches) > HOUR_MS;
+      return yieldOf(file, test).catches === 0 && (runs * msOf(test)) / Math.max(1, catches) > DEAR_MS;
     },
     likeliest: <T extends { readonly test: string }>(
       { file, fn }: Pick<Fault, "file" | "fn">,

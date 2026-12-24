@@ -17,7 +17,7 @@ The skill is `.claude/skills/test-code-alignment/`. Work on this list belongs th
 | A miss stands only after every test that could reach the file has marks of this very tree | A rerun of 13 reported misses found 8 that an existing test catches. That test had not been tried |
 | One graph of imports, and of programs named in a file, says which test can reach what | Three scans did this, each by its own rules. The graph loses none of the 8,779 pairs they found together, adds about 6,000, and takes under a second. The marks decide what a test really enters |
 | A sweep works on a frozen copy | Edits during a run changed the scripts halfway |
-| A test that costs over an hour for each catch, and never noticed one in this file, is left out where a nearer test enters the function | Ten tests took most of the time on faults nothing catches. The rule reads earlier results, so there is no list to keep |
+| A test that costs over ten minutes for each catch, and never noticed one in this file, is left out where a nearer test enters the function | Ten tests took most of the time on faults nothing catches. Replayed over a sweep with 3,934 catches, this limit skips none of them. The rule reads earlier results, so there is no list to keep |
 | A test that hangs twice on a fault and passes without it has caught it | One loop that blocked the program hung six test files and used to stay without a verdict |
 | Faults in code that ends processes or deletes folders run only shut in | Such a fault once ended every program on four machines |
 | Kinds that say nothing are not planted | A third of the misses in `src/` stood in numbers from 1000 up, which no test should pin |

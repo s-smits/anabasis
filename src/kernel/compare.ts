@@ -515,7 +515,7 @@ export function hasMaterialRegression(pairs: readonly Paired[]): boolean {
     const { validity, objective } = pointsOf(pair);
     const delta = wholePoints(validity);
     if (delta !== 0) valid.push(delta);
-    else code.push(wholePoints(codeAgrees(pair) ? objective : 0));
+    else if (pair.marked === undefined) code.push(wholePoints(codeAgrees(pair) ? objective : 0));
   }
   return regressed(valid) || regressed(code);
 }

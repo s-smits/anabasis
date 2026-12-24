@@ -3,7 +3,7 @@ import { resetOf } from "#src/kernel/solve.ts";
 import { executedTasks } from "#src/campaign/comparison.ts";
 import { comparisonsOf, short } from "#src/campaign/admission.ts";
 import { campaignOf, type CampaignStep, nextBound, openSteps } from "#src/campaign/summary.ts";
-import { differenceOf, isSignificant, scoresIn, testOf } from "#src/kernel/compare.ts";
+import { differenceOf, isStepResult, scoresIn, testOf } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { billedAll, costLine, spendOf } from "#src/kernel/meter.ts";
 import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
@@ -360,7 +360,7 @@ function comparisonTriggers(log: Index): Trigger[] {
         "REFERENCE AGAINST ITSELF",
         noise === null
           ? ""
-          : `${session}: ${String(noise.wins)} won, ${String(noise.losses)} lost and ${String(noise.ties)} tied between two samples of the reference harness${omittedAa ? " (judging omitted)" : isSignificant(scoresIn(last.noise), count(last.level), test) ? ", which reads a step where none can be" : ""}`,
+          : `${session}: ${String(noise.wins)} won, ${String(noise.losses)} lost and ${String(noise.ties)} tied between two samples of the reference harness${omittedAa ? " (judging omitted)" : isStepResult(scoresIn(last.noise), count(last.level), test, asRecord(last.noise)?.vetoed === true) ? ", which reads a step where none can be" : ""}`,
       ],
     ]);
   });
@@ -475,8 +475,12 @@ function reviewTriggers(log: Index): Trigger[] {
               test,
             );
       };
+      const readAs = (v: JsonValue | undefined) => {
+        const told = tallyOf(v, test);
+        return told !== null && asRecord(v)?.vetoed === true ? { ...told, p: 1 } : told;
+      };
       const sides = [
-        [tallyOf(own.counted, test), tallyOf(own.scored, test), ""],
+        [readAs(own.counted), readAs(own.scored), ""],
         ...(own.fresh === own.starter
           ? [[flipped(own.counted), flipped(own.scored), " for the reference"] as const]
           : []),

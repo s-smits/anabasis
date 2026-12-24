@@ -2035,6 +2035,51 @@ describe("a judged comparison", () => {
     expect(settled.settled).not.toBe("unsettled");
   });
 
+  it("promotes nine small leads over four large losses, unless they cost finished work", async () => {
+    const run = async (id: string, late: (at: number, side: string) => boolean) => {
+      const s = await setup([], (version, side) => (late(twenty.indexOf(version), side) ? LATE : PASS));
+      admitTasks(s.log, twenty);
+      const fresh = s.paired(id).fresh.digest;
+      const report = await checkpoint(
+        s.paired(id, {
+          tasks: twenty,
+          level: 0.15,
+          judge: {
+            ...judging(s.log, fresh),
+            mark: async (version, { comparison, solve }) => {
+              const at = twenty.indexOf(version);
+              const mine = ranUnder(read(s.log)).find((one) => one.id === solve)?.under.harness === fresh;
+              const share = mine && at < 13 ? (at < 9 ? 0.6 : 0.1) : 0.5;
+              append(s.log, "referee.marks", {
+                comparison,
+                task: version,
+                solve,
+                reader: "j",
+                share,
+                marks: [],
+              });
+            },
+          },
+        }),
+      );
+      return { log: s.log, report };
+    };
+    const lead = { wins: 9, losses: 4, ties: 7, test: "sign" };
+    const led = await run("g-led", () => false);
+    expect(led.report).toMatchObject({ reading: "step", scored: lead });
+    expect(led.report.scored?.p).toBeCloseTo(0.1334, 4);
+    const finished = await run("g-finished", (at, side) => at < 9 && side === "old");
+    expect(finished.report).toMatchObject({ reading: "step", scored: lead });
+    const costly = await run("g-costly", (at, side) => at >= 9 && at < 13 && side === "fresh");
+    expect(costly.report).toMatchObject({ reading: NO_STEP, scored: { ...lead, vetoed: true } });
+    const older = read(led.log).map((one) => {
+      const { test: _sign, ...terms } = one.data;
+      return one.kind === "comparison.started" ? { ...one, data: terms } : one;
+    });
+    const began = fixedIn(older, "g-led");
+    expect(began === null ? null : compareLog(older, began, NO_LABELS).scored.test).toBeUndefined();
+  });
+
   it("counts the tasks with room apart from the ones that kept a pair", async () => {
     const ten = Array.from({ length: 10 }, (_, i) => `u-${String(i)}`);
     const uncoupled = await setup([], (version, side) =>

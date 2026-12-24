@@ -17,7 +17,8 @@ import {
 } from "#src/agent/backends/claude-transcript.ts";
 import { type BackendOptions, backends, compactionMode } from "#src/agent/backends/models.ts";
 import { type AuditorConfig, auditRejection } from "#src/audit/auditor.ts";
-import { judgePair, type PairRequest } from "#src/audit/judge.ts";
+import { reviewBatch } from "#src/audit/batch.ts";
+import { markAnswer, type MarkRequest } from "#src/audit/judge.ts";
 import { practised, type Practised } from "#src/builder/session.ts";
 import { resolveSolverTools, writeProgramsControl } from "#src/builder/store.ts";
 import { comparisonToolsPinner } from "#src/campaign/comparison.ts";
@@ -390,9 +391,24 @@ export async function openCampaign(args: CampaignArgs) {
               sandbox: sandbox(task.checks),
             },
           ),
+        reviewTasks: (versions: readonly string[], mayReturn: boolean, kill: AbortSignal) =>
+          reviewBatch(
+            { ...reader, kill },
+            {
+              log,
+              contract,
+              checks,
+              verify,
+              pack,
+              prompt: openingOf(events)?.prompt ?? "",
+              sandbox: sandbox(checks),
+            },
+            versions,
+            mayReturn,
+          ),
         reviewer: priceKey(reader.model),
-        pair: (task: TaskPackage, asked: PairRequest, kill: AbortSignal) =>
-          judgePair(
+        mark: (task: TaskPackage, asked: MarkRequest, kill: AbortSignal) =>
+          markAnswer(
             { ...reader, kill },
             { log: written, task, contract, sandbox: sandbox(task.checks), ...asked },
           ),

@@ -32,6 +32,7 @@ import {
   unitScore,
 } from "../meta/json-shape.ts";
 import { dirname, isSafePathSegment, join, resolve } from "../meta/path.ts";
+import { withoutPoints } from "./points.ts";
 import { capturedExecPath, capturedSpawn, errorMessage } from "../meta/process.ts";
 import { terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
 import {
@@ -260,11 +261,6 @@ export function applicableTruthChecks(brief: Brief, task: { family: string }): B
   );
 }
 
-const withoutUnasked = (hidden: JsonValue): JsonValue => {
-  const row = asRecord(hidden);
-  return row === null ? hidden : Object.fromEntries(Object.entries(row).filter(([key]) => key !== "unasked"));
-};
-
 const matchesFilePaths = (paths: readonly string[], path: string): boolean =>
   paths.some((p) => p === "$" || p === path);
 
@@ -442,7 +438,7 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
       request: {
         publicTask: task,
         artifact: answer,
-        hidden: withoutUnasked(task.hidden),
+        hidden: withoutPoints(task.hidden),
         ...keyIfDefined("files", files),
       },
       signal,

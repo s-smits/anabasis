@@ -32,7 +32,6 @@ interface SessionBase {
   readonly opened?: () => void;
   readonly turning?: () => void;
   readonly practiceAdvice?: () => string;
-  readonly messaging?: AgentTool;
   readonly rest?: ((examined: Examined) => Promise<Ask | null>) | undefined;
   readonly resumeWith?: string | undefined;
 }
@@ -42,7 +41,7 @@ export type Ask = Extract<ExamRequest, { readonly mode: "write" }>;
 export function withAdvice(prompt: string, request: SessionBase): string {
   const advice = request.practiceAdvice?.();
   return hasText(advice)
-    ? `The Practice Auditor, who has read the released tasks and the Solver’s work on them, says:\n${advice}\n\n${prompt}`
+    ? `The Auditor, who attacks this exam and reads the Solver’s work on it, says:\n${advice}\n\n${prompt}`
     : prompt;
 }
 
@@ -317,9 +316,8 @@ async function examining(
     let lastCall: string | undefined;
     const used = (call: string) => (call === lastCall ? progressLine(mode, asks, turns.length) : "");
     const shell = await examinerShell(runtime?.shell, mode.enters);
-    const messages = mode.kind === "exam" && request.messaging !== undefined ? [request.messaging] : [];
     const tools = [
-      ...[...mode.tools, ...shell, ...searchTools, ...messages].map((each) =>
+      ...[...mode.tools, ...shell, ...searchTools].map((each) =>
         guardAsk(endingWith(each, used), cycle.refusal),
       ),
       guardAsk(finishTool(mode, finish, cycle.queue), cycle.refusal),

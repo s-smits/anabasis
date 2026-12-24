@@ -1,0 +1,159 @@
+import { afterAll, describe, expect, it } from "bun:test";
+import { getCurrentTools, type TranscriptContext } from "@earendil-works/pi-ai";
+import { reviewBatch, toReview } from "../src/audit/batch.ts";
+import { practiceAdvice } from "../src/audit/draft-audit.ts";
+import type { Contract } from "../src/kernel/contract.ts";
+import { append, read } from "../src/kernel/log.ts";
+import { proposalsOf } from "../src/kernel/solves.ts";
+import { taskSets, taskVersion } from "../src/kernel/task.ts";
+import type { Task, Verifier } from "../src/kernel/verify.ts";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { asRecord, type JsonObject, textOf } from "../src/meta/json-shape.ts";
+import { tmpdir } from "../src/meta/os.ts";
+import { join } from "../src/meta/path.ts";
+import { scriptedModel } from "./helpers/fixture-pack.ts";
+
+const root = mkdtempSync(join(tmpdir(), "ana-batch-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+const checks = join(root, "checks");
+mkdirSync(checks);
+writeFileSync(
+  join(checks, "brief.json"),
+  JSON.stringify({
+    correctnessContract: "check-program/v1",
+    truthChecks: [
+      {
+        id: "span",
+        citedDecisionIds: ["R1"],
+        execution: {
+          families: "all",
+          artifactPaths: [],
+          publicInputPaths: [],
+          hidden: "none",
+          evidence: { kind: "authored" },
+        },
+      },
+    ],
+  }),
+);
+writeFileSync(join(checks, "evaluator.ts"), "export const checks = {};\n");
+
+const CONTRACT: Contract = {
+  answerFormat: {},
+  conventions: "",
+  rules: [{ id: "R1", statement: "Name the span." }],
+  scope: "Spans.",
+  objective: {
+    quantity: "quality",
+    direction: "higher",
+    scale: "unit",
+    items: [{ id: "use", kind: "judge", criterion: "The recipient can act on the span at once." }],
+  },
+};
+const pointsOf = (count: number) =>
+  Array.from({ length: count }, (_, at) => ({
+    point: `Point ${String(at + 1)}`,
+    shown: "The memo says so.",
+    source: "input",
+    weight: 1,
+  }));
+const HIDDEN = { span: 12, points: pointsOf(6) };
+const taskOf = (taskId: string, hidden: JsonObject = HIDDEN): Task => ({
+  taskId,
+  family: `family-${taskId}`,
+  publicInput: { load: taskId },
+  hidden,
+});
+const pack = (task: Task) => ({ ...task, ruleIds: ["R1"], checks });
+const verify: Verifier = async (task, answer) =>
+  asRecord(answer)?.span === asRecord(task.hidden)?.span
+    ? { kind: "pass" }
+    : { kind: "fail", blocking: ["span"] };
+
+type Step = readonly [string, JsonObject];
+async function review(ids: readonly string[], steps: readonly Step[], mayReturn = true) {
+  const log = join(mkdtempSync(join(root, "log-")), "log.jsonl");
+  const versions = ids.map((id) => {
+    const version = taskVersion(pack(taskOf(id)));
+    append(log, "task.proposed", { version, taskId: id, session: "x-1", task: { ...taskOf(id) } });
+    if (id !== "bare")
+      append(log, "task.feasible", { version, session: "x-1", answer: { span: 12 }, objective: 1 });
+    append(log, "task.gate", { version, gate: 1, outcome: "passed" });
+    return version;
+  });
+  const before = read(log).length;
+  const said: string[] = [];
+  const tools = new Set<string>();
+  const reader = scriptedModel(
+    steps.map((step) => ({
+      wait: async (context: TranscriptContext) => {
+        for (const { name } of getCurrentTools(context.messages) ?? []) tools.add(name);
+        said.push(JSON.stringify(context.messages.at(-1)?.content));
+        return step;
+      },
+    })),
+    8,
+  );
+  await reviewBatch(
+    { ...reader, effort: "medium" },
+    { log, contract: CONTRACT, checks, verify, pack, prompt: "Build a harness." },
+    versions,
+    mayReturn,
+  );
+  const events = read(log);
+  return { log, versions, before, said, tools, events, batch: events.at(-1)?.data ?? {} };
+}
+const edited = (id: string, hidden: JsonObject): Step => [
+  "write",
+  { path: `case/${id}/task.json`, content: JSON.stringify({ ...taskOf(id, hidden) }) },
+];
+const FINISH: Step = ["finish_review", { report: "Two of three tasks hold." }];
+
+describe("the Auditor's review of new tasks", () => {
+  it("keeps a repair that passes the gate and the author's answer, and returns what no repair saves", async () => {
+    const better = { span: 12, points: pointsOf(7) };
+    const repair: Step = ["repair_task", { task: "t-1", why: "Added the missing consequence." }];
+    const { log, versions, said, events, batch } = await review(
+      ["t-1", "t-2", "t-3", "bare"],
+      [
+        repair,
+        edited("t-1", { span: 12, points: pointsOf(5) }),
+        repair,
+        edited("t-1", { span: 13, points: pointsOf(6) }),
+        repair,
+        edited("t-1", better),
+        repair,
+        ["set_aside", { task: "t-2", why: "The files give the decision away." }],
+        ["repair_task", { task: "t-9", why: "Unknown." }],
+        FINISH,
+      ],
+    );
+    expect(said[1]).toContain("has not changed");
+    expect(said[3]).toContain("holds 5 points");
+    expect(said[5]).toContain("no longer passes");
+    expect(said[7]).toContain("7 points");
+    expect(said[9]).toContain("unknown task t-9; choose one of t-1, t-2, t-3");
+    const repaired = taskVersion(pack(taskOf("t-1", better)));
+    const [old = "", returned = "", stands = "", bare = ""] = versions;
+    const sets = taskSets(events);
+    expect(new Set(sets.held)).toEqual(new Set([repaired, stands, bare]));
+    expect(proposalsOf(events).at(-1)).toMatchObject({ version: repaired, taskId: "t-1", session: "x-1" });
+    expect(
+      events.flatMap(({ kind, data }) =>
+        kind === "task.state" && data.state === "refused" ? [textOf(data.version)] : [],
+      ),
+    ).toEqual([old, returned]);
+    expect(batch).toMatchObject({ repaired: 1, returned: 1, probes: 0, to: "examiner" });
+    expect(batch.reviewed).toEqual([repaired, stands, bare]);
+    expect(toReview(log)).toEqual([]);
+    expect(practiceAdvice(events, "examiner")).toContain("Returned t-2 (family-t-2): The files give");
+    expect(practiceAdvice(events, "builder")).toBe("");
+  });
+
+  it("offers no return once the Examiner has replaced tasks", async () => {
+    const { tools, events, batch, versions } = await review(["t-1"], [FINISH], false);
+    expect([tools.has("repair_task"), tools.has("set_aside")]).toEqual([true, false]);
+    expect(batch).toMatchObject({ reviewed: versions, repaired: 0, returned: 0 });
+    expect(taskSets(events).held).toEqual(versions);
+  });
+});

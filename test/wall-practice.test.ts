@@ -12,7 +12,7 @@ import { exactPracticeSummary } from "../src/builder/store.ts";
 import { compared, NO_LABELS } from "../src/campaign/comparison.ts";
 import { checkpoint, scoredSet } from "../src/campaign/round.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
-import { judgedPairs, scored } from "../src/kernel/compare.ts";
+import { scored } from "../src/kernel/compare.ts";
 import { type Contract, contractHash, publicContractHash } from "../src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import {
@@ -166,7 +166,7 @@ async function reviewed(
     aborted = false,
     again = false,
     crash = false,
-    after = false,
+    before = false,
     halt = false,
     retry = false,
     limit = false,
@@ -228,7 +228,7 @@ async function reviewed(
       repoRoot: join(import.meta.dir, ".."),
       sharedDir,
       contract: { objective: { quantity: "loss", direction: "lower" } },
-      place: after ? "after" : "before",
+      place: before ? "before" : "after",
       last,
       old: REFERENCE,
       fresh: OTHER,
@@ -278,8 +278,8 @@ describe("the Practice Auditor", () => {
       .slice(1)
       .map(({ reader, to, message, crash, cut }) => JSON.stringify([reader, to, message, crash, cut]));
     expect(notes.toSorted((a, b) => a.localeCompare(b))).toEqual([
-      '["practice-b-1-before-builder","builder","Seen 8.",null,false]',
-      '["practice-b-1-before-examiner","examiner","Seen 4.",null,false]',
+      '["practice-b-1-after-builder","builder","Seen 8.",null,false]',
+      '["practice-b-1-after-examiner","examiner","Seen 4.",null,false]',
     ]);
     const [forExaminer = [], forBuilder = []] = views;
     for (const [opening = "", ...calls] of views) {
@@ -322,7 +322,7 @@ describe("the Practice Auditor", () => {
     expect(forBuilder.join("")).not.toMatch(/key|valid/u);
   });
 
-  it("has only the Builder's critic read a comparison that is over", async () => {
+  it("has both critics read a comparison that is over and only the Builder's the pair about to freeze", async () => {
     solves = 0;
     const [released, call] = [
       event("task.state", { version: "p0", state: "released" }),
@@ -334,22 +334,24 @@ describe("the Practice Auditor", () => {
       event(call, { solve: "s-1", tool: "read" }),
     ];
     const began = performance.now();
-    const { events, views } = await reviewed([...seed, ...used], { after: true });
+    const { events, views } = await reviewed([...seed, ...used], { before: true });
     const took = (performance.now() - began) / 1000;
     expect(views).toHaveLength(1);
     expect(views[0]?.[0]).toMatch(
-      /Comparison b-1 is over.*The Solver’s work:.*s-1 · task .* bash \(error\), read/u,
+      /asks for a comparison.*The Solver’s work:.*s-1 · task .* bash \(error\), read/u,
     );
     const [{ reader, billed, seconds, solves: seen } = {}, ...rest] = notesIn(events);
-    expect([reader, seen, rest]).toEqual(["practice-b-1-after-builder", 1, []]);
+    expect([reader, seen, rest]).toEqual(["practice-b-1-before-builder", 1, []]);
     expect(numberOf(billed)).toBeWithin(1e-6, 0.5);
     expect(numberOf(seconds)).toBeWithin(0, took);
+    const over = await reviewed([...seed, ...used]);
+    expect(over.views.map(([opening]) => opening?.includes("Comparison b-1 is over"))).toEqual([true, true]);
   });
 
   it("delivers a warning sent just before the host died", async () => {
     const sent = (isError: boolean, message: string) =>
       event("referee.call", {
-        reader: "practice-b-1-before-builder",
+        reader: "practice-b-1-after-builder",
         tool: "send_message",
         args: { message },
         isError,
@@ -404,9 +406,9 @@ describe("the Practice Auditor", () => {
       const answers = own.map(({ data }) => numberOf(asRecord(asRecord(data.usage)?.cost)?.total));
       return numberOf(own.at(-1)?.data.billed) - answers.reduce((sum, cost) => sum + cost, 0);
     };
-    expect(ownOf("practice-b-1-before-builder")).toBeCloseTo(0, 9);
-    expect(ownOf("practice-b-2-before-examiner")).toBeCloseTo(0, 9);
-    expect(ownOf("practice-b-2-before-builder")).toBeGreaterThan(0.0001);
+    expect(ownOf("practice-b-1-after-builder")).toBeCloseTo(0, 9);
+    expect(ownOf("practice-b-2-after-examiner")).toBeCloseTo(0, 9);
+    expect(ownOf("practice-b-2-after-builder")).toBeGreaterThan(0.0001);
   });
 
   it("waits out the login's limit within the same review", async () => {
@@ -417,7 +419,7 @@ describe("the Practice Auditor", () => {
     ]);
     const waits = events.filter(({ kind }) => kind === "campaign.waited");
     expect(waits.map(({ data }) => [data.for, data.referee])).toEqual([
-      ["provider", "practice-b-1-before-builder"],
+      ["provider", "practice-b-1-after-builder"],
     ]);
   });
 
@@ -432,7 +434,7 @@ describe("the Practice Auditor", () => {
     const { events } = await reviewed([...seedOf({}), older], { halt: true, again: true });
     const [, ...resumed] = notesIn(events);
     expect(resumed.map(({ crash }) => crash)).toEqual([null, null]);
-    const reader = "practice-b-1-before-builder";
+    const reader = "practice-b-1-after-builder";
     const taken = events.flatMap(({ kind, data }) =>
       kind === "referee.turn" && data.reader === reader ? [data] : [],
     );
@@ -1316,7 +1318,7 @@ describe("what practice tells the Builder", () => {
   );
 });
 
-it("keeps the Builder route and patience fixed across 448 placements of a single Judge win", () => {
+it("keeps the Builder route and patience fixed across 448 placements of a single win by the marks", () => {
   const tasks = Array.from({ length: 8 }, (_, i) => String(i));
   const terms = {
     old: REFERENCE,
@@ -1327,7 +1329,7 @@ it("keeps the Builder route and patience fixed across 448 placements of a single
     level: 0.02,
     tasks,
   };
-  const judge = { code: 0, judge: 1, step: 1 };
+  const judge = { code: 0, judge: 1, marks: true } as const;
   const plan = {
     patience: 2,
     unprepared: false,
@@ -1352,31 +1354,27 @@ it("keeps the Builder route and patience fixed across 448 placements of a single
       event("build.checkpoint", { session: "b-1", harness: OTHER }),
       event("comparison.started", { session, ...terms, judge: { weights: judge } }),
     ];
-    const ballots = tasks.flatMap((task) => {
-      const outcome = full.includes(task) ? "PPPP" : "PPFF";
-      const arm = (harness: string) => {
-        const events = solved(session, task, harness, outcome, []);
+    const answers = tasks.flatMap((task) =>
+      [REFERENCE, OTHER].flatMap((harness) => {
+        const events = solved(session, task, harness, full.includes(task) ? "PPPP" : "PPFF", []);
         history.push(...events);
         return events.flatMap(({ kind, data }) =>
-          kind === "solve.started" && isString(data.solve) ? [data.solve] : [],
+          kind === "verdict" && data.kind === "pass" ? [{ task, harness, solve: data.solve ?? "" }] : [],
         );
-      };
-      const ids = { old: arm(REFERENCE), fresh: arm(OTHER) };
-      const passes = outcome.split("").map((letter) => letter === "P");
-      return judgedPairs(`${session}:${task}`, ids, { old: passes, fresh: passes }).map(([f, o], i) => ({
-        task,
-        solve: ids.fresh[f] ?? "",
-        old: ids.old[o] ?? "",
-        positive: i === 0 || !full.includes(task),
-      }));
-    });
+      }),
+    );
     for (const winner of tasks) {
       const events = [
         ...history,
-        ...ballots.map(({ positive, ...pair }) => {
-          const vote = pair.task === winner && positive ? 1 : 0;
-          return event("referee.pair", { comparison: session, ...pair, judge: vote, holistic: vote });
-        }),
+        ...answers.map(({ task, harness, solve }) =>
+          event("referee.marks", {
+            comparison: session,
+            task,
+            solve,
+            share: task === winner && harness === OTHER ? 1 : 0.5,
+            marks: [],
+          }),
+        ),
       ];
       const result = compared(
         events,
@@ -1384,7 +1382,7 @@ it("keeps the Builder route and patience fixed across 448 placements of a single
         NO_LABELS,
       );
       expect(result.scored).toMatchObject({ wins: 1, losses: 0, ties: 7, p: 0.5 });
-      expect(result.scored.differences[tasks.indexOf(winner)]).toBe(250);
+      expect(result.scored.differences[tasks.indexOf(winner)]).toBe(full.includes(winner) ? 500 : 125);
       events.push(
         event("comparison.reported", {
           session,

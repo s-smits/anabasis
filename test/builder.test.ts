@@ -2004,7 +2004,7 @@ describe.concurrent("a Builder session", () => {
     );
     const calls = s.of(BUILD_CALL);
     const opening = calls.find(({ tool: name }) => name === READ_FILE)?.text;
-    expect(opening).toContain("narrative (judged by a model)");
+    expect(opening).toContain("narrative (a model marks each answer against private points)");
     expect(s.sent.join("\n")).not.toContain(criterion);
     expect(s.sent.join("\n")).toContain("Released practice tasks never count");
   });
@@ -2588,23 +2588,20 @@ describe.concurrent("what crosses to the Builder", () => {
       billed: 0.5,
     });
     append(log, "exam.finished", { session: "x-1", ended: "finished", note: null });
+    const marks = [{ point: 1, place: kept.reason, met: kept.won === "h1" }];
     append(log, "referee.call", {
-      reader: `judge-${kept.check}:clarity:ab`,
-      tool: "record_vote",
+      reader: `judge-${kept.check}`,
+      tool: "record_marks",
       isError: false,
-      args: { better: "A", reason: kept.reason },
+      args: { marks },
     });
-    append(log, "referee.pair", {
+    append(log, "referee.marks", {
       comparison: "g-1",
       task: "x-h1",
-      solve: "g-1-h1-fresh",
-      old: "g-1-h1-old",
+      solve: `g-1-h1-${FRESH.slice(0, 4)}`,
       reader: `judge-${kept.check}`,
-      readers: [`judge-${kept.check}:clarity:ab`],
-      judge: 1,
-      holistic: 1,
-      criteria: { clarity: 1, holistic: 1 },
-      disagreed: [],
+      marks,
+      share: kept.won === "h1" ? 1 : 0,
     });
     append(log, "referee.draft", {
       session: "d-1",

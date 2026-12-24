@@ -12,14 +12,9 @@ practice tasks, their outcomes and traces. The host gives it a coarse band again
 and a paired sign or tally against the reference. Exact scores could allow reconstruction of
 hidden values. Held-out feedback stays aggregate, so the host never names which tasks a candidate won.
 
-The task-writing Examiner can send a free-form hint to the active Builder through `send_message`.
-The host forwards only the explicit hint as a labelled steering input. The Builder has no reply
-tool. Other Examiner messages, tool results and notes stay private. The Examiner sees private
-evidence, so even general advice may influence later evaluations. This exception is deliberate.
-Inspect the recorded hints when interpreting gains.
-
-The host registers the same tool for the Practice Auditor, with one recipient per critic. Its
-`read_trace` opens the listed solves on released tasks and leaves out the outcome of a compared
+The Examiner has no channel to the Builder. Older versions offered one, and the five campaigns read
+for this on 24 December 2026 never used it. The Practice Auditor has `send_message`, with one
+recipient per critic. Its `read_trace` opens the listed solves on released tasks and leaves out the outcome of a compared
 one. The comparison’s tally stays out as well: beside the delivered files it would show what the
 Judge prefers. The Examiner’s critic sees the starter’s solves only, because a warning written with
 the candidate in view could steer the tasks that measure it. It also gets the scorer, and for those

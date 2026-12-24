@@ -1,3 +1,4 @@
+import { BATCH, toReview } from "#src/audit/batch.ts";
 import { auditPractice, practiceAdvice } from "#src/audit/draft-audit.ts";
 import { Type } from "typebox";
 import { formatComparisonHistory } from "#src/builder/prompt.ts";
@@ -18,7 +19,7 @@ import {
   stopRule,
 } from "#src/campaign/admission.ts";
 import { startOf } from "#src/campaign/comparison.ts";
-import { boundedPause, draftOf, type Opening, pendingSignals } from "#src/campaign/opening.ts";
+import { boundedPause, draftOf, flying, type Opening, pendingSignals } from "#src/campaign/opening.ts";
 import { CRASHES_IN_A_ROW, nextAction } from "#src/campaign/scheduler.ts";
 import { campaignOf, isTalliedComparison } from "#src/campaign/summary.ts";
 import { conversing, examine } from "#src/examiner/session.ts";
@@ -45,10 +46,11 @@ import { taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
 import { asString, isString, keyIfDefined } from "#src/meta/json-shape.ts";
 import { errorMessage } from "#src/meta/process.ts";
+import { pooled } from "#src/meta/subprocess.ts";
 import { plural } from "#src/meta/text.ts";
 import { waitOut } from "#src/solver/run.ts";
 import { endingWith, text, tool } from "#src/tools/answer.ts";
-import { builderHints, runExamine, unreleasedHintLeak } from "../eval/examine.ts";
+import { runExamine } from "../eval/examine.ts";
 import { type AskedSetting, PROMOTED, resolveCheckpoint } from "./campaign.ts";
 import {
   awaitsOperator,
@@ -91,7 +93,6 @@ export interface CampaignContext {
   examining?: { session: string; readonly done: Promise<void>; awaited?: boolean } | null;
   releasing?: Promise<void>;
   examiner?: ReturnType<typeof conversing>;
-  queuedHints?: string[];
 }
 
 const COMPARE_SKIP = new Set([...CALL_KINDS].filter((k) => k !== "solve.call"));
@@ -186,12 +187,6 @@ function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: S
   const { promise: onRecord, resolve } = Promise.withResolvers<void>();
   const examiner = c.examiner ?? conversing(c.seats.examine ?? examine);
   c.examiner = examiner;
-  c.queuedHints ??= [];
-  const hints = c.queuedHints;
-  hints.length = 0;
-  const messaging = builderHints(c.campaign, (message) => {
-    hints.push(message);
-  });
   const work = runExamine({
     campaign: c.campaign,
     setting: c.setting,
@@ -208,21 +203,10 @@ function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: S
           turning: () => {
             halted(c, b);
           },
-          messaging,
         },
         wall && { ...wall, sharedDir: b.sharedDir },
       ),
-  })
-    .then(async () => {
-      for (const message of hints.splice(0)) {
-        if (unreleasedHintLeak(c.campaign, message) === null)
-          await b.steer(`Examiner hint (optional):\n${message}`);
-      }
-      return refreshCampaign(c, b);
-    })
-    .finally(() => {
-      hints.length = 0;
-    });
+  }).then(() => refreshCampaign(c, b));
   return { session: id, work, onRecord, held: new Set(taskSets(passTurn.events).held) };
 }
 
@@ -346,13 +330,31 @@ async function freezePair(
   return notice;
 }
 
+async function reviewWritten(c: CampaignContext, b: Bench): Promise<boolean> {
+  const { reviewTasks } = b.request;
+  const open = reviewTasks === undefined || spent(c, b) ? [] : toReview(c.log);
+  if (reviewTasks === undefined || open.length === 0) return false;
+  const events = readCompact(c.log, TRACE_KINDS);
+  const frozen = eventsOf(events, "build.checkpoint").at(-1)?.index ?? -1;
+  const mayReturn = eventsOf(events, "referee.batch").every(({ index }) => index < frozen);
+  const batches = Array.from({ length: Math.ceil(open.length / BATCH.tasks) }, (_, at) =>
+    open.slice(at * BATCH.tasks, (at + 1) * BATCH.tasks),
+  );
+  await pooled(batches, BATCH.atOnce, (batch) => flying(c.log, () => reviewTasks(batch, mayReturn, b.kill)));
+  return true;
+}
+
 async function supplyPair(c: CampaignContext, b: Bench, signal: AbortSignal | undefined) {
   while (live(c, b, signal)) {
     const { turn, decided } = actionTurn(c);
     if (pendingDecision(turn.events) === null || boundedPause(turn.events, c.began)) return;
     if (decided.move !== "examine" && (decided.move !== "compare" || decided.id !== undefined)) return;
     if (c.examining == null) {
-      if (decided.move === "compare" || c.used + 1 >= c.maxMoves) return;
+      if (decided.move === "compare") {
+        if (await reviewWritten(c, b)) continue;
+        return;
+      }
+      if (c.used + 1 >= c.maxMoves) return;
       if ((await startBackgroundExaminer(c, b, signal)) === null) return;
     }
     await examEnded(c, b);

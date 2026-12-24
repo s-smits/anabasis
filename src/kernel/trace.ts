@@ -84,6 +84,7 @@ const OWNER_KINDS: readonly EventKind[] = [
   REFEREE_FINDING,
   "referee.brief",
   "referee.pair",
+  "referee.marks",
 ];
 const SESSION_ID_FIELD = {
   build: "session",
@@ -96,7 +97,15 @@ const ROLE_ENDS: Readonly<Record<TraceRole, readonly EventKind[]>> = {
   build: ["build.finished"],
   exam: ["exam.finished"],
   draft: ["draft.finished"],
-  referee: [REFEREE_FINDING, "referee.draft", "referee.practice", "referee.brief", "referee.pair"],
+  referee: [
+    REFEREE_FINDING,
+    "referee.draft",
+    "referee.practice",
+    "referee.brief",
+    "referee.pair",
+    "referee.marks",
+    "referee.batch",
+  ],
   solve: ["solve.finished"],
 };
 export const sessionIdField = (role: TraceRole): "session" | "solve" | "reader" => SESSION_ID_FIELD[role];
@@ -448,7 +457,7 @@ export function ownersOf(events: readonly LogEvent[]): Map<string, Owner> {
     else if (kind === REFEREE_FINDING && isString(data.reader) && isString(data.solve)) {
       const owner = owners.get(data.solve);
       if (owner !== undefined) owners.set(data.reader, owner);
-    } else if ((kind === "referee.brief" || kind === "referee.pair") && isString(data.comparison)) {
+    } else if (kind.startsWith("referee.") && isString(data.comparison)) {
       for (const one of readerIds(data)) owners.set(one, { by: data.comparison, asked: true });
     }
   }

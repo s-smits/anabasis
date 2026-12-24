@@ -1,17 +1,14 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { CLAUDE_SESSIONS_DIR } from "../src/agent/backends/claude-transcript.ts";
-import type { examine } from "../src/examiner/session.ts";
-import { taskSets } from "../src/kernel/task.ts";
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { inExaminerSandbox } from "../src/examiner/shell.ts";
-import { append, read } from "../src/kernel/log.ts";
+import { append } from "../src/kernel/log.ts";
 import { openCampaign, REPO, settingAsked } from "../tools/campaign/campaign.ts";
 import { examineCommand, runExamine } from "../tools/eval/examine.ts";
 import { SEED_FILE } from "../tools/runs/registry.ts";
-import { invoke } from "./helpers/examiner-seat.ts";
-import { fixtureDraft, fixtureTasks, layOutDraft, layOutPack } from "./helpers/fixture-pack.ts";
+import { fixtureTasks, layOutPack } from "./helpers/fixture-pack.ts";
 import { present } from "./helpers/matchers.ts";
 
 const STEM = `test-examine-command-${String(runtimeProcess.pid)}`;
@@ -68,23 +65,11 @@ describe("the Examiner command", () => {
     ]);
   });
 
-  it("lets the Examiner write to the Builder as in a campaign, under the campaign's leak check", async () => {
+  it("goes on from a turn of an earlier Claude session with the words the operator gives", async () => {
     const name = `sim-${STEM}`;
     const dir = join(REPO, ".ana", "d2", name);
     const log = join(dir, "log.jsonl");
-    const criterion = "Would the reader order the right amount from the base the answer names?";
-    const point = "Nobody has weighed the second delivery against the first one";
-    layOutDraft(dir, {
-      ...fixtureDraft(
-        fixtureTasks(1).map((task) => ({ ...task, hidden: { ...task.hidden, unasked: [point] } })),
-      ),
-      objective: {
-        quantity: "use",
-        direction: "higher",
-        scale: "unit",
-        items: [{ id: "use", kind: "judge", criterion }],
-      },
-    });
+    layOutPack(dir, fixtureTasks(1));
     mkdirSync(join(dir, CLAUDE_SESSIONS_DIR), { recursive: true });
     writeFileSync(
       join(dir, CLAUDE_SESSIONS_DIR, "x-1.jsonl"),
@@ -117,33 +102,14 @@ describe("the Examiner command", () => {
       args: {},
       text: "ok",
     });
-    const seen: Pick<Parameters<typeof examine>[0], "messaging" | "resumeWith">[] = [];
+    const seen: (string | undefined)[] = [];
     const run = (session: string, ...flags: readonly string[]) =>
-      examineCommand([...PACK, "--name", name, "--session", session, ...flags], async (request) => {
-        seen.push(request);
+      examineCommand([...PACK, "--name", name, "--session", session, ...flags], async ({ resumeWith }) => {
+        seen.push(resumeWith);
         return finished();
       });
     await run("x-2");
-    await run("x-sim", "--fork-from", "x-1", "--at-turn", "1", "--nudge", "Write to the Builder.");
-    const [fresh, resumed] = seen;
-    expect(fresh?.messaging).toBeDefined();
-    expect(resumed?.resumeWith).toBe("Write to the Builder.");
-    const send = present(resumed?.messaging, "the resumed seat's message tool");
-    expect(await invoke(send, "m-1", { message: "Check denominators first." })).toBeDefined();
-    const [version, { taskId }] = present([...(await openCampaign({ name })).packages()][0], "a task");
-    append(log, "task.proposed", { version });
-    append(log, "task.gate", { version, gate: 1, outcome: "passed" });
-    expect(taskSets(read(log)).held).toEqual([version]);
-    const words = criterion.split(" ");
-    const quotes = [words.slice(0, 6), words.slice(-6)].map((six) => six.join(" "));
-    for (const message of [
-      `Look at ${taskId} closely.`,
-      `A tip: ${criterion}`,
-      `A tip: ${point}`,
-      ...quotes,
-    ]) {
-      await expect(invoke(send, "m-2", { message })).rejects.toThrow("names private");
-    }
-    expect(await invoke(send, "m-3", { message: words.slice(-5).join(" ") })).toBeDefined();
+    await run("x-sim", "--fork-from", "x-1", "--at-turn", "1", "--nudge", "Go on with the second task.");
+    expect(seen).toEqual([undefined, "Go on with the second task."]);
   });
 });

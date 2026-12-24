@@ -27,7 +27,7 @@ import { errorMessage, runtimeProcess } from "../src/meta/process.ts";
 import { dirname, join, resolve } from "../src/meta/path.ts";
 import { isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { openHarness } from "../src/harness/programs.ts";
-import { JUDGE_PAIR_PRIOR_DOLLARS, refusals, Refused, stopRule } from "../src/campaign/admission.ts";
+import { JUDGING_PRIOR_DOLLARS, refusals, Refused, stopRule } from "../src/campaign/admission.ts";
 import {
   codeOf,
   FOLLOWED,
@@ -245,10 +245,12 @@ describe("a campaign", () => {
     expect(packages.get(extra)).toMatchObject({ taskId: "x-1-001", hidden: { seed: 1 }, ruleIds: ["R1"] });
     expect(versions.every((version) => packages.has(version))).toBe(true);
     expect(packageOf(extra)).toMatchObject({ taskId: "x-1-001" });
-    const { pair, auditor } = campaign.reviewers(campaign.reader(campaign.test.model, "medium"));
+    const { mark, auditor } = campaign.reviewers(campaign.reader(campaign.test.model, "medium"));
     await expect(auditor("s-none", packageOf(extra), new AbortController().signal)).rejects.toThrow("s-none");
-    const unsolved = { comparison: "g-1", first: "s-none", second: "s-none" };
-    await expect(pair(packageOf(extra), unsolved, new AbortController().signal)).rejects.toThrow("s-none");
+    const unsolved = { comparison: "g-1", solve: "s-none" };
+    await expect(mark(packageOf(extra), unsolved, new AbortController().signal)).rejects.toThrow(
+      "x-1-001 cannot be marked",
+    );
     const events = read(campaign.log).length;
     expect(await prepare()).toBe(summary);
     expect(read(campaign.log)).toHaveLength(events);
@@ -281,7 +283,7 @@ describe("a campaign", () => {
           repoRoot: REPO,
           sharedDir: join(dir, "shared"),
           contract: { objective: { quantity: "score", direction: "higher" } },
-          place: "before",
+          place: last === null ? "before" : "after",
           last,
           old: "a",
           fresh: "a",
@@ -773,12 +775,7 @@ describe("a campaign", () => {
 
 describe("the judged comparison's reserve", () => {
   it("adds its judging to the test's price, so a cap the solves alone fit refuses a judged comparison", () => {
-    for (const [solves, pairsPerTask] of [
-      [1, 1],
-      [2, 3],
-      [3, 3],
-      [4, 6],
-    ] as const) {
+    for (const solves of [1, 2, 3, 4]) {
       for (const [held, priced] of [
         [6, 15],
         [12, 15],
@@ -786,7 +783,7 @@ describe("the judged comparison's reserve", () => {
       ] as const) {
         const supply = { held, awaiting: 0, released: 0, faults: 0, frozen: true, billed: 1 };
         const solvesPrice = 2 * priced * solves;
-        const judging = pairsPerTask * JUDGE_PAIR_PRIOR_DOLLARS * priced;
+        const judging = 2 * solves * JUDGING_PRIOR_DOLLARS * priced;
         const short = (judged: boolean, dollars: number) =>
           refusals(
             { ...supply, stop: stopRule([]) },

@@ -20,7 +20,6 @@ import {
   firstBuilds,
   hasMaterialRegression,
   informative,
-  JUDGE_STEP,
   judgedPairs,
   judgeIn,
   type JudgeWeights,
@@ -39,7 +38,7 @@ import {
   type StepTest,
   type Tally,
   testOf,
-  TIE_BREAK_STEP,
+  TIE_TOLERANCE,
   UNMEASURED,
   unsolved,
   validCount,
@@ -243,6 +242,13 @@ function validOf(
       );
     });
   const room = (harness: string) => {
+    if (judge?.marks === true) {
+      const side = harness === fixed.old ? "old" : "fresh";
+      return pairs.filter(
+        ({ objective: total }) =>
+          total?.[side].some((value) => value === null || value < 1 - TIE_TOLERANCE) === true,
+      ).length;
+    }
     const own = Map.groupBy(
       attempts.filter(({ under }) => under.harness === harness),
       ({ under }) => under.task,
@@ -422,11 +428,9 @@ function scoredPairs(all: readonly LogEvent[], fixed: ComparisonSpec, labels: La
 }
 
 export const judgeWeightsFor = (objective: Objective | undefined): JudgeWeights | undefined =>
-  !hasJudge(objective)
-    ? undefined
-    : codeObjective(objective) === undefined
-      ? { code: 0, judge: 1, step: JUDGE_STEP }
-      : { code: 1, judge: 1, step: TIE_BREAK_STEP, tieBreak: true };
+  hasJudge(objective)
+    ? { code: codeObjective(objective) === undefined ? 0 : 1, judge: 1, marks: true }
+    : undefined;
 
 export function executedTasks(start: JsonObject | undefined, report?: JsonObject): string[] {
   const tasks = asStrings(start?.tasks);
@@ -438,19 +442,30 @@ export function executedTasks(start: JsonObject | undefined, report?: JsonObject
 export const screenedReading = (reading: Reading, screened: boolean): Reading =>
   screened && reading === "step" ? "not-scored" : reading;
 
-function missingVotes(comparisonId: string, pair: Paired) {
-  const { task, fresh, old, solves, judged } = pair;
-  if (
-    solves === undefined ||
-    judged === undefined ||
-    !(judged.weights.tieBreak === true ? needsTieBreak(pair) : validTied(pair))
-  )
+interface Unjudged {
+  readonly task: string;
+  readonly solve: string;
+  readonly against?: string;
+}
+
+function unjudged(comparisonId: string, pair: Paired): Unjudged[] {
+  const { task, fresh, old, solves, judged, marked } = pair;
+  if (solves === undefined) return [];
+  if (marked !== undefined)
+    return !validTied(pair)
+      ? []
+      : (["fresh", "old"] as const).flatMap((side) =>
+          solves[side].flatMap((solve, at) =>
+            pair[side][at] === true && marked.shares[side][at] === null ? [{ task, solve }] : [],
+          ),
+        );
+  if (judged === undefined || !(judged.weights.tieBreak === true ? needsTieBreak(pair) : validTied(pair)))
     return [];
   const cast = new Set(judged.votes.map((vote) => `${String(vote.fresh)}:${String(vote.old)}`));
   return judgedPairs(`${comparisonId}:${task}`, solves, { fresh, old }).flatMap(([f, o]) =>
     cast.has(`${String(f)}:${String(o)}`)
       ? []
-      : [{ task, first: solves.fresh[f] ?? "", second: solves.old[o] ?? "" }],
+      : [{ task, solve: solves.fresh[f] ?? "", against: solves.old[o] ?? "" }],
   );
 }
 
@@ -458,10 +473,14 @@ export function judgingLeft(
   all: readonly LogEvent[],
   fixed: ComparisonSpec,
   labels: Labels | "cross-only" = NO_LABELS,
-) {
+): Map<string, Unjudged> {
   const { pairs, halves } = scoredPairs(all, fixed, labels === "cross-only" ? NO_LABELS : labels);
   const crossOnly = labels === "cross-only" || isScreenedReport(all, fixed.id);
-  return (crossOnly ? pairs : [...pairs, ...halves]).flatMap((pair) => missingVotes(fixed.id, pair));
+  return new Map(
+    (crossOnly ? pairs : [...pairs, ...halves])
+      .flatMap((pair) => unjudged(fixed.id, pair))
+      .map((one) => [`${one.solve}:${one.against ?? ""}`, one] as const),
+  );
 }
 
 export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels) {
@@ -496,7 +515,7 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
           judging:
             fixed.judge === undefined
               ? ("none" as const)
-              : halves.some((p) => missingVotes(fixed.id, p).length > 0)
+              : halves.some((p) => unjudged(fixed.id, p).length > 0)
                 ? ("omitted" as const)
                 : ("measured" as const),
         };

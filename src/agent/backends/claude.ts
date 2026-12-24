@@ -85,6 +85,7 @@ const MAX_MCP_TOOL_NAME = 64 - TOOL_PREFIX.length;
 const CLI_TOOLS = ["WebSearch"];
 const INTERRUPT_MS = 1000;
 const USAGE_MS = 5000;
+const LOOK_AGAIN_MS = 50;
 const QUIET_MS = 30 * 60_000;
 const INTERRUPTED = "the Claude Code request was interrupted";
 const UNFINISHED_NATIVE = "no result before the turn ended";
@@ -508,7 +509,7 @@ async function saveTurn({ session, last, turn, signal }: TurnReader): Promise<vo
       if (fault === null) return;
       if (stop.aborted) throw new Error(INTERRUPTED);
       if (performance.now() > deadline) throw new Error(`Claude did not persist the last turn (${fault})`);
-      await Bun.sleep(50);
+      await Bun.sleep(LOOK_AGAIN_MS);
     }
   } catch (error) {
     if (pending.length > 0) throw error;

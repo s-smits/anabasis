@@ -9,44 +9,32 @@ src/campaign/round.ts	delete if	if (fixed === null) throw new Error(`comparison 
 src/campaign/round.ts	> -> >=	index > promotedAt &&	equivalent	A report and a promotion are different events, so they never share a position in the log.
 src/campaign/admission.ts	> -> >=	.flatMap(({ index, event }) => (index > back && event.data.ended !== "stopped" ? [event] : []))	equivalent	A session's end and a turn are different events, so they never share a position in the log.
 src/tools/answer.ts	1 -> 2	DELIVERABLES.bytes + 1,	equivalent	One byte past the limit already shows that a file is too large; reading two changes nothing.
-src/tools/answer.ts	2 -> 3	out = (out + chunk).slice(0, BEFORE_SUBMIT.bytes * 2);	unit-only	It only bounds the memory of a hook that prints without end; far less of it is shown.
-src/kernel/acceptance.ts	4 -> 5	const probed = await pooled(singleFileOmissions(witness, true), 4, async (probe) => ({	unit-only	How many probes run at once changes how long acceptance takes, not what it finds.
 src/builder/session.ts	true -> false	network: true,	equivalent	The preview describes the tools and never runs one, so nothing reads this flag.
 src/kernel/reports.ts	> -> >=	index > after && (isReferenceChange(kind) || (data.old === old && data.fresh === fresh)),	equivalent	after is the index of a build.checkpoint and index that of a promotion, a revert or a report, so they are never equal.
 src/kernel/meter.ts	< -> <=	const before = (at: number) => (at < events.length ? billedAll(events, at - 1) : billedAll(events));	equivalent	At the log's length both branches bill every event.
 src/campaign/opening.ts	> -> >=	({ index: at }) => at > index && !pausePointReached(events, after, base, at - 1),	equivalent	index is that of the operator's word and at that of an event a pause waits for, which is never a word.
 src/kernel/reports.ts	< -> <=	const at = changes.findLast(({ index }) => index < started)?.event.data;	equivalent	started is the index of a solve's start and index that of a build's start or a change of the reference, so they are never equal.
 src/kernel/solves.ts	> -> >=	if (started !== undefined && index > started.started) {	equivalent	A solve's end and its start are different events, so they never share a position in the log.
-src/tools/answer.ts	2 -> 3	const lines = RESULT.lines - 2;	unit-only	A shortened result shows one line less. The tests hold its bound of 2,000 lines.
 src/tools/answer.ts	493 -> 986	writeFileSync(join(bin, "ana-tool"), CLI, { mode: 0o755 });	equivalent	0o1732 also lets the owner read, write and run the file, and only the owner runs it.
-src/builder/store.ts	0 -> 1	let bytes = 0;	unit-only	One byte of 100 MB decides only whether a tree is linked or copied, and the harness opens the same either way.
-src/builder/store.ts	> -> >=	if (bytes > LINKED_TREE_BYTES) return true;	unit-only	One byte of 100 MB decides only whether a tree is linked or copied, and the harness opens the same either way.
 src/builder/tools.ts	> -> >=	const dirOf = (gain: number) => (Math.abs(gain) < TIE_TOLERANCE ? "tied" : gain > 0 ? "ahead" : "behind");	equivalent	A gain of zero lies within the tolerance and has already read as tied.
-src/audit/judge.ts	30 -> 60	limits: { shellDefaultSeconds: 30, shellMaxSeconds: 90 },	unit-only	The usual length of one of the Judge's commands.
-src/audit/judge.ts	90 -> 180	limits: { shellDefaultSeconds: 30, shellMaxSeconds: 90 },	unit-only	The most one of the Judge's commands may take.
 src/audit/judge.ts	< -> <=	const firstIsA = sha256(`${given.comparison}:${given.first}:${given.second}`) < "8";	equivalent	A digest has 64 characters, so it never equals one.
 src/audit/judge.ts	> -> >=	if (used + size > ANSWER_BYTES - 96) {	unit-only	One byte of a listing that leaves 96 for its own closing line.
 src/audit/judge.ts	0 -> 1	imageCount: given.vision ? entries.filter(({ isImage }) => isImage).length + embeddedImages.length : 0,	equivalent	Three turns and one for each answer stay under the fewest turns a judge gets.
 src/agent/backends/claude.ts	false -> true	reading: false,	equivalent	Its one caller sets it before anything reads it.
 src/agent/backends/claude.ts	delete if	if (signal?.aborted === true) interrupt();	unit-only	It covers an abort in the few promise steps between writing a message and listening for the abort; no test can land there on purpose.
-src/agent/backends/claude.ts	50 -> 100	await Bun.sleep(50);	unit-only	The pause between two looks at the transcript.
 src/agent/backends/claude.ts	delete if	if (sessions.get(key) !== session) return;	unit-only	It keeps a late failure of an old query from closing the one that replaced it, within the second the old one takes to end.
 src/agent/backends/antigravity.ts	0 -> 1	idleTimeout: 0,	unit-only	A quiet connection of one second would be closed; only a slow tool shows it.
 src/agent/backends/antigravity.ts	true -> false	await server.stop(true).catch(() => undefined);	unit-only	Whether open connections are cut at once or drained as the seat closes.
 src/agent/backends/antigravity.ts	false -> true	retainedOutput: () => ({ text: streamed, truncated: false }),	unit-only	The bridge keeps all output, and nothing of its own reads the mark.
 src/examiner/record.ts	&& -> ||	const complete = isNumber(judge) && isNumber(holistic);	equivalent	The Judge writes both scores or neither: 2,624 of 2,624 recorded pairs.
-src/examiner/record.ts	600 -> 1200	const clip = (v: JsonValue | undefined): string => boundText(textOf(v), 600).shown;	unit-only	How much of a long reason is quoted.
 src/kernel/verify.ts	|| -> &&	return results.length !== expect.count || (written?.measured !== null && measured === null)	unit-only	The host's own child writes one result a check and a well-formed measure, so either half only refuses a line that child never writes.
 src/audit/draft-audit.ts	> -> >=	index > since && (data.to === "both" || data.to === to) ? [textOf(data.message)] : [],	equivalent	A review's message and a turn or a start are different events, so they never share a position in the log.
 src/audit/draft-audit.ts	< -> <=	: (eventsOf(events, "exam.started").findLast(({ index }) => index < turn)?.index ?? -1);	equivalent	A start and a turn are different events, so they never share a position in the log.
-src/builder/store.ts	3 -> 4	const issues = await pooled(targets, 3, async (target): Promise<string | null> => {	unit-only	How many programs start at once is a pace. Each is judged alone, so the report is the same.
-src/builder/store.ts	15 -> 30	{ timeout: 15, envScript: false, signal },	unit-only	How long env.sh may take is a bound. A test of its exact length would wait it out.
 src/kernel/log.ts	0 -> 1	Buffer.concat([0, end >>> 1, end - Math.min(end, FP_BYTES)].map((from) => sliceAt(fd, from, FP_BYTES)));	equivalent	Every line of a log opens with a brace, so its first byte never differs.
 src/tools/answer.ts	1 -> 2	const raw = await readStart(env, ANSWER_FILE, ANSWER_MAX_BYTES + 1, undefined, context);	equivalent	One byte over the limit is refused, and so are two.
 src/kernel/log.ts	< -> <=	return n < want;	equivalent	The wanted line is found, so reading on changes nothing but the time it takes.
 src/kernel/compare.ts	>= -> >	if (sumOf(plusTotalChances(sizes, mid / 100).subarray(threshold)) >= DETECTION_CHANCE) hi = mid;	equivalent	No chance on this grid equals the wanted one to its last bit.
-src/audit/judge.ts	32 -> 64	return room < 32 ? "" : book.heading + book.sheets.map(clip).join("\n\n");	unit-only	How little room is worth a heading is a choice.
-src/audit/judge.ts	< -> <=	return room < 32 ? "" : book.heading + book.sheets.map(clip).join("\n\n");	unit-only	How little room is worth a heading is a choice.
+src/audit/judge.ts	< -> <=	return room < HEADING_ROOM ? "" : book.heading + book.sheets.map(clip).join("\n\n");	unit-only	How little room is worth a heading is a choice.
 src/harness/setup.ts	delete if	if (warm !== null) return warm;	equivalent	The same marker is read again under the lock, only later.
 src/campaign/summary.ts	< -> <=	const setting = shared.settings.findLast(({ at }) => at < began)?.data;	equivalent	at is the index of a campaign.setting event and began that of the comparison's start, so they are never equal.
 src/campaign/summary.ts	> -> >=	const within = ({ started }: { readonly started: number }) => started > index && started < until;	equivalent	index is the build's own start and started a comparison's or practice's, so they are never equal.
@@ -55,5 +43,5 @@ src/examiner/session.ts	0 -> 1	let reported: number | null = 0;	unit-only	Only t
 src/kernel/trace.ts	> -> >=	const measuring = solves.some((solve) => solve.index > after && !isTrial(solve));	equivalent	solve.index is the index of a solve.started event and after that of a draft.call or -1, so they are never equal.
 src/kernel/verify.ts	true -> false	detached: true,	equivalent	Faults are planted here on Linux only, where ending bubblewrap by its own number ends every process it holds. On macOS the test of a cancel fails without the process group.
 src/campaign/admission.ts	> -> >=	sinceReference: reports.filter(({ at }) => at > refAt),	equivalent	at is the index of a comparison.started event and refAt that of a promotion or a revert, or -1, so they are never equal.
-src/meta/digest.ts	delete if	if (FILE_HASHES.size >= FILE_HASH_CAP) FILE_HASHES.clear();	equivalent	The limit only bounds memory. A hash that is not kept is computed again, with the same result.
-src/meta/digest.ts	>= -> >	if (FILE_HASHES.size >= FILE_HASH_CAP) FILE_HASHES.clear();	equivalent	One entry more before the kept hashes are dropped. Every hash stays the same.
+src/meta/digest.ts	delete if	if (FILE_HASHES.size > FILE_HASH_CAP) FILE_HASHES.clear();	equivalent	The limit only bounds memory. A hash that is not kept is computed again, with the same result.
+src/meta/digest.ts	> -> >=	if (FILE_HASHES.size > FILE_HASH_CAP) FILE_HASHES.clear();	equivalent	One entry fewer before the kept hashes are dropped. Every hash stays the same.

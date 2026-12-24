@@ -13,128 +13,114 @@ import {
 } from "../studies/harness2/compare.ts";
 import { BARE_HARNESS_DIGEST } from "../tools/runs/bench-store.ts";
 import { sha256 } from "../src/meta/digest.ts";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "../src/meta/filesystem.ts";
-import { capturedJsonParse, capturedJsonStringify } from "../src/meta/json-runtime.ts";
-import { isRecord, isString, type JsonValue } from "../src/meta/json-shape.ts";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "../src/meta/filesystem.ts";
+import { capturedJsonParse, parseJsonAs } from "../src/meta/json-runtime.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { tasksOf } from "../studies/harness2/score-table.ts";
+import { jobBench } from "./helpers/job-bench.ts";
+import { judgedStore, taskKey } from "./helpers/judged-store.ts";
 import { lay } from "./helpers/lay.ts";
 
 const SECRET = "a rubric sentence no ledger may hold";
 const ALL = ["a/task1", "a/task2", "b/task1", "b/task2", "c/task1", "d/task1", "d/task2"];
+const FOUR = ["p1/task1", "p1/task2", "p2/task1", "p2/task2"];
+const SIX = [...FOUR, "p3/task1", "p3/task2"];
 const root = mkdtempSync(join(tmpdir(), "ana-study-compare-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
-const json = (value: JsonValue): string => capturedJsonStringify(value) ?? "";
+const read = (...path: string[]) => readFileSync(join(...path), "utf8");
+const json = (...path: string[]) => capturedJsonParse(read(...path));
 
-function gradeDetailsOnly(
-  out: string,
-  side: string,
-  task: string,
-  rubrics: readonly (readonly [number, number])[],
-) {
-  const [group, name] = task.split("/");
-  const folder = join(
-    out,
-    "dataset",
-    String(group),
-    String(name),
-    "eval_result",
-    `eval_${side}__${group}__${name}`,
-  );
-  mkdirSync(folder, { recursive: true });
-  writeFileSync(
-    join(folder, "x_judge.json"),
-    json({
-      total_score: rubrics.reduce((sum, [, score]) => sum + score, 0),
-      max_score: rubrics.reduce((sum, [weight]) => sum + weight, 0),
-      rubrics: rubrics.map(([weight, score], index) => ({
-        index,
-        weight,
-        rubric: SECRET,
-        result: {
-          score,
-          criteria_passed: score === weight ? 1 : 0,
-          criteria_count: 1,
-          overall_reasoning: SECRET,
-        },
-      })),
-    }),
-  );
-}
-
-function grade(out: string, side: string, task: string, rubrics: readonly (readonly [number, number])[]) {
-  gradeDetailsOnly(out, side, task, rubrics);
-  const [group, name] = task.split("/");
-  const judgedDir = join(out, "judged", side);
-  mkdirSync(judgedDir, { recursive: true });
-  writeFileSync(
-    join(judgedDir, `${group}__${name}.json`),
-    json({
-      arm: side,
-      task,
-      label: `${side}__${group}__${name}`,
-      delivered: true,
-      points: rubrics.reduce((sum, [, score]) => sum + score, 0),
-      total: rubrics.reduce((sum, [weight]) => sum + weight, 0),
-      cut: [],
-      peeked: [],
-      solveUsd: 1,
-      judgeUsd: 0.5,
-    }),
-  );
-}
-
-function readPlanned(out: string, id: string): { sides: string[]; key: Map<string, string> } {
-  const dir = join(out, "comparisons", id);
-  const parsedTerms = capturedJsonParse(readFileSync(join(dir, "terms.json"), "utf8"));
-  const parsedKey = capturedJsonParse(readFileSync(join(dir, "key.json"), "utf8"));
-  const sides =
-    isRecord(parsedTerms) && Array.isArray(parsedTerms.sides) ? parsedTerms.sides.filter(isString) : [];
-  const key = new Map(
-    isRecord(parsedKey)
-      ? Object.entries(parsedKey).flatMap(([tag, arm]) => (isString(arm) ? [[tag, arm] as const] : []))
-      : [],
-  );
-  return { sides, key };
-}
-
-const terms = (out: string, id: string, overrides: Partial<Parameters<typeof fixTerms>[0]> = {}) => ({
-  out,
-  id,
-  arms: ["campaign-built", "starter"],
-  repeats: 2,
-  salt: "s4lt",
-  prediction: "the built arm reads no step",
-  tasks: ["b/task1", "c/task1"],
-  burned: ["a/task1"],
-  ...overrides,
+type Rubrics = readonly (readonly [weight: number, score: number])[];
+const sums = (rubrics: Rubrics) => ({
+  points: rubrics.reduce((sum, [, score]) => sum + score, 0),
+  total: rubrics.reduce((sum, [weight]) => sum + weight, 0),
 });
+function gradeDetailsOnly(out: string, side: string, task: string, rubrics: Rubrics) {
+  const details = rubrics.map(([weight, score], index) => ({
+    index,
+    weight,
+    rubric: SECRET,
+    result: {
+      score,
+      criteria_passed: score === weight ? 1 : 0,
+      criteria_count: 1,
+      overall_reasoning: SECRET,
+    },
+  }));
+  const { points: total_score, total: max_score } = sums(rubrics);
+  lay(out, {
+    [`dataset/${task}/eval_result/eval_${side}__${taskKey(task)}/x_judge.json`]: JSON.stringify({
+      total_score,
+      max_score,
+      rubrics: details,
+    }),
+  });
+}
+function grade(out: string, side: string, task: string, rubrics: Rubrics, more: JsonObject = {}) {
+  gradeDetailsOnly(out, side, task, rubrics);
+  judgedStore(out).put(side, task, { ...sums(rubrics), ...more });
+}
+
+function planned(out: string, id: string) {
+  const { sides } = parseJsonAs<{ sides: string[] }>(read(out, "comparisons", id, "terms.json"));
+  const key = parseJsonAs<Record<string, string>>(read(out, "comparisons", id, "key.json"));
+  return { sides, armOf: (side: string) => key[side.replace(/r\d+$/u, "")] ?? "" };
+}
+
+type Terms = Partial<Parameters<typeof fixTerms>[0]>;
+const fix = (out: string, id: string, overrides: Terms = {}) =>
+  fixTerms({
+    out,
+    id,
+    arms: ["campaign-built", "starter"],
+    repeats: 2,
+    salt: "s4lt",
+    prediction: "the built arm reads no step",
+    tasks: ["b/task1", "c/task1"],
+    burned: ["a/task1"],
+    ...overrides,
+  });
+const CONFIRM: Terms = {
+  arms: ["pi:cand", "pi:base"],
+  baseline: "pi:base",
+  minGain: 5,
+  confirm: true,
+  tasks: SIX,
+  burned: [],
+};
+const lines = (out: string, id: string, unblind = false) => readLines(out, id, { unblind }).join("\n");
+const sealed = (out: string) => join(out, "sealed-professions.json");
+
+const cliHome = join(root, "cli");
+lay(cliHome, { bin: null, tmp: null });
+const env = {
+  ...runtimeProcess.env,
+  PATH: `${join(cliHome, "bin")}:/usr/local/bin:/usr/bin:/bin`,
+  HOME: join(cliHome, "home"),
+  TMPDIR: join(cliHome, "tmp"),
+};
+const argvOf = (script: "compare" | "score", args: string) => [
+  capturedExecPath,
+  join(import.meta.dir, `../studies/harness2/${script}.ts`),
+  ...args.split(" "),
+];
+const cli = (script: "compare" | "score", args: string) => {
+  const ran = runSync(argvOf(script, args), { env, timeout: 120_000 });
+  return { code: ran.exitCode, out: decodeOutput(ran.stdout), err: decodeOutput(ran.stderr) };
+};
+const NOTHING_BURNED = "--burned ";
 
 describe("the draw", () => {
   it("defaults to 30% of the benchmark, rounded up to a multiple of five", () => {
-    expect(defaultCount(65)).toBe(20);
-    expect(defaultCount(100)).toBe(30);
-    expect(defaultCount(60)).toBe(20);
-    expect(defaultCount(20)).toBe(10);
+    expect([65, 100, 60, 20].map(defaultCount)).toEqual([20, 30, 20, 10]);
   });
 
   it("closes a whole profession for one burned task, since its tasks share a domain", () => {
-    expect(drawTasks(ALL, ["a/task1"], 4, "s4lt")).toStrictEqual([
-      "b/task1",
-      "b/task2",
-      "d/task1",
-      "d/task2",
-    ]);
+    expect(drawTasks(ALL, ["a/task1"], 4, "s4lt")).toEqual(["b/task1", "b/task2", "d/task1", "d/task2"]);
   });
 
   it("takes a stream whole and never a profession of one task, which has no task before any other", () => {
@@ -147,9 +133,8 @@ describe("the draw", () => {
     const tasks = sizes.flatMap((size, at) =>
       Array.from({ length: size }, (_, index) => `p${String(at)}/task${String(index + 1)}`),
     );
-    for (const salt of Array.from({ length: 300 }, (_, index) => `salt${String(index)}`)) {
-      expect(drawTasks(tasks, [], 20, salt)).toHaveLength(20);
-    }
+    for (let salt = 0; salt < 300; salt += 1)
+      expect(drawTasks(tasks, [], 20, `salt${String(salt)}`)).toHaveLength(20);
   });
 
   it("follows from the salt and not from the order the tasks came in", () => {
@@ -158,226 +143,181 @@ describe("the draw", () => {
     expect(new Set(draws).size).toBeGreaterThan(1);
   });
 
-  it("refuses what whole professions cannot reach instead of drawing short", () => {
+  it("refuses what whole professions cannot reach instead of drawing short, and a task named twice", () => {
     expect(() => drawTasks(ALL, ["a/task1", "b/task1", "d/task1"], 2, "s4lt")).toThrow("reach 0");
     expect(() => drawTasks(ALL, [], 3, "s4lt")).toThrow("reach 0");
+    expect(() => tasksOf("p1/task1,p1/task2,p1/task1", [])).toThrow(/duplicate task id/u);
   });
 });
 
 describe("the terms", () => {
-  it("writes the arm's name only into the key, so terms and labels name no arm", () => {
+  it("name no arm, which only the key does, and are written once whatever a second plan says", () => {
     const out = join(root, "named");
-    fixTerms(terms(out, "c1"));
-    const written = readFileSync(join(out, "comparisons", "c1", "terms.json"), "utf8");
-    expect(written).not.toContain("campaign-built");
-    expect(written).not.toContain("starter");
-    expect(readFileSync(join(out, "comparisons", "c1", "key.json"), "utf8")).toContain("campaign-built");
+    fix(out, "c1");
+    const written = read(out, "comparisons/c1/terms.json");
+    for (const arm of ["campaign-built", "starter"]) expect(written).not.toContain(arm);
+    expect(read(out, "comparisons/c1/key.json")).toContain("campaign-built");
+    expect(() => fix(out, "c1", { prediction: "another" })).toThrow("fixed once");
   });
 
-  it("is written once, whatever a second plan says", () => {
-    const out = join(root, "once");
-    fixTerms(terms(out, "c1"));
-    expect(() => fixTerms(terms(out, "c1", { prediction: "another" }))).toThrow("fixed once");
+  it.each<[string, Terms, string]>([
+    ["a task in a burned profession", { tasks: ["a/task2"] }, "burned profession"],
+    ["one arm on one side, which compares nothing", { arms: ["starter"], repeats: 1 }, "make a comparison"],
+    ["a stored rollout, never solved afresh", { arms: ["sweep:agg1", "starter"] }, "stored rollout"],
+    ["an arm named twice", { arms: ["starter", "starter"], repeats: 1 }, "named twice"],
+  ])("refuse %s", (_what, overrides, why) => {
+    expect(() => fix(join(root, "refused"), "c1", overrides)).toThrow(why);
   });
 
-  it("refuses a task in a burned profession, and takes it where nothing is burned", () => {
-    const out = join(root, "burned");
-    expect(() => fixTerms(terms(out, "c1", { tasks: ["a/task2"] }))).toThrow("burned profession");
-    expect(() => fixTerms(terms(out, "c2", { tasks: ["a/task2"], burned: [] }))).not.toThrow();
-  });
-
-  it("refuses one arm on one side, which compares nothing", () => {
-    expect(() => fixTerms(terms(join(root, "alone"), "c1", { arms: ["starter"], repeats: 1 }))).toThrow(
-      "make a comparison",
-    );
-  });
-
-  it("gives one arm two sides for an A/A, and refuses an arm named twice", () => {
+  it("take a burned task where nothing is burned, and give one arm two sides for an A/A", () => {
+    fix(join(root, "unburned"), "c1", { tasks: ["a/task2"], burned: [] });
     const { sides, key } = sidesOf(["starter"], 2);
-    expect(sides).toHaveLength(2);
-    expect(key.size).toBe(1);
-    expect(() => sidesOf(["starter", "starter"], 1)).toThrow("named twice");
+    expect([sides.length, key.size]).toEqual([2, 1]);
   });
 
-  it("refuses a stored rollout as an arm, since it is never solved afresh", () => {
-    expect(() => fixTerms(terms(join(root, "stored"), "c1", { arms: ["sweep:agg1", "starter"] }))).toThrow(
-      "stored rollout",
-    );
-  });
-
-  it("owes the held-out arm no stream's first task, and counts and reads it so", () => {
+  it("owe the held-out arm no stream's first task, and count and read it so", () => {
     const out = join(root, "heldout");
-    const told = fixTerms(
-      terms(out, "c1", { arms: ["heldout", "starter"], repeats: 1, tasks: ["b/task1", "b/task2"] }),
-    );
+    const told = fix(out, "c1", { arms: ["heldout", "starter"], repeats: 1, tasks: ["b/task1", "b/task2"] });
     expect(told[0]).toContain("3 rollouts");
-    const { sides, key } = readPlanned(out, "c1");
-    const heldOut = sides.find((side) => key.get(side.replace(/r\d+$/u, "")) === "heldout") ?? "";
-    mkdirSync(join(out, "dataset"));
+    const { sides, armOf } = planned(out, "c1");
+    const heldOut = sides.find((side) => armOf(side) === "heldout") ?? "";
+    lay(out, { dataset: null });
     const reading = readLines(out, "c1", { unblind: false })[1];
     expect(reading).toContain(`${heldOut} b/task2`);
     expect(reading).not.toContain(`${heldOut} b/task1`);
   });
 
-  it("prices a plan from this store's records alone, and says so where it holds none", () => {
+  it("price a plan from this store's records alone, and say so where it holds none", () => {
     const out = join(root, "priced");
-    expect(fixTerms(terms(out, "c1")).join("\n")).toContain("no record to price");
-    mkdirSync(join(out, "judged", "old"), { recursive: true });
-    writeFileSync(join(out, "judged", "old", "x.json"), json({ solveUsd: 2, judgeUsd: 8 }));
-    writeFileSync(join(out, "judged", "old", "y.json"), json({ solveUsd: 0, judgeUsd: 8 }));
-    const told = fixTerms(terms(out, "c2")).join("\n");
+    expect(fix(out, "c1").join("\n")).toContain("no record to price");
+    lay(out, {
+      "judged/old/x.json": '{"solveUsd":2,"judgeUsd":8}',
+      "judged/old/y.json": '{"solveUsd":0,"judgeUsd":8}',
+    });
+    const told = fix(out, "c2").join("\n");
     expect(told).toContain("8 rollouts");
     expect(told).toContain("about 80 dollars at 10.00 a rollout, the mean of 1 records");
   });
 
-  it("enforces confirmation power floor, baseline, minGain, and sealed professions", () => {
-    const out = join(root, "confirm");
-    const fourTasks = ["p1/task1", "p1/task2", "p2/task1", "p2/task2"];
-    const sixTasks = [...fourTasks, "p3/task1", "p3/task2"];
-    const arms = ["pi:tree:/tmp/cand", "pi:base"];
-    const base = { arms, baseline: "pi:base", minGain: 5, repeats: 2, confirm: true, burned: [] as const };
-    expect(() => fixTerms(terms(out, "short-4", { ...base, tasks: fourTasks, repeats: 4 }))).toThrow(
-      /needs at least 6 tasks.*got 4/u,
-    );
-    expect(() => fixTerms(terms(out, "no-aa", { ...base, tasks: sixTasks, repeats: 1 }))).toThrow(
-      /--repeats 2/u,
-    );
-    expect(() => fixTerms(terms(out, "zero-gain", { ...base, tasks: sixTasks, minGain: 0 }))).toThrow(
-      /--min-gain above 0/u,
-    );
-    expect(existsSync(join(out, "sealed-professions.json"))).toBe(false);
+  it("give two comparisons of the same arms sides of their own, and either arm the first place", () => {
+    const out = join(root, "sides");
+    const arms = ["pi:cand", "pi:base"];
+    const [first = [], second = []] = ["c1", "c2"].map((id) => {
+      fix(out, id, { arms, salt: "shared", burned: [] });
+      return planned(out, id).sides;
+    });
+    expect(first.filter((side) => second.includes(side))).toEqual([]);
+    for (const arm of arms) {
+      const guessable = `x${sha256(`shared\n${arm}`).slice(0, 6)}`;
+      expect(first.some((side) => side.startsWith(guessable))).toBe(false);
+    }
+    const leads = Array.from({ length: 24 }, () => {
+      const { sides, key } = sidesOf(arms, 1);
+      return key.get((sides[0] ?? "").replace(/r\d+$/u, ""));
+    });
+    expect(new Set(leads).size).toBe(2);
+  });
 
-    const pilot = fixTerms(terms(out, "pilot-4", { arms, tasks: fourTasks, burned: [] }));
-    expect(pilot.join("\n")).toContain("power: 4 held-out tasks can be scored");
-    expect(pilot.join("\n")).toContain("cannot reach significance");
-
-    const ok = fixTerms(terms(out, "conf-1", { ...base, tasks: sixTasks }));
-    expect(ok[0]).toContain("minGain 5 pts/task, confirmation sealed");
-    expect(ok.join("\n")).toContain("power: 6 held-out tasks can be scored");
-    expect(capturedJsonParse(readFileSync(join(out, "sealed-professions.json"), "utf8"))).toStrictEqual([
-      "p1",
-      "p2",
-      "p3",
-    ]);
-
-    expect(() => fixTerms(terms(out, "conf-reuse", { ...base, tasks: sixTasks }))).toThrow(
-      /already sealed in a prior confirmation: p1, p2, p3/u,
-    );
-
-    const sealedOut = join(root, "sealed-exec");
-    expect(() =>
-      fixTerms(terms(sealedOut, "bad-effort", { ...base, tasks: sixTasks, effort: "typo" })),
-    ).toThrow(/--effort takes one of/u);
-    expect(existsSync(join(sealedOut, "sealed-professions.json"))).toBe(false);
-    fixTerms(
-      terms(sealedOut, "exec-1", {
-        arms,
-        tasks: fourTasks,
-        burned: [],
-        solver: "claude/claude-opus-5-5",
-        effort: "medium",
-        judgeModel: "claude/claude-opus-5-5",
-        judgeEffort: "medium",
-        webSearch: false,
-      }),
-    );
-    const savedTerms = capturedJsonParse(
-      readFileSync(join(sealedOut, "comparisons", "exec-1", "terms.json"), "utf8"),
-    );
-    expect(savedTerms).toMatchObject({
+  it("hold a run to the solver, effort, judge and search they registered", () => {
+    const out = join(root, "registered");
+    const registered = {
       solver: "claude/claude-opus-5-5",
       effort: "medium",
       judgeModel: "claude/claude-opus-5-5",
       judgeEffort: "medium",
       webSearch: false,
-    });
-    const compareCli = join(import.meta.dir, "..", "studies", "harness2", "compare.ts");
-    const badSolver = runSync([
-      capturedExecPath,
-      compareCli,
-      "run",
-      "--out",
-      sealedOut,
-      "--jb",
-      sealedOut,
-      ..."--id exec-1 --solver claude/claude-haiku-5-5 --dry-run".split(" "),
-    ]);
-    expect(badSolver.exitCode).not.toBe(0);
-    expect(decodeOutput(badSolver.stderr)).toContain(
-      "--solver claude/claude-haiku-5-5 disagrees with pre-registered claude/claude-opus-5-5",
+    };
+    fix(out, "c1", { ...registered, arms: ["pi:cand", "pi:base"] });
+    expect(json(out, "comparisons/c1/terms.json")).toMatchObject(registered);
+    for (const [flag, why] of [
+      ["--solver claude/claude-haiku-5-5", "disagrees with pre-registered claude/claude-opus-5-5"],
+      ["--external-web-search", "disagrees with pre-registered webSearch=false"],
+    ] as const) {
+      const ran = cli("compare", `run --out ${out} --jb ${out} --id c1 ${flag} --dry-run`);
+      expect(ran.code).not.toBe(0);
+      expect(ran.err).toContain(`${flag} ${why}`);
+    }
+  });
+});
+
+describe("the terms of a confirmation", () => {
+  it.each<[string, Terms, RegExp]>([
+    ["too few tasks to show a gain", { tasks: FOUR, repeats: 4 }, /needs at least 6 tasks.*got 4/u],
+    ["no A/A", { repeats: 1 }, /--repeats 2/u],
+    ["no gain to reach", { minGain: 0 }, /--min-gain above 0/u],
+    ["an unknown effort", { effort: "typo" }, /--effort takes one of/u],
+    ["one task six times", { tasks: SIX.map(() => "p1/task1") }, /duplicate task id/u],
+  ])("are refused with %s, and seal nothing", (_what, overrides, why) => {
+    const out = join(root, "unsealed");
+    expect(() => fix(out, "c1", { ...CONFIRM, ...overrides })).toThrow(why);
+    expect(existsSync(sealed(out))).toBe(false);
+  });
+
+  it("seal their professions against every later one, and a pilot only says what it cannot show", () => {
+    const out = join(root, "confirm");
+    const pilot = fix(out, "pilot", { tasks: FOUR, burned: [] }).join("\n");
+    expect(pilot).toContain("power: 4 held-out tasks can be scored");
+    expect(pilot).toContain("cannot reach significance");
+    const told = fix(out, "c1", CONFIRM);
+    expect(told[0]).toContain("minGain 5 pts/task, confirmation sealed");
+    expect(told.join("\n")).toContain("power: 6 held-out tasks can be scored");
+    expect(json(sealed(out))).toEqual(["p1", "p2", "p3"]);
+    expect(() => fix(out, "c2", CONFIRM)).toThrow(/already sealed in a prior confirmation: p1, p2, p3/u);
+  });
+
+  it("seal once when two plans race for the same professions", async () => {
+    const out = join(root, "race");
+    const jb = jobBench(join(root, "race-jb"), Object.fromEntries(SIX.map((task) => [task, []])));
+    const ended = await Promise.all(
+      ["a", "b"].map(async (id) => {
+        const args = `plan --out ${out} --id ${id} --jb ${jb} --arm pi:cand --confirm --tasks ${SIX.join(",")} --min-gain 2 --salt ${id} --predict race ${NOTHING_BURNED}`;
+        const child = capturedSpawn(argvOf("compare", args), { env, stdout: "pipe", stderr: "pipe" });
+        const [code, err] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+        return { code, err };
+      }),
     );
-    const badWeb = runSync([
-      capturedExecPath,
-      compareCli,
-      "run",
-      "--out",
-      sealedOut,
-      "--jb",
-      sealedOut,
-      "--id",
-      "exec-1",
-      "--external-web-search",
-      "--dry-run",
-    ]);
-    expect(badWeb.exitCode).not.toBe(0);
-    expect(decodeOutput(badWeb.stderr)).toContain(
-      "--external-web-search disagrees with pre-registered webSearch=false",
-    );
+    const lost = ended.filter(({ code }) => code !== 0);
+    expect(lost).toHaveLength(1);
+    expect(lost[0]?.err).toContain("already sealed in a prior confirmation");
   });
 });
 
 describe("the order", () => {
   const { sides } = sidesOf(["campaign-built", "starter"], 2);
-  const blocks = blocksOf({ tasks: ["b/task1", "c/task1", "d/task1"], sides, salt: "s4lt" });
+  const taken = blocksOf({ tasks: ALL, sides, salt: "s4lt" });
+  const blocks = ALL.map((_, at) => taken.slice(at * 4, at * 4 + 4));
 
   it("runs every side of a task before the next task's, so no arm has a day of its own", () => {
-    expect(blocks).toHaveLength(12);
-    const order = blocks.map(({ task }) => task);
-    expect(new Set(order.slice(0, 4)).size).toBe(1);
-    expect(new Set(order.slice(4, 8)).size).toBe(1);
+    expect(taken).toHaveLength(ALL.length * 4);
+    for (const block of blocks) {
+      expect(new Set(block.map(({ task }) => task)).size).toBe(1);
+      expect(block.map(({ side }) => side).toSorted()).toEqual(sides.toSorted());
+    }
   });
 
   it("orders each block's sides apart, so no side always goes first", () => {
-    const firsts = [0, 4, 8].map((at) => blocks[at]?.side);
-    const manyTasks = blocksOf({ tasks: ALL, sides, salt: "s4lt" });
-    const leads = new Set(manyTasks.filter((_, at) => at % 4 === 0).map(({ side }) => side));
-    expect(firsts).toHaveLength(3);
-    expect(leads.size).toBeGreaterThan(1);
+    expect(new Set(blocks.map(([lead]) => lead?.side)).size).toBeGreaterThan(1);
   });
 });
 
 describe("the reading", () => {
   const out = join(root, "read");
-  fixTerms(terms(out, "c1", { tasks: ["g/task1", "g/task2", "h/task1"], burned: [] }));
-  const { sides, key } = readPlanned(out, "c1");
-  const sidesFor = (arm: string) =>
-    sides.filter((side) => key.get(side.replace(/r\d+$/u, "")) === arm).toSorted();
-  const [builtOne = "", builtTwo = ""] = sidesFor("campaign-built");
-  const [starterOne = "", starterTwo = ""] = sidesFor("starter");
-  for (const [side, scores] of [
-    [builtOne, [10, 6, 0]],
-    [builtTwo, [0, 6, 0]],
-    [starterOne, [10, 0, 4]],
-    [starterTwo, [10, 0, 4]],
-  ] as const) {
-    grade(out, side, "g/task1", [[10, scores[0]]]);
-    grade(out, side, "g/task2", [[6, scores[1]]]);
-    if (side !== builtTwo) grade(out, side, "h/task1", [[4, scores[2]]]);
+  fix(out, "c1", { tasks: ["g/task1", "g/task2", "h/task1"], burned: [] });
+  const { sides, armOf } = planned(out, "c1");
+  const [builtOne = "", builtTwo = ""] = sides.filter((side) => armOf(side) === "campaign-built").toSorted();
+  for (const side of sides) {
+    const starter = armOf(side) === "starter";
+    grade(out, side, "g/task1", [[10, starter || side === builtOne ? 10 : 0]]);
+    grade(out, side, "g/task2", [[6, starter ? 0 : 6]]);
+    if (side !== builtTwo) grade(out, side, "h/task1", [[4, starter ? 4 : 0]]);
   }
 
-  it("states the fixed primary measure first and reads it both ways", () => {
+  it("states the fixed primary measure first, and leaves out and names a task short on any side", () => {
     const told = readLines(out, "c1", { unblind: false });
     expect(told[0]).toContain("primary points at 0.02");
+    expect(told.join("\n")).toContain(`not graded yet: ${builtTwo} h/task1`);
     const primary = told.find((line) => line.startsWith("primary, each task's mean"));
     expect(primary).toContain("p ");
-    expect(primary).toContain("tied on 0");
-  });
-
-  it("leaves a task short on any side out of the pool, and names it", () => {
-    const told = readLines(out, "c1", { unblind: false }).join("\n");
-    expect(told).toContain(`not graded yet: ${builtTwo} h/task1`);
-    const primary = readLines(out, "c1", { unblind: false }).find((line) => line.startsWith("primary, each"));
-    expect(primary).toContain("above on 1");
     expect(primary).toContain("above on 1, tied on 0");
   });
 
@@ -388,52 +328,100 @@ describe("the reading", () => {
   });
 
   it("names no arm until it is asked to, and prints no rubric's text either way", () => {
-    const blind = readLines(out, "c1", { unblind: false }).join("\n");
+    const [blind, open] = [lines(out, "c1"), lines(out, "c1", true)];
     expect(blind).not.toContain("campaign-built");
-    expect(blind).not.toContain(SECRET);
-    const open = readLines(out, "c1", { unblind: true }).join("\n");
     expect(open).toContain("campaign-built");
-    expect(open).not.toContain(SECRET);
+    for (const told of [blind, open]) expect(told).not.toContain(SECRET);
   });
 
-  it("checks signed mean delta against minGain when unblinded against baseline", () => {
-    const gainOut = join(root, "signed-gain");
-    const tasks = ["p1/task1", "p1/task2", "p2/task1", "p2/task2", "p3/task1", "p3/task2"];
-    fixTerms(
-      terms(gainOut, "loss", {
-        arms: ["pi:cand", "pi:base"],
-        baseline: "pi:base",
-        minGain: 5,
-        repeats: 2,
-        confirm: true,
-        tasks,
-        burned: [],
-      }),
+  it("checks the signed mean delta against minGain only once unblinded against the baseline", () => {
+    const lossOut = join(root, "signed-gain");
+    fix(lossOut, "loss", CONFIRM);
+    const loss = planned(lossOut, "loss");
+    for (const side of loss.sides)
+      for (const task of SIX) grade(lossOut, side, task, [[10, loss.armOf(side) === "pi:base" ? 10 : 2]]);
+    expect(lines(lossOut, "loss")).toContain("|mean delta| >= minGain 5; direction needs --unblind");
+    expect(lines(lossOut, "loss", true)).toContain(
+      "mean delta (pi:cand - pi:base) -8.00 pts/task (below minGain 5)",
     );
-    const { sides: gainSides, key: gainKey } = readPlanned(gainOut, "loss");
-    for (const side of gainSides) {
-      const arm = gainKey.get(side.replace(/r\d+$/u, ""));
-      const score = arm === "pi:base" ? 10 : 2;
-      for (const task of tasks) grade(gainOut, side, task, [[10, score]]);
+  });
+});
+
+describe("a confirmation while it is blind", () => {
+  const J = { judgeHash: "j".repeat(64) };
+  const confirmed = (name: string) => {
+    const out = join(root, name);
+    fix(out, "c1", { ...CONFIRM, minGain: 2 });
+    return { out, unblinded: join(out, "comparisons/c1/unblinded.json"), ...planned(out, "c1") };
+  };
+
+  it("withholds each side's judging, hides the programs its solves ran, and refuses changed terms", () => {
+    const { out, sides } = confirmed("blind-wall");
+    expect(sides).toHaveLength(4);
+    const [first = "", , third = ""] = sides;
+    for (const side of [first, `${first}-c300000-j1`])
+      expect(() => agreeLines(out, [side, third], 1)).toThrow(/withheld while confirmation c1/u);
+    const ended = { delivered: false, terminalOutcome: "no-answer", points: 0 };
+    for (const side of sides)
+      for (const task of SIX)
+        if (side === third && task === SIX[0]) judgedStore(out).put(side, task, { ...J, ...ended });
+        else grade(out, side, task, [[10, side === first ? 10 : 5]], J);
+    const blind = lines(out, "c1");
+    expect(blind).toContain("not graded yet: none");
+    expect(blind).not.toContain("shell commands and the harness's programs");
+    const terms = join(out, "comparisons/c1/terms.json");
+    lay(out, { "comparisons/c1/terms.json": `${read(terms)} ` });
+    expect(() => lines(out, "c1")).toThrow(/terms\.sha256 mismatch/u);
+  });
+
+  it("opens only on a valid final record of every task for every side, by one judge, and reads no other task", () => {
+    const { out, unblinded, sides, armOf } = confirmed("final-records");
+    const closed = (why?: RegExp) => {
+      expect(() => lines(out, "c1", true)).toThrow(why);
+      expect(existsSync(unblinded)).toBe(false);
+    };
+    closed(/cannot --unblind confirmation/u);
+    for (const side of sides) {
+      for (const task of SIX) gradeDetailsOnly(out, side, task, [[10, 8]]);
+      grade(out, side, "extra/task1", [[100, armOf(side) === "pi:cand" ? 100 : 0]], J);
     }
-    const blind = readLines(gainOut, "loss", { unblind: false }).join("\n");
-    expect(blind).toContain("|mean delta| >= minGain 5; direction needs --unblind");
-    const open = readLines(gainOut, "loss", { unblind: true }).join("\n");
-    expect(open).toContain("mean delta (pi:cand - pi:base) -8.00 pts/task (below minGain 5)");
+    closed(/cannot --unblind confirmation/u);
+    expect(lines(out, "c1")).not.toContain("extra/task1");
+
+    for (const side of sides)
+      for (const task of SIX) grade(out, side, task, [[10, armOf(side) === "pi:cand" ? 9 : 4]], J);
+    const { put } = judgedStore(out);
+    const first = (more: JsonObject) => put(sides[0] ?? "", SIX[0] ?? "", { ...J, points: 0, ...more });
+    for (const [record, why] of [
+      [{ delivered: false }, /cannot --unblind confirmation/u],
+      [{ delivered: false, terminalOutcome: "retrying" }, /cannot --unblind confirmation/u],
+      [{ delivered: false, terminalOutcome: "no-answer", points: 5 }, /cannot --unblind confirmation/u],
+      [{ judgeHash: "k".repeat(64) }, /mismatched judge instruments/u],
+      [{ total: 20 }, undefined],
+    ] as const) {
+      first(record);
+      closed(why);
+    }
+    first({ delivered: false, terminalOutcome: "no-answer" });
+    const open = lines(out, "c1", true);
+    expect(open).toContain("pi:cand");
+    expect(open).toContain("not graded yet: none");
+    expect(open).not.toContain("extra/task1");
+    expect(existsSync(unblinded)).toBe(true);
   });
 });
 
 describe("judging again", () => {
   const out = join(root, "again");
-  const jb = join(root, "jb");
   const task = "g/task1";
-  mkdirSync(join(jb, "dataset", "main", task), { recursive: true });
-  writeFileSync(
-    join(jb, "dataset", "main", task, "RUBRICS.json"),
-    json({ rubrics: [{ rubric: "zero" }, { rubric: "one" }, { rubric: "two" }] }),
-  );
-  const deliverable = join(out, "dataset", task, "model_output", "built__g__task1");
-  lay(deliverable, { "report.md": "the report" });
+  const rubrics = ["zero", "one", "two"].map((rubric) => ({ rubric }));
+  const jb = jobBench(join(root, "jb"), { [task]: rubrics });
+  const again = (label: string, time: number, indexes: number[] | null) =>
+    prepareAgain({ out, jb, label, time, task, indexes });
+  lay(out, {
+    [`dataset/${task}/model_output/built__g__task1/report.md`]: "the report",
+    [`dataset/${task}/model_output/bare__g__task1`]: null,
+  });
   grade(out, "built", task, [
     [10, 10],
     [6, 0],
@@ -449,41 +437,27 @@ describe("judging again", () => {
     expect(splitRubrics(join(out, "dataset"), "built", "bare").get(task)).toStrictEqual([0, 1]);
   });
 
-  it("places the deliverable under its own name and hands the judge only the chosen rubrics", () => {
-    const file = prepareAgain({ out, jb, label: "built", time: 1, task, indexes: [0, 2] });
-    expect(existsSync(join(out, "dataset", task, "model_output", "built-j1__g__task1", "report.md"))).toBe(
-      true,
-    );
-    expect(capturedJsonParse(readFileSync(file, "utf8"))).toStrictEqual({
+  it("places the deliverable under its own name with only the chosen rubrics, or every one where none is", () => {
+    expect(json(again("built", 1, [0, 2]))).toStrictEqual({
       rubrics: [{ rubric: "zero" }, { rubric: "two" }],
       indexes: [0, 2],
     });
-  });
-
-  it("takes every rubric where none is chosen", () => {
-    const file = prepareAgain({ out, jb, label: "built", time: 2, task, indexes: null });
-    expect(capturedJsonParse(readFileSync(file, "utf8"))).toMatchObject({ indexes: [0, 1, 2] });
-  });
-
-  it("refuses a side with no deliverable instead of judging an empty folder", () => {
-    expect(() => prepareAgain({ out, jb, label: "gone", time: 1, task, indexes: null })).toThrow(
-      "no deliverable",
-    );
+    expect(read(out, `dataset/${task}/model_output/built-j1__g__task1/report.md`)).toBe("the report");
+    expect(json(again("built", 2, null))).toMatchObject({ indexes: [0, 1, 2] });
+    expect(() => again("gone", 1, null)).toThrow("no deliverable");
   });
 
   it("maps a judge's own numbering back, and reads what moved and what the gap read each time", () => {
-    const place = (label: string) => prepareAgain({ out, jb, label, time: 1, task, indexes: [0, 1] });
-    mkdirSync(join(out, "dataset", task, "model_output", "bare__g__task1"), { recursive: true });
-    place("built");
-    place("bare");
-    grade(out, "built-j1", task, [
-      [10, 10],
-      [6, 6],
-    ]);
-    grade(out, "bare-j1", task, [
-      [10, 0],
-      [6, 6],
-    ]);
+    for (const [side, first] of [
+      ["built", 10],
+      ["bare", 0],
+    ] as const) {
+      again(side, 1, [0, 1]);
+      grade(out, `${side}-j1`, task, [
+        [10, first],
+        [6, 6],
+      ]);
+    }
     const told = agreeLines(out, ["built", "bare"], 1);
     expect(told[0]).toBe("judged 2 times: 2 rubrics, 1 moved on at least one side, 1 split in every judging");
     expect(told[1]).toContain("first judging then each again: 4, 10");
@@ -492,417 +466,73 @@ describe("judging again", () => {
 });
 
 describe("a derived tree", () => {
-  const from = join(root, "tree");
-  lay(from, { "CLAUDE.md": "the built guide", "scripts/tool": "a program" });
   const guide = join(root, "starter-guide.md");
-  writeFileSync(guide, "the starter's guide");
+  lay(root, { "starter-guide.md": "the starter's guide" });
 
-  it("keeps the programs under another guide, records the guide's digest and leaves its source alone", () => {
-    const into = join(root, "derived");
+  it.each([
+    ["an older tree", "CLAUDE.md"],
+    ["a native tree", "harness/agent/BUILT_AGENTS.md"],
+  ])("replaces the guide of %s, keeps its programs, and leaves its source alone", (kind, place) => {
+    const [from, into] = [join(root, `${kind}-from`), join(root, `${kind}-into`)];
+    lay(from, { [place]: "the built guide", "scripts/tool": "a program" });
     deriveTree(from, guide, into);
-    expect(readFileSync(join(into, "CLAUDE.md"), "utf8")).toBe("the starter's guide");
-    expect(readFileSync(join(into, "scripts", "tool"), "utf8")).toBe("a program");
-    expect(readFileSync(join(from, "CLAUDE.md"), "utf8")).toBe("the built guide");
-    expect(capturedJsonParse(readFileSync(join(into, "derived.json"), "utf8"))).toMatchObject({ from });
-  });
-
-  it("is made once, and refuses a source that is no tree", () => {
-    const into = join(root, "derived-once");
-    deriveTree(from, guide, into);
+    expect([read(into, place), read(from, place)]).toEqual(["the starter's guide", "the built guide"]);
+    expect(read(into, "scripts/tool")).toBe("a program");
+    expect(json(into, "derived.json")).toMatchObject({ from });
     expect(() => deriveTree(from, guide, into)).toThrow("made once");
-    expect(() => deriveTree(join(root, "again"), guide, join(root, "no"))).toThrow("no tree");
   });
 
-  it("derives native pi exported trees by replacing harness/agent/BUILT_AGENTS.md", () => {
-    const piFrom = join(root, "pi-tree");
-    lay(piFrom, { "harness/agent/BUILT_AGENTS.md": "# Built pi guide\n" });
-    const piInto = join(root, "pi-derived");
-    deriveTree(piFrom, guide, piInto);
-    expect(readFileSync(join(piInto, "harness", "agent", "BUILT_AGENTS.md"), "utf8")).toBe(
-      "the starter's guide",
-    );
-    expect(readFileSync(join(piFrom, "harness", "agent", "BUILT_AGENTS.md"), "utf8")).toBe(
-      "# Built pi guide\n",
-    );
+  it("refuses a source that is no tree", () => {
+    expect(() => deriveTree(join(root, "again"), guide, join(root, "no"))).toThrow("no tree");
   });
 });
 
 describe("a comparison run through the scorer, on stand-ins", () => {
-  const COMPARE = new URL("../studies/harness2/compare.ts", import.meta.url).pathname;
-  const place = join(root, "whole");
-  const bin = join(place, "bin");
-  mkdirSync(bin, { recursive: true });
-  mkdirSync(join(place, "tmp"), { recursive: true });
-  const env = {
-    ...runtimeProcess.env,
-    PATH: `${bin}:/usr/local/bin:/usr/bin:/bin`,
-    HOME: join(place, "home"),
-    TMPDIR: join(place, "tmp"),
-  };
-  const compare = (...args: string[]) =>
-    runSync([capturedExecPath, COMPARE, ...args], { env, timeout: 120_000 });
-
-  it("plans and dry-runs a sealed native pi confirmation against pi:base", () => {
-    const SCORE = new URL("../studies/harness2/score.ts", import.meta.url).pathname;
-    const piPlace = join(root, "pi-confirm");
-    const [piJb, piOut] = [join(piPlace, "jb"), join(piPlace, "out")];
-    const profs = ["prof1", "prof2", "prof3", "prof4"];
-    for (const prof of profs) {
-      for (const t of ["task1", "task2"]) {
-        mkdirSync(join(piJb, "dataset", "main", prof, t, "task_folder"), { recursive: true });
-        writeFileSync(join(piJb, "dataset", "main", prof, t, "task_folder", "TASK_INSTRUCTIONS.txt"), "Do.");
-        writeFileSync(join(piJb, "dataset", "main", prof, t, "RUBRICS.json"), json({ rubrics: [] }));
-      }
-    }
-    lay(piJb, { "eval/judge.py": "# stand-in\n", ".venv/bin/python": ["#!/bin/sh\nexit 0\n", 0o755] });
-    const exported = runSync(
-      [
-        capturedExecPath,
-        SCORE,
-        ..."tree --arm pi:starter --name cand --out".split(" "),
-        piOut,
-        "--for",
-        `${runtimeProcess.platform}-${runtimeProcess.arch}`,
-      ],
-      { env, timeout: 120_000 },
-    );
-    expect(exported.exitCode).toBe(0);
-    const candTree = join(piOut, "trees", "cand");
-    const plannedPi = compare(
-      "plan",
-      "--out",
-      piOut,
-      "--id",
-      "pi-c1",
-      "--jb",
-      piJb,
-      "--arm",
-      `pi:tree:${candTree}`,
-      ..."--confirm --count 6 --min-gain 5 --salt s4lt --predict".split(" "),
-      "starter matches base",
-      "--burned",
-      "",
-    );
-    expect(decodeOutput(plannedPi.stderr)).toBe("");
-    expect(plannedPi.exitCode).toBe(0);
-    expect(decodeOutput(plannedPi.stdout)).toContain("confirmation sealed");
-    const sealedFirst = capturedJsonParse(readFileSync(join(piOut, "sealed-professions.json"), "utf8"));
-    expect(Array.isArray(sealedFirst) ? sealedFirst.length : 0).toBe(3);
-
-    const dryPi = compare("run", "--out", piOut, "--id", "pi-c1", "--jb", piJb, "--dry-run");
-    expect(decodeOutput(dryPi.stderr)).toBe("");
-    expect(dryPi.exitCode).toBe(0);
-    const dryPiOut = decodeOutput(dryPi.stdout);
-    expect(dryPiOut).toContain("on pi-durable, inside the harness itself");
-    expect(dryPiOut).toContain("preflight ok [blinded]");
-    expect(dryPiOut).not.toContain(BARE_HARNESS_DIGEST);
-    expect(dryPiOut).not.toContain("installed programs");
-    expect(dryPiOut).not.toContain(candTree);
-
-    const secondPlan = compare(
-      "plan",
-      "--out",
-      piOut,
-      "--id",
-      "pi-c2",
-      "--jb",
-      piJb,
-      "--arm",
-      `pi:tree:${candTree}`,
-      ..."--confirm --count 6 --min-gain 5 --salt s4lt2 --predict".split(" "),
-      "insufficient unsealed professions",
-      "--burned",
-      "",
-    );
-    expect(secondPlan.exitCode).not.toBe(0);
-    expect(decodeOutput(secondPlan.stderr)).toContain("reach 2");
-
-    const altGuide = join(piPlace, "alt-guide.md");
-    writeFileSync(altGuide, "# Alternative derived guide\n");
-    const derivedTree = join(piOut, "trees", "cand-derived");
-    deriveTree(candTree, altGuide, derivedTree);
-    const derivedDry = runSync(
-      [
-        capturedExecPath,
-        SCORE,
-        "score",
-        "--arm",
-        `pi:tree:${derivedTree}`,
-        ..."--name pi-derived-check --tasks prof1/task1 --out".split(" "),
-        piOut,
-        "--jb",
-        piJb,
-        "--dry-run",
-      ],
-      { env, timeout: 120_000 },
-    );
-    expect(decodeOutput(derivedDry.stderr)).toBe("");
-    expect(derivedDry.exitCode).toBe(0);
-    const origExport = capturedJsonParse(readFileSync(join(candTree, "export.json"), "utf8"));
-    const origDigest = isRecord(origExport) && isString(origExport.harness) ? origExport.harness : "";
-    expect(origDigest).not.toBe("");
-    expect(decodeOutput(derivedDry.stdout)).not.toContain(origDigest);
-
-    writeFileSync(join(candTree, "harness", "agent", "BUILT_AGENTS.md"), "# tampered\n");
-    const tamperedRun = compare("run", "--out", piOut, "--id", "pi-c1", "--jb", piJb, "--dry-run");
-    expect(tamperedRun.exitCode).not.toBe(0);
-    const tamperedErr = decodeOutput(tamperedRun.stderr);
-    expect(tamperedErr).toContain("exportDigest mismatch");
-    expect(tamperedErr).not.toContain(candTree);
-    expect(tamperedErr).not.toContain("/cand");
-  }, 120_000);
-
-  it("enforces terms.sha256 tamper checks, hides shell lines while blinded, gates --unblind on completion, and withholds blind sides from agreeLines", () => {
-    const blindOut = join(root, "blind-wall");
-    const tasks = ["p1/task1", "p1/task2", "p2/task1", "p2/task2", "p3/task1", "p3/task2"];
-    fixTerms({
-      out: blindOut,
-      id: "conf1",
-      arms: ["pi:base", "pi:cand"],
-      repeats: 2,
-      salt: "blind-salt",
-      prediction: "cand beats base",
-      tasks,
-      burned: [],
-      baseline: "pi:base",
-      minGain: 2,
-      confirm: true,
-    });
-    const termsPath = join(blindOut, "comparisons", "conf1", "terms.json");
-    const parsed = capturedJsonParse(readFileSync(termsPath, "utf8"));
-    const sides = isRecord(parsed) && Array.isArray(parsed.sides) ? parsed.sides.filter(isString) : [];
-    expect(sides).toHaveLength(4);
-    expect(() => readLines(blindOut, "conf1", { unblind: true })).toThrow(/cannot --unblind confirmation/u);
-    const firstSide = sides[0] ?? "";
-    const secondSide = sides[2] ?? "";
-    expect(() => agreeLines(blindOut, [firstSide, secondSide], 1)).toThrow(
-      /withheld while confirmation conf1/u,
-    );
-    expect(() => agreeLines(blindOut, [`${firstSide}-c300000-j1`, secondSide], 1)).toThrow(
-      /withheld while confirmation conf1/u,
-    );
-    for (const side of sides) {
-      for (const task of tasks) {
-        if (side === secondSide && task === tasks[0]) {
-          mkdirSync(join(blindOut, "judged", side), { recursive: true });
-          writeFileSync(
-            join(blindOut, "judged", side, `${task.replace("/", "__")}.json`),
-            json({
-              arm: side,
-              task,
-              label: `${side}__${task.replace("/", "__")}`,
-              delivered: false,
-              terminalOutcome: "no-answer",
-              peeked: [],
-              points: 0,
-              total: 10,
-            }),
-          );
-          continue;
-        }
-        grade(blindOut, side, task, [[10, side === firstSide ? 10 : 5]]);
-      }
-    }
-    const blindLines = readLines(blindOut, "conf1", { unblind: false }).join("\n");
-    expect(blindLines).toContain("not graded yet: none");
-    expect(blindLines).not.toContain("shell commands and the harness's programs");
-    const unblinded = readLines(blindOut, "conf1", { unblind: true }).join("\n");
-    expect(unblinded).toContain("pi:cand");
-    expect(existsSync(join(blindOut, "comparisons", "conf1", "unblinded.json"))).toBe(true);
-    const originalTerms = readFileSync(termsPath, "utf8");
-    writeFileSync(termsPath, `${originalTerms} `);
-    expect(() => readLines(blindOut, "conf1", { unblind: false })).toThrow(/terms\.sha256 mismatch/u);
-  });
-
-  it("rejects duplicate task IDs, isolates cross-comparison opaque sides, and randomizes side order (H1, H3)", () => {
-    const hOut = join(root, "hostile-h1-h3");
-    expect(() => tasksOf("p1/task1,p1/task2,p1/task1", [])).toThrow(/duplicate task id/u);
-    expect(() =>
-      fixTerms({
-        out: hOut,
-        id: "dup-conf",
-        arms: ["pi:cand", "pi:base"],
-        repeats: 2,
-        salt: "same-salt",
-        prediction: "cannot pad with duplicates",
-        tasks: Array.from({ length: 6 }, () => "p1/task1"),
-        burned: [],
-        baseline: "pi:base",
-        minGain: 2,
-        confirm: true,
-      }),
-    ).toThrow(/duplicate task id/u);
-    expect(existsSync(join(hOut, "sealed-professions.json"))).toBe(false);
-
-    fixTerms(terms(hOut, "iso-1", { arms: ["pi:cand", "pi:base"], salt: "shared-salt", burned: [] }));
-    fixTerms(terms(hOut, "iso-2", { arms: ["pi:cand", "pi:base"], salt: "shared-salt", burned: [] }));
-    const firstIso = readPlanned(hOut, "iso-1");
-    const secondIso = readPlanned(hOut, "iso-2");
-    for (const side of firstIso.sides) expect(secondIso.sides).not.toContain(side);
-    for (const arm of ["pi:cand", "pi:base"]) {
-      const legacyTag = `x${sha256(`shared-salt\n${arm}`).slice(0, 6)}`;
-      expect(firstIso.sides.some((side) => side.startsWith(legacyTag))).toBe(false);
-    }
-    const firstArms = new Set<string>();
-    for (let i = 0; i < 24; i += 1) {
-      const { sides, key } = sidesOf(["pi:cand", "pi:base"], 1);
-      firstArms.add(key.get((sides[0] ?? "").replace(/r\d+$/u, "")) ?? "");
-    }
-    expect(firstArms.size).toBe(2);
-  });
-
-  it("requires valid final judged records before unblinding and ignores unexpected tasks outside terms.tasks (H1, H2)", () => {
-    const h2Out = join(root, "hostile-h2");
-    const sixTasks = ["p1/task1", "p1/task2", "p2/task1", "p2/task2", "p3/task1", "p3/task2"];
-    fixTerms({
-      out: h2Out,
-      id: "conf-h2",
-      arms: ["pi:cand", "pi:base"],
-      repeats: 2,
-      salt: "h2-salt",
-      prediction: "final record required",
-      tasks: sixTasks,
-      burned: [],
-      baseline: "pi:base",
-      minGain: 2,
-      confirm: true,
-    });
-    const { sides: h2Sides, key: h2Key } = readPlanned(h2Out, "conf-h2");
-    for (const side of h2Sides) {
-      for (const task of sixTasks) gradeDetailsOnly(h2Out, side, task, [[10, 8]]);
-      grade(h2Out, side, "extra/task1", [
-        [100, h2Key.get(side.replace(/r\d+$/u, "")) === "pi:cand" ? 100 : 0],
-      ]);
-    }
-    expect(() => readLines(h2Out, "conf-h2", { unblind: true })).toThrow(/cannot --unblind confirmation/u);
-    expect(existsSync(join(h2Out, "comparisons", "conf-h2", "unblinded.json"))).toBe(false);
-    expect(readLines(h2Out, "conf-h2", { unblind: false }).join("\n")).not.toContain("extra/task1");
-
-    for (const side of h2Sides) {
-      for (const task of sixTasks) {
-        grade(h2Out, side, task, [[10, h2Key.get(side.replace(/r\d+$/u, "")) === "pi:cand" ? 9 : 4]]);
-      }
-    }
-    const targetSide = h2Sides[0] ?? "";
-    const targetTask = sixTasks[0] ?? "p1/task1";
-    const record = join(h2Out, "judged", targetSide, `${targetTask.replace("/", "__")}.json`);
-    const undelivered = {
-      arm: targetSide,
-      task: targetTask,
-      label: `${targetSide}__${targetTask.replace("/", "__")}`,
-      delivered: false,
-      points: 0,
-      total: 10,
-      cut: [],
-      peeked: [],
-    };
-    for (const result of [undelivered, { ...undelivered, terminalOutcome: "retrying" }]) {
-      writeFileSync(record, json(result));
-      expect(() => readLines(h2Out, "conf-h2", { unblind: true })).toThrow(/cannot --unblind confirmation/u);
-      expect(existsSync(join(h2Out, "comparisons", "conf-h2", "unblinded.json"))).toBe(false);
-    }
-    writeFileSync(record, json({ ...undelivered, terminalOutcome: "no-answer" }));
-    const unblinded = readLines(h2Out, "conf-h2", { unblind: true }).join("\n");
-    expect(unblinded).toContain("not graded yet: none");
-    expect(unblinded).not.toContain("extra/task1");
-    expect(existsSync(join(h2Out, "comparisons", "conf-h2", "unblinded.json"))).toBe(true);
-  });
-
-  it("refuses concurrent double-sealing of the same professions atomically (H4)", async () => {
-    const h4Out = join(root, "hostile-h4");
-    const h4Jb = join(root, "hostile-h4-jb");
-    const sixTasks = ["p1/task1", "p1/task2", "p2/task1", "p2/task2", "p3/task1", "p3/task2"];
-    for (const prof of ["p1", "p2", "p3"]) {
-      for (const t of ["task1", "task2"]) {
-        mkdirSync(join(h4Jb, "dataset", "main", prof, t), { recursive: true });
-        writeFileSync(join(h4Jb, "dataset", "main", prof, t, "RUBRICS.json"), json({ rubrics: [] }));
-      }
-    }
-    const planArgs = (id: string) => [
-      capturedExecPath,
-      COMPARE,
-      "plan",
-      "--out",
-      h4Out,
-      "--id",
-      id,
-      "--jb",
-      h4Jb,
-      "--arm",
-      "pi:cand",
-      "--confirm",
-      "--tasks",
-      sixTasks.join(","),
-      "--min-gain",
-      "2",
-      "--salt",
-      `salt-${id}`,
-      "--predict",
-      "race",
-      "--burned",
-      "",
-    ];
-    const [p1, p2] = [
-      capturedSpawn(planArgs("race-a"), { env, stdout: "pipe", stderr: "pipe" }),
-      capturedSpawn(planArgs("race-b"), { env, stdout: "pipe", stderr: "pipe" }),
-    ];
-    const [r1, r2] = await Promise.all([
-      p1.exited.then(async (code) => ({ code, stderr: await new Response(p1.stderr).text() })),
-      p2.exited.then(async (code) => ({ code, stderr: await new Response(p2.stderr).text() })),
-    ]);
-    const results = [r1, r2];
-    expect(results.filter((r) => r.code === 0)).toHaveLength(1);
-    const loser = results.find((r) => r.code !== 0);
-    expect(loser?.stderr).toContain("already sealed in a prior confirmation");
-
-    const qOut = join(root, "qual-hardening");
-    const qTerms = fixTerms({
-      out: qOut,
-      id: "q1",
-      arms: ["pi:base", "pi:cand"],
-      repeats: 2,
-      salt: "q-salt",
-      prediction: "cand beats base",
-      tasks: sixTasks,
-      burned: [],
-      baseline: "pi:base",
-      minGain: 2,
-      confirm: true,
-    });
-    expect(qTerms[0]).toContain("confirmation sealed");
-    const rawQTerms = capturedJsonParse(readFileSync(join(qOut, "comparisons", "q1", "terms.json"), "utf8"));
-    const qSides =
-      isRecord(rawQTerms) && Array.isArray(rawQTerms.sides) ? rawQTerms.sides.filter(isString) : [];
-    const writeRec = (side: string, task: string, extra: Record<string, JsonValue> = {}) => {
-      mkdirSync(join(qOut, "judged", side), { recursive: true });
-      writeFileSync(
-        join(qOut, "judged", side, `${task.replace("/", "__")}.json`),
-        json({
-          arm: side,
-          task,
-          label: `${side}__${task.replace("/", "__")}`,
-          delivered: true,
-          peeked: [],
-          points: 8,
-          total: 10,
-          judgeHash: "j".repeat(64),
-          ...extra,
-        }),
+  it("plans and dry-runs a sealed native confirmation against pi:base without naming its candidate", () => {
+    const place = join(root, "pi-confirm");
+    const tasks = ["prof1", "prof2", "prof3", "prof4"].flatMap((prof) => [`${prof}/task1`, `${prof}/task2`]);
+    const out = join(place, "out");
+    const jb = jobBench(join(place, "jb"), Object.fromEntries(tasks.map((task) => [task, []])));
+    const machine = `${runtimeProcess.platform}-${runtimeProcess.arch}`;
+    expect(cli("score", `tree --arm pi:starter --name cand --out ${out} --for ${machine}`).code).toBe(0);
+    const tree = join(out, "trees/cand");
+    const plan = (id: string, salt: string) =>
+      cli(
+        "compare",
+        `plan --out ${out} --id ${id} --jb ${jb} --arm pi:tree:${tree} --confirm --count 6 --min-gain 5 --salt ${salt} --predict matches ${NOTHING_BURNED}`,
       );
-    };
-    for (const s of qSides) for (const t of sixTasks) writeRec(s, t);
-    const [s0 = "", s1 = ""] = qSides;
-    const t0 = sixTasks[0] ?? "p1/task1";
-    writeRec(s0, t0, { delivered: false, terminalOutcome: "no-answer", points: 5 });
-    expect(() => readLines(qOut, "q1", { unblind: true })).toThrow(/cannot --unblind confirmation/u);
-    writeRec(s0, t0, { judgeHash: "k".repeat(64) });
-    expect(() => readLines(qOut, "q1", { unblind: true })).toThrow(/mismatched judge instruments/u);
-    writeRec(s0, t0, { total: 20 });
-    expect(() => readLines(qOut, "q1", { unblind: true })).toThrow();
-    expect(existsSync(join(qOut, "comparisons", "q1", "unblinded.json"))).toBe(false);
-    writeRec(s1, t0, { total: 10 });
-    writeRec(s0, t0, { total: 10 });
-    expect(readLines(qOut, "q1", { unblind: true }).join("\n")).toContain("pi:cand");
-    expect(existsSync(join(qOut, "comparisons", "q1", "unblinded.json"))).toBe(true);
-  });
+    const dry = () => cli("compare", `run --out ${out} --id c1 --jb ${jb} --dry-run`);
+
+    const first = plan("c1", "s4lt");
+    expect(first).toMatchObject({ code: 0, err: "" });
+    expect(first.out).toContain("confirmation sealed");
+    expect(json(sealed(out))).toHaveLength(3);
+    const second = plan("c2", "s4lt2");
+    expect(second.code).not.toBe(0);
+    expect(second.err).toContain("reach 2");
+
+    const ran = dry();
+    expect(ran).toMatchObject({ code: 0, err: "" });
+    expect(ran.out).toContain("on pi-durable, inside the harness itself");
+    expect(ran.out).toContain("preflight ok [blinded]");
+    for (const named of [BARE_HARNESS_DIGEST, "installed programs", tree])
+      expect(ran.out).not.toContain(named);
+
+    lay(place, { "alt-guide.md": "# Alternative derived guide\n" });
+    deriveTree(tree, join(place, "alt-guide.md"), `${tree}-derived`);
+    const derived = cli(
+      "score",
+      `score --arm pi:tree:${tree}-derived --name derived --tasks prof1/task1 --out ${out} --jb ${jb} --dry-run`,
+    );
+    expect(derived).toMatchObject({ code: 0, err: "" });
+    const { harness } = parseJsonAs<{ harness: string }>(read(tree, "export.json"));
+    expect(harness).toMatch(/^[0-9a-f]{64}$/u);
+    expect(derived.out).not.toContain(harness);
+
+    lay(tree, { "harness/agent/BUILT_AGENTS.md": "# tampered\n" });
+    const tampered = dry();
+    expect(tampered.code).not.toBe(0);
+    expect(tampered.err).toContain("exportDigest mismatch");
+    expect(tampered.err).not.toContain("/cand");
+  }, 120_000);
 });

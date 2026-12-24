@@ -75,10 +75,8 @@ const STATS = {
   sitting: "bin/sitting.sh",
   packs: ["stats"],
 };
-const benches = (...list: readonly Partial<typeof STATS>[]) => ({
-  ANA_HOSTS: HOSTS,
-  EVAL_RUNNER: JSON.stringify(list),
-});
+type Listed = readonly Partial<typeof STATS & { minPromo: number }>[];
+const benches = (...list: Listed) => ({ ANA_HOSTS: HOSTS, EVAL_RUNNER: JSON.stringify(list) });
 const ENV = benches(STATS);
 const scores = (store: string, args: readonly string[] = [], entries: readonly JsonObject[] = []) =>
   withEnv(entries.length === 0 ? {} : { EVAL_RUNNER: JSON.stringify(entries) }, () =>
@@ -133,17 +131,19 @@ describe("the steps of a benchmark read", () => {
 
   test("a benchmark entry without its store, its sitting or a host the list holds is refused", () => {
     const { store: _, ...storeless } = STATS;
-    const refused: readonly (readonly [readonly Partial<typeof STATS>[], RegExp])[] = [
+    const refused: readonly (readonly [Listed, RegExp])[] = [
       [[storeless], /needs a safe name, a store and a sitting command/u],
       [[{ ...STATS, packs: [] }], /statbench: packs takes/u],
       [[STATS, STATS], /repeats statbench/u],
       [[{ ...STATS, host: "nowhere" }], /no host nowhere/u],
+      [[{ ...STATS, minPromo: -1 }], /minPromo takes a non-negative integer/u],
+      [[{ ...STATS, minPromo: 1.5 }], /minPromo takes a non-negative integer/u],
     ];
     for (const [list, why] of refused) expect(() => benchesOf(benches(...list))).toThrow(why);
     expect(benchesOf({})).toEqual([]);
-    const { host: _host, ...local } = { ...STATS, name: "local" };
+    const { host: _host, ...local } = { ...STATS, name: "local", minPromo: 0 };
     const kept = benchesOf({ ...benches(STATS, local), ANA_HOP: "1" });
-    expect(kept.map(({ name, host }) => [name, host])).toEqual([["local", undefined]]);
+    expect(kept.map(({ name, host, minPromo }) => [name, host, minPromo])).toEqual([["local", undefined, 0]]);
   });
 
   test("the machine is asked first, and nothing is spent before both dry runs", async () => {

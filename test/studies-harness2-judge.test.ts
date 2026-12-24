@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it, spyOn } from "bun:test";
 import {
   type Api,
   type AssistantMessage,
@@ -10,19 +10,12 @@ import {
   type Models,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "../src/meta/filesystem.ts";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../src/meta/json-runtime.ts";
 import { asRecord, isString } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, errorMessage } from "../src/meta/process.ts";
-import { join } from "../src/meta/path.ts";
+import { basename, join } from "../src/meta/path.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { agreeLines, prepareAgain } from "../studies/harness2/compare.ts";
 import {
@@ -37,7 +30,9 @@ import {
 import { score } from "../studies/harness2/score.ts";
 import { writeConditionLock } from "../tools/runs/bench-contract.ts";
 import { readJudgedStoreSnapshot } from "../tools/runs/bench-store.ts";
+import { jobBench, rubricOf } from "./helpers/job-bench.ts";
 import { lay } from "./helpers/lay.ts";
+import { containing } from "./helpers/matchers.ts";
 
 const PNG_1X1 = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -62,36 +57,26 @@ function fakeModels(
     readonly output?: number;
     readonly cacheRead?: number;
     readonly cacheWrite?: number;
-    readonly cost?: number;
   }>,
 ): Models {
   let seq = 0;
-  const models: Model<"openai-completions">[] = [
-    {
-      id: "claude-opus-5-5",
-      name: "claude-opus-5-5",
-      api: "openai-completions",
-      provider: "claude",
-      baseUrl: "http://127.0.0.1:1",
-      input: ["text", "image"],
-      reasoning: true,
-      cost: { input: 4, output: 20, cacheRead: 0.4, cacheWrite: 5 },
-      contextWindow: 1_000_000,
-      maxTokens: 64_000,
-    },
-    {
-      id: "claude-haiku-4-5",
-      name: "claude-haiku-4-5",
-      api: "openai-completions",
-      provider: "claude",
-      baseUrl: "http://127.0.0.1:1",
-      input: ["text", "image"],
-      reasoning: true,
-      cost: { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },
-      contextWindow: 200_000,
-      maxTokens: 64_000,
-    },
-  ];
+  const models = (
+    [
+      ["claude-opus-5-5", { input: 4, output: 20, cacheRead: 0.4, cacheWrite: 5 }, 1_000_000],
+      ["claude-haiku-4-5", { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 }, 200_000],
+    ] as const
+  ).map(([id, cost, contextWindow]): Model<"openai-completions"> => ({
+    id,
+    name: id,
+    api: "openai-completions",
+    provider: "claude",
+    baseUrl: "http://127.0.0.1:1",
+    input: ["text", "image"],
+    reasoning: true,
+    cost,
+    contextWindow,
+    maxTokens: 64_000,
+  }));
   const stream = (
     model: Model<Api>,
     context: TranscriptContext,
@@ -122,19 +107,9 @@ function fakeModels(
     out.push({ type: "start", partial: base });
     handler({ index, model, systemPrompt, user, signal: options?.signal }).then(
       (res) => {
-        const input = res.input ?? 10;
-        const output = res.output ?? 20;
-        const cacheRead = res.cacheRead ?? 0;
-        const cacheWrite = res.cacheWrite ?? 0;
-        const totalCost = res.cost ?? 0.05;
-        base.usage = {
-          input,
-          output,
-          cacheRead,
-          cacheWrite,
-          totalTokens: input + output + cacheRead + cacheWrite,
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: totalCost },
-        };
+        const { input = 10, output = 20, cacheRead = 0, cacheWrite = 0 } = res;
+        const totalTokens = input + output + cacheRead + cacheWrite;
+        base.usage = { ...base.usage, input, output, cacheRead, cacheWrite, totalTokens };
         if (res.error !== undefined) {
           base.stopReason = "error";
           base.errorMessage = res.error;
@@ -171,251 +146,219 @@ function fakeModels(
   return registry;
 }
 
-describe("native cached JobBench judge", () => {
-  it("extracts deliverables and cut in one pass, strips inline base64 images, exempts sqlite, and caps vision images at 8", () => {
+const PASS =
+  '{"criteria_results":[{"index":0,"evidence":"e","reasoning":"ok","passed":true}],"overall_reasoning":"ok","rubric_passed":true}';
+const HAIKU = "claude/claude-haiku-4-5";
+const TASK = "alpha/task1";
+const extract = () => ({ fileContents: "=== FILE: r.md ===\nHi\n", cut: [], imagePaths: [] });
+
+type Judging = Parameters<typeof judgeDeliverables>[0];
+const judging = async (
+  place: string,
+  rubrics: readonly ReturnType<typeof rubricOf>[],
+  more: Partial<Judging> & Pick<Judging, "models">,
+) => {
+  lay(place, { "RUBRICS.json": capturedJsonStringify({ rubrics }) });
+  return await judgeDeliverables({
+    jb: join(place, "jb"),
+    outputDir: join(place, "out"),
+    rubricsFile: join(place, "RUBRICS.json"),
+    detailsPath: join(place, "eval/claude-opus-5-5_judge.json"),
+    evaluatedModel: "arm__alpha__task1",
+    judgeModel: "claude/claude-opus-5-5",
+    effort: "medium",
+    spend: { maxUsd: undefined, remaining: () => undefined, setInFlightJudgeUsd: () => undefined },
+    extract,
+    retryDelayMs: 0,
+    ...more,
+  });
+};
+const readsAs = (body: string) =>
+  `from pathlib import Path\ndef convert_file_to_text(path: Path) -> str:\n${body}`;
+
+describe("what the judge is shown of a delivery", () => {
+  it("cuts a long text and records it, drops inline images, spares a database, and shows at most eight pictures", () => {
     const jb = join(root, "extract-jb");
-    const outDir = join(root, "extract-out");
-    mkdirSync(join(jb, "eval"), { recursive: true });
-    mkdirSync(outDir, { recursive: true });
-    writeFileSync(
-      join(jb, "eval", "judge.py"),
-      `from pathlib import Path
-def convert_file_to_text(path: Path) -> str:
-    if path.suffix == ".missing":
+    const out = join(root, "extract-out");
+    lay(jb, {
+      "eval/judge.py": readsAs(`    if path.suffix == ".missing":
         return "[ERROR: optional library not available for " + path.name + "]"
     if path.suffix == ".png":
         return "[Image file: " + path.name + "]"
     return path.read_text(encoding="utf-8", errors="replace")
-`,
-    );
-    lay(outDir, {
+`),
+    });
+    lay(out, {
       "a_report.md": `Header data:image/png;base64,AAAA1234== end ${"x".repeat(60)}`,
       "b_data.sqlite": "y".repeat(120),
     });
-    for (let i = 0; i < 10; i += 1) {
-      writeFileSync(join(outDir, `fig_${String(i).padStart(2, "0")}.png`), PNG_1X1);
-    }
-    const got = extractDeliverables(jb, outDir, 50);
-    expect(got.fileContents).toContain("=== FILE: a_report.md ===");
-    expect(got.fileContents).toContain("embedded-image");
+    for (let i = 0; i < 10; i += 1) writeFileSync(join(out, `fig_0${String(i)}.png`), PNG_1X1);
+    const got = extractDeliverables(jb, out, 50);
+    for (const shown of [
+      "=== FILE: a_report.md ===",
+      "embedded-image",
+      "... [Content truncated at 50 characters]",
+      `=== FILE: b_data.sqlite ===\n${"y".repeat(120)}`,
+    ])
+      expect(got.fileContents).toContain(shown);
     expect(got.fileContents).not.toContain("AAAA1234==");
-    expect(got.fileContents).toContain("... [Content truncated at 50 characters]");
-    expect(got.fileContents).toContain(`=== FILE: b_data.sqlite ===\n${"y".repeat(120)}`);
     expect(got.cut).toEqual([{ file: "a_report.md", chars: 86 }]);
-    expect(got.imagePaths).toHaveLength(8);
-    expect(got.imagePaths[0]).toEndWith("fig_00.png");
-
-    writeFileSync(join(outDir, "c.missing"), "raw");
-    expect(() => extractDeliverables(jb, outDir, 50)).toThrow(/lacks optional dependency/u);
+    expect(got.imagePaths.map((path) => basename(path))).toEqual(
+      Array.from({ length: 8 }, (_, i) => `fig_0${String(i)}.png`),
+    );
+    lay(out, { "c.missing": "raw" });
+    expect(() => extractDeliverables(jb, out, 50)).toThrow(/lacks optional dependency/u);
   });
 
-  it("water-fills xlsx sheet caps so 7 small metadata sheets pass surplus budget to 1 large sheet (F2)", () => {
-    const jb = join(root, "f2-jb");
-    const outDir = join(root, "f2-out");
-    mkdirSync(join(jb, "eval"), { recursive: true });
-    mkdirSync(outDir, { recursive: true });
-    writeFileSync(
-      join(jb, "eval", "judge.py"),
-      `from pathlib import Path
-def convert_file_to_text(path: Path) -> str:
-    return path.read_text(encoding="utf-8", errors="replace")
-`,
-    );
-    const preamble = "Workbook summary header\n";
-    const smallSheets = Array.from(
-      { length: 7 },
-      (_, idx) => `\n=== Sheet: Meta_${String(idx + 1)} ===\n${"m".repeat(500)}`,
-    ).join("");
-    const largeSheet = `\n=== Sheet: MainData ===\n${"D".repeat(205_000)}`;
-    const workbook = `${preamble}${smallSheets}${largeSheet}`;
-    expect(workbook.length).toBeGreaterThan(208_000);
-    writeFileSync(join(outDir, "model.xlsx"), workbook);
+  it("shares a workbook's room so small sheets stay whole and pass theirs to the large one, and shows its pictures", () => {
+    const jb = join(root, "sheets-jb");
+    const out = join(root, "sheets-out");
+    const small = (nth: number) => `\n=== Sheet: Meta_${String(nth)} ===\n${"m".repeat(500)}`;
+    const sheets = [1, 2, 3, 4, 5, 6, 7].map(small);
+    const workbook = `Workbook summary header\n${sheets.join("")}\n=== Sheet: MainData ===\n${"D".repeat(205_000)}`;
+    lay(jb, {
+      "eval/judge.py": readsAs('    return (Path(__file__).parent / "book.txt").read_text()\n'),
+      "eval/book.txt": workbook,
+    });
+    lay(out, { ".": null });
+    const figure = join(out, "fig#1.png");
+    writeFileSync(figure, PNG_1X1);
+    const zip =
+      "import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1], 'w') as zf:\n    zf.writestr('xl/media/chart1.png', open(sys.argv[2], 'rb').read())";
+    runSync(["python3", "-c", zip, join(out, "analysis.xlsx"), figure], { timeout: 10_000 });
+    const got = extractDeliverables(jb, out, 200_000);
+    expect(got.cut).toContainEqual({ file: "analysis.xlsx", chars: workbook.length });
+    for (const sheet of sheets) expect(got.fileContents).toContain(sheet);
+    const [, book = ""] = got.fileContents.split("=== FILE: analysis.xlsx ===");
+    expect(book.match(/D/gu)?.length ?? 0).toBeGreaterThan(170_000);
+    expect(got.imagePaths).toHaveLength(2);
+    expect(got.imagePaths[0]).toEndWith("fig#1.png");
+    expect(got.imagePaths[1]).toContain("analysis.xlsx#xl/media/chart1.png");
+  });
+});
 
-    const got = extractDeliverables(jb, outDir, 200_000);
-    expect(got.cut).toEqual([{ file: "model.xlsx", chars: workbook.length }]);
-    for (let idx = 1; idx <= 7; idx += 1) {
-      expect(got.fileContents).toContain(`=== Sheet: Meta_${String(idx)} ===\n${"m".repeat(500)}`);
-    }
-    const largeCount = (got.fileContents.match(/D/gu) ?? []).length;
-    expect(largeCount).toBeGreaterThan(170_000);
+describe("a verdict read from the judge's answer", () => {
+  const spec = { index: 0, rubric: "Check stats", weight: 12, criteria: ["c0", "c1"] };
+  const answer = (criteria: string, more = '"rubric_passed":true') =>
+    `{"criteria_results":[${criteria}],${more}}`;
+
+  it.each([
+    [
+      "fenced, one criterion missed though it claims a pass",
+      `Here is the verdict:\n\`\`\`json\n${answer('{"index":0,"passed":true},{"index":1,"passed":false}')}\n\`\`\``,
+      1,
+    ],
+    [
+      "inside prose, out of order, claiming a miss",
+      `Result: ${answer('{"index":1,"passed":true},{"index":0,"passed":true}', '"rubric_passed":false')} done.`,
+      2,
+    ],
+    ["by place alone", answer('{"passed":true},{"passed":false}'), 1],
+    ["with one index left out", answer('{"index":0,"passed":true},{"passed":true}'), 2],
+  ])("scores all or nothing from the criteria: %s", (_what, text, met) => {
+    const { result } = parseVerdict(text, spec);
+    expect(result).toMatchObject({
+      passed: met === 2,
+      score: met === 2 ? 12 : 0,
+      criteria_passed: met,
+      criteria_count: 2,
+    });
+    expect(result.criteria_results.map(({ index }) => index)).toEqual([0, 1]);
   });
 
-  it("parses raw, fenced, and prose-wrapped verdicts and recomputes all-or-nothing rubric scores", () => {
-    const spec = { index: 0, rubric: "Check stats", weight: 12, criteria: ["c0", "c1"] };
-    const fenced = parseVerdict(
-      'Here is the verdict:\n```json\n{"criteria_results":[{"index":0,"passed":true,"reasoning":"ok","evidence":"e0"},{"index":1,"passed":false,"reasoning":"miss","evidence":""}],"rubric_passed":true,"overall_reasoning":"claimed pass"}\n```',
-      spec,
-    );
-    expect(fenced.result.passed).toBe(false);
-    expect(fenced.result.score).toBe(0);
-    expect(fenced.result.criteria_passed).toBe(1);
-    expect(fenced.result.criteria_count).toBe(2);
+  it.each([
+    ['{"index":0,"passed":"yes"},{"index":1,"passed":true}', /missing boolean passed/u],
+    ['{"index":1,"passed":true},{"index":2,"passed":false}', /invalid or duplicate criterion index/u],
+    ['{"index":0,"passed":true},{"index":0,"passed":false}', /invalid or duplicate criterion index/u],
+    ['{"index":1,"passed":true},{"passed":true}', /invalid or duplicate criterion index/u],
+    ['{"index":0,"passed":true}', /expected 2/u],
+  ])("refuses %s", (criteria, why) => {
+    expect(() => parseVerdict(answer(criteria), spec)).toThrow(why);
+  });
 
-    const passed = parseVerdict(
-      'Result: {"criteria_results":[{"index":1,"passed":true,"reasoning":"r1","evidence":"e1"},{"index":0,"passed":true,"reasoning":"r0","evidence":"e0"}],"rubric_passed":false,"overall_reasoning":"all met"} done.',
-      spec,
-    );
-    expect(passed.result.passed).toBe(true);
-    expect(passed.result.score).toBe(12);
-    expect(passed.result.criteria_results.map((c) => c.index)).toEqual([0, 1]);
-
-    expect(() =>
-      parseVerdict(
-        '{"criteria_results":[{"index":0,"passed":"yes"},{"index":1,"passed":true}],"rubric_passed":true}',
-        spec,
+  it("repairs a bad escape inside a quote, and names an answer without a verdict by its start", () => {
+    const escaped = parseVerdict(
+      answer(
+        '{"index":0,"evidence":"Country typos fixed \\(4\\): Untied States\\. Preserved \\\\(already escaped\\\\) and \\"quoted\\"\\nline","passed":true},{"index":1,"evidence":"\\u123 invalid unicode","passed":true}',
       ),
-    ).toThrow(/missing boolean passed/u);
-    expect(() =>
-      parseVerdict(
-        '{"criteria_results":[{"index":1,"passed":true},{"index":2,"passed":false}],"rubric_passed":true}',
-        spec,
-      ),
-    ).toThrow(/invalid or duplicate criterion index/u);
-    expect(() =>
-      parseVerdict(
-        '{"criteria_results":[{"index":0,"passed":true},{"index":0,"passed":false}],"rubric_passed":true}',
-        spec,
-      ),
-    ).toThrow(/invalid or duplicate criterion index/u);
-    expect(() =>
-      parseVerdict('{"criteria_results":[{"index":0,"passed":true}],"rubric_passed":true}', spec),
-    ).toThrow(/expected 2/u);
-    const positional = parseVerdict(
-      '{"criteria_results":[{"passed":true,"reasoning":"a","evidence":"e0"},{"passed":false,"reasoning":"b","evidence":"e1"}],"rubric_passed":true}',
       spec,
-    );
-    expect(positional.result.passed).toBe(false);
-    expect(positional.result.criteria_passed).toBe(1);
-    const partialIndex = parseVerdict(
-      '{"criteria_results":[{"index":0,"evidence":"e0","reasoning":"a","passed":true},{"evidence":"e1","reasoning":"b","passed":true}],"overall_reasoning":"ok","rubric_passed":true}',
-      spec,
-    );
-    expect(partialIndex.result.passed).toBe(true);
-    expect(partialIndex.result.criteria_passed).toBe(2);
-    expect(() =>
-      parseVerdict(
-        '{"criteria_results":[{"index":1,"passed":true},{"passed":true}],"rubric_passed":true}',
-        spec,
-      ),
-    ).toThrow(/invalid or duplicate criterion index/u);
-    const mammothEscapes = parseVerdict(
-      '{"criteria_results":[{"index":0,"evidence":"Country typos fixed \\(4\\): Untied States\\. Preserved \\\\(already escaped\\\\) and \\"quoted\\"\\nline","reasoning":"ok","passed":true},{"index":1,"evidence":"\\u123 invalid unicode","reasoning":"ok","passed":true}],"overall_reasoning":"met","rubric_passed":true}',
-      spec,
-    );
-    expect(mammothEscapes.result.passed).toBe(true);
-    expect(mammothEscapes.result.criteria_results[0]?.evidence).toBe(
+    ).result;
+    expect(escaped.passed).toBe(true);
+    expect(escaped.criteria_results.map(({ evidence }) => evidence)).toEqual([
       'Country typos fixed \\(4\\): Untied States\\. Preserved \\(already escaped\\) and "quoted"\nline',
-    );
-    expect(mammothEscapes.result.criteria_results[1]?.evidence).toBe("\\u123 invalid unicode");
+      "\\u123 invalid unicode",
+    ]);
     expect(() =>
       parseVerdict(`{"criteria_results":[{"index":0,"evidence":"${"x".repeat(400)}`, spec),
     ).toThrow(/Could not extract JSON from judge response \(.*\): .*\.\.\..*/u);
-    expect(rubricNeedsVision({ rubric: "Verify scatter plot clarity", criteria: [] })).toBe(true);
-    expect(rubricNeedsVision({ rubric: "Check forest plot and bar graph", criteria: [] })).toBe(true);
-    expect(rubricNeedsVision({ rubric: "Random forest out-of-bag error", criteria: [] })).toBe(false);
-    expect(rubricNeedsVision({ rubric: "Chart of accounts reconciled", criteria: [] })).toBe(false);
-    expect(rubricNeedsVision({ rubric: "Dependency graph is acyclic", criteria: [] })).toBe(false);
-    expect(rubricNeedsVision({ rubric: "Verify table totals", criteria: ["Check p-value"] })).toBe(false);
-    expect(() => validateJudgeModel("antigravity/gemini-4-neon")).toThrow(/antigravity does not serve/u);
-    expect(judgeDetailsFileFor("claude/claude-opus-5-5")).toBe("claude-opus-5-5_judge.json");
-    expect(judgeDetailsFileFor("claude/claude-haiku-4-5")).toBe("claude-haiku-4-5_judge.json");
   });
 
-  it("primes rubric 0 before fanning out remaining rubrics, keeps systemPrompt identical, and attaches vision images only on visual rubrics", async () => {
+  it("sends pictures only for a rubric about one, and takes only a judge whose provider serves it", () => {
+    for (const [rubric, criteria, visual] of [
+      ["Verify scatter plot clarity", [], true],
+      ["Check forest plot and bar graph", [], true],
+      ["Random forest out-of-bag error", [], false],
+      ["Chart of accounts reconciled", [], false],
+      ["Dependency graph is acyclic", [], false],
+      ["Verify table totals", ["Check p-value"], false],
+    ] as const)
+      expect([rubric, rubricNeedsVision({ rubric, criteria: [...criteria] })]).toEqual([rubric, visual]);
+    expect(() => validateJudgeModel("antigravity/gemini-4-neon")).toThrow(/antigravity does not serve/u);
+    expect(["claude/claude-opus-5-5", HAIKU].map(judgeDetailsFileFor)).toEqual([
+      "claude-opus-5-5_judge.json",
+      "claude-haiku-4-5_judge.json",
+    ]);
+  });
+});
+
+describe("judging a delivery rubric by rubric", () => {
+  it("finishes the first rubric before the rest, under one system prompt, with pictures only on the visual one", async () => {
     const place = join(root, "prime");
-    const [jb, outDir, rubricsFile, detailsPath] = [
-      join(place, "jb"),
-      join(place, "out"),
-      join(place, "RUBRICS.json"),
-      join(place, "eval", "claude-opus-5-5_judge.json"),
-    ];
-    mkdirSync(outDir, { recursive: true });
-    const figPath = join(outDir, "plot.png");
-    writeFileSync(figPath, PNG_1X1);
-    writeFileSync(
-      rubricsFile,
-      capturedJsonStringify({
-        rubrics: [
-          { rubric: "R0 baseline", weight: 10, criterion: ["c0"] },
-          { rubric: "R1 heatmap check", weight: 8, criterion: ["c0", "c1"] },
-          { rubric: "R2 prose check", weight: 6, criterion: ["c0"] },
-          { rubric: "R3 summary check", weight: 4, criterion: ["c0"] },
-        ],
-      }),
-    );
+    const figure = join(place, "out/plot.png");
+    lay(join(place, "out"), { ".": null });
+    writeFileSync(figure, PNG_1X1);
     const events: string[] = [];
-    const seenSystems: string[] = [];
-    const imageCounts = new Map<string, number>();
+    const systems = new Set<string>();
+    const images = new Map<string, number>();
     const models = fakeModels(async ({ index, systemPrompt, user }) => {
-      seenSystems.push(systemPrompt);
+      systems.add(systemPrompt);
+      const parts = isString(user?.content) ? [] : (user?.content ?? []);
       const text = isString(user?.content)
         ? user.content
-        : (user?.content ?? [])
-            .filter((p): p is { type: "text"; text: string } => p.type === "text")
-            .map((p) => p.text)
-            .join("\n");
-      const imgs = isString(user?.content)
-        ? 0
-        : (user?.content ?? []).filter((p) => p.type === "image").length;
+        : parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
       const tag = /R\d/u.exec(text)?.[0] ?? `call-${String(index)}`;
-      expect(text.indexOf('"evidence"')).toBeLessThan(text.indexOf('"passed"'));
-      expect(text.indexOf('"reasoning"')).toBeLessThan(text.indexOf('"passed"'));
-      expect(text.indexOf('"overall_reasoning"')).toBeLessThan(text.indexOf('"rubric_passed"'));
-      imageCounts.set(tag, imgs);
+      for (const [before, after] of [
+        ['"evidence"', '"passed"'],
+        ['"reasoning"', '"passed"'],
+        ['"overall_reasoning"', '"rubric_passed"'],
+      ] as const)
+        expect(text.indexOf(before)).toBeLessThan(text.indexOf(after));
+      images.set(tag, parts.filter((part) => part.type === "image").length);
       events.push(`start:${tag}`);
       await Bun.sleep(index === 0 ? 25 : 5);
       events.push(`end:${tag}`);
-      const count = tag === "R1" ? 2 : 1;
-      const criteria = Array.from({ length: count }, (_, i) => ({
+      const met = Array.from({ length: tag === "R1" ? 2 : 1 }, (_, i) => ({
         index: i,
-        passed: !(tag === "R2" && i === 0),
-        reasoning: "checked",
-        evidence: "quote",
+        passed: tag !== "R2",
       }));
-      return {
-        text: capturedJsonStringify({
-          criteria_results: criteria,
-          rubric_passed: criteria.every((c) => c.passed),
-          overall_reasoning: "done",
-        }),
-        input: 5,
-        output: 40,
-        cacheWrite: index === 0 ? 10_000 : 0,
-        cacheRead: index === 0 ? 0 : 10_000,
-        cost: index === 0 ? 0.05 : 0.005,
-      };
+      const cached = index === 0 ? { cacheWrite: 10_000 } : { cacheRead: 10_000 };
+      return { text: JSON.stringify({ criteria_results: met }), input: 5, output: 40, ...cached };
     });
-    const res = await judgeDeliverables({
-      jb,
-      outputDir: outDir,
-      rubricsFile,
-      detailsPath,
-      evaluatedModel: "arm__g__task1",
-      judgeModel: "claude/claude-opus-5-5",
-      effort: "medium",
-      spend: { maxUsd: undefined, remaining: () => undefined, setInFlightJudgeUsd: () => undefined },
-      models,
-      extract: () => ({
-        fileContents: "=== FILE: report.md ===\nDelivered analysis.\n",
-        cut: [],
-        imagePaths: [figPath],
-      }),
-      retryDelayMs: 0,
-    });
-    expect("error" in res).toBe(false);
+    const res = await judging(
+      place,
+      [
+        rubricOf("R0 baseline", 10),
+        rubricOf("R1 heatmap check", 8, ["c0", "c1"]),
+        rubricOf("R2 prose check", 6),
+        rubricOf("R3 summary check", 4),
+      ],
+      { models, extract: () => ({ ...extract(), imagePaths: [figure] }) },
+    );
     if ("error" in res) throw new Error(res.error);
-    expect(new Set(seenSystems).size).toBe(1);
-    expect(seenSystems[0]).toContain("Delivered analysis.");
-    expect(events[0]).toBe("start:R0");
-    expect(events[1]).toBe("end:R0");
-    expect(imageCounts.get("R0")).toBe(0);
-    expect(imageCounts.get("R1")).toBe(1);
-    expect(imageCounts.get("R2")).toBe(0);
-    expect(imageCounts.get("R3")).toBe(0);
-    expect(res.details.total_score).toBe(22);
-    expect(res.details.max_score).toBe(28);
-    expect(res.details.passed_count).toBe(3);
-    expect(res.details.total_count).toBe(4);
+    expect([...systems]).toEqual([containing("=== FILE: r.md ===\nHi\n")]);
+    expect(events.slice(0, 2)).toEqual(["start:R0", "end:R0"]);
+    expect(Object.fromEntries(images)).toEqual({ R0: 0, R1: 1, R2: 0, R3: 0 });
+    expect(res.details).toMatchObject({ total_score: 22, max_score: 28, passed_count: 3, total_count: 4 });
     expect(res.usd).toBeCloseTo(0.06528, 6);
     expect(res.usage).toEqual({
       input: 20,
@@ -424,55 +367,25 @@ def convert_file_to_text(path: Path) -> str:
       cacheWrite: 10_000,
       cacheWrite1h: 0,
     });
-    expect(existsSync(detailsPath)).toBe(true);
+    expect(existsSync(join(place, "eval/claude-opus-5-5_judge.json"))).toBe(true);
   });
 
-  it("retries transient failures, enforces --max-usd sequentially between rubrics, and fails closed without writing details", async () => {
-    const place = join(root, "cap-retry");
-    const [jb, outDir, rubricsFile, detailsPath] = [
-      join(place, "jb"),
-      join(place, "out"),
-      join(place, "RUBRICS.json"),
-      join(place, "eval", "claude-opus-5-5_judge.json"),
-    ];
-    mkdirSync(outDir, { recursive: true });
-    writeFileSync(
-      rubricsFile,
-      capturedJsonStringify({
-        rubrics: [
-          { rubric: "R0", weight: 5, criterion: ["c0"] },
-          { rubric: "R1", weight: 5, criterion: ["c0"] },
-          { rubric: "R2", weight: 5, criterion: ["c0"] },
-        ],
-      }),
-    );
-    let inFlight = 0;
-    let maxInFlight = 0;
-    let calls = 0;
-    let spent = 0;
+  it("retries a passing failure, judges one rubric at a time under a cap, and writes nothing once it is reached", async () => {
+    let [inFlight, most, calls, spent] = [0, 0, 0, 0];
     const models = fakeModels(async ({ index }) => {
       calls += 1;
       inFlight += 1;
-      maxInFlight = Math.max(maxInFlight, inFlight);
+      most = Math.max(most, inFlight);
       await Bun.sleep(10);
       inFlight -= 1;
       if (index === 0) return { error: "503 transient upstream error", input: 50_000, output: 0 };
       if (index === 1)
         return { text: '{"criteria_results":[', stopReason: "length", input: 10_000, output: 100 };
-      return {
-        text: '{"criteria_results":[{"index":0,"evidence":"e","reasoning":"ok","passed":true}],"overall_reasoning":"ok","rubric_passed":true}',
-        input: 150_000,
-        output: 0,
-      };
+      return { text: PASS, input: 150_000, output: 0 };
     });
-    const capped = await judgeDeliverables({
-      jb,
-      outputDir: outDir,
-      rubricsFile,
-      detailsPath,
-      evaluatedModel: "arm__g__task1",
-      judgeModel: "claude/claude-opus-5-5",
-      effort: "medium",
+    const place = join(root, "cap-retry");
+    const capped = await judging(place, [rubricOf("R0", 5), rubricOf("R1", 5), rubricOf("R2", 5)], {
+      models,
       spend: {
         maxUsd: 0.7,
         remaining: () => 0.7 - spent,
@@ -480,414 +393,188 @@ def convert_file_to_text(path: Path) -> str:
           spent = usd;
         },
       },
-      models,
-      extract: () => ({ fileContents: "=== FILE: r.md ===\nHi\n", cut: [], imagePaths: [] }),
-      retryDelayMs: 0,
     });
-    expect("error" in capped).toBe(true);
     if (!("error" in capped)) throw new Error("expected cap failure");
     expect(capped.error).toContain("budget cap ($0.7) reached during judging");
-    expect(maxInFlight).toBe(1);
-    expect(calls).toBe(3);
+    expect([most, calls]).toEqual([1, 3]);
     expect(capped.spentUsd).toBeCloseTo(0.842, 6);
-    expect(existsSync(detailsPath)).toBe(false);
+    expect(existsSync(join(place, "eval"))).toBe(false);
   });
 
-  it("runs score() end-to-end with --judge-model, writes self-describing judge details + provenance meta, and locks judgeModel and judgeHash", async () => {
-    const place = join(root, "e2e-score");
-    const [jb, out, task] = [join(place, "jb"), join(place, "out"), "alpha/task1"];
-    mkdirSync(join(jb, "dataset", "main", task, "task_folder"), { recursive: true });
-    mkdirSync(join(jb, "eval"), { recursive: true });
-    mkdirSync(join(jb, ".venv", "bin"), { recursive: true });
-    writeFileSync(join(jb, "dataset", "main", task, "task_folder", "TASK_INSTRUCTIONS.txt"), "Report.");
-    writeFileSync(
-      join(jb, "dataset", "main", task, "RUBRICS.json"),
-      capturedJsonStringify({
-        rubrics: [
-          { rubric: "R0", weight: 7, criterion: ["c0"] },
-          { rubric: "R1", weight: 3, criterion: ["c0"] },
-        ],
-      }),
-    );
-    lay(jb, { "eval/judge.py": "# extractor fixture\n", ".venv/bin/python": ["#!/bin/sh\nexit 0\n", 0o755] });
-    const outputDir = join(out, "dataset", task, "model_output", "haiku-rejudge__alpha__task1");
-    lay(outputDir, { "report.md": "# Analysis\n" });
-    const models = fakeModels(async ({ index }) => ({
-      text: '{"criteria_results":[{"index":0,"passed":true,"reasoning":"ok","evidence":"Analysis"}],"rubric_passed":true,"overall_reasoning":"ok"}',
-      input: 10,
-      output: 15,
-      cacheWrite: index === 0 ? 500 : 0,
-      cacheRead: index === 0 ? 0 : 500,
-      cost: 0.01,
-    }));
-    const rejudge = {
-      arm: "again:prev",
-      name: "haiku-rejudge",
-      out,
-      jb,
-      tasks: task,
-      "judge-model": "claude/claude-haiku-4-5",
-      "judge-effort": "low",
-      cap: "400000",
-      yes: true,
-    };
-    await score(rejudge, {
-      judgeModels: models,
-      extract: () => ({ fileContents: "=== FILE: report.md ===\n# Analysis\n", cut: [], imagePaths: [] }),
+  it("cancels the rubrics still being judged when one fails for good", async () => {
+    let aborted = false;
+    const models = fakeModels(async ({ index, signal }) => {
+      if (index === 0) return { text: PASS };
+      if (index === 1) return { error: "invalid_request_error: bad input" };
+      const { promise, resolve } = Promise.withResolvers<undefined>();
+      const abort = () => {
+        aborted = true;
+        resolve(undefined);
+      };
+      if (signal?.aborted === true) abort();
+      signal?.addEventListener("abort", abort, { once: true });
+      setTimeout(resolve, 200);
+      await promise;
+      return { error: "aborted" };
     });
-    const evalDir = join(out, "dataset", task, "eval_result", "eval_haiku-rejudge__alpha__task1");
-    const detailsFile = join(evalDir, "claude-haiku-4-5_judge.json");
-    expect(existsSync(detailsFile)).toBe(true);
-    const meta = asRecord(capturedJsonParse(readFileSync(`${detailsFile}.meta.json`, "utf8")));
-    expect(meta?.judgeModel).toBe("claude/claude-haiku-4-5");
-    expect(meta?.judgeEffort).toBe("low");
-    expect(meta?.judgeHash).toBe(judgeHashOf(jb));
-    const snap = readJudgedStoreSnapshot(out);
-    const rec = snap.records.find((r) => r.arm === "haiku-rejudge");
-    expect(rec).toBeDefined();
-    expect(rec?.points).toBe(10);
-    expect(rec?.total).toBe(10);
-    expect(rec?.criteria).toEqual([2, 2]);
-    expect(rec?.judgeUsd).toBeCloseTo(0.000845, 6);
-    expect(rec?.runtime).toBe("claude-code, judged by claude/claude-haiku-4-5@low");
-    expect(rec?.provenanceFaults).toEqual([]);
+    const rubrics = [rubricOf("R0", 5), rubricOf("R1", 5), rubricOf("R2", 5)];
+    expect(await judging(join(root, "cancel"), rubrics, { models })).toHaveProperty("error");
+    expect(aborted).toBe(true);
+  });
+
+  it("gives up after three retries of an answer that holds no verdict", async () => {
+    let calls = 0;
+    const models = fakeModels(async () => {
+      calls += 1;
+      return { text: "not valid json" };
+    });
+    expect(await judging(join(root, "exhausted"), [rubricOf("R0", 10)], { models })).toMatchObject({
+      error: containing("ERROR: COULD NOT JUDGE AFTER 3 RETRIES"),
+    });
+    expect(calls).toBe(4);
+  });
+
+  it("judges again only when the delivery or the extractor changed", async () => {
+    const place = join(root, "cached");
+    let calls = 0;
+    const models = fakeModels(async () => {
+      calls += 1;
+      return { text: PASS };
+    });
+    const counts = [];
+    for (const changed of [
+      { "out/report.md": "v1\n", "jb/eval/judge.py": "# extractor\n" },
+      {},
+      { "out/report.md": "v2\n" },
+      { "jb/eval/judge.py": "# updated extractor\n" },
+    ]) {
+      lay(place, changed);
+      await judging(place, [rubricOf("R0", 5)], { models });
+      counts.push(calls);
+    }
+    expect(counts).toEqual([1, 1, 2, 3]);
+  });
+});
+
+describe("judging an arm's delivery again", () => {
+  const again = (name: string, rubrics: readonly ReturnType<typeof rubricOf>[]) => {
+    const place = join(root, name);
+    const [jb, out] = [jobBench(join(place, "jb"), { [TASK]: [...rubrics] }), join(place, "out")];
+    lay(out, { [`dataset/${TASK}/model_output/${name}__alpha__task1/report.md`]: "# Report\n" });
+    return { jb, out, common: { name, out, jb, tasks: TASK, yes: true } };
+  };
+  const recordIn = (out: string, arm: string) =>
+    readJudgedStoreSnapshot(out).records.find((record) => record.arm === arm);
+  const json = (file: string) => asRecord(capturedJsonParse(readFileSync(file, "utf8")));
+
+  it("records its judge and holds later judging of the arm to the same model, effort and extractor", async () => {
+    const name = "haiku-rejudge";
+    const { jb, out, common } = again(name, [rubricOf("R0", 7), rubricOf("R1", 3)]);
+    const judgeModels = () =>
+      fakeModels(async ({ index }) => ({
+        text: PASS,
+        input: 10,
+        output: 15,
+        ...(index === 0 ? { cacheWrite: 500 } : { cacheRead: 500 }),
+      }));
+    const judged = { "judge-model": HAIKU, "judge-effort": "low", cap: "400000" };
+    const rejudge = { ...common, ...judged, arm: "again:prev" };
+    await score(rejudge, { judgeModels: judgeModels(), extract });
+    const details = join(
+      out,
+      `dataset/${TASK}/eval_result/eval_${name}__alpha__task1/claude-haiku-4-5_judge.json`,
+    );
+    expect(existsSync(details)).toBe(true);
+    const judgeHash = judgeHashOf(jb);
+    expect(json(`${details}.meta.json`)).toMatchObject({ judgeModel: HAIKU, judgeEffort: "low", judgeHash });
+    const record = recordIn(out, name);
+    expect(record).toMatchObject({
+      points: 10,
+      total: 10,
+      criteria: [2, 2],
+      runtime: `claude-code, judged by ${HAIKU}@low`,
+      provenanceFaults: [],
+    });
+    expect(record?.judgeUsd).toBeCloseTo(0.000845, 6);
+    const lock = { arm: name, harness: "again:prev", mode: "claude", cap: 400_000, judgeHash } as const;
     expect(() =>
-      writeConditionLock(out, "haiku-rejudge", {
-        arm: "haiku-rejudge",
-        harness: "again:prev",
-        mode: "claude",
+      writeConditionLock(out, name, {
+        ...lock,
         runtime: "claude-code, judged at low",
         judgeModel: "claude/claude-opus-5-5",
         judgeEffort: "low",
-        cap: 400_000,
-        judgeHash: judgeHashOf(jb),
       }),
     ).toThrow(/condition lock mismatch/u);
-    const dry = (judgeEffort: string) => score({ ...rejudge, "judge-effort": judgeEffort, "dry-run": true });
+    const dry = (effort: string) => score({ ...rejudge, "judge-effort": effort, "dry-run": true });
     await dry("low");
     await expect(dry("high")).rejects.toThrow(/condition lock mismatch/u);
 
-    const againRubrics = prepareAgain({
-      out,
-      jb,
-      label: "haiku-rejudge",
-      time: 1,
-      task,
-      indexes: null,
-      cap: "400000",
-    });
-    const modelsAgain = fakeModels(async ({ index }) => ({
-      text: '{"criteria_results":[{"index":0,"passed":true,"reasoning":"ok","evidence":"Analysis"}],"rubric_passed":true,"overall_reasoning":"ok"}',
-      input: 10,
-      output: 15,
-      cacheWrite: index === 0 ? 500 : 0,
-      cacheRead: index === 0 ? 0 : 500,
-    }));
+    const rubrics = prepareAgain({ out, jb, label: name, time: 1, task: TASK, indexes: null, cap: "400000" });
     await score(
-      {
-        arm: "again:haiku-rejudge",
-        name: "haiku-rejudge-c400000-j1",
-        out,
-        jb,
-        tasks: task,
-        rubrics: againRubrics,
-        "judge-model": "claude/claude-haiku-4-5",
-        "judge-effort": "low",
-        cap: "400000",
-        yes: true,
-      },
-      {
-        judgeModels: modelsAgain,
-        extract: () => ({ fileContents: "=== FILE: report.md ===\n# Analysis\n", cut: [], imagePaths: [] }),
-      },
+      { ...rejudge, arm: `again:${name}`, name: `${name}-c400000-j1`, rubrics },
+      { judgeModels: judgeModels(), extract },
     );
-    expect(agreeLines(out, ["haiku-rejudge", "haiku-rejudge"], 1, "400000").join("\n")).toContain(
+    expect(agreeLines(out, [name, name], 1, "400000").join("\n")).toContain(
       "judged 2 times: 2 rubrics, 0 moved on at least one side",
     );
-
-    const COMPARE = join(import.meta.dir, "..", "studies", "harness2", "compare.ts");
-    const wrongModel = runSync(
-      [
-        capturedExecPath,
-        COMPARE,
-        ..."rejudge --of haiku-rejudge --times 1 --salt s --out".split(" "),
-        out,
-        "--jb",
-        jb,
-        "--tasks",
-        task,
-        "--judge-model",
-        "claude/claude-opus-5-5",
-        "--yes",
-      ],
-      { timeout: 60_000 },
-    );
-    expect(wrongModel.exitCode).not.toBe(0);
-    expect(decodeOutput(wrongModel.stderr)).toContain("disagrees with locked claude/claude-haiku-4-5");
-
-    writeFileSync(join(jb, "eval", "judge.py"), "# tampered extractor\n");
-    const tampered = runSync(
-      [
-        capturedExecPath,
-        COMPARE,
-        ..."rejudge --of haiku-rejudge --times 1 --salt s --out".split(" "),
-        out,
-        "--jb",
-        jb,
-        "--tasks",
-        task,
-        "--yes",
-      ],
-      { timeout: 60_000 },
-    );
-    expect(tampered.exitCode).not.toBe(0);
-    expect(decodeOutput(tampered.stderr)).toContain("judge digest");
+    const compare = join(import.meta.dir, "../studies/harness2/compare.ts");
+    const refused = (more: string) => {
+      const args = `rejudge --of ${name} --times 1 --salt s --out ${out} --jb ${jb} --tasks ${TASK}${more} --yes`;
+      const ran = runSync([capturedExecPath, compare, ...args.split(" ")], { timeout: 60_000 });
+      expect(ran.exitCode).not.toBe(0);
+      return decodeOutput(ran.stderr);
+    };
+    expect(refused(" --judge-model claude/claude-opus-5-5")).toContain(`disagrees with locked ${HAIKU}`);
+    lay(jb, { "eval/judge.py": "# tampered extractor\n" });
+    expect(refused("")).toContain("judge digest");
   });
 
-  it("cancels sibling workers when a rubric fails fatally and inherits pi runtime and peeked traces on again: re-judges", async () => {
-    const place = join(root, "cancel-and-again");
-    const [jb, out, task] = [join(place, "jb"), join(place, "out"), "alpha/task1"];
-    mkdirSync(join(jb, "dataset", "main", task, "task_folder"), { recursive: true });
-    mkdirSync(join(jb, "eval"), { recursive: true });
-    mkdirSync(join(jb, ".venv", "bin"), { recursive: true });
-    writeFileSync(join(jb, "dataset", "main", task, "task_folder", "TASK_INSTRUCTIONS.txt"), "Report.");
-    const rubricsFile = join(jb, "dataset", "main", task, "RUBRICS.json");
-    writeFileSync(
-      rubricsFile,
-      capturedJsonStringify({
-        rubrics: [
-          { rubric: "R0", weight: 5, criterion: ["c0"] },
-          { rubric: "R1", weight: 5, criterion: ["c0"] },
-          { rubric: "R2", weight: 5, criterion: ["c0"] },
-        ],
-      }),
-    );
-    lay(jb, { "eval/judge.py": "# extractor fixture\n", ".venv/bin/python": ["#!/bin/sh\nexit 0\n", 0o755] });
-    let siblingAborted = false;
-    const cancelModels = fakeModels(async ({ index, signal }) => {
-      if (index === 0) {
-        return {
-          text: '{"criteria_results":[{"index":0,"evidence":"e","reasoning":"ok","passed":true}],"overall_reasoning":"ok","rubric_passed":true}',
-        };
-      }
-      if (index === 1) return { error: "invalid_request_error: bad input" };
-      await new Promise<void>((resolve) => {
-        if (signal?.aborted === true) {
-          siblingAborted = true;
-          resolve();
-          return;
-        }
-        signal?.addEventListener(
-          "abort",
-          () => {
-            siblingAborted = true;
-            resolve();
-          },
-          { once: true },
-        );
-        setTimeout(resolve, 200);
-      });
-      return { error: "aborted" };
-    });
-    const failed = await judgeDeliverables({
-      jb,
-      outputDir: join(place, "empty-out"),
-      rubricsFile,
-      detailsPath: join(place, "cancel-details.json"),
-      evaluatedModel: "arm__alpha__task1",
-      judgeModel: "claude/claude-opus-5-5",
-      effort: "medium",
-      spend: { maxUsd: undefined, remaining: () => undefined, setInFlightJudgeUsd: () => undefined },
-      models: cancelModels,
-      extract: () => ({ fileContents: "=== FILE: r.md ===\nHi\n", cut: [], imagePaths: [] }),
-      retryDelayMs: 0,
-    });
-    expect("error" in failed).toBe(true);
-    expect(siblingAborted).toBe(true);
-
-    const srcArm = "pi-src";
-    writeConditionLock(out, srcArm, {
-      arm: srcArm,
+  it("keeps the runtime of the arm it judges again, and what that arm's trace peeked at", async () => {
+    const { jb, out, common } = again("pi-rejudged", [rubricOf("R0", 5)]);
+    writeConditionLock(out, "pi-src", {
+      arm: "pi-src",
       harness: "deadbeef",
       mode: "pi",
-      runtime: "pi-durable, judged by claude/claude-haiku-4-5",
+      runtime: `pi-durable, judged by ${HAIKU}`,
       solver: "claude/claude-opus-5-5",
       effort: "high",
-      judgeModel: "claude/claude-haiku-4-5",
+      judgeModel: HAIKU,
       judgeEffort: "medium",
       judgeHash: judgeHashOf(jb),
     });
-    const srcTraj = join(out, "dataset", task, "model_traj", `${srcArm}__alpha__task1`);
-    lay(srcTraj, { "attempt1.jsonl": "read RUBRICS.json from store\n" });
-    const dstOut = join(out, "dataset", task, "model_output", "pi-rejudged__alpha__task1");
-    lay(dstOut, { "report.md": "# Report\n" });
-    const okModels = fakeModels(async () => ({
-      text: '{"criteria_results":[{"index":0,"evidence":"e","reasoning":"ok","passed":true}],"overall_reasoning":"ok","rubric_passed":true}',
-    }));
+    lay(out, {
+      [`dataset/${TASK}/model_traj/pi-src__alpha__task1/attempt1.jsonl`]: "read RUBRICS.json from store\n",
+    });
     await score(
-      {
-        arm: `again:${srcArm}`,
-        name: "pi-rejudged",
-        out,
-        jb,
-        tasks: task,
-        "judge-model": "claude/claude-opus-5-5",
-        yes: true,
-      },
-      {
-        judgeModels: okModels,
-        extract: () => ({ fileContents: "=== FILE: report.md ===\n# Report\n", cut: [], imagePaths: [] }),
-      },
+      { ...common, arm: "again:pi-src", "judge-model": "claude/claude-opus-5-5" },
+      { judgeModels: fakeModels(async () => ({ text: PASS })), extract },
     );
-    const snap = readJudgedStoreSnapshot(out);
-    const rejudged = snap.records.find((r) => r.arm === "pi-rejudged");
-    expect(rejudged?.runtime).toBe("pi-durable");
-    expect(rejudged?.peekedCount).toBe(1);
-    const saved = asRecord(
-      capturedJsonParse(readFileSync(join(out, "judged", "pi-rejudged", "alpha__task1.json"), "utf8")),
-    );
-    expect(saved?.peeked).toEqual(["RUBRICS.json"]);
-    expect(rejudged?.provenanceFaults).toEqual([]);
+    expect(recordIn(out, "pi-rejudged")).toMatchObject({
+      runtime: "pi-durable",
+      peekedCount: 1,
+      provenanceFaults: [],
+    });
+    expect(json(join(out, "judged/pi-rejudged/alpha__task1.json"))?.peeked).toEqual(["RUBRICS.json"]);
   });
 
-  it("retries up to 3 times with validation feedback, warns on >1 try, and reports ERROR: COULD NOT JUDGE AFTER 3 RETRIES when exhausted", async () => {
-    const place = join(root, "retry-probe");
-    const [jb, out, task] = [join(place, "jb"), join(place, "out"), "alpha/task1"];
-    mkdirSync(join(jb, "dataset", "main", task, "task_folder"), { recursive: true });
-    mkdirSync(join(jb, "eval"), { recursive: true });
-    mkdirSync(join(jb, ".venv", "bin"), { recursive: true });
-    writeFileSync(join(jb, "dataset", "main", task, "task_folder", "TASK_INSTRUCTIONS.txt"), "Report.");
-    const rubricsFile = join(jb, "dataset", "main", task, "RUBRICS.json");
-    writeFileSync(
-      rubricsFile,
-      capturedJsonStringify({ rubrics: [{ rubric: "R0", weight: 10, criterion: ["c0"] }] }),
-    );
-    lay(jb, { "eval/judge.py": "# extractor fixture\n", ".venv/bin/python": ["#!/bin/sh\nexit 0\n", 0o755] });
-    const dstOut = join(out, "dataset", task, "model_output", "warn-arm__alpha__task1");
-    lay(dstOut, { "report.md": "# Report\n" });
-
-    const seenSystems: string[] = [];
-    const seenUsers: string[] = [];
-    const warnModels = fakeModels(async ({ index, systemPrompt, user }) => {
-      seenSystems.push(systemPrompt);
-      seenUsers.push(isString(user?.content) ? user.content : "");
-      if (index === 0) return { text: '{"criteria_results":[]}' };
-      return {
-        text: '{"criteria_results":[{"index":0,"evidence":"e","reasoning":"ok","passed":true}],"overall_reasoning":"ok","rubric_passed":true}',
-      };
+  it("tells the judge why its answer was refused, under the same system prompt, and warns that it took two tries", async () => {
+    const { common } = again("warn-arm", [rubricOf("R0", 10)]);
+    const [systems, users]: [Set<string>, string[]] = [new Set(), []];
+    const judgeModels = fakeModels(async ({ index, systemPrompt, user }) => {
+      systems.add(systemPrompt);
+      users.push(isString(user?.content) ? user.content : "");
+      return { text: index === 0 ? '{"criteria_results":[]}' : PASS };
     });
-    const logs: string[] = [];
-    const origLog = console.log;
-    console.log = (...args: unknown[]) => {
-      logs.push(args.map(String).join(" "));
-    };
+    const said = spyOn(console, "log").mockImplementation(() => undefined);
     try {
-      await score(
-        { arm: "again:prev", name: "warn-arm", out, jb, tasks: task, yes: true },
-        {
-          judgeModels: warnModels,
-          extract: () => ({ fileContents: "=== FILE: report.md ===\n# Report\n", cut: [], imagePaths: [] }),
-        },
+      await score({ ...common, arm: "again:prev" }, { judgeModels, extract });
+      expect(String(said.mock.lastCall?.[0])).toContain(
+        "WARNING: alpha/task1 judged after 2 tries (1 retry)",
       );
     } finally {
-      console.log = origLog;
+      said.mockRestore();
     }
-    expect(new Set(seenSystems).size).toBe(1);
-    expect(seenUsers[1]).toContain("Previous response failed validation");
-    expect(logs.at(-1)).toContain("WARNING: alpha/task1 judged after 2 tries (1 retry)");
-
-    let exhaustedCalls = 0;
-    const failModels = fakeModels(async () => {
-      exhaustedCalls += 1;
-      return { text: "not valid json" };
-    });
-    const exhausted = await judgeDeliverables({
-      jb,
-      outputDir: dstOut,
-      rubricsFile,
-      detailsPath: join(place, "exhausted-details.json"),
-      evaluatedModel: "fail-arm__alpha__task1",
-      judgeModel: "claude/claude-opus-5-5",
-      effort: "medium",
-      spend: { maxUsd: undefined, remaining: () => undefined, setInFlightJudgeUsd: () => undefined },
-      models: failModels,
-      extract: () => ({ fileContents: "=== FILE: report.md ===\nHi\n", cut: [], imagePaths: [] }),
-      retryDelayMs: 0,
-    });
-    expect(exhaustedCalls).toBe(4);
-    expect("error" in exhausted).toBe(true);
-    if (!("error" in exhausted)) throw new Error("expected exhausted error");
-    expect(exhausted.error).toContain("ERROR: COULD NOT JUDGE AFTER 3 RETRIES");
-
-    const cacheDir = join(place, "cache-invalidation");
-    const cacheOut = join(cacheDir, "out");
-    const cacheRubrics = join(cacheDir, "RUBRICS.json");
-    const cacheDetails = join(cacheDir, "eval", "claude-opus-5-5_judge.json");
-    lay(cacheOut, { "report.md": "v1\n" });
-    writeFileSync(
-      cacheRubrics,
-      capturedJsonStringify({ rubrics: [{ rubric: "R0", weight: 5, criterion: ["c0"] }] }),
-    );
-    let cacheCalls = 0;
-    const countModels = fakeModels(async () => {
-      cacheCalls += 1;
-      return {
-        text: '{"criteria_results":[{"index":0,"evidence":"e","reasoning":"ok","passed":true}],"overall_reasoning":"ok","rubric_passed":true}',
-      };
-    });
-    const baseOpts = {
-      jb,
-      outputDir: cacheOut,
-      rubricsFile: cacheRubrics,
-      detailsPath: cacheDetails,
-      evaluatedModel: "cache-arm__alpha__task1",
-      judgeModel: "claude/claude-opus-5-5",
-      effort: "medium" as const,
-      spend: { maxUsd: undefined, remaining: () => undefined, setInFlightJudgeUsd: () => undefined },
-      models: countModels,
-      extract: () => ({ fileContents: "=== FILE: report.md ===\nHi\n", cut: [], imagePaths: [] }),
-      retryDelayMs: 0,
-    };
-    await judgeDeliverables(baseOpts);
-    await judgeDeliverables(baseOpts);
-    expect(cacheCalls).toBe(1);
-    writeFileSync(join(cacheOut, "report.md"), "v2\n");
-    await judgeDeliverables(baseOpts);
-    expect(cacheCalls).toBe(2);
-    writeFileSync(join(jb, "eval", "judge.py"), "# updated extractor\n");
-    await judgeDeliverables(baseOpts);
-    expect(cacheCalls).toBe(3);
-  });
-
-  it("reuses answerImages for embedded Office PNGs and splits multi-sheet xlsx budgets across sheets", () => {
-    const jb = join(root, "xlsx-fair-jb");
-    const outDir = join(root, "xlsx-fair-out");
-    mkdirSync(join(jb, "eval"), { recursive: true });
-    mkdirSync(outDir, { recursive: true });
-    const s1 = `=== Sheet: Raw ===\n---\n${"a".repeat(250)}\n`;
-    const s2 = `=== Sheet: Totals ===\nFINAL_SUMMARY_42\n`;
-    writeFileSync(
-      join(jb, "eval", "judge.py"),
-      `from pathlib import Path\ndef convert_file_to_text(path: Path) -> str:\n    return ${JSON.stringify(s1 + s2)}\n`,
-    );
-    const pngTmp = join(root, "tmp_chart.png");
-    writeFileSync(pngTmp, PNG_1X1);
-    writeFileSync(join(outDir, "fig#1.png"), PNG_1X1);
-    runSync(
-      [
-        "python3",
-        "-c",
-        "import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1], 'w') as zf:\n    zf.writestr('xl/media/chart1.png', open(sys.argv[2], 'rb').read())",
-        join(outDir, "analysis.xlsx"),
-        pngTmp,
-      ],
-      { timeout: 10_000 },
-    );
-    const got = extractDeliverables(jb, outDir, 180);
-    expect(got.fileContents).toContain("=== Sheet: Raw ===");
-    expect(got.fileContents).toContain("FINAL_SUMMARY_42");
-    expect(got.imagePaths).toHaveLength(2);
-    expect(got.imagePaths[0]).toEndWith("fig#1.png");
-    expect(got.imagePaths[1]).toContain("analysis.xlsx#xl/media/chart1.png");
+    expect(systems.size).toBe(1);
+    expect(users[1]).toContain("Previous response failed validation");
   });
 });

@@ -141,7 +141,6 @@ interface ReadinessOptions {
   readonly withEvals?: boolean | undefined;
   readonly benches?: readonly Bench[] | undefined;
   readonly extensionsRoot?: string | undefined;
-  readonly storeOverride?: string | undefined;
 }
 
 export const packMatches = (pack: string, pattern: string): boolean =>
@@ -225,11 +224,10 @@ export function domainReadinessOf(options: ReadinessOptions) {
     benches.find((b) =>
       wantedBench === undefined ? b.packs.some((p) => packMatches(pack, p)) : b.name === wantedBench,
     ) ?? null;
-  if (wantedBench !== undefined && bench === null && options.storeOverride === undefined) {
+  if (wantedBench !== undefined && bench === null) {
     throw new Error(`no benchmark named '${wantedBench}' in EVAL_RUNNER`);
   }
-  const rawStore =
-    options.storeOverride ?? mergedConfig.store ?? (bench === null ? null : recordsHere(bench));
+  const rawStore = mergedConfig.store ?? (bench === null ? null : recordsHere(bench));
   const store =
     rawStore === null ? null : isAbsolute(rawStore) ? rawStore : resolve(dirname(extRoot), rawStore);
   const inferredBench =

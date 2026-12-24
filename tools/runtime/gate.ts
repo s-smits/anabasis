@@ -163,7 +163,8 @@ export function importsOf(root: string, file: string): string[] {
   if (known !== undefined) return known;
   let found: { path: string }[];
   try {
-    found = transpilerOf(file)?.scanImports(readFileSync(join(root, file), "utf8")) ?? [];
+    const text = readFileSync(join(root, file), "utf8").replace(/^#!.*/u, "");
+    found = transpilerOf(file)?.scanImports(text) ?? [];
   } catch {
     found = [];
   }

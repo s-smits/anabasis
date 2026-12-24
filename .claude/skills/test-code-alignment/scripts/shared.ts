@@ -301,9 +301,15 @@ export function indexSuites(rawRoot: string, explicitSuites?: readonly string[])
   );
   const hooksOf = (owner: string) =>
     hookTexts.flatMap(([path, text]) => (text.includes(owner) ? [path] : []));
+  const names = (suite: string, target: string) => {
+    const lit = parsed.get(suite);
+    if (lit === undefined) return false;
+    return mentionsPath(lit, target) || lit.codeChunks.some((chunk) => hasEmbeddedPath(chunk, target));
+  };
   let timings: ReadonlyMap<string, number> | null = null;
   const stemOf = (p: string) => basename(p).replace(/(?:\.test)?\.ts$/u, "");
   return {
+    namedBy: (file: string) => tests.filter((s) => parsed.get(s)?.spawns === true && names(s, file)),
     byFile: (file: string) => ({
       direct: tests.filter((s) => imported.get(s)?.has(file) === true),
       spawned: tests.filter((s) => {
@@ -331,15 +337,9 @@ export function indexSuites(rawRoot: string, explicitSuites?: readonly string[])
               : 3;
       };
       const affinity = (test: string) => Math.min(...targets.map((target) => affinityOf(target, test)));
-      const matched = tests.filter((s) => {
-        const lit = parsed.get(s);
-        return targets.some(
-          (target) =>
-            imported.get(s)?.has(target) === true ||
-            (lit !== undefined &&
-              (mentionsPath(lit, target) || lit.codeChunks.some((chunk) => hasEmbeddedPath(chunk, target)))),
-        );
-      });
+      const matched = tests.filter((s) =>
+        targets.some((target) => imported.get(s)?.has(target) === true || names(s, target)),
+      );
       const sorted = matched.toSorted((a, b) => {
         const near = affinity(a) - affinity(b);
         if (near !== 0) return near;
@@ -517,7 +517,8 @@ function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, str
     return [[at(node), node.getEnd(), to, `${text(node)} -> ${to}`]];
   }
   if (ts.isNumericLiteral(node) && Number.isFinite(Number(node.text.replaceAll("_", "")))) {
-    const to = String(Number(node.text.replaceAll("_", "")) + 1);
+    const value = Number(node.text.replaceAll("_", ""));
+    const to = String(value < 10 ? value + 1 : 2 * value);
     return [[at(node), node.getEnd(), `(${to})`, `${node.text} -> ${to}`]];
   }
   if (ts.isIfStatement(node)) return [[at(node), node.getEnd(), ";", "delete if"]];

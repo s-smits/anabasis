@@ -114,7 +114,10 @@ describe("practice feedback in WRI", () => {
       event("build.turn", { session: "b-1", turn: 1, text: secret }),
       ...practice("retry", fresh),
       event("exam.call", { session: "x-1", tool: "send_message", isError: true }),
+      event("exam.call", { session: "x-1", tool: "send_message", isError: false, unfinished: true }),
       event("exam.call", { session: "x-1", tool: "send_message", isError: false }),
+      event("referee.practice", { reader, after: session, to: "examiner", message: secret }),
+      event("referee.practice", { reader, after: session, to: secret, message: secret }),
       freeze,
       ...practice("after", fresh),
     ];
@@ -124,11 +127,15 @@ describe("practice feedback in WRI", () => {
     expect(text).toContain("No comparison report. Practice tests validity only.");
     expect(text).toContain("crashed, 4 solves listed, file requests on both arms for 0/1");
     expect(text).toContain("file requests on both arms for 1/1");
-    expect(text).toContain("Practice Auditor to both");
-    expect(text).toContain("Builder steering refused");
-    expect(text.match(/Examiner to builder/gu)).toHaveLength(2);
-    expect(text).toContain("later Builder turn yes, 1 practice start");
-    expect(text).toContain("later Builder turn no, 0 practice starts");
+    const sends = text.slice(text.indexOf("Recorded sends")).replaceAll(/@\d+/gu, "@").split("\n").slice(1);
+    expect(sends).toEqual([
+      "@ Practice Auditor to both before freeze @: later Builder turn yes, 1 practice start",
+      "@ Examiner to builder before freeze @: later Builder turn yes, 1 practice start",
+      "@ Builder steering refused",
+      "@ Examiner to builder before freeze @: later Builder turn no, 0 practice starts",
+      "@ Practice Auditor to examiner",
+      "@ Practice Auditor to unknown",
+    ]);
     expect(text).not.toContain(secret);
     expect(practiceRows(events, "b-1").join("\n")).not.toContain("Recorded sends");
   });

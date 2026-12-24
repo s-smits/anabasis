@@ -29,7 +29,6 @@ const [PAIRED, HOLISTIC, FIXED_MTIME] = ["referee.pair", "holistic", new Date(0)
 const [SECONDS, MIN_TURNS, MAX_TURNS, TURNS] = [300, 8, 16, 3];
 const [ANSWER_BYTES, INLINE_FILE_BYTES, PROMPT_BYTES] = [16_000, 4000, 4000];
 const [TASK_JSON_BYTES, FAMILY_BYTES, MAX_EMBEDDED_IMAGES] = [16_000, 200, 24];
-const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const VOTE = new Map(Object.entries({ A: 1, B: -1, neither: 0 }));
 
 export interface PairRequest {
@@ -81,29 +80,22 @@ function isSupportedImageBytes(bytes: Uint8Array): boolean {
   const head = (n: number) => (b.length >= n ? b.subarray(0, n).toString("latin1") : "");
   if (b.length >= 6 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff)
     return b[3] !== 0xf7 && b.lastIndexOf(JPEG_EOI) >= 4;
-  if (
-    b.length >= 33 &&
-    b.subarray(0, 8).equals(PNG_SIG) &&
-    b.readUInt32BE(8) === 13 &&
-    b.subarray(12, 16).toString("latin1") === "IHDR"
-  ) {
+  if (head(16) === "\u0089PNG\r\n\u001A\n\0\0\0\rIHDR") {
     let hasIdat = false;
     for (let o = 8; o + 12 <= b.length;) {
       const len = b.readUInt32BE(o);
-      const next = o + 12 + len;
-      if (next <= o || next > b.length) return false;
       const tag = b.subarray(o + 4, o + 8).toString("latin1");
       if (tag === "acTL") return false;
       if (tag === "IDAT") hasIdat = true;
       if (tag === "IEND") return hasIdat && len === 0;
-      o = next;
+      o += 12 + len;
     }
     return false;
   }
   return (
     head(6) === "GIF87a" ||
     head(6) === "GIF89a" ||
-    (b.length >= 12 && head(4) === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP")
+    (head(4) === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP")
   );
 }
 

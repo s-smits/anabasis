@@ -18,10 +18,15 @@ import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
 import { runCaptured, runSync } from "../src/meta/subprocess.ts";
 import { containing } from "./helpers/matchers.ts";
+import { derivedOf, folderOf } from "../tools/wri/derive.ts";
 import { debriefsSummaryOf, parseDebriefRoles, planDebriefs } from "../tools/wri/debrief.ts";
 
 const root = mkdtempSync(join(tmpdir(), "wri-debrief-"));
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+const investigated: string[] = [];
+afterAll(() => {
+  const folders = investigated.map((log) => folderOf(derivedOf(import.meta.dir), log));
+  for (const path of [root, ...folders]) rmSync(path, { recursive: true, force: true });
+});
 
 const AGY = join(root, "agy");
 writeFileSync(
@@ -383,6 +388,7 @@ describe("WRI agent self-debrief", () => {
 
   it("interviews each active role through the command, keeps earlier leads when a rerun fails, and feeds synthesis", async () => {
     const log = makeFullLog(join(root, "full"));
+    investigated.push(log);
     const recorded = readFileSync(log, "utf8");
     const out = join(root, "wri-full");
     const started = runSync([capturedExecPath, "tools/wri/wri.ts", "start", "--log", log, "--out", out]);
@@ -444,11 +450,70 @@ describe("WRI agent self-debrief", () => {
 
     const foreign = await debrief(["--out", out, "--log", makeTurn0Log(join(root, "foreign")), "--dry-run"]);
     expect(foreign).toMatchObject({ code: 2, err: containing("is not part of the investigation") });
-    const synth = runSync([capturedExecPath, "tools/wri/wri.ts", "synthesis", "--out", out]);
+    const synthesise = () => runSync([capturedExecPath, "tools/wri/wri.ts", "synthesis", "--out", out]);
+    const synth = synthesise();
     expect(synth.exitCode).toBe(0);
+    expect(String(synth.stdout)).not.toContain("without a debrief");
     const prompt = readFileSync(join(out, "synthesis-prompt.md"), "utf8");
     expect(prompt).toContain("| full | builder | completed | b-1 |");
     expect(prompt).not.toContain("{debriefs}");
+    rmSync(join(out, "debriefs"), { recursive: true });
+    expect(String(synthesise().stdout)).toContain("without a debrief");
+  });
+
+  it("walks an investigation from its blank sections through its lanes to every report", () => {
+    const [log, out] = [makeFullLog(join(root, "walk")), join(root, "wri-walk")];
+    investigated.push(log);
+    const env = { PATH: runtimeProcess.env.PATH, HOME: root, TMPDIR: root };
+    const step = (verb: string, ...args: readonly string[]) => {
+      const ran = runSync([capturedExecPath, "tools/wri/wri.ts", verb, "--out", out, ...args], { env });
+      return { code: ran.exitCode, said: String(ran.stdout) + String(ran.stderr) };
+    };
+    expect(step("start", "--log", log).code).toBe(0);
+    expect(step("start", "--log", log)).toMatchObject({ code: 2, said: containing("already holds") });
+    for (const [said, verb, ...args] of [
+      ["name --log", "start"],
+      ["name one --log", "read"],
+      ["name one --log", "read", "--log", `${log},${makeTurn0Log(join(root, "walk-turn0"))}`],
+      ["names a log twice", "start", "--log", `${log},${log}`],
+      ["name a reader", "reader", "no-such-reader"],
+      ["name --log or --all", "derive"],
+      ["usage: bun run wri", "no-such-step"],
+    ] as const) {
+      expect(step(verb, "--out", join(root, "wri-refused"), ...args)).toMatchObject({
+        code: 2,
+        said: containing(said),
+      });
+    }
+    const shared = join(out, "shared-instructions.md");
+    const text = readFileSync(shared, "utf8").replaceAll(/<!--[\s\S]*?-->/gu, "none");
+    writeFileSync(shared, text.replace("## Orientation\n\nnone", "## Orientation\n"));
+    expect(step("lanes")).toMatchObject({ code: 2, said: containing("Orientation") });
+    writeFileSync(shared, text);
+    expect(step("lanes", "--agents", "0").code).toBe(2);
+    expect(step("lanes", "--agents", "2", "--high", "1").code).toBe(0);
+    const { sessions } = parseJsonAs<{ sessions: { ownedPaths: string[]; effort: string }[] }>(
+      readFileSync(join(out, "launch.json"), "utf8"),
+    );
+    expect(sessions.map(({ effort }) => effort).toSorted()).toEqual(["high", "medium"]);
+    expect(step("lanes", "--agents", "1")).toMatchObject({ code: 0, said: containing("nothing to launch") });
+    expect(step("collect")).toMatchObject({ code: 1, said: containing("missing or invalid") });
+    const paths = sessions.flatMap(({ ownedPaths }) => ownedPaths);
+    const write = (path: string, verdict: string) => {
+      const lane = Number(/(\d+)-report\.md$/u.exec(path)?.[1]);
+      writeFileSync(path, `# Lane ${String(lane)}: walk\nVerdict: ${verdict}\n`);
+      return String(lane);
+    };
+    const [first = "", ...others] = paths.map((path) => write(path, "could not read, a made-up log"));
+    expect(step("collect")).toMatchObject({ code: 0, said: containing("every report is in") });
+    expect(step("synthesis").said).not.toContain("over gaps");
+    write(paths[0] ?? "", "pending");
+    expect(step("synthesis")).toMatchObject({ code: 0, said: containing(`over gaps: lane ${first}\n`) });
+    expect(
+      ["", first, others.join(",")].map(
+        (some) => step("report", ...(some === "" ? [] : ["--lanes", some])).code,
+      ),
+    ).toEqual([1, 1, 0]);
   });
 
   it("separates campaigns, reports inactive roles, and publishes nothing over an edited log or a symlinked folder", async () => {

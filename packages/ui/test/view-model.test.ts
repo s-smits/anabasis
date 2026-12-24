@@ -300,7 +300,7 @@ describe("what the Campaign pane reads off its comparisons", () => {
       billedPerSolve: { old: 0.5, fresh: 0.15 },
       medianTurns: { old: 12, fresh: 5 },
       detectable: 0.85,
-      noise: { tally: { wins: 2, losses: 5, ties: 8 }, p: 0.89, scores: [], flips: 0 },
+      noise: { tally: { wins: 2, losses: 5, ties: 8 }, p: 0.89, flips: 0 },
       carried: { won: { validity: 2, code: 10, judge: 0 }, lost: { validity: 0, code: 0, judge: 0 } },
     };
     const saturatedBar: ComparisonBar = {
@@ -313,7 +313,7 @@ describe("what the Campaign pane reads off its comparisons", () => {
       informative: { old: 0, fresh: 15 },
       billedPerSolve: { old: 0.15, fresh: 0.45 },
       medianTurns: { old: 5, fresh: 11 },
-      noise: { tally: { wins: 0, losses: 0, ties: 15 }, p: 1, scores: [], flips: 0 },
+      noise: { tally: { wins: 0, losses: 0, ties: 15 }, p: 1, flips: 0 },
       carried: { won: { validity: 0, code: 0, judge: 0 }, lost: { validity: 0, code: 0, judge: 0 } },
     };
 
@@ -323,7 +323,7 @@ describe("what the Campaign pane reads off its comparisons", () => {
       tally: { wins: 4, losses: 1, ties: 10 },
       reading: "no-step",
       valid: { old: { valid: 27, solves: 30 }, fresh: { valid: 0, solves: 0 } },
-      noise: { tally: { wins: 5, losses: 5, ties: 5 }, p: 0.62, scores: [], flips: 0 },
+      noise: { tally: { wins: 5, losses: 5, ties: 5 }, p: 0.62, flips: 0 },
     };
     const noNoiseBar: ComparisonBar = {
       ...bar("g-4", "s1", 10, { ...NONE, won: 3, tiedEvery: 7 }),

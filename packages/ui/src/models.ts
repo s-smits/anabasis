@@ -122,9 +122,7 @@ export interface ComparisonBar {
   readonly noise: {
     readonly tally: Tally;
     readonly p: number;
-    readonly scores: readonly number[];
     readonly flips: number | null;
-    readonly test?: "sign" | "wilcoxon";
     readonly vetoed?: true;
     readonly judging?: "none" | "measured" | "omitted";
   } | null;

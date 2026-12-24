@@ -411,28 +411,10 @@ export function executionRows(index: Index): string[] {
       waited.set(`${comparison} ${harness}`, (waited.get(`${comparison} ${harness}`) ?? 0) + ms / HOUR_MS);
     }
   }
-  const [bySolve, long, nonzero, compacted] = [
-    new Map<string, Traced[]>(),
-    new Map<string, number>(),
-    new Map<string, number>(),
-    new Map<string, number>(),
-  ];
-  const bump = (m: Map<string, number>, id: string) => m.set(id, (m.get(id) ?? 0) + 1);
-  for (const e of index.traces) {
-    if (e.seat !== "solve") continue;
-    const list = bySolve.get(e.id);
-    if (list === undefined) bySolve.set(e.id, [e]);
-    else list.push(e);
-    if (e.part === "compacted") {
-      bump(compacted, e.id);
-      continue;
-    }
-    if (e.part !== "call") continue;
-    if (NONZERO.test(e.text)) bump(nonzero, e.id);
-    const s = index.solveById.get(e.id);
-    const lim = s === undefined ? undefined : index.conditions.get(s.condition)?.limits.shellDefaultSeconds;
-    if (e.ms !== null && isNumber(lim) && e.ms >= lim * 1000 * LONG_CALL) bump(long, e.id);
-  }
+  const bySolve = Map.groupBy(
+    index.traces.filter(({ seat }) => seat === "solve"),
+    ({ id }) => id,
+  );
   const waitShare = (ss: readonly Solve[]) => {
     const shares = ss.flatMap((s) => {
       const cs = bySolve.get(s.id) ?? [];
@@ -465,9 +447,13 @@ export function executionRows(index: Index): string[] {
       atLimit += Number(AT_A_LIMIT.has(s.kind));
       totalCalls += s.calls.length;
       totalErrors += s.errors;
-      totalNonzero += nonzero.get(s.id) ?? 0;
-      totalLong += long.get(s.id) ?? 0;
-      totalCompact += compacted.get(s.id) ?? 0;
+      const limit = index.conditions.get(s.condition)?.limits.shellDefaultSeconds;
+      for (const each of bySolve.get(s.id) ?? []) {
+        if (each.part === "compacted") totalCompact += 1;
+        if (each.part !== "call") continue;
+        totalNonzero += Number(NONZERO.test(each.text));
+        totalLong += Number(isNumber(limit) && each.ms !== null && each.ms >= limit * 1000 * LONG_CALL);
+      }
     }
     const { meanBill: avgBill, validTurnsMedian } = solveEconomyOf(done);
     const passCalls = median(passes.map(({ calls }) => calls.length));

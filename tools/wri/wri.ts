@@ -1,5 +1,5 @@
 import { lastHost } from "#src/kernel/solves.ts";
-import { campaignLabel } from "#skills/main/logs.ts";
+import { campaignLabel, canonicalPath } from "#skills/main/logs.ts";
 import { printed } from "#skills/main/cli.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import { CALL_KINDS, LOG_FILE, type LogEvent, read, readCompact } from "#src/kernel/log.ts";
@@ -12,7 +12,7 @@ import { hashJsonValue } from "#src/meta/digest.ts";
 import { runSync } from "#src/meta/subprocess.ts";
 import { hasText, plural } from "#src/meta/text.ts";
 import { receipts, stillRunning } from "../runs/receipt.ts";
-import { hostOf, isCampaign, processes, readable, type Running, treeAt } from "../runs/registry.ts";
+import { everyRun, hostOf, isCampaign, processes, readable, treeAt } from "../runs/registry.ts";
 import { logAcross } from "../runs/snapshots.ts";
 import { backtrackForDomain, backtrackForLogs } from "./backtrack.ts";
 import { climbText } from "./climb.ts";
@@ -96,7 +96,6 @@ const { values, positionals } = parseArgs({
     all: BOOL,
     verbose: BOOL,
     force: BOOL,
-    snapshot: BOOL,
     window: STR,
     until: STR,
     help: BOOL,
@@ -113,12 +112,13 @@ const resolvedLogs = await Promise.all(
 const nameOf = (log: string, logs: readonly string[] = resolvedLogs) => campaignLabel(log, logs);
 const promptPath = (out: string, lane: number) => join(out, "lanes", `${stem(lane)}-prompt.md`);
 const climbOf = (logs: readonly string[]) =>
-  climbText(
-    logs.map((log) => ({
-      name: nameOf(log),
-      events: logs.length > 1 ? read(log) : readCompact(log, CALL_KINDS),
-    })),
-  );
+  climbText(logs.map((log) => ({ name: nameOf(log), events: read(log) })));
+
+function distinct(logs: readonly string[]): readonly string[] {
+  if (new Set(logs.map((log) => nameOf(log, logs))).size < logs.length)
+    throw new Error("--log names a log twice");
+  return logs;
+}
 
 function oneLog(): string {
   const [log] = resolvedLogs;
@@ -140,19 +140,19 @@ async function derived(logs: readonly string[]) {
   return { done, line: derivedLine(done, root) };
 }
 
-function liveOf(logs: readonly string[], running: readonly Running[]): string[] {
-  const known = readable(REPO);
-  return logs.filter((log) => {
-    const run = known.find(({ path }) => path === log);
-    return run !== undefined && stillRunning(run, running);
-  });
+function liveOf(logs: readonly string[]): string[] {
+  const running = processes();
+  const live = new Set(
+    everyRun(REPO).flatMap((run) => (stillRunning(run, running) ? [canonicalPath(run.path)] : [])),
+  );
+  return logs.filter((log) => live.has(canonicalPath(log)));
 }
 
-function refuseRunning(logs: readonly string[], running = processes()): void {
-  const live = liveOf(logs, running);
+function refuseRunning(logs: readonly string[]): void {
+  const live = liveOf(logs);
   if (live.length === 0) return;
   throw new Error(
-    `${live.map((l) => nameOf(l)).join(", ")} may still write its log: pass --snapshot to read a frozen copy while it runs, or stop it first (\`bun run runs stop <name> --yes\`), so every lane reads one log`,
+    `${live.map((l) => nameOf(l)).join(", ")} may still write its log: start an investigation, which reads a frozen copy, or stop it first (\`bun run runs stop <name> --yes\`)`,
   );
 }
 
@@ -180,8 +180,7 @@ function readinessOf(
 
 function formatRegressionsFor(
   entries: readonly {
-    readonly log: string;
-    readonly events: readonly LogEvent[] | null;
+    readonly events: readonly LogEvent[];
     readonly readiness: ReturnType<typeof readinessOf>;
   }[],
 ): string | null {
@@ -189,9 +188,7 @@ function formatRegressionsFor(
   return withStore.length === 0
     ? null
     : withStore
-        .map(({ log, events, readiness }) =>
-          formatRegressionReport(analyzeRegressions(readiness, events ?? read(log))),
-        )
+        .map(({ events, readiness }) => formatRegressionReport(analyzeRegressions(readiness, events)))
         .join("\n\n");
 }
 
@@ -230,53 +227,46 @@ async function start(): Promise<number> {
   needed("log");
   const out = resolve(needed("out"));
   if (existsSync(join(out, SHARED))) throw new Error(`${out} already holds ${SHARED}`);
-  if (new Set(resolvedLogs.map((l) => nameOf(l))).size < resolvedLogs.length)
-    throw new Error("--log names a log twice");
-  const running = processes();
-  const live = new Set(liveOf(resolvedLogs, running));
-  const snapshotCampaign =
-    values.snapshot === true ? (await import("../runs/manage.ts")).snapshotCampaign : null;
-  const logs =
-    snapshotCampaign !== null
-      ? resolvedLogs.map((log) => {
-          if (!live.has(log)) return log;
-          const to = join(out, "snapshot", nameOf(log));
-          const { events } = snapshotCampaign(dirname(log), to);
-          console.log(`${nameOf(log)}: froze ${String(events)} events into ${to}`);
-          return join(to, LOG_FILE);
-        })
-      : resolvedLogs;
-  refuseRunning(logs, running);
+  const live = liveOf(distinct(resolvedLogs));
+  const { snapshotCampaign } = await import("../runs/manage.ts");
+  const logs = resolvedLogs.map((log) => {
+    if (!live.includes(log)) return log;
+    const to = join(out, "snapshot", nameOf(log));
+    const { events } = snapshotCampaign(dirname(log), to);
+    console.log(`${nameOf(log)}: froze ${String(events)} events into ${to}`);
+    return join(to, LOG_FILE);
+  });
   mkdirSync(join(out, "lanes"), { recursive: true });
   const [{ done, line }, here] = [await derived(logs), hostOf(REPO)];
   const rows = logs.map((log) => {
-    const events = read(log);
+    const [name, events] = [nameOf(log, logs), read(log)];
     return {
+      name,
       log,
       events,
       text: overviewText(log, events, REPO),
-      readiness: readinessOf(nameOf(log, logs), log, events),
+      readiness: readinessOf(name, log, events),
     };
   });
-  const trees = rows.flatMap(({ log, events }) => {
+  const trees = rows.flatMap(({ name, log, events }) => {
     const commit = receipts(log).at(-1)?.commit;
     const tree = commit === undefined || lastHost(events) === here ? null : treeAt(REPO, commit);
     return tree === null
       ? []
-      : [`- ${nameOf(log)}: last launch checked out at \`${tree}\` (\`cd ${tree} && bun tools/...\`).`];
+      : [`- ${name}: last launch checked out at \`${tree}\` (\`cd ${tree} && bun tools/...\`).`];
   });
   const evalReport = formatRegressionsFor(rows);
   const regressionsFile = join(out, REGRESSIONS);
   const campaigns = [
     printed(
       ["campaign", "log", "events", "checkout"],
-      rows.map(({ log, events }) => [nameOf(log), `\`${log}\``, String(events.length), `\`${REPO}\``]),
+      rows.map(({ name, log, events }) => [name, `\`${log}\``, String(events.length), `\`${REPO}\``]),
     ),
     "",
-    ...rows.map(({ log, text: t }) =>
+    ...rows.map(({ name, text: t }) =>
       logs.length === 1
         ? (t.trim().split("\n").at(-1) ?? "")
-        : `- ${nameOf(log)}: ${t.trim().split("\n").at(-1) ?? ""}`,
+        : `- ${name}: ${t.trim().split("\n").at(-1) ?? ""}`,
     ),
     "",
     ...(trees.length > 0 ? [...trees, ""] : []),
@@ -288,7 +278,7 @@ async function start(): Promise<number> {
   const text =
     logs.length === 1
       ? rows.map((r) => r.text).join("")
-      : rows.map((r) => `## ${nameOf(r.log)}\n\n${r.text}`).join("\n");
+      : rows.map((r) => `## ${r.name}\n\n${r.text}`).join("\n");
   writeFileSync(join(out, OVERVIEW), text);
   writeFileSync(join(out, INVESTIGATION), `${JSON.stringify({ logs }, null, 2)}\n`);
   if (evalReport !== null) writeFileSync(regressionsFile, `${evalReport}\n`);
@@ -343,7 +333,7 @@ function lanes(): number {
   };
   const every = `${sharedPrompt(parts)}\n`;
   const common = join(out, "lanes", `shared-${hashJsonValue(every).slice(0, 8)}.md`);
-  if (built.some((l) => !l.isolated && !l.blind)) writeFileSync(common, every);
+  writeFileSync(common, every);
   const climb = campaigns.length > 1 ? climbOf(campaigns.map(({ log }) => log)) : "";
   for (const lane of built) {
     writeFileSync(
@@ -481,11 +471,7 @@ async function synthesis(): Promise<number> {
     )
   ).join("\n");
   const fresh = formatRegressionsFor(
-    inv.campaigns.map(({ name, log, events }) => ({
-      log,
-      events,
-      readiness: readinessOf(name, log, events),
-    })),
+    inv.campaigns.map(({ name, log, events }) => ({ events, readiness: readinessOf(name, log, events) })),
   );
   if (fresh !== null) writeFileSync(regFile, `${fresh}\n`);
   const { debriefsSummaryOf } = await import("./debrief.ts");
@@ -518,7 +504,7 @@ async function debrief(): Promise<number> {
   const out = resolve(needed("out"));
   const campaigns =
     resolvedLogs.length > 0
-      ? resolvedLogs.map((log) => ({ name: nameOf(log), log }))
+      ? distinct(resolvedLogs).map((log) => ({ name: nameOf(log), log }))
       : opened().campaigns.map(({ name, log }) => ({ name, log }));
   if (resolvedLogs.length > 0 && existsSync(join(out, INVESTIGATION))) {
     const allowed = new Set(opened().campaigns.map(({ log }) => resolve(log)));
@@ -529,8 +515,6 @@ async function debrief(): Promise<number> {
       );
     }
   }
-  if (new Set(campaigns.map(({ name }) => name)).size < campaigns.length)
-    throw new Error("--log names a log twice");
   refuseRunning(campaigns.map(({ log }) => log));
   const { INACTIVE, parseDebriefRoles, planDebriefs, runWriDebrief } = await import("./debrief.ts");
   const input = {

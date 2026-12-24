@@ -90,6 +90,7 @@ interface LocalContext {
 }
 
 const [SEED_SUITES, WAVE_SUITES] = [2, 6];
+const TURN_MS = 5 * 60_000;
 
 const stopped = ({ deadline, signal }: Settings): boolean =>
   Date.now() >= deadline || signal?.aborted === true;
@@ -470,6 +471,7 @@ async function runLocalBatch(req: {
     timedOut: true,
   });
   if (stopped(settings)) return timedOutOutcome();
+  const began = Date.now();
   const activeJobs = new Set(batch.map(({ job }) => job));
   await seedJobBaselines(ctx, activeJobs, settings);
   if (stopped(settings)) return timedOutOutcome();
@@ -489,6 +491,7 @@ async function runLocalBatch(req: {
           timedOut = true;
           return;
         }
+        if (settings.stream === true && completed.size > 0 && Date.now() - began >= TURN_MS) return;
         const item = runnableTasks[cursor];
         cursor += 1;
         if (item === undefined) return;

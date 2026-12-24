@@ -53,7 +53,7 @@ Hacky implementations, upstream private-API mirrors, and compatibility workaroun
 
 ## 8. Re-evaluate TypeScript `lib` augmentations and `keyed` cast under TypeScript 7
 
-- **Location:** `src/meta/runtime-values.ts` (`ObjectConstructor.create`), `src/meta/json-shape.ts` (`ArrayConstructor.isArray`), `src/meta/optional-key.ts` (`keyed`)
+- **Location:** `src/meta/process.ts` (`ObjectConstructor.create`), `src/meta/json-shape.ts` (`ArrayConstructor.isArray`, `keyed`)
 - **Former excuse:** Global interface merges and a local `as Key<K, V>` assertion exist solely to patch `lib.es5.d.ts` `any` returns and computed-key widening.
 - **Issue:** Ambient global type augmentations affect every file in the compilation unit and can hide upstream stdlib changes.
 - **Suggested fix:** Verify under `typescript@7` whether any augmentation is now redundant and narrow or remove it if standard library types suffice.

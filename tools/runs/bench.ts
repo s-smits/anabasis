@@ -1,15 +1,13 @@
-import { namesOf } from "#src/campaign/names.ts";
+import { namesOf } from "#src/campaign/admission.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { PROGRAMS_OF } from "#src/harness/files.ts";
-import { UNAME_PLACES } from "#src/harness/place.ts";
+import { UNAME_PLACES } from "#src/harness/setup.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { effectiveEndedOf, latestBuilt, promoted } from "#src/kernel/reports.ts";
-import { existsSync, mkdirSync, replaceFile } from "#src/meta/filesystem.ts";
+import { assertContainedNoSymlink, existsSync, mkdirSync, replaceFile } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject } from "#src/meta/json-shape.ts";
-import { dirname, join } from "#src/meta/path.ts";
-import { assertContainedNoSymlink } from "#src/meta/path-containment.ts";
-import { isSafePathSegment } from "#src/meta/path-segment.ts";
+import { asRecord, asStrings, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { dirname, isSafePathSegment, join } from "#src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { runTextOrThrow } from "#src/meta/subprocess.ts";
 import { validateArmName } from "./bench-contract.ts";
@@ -20,8 +18,16 @@ import {
   type probeStore,
   requiredBenchTasks,
 } from "./bench-store.ts";
-import { benchesOf, hostNamed, quoted, shellOn, shellPath, treeBun } from "./host-config.ts";
-import type { Bench, Host } from "./host-config.ts";
+import {
+  type Bench,
+  benchesOf,
+  type Host,
+  hostNamed,
+  quoted,
+  shellOn,
+  shellPath,
+  treeBun,
+} from "./host-config.ts";
 import type { Env } from "./logins.ts";
 import {
   HERE,
@@ -255,9 +261,9 @@ function parseProbeOutput(raw: string): {
       arms: strMap(armsRec),
       modes: modeMap(modesRec),
       programsOf: strMap(parsed.programsOf),
-      badExports: Array.isArray(parsed.badExports) ? parsed.badExports.filter(isString) : [],
+      badExports: asStrings(parsed.badExports),
       blindSides: strMap(parsed.blindSides),
-      blindCorrupt: Array.isArray(parsed.blindCorrupt) ? parsed.blindCorrupt.filter(isString) : [],
+      blindCorrupt: asStrings(parsed.blindCorrupt),
       completedPairs,
     },
   };
@@ -378,34 +384,32 @@ async function exporterOf(
   harness: string,
   ended: boolean,
 ): Promise<Pick<Plan, "holder" | "tree" | "bun" | "exportSource">> {
+  const local = (exportSource: string) => ({
+    holder: undefined,
+    tree: runtimeProcess.cwd(),
+    bun: "bun",
+    exportSource,
+  });
   const here = new Set(runs().map(({ name }) => name));
-  if (here.has(run)) return { holder: undefined, tree: runtimeProcess.cwd(), bun: "bun", exportSource: run };
+  if (here.has(run)) return local(run);
   const target = harness.startsWith(PROGRAMS_OF) ? harness.slice(PROGRAMS_OF.length) : harness;
-  const localStateExists = (path: string) => existsSync(join(dirname(path), "states", target));
+  const hasState = (path: string) => existsSync(join(dirname(path), "states", target));
   const snapshots = await import("./snapshots.ts");
   let holder: Host | undefined;
   try {
     holder = (await snapshots.holders([run], here)).get(run);
   } catch (error) {
-    if ((record.archived === HERE || ended) && localStateExists(record.path)) {
-      return { holder: undefined, tree: runtimeProcess.cwd(), bun: "bun", exportSource: record.path };
-    }
+    if ((record.archived === HERE || ended) && hasState(record.path)) return local(record.path);
     throw error;
   }
   if (holder === undefined) {
-    if (localStateExists(record.path)) {
-      return { holder: undefined, tree: runtimeProcess.cwd(), bun: "bun", exportSource: record.path };
-    }
+    if (hasState(record.path)) return local(record.path);
     const whole = await snapshots.readAcross(run, "whole");
-    if (localStateExists(whole.path)) {
-      return { holder: undefined, tree: runtimeProcess.cwd(), bun: "bun", exportSource: whole.path };
-    }
+    if (hasState(whole.path)) return local(whole.path);
     throw new Error(`${run}: no worktree or archive holds checkpoint ${shortOf(harness)}`);
   }
   const [controller] = await readControllers([holder]);
-  if (controller === null || controller === undefined) {
-    throw new Error(`${holder.name}: no controller there to export from`);
-  }
+  if (controller == null) throw new Error(`${holder.name}: no controller there to export from`);
   return { holder, tree: controller.tree, bun: treeBun(controller.bun), exportSource: run };
 }
 
@@ -499,19 +503,16 @@ async function planOf(
   let rawHarness = values.harness;
   if (rawHarness === undefined) {
     const latest = eligibility.retained.at(-1);
-    if (latest === undefined) {
+    if (latest === undefined)
       throw new Error(`${run} has no retained promotion: there is nothing to read outside`);
-    }
-    if (eligibility.pending.length > 0) {
+    if (eligibility.pending.length > 0)
       throw new Error(
         `${run} has unsettled promotion work (${eligibility.pending.join(", ")}): wait before reading outside`,
       );
-    }
-    if (eligibility.retained.length < minPromo) {
+    if (eligibility.retained.length < minPromo)
       throw new Error(
         `${run} has ${String(eligibility.retained.length)} retained promotion(s), below ${settings.bench}'s threshold of ${String(minPromo)} (pass --harness <digest> to override)`,
       );
-    }
     rawHarness = latest;
   }
   const harness = resolveBenchHarness(events, rawHarness);
@@ -528,17 +529,14 @@ async function planOf(
   const said = await runTextOrThrow(shellOn(settings.runner, probed(settings)));
   const { uname, python, probe } = parseProbeOutput(said);
   const place = UNAME_PLACES.get(uname);
-  if (place === undefined) {
+  if (place === undefined)
     throw new Error(`the benchmark's machine is '${uname}', which no export is written for`);
-  }
-  if (probe.blindCorrupt.length > 0) {
+  if (probe.blindCorrupt.length > 0)
     throw new Error(`benchmark store has corrupt blind metadata: ${probe.blindCorrupt.join("; ")}`);
-  }
   const baselineLabel = `${baseline}-${label}`;
   for (const side of [label, baselineLabel]) {
-    if (probe.blindSides[side] !== undefined) {
+    if (probe.blindSides[side] !== undefined)
       throw new Error(`${side} collides with blinded confirmation ${probe.blindSides[side]}; choose --as`);
-    }
     const bad = probe.badExports.find((b) => b.startsWith(`${side}:`));
     if (bad !== undefined) throw new Error(`benchmark store holds corrupt export (${bad})`);
   }
@@ -585,22 +583,24 @@ async function planOf(
 }
 
 export async function bench(args: readonly string[]): Promise<void> {
+  const str = { type: "string" } as const;
+  const flag = { type: "boolean", default: false } as const;
   const { values, positionals } = parseArgs({
     args: [...args],
     allowPositionals: true,
     options: {
-      as: { type: "string" },
-      baseline: { type: "string" },
-      bench: { type: "string" },
-      host: { type: "string" },
-      store: { type: "string" },
-      harness: { type: "string" },
-      "judge-model": { type: "string" },
-      "judge-effort": { type: "string" },
-      login: { type: "string" },
-      "max-usd": { type: "string" },
-      wait: { type: "boolean", default: false },
-      yes: { type: "boolean", default: false },
+      as: str,
+      baseline: str,
+      bench: str,
+      host: str,
+      store: str,
+      harness: str,
+      "judge-model": str,
+      "judge-effort": str,
+      login: str,
+      "max-usd": str,
+      wait: flag,
+      yes: flag,
     },
   });
   const [run, ...rest] = positionals;

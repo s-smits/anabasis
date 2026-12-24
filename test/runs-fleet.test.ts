@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { append, LOG_FILE } from "../src/kernel/log.ts";
-import { DAY_MS } from "../src/meta/clock.ts";
+import { DAY_MS } from "../src/meta/text.ts";
 import {
   existsSync,
   lstatSync,
@@ -12,9 +12,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { join } from "../src/meta/path.ts";
-import { held } from "../src/meta/holder.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
-
+import { held } from "../src/meta/subprocess.ts";
+import { keyIfDefined } from "../src/meta/json-shape.ts";
 import { SYNCED_PROGRAMS_ONLY_MARKER } from "../tools/runs/bench-contract.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 
@@ -206,7 +205,7 @@ describe.concurrent("campaign snapshots", () => {
     const holder = Bun.spawn([
       process.execPath,
       "-e",
-      `import { hold } from ${JSON.stringify(join(import.meta.dir, "..", "src", "meta", "holder.ts"))}; hold(${JSON.stringify(join(lock, "holder"))}); await Bun.sleep(30000);`,
+      `import { hold } from ${JSON.stringify(join(import.meta.dir, "..", "src", "meta", "subprocess.ts"))}; hold(${JSON.stringify(join(lock, "holder"))}); await Bun.sleep(30000);`,
     ]);
     const holding = performance.now() + 10_000;
     while (!held(join(lock, "holder")) && performance.now() < holding) await Bun.sleep(20);

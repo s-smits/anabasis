@@ -30,7 +30,7 @@ Rationale and edge cases for the run conditions in `AGENTS.md` section 10:
 All seat commands execute inside the OS sandbox under the system's `/bin/bash`, so pi's `bash` tool
 invokes system Bash without shipping a custom shell (`stageCommandIsolation`,
 `src/sandbox/isolation.ts`; worker environment in `src/tools/env.ts`). Each seat receives an uncapped
-root directory on local disk, deleted when the seat terminates (`src/sandbox/sandbox-root.ts`).
+root directory on local disk, deleted when the seat terminates (`src/sandbox/policy.ts`).
 
 Each seat's sandbox is verified once per process before first use via a probe command executed under
 the same isolation wrapper as seat commands (`runSandboxed`): reading a canary file in the repository
@@ -38,4 +38,4 @@ and `package.json` in the first sibling worktree must fail, while writing and re
 the seat's own directory must succeed. Any probe failure aborts launch (`sandboxBase`, `probeSandbox`,
 `src/tools/command.ts`). Verifier cells share the same isolation base without the seat shell and are
 covered by `test/verify.test.ts`; only verifier cells run with network access disabled (`network`,
-`src/sandbox/base.ts`).
+`src/sandbox/isolation.ts`).

@@ -1,3 +1,5 @@
+import { osIsolationSupport } from "./helpers/wall.ts";
+import { claimRoot, solveDirs } from "../src/sandbox/policy.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
@@ -24,14 +26,11 @@ import {
 } from "../src/kernel/answer-files.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { verdictsOf } from "../src/kernel/solves.ts";
-import { sha256 } from "../src/meta/digest.ts";
+import { hashJsonValue, sha256 } from "../src/meta/digest.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { hashJsonValue } from "../src/meta/stable-json.ts";
-import { osIsolationSupport } from "../src/sandbox/base.ts";
-import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 import { type Desk, openDesk, submitTool, text, tool } from "../src/tools/answer.ts";
-import { sandboxBase, solveDirs } from "../src/tools/command.ts";
+import { sandboxBase } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { zipOf } from "./helpers/zip.ts";
 
@@ -422,4 +421,28 @@ describe("submit", () => {
       }
     },
   );
+
+  it("serializes concurrent submit calls so desk is never both submitted and flagged", async () => {
+    const { desk, env, answer } = solving();
+    answer('{"span": 9}');
+    let activeHooks = 0;
+    let maxHooks = 0;
+    const submit = submitTool(desk, CONTRACT, {}, async () => {
+      activeHooks += 1;
+      maxHooks = Math.max(maxHooks, activeHooks);
+      await Bun.sleep(20);
+      activeHooks -= 1;
+      return null;
+    });
+    const api: Pick<ToolExecutionApi, "callId" | "env"> = { callId: "concurrent", env };
+    // SAFETY: submit reads only `api.env` from the execution API.
+    const execApi = api as ToolExecutionApi;
+    await Promise.all([
+      submit.execute({}, execApi, BACKGROUND_CONTEXT),
+      submit.execute({ malformed: "conflicting call" }, execApi, BACKGROUND_CONTEXT),
+    ]);
+    expect(maxHooks).toBe(1);
+    expect(desk.submitted).toEqual({ span: 9 });
+    expect(desk.flagged).toBeUndefined();
+  });
 });

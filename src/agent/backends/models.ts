@@ -1,12 +1,16 @@
-import { createModels, createProvider, envApiKeyAuth, lazyStream, ModelsError } from "@earendil-works/pi-ai";
-import type {
-  Api,
-  AssistantMessageEventStream,
-  CredentialStore,
-  Model,
-  MutableModels,
-  Provider,
-  StreamOptions,
+import {
+  type Api,
+  type AssistantMessageEventStream,
+  createModels,
+  createProvider,
+  type CredentialStore,
+  envApiKeyAuth,
+  lazyStream,
+  type Model,
+  ModelsError,
+  type MutableModels,
+  type Provider,
+  type StreamOptions,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
@@ -26,10 +30,17 @@ import {
 import { durableSpend, type Ledger, minus } from "../../kernel/meter.ts";
 import { resetOf } from "../../kernel/solve.ts";
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "../../meta/json-shape.ts";
+import { asRecord, isString, type JsonObject, numberOf } from "../../meta/json-shape.ts";
 import { runtimeProcess } from "../../meta/process.ts";
+import { raceTimed } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
-import { ANTIGRAVITY_PROVIDER, servedByAntigravity } from "./antigravity-auth.ts";
+import {
+  ANTIGRAVITY_PROVIDER,
+  CODEX,
+  codexCredential,
+  hasCodexAuth,
+  servedByAntigravity,
+} from "./antigravity-auth.ts";
 import { type AntigravityOptions, antigravityProvider } from "./antigravity.ts";
 import {
   CLAUDE_API_PROVIDER,
@@ -39,9 +50,8 @@ import {
   servedByClaude,
   SWEEP_COMPACT_WINDOW,
 } from "./claude.ts";
-import { codexCredential, hasCodexAuth } from "./codex-auth.ts";
 
-export const CODEX = "openai-codex";
+export { CODEX };
 export const ANTIGRAVITY = ANTIGRAVITY_PROVIDER;
 const LOCAL = "local";
 const DEEPSEEK_FLASH = {
@@ -110,7 +120,8 @@ export function backends(options: BackendOptions): MutableModels {
   });
   models.setProvider(googleProvider());
   models.setProvider(openrouter());
-  for (const each of ENDPOINTS) models.setProvider(endpoint(each));
+  for (const { id, baseUrl, key, models: list } of ENDPOINTS)
+    models.setProvider(openAiProvider(id, baseUrl, { apiKey: envApiKeyAuth(`${id} API key`, [key]) }, list));
   const local = localProvider();
   if (local !== undefined) models.setProvider(local);
   models.setProvider(claudeProvider(options.claude));
@@ -120,13 +131,11 @@ export function backends(options: BackendOptions): MutableModels {
 }
 
 function codexEventResetAt(data: JsonObject | null): number | undefined {
-  if (data === null) return undefined;
-  for (const source of [data, asRecord(data.error), asRecord(asRecord(data.response)?.error)]) {
-    if (source === null) continue;
-    if (isNumber(source.resets_at) && source.resets_at > 0) return Math.floor(source.resets_at);
-    if (isNumber(source.resets_in_seconds) && source.resets_in_seconds > 0) {
-      return Math.ceil(Date.now() / 1000 + source.resets_in_seconds);
-    }
+  for (const source of [data, asRecord(data?.error), asRecord(asRecord(data?.response)?.error)]) {
+    const resetAt = numberOf(source?.resets_at);
+    if (resetAt > 0) return Math.floor(resetAt);
+    const resetIn = numberOf(source?.resets_in_seconds);
+    if (resetIn > 0) return Math.ceil(Date.now() / 1000 + resetIn);
   }
   return undefined;
 }
@@ -137,17 +146,21 @@ function codexResponseResetAt(headers: Readonly<Record<string, string>>): number
     Number(lower["x-codex-secondary-used-percent"]) >= 100
       ? ["secondary", "primary"]
       : ["primary", "secondary"];
-  for (const key of [`x-codex-${first}-reset-at`, `x-codex-${second}-reset-at`]) {
+  const pos = (key: string) => {
     const v = Number(lower[key]);
-    if (Number.isFinite(v) && v > 0) return Math.floor(v);
+    return Number.isFinite(v) && v > 0 ? v : null;
+  };
+  for (const key of [`x-codex-${first}-reset-at`, `x-codex-${second}-reset-at`]) {
+    const v = pos(key);
+    if (v !== null) return Math.floor(v);
   }
   for (const key of [
     `x-codex-${first}-reset-after-seconds`,
     `x-codex-${second}-reset-after-seconds`,
     "retry-after",
   ]) {
-    const v = Number(lower[key]);
-    if (Number.isFinite(v) && v > 0) return Math.ceil(Date.now() / 1000 + v);
+    const v = pos(key);
+    if (v !== null) return Math.ceil(Date.now() / 1000 + v);
   }
   const parsedDate = Date.parse(lower["retry-after"]?.trim() ?? "");
   return Number.isFinite(parsedDate) && parsedDate > Date.now() ? Math.ceil(parsedDate / 1000) : undefined;
@@ -192,11 +205,10 @@ function normalizeCodexError<
   if (ctx.responseModel !== undefined) out.error.responseModel = ctx.responseModel;
   const finalMsg = out.error.errorMessage;
   if (finalMsg !== undefined && resetOf(finalMsg, new Date()) === null) {
-    const now = new Date();
     const hint =
       ctx.resetsAt ??
       (/\b(?:resets_(?:at|in_seconds)|retry-after)\b/iu.test(finalMsg)
-        ? Math.ceil((resetOf(`limit ${finalMsg}`, now)?.getTime() ?? 0) / 1000)
+        ? Math.ceil((resetOf(`limit ${finalMsg}`, new Date())?.getTime() ?? 0) / 1000)
         : 0);
     if (hint > 0) out.error.errorMessage = `${finalMsg} (limit reached|${String(hint)})`;
   }
@@ -249,19 +261,18 @@ function codexStream(
           const idleError = () => new Error(`Codex stream idle timeout after ${String(outerTimeoutMs)}ms`);
           try {
             for (;;) {
-              let timer: ReturnType<typeof setTimeout> | undefined;
               const next =
                 outerTimeoutMs > 0
-                  ? await Promise.race([
-                      iterator.next(),
-                      new Promise<never>((_, reject) => {
-                        timer = setTimeout(() => {
-                          const err = idleError();
-                          reject(err);
-                          idle.abort(err);
-                        }, outerTimeoutMs);
-                      }),
-                    ]).finally(() => clearTimeout(timer))
+                  ? await raceTimed(iterator.next(), {
+                      ms: outerTimeoutMs,
+                      signal: null,
+                      onAbort: "",
+                      onTimeout: () => {
+                        const err = idleError();
+                        idle.abort(err);
+                        return err;
+                      },
+                    })
                   : await iterator.next();
               if (next.done === true) break;
               let event = next.value;
@@ -300,6 +311,32 @@ export function retryPolicy(provider: string): ConversationRetryPolicy {
   };
 }
 
+function openAiProvider(
+  id: string,
+  baseUrl: string,
+  auth: Provider<"openai-completions">["auth"],
+  models: readonly Omit<
+    Model<"openai-completions">,
+    "name" | "api" | "provider" | "baseUrl" | "input" | "reasoning"
+  >[],
+): Provider<"openai-completions"> {
+  return createProvider({
+    id,
+    baseUrl,
+    auth,
+    models: models.map((model) => ({
+      ...model,
+      name: model.id,
+      api: "openai-completions" as const,
+      provider: id,
+      baseUrl,
+      input: ["text" as const],
+      reasoning: true,
+    })),
+    api: openAICompletionsApi(),
+  });
+}
+
 function localProvider(): Provider<"openai-completions"> | undefined {
   const raw = (runtimeProcess.env.ANA_LOCAL ?? "").trim();
   if (raw === "") return undefined;
@@ -312,24 +349,18 @@ function localProvider(): Provider<"openai-completions"> | undefined {
   if (entry === null || !isString(entry.url) || !/^https?:\/\/\S+$/u.test(entry.url)) return undefined;
   const baseUrl = `${entry.url.replace(/\/+$/u, "")}/v1`;
   const id = isString(entry.model) && hasText(entry.model) ? entry.model.trim() : "inkling-2-mini";
-  return createProvider({
-    id: LOCAL,
+  return openAiProvider(
+    LOCAL,
     baseUrl,
-    auth: {
+    {
       apiKey: {
         name: "local cluster",
         resolve: () => Promise.resolve({ auth: { apiKey: LOCAL }, source: "ANA_LOCAL" }),
       },
     },
-    models: [
+    [
       {
         id,
-        name: id,
-        api: "openai-completions",
-        provider: LOCAL,
-        baseUrl,
-        input: ["text"],
-        reasoning: true,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: 131_072,
         maxTokens: 8192,
@@ -341,26 +372,7 @@ function localProvider(): Provider<"openai-completions"> | undefined {
         },
       },
     ],
-    api: openAICompletionsApi(),
-  });
-}
-
-function endpoint({ id, baseUrl, key, models }: (typeof ENDPOINTS)[number]): Provider<"openai-completions"> {
-  return createProvider({
-    id,
-    baseUrl,
-    auth: { apiKey: envApiKeyAuth(`${id} API key`, [key]) },
-    models: models.map((model) => ({
-      ...model,
-      name: model.id,
-      api: "openai-completions" as const,
-      provider: id,
-      baseUrl,
-      input: ["text" as const],
-      reasoning: true,
-    })),
-    api: openAICompletionsApi(),
-  });
+  );
 }
 
 export function openrouter(): Provider<"anthropic-messages" | "openai-completions"> {
@@ -380,10 +392,6 @@ export function openrouter(): Provider<"anthropic-messages" | "openai-completion
     getModels: () => router.getModels().map(cap),
     getAllModels: () => (router.getAllModels?.() ?? router.getModels()).map(cap),
   };
-}
-
-export function usesExternalWebSearch(provider: string): boolean {
-  return !servedByClaude(provider) && !servedByAntigravity(provider);
 }
 
 export function compactionPolicy(model: Pick<Model<Api>, "provider" | "contextWindow">): CompactionPolicy {

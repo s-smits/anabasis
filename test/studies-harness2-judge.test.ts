@@ -21,9 +21,8 @@ import {
 import { capturedJsonParse, capturedJsonStringify } from "../src/meta/json-runtime.ts";
 import { asRecord, isString } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
+import { capturedExecPath, errorMessage } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
-import { capturedExecPath } from "../src/meta/process.ts";
-import { errorMessage } from "../src/meta/runtime-values.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { agreeLines, prepareAgain } from "../studies/harness2/compare.ts";
 import {

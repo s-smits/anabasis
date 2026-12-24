@@ -1,11 +1,17 @@
-import { sha256 } from "../meta/digest.ts";
-import { asNumber, asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
-import { compareCodeUnits } from "../meta/stable-json.ts";
-import { mean } from "../meta/tally.ts";
-import { settingId } from "./condition.ts";
+import { checkerVerdict, countedSolves, ended, passed, ranUnder, settingId } from "./solves.ts";
+import { compareCodeUnits, sha256 } from "../meta/digest.ts";
+import {
+  asNumber,
+  asNumbers,
+  asRecord,
+  asStrings,
+  isNumber,
+  isString,
+  type JsonObject,
+  keyIfDefined,
+} from "../meta/json-shape.ts";
+import { mean, plural } from "../meta/text.ts";
 import { eventsOf, type LogEvent } from "./log.ts";
-import { checkerVerdict, countedSolves, ended, passed, ranUnder } from "./solves.ts";
 import { taskSets } from "./task.ts";
 import { objectiveOf } from "./verify.ts";
 
@@ -68,6 +74,8 @@ interface PairScope {
 const DETECTION_CHANCE = 0.8;
 export const UNMEASURED = "unmeasured" as const;
 export const DEFAULT_LEVEL = 0.05;
+export const SCREEN_TASKS = 10;
+export const SCREEN_MIN_TASKS = 12;
 export const TIE_TOLERANCE = 0.01;
 const ZERO_FLOOR = 1e-12;
 const POINTS_SCALE = 1000;
@@ -101,9 +109,8 @@ type PairSwapStatus = "skipped" | "disagreed" | "consistent";
 
 export function pairSwapStatus(data: JsonObject, item?: string): PairSwapStatus {
   if (data.swap === "skipped") return "skipped";
-  const disagreed = Array.isArray(data.disagreed) ? data.disagreed.filter(isString) : [];
-  const hit = item === undefined ? disagreed.length > 0 : disagreed.includes(item);
-  return hit ? "disagreed" : "consistent";
+  const disagreed = asStrings(data.disagreed);
+  return (item === undefined ? disagreed.length > 0 : disagreed.includes(item)) ? "disagreed" : "consistent";
 }
 
 function votesIn(events: readonly LogEvent[], comparison: string, upTo: number) {
@@ -204,8 +211,10 @@ export const isStepResult = (
   method: StepTest = "wilcoxon",
   vetoed = false,
 ) => !vetoed && isSignificant(scores, level, method);
-export const stepTestIn = (data: JsonObject | undefined, fallback: StepTest = "wilcoxon"): StepTest =>
-  data?.test === "sign" || data?.test === "wilcoxon" ? data.test : fallback;
+export const stepTestIn = (data: JsonObject | undefined, fallback: StepTest = "wilcoxon"): StepTest => {
+  const test = data?.test;
+  return test === "sign" || test === "wilcoxon" ? test : fallback;
+};
 export const isSignificantTwoSided = (
   scores: readonly number[],
   level: number,
@@ -218,11 +227,10 @@ export const isSignificantTwoSided = (
     method,
   );
 
-export function scoresIn(test: unknown): number[] {
+export const scoresIn = (test: unknown): number[] => {
   const { unbilled, differences } = asRecord(test) ?? {};
-  const found = Array.isArray(unbilled) ? unbilled : differences;
-  return Array.isArray(found) ? found.filter(isNumber) : [];
-}
+  return asNumbers(Array.isArray(unbilled) ? unbilled : differences);
+};
 
 const testSizes = (differences: readonly number[], method: StepTest) =>
   method === "sign"
@@ -431,14 +439,13 @@ function judgedGainTotal(
 const roundedCodePoints = (pair: Paired): number =>
   wholePoints(codeGainTotal(pair) * (POINTS_SCALE / (pair.fresh.length * pair.old.length)));
 
-export function validTied({ fresh, old }: Paired): boolean {
+export const validTied = ({ fresh, old }: Paired): boolean => {
   const freshValid = validCount(fresh) * old.length;
   return freshValid > 0 && freshValid === validCount(old) * fresh.length;
-}
+};
 
-export function needsTieBreak(pair: Paired): boolean {
-  return pair.judged?.weights.tieBreak === true && validTied(pair) && roundedCodePoints(pair) === 0;
-}
+export const needsTieBreak = (pair: Paired): boolean =>
+  pair.judged?.weights.tieBreak === true && validTied(pair) && roundedCodePoints(pair) === 0;
 
 export function judgedGain(weights: JudgeWeights, code: number, vote?: Vote): number {
   const meanVote = vote === undefined ? 0 : 0.5 * (vote.judge + vote.holistic);
@@ -474,13 +481,15 @@ function scoreComponents(pair: Paired) {
   const each = POINTS_SCALE / (pair.fresh.length * pair.old.length);
   const validity = (freshValid * pair.old.length - oldValid * pair.fresh.length) * each;
   if (validity !== 0) return { validity, objective: 0, judged: null };
-  const { weights, votes = [] } = pair.judged ?? {};
-  const tieBreak = weights?.tieBreak === true;
-  if (weights !== undefined && votes.length > 0 && (!tieBreak || roundedCodePoints(pair) === 0)) {
-    const scale = (freshValid * oldValid * each) / votes.length;
-    const raw = judgedGainTotal(pair, weights, votes) * scale;
-    const objective = tieBreak ? Math.sign(raw) * Math.max(1, Math.abs(raw)) : raw;
-    return { validity, objective, judged: { weights, votes, scale } };
+  if (pair.judged !== undefined) {
+    const { weights, votes } = pair.judged;
+    const tieBreak = weights.tieBreak === true;
+    if (votes.length > 0 && (!tieBreak || roundedCodePoints(pair) === 0)) {
+      const scale = (freshValid * oldValid * each) / votes.length;
+      const raw = judgedGainTotal(pair, weights, votes) * scale;
+      const objective = tieBreak ? Math.sign(raw) * Math.max(1, Math.abs(raw)) : raw;
+      return { validity, objective, judged: { weights, votes, scale } };
+    }
   }
   return { validity, objective: codeGainTotal(pair) * each, judged: null };
 }
@@ -513,8 +522,12 @@ export function decidedBy(pair: Paired): DecidingFactor | null {
 export const unsolved = ({ old, fresh }: Paired) => [...old, ...fresh].every((valid) => !valid);
 
 export function testOf(differences: readonly number[], method: StepTest = "wilcoxon") {
-  const count = (sign: number) => differences.filter((one) => Math.sign(one) === sign).length;
-  const [wins, losses, ties] = [count(1), count(-1), count(0)];
+  let [wins, losses, ties] = [0, 0, 0];
+  for (const one of differences) {
+    if (one > 0) wins += 1;
+    else if (one < 0) losses += 1;
+    else ties += 1;
+  }
   return {
     wins,
     losses,
@@ -596,19 +609,24 @@ function collectPairs(
     ),
   );
   const byKey = Map.groupBy(counted, ({ under }) => `${under.task}\u0000${under.harness}`);
+  const countedIds = objective === undefined ? null : new Set(counted.map(({ id }) => id));
   const measures = new Map(
-    objective === undefined
+    countedIds === null
       ? []
       : eventsOf(events, "verdict", upTo).flatMap(({ event: { data } }) =>
-          isString(data.solve) ? [[data.solve, objectiveOf(checkerVerdict(data))] as const] : [],
+          isString(data.solve) && countedIds.has(data.solve)
+            ? [[data.solve, objectiveOf(checkerVerdict(data))] as const]
+            : [],
         ),
   );
-  const disputed = versions.filter((task) => states.get(task) === "disputed");
-  const short: string[] = [];
+  const [disputed, short]: [string[], string[]] = [[], []];
   const cast = judge === undefined ? null : votesIn(events, comparison, upTo);
   const pairs = versions.flatMap((task, place): Paired[] => {
     const state = states.get(task);
-    if (state === "disputed") return [];
+    if (state === "disputed") {
+      disputed.push(task);
+      return [];
+    }
     if (!heldOut.has(task)) {
       throw new Error(
         `task ${task} ${state === undefined ? "is not proposed" : state === "held" ? "has not passed its gate" : `is ${state}`}; only a held-out task is scored`,
@@ -654,4 +672,54 @@ function collectPairs(
     ];
   });
   return { pairs, short, disputed };
+}
+
+export const SIZE = { tasks: 20, solves: 2 } as const;
+export const EXAMINE_BATCH = SIZE.tasks;
+export const MIN_POWERED_TASKS = 15;
+
+const COMPARISON_MARGIN = 2;
+const RESULTS_SHOWN = 3;
+
+export const comparisonFloor = (level: number): number => minUnanimousTasks(level) + COMPARISON_MARGIN;
+
+export const poweredFloor = (level: number, target: number): number =>
+  Math.max(comparisonFloor(level), Math.min(target, MIN_POWERED_TASKS));
+
+export const isUnderpoweredPool = (tasks: number, target?: number): boolean =>
+  tasks > 0 && tasks < MIN_POWERED_TASKS && (target === undefined || tasks < target);
+
+export const validityConsistency = (valid: readonly boolean[]): "all" | "partial" | "none" =>
+  valid.every(Boolean) ? "all" : valid.includes(true) ? "partial" : "none";
+
+export function minSignificantTallies(
+  tasks: number,
+  level: number,
+): { readonly wins: number; readonly losses: number }[] {
+  const results: { readonly wins: number; readonly losses: number }[] = [];
+  let [wins, losses] = [1, 0];
+  for (let total = 1; total <= tasks; total += 1) {
+    if (binomialAtMost(losses, total, 0.5) <= level) {
+      results.push({ wins, losses });
+      losses += 1;
+    } else wins += 1;
+  }
+  return results;
+}
+
+export function sizeLines(tasks: number, level: number): string[] {
+  const results = minSignificantTallies(tasks, level);
+  const countText = `${tasks === 0 ? "no held-out task" : plural(tasks, "held-out task")} can be scored`;
+  if (results.length === 0) {
+    return [
+      `${countText}; at alpha = ${String(level)}, significance requires at least ${String(minUnanimousTasks(level))} unanimous wins, so this comparison cannot reach significance`,
+    ];
+  }
+  const said = results
+    .slice(0, RESULTS_SHOWN)
+    .map(({ wins, losses }) => `${String(wins)}-${String(losses)}`)
+    .join(", ");
+  return [
+    `${countText}; at alpha = ${String(level)} with equal margins, significance requires at least ${said}`,
+  ];
 }

@@ -20,7 +20,7 @@ Older openings and static packs retain the host selection in `practiceDue` and `
 
 ## Defaults & Examiner finish
 
-- `--target`/`--solves`: `SIZE` (`src/kernel/size.ts`); `TIE_TOLERANCE` is shared across tally, admission, frontier and `headroomStatus`; `--defects` applies to manual comparisons only.
+- `--target`/`--solves`: `SIZE` (`src/kernel/compare.ts`); `TIE_TOLERANCE` is shared across tally, admission, frontier and `headroomStatus`; `--defects` applies to manual comparisons only.
 - `--reserve`: sits above observed single-solve bills (gates launch; never interrupts running solves; inspect with `runs view` before changing).
 - Selectors default to `--parent latest`, `--reference promoted`.
 - Campaign practice draws on the remaining budget. Standalone Builder sessions default to 24 `--practice-solves`, subject to their own cap (`practiceLeft`, `src/builder/tools.ts`).

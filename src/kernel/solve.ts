@@ -1,6 +1,6 @@
-import { type AssistantMessage, isContextOverflow } from "@earendil-works/pi-ai";
-import type { JsonObject } from "../meta/json-shape.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
+import { type JsonObject, keyIfDefined } from "../meta/json-shape.ts";
 
 type CancellationOrigin = "session-wall" | "campaign-budget" | "caller" | "invocation" | "admission";
 

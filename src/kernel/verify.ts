@@ -1,6 +1,7 @@
 import { CHECK_BRIEF, EVALUATOR_FILE, EVALUATOR_PY_FILE } from "../meta/bundle-layout.ts";
-import { boundText } from "../meta/bounded-text.ts";
+import { boundText } from "../meta/text.ts";
 import {
+  containsPath,
   copyFileSync,
   existsSync,
   linkSync,
@@ -10,9 +11,13 @@ import {
   realpathSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
-import { sha256, sha256OfFile, treeContent } from "../meta/digest.ts";
-import { jsonPathTokens } from "../meta/json-evidence.ts";
-import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
+import { compareCodeUnits, hashJsonValue, sha256, sha256OfFile, treeContent } from "../meta/digest.ts";
+import {
+  capturedJsonParse,
+  capturedJsonStringify,
+  jsonPathTokens,
+  parseJsonAs,
+} from "../meta/json-runtime.ts";
 import {
   asRecord,
   isBoolean,
@@ -20,24 +25,24 @@ import {
   isRecord,
   isString,
   type JsonValue,
+  keyIfDefined,
   recordOf,
   unitScore,
 } from "../meta/json-shape.ts";
-import { dirname, join, resolve } from "../meta/path.ts";
-import { isSafePathSegment } from "../meta/path-segment.ts";
-import { capturedExecPath, capturedSpawn } from "../meta/process.ts";
-import { errorMessage } from "../meta/runtime-values.ts";
-import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
+import { dirname, isSafePathSegment, join, resolve } from "../meta/path.ts";
+import { capturedExecPath, capturedSpawn, errorMessage } from "../meta/process.ts";
 import { killProcessGroupId, terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
-import { containsPath } from "../meta/path-containment.ts";
-import { commandIsolationPolicy, isolatedArgv, toolTreeSearchDirs } from "../sandbox/isolation.ts";
-import { hostFolder, releaseRoot } from "../sandbox/sandbox-root.ts";
-import { solveIsolationPolicy, type SolveIsolationPolicy } from "../sandbox/base.ts";
-import { closedHome, hostScratch, toolchainPathDirs } from "../sandbox/policy.ts";
+import {
+  commandIsolationPolicy,
+  isolatedArgv,
+  type SolveIsolationPolicy,
+  solveIsolationPolicy,
+  toolTreeSearchDirs,
+} from "../sandbox/isolation.ts";
+import { closedHome, hostScratch, releaseRoot, solveDirsAt, toolchainPathDirs } from "../sandbox/policy.ts";
 import type { CellInput, CellResult, CheckInput, CheckResult } from "./check-child.ts";
 import { codeObjective, type Objective, rubricFaults, type RubricItem } from "./contract.ts";
-import { type AnswerFile, fileRowBytes } from "./answer-files.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
+import { type AnswerFile, publicInputFiles } from "./answer-files.ts";
 
 interface CheckExecution {
   families: "all" | string[];
@@ -45,18 +50,15 @@ interface CheckExecution {
   publicInputPaths: string[];
   filePaths?: string[];
   hidden: "none" | "required" | "whole";
-  requiredToolIds?: [string, ...string[]];
-  evidence: { kind: "authored" } | { kind: "external"; requiredToolIds: [string, ...string[]] };
+  requiredToolIds?: readonly string[];
+  evidence: { kind: "authored" } | { kind: "external"; requiredToolIds: readonly string[] };
 }
-
 interface BriefTruthCheck {
   id: string;
   citedDecisionIds: string[];
   execution: CheckExecution;
 }
-
 type SubmittedDir = "submitted" | "deliverables";
-const SUBMITTED_DIRS = new Set<string>(["submitted", "deliverables"]);
 
 export interface Brief {
   correctnessContract: string;
@@ -65,13 +67,11 @@ export interface Brief {
   objective?: Objective;
   objectiveTools?: readonly string[];
 }
-
 interface PublicTask<PublicInput> {
   taskId: string;
   family: string;
   publicInput: PublicInput;
 }
-
 export interface EvaluationRequest {
   publicTask: PublicTask<JsonValue>;
   artifact: JsonValue;
@@ -79,29 +79,23 @@ export interface EvaluationRequest {
   files?: readonly AnswerFile[];
   dir?: string;
 }
-
 export const CHECK_PROGRAM_CONTRACT = "check-program/v1";
-
 export type Task = PublicTask<JsonValue> & { readonly checker?: string; readonly hidden: JsonValue };
-
 export interface VerifierTree {
   readonly checks: string;
   readonly tools: string;
 }
-
 export interface Engine {
   readonly name: string;
   readonly path: string;
   readonly sha256: string;
   readonly external: boolean;
 }
-
 interface Closed {
   readonly otherTrees?: readonly string[] | undefined;
   readonly packRoots?: readonly string[] | undefined;
   readonly checkMs?: number | undefined;
 }
-
 export type VerifyResult =
   | { readonly kind: "pass"; readonly objective?: number; readonly scores?: Readonly<Record<string, number>> }
   | {
@@ -111,7 +105,6 @@ export type VerifyResult =
     }
   | { readonly kind: "faulty"; readonly check: string; readonly reason: string }
   | { readonly kind: "non-result"; readonly reason: string };
-
 export type Verifier = ((
   task: Task,
   answer: JsonValue | undefined,
@@ -121,6 +114,7 @@ export type Verifier = ((
 
 interface VerifySandbox {
   readonly tree: VerifierTree;
+  readonly brief: Brief;
   readonly program: readonly (readonly [string, Buffer])[];
   readonly toolMap: Readonly<Record<string, string>>;
   readonly toolsDigest: string;
@@ -142,8 +136,9 @@ export const OBJECTIVE: BriefTruthCheck = {
   },
 };
 export const [HOST_TOOLS_FILE, PER_CHECK_MS] = ["host-tools.json", 120_000] as const;
-const [CHECK_CHILD, REPO, CHECKS_AT_ONCE, DETAIL_MAX_BYTES] = [
+const [CHECK_CHILD, CHECK_CHILD_PY, REPO, CHECKS_AT_ONCE, DETAIL_MAX_BYTES] = [
   join(import.meta.dir, "check-child.ts"),
+  join(import.meta.dir, "check-child.py"),
   resolve(import.meta.dir, "..", ".."),
   4,
   500,
@@ -152,27 +147,29 @@ const CHECK_CHILD_SOURCES = [import.meta.dir, resolve(import.meta.dir, "..", "me
 
 export const objectiveOf = (verdict: VerifyResult | null | undefined): number | null =>
   verdict?.kind === "pass" ? (verdict.objective ?? null) : null;
-
 export const scoresOf = (
   verdict: VerifyResult | null | undefined,
 ): Readonly<Record<string, number>> | null => (verdict?.kind === "pass" ? (verdict.scores ?? null) : null);
-
 export const validScores = (raw: JsonValue | undefined): Readonly<Record<string, number>> | null =>
   recordOf(raw, (val) => (isNumber(val) ? unitScore(val) : null), true);
+export const blockingOf = (verdict: VerifyResult | null | undefined): readonly string[] =>
+  verdict?.kind === "fail" ? verdict.blocking : [];
+export const faultyOf = (
+  verdict: VerifyResult | null | undefined,
+): { readonly check: string; readonly reason: string } | null =>
+  verdict?.kind === "faulty" ? { check: verdict.check, reason: verdict.reason } : null;
+export const decides = (verdict: VerifyResult): verdict is Extract<VerifyResult, { kind: "pass" | "fail" }> =>
+  verdict.kind === "pass" || verdict.kind === "fail";
 
-export function formatScores(
+export const formatScores = (
   scores: Readonly<Record<string, number>>,
   entry: (id: string, value: number) => string = (id, value) => `${id}=${String(value)}`,
   separator = ", ",
-): string {
-  return Object.entries(scores)
+): string =>
+  Object.entries(scores)
     .toSorted(([a], [b]) => compareCodeUnits(a, b))
     .map(([id, value]) => entry(id, value))
     .join(separator);
-}
-
-export const blockingOf = (verdict: VerifyResult | null | undefined): readonly string[] =>
-  verdict?.kind === "fail" ? verdict.blocking : [];
 
 export function formatFailureDetails(verdict: VerifyResult | null | undefined): string {
   if (verdict?.kind !== "fail" || verdict.details === undefined) return "";
@@ -182,22 +179,13 @@ export function formatFailureDetails(verdict: VerifyResult | null | undefined): 
   return lines.length === 0 ? "" : ` (${lines.join("; ")})`;
 }
 
-export const faultyOf = (
-  verdict: VerifyResult | null | undefined,
-): { readonly check: string; readonly reason: string } | null =>
-  verdict?.kind === "faulty" ? { check: verdict.check, reason: verdict.reason } : null;
-
-export const decides = (verdict: VerifyResult): verdict is Extract<VerifyResult, { kind: "pass" | "fail" }> =>
-  verdict.kind === "pass" || verdict.kind === "fail";
-
 export function spelled(verdict: VerifyResult): string {
   if (verdict.kind === "fail") return `fail ${[...verdict.blocking].toSorted().join(",")}`;
   if (verdict.kind === "faulty") return `faulty ${verdict.check}: ${verdict.reason}`;
   if (verdict.kind === "non-result") return `non-result ${verdict.reason}`;
   if (verdict.objective === undefined) return "pass";
-  return verdict.scores === undefined
-    ? `pass ${String(verdict.objective)}`
-    : `pass ${String(verdict.objective)} [${formatScores(verdict.scores, undefined, ",")}]`;
+  const scores = verdict.scores === undefined ? "" : ` [${formatScores(verdict.scores, undefined, ",")}]`;
+  return `pass ${String(verdict.objective)}${scores}`;
 }
 
 function toolLookup(toolsDir: string) {
@@ -221,33 +209,29 @@ export function resolveVerifierTool(
 ): { readonly kind: "pack" | "draft" | "host"; readonly path: string; readonly sha256: string } | null {
   if (!isSafePathSegment(name)) return null;
   const packBin = Bun.which(name, { PATH: lookup.toolPath });
-  const bin = packBin ?? (lookup.tools.has(name) ? Bun.which(name, { PATH: lookup.hostPath }) : null);
-  return bin === null
+  const path = packBin ?? (lookup.tools.has(name) ? Bun.which(name, { PATH: lookup.hostPath }) : null);
+  return path === null
     ? null
     : {
         kind: packBin === null ? "host" : lookup.draft ? "draft" : "pack",
-        path: bin,
-        sha256: sha256OfFile(realpathSync(bin)),
+        path,
+        sha256: sha256OfFile(realpathSync(path)),
       };
 }
 
-export function requiredToolsOf(execution: CheckExecution): readonly string[] {
-  return execution.evidence.kind === "external"
+export const requiredToolsOf = (execution: CheckExecution): readonly string[] =>
+  execution.evidence.kind === "external"
     ? execution.evidence.requiredToolIds
     : (execution.requiredToolIds ?? []);
-}
-
-const declaredTools = (brief: Brief) => [
-  ...new Set([
-    ...brief.truthChecks.flatMap(({ execution }) => requiredToolsOf(execution)),
-    ...(brief.objectiveTools ?? []),
-  ]),
-];
 
 export function pinnedEngines({ checks, tools }: VerifierTree, brief = readBrief(checks)): Engine[] {
   const lookup = toolLookup(tools);
   const toolsReal = existsSync(tools) ? realpathSync(tools) : null;
-  return declaredTools(brief).flatMap((name) => {
+  const names = new Set([
+    ...brief.truthChecks.flatMap(({ execution }) => requiredToolsOf(execution)),
+    ...(brief.objectiveTools ?? []),
+  ]);
+  return [...names].flatMap((name) => {
     const resolved = resolveVerifierTool(tools, name, lookup);
     if (resolved === null) return [];
     const external = toolsReal === null || !containsPath(realpathSync(resolved.path), toolsReal);
@@ -267,13 +251,15 @@ export const verifierToolsDigest = (tree: VerifierTree): string =>
   toolsDigestOf(tree.tools, pinnedEngines(tree));
 
 export function applicableTruthChecks(brief: Brief, task: { family: string }): BriefTruthCheck[] {
-  if (brief.correctnessContract !== CHECK_PROGRAM_CONTRACT) {
+  if (brief.correctnessContract !== CHECK_PROGRAM_CONTRACT)
     throw new Error("unsupported-correctness-contract");
-  }
   return brief.truthChecks.filter(
     (check) => check.execution.families === "all" || check.execution.families.includes(task.family),
   );
 }
+
+const matchesFilePaths = (paths: readonly string[], path: string): boolean =>
+  paths.some((p) => p === "$" || p === path);
 
 function projectJsonPaths(value: JsonValue, rawPaths: readonly string[]): JsonValue {
   const walk = (node: JsonValue, paths: readonly string[][]): JsonValue => {
@@ -323,14 +309,13 @@ export function checkEvaluationRequest(
   ) {
     throw new Error(`check-hidden-operand-missing: ${check.id}`);
   }
+  const { filePaths } = execution;
   return {
     ...keyIfDefined(
       "files",
-      execution.filePaths === undefined
+      filePaths === undefined
         ? undefined
-        : (request.files ?? []).filter(
-            (file) => execution.filePaths?.some((path) => path === "$" || path === file.path) === true,
-          ),
+        : (request.files ?? []).filter((f) => matchesFilePaths(filePaths, f.path)),
     ),
     artifact: projectJsonPaths(request.artifact, execution.artifactPaths),
     publicTask: {
@@ -355,20 +340,19 @@ export function checkProgramFiles(checks: string): string[] {
   return walk("").toSorted(compareCodeUnits);
 }
 
-export function checkProgramVersion(checks: string): Record<string, string> {
-  return Object.fromEntries(
-    checkProgramFiles(checks).map((file) => [file, sha256OfFile(join(checks, file))]),
-  );
-}
+export const checkProgramVersion = (checks: string): Record<string, string> =>
+  Object.fromEntries(checkProgramFiles(checks).map((file) => [file, sha256OfFile(join(checks, file))]));
 
 function parseBrief(raw: string): Brief {
   const brief = parseJsonAs<Brief>(raw);
-  if (brief.submittedDir !== undefined && !SUBMITTED_DIRS.has(brief.submittedDir)) {
+  if (
+    brief.submittedDir !== undefined &&
+    brief.submittedDir !== "submitted" &&
+    brief.submittedDir !== "deliverables"
+  )
     throw new Error(`unsupported submittedDir: ${capturedJsonStringify(brief.submittedDir)}`);
-  }
-  if (brief.truthChecks.some((check) => check.id === OBJECTIVE.id)) {
+  if (brief.truthChecks.some((check) => check.id === OBJECTIVE.id))
     throw new Error(`a check is named ${OBJECTIVE.id}, which names the objective`);
-  }
   const [fault] = rubricFaults(
     brief.objective,
     brief.truthChecks.map(({ id }) => id),
@@ -392,8 +376,8 @@ export function engineReadRoots(
     ...new Set(
       paths.flatMap((path) => {
         const real = realpathSync(path);
-        const insideTools = canonicalTools !== null && containsPath(real, canonicalTools);
-        if (!containsPath(real, home) || insideTools) return [];
+        if (!containsPath(real, home) || (canonicalTools !== null && containsPath(real, canonicalTools)))
+          return [];
         return [
           [dirname(dirname(real)), dirname(real)].find((dir) => dir !== home && containsPath(dir, home)) ??
             real,
@@ -421,19 +405,20 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
   const brief = parseBrief(briefEntry[1].toString("utf8"));
   const checksDigest = hashJsonValue(Object.fromEntries(program.map(([f, bytes]) => [f, sha256(bytes)])));
   const scored = codeObjective(brief.objective);
-  const [firstTool, ...moreTools] = brief.objectiveTools ?? [];
+  const objectiveTools = brief.objectiveTools ?? [];
   const objective: BriefTruthCheck | null =
     scored === undefined
       ? null
-      : firstTool === undefined
+      : objectiveTools.length === 0
         ? OBJECTIVE
-        : { ...OBJECTIVE, execution: { ...OBJECTIVE.execution, requiredToolIds: [firstTool, ...moreTools] } };
+        : { ...OBJECTIVE, execution: { ...OBJECTIVE.execution, requiredToolIds: objectiveTools } };
   const engines = pinnedEngines(tree, brief);
   const toolsDigest = toolsDigestOf(tree.tools, engines);
   if (verifierToolsDigest(tree) !== toolsDigest)
     throw new Error("verifier tools changed while opening verifier");
   const sandbox: VerifySandbox = {
     tree,
+    brief,
     program,
     toolMap: Object.fromEntries(engines.map(({ name, path }) => [name, path])),
     toolsDigest,
@@ -479,18 +464,21 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
         if (result.detail !== undefined) details[id] = result.detail;
       }
     }
-    if (blocking.length > 0)
+    if (blocking.length > 0) {
       return {
         kind: "fail",
         blocking,
         ...keyIfDefined("details", Object.keys(details).length > 0 ? details : undefined),
       };
-    if (ran.measured === null) return { kind: "pass" };
+    }
+    const { measured } = ran;
+    if (measured === null) return { kind: "pass" };
     return (
-      stopVerdict(OBJECTIVE.id, ran.measured) ?? {
+      stopVerdict(OBJECTIVE.id, measured) ?? {
         kind: "pass",
-        ...keyIfDefined("objective", "value" in ran.measured ? ran.measured.value : undefined),
-        ...keyIfDefined("scores", "value" in ran.measured ? ran.measured.scores : undefined),
+        ...("value" in measured
+          ? { objective: measured.value, ...keyIfDefined("scores", measured.scores) }
+          : {}),
       }
     );
   };
@@ -504,11 +492,14 @@ export async function decided(
   files?: readonly AnswerFile[],
 ) {
   const verdict = await verify(task, answer, undefined, files);
-  if (verdict.kind === "non-result") {
+  if (verdict.kind === "non-result")
     throw new Error(`the verifier could not decide ${task.taskId}: ${verdict.reason}`);
-  }
   return verdict;
 }
+
+const isWholePath = (paths: readonly string[]): boolean => paths.length === 1 && paths[0] === "$";
+const jsonBuf = (data: JsonValue | PublicTask<JsonValue>): Buffer =>
+  Buffer.from(`${capturedJsonStringify(data)}\n`, "utf8");
 
 function stageTree(
   root: string,
@@ -519,38 +510,33 @@ function stageTree(
     const target = resolve(root, rel);
     if (!containsPath(target, root)) continue;
     mkdirSync(dirname(target), { recursive: true });
-    if (!isString(data)) {
-      writeFileSync(target, data);
-      staged.set(rel, target);
-    } else {
+    if (isString(data)) {
       try {
         linkSync(data, target);
       } catch {
         copyFileSync(data, target);
       }
+    } else {
+      writeFileSync(target, data);
+      staged.set(rel, target);
     }
   }
   return staged;
 }
 
-function workspaceFileEntries(publicInput: JsonValue): (readonly [string, Buffer])[] {
-  const raw = asRecord(publicInput)?.files;
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((entry): (readonly [string, Buffer])[] => {
-    const row = asRecord(entry);
-    const bytes = row !== null && isString(row.path) ? fileRowBytes(row) : null;
-    return row !== null && isString(row.path) && bytes !== null ? [[row.path, bytes]] : [];
-  });
-}
-
 function stageSharedFiles(evalRoot: string, req: EvaluationRequest, submittedDir: SubmittedDir) {
+  const dir = join(evalRoot, "shared");
+  const { taskId, family, publicInput } = req.publicTask;
   return {
-    workspace: stageTree(
-      join(evalRoot, "shared", "workspace"),
-      workspaceFileEntries(req.publicTask.publicInput),
-    ),
+    dir,
+    json: stageTree(dir, [
+      ["input.json", jsonBuf({ taskId, family, publicInput })],
+      ["answer.json", jsonBuf(req.artifact ?? null)],
+      ["hidden.json", jsonBuf(req.hidden ?? null)],
+    ]),
+    workspace: stageTree(join(dir, "workspace"), publicInputFiles(publicInput)),
     submitted: stageTree(
-      join(evalRoot, "shared", submittedDir),
+      join(dir, submittedDir),
       (req.files ?? []).map((f): readonly [string, Buffer] => [f.path, Buffer.from(f.base64, "base64")]),
     ),
     submittedDir,
@@ -563,36 +549,56 @@ function inputOf(
   dir: string,
   shared: ReturnType<typeof stageSharedFiles>,
 ): CheckInput {
-  const projected = checkEvaluationRequest(check, request);
-  mkdirSync(dir, { recursive: true });
-  for (const [name, data] of [
-    ["input.json", projected.publicTask],
-    ["answer.json", projected.artifact ?? null],
-    ["hidden.json", projected.hidden ?? null],
-  ] as const) {
-    writeFileSync(join(dir, name), `${capturedJsonStringify(data, null, 2)}\n`);
-  }
-  const linkSet = (sub: string, rels: readonly string[], sources: ReadonlyMap<string, string>) => {
-    if (sources.size > 0)
-      stageTree(
-        join(dir, sub),
-        rels.flatMap((rel): (readonly [string, string])[] => {
-          const src = sources.get(rel);
-          return src === undefined ? [] : [[rel, src]];
-        }),
-      );
+  const { execution } = check;
+  const flags = [
+    isWholePath(execution.publicInputPaths),
+    isWholePath(execution.artifactPaths),
+    execution.hidden === "whole",
+  ] as const;
+  const projected = flags.every(Boolean) ? null : checkEvaluationRequest(check, request);
+  const link = (sub: string, rels: Iterable<string>, sources: ReadonlyMap<string, string>) =>
+    [...rels].flatMap((r): (readonly [string, string])[] => {
+      const src = sources.get(r);
+      return src === undefined ? [] : [[`${sub}/${r}`, src]];
+    });
+  const ws = flags[0]
+    ? shared.workspace.keys()
+    : publicInputFiles(projected?.publicTask.publicInput ?? null).map(([r]) => r);
+  const { filePaths } = execution;
+  const files =
+    filePaths === undefined
+      ? null
+      : (request.files ?? []).flatMap((f, i) =>
+          matchesFilePaths(filePaths, f.path) ? [[i, f.path] as const] : [],
+        );
+  const jsonEntry = (
+    name: string,
+    whole: boolean,
+    val: JsonValue | PublicTask<JsonValue>,
+  ): readonly [string, Buffer | string] => [
+    name,
+    (whole ? shared.json.get(name) : undefined) ?? jsonBuf(val),
+  ];
+  stageTree(dir, [
+    jsonEntry("input.json", flags[0], projected?.publicTask ?? null),
+    jsonEntry("answer.json", flags[1], projected?.artifact ?? null),
+    jsonEntry("hidden.json", flags[2], projected?.hidden ?? null),
+    ...link("workspace", ws, shared.workspace),
+    ...(files === null
+      ? []
+      : link(
+          shared.submittedDir,
+          files.map(([, p]) => p),
+          shared.submitted,
+        )),
+  ]);
+  return {
+    checkId: check.id,
+    dir,
+    tools: requiredToolsOf(execution),
+    fileIndices: files === null ? null : files.map(([i]) => i),
+    shared: flags,
   };
-  linkSet(
-    "workspace",
-    workspaceFileEntries(projected.publicTask.publicInput).map(([r]) => r),
-    shared.workspace,
-  );
-  linkSet(
-    shared.submittedDir,
-    (projected.files ?? []).map(({ path }) => path),
-    shared.submitted,
-  );
-  return { checkId: check.id, request: { ...projected, dir }, tools: requiredToolsOf(check.execution) };
 }
 
 function heldCheck(runningDir: string): string | null {
@@ -603,9 +609,8 @@ function heldCheck(runningDir: string): string | null {
     try {
       const [rawSeq, checkId = ""] = readFileSync(join(runningDir, name), "utf8").split("\n");
       const seq = Number(rawSeq);
-      if (Number.isFinite(seq) && checkId !== "" && (held === null || seq < held.seq)) {
+      if (Number.isFinite(seq) && checkId !== "" && (held === null || seq < held.seq))
         held = { seq, checkId };
-      }
     } catch {
       // Marker removed between readdir and read.
     }
@@ -615,7 +620,8 @@ function heldCheck(runningDir: string): string | null {
 
 function toolsIntact(sandbox: VerifySandbox): string | null {
   try {
-    return verifierToolsDigest(sandbox.tree) === sandbox.toolsDigest
+    return toolsDigestOf(sandbox.tree.tools, pinnedEngines(sandbox.tree, sandbox.brief)) ===
+      sandbox.toolsDigest
       ? null
       : "verifier tools changed after opening";
   } catch (error) {
@@ -640,14 +646,8 @@ async function runCell(
   if ("unsupported" in base) return { nonResult: `this host cannot sandbox a check: ${base.unsupported}` };
   const preDrift = toolsIntact(sandbox);
   if (preDrift !== null) return { nonResult: preDrift };
-  const root = hostScratch("cell-");
-  const dirs = {
-    root,
-    home: join(root, "home"),
-    temp: join(root, "tmp"),
-    staged: join(root, "staged"),
-    host: hostFolder(root),
-  };
+  const dirs = solveDirsAt(hostScratch("cell-"));
+  const { root } = dirs;
   const cellMs =
     (Math.ceil(checks.length / CHECKS_AT_ONCE) + Math.ceil((rubricItems?.length ?? 1) / CHECKS_AT_ONCE) + 1) *
     sandbox.checkMs;
@@ -664,29 +664,37 @@ async function runCell(
     stageTree(copy, sandbox.program);
     const shared = stageSharedFiles(evalRoot, request, sandbox.submittedDir);
     const sentinel = `ANA_CELL_${crypto.randomUUID()}_${crypto.randomUUID()}`;
+    const isPython = sandbox.program.some(([f]) => f === EVALUATOR_PY_FILE);
     const input: CellInput = {
-      program: join(
-        copy,
-        sandbox.program.some(([f]) => f === EVALUATOR_PY_FILE) ? EVALUATOR_PY_FILE : EVALUATOR_FILE,
-      ),
+      program: join(copy, isPython ? EVALUATOR_PY_FILE : EVALUATOR_FILE),
       sentinel,
       tools: sandbox.toolMap,
       toolCeilingMs: sandbox.checkMs,
       checkMs: sandbox.checkMs,
       width: CHECKS_AT_ONCE,
+      sharedDir: shared.dir,
+      files: request.files ?? null,
       checks: checks.map((check, i) => inputOf(check, request, join(evalRoot, `c-${String(i)}`), shared)),
       objective: objective === null ? null : inputOf(objective, request, join(evalRoot, "objective"), shared),
       ...keyIfDefined("objectiveScale", objectiveScale),
-      ...keyIfDefined("rubricItems", rubricItems),
+      rubricItems: rubricItems ?? null,
       running: runningDir,
     };
-    const policy = commandIsolationPolicy(base, { ...dirs, toolTree: sandbox.tree.tools });
+    const policy = commandIsolationPolicy(base, {
+      ...dirs,
+      toolTree: sandbox.tree.tools,
+      toolBuild: null,
+      toolBuildWrite: null,
+    });
+    const runner = isPython
+      ? [Bun.which("python3", { PATH: policy.environment.PATH }) ?? "python3", "-B", CHECK_CHILD_PY]
+      : [capturedExecPath, CHECK_CHILD];
     const process = capturedSpawn({
-      cmd: isolatedArgv(policy, join(dirs.host, "check.sb"), [capturedExecPath, CHECK_CHILD]),
+      cmd: isolatedArgv(policy, join(dirs.host, "check.sb"), runner),
       cwd: dirs.home,
       env: policy.environment,
       detached: true,
-      stdin: new TextEncoder().encode(capturedJsonStringify(input)),
+      stdin: Buffer.from(capturedJsonStringify(input)),
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -694,7 +702,7 @@ async function runCell(
     type CellStop = { readonly nonResult: string } | { readonly held: string; readonly reason: string };
     const stopped = Promise.withResolvers<CellStop>();
     const halt = (outcome: CellStop) => {
-      killProcessGroupId(process.pid, "SIGKILL");
+      killProcessGroupId(process.pid, isPython ? "SIGTERM" : "SIGKILL");
       stopped.resolve(outcome);
     };
     timer = setTimeout(() => {
@@ -718,11 +726,15 @@ async function runCell(
     if ("nonResult" in outcome || "held" in outcome) return outcome;
     const postDrift = toolsIntact(sandbox);
     if (postDrift !== null) return { nonResult: postDrift };
-    return (
-      readCellOutput(outcome.stdout, sentinel, checks.length, objectiveScale, rubricItems) ?? {
-        nonResult: `the cell exited ${String(outcome.exitCode)} without a result: ${outcome.stderr.slice(-2000).trim()}`,
-      }
-    );
+    const parsed = readCellOutput(outcome.stdout, sentinel, {
+      count: checks.length,
+      objectiveScale,
+      rubricItems,
+    });
+    if (parsed !== null) return parsed;
+    const held = isPython ? heldCheck(input.running) : null;
+    const tail = `exited ${String(outcome.exitCode)} without a result: ${outcome.stderr.slice(held !== null ? -500 : -2000).trim()}`;
+    return held !== null ? { held, reason: `the check ${tail}` } : { nonResult: `the cell ${tail}` };
   } catch (error) {
     return { nonResult: `the verifier could not run the checks: ${errorMessage(error)}` };
   } finally {
@@ -735,9 +747,11 @@ async function runCell(
 
 const undecided = (value: unknown) => {
   const written = asRecord(value);
-  if (isString(written?.nonResult)) return { nonResult: written.nonResult };
-  if (isString(written?.faulty)) return { faulty: written.faulty };
-  return null;
+  return isString(written?.nonResult)
+    ? { nonResult: written.nonResult }
+    : isString(written?.faulty)
+      ? { faulty: written.faulty }
+      : null;
 };
 
 function readMeasured(
@@ -752,38 +766,37 @@ function readMeasured(
       scoreRec === null ||
       Object.keys(scoreRec).length !== rubricItems.length ||
       !rubricItems.every((i) => i.kind !== "judge")
-    ) {
+    )
       return undecided(raw);
-    }
     const maxW = Math.max(...rubricItems.map(({ weight }) => weight));
     if (!Number.isFinite(maxW) || maxW <= 0) return undecided(raw);
     const scores: Record<string, number> = {};
     let [weighted, totalW] = [0, 0];
-    for (const item of rubricItems) {
-      const val = Object.hasOwn(scoreRec, item.id) ? scoreRec[item.id] : undefined;
+    for (const { id, weight } of rubricItems) {
+      const val = Object.hasOwn(scoreRec, id) ? scoreRec[id] : undefined;
       const norm = isNumber(val) ? unitScore(val) : null;
       if (norm === null) return undecided(raw);
-      scores[item.id] = norm;
-      const w = item.weight / maxW;
-      weighted += w * norm;
-      totalW += w;
+      scores[id] = norm;
+      weighted += (weight / maxW) * norm;
+      totalW += weight / maxW;
     }
     const mean = totalW > 0 ? unitScore(weighted / totalW) : null;
     return mean === null ? undecided(raw) : { value: mean, scores };
   }
   const value = rec?.value;
   if (!isNumber(value) || !Number.isFinite(value)) return undecided(raw);
-  if (objectiveScale !== "unit") return { value: value === 0 ? 0 : value };
-  const norm = unitScore(value);
+  const norm = objectiveScale === "unit" ? unitScore(value) : value === 0 ? 0 : value;
   return norm === null ? undecided(raw) : { value: norm };
 }
 
 function readCellOutput(
   stdout: string,
   sentinel: string,
-  count: number,
-  objectiveScale?: "unit",
-  rubricItems?: readonly RubricItem[],
+  expect: {
+    readonly count: number;
+    readonly objectiveScale: "unit" | undefined;
+    readonly rubricItems: readonly RubricItem[] | undefined;
+  },
 ): CellResult | null {
   const marker = `\n${sentinel}\n`;
   const at = stdout.lastIndexOf(marker);
@@ -804,9 +817,9 @@ function readCellOutput(
       : undecided(each);
     return item === null ? [] : [item];
   });
-  const measured = readMeasured(written?.measured, objectiveScale, rubricItems);
-  return listed.length !== count ||
-    results.length !== count ||
+  const measured = readMeasured(written?.measured, expect.objectiveScale, expect.rubricItems);
+  return listed.length !== expect.count ||
+    results.length !== expect.count ||
     (written?.measured !== null && measured === null)
     ? null
     : { results, measured };

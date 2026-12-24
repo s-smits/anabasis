@@ -1,6 +1,6 @@
 import type { DecidingFactor, Tally } from "../../../../src/kernel/compare.ts";
-import { short } from "../../../../src/campaign/move.ts";
 import type {
+  CampaignRow,
   Carried,
   ComparisonBar,
   Outcome,
@@ -9,7 +9,19 @@ import type {
   RoleSpend,
   SpendPoint,
 } from "../models.ts";
-import { OUTCOMES } from "./outcome.ts";
+
+export const OUTCOMES: readonly {
+  readonly outcome: Outcome;
+  readonly label: string;
+  readonly color: string;
+}[] = [
+  { outcome: "won", label: "Won", color: "var(--ana-out-won)" },
+  { outcome: "lost", label: "Lost", color: "var(--ana-out-lost)" },
+  { outcome: "tiedEvery", label: "Tied, reference always valid", color: "var(--ana-out-tied-every)" },
+  { outcome: "tiedSome", label: "Tied, reference sometimes valid", color: "var(--ana-out-tied-some)" },
+  { outcome: "tiedNone", label: "Tied, reference never valid", color: "var(--ana-out-tied-none)" },
+  { outcome: "aside", label: "Needs human review", color: "var(--ana-out-aside)" },
+];
 
 const STARTER_LETTER = "A";
 export const STARTER_NAME = "Starter Pack";
@@ -93,20 +105,17 @@ export function outcomeLabel(reading: string | null): string {
 }
 
 const SESSION_PREFIX = /^(?<prefix>[a-z]+)-(?<num>\d+)$/u;
+const MOVE_PREFIX: Readonly<Record<"examiner" | "builder" | "comparison", Readonly<Record<string, string>>>> =
+  {
+    comparison: { g: "Compare", r: "Repeat", c: "Control" },
+    builder: { b: "Build" },
+    examiner: { d: "Draft", x: "Exam" },
+  };
 
 export function moveTitle(id: string, step: "examiner" | "builder" | "comparison"): string {
   const match = SESSION_PREFIX.exec(id);
-  if (match?.[1] === undefined || match[2] === undefined) return id;
-  const [, prefix, num] = match;
-  if (step === "comparison") {
-    if (prefix === "g") return `Compare ${num}`;
-    if (prefix === "r") return `Repeat ${num}`;
-    if (prefix === "c") return `Control ${num}`;
-    return id;
-  }
-  if (step === "builder") return prefix === "b" ? `Build ${num}` : id;
-  if (prefix === "d") return `Draft ${num}`;
-  return prefix === "x" ? `Exam ${num}` : id;
+  const word = match?.[1] === undefined ? undefined : MOVE_PREFIX[step][match[1]];
+  return word === undefined || match?.[2] === undefined ? id : `${word} ${match[2]}`;
 }
 
 export function carriedText(counts: Carried): string {
@@ -118,7 +127,7 @@ export function digestText(digest: string | null, names: Readonly<Record<string,
   if (digest === null) return STARTER_NAME;
   const letter = names[digest];
   if (letter === STARTER_LETTER) return STARTER_NAME;
-  return letter === undefined ? short(digest) : `${letter} (${short(digest)})`;
+  return letter === undefined ? digest.slice(0, 8) : `${letter} (${digest.slice(0, 8)})`;
 }
 
 export interface SignalRow {
@@ -319,4 +328,68 @@ export function promotionSpendMarks(
     }
   }
   return [...byMove].map(([move, { labels, toStarter }]) => ({ move, label: labels.join(", "), toStarter }));
+}
+
+export function matchesTerms(text: string, query: string): boolean {
+  const content = text.toLowerCase();
+  return query
+    .toLowerCase()
+    .trim()
+    .split(/\s+/u)
+    .every((term) => content.includes(term));
+}
+
+const UNRECORDED = "not recorded";
+
+export function time(value: string | null): string {
+  if (value === null) return UNRECORDED;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : new Intl.DateTimeFormat(undefined, {
+        month: "short",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      }).format(date);
+}
+
+export const money = (value: number | null): string => (value === null ? UNRECORDED : `$${value.toFixed(2)}`);
+
+export function bytes(value: number): string {
+  if (value < 1000) return `${value} B`;
+  if (value < 1_000_000) return `${(value / 1000).toFixed(1)} kB`;
+  return `${(value / 1_000_000).toFixed(1)} MB`;
+}
+
+export function seconds(value: number | null): string {
+  if (value === null) return UNRECORDED;
+  if (value < 60) return `${String(Math.round(value))} s`;
+  const minutes = Math.round(value / 60);
+  if (minutes < 60) return `${String(minutes)} min`;
+  const rest = minutes % 60;
+  return rest === 0
+    ? `${String(Math.floor(minutes / 60))} h`
+    : `${String(Math.floor(minutes / 60))} h ${String(rest)} min`;
+}
+
+export const duration = (startedAt: string, endedAt: string | null): string =>
+  endedAt === null ? "no end" : seconds((Date.parse(endedAt) - Date.parse(startedAt)) / 1000);
+
+export function percent(value: number | null): string {
+  if (value === null) return UNRECORDED;
+  const shown = value * 100;
+  return `${shown < 10 ? shown.toFixed(1) : String(Math.round(shown))}%`;
+}
+
+function ago(value: string | null, now: number): string {
+  if (value === null) return UNRECORDED;
+  const at = Date.parse(value);
+  return Number.isNaN(at) ? value : `${seconds(Math.max(0, now - at) / 1000)} ago`;
+}
+
+export function standing(row: Pick<CampaignRow, "status" | "ending" | "lastEventAt">, now: number): string {
+  if (row.ending !== null) return `ended: ${row.ending.ending}`;
+  return row.status === "running" ? "running" : `open, wrote ${ago(row.lastEventAt, now)}`;
 }

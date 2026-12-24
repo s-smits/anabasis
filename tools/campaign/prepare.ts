@@ -1,20 +1,25 @@
-import { comparisonsOf } from "#src/campaign/state.ts";
-import { draftOf } from "#src/examiner/draft.ts";
+import { comparisonsOf } from "#src/campaign/admission.ts";
+import { draftOf } from "#src/campaign/opening.ts";
 import { feasibleOf } from "#src/examiner/write.ts";
 import { textFiles } from "#src/kernel/answer-files.ts";
 import { publicContractHash } from "#src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
-import { proposalsOf } from "#src/kernel/history.ts";
+import { proposalsOf, ranUnder, solvesIn } from "#src/kernel/solves.ts";
 import { freshIncumbent, poolOf, releaseOrder } from "#src/kernel/reports.ts";
-import { SIZE, sizeLines } from "#src/kernel/size.ts";
-import { ranUnder, solvesIn } from "#src/kernel/solves.ts";
+import { SIZE, sizeLines } from "#src/kernel/compare.ts";
 import { admissionsOf, packageGate, taskSets, taskStates, taskVersion } from "#src/kernel/task.ts";
-import { runLockedCampaign } from "./lock.ts";
 import { basename, dirname } from "#src/meta/path.ts";
 import { isString } from "#src/meta/json-shape.ts";
-import { pooled } from "#src/meta/pool.ts";
+import { pooled } from "#src/meta/subprocess.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { openCampaign, PACK_OPTIONS, packNamed, recordedSetting, targetNamed } from "./campaign.ts";
+import {
+  openCampaign,
+  PACK_OPTIONS,
+  packNamed,
+  recordedSetting,
+  runLockedCampaign,
+  targetNamed,
+} from "./campaign.ts";
 import { exampleId } from "./exam.ts";
 import { type Campaign, COMPARISON_OPTIONS } from "./round.ts";
 

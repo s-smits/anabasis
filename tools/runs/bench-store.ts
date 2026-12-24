@@ -1,12 +1,12 @@
-import { usesExternalWebSearch } from "#src/agent/backends/models.ts";
+import { usesExternalWebSearch } from "#src/agent/backends/antigravity-auth.ts";
 import { retainedPromotedDigests } from "#src/campaign/climb.ts";
-import { openingOf } from "#src/campaign/opening.ts";
-import { pendingAfterReport } from "#src/campaign/signal.ts";
-import { BARE_HARNESS_DIGEST } from "#src/harness/open.ts";
+import { openingOf, pendingAfterReport } from "#src/campaign/opening.ts";
+import { BARE_HARNESS_DIGEST } from "#src/harness/files.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
+import { existsSync, isContainedRealDir, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import {
+  asArray,
   asNumber,
   asRecord,
   asString,
@@ -14,11 +14,11 @@ import {
   isNumber,
   isString,
   type JsonObject,
+  textOf,
 } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
-import { isContainedRealDir } from "#src/meta/path-containment.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
-import { compareCodeUnits, hashJsonValue } from "#src/meta/stable-json.ts";
+import { compareCodeUnits, hashJsonValue } from "#src/meta/digest.ts";
 import {
   BASELINE_PREFIXES,
   type BlindRegistry,
@@ -152,19 +152,27 @@ const finiteNonNegative = (value: unknown): number | null =>
   isNumber(value) && Number.isFinite(value) && value >= 0 ? value : null;
 
 export function conditionOf(raw: JsonObject): string {
-  const runtime = isString(raw.runtime) ? raw.runtime : "claude-code";
-  const [solver, effort] = [isString(raw.solver) ? raw.solver : "", isString(raw.effort) ? raw.effort : ""];
+  const [runtime, solver, effort] = [
+    textOf(raw.runtime, "claude-code"),
+    textOf(raw.solver),
+    textOf(raw.effort),
+  ];
   const isDefaultPi =
     runtime === "pi-durable" &&
     (solver === "" || solver === DEFAULT_BENCH_SOLVER.model) &&
     (effort === "" || effort === DEFAULT_BENCH_SOLVER.effort);
   const tag = isDefaultPi ? "" : `${solver}${effort === "" ? "" : `@${effort}`}`;
   const base = `${tag === "" ? runtime : `${runtime} (${tag})`}${raw.externalWebSearch === true ? "+web" : ""}`;
-  const jm = isString(raw.judgeModel) && raw.judgeModel !== DEFAULT_JUDGE_MODEL ? raw.judgeModel : "";
-  const je = isString(raw.judgeEffort) && raw.judgeEffort !== DEFAULT_JUDGE_EFFORT ? raw.judgeEffort : "";
-  const judgeSuffix =
-    jm !== "" ? `, judged by ${jm}${je === "" ? "" : `@${je}`}` : je === "" ? "" : `, judged at ${je}`;
-  return `${base}${judgeSuffix}`;
+  const [jm, je] = [textOf(raw.judgeModel), textOf(raw.judgeEffort)];
+  const judgeM = jm !== DEFAULT_JUDGE_MODEL ? jm : "";
+  const judgeE = je !== DEFAULT_JUDGE_EFFORT ? je : "";
+  const suffix =
+    judgeM !== ""
+      ? `, judged by ${judgeM}${judgeE === "" ? "" : `@${judgeE}`}`
+      : judgeE === ""
+        ? ""
+        : `, judged at ${judgeE}`;
+  return `${base}${suffix}`;
 }
 
 export function expectedBenchCondition(events: readonly LogEvent[]): string {
@@ -195,14 +203,7 @@ export function benchEligibilityOf(events: readonly LogEvent[], minPromo: number
 
 export function solverTierOf(record: { readonly arm: string; readonly buildOf: string | null }): SolverTier {
   const origin = record.buildOf?.trim() ?? "";
-  if (
-    origin === "base" ||
-    record.arm === "base" ||
-    record.arm.startsWith("base-") ||
-    record.arm.startsWith("bare-")
-  ) {
-    return "bareSolver";
-  }
+  if (origin === "base" || record.arm === "base" || /^(?:base|bare)-/u.test(record.arm)) return "bareSolver";
   return origin === "starter" || record.arm.startsWith("starter-") ? "baseStarter" : "builtSolver";
 }
 
@@ -290,7 +291,7 @@ function campaignNameOf(rawOf: string | null): string | null {
   if (trimmed.startsWith("sweep ")) return null;
   const rawLeaf = basename(trimmed);
   const leaf = rawLeaf === "log.jsonl" ? basename(dirname(trimmed)) : rawLeaf;
-  return leaf === "" || leaf === "." || leaf === "starter" || leaf === "base" ? null : leaf;
+  return ["", ".", "starter", "base"].includes(leaf) ? null : leaf;
 }
 
 function lockFaultsFor(
@@ -318,7 +319,7 @@ function parseBenchRecord(
 ): BenchRecord | null {
   const raw = readJsonRecordContained(store, join(store, "judged", armDir, fileName));
   if (raw === null || !isString(raw.task) || !isNumber(raw.points) || !isNumber(raw.total)) return null;
-  const [arm, label] = [isString(raw.arm) ? raw.arm : armDir, isString(raw.label) ? raw.label : ""];
+  const [arm, label] = [textOf(raw.arm, armDir), textOf(raw.label)];
   const buildObj = asRecord(raw.build);
   const buildOf = asString(buildObj?.of);
   const criteria: CriteriaCount =
@@ -327,7 +328,7 @@ function parseBenchRecord(
       : criteriaOfDetails(join(store, "dataset"), raw.task, label);
   const [parsedSolveUsd, parsedJudgeUsd] = [finiteNonNegative(raw.solveUsd), finiteNonNegative(raw.judgeUsd)];
   const spendKnown = parsedSolveUsd !== null && parsedJudgeUsd !== null;
-  const [runtime, harness] = [conditionOf(raw), asString(raw.harness) ?? ""];
+  const [runtime, harness] = [conditionOf(raw), textOf(raw.harness)];
   const [rubricHash, judgeHash] = [asString(raw.rubricHash), asString(raw.judgeHash)];
   const recordValid =
     fileName === taskFile(raw.task) &&
@@ -337,8 +338,7 @@ function parseBenchRecord(
     raw.total > 0 &&
     raw.points >= 0 &&
     raw.points <= raw.total &&
-    (raw.build === null ||
-      raw.build === undefined ||
+    (raw.build == null ||
       (buildObj !== null && isString(buildObj.of) && finiteNonNegative(buildObj.usd) !== null));
   const strictFaults = [
     ...(label === `${arm}__${raw.task.replace("/", "__")}` ? [] : ["invalid label"]),
@@ -360,9 +360,9 @@ function parseBenchRecord(
     solveUsd: parsedSolveUsd ?? 0,
     judgeUsd: parsedJudgeUsd ?? 0,
     spendKnown,
-    cutCount: Array.isArray(raw.cut) ? raw.cut.length : 0,
+    cutCount: asArray(raw.cut).length,
     cutUnknown: raw.cut === null,
-    peekedCount: Array.isArray(raw.peeked) ? raw.peeked.length : 0,
+    peekedCount: asArray(raw.peeked).length,
     delivered: raw.delivered !== false,
     terminalOutcome: asString(raw.terminalOutcome),
     rubricHash,
@@ -495,23 +495,18 @@ export function armFaults(
   if (snap.fileCounts.get(arm) !== own.length) faults.push(`${role} corrupt judged file(s)`);
   if (canonicalTotals !== undefined) {
     const held = [...canonicalTotals.keys()].filter((t) => unique.has(t)).length;
-    if (held < canonicalTotals.size) {
+    if (held < canonicalTotals.size)
       faults.push(`${role} incomplete ${String(held)}/${String(canonicalTotals.size)}`);
-    }
     if (unique.size > held) faults.push(`${role} +${String(unique.size - held)} extra task(s)`);
-    if (own.some((r) => canonicalTotals.has(r.task) && r.total !== canonicalTotals.get(r.task))) {
+    if (own.some((r) => canonicalTotals.has(r.task) && r.total !== canonicalTotals.get(r.task)))
       faults.push(`${role} non-canonical task maxima`);
-    }
   }
   if (own.some((r) => !r.recordValid)) faults.push(`${role} invalid score/file/build`);
-  if (strict) {
-    for (const msg of new Set(own.flatMap((r) => r.strictFaults))) faults.push(`${role} ${msg}`);
-  }
+  if (strict) for (const msg of new Set(own.flatMap((r) => r.strictFaults))) faults.push(`${role} ${msg}`);
   if (own.some((r) => !isScoredBenchOutcome(r))) faults.push(`${role} undelivered`);
   if (own.some((r) => r.peekedCount > 0)) faults.push(`${role} PEEKED`);
-  if (own.some((r) => r.provenanceFaults.length > 0)) {
+  if (own.some((r) => r.provenanceFaults.length > 0))
     faults.push(`${role} provenance (${[...new Set(own.flatMap((r) => r.provenanceFaults))].join(", ")})`);
-  }
   const [first] = own;
   if (first !== undefined) {
     if (new Set(own.map((r) => r.harness)).size !== 1) faults.push(`${role} mixed harness digests`);
@@ -519,17 +514,15 @@ export function armFaults(
       if (
         (isNativeRuntime(first.runtime) || lockState.lock !== null) &&
         (!CANONICAL_HARNESS_DIGEST.test(first.harness) || first.harness === BARE_HARNESS_DIGEST)
-      ) {
+      )
         faults.push(`${role} invalid built harness digest`);
-      }
     } else if (
       strict &&
       own.some(
         (rec) => rec.tier !== first.tier || !baselineProvenanceOk(rec, lockState.lock !== null, leadHarness),
       )
-    ) {
+    )
       faults.push(`${role} invalid baseline provenance`);
-    }
     const fault = verifyLocalExport(
       store,
       arm,
@@ -562,23 +555,30 @@ export function pairInstrumentFaults(
   });
 }
 
-function pairHasFaults(
+export function pairFaults(
   store: string,
   pair: PairedBenchArm,
   snap: StoreSnapshot,
   opts: Pick<PairContract, "canonicalTotals">,
-): boolean {
+): string[] {
   const [ownBuilt, ownBase] = [snap.byArm.get(pair.arm) ?? [], snap.byArm.get(pair.baselineArm) ?? []];
-  return (
-    armFaults(store, pair.arm, ownBuilt, snap, { role: "built", ...opts }).length > 0 ||
-    armFaults(store, pair.baselineArm, ownBase, snap, {
+  return [
+    ...armFaults(store, pair.arm, ownBuilt, snap, { role: "built", ...opts }),
+    ...armFaults(store, pair.baselineArm, ownBase, snap, {
       role: "baseline",
       ...opts,
       leadHarness: pair.harness,
-    }).length > 0 ||
-    pairInstrumentFaults(pair.built, pair.baseline).length > 0
-  );
+    }),
+    ...pairInstrumentFaults(pair.built, pair.baseline),
+  ];
 }
+
+const pairHasFaults = (
+  store: string,
+  pair: PairedBenchArm,
+  snap: StoreSnapshot,
+  opts: Pick<PairContract, "canonicalTotals">,
+): boolean => pairFaults(store, pair, snap, opts).length > 0;
 
 export function contractFilterFor(
   benchName: string | undefined,
@@ -616,9 +616,8 @@ export function selectQualifiedPair(
       if (
         contract.expectedCampaign !== undefined &&
         p.built.some((r) => r.campaign !== null && r.campaign !== contract.expectedCampaign)
-      ) {
+      )
         return false;
-      }
       return !pairHasFaults(store, p, snap, contract);
     }).toSorted(
       (a, b) =>
@@ -645,13 +644,12 @@ export function completedBenchPairs(
   const snap = readJudgedStoreSnapshot(store);
   const opts = { canonicalTotals: benchName === "jobbench" ? JOBBENCH_CANONICAL_MAX : undefined };
   return pairedArmsOf(snap.records, (p) => {
-    if (p.runtime !== p.baselineRuntime) return false;
     if (
-      options.includeTabled !== true &&
-      scoredCovers(join(store, "scored", `${p.arm}.txt`), p.sharedTasks.length)
-    ) {
+      p.runtime !== p.baselineRuntime ||
+      (options.includeTabled !== true &&
+        scoredCovers(join(store, "scored", `${p.arm}.txt`), p.sharedTasks.length))
+    )
       return false;
-    }
     const [ownBuilt, ownBase] = [snap.byArm.get(p.arm) ?? [], snap.byArm.get(p.baselineArm) ?? []];
     return (
       ownBuilt.length === ownBase.length &&

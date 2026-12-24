@@ -1,13 +1,17 @@
 import type { CommandArgs } from "#skills/main/cli.ts";
-import { SCREEN_MIN_TASKS } from "#src/campaign/round.ts";
 import {
   isScreenLosing,
   isSignificant,
   JUDGE_STEP,
+  type JudgeWeights,
+  type ObjectiveRule,
   objectiveScoreDelta,
+  type Paired,
   pointsOf,
+  SCREEN_MIN_TASKS,
   signFlipP,
   signTestP,
+  type StepTest,
   TIE_BREAK_STEP,
   TIE_TOLERANCE,
   UNMEASURED,
@@ -15,15 +19,21 @@ import {
   wholePoints,
   wilcoxonP,
 } from "#src/kernel/compare.ts";
-import type { JudgeWeights, ObjectiveRule, Paired, StepTest } from "#src/kernel/compare.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { gitText } from "#src/meta/git.ts";
-import { asRecord, isBoolean, isFunction, isNumber, isObject, isString } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import {
+  asRecord,
+  isBoolean,
+  isFunction,
+  isNumber,
+  isObject,
+  isString,
+  keyIfDefined,
+} from "#src/meta/json-shape.ts";
 import { join, resolve } from "#src/meta/path.ts";
-import { median } from "#src/meta/tally.ts";
+import { median } from "#src/meta/text.ts";
 import { type Comparison, once, paired, recordOf, type Solve, swapped, type Task, timeOf } from "./record.ts";
 
 export const MEASURES = ["validity", "objective", "bill"] as const;
@@ -72,6 +82,15 @@ export interface Tree {
   releaseControls?: ((events: readonly LogEvent[]) => readonly ReleaseControl[]) | undefined;
 }
 
+function readTreeLog(log: typeof import("#src/kernel/log.ts"), file: string): LogEvent[] {
+  const compact: unknown = Reflect.get(log, "readCompact");
+  if (isFunction(compact)) {
+    // SAFETY: trees with `readCompact` return `LogEvent[]` when passed `(file, CALL_KINDS)`.
+    return Reflect.apply(compact, undefined, [file, log.CALL_KINDS ?? null]) as LogEvent[];
+  }
+  return log.CALL_KINDS === undefined ? log.read(file) : log.read(file, log.CALL_KINDS);
+}
+
 export async function loadTree(path: string): Promise<Tree> {
   // SAFETY: the tree under replay is a worktree of this repository; checks below verify every export.
   const kernel = async <M>(file: string): Promise<M> =>
@@ -114,7 +133,7 @@ export async function loadTree(path: string): Promise<Tree> {
     path,
     commit: `${gitText(path, "rev-parse", "--short", "HEAD")}${changed ? " with uncommitted changes under src" : ""}`,
     weights: { bill: num("bill", 0), validity: num("validity", 1), objective: num("objective", 1) },
-    read: (file) => (log.CALL_KINDS === undefined ? log.read(file) : log.read(file, log.CALL_KINDS)),
+    read: (file) => readTreeLog(log, file),
     lastReports: (events) => reports.lastReports(events),
     pairsReported: (events, report) => reports.pairsReported(events, report),
     pairsOf: (events, versions, sides, solves) => {
@@ -460,7 +479,7 @@ export function isScreenedOut(
   method: StepTest = "wilcoxon",
 ): boolean {
   const screen = mechanism.screen;
-  if (screen === undefined || screen === null || screen <= 0) return false;
+  if (screen == null || screen <= 0) return false;
   if (tasks.length <= screen || tasks.length < SCREEN_MIN_TASKS) return false;
   return isScreenLosing(scores.slice(0, screen), method);
 }

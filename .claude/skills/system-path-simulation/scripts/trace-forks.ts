@@ -1,18 +1,26 @@
-import type { CommandArgs } from "#skills/main/cli.ts";
-import { countsLine } from "#skills/main/print.ts";
-import { CLAUDE_SESSIONS_DIR, transcriptTurns } from "#src/agent/backends/claude-transcript.ts";
-import type { ParsedTranscript } from "#src/agent/backends/claude-transcript.ts";
+import { type CommandArgs, countsLine } from "#skills/main/cli.ts";
+import {
+  CLAUDE_SESSIONS_DIR,
+  type ParsedTranscript,
+  transcriptTurns,
+} from "#src/agent/backends/claude-transcript.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { eventsOf, LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
-import { callsOf, TRACE_ROLES, traceOf, tracesIn } from "#src/kernel/trace.ts";
-import type { Call, TraceRole, Turn } from "#src/kernel/trace.ts";
+import {
+  type Call,
+  callsOf,
+  TRACE_ROLES,
+  traceOf,
+  type TraceRole,
+  tracesIn,
+  type Turn,
+} from "#src/kernel/trace.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isString } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isString, textOf } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
-import { countBy } from "#src/meta/tally.ts";
-import { plural } from "#src/meta/text.ts";
+import { countBy, plural } from "#src/meta/text.ts";
 import { seedCampaign } from "#tools/runs/manage.ts";
 import { CAMPAIGNS, DRAFT, SEED_FILE } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
@@ -92,9 +100,10 @@ function cutAfterTurn(
   if (current === undefined) return events.length;
   if (trace.turns[atTurn] !== undefined) return trace.turns[atTurn].index;
   const lastCall = trace.calls.findLast(({ turn }) => turn === current.turn)?.index ?? current.index;
-  const fin = events.findIndex(
-    ({ kind, data }, i) => i > current.index && kind === `${seat}.finished` && data.session === session,
-  );
+  const fin =
+    eventsOf(events, `${seat}.finished`).find(
+      ({ index, event: { data } }) => index > current.index && data.session === session,
+    )?.index ?? -1;
   return fin !== -1 && fin > lastCall ? fin : lastCall + 1;
 }
 
@@ -108,14 +117,16 @@ export function resolveCutEvent(
     throw new Error(`--at-turn ${String(atTurn)}: expected a positive integer`);
   }
   const seat = FORK_SEATS.find((s) =>
-    events.some(({ kind, data }) => kind === `${s}.started` && data.session === session),
+    eventsOf(events, `${s}.started`).some(({ event: { data } }) => data.session === session),
   );
   if (seat === undefined) throw new Error(`session ${session} was not found in ${join(folder, LOG_FILE)}`);
-  const started = events.find(({ kind, data }) => kind === `${seat}.started` && data.session === session);
-  const root = asString(started?.data.conversation) ?? session;
+  const started = eventsOf(events, `${seat}.started`).find(
+    ({ event: { data } }) => data.session === session,
+  )?.event;
+  const root = textOf(started?.data.conversation, session);
   const trace = traceOf(events, seat, session);
   const logTurn = trace.turns[atTurn - 1]?.turn;
-  if (logTurn === null || logTurn === undefined) {
+  if (logTurn == null) {
     throw new Error(
       `--at-turn ${String(atTurn)}: session ${session} recorded ${plural(trace.turns.length, "turn")}`,
     );
@@ -148,24 +159,25 @@ export function resolveCutEvent(
 
 function examShapeOf(events: readonly LogEvent[]): string | null {
   const drafted = asRecord(eventsOf(events, "exam.drafted").at(-1)?.event.data.draft);
-  const inline = events.findLast(
-    ({ kind, data }) =>
-      kind === "draft.call" && data.tool === "draft_exam" && asRecord(data.args)?.checks !== undefined,
-  )?.data.args;
+  const inline = eventsOf(events, "draft.call").findLast(
+    ({ event: { data } }) => data.tool === "draft_exam" && asRecord(data.args)?.checks !== undefined,
+  )?.event.data.args;
   const source = drafted ?? asRecord(inline);
   if (source === null) return null;
   const mode =
     source.answerFormat === undefined && source.answer_format === undefined
       ? "plain-workspace"
       : "answer_format";
-  const lang = asString(source.evaluatorLanguage) ?? asString(source.evaluator_language) ?? "ts";
+  const lang = asString(source.evaluatorLanguage) ?? textOf(source.evaluator_language, "ts");
   return `${mode}, ${lang}${Array.isArray(source.checks) ? `, ${plural(source.checks.length, "check")}` : ""}`;
 }
 
 function practiceSolveIds(events: readonly LogEvent[], session: string): Set<string> {
   const ids = new Set<string>();
   let active = false;
-  for (const { kind, data } of events) {
+  for (const {
+    event: { kind, data },
+  } of eventsOf(events, ["build.started", "build.finished", "solve.started"])) {
     if (kind === "build.started" && data.session === session) active = true;
     else if (kind === "build.finished" && data.session === session) active = false;
     else if (active && kind === "solve.started" && isString(data.solve) && !isString(data.comparison)) {
@@ -195,9 +207,8 @@ export function artifactSummary(
     const verify = tracesIn(scope).filter(
       (item): item is Call => item.part === "call" && item.tool === "verify_dir",
     );
-    const audits = countBy(
-      eventsOf(scope, "referee.draft"),
-      ({ event }) => asString(event.data.verdict) ?? "unknown",
+    const audits = countBy(eventsOf(scope, "referee.draft"), ({ event }) =>
+      textOf(event.data.verdict, "unknown"),
     );
     const frozen = sessionFilter === null ? eventsOf(stretch, "contract.frozen").length : 0;
     const shape = examShapeOf(scope);
@@ -260,7 +271,7 @@ export function forkCatalog(
         boundarySessions.push({
           seat,
           session,
-          model: asString(event.data.model) ?? "?",
+          model: textOf(event.data.model, "?"),
           turns: trace.turns.length,
           errors,
           slow,
@@ -309,10 +320,14 @@ export function traceReadingOf(
   const traces = tracesIn(stretch);
   const load = transcriptLoader(folder);
   const roots = new Map(
-    events.flatMap(({ kind, data }) =>
-      kind.endsWith(".started") && isString(data.session)
-        ? [[data.session, asString(data.conversation) ?? data.session] as const]
-        : [],
+    eventsOf(events, [
+      "build.started",
+      "exam.started",
+      "draft.started",
+      "solve.started",
+      "comparison.started",
+    ]).flatMap(({ event: { data } }) =>
+      isString(data.session) ? [[data.session, textOf(data.conversation, data.session)] as const] : [],
     ),
   );
   const callsByKey = Map.groupBy(
@@ -377,7 +392,7 @@ export function traceReadingOf(
     });
   slowCalls.sort((a, b) => b.ms - a.ms);
   const endings = stretch.flatMap(({ kind, data }) =>
-    (kind === "draft.finished" || kind === "exam.finished" || kind === "build.finished") &&
+    ["draft.finished", "exam.finished", "build.finished"].includes(kind) &&
     isString(data.session) &&
     isString(data.ended) &&
     matches(data.session)

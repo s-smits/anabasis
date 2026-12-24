@@ -1,17 +1,16 @@
+import { settingId } from "../src/kernel/solves.ts";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { wakeMessage } from "../src/examiner/prompt.ts";
 import { reviewsOf, taskHistory } from "../src/examiner/record.ts";
 import { examine } from "../src/examiner/session.ts";
 import { writing } from "../src/examiner/write.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import type { Ending } from "../src/kernel/solve.ts";
 import { mkdtempSync, readFileSync, rmSync } from "../src/meta/filesystem.ts";
-import { isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
+import { isNumber, isString, type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { condition, finish, propose, seat, sweep } from "./helpers/examiner-seat.ts";
 
 const TASK_ADMISSION = "task.gate";
@@ -54,11 +53,11 @@ function logged() {
       turns: readonly number[] = [],
     ) => {
       const ran = condition(`v-${taskId}`, harness);
-      add("condition.recorded", { id: conditionId(ran), condition: requireJsonValue(ran) });
+      add("condition.recorded", { id: hashJsonValue(ran), condition: requireJsonValue(ran) });
       for (const [nth, pass] of valid.entries()) {
         solves += 1;
         const solve = `t-${String(solves)}`;
-        add("solve.started", { solve, condition: conditionId(ran), comparison });
+        add("solve.started", { solve, condition: hashJsonValue(ran), comparison });
         if (pass !== null) {
           const objective = isNumber(pass) ? pass : undefined;
           const kind = pass === false ? "fail" : "pass";
@@ -667,13 +666,13 @@ describe("a task the reference passed every attempt on", () => {
       objective: { measure: 0.95, direction: "higher", scores: { accuracy: 1, calibration: 0.8 } },
     });
     const ran = condition("v-graded", "h1");
-    log.add("condition.recorded", { id: conditionId(ran), condition: requireJsonValue(ran) });
+    log.add("condition.recorded", { id: hashJsonValue(ran), condition: requireJsonValue(ran) });
     for (const [idx, scores] of [
       { accuracy: 1, calibration: 0.2 },
       { accuracy: 0.8, calibration: 0.6 },
     ].entries()) {
       const solve = `rs-${String(idx + 1)}`;
-      log.add("solve.started", { solve, condition: conditionId(ran), comparison: "c-r" });
+      log.add("solve.started", { solve, condition: hashJsonValue(ran), comparison: "c-r" });
       log.add("verdict", {
         solve,
         task: "graded",
@@ -728,10 +727,10 @@ describe("a task the reference passed every attempt on", () => {
     }
     log.add("solve.call", { solve: "t-5", tool: "bash", args: {} });
     const unfinished = condition("v-t2", "h1");
-    log.add("solve.started", { solve: "t-open", condition: conditionId(unfinished), comparison: "g-1" });
+    log.add("solve.started", { solve: "t-open", condition: hashJsonValue(unfinished), comparison: "g-1" });
     const practice = { ...condition("v-t2", "h1"), side: "strong" as const };
-    log.add("condition.recorded", { id: conditionId(practice), condition: requireJsonValue(practice) });
-    log.add("solve.started", { solve: "t-practice", condition: conditionId(practice) });
+    log.add("condition.recorded", { id: hashJsonValue(practice), condition: requireJsonValue(practice) });
+    log.add("solve.started", { solve: "t-practice", condition: hashJsonValue(practice) });
     log.add("solve.finished", { solve: "t-practice", ending: PASS, turns: 2 });
     const told = taskHistory(log.events, [fixture("t1"), fixture("t2")]);
     const [first, second] = told.metrics.tasks;
@@ -800,7 +799,7 @@ describe("a task the reference passed every attempt on", () => {
         objective: { direction: "higher", scale: "unit" },
         differences: [candidate === false ? -1000 : (candidate - ref) * 1000, candidate === false ? 0 : 1000],
       });
-      return taskHistory(log.events, [fixture("rank"), fixture("none")], undefined, 0);
+      return taskHistory(log.events, [fixture("rank"), fixture("none")], undefined, { wakeAfter: 0 });
     };
     expect(view(0.7, 1)).toEqual(view(0.7, 0.2));
     expect(view(0.7, false)).toEqual(view(0.7, 1));
@@ -941,7 +940,9 @@ describe("a task the reference passed every attempt on", () => {
       objective: { quantity: "score", direction: "higher", scale: "unit" },
     });
     promoLog.add("harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "g-1" }] });
-    const promoTold = taskHistory(promoLog.events, [{ taskId: "p-1", family: "alpha" }], undefined, 0);
+    const promoTold = taskHistory(promoLog.events, [{ taskId: "p-1", family: "alpha" }], undefined, {
+      wakeAfter: 0,
+    });
     for (const summary of [
       promoTold.latestComparison,
       promoTold.metrics.summary,
@@ -961,7 +962,7 @@ describe("a task the reference passed every attempt on", () => {
     log.add("comparison.started", { session: "g-1", starter: "h1", old: "h1", fresh: "h2" });
     const recordFlag = (task: string, harness: string, solve: string, reason: string) => {
       const cond = condition(`v-${task}`, harness);
-      const id = conditionId(cond);
+      const id = hashJsonValue(cond);
       log.add("condition.recorded", { id, condition: requireJsonValue(cond) });
       log.add("solve.started", { solve, condition: id, comparison: "g-1" });
       log.add("solve.finished", { solve, ending: { outcome: "flagged", reason }, turns: 2 });
@@ -1000,11 +1001,14 @@ describe("a task the reference passed every attempt on", () => {
     log.solved("c-2", "fresh-hard", "h1", [true, false], [10]);
     log.solved("c-2", "fresh-hard", "h2", [true, true], [8, 9]);
     log.reported("c-2", ["h1", "h2"], ["fresh-hard"]);
-    const low = taskHistory(log.events, [fixture("old-sat"), fixture("fresh-hard")], undefined, cut);
+    const low = taskHistory(log.events, [fixture("old-sat"), fixture("fresh-hard")], undefined, {
+      wakeAfter: cut,
+    });
     expect(low.wake?.reviews ?? "").not.toContain("Saturated held");
     expect(low.wake?.reviews ?? "").not.toContain("draft audit");
     expect(
-      taskHistory(log.events, [fixture("old-sat")], undefined, log.events.length).wake?.reviews,
+      taskHistory(log.events, [fixture("old-sat")], undefined, { wakeAfter: log.events.length }).wake
+        ?.reviews,
     ).toBeNull();
     if (low.wake === undefined) throw new Error("expected wake view");
     expect(wakeMessage(low.wake, { wallSeconds: 600, turns: 10, puts: 5 })).not.toContain(">80%");
@@ -1044,7 +1048,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
   ) => {
     const { comparison = "c-1", pass = true } = opts;
     const cond = condition(`v-${taskId}`, harness);
-    const cid = conditionId(cond);
+    const cid = hashJsonValue(cond);
     log.add("condition.recorded", { id: cid, condition: requireJsonValue(cond) });
     log.add("solve.started", { solve: id, condition: cid, comparison });
     log.add("verdict", {

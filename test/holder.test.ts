@@ -11,10 +11,9 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { hostname, tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
-import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
-import { held, hold, release } from "../src/meta/holder.ts";
+import { join } from "../src/meta/path.ts";
+import { decodeOutput, held, hold, release, runSync } from "../src/meta/subprocess.ts";
 
 const scratches: string[] = [];
 const scratch = (): string => {
@@ -37,7 +36,7 @@ const record = (file: string, pid: number, host = hostname(), start = startOf(pi
   symlinkSync(`${String(pid)} ${host} ${start}`, file);
 };
 const there = (file: string): boolean => lstatSync(file, { throwIfNoEntry: false }) !== undefined;
-const holderPath = JSON.stringify(join(import.meta.dir, "..", "src", "meta", "holder.ts"));
+const holderPath = JSON.stringify(join(import.meta.dir, "..", "src", "meta", "subprocess.ts"));
 
 describe("holder", () => {
   it("holds while its process lives, however long past any window", async () => {

@@ -1,6 +1,6 @@
+import { claimRoot, MEMORY_FILE, releaseRoot, sessionDirs } from "../src/sandbox/policy.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import { prepareClones } from "../.claude/skills/test-code-alignment/scripts/local-runner.ts";
-import { MEMORY_FILE, sessionDirs } from "../src/builder/session.ts";
 import { append } from "../src/kernel/log.ts";
 import {
   existsSync,
@@ -15,11 +15,9 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { hostname, tmpdir } from "../src/meta/os.ts";
-import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
+import { dirname, join } from "../src/meta/path.ts";
 import { runTextSyncOrThrow } from "../src/meta/subprocess.ts";
-import { claimRoot, releaseRoot } from "../src/sandbox/sandbox-root.ts";
-
 import { MUTATION_RUNS, RUNNER_SLOTS } from "../tools/runs/host-config.ts";
 import { release } from "../tools/runs/manage.ts";
 import { runs } from "../tools/runs/registry.ts";
@@ -27,10 +25,10 @@ import {
   archiveIdle,
   releaseScratch,
   retireUnused,
+  type Sweep,
   trashIdleMutations,
   trashIdleSlots,
 } from "../tools/runs/retire.ts";
-import type { Sweep } from "../tools/runs/retire.ts";
 import { arrayWith } from "./helpers/matchers.ts";
 
 const DAY = 86_400_000;

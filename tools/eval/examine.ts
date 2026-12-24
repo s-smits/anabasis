@@ -1,12 +1,12 @@
 import type { AuditorConfig } from "#src/audit/auditor.ts";
-import { practiceAdvice } from "#src/audit/practice.ts";
+import { practiceAdvice } from "#src/audit/draft-audit.ts";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
 import { examine, type Session } from "#src/examiner/session.ts";
-import { read } from "#src/kernel/log.ts";
-import { EXAMINE_BATCH } from "#src/kernel/size.ts";
+import { eventsOf, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { EXAMINE_BATCH } from "#src/kernel/compare.ts";
 import { taskSets, taskStates } from "#src/kernel/task.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { keyIfDefined } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import {
@@ -123,10 +123,10 @@ export async function runExamine(input: {
       ...keyIfDefined("seedDir", opening?.seedDir),
     },
   );
-  const events = read(campaign.log);
+  const events = readCompact(campaign.log, TRACE_KINDS);
   const sets = taskSets(events);
-  const note = events.findLast(({ kind, data }) => kind === "exam.finished" && data.session === id)?.data
-    .note;
+  const note = eventsOf(events, "exam.finished").findLast(({ event }) => event.data.session === id)?.event
+    .data.note;
   const out = {
     ended: examined.ended,
     note,
@@ -147,7 +147,7 @@ export async function examineCommand(
   if (id === undefined || examiner === undefined) throw new Error("name --session and --examiner");
   if (kill?.aborted === true) throw new Error(`session ${id} was stopped before it began`);
   const pack = packNamed(values, ", --session and --examiner");
-  const setting = settingAsked(values, recordedSetting(read(campaignLog(pack.name))));
+  const setting = settingAsked(values, recordedSetting(readCompact(campaignLog(pack.name), TRACE_KINDS)));
   await runExamine({
     campaign: await openCampaign({ ...pack, ...setting.named }),
     setting,

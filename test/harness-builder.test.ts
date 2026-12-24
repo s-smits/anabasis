@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it, setDefaultTimeout, spyOn } from "bun:te
 import { draftInstrumentDigest } from "../src/audit/draft-audit.ts";
 import { examine } from "../src/examiner/session.ts";
 import { append, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
-import { pendingSignals } from "../src/campaign/signal.ts";
+import { pendingSignals } from "../src/campaign/opening.ts";
 import {
   cpSync,
   existsSync,
@@ -18,14 +18,12 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { hold, release } from "../src/meta/holder.ts";
+import { decodeOutput, hold, release, runSync } from "../src/meta/subprocess.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { isString, type JsonObject } from "../src/meta/json-shape.ts";
-import { errorMessage } from "../src/meta/runtime-values.ts";
 import { tmpdir } from "../src/meta/os.ts";
+import { capturedExecPath, errorMessage, runtimeProcess } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";
-import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
-import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { openCampaign, packNamed } from "../tools/campaign/campaign.ts";
 import { flagsHelp, flagsOf, opened, type Seats } from "../tools/campaign/campaign-terms.ts";
 import { closeCommand } from "../tools/campaign/close.ts";

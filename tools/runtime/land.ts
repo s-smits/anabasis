@@ -4,10 +4,19 @@ import { runtimeProcess } from "../../src/meta/process.ts";
 import { runSync } from "../../src/meta/subprocess.ts";
 import { plural } from "../../src/meta/text.ts";
 import type { Place } from "../runs/host-config.ts";
-import { awaitCi, startCi } from "./ci.ts";
-import { addedLine, argsOr, changesSource, failedLine, git, gitSays, proveCommits, short } from "./gate.ts";
-import type { Proof } from "./gate.ts";
 import {
+  addedLine,
+  argsOr,
+  changesSource,
+  failedLine,
+  git,
+  gitSays,
+  type Proof,
+  proveCommits,
+  short,
+} from "./gate.ts";
+import {
+  awaitCi,
   claimOf,
   follow,
   holdAlone,
@@ -15,12 +24,14 @@ import {
   placesOf,
   Refusal,
   sayingPulls,
+  startCi,
   watching,
   whereToProve,
 } from "./landing.ts";
 import {
   api,
   beneath,
+  type Board,
   chainAbove,
   doubledLines,
   firstStack,
@@ -28,17 +39,21 @@ import {
   gh,
   latestTop,
   MERGEABLE_CONTEXT,
+  movedFrom,
+  movesOf,
   openPulls,
   postStatus,
+  type Pull,
+  pushMoves,
   ranksOf,
   STACK_MEMBERS,
   stackStart,
   statusBoard,
+  type StatusState,
   trunkOf,
+  Unreplayable,
 } from "./pulls.ts";
-import type { Board, Pull, StatusState } from "./pulls.ts";
 import { checkReleaseProofs } from "./release-proof.ts";
-import { movedFrom, movesOf, pushMoves, Unreplayable } from "./restack.ts";
 
 interface Landing {
   readonly trunk: string;
@@ -368,9 +383,7 @@ function recipe(root: string, landing: Landing, commit: string): void {
 
 function checkProofPaths(mode: Mode): void {
   const missing = mode.proofs.filter((path) => !existsSync(path));
-  if (missing.length > 0) {
-    throw new Refusal(`--proof path does not exist: ${missing.join(", ")}.`);
-  }
+  if (missing.length > 0) throw new Refusal(`--proof path does not exist: ${missing.join(", ")}.`);
 }
 
 function reportReleaseProofs(mode: Mode, headSha: string): void {
@@ -382,11 +395,10 @@ function reportReleaseProofs(mode: Mode, headSha: string): void {
     waiveProof: mode.waiveProof,
   });
   for (const line of checked.lines) say(line);
-  if (checked.blocking) {
+  if (checked.blocking)
     throw new Refusal(
       `${mode.tag} requires the 4-cell single-campaign release proof bar (pass --proof for each cell, or --waive-proof <reason>).`,
     );
-  }
 }
 
 async function proveLanding(
@@ -554,17 +566,19 @@ async function landOnce(root: string, first: () => number, mode: Mode): Promise<
 }
 
 async function main(argv: readonly string[]): Promise<number> {
+  const flag = { type: "boolean", default: false } as const;
+  const str = { type: "string" } as const;
   const parsed = argsOr(argv, USAGE, {
-    merge: { type: "boolean", default: false },
-    sanitize: { type: "boolean", default: false },
-    auto: { type: "boolean", default: false },
-    watch: { type: "boolean", default: false },
-    alone: { type: "boolean", default: false },
-    jobs: { type: "string" },
-    tag: { type: "string" },
+    merge: flag,
+    sanitize: flag,
+    auto: flag,
+    watch: flag,
+    alone: flag,
+    jobs: str,
+    tag: str,
     proof: { type: "string", multiple: true },
-    "waive-proof": { type: "string" },
-    from: { type: "string" },
+    "waive-proof": str,
+    from: str,
   });
   if (parsed === null) return 2;
   const { values, positionals } = parsed;
@@ -574,15 +588,16 @@ async function main(argv: readonly string[]): Promise<number> {
   const from = values.from === undefined ? null : Number(values.from);
   const proofs = values.proof ?? [];
   const waiveProof = values["waive-proof"] === undefined ? null : values["waive-proof"].trim();
+  const isPosInt = (n: number) => Number.isInteger(n) && n > 0;
   if (
-    (named !== null && (!Number.isInteger(named) || named <= 0)) ||
+    (named !== null && !isPosInt(named)) ||
     positionals.length > 1 ||
-    (jobs !== undefined && (!Number.isInteger(jobs) || jobs <= 0)) ||
+    (jobs !== undefined && !isPosInt(jobs)) ||
     (values.tag !== undefined && (!values.merge || !TAG.test(values.tag))) ||
     (proofs.length > 0 && values.tag === undefined) ||
     proofs.some((path) => path.trim() === "") ||
     (waiveProof !== null && (values.tag === undefined || waiveProof === "")) ||
-    (from !== null && (values.merge || !values.sanitize || !Number.isInteger(from) || from <= 0))
+    (from !== null && (values.merge || !values.sanitize || !isPosInt(from)))
   ) {
     console.error(USAGE);
     return 2;

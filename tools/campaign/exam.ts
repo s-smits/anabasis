@@ -1,24 +1,23 @@
-import type { Static } from "typebox";
-import { Check } from "typebox/value";
 import type { AuditorConfig } from "#src/audit/auditor.ts";
-import { draftContentDigest, formatDraftFinding, reviewDraft } from "#src/audit/draft-audit.ts";
-import { openingOf } from "#src/campaign/opening.ts";
-import { proposalsOf, writtenTasks } from "#src/kernel/history.ts";
+import { formatDraftFinding, reviewDraft } from "#src/audit/draft-audit.ts";
+import { examStaged, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
+import { proposalsOf, writtenTasks } from "#src/kernel/solves.ts";
 import { requireBetweenDraws } from "#src/kernel/reports.ts";
-import { sha256 } from "#src/meta/digest.ts";
+import { hashJsonValue, requireJsonValue, sha256 } from "#src/meta/digest.ts";
 import { refuseNamingHome } from "#src/builder/store.ts";
 import {
-  CHECKER_EXTENSION,
+  admittedExtensions,
+  auditRecordFault,
+  type CheckerExtension,
   checkerFields,
   type Draft,
+  draftContentDigest,
   draftFaults,
-  draftOf,
   isPythonEvaluator,
   type RubricLane,
 } from "#src/examiner/draft.ts";
 import {
   authoredFaults,
-  type Checker,
   checkerDigest,
   type Control,
   frozenChecker,
@@ -28,8 +27,8 @@ import {
 } from "#src/kernel/acceptance.ts";
 import { type ControlFile, textFiles } from "#src/kernel/answer-files.ts";
 import { type Contract, contractHash, objectiveLine, publicObjective } from "#src/kernel/contract.ts";
-import { append, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
-import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
+import { append, eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { exampleId, type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import {
   applicableTruthChecks,
   type Brief,
@@ -63,20 +62,13 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { basename, dirname, join } from "#src/meta/path.ts";
-import { isSafePathSegment } from "#src/meta/path-segment.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
-import { hashJsonValue, requireJsonValue } from "#src/meta/stable-json.ts";
+import { isString, type JsonObject, type JsonValue, keyIfDefined } from "#src/meta/json-shape.ts";
+import { basename, dirname, isSafePathSegment, join } from "#src/meta/path.ts";
+import { errorMessage } from "#src/meta/process.ts";
 import { toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
 import { type PublicResource, publicResource } from "#src/tools/answer.ts";
 
-interface Staged {
-  readonly bundle: string;
-  readonly checks: string;
-}
-
+type Staged = { readonly bundle: string; readonly checks: string };
 interface PackBrief extends Brief {
   readonly domain: string;
   readonly scope?: string;
@@ -84,22 +76,16 @@ interface PackBrief extends Brief {
   readonly ruleDecisions: readonly (JsonObject & { id: string; statement: string; visibility: string })[];
   readonly truthChecks: (Brief["truthChecks"][number] & { readonly assertion: string })[];
 }
+type ControlRow = { taskId: string; artifact: JsonValue; files?: ControlFile[] };
+type PackControls = {
+  readonly accept: readonly ControlRow[];
+  readonly baseline?: readonly ControlRow[];
+  readonly reject: readonly (ControlRow & { expectedCheckId: string })[];
+};
 
-interface PackControls {
-  readonly accept: readonly { taskId: string; artifact: JsonValue; files?: ControlFile[] }[];
-  readonly baseline?: readonly { taskId: string; artifact: JsonValue; files?: ControlFile[] }[];
-  readonly reject: readonly {
-    taskId: string;
-    artifact: JsonValue;
-    files?: ControlFile[];
-    expectedCheckId: string;
-  }[];
-}
-
-const NAMED = 16;
 const BATTERY_FILES = new Set(["tasks.json", "controls.json"]);
 
-export const exampleId = (index: number): string => `ex-${String(index + 1).padStart(3, "0")}`;
+export { exampleId };
 
 export function checkProgram(bundle: string, to: string): string {
   const partial = `${to}.partial`;
@@ -194,20 +180,7 @@ export function sweepResources(brief: PackBrief): PublicResource[] {
   return named.flatMap(([name, content]) => (content.length > 0 ? [publicResource(name, content)] : []));
 }
 
-const examStaged = (dir: string, draft: Draft): Staged => {
-  const root = join(dir, "exams", hashJsonValue(draft).slice(0, NAMED));
-  return { bundle: join(root, "bundle"), checks: join(root, "checks") };
-};
-
-export function stagedExamOf(log: string, events = read(log, TRACE_KINDS)) {
-  const draft = draftOf(events);
-  if (draft === null) return null;
-  const staged = examStaged(dirname(log), draft);
-  if (!existsSync(staged.checks)) {
-    throw new Error(`the campaign's drafted exam is not staged at ${staged.checks}`);
-  }
-  return { ...staged, draft };
-}
+export { stagedExamOf };
 
 function stageTools(bundle: string, draft: Draft, sourceHome?: string): void {
   const toolchain = join(bundle, TOOL_TREE_DIR);
@@ -327,13 +300,13 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
   return { bundle, checks };
 }
 
-interface Exam extends Staged {
+type Exam = Staged & {
   readonly log: string;
   readonly draft: Draft;
   readonly events: readonly LogEvent[];
   readonly packRoots?: readonly string[];
   readonly otherTrees?: readonly string[];
-}
+};
 
 type ExamEnv = Pick<Exam, "bundle" | "otherTrees" | "packRoots">;
 
@@ -387,13 +360,11 @@ function authority(events: readonly LogEvent[]) {
   const frozen = frozenChecker(events);
   if (!opening || opening.attended || !frozen)
     throw new Error("Checker extensions require an authorised unattended frozen exam.");
-  const { admitted, faults, despite } = events.findLast((e) => e.kind === "contract.frozen")?.data ?? {};
+  const { admitted, faults, despite } = eventsOf(events, "contract.frozen").at(-1)?.event.data ?? {};
   if (faults !== undefined || despite !== undefined || !Array.isArray(admitted))
     throw new Error("Missing clean checker approval");
   return { opening, frozen, admitted: new Set(admitted.filter(isString)) };
 }
-
-type CheckerExtension = Static<typeof CHECKER_EXTENSION>;
 
 function extensionOf(exam: Exam, source: CheckerExtension, lane: RubricLane | null = null) {
   const { baseline: _baseline, ...shared } = exam.draft;
@@ -407,78 +378,6 @@ function extensionOf(exam: Exam, source: CheckerExtension, lane: RubricLane | nu
     throw new Error("Unapproved or changed checker");
   return seen;
 }
-
-function extensionDraftDigest(source: CheckerExtension, instrument: string): string {
-  const fields = checkerFields(source);
-  const tasks: Task[] = fields.tasks.map((task, index) => ({ taskId: exampleId(index), ...task }));
-  const controls: Control[] = fields.accept.map(({ task, answer, files }) => ({
-    taskId: exampleId(task),
-    answer,
-    refusedBy: null,
-    ...keyIfDefined("files", files && textFiles(files)),
-  }));
-  return draftContentDigest(instrument, tasks, controls);
-}
-
-function auditRecordFault(
-  prior: readonly LogEvent[],
-  want: { readonly session: string; readonly instrument: string; readonly draftDigest: string },
-): string | null {
-  const audit = prior.findLast((e) => e.kind === "referee.draft" && e.data.session === want.session)?.data;
-  if (
-    audit?.verdict !== "sound" ||
-    isString(audit.error) ||
-    !Array.isArray(audit.probeRows) ||
-    audit.probeRows.length === 0 ||
-    audit.instrumentDigest !== want.instrument ||
-    audit.draftDigest !== want.draftDigest
-  )
-    return "Unapproved or changed checker";
-  return null;
-}
-
-interface AdmittedExtension {
-  readonly index: number;
-  readonly session: string;
-  readonly digest: string;
-  readonly source: CheckerExtension;
-}
-
-function admittedExtensions(events: readonly LogEvent[], frozen: Checker, frozenAt: number) {
-  const admitted = new Map<string, AdmittedExtension>();
-  for (const [index, { kind, data }] of events.entries()) {
-    if (kind === "checker.admitted") {
-      const { source, digest, session } = data;
-      if (index <= frozenAt || !isString(digest) || !Check(CHECKER_EXTENSION, source))
-        return { fault: "invalid checker admission", admitted };
-      if (session !== `checker-${hashJsonValue(source)}` || admitted.has(digest))
-        return { fault: "duplicate or mismatched checker admission", admitted };
-      const instrument = checkerDigest({
-        contract: frozen.contract,
-        checks: digest,
-        ...keyIfDefined("tools", frozen.tools),
-      });
-      const draftDigest = extensionDraftDigest(source, instrument);
-      const fault = auditRecordFault(events.slice(0, index), { session, instrument, draftDigest });
-      if (fault !== null) return { fault: `${fault} (${digest.slice(0, 8)})`, admitted };
-      admitted.set(digest, { index, session, digest, source });
-    } else if (
-      kind === "task.proposed" &&
-      isString(data.checker) &&
-      data.checker !== frozen.checks &&
-      !admitted.has(data.checker)
-    ) {
-      return { fault: `unadmitted task checker (${data.checker.slice(0, 8)})`, admitted };
-    }
-  }
-  return { fault: null, admitted };
-}
-
-export const checkerExtensionFault = (
-  events: readonly LogEvent[],
-  frozen: Checker,
-  frozenAt: number,
-): string | null => admittedExtensions(events, frozen, frozenAt).fault;
 
 function requireApproval(base: OpenExam, seen: OpenExam, session: string, prior: readonly LogEvent[]) {
   const { admitted, frozen } = authority(prior);
@@ -507,12 +406,11 @@ export function taskCheckers(exam: Exam) {
       throw new Error("Unknown or changed task checker");
     return selected;
   }
-  const hasExtensions = events.some(
-    ({ kind, data }) =>
-      kind === "checker.admitted" || (kind === "task.proposed" && data.checker !== undefined),
-  );
+  const hasExtensions =
+    eventsOf(events, "checker.admitted").length > 0 ||
+    eventsOf(events, "task.proposed").some(({ event }) => event.data.checker !== undefined);
   if (hasExtensions) {
-    const frozenAt = events.findLastIndex(({ kind }) => kind === "contract.frozen");
+    const frozenAt = eventsOf(events, "contract.frozen").at(-1)?.index ?? -1;
     const frozen = frozenChecker(events);
     if (frozen === null) throw new Error("Unapproved or changed checker");
     const { fault, admitted } = admittedExtensions(events, frozen, frozenAt);
@@ -523,8 +421,7 @@ export function taskCheckers(exam: Exam) {
       requireApproval(base, seen, session, events.slice(0, index));
       known.set(digest, seen);
     }
-    for (const event of events) {
-      if (event.kind !== "task.proposed") continue;
+    for (const { event } of eventsOf(events, "task.proposed")) {
       const row = proposalsOf([event])[0];
       const task = row?.task;
       const seen = known.get(task?.checker);
@@ -544,7 +441,7 @@ export function taskCheckers(exam: Exam) {
     signal: AbortSignal,
     audit: { readonly reader: AuditorConfig; readonly repoRoot: string },
   ) {
-    const { opening, admitted } = authority(read(log, TRACE_KINDS));
+    const { opening, admitted } = authority(readCompact(log, TRACE_KINDS));
     if (isString(source)) return resolve(source).checker.checks;
     const seen = extensionOf(exam, source, opening.judged ? "judged" : "code-only");
     const digest = seen.checker.checks;
@@ -556,7 +453,7 @@ export function taskCheckers(exam: Exam) {
     const session = `checker-${hashJsonValue(source)}`;
     const instrument = checkerDigest(seen.checker);
     const draftDigest = draftContentDigest(instrument, target.tasks, target.controls);
-    if (auditRecordFault(read(log, TRACE_KINDS), { session, instrument, draftDigest }) !== null) {
+    if (auditRecordFault(readCompact(log, TRACE_KINDS), { session, instrument, draftDigest }) !== null) {
       const review = await reviewDraft(
         { ...audit.reader, kill: signal },
         {
@@ -577,9 +474,9 @@ export function taskCheckers(exam: Exam) {
         throw new Error([review.summary, ...review.findings.map((x) => formatDraftFinding(x))].join("\n"));
     }
     signal.throwIfAborted();
-    const latest = read(log, TRACE_KINDS);
+    const latest = readCompact(log, TRACE_KINDS);
     requireApproval(base, seen, session, latest);
-    const recorded = latest.some((e) => e.kind === "checker.admitted" && e.data.digest === digest);
+    const recorded = eventsOf(latest, "checker.admitted").some(({ event }) => event.data.digest === digest);
     if (!known.has(digest) && !recorded) {
       append(log, "checker.admitted", { session, digest, source: requireJsonValue(source) });
     }

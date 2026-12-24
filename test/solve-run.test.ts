@@ -1,6 +1,12 @@
+import { osIsolationSupport } from "./helpers/wall.ts";
 import { afterAll, describe, expect, it } from "bun:test";
-import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
-import type { FauxResponseStep } from "@earendil-works/pi-ai";
+import {
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  type FauxResponseStep,
+  fauxToolCall,
+} from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { type AgentTool, runAgent } from "../src/agent/session.ts";
 import { examine } from "../src/examiner/session.ts";
@@ -23,17 +29,23 @@ import {
 } from "../src/meta/filesystem.ts";
 import { isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
+import { join } from "../src/meta/path.ts";
 import { NUDGE } from "../src/solver/prompt.ts";
-import { judge, solve, startDeadline, timed } from "../src/solver/run.ts";
-import type { DeadlineClock, SolveRequest, SolveRun } from "../src/solver/run.ts";
+import {
+  type DeadlineClock,
+  judge,
+  solve,
+  type SolveRequest,
+  type SolveRun,
+  startDeadline,
+  timed,
+} from "../src/solver/run.ts";
 import { tool as seatTool, text as toolText } from "../src/tools/answer.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
-import { openHarness } from "../src/harness/open.ts";
+import { openHarness } from "../src/harness/programs.ts";
 import { materializeToolchain } from "../src/harness/setup.ts";
 import { writeStarter } from "../src/harness/starter.ts";
-import { osIsolationSupport } from "../src/sandbox/base.ts";
 
 const FIXTURE = new URL("./fixtures/harness-min", import.meta.url).pathname;
 const CANARY = "hidden-canary-7f3a";

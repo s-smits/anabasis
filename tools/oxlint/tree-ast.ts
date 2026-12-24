@@ -1,6 +1,7 @@
 import * as ts from "typescript5";
 import manifest from "../../package.json" with { type: "json" };
 import { dirname, join } from "../../src/meta/path.ts";
+import { pushTo } from "../../src/meta/text.ts";
 import type { TreeFinding } from "./tree-findings.ts";
 
 interface ImportedBinding {
@@ -230,8 +231,7 @@ const fileOptedOut = (file: ts.SourceFile): boolean =>
 
 function localExportAliases(file: ts.SourceFile) {
   const aliases = new Map<string, { name: string; exposure: ts.Node }[]>();
-  const add = (local: string, name: string, exposure: ts.Node) =>
-    aliases.set(local, [...(aliases.get(local) ?? []), { name, exposure }]);
+  const add = (local: string, name: string, exposure: ts.Node) => pushTo(aliases, local, { name, exposure });
   for (const statement of file.statements) {
     if (ts.isExportAssignment(statement) && statement.isExportEquals !== true) {
       const value = bare(statement.expression);

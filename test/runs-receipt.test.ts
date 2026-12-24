@@ -1,11 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { gitText } from "../src/meta/git.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
+import { join } from "../src/meta/path.ts";
 import { runTextSyncOrThrow, terminateAndReapProcessGroupId } from "../src/meta/subprocess.ts";
-import { launchRun, ranWith, writeReceipt } from "../tools/runs/receipt.ts";
+import { append, read, TRACE_KINDS } from "../src/kernel/log.ts";
+import { activePauseSince, launchOf, launchRun, ranWith, writeReceipt } from "../tools/runs/receipt.ts";
+import { localCatalogue } from "../tools/runs/snapshots.ts";
 import { source } from "../tools/runs/view.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-runs-receipt-")));
@@ -16,23 +19,24 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 let before: string;
 let withMechanism: string;
 
+const receiptFor = (commit: string, at = "2026-10-26T00:00:00.000Z") => ({
+  at,
+  pid: 1,
+  flags: [],
+  envFile: null,
+  commit,
+  dirty: false,
+  load: 0,
+  cores: 1,
+});
+
 function campaign(name: string, commits: readonly string[]): void {
   const folder = join(repo, "data", "runs", "here", name);
   mkdirSync(folder, { recursive: true });
   const log = join(folder, "log.jsonl");
   writeFileSync(log, "");
-  for (const [index, commit] of commits.entries()) {
-    writeReceipt(log, `run-${String(index + 1)}`, {
-      at: "2026-10-26T00:00:00.000Z",
-      pid: 1,
-      flags: [],
-      envFile: null,
-      commit,
-      dirty: false,
-      load: 0,
-      cores: 1,
-    });
-  }
+  for (const [index, commit] of commits.entries())
+    writeReceipt(log, `run-${String(index + 1)}`, receiptFor(commit));
 }
 
 async function selected(...args: string[]) {
@@ -116,6 +120,39 @@ describe("a launched run", () => {
       expect(runTextSyncOrThrow(["ps", "-o", "pgid=", "-p", String(pid)]).trim()).toBe(String(pid));
     } finally {
       expect(await terminateAndReapProcessGroupId(pid)).toBe(true);
+    }
+  });
+
+  it("aligns filtered pause indices after relaunch and preserves later historical openings", () => {
+    const dir = join(repo, "data", "runs", "here", "pause-align");
+    mkdirSync(dir, { recursive: true });
+    const log = join(dir, "log.jsonl");
+    const row = (sec: number, kind: string, data: JsonObject) =>
+      JSON.stringify({ at: `2026-12-20T00:00:${String(sec).padStart(2, "0")}.000Z`, kind, data });
+    const lines = [
+      row(0, "campaign.opened", { brief: "b", checks: "c" }),
+      ...Array.from({ length: 6 }, (_, i) => row(i + 1, "solve.call", { solve: "s-1", tool: "bash" })),
+      row(10, "campaign.word", { word: "pause", why: "before relaunch" }),
+      row(15, "campaign.opened", { brief: "b", checks: "c", project: "buffer" }),
+      row(25, "solve.call", { solve: "s-2", tool: "bash" }),
+    ];
+    writeFileSync(log, `${lines.join("\n")}\n`);
+    writeReceipt(log, "run-1", receiptFor(withMechanism, "2026-12-20T00:00:20.000Z"));
+    const now = Date.parse("2026-12-20T00:00:30.000Z");
+    for (const ev of [read(log), read(log, TRACE_KINDS)])
+      expect(activePauseSince(ev, launchOf(log, ev).index, now)).toBeNull();
+    append(log, "campaign.word", { word: "pause", why: "after relaunch" });
+    for (const ev of [read(log), read(log, TRACE_KINDS)])
+      expect(activePauseSince(ev, launchOf(log, ev).index, Date.now())?.event.data.why).toBe(
+        "after relaunch",
+      );
+
+    const prev = process.cwd();
+    process.chdir(repo);
+    try {
+      expect(localCatalogue().find(({ name }) => name === "pause-align")?.project).toBe("buffer");
+    } finally {
+      process.chdir(prev);
     }
   });
 });

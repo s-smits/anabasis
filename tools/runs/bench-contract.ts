@@ -1,15 +1,18 @@
-import { sha256, treeContent } from "#src/meta/digest.ts";
-import { lstatSync, readdirSync, readFileSync, replaceFile, withFileLock } from "#src/meta/filesystem.ts";
-import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
-import { dirname, join } from "#src/meta/path.ts";
+import { compareCodeUnits, hashJsonValue, sha256, treeContent } from "#src/meta/digest.ts";
 import {
   assertContainedNoSymlink,
   hasEscapingSymlinkInTree,
   isContainedRealDir,
   isContainedRegularFile,
-} from "#src/meta/path-containment.ts";
-import { compareCodeUnits, hashJsonValue } from "#src/meta/stable-json.ts";
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  replaceFile,
+  withFileLock,
+} from "#src/meta/filesystem.ts";
+import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
+import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { dirname, join } from "#src/meta/path.ts";
 
 export interface ConditionLock {
   readonly arm: string;

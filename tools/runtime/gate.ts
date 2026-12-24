@@ -9,10 +9,10 @@ import {
   readFileSync,
 } from "../../src/meta/filesystem.ts";
 import { repoRoot } from "../../src/meta/git.ts";
-import { keysIf } from "../../src/meta/optional-key.ts";
+import { keysIf } from "../../src/meta/json-shape.ts";
 import { availableParallelism, tmpdir } from "../../src/meta/os.ts";
-import { basename, dirname, isAbsolute, join, relative } from "../../src/meta/path.ts";
 import { parseArgs, type ParseArgsOptionsConfig, runtimeProcess } from "../../src/meta/process.ts";
+import { basename, dirname, isAbsolute, join, relative } from "../../src/meta/path.ts";
 import { killProcessGroup, runSync, runTextSyncOrThrow, zeroExitText } from "../../src/meta/subprocess.ts";
 import { NO_VERDICT, type Place, placeEnv, type Seat, spread } from "../runs/host-config.ts";
 import type { StatusState } from "./pulls.ts";
@@ -116,12 +116,9 @@ export const git = (root: string, args: readonly string[]): string =>
 export const gitSays = (root: string, args: readonly string[]): boolean =>
   runSync(["git", ...args], { cwd: root }).exitCode === 0;
 
-export function parentOf(root: string, commit: string): string {
-  return (
-    zeroExitText(runSync(["git", "rev-parse", "-q", "--verify", `${commit}^1`], { cwd: root })) ??
-    "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-  );
-}
+export const parentOf = (root: string, commit: string): string =>
+  zeroExitText(runSync(["git", "rev-parse", "-q", "--verify", `${commit}^1`], { cwd: root })) ??
+  "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 export const diffFromParentSays = (
   root: string,
@@ -282,11 +279,10 @@ async function step(root: string, name: string, args: readonly string[], io: "pi
   let code = await run();
   if (verdictOf(code) === "none") code = await run();
   const verdict = verdictOf(code);
-  if (verdict !== "passed") {
+  if (verdict !== "passed")
     console.error(
       `gate: step ${name} ${verdict === "none" ? "gave no verdict" : "failed"} (exit ${String(code)})`,
     );
-  }
   return code;
 }
 
@@ -296,9 +292,8 @@ async function uiStep(root: string, pass: Pass, base: string | null, changed: Re
     [...changed].some((file) =>
       [UI_ROOT, ...UI_SETUP].some((path) => file === path || file.startsWith(`${path}/`)),
     )
-  ) {
+  )
     return step(root, "ui", ["run", "ui:gate"], "pipe");
-  }
   const files = lines(git(root, ["ls-files", UI_ROOT])).filter((file) => /\.tsx?$/u.test(file));
   const read = new Set(files.flatMap((file) => [...within(root, file, Infinity)]));
   if (![...changed].some((file) => read.has(file))) {

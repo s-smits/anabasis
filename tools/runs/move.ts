@@ -1,4 +1,4 @@
-import { foreignFiles, placeOf, UNAME_PLACES } from "#src/harness/place.ts";
+import { foreignTreeFiles, placeOf, UNAME_PLACES } from "#src/harness/setup.ts";
 import { LOG_FILE } from "#src/kernel/log.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import {
@@ -12,17 +12,24 @@ import {
   statSync,
 } from "#src/meta/filesystem.ts";
 import { mainTree, worktrees } from "#src/meta/git.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { keyIfDefined } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
-import { dirname, join, resolve } from "#src/meta/path.ts";
-import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { dirname, isSafePathSegment, join, resolve } from "#src/meta/path.ts";
 import { runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { recordDegradations } from "./alerts.ts";
-import { loginPresent } from "./fresh.ts";
-import { hostNamed, hostsOf, ownName, quoted, rsync, shellOn, shellPath, sideOf } from "./host-config.ts";
-import type { Host } from "./host-config.ts";
-import { roomToStart } from "./logins.ts";
+import {
+  type Host,
+  hostNamed,
+  hostsOf,
+  ownName,
+  quoted,
+  rsync,
+  shellOn,
+  shellPath,
+  sideOf,
+} from "./host-config.ts";
+import { loginPresent, roomToStart } from "./logins.ts";
 import { continueRun, pause, said } from "./manage.ts";
 import { lastLaunch, payerOf, stillRunning } from "./receipt.ts";
 import {
@@ -124,17 +131,11 @@ async function runnableAt(from: End, to: End, dir: string): Promise<void> {
       ...entries(join(here, "states"), [], (state) => state.slice(0, 12)),
       ...entries(join(here, "exams"), ["bundle"], (exam) => `exam/${exam}`),
     ];
-    return (
-      await Promise.all(
-        dirs.map(async ({ tag, tree }) =>
-          (
-            await foreignFiles(tree, placeOf(destination))
-          )
-            .slice(0, 3)
-            .map(({ path, why }) => `${tag} ${path} (${why})`),
-        ),
-      )
-    ).flat();
+    return dirs.flatMap(({ tag, tree }) =>
+      foreignTreeFiles(tree, placeOf(destination))
+        .slice(0, 3)
+        .map(({ path, why }) => `${tag} ${path} (${why})`),
+    );
   });
   if (found.length > 0) {
     throw new Error(

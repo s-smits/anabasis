@@ -11,11 +11,10 @@ import {
   readChecker,
 } from "#src/kernel/acceptance.ts";
 import { contractHash, hasJudge } from "#src/kernel/contract.ts";
-import { append, eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
+import { append, eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { type Brief, OBJECTIVE, readBrief } from "#src/kernel/verify.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { isString } from "#src/meta/json-shape.ts";
-import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
+import { isString, keyIfDefined, keysIf } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
@@ -77,7 +76,7 @@ export function keepReading(
     ...keyIfDefined("notes", reading.notes.length > 0 ? [...reading.notes] : undefined),
   });
   const frozen = word.freeze && (faults.length === 0 || word.despite !== "");
-  if (frozen && frozenChecker(read(log)) === null) {
+  if (frozen && frozenChecker(readCompact(log, TRACE_KINDS)) === null) {
     append(log, "contract.frozen", {
       ...checker,
       ...keyIfDefined("despite", word.despite !== "" ? word.despite : undefined),
@@ -148,7 +147,7 @@ function resolveAdmittedSet(
   }
   const reviewer = openingOf(events)?.seats.reviewer;
   const touchesJudge = opts.judge === true || [...admitted].some((id) => judgedIds.has(id));
-  if (touchesJudge && hasJudge(campaign.contract.objective) && reviewer !== null && reviewer !== undefined) {
+  if (touchesJudge && hasJudge(campaign.contract.objective) && reviewer != null) {
     assertKnownReviewer(reviewer.model, "--admit-judge: ");
   }
   const frozenNow = frozenChecker(events);
@@ -185,7 +184,7 @@ export async function runAccept(campaign: Campaign, opts: AcceptOpts): Promise<n
       throw new Error("--freeze refused: exam instrument changed since verifier opened");
     }
     const reviewer = openingOf(events)?.seats.reviewer;
-    const auditError = unaudited(events, before, reviewer !== null && reviewer !== undefined);
+    const auditError = unaudited(events, before, reviewer != null);
     if (auditError !== null) {
       throw new Error(`--freeze refused: the drafted exam has an unaudited draft failure (${auditError})`);
     }

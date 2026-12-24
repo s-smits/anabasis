@@ -1,6 +1,6 @@
 import type { OptionalEnvValues } from "../../src/sandbox/policy.ts";
 import { isString } from "../../src/meta/json-shape.ts";
-import { asError } from "../../src/meta/runtime-values.ts";
+import { asError } from "../../src/meta/process.ts";
 
 interface TextCommandOptions {
   cwd?: string;

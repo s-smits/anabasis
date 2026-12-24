@@ -1,30 +1,46 @@
 import { type KeyboardEvent, useCallback } from "react";
-import { type ScheduledAction, short } from "../../../../src/campaign/move.ts";
+import type { ScheduledAction } from "../../../../src/campaign/admission.ts";
 import { plural } from "../../../../src/meta/text.ts";
 import { ComparisonsChart } from "../components/charts/comparisons.tsx";
-import { EfficiencyChart, HeadroomChart, SignalChart } from "../components/charts/diagnostics.tsx";
-import { SpendChart } from "../components/charts/small.tsx";
-import { MetricCard, MetricGrid, Section } from "../components/layout.tsx";
-import { Badge, Button, Card, Disclosure, HashValue, NoSignal } from "../components/primitives.tsx";
-import { matchesTerms } from "../components/tool-call.tsx";
+import {
+  EfficiencyChart,
+  HeadroomChart,
+  SignalChart,
+  SpendChart,
+} from "../components/charts/diagnostics.tsx";
+import {
+  AnswerIssues,
+  Badge,
+  Button,
+  Card,
+  Disclosure,
+  HashValue,
+  MetricCard,
+  MetricGrid,
+  NoSignal,
+  Section,
+} from "../components/primitives.tsx";
 import { detailsOf, type Of } from "../live.ts";
 import type { CampaignReading, HarnessCard, Tone } from "../models.ts";
 import { type Navigation, type PaneProps, useKept } from "../route.ts";
 import {
+  bytes,
   carriedText,
   digestText,
   efficiencyRows,
   headroomRows,
+  matchesTerms,
+  money,
   outcomeLabel,
+  percent,
   pText,
   signalRows,
   STARTER_NAME,
   tallyText,
+  time,
 } from "./campaign-data.ts";
-import { Search } from "./controls.tsx";
-import { AnswerIssues } from "./drill.tsx";
-import { bytes, money, percent, time } from "./format.ts";
-import { PART_NAMES, partOf, useHarnessFiles } from "./harness-parts.tsx";
+import { Search } from "../components/picker.tsx";
+import { PART_NAMES, partOf, useHarnessFiles } from "./inspector.tsx";
 
 const KEYS = { ArrowLeft: -1, ArrowRight: 1 } as const;
 const STARTER = "starter";
@@ -70,7 +86,7 @@ const routeName = (card: HarnessCard): string => (card.by === "starter" ? STARTE
 function revealInStrip(button: HTMLButtonElement | null): void {
   const item = button?.parentElement;
   const strip = item?.parentElement;
-  if (item === null || item === undefined || strip === null || strip === undefined) return;
+  if (item == null || strip == null) return;
   const end = item.offsetLeft + item.offsetWidth - strip.clientWidth;
   if (item.offsetLeft < strip.scrollLeft) strip.scrollLeft = item.offsetLeft;
   else if (end > strip.scrollLeft) strip.scrollLeft = end;
@@ -224,7 +240,7 @@ function Detail({
 function Face({ card, names }: { card: HarnessCard; names: Names }) {
   const last = card.comparedIn.at(-1);
   const letter = card.digest === null ? undefined : names[card.digest];
-  const name = card.by === "starter" ? STARTER_NAME : (letter ?? short(card.digest ?? ""));
+  const name = card.by === "starter" ? STARTER_NAME : (letter ?? (card.digest ?? "").slice(0, 8));
   const uncompared = card.by === "starter" ? "the first reference" : `kept ${time(card.at)}`;
   const roles = [
     card.reference ? (
@@ -249,7 +265,7 @@ function Face({ card, names }: { card: HarnessCard; names: Names }) {
       >
         {name}
         {card.digest === null || (letter === undefined && card.by !== "starter") ? null : (
-          <span className="ana-harness-hash">{short(card.digest)}</span>
+          <span className="ana-harness-hash">{card.digest.slice(0, 8)}</span>
         )}
       </span>
       <span className="ana-harness-roles">{roles}</span>
@@ -357,10 +373,7 @@ function Readouts({ reading }: { reading: CampaignReading }) {
         : `${plural(promotions.length, "promotion")}, ${String(promotions.filter((each) => each.confirmed).length)} confirmed against the starter${last.despite === null && !last.toStarter ? "" : lastWay}`;
   const { lastReading } = row;
   const lastBar = reading.comparisons.find((bar) => bar.id === lastReading?.id);
-  const beside =
-    lastBar?.carried === null || lastBar?.carried === undefined
-      ? ""
-      : `; won on ${carriedText(lastBar.carried.won)}`;
+  const beside = lastBar?.carried == null ? "" : `; won on ${carriedText(lastBar.carried.won)}`;
   const ended = row.ending;
   const advised = nextMove !== null && !HOSTS_OWN.has(nextMove.move);
   const open =

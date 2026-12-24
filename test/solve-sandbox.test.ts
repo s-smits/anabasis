@@ -6,6 +6,7 @@ import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
+  containsPath,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,18 +18,25 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { homedir, tmpdir } from "../src/meta/os.ts";
-import { containsPath } from "../src/meta/path-containment.ts";
-import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
-import { makeSolveDirs, probeSandbox, runSandboxed, sandboxBase, solveDirs } from "../src/tools/command.ts";
-import type { CommandSandbox } from "../src/tools/command.ts";
-import { claimRoot } from "../src/sandbox/sandbox-root.ts";
+import { join } from "../src/meta/path.ts";
+import {
+  type CommandSandbox,
+  makeSolveDirs,
+  probeSandbox,
+  runSandboxed,
+  sandboxBase,
+} from "../src/tools/command.ts";
+import { claimRoot, solveDirs, userTempRules } from "../src/sandbox/policy.ts";
 import { LINUX_BWRAP_ID } from "../src/sandbox/linux-bwrap.ts";
-import { commandIsolationPolicy, isolatedArgv } from "../src/sandbox/isolation.ts";
-import { userTempRules } from "../src/sandbox/policy.ts";
+import {
+  commandIsolationPolicy,
+  HOST_SOLVE_ISOLATION_PROFILE_ID,
+  isolatedArgv,
+  type SolveIsolationPolicy,
+  solveIsolationPolicy,
+} from "../src/sandbox/isolation.ts";
 import { toolchainTemp } from "./helpers/toolchain-temp.ts";
-import { HOST_SOLVE_ISOLATION_PROFILE_ID, solveIsolationPolicy } from "../src/sandbox/base.ts";
-import type { SolveIsolationPolicy } from "../src/sandbox/base.ts";
 import { CLOSED } from "./helpers/wall.ts";
 
 const onDarwin = runtimeProcess.platform === "darwin";
@@ -119,7 +127,14 @@ describe("the solve isolation's policy", () => {
     const home = join(seat, "home");
     const homeTree = join(home, "harness", ".toolchain");
     mkdirSync(join(home, "harness"), { recursive: true });
-    const dirs = { root: seat, staged: join(seat, "staged"), home, temp: join(seat, "tmp") };
+    const dirs = {
+      root: seat,
+      staged: join(seat, "staged"),
+      home,
+      temp: join(seat, "tmp"),
+      toolBuild: null,
+      toolBuildWrite: null,
+    };
     const allows = (toolTree: string) => commandIsolationPolicy(base, { ...dirs, toolTree }).readAllowRoots;
     expect(allows(keptTree)).toContain(join(states, "tree-abc"));
     const bundleTree = join(realpathSync(workRepo()), "bundle", ".toolchain");

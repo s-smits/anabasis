@@ -31,6 +31,6 @@ Check programs grade solver answers against hidden task values and optional deli
    - Total blindness (all checks and objective insensitive) is a hard fault; validity-only insensitivity when the objective remains sensitive surfaces as a factual note rather than a refusal gate.
    - `answerSchema` (`src/kernel/contract.ts`) compiles via TypeBox's compiled validator (no coercion) and refuses non-object JSON Schemas and unguarded self-referential schemas that would infinite-loop in tail-call engines.
 
-6. **Safe deliverable storage and zip text extraction (`src/kernel/answer-files.ts`, `src/meta/zip.ts`)**
+6. **Safe deliverable storage and zip text extraction (`src/kernel/answer-files.ts`, `src/meta/filesystem.ts`)**
    - Submitted deliverables are capped at 64 files / 16 MiB, validated for relative non-escaping unique paths, and published atomically by SHA-256 digest under `states/deliverables/`.
    - `zipTexts` reads stored and deflated archive members within an inflated byte budget, rejecting archives with duplicate member names (ambiguous across readers) and clamping `inflateRawSync`'s `maxOutputLength` to at least 1 byte because Node/Bun rejects `0` even for empty deflated members. `storedZip` builds real uncompressed zip bytes for control answers so `task.feasible` archives read back identically to solver deliverables.

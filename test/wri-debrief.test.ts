@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { snapshotHome } from "../src/examiner/shell.ts";
+import { snapshotHome } from "../src/sandbox/policy.ts";
 import { append } from "../src/kernel/log.ts";
 import {
   chmodSync,
@@ -14,8 +14,8 @@ import {
 } from "../src/meta/filesystem.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
+import { join } from "../src/meta/path.ts";
 import { runCaptured, runSync } from "../src/meta/subprocess.ts";
 import { containing } from "./helpers/matchers.ts";
 import { debriefsSummaryOf, parseDebriefRoles, planDebriefs } from "../tools/wri/debrief.ts";

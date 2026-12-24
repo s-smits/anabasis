@@ -4,15 +4,14 @@ import { backends } from "#src/agent/backends/models.ts";
 import { type AgentRun, runAgent, textsOf } from "#src/agent/session.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { stepTestIn } from "#src/kernel/compare.ts";
-import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
+import { countLogLines, eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { lastReports } from "#src/kernel/reports.ts";
 import { ownersOf, tracesIn, type Turn } from "#src/kernel/trace.ts";
-import { boundText } from "#src/meta/bounded-text.ts";
+import { boundText, plural } from "#src/meta/text.ts";
 import { mkdirSync, writeFileSync } from "#src/meta/filesystem.ts";
-import { asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, textOf } from "#src/meta/json-shape.ts";
 import { dirname } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
-import { plural } from "#src/meta/text.ts";
 import { modelNamed, sweepOptions } from "#tools/campaign/campaign.ts";
 import { seats as seatFlags } from "#tools/runs/fresh.ts";
 import { loginEnv } from "#tools/runs/manage.ts";
@@ -146,7 +145,7 @@ function comparisonHostSummary(events: readonly LogEvent[], scope: ReadonlySet<s
       ...(noise?.judging === "omitted" ? ["A/A judging omitted"] : []),
       `test=${stepTestIn(start)}`,
     ];
-    return `Host comparison ${session}: ${asString(data.reading) ?? "unknown"}${tally}${flags.length === 0 ? "" : ` (${flags.join(", ")})`}`;
+    return `Host comparison ${session}: ${textOf(data.reading, "unknown")}${tally}${flags.length === 0 ? "" : ` (${flags.join(", ")})`}`;
   });
 }
 
@@ -337,7 +336,7 @@ export async function runDebrief(input: {
     effort: seat.effort,
     ...prompt,
   });
-  const wrote = read(input.log).length - before;
+  const wrote = countLogLines(input.log) - before;
   if (wrote !== 0) throw new Error(`debrief wrote ${String(wrote)} unexpected log events to ${input.log}`);
   const body =
     reply.text !== "" && reply.crash !== null

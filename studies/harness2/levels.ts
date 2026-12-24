@@ -2,11 +2,17 @@ import { installedPrograms } from "#src/harness/programs.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { testOf } from "#src/kernel/compare.ts";
 import { sha256 } from "#src/meta/digest.ts";
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
+import {
+  existsSync,
+  isContainedRealDir,
+  isContainedRegularFile,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
-import { isContainedRegularFile } from "#src/meta/path-containment.ts";
 import { CONDITION_LOCK_FILE } from "../../tools/runs/bench-contract.ts";
 import { isTerminalSolverOutcome } from "../../tools/runs/bench-store.ts";
 import { HARNESS_DIR } from "../shared/bundle.ts";
@@ -180,24 +186,24 @@ export function armOf(dataset: string, arm: string, treeOverride?: string | null
           ),
         )
       : null;
+  const trajDir = (group: string, taskName: string) =>
+    join(dataset, group, taskName, "model_traj", `${arm}__${group}__${taskName}`);
   for (const group of foldersIn(dataset)) {
     for (const task of foldersIn(join(dataset, group))) {
       const folder = join(dataset, group, task, "eval_result", `eval_${arm}__${group}__${task}`);
-      if (!existsSync(folder) || lstatSync(folder).isSymbolicLink()) continue;
+      if (!isContainedRealDir(dirname(folder), folder)) continue;
       const records = readdirSync(folder).filter((name) => name.endsWith(SUFFIX));
       if (records.length > 1) throw new Error(`${group}/${task} holds ${String(records.length)} gradings`);
       const [record] = records;
       if (record === undefined) continue;
       const full = join(folder, record);
-      if (!isContainedRegularFile(folder, full)) {
+      if (!isContainedRegularFile(folder, full))
         throw new Error(`${group}/${task} holds a symlinked or non-regular grading`);
-      }
-      const trajectories = join(dataset, group, task, "model_traj", `${arm}__${group}__${task}`);
-      graded.set(`${group}/${task}`, gradedIn(full, trajectories, programs));
+      graded.set(`${group}/${task}`, gradedIn(full, trajDir(group, task), programs));
     }
   }
   const judgedDir = join(dirname(dataset), "judged", arm);
-  if (existsSync(judgedDir) && !lstatSync(judgedDir).isSymbolicLink()) {
+  if (isContainedRealDir(dirname(judgedDir), judgedDir)) {
     for (const file of readdirSync(judgedDir)
       .filter((name) => name.endsWith(".json") && name !== CONDITION_LOCK_FILE)
       .toSorted()) {
@@ -214,12 +220,15 @@ export function armOf(dataset: string, arm: string, treeOverride?: string | null
         points !== 0 ||
         !isNumber(total) ||
         total <= 0
-      ) {
+      )
         continue;
-      }
       const [group = "", taskName = ""] = task.split("/");
-      const trajectories = join(dataset, group, taskName, "model_traj", `${arm}__${group}__${taskName}`);
-      graded.set(task, { points: 0, most: total, rubrics: [], shell: shellIn(trajectories, programs) });
+      graded.set(task, {
+        points: 0,
+        most: total,
+        rubrics: [],
+        shell: shellIn(trajDir(group, taskName), programs),
+      });
     }
   }
   return graded;

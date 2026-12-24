@@ -1,3 +1,4 @@
+import { settingId } from "../src/kernel/solves.ts";
 import { describe, expect, it } from "bun:test";
 import {
   informative,
@@ -6,11 +7,10 @@ import {
   pairArms,
   splitMirroredAA,
 } from "../src/kernel/compare.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
+import { firstComparisonSaturation } from "#skills/main/runs.ts";
 import {
   familyConcentration,
-  firstComparisonSaturation,
   lastReports,
   latestBuilt,
   pairsReported,
@@ -18,9 +18,8 @@ import {
   referenceOf,
   releaseOrder,
 } from "../src/kernel/reports.ts";
-import type { JsonObject } from "../src/meta/json-shape.ts";
-import { keyIfDefined, keysIf } from "../src/meta/optional-key.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { type JsonObject, keyIfDefined, keysIf } from "../src/meta/json-shape.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 
 interface Planned {
@@ -123,7 +122,7 @@ function logOf(seed: number) {
   };
   for (const solve of planned) {
     const condition = { ...conditionOf(solve.task, solve.harness), host: solve.host, side: solve.side };
-    const id = conditionId(condition);
+    const id = hashJsonValue(condition);
     events.push(
       event("condition.recorded", { id, condition: requireJsonValue(condition) }),
       event("solve.started", {
@@ -236,7 +235,7 @@ describe("the pairs a comparison reads from its log", () => {
 
   const cond = (harness: string) => {
     const condition = conditionOf("v0", harness);
-    return { id: conditionId(condition), condition: requireJsonValue(condition) };
+    return { id: hashJsonValue(condition), condition: requireJsonValue(condition) };
   };
 
   it("isolates referee.pair votes to the read comparison and drops malformed vote events", () => {
@@ -394,7 +393,7 @@ describe("report folds over ladder reports, checkpoints, references and release 
     ];
     const run = (session: string, task: string, harness: string, outcome: "pass" | "fail") => {
       const condition = conditionOf(task, harness);
-      const cid = conditionId(condition);
+      const cid = hashJsonValue(condition);
       seq += 1;
       const solve = `rs-${String(seq)}`;
       return [

@@ -1,13 +1,12 @@
+import { hashJsonValue } from "../src/meta/digest.ts";
+import { settingId } from "../src/kernel/solves.ts";
 import { describe, expect, it } from "bun:test";
-import { stopRule } from "../src/campaign/admission.ts";
+import { campaignState, type Plan, type ScheduledAction, stopRule } from "../src/campaign/admission.ts";
 import { epochsOf } from "../src/campaign/climb.ts";
 import { scoredSet } from "../src/campaign/round.ts";
 import { nextAction, practiceDue, tasksToAskFor } from "../src/campaign/scheduler.ts";
-import { campaignState, type Plan } from "../src/campaign/state.ts";
-import type { ScheduledAction } from "../src/campaign/move.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { minUnanimousTasks } from "../src/kernel/compare.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { type EventKind, isReferenceChange, type LogEvent } from "../src/kernel/log.ts";
 import {
   activePromotionAt,
@@ -22,8 +21,7 @@ import {
   releaseOrder,
 } from "../src/kernel/reports.ts";
 import { taskSets } from "../src/kernel/task.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
+import { asRecord, isNumber, isString, type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tallied } from "./helpers/tally.ts";
 
 type Counts = readonly [number, number, number];
@@ -737,7 +735,7 @@ describe("the decision table, searched", () => {
       host: "h",
       side: "test" as const,
     };
-    const id = conditionId(condition);
+    const id = hashJsonValue(condition);
     return { id, setting: settingId(condition), recorded: event("condition.recorded", { id, condition }) };
   }
 

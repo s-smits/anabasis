@@ -1,24 +1,26 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { refusals, supplyOf } from "#src/campaign/admission.ts";
+import { compareRequestOf, refusals, supplyOf } from "#src/campaign/admission.ts";
 import { starterTarget, tasksByEpoch } from "#src/campaign/climb.ts";
 import { scoredSet } from "#src/campaign/round.ts";
-import { compareRequestOf } from "#src/campaign/state.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import {
+  comparisonFloor,
   DEFAULT_LEVEL,
   isSignificant,
   minDetectableWinRate,
+  minSignificantTallies,
   minUnanimousTasks,
   power,
+  SIZE,
+  sizeLines,
   type StepTest,
   testOf,
 } from "#src/kernel/compare.ts";
-import { familySizes } from "#src/kernel/history.ts";
+import { familySizes } from "#src/kernel/solves.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { lastReports, poolOf } from "#src/kernel/reports.ts";
-import { comparisonFloor, minSignificantTallies, SIZE, sizeLines } from "#src/kernel/size.ts";
-import { keyIfNotNull } from "#src/meta/optional-key.ts";
+import { keyIfNotNull } from "#src/meta/json-shape.ts";
 import { plural } from "#src/meta/text.ts";
 import { logEvents } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";

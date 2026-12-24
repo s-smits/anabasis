@@ -1,11 +1,10 @@
 #!/usr/bin/env bun
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { formatOf, MISSING, money, printed } from "#skills/main/print.ts";
+import { type CommandArgs, formatOf, MISSING, money, printed, runCommand } from "#skills/main/cli.ts";
 import { loadRuns, type Run, rungsOf } from "#skills/main/runs.ts";
 import { formatBytes, latestHarnessInventory } from "#src/harness/programs.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
-import { mean } from "#src/meta/tally.ts";
+import { mean } from "#src/meta/text.ts";
 import { MEASURES, valued } from "./trend.ts";
 
 const SINCE = "2026-10-01";
@@ -134,8 +133,7 @@ const REPRICED =
 const HARNESS_NOTE =
   "Harnesses: bin and lib count authored nonblank lines only (excluding installed packages, bytecode and binaries).";
 
-const tenths = (value: number | null | undefined): string =>
-  value === null || value === undefined ? MISSING : value.toFixed(1);
+const tenths = (value: number | null | undefined): string => (value == null ? MISSING : value.toFixed(1));
 const stateOf = (run: Run) => (run.live ? "live" : run.ending);
 
 const runRows = (runs: readonly Run[]) =>

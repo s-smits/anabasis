@@ -1,20 +1,16 @@
 import { Type } from "typebox";
 import { builderAdvice } from "#tools/campaign/campaign-actions.ts";
-import type { CommandArgs } from "#skills/main/cli.ts";
-import { printed } from "#skills/main/print.ts";
-import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
-import { CODEX } from "#src/agent/backends/models.ts";
+import { type CommandArgs, printed } from "#skills/main/cli.ts";
+import { CODEX, type CodexAuthState, codexAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
 import { type BuildRequest, practiceDocument } from "#src/builder/session.ts";
-import { EXAMINE } from "#src/campaign/admission.ts";
-import { namesOf } from "#src/campaign/names.ts";
-import { openingOf } from "#src/campaign/opening.ts";
-import { pendingSignals } from "#src/campaign/signal.ts";
+import { EXAMINE, namesOf } from "#src/campaign/admission.ts";
+import { openingOf, pendingSignals } from "#src/campaign/opening.ts";
 import { withAdvice } from "#src/examiner/session.ts";
 import { harnessInventory } from "#src/harness/programs.ts";
-import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
+import { countLogLines, eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import { taskSets } from "#src/kernel/task.ts";
-import { boundText } from "#src/meta/bounded-text.ts";
+import { boundText, plural } from "#src/meta/text.ts";
 import { AGENT_DIR, GUIDE_FILE } from "#src/meta/bundle-layout.ts";
 import {
   existsSync,
@@ -25,15 +21,12 @@ import {
   rmSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isString } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isString, textOf } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
+import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
-import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
-import { compareCodeUnits } from "#src/meta/stable-json.ts";
-import { plural } from "#src/meta/text.ts";
-import { ENVIRONMENT_NOTES } from "#src/tools/answer.ts";
-import { directCodingTools } from "#src/tools/coding.ts";
+import { compareCodeUnits } from "#src/meta/digest.ts";
+import { directCodingTools, ENVIRONMENT_NOTES } from "#src/tools/answer.ts";
 import { seats as seatFlags } from "#tools/runs/fresh.ts";
 import { seatFlagsOf } from "#tools/runs/receipt.ts";
 import { BUILDER, DRAFT, ROUND } from "#tools/runs/registry.ts";
@@ -380,7 +373,7 @@ function printMode(
     `=== NUDGE ${mode.nudge}\n=== FINISH ${mode.finish}`,
   ];
   console.log(parts.join("\n\n"));
-  const wrote = read(log).length - before;
+  const wrote = countLogLines(log) - before;
   if (wrote !== 0) {
     console.error(`${name}: composing wrote ${String(wrote)} events`);
     return runtimeProcess.exit(1);
@@ -422,7 +415,7 @@ async function composeBuilder(input: {
     campMod.resolveCheckpoint(
       campaign,
       "--parent",
-      "parent" in parsed ? (asString(parsed.parent) ?? "latest") : "latest",
+      "parent" in parsed ? textOf(parsed.parent, "latest") : "latest",
     ),
     campMod.resolveCheckpoint(campaign, "--reference", campMod.PROMOTED),
   ]);
@@ -437,7 +430,7 @@ async function composeBuilder(input: {
   const standalone = "practice-solves" in parsed ? parsed : undefined;
   const request: BuildRequest = {
     cap: standalone === undefined ? undefined : roundMod.capNamed(standalone, "scripted"),
-    id: "session" in parsed ? (asString(parsed.session) ?? "b-prompt") : "b-prompt",
+    id: "session" in parsed ? textOf(parsed.session, "b-prompt") : "b-prompt",
     parent: parent.dir,
     reference: reference.dir,
     states: campaign.states,

@@ -33,7 +33,7 @@ From a domain prompt alone—no external tasks or grades—Anabasis builds a por
 ### The four reported factors
 
 Tie changes to a factor and empirical count (`docs/plan.md`, `question-and-factors.md`):
-- **Task supply** *(precondition)*: informative held-out gradient (`src/kernel/compare.ts`); frontier clears `comparisonFloor` (`src/kernel/size.ts`).
+- **Task supply** *(precondition)*: informative held-out gradient (`src/kernel/compare.ts`); frontier clears `comparisonFloor` (`src/kernel/compare.ts`).
 - **1. Climb:** promotions/campaign (`src/campaign/climb.ts`) against the incumbent. Keep historical starter confirmations separate; never expose targets to seats.
 - **2. False-positive rate:** embedded A/A control; 95% exact bound `≤ 2×` level on powered A/As pooled per release.
 - **3. Audit accuracy:** Auditor rulings (`src/audit/`); on `≥ 30` blind labels (`≥ 8` defects), `≥ 3/4` detection and `≤ 1/10` voided `solver-fail`.
@@ -82,11 +82,11 @@ One persistent Builder (`tools/campaign/harness-builder.ts`) drives `compare`; h
 
 ## 5. The log
 
-`.ana/d2/<name>/log.jsonl` (`src/kernel/log.ts`, append-only, fsynced) is the sole record; all state and reports are pure folds. A **condition** (`src/kernel/condition.ts`) fixes solve params so solves compare only across the tested variable. Keep one store and one reader, never hand-edit logs (`runs copy|move|retire`), keep all historical `EVENT_KINDS` readable, and keep logs out of prompts, PRs, commits, and transcripts.
+`.ana/d2/<name>/log.jsonl` (`src/kernel/log.ts`, append-only, fsynced) is the sole record; all state and reports are pure folds. A **condition** (`src/kernel/solves.ts`) fixes solve params so solves compare only across the tested variable. Keep one store and one reader, never hand-edit logs (`runs copy|move|retire`), keep all historical `EVENT_KINDS` readable, and keep logs out of prompts, PRs, commits, and transcripts.
 
 ## 6. A campaign's commands
 
-`tools/campaign/harness-builder.ts` runs unattended to typed endings (`Ending`, `src/campaign/move.ts`); steer via `tools/campaign/signal.ts`. In new Examiner campaigns, `update_taskset` admits additions, discards named tasks privately and releases whole families for practice. At 30 held tasks the Examiner gets advice. Only the Examiner chooses what to remove. Moves clear admission and stop rules before appending (`campaign-mechanics`).
+`tools/campaign/harness-builder.ts` runs unattended to typed endings (`Ending`, `src/campaign/admission.ts`); steer via `tools/campaign/signal.ts`. In new Examiner campaigns, `update_taskset` admits additions, discards named tasks privately and releases whole families for practice. At 30 held tasks the Examiner gets advice. Only the Examiner chooses what to remove. Moves clear admission and stop rules before appending (`campaign-mechanics`).
 
 ## 7. How a comparison is read
 

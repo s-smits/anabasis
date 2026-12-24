@@ -14,11 +14,12 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { Type } from "typebox";
-import { EXAMINER_HOMES, fromHome, restoreHome, snapshotHome } from "../src/examiner/shell.ts";
+import { fromHome } from "../src/examiner/shell.ts";
+import { EXAMINER_HOMES, restoreHome, snapshotHome } from "../src/sandbox/policy.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
-import { capturedExecPath } from "../src/meta/process.ts";
 import { tmpdir } from "../src/meta/os.ts";
+import { capturedExecPath } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import { codeOf } from "../tools/campaign/campaign.ts";

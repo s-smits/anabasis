@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { resetOf, waitableProviderReason } from "../src/kernel/solve.ts";
-import { crashedRun } from "../src/campaign/state.ts";
+import { crashedRun } from "../src/campaign/admission.ts";
 import { affords, BudgetExhausted, flying } from "../src/campaign/opening.ts";
 import { append, type LogEvent, read } from "../src/kernel/log.ts";
 import type { TaskPackage } from "../src/kernel/task.ts";
@@ -17,8 +17,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
+import { dirname, join } from "../src/meta/path.ts";
 import type { Kept } from "../tools/campaign/campaign.ts";
 import { waitOut } from "../src/solver/run.ts";
 import { gated, HOST, type Host, waitCrashed, waitPaused } from "../tools/campaign/campaign-terms.ts";

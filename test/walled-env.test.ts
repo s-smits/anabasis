@@ -1,3 +1,5 @@
+import { osIsolationSupport } from "./helpers/wall.ts";
+import { claimRoot, solveDirs } from "../src/sandbox/policy.ts";
 import { describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { ExecutionEnv, FileError, Result } from "@earendil-works/pi-durable/env";
@@ -13,10 +15,8 @@ import {
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
-import { type CommandSandbox, sandboxBase, solveDirs, solverSandbox } from "../src/tools/command.ts";
+import { type CommandSandbox, sandboxBase, solverSandbox } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
-import { osIsolationSupport } from "../src/sandbox/base.ts";
-import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 
 const context = BACKGROUND_CONTEXT;
 const SECRET = "repository-canary-must-stay-hidden";
@@ -335,6 +335,8 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
         expect(seen).toContain("BASE=1");
         expect(existsSync(join(lowerTree, "lib", "from_exec.py"))).toBe(false);
         expect(existsSync(join(lowerTree, "lib", "from_file.py"))).toBe(false);
+        expect(value(await env.readTextFile("from_exec.txt", context))).toBe("exec-home\n");
+        await Promise.all([env.cleanup(context), env.cleanup(context)]);
       } finally {
         await env.cleanup(context);
       }

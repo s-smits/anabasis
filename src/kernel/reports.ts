@@ -1,24 +1,51 @@
-import { sha256 } from "../meta/digest.ts";
-import { asRecord, asString, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
-import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
-import { countBy, mean } from "../meta/tally.ts";
 import {
-  isReferenceSaturated,
+  countedSolves,
+  effectiveRulings,
+  ended,
+  failWrongPasses,
+  familiesOf,
+  isExcludedRejection,
+  passed,
+  practiceRan,
+  ranUnder,
+  rejected,
+  settingId,
+  wrongPasses,
+  wrongPassesIn,
+} from "./solves.ts";
+import { compareCodeUnits, sha256 } from "../meta/digest.ts";
+import {
+  asArray,
+  asRecord,
+  asString,
+  asStrings,
+  isNumber,
+  isString,
+  type JsonObject,
+  keyIfDefined,
+  memoByArray,
+  numberOf,
+  textOf,
+} from "../meta/json-shape.ts";
+import { countBy, pushTo } from "../meta/text.ts";
+import {
   judgeIn,
   minUnanimousTasks,
   objectiveRuleIn,
   pairArms,
-  remainingCodeHeadroom,
+  type Paired,
   splitMirroredAA,
+  validityConsistency,
 } from "./compare.ts";
-import type { Paired } from "./compare.ts";
-import { settingId } from "./condition.ts";
-import { failWrongPasses, familiesOf, OPENING, writersOf, wrongPasses, wrongPassesIn } from "./history.ts";
-import { type EventKind, eventsOf, isReferenceChange, type LogEvent } from "./log.ts";
-import { effectiveRulings, isExcludedRejection, passed, ranUnder, rejected } from "./solves.ts";
-import { validityConsistency } from "./size.ts";
-import { releasedVersions, taskSets } from "./task.ts";
+import {
+  type EventKind,
+  eventsOf,
+  isReferenceChange,
+  type LogEvent,
+  publicTaskKey,
+  REFERENCE_KINDS,
+} from "./log.ts";
+import { releasedVersions, taskSets, taskStates } from "./task.ts";
 import { validScores } from "./verify.ts";
 
 export interface ComparisonReport {
@@ -27,22 +54,12 @@ export interface ComparisonReport {
   readonly data: JsonObject;
 }
 
-export type Outcome =
+type Outcome =
   | "reference-all"
   | "reference-partial"
   | "reference-none"
   | "earlier-reference"
   | "awaiting-review";
-
-interface TaskRecord {
-  readonly version: string;
-  readonly held: boolean;
-  validAnswer: boolean;
-  referenceValidAnswer: boolean;
-  best: number | null;
-  bestScores: Readonly<Record<string, number>> | null;
-  last: Outcome | null;
-}
 
 export interface Cap {
   readonly dollars: number;
@@ -50,44 +67,60 @@ export interface Cap {
 }
 
 export const MAX_STALLED_ROUNDS = 6;
-export const AT_A_LIMIT: ReadonlySet<unknown> = new Set(["wall-ended", "turns-ended", "context-ended"]);
 export const INTERRUPTED: ReadonlySet<unknown> = new Set(["killed", "crashed"]);
 const REPORTED = "comparison.reported";
 const STARTED = "comparison.started";
 const BUILD_FINISHED = "build.finished";
 const REVERTED = "harness.reverted";
-const REFERENCE_KINDS: readonly EventKind[] = ["harness.promoted", REVERTED];
-const RECORD_KINDS: readonly EventKind[] = ["task.state", "task.gate", "task.feasible"];
+const RECORD_KINDS: readonly EventKind[] = ["task.state", "task.gate", "task.feasible", REPORTED];
 const BUILT_KINDS: readonly EventKind[] = ["build.checkpoint", BUILD_FINISHED, REVERTED];
 export function capHolds({ dollars, reserve }: Cap): boolean {
-  return [dollars, reserve].every((amount) => Number.isFinite(amount) && amount > 0);
+  return Number.isFinite(dollars) && dollars > 0 && Number.isFinite(reserve) && reserve > 0;
 }
 
-export function lastReports(
+function computeLastReports(
   events: readonly LogEvent[],
-  read: "all" | "current" = "current",
+  read: "all" | "current",
+  upTo: number,
 ): ComparisonReport[] {
   const found = new Map<string, ComparisonReport>();
-  for (const { index, event } of eventsOf(events, REPORTED)) {
-    const { data } = event;
+  for (const {
+    index,
+    event: { data },
+  } of eventsOf(events, REPORTED, upTo)) {
     if (!isString(data.session) || (data.ladder === true && read !== "all")) continue;
     found.set(data.session, { session: data.session, index: found.get(data.session)?.index ?? index, data });
   }
   return [...found.values()];
 }
 
-export function requireBetweenDraws(events: readonly LogEvent[]): void {
-  const reported = new Set(lastReports(events).map((row) => row.session));
-  if (startedComparisons(events).some((id) => !reported.has(id)))
-    throw new Error("Wait for the registered comparison to finish.");
+const currentReports = memoByArray((events: readonly LogEvent[]) =>
+  computeLastReports(events, "current", events.length - 1),
+);
+
+export function lastReports(
+  events: readonly LogEvent[],
+  read: "all" | "current" = "current",
+  upTo = events.length - 1,
+): ComparisonReport[] {
+  return read === "current" && upTo >= events.length - 1
+    ? currentReports(events).slice()
+    : computeLastReports(events, read, upTo);
 }
 
-export function startedComparisons(events: readonly LogEvent[]): string[] {
-  const seen = new Set<string>();
-  for (const { event } of eventsOf(events, STARTED)) {
-    if (event.data.ladder !== true && isString(event.data.session)) seen.add(event.data.session);
+export const startedComparisons = (events: readonly LogEvent[]): string[] => [
+  ...new Set(
+    eventsOf(events, STARTED).flatMap(({ event: { data } }) =>
+      data.ladder !== true && isString(data.session) ? [data.session] : [],
+    ),
+  ),
+];
+
+export function requireBetweenDraws(events: readonly LogEvent[]): void {
+  const reported = new Set(lastReports(events).map((row) => row.session));
+  if (startedComparisons(events).some((id) => !reported.has(id))) {
+    throw new Error("Wait for the registered comparison to finish.");
   }
-  return [...seen];
 }
 
 export function latestBuilt(events: readonly LogEvent[]): string | null {
@@ -107,57 +140,48 @@ export function latestBuilt(events: readonly LogEvent[]): string | null {
   return asString(left);
 }
 
-export function promoted(events: readonly LogEvent[]): string | null {
-  const harness = eventsOf(events, REFERENCE_KINDS).at(-1)?.event.data.harness;
-  return asString(harness);
-}
+export const promoted = (events: readonly LogEvent[], upTo = events.length - 1): string | null =>
+  asString(eventsOf(events, REFERENCE_KINDS, upTo).at(-1)?.event.data.harness);
 
-function endingAt(last: LogEvent | undefined) {
-  if (last?.kind !== "campaign.ended" || !isString(last.data.ending)) return null;
-  return { ending: last.data.ending, why: asString(last.data.why) ?? "" };
-}
+const endingAt = (last: LogEvent | undefined) =>
+  last?.kind === "campaign.ended" && isString(last.data.ending)
+    ? { ending: last.data.ending, why: textOf(last.data.why) }
+    : null;
 
-export function endedOf(events: readonly LogEvent[]) {
-  return endingAt(events.at(-1));
-}
-
-export function effectiveEndedOf(events: readonly LogEvent[]) {
-  return endingAt(events.findLast(({ kind }) => kind !== "campaign.word"));
-}
-
+export const endedOf = (events: readonly LogEvent[]) => endingAt(events.at(-1));
+export const effectiveEndedOf = (events: readonly LogEvent[]) =>
+  endingAt(events.findLast(({ kind }) => kind !== "campaign.word"));
 export const endingOf = (events: readonly LogEvent[]): string | null =>
   effectiveEndedOf(events)?.ending ?? null;
 
-export function endedData(
+export const endedData = (
   events: readonly LogEvent[],
   {
     ending,
     why,
     answers,
   }: { readonly ending: string; readonly why: string; readonly answers?: readonly number[] },
-): JsonObject {
-  return {
-    ending,
-    why,
-    reference: promoted(events) ?? "starter",
-    latest: latestBuilt(events),
-    ...keyIfDefined("answers", answers === undefined ? undefined : [...answers]),
-  };
-}
+): JsonObject => ({
+  ending,
+  why,
+  reference: promoted(events) ?? "starter",
+  latest: latestBuilt(events),
+  ...keyIfDefined("answers", answers === undefined ? undefined : [...answers]),
+});
 
-export function referenceOf(events: readonly LogEvent[]): string | null {
-  const current = promoted(events);
+export function referenceOf(events: readonly LogEvent[], upTo = events.length - 1): string | null {
+  const current = promoted(events, upTo);
   if (current !== null) return current;
-  const reports = lastReports(events);
-  const harness = reports.map(({ data }) => data.starter).find(isString) ?? reports[0]?.data.old;
-  return asString(harness);
+  const reports = lastReports(events, "current", upTo);
+  return asString(reports.map(({ data }) => data.starter).find(isString) ?? reports[0]?.data.old);
 }
 
 export function comparedAs(
   events: readonly LogEvent[],
   harness: string,
+  upTo = events.length - 1,
 ): { comparison: string; against: string; reading: string }[] {
-  return lastReports(events).flatMap(({ session, data }) =>
+  return lastReports(events, "current", upTo).flatMap(({ session, data }) =>
     data.fresh === harness && isString(data.old) && isString(data.reading)
       ? [{ comparison: session, against: data.old, reading: data.reading }]
       : [],
@@ -169,17 +193,15 @@ export function headroomStatus(
   side: "old" | "fresh" = "old",
 ): "saturated" | "unsolvable" | "open" {
   const valid = asRecord(report.valid);
-  const informativeCount = asRecord(valid?.informative)?.[side];
-  const floor = isNumber(report.level) && report.level > 0 ? minUnanimousTasks(report.level) : 1;
+  if (valid === null) return "open";
+  const informativeCount = asRecord(valid.informative)?.[side];
+  const floor = numberOf(report.level) > 0 ? minUnanimousTasks(numberOf(report.level)) : 1;
   if (!isNumber(informativeCount) || informativeCount >= floor) return "open";
-  const anyValid = (counts: unknown) =>
-    Array.isArray(counts) && counts.some((n, at) => at > 0 && isNumber(n) && n > 0);
-  return anyValid(valid?.[side]) ? "saturated" : "unsolvable";
+  return asArray(valid[side]).some((n, at) => at > 0 && numberOf(n) > 0) ? "saturated" : "unsolvable";
 }
 
 export function maxStalledRoundsOf(events: readonly LogEvent[]): number {
-  const named = eventsOf(events, "campaign.opened").at(-1)?.event.data.patience;
-  return isNumber(named) ? named : MAX_STALLED_ROUNDS;
+  return numberOf(eventsOf(events, "campaign.opened").at(-1)?.event.data.patience, MAX_STALLED_ROUNDS);
 }
 
 export function pairsReported(
@@ -196,7 +218,7 @@ export function pairsReported(
   const aaOnly = started?.noise === true;
   const halved = sides !== "both" && !aaOnly;
   if ((sides === "fresh" && aaOnly) || (halved && solves % 2 !== 0)) return [];
-  const versions = Array.isArray(data.versions) ? data.versions.filter(isString) : [];
+  const versions = asStrings(data.versions);
   const wrong = wrongPasses(asRecord(asRecord(data.settled)?.passes) ?? {});
   const source = failWrongPasses(events, wrong);
   const shared = {
@@ -210,7 +232,7 @@ export function pairsReported(
     const harness = sides === "fresh" ? fresh : old;
     const first = eventsOf(events, REPORTED).find(({ event }) => event.data.session === session)?.event.data
       .versions;
-    const prior = !aaOnly && Array.isArray(first) ? first.filter(isString) : [];
+    const prior = aaOnly ? [] : asStrings(first);
     const kept = new Set(versions);
     return splitMirroredAA(
       source,
@@ -224,131 +246,15 @@ export function pairsReported(
 
 const solveKey = (comparison: string, task: string, harness: string) => `${comparison} ${task} ${harness}`;
 
-function recordFeasibleBest(record: TaskRecord, obj: JsonObject | null): void {
-  const { measure, direction } = obj ?? {};
-  if (!isNumber(measure)) return;
-  const better =
-    record.best === null || (direction === "lower" ? measure < record.best : measure > record.best);
-  if (better || (record.best === measure && record.bestScores === null)) {
-    record.best = measure;
-    record.bestScores = validScores(obj?.scores);
-  }
-}
-
-function taskRecords(events: readonly LogEvent[]) {
-  const { held: heldOut, released } = taskSets(events);
-  const held = new Set(heldOut);
-  const records = new Map<string, TaskRecord>();
-  const recordOf = (version: string): TaskRecord => {
-    const found = records.get(version);
-    if (found !== undefined) return found;
-    const made: TaskRecord = {
-      version,
-      held: held.has(version),
-      validAnswer: false,
-      referenceValidAnswer: false,
-      best: null,
-      bestScores: null,
-      last: null,
-    };
-    records.set(version, made);
-    return made;
-  };
-  const wrong = wrongPassesIn(events);
-  const references = new Set<string>(
-    [
-      ...eventsOf(events, REFERENCE_KINDS).map(({ event }) => asString(event.data.harness)),
-      ...eventsOf(events, ["campaign.opened", STARTED, REPORTED]).map(({ event }) =>
-        asString(event.data.starter),
-      ),
-    ].filter(isString),
-  );
-  const passedTasks = new Set<string>();
-  const referencePassedTasks = new Set<string>();
-  const rejectedIn = new Map<string, string[]>();
-  for (const solve of ranUnder(events)) {
-    const { task, harness } = solve.under;
-    const { comparison } = solve.start;
-    if (passed(solve) === true && !wrong.has(solve.id)) {
-      passedTasks.add(task);
-      if (references.has(harness)) referencePassedTasks.add(task);
-    }
-    if (!isString(comparison)) continue;
-    const key = solveKey(comparison, task, harness);
-    if (rejected(solve.ending)) rejectedIn.set(key, [...(rejectedIn.get(key) ?? []), solve.id]);
-  }
-  const reportAt = new Map(lastReports(events, "all").map((report) => [report.index, report]));
-  const reference = referenceOf(events);
-  const rulings = effectiveRulings(events);
-  const awaiting = new Set<string>();
-  for (const { index, event } of eventsOf(events, [...RECORD_KINDS, REPORTED])) {
-    const { kind, data } = event;
-    if (kind === REPORTED) {
-      const report = reportAt.get(index);
-      if (report !== undefined) {
-        addReportReading(events, report, { reference, rulings, recordOf, rejectedIn, awaiting });
-      }
-      continue;
-    }
-    const version = asString(data.version) ?? "";
-    if (kind === "task.state") {
-      if (data.state === "held") awaiting.delete(version);
-    } else if (kind === "task.gate") {
-      const valid = asRecord(data.reference)?.valid;
-      if (isNumber(valid) && valid > 0) {
-        const record = recordOf(version);
-        record.validAnswer = true;
-        record.referenceValidAnswer = true;
-      }
-    } else {
-      const record = recordOf(version);
-      record.validAnswer = true;
-      record.referenceValidAnswer = true;
-      recordFeasibleBest(record, asRecord(data.objective));
-    }
-  }
-  for (const task of passedTasks) recordOf(task).validAnswer = true;
-  for (const task of referencePassedTasks) recordOf(task).referenceValidAnswer = true;
-  const awaitingReview = [...awaiting].filter((version) => held.has(version));
-  return { records: [...records.values()], awaitingReview, held: heldOut, released };
-}
-
-function addReportReading(
-  events: readonly LogEvent[],
-  report: ComparisonReport,
-  ctx: {
-    readonly reference: string | null;
-    readonly rulings: ReadonlyMap<string, string | null>;
-    readonly recordOf: (version: string) => TaskRecord;
-    readonly rejectedIn: ReadonlyMap<string, readonly string[]>;
-    readonly awaiting: Set<string>;
-  },
-): void {
-  const { session, data } = report;
-  const { reference, rulings, recordOf, rejectedIn, awaiting } = ctx;
-  const side = data.fresh === reference ? "fresh" : data.old === reference ? "old" : null;
-  const refHarness = side === null ? undefined : data[side];
-  for (const task of Array.isArray(data.aside) ? data.aside.filter(isString) : []) {
-    const record = recordOf(task);
-    record.last = "awaiting-review";
-    const own = isString(refHarness) ? (rejectedIn.get(solveKey(session, task, refHarness)) ?? []) : [];
-    if (own.some((solve) => rulings.get(solve) !== "solver-fail")) {
-      awaiting.delete(task);
-      awaiting.add(task);
-    }
-  }
-  for (const pair of pairsReported(events, report)) {
-    const record = recordOf(pair.task);
-    record.last = side === null ? "earlier-reference" : `reference-${validityConsistency(pair[side])}`;
-    awaiting.delete(pair.task);
-  }
-}
-
 export const canonicalFamily = (family: string): string => family.trim().toLowerCase();
 
-export function releasedFamiliesOf(events: readonly LogEvent[], families = familiesOf(events)): Set<string> {
+export function releasedFamiliesOf(
+  events: readonly LogEvent[],
+  families: ReadonlyMap<string, string | null> = familiesOf(events),
+  upTo = events.length - 1,
+): Set<string> {
   const released = new Set<string>();
-  for (const { event } of eventsOf(events, "task.state")) {
+  for (const { event } of eventsOf(events, "task.state", upTo)) {
     for (const version of releasedVersions(event.data)) {
       const family = families.get(version);
       if (isString(family) && family !== "") released.add(family);
@@ -357,71 +263,151 @@ export function releasedFamiliesOf(events: readonly LogEvent[], families = famil
   return released;
 }
 
-export const freshIncumbent = (events: readonly LogEvent[]): boolean =>
-  eventsOf(events, "campaign.opened").at(-1)?.event.data.freshIncumbent === true;
+export const freshIncumbent = (events: readonly LogEvent[], upTo = events.length - 1): boolean =>
+  eventsOf(events, "campaign.opened", upTo).at(-1)?.event.data.freshIncumbent === true;
 
-export function pendingDecision(events: readonly LogEvent[]) {
-  const marker = eventsOf(events, "build.checkpoint").findLast(({ event }) => isString(event.data.incumbent));
-  if (marker === undefined) return null;
-  const { incumbent, harness } = marker.event.data;
-  if (!isString(incumbent) || !isString(harness)) return null;
+export function pendingDecision(events: readonly LogEvent[], upTo = events.length - 1) {
+  const marker = eventsOf(events, "build.checkpoint", upTo).findLast(({ event }) =>
+    isString(event.data.incumbent),
+  );
+  const { incumbent, harness } = marker?.event.data ?? {};
+  if (marker === undefined || !isString(incumbent) || !isString(harness)) return null;
   if (
-    events
-      .slice(marker.index + 1)
-      .some(
-        ({ kind, data }) =>
-          isReferenceChange(kind) || (kind === REPORTED && data.old === incumbent && data.fresh === harness),
-      )
+    eventsOf(events, [...REFERENCE_KINDS, REPORTED], upTo).some(
+      ({ index, event: { kind, data } }) =>
+        index > marker.index &&
+        (isReferenceChange(kind) || (kind === REPORTED && data.old === incumbent && data.fresh === harness)),
+    )
   )
     return null;
   return { after: marker.index, old: incumbent, fresh: harness };
 }
 
-export function poolOf(events: readonly LogEvent[]) {
-  const { records, awaitingReview, held, released } = taskRecords(events);
-  const pending = pendingDecision(events);
-  const prior = new Set(freshIncumbent(events) ? [] : beforePromotion(events).held);
+function computePool(events: readonly LogEvent[], upTo: number) {
+  const { held, released } = taskSets(events, upTo);
+  const heldSet = new Set(held);
+  const feasible = new Set<string>();
+  const referenceFeasible = new Set<string>();
+  const bests = new Map<string, number>();
+  const bestScores = new Map<string, Readonly<Record<string, number>>>();
+  const outcomes = new Map<string, Outcome>();
+  const wrong = wrongPassesIn(events, upTo);
+  const references = new Set<string>(
+    [
+      ...eventsOf(events, REFERENCE_KINDS, upTo).map(({ event }) => asString(event.data.harness)),
+      ...eventsOf(events, ["campaign.opened", STARTED, REPORTED], upTo).map(({ event }) =>
+        asString(event.data.starter),
+      ),
+    ].filter(isString),
+  );
+  const rejectedIn = new Map<string, string[]>();
+  for (const solve of ranUnder(events, countedSolves(events, upTo), upTo)) {
+    const { task, harness } = solve.under;
+    if (passed(solve) === true && !wrong.has(solve.id)) {
+      feasible.add(task);
+      if (references.has(harness)) referenceFeasible.add(task);
+    }
+    if (isString(solve.start.comparison) && rejected(solve.ending)) {
+      pushTo(rejectedIn, solveKey(solve.start.comparison, task, harness), solve.id);
+    }
+  }
+  const reportAt = new Map(lastReports(events, "all", upTo).map((report) => [report.index, report]));
+  const [reference, rulings, awaiting] = [
+    referenceOf(events, upTo),
+    effectiveRulings(events, upTo),
+    new Set<string>(),
+  ];
+  for (const {
+    index,
+    event: { kind, data },
+  } of eventsOf(events, RECORD_KINDS, upTo)) {
+    if (kind === REPORTED) {
+      const report = reportAt.get(index);
+      if (report === undefined) continue;
+      const side = report.data.fresh === reference ? "fresh" : report.data.old === reference ? "old" : null;
+      const refHarness = side === null ? undefined : report.data[side];
+      for (const task of asStrings(report.data.aside)) {
+        outcomes.set(task, "awaiting-review");
+        const own = isString(refHarness)
+          ? (rejectedIn.get(solveKey(report.session, task, refHarness)) ?? [])
+          : [];
+        if (own.some((solve) => rulings.get(solve) !== "solver-fail")) {
+          awaiting.delete(task);
+          awaiting.add(task);
+        }
+      }
+      for (const pair of pairsReported(events, report)) {
+        outcomes.set(
+          pair.task,
+          side === null ? "earlier-reference" : `reference-${validityConsistency(pair[side])}`,
+        );
+        awaiting.delete(pair.task);
+      }
+      continue;
+    }
+    const version = textOf(data.version);
+    if (kind === "task.state") {
+      if (data.state === "held") awaiting.delete(version);
+      continue;
+    }
+    if (kind !== "task.feasible" && numberOf(asRecord(data.reference)?.valid) <= 0) continue;
+    feasible.add(version);
+    referenceFeasible.add(version);
+    const obj = kind === "task.feasible" ? asRecord(data.objective) : null;
+    if (obj === null || !isNumber(obj.measure)) continue;
+    const { measure, direction } = obj;
+    const prev = bests.get(version);
+    const better = prev === undefined || (direction === "lower" ? measure < prev : measure > prev);
+    if (!better && (prev !== measure || bestScores.has(version))) continue;
+    bests.set(version, measure);
+    const scores = validScores(obj.scores);
+    if (scores !== null) bestScores.set(version, scores);
+    else bestScores.delete(version);
+  }
+  const pending = pendingDecision(events, upTo);
+  const prior = new Set(freshIncumbent(events, upTo) ? [] : beforePromotion(events, upTo).held);
   if (pending !== null) {
-    for (const { index, event } of eventsOf(events, "task.proposed")) {
+    for (const { index, event } of eventsOf(events, "task.proposed", upTo)) {
       if (index <= pending.after && isString(event.data.version)) prior.add(event.data.version);
     }
   }
-  const awaitingReviewSet = new Set(awaitingReview);
+  const awaitingReview = [...awaiting].filter((v) => heldSet.has(v));
   const families = familiesOf(events);
-  const releasedFamilies = new Set([...releasedFamiliesOf(events, families)].map(canonicalFamily));
-  const inReleasedFamily = (task: string) => {
+  const releasedFamilies = new Set([...releasedFamiliesOf(events, families, upTo)].map(canonicalFamily));
+  const frontier = held.filter((task) => {
     const family = families.get(task);
-    return isString(family) && releasedFamilies.has(canonicalFamily(family));
-  };
-  const eligible = held.filter((task) => !awaitingReviewSet.has(task) && !inReleasedFamily(task));
+    return (
+      !awaiting.has(task) &&
+      !prior.has(task) &&
+      !(isString(family) && releasedFamilies.has(canonicalFamily(family)))
+    );
+  });
   return {
     held: held.length,
     released: released.length,
-    frontier: eligible.filter((task) => !prior.has(task)),
+    frontier,
     awaitingReview,
-    feasible: new Set(records.flatMap(({ version, validAnswer }) => (validAnswer ? [version] : []))),
-    referenceFeasible: new Set(
-      records.flatMap(({ version, referenceValidAnswer }) => (referenceValidAnswer ? [version] : [])),
-    ),
-    bests: new Map(records.flatMap(({ version, best }) => (best === null ? [] : [[version, best] as const]))),
-    bestScores: new Map(
-      records.flatMap(({ version, bestScores }) =>
-        bestScores === null ? [] : [[version, bestScores] as const],
-      ),
-    ),
-    outcomes: new Map(
-      records.flatMap(({ version, last }) => (last === null ? [] : [[version, last] as const])),
-    ),
+    feasible,
+    referenceFeasible,
+    bests,
+    bestScores,
+    outcomes,
   };
 }
 
-export function activePromotionAt(events: readonly LogEvent[]): number | null {
+const fullPool = memoByArray((events: readonly LogEvent[]) => computePool(events, events.length - 1));
+
+export function poolOf(events: readonly LogEvent[], upTo = events.length - 1) {
+  return upTo >= events.length - 1 ? fullPool(events) : computePool(events, upTo);
+}
+
+export function activePromotionAt(events: readonly LogEvent[], upTo = events.length - 1): number | null {
   const installed = new Map<string, number>();
   let current: number | null = null;
   for (const {
     index,
     event: { kind, data },
-  } of eventsOf(events, REFERENCE_KINDS)) {
+  } of eventsOf(events, REFERENCE_KINDS, upTo)) {
     if (!isString(data.harness)) continue;
     if (kind === REVERTED) {
       current = installed.get(data.harness) ?? null;
@@ -433,31 +419,20 @@ export function activePromotionAt(events: readonly LogEvent[]): number | null {
   return current;
 }
 
-function beforePromotion(events: readonly LogEvent[]) {
-  const at = activePromotionAt(events);
+function beforePromotion(events: readonly LogEvent[], upTo = events.length - 1) {
+  const at = activePromotionAt(events, upTo);
   return at === null ? { states: new Map(), held: [], released: [] } : taskSets(events, at);
 }
 
-function publicTaskKey(data: JsonObject, version: string): string {
-  const task = asRecord(data.task);
-  const taskId = asString(task?.taskId) ?? asString(data.taskId);
-  if (taskId === null) return version;
-  const family = asString(task?.family) ?? asString(data.family);
-  return hashJsonValue({
-    taskId,
-    ...(family === null ? {} : { family }),
-    ...(task?.publicInput === undefined ? {} : { publicInput: task.publicInput }),
-  });
-}
-
 export function publicDraw(events: readonly LogEvent[], versions: readonly string[], seed: string): string[] {
-  const keys = new Map(
-    eventsOf(events, "task.proposed").flatMap(({ event }) => {
-      const version = asString(event.data.version);
-      return version === null ? [] : [[version, publicTaskKey(event.data, version)] as const];
-    }),
-  );
-  return [...new Set(versions)]
+  const unique = [...new Set(versions)];
+  const wanted = new Set(unique);
+  const keys = new Map<string, string>();
+  for (const { event } of eventsOf(events, "task.proposed")) {
+    const version = asString(event.data.version);
+    if (version !== null && wanted.has(version)) keys.set(version, publicTaskKey(event, version));
+  }
+  return unique
     .map((version) => {
       const key = keys.get(version) ?? version;
       return { version, key, rank: sha256(`${seed}:${key}`) };
@@ -479,7 +454,7 @@ function referenceFailedTasks(events: readonly LogEvent[]): Set<string> {
       (solve) =>
         solve.under.side === "test" && isString(solve.start.comparison) && solve.under.harness === reference,
     ),
-    (solve) => asString(solve.start.comparison) ?? "",
+    (solve) => textOf(solve.start.comparison),
   );
   const failed = new Set<string>();
   for (const { session, data } of lastReports(events, "all")) {
@@ -510,50 +485,44 @@ export function releaseOrder(
   seed: string,
 ): [string, string][] {
   const { held, released } = taskSets(events);
-  const heldSet = new Set(held);
-  const releasedSet = new Set(released);
+  const [heldSet, releasedSet, poolSet] = [new Set(held), new Set(released), new Set(pool)];
   const prior = beforePromotion(events);
   const priorEpoch = new Set([...prior.held, ...prior.released]);
   const failed = [...referenceFailedTasks(events)].filter(
-    (version) => !priorEpoch.has(version) && (heldSet.has(version) || releasedSet.has(version)),
+    (v) => !priorEpoch.has(v) && (heldSet.has(v) || releasedSet.has(v)),
   );
-  const poolSet = new Set(pool);
-  const failedLimit = Math.floor(failed.length / 2);
-  const failedAlreadyReleased = failed.filter((version) => releasedSet.has(version)).length;
   const failedSet = new Set(failed);
-  const rest = pool.filter((version) => !failedSet.has(version));
   const familyByVersion = familiesOf(events);
-  const familyOf = (version: string) => familyByVersion.get(version) ?? version;
+  const familyOf = (v: string) => familyByVersion.get(v) ?? v;
   const membersByFamily = Map.groupBy(pool, familyOf);
-  const chosen: string[] = [];
-  let failedReleased = failedAlreadyReleased;
-  const seenFamilies = new Set<string>();
-  const candidates = [
+  const [chosen, seenFamilies]: [string[], Set<string>] = [[], new Set()];
+  let failedReleased = failed.filter((v) => releasedSet.has(v)).length;
+  const failedLimit = Math.floor(failed.length / 2);
+  for (const version of [
     ...publicDraw(
       events,
-      failed.filter((version) => poolSet.has(version)),
+      failed.filter((v) => poolSet.has(v)),
       seed,
     ),
-    ...publicDraw(events, rest, seed),
-  ];
-  for (const version of candidates) {
+    ...publicDraw(
+      events,
+      pool.filter((v) => !failedSet.has(v)),
+      seed,
+    ),
+  ]) {
     const family = familyOf(version);
     if (seenFamilies.has(family)) continue;
     seenFamilies.add(family);
     const members = membersByFamily.get(family) ?? [];
-    const famFailed = members.filter((member) => failedSet.has(member)).length;
-    if (
-      chosen.length + members.length > count ||
-      (famFailed > 0 && failedReleased + famFailed > failedLimit)
-    ) {
+    const famFailed = members.filter((m) => failedSet.has(m)).length;
+    if (chosen.length + members.length > count || (famFailed > 0 && failedReleased + famFailed > failedLimit))
       continue;
-    }
     chosen.push(...members);
     failedReleased += famFailed;
   }
-  return chosen.map((version) => [
-    version,
-    failedSet.has(version) ? ": the reference harness failed it in the last comparison, and it is" : ":",
+  return chosen.map((v) => [
+    v,
+    failedSet.has(v) ? ": the reference harness failed it in the last comparison, and it is" : ":",
   ]);
 }
 
@@ -571,48 +540,108 @@ export function familyConcentration(families: readonly (string | null | undefine
   };
 }
 
-export function firstComparisonSaturation(
-  events: readonly LogEvent[],
-  reported: readonly { readonly pairs: readonly Paired[] }[],
-  bests: ReadonlyMap<string, number> = poolOf(events).bests,
-) {
-  const writers = writersOf(events);
-  const firstByTask = new Map<
-    string,
-    { readonly writer: string; readonly saturated: boolean; readonly headroom: number | null }
-  >();
-  for (const { pairs } of reported) {
-    for (const pair of pairs) {
-      if (firstByTask.has(pair.task)) continue;
-      const best = bests.get(pair.task);
-      firstByTask.set(pair.task, {
-        writer: writers.get(pair.task) ?? OPENING,
-        saturated: isReferenceSaturated(pair, best),
-        headroom: remainingCodeHeadroom(pair, "old", best)?.headroom ?? null,
-      });
-    }
+export function spent(events: readonly LogEvent[], id: string): string | null {
+  const mine = eventsOf(events, ["build.started", BUILD_FINISHED]).filter(
+    ({ event: { data } }) => data.session === id,
+  );
+  if (!mine.some(({ event: { kind } }) => kind === "build.started")) return null;
+  const endedAs = mine.findLast(({ event: { kind } }) => kind === BUILD_FINISHED)?.event.data.ended;
+  if (endedAs === undefined) {
+    return `session ${id} started and never finished; a round does not run a second session under one id`;
   }
-  const byWriter = new Map<
-    string,
-    {
-      readonly saturated: number;
-      readonly total: number;
-      readonly meanHeadroom: number | null;
-      readonly headroomCount: number;
-    }
-  >();
-  for (const [writer, rows] of Map.groupBy([...firstByTask.values()], ({ writer: who }) => who)) {
-    const headrooms = rows.flatMap(({ headroom }) => (headroom === null ? [] : [headroom]));
-    byWriter.set(writer, {
-      saturated: rows.filter(({ saturated }) => saturated).length,
-      total: rows.length,
-      meanHeadroom: mean(headrooms),
-      headroomCount: headrooms.length,
-    });
-  }
-  return {
-    totalFirst: firstByTask.size,
-    totalSaturated: [...firstByTask.values()].filter(({ saturated }) => saturated).length,
-    byWriter,
+  return INTERRUPTED.has(endedAs)
+    ? `session ${id} ${endedAs === "killed" ? "was killed" : "crashed"}, so what it froze is not compared`
+    : null;
+}
+
+type PracticeRecord = { readonly solves: string[]; passed: number };
+
+export function referenceAtStart(events: readonly LogEvent[], upTo = events.length - 1, session?: string) {
+  const changes = eventsOf(events, ["build.started", ...REFERENCE_KINDS], upTo)
+    .filter(
+      ({ event: { kind, data } }) =>
+        session === undefined || isReferenceChange(kind) || data.session === session,
+    )
+    .filter(({ event }, i) => i === 0 || isReferenceChange(event.kind) || isString(event.data.reference));
+  return (started: number) => {
+    const at = changes.findLast(({ index }) => index < started)?.event.data;
+    return at === undefined ? undefined : (at.harness ?? at.reference ?? at.parent);
   };
+}
+
+export function practiceRecords(
+  events: readonly LogEvent[],
+  digest?: string | null,
+  referenceDigest: string | null = null,
+  slice: { readonly setting: string | null; readonly upTo: number } | null = null,
+) {
+  const { upTo = events.length - 1, setting = null } = slice ?? {};
+  const [stands, referenceAt, states] = [
+    effectiveRulings(events, upTo),
+    referenceAtStart(events, upTo),
+    taskStates(events, upTo),
+  ];
+  const [records, candidates, history, selected] = [
+    new Map<string, Map<string, PracticeRecord>>(),
+    new Map<string, Map<string, PracticeRecord>>(),
+    new Map<string, Map<string, PracticeRecord>>(),
+    new Map<string, string>(),
+  ];
+  const former = new Set(
+    eventsOf(events, "harness.reverted", upTo)
+      .map(({ event }) => event.data.from)
+      .filter(isString),
+  );
+  const finished = ended(practiceRan(events, upTo)).filter(
+    ({ under }) => !states.has(under.task) || states.get(under.task) === "released",
+  );
+  const activeSetting =
+    setting ??
+    (digest === undefined
+      ? null
+      : (() => {
+          const picked =
+            finished.findLast(({ under }) => under.harness === digest || under.harness === referenceDigest) ??
+            finished.at(-1);
+          return picked === undefined ? null : settingId(picked.under);
+        })());
+  const add = (
+    index: Map<string, Map<string, PracticeRecord>>,
+    solve: (typeof finished)[number],
+    pass: boolean,
+  ) => {
+    const { task, harness } = solve.under;
+    const byDigest = index.get(task) ?? new Map<string, PracticeRecord>();
+    const held = byDigest.get(harness) ?? { solves: [], passed: 0 };
+    held.solves.push(solve.id);
+    if (pass) held.passed += 1;
+    byDigest.set(harness, held);
+    index.set(task, byDigest);
+  };
+  let excluded = 0;
+  for (const solve of finished) {
+    const { harness, task } = solve.under;
+    if (activeSetting !== null && settingId(solve.under) !== activeSetting) continue;
+    if (solve.ending?.outcome === "non-result") continue;
+    const pass = passed(solve);
+    if (isExcludedRejection(events, solve, stands) || pass === null) {
+      if (harness === digest) excluded += 1;
+      continue;
+    }
+    const at = referenceAt(solve.started);
+    add(records, solve, pass);
+    if (harness === referenceDigest) continue;
+    if (at === harness && former.has(harness)) add(history, solve, pass);
+    if (isString(at) && at !== harness) {
+      add(candidates, solve, pass);
+      if (selected.get(task) !== digest || !selected.has(task)) selected.set(task, harness);
+    }
+  }
+  const candidateFor = (task: string, previous: boolean) => {
+    const key = previous ? selected.get(task) : digest;
+    if (!isString(key)) return null;
+    const record = candidates.get(task)?.get(key);
+    return record === undefined ? null : { digest: key, ...record };
+  };
+  return { records, excluded, finished, candidateFor, history, former, digest, referenceDigest };
 }

@@ -1,6 +1,6 @@
+import { keepCutNotes, MEMORY_FILE, sessionDirs } from "../src/sandbox/policy.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
-import { keepCutNotes, MEMORY_FILE, sessionDirs } from "../src/builder/session.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { endedOf } from "../src/kernel/reports.ts";
 import {
@@ -12,8 +12,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { basename, dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn } from "../src/meta/process.ts";
+import { basename, dirname, join } from "../src/meta/path.ts";
 import { processGroupExists, runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import type { Run } from "../tools/runs/registry.ts";
 import {

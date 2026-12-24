@@ -1,30 +1,58 @@
 import {
   AGENT_DIR,
+  CODING_TOOLS,
   GUIDE_FILE,
   TOOL_HOST_DIR,
   TOOL_TREE_DIR,
   TOOLS_SPEC_FILE,
 } from "../meta/bundle-layout.ts";
 import {
+  containsPath,
   existsSync,
   lstatSync,
   readdirSync,
   readFileSync,
   realpathSync,
-  rmSync,
-  writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { containsPath } from "../meta/path-containment.ts";
-import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
-import { basename, dirname, join, relative } from "../meta/path.ts";
-import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
-import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
-import { portableGuide } from "./starter.ts";
+import { asRecord, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
+import { basename, dirname, join } from "../meta/path.ts";
+import { hashJsonValue } from "../meta/digest.ts";
+import { addToSet, hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
+
+const HOST_ONLY_LINE = /(?:^|\r?\n)#{1,6}[ \t]+Validity and score[ \t]*(?:#+[ \t]*)?(?=\r?\n|$)/iu;
+
+const NO_TOOLS_MODULE =
+  "// @bun\n\nvar createDomainHarness = () => ({\n  tools: []\n});\nexport {\n  createDomainHarness\n};\n";
+export const DEFAULT_SPEC = { presets: [...CODING_TOOLS], tools: [] };
+
+export interface HarnessSnapshot {
+  readonly spec: JsonValue;
+  readonly guide: string | null;
+  readonly tree:
+    | readonly { readonly path: string; readonly mode: number; readonly content: string | null }[]
+    | null;
+}
+
+export function harnessDigestFromSnapshot(snapshot: HarnessSnapshot): string {
+  return hashJsonValue({
+    module: NO_TOOLS_MODULE,
+    spec: snapshot.spec,
+    guide: snapshot.guide,
+    tree: snapshot.tree,
+  });
+}
+
+export const BARE_HARNESS_DIGEST = harnessDigestFromSnapshot({ spec: DEFAULT_SPEC, guide: null, tree: null });
+
+export function portableGuide(guide: string): string {
+  const match = HOST_ONLY_LINE.exec(guide);
+  return match === null ? guide : guide.slice(0, match.index);
+}
 
 const INSTALLED =
   /(?:^|\/)(?:site-packages|dist-packages|node_modules|\.?venv|vendor|include|__pycache__)(?:\/|$)/u;
-const SKIP_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/u;
+export const SKIP_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/u;
 const SITE_DIR = /^(?:site|dist)-packages$/u;
 const INTERPRETER_HOME = /\/lib\/python\d[\d.]*\//u;
 const PYTHON_LIB = /^python\d[\d.]*$/u;
@@ -50,8 +78,6 @@ const UV_RUN_VALUE_OPT_RE =
 const JSON_CLI_RE = /(?:\b(?:json\.loads?|JSON\.parse|answer_format)|--(?:spec|manifest|schema))\b/u;
 const GENERIC_KEY_RE =
   /^(?:files?|paths?|outputs?|results?|items?|data|values?|text|name|status|answer|answers|entries|records?|summary|report|deliverables?|notes?)$/iu;
-const IMPORT_REF_RE =
-  /(?:(?:^|['";\n])\s*(?:from\s+([\w]+)(?:\.|\s+import\b)|import\s+([\w.,\s]+?)(?=[;#\n'"]|$))|\s-m\s+([\w]+)\b|(?:require\s*\(|from\s+)['"][^'"\n]*(?:^|\/)([\w-]+)(?:\.[a-z]+)?['"])/gu;
 const MIN_KEY_LEN = 4;
 const WORD_RE = /[\p{L}\p{N}]+/gu;
 const TOKEN_RE = /[\p{L}\p{N}_](?:[\p{L}\p{N}_.:-]*[\p{L}\p{N}_])?/gu;
@@ -136,7 +162,8 @@ function walkTree(
       treeFiles += 1;
       const child = join(dir, e.name);
       if (e.isDirectory()) {
-        if (mode !== "count" && METADATA.test(e.name)) {
+        const isMeta = METADATA.test(e.name);
+        if (mode !== "count" && isMeta) {
           const site = prefix === "" ? "" : `${prefix}/`;
           marks.set(`${site}${e.name}/`, { site, name: e.name.replace(PAST_NAME, "") });
         }
@@ -144,7 +171,7 @@ function walkTree(
           mode !== "all" ||
           SKIP_DIR.test(e.name) ||
           e.name.endsWith(".libs") ||
-          METADATA.test(e.name) ||
+          isMeta ||
           isInterpreterHome(child)
             ? "count"
             : SITE_DIR.test(e.name)
@@ -152,12 +179,13 @@ function walkTree(
               : "all";
         if (next !== "count" || scope === "full")
           walk(child, next === "count" ? "" : join(prefix, e.name), next);
-      } else if (e.isSymbolicLink() && !existsSync(child)) {
-        brokenLinks += 1;
-      } else if (mode === "all" && e.isSymbolicLink()) {
-        const target = realpathSync(child);
-        if (target.startsWith(`${root}/`) && lstatSync(target).isFile())
-          files.push({ path: join(prefix, e.name), bytes: 0 });
+      } else if (e.isSymbolicLink()) {
+        if (!existsSync(child)) brokenLinks += 1;
+        else if (mode === "all") {
+          const target = realpathSync(child);
+          if (target.startsWith(`${root}/`) && lstatSync(target).isFile())
+            files.push({ path: join(prefix, e.name), bytes: 0 });
+        }
       } else if (mode === "all" && e.isFile()) {
         files.push({ path: join(prefix, e.name), bytes: lstatSync(child).size });
       }
@@ -165,8 +193,7 @@ function walkTree(
   };
   walk(root, "", "all");
   const recordOf = (p: string) => (existsSync(join(root, p)) ? readFileSync(join(root, p), "utf8") : null);
-  const installedPaths = new Set<string>();
-  const installedFolders = new Set<string>();
+  const [installedPaths, installedFolders] = [new Set<string>(), new Set<string>()];
   for (const [meta, { site, name }] of marks) {
     installedFolders.add(meta);
     const record = recordOf(`${meta}RECORD`) ?? recordOf(`${meta}installed-files.txt`);
@@ -185,21 +212,21 @@ function walkTree(
       if (entry.trim() !== "") installedPaths.add(resolved(`${from}${entry}`));
     }
   }
-  const folders = [...installedFolders];
-  const homes = [
-    ...new Set(files.map(({ path }) => path.slice(0, path.search(INTERPRETER_HOME) + 1))),
-  ].filter(Boolean);
+  const [folders, homes] = [
+    [...installedFolders],
+    [...new Set(files.map(({ path }) => path.slice(0, path.search(INTERPRETER_HOME) + 1)))].filter(Boolean),
+  ];
   const paths = files
-    .filter(
-      ({ path, bytes }) =>
-        bytes <= MAX_WRITTEN_BYTES &&
-        !INSTALLED.test(path) &&
-        !homes.some((h) => path.startsWith(h)) &&
-        !WHEEL_LIBS.test(path) &&
-        !installedPaths.has(path) &&
-        !folders.some((f) => path.startsWith(f)),
+    .flatMap(({ path, bytes }) =>
+      bytes <= MAX_WRITTEN_BYTES &&
+      !INSTALLED.test(path) &&
+      !WHEEL_LIBS.test(path) &&
+      !installedPaths.has(path) &&
+      !homes.some((h) => path.startsWith(h)) &&
+      !folders.some((f) => path.startsWith(f))
+        ? [path]
+        : [],
     )
-    .map(({ path }) => path)
     .toSorted();
   return { root, paths, brokenLinks, treeFiles };
 }
@@ -231,7 +258,7 @@ export function unknownToolSpecKeys(dir: string): string[] {
   if (!Array.isArray(tools)) return [];
   return tools.flatMap((entry) => {
     const rec = asRecord(entry);
-    const name = isString(rec?.name) ? rec.name : "";
+    const name = textOf(rec?.name);
     return Object.entries(asRecord(rec?.parameters) ?? {}).flatMap(([field, kind]) => {
       const extra = Object.keys(asRecord(kind) ?? {}).filter((key) => !PARAMETER_KEYS.has(key));
       return extra.length === 0 ? [] : [`${name}.${field}: ${extra.join(", ")}`];
@@ -274,9 +301,8 @@ export function readHarnessFiles(
   const tools = asRecord(toolSpec(stateDir))?.tools;
   if (Array.isArray(tools) && tools.length > 0)
     written.push({ path: "tools", text: capturedJsonStringify(tools), executable: false });
-  const size = existsSync(stateDir)
-    ? { guide: nonblankLines(guide ?? ""), files: paths.length, lines }
-    : null;
+  const rawGuide = guide ?? "";
+  const size = existsSync(stateDir) ? { guide: nonblankLines(rawGuide), files: paths.length, lines } : null;
   const examKeys = [...new Set(answerKeys)];
   const specificKeys = examKeys.filter((k) => !GENERIC_KEY_RE.test(k));
   const minKeys = specificKeys.length === 0 ? 0 : examKeys.length >= 2 ? 2 : 1;
@@ -284,35 +310,37 @@ export function readHarnessFiles(
   const [campaignRefFiles, coupledBins, unvendoredFetchers]: [string[], string[], string[]] = [[], [], []];
   for (const { path, text, executable } of written) {
     const hostOnly = path.startsWith(`${TOOL_HOST_DIR}/`);
-    const codeFile = isBinPath(path) || isLibraryPath(path);
     hostPaths += (text.match(HOST_PATH_RE) ?? []).length;
     hostShebangs += Number(HOST_SHEBANG_RE.test(text));
     plainBins += Number((isBinPath(path) || hostOnly || path === "hooks/before_submit") && !executable);
-    if (path !== "guide" && !hostOnly && text.search(CAMPAIGN_FILE_RE) >= 0) campaignRefFiles.push(path);
+    if (hostOnly) continue;
+    const codeFile = isBinPath(path) || isLibraryPath(path);
+    if (path !== "guide" && text.search(CAMPAIGN_FILE_RE) >= 0) campaignRefFiles.push(path);
     if (
-      !hostOnly &&
       (codeFile || path === "hooks/before_submit" || path.endsWith(".sh")) &&
       isShellSource(path, text, executable) &&
       hasUnvendoredFetch(text)
     ) {
       unvendoredFetchers.push(path);
     }
-    if (!hostOnly && minKeys > 0 && codeFile && JSON_CLI_RE.test(text)) {
+    if (minKeys > 0 && codeFile && JSON_CLI_RE.test(text)) {
       const matched = examKeys.filter((k) => hasWholeToken(text, k));
       if (matched.length >= minKeys && matched.some((k) => !GENERIC_KEY_RE.test(k))) coupledBins.push(path);
     }
   }
-  const kept = guide === null ? "" : portableGuide(guide);
+  const kept = portableGuide(rawGuide);
   const keptHostRefMatches = kept.match(CAMPAIGN_FILE_RE) ?? [];
-  const keptHostRefNames = [...new Set(keptHostRefMatches)].toSorted();
-  const keptFormatKeyNames = specificKeys.filter((k) => hasWholeToken(kept, k)).toSorted();
-  const keptRuleIdNames = ruleIds.filter((id) => hasWholeToken(kept, id)).toSorted();
+  const [keptHostRefNames, keptFormatKeyNames, keptRuleIdNames] = [
+    [...new Set(keptHostRefMatches)].toSorted(),
+    specificKeys.filter((k) => hasWholeToken(kept, k)).toSorted(),
+    ruleIds.filter((id) => hasWholeToken(kept, id)).toSorted(),
+  ];
   return {
     written,
     brokenLinks,
     treeFiles,
     size,
-    hasSplit: guide !== null && kept.length < guide.length,
+    hasSplit: kept.length < rawGuide.length,
     keptLines: nonblankLines(kept),
     keptHostRefs: keptHostRefMatches.length,
     keptHostRefNames,
@@ -327,138 +355,6 @@ export function readHarnessFiles(
     coupledBins: coupledBins.toSorted(),
     unvendoredFetchers: unvendoredFetchers.toSorted(),
   };
-}
-
-export function harnessPortabilitySummary(info: ReturnType<typeof readHarnessFiles>) {
-  const { guide, files: toolFiles, lines: toolLines } = info.size ?? { guide: 0, files: 0, lines: 0 };
-  return {
-    guide,
-    toolFiles,
-    toolLines,
-    ratio: toolLines === 0 ? "guide-only" : `${(guide / toolLines).toFixed(2)}x`,
-    hazards: info.hostPaths + info.hostShebangs + info.plainBins + info.brokenLinks,
-    coupledBins: info.coupledBins,
-  };
-}
-
-function coupledFiles(harnessDir: string, answerKeys: readonly string[]): Set<string> {
-  const info = readHarnessFiles(harnessDir, answerKeys, []);
-  const coupled = new Set([...info.campaignRefFiles, ...info.coupledBins]);
-  const candidates = info.written
-    .filter(({ path }) => isBinPath(path) || isLibraryPath(path) || path === "hooks/before_submit")
-    .map(({ path, text }) => {
-      const stems = new Set<string>();
-      for (const [, fromMod, importList, pyMod, jsMod] of text.matchAll(IMPORT_REF_RE)) {
-        for (const m of [fromMod, pyMod, jsMod]) if (m !== undefined) stems.add(m);
-        for (const part of (importList ?? "").split(",")) {
-          const mod = part.trim().split(/[\s.]/u)[0] ?? "";
-          if (mod !== "") stems.add(mod);
-        }
-      }
-      return { path, text, stems };
-    });
-  for (let changed = true; changed; ) {
-    changed = false;
-    const [tokens, leafMods] = [new Set<string>(), new Set<string>()];
-    for (const rel of coupled) {
-      if (isBinPath(rel)) {
-        tokens.add(rel);
-        continue;
-      }
-      if (!isLibraryPath(rel)) continue;
-      const parts = rel.replace(/\.[^/.]+$/u, "").split("/");
-      const base = parts.at(-1) ?? "";
-      const isDunder = base === "__init__" || base === "__main__";
-      const pkg = isDunder ? parts.slice(0, -1) : parts;
-      tokens.add(rel);
-      if (!isDunder) tokens.add(basename(rel));
-      if (pkg.length >= 2) {
-        tokens.add(pkg.join("."));
-        tokens.add(pkg.slice(-2).join("."));
-      }
-      const rootDir = /^(?:lib|src|python|helpers)$/u;
-      if (isDunder && pkg.length >= 2 && !rootDir.test(pkg.at(-1) ?? "")) tokens.add(pkg.at(-1) ?? "");
-      if (
-        !isDunder &&
-        parts.length === 2 &&
-        rootDir.test(parts[0] ?? "") &&
-        base.length >= MIN_KEY_LEN &&
-        !GENERIC_KEY_RE.test(base)
-      ) {
-        leafMods.add(base);
-      }
-    }
-    const [tokList, leafList] = [[...tokens], [...leafMods]];
-    for (const { path, text, stems } of candidates) {
-      if (
-        !coupled.has(path) &&
-        (tokList.some((m) => hasWholeToken(text, m)) || leafList.some((m) => stems.has(m)))
-      ) {
-        coupled.add(path);
-        changed = true;
-      }
-    }
-  }
-  return coupled;
-}
-
-export function stripHostOnly(
-  harnessDir: string,
-  answerKeys: readonly string[] = [],
-): { readonly removed: readonly string[]; readonly guideStripped: boolean } {
-  const removed: string[] = [];
-  let guideStripped = false;
-  const guideFile = join(harnessDir, GUIDE_PATH);
-  if (existsSync(guideFile)) {
-    const guide = readFileSync(guideFile, "utf8");
-    const kept = portableGuide(guide);
-    if (kept.length < guide.length) {
-      guideStripped = true;
-      writeFileSync(guideFile, kept.trim() === "" ? "" : `${kept.trimEnd()}\n`);
-    }
-  }
-  const tree = join(harnessDir, TOOL_TREE_DIR);
-  if (!existsSync(tree)) return { removed, guideStripped };
-  const root = realpathSync(tree);
-  const campaignFiles = coupledFiles(harnessDir, answerKeys);
-  const hostDir = join(root, TOOL_HOST_DIR);
-  if (existsSync(hostDir)) {
-    const entries = readdirSync(hostDir, { withFileTypes: true });
-    removed.push(
-      ...(entries.length === 0 ? [TOOL_HOST_DIR] : entries.map((e) => `${TOOL_HOST_DIR}/${e.name}`)),
-    );
-    rmSync(hostDir, { recursive: true });
-  }
-  for (const rel of [...campaignFiles].toSorted()) {
-    if ((isLibraryPath(rel) || rel === "hooks/before_submit") && existsSync(join(root, rel))) {
-      rmSync(join(root, rel));
-      removed.push(rel);
-    }
-  }
-  for (const dir of toolTreeSearchDirs(root)) {
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, e.name);
-      const rel = relative(root, full);
-      const isCoupled = e.isSymbolicLink()
-        ? !existsSync(full) || campaignFiles.has(relative(root, realpathSync(full)))
-        : e.isFile() && campaignFiles.has(rel);
-      if (isCoupled) {
-        rmSync(full);
-        removed.push(rel);
-      }
-    }
-  }
-  const spec = asRecord(toolSpec(harnessDir));
-  if (Array.isArray(spec?.tools) && spec.tools.length > 0) {
-    const tools = spec.tools.filter((row) => {
-      const name = asRecord(row)?.name;
-      return !(isString(name) && removed.includes(`bin/${name}`));
-    });
-    if (tools.length !== spec.tools.length) {
-      writeFileSync(join(harnessDir, TOOLS_SPEC_FILE), capturedJsonStringify({ ...spec, tools }));
-    }
-  }
-  return { removed: removed.toSorted(), guideStripped };
 }
 
 type LeakKind = "id" | "family" | "phrase" | "public";
@@ -486,6 +382,11 @@ function stringsIn(value: JsonValue | undefined): string[] {
 }
 
 const wordsOf = (text: string): string[] => text.replaceAll(URL_RE, " ").toLowerCase().match(WORD_RE) ?? [];
+const eachSpan = (words: readonly string[], visit: (start: string, span: string) => void): void => {
+  for (let i = 0; i + QUOTE_WORDS <= words.length; i += 1) {
+    visit(words[i] ?? "", words.slice(i, i + QUOTE_WORDS).join(" "));
+  }
+};
 
 function matchPhrases(
   whole: string,
@@ -495,8 +396,7 @@ function matchPhrases(
   if (spans.size === 0) return [];
   const words = [...whole.matchAll(WORD_RE)].map((m) => ({ word: m[0].toLowerCase(), at: m.index }));
   const plain = words.map(({ word }) => word);
-  const hits: Omit<TaskLeakHit, "path">[] = [];
-  const tasks = new Set<string>();
+  const [hits, tasks]: [Omit<TaskLeakHit, "path">[], Set<string>] = [[], new Set()];
   let from = -1;
   for (let at = 0; at <= plain.length; at += 1) {
     const holders =
@@ -507,9 +407,8 @@ function matchPhrases(
       from = from === -1 ? at : from;
       for (const t of holders) tasks.add(t);
     } else if (from !== -1) {
-      const line = whole.slice(0, words[from]?.at ?? 0).split("\n").length;
       hits.push({
-        line,
+        line: whole.slice(0, words[from]?.at ?? 0).split("\n").length,
         kind: "phrase",
         text: plain.slice(from, at - 1 + QUOTE_WORDS).join(" "),
         tasks: [...tasks],
@@ -528,70 +427,58 @@ export function scanTaskLeaks(
 ) {
   const [wantedWords, wantedSpans, spanStarts] = [new Set<string>(), new Set<string>(), new Set<string>()];
   for (const whole of new Set(harnesses.flatMap(({ entries }) => entries.map(([, body]) => body)))) {
-    for (const w of whole.match(TOKEN_RE) ?? []) {
+    for (const w of whole.match(TOKEN_RE) ?? [])
       if (w.length >= LEAK_MIN_TOKEN && LEAK_IDENTIFIER.test(w)) wantedWords.add(w);
-    }
-    const words = wordsOf(whole);
-    for (let i = 0; i + QUOTE_WORDS <= words.length; i += 1) {
-      spanStarts.add(words[i] ?? "");
-      wantedSpans.add(words.slice(i, i + QUOTE_WORDS).join(" "));
-    }
+    eachSpan(wordsOf(whole), (start, span) => {
+      spanStarts.add(start);
+      wantedSpans.add(span);
+    });
   }
-  const tokens = new Map<string, { kind: LeakKind; tasks: Set<string> }>();
-  const add = (kind: LeakKind, text: string, task: string) => {
-    const token = tokens.get(text) ?? { kind, tasks: new Set<string>() };
-    token.tasks.add(task);
-    tokens.set(text, token);
-  };
   const [publics, families, taskIds, phraseSpans] = [
     new Map<string, Set<string>>(),
     new Map<string, Set<string>>(),
     new Map<string, Set<string>>(),
     new Map<string, Set<string>>(),
   ];
-  const versions = new Map<string, string>();
-  const scanWords = new Set(wantedWords);
+  const [versions, scanWords, taskNames] = [
+    new Map<string, string>(),
+    new Set(wantedWords),
+    new Set<string>(),
+  ];
   for (const { taskId, family } of tasks) {
     if (taskId !== null) scanWords.add(taskId);
     if (family !== null) scanWords.add(family);
   }
   const hasKept = wantedWords.size > 0 || wantedSpans.size > 0;
-  const taskNames = new Set<string>();
   for (const { version, taskId, family, publicInput } of tasks) {
     const name = taskId ?? version.slice(0, LEAK_PREFIX_CHARS);
     versions.set(version, name);
-    if (taskId !== null) taskIds.set(taskId, (taskIds.get(taskId) ?? new Set()).add(name));
-    if (family !== null) families.set(family, (families.get(family) ?? new Set()).add(name));
+    if (taskId !== null) addToSet(taskIds, taskId, name);
+    if (family !== null) addToSet(families, family, name);
     if (!hasKept) continue;
     taskNames.add(name);
     for (const text of stringsIn(publicInput)) {
-      for (const w of text.match(TOKEN_RE) ?? []) {
-        if (scanWords.has(w)) publics.set(w, (publics.get(w) ?? new Set()).add(name));
-      }
-      if (wantedSpans.size === 0) continue;
-      const words = wordsOf(text);
-      for (let i = 0; i + QUOTE_WORDS <= words.length; i += 1) {
-        if (!spanStarts.has(words[i] ?? "")) continue;
-        const span = words.slice(i, i + QUOTE_WORDS).join(" ");
-        if (wantedSpans.has(span)) phraseSpans.set(span, (phraseSpans.get(span) ?? new Set()).add(name));
+      for (const w of text.match(TOKEN_RE) ?? []) if (scanWords.has(w)) addToSet(publics, w, name);
+      if (wantedSpans.size > 0) {
+        eachSpan(wordsOf(text), (start, span) => {
+          if (spanStarts.has(start) && wantedSpans.has(span)) addToSet(phraseSpans, span, name);
+        });
       }
     }
   }
   if (dropCommon && taskNames.size >= 2) {
     for (const [span, holders] of phraseSpans) if (holders.size === taskNames.size) phraseSpans.delete(span);
   }
-  for (const [word, holders] of publics) {
-    if (
+  const tokens = new Map<string, readonly string[]>(
+    [...publics].flatMap(([word, holders]) =>
       !taskIds.has(word) &&
-      !tokens.has(word) &&
-      word.length >= LEAK_MIN_TOKEN &&
+      wantedWords.has(word) &&
       holders.size <= RARE_TASKS &&
-      (tasks.length < 2 || holders.size < tasks.length) &&
-      LEAK_IDENTIFIER.test(word)
-    ) {
-      for (const t of holders) add("public", word, t);
-    }
-  }
+      (tasks.length < 2 || holders.size < tasks.length)
+        ? [[word, [...holders]]]
+        : [],
+    ),
+  );
   const esc = (s: string) => s.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
   const bounded = (body: string) => new RegExp(`(?<![\\p{L}\\p{N}_-])${body}(?![\\p{L}\\p{N}_-])`, "iu");
   const familyRules = [...families].map(([family, holders]) => ({
@@ -606,19 +493,20 @@ export function scanTaskLeaks(
   const scanOne = (whole: string): Omit<TaskLeakHit, "path">[] => [
     ...whole.split("\n").flatMap((text, at): Omit<TaskLeakHit, "path">[] => {
       const line = at + 1;
-      const hits: Omit<TaskLeakHit, "path">[] = [];
-      for (const [id, holders] of idEntries) {
-        if (hasWholeToken(text, id)) hits.push({ line, kind: "id", text: id, tasks: holders });
-      }
-      for (const word of new Set(text.match(TOKEN_RE))) {
-        const token = tokens.get(word);
-        if (token !== undefined) hits.push({ line, kind: token.kind, text: word, tasks: [...token.tasks] });
-      }
-      if (familyAny?.test(text) === true) {
-        for (const f of familyRules) {
-          if (f.rule.test(text)) hits.push({ line, kind: "family", text: f.family, tasks: f.tasks });
-        }
-      }
+      const hits: Omit<TaskLeakHit, "path">[] = [
+        ...idEntries.flatMap(([id, holders]) =>
+          hasWholeToken(text, id) ? [{ line, kind: "id" as const, text: id, tasks: holders }] : [],
+        ),
+        ...[...new Set(text.match(TOKEN_RE))].flatMap((word) => {
+          const holders = tokens.get(word);
+          return holders === undefined ? [] : [{ line, kind: "public" as const, text: word, tasks: holders }];
+        }),
+        ...(familyAny?.test(text) === true
+          ? familyRules.flatMap((f) =>
+              f.rule.test(text) ? [{ line, kind: "family" as const, text: f.family, tasks: f.tasks }] : [],
+            )
+          : []),
+      ];
       return hits;
     }),
     ...matchPhrases(whole, phraseSpans, phraseStarts),

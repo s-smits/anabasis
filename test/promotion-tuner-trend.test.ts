@@ -1,9 +1,16 @@
 import { afterAll, expect, it } from "bun:test";
 import { loadRuns, type Promotion, type Run } from "#skills/main/runs.ts";
-import { outsideLines, type Score, scoresOf } from "#skills/promotion-tuner/scripts/outside.ts";
 import { releaseRows } from "#skills/promotion-tuner/scripts/table.ts";
-import { changeOf, comparable, MEASURES, windowsOf } from "#skills/promotion-tuner/scripts/trend.ts";
-import type { Measure } from "#skills/promotion-tuner/scripts/trend.ts";
+import {
+  changeOf,
+  comparable,
+  type Measure,
+  MEASURES,
+  outsideLines,
+  type Score,
+  scoresOf,
+  windowsOf,
+} from "#skills/promotion-tuner/scripts/trend.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import {
   chmodSync,
@@ -13,11 +20,10 @@ import {
   rmSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import type { JsonObject } from "../src/meta/json-shape.ts";
-import { keyIfNotNull } from "../src/meta/optional-key.ts";
+import { type JsonObject, keyIfNotNull } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
+import { join, resolve } from "../src/meta/path.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 
 const DAY_MS = 86_400_000;

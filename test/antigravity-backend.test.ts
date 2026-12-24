@@ -8,7 +8,7 @@ import { claudeExecutable } from "../src/agent/backends/claude.ts";
 import { resetOf } from "../src/kernel/solve.ts";
 import { backends } from "../src/agent/backends/models.ts";
 import { runAgent } from "../src/agent/session.ts";
-import { directCodingTools, installToolCli } from "../src/tools/coding.ts";
+import { directCodingTools, installToolCli } from "../src/tools/answer.ts";
 import { fromHome } from "../src/examiner/shell.ts";
 import { read } from "../src/kernel/log.ts";
 import { traceOf } from "../src/kernel/trace.ts";
@@ -23,8 +23,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
+import { join } from "../src/meta/path.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-agy-test-"));
 const CLAUDE_TOKENS = [
@@ -49,9 +49,25 @@ function makeFakeAgy(name: string, body: string): string {
   return wrapper;
 }
 
-function modelsFor(antigravity: AntigravityOptions) {
-  return backends({ claude: { executable: claudeExecutable(), compaction: "off", home: root }, antigravity });
+function neonOf(antigravity: AntigravityOptions) {
+  const models = backends({
+    claude: { executable: claudeExecutable(), compaction: "off", home: root },
+    antigravity,
+  });
+  const model = models.getModel("antigravity", "gemini-4-neon");
+  if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
+  return { models: () => models, model, raw: models };
 }
+
+const MCP_HELPER = `import { readFileSync } from "node:fs";
+import { join } from "node:path";
+const mcpCfg = JSON.parse(readFileSync(join(process.cwd(), ".agents", "mcp_config.json"), "utf8"));
+const bridge = mcpCfg.mcpServers.anabasis;
+const mcpCall = (id, name, args = {}) => fetch(bridge.serverUrl, {
+  method: "POST",
+  headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: bridge.headers.Authorization },
+  body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } }),
+});`;
 
 describe("the Antigravity CLI backend", () => {
   it("refuses raw stream/streamSimple calls so agy never acts as a raw model proxy", async () => {
@@ -59,15 +75,14 @@ describe("the Antigravity CLI backend", () => {
       "proxy-ready",
       `console.log(JSON.stringify({ status: "SUCCESS", command: { data: { groups: [] } } }));`,
     );
-    const models = modelsFor({ executable: readyCli });
-    const model = models.getModel("antigravity", "gemini-4-neon");
-    if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
-    const streamed = await models.stream(model, { messages: [] }).result();
-    const simple = await models.streamSimple(model, { messages: [] }).result();
-    expect(streamed.stopReason).toBe("error");
-    expect(streamed.errorMessage).toContain("never as a raw model proxy");
-    expect(simple.stopReason).toBe("error");
-    expect(simple.errorMessage).toContain("never as a raw model proxy");
+    const { raw, model } = neonOf({ executable: readyCli });
+    for (const res of [
+      await raw.stream(model, { messages: [] }).result(),
+      await raw.streamSimple(model, { messages: [] }).result(),
+    ]) {
+      expect(res.stopReason).toBe("error");
+      expect(res.errorMessage).toContain("never as a raw model proxy");
+    }
   });
 
   it("classifies agy usage --json auth states across ready, unauthenticated, invalid, and missing", async () => {
@@ -94,10 +109,8 @@ describe("the Antigravity CLI backend", () => {
     expect(antigravityAuthStatus(invalidCli)).toBe("invalid");
     expect(antigravityAuthStatus(join(root, "does-not-exist"))).toBe("missing");
 
-    const readyAuth = await modelsFor({ executable: readyCli }).getAuth("antigravity");
-    const unauthAuth = await modelsFor({ executable: unauthCli }).getAuth("antigravity");
-    expect(readyAuth?.source).toBe("agy");
-    expect(unauthAuth).toBeUndefined();
+    expect((await neonOf({ executable: readyCli }).raw.getAuth("antigravity"))?.source).toBe("agy");
+    expect(await neonOf({ executable: unauthCli }).raw.getAuth("antigravity")).toBeUndefined();
   });
 
   it.each([false, true])("shares one tool tree (overlay %s)", async (overlay) => {
@@ -123,7 +136,6 @@ describe("the Antigravity CLI backend", () => {
       `
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-
 const args = process.argv.slice(2);
 const cwd = process.cwd();
 const agentMd = readFileSync(join(cwd, ".agents", "agents", "anabasis-seat", "agent.md"), "utf8");
@@ -291,14 +303,9 @@ writeFileSync(
     let continued = false;
     const turns: AssistantMessage[] = [];
     const toolEvents: string[] = [];
-    const models = modelsFor({ executable: fakeAgy });
-    const model = models.getModel("antigravity", "gemini-4-neon");
-    if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
-
     const run = await runAgent({
+      ...neonOf({ executable: fakeAgy }),
       id: "seat-1",
-      models: () => models,
-      model,
       effort: "xhigh",
       system: "Solve the task carefully.",
       opening: "First prompt",
@@ -398,13 +405,9 @@ writeFileSync(
     expect(existsSync(join(workDir, ".agents", "agents"))).toBe(false);
     expect(readFileSync(join(workDir, ".agents", "mcp_config.json"), "utf8")).toBe(existingMcp);
 
-    const noWeb = modelsFor({ executable: fakeAgy, webSearch: false });
-    const noWebModel = noWeb.getModel("antigravity", "gemini-4-neon");
-    if (noWebModel === undefined) throw new Error("missing antigravity/gemini-4-neon");
     await runAgent({
+      ...neonOf({ executable: fakeAgy, webSearch: false }),
       id: "seat-no-web",
-      models: () => noWeb,
-      model: noWebModel,
       effort: "medium",
       system: "Audit.",
       opening: "First prompt",
@@ -441,53 +444,16 @@ writeFileSync(
     const workDir = mkdtempSync(join(root, "work-over-"));
     const fakeAgy = makeFakeAgy(
       "seat-over",
-      `
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-
-const mcpCfg = JSON.parse(readFileSync(join(process.cwd(), ".agents", "mcp_config.json"), "utf8"));
-const bridge = mcpCfg.mcpServers.anabasis;
-await fetch(bridge.serverUrl, {
-  method: "POST",
-  headers: {
-    "content-type": "application/json",
-    accept: "application/json, text/event-stream",
-    authorization: bridge.headers.Authorization,
-  },
-  body: JSON.stringify({
-    jsonrpc: "2.0",
-    id: 1,
-    method: "tools/call",
-    params: { name: "submit", arguments: { answer: "done" } },
-  }),
-});
-console.log(
-  JSON.stringify({
-    event: "step_update",
-    step_update: { step_index: 1, step_type: "agent_response", state: "DONE", text_delta: "Submitted." },
-  }),
-);
-console.log(
-  JSON.stringify({
-    event: "result",
-    result: {
-      status: "SUCCESS",
-      response: "Submitted.",
-      usage: { input_tokens: 400, output_tokens: 60, cache_read_tokens: 100 },
-    },
-  }),
-);
-`,
+      `${MCP_HELPER}
+await mcpCall(1, "submit", { answer: "done" });
+console.log(JSON.stringify({ event: "step_update", step_update: { step_index: 1, step_type: "agent_response", state: "DONE", text_delta: "Submitted." } }));
+console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "Submitted.", usage: { input_tokens: 400, output_tokens: 60, cache_read_tokens: 100 } } }));`,
     );
     let done = false;
     const turns: AssistantMessage[] = [];
-    const models = modelsFor({ executable: fakeAgy });
-    const model = models.getModel("antigravity", "gemini-4-neon");
-    if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
     const run = await runAgent({
+      ...neonOf({ executable: fakeAgy }),
       id: "seat-over",
-      models: () => models,
-      model,
       effort: "medium",
       system: "Submit once.",
       opening: "Go",
@@ -508,11 +474,13 @@ console.log(
       ],
       stops: [],
     });
-    expect(run.cut).toBe(false);
-    expect(run.crash).toBeNull();
-    expect(turns).toHaveLength(1);
+    expect([run.cut, run.crash, turns.length, existsSync(join(workDir, ".agents"))]).toEqual([
+      false,
+      null,
+      1,
+      false,
+    ]);
     expect(run.spent.tokens).toMatchObject({ input: 400, output: 60, cacheRead: 100 });
-    expect(existsSync(join(workDir, ".agents"))).toBe(false);
   });
 
   it("annotates quota/rate errors with the reset timestamp from agy usage --json and removes fresh .agents dir", async () => {
@@ -520,42 +488,21 @@ console.log(
     const resetIso = "2026-12-17T15:04:53Z";
     const fakeAgy = makeFakeAgy(
       "seat-limit",
-      `
-if (process.argv[2] === "usage") {
+      `if (process.argv[2] === "usage") {
   if (process.env.SEAT_LOGIN !== "kept") process.exit(1);
-  console.log(
-    JSON.stringify({
-      status: "SUCCESS",
-      command: {
-        data: {
-          groups: [
-            {
-              name: "Gemini 4",
-              buckets: [{ id: "gemini-4-neon", remaining_fraction: 0, reset_time: "${resetIso}" }],
-            },
-          ],
-        },
-      },
-    }),
-  );
+  console.log(JSON.stringify({ status: "SUCCESS", command: { data: { groups: [{ name: "Gemini 4", buckets: [{ id: "gemini-4-neon", remaining_fraction: 0, reset_time: "${resetIso}" }] }] } } }));
   process.exit(0);
 }
-console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: "Quota limit exceeded" } }));
-`,
+console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: "Quota limit exceeded" } }));`,
     );
-    const models = modelsFor({ executable: fakeAgy, env: { SEAT_LOGIN: "kept" } });
-    const model = models.getModel("antigravity", "gemini-4-neon");
-    if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
-    const turns: AssistantMessage[] = [];
     const run = await runAgent({
+      ...neonOf({ executable: fakeAgy, env: { SEAT_LOGIN: "kept" } }),
       id: "seat-limit",
-      models: () => models,
-      model,
       effort: "medium",
       system: "Audit.",
       opening: "Go",
       cwd: workDir,
-      turns,
+      turns: [],
       tools: [],
       stops: [],
     });
@@ -575,8 +522,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
   ])("handles quota in the same CLI process with %j", async ({ input, most, reply, waits }) => {
     const executable = makeFakeAgy(
       "seat-wait",
-      `
-import { createInterface } from "node:readline";
+      `import { createInterface } from "node:readline";
 let seen = 0;
 for await (const line of createInterface({ input: process.stdin })) {
   seen += 1;
@@ -586,18 +532,13 @@ for await (const line of createInterface({ input: process.stdin })) {
     : { status: "SUCCESS", response: String(seen) + ":" + JSON.parse(line).message.content };
   console.log(JSON.stringify({ event: "result", result }));
   if (seen === 2) break;
-}
-`,
+}`,
     );
-    const models = modelsFor({ executable });
-    const model = models.getModel("antigravity", "gemini-4-neon");
-    if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
     const turns: AssistantMessage[] = [];
     let waited = 0;
     const run = await runAgent({
+      ...neonOf({ executable }),
       id: "seat-wait",
-      models: () => models,
-      model,
       effort: "medium",
       system: "Build.",
       opening: "Begin.",
@@ -616,9 +557,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (reply) {
       expect(run.crash).toBeNull();
       expect(turns.at(-1)?.content).toEqual([{ type: "text", text: "2:Continue." }]);
-    } else {
-      expect(run.crash).toContain(waits === 0 ? "Quota limit exceeded" : "before a result");
-    }
+    } else expect(run.crash).toContain(waits === 0 ? "Quota limit exceeded" : "before a result");
   });
 
   it("stops cleanly and reaps the child process when aborted", async () => {
@@ -626,21 +565,15 @@ for await (const line of createInterface({ input: process.stdin })) {
     const pidFile = join(root, "child.pid");
     const fakeAgy = makeFakeAgy(
       "seat-hang",
-      `
-import { writeFileSync } from "node:fs";
+      `import { writeFileSync } from "node:fs";
 writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
 console.log(JSON.stringify({ event: "init", init: { model: "gemini-4-neon-medium" } }));
-await new Promise(() => {});
-`,
+await new Promise(() => {});`,
     );
-    const models = modelsFor({ executable: fakeAgy });
-    const model = models.getModel("antigravity", "gemini-4-neon");
-    if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
     const stop = new AbortController();
     const pending = runAgent({
+      ...neonOf({ executable: fakeAgy }),
       id: "seat-abort",
-      models: () => models,
-      model,
       effort: "medium",
       system: "Wait.",
       opening: "Go",
@@ -653,51 +586,28 @@ await new Promise(() => {});
     while (!existsSync(pidFile) && Date.now() < deadline) await Bun.sleep(20);
     stop.abort();
     const run = await pending;
-    expect(run.cut).toBe(true);
-    expect(run.crash).toBeNull();
-    const pid = Number(readFileSync(pidFile, "utf8").trim());
-    let alive = true;
-    try {
-      process.kill(pid, 0);
-    } catch {
-      alive = false;
-    }
-    expect(alive).toBe(false);
-    expect(existsSync(join(workDir, ".agents"))).toBe(false);
+    expect([run.cut, run.crash, existsSync(join(workDir, ".agents"))]).toEqual([true, null, false]);
+    expect(() => process.kill(Number(readFileSync(pidFile, "utf8").trim()), 0)).toThrow();
   });
 
   it("delivers an afterTools wake prompt before falling back to next", async () => {
     const workDir = mkdtempSync(join(root, "work-after-tools-"));
     const fakeAgy = makeFakeAgy(
       "seat-after-tools",
-      `
-import { createInterface } from "node:readline";
+      `import { createInterface } from "node:readline";
 console.log(JSON.stringify({ event: "init", init: { model: "gemini-4-neon-medium" } }));
-const rl = createInterface({ input: process.stdin });
 let seen = 0;
-for await (const line of rl) {
-  const frame = JSON.parse(line);
+for await (const line of createInterface({ input: process.stdin })) {
   seen += 1;
-  console.log(
-    JSON.stringify({
-      event: "result",
-      result: { status: "SUCCESS", response: "seen:" + String(seen) + ":" + frame.message.content },
-    }),
-  );
+  console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "seen:" + String(seen) + ":" + JSON.parse(line).message.content } }));
   if (seen >= 2) break;
-}
-`,
+}`,
     );
-    const models = modelsFor({ executable: fakeAgy });
-    const model = models.getModel("antigravity", "gemini-4-neon");
-    if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
     const turns: AssistantMessage[] = [];
-    let woken = false;
-    let nextCalls = 0;
+    let [woken, nextCalls] = [false, 0];
     const run = await runAgent({
+      ...neonOf({ executable: fakeAgy }),
       id: "seat-after-tools",
-      models: () => models,
-      model,
       effort: "medium",
       system: "Rest and wake.",
       opening: "ask-1",
@@ -715,66 +625,38 @@ for await (const line of rl) {
         return null;
       },
     });
-    expect(run.cut).toBe(false);
-    expect(run.crash).toBeNull();
-    expect(nextCalls).toBe(1);
+    expect([run.cut, run.crash, nextCalls, existsSync(join(workDir, ".agents"))]).toEqual([
+      false,
+      null,
+      1,
+      false,
+    ]);
     expect(turns.map((turn) => (turn.content[0]?.type === "text" ? turn.content[0].text : ""))).toEqual([
       "seen:1:ask-1",
       "seen:2:ask-2",
     ]);
-    expect(existsSync(join(workDir, ".agents"))).toBe(false);
   });
 
   it("runs afterTools before stopped() when a finish tool sets over() before the result frame", async () => {
     const workDir = mkdtempSync(join(root, "work-finish-after-tools-"));
     const fakeAgy = makeFakeAgy(
       "seat-finish-after",
-      `
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { createInterface } from "node:readline";
-
-const mcpCfg = JSON.parse(readFileSync(join(process.cwd(), ".agents", "mcp_config.json"), "utf8"));
-const bridge = mcpCfg.mcpServers.anabasis;
-const callTool = async (id, name) => {
-  await fetch(bridge.serverUrl, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-      authorization: bridge.headers.Authorization,
-    },
-    body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } }),
-  });
-};
-
+      `import { createInterface } from "node:readline";
+${MCP_HELPER}
 console.log(JSON.stringify({ event: "init", init: { model: "gemini-4-neon-medium" } }));
-const rl = createInterface({ input: process.stdin });
 let turn = 0;
-for await (const line of rl) {
-  const frame = JSON.parse(line);
+for await (const line of createInterface({ input: process.stdin })) {
   turn += 1;
-  if (turn === 1) await callTool(1, "finish");
-  console.log(
-    JSON.stringify({
-      event: "result",
-      result: { status: "SUCCESS", response: "turn-" + String(turn) + ":" + frame.message.content },
-    }),
-  );
+  if (turn === 1) await mcpCall(1, "finish");
+  console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "turn-" + String(turn) + ":" + JSON.parse(line).message.content } }));
   if (turn >= 2) break;
-}
-`,
+}`,
     );
-    const models = modelsFor({ executable: fakeAgy });
-    const model = models.getModel("antigravity", "gemini-4-neon");
-    if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
-    let finished = false;
-    let afterToolsRuns = 0;
+    let [finished, afterToolsRuns] = [false, 0];
     const turns: AssistantMessage[] = [];
     const run = await runAgent({
+      ...neonOf({ executable: fakeAgy }),
       id: "seat-finish-after",
-      models: () => models,
-      model,
       effort: "medium",
       system: "Rest after finish.",
       opening: "round-1",
@@ -783,12 +665,8 @@ for await (const line of rl) {
       over: () => finished,
       afterTools: async () => {
         afterToolsRuns += 1;
-        if (afterToolsRuns === 1) {
-          finished = false;
-          return "round-2";
-        }
-        finished = true;
-        return null;
+        finished = afterToolsRuns > 1;
+        return afterToolsRuns === 1 ? "round-2" : null;
       },
       tools: [
         {
@@ -803,12 +681,72 @@ for await (const line of rl) {
       ],
       stops: [],
     });
-    expect(run.cut).toBe(false);
-    expect(run.crash).toBeNull();
-    expect(afterToolsRuns).toBe(2);
+    expect([run.cut, run.crash, afterToolsRuns]).toEqual([false, null, 2]);
     expect(turns.map((turn) => (turn.content[0]?.type === "text" ? turn.content[0].text : ""))).toEqual([
       "turn-1:round-1",
       "turn-2:round-2",
     ]);
+  });
+
+  it("does not spawn agy if shutdown aborts during before(), and serializes concurrent MCP tool calls", async () => {
+    const workDir = join(root, "abort-before-work");
+    const spawnedMarker = join(root, "abort-before-spawned.txt");
+    mkdirSync(workDir, { recursive: true });
+    const fakeAbortAgy = makeFakeAgy(
+      "abort-before",
+      `import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(spawnedMarker)}, "spawned");
+console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "unexpected" } }));`,
+    );
+    const stop = new AbortController();
+    const abortedRun = await runAgent({
+      ...neonOf({ executable: fakeAbortAgy }),
+      id: "seat-abort-before",
+      effort: "medium",
+      system: "Stop cleanly.",
+      opening: "hi",
+      cwd: workDir,
+      turns: [],
+      tools: [],
+      before: async () => stop.abort(),
+      stops: [stop.signal],
+    });
+    expect([abortedRun.cut, existsSync(spawnedMarker)]).toEqual([true, false]);
+
+    const parallelWork = join(root, "serial-mcp-work");
+    mkdirSync(parallelWork, { recursive: true });
+    const fakeParallelAgy = makeFakeAgy(
+      "serial-mcp",
+      `${MCP_HELPER}
+await Promise.all([mcpCall(1, "slow"), mcpCall(2, "slow")]);
+console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "done" } }));`,
+    );
+    let [inFlight, maxInFlight, completed] = [0, 0, 0];
+    const serialRun = await runAgent({
+      ...neonOf({ executable: fakeParallelAgy }),
+      id: "seat-serial-mcp",
+      effort: "medium",
+      system: "Run slow tool.",
+      opening: "go",
+      cwd: parallelWork,
+      turns: [],
+      tools: [
+        {
+          name: "slow",
+          description: "Slow tool",
+          parameters: Type.Object({}),
+          execute: async () => {
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await Bun.sleep(25);
+            inFlight -= 1;
+            completed += 1;
+            return { output: [{ type: "text", text: "ok" }] };
+          },
+        },
+      ],
+      stops: [],
+    });
+    expect([serialRun.crash, completed, maxInFlight]).toEqual([null, 2, 1]);
   });
 });

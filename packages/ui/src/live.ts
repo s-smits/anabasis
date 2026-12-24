@@ -1,9 +1,17 @@
-import { useMemo, useState, useSyncExternalStore } from "react";
-import { API_PREFIX, PARAMETERS, TOKEN_HEADER } from "./models.ts";
-import type { AnswerOf, ApiError, CampaignReading, Endpoint, Query, Refusal } from "./models.ts";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  type AnswerOf,
+  API_PREFIX,
+  type ApiError,
+  type CampaignReading,
+  type Endpoint,
+  PARAMETERS,
+  type Query,
+  type Refusal,
+  TOKEN_HEADER,
+} from "./models.ts";
 import { useRoute } from "./route.ts";
-import { asRecord, isRecord, isString } from "../../../src/meta/json-shape.ts";
-import { keyIfDefined } from "../../../src/meta/optional-key.ts";
+import { asRecord, isRecord, isString, keyIfDefined } from "../../../src/meta/json-shape.ts";
 
 function poll(read: () => Promise<void>, intervalMs: number): () => void {
   let stopped = false;
@@ -298,4 +306,41 @@ export function useHarnessDiff(
   return useAnswer("harness-diff", key === null || a === null || b === null ? null : { key, a, b }, {
     since,
   });
+}
+
+const PATIENCE_MS = 400;
+
+export function useWaited(on: string | null): boolean {
+  const [clock] = useState<{ due: string | null }>(() => ({ due: null }));
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      clock.due = null;
+      if (on === null) return () => undefined;
+      const timer = setTimeout(() => {
+        clock.due = on;
+        notify();
+      }, PATIENCE_MS);
+      return () => clearTimeout(timer);
+    },
+    [clock, on],
+  );
+  const read = () => clock.due;
+  const due = useSyncExternalStore(subscribe, read, read);
+  return on !== null && due === on;
+}
+
+export const useLate = (live: Pick<Live<unknown>, "current" | "error"> | null): boolean =>
+  useWaited(live !== null && !live.current && live.error === null ? "read" : null);
+
+export function useHeld<View>(
+  asked: string | null,
+  ready: View | null,
+): { readonly view: View | null; readonly stale: boolean; readonly slow: boolean } {
+  const [last, setLast] = useState<View | null>(ready);
+  const kept = asked === null ? null : (ready ?? last);
+  if (kept !== last) setLast(kept);
+  const slow = useWaited(asked !== null && ready === null ? asked : null);
+  if (asked === null) return { view: null, stale: false, slow: false };
+  if (ready !== null) return { view: ready, stale: false, slow: false };
+  return { view: last, stale: last !== null, slow };
 }

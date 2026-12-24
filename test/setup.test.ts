@@ -11,8 +11,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
+import { join, resolve } from "../src/meta/path.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import {
   assessSetup,
@@ -21,11 +21,12 @@ import {
   feedHiddenInput,
   formatReport,
   readBunPin,
+  type SetupProbe,
   tokenCommandRefusal,
   upsertEnvValue,
+  type WallStatus,
   writeEnvFileAtomic,
 } from "../tools/runtime/setup.ts";
-import type { SetupProbe, WallStatus } from "../tools/runtime/setup.ts";
 
 const BASE_PROBE: SetupProbe = {
   bunVersion: "1.4.5",

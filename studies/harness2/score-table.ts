@@ -1,9 +1,20 @@
-import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
+import {
+  existsSync,
+  isContainedRealDir,
+  isContainedRegularFile,
+  readdirSync,
+  readFileSync,
+} from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asString, isNumber, isRecord, isString } from "#src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
+import {
+  asString,
+  isNumber,
+  isRecord,
+  isString,
+  type JsonObject,
+  type JsonValue,
+} from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
-import { isContainedRealDir, isContainedRegularFile } from "#src/meta/path-containment.ts";
 import {
   CONDITION_LOCK_FILE,
   readBlindRegistry,
@@ -36,16 +47,9 @@ export function tasksOf(named: string | undefined, otherwise: readonly string[])
       : named
           .split(",")
           .map((task) => task.trim())
-          .filter((task) => task !== "");
-  const seen = new Set<string>();
-  const duplicates: string[] = [];
-  for (const task of list) {
-    if (seen.has(task)) duplicates.push(task);
-    else seen.add(task);
-  }
-  if (duplicates.length > 0) {
-    throw new Error(`duplicate task id(s): ${[...new Set(duplicates)].join(", ")}`);
-  }
+          .filter(Boolean);
+  const duplicates = [...new Set(list.filter((task, i) => list.indexOf(task) !== i))];
+  if (duplicates.length > 0) throw new Error(`duplicate task id(s): ${duplicates.join(", ")}`);
   return list;
 }
 
@@ -71,14 +75,21 @@ export const readJson = (path: string): JsonValue =>
 export const text = (value: JsonValue | undefined): string =>
   isString(value) ? value : value === undefined ? "" : capturedJsonStringify(value);
 
+export function assertUnblinded(
+  out: string,
+  labels: readonly string[],
+  action = "withheld while",
+  blind = readBlindRegistry(out),
+): void {
+  for (const label of labels) {
+    const withheld = withheldConfirmationFor(blind, label);
+    if (withheld !== null) throw new Error(`${label} is ${action} confirmation ${withheld} remains blinded`);
+  }
+}
+
 function assertUnblindedArms(shown: readonly string[], blind: ReturnType<typeof readBlindRegistry>): void {
   if (new Set(shown).size !== shown.length) throw new Error("--name lists the same arm more than once");
-  for (const arm of shown) {
-    const withheld = withheldConfirmationFor(blind, arm);
-    if (withheld !== null) {
-      throw new Error(`${arm} is withheld while confirmation ${withheld} remains blinded`);
-    }
-  }
+  assertUnblinded("", shown, "withheld while", blind);
 }
 
 function recordsOf(out: string, shown: readonly string[] | undefined): JsonObject[] {
@@ -178,21 +189,20 @@ function summarizeArmRow(
   criteria: (rows: readonly JsonObject[]) => string,
 ): string {
   const money = (value: number | null): string => (value === null ? "?" : value.toFixed(2));
-  const sumNumbers = (values: Iterable<JsonValue | undefined>): number | null => {
-    let all = 0;
-    for (const value of values) {
-      if (!isNumber(value)) return null;
-      all += value;
-    }
-    return all;
-  };
+  const sumNumbers = (values: readonly (JsonValue | undefined)[]): number | null =>
+    values.every(isNumber) ? values.reduce((all, value) => all + value, 0) : null;
   const sum = (key: string): number | null => sumNumbers(held.map((row) => row[key]));
   const builds = new Map(
     held.map((row) => [text(field(row.build, "of") ?? row.task), field(row.build, "usd")] as const),
   );
-  const build = sumNumbers(builds.values());
-  const [points, total, solve] = [sum("points"), sum("total"), sum("solveUsd")];
-  const [judgeUsd, seconds] = [sum("judgeUsd"), sum("seconds")];
+  const build = sumNumbers([...builds.values()]);
+  const [points, total, solve, judgeUsd, seconds] = [
+    sum("points"),
+    sum("total"),
+    sum("solveUsd"),
+    sum("judgeUsd"),
+    sum("seconds"),
+  ];
   const system = build === null || solve === null ? null : build + solve;
   const share = points === null || total === null || total === 0 ? "?" : ((100 * points) / total).toFixed(1);
   return `  ${arm.padEnd(width)} score ${String(points)}/${String(total)} (${share}%) criteria ${criteria(held)} system ${money(system)} (build ${money(build)}, solve ${money(solve)}) judge ${money(judgeUsd)} solve hours ${seconds === null ? "?" : (seconds / 3600).toFixed(2)} [${armTag(arm, held)}]`;
@@ -226,10 +236,7 @@ export function table(out: string, named: string | undefined, shown: readonly st
   ] as const) {
     console.log(`${title} ${set.length}`);
     for (const arm of arms) {
-      const held = set.flatMap((task) => {
-        const row = byKey.get(`${arm}\0${task}`);
-        return row === undefined ? [] : [row];
-      });
+      const held = set.map((task) => byKey.get(`${arm}\0${task}`)).filter((row) => row !== undefined);
       if (held.length < set.length) {
         console.log(`  ${arm.padEnd(width)} ${held.length} of ${set.length} tasks scored`);
         continue;

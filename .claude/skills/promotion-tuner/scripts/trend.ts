@@ -1,13 +1,189 @@
 #!/usr/bin/env bun
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { formatOf, MISSING, printed } from "#skills/main/print.ts";
-import { loadRuns, type Run, rungsOf } from "#skills/main/runs.ts";
+import { type CommandArgs, formatOf, MISSING, printed, runCommand } from "#skills/main/cli.ts";
+import { loadRuns, type Promotion, type Run, rungsOf } from "#skills/main/runs.ts";
 import { falseSteps as againstBar, type Shift, shiftOf } from "#skills/main/stats.ts";
-import { DAY_MS } from "#src/meta/clock.ts";
+import { DAY_MS, median, plural } from "#src/meta/text.ts";
+import { existsSync } from "#src/meta/filesystem.ts";
+import { join } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
-import { median } from "#src/meta/tally.ts";
-import { plural } from "#src/meta/text.ts";
-import { campaignsOf, outsideLines, scoresOf } from "./outside.ts";
+import {
+  armFaults,
+  type BenchRecord,
+  formatCriteria,
+  isCut,
+  isScoredBenchOutcome,
+  readJudgedStoreSnapshot,
+  type SolverTier,
+  uniformRuntime,
+} from "#tools/runs/bench-store.ts";
+
+export interface Score
+  extends Pick<
+    BenchRecord,
+    | "arm"
+    | "harness"
+    | "task"
+    | "runtime"
+    | "tier"
+    | "points"
+    | "total"
+    | "criteria"
+    | "solveUsd"
+    | "delivered"
+  > {
+  readonly scored?: boolean;
+  readonly valid?: boolean;
+  readonly of: string | null;
+  readonly cut: boolean;
+}
+
+const OUTSIDE_HEAD = [
+  "arm",
+  "runtime",
+  "pack",
+  "promotion",
+  "promoted on",
+  "confirmed by the starter",
+  "tasks",
+  "points",
+  "criteria",
+  "solve USD",
+  "baseline",
+  "baseline, lowest to highest",
+  "against baseline",
+];
+const VERDICTS = ["above", "inside", "below"] as const;
+type Verdict = (typeof VERDICTS)[number];
+const confirmedWord = (confirmed: boolean | null): string =>
+  confirmed === null ? "not read" : confirmed ? "confirmed" : "not confirmed";
+
+export function scoresOf(store: string, only: readonly string[] | null = null): Score[] {
+  const root = join(store, "judged");
+  if (!existsSync(root)) throw new Error(`${root} is not there: --bench takes a score store`);
+  const snap = readJudgedStoreSnapshot(store);
+  const armValid = new Map(
+    [...snap.byArm].map(([arm, own]) => [arm, armFaults(store, arm, own, snap, { role: arm }).length === 0]),
+  );
+  const all: Score[] = snap.records.map((r) => ({
+    ...r,
+    scored: isScoredBenchOutcome(r),
+    valid: armValid.get(r.arm) === true,
+    of: r.tier === "builtSolver" ? r.campaign : null,
+    cut: isCut(r),
+  }));
+  if (only === null) return all;
+  const absent = only.filter((task) => all.every((score) => score.task !== task));
+  if (absent.length > 0) throw new Error(`no judged rollout on ${absent.join(", ")}`);
+  return all.filter(({ task }) => only.includes(task));
+}
+
+const campaignsOf = (scores: readonly Score[]): string[] => [
+  ...new Set(scores.flatMap(({ tier, of }) => (tier !== "builtSolver" || of === null ? [] : [of]))),
+];
+
+const summed = (scores: readonly Score[]) => scores.reduce((sum, { points }) => sum + points, 0);
+
+function againstBaseline(arm: string, own: readonly Score[], baselines: readonly Score[]) {
+  const [runtime, tasks, points] = [uniformRuntime(own), new Set(own.map(({ task }) => task)), summed(own)];
+  const [total, cut] = [own.reduce((s, r) => s + r.total, 0), own.filter((r) => r.cut).length];
+  const empty = {
+    tier: null,
+    tasks: own.length,
+    points,
+    total,
+    low: 0,
+    high: 0,
+    rollouts: 0,
+    verdict: null,
+    cut,
+  };
+  if (runtime === null) return empty;
+  const sameRuntime = [...Map.groupBy(baselines, ({ arm: name }) => name).values()].flatMap((rollout) =>
+    uniformRuntime(rollout) === runtime &&
+    rollout.every((s) => (s.scored ?? s.delivered) && s.valid !== false)
+      ? rollout
+      : [],
+  );
+  const byArm = Map.groupBy(sameRuntime, ({ arm: name }) => name);
+  const tierOrder: readonly SolverTier[] =
+    !byArm.has(`base-${arm}`) && byArm.has(`starter-${arm}`)
+      ? ["baseStarter", "bareSolver"]
+      : ["bareSolver", "baseStarter"];
+  for (const tier of tierOrder) {
+    const sums = [
+      ...Map.groupBy(
+        sameRuntime.filter((s) => s.tier === tier),
+        ({ arm: name }) => name,
+      ).values(),
+    ].flatMap((rollout) => {
+      const held = rollout.filter(({ task }) => tasks.has(task));
+      return held.length === own.length ? [summed(held)] : [];
+    });
+    if (sums.length === 0) continue;
+    const [low, high] = [Math.min(...sums), Math.max(...sums)];
+    const verdict: Verdict = points > high ? "above" : points < low ? "below" : "inside";
+    return { tier, tasks: own.length, points, total, low, high, rollouts: sums.length, verdict, cut };
+  }
+  return empty;
+}
+
+export function outsideLines(scores: readonly Score[], runs: readonly Run[], format: "md" | "tsv"): string[] {
+  const baselines = scores.filter(({ tier }) => tier !== "builtSolver");
+  const arms = Map.groupBy(
+    scores.filter(({ tier }) => tier === "builtSolver"),
+    ({ arm }) => arm,
+  );
+  const joined: { confirmed: boolean | null; verdict: Verdict }[] = [];
+  const rows = [...arms].map(([arm, own]) => {
+    const [first] = own;
+    const promotes = ({ harness }: Promotion) => harness === first?.harness;
+    const run =
+      runs.find(({ promotions }) => promotions.some(promotes)) ?? runs.find(({ name }) => name === first?.of);
+    const promotion = run?.promotions.find(promotes);
+    const read = againstBaseline(arm, own, baselines);
+    if (promotion !== undefined && read.verdict !== null)
+      joined.push({ confirmed: promotion.confirmed, verdict: read.verdict });
+    const criteria = formatCriteria(own.map((s) => s.criteria));
+    const solveUsd = own.reduce((s, r) => s + r.solveUsd, 0).toFixed(2);
+    const spread = read.rollouts === 1 && read.tier !== null ? `, one ${read.tier} rollout` : "";
+    return [
+      arm,
+      first?.runtime ?? MISSING,
+      run?.pack ?? MISSING,
+      promotion === undefined || run === undefined
+        ? "no recorded promotion"
+        : `${String(promotion.nth)} of ${String(run.promotions.length)}`,
+      promotion?.tally ?? MISSING,
+      promotion === undefined ? MISSING : confirmedWord(promotion.confirmed),
+      `${String(read.tasks)}${read.cut > 0 ? ` (${String(read.cut)} cut)` : ""}`,
+      `${String(read.points)}/${String(read.total)}`,
+      criteria === "?/?" ? MISSING : criteria,
+      solveUsd,
+      read.tier ?? MISSING,
+      read.verdict === null ? MISSING : `${String(read.low)} to ${String(read.high)}`,
+      read.verdict === null ? MISSING : `${read.verdict}${spread}`,
+    ];
+  });
+  if (format === "tsv") return [printed(OUTSIDE_HEAD, rows, format)];
+  const counted = (confirmed: boolean | null) => {
+    const own = joined.filter((each) => each.confirmed === confirmed);
+    const by = VERDICTS.map((v) => `${String(own.filter((e) => e.verdict === v).length)} ${v}`);
+    return `${confirmedWord(confirmed)} ${String(own.length)} (${by.join(", ")})`;
+  };
+  const agree = joined.filter(
+    ({ confirmed, verdict }) => (confirmed === true) === (verdict === "above"),
+  ).length;
+  return [
+    "## Outside: the promotions a bench has scored",
+    "",
+    printed(OUTSIDE_HEAD, rows, format),
+    "",
+    `Arms that name a promotion ${String(joined.length)}, by what the starter read of it: ${[true, false, null].map(counted).join("; ")}.`,
+    `The two readings agree on ${String(agree)} of ${String(joined.length)}: a promotion the starter confirmed that scores above the baseline spread, or one it did not that does not.`,
+    "An arm is read on its tasks strictly against same-runtime delivered baseline rollouts of one solver tier (bareSolver or baseStarter) that hold them all; inside that spread is no reading, and one rollout a task reads a direction only. A deficit is a difference in conditions first (what the export carries and tells the solver, the interpreter, the day) and the harness only once those are equal.",
+    "A campaign climbs on its own comparisons alone: promotions that come faster while these rows stay inside or below the baseline spread are fitted to those comparisons. A bench score promotes nothing, and no seat, prompt, check or query reads this table.",
+  ];
+}
 
 const USAGE = `usage:
   bun --env-file=.env.runs .claude/skills/promotion-tuner/scripts/trend.ts

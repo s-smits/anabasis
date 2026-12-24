@@ -1,7 +1,6 @@
-import { DAY_MS } from "#src/meta/clock.ts";
+import { DAY_MS, printed } from "#src/meta/text.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { join, resolve } from "#src/meta/path.ts";
-import { printed } from "#src/meta/text.ts";
 import { domainOf, packOf } from "../runs/registry.ts";
 
 export interface Lane {
@@ -14,11 +13,6 @@ export interface Lane {
   readonly label: string;
   readonly importance: number;
   readonly body: string;
-}
-
-interface Ran {
-  readonly exitCode: number | null;
-  readonly text: string;
 }
 
 const SKILL = resolve(import.meta.dir, "..", "..", ".claude", "skills", "whole-run-investigation");
@@ -71,9 +65,7 @@ export const catalogueText = (): string => readFileSync(join(REFERENCES, LANES_F
 export function section(markdown: string, heading: string): string {
   const lines = markdown.split("\n");
   const from = lines.indexOf(`## ${heading}`);
-  if (from === -1) {
-    return "";
-  }
+  if (from === -1) return "";
   const rest = lines.slice(from + 1);
   const end = rest.findIndex((l) => l.startsWith("## "));
   return (end === -1 ? rest : rest.slice(0, end)).join("\n").trim();
@@ -82,9 +74,7 @@ export function section(markdown: string, heading: string): string {
 export function sectionOf(text: string, heading: string): string[] | null {
   const lines = stripNonProse(text).split("\n");
   const start = lines.findIndex((l) => l.trim() === `## ${heading}`);
-  if (start === -1) {
-    return null;
-  }
+  if (start === -1) return null;
   const end = lines.findIndex((l, i) => i > start && l.startsWith("## "));
   return lines.slice(start + 1, end === -1 ? undefined : end).filter((l) => l.trim() !== "");
 }
@@ -92,33 +82,22 @@ export function sectionOf(text: string, heading: string): string[] | null {
 export function lanesOf(markdown: string): Lane[] {
   const blocks: string[][] = [];
   for (const line of markdown.split("\n")) {
-    if (HEADING.test(line)) {
-      blocks.push([line]);
-    } else if (line.startsWith("#")) {
-      blocks.push([]);
-    } else {
-      blocks.at(-1)?.push(line);
-    }
+    if (HEADING.test(line)) blocks.push([line]);
+    else if (line.startsWith("#")) blocks.push([]);
+    else blocks.at(-1)?.push(line);
   }
   return blocks.flatMap(([heading = "", ...rest]) => {
     const [, number = "", title = ""] = HEADING.exec(heading) ?? [];
-    if (number === "") {
-      return [];
-    }
+    if (number === "") return [];
     const label = rest.map((l) => LABEL.exec(l)?.[1]).find(Boolean);
     const weight = rest.map((l) => IMPORTANCE_LINE.exec(l)?.[1]).find(Boolean);
     const marked = rest.map((l) => MARKS.exec(l)?.[1]).find(Boolean);
-    if (label === undefined || weight === undefined) {
+    if (label === undefined || weight === undefined)
       throw new Error(`lane ${number} has no label or no importance line`);
-    }
-    if (marked === undefined) {
-      throw new Error(`lane ${number} has no marks line`);
-    }
+    if (marked === undefined) throw new Error(`lane ${number} has no marks line`);
     const marks = new Set([...marked.matchAll(/`([a-z-]+)`/gu)].map(([, m = ""]) => m));
     const unknown = [...marks].filter((m) => !MARK_NAMES.has(m));
-    if (unknown.length > 0) {
-      throw new Error(`lane ${number} carries unknown marks: ${unknown.join(", ")}`);
-    }
+    if (unknown.length > 0) throw new Error(`lane ${number} carries unknown marks: ${unknown.join(", ")}`);
     const body = rest
       .filter((l) => !IMPORTANCE_LINE.test(l) && !LABEL.test(l) && !MARKS.test(l))
       .join("\n")
@@ -163,9 +142,9 @@ export function missingRecordSections(record: string, campaigns: readonly string
   const sections = record.split(/^## /mu).slice(1);
   return checkedStepsOf(campaigns).filter(
     (words) =>
-      !sections
-        .filter((s) => (s.split("\n")[0] ?? "").includes(words.join(" ")))
-        .some((s) => /^read at .*, exit 0$/mu.test(s)),
+      !sections.some(
+        (s) => (s.split("\n")[0] ?? "").includes(words.join(" ")) && /^read at .*, exit 0$/mu.test(s),
+      ),
   );
 }
 
@@ -180,7 +159,7 @@ export function recordWith(
   record: string,
   campaigns: readonly string[],
   stand: () => string,
-  run: (words: readonly string[]) => Ran,
+  run: (words: readonly string[]) => { readonly exitCode: number | null; readonly text: string },
 ): { text: string; failed: string[] } {
   const sections = missingRecordSections(record, campaigns).map((words) => {
     const { exitCode, text } = run(words);
@@ -197,24 +176,13 @@ export function recordWith(
   };
 }
 
-interface Finding {
-  readonly id: string;
-  readonly finding: string;
-  readonly verdict: (typeof VERDICTS)[number];
-  readonly lanes: readonly string[];
-  readonly standing: string;
-  readonly owner: string;
-  readonly importance: string;
-  readonly fate: string;
-}
+type Finding = ReturnType<typeof findingsIn>[number];
 
-export function findingsIn(vetting: string): Finding[] {
+export function findingsIn(vetting: string) {
   return tablesOf(vetting).flatMap(({ header, rows }) => {
     const cols = header.map(plain);
     const at = (n: string) => cols.indexOf(n);
-    if (at("verdict") === -1) {
-      return [];
-    }
+    if (at("verdict") === -1) return [];
     const cell = (row: readonly string[], n: string) => (at(n) === -1 ? "" : plain(row[at(n)]));
     return rows.flatMap((row) => {
       const verdict = VERDICTS.find((w) => firstWord(cell(row, "verdict")) === w);
@@ -255,9 +223,8 @@ export function reportCoverageFaults(reports: string): string[] {
     state,
     count: state === "ok" ? (OK_COUNT.exec(rest)?.[1] ?? null) : null,
   }));
-  if (lanes.length === 0) {
+  if (lanes.length === 0)
     return ["reports.md has no recognisable lane summary rows (lane coverage unverified)"];
-  }
   const incomplete = lanes.filter(({ state }) => state !== "ok");
   const badCounts = lanes.filter(({ state, count }) => state === "ok" && count === null);
   return [
@@ -283,9 +250,8 @@ export function vettingFaults(
     .map(({ header, rows }) => ({ cols: header.map(plain), rows }))
     .filter(({ cols }) => cols.includes("verdict"));
   const missing = COLUMNS.filter((n) => !tables.some(({ cols }) => cols.includes(n)));
-  if (tables.length === 0 || missing.length > 0) {
+  if (tables.length === 0 || missing.length > 0)
     return [`no findings table with the columns ${COLUMNS.join(", ")} (missing: ${missing.join(", ")})`];
-  }
   const found = findingsIn(vetting);
   const rows = tables.reduce((s, t) => s + t.rows.length, 0);
   const named = new Set(found.flatMap(({ lanes }) => lanes));
@@ -345,9 +311,7 @@ export function vettingFaults(
 export function findingsLedger(root: string, until: number, days: number): string[] {
   const all = readdirSync(root).flatMap((folder) => {
     const [day, path] = [DATED.exec(folder)?.[1], join(root, folder, VETTING)];
-    if (day === undefined || !existsSync(path)) {
-      return [];
-    }
+    if (day === undefined || !existsSync(path)) return [];
     const t = readFileSync(path, "utf8");
     return [
       {
@@ -429,22 +393,19 @@ export function findingsLedger(root: string, until: number, days: number): strin
   ];
 }
 
-interface Parent {
+type Parent = {
   readonly name: string;
   readonly predictions: string;
   readonly outcomes: string;
   readonly plan?: string;
-}
-interface Carried {
-  readonly run: string;
-  readonly tokens: ReadonlySet<string>;
-}
-interface RunLedgers extends Parent {
+};
+type Carried = { readonly run: string; readonly tokens: ReadonlySet<string> };
+type RunLedgers = Parent & {
   readonly plan: string;
   readonly awaited: boolean;
   readonly older: string;
   readonly events: number | null;
-}
+};
 type Resolved = Pick<RunLedgers, "predictions" | "outcomes" | "events">;
 
 const isSep = (cells: readonly string[] | null | undefined) =>
@@ -542,9 +503,7 @@ const outsideIds = (predictions: string) =>
       : [],
   );
 const staleOf = ({ predictions, outcomes, events }: Resolved) => {
-  if (events === null || events <= (resolvedEventCount(outcomes) ?? 0)) {
-    return [];
-  }
+  if (events === null || events <= (resolvedEventCount(outcomes) ?? 0)) return [];
   const outside = outsideIds(predictions);
   return [...outcomesOf(outcomes)]
     .filter(([id, o]) => (o === "not-observed" || o === "pending") && !outside.includes(id))

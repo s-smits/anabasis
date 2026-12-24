@@ -1,6 +1,5 @@
 import { starterIn } from "#src/campaign/climb.ts";
-import { PAUSE, pauseKindsOf, pausePointReached, pauseSince } from "#src/campaign/signal.ts";
-import { draftOf } from "#src/examiner/draft.ts";
+import { draftOf, reachedPausesSince } from "#src/campaign/opening.ts";
 import { DRAFT_TOOL, HOST_TOOL, unadmitted } from "#src/kernel/acceptance.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { spendOf } from "#src/kernel/meter.ts";
@@ -10,13 +9,23 @@ import { HOST_TOOLS_FILE } from "#src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asNumber, asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, isNumber, isString, numberOf, textOf } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
-import { hashJsonValue } from "#src/meta/stable-json.ts";
-import { countBy } from "#src/meta/tally.ts";
-import { hasWholeToken, plural } from "#src/meta/text.ts";
-import { emit, EXAM_END, FILE_WRITERS, items, percent, share, strings, tally, text } from "./folds.ts";
-import type { Index, Trigger } from "./folds.ts";
+import { hashJsonValue } from "#src/meta/digest.ts";
+import { countBy, hasWholeToken, plural } from "#src/meta/text.ts";
+import {
+  emit,
+  EXAM_END,
+  FILE_WRITERS,
+  type Index,
+  items,
+  percent,
+  share,
+  strings,
+  tally,
+  text,
+  type Trigger,
+} from "./folds.ts";
 
 const EXAM_HASH_PREFIX = 16;
 const CHECK_ID_RE = /^check-[a-z0-9-]+$/u;
@@ -76,14 +85,14 @@ export function draftAuditPasses(events: readonly LogEvent[]) {
     return {
       index,
       session: sessionOf(data),
-      pass: isNumber(data.pass) ? data.pass : 1,
+      pass: numberOf(data.pass, 1),
       verdict: text(data.verdict) || "unknown",
       findings: rawFindings.map(({ kind }) => kind),
       allFindingsProbed:
         rawFindings.length > 0 && rawFindings.every(({ probe }) => probe !== null && probeIds.has(probe)),
       probes: probeRows.length,
-      turns: isNumber(data.turns) ? data.turns : 0,
-      billed: isNumber(data.billed) ? data.billed : 0,
+      turns: numberOf(data.turns),
+      billed: numberOf(data.billed),
     };
   });
 }
@@ -312,7 +321,7 @@ function wallScanOf(events: readonly LogEvent[]) {
       const c = text(data.comparison);
       if (c !== "") compBySolve.set(text(data.solve), c);
     } else {
-      const net = isString(data.network) ? data.network : "absent";
+      const net = textOf(data.network, "absent");
       networks.push(net);
       const c = compBySolve.get(text(data.solve));
       if (c !== undefined) byComp.set(c, (byComp.get(c) ?? new Set()).add(net));
@@ -367,24 +376,12 @@ export function wallAuditRows(events: readonly LogEvent[]): string[] {
 
 function pauseOvershoots(events: readonly LogEvent[]): string[] {
   const out: string[] = [];
-  for (const { index: wordIndex, event } of eventsOf(events, "campaign.word")) {
-    const { word, after, base } = event.data;
-    if (word !== PAUSE || !isString(after) || after === "next" || !isNumber(base)) continue;
-    let kinds: readonly EventKind[];
-    try {
-      kinds = pauseKindsOf(after);
-    } catch {
-      continue;
-    }
-    const scan: EventKind[] = after === "reported" ? [...kinds, "harness.promoted"] : [...kinds];
-    const candidates = [
-      ...(wordIndex + 1 < events.length ? [wordIndex + 1] : []),
-      ...eventsOf(events, scan).flatMap(({ index }) => (index > wordIndex + 1 ? [index] : [])),
-    ];
-    const reachedAt = candidates.find((i) => pausePointReached(events.slice(0, i + 1), after, base));
-    if (reachedAt === undefined) continue;
-    for (const { index, event: later } of eventsOf(events, ["campaign.opened", "comparison.started"])) {
-      if (index <= reachedAt) continue;
+  const marks = eventsOf(events, ["campaign.opened", "comparison.started"]);
+  for (const hit of reachedPausesSince(events, 0).toReversed()) {
+    const after = hit.event.data.after;
+    if (!hit.bounded || ("immediate" in hit && hit.immediate) || !isString(after)) continue;
+    for (const { index, event: later } of marks) {
+      if (index <= hit.reachedIndex) continue;
       if (later.kind === "campaign.opened") break;
       out.push(`${text(later.data.session) || "g-?"} after pause(${after})`);
     }
@@ -413,19 +410,16 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
   const auditPasses = draftAuditPasses(events);
   const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
   const billedSum = (kind: EventKind) =>
-    sum(eventsOf(events, kind).map(({ event: { data } }) => (isNumber(data.billed) ? data.billed : 0)));
+    sum(eventsOf(events, kind).map(({ event: { data } }) => numberOf(data.billed)));
   const [auditBilled, pairBilled, draftBilled] = [
     sum(auditPasses.map((r) => r.billed)),
     billedSum(REFEREE_PAIR),
     billedSum("draft.finished"),
   ];
   const campaignEnded = eventsOf(events, "campaign.ended").map(({ index }) => index);
-  const pauseResets = events.flatMap((event, index) =>
-    event.kind === "campaign.opened" ||
-    event.kind === "campaign.ended" ||
-    (event.kind === "build.finished" && text(event.data.ended) === "stopped")
-      ? [index]
-      : [],
+  const pauseResets = eventsOf(events, ["campaign.opened", "campaign.ended", "build.finished"]).flatMap(
+    ({ index, event: { kind, data } }) =>
+      kind !== "build.finished" || text(data.ended) === "stopped" ? [index] : [],
   );
   const stopBounds = eventsOf(events, ["build.started", "campaign.move"]).map(({ index }) => index);
   const stoppedClean = (i: number, d: LogEvent["data"]) => {
@@ -433,7 +427,7 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
     const b = stopBounds.find((at) => at > i) ?? events.length;
     const since = (pauseResets.findLast((at) => at < i) ?? -1) + 1;
     return (
-      campaignEnded.some((at) => at > i && at < b) || pauseSince(events.slice(0, i), since) !== undefined
+      campaignEnded.some((at) => at > i && at < b) || reachedPausesSince(events, since, i - 1).length > 0
     );
   };
   const specs: readonly [string, EventKind, EventKind, (d: LogEvent["data"], i: number) => boolean][] = [

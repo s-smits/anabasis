@@ -1,36 +1,29 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Type } from "typebox";
-import { type AnswerFile, DELIVERABLES, fileRowBytes, safePaths } from "../kernel/answer-files.ts";
+import {
+  type AnswerFile,
+  DELIVERABLES,
+  mapPublicInputFiles,
+  publicInputFiles,
+  safePaths,
+} from "../kernel/answer-files.ts";
 import { codeObjective, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { answerImages, extract, fairCapLengths } from "../kernel/extract.ts";
-import { append, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
+import { append, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, sumSpent } from "../kernel/meter.ts";
 import { taskFiles } from "../kernel/task.ts";
 import type { Task } from "../kernel/verify.ts";
-import { boundText } from "../meta/bounded-text.ts";
+import { boundText } from "../meta/text.ts";
 import { INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
 import { sha256 } from "../meta/digest.ts";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  rmSync,
-  symlinkSync,
-  utimesSync,
-  writeFileSync,
-} from "../meta/filesystem.ts";
+import { mkdirSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
+import { type JsonValue, keyIfDefined } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
-import { errorMessage } from "../meta/runtime-values.ts";
-import { BUILT_COMMAND_SCRATCH_ROOT } from "../sandbox/policy.ts";
+import { errorMessage } from "../meta/process.ts";
 import { ending, text, tool } from "../tools/answer.ts";
-import { codingTools, directCodingTools } from "../tools/coding.ts";
-import { type ExaminerSandboxPolicy, inExamSandbox, solveDirs } from "../tools/command.ts";
-import { sandboxedEnv } from "../tools/env.ts";
+import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type AuditorConfig, loggedVerdict, runAuditSession } from "./auditor.ts";
+import { inRoleWorkspace } from "./probe.ts";
 
 const [PAIRED, HOLISTIC, FIXED_MTIME] = ["referee.pair", "holistic", new Date(0)] as const;
 const [SECONDS, MIN_TURNS, MAX_TURNS, TURNS] = [300, 8, 16, 3];
@@ -126,22 +119,12 @@ function focusOf(contract: Contract): string {
   return `${HOLISTIC_LINE}\n${scope}\nDomain focus: ${focus.join(" ")}`;
 }
 
-function summarizePublicInput(publicInput: JsonValue): JsonValue {
-  const record = asRecord(publicInput);
-  if (record === null || !Array.isArray(record.files)) return publicInput;
-  return {
-    ...record,
-    files: record.files.map((entry): JsonValue => {
-      const row = asRecord(entry);
-      if (row === null || !isString(row.path)) return entry;
-      const bytes = fileRowBytes(row);
-      const { text: _t, base64: _b, entries: _e, ...rest } = row;
-      return bytes === null
-        ? { ...rest, path: row.path, omitted: true }
-        : { ...rest, path: row.path, bytes: bytes.length, unpacked: `case/task/files/${row.path}` };
-    }),
-  };
-}
+const summarizePublicInput = (publicInput: JsonValue): JsonValue =>
+  mapPublicInputFiles(publicInput, ({ text: _t, base64: _b, entries: _e, ...rest }, path, bytes) =>
+    bytes === null
+      ? { ...rest, path, omitted: true }
+      : { ...rest, path, bytes: bytes.length, unpacked: `case/task/files/${path}` },
+  );
 
 function taskLines({ task, contract, prompt }: PairCase): string[] {
   const clip = (v: string, bytes: number) => boundText(v, bytes).shown;
@@ -240,8 +223,10 @@ function answerOf(
   const [usedEmbFiles, usedEmbDirs] = [new Set<string>(), new Set<string>()];
   const workbooks: { readonly path: string; readonly sheets: readonly string[] }[] = [];
   let [standaloneImageCount, empty, faults] = [0, 0, 0];
+  const rawFiles: { readonly path: string; readonly bytes: Buffer }[] = [];
   const entries = verdict.files.map((raw) => {
     const rawBytes = Buffer.from(raw.base64, "base64");
+    rawFiles.push({ path: raw.path, bytes: rawBytes });
     if (rawBytes.length === 0) empty += 1;
     const isImage = isSupportedImageBytes(rawBytes);
     if (isImage) standaloneImageCount += 1;
@@ -255,15 +240,19 @@ function answerOf(
     const workbook =
       raw.path.toLowerCase().endsWith(".xlsx") ||
       (raw.entries ?? []).some((e) => e.path === "xl/workbook.xml");
-    const extracted = workbook ? extract(raw) : null;
-    if (extracted?.fault === null && extracted.kind === "sheet") {
-      const sheets = extracted.text
-        .trim()
-        .split(/\n\n(?=## )/u)
-        .filter(Boolean);
-      if (sheets.length > 0) workbooks.push({ path: raw.path, sheets });
+    let fileFault = unpacked.fault;
+    if (workbook) {
+      const extracted = extract(raw);
+      if (extracted.fault !== null) fileFault = true;
+      else if (extracted.kind === "sheet") {
+        const sheets = extracted.text
+          .trim()
+          .split(/\n\n(?=## )/u)
+          .filter(Boolean);
+        if (sheets.length > 0) workbooks.push({ path: raw.path, sheets });
+      }
     }
-    if (unpacked.fault || extracted?.fault != null) faults += 1;
+    if (fileFault) faults += 1;
     return { path: raw.path, isImage, workbook };
   });
   const answerClip = boundText(`answer: ${capturedJsonStringify(verdict.answer)}`, INLINE_FILE_BYTES);
@@ -306,7 +295,7 @@ function answerOf(
   );
   return {
     answer: verdict.answer,
-    rawFiles: verdict.files,
+    rawFiles,
     embeddedImages,
     imageCount: given.vision ? standaloneImageCount + embeddedImages.length : 0,
     textFor: (slot: "A" | "B") => [renderManifest(slot).text, ...summaries.blocks].join("\n\n"),
@@ -351,7 +340,7 @@ function stagePairCase(
     writeFileSync(answerFile, `${capturedJsonStringify(answer.answer, null, 2)}\n`);
     if (workspace) utimesSync(answerFile, FIXED_MTIME, FIXED_MTIME);
     const folder = workspace ? dir : join(dir, DELIVERABLES.folder);
-    for (const file of answer.rawFiles) write(join(folder, file.path), Buffer.from(file.base64, "base64"));
+    for (const file of answer.rawFiles) write(join(folder, file.path), file.bytes);
     normalizeMtimes(dir);
     if (answer.embeddedImages.length > 0) {
       const embDir = join(caseDir, `${slot}-embedded`);
@@ -361,11 +350,8 @@ function stagePairCase(
   }
   const taskDir = join(caseDir, "task");
   mkdirSync(taskDir, { recursive: true });
-  const record = asRecord(given.task.publicInput);
-  for (const entry of Array.isArray(record?.files) ? record.files : []) {
-    const row = asRecord(entry);
-    const bytes = row !== null && isString(row.path) ? fileRowBytes(row) : null;
-    if (row !== null && isString(row.path) && bytes !== null) write(join(taskDir, "files", row.path), bytes);
+  for (const [path, bytes] of publicInputFiles(given.task.publicInput)) {
+    write(join(taskDir, "files", path), bytes);
   }
   writeFileSync(
     join(taskDir, "spec.json"),
@@ -387,6 +373,7 @@ async function voted(
     readonly cacheSessionId: string;
     readonly lines: readonly string[];
     readonly fence: string;
+    readonly most: number;
   },
   focus: string,
   pair: readonly [PairAnswer, PairAnswer],
@@ -394,93 +381,62 @@ async function voted(
   const [a, b] = pair;
   const kept: ("A" | "B" | "neither")[] = [];
   const fenced = (answer: string) => `${given.fence}\n${answer}\n${given.fence}`;
-  const runIn = (ws: {
-    readonly cwd: string;
-    readonly home?: string;
-    readonly env: NodeExecutionEnv | ReturnType<typeof sandboxedEnv>;
-    readonly tools: ReturnType<typeof codingTools>;
-  }) =>
-    runAuditSession({
-      id: given.id,
-      cacheSessionId: given.cacheSessionId,
-      reader,
-      cwd: ws.cwd,
-      ...keyIfDefined("home", ws.home),
-      env: ws.env,
-      system: PAIR_SYSTEM,
-      opening: [
-        ...given.lines,
-        `Answer A:\n${fenced(a.textFor("A"))}`,
-        `Answer B:\n${fenced(b.textFor("B"))}`,
-        `Criteria to judge:\n- ${HOLISTIC}: ${focus}`,
-      ].join("\n\n"),
-      tools: () => [
-        ...ws.tools,
-        tool({
-          name: "record_vote",
-          description: "Provide both `holistic_reason` (evidence) and `holistic` (A, B or neither).",
-          parameters: VOTE_PARAMETERS,
-          execute: async (args) => {
-            kept.push(args.holistic);
-            return ending(text("Recorded."));
-          },
-        }),
-      ],
-      log: given.log,
-      over: () => kept.length > 0,
-      most: Math.min(MAX_TURNS, Math.max(MIN_TURNS, TURNS + a.imageCount + b.imageCount)),
-      defaultSeconds: SECONDS,
-      next: "Nothing is recorded until you call record_vote.",
-    });
   let completed: Awaited<ReturnType<typeof runAuditSession>> | null = null;
-  const opaque = `judge-${crypto.randomUUID()}`;
-  const finish = async (ws: Parameters<typeof runIn>[0]) => {
-    completed = await runIn(ws);
-    return completed;
-  };
   try {
-    let meter: Awaited<ReturnType<typeof runAuditSession>>;
-    if (given.sandbox === undefined) {
-      mkdirSync(BUILT_COMMAND_SCRATCH_ROOT, { recursive: true });
-      const root = mkdtempSync(join(BUILT_COMMAND_SCRATCH_ROOT, `${opaque}-`));
-      const home = join(root, "home");
-      mkdirSync(home, { recursive: true });
-      stagePairCase(join(root, "staged"), home, given, pair);
-      try {
-        meter = await finish({
-          cwd: home,
-          env: new NodeExecutionEnv({ cwd: home }),
-          tools: directCodingTools(["read", "bash"]),
+    const meter = await inRoleWorkspace(
+      {
+        id: `judge-${crypto.randomUUID()}`,
+        sandbox:
+          given.sandbox === undefined
+            ? undefined
+            : {
+                repoRoot: given.sandbox.repoRoot,
+                ...keyIfDefined("otherTrees", given.sandbox.otherTrees),
+                ...keyIfDefined("packRoots", given.sandbox.packRoots),
+                network: false,
+              },
+        who: "a Pairwise Judge",
+        limits: { shellDefaultSeconds: 30, shellMaxSeconds: 90 },
+        directTools: ["read", "bash"],
+        sandboxTools: ["read", "bash"],
+        stage: ({ staged, home }) => stagePairCase(staged, home, given, pair),
+      },
+      async (ws) => {
+        completed = await runAuditSession({
+          id: given.id,
+          cacheSessionId: given.cacheSessionId,
+          reader,
+          cwd: ws.cwd,
+          ...keyIfDefined("home", ws.home),
+          env: ws.env,
+          system: PAIR_SYSTEM,
+          opening: [
+            ...given.lines,
+            `Answer A:\n${fenced(a.textFor("A"))}`,
+            `Answer B:\n${fenced(b.textFor("B"))}`,
+            `Criteria to judge:\n- ${HOLISTIC}: ${focus}`,
+          ].join("\n\n"),
+          tools: () => [
+            ...ws.tools,
+            tool({
+              name: "record_vote",
+              description: "Provide both `holistic_reason` (evidence) and `holistic` (A, B or neither).",
+              parameters: VOTE_PARAMETERS,
+              execute: async (args) => {
+                kept.push(args.holistic);
+                return ending(text("Recorded."));
+              },
+            }),
+          ],
+          log: given.log,
+          over: () => kept.length > 0,
+          most: given.most,
+          defaultSeconds: SECONDS,
+          next: "Nothing is recorded until you call record_vote.",
         });
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
-    } else {
-      const dirs = solveDirs(opaque);
-      const sandbox: ExaminerSandboxPolicy = {
-        repoRoot: given.sandbox.repoRoot,
-        ...keyIfDefined("otherTrees", given.sandbox.otherTrees),
-        ...keyIfDefined("packRoots", given.sandbox.packRoots),
-        network: false,
-      };
-      meter = await inExamSandbox(
-        { dirs, sandbox, who: "a Pairwise Judge", limits: { shellDefaultSeconds: 30, shellMaxSeconds: 90 } },
-        async ({ shell }) => {
-          stagePairCase(dirs.staged, dirs.home, given, pair);
-          const env = sandboxedEnv(shell);
-          try {
-            return await finish({
-              cwd: dirs.home,
-              home: join(dirs.host, "model"),
-              env,
-              tools: codingTools(shell, ["read", "bash"]),
-            });
-          } finally {
-            await env.cleanup(BACKGROUND_CONTEXT);
-          }
-        },
-      );
-    }
+        return completed;
+      },
+    );
     return { choice: kept.at(-1) ?? null, meter, cleanupError: null };
   } catch (error) {
     if (completed !== null) return { choice: null, meter: completed, cleanupError: errorMessage(error) };
@@ -489,7 +445,7 @@ async function voted(
 }
 
 export async function judgePair(reader: AuditorConfig, given: PairCase): Promise<void> {
-  const events = read(given.log, TRACE_KINDS);
+  const events = readCompact(given.log, TRACE_KINDS);
   const opts = { ...given, vision: reader.model.input.includes("image") };
   const [first, second] = [answerOf(events, given.first, opts), answerOf(events, given.second, opts)];
   const firstIsA =
@@ -506,6 +462,7 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
     readonly meter: Awaited<ReturnType<typeof runAuditSession>>;
   }[] = [];
   let thrown: string | null = null;
+  const most = Math.min(MAX_TURNS, Math.max(MIN_TURNS, TURNS + first.imageCount + second.imageCount));
   for (const [aIsFirst, voteId] of [
     [firstIsA, `${id}:${firstIsA ? "ab" : "ba"}`] as const,
     [!firstIsA, `${id}:${firstIsA ? "ba" : "ab"}`] as const,
@@ -515,7 +472,7 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
     try {
       const { choice, meter, cleanupError } = await voted(
         reader,
-        { ...given, id: voteId, cacheSessionId: id, lines, fence },
+        { ...given, id: voteId, cacheSessionId: id, lines, fence, most },
         focus,
         aIsFirst ? [first, second] : [second, first],
       );
@@ -532,12 +489,12 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
       break;
     }
   }
-  const extracts = Object.fromEntries(
-    (["files", "empty", "faults", "truncated"] as const).map((k) => [
-      k,
-      first.extracts[k] + second.extracts[k],
-    ]),
-  );
+  const extracts = {
+    files: first.extracts.files + second.extracts.files,
+    empty: first.extracts.empty + second.extracts.empty,
+    faults: first.extracts.faults + second.extracts.faults,
+    truncated: first.extracts.truncated + second.extracts.truncated,
+  };
   const record = {
     comparison: given.comparison,
     task: given.task.taskId,
@@ -565,7 +522,6 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
   }
   if (signs.length < 2) {
     append(given.log, PAIRED, { ...record, judge: null, holistic: null });
-    const most = Math.min(MAX_TURNS, Math.max(MIN_TURNS, TURNS + first.imageCount + second.imageCount));
     const failed =
       thrown ??
       passes.map(({ meter }) => meter.error).find((err) => err !== null) ??

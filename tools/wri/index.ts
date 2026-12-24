@@ -1,33 +1,17 @@
 import { campaignName } from "#skills/main/logs.ts";
-import { printed } from "#skills/main/print.ts";
+import { printed } from "#skills/main/cli.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import { endingOf } from "#src/kernel/reports.ts";
-import { DAY_MS } from "#src/meta/clock.ts";
+import { countBy, DAY_MS, plural, pushTo, textOr } from "#src/meta/text.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isString } from "#src/meta/json-shape.ts";
+import { asArray, asRecord, isString } from "#src/meta/json-shape.ts";
 import { basename, join, normalize } from "#src/meta/path.ts";
-import { compareCodeUnits } from "#src/meta/stable-json.ts";
-import { countBy } from "#src/meta/tally.ts";
-import { plural, textOr } from "#src/meta/text.ts";
+import { compareCodeUnits } from "#src/meta/digest.ts";
 import { isCampaign, logEvents, packOf, type Run } from "../runs/registry.ts";
 import { tablesOf, VERDICTS, WRI } from "./findings.ts";
 
 export { WRI };
-
-interface InvestigationEntry {
-  readonly folder: string;
-  readonly date: string | null;
-  readonly campaigns: readonly string[];
-  readonly logs: readonly string[];
-  readonly multiCampaign: boolean;
-  readonly summary: string | null;
-  readonly constraint: string | null;
-  readonly findings: Readonly<Record<string, number>> | null;
-  readonly vetting: Readonly<Record<string, number>> | null;
-  readonly files: readonly string[];
-  readonly parsed: string;
-}
 
 export interface SynthesisRef {
   readonly folder: string;
@@ -89,7 +73,7 @@ function firstSentence(section: string): string | null {
 function campaignLogsOf(dir: string): string[] {
   const json = textAt(join(dir, INVESTIGATION));
   const read = asRecord(json === null ? null : capturedJsonParse(json));
-  const listed = [read?.logs, read?.peers].flatMap((e) => (Array.isArray(e) ? e : []));
+  const listed = [read?.logs, read?.peers].flatMap((e) => asArray(e));
   return [...new Set([read?.log, ...listed].filter(isString).map(normalize))];
 }
 
@@ -103,7 +87,7 @@ function counted(counts: Readonly<Record<string, number>> | null): string {
         .join(", ");
 }
 
-function entryOf(root: string, folder: string): InvestigationEntry {
+function entryOf(root: string, folder: string) {
   const dir = join(root, folder);
   const names = readdirSync(dir).toSorted((a, b) => compareCodeUnits(basename(b, ".md"), basename(a, ".md")));
   const summary = STAND_INS.flatMap((re) => names.find((n) => re.test(n)) ?? [])[0] ?? null;
@@ -200,7 +184,7 @@ export function synthesesByCampaign(root: string): Map<string, SynthesisRef> {
   return found;
 }
 
-export function investigationEntries(root: string): InvestigationEntry[] {
+export function investigationEntries(root: string) {
   if (!existsSync(root)) return [];
   return readdirSync(root)
     .filter((n) => !n.startsWith(".") && n !== INDEX && isDir(join(root, n)))
@@ -231,7 +215,7 @@ export function investigationIndex(
   const byGroup = new Map<string, ReturnType<typeof entryOf>[]>();
   for (const e of entries.toReversed()) {
     for (const g of new Set(e.campaigns.map(packOf))) {
-      byGroup.set(g, [...(byGroup.get(g) ?? []), e]);
+      pushTo(byGroup, g, e);
     }
   }
   const since = now - RECENT_DAYS * DAY_MS;
@@ -255,7 +239,7 @@ export function investigationIndex(
         if (last === undefined || Date.parse(last.at) < since) {
           return [];
         }
-        const epochs = epochsOf(events);
+        const epochs = epochsOf(events, false);
         return [
           [
             last.at.slice(0, 10),

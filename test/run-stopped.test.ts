@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { tmpdir } from "#src/meta/os.ts";
+import { capturedExecPath } from "#src/meta/process.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { type EventKind, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { JsonObject } from "#src/meta/json-shape.ts";
-import { capturedExecPath } from "#src/meta/process.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { recordStop } from "../tools/runs/manage.ts";
 import { pulse } from "../tools/runs/pulse.ts";

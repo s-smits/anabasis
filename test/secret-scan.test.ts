@@ -2,10 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { gitText } from "../src/meta/git.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join as joinPath } from "../src/meta/path.ts";
-import { isPrivateEnvPath } from "../src/meta/path-segment.ts";
-import { scanText } from "../tools/secrets/rules.ts";
-import { report, scanAdded } from "../tools/secrets/scan.ts";
+import { isPrivateEnvPath, join as joinPath } from "../src/meta/path.ts";
+import { report, scanAdded, scanText } from "../tools/secrets/scan.ts";
 
 const join = (...parts: string[]): string => parts.join("");
 const b64url = (value: string): string =>

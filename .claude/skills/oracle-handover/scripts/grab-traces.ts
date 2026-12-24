@@ -1,14 +1,12 @@
 #!/usr/bin/env bun
-import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
-import { printed } from "#skills/main/print.ts";
+import { type CommandArgs, CommandFailure, printed, runCommand } from "#skills/main/cli.ts";
 import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { type Call, type TraceRole, tracesIn, type Turn } from "#src/kernel/trace.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, isString } from "#src/meta/json-shape.ts";
-import { keyIfDefined, keyIfNotNull } from "#src/meta/optional-key.ts";
+import { asRecord, isString, keyIfDefined, keyIfNotNull } from "#src/meta/json-shape.ts";
 import { basename, dirname } from "#src/meta/path.ts";
-import { plural } from "#src/meta/text.ts";
-import { CODING_TOOLS } from "#src/tools/coding.ts";
+import { plural, pushTo } from "#src/meta/text.ts";
+import { CODING_TOOLS } from "#src/meta/bundle-layout.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 
 const UNSHOWN_RESULTS = new Set<string>([...CODING_TOOLS, "read_trace"]);
@@ -129,7 +127,7 @@ function groupsOf(events: readonly LogEvent[], seat: TraceRole, id: string | nul
   for (const each of own) {
     const was = open.get(each.id);
     if (each.part === "call" && firstPart.get(each.id) === "call") {
-      held.set(each.id, [...(held.get(each.id) ?? []), each]);
+      pushTo(held, each.id, each);
       continue;
     }
     if (each.part === "call" && was !== undefined && (each.turn === null || each.turn === was.turn)) {
@@ -202,12 +200,11 @@ function minimalCall(call: Call, shown: Shown): string {
 function groupMarkdown(group: Group, label: string, shown: Shown): string {
   const turn = group.turn === null ? "" : `, turn ${String(group.turn)}`;
   const billed = group.said?.billed;
-  const cost = billed === null || billed === undefined ? "" : `, $${billed.toFixed(3)}`;
+  const cost = billed == null ? "" : `, $${billed.toFixed(3)}`;
   const head = `#### ${SEAT_TITLES[group.seat]} ${group.id}${turn} (${label}, ${group.at}${cost})`;
   const words = group.said?.text.trim() ?? "";
   const said = words === "" ? "_No words in this turn._" : fenced(clip(words, shown), "markdown");
-  const stop =
-    group.said?.error === null || group.said?.error === undefined ? [] : [`Error: ${group.said.error}`];
+  const stop = group.said?.error == null ? [] : [`Error: ${group.said.error}`];
   const spoken = shown.minimal && words === "" ? [] : ["", said];
   const calls = shown.minimal
     ? ["", ...group.calls.map((call) => minimalCall(call, shown))]

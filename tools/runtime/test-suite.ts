@@ -1,4 +1,4 @@
-import { boundText } from "../../src/meta/bounded-text.ts";
+import { boundText } from "../../src/meta/text.ts";
 import {
   existsSync,
   mkdirSync,
@@ -8,9 +8,9 @@ import {
   statSync,
 } from "../../src/meta/filesystem.ts";
 import { availableParallelism, loadavg } from "../../src/meta/os.ts";
-import { join, resolve } from "../../src/meta/path.ts";
 import { processAnswers, runtimeProcess } from "../../src/meta/process.ts";
-import { compareCodeUnits } from "../../src/meta/stable-json.ts";
+import { join, resolve } from "../../src/meta/path.ts";
+import { compareCodeUnits } from "../../src/meta/digest.ts";
 import {
   decodeOutput,
   interruptAndReapProcessGroup,
@@ -18,8 +18,7 @@ import {
   runSync,
   terminateAndReapProcessGroupId,
 } from "../../src/meta/subprocess.ts";
-import { SUITE_SCRATCH_ROOT } from "../../src/sandbox/policy.ts";
-import { claim, releaseRoot } from "../../src/sandbox/sandbox-root.ts";
+import { claim, releaseRoot, SUITE_SCRATCH_ROOT } from "../../src/sandbox/policy.ts";
 
 const REPO_ROOT = join(import.meta.dir, "../..");
 const TIMINGS = join(REPO_ROOT, "test/.test-timings.json");
@@ -200,17 +199,15 @@ function endNaming(roots: readonly string[]): void {
   }
 }
 
-function startWall(
-  child: Bun.Subprocess,
-  state: { lastOutputAt: number; walled: boolean },
-): ReturnType<typeof setInterval> {
+function startWall(child: Bun.Subprocess, state: { lastOutputAt: number; walled: boolean }) {
+  let cleanup: Promise<void> = Promise.resolve();
   const ticker = setInterval(() => {
     const busy = hostLoad();
     const wall = Math.round(IDLE_WALL_SECONDS * Math.max(1, busy / availableParallelism()));
     if (state.walled || performance.now() - state.lastOutputAt < wall * 1000) return;
     state.walled = true;
     clearInterval(ticker);
-    (async () => {
+    cleanup = (async () => {
       console.error(
         `idle-wall: no output for ${String(wall)} s at a load average of ${busy.toFixed(1)} on ${String(availableParallelism())} cores; interrupting the test run.`,
       );
@@ -224,7 +221,7 @@ function startWall(
       console.error("idle-wall: cleanup failed", cause);
     });
   }, 1000);
-  return ticker;
+  return { stop: () => clearInterval(ticker), settled: () => cleanup };
 }
 
 function outputReader(cwd: string) {
@@ -312,14 +309,24 @@ async function runSandboxed(command: string[], temporaryRoot: string, cwd: strin
       pending = lines.pop() ?? "";
       for (const line of lines) scanLine(line);
     }
+    if (holds === "results" && pending !== "") scanLine(pending);
     await writer.end();
   };
-  const ticker = startWall(child, state);
-  await Promise.all([relay(child.stdout, Bun.stdout, "output"), relay(child.stderr, Bun.stderr, "results")]);
-  const exitCode = await child.exited;
-  await terminateAndReapProcessGroupId(child.pid);
-  clearInterval(ticker);
-  return { ...run, exitCode: state.walled ? null : exitCode };
+  const wall = startWall(child, state);
+  try {
+    await Promise.all([
+      relay(child.stdout, Bun.stdout, "output"),
+      relay(child.stderr, Bun.stderr, "results"),
+    ]);
+    const exitCode = await child.exited;
+    wall.stop();
+    return { ...run, exitCode: state.walled ? null : exitCode };
+  } finally {
+    wall.stop();
+    await terminateAndReapProcessGroupId(child.pid);
+    await wall.settled();
+    if (active === child) active = null;
+  }
 }
 
 function attribute(

@@ -1,9 +1,7 @@
-import { type Static, type TSchema, Type } from "typebox";
-import { Value } from "typebox/value";
-import { CODEX_AUTH } from "#src/agent/backends/codex-auth.ts";
-import { openingOf } from "#src/campaign/opening.ts";
+import { CODEX_AUTH } from "#src/agent/backends/antigravity-auth.ts";
+import { readOpeningProject } from "#src/campaign/opening.ts";
 import { DELIVERABLES } from "#src/kernel/answer-files.ts";
-import { LOG_FILE, read as readLog, truncatePartial } from "#src/kernel/log.ts";
+import { LOG_FILE, truncatePartial } from "#src/kernel/log.ts";
 import {
   cloneFile,
   existsSync,
@@ -14,17 +12,19 @@ import {
   replaceFile,
   rmSync,
 } from "#src/meta/filesystem.ts";
-import { hold, release } from "#src/meta/holder.ts";
+import { hold, pooled, release, runCaptured, runTextOrThrow } from "#src/meta/subprocess.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asNumber, type JsonValue } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { dirname, isAbsolute, join } from "#src/meta/path.ts";
-import { isSafePathSegment } from "#src/meta/path-segment.ts";
-import { pooled } from "#src/meta/pool.ts";
-import { capturedSpawn, runtimeProcess, warn } from "#src/meta/process.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
-import { runCaptured, runTextOrThrow } from "#src/meta/subprocess.ts";
-import { scanText } from "../secrets/rules.ts";
+import {
+  asNumber,
+  asRecord,
+  isBoolean,
+  isString,
+  type JsonValue,
+  keyIfDefined,
+} from "#src/meta/json-shape.ts";
+import { dirname, isAbsolute, isSafePathSegment, join } from "#src/meta/path.ts";
+import { capturedSpawn, errorMessage, runtimeProcess, warn } from "#src/meta/process.ts";
+import { scanText } from "../secrets/scan.ts";
 import { SYNCED_PROGRAMS_ONLY_MARKER } from "./bench-contract.ts";
 import {
   benchesOf,
@@ -122,17 +122,6 @@ const RECORD = [
   `--include=/${SEED_FILE}`,
   "--exclude=/*",
 ];
-const CATALOGUE = Type.Array(
-  Type.Object({
-    name: Type.String(),
-    path: Type.String(),
-    project: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-    open: Type.Boolean(),
-    kept: Type.Optional(Type.Unknown()),
-    stderr: Type.Union([Type.String(), Type.Null()]),
-    bytes: Type.Optional(Type.Unknown()),
-  }),
-);
 const AT_ONCE = 6;
 const WAIT_MS = 200;
 const HOST_MS = 30_000;
@@ -141,11 +130,7 @@ const PREPARED_HOST_MS = 180_000;
 const packagedOf = (printed: string): Set<string> =>
   new Set(printed === "" ? [] : parseJsonAs<string[]>(printed));
 
-const entryOf = ({ name, path }: Run) => ({
-  name,
-  path,
-  project: openingOf(readLog(path, (kind) => kind !== "campaign.opened"))?.project ?? null,
-});
+const entryOf = ({ name, path }: Run) => ({ name, path, project: readOpeningProject(path) });
 
 export async function catalogue(): Promise<void> {
   const running = processes();
@@ -164,29 +149,47 @@ export async function catalogue(): Promise<void> {
 export const localCatalogue = (): { name: string; path: string; project: string | null }[] =>
   originals().map(entryOf);
 
-export function remoteRuns(lines: readonly string[] | null, host: Host): RemoteRun[] {
+function parseCatalogue(raw: JsonValue): RemoteRun[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: RemoteRun[] = [];
+  for (const item of raw) {
+    const rec = asRecord(item);
+    if (
+      rec === null ||
+      !isString(rec.name) ||
+      !isString(rec.path) ||
+      !isBoolean(rec.open) ||
+      (rec.project != null && !isString(rec.project)) ||
+      (rec.stderr !== null && !isString(rec.stderr))
+    )
+      return null;
+    out.push({
+      name: rec.name,
+      path: rec.path,
+      project: rec.project ?? null,
+      open: rec.open,
+      kept: rec.kept === true,
+      stderr: rec.stderr,
+      bytes: asNumber(rec.bytes),
+    });
+  }
+  return out;
+}
+
+function remoteRuns(lines: readonly string[] | null, host: Host): RemoteRun[] {
   if (lines === null) throw new Error(`${host.name}: no campaign catalogue; copies were not refreshed`);
-  const said = answerOf(CATALOGUE, lines);
+  const said = answerOf(parseCatalogue, lines);
   if (said === null) throw new Error(`${host.name}: invalid campaign catalogue`);
-  return said.map(({ name, path, project, open, kept, stderr, bytes }) => {
+  for (const { name, path } of said) {
     if (
       !isSafePathSegment(name) ||
       !isAbsolute(path) ||
       !path.endsWith(`/${name}/${LOG_FILE}`) ||
       path.includes("\n")
-    ) {
+    )
       throw new Error(`${host.name}: campaign path does not name its log`);
-    }
-    return {
-      name,
-      path,
-      project: project ?? null,
-      open,
-      kept: kept === true,
-      stderr,
-      bytes: asNumber(bytes),
-    };
-  });
+  }
+  return said;
 }
 
 const isArchived = (run: RemoteRun): boolean =>
@@ -222,18 +225,21 @@ async function filesOf(host: Host, folder: string): Promise<{ taken: string[]; l
   return { taken, left: [...left].toSorted() };
 }
 
+const recordObservation = (dir: string, run: RemoteRun, wholeBytes: number | undefined): void =>
+  keepObservation(dir, {
+    open: run.open,
+    kept: run.kept,
+    stderr: run.stderr,
+    ...keyIfDefined("wholeBytes", wholeBytes),
+  });
+
 function copyOrReuse(run: RemoteRun, into: string, depth: Depth) {
   const exists = fileStat(into)?.isDirectory() === true;
   const bytes = exists ? (fileStat(join(into, LOG_FILE))?.size ?? null) : null;
   const wholeBytes = exists ? observationAt(into)?.wholeBytes : undefined;
   const closedWhole = !run.open && !run.kept && isArchived(run) && wholeBytes === run.bytes;
   if (run.bytes !== null && bytes === run.bytes && (depth === "record" || closedWhole)) {
-    keepObservation(into, {
-      open: run.open,
-      kept: run.kept,
-      stderr: run.stderr,
-      ...keyIfDefined("wholeBytes", wholeBytes),
-    });
+    recordObservation(into, run, wholeBytes);
     return null;
   }
   return { exists, bytes, wholeBytes };
@@ -328,12 +334,7 @@ async function refresh(run: RemoteRun, into: string, host: Host, depth: Depth): 
     });
     const wholeBytes =
       depth === "whole" && !run.open && !run.kept && isArchived(run) ? logBytes : copy.wholeBytes;
-    keepObservation(folder, {
-      open: run.open,
-      kept: run.kept,
-      stderr: run.stderr,
-      ...keyIfDefined("wholeBytes", wholeBytes),
-    });
+    recordObservation(folder, run, wholeBytes);
     publishSnapshot(folder, into, depth);
     published = true;
     return held;
@@ -579,12 +580,13 @@ export function holds(names: readonly string[]): void {
   for (const name of names.filter((one) => here.has(one))) console.log(name);
 }
 
-export function answerOf<S extends TSchema>(schema: S, lines: readonly string[] | null): Static<S> | null;
-export function answerOf(schema: TSchema, lines: readonly string[] | null): JsonValue | null {
+export function answerOf<T>(
+  parse: (value: JsonValue) => T | null,
+  lines: readonly string[] | null,
+): T | null {
   if (lines === null) return null;
   try {
-    const value = capturedJsonParse(lines.join("\n"));
-    return Value.Check(schema, value) ? value : null;
+    return parse(capturedJsonParse(lines.join("\n")));
   } catch {
     return null;
   }

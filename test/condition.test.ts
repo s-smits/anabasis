@@ -1,10 +1,10 @@
+import { type Condition, conditionsOf, recordCondition } from "../src/kernel/solves.ts";
 import { describe, expect, it } from "bun:test";
-import { type Condition, conditionId, conditionsOf, recordCondition } from "../src/kernel/condition.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 
 const condition: Condition = {
   contract: "c1",
@@ -29,14 +29,14 @@ describe("a condition", () => {
     try {
       const log = join(scratch, "log.jsonl");
       const { contract, ...rest } = condition;
-      expect(conditionId({ ...rest, contract })).toBe(conditionId(condition));
       const strong: Condition = { ...condition, side: "strong" };
-      const ids = [condition, strong, condition].map((each) => recordCondition(log, each));
-      expect(ids).toEqual([conditionId(condition), conditionId(strong), conditionId(condition)]);
+      const ids = [{ ...rest, contract }, strong, condition].map((each) => recordCondition(log, each));
+      expect(ids).toEqual([hashJsonValue(condition), hashJsonValue(strong), hashJsonValue(condition)]);
       expect(read(log).map((event) => event.kind)).toEqual(["condition.recorded", "condition.recorded"]);
-      expect(conditionsOf(read(log)).get(conditionId(strong))).toEqual(strong);
+      expect(conditionsOf(read(log)).get(hashJsonValue(strong))).toEqual(strong);
+      expect(() => recordCondition(log, { ...condition, prices: {} })).toThrow("prices no such model");
       const edited = requireJsonValue({ ...strong, harness: "h2" });
-      append(log, "condition.recorded", { id: conditionId(condition), condition: edited });
+      append(log, "condition.recorded", { id: hashJsonValue(condition), condition: edited });
       expect(() => conditionsOf(read(log))).toThrow("does not hash to its id");
     } finally {
       rmSync(scratch, { recursive: true, force: true });

@@ -1,3 +1,2 @@
 path	label	source	kind	reason
-src/campaign/scheduler.ts	< -> <=	const passed = wrote ? lastGate < read : sessionInterrupted(event);	equivalent	comparisonsOf records comparison.started indices. A nonempty held list places lastGate at task.gate or exam.finished, distinct from every start and from the no-start sentinel.
-src/campaign/scheduler.ts	> -> >=	at > promotedAt &&	equivalent	comparisonsOf records comparison.started indices. A start cannot share an index with a promotion or revert, or equal the absent-reference sentinel -1.
+src/campaign/scheduler.ts	< -> <=	const passed = heldOut(event.data) ? lastGate < read : sessionInterrupted(event);	equivalent	comparisonsOf records comparison.started indices. A nonempty held list places lastGate at task.gate or exam.finished, distinct from every start and from the no-start sentinel.

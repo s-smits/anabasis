@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
+import { join } from "../src/meta/path.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 
-const MODULE = join(import.meta.dir, "../src/meta/host-tool.ts");
+const MODULE = join(import.meta.dir, "../src/meta/subprocess.ts");
 const scratch: string[] = [];
 afterEach(() => {
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });

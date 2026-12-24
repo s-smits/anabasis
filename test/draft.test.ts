@@ -1,35 +1,29 @@
+import { countedSolves, practiceRan, solverLast, solvesIn } from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import type { AuditorConfig } from "../src/audit/auditor.ts";
 import {
   type DraftAuditCase,
   type DraftAuditFinding,
-  draftContentDigest,
   draftInstrumentDigest,
 } from "../src/audit/draft-audit.ts";
 import { supplyOf } from "../src/campaign/admission.ts";
 import { judgeWeightsFor } from "../src/campaign/comparison.ts";
+import { draftOf } from "../src/campaign/opening.ts";
+import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { DIFFICULTY_SCALE, GRADES } from "../src/examiner/difficulty.ts";
-import {
-  type Draft,
-  draftExpectsDeliverables,
-  draftFaults,
-  drafting,
-  draftOf,
-} from "../src/examiner/draft.ts";
+import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
 import { systemPrompt } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults, departure, frozenChecker } from "../src/kernel/acceptance.ts";
 import { TIE_TOLERANCE } from "../src/kernel/compare.ts";
-import { conditionId } from "../src/kernel/condition.ts";
 import { codeObjective, objectiveLine, publicObjective } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
-import { countedSolves, practiceRan, solverLast, solvesIn } from "../src/kernel/solves.ts";
 import { HOST_TOOLS_FILE, pinnedEngines, readBrief, verifierToolsDigest } from "../src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
-import { sha256OfFile } from "../src/meta/digest.ts";
+import { hashJsonValue, sha256OfFile } from "../src/meta/digest.ts";
 import {
   chmodSync,
   mkdirSync,
@@ -41,11 +35,10 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
+import { asRecord, isString, type JsonObject, type JsonValue, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
+import { dirname, join } from "../src/meta/path.ts";
 import { campaignLog, openCampaign, packNamed } from "../tools/campaign/campaign.ts";
 import {
   contractOf,
@@ -746,7 +739,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     );
     const calLog = campaignLog(judgedName);
     const calCond = { ...conditionOf("v-cal", "h-starter"), side: "calibrate" as const };
-    const calCid = conditionId(calCond);
+    const calCid = hashJsonValue(calCond);
     const condJson = parseJsonAs<JsonObject>(capturedJsonStringify(calCond));
     append(calLog, "condition.recorded", { id: calCid, condition: condJson });
     for (const taskId of ["ex-001", "ex-002", "ex-003"]) {

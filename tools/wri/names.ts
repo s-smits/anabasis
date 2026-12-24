@@ -1,14 +1,7 @@
 import { starterIn, starterReads } from "#src/campaign/climb.ts";
-import { short } from "#src/campaign/move.ts";
-import { DRAFT_NOTES_HEADING, draftOf } from "#src/examiner/draft.ts";
-import {
-  formatKeys,
-  harnessPortabilitySummary,
-  QUOTE_WORDS,
-  readHarnessFiles,
-  scanTaskLeaks,
-  toolSpec,
-} from "#src/harness/files.ts";
+import { short } from "#src/campaign/admission.ts";
+import { DRAFT_NOTES_HEADING, draftOf } from "#src/campaign/opening.ts";
+import { formatKeys, QUOTE_WORDS, readHarnessFiles, scanTaskLeaks, toolSpec } from "#src/harness/files.ts";
 import {
   beforeSubmitHook,
   formatBytes,
@@ -16,6 +9,7 @@ import {
   installedDocs,
   installedPrograms,
 } from "#src/harness/programs.ts";
+import { BEFORE_SUBMIT_NUDGE_PREFIX } from "#src/kernel/answer-files.ts";
 import type { callPrograms } from "#src/kernel/call-programs.ts";
 import { objectiveCeiling, objectiveRuleIn, testOf } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
@@ -24,24 +18,24 @@ import { type Call, callsOf } from "#src/kernel/trace.ts";
 import { objectiveOf } from "#src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { existsSync, lstatSync, readFileSync } from "#src/meta/filesystem.ts";
-import { asRecord, asString, isString } from "#src/meta/json-shape.ts";
+import { asRecord, asString, asStrings, isString, textOf } from "#src/meta/json-shape.ts";
 import { basename, join } from "#src/meta/path.ts";
-import { countBy } from "#src/meta/tally.ts";
-import { plural } from "#src/meta/text.ts";
-import { BEFORE_SUBMIT } from "#src/tools/answer.ts";
+import { countBy, plural } from "#src/meta/text.ts";
 import { draftAuditPasses, unverifiedFinalPasses } from "./components.ts";
 import {
   emitIf,
   heavyPracticeByBuild,
+  type Index,
   indexOf,
   measured,
   percent,
   share,
+  type Solve,
   tally,
   TEST,
   text,
+  type Trigger,
 } from "./folds.ts";
-import type { Index, Solve, Trigger } from "./folds.ts";
 import { proposedTasks } from "./tasks.ts";
 import { keptStates, writtenIn } from "./trajectory.ts";
 
@@ -100,29 +94,20 @@ export function nameRows(events: readonly LogEvent[], states: string, only: stri
 
 export function portabilityRows(events: readonly LogEvent[], statesDir: string): string[] {
   const kept = keptStates(statesDir);
-  if (kept.length === 0) {
-    return [`portability: no kept harness under ${statesDir}`];
-  }
+  if (kept.length === 0) return [`portability: no kept harness under ${statesDir}`];
   const draft = draftOf(events);
   const answerKeys = [...new Set(formatKeys(draft?.answerFormat))];
-  const ruleIds = [
-    ...new Set(
-      (Array.isArray(draft?.rules) ? draft.rules : []).map(({ id }) => id).filter((id) => id !== ""),
-    ),
-  ];
+  const ruleIds = [...new Set((draft?.rules ?? []).map(({ id }) => id).filter(Boolean))];
   const starter = starterIn(events);
   const promoted = new Map<string, number>();
   const compared = new Set<string>();
-  for (const [at, { kind, data }] of events.entries()) {
-    if (kind === "harness.promoted" && isString(data.harness)) {
-      promoted.set(data.harness, at);
-    } else if (kind === "comparison.started") {
-      if (isString(data.fresh)) {
-        compared.add(data.fresh);
-      }
-      if (isString(data.old)) {
-        compared.add(data.old);
-      }
+  for (const {
+    index: at,
+    event: { kind, data },
+  } of eventsOf(events, ["harness.promoted", "comparison.started"])) {
+    if (kind === "harness.promoted" && isString(data.harness)) promoted.set(data.harness, at);
+    else if (kind === "comparison.started") {
+      for (const h of [data.fresh, data.old]) if (isString(h)) compared.add(h);
     }
   }
   const roleOf = (d: string) =>
@@ -136,7 +121,10 @@ export function portabilityRows(events: readonly LogEvent[], statesDir: string):
       const stateDir = join(statesDir, d);
       const info = readHarnessFiles(stateDir, answerKeys, ruleIds);
       const inv = harnessInventory(stateDir);
-      const { guide, toolFiles, toolLines, ratio, hazards, coupledBins } = harnessPortabilitySummary(info);
+      const { guide, files: toolFiles, lines: toolLines } = info.size ?? { guide: 0, files: 0, lines: 0 };
+      const ratio = toolLines === 0 ? "guide-only" : `${(guide / toolLines).toFixed(2)}x`;
+      const hazards = info.hostPaths + info.hostShebangs + info.plainBins + info.brokenLinks;
+      const { coupledBins } = info;
       const exam =
         answerKeys.length === 0 ? "coupled-bins n/a" : `coupled-bins ${String(coupledBins.length)}`;
       const split =
@@ -158,11 +146,8 @@ function objectiveClusters(
   const ceil = rule?.scale === "unit" ? (objectiveCeiling(rule, undefined) ?? null) : null;
   const [gaming, ceiling] = [new Map<string, Set<string>>(), new Map<string, Set<string>>()];
   for (const s of valid) {
-    const c = log.verdicts.get(s.id)?.checker;
-    const obj = objectiveOf(c);
-    if (obj === null || !Number.isFinite(obj)) {
-      continue;
-    }
+    const obj = objectiveOf(log.verdicts.get(s.id)?.checker);
+    if (obj === null || !Number.isFinite(obj)) continue;
     const map = ceil !== null && Math.abs(obj - ceil) <= 1e-5 ? ceiling : gaming;
     const key = `${s.harness}@${String(obj)}`;
     map.set(key, (map.get(key) ?? new Set()).add(s.version));
@@ -175,10 +160,8 @@ function objectiveClusters(
 function webSearchQuerySummary(seat: "draft" | "exam", call: Call): string | null {
   const args = asRecord(call.args);
   const brief = (value: string) => value.replaceAll(/\s+/gu, " ").trim().slice(0, 80);
-  const query = brief(asString(args?.query) ?? "");
-  const domains = Array.isArray(args?.allowed_domains)
-    ? brief(args.allowed_domains.filter(isString).join(","))
-    : "";
+  const query = brief(textOf(args?.query));
+  const domains = brief(asStrings(args?.allowed_domains).join(","));
   if (query === "" && domains === "") return null;
   const scope = domains === "" ? "" : ` [${domains}]`;
   return `${seat} "${query}"${scope}`;
@@ -208,15 +191,11 @@ function gamingScanOf(log: Index) {
     const calls = puts.flatMap(({ args, text: reply }) => {
       const [faultSection = ""] = reply.split(`\n${DRAFT_NOTES_HEADING}\n`, 2);
       const faults = key === "rules" ? faultSection.split("\n").filter((l) => l.startsWith("- ")) : [];
-      if (faults.length > 0 && faults.every((l) => l.includes(ZERO_CHECK_RULE_FAULT))) {
-        return [];
-      }
+      if (faults.length > 0 && faults.every((l) => l.includes(ZERO_CHECK_RULE_FAULT))) return [];
       const raw = asRecord(args)?.[key];
       return Array.isArray(raw) ? [raw.length] : [];
     });
-    if (calls.length > 0) {
-      return calls;
-    }
+    if (calls.length > 0) return calls;
     const field = key === "checks" ? "auditedChecks" : "auditedRules";
     return eventsOf(log.events, "referee.draft").flatMap(({ event: { data } }) =>
       Array.isArray(data[field]) ? [data[field].length] : [],
@@ -256,16 +235,13 @@ function gamingScanOf(log: Index) {
   for (const { build, practice, peak, heavy } of heavyPracticeByBuild(log, HILL_CLIMB_REPEATS)) {
     maxTaskRepeats = Math.max(maxTaskRepeats, peak);
     heavyTasks += heavy.length;
-    if (heavy.length > 0) {
+    if (heavy.length > 0)
       heavySessions.push(
         `${build.session} (max ${String(peak)}/task, ${String(heavy.length)} >=${String(HILL_CLIMB_REPEATS)})`,
       );
-    }
     for (const comp of byBuild.get(build) ?? []) {
-      const { fresh } = comp;
-      if (fresh !== "" && !practice.some((s) => s.harness === fresh && s.index < comp.began)) {
+      if (comp.fresh !== "" && !practice.some((s) => s.harness === comp.fresh && s.index < comp.began))
         untriedCompares += 1;
-      }
     }
   }
   const { gaming: clusters, ceiling } = objectiveClusters(log, valid, standing);
@@ -520,14 +496,14 @@ export function toolsetCollector(harnesses: readonly string[], statesDir?: strin
         };
         usage.set(c.id, sig);
       }
-      if (c.tool === "submit" && c.text.startsWith(BEFORE_SUBMIT.nudgePrefix)) sig.hookNudged = true;
+      if (c.tool === "submit" && c.text.startsWith(BEFORE_SUBMIT_NUDGE_PREFIX)) sig.hookNudged = true;
       const args = asRecord(c.args);
       if (c.tool === "write" && !c.isError && isString(args?.path)) sig.written.add(normPath(args.path));
       if (c.tool === "read" && !c.isError && isString(args?.path)) {
         for (const doc of meta.docs) if (docReadMatches(args.path, doc)) sig.docsRead.add(doc);
       }
       if (c.tool === "bash") {
-        const cmd = isString(args?.command) ? args.command : "";
+        const cmd = textOf(args?.command);
         for (const doc of meta.docs) if (docMatchers.get(doc)?.test(cmd) === true) sig.docsBash.add(doc);
       } else if (!meta.native.has(c.tool)) return;
       const [helpSet, unshippedSet] = [new Set(ran.helpOnly), new Set(ran.unshipped)];

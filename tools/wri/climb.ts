@@ -1,8 +1,15 @@
-import { formatTally } from "#skills/main/print.ts";
+import { formatTally } from "#skills/main/cli.ts";
+import { activeClockOf, spansOf, waitedMs, waitsOf } from "#skills/main/logs.ts";
 import { summed } from "#skills/main/stats.ts";
-import { epochsOf as epochsRead, starterIn, starterReads, TASK_COHORTS } from "#src/campaign/climb.ts";
-import type { TaskCohort } from "#src/campaign/climb.ts";
-import { short } from "#src/campaign/move.ts";
+import {
+  epochsOf as epochsRead,
+  starterIn,
+  starterReads,
+  TASK_COHORTS,
+  type TaskCohort,
+  validityOf,
+} from "#src/campaign/climb.ts";
+import { short } from "#src/campaign/admission.ts";
 import {
   differenceOf,
   isSignificant,
@@ -14,30 +21,39 @@ import {
   wholePoints,
 } from "#src/kernel/compare.ts";
 import { callPrograms } from "#src/kernel/call-programs.ts";
-import { familiesOf } from "#src/kernel/history.ts";
+import { familiesOf } from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
-import {
-  activeClockOf,
-  billedAll,
-  billedBetween,
-  billedFor,
-  costLine,
-  solveEconomyOf,
-  spansOf,
-  spendOf,
-  waitedMs,
-  waitsOf,
-} from "#src/kernel/meter.ts";
+import { billedAll, billedBetween, billedFor, costLine, spendOf } from "#src/kernel/meter.ts";
 import { releasedVersions } from "#src/kernel/task.ts";
-import { activePromotionAt, AT_A_LIMIT, lastReports, releasedFamiliesOf } from "#src/kernel/reports.ts";
-import { type Call, callsOf, type Traced, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
-import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
+import { activePromotionAt, lastReports, releasedFamiliesOf } from "#src/kernel/reports.ts";
+import { type Call, callsOf, type Traced } from "#src/kernel/trace.ts";
+import {
+  countBy,
+  HOUR_MS,
+  mean,
+  median,
+  MINUTE_MS,
+  percent,
+  plural,
+  printed,
+  pushTo,
+} from "#src/meta/text.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
-import { countBy, median } from "#src/meta/tally.ts";
-import { percent, plural, printed } from "#src/meta/text.ts";
-import { validityOf } from "#tools/campaign/close.ts";
-import { count, emitIf, indexOf, items, measured, practiceOf, TEST, text } from "./folds.ts";
-import type { Index, Solve, Trigger } from "./folds.ts";
+import {
+  AT_A_LIMIT,
+  count,
+  emitIf,
+  type Index,
+  indexOf,
+  items,
+  measured,
+  practiceOf,
+  type Solve,
+  TEST,
+  text,
+  type Trigger,
+  unpricedCompactions,
+} from "./folds.ts";
 import { toolsetCollector } from "./names.ts";
 import {
   epochsOf,
@@ -53,6 +69,30 @@ import {
   untied,
   validOf,
 } from "./promotion.ts";
+
+interface SolveEconomy {
+  readonly meanBill: number | null;
+  readonly validTurnsMedian: number | null;
+  readonly turnCaps: readonly number[];
+}
+
+function solveEconomyOf(
+  solves: readonly {
+    readonly outcome: string | null;
+    readonly turns: number | null;
+    readonly modelTurns: number | null;
+    readonly billed: number | null;
+  }[],
+): SolveEconomy {
+  const bills = solves.flatMap((solve) => (solve.billed === null ? [] : [solve.billed]));
+  const validTurns = solves.flatMap((solve) =>
+    solve.outcome === "pass" && solve.turns !== null ? [solve.turns] : [],
+  );
+  const turnCaps = [
+    ...new Set(solves.flatMap((solve) => (solve.modelTurns === null ? [] : [solve.modelTurns]))),
+  ].toSorted((a, b) => a - b);
+  return { meanBill: mean(bills), validTurnsMedian: median(validTurns), turnCaps };
+}
 
 interface Campaign {
   readonly name: string;
@@ -118,7 +158,7 @@ function rowOf({ name, events }: Campaign): string[] {
         );
   const after = epoch === undefined ? [] : log.compared.filter(({ at }) => at > epoch.at);
   const move = log.of("campaign.move").at(-1);
-  const ended = events.findLast(({ kind }) => kind === "campaign.move" || kind === "campaign.ended")?.kind;
+  const ended = eventsOf(events, ["campaign.move", "campaign.ended"]).at(-1)?.event.kind;
   return [
     name,
     short(text(asRecord(log.of("condition.recorded").at(-1)?.condition)?.host)) || "none",
@@ -173,9 +213,7 @@ export function safeguardTriggers(log: Index): Trigger[] {
     const method: StepTest =
       rests.length > 0 && rests.every(({ test }) => test === "sign") ? "sign" : "wilcoxon";
     const [level, joined] = [count(rests[0]?.last.level), joinedTest(rests.map(({ last }) => last))];
-    if (rests.length === 0 || !isSignificant(joined, level, method)) {
-      return [];
-    }
+    if (rests.length === 0 || !isSignificant(joined, level, method)) return [];
     const settled = rests.map(({ last, pairs }) => ({ tested: new Set(testedOf(last).of), pairs: pairs() }));
     const valid = measuredOf(settled, (p) => wholePoints(pointsOf(p).validity));
     return isSignificant(valid, level, method)
@@ -192,18 +230,15 @@ export function climbText(campaigns: readonly Campaign[]): string {
     const log = indexOf(events);
     const first = new Map<string, { campaign: string; by: string; at: string; side: string | null }>();
     for (const call of log.traces) {
-      if (call.part !== "call") {
-        continue;
-      }
+      if (call.part !== "call") continue;
       for (const path of sharedPaths(call)) {
-        if (!first.has(path)) {
+        if (!first.has(path))
           first.set(path, {
             campaign: name,
             by: call.id,
             at: call.at,
             side: call.seat === "solve" ? sharedPathSide(log, call.id) : null,
           });
-        }
       }
     }
     return first;
@@ -213,28 +248,21 @@ export function climbText(campaigns: readonly Campaign[]): string {
   const clock = (at: string) => `${at.slice(11, 16)}Z`;
   for (const here of named) {
     for (const [path, use] of here) {
-      if (use.side === null) {
-        continue;
-      }
+      if (use.side === null) continue;
       const [earliest] = named
         .flatMap((t) => {
           const o = t.get(path);
           return o !== undefined && o.campaign !== use.campaign && o.at < use.at ? [o] : [];
         })
         .toSorted((a, b) => a.at.localeCompare(b.at));
-      if (earliest === undefined) {
-        continue;
-      }
+      if (earliest === undefined) continue;
       if (earliest.side !== null) {
         scratchPaths.add(path);
         scratchSolves.add(use.by);
         continue;
       }
       const key = `${use.campaign} solve ${use.by} (${use.side}) from ${clock(use.at)}`;
-      left.set(key, [
-        ...(left.get(key) ?? []),
-        `${path} (${earliest.campaign} ${earliest.by}, ${clock(earliest.at)})`,
-      ]);
+      pushTo(left, key, `${path} (${earliest.campaign} ${earliest.by}, ${clock(earliest.at)})`);
     }
   }
   const leftLines = [...left].map(([solve, paths]) => `- ${solve}: ${paths.join(", ")}`);
@@ -253,11 +281,14 @@ export function climbText(campaigns: readonly Campaign[]): string {
 export function inheritedPracticeReleases(events: readonly LogEvent[]): string[] {
   const proposedAt = new Map<string, number>();
   const inherited: string[] = [];
-  for (const [i, { kind, data }] of events.entries()) {
+  for (const {
+    index: i,
+    event: { kind, data },
+  } of eventsOf(events, ["task.proposed", "task.state"])) {
     if (kind === "task.proposed" && isString(data.version) && !proposedAt.has(data.version)) {
       proposedAt.set(data.version, i);
     } else if (kind === "task.state" && data.state === "released") {
-      const activeAt = activePromotionAt(events.slice(0, i));
+      const activeAt = activePromotionAt(events, i - 1);
       if (activeAt === null) continue;
       for (const v of releasedVersions(data)) {
         const p = proposedAt.get(v);
@@ -272,12 +303,12 @@ export function transferRows(events: readonly LogEvent[]): string[] {
   const [reads, families, log] = [starterReads(events), familiesOf(events), indexOf(events)];
   const reportAt = new Map(lastReports(events).map(({ session, index }) => [session, index]));
   const splits = reads.map((read) => {
-    const rep = reportAt.get(read.session) ?? -1;
-    const beforeRep = rep === -1 ? events : events.slice(0, rep);
-    const promo = beforeRep.findLastIndex(
-      ({ kind, data }) => kind === "harness.promoted" && data.harness === read.reference,
-    );
-    const practised = releasedFamiliesOf(events.slice(0, promo === -1 ? beforeRep.length : promo));
+    const rep = reportAt.get(read.session) ?? events.length;
+    const promo =
+      eventsOf(events, "harness.promoted", rep - 1).findLast(
+        ({ event: { data } }) => data.harness === read.reference,
+      )?.index ?? -1;
+    const practised = releasedFamiliesOf(events, families, (promo === -1 ? rep : promo) - 1);
     const byCohort = new Map<TaskCohort, typeof EMPTY_CELL>();
     for (const cohort of TASK_COHORTS) {
       const rows = read.rows.filter((r) => r.cohort === cohort);
@@ -388,30 +419,19 @@ export function executionRows(index: Index): string[] {
   ];
   const bump = (m: Map<string, number>, id: string) => m.set(id, (m.get(id) ?? 0) + 1);
   for (const e of index.traces) {
-    if (e.seat !== "solve") {
-      continue;
-    }
+    if (e.seat !== "solve") continue;
     const list = bySolve.get(e.id);
-    if (list === undefined) {
-      bySolve.set(e.id, [e]);
-    } else {
-      list.push(e);
-    }
+    if (list === undefined) bySolve.set(e.id, [e]);
+    else list.push(e);
     if (e.part === "compacted") {
       bump(compacted, e.id);
       continue;
     }
-    if (e.part !== "call") {
-      continue;
-    }
-    if (NONZERO.test(e.text)) {
-      bump(nonzero, e.id);
-    }
+    if (e.part !== "call") continue;
+    if (NONZERO.test(e.text)) bump(nonzero, e.id);
     const s = index.solveById.get(e.id);
     const lim = s === undefined ? undefined : index.conditions.get(s.condition)?.limits.shellDefaultSeconds;
-    if (e.ms !== null && isNumber(lim) && e.ms >= lim * 1000 * LONG_CALL) {
-      bump(long, e.id);
-    }
+    if (e.ms !== null && isNumber(lim) && e.ms >= lim * 1000 * LONG_CALL) bump(long, e.id);
   }
   const waitShare = (ss: readonly Solve[]) => {
     const shares = ss.flatMap((s) => {
@@ -487,15 +507,11 @@ export function epochSpendLines(events: readonly LogEvent[]): string[] {
     waitsOf(events),
   ];
   const starterSessions = new Set(epochs.flatMap((e) => (e.starter_read === null ? [] : [e.starter_read])));
-  for (const e of events) {
-    if (
-      e.kind === "comparison.started" &&
-      isString(e.data.session) &&
-      e.data.fresh === e.data.starter &&
-      e.data.old !== e.data.starter
-    ) {
-      starterSessions.add(e.data.session);
-    }
+  for (const {
+    event: { data },
+  } of eventsOf(events, "comparison.started")) {
+    if (isString(data.session) && data.fresh === data.starter && data.old !== data.starter)
+      starterSessions.add(data.session);
   }
   const cumStarter = [
     ...waits,
@@ -507,7 +523,7 @@ export function epochSpendLines(events: readonly LogEvent[]): string[] {
   ];
   const cumExam = [...cumCand, ...spans.filter((s) => s.part === "examiner")];
   const cumBuild = [...cumExam, ...spans.filter((s) => s.part === "builder")];
-  const roles = (upTo: number) => new Map(spendOf(events.slice(0, upTo)));
+  const roles = (upTo: number) => new Map(spendOf(events, upTo - 1));
   const rows = epochs.map((epoch) => {
     const to = epoch.to ?? events.length;
     const [before, after] = [roles(epoch.from), roles(to)];
@@ -539,7 +555,7 @@ export function epochSpendLines(events: readonly LogEvent[]): string[] {
       : [
           "solve economy by harness (comparison measured solves):",
           ...[...groups].map(([h, ss]) => {
-            const { meanBill: mean, validTurnsMedian: med, turnCaps: caps } = solveEconomyOf(ss);
+            const { meanBill: avg, validTurnsMedian: med, turnCaps: caps } = solveEconomyOf(ss);
             const cap = caps.length === 1 ? (caps[0] ?? null) : null;
             const capLabel =
               caps.length === 0
@@ -548,10 +564,10 @@ export function epochSpendLines(events: readonly LogEvent[]): string[] {
                   ? String(caps[0])
                   : `${String(caps[0])}–${String(caps.at(-1))}`;
             const delta =
-              mean !== null && starterMean !== null && starterMean > 0 && h !== starter
-                ? ` (${mean >= starterMean ? "+" : ""}${String(Math.round(((mean - starterMean) / starterMean) * 100))}% vs starter)`
+              avg !== null && starterMean !== null && starterMean > 0 && h !== starter
+                ? ` (${avg >= starterMean ? "+" : ""}${String(Math.round(((avg - starterMean) / starterMean) * 100))}% vs starter)`
                 : "";
-            return `  ${h === starter ? `${short(h)} starter` : short(h)}: ${String(ss.length)} solves, mean ${mean === null ? "n/a" : `$${mean.toFixed(2)}/solve${delta}`}, valid turns med ${med === null ? "none" : `${String(med)}/${capLabel}${cap !== null && cap > 0 ? ` (${String(Math.round((100 * med) / cap))}%)` : ""}`}`;
+            return `  ${h === starter ? `${short(h)} starter` : short(h)}: ${String(ss.length)} solves, mean ${avg === null ? "n/a" : `$${avg.toFixed(2)}/solve${delta}`}, valid turns med ${med === null ? "none" : `${String(med)}/${capLabel}${cap !== null && cap > 0 ? ` (${String(Math.round((100 * med) / cap))}%)` : ""}`}`;
           }),
         ];
   const [total, promoted, confirmed] = [
@@ -562,7 +578,7 @@ export function epochSpendLines(events: readonly LogEvent[]): string[] {
   return [
     ...rows,
     ...economy,
-    `economy summary: total $${total.toFixed(2)} · ${String(promoted)} promoted (${promoted === 0 ? "none" : `$${(total / promoted).toFixed(2)}`}/prom), ${String(confirmed)} confirmed (${confirmed === 0 ? "none" : `$${(total / confirmed).toFixed(2)}`}/confirmed) · ${String(unpricedCompactions(events, tracesIn(events)))} unpriced compactions · ${costLine(events)}`,
+    `economy summary: total $${total.toFixed(2)} · ${String(promoted)} promoted (${promoted === 0 ? "none" : `$${(total / promoted).toFixed(2)}`}/prom), ${String(confirmed)} confirmed (${confirmed === 0 ? "none" : `$${(total / confirmed).toFixed(2)}`}/confirmed) · ${String(unpricedCompactions(events, indexOf(events).traces))} unpriced compactions · ${costLine(events)}`,
   ];
 }
 

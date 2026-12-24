@@ -1,15 +1,12 @@
+import { practiceRan, proposalsOf, recordCondition } from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { nextAction } from "../src/campaign/scheduler.ts";
-import { crashedRun } from "../src/campaign/state.ts";
-import { short } from "../src/campaign/move.ts";
-import { isAblationPaused, pendingSignals } from "../src/campaign/signal.ts";
+import { crashedRun, short } from "../src/campaign/admission.ts";
+import { isAblationPaused, pendingSignals } from "../src/campaign/opening.ts";
 import { examine } from "../src/examiner/session.ts";
-import { openHarness } from "../src/harness/open.ts";
-import { recordCondition } from "../src/kernel/condition.ts";
+import { openHarness } from "../src/harness/programs.ts";
 import { append, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
-import { practiceAdvice } from "../src/audit/practice.ts";
-import { practiceRan } from "../src/kernel/solves.ts";
-import { proposalsOf } from "../src/kernel/history.ts";
+import { practiceAdvice } from "../src/audit/draft-audit.ts";
 import { pendingDecision, poolOf } from "../src/kernel/reports.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import {
@@ -25,13 +22,16 @@ import {
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
 import { isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join, resolve } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
+import { join, resolve } from "../src/meta/path.ts";
 import { session as runBuilderSession } from "../src/builder/session.ts";
 import { PRACTICE_FAULT } from "../src/builder/tools.ts";
 import { publicView } from "../src/solver/prompt.ts";
-import { campaignTools, releasePendingPractice } from "../tools/campaign/campaign-actions.ts";
-import type { CampaignContext } from "../tools/campaign/campaign-actions.ts";
+import {
+  type CampaignContext,
+  campaignTools,
+  releasePendingPractice,
+} from "../tools/campaign/campaign-actions.ts";
 import {
   openCampaign,
   packNamed,
@@ -48,13 +48,14 @@ import { scriptedSeats } from "../tools/runs/rehearse.ts";
 import { withFirstTurnCompaction } from "./helpers/examiner-seat.ts";
 import {
   fixtureDraft,
+  type FixtureTask,
   fixtureTasks,
   gradedOf,
   layOutPack,
   OPENED_FROM,
   scriptedModel,
+  type Step,
 } from "./helpers/fixture-pack.ts";
-import type { FixtureTask, Step } from "./helpers/fixture-pack.ts";
 import { containing, present } from "./helpers/matchers.ts";
 
 const REPO = resolve(import.meta.dir, "..");

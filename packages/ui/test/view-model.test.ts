@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { keyIfDefined } from "../../../src/meta/optional-key.ts";
+import { keyIfDefined } from "../../../src/meta/json-shape.ts";
 import {
   type ComparisonBar,
   type Outcomes,
@@ -9,28 +9,34 @@ import {
 } from "../src/models.ts";
 import { changedRoute, PANES, type Route, type RouteChange, routeOf, searchOf } from "../src/route.ts";
 import {
+  bytes,
   carriedText,
   comparisonSlots,
   countTicks,
   digestText,
+  duration,
   efficiencyRows,
   headroomRows,
   leftOutText,
+  money,
   moveTitle,
   outcomeLabel,
+  OUTCOMES,
   outcomeTotals,
+  percent,
   promotionSpendMarks,
   pText,
+  seconds,
   signalRows,
   signedPercentText,
   spendRoles,
+  standing,
   STARTER_NAME,
   symmetricTicks,
   tallyText,
+  time,
 } from "../src/views/campaign-data.ts";
-import { ago, bytes, duration, money, percent, seconds, standing, time } from "../src/views/format.ts";
-import { PART_NAMES, partOf } from "../src/views/harness-parts.tsx";
-import { OUTCOMES } from "../src/views/outcome.ts";
+import { PART_NAMES, partOf } from "../src/views/inspector.tsx";
 
 const NONE: Outcomes = { won: 0, lost: 0, tiedEvery: 0, tiedSome: 0, tiedNone: 0, aside: 0 };
 
@@ -175,10 +181,22 @@ describe("a formatted value", () => {
       [percent(0.456), "46%"],
       [duration("2026-11-01T00:00:00Z", null), "no end"],
       [duration("2026-11-01T00:00:00Z", "2026-11-01T00:01:30Z"), "2 min"],
-      [ago(null, 0), "not recorded"],
-      [ago("not a date", 0), "not a date"],
-      [ago("2026-11-01T00:01:00Z", Date.parse("2026-11-01T00:00:00Z")), "0 s ago"],
-      [ago("2026-11-01T00:00:00Z", Date.parse("2026-11-01T02:00:00Z")), "2 h ago"],
+      [standing({ status: "open", ending: null, lastEventAt: null }, 0), "open, wrote not recorded"],
+      [standing({ status: "open", ending: null, lastEventAt: "not a date" }, 0), "open, wrote not a date"],
+      [
+        standing(
+          { status: "open", ending: null, lastEventAt: "2026-11-01T00:01:00Z" },
+          Date.parse("2026-11-01T00:00:00Z"),
+        ),
+        "open, wrote 0 s ago",
+      ],
+      [
+        standing(
+          { status: "open", ending: null, lastEventAt: "2026-11-01T00:00:00Z" },
+          Date.parse("2026-11-01T02:00:00Z"),
+        ),
+        "open, wrote 2 h ago",
+      ],
       [time(null), "not recorded"],
       [time("not a date"), "not a date"],
       [shortHash(null), "not recorded"],

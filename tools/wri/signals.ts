@@ -1,40 +1,56 @@
+import { type Span, spansOf, unionMs, waitsOf } from "#skills/main/logs.ts";
 import { passAgreement, settledPassLabels } from "#src/audit/agreement.ts";
-import { short } from "#src/campaign/move.ts";
-import { PAUSE, pendingSignals, SIGNAL_KINDS } from "#src/campaign/signal.ts";
-import { draftExpectsDeliverables } from "#src/examiner/draft.ts";
-import { COMPACTED_OPENING_CUE } from "#src/builder/tools.ts";
+import { short } from "#src/campaign/admission.ts";
+import { COMPACTED_OPENING_CUE, PAUSE, pendingSignals, SIGNAL_KINDS } from "#src/campaign/opening.ts";
+import { deliverablesSummary, familiesOf } from "#src/kernel/solves.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
-import { costLine, roleOf, type Span, spansOf, spendOf, unionMs, waitsOf } from "#src/kernel/meter.ts";
-import { AT_A_LIMIT, familyConcentration } from "#src/kernel/reports.ts";
-import { isUnderpoweredPool, MIN_POWERED_TASKS } from "#src/kernel/size.ts";
-import { deliverablesSummary } from "#src/kernel/solves.ts";
-import { isHighToolErrorRate, modelService, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
-import type { Call, Traced, Turn } from "#src/kernel/trace.ts";
-import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
-import { countBy, median } from "#src/meta/tally.ts";
-import { plural } from "#src/meta/text.ts";
+import { costLine, roleOf, spendOf } from "#src/kernel/meter.ts";
+import { familyConcentration } from "#src/kernel/reports.ts";
+import { isUnderpoweredPool, MIN_POWERED_TASKS } from "#src/kernel/compare.ts";
+import {
+  type Call,
+  isHighToolErrorRate,
+  modelService,
+  type Traced,
+  tracesIn,
+  type Turn,
+} from "#src/kernel/trace.ts";
+import { countBy, HOUR_MS, median, MINUTE_MS, plural } from "#src/meta/text.ts";
+import {
+  asRecord,
+  isNumber,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  numberOf,
+} from "#src/meta/json-shape.ts";
 import { modelChange, modelSummary } from "../runs/alerts.ts";
 import type { Receipt } from "../runs/receipt.ts";
 import { firstComparisonDelay } from "../runs/view.ts";
 import { inheritedPracticeReleases } from "./climb.ts";
 import {
+  AT_A_LIMIT,
+  type Compared,
   emit,
   emitIf,
   EXAM_END,
   fired,
   heavyPracticeByBuild,
+  type Index,
   indexOf,
   items,
   measured,
   percent,
   share,
+  type Solve,
   strings,
   tally,
   tallyOf,
   text,
+  type Trigger,
+  unpricedCompactions,
 } from "./folds.ts";
-import type { Compared, Index, Solve, Trigger } from "./folds.ts";
+import { draftExpectsDeliverables } from "./rejections.ts";
 
 const NOT_RECORDED = "not recorded";
 const REREAD_WINDOW = 3;
@@ -66,17 +82,17 @@ const WAIT_KINDS = ["provider", "network", "load"] as const;
 export function runTriggers(log: Index, launches: readonly Receipt[]): Trigger[] {
   const refused = log.of("referee.refused");
   const lastSubstantive = log.events.findLastIndex(({ kind }) => kind !== "campaign.word");
-  const endings = log.events.flatMap(({ kind, data }, i) =>
-    kind === "campaign.ended" && i < lastSubstantive ? [`${text(data.ending)} at event ${String(i)}`] : [],
+  const endings = eventsOf(log.events, "campaign.ended").flatMap(({ index, event: { data } }) =>
+    index < lastSubstantive ? [`${text(data.ending)} at event ${String(index)}`] : [],
   );
-  const words = log.events.filter(({ kind }) => kind === "campaign.word");
+  const words = eventsOf(log.events, "campaign.word").map(({ event }) => event);
   const saidWord = ({ data }: LogEvent) =>
     data.word === PAUSE && isString(data.why) ? `${PAUSE} (${data.why})` : text(data.word);
   const owed = words.filter(({ data }) => SIGNAL_KINDS.some((w) => w === data.word)).length;
   const drafted = log.of("exam.drafted");
   const draftSessions = log.of("draft.finished").map((d) => {
     const status = asRecord(d.measurement)?.status;
-    return `${text(d.session)} ${text(d.ended)} after ${plural(isNumber(d.tries) ? d.tries : 0, "attempt")}${isString(status) ? `, measurement ${status}` : ""}`;
+    return `${text(d.session)} ${text(d.ended)} after ${plural(numberOf(d.tries), "attempt")}${isString(status) ? `, measurement ${status}` : ""}`;
   });
   const commits = new Set(launches.map((l) => l.commit.slice(0, 8)));
   const dirty = launches.filter((l) => l.dirty).length;
@@ -94,17 +110,13 @@ export function runTriggers(log: Index, launches: readonly Receipt[]): Trigger[]
     ...(orphans > 0 ? [`${plural(orphans, "solve")} finished with no start`] : []),
     ...(twice.length > 0 ? [`comparison started twice: ${twice.map(([id]) => id).join(", ")}`] : []),
   ];
-  const envNotes = [
-    ...log.of("build.finished"),
-    ...log.of("exam.finished"),
-    ...log.of("draft.finished"),
-    ...log.of("referee.finding"),
-    ...log.of("referee.draft"),
-  ].flatMap((d) => {
-    const notes = strings(d.environmentNotes);
-    const who = text(d.session) || text(d.solve) || "seat";
-    return notes.map((note) => `${who}: ${note}`);
-  });
+  const envNotes = (
+    ["build.finished", "exam.finished", "draft.finished", "referee.finding", "referee.draft"] as const
+  )
+    .flatMap((kind) => log.of(kind))
+    .flatMap((d) =>
+      strings(d.environmentNotes).map((note) => `${text(d.session) || text(d.solve) || "seat"}: ${note}`),
+    );
   return emit([
     [refused.length > 0, "RULINGS REFUSED", tally(countBy(refused, (d) => text(asRecord(d.asked)?.ruling)))],
     [endings.length > 0, "ENDED AND WENT ON", endings.join("; ")],
@@ -148,33 +160,22 @@ function examinerSignalTriggers(log: Index): Trigger[] {
       ? []
       : [`${s} (${text(d.ended) || "ended"}, ${String(proposedBy[s] ?? 0)} proposed)`];
   });
-  const familyOf = new Map<string, string>();
-  for (const d of log.of("task.proposed")) {
-    const [v, f] = [text(d.version), text(asRecord(d.task)?.family) || text(d.family)];
-    if (v !== "" && f !== "") {
-      familyOf.set(v, f);
-    }
-  }
-  const run = familyConcentration(
-    log.held.map((v) => familyOf.get(v)),
-    MIN_FAMILY_POOL,
-  );
+  const familyOf = familiesOf(log.events);
+  const fam = (v: string) => familyOf.get(v) ?? undefined;
+  const run = familyConcentration(log.held.map(fam), MIN_FAMILY_POOL);
   const bySession = log.of(EXAM_END).flatMap((d) => {
     const held = strings(d.held);
-    const c = familyConcentration(
-      held.map((v) => familyOf.get(v)),
-      MIN_SESSION_FAMILY_POOL,
-    );
+    const c = familyConcentration(held.map(fam), MIN_SESSION_FAMILY_POOL);
     return c.concentrated
       ? [
-          `${text(d.session) || "x-?"} ${share(c.top, held.length)} (${String(c.distinct)} ${c.distinct === 1 ? "family" : "families"})`,
+          `${text(d.session) || "x-?"} ${share(c.top, held.length)} (${plural(c.distinct, "family", "families")})`,
         ]
       : [];
   });
   const familyParts = [
     ...(run.concentrated
       ? [
-          `largest family holds ${share(run.top, log.held.length)} held tasks across ${String(run.distinct)} ${run.distinct === 1 ? "family" : "families"}`,
+          `largest family holds ${share(run.top, log.held.length)} held tasks across ${plural(run.distinct, "family", "families")}`,
         ]
       : []),
     ...(bySession.length > 0 ? [`by session: ${bySession.join("; ")}`] : []),
@@ -207,23 +208,15 @@ export function signalTriggers(log: Index): Trigger[] {
     }),
   );
   const underpowered = log.compared.flatMap(({ session, own, last }) => {
-    if (text(last.reading) !== "no-step" || own.fresh === own.starter || own.old === own.fresh) {
-      return [];
-    }
+    if (text(last.reading) !== "no-step" || own.fresh === own.starter || own.old === own.fresh) return [];
     const scored = tallyOf(last.scored);
-    if (scored === null) {
-      return [];
-    }
+    if (scored === null) return [];
     const raw = asRecord(last.scored);
     const det = raw !== null && "detectable" in raw ? raw.detectable : undefined;
     const tasks = scored.wins + scored.losses + scored.ties;
-    if (det === undefined) {
-      return isUnderpoweredPool(tasks) ? [`${session} (${String(tasks)} tasks)`] : [];
-    }
+    if (det === undefined) return isUnderpoweredPool(tasks) ? [`${session} (${String(tasks)} tasks)`] : [];
     const untied = `${String(scored.wins + scored.losses)}/${String(tasks)} untied`;
-    if (det === null) {
-      return [`${session} (unpowered, ${untied})`];
-    }
+    if (det === null) return [`${session} (unpowered, ${untied})`];
     return isNumber(det) && det > UNDERPOWERED_DETECTABLE
       ? [`${session} (detectable ${percent(det)}, ${untied})`]
       : [];
@@ -309,9 +302,7 @@ function rereadAfter(
     (e): e is Call =>
       e.part === "call" && e.seat === seat && e.id === id && e.index > after && e.index < until,
   );
-  if (next.length === 0) {
-    return "end";
-  }
+  if (next.length === 0) return "end";
   const firstTurn = next[0]?.turn ?? null;
   const win = next.filter((c, i) => i < REREAD_WINDOW || (firstTurn !== null && c.turn === firstTurn));
   return win.some((c) => {
@@ -347,9 +338,7 @@ function annotatedCompactions(traces: readonly Traced[]) {
 function interruptedBuilds(log: Index) {
   return log.builds.slice(1).flatMap((build, i) => {
     const prev = log.builds[i];
-    if (prev === undefined) {
-      return [];
-    }
+    if (prev === undefined) return [];
     const ended = prev.finished === null ? "unfinished" : text(prev.finished.ended) || NOT_RECORDED;
     return ended === "finished" ? [] : [{ build, prev, ended }];
   });
@@ -361,9 +350,7 @@ export function continuityTriggers(log: Index): Trigger[] {
   const buildTurns = countBy(log.of("build.turn"), (d) => text(d.session));
   const buildLines = log.builds.flatMap(({ session }) => {
     const rows = byKey.get(`build:${session}`) ?? [];
-    if (rows.length === 0) {
-      return [];
-    }
+    if (rows.length === 0) return [];
     const opened = rows.filter(({ reread }) => reread === "yes").length;
     return [
       `${session}: ${plural(rows.length, "compaction")} in ${plural(buildTurns[session] ?? 0, "turn")}, read_opening ${String(opened)}`,
@@ -401,9 +388,7 @@ export function continuityRows(events: readonly LogEvent[]): string[] {
       ({ event: { kind, data } }) =>
         kind === `${seat}.finished` && (data.session === id || data.solve === id),
     );
-    if (end === undefined) {
-      return "no end";
-    }
+    if (end === undefined) return "no end";
     return isNumber(end.event.data.billed)
       ? `end billed $${end.event.data.billed.toFixed(2)}`
       : `end billed ${NOT_RECORDED}`;
@@ -563,9 +548,7 @@ export function modelSignals(log: Index) {
 export function deadlineTriggers(log: Index): Trigger[] {
   const results = log.compared.map((each) => ({ ...each, scoring: tallied(each).filter(measured) }));
   const deadlineShares = results.flatMap(({ session, own, scoring }) => {
-    if (own.old === own.fresh) {
-      return [];
-    }
+    if (own.old === own.fresh) return [];
     const under = (h: JsonValue | undefined) =>
       median(
         scoring.flatMap((s) => (s.harness === h && s.wallSeconds > 0 ? [s.seconds / s.wallSeconds] : [])),
@@ -583,9 +566,7 @@ export function deadlineTriggers(log: Index): Trigger[] {
   const loads = results.flatMap(({ session, scoring }) => {
     const at = scoring.flatMap((s) => (s.load === null ? [] : [s.load]));
     const middle = median(at);
-    if (middle === null) {
-      return [];
-    }
+    if (middle === null) return [];
     const halves = [at.slice(0, at.length / 2), at.slice(at.length / 2)].flatMap((h) => median(h) ?? []);
     return [
       {
@@ -608,9 +589,7 @@ export function deadlineTriggers(log: Index): Trigger[] {
       : [],
   );
   const outOfTurn = results.flatMap(({ session, own, scoring }) => {
-    if (own.old === own.fresh) {
-      return [];
-    }
+    if (own.old === own.fresh) return [];
     const tasks = Map.groupBy(
       scoring.toSorted((a, b) => a.index - b.index),
       (s) => s.version,
@@ -673,16 +652,12 @@ function causeOf(log: Index, spans: readonly Span[], index: number, gap: number)
   const burst: LogEvent[] = [];
   for (let i = index; i < log.events.length; i += 1) {
     const e = log.events[i];
-    if (e === undefined || Date.parse(e.at) - end > BURST_MS) {
-      break;
-    }
+    if (e === undefined || Date.parse(e.at) - end > BURST_MS) break;
     burst.push(e);
   }
   const traces = tracesIn(burst);
   const command = traces.find((e) => e.part === "call" && e.ms !== null && e.ms * 2 >= gap);
-  if (command !== undefined) {
-    return `${roleOf(command.seat) ?? command.seat} command`;
-  }
+  if (command !== undefined) return `${roleOf(command.seat) ?? command.seat} command`;
   const turn = traces.find((e): e is Turn => e.part === "turn");
   if (turn !== undefined) {
     const out = turn.usage?.output;
@@ -700,9 +675,7 @@ export function costTriggers(log: Index): Trigger[] {
   let prev = Date.parse(log.events[0]?.at ?? "");
   for (let i = 1; i < log.events.length; i += 1) {
     const at = Date.parse(log.events[i]?.at ?? "");
-    if (at - prev > threshold) {
-      gaps.push({ index: i, gap: at - prev });
-    }
+    if (at - prev > threshold) gaps.push({ index: i, gap: at - prev });
     prev = at;
   }
   gaps.sort((a, b) => b.gap - a.gap);

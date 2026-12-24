@@ -1,26 +1,26 @@
-import { ExecutionError, FileError, LineScanner } from "@earendil-works/pi-durable/env";
-import type {
-  BinaryReader,
-  DirReader,
-  ExecutionEnv,
-  ExecutionErrorCode,
-  FileErrorCode,
-  FileInfo,
-  Result,
-  ShellExecOptions,
-  ShellExecResult,
-  ShellOutputSkip,
+import {
+  type BinaryReader,
+  type DirReader,
+  type ExecutionEnv,
+  ExecutionError,
+  type ExecutionErrorCode,
+  FileError,
+  type FileErrorCode,
+  type FileInfo,
+  LineScanner,
+  type Result,
+  type ShellExecOptions,
+  type ShellExecResult,
+  type ShellOutputSkip,
 } from "@earendil-works/pi-durable/env";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
-import { isString } from "../meta/json-shape.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
+import { isString, keyIfDefined } from "../meta/json-shape.ts";
 import { dirname, join, resolve } from "../meta/path.ts";
-import { capturedExecPath, capturedSpawn } from "../meta/process.ts";
-import { asError } from "../meta/runtime-values.ts";
+import { asError, capturedExecPath, capturedSpawn } from "../meta/process.ts";
 import { createLineReader, raceTimed, terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
 import { commandIsolationPolicy, isolatedArgv, shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
-import { type CommandSandbox, heldSeconds, runSandboxed } from "./command.ts";
+import { type CommandSandbox, heldSeconds, makeSolveDirs, runSandboxed } from "./command.ts";
 
 type Context = Parameters<ExecutionEnv["exists"]>[1];
 type Wire<T> = Result<T, { code: string; message: string; spillPath?: string }>;
@@ -31,6 +31,8 @@ interface Snapshot {
 }
 
 const MAX_BYTES = 16 * 1024 * 1024;
+const UTF8_DECODER = new TextDecoder("utf-8", { ignoreBOM: true });
+const wireErr = (code: string, message: string): Wire<never> => ({ ok: false, error: { code, message } });
 const FILE_CODES: readonly FileErrorCode[] = [
   "aborted",
   "not_found",
@@ -130,12 +132,13 @@ function stageWorkerDir(sandbox: CommandSandbox): string {
 
 function startFileWorker(sandbox: CommandSandbox, onExit?: () => void): LiveWorker {
   const { dirs } = sandbox;
-  for (const dir of [dirs.home, dirs.temp, dirs.staged, dirs.host]) mkdirSync(dir, { recursive: true });
+  makeSolveDirs(dirs);
   const script = stageWorkerDir(sandbox);
   const basePolicy = commandIsolationPolicy(sandbox.base, {
     ...dirs,
     toolTree: sandbox.toolTree,
     toolBuild: sandbox.toolBuild ?? null,
+    toolBuildWrite: null,
   });
   const policy = {
     ...basePolicy,
@@ -187,6 +190,7 @@ class SandboxedEnv implements ExecutionEnv {
   private readonly sandbox: CommandSandbox;
   private readonly lifetime = new AbortController();
   private worker: LiveWorker | null = null;
+  private closing: Promise<void> = Promise.resolve();
 
   constructor(sandbox: CommandSandbox) {
     this.sandbox = sandbox;
@@ -247,7 +251,8 @@ class SandboxedEnv implements ExecutionEnv {
   private async dropWorker(): Promise<void> {
     const current = this.worker;
     this.worker = null;
-    if (current !== null) await current.close();
+    if (current !== null) this.closing = this.closing.then(() => current.close()).catch(() => undefined);
+    await this.closing;
   }
 
   private async callFile<T>(
@@ -258,7 +263,7 @@ class SandboxedEnv implements ExecutionEnv {
   ): Promise<Wire<T>> {
     const signal = this.signal(context);
     return await this.serial<Wire<T>>(async () => {
-      if (signal.aborted) return { ok: false, error: { code: "aborted", message: "aborted" } };
+      if (signal.aborted) return wireErr("aborted", "aborted");
       const hadWorker = this.worker !== null;
       const openWorker = () => {
         const created = startFileWorker(this.sandbox, () => {
@@ -267,10 +272,7 @@ class SandboxedEnv implements ExecutionEnv {
         this.worker = created;
         return created;
       };
-      const encoded =
-        content === undefined
-          ? undefined
-          : Buffer.from(isString(content) ? Buffer.from(content, "utf8") : content).toString("base64");
+      const encoded = content === undefined ? undefined : Buffer.from(content).toString("base64");
       const payload = { op, args, cwd: this.cwd, max: MAX_BYTES, ...keyIfDefined("content", encoded) };
       const wire = `${capturedJsonStringify(payload)}\n`;
       const ms = Math.max(30_000, this.sandbox.limits.shellDefaultSeconds * 1000);
@@ -304,10 +306,10 @@ class SandboxedEnv implements ExecutionEnv {
             cause.message !== timeoutMsg &&
             (!sent || (op !== "appendFile" && cause.message === "The worker ended without a result"));
           if (deadIdle) continue;
-          return { ok: false, error: { code: codeOf(cause, signal), message: cause.message } };
+          return wireErr(codeOf(cause, signal), cause.message);
         }
       }
-      return { ok: false, error: { code: "unknown", message: "The worker ended without a result" } };
+      return wireErr("unknown", "The worker ended without a result");
     });
   }
 
@@ -318,7 +320,7 @@ class SandboxedEnv implements ExecutionEnv {
   ): Promise<Wire<ShellExecResult>> {
     const signal = this.signal(context);
     return await this.serial<Wire<ShellExecResult>>(async () => {
-      if (signal.aborted) return { ok: false, error: { code: "aborted", message: "aborted" } };
+      if (signal.aborted) return wireErr("aborted", "aborted");
       if (this.sandbox.dirs.overlay !== undefined) await this.dropWorker();
       const script = stageWorkerDir(this.sandbox);
       const bounded = new AbortController();
@@ -371,7 +373,7 @@ class SandboxedEnv implements ExecutionEnv {
       }
       if (done !== undefined && failure === undefined) return done;
       const cause = failure ?? new Error("The worker ended without a result");
-      return { ok: false, error: { code: codeOf(cause, signal), message: cause.message } };
+      return wireErr(codeOf(cause, signal), cause.message);
     });
   }
 
@@ -408,7 +410,7 @@ class SandboxedEnv implements ExecutionEnv {
   };
   readTextFile: ExecutionEnv["readTextFile"] = async (path, ctx) => {
     const r = await this.readBinaryFile(path, ctx);
-    return r.ok ? { ok: true, value: new TextDecoder("utf-8", { ignoreBOM: true }).decode(r.value) } : r;
+    return r.ok ? { ok: true, value: UTF8_DECODER.decode(r.value) } : r;
   };
 
   async openBinaryReader(
@@ -514,11 +516,10 @@ class SandboxedEnv implements ExecutionEnv {
     context: Context,
   ): Promise<Result<ShellExecResult, ExecutionError>> {
     const { onOutput, ...rest } = options ?? {};
-    const asked = Math.min(
+    const timeout = Math.min(
       rest.timeout ?? this.sandbox.limits.shellDefaultSeconds,
-      this.sandbox.limits.shellMaxSeconds,
+      heldSeconds(rest.timeout, this.sandbox).seconds,
     );
-    const timeout = Math.min(asked, heldSeconds(asked, this.sandbox).seconds);
     let callbackError: Error | undefined;
     const outer = new AbortController();
     const result = await this.callExec(

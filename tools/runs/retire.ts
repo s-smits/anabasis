@@ -1,4 +1,4 @@
-import { DAY_MS } from "#src/meta/clock.ts";
+import { DAY_MS } from "#src/meta/text.ts";
 import {
   existsSync,
   lstatSync,
@@ -9,16 +9,21 @@ import {
   rmSync,
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, mainTree, type Worktree as Tree, worktreeList } from "#src/meta/git.ts";
-import { hold, held as lockHeld, recordIn, release as unlock } from "#src/meta/holder.ts";
+import {
+  decodeOutput,
+  hold,
+  held as lockHeld,
+  recordIn,
+  runSync,
+  runTextSyncOrThrow,
+  release as unlock,
+} from "#src/meta/subprocess.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isRecord } from "#src/meta/json-shape.ts";
 import { homedir } from "#src/meta/os.ts";
+import { errorMessage, parseArgs, runtimeProcess, warn } from "#src/meta/process.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
-import { parseArgs, runtimeProcess, warn } from "#src/meta/process.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
-import { decodeOutput, runSync, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
-import { SCRATCH_ROOTS, SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
-import { claimed, releaseLeft } from "#src/sandbox/sandbox-root.ts";
+import { claimed, releaseLeft, SCRATCH_ROOTS, SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
 import { benchesOf, hostsOf, MUTATION_RUNS, RUNNER_SLOTS } from "./host-config.ts";
 import { release, unreleasedSandboxes } from "./manage.ts";
 import { stillRunning, unlaunchedSeed } from "./receipt.ts";

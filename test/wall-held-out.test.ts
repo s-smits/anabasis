@@ -1,11 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { formatComparisonHistory, formatPracticeFailures } from "../src/builder/prompt.ts";
-import { spent } from "../src/builder/session.ts";
-import { practiceRecords } from "../src/builder/store.ts";
 import { practiceDue } from "../src/campaign/scheduler.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
-import { poolOf, releaseOrder } from "../src/kernel/reports.ts";
+import { poolOf, practiceRecords, releaseOrder, spent } from "../src/kernel/reports.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
 import { wriCampaign } from "./helpers/wri-campaign.ts";

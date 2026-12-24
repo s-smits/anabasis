@@ -19,24 +19,44 @@ import {
   unsolved,
   wholePoints,
 } from "#src/kernel/compare.ts";
-import { familiesOf, OPENING, proposalsOf } from "#src/kernel/history.ts";
+import {
+  ended,
+  familiesOf,
+  type Judged,
+  OPENING,
+  passed,
+  proposalsOf,
+  type Ran,
+  ranUnder,
+  solvesIn,
+  verdictsOf,
+} from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import {
+  type ComparisonReport,
   lastReports,
   pairsReported,
   poolOf,
   releasedFamiliesOf,
   startedComparisons,
 } from "#src/kernel/reports.ts";
-import type { ComparisonReport } from "#src/kernel/reports.ts";
-import { ended, type Judged, passed, type Ran, ranUnder, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
-import { asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
-import type { JsonObject } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { hashJsonValue } from "#src/meta/stable-json.ts";
-import { median } from "#src/meta/tally.ts";
+import {
+  asArray,
+  asNumber,
+  asNumbers,
+  asRecord,
+  asString,
+  isNumber,
+  isString,
+  type JsonObject,
+  keyIfDefined,
+  numberOf,
+  textOf,
+} from "#src/meta/json-shape.ts";
+import { hashJsonValue } from "#src/meta/digest.ts";
+import { median } from "#src/meta/text.ts";
 import { emptyReport, indexOf, strings } from "./folds.ts";
-import { formatPValue, formatTestSummary, spareOf, testedOf } from "./promotion.ts";
+import { formatPValue, formatScoreLine, formatTestSummary, spareOf, testedOf } from "./promotion.ts";
 
 export interface AuthorGap {
   readonly scale: "unit" | "ratio";
@@ -45,7 +65,7 @@ export interface AuthorGap {
   readonly withinFloor: boolean;
 }
 
-export interface SideGap {
+interface SideGap {
   readonly scale: "unit" | "ratio" | null;
   readonly value: number | null;
   readonly medianCount: number;
@@ -115,22 +135,12 @@ function pairingOf(p: Paired, o: number, f: number): Paired {
 }
 
 function tieKind(p: Paired): TieKind | null {
-  if (differenceOf(p) !== 0) {
-    return null;
-  }
-  if (unsolved(p)) {
-    return "both-invalid";
-  }
-  if (![...p.old, ...p.fresh].every(Boolean)) {
-    return "cancelling";
-  }
+  if (differenceOf(p) !== 0) return null;
+  if (unsolved(p)) return "both-invalid";
+  if (![...p.old, ...p.fresh].every(Boolean)) return "cancelling";
   const m = measuresOf(p);
-  if (m.length === 0 || !m.every(isNumber)) {
-    return "both-valid";
-  }
-  if (Math.max(...m) - Math.min(...m) <= EXACTLY) {
-    return "exact-repeat";
-  }
+  if (m.length === 0 || !m.every(isNumber)) return "both-valid";
+  if (Math.max(...m) - Math.min(...m) <= EXACTLY) return "exact-repeat";
   return [...p.old.keys()].every((o) =>
     [...p.fresh.keys()].every((f) => differenceOf(pairingOf(p, o, f)) === 0),
   )
@@ -140,9 +150,7 @@ function tieKind(p: Paired): TieKind | null {
 
 function repeatOf(p: Paired, side: "old" | "fresh"): string {
   const known = (p.objective?.[side] ?? []).filter(isNumber);
-  if (known.length < 2 || known.length !== p[side].length) {
-    return NONE;
-  }
+  if (known.length < 2 || known.length !== p[side].length) return NONE;
   return Math.max(...known) - Math.min(...known) <= EXACTLY
     ? "exact"
     : spreadApart(p, side)
@@ -152,24 +160,18 @@ function repeatOf(p: Paired, side: "old" | "fresh"): string {
 
 function measureSpread(p: Paired): string {
   const known = measuresOf(p).filter(isNumber);
-  if (known.length < 2) {
-    return NONE;
-  }
+  if (known.length < 2) return NONE;
   const [low, high] = [Math.min(...known), Math.max(...known)];
-  if (p.objective?.scale === "unit") {
-    return (high - low).toFixed(3);
-  }
+  if (p.objective?.scale === "unit") return (high - low).toFixed(3);
   const larger = Math.max(Math.abs(low), Math.abs(high));
   return larger === 0 ? "0" : ((high - low) / larger).toFixed(3);
 }
 
 const endingOf = (s: Counted | undefined): string => {
   const e = s?.ending;
-  if (e?.outcome === PASS) {
-    return "wrong-pass";
-  }
+  if (e?.outcome === PASS) return "wrong-pass";
   const named = isString(e?.kind) ? e.kind : e?.outcome;
-  return isString(named) ? named : NONE;
+  return textOf(named, NONE);
 };
 
 const originOf = (ctx: PairCtx, task: string): [string, string] => {
@@ -187,12 +189,8 @@ const placeOf = (ctx: PairCtx, part: string, task: string) => [
 function againstNoise(ctx: PairCtx, p: Paired): "inside" | "level" | "outside" | "none" | null {
   if (ctx.noiseOmitted) return null;
   const [win, aa] = [differenceOf(p), ctx.aa.get(p.task)];
-  if (win <= 0) {
-    return null;
-  }
-  if (aa === undefined) {
-    return "none";
-  }
+  if (win <= 0) return null;
+  if (aa === undefined) return "none";
   const noise = Math.abs(differenceOf(aa));
   return win < noise ? "inside" : win === noise ? "level" : "outside";
 }
@@ -368,10 +366,10 @@ function judgeSummaryOf(
   const done = pairs.filter((d) => isNumber(d.judge) && isNumber(d.holistic));
   const swapped = done.filter((d) => pairSwapStatus(d) !== "skipped");
   const votes = swapped.reduce((s, d) => s + Object.keys(asRecord(d.criteria) ?? {}).length, 0);
-  const disagreed = swapped.reduce((s, d) => s + (Array.isArray(d.disagreed) ? d.disagreed.length : 0), 0);
-  const billed = [...pairs, ...briefs].reduce((s, d) => s + (isNumber(d.billed) ? d.billed : 0), 0);
+  const disagreed = swapped.reduce((s, d) => s + asArray(d.disagreed).length, 0);
+  const billed = [...pairs, ...briefs].reduce((s, d) => s + numberOf(d.billed), 0);
   const extracts = pairs.map((d) => asRecord(d.extracts)).filter((e) => e !== null);
-  const extSum = (k: string) => extracts.reduce((s, e) => s + (isNumber(e[k]) ? e[k] : 0), 0);
+  const extSum = (k: string) => extracts.reduce((s, e) => s + numberOf(e[k]), 0);
   const extPart =
     extracts.length === 0
       ? ""
@@ -430,22 +428,17 @@ function pairSummaryLines(
     );
     return a === NONE ? "none recorded" : `$${a}`;
   };
+  const half = (i: number) => {
+    const t = testOf(
+      pairs.map((p) => differenceOf(pairingOf(p, i, i))),
+      ctx.method,
+    );
+    return `${String(t.wins)}-${String(t.losses)}-${String(t.ties)} p ${t.p.toFixed(4)}`;
+  };
   const halves =
     pairs.length === 0 || pairs.some(({ old, fresh }) => old.length < 2 || fresh.length < 2)
       ? "solve halves: not split, fewer than two rollouts per arm"
-      : `solve halves (descriptive only): first rollouts ${(() => {
-          const t = testOf(
-            pairs.map((p) => differenceOf(pairingOf(p, 0, 0))),
-            ctx.method,
-          );
-          return `${String(t.wins)}-${String(t.losses)}-${String(t.ties)} p ${t.p.toFixed(4)}`;
-        })()}, second rollouts ${(() => {
-          const t = testOf(
-            pairs.map((p) => differenceOf(pairingOf(p, 1, 1))),
-            ctx.method,
-          );
-          return `${String(t.wins)}-${String(t.losses)}-${String(t.ties)} p ${t.p.toFixed(4)}`;
-        })()}`;
+      : `solve halves (descriptive only): first rollouts ${half(0)}, second rollouts ${half(1)}`;
   const retained = pairs.filter(({ task }) => ctx.retained.has(task)).length;
   const authorLine = pairs.some(({ objective }) => objective !== undefined)
     ? [
@@ -465,7 +458,7 @@ function pairSummaryLines(
     ...authorLine,
     `== ${ctx.session} grain, naming no family: ${grain === null ? "no family tallies" : `the largest family holds ${String(grain.largest)} of ${String(grain.of)} tallied frontier tasks`}; ${rest.length > 0 && largest > others ? `one task's diff (${String(largest)} in size) exceeds the other ${String(rest.length)} together (${String(others)})` : "no task's diff exceeds the others together"}`,
     [
-      `== ${ctx.session} ${ctx.read} ${isString(report.reading) ? report.reading : "unread"}: tallied ${String(pairs.length)} (frontier ${String(pairs.length - retained)}, retained ${String(retained)})${untallied}`,
+      `== ${ctx.session} ${ctx.read} ${textOf(report.reading, "unread")}: tallied ${String(pairs.length)} (frontier ${String(pairs.length - retained)}, retained ${String(retained)})${untallied}`,
       `ties ${String(tied.length)}: ${KINDS.map((k) => `${k} ${String(kinds.filter((x) => x === k).length)}`).join(", ")}`,
       ctx.noiseOmitted
         ? "A/A omitted (judging omitted)"
@@ -498,11 +491,11 @@ function comparisonRows(
   grain: Grain = null,
 ): string[] {
   const data = report?.data ?? start;
-  const [old, fresh] = [isString(data.old) ? data.old : "", isString(data.fresh) ? data.fresh : ""];
+  const [old, fresh] = [textOf(data.old), textOf(data.fresh)];
   const byTaskMap = (ps: readonly Paired[]) => new Map(ps.map((p) => [p.task, p]));
   const ctx: PairCtx = {
     ...shared,
-    session: isString(start.session) ? start.session : "",
+    session: textOf(start.session),
     read: fresh === data.starter && old !== data.starter ? "starter" : "candidate",
     method: stepTestIn(start),
     retained: new Set(strings(start.retained)),
@@ -595,10 +588,7 @@ export function pairRows(events: readonly LogEvent[]): string[] {
   const shared = {
     writers,
     ran: new Map(testSolves.map((s) => [s.id, s] as const)),
-    byTask: Map.groupBy(
-      testSolves,
-      ({ start, under }) => `${isString(start.comparison) ? start.comparison : ""}\0${under.task}`,
-    ),
+    byTask: Map.groupBy(testSolves, ({ start, under }) => `${textOf(start.comparison)}\0${under.task}`),
     bests: poolOf(events).bests,
     bias: judgeBiasIndex(events),
   };
@@ -617,10 +607,8 @@ export function pairRows(events: readonly LogEvent[]): string[] {
   ];
 }
 
-const talliedScores = (scores: readonly number[], method: StepTest): string => {
-  const { wins, losses, ties, p } = testOf(scores, method);
-  return `${String(wins)}-${String(losses)}-${String(ties)} p ${formatPValue(p)}`;
-};
+const talliedScores = (scores: readonly number[], method: StepTest): string =>
+  formatScoreLine(testOf(scores, method));
 
 function repeatLine(pairs: readonly Paired[], verdicts: ReadonlyMap<string, Judged>): string | null {
   const box = () => ({ same: 0, of: 0, exact: 0, near: 0, measured: 0 });
@@ -635,19 +623,13 @@ function repeatLine(pairs: readonly Paired[], verdicts: ReadonlyMap<string, Judg
       held.length >= 2 && held.length === p[side].length && p[side].every(Boolean) ? held : null;
     if (digests !== null) {
       into.of += 1;
-      if (new Set(digests).size === 1) {
-        into.same += 1;
-      }
+      if (new Set(digests).size === 1) into.same += 1;
     }
     const m = p.objective?.[side].filter(isNumber) ?? [];
     if (m.length >= 2 && m.length === p[side].length) {
       into.measured += 1;
-      if (Math.max(...m) - Math.min(...m) <= EXACTLY) {
-        into.exact += 1;
-      }
-      if (!spreadApart(p, side)) {
-        into.near += 1;
-      }
+      if (Math.max(...m) - Math.min(...m) <= EXACTLY) into.exact += 1;
+      if (!spreadApart(p, side)) into.near += 1;
     }
     return digests;
   };
@@ -655,16 +637,12 @@ function repeatLine(pairs: readonly Paired[], verdicts: ReadonlyMap<string, Judg
     const [n, o] = [tick(fresh, p, "fresh"), tick(old, p, "old")];
     if (n !== null && o !== null) {
       acrossOf += 1;
-      if (new Set([...n, ...o]).size === 1) {
-        acrossSame += 1;
-      }
+      if (new Set([...n, ...o]).size === 1) acrossSame += 1;
     }
   }
-  if (fresh.of === 0 && old.of === 0 && fresh.measured === 0 && old.measured === 0) {
-    return null;
-  }
+  if (fresh.of + old.of + fresh.measured + old.measured === 0) return null;
   const obj =
-    fresh.measured === 0 && old.measured === 0
+    fresh.measured + old.measured === 0
       ? ""
       : `; objective exact/near new ${String(fresh.exact)}/${String(fresh.near)} of ${String(fresh.measured)}, ref ${String(old.exact)}/${String(old.near)} of ${String(old.measured)}`;
   return `repeat: identical answer new ${String(fresh.same)}/${String(fresh.of)}, ref ${String(old.same)}/${String(old.of)}, across ${String(acrossSame)}/${String(acrossOf)}${obj}`;
@@ -678,31 +656,28 @@ function reportedScoreLines(
     readonly verdicts: ReadonlyMap<string, Judged>;
     readonly reports: readonly ComparisonReport[];
     readonly starts: ReturnType<typeof eventsOf>;
-    readonly taskEvents: ReturnType<typeof eventsOf>;
   },
 ): string[] {
   const { data, session, index } = report;
-  const level = isNumber(data.level) ? data.level : SCORE_LEVEL;
-  const head = `${session}: ${isString(data.reading) ? data.reading : NOT_RECORDED}, level ${String(level)}${isNumber(data.level) ? "" : " (not recorded; the default)"}`;
+  const level = numberOf(data.level, SCORE_LEVEL);
+  const head = `${session}: ${textOf(data.reading, NOT_RECORDED)}, level ${String(level)}${isNumber(data.level) ? "" : " (not recorded; the default)"}`;
   const { differences, of } = testedOf(data);
   const start = ctx.starts.findLast(({ index: at, event }) => at < index && event.data.session === session);
   const cut = start?.index ?? index;
   const method = stepTestIn(start?.event.data);
-  if (data.scored === null || differences.length === 0) {
+  if (data.scored === null || differences.length === 0)
     return [
       head,
       `  recorded: ${formatTestSummary(data.scored, method)}; no task scores recorded, so no recount`,
     ];
-  }
   const pairs = pairsReported(events, report);
   const byTask = new Map(pairs.map((p) => [p.task, p]));
   const [tested, recorded]: [Paired[], number[]] = [[], []];
   let unmatched = 0;
   for (const [i, d] of differences.entries()) {
     const p = of[i] === undefined ? undefined : byTask.get(of[i] ?? "");
-    if (p === undefined) {
-      unmatched += 1;
-    } else {
+    if (p === undefined) unmatched += 1;
+    else {
       tested.push(p);
       recorded.push(d);
     }
@@ -710,8 +685,7 @@ function reportedScoreLines(
   const halves = pairsReported(events, report, "old");
   const noiseRec = asRecord(data.noise);
   const noiseOmitted = noiseRec?.judging === "omitted";
-  const noise = noiseRec?.differences;
-  const noted = Array.isArray(noise) ? noise.filter(isNumber) : [];
+  const noted = asNumbers(noiseRec?.differences);
   const aaSummary = noiseOmitted ? "judging omitted; code-only" : formatTestSummary(data.noise, method);
   const step = isSignificant(recorded, level, method);
   const repeat = repeatLine(pairs, ctx.verdicts);
@@ -725,9 +699,7 @@ function reportedScoreLines(
           : fv,
       ),
     );
-  const practised = releasedFamiliesOf(
-    ctx.taskEvents.flatMap(({ index: at, event }) => (at < cut ? [event] : [])),
-  );
+  const practised = releasedFamiliesOf(events, ctx.family, cut - 1);
   const before = new Set(ctx.reports.filter((r) => r.index < index).flatMap(({ data: d }) => testedOf(d).of));
   const split = (keep: (t: string) => boolean) => {
     const [kin, none] = [true, false].map((w) =>
@@ -780,15 +752,12 @@ export function scoreRows(events: readonly LogEvent[]): string[] {
   const allReports = lastReports(events);
   const reports = new Map(allReports.map((r) => [r.session, r]));
   const sessions = [...new Set([...startedComparisons(events), ...reports.keys()])];
-  if (sessions.length === 0) {
-    return ["scores: no comparison on record"];
-  }
+  if (sessions.length === 0) return ["scores: no comparison on record"];
   const ctx = {
     family: familiesOf(events),
     verdicts: verdictsOf(events),
     reports: allReports,
     starts: eventsOf(events, "comparison.started"),
-    taskEvents: eventsOf(events, ["task.proposed", "task.gate", "task.state"]),
   };
   let solves: ReturnType<typeof solvesIn> | undefined;
   return [

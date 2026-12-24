@@ -1,9 +1,9 @@
+import { settingId } from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
-import { hold, release } from "../src/meta/holder.ts";
+import { hold, release } from "../src/meta/subprocess.ts";
 import { append, read } from "../src/kernel/log.ts";
-import { DEFAULT_LEVEL } from "../src/kernel/compare.ts";
+import { DEFAULT_LEVEL, SCREEN_TASKS, sizeLines } from "../src/kernel/compare.ts";
 import { latestBuilt, promoted, publicDraw } from "../src/kernel/reports.ts";
-import { sizeLines } from "../src/kernel/size.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { GUIDE_FILE, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { fixtureDraft, fixtureTasks, layOutDraft, layOutPack } from "./helpers/fixture-pack.ts";
@@ -20,11 +20,10 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
+import { errorMessage, runtimeProcess } from "../src/meta/process.ts";
 import { dirname, join, resolve } from "../src/meta/path.ts";
-import { runtimeProcess } from "../src/meta/process.ts";
-import { errorMessage } from "../src/meta/runtime-values.ts";
 import { isString, type JsonObject } from "../src/meta/json-shape.ts";
-import { openHarness } from "../src/harness/open.ts";
+import { openHarness } from "../src/harness/programs.ts";
 import { JUDGE_PAIR_PRIOR_DOLLARS, refusals, Refused, stopRule } from "../src/campaign/admission.ts";
 import {
   codeOf,
@@ -49,10 +48,9 @@ import {
   runCheckpoint,
   SESSION_OPTIONS,
 } from "../tools/campaign/round.ts";
-import { scoredSet, SCREEN_TASKS } from "../src/campaign/round.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
+import { scoredSet } from "../src/campaign/round.ts";
 import { contractHash, publicContractHash } from "../src/kernel/contract.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { condition as testCondition } from "./helpers/examiner-seat.ts";
 import { sessionCommand } from "../tools/campaign/session.ts";
 
@@ -722,7 +720,7 @@ describe("the judged comparison's reserve", () => {
         const solve = `sv-${String(solveSeq)}`;
         const version = taskVersion(pkg);
         const condObj = testCondition(version, harness.digest);
-        const cond = conditionId(condObj);
+        const cond = hashJsonValue(condObj);
         append(campaign.log, "condition.recorded", { id: cond, condition: requireJsonValue(condObj) });
         append(campaign.log, "solve.started", {
           solve,
@@ -905,7 +903,7 @@ describe("the judged comparison's reserve", () => {
         const solve = `fi-${String(seq)}`;
         const version = taskVersion(pkg);
         const condObj = testCondition(version, harness.digest);
-        const cond = conditionId(condObj);
+        const cond = hashJsonValue(condObj);
         append(campaign.log, "condition.recorded", { id: cond, condition: requireJsonValue(condObj) });
         append(campaign.log, "solve.started", {
           solve,

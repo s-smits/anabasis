@@ -1,5 +1,8 @@
 import { type Static, Type } from "typebox";
-import { foreignTreeFiles } from "../harness/place.ts";
+import { Check } from "typebox/value";
+import { DRAFT_NOTES_HEADING } from "../campaign/opening.ts";
+import { formatForeignFiles } from "../harness/setup.ts";
+import { type Checker, checkerDigest, type Control } from "../kernel/acceptance.ts";
 import { type AnswerFile, type ControlFile, textFiles } from "../kernel/answer-files.ts";
 import { TIE_TOLERANCE } from "../kernel/compare.ts";
 import {
@@ -13,15 +16,21 @@ import {
   type RubricItem,
 } from "../kernel/contract.ts";
 import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
-import { PER_CHECK_MS } from "../kernel/verify.ts";
+import { exampleId } from "../kernel/task.ts";
+import { PER_CHECK_MS, type Task } from "../kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
-import { join } from "../meta/path.ts";
-import { isSafePathSegment } from "../meta/path-segment.ts";
-import { errorMessage } from "../meta/runtime-values.ts";
-import { compareCodeUnits, hashJsonValue, sameJsonValue } from "../meta/stable-json.ts";
+import {
+  asRecord,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  keyIfDefined,
+  textOf,
+} from "../meta/json-shape.ts";
+import { isSafePathSegment, join } from "../meta/path.ts";
+import { errorMessage } from "../meta/process.ts";
+import { compareCodeUnits, hashJsonValue, sameJsonValue } from "../meta/digest.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
@@ -150,7 +159,7 @@ export const CHECKER_EXTENSION = Type.Object(
   { ...CHECKER_FIELDS, tasks: Type.Array(Type.Object(TASK_FIELDS), { minItems: 2 }) },
   { additionalProperties: false },
 );
-type CheckerExtension = Static<typeof CHECKER_EXTENSION>;
+export type CheckerExtension = Static<typeof CHECKER_EXTENSION>;
 
 const DRAFT_COMMON = {
   domain: nonEmpty("Domain name."),
@@ -226,8 +235,7 @@ const draftParameters = (lane: RubricLane) => {
     ),
   });
 };
-const DRAFT_PARAMETERS = { judged: draftParameters("judged"), "code-only": draftParameters("code-only") };
-type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
+type DraftArgs = Static<ReturnType<typeof draftParameters>>;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 const LANE_CHOICE = `Imagine two valid answers with the same measurable results. Could an unsupported interpretation, misleading uncertainty or unusable recommendation make one materially worse? If so, add one \`judge\` item naming the distinguishing evidence and consequence. If calculation settles quality, use computation alone.
@@ -288,8 +296,7 @@ function controlFaults(draft: Draft): string[] {
     ...draft.reject.map((each) => ({ ...each, named: `a reject control for ${each.check}`, accept: false })),
   ];
   const faults: string[] = [];
-  for (const entry of controls) {
-    const { task, answer, files, named, accept } = entry;
+  for (const { task, answer, files, named, accept } of controls) {
     if (draft.tasks[task] === undefined) {
       faults.push(
         `${named} names example ${String(task)}, and the examples are 0 to ${String(draft.tasks.length - 1)}`,
@@ -317,17 +324,21 @@ function controlFaults(draft: Draft): string[] {
         `${named} of example ${String(task)} carries ${loose.join(", ")}, which the answer format does not name: a solver learns an answer's fields from the format alone, so a check that reads one refuses a right answer spelled another way`,
       );
   }
+  const acceptCounts = Map.groupBy(draft.accept, ({ task }) => task);
   for (let i = 0; i < draft.tasks.length; i += 1) {
-    const count = draft.accept.filter(({ task }) => task === i).length;
+    const count = acceptCounts.get(i)?.length ?? 0;
     if (count !== 1)
       faults.push(
         `example ${String(i)} has ${plural(count, "accept control")}, and each example takes exactly one`,
       );
   }
-  for (const { id } of draft.checks)
-    if (!draft.reject.some(({ check }) => check === id)) faults.push(`check ${id} has no reject control`);
+  const [checkIds, rejectedIds] = [
+    new Set(draft.checks.map(({ id }) => id)),
+    new Set(draft.reject.map(({ check }) => check)),
+  ];
+  for (const id of checkIds) if (!rejectedIds.has(id)) faults.push(`check ${id} has no reject control`);
   for (const { check } of draft.reject)
-    if (!draft.checks.some(({ id }) => id === check))
+    if (!checkIds.has(check))
       faults.push(`a reject control names ${check}, and the draft holds no such check`);
   if (codeObjective(draft.objective) !== undefined && (draft.baseline ?? []).length === 0)
     faults.push(
@@ -342,34 +353,35 @@ export const isPythonEvaluator = (draft: Pick<Draft, "evaluatorLanguage">): bool
 function evaluatorFaults(draft: Draft): string[] {
   const py = isPythonEvaluator(draft);
   if (draft.evaluator.trim() === "") return ["supply `evaluator` source (Python or TypeScript)"];
-  let has: { readonly checks: boolean; readonly scores: boolean; readonly objective: boolean };
+  let names: Set<string>;
   if (py) {
-    const code =
-      "import symtable, sys; print(*(s.get_name() for s in symtable.symtable(sys.stdin.read(), '<evaluator>', 'exec').get_symbols() if s.is_local()))";
-    const parsed = runSync(["python3", "-B", "-c", code], { input: draft.evaluator, timeout: 5000 });
+    const parsed = runSync(
+      [
+        "python3",
+        "-B",
+        "-c",
+        "import symtable, sys; print(*(s.get_name() for s in symtable.symtable(sys.stdin.read(), '<evaluator>', 'exec').get_symbols() if s.is_local()))",
+      ],
+      { input: draft.evaluator, timeout: 5000 },
+    );
     if (parsed.exitCode !== 0)
       return [
         `the Python check program did not parse: ${decodeOutput(parsed.stderr).trim().split("\n").at(-1) ?? "syntax error"}`,
       ];
-    const names = new Set(decodeOutput(parsed.stdout).trim().split(" "));
-    has = {
-      checks: names.has("CHECKS") || names.has("checks") || names.has("check"),
-      scores: names.has("SCORES") || names.has("scores") || names.has("score"),
-      objective: names.has("objective"),
-    };
+    names = new Set(decodeOutput(parsed.stdout).trim().split(" "));
   } else {
     try {
-      const { exports } = EVALUATOR_TRANSPILER.scan(draft.evaluator);
+      names = new Set(EVALUATOR_TRANSPILER.scan(draft.evaluator).exports);
       EVALUATOR_TRANSPILER.transformSync(draft.evaluator);
-      has = {
-        checks: exports.includes("checks"),
-        scores: exports.includes("scores"),
-        objective: exports.includes("objective"),
-      };
     } catch (error) {
       return [`the check program did not compile: ${errorMessage(error)}`];
     }
   }
+  const [hasChecks, hasScores, hasObj] = [
+    names.has("checks") || (py && (names.has("CHECKS") || names.has("check"))),
+    names.has("scores") || (py && (names.has("SCORES") || names.has("score"))),
+    names.has("objective"),
+  ];
   const [verb, checksName, objName, scoresName, objExport] = py
     ? [
         "define",
@@ -380,22 +392,28 @@ function evaluatorFaults(draft: Draft): string[] {
       ]
     : ["export", "`checks`", "`objective`", "`scores`", "an `objective` export"];
   const scored = codeObjective(draft.objective);
-  const hasItems = (scored?.items?.length ?? 0) > 0;
-  const faults: string[] = [];
-  if (!has.checks) faults.push(`the check program does not ${verb} ${checksName}`);
-  if (scored !== undefined && !hasItems && !has.objective)
-    faults.push(`the draft declares an objective, and the check program does not ${verb} ${objName}`);
-  if (has.objective && !scored && hasJudge(draft.objective))
-    faults.push(
+  const [hasItems, judged] = [(scored?.items?.length ?? 0) > 0, hasJudge(draft.objective)];
+  return [
+    !hasChecks && `the check program does not ${verb} ${checksName}`,
+    scored !== undefined &&
+      !hasItems &&
+      !hasObj &&
+      `the draft declares an objective, and the check program does not ${verb} ${objName}`,
+    hasObj &&
+      !scored &&
+      judged &&
       "set objective.scalarTieBreak to true to use the scalar with a Judge, or remove or rename the objective export for direct judging",
-    );
-  if (has.scores && !hasItems && hasJudge(draft.objective))
-    faults.push("declare code items for the exported scores or remove the unused scores before judging");
-  if (hasItems && !has.scores)
-    faults.push(`the draft declares objective.items, and the check program does not ${verb} ${scoresName}`);
-  if (hasItems && has.objective)
-    faults.push(`the draft declares objective.items, which uses ${scoresName} rather than ${objExport}`);
-  return faults;
+    hasScores &&
+      !hasItems &&
+      judged &&
+      "declare code items for the exported scores or remove the unused scores before judging",
+    hasItems &&
+      !hasScores &&
+      `the draft declares objective.items, and the check program does not ${verb} ${scoresName}`,
+    hasItems &&
+      hasObj &&
+      `the draft declares objective.items, which uses ${scoresName} rather than ${objExport}`,
+  ].filter(isString);
 }
 
 const checkRuleIds = (check: {
@@ -409,6 +427,7 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged", minimum =
       "the answer format is not a JSON Schema of type object: a solver's answer is one JSON object, which the schema describes",
     ];
   const [ruleIds, checkIds] = [draft.rules.map(({ id }) => id), draft.checks.map(({ id }) => id)];
+  const ruleSet = new Set(ruleIds);
   const faults = [...evaluatorFaults(draft), ...rubricFaults(draft.objective, checkIds)];
   if (lane === "code-only" && hasJudge(draft.objective))
     faults.push(
@@ -416,15 +435,17 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged", minimum =
     );
   const again = twice(ruleIds) ?? twice(checkIds);
   if (again !== undefined) faults.push(`${again} is named twice: an id names one rule or one check`);
-  for (const check of draft.checks) {
+  for (const check of draft.checks)
     for (const rule of checkRuleIds(check))
-      if (!ruleIds.includes(rule))
+      if (!ruleSet.has(rule))
         faults.push(`check ${check.id} enforces ${rule}, and the draft holds no such rule`);
-    for (const toolId of check.tools ?? [])
-      if (!isSafePathSegment(toolId)) faults.push(`check ${check.id} names invalid verifier tool ${toolId}`);
+  for (const [owner, tools] of [
+    ...draft.checks.map(({ id, tools: t }) => [`check ${id}`, t ?? []] as const),
+    ["objective", draft.objectiveTools ?? []] as const,
+  ]) {
+    for (const toolId of tools)
+      if (!isSafePathSegment(toolId)) faults.push(`${owner} names invalid verifier tool ${toolId}`);
   }
-  for (const toolId of draft.objectiveTools ?? [])
-    if (!isSafePathSegment(toolId)) faults.push(`objective names invalid verifier tool ${toolId}`);
   if (draft.tasks.length < minimum)
     faults.push(
       `the draft holds ${plural(draft.tasks.length, "example task")}, and at least ${String(minimum)} are needed`,
@@ -446,31 +467,6 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged", minimum =
   return [...faults, ...controlFaults(draft)];
 }
 
-export function checkerFields(args: CheckerExtension) {
-  const controlOf = ({ task, answer, files }: DraftArgs["accept_controls"][number]): DraftControl => ({
-    task,
-    // SAFETY: a tool's arguments are JSON the provider parsed.
-    answer:
-      answer === undefined
-        ? { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) }
-        : (answer as JsonValue),
-    ...keyIfDefined("files", files),
-  });
-  return {
-    evaluator: isString(args.evaluator) ? args.evaluator : "",
-    tasks: args.tasks.map(({ family, public_input, hidden }) => ({
-      family,
-      // SAFETY: draft_exam task public_input and hidden are JSON values resolved by fromHome.
-      publicInput: public_input as JsonValue,
-      // SAFETY: draft_exam task hidden field is a JSON value resolved by fromHome above.
-      hidden: decodedJsonText((hidden ?? null) as JsonValue),
-    })),
-    accept: args.accept_controls.map(controlOf),
-    ...keyIfDefined("baseline", args.baseline_controls?.map(controlOf)),
-    reject: args.reject_controls.map((row) => ({ ...controlOf(row), check: row.check })),
-  };
-}
-
 function draftedFrom(args: DraftArgs): Draft {
   const { quantity, direction, items, tools, scalarTieBreak } = args.objective;
   const rubric: readonly RubricItem[] | undefined = items?.map((item) =>
@@ -484,7 +480,7 @@ function draftedFrom(args: DraftArgs): Draft {
           quantity,
           direction,
           ...keyIfDefined("scale", rubric === undefined || scalarTieBreak ? undefined : ("unit" as const)),
-          ...keyIfDefined("scalarTieBreak", scalarTieBreak === true ? scalarTieBreak : undefined),
+          ...keyIfDefined("scalarTieBreak", scalarTieBreak === true ? true : undefined),
           ...keyIfDefined("items", rubric),
         }
       : undefined;
@@ -511,43 +507,6 @@ function draftedFrom(args: DraftArgs): Draft {
   };
 }
 
-const DELIVERABLE_CODE_RE = /\bfiles\s*[.[]|deliverables\b|workspace\b/u;
-const SUBMITTED_CODE_RE =
-  /(?:["'}`]\s*\/\s*["']?submitted\b|(?:\bdir["']?\]|\.dir\b)\)?\s*(?:,|\/)\s*["']submitted["'/])/u;
-
-export function draftDeliverableInfo(events: readonly LogEvent[]) {
-  const draft = asRecord(events.findLast(({ kind }) => kind === "exam.drafted")?.data.draft);
-  const countFiles = (list: unknown) =>
-    Array.isArray(list)
-      ? list.filter((e) => {
-          const files = asRecord(e)?.files;
-          return Array.isArray(files) && files.length > 0;
-        }).length
-      : 0;
-  return {
-    evaluatorUsesFiles:
-      draft !== null &&
-      ((isString(draft.domain) && draft.answerFormat === undefined) ||
-        (isString(draft.evaluator) &&
-          (DELIVERABLE_CODE_RE.test(draft.evaluator) ||
-            (draft.submittedDir === "submitted" && SUBMITTED_CODE_RE.test(draft.evaluator))))),
-    acceptWithFiles: countFiles(draft?.accept),
-    rejectWithFiles: countFiles(draft?.reject),
-  };
-}
-
-export function draftExpectsDeliverables(events: readonly LogEvent[]): boolean {
-  const info = draftDeliverableInfo(events);
-  return info.evaluatorUsesFiles || info.acceptWithFiles > 0 || info.rejectWithFiles > 0;
-}
-
-export function draftOf(events: readonly LogEvent[]): Draft | null {
-  const draft = asRecord(eventsOf(events, "exam.drafted").at(-1)?.event.data.draft);
-  return draft === null ? null : parseJsonAs<Draft>(draft);
-}
-
-export const DRAFT_NOTES_HEADING = "Notes, which refuse nothing alone:";
-
 export function drafting(
   terms: DraftingTerms,
   within: <T>(action: () => Promise<T>) => Promise<T>,
@@ -561,7 +520,7 @@ export function drafting(
     fromHome(home, {
       name: "draft_exam",
       description: "Put a whole draft of the exam to the host's reading, as the system prompt says.",
-      parameters: DRAFT_PARAMETERS[lane],
+      parameters: draftParameters(lane),
       execute: async (args: DraftArgs, _api, context) => {
         if (done !== null || tries >= limits.puts) throw new Error("No further draft can be submitted.");
         const draft = draftedFrom(args);
@@ -587,17 +546,11 @@ export function drafting(
           done = "stands";
           return ending(text("The draft stands: it is the campaign's exam. The session ends here."));
         }
-        const foreign = home === undefined ? [] : foreignTreeFiles(join(home, TOOL_TREE_DIR));
-        const notes = [...reading.notes];
-        if (foreign.length > 0) {
-          const shown = foreign
-            .slice(0, 4)
-            .map(({ path, why }) => `${path}: ${why}`)
-            .join(", ");
-          notes.push(
-            `Cross-OS portability (linux-x64): ${plural(foreign.length, "file")} in .toolchain/ cannot run on Linux (${shown}${foreign.length > 4 ? `, +${String(foreign.length - 4)} more` : ""}).`,
-          );
-        }
+        const foreignNote = formatForeignFiles(
+          home === undefined ? null : join(home, TOOL_TREE_DIR),
+          " in .toolchain/ cannot run on Linux",
+        );
+        const notes = [...reading.notes, ...(foreignNote === null ? [] : [foreignNote])];
         const lines = [
           `The draft does not stand. ${plural(faults.length, "fault")}:`,
           ...faults.map((f) => `- ${f}`),
@@ -648,7 +601,7 @@ export interface Witness {
   readonly files?: readonly AnswerFile[];
 }
 
-export type PreparedWitness =
+type PreparedWitness =
   | { readonly ok: true; readonly witness: Witness }
   | { readonly ok: false; readonly reason: string };
 
@@ -692,4 +645,105 @@ export function witnessFingerprints(contract: Contract, witness: Witness): strin
       file.text !== undefined ? Buffer.byteLength(file.text) : Buffer.from(file.base64, "base64").length;
     return bytes >= PLANTED_TEXT_MIN_BYTES ? [hashJsonValue(file.text ?? file.base64)] : [];
   });
+}
+
+export function checkerFields(args: CheckerExtension) {
+  const controlOf = ({ task, answer, files }: CheckerExtension["accept_controls"][number]) => ({
+    task,
+    // SAFETY: a tool's arguments are JSON the provider parsed.
+    answer:
+      answer === undefined
+        ? { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) }
+        : (answer as JsonValue),
+    ...keyIfDefined("files", files),
+  });
+  return {
+    evaluator: textOf(args.evaluator),
+    tasks: args.tasks.map(({ family, public_input, hidden }) => ({
+      family,
+      // SAFETY: draft_exam task public_input and hidden are JSON values resolved by fromHome.
+      publicInput: public_input as JsonValue,
+      // SAFETY: draft_exam task hidden field is a JSON value resolved by fromHome above.
+      hidden: decodedJsonText((hidden ?? null) as JsonValue),
+    })),
+    accept: args.accept_controls.map(controlOf),
+    ...keyIfDefined("baseline", args.baseline_controls?.map(controlOf)),
+    reject: args.reject_controls.map((row) => ({ ...controlOf(row), check: row.check })),
+  };
+}
+
+export const draftContentDigest = (
+  instrument: string,
+  tasks: readonly Task[],
+  controls: readonly Control[],
+): string =>
+  hashJsonValue({
+    instrument,
+    tasks,
+    accept: controls.filter((c) => c.refusedBy === null && c.baseline !== true),
+  });
+
+export function auditRecordFault(
+  prior: readonly LogEvent[],
+  want: { readonly session: string; readonly instrument: string; readonly draftDigest: string },
+  before = prior.length,
+): string | null {
+  const audit = eventsOf(prior, "referee.draft").findLast(
+    ({ index, event }) => index < before && event.data.session === want.session,
+  )?.event.data;
+  return audit?.verdict !== "sound" ||
+    isString(audit.error) ||
+    !Array.isArray(audit.probeRows) ||
+    audit.probeRows.length === 0 ||
+    audit.instrumentDigest !== want.instrument ||
+    audit.draftDigest !== want.draftDigest
+    ? "Unapproved or changed checker"
+    : null;
+}
+
+export function admittedExtensions(events: readonly LogEvent[], frozen: Checker, frozenAt: number) {
+  const admitted = new Map<
+    string,
+    {
+      readonly index: number;
+      readonly session: string;
+      readonly digest: string;
+      readonly source: CheckerExtension;
+    }
+  >();
+  for (const {
+    index,
+    event: { kind, data },
+  } of eventsOf(events, ["checker.admitted", "task.proposed"])) {
+    if (kind === "checker.admitted") {
+      const { source, digest, session } = data;
+      if (index <= frozenAt || !isString(digest) || !Check(CHECKER_EXTENSION, source))
+        return { fault: "invalid checker admission", admitted };
+      if (session !== `checker-${hashJsonValue(source)}` || admitted.has(digest))
+        return { fault: "duplicate or mismatched checker admission", admitted };
+      const instrument = checkerDigest({
+        contract: frozen.contract,
+        checks: digest,
+        ...keyIfDefined("tools", frozen.tools),
+      });
+      const fields = checkerFields(source);
+      const tasks: Task[] = fields.tasks.map((task, idx) => ({ taskId: exampleId(idx), ...task }));
+      const controls: Control[] = fields.accept.map(({ task, answer, files }) => ({
+        taskId: exampleId(task),
+        answer,
+        refusedBy: null,
+        ...keyIfDefined("files", files && textFiles(files)),
+      }));
+      const fault = auditRecordFault(
+        events,
+        { session, instrument, draftDigest: draftContentDigest(instrument, tasks, controls) },
+        index,
+      );
+      if (fault !== null) return { fault: `${fault} (${digest.slice(0, 8)})`, admitted };
+      admitted.set(digest, { index, session, digest, source });
+    } else if (isString(data.checker) && data.checker !== frozen.checks && !admitted.has(data.checker)) {
+      return { fault: `unadmitted task checker (${data.checker.slice(0, 8)})`, admitted };
+    }
+  }
+  return { fault: null, admitted };
 }

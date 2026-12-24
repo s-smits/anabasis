@@ -1,19 +1,18 @@
 #!/usr/bin/env bun
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
+import { type CommandArgs, formatTally, MISSING, printed, runCommand } from "#skills/main/cli.ts";
 import { campaignName, canonicalPath, type Found, isInsideRoot, rawLocalLogs } from "#skills/main/logs.ts";
-import { formatTally, MISSING, printed } from "#skills/main/print.ts";
 import { type Run as CampaignRun, loadRuns, runFromEvents } from "#skills/main/runs.ts";
 import { summed } from "#skills/main/stats.ts";
 import { releaseRows } from "#skills/promotion-tuner/scripts/table.ts";
 import { domainAlerts } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { LOG_FILE, read } from "#src/kernel/log.ts";
-import { DAY_MS } from "#src/meta/clock.ts";
+import { DAY_MS } from "#src/meta/text.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, mainTree } from "#src/meta/git.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
-import { compareCodeUnits } from "#src/meta/stable-json.ts";
+import { compareCodeUnits } from "#src/meta/digest.ts";
 import {
   everyRun,
   isCampaign,
@@ -65,15 +64,10 @@ const OPTIONS = {
   proof: "list",
 } as const;
 
-interface ExcludedPinned {
-  readonly run: CampaignRun;
-  readonly reason: string;
-}
-
-interface SnapshotInput {
+type SnapshotInput = {
   readonly repo: string;
   readonly runs: readonly CampaignRun[];
-  readonly excludedPinned: readonly ExcludedPinned[];
+  readonly excludedPinned: readonly { readonly run: CampaignRun; readonly reason: string }[];
   readonly dedupedCopies: readonly string[];
   readonly allRuns: readonly CampaignRun[];
   readonly aaScope: string;
@@ -93,7 +87,7 @@ interface SnapshotInput {
   readonly headSha: string | null;
   readonly tag: string | null;
   readonly proofLogs: readonly string[];
-}
+};
 
 const signed = (v: number): string => (v > 0 ? `+${String(v)}` : String(v));
 const signedFixed = (v: number, digits = 1): string => `${v > 0 ? "+" : ""}${v.toFixed(digits)}`;
@@ -663,7 +657,7 @@ async function main(args: CommandArgs): Promise<number> {
     if (!existsSync(proofPath)) return args.die(`proof log does not exist: ${proofPath}`);
   }
 
-  const excludedPinned: ExcludedPinned[] = pinnedEntries.flatMap(({ run, outsideArchive }) => {
+  const excludedPinned = pinnedEntries.flatMap(({ run, outsideArchive }) => {
     const reasons = [
       ...(run.seeded ? ["seeded"] : []),
       ...(outsideArchive ? ["outside discovered archive"] : []),

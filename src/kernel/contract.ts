@@ -1,9 +1,8 @@
 import type { TSchema } from "typebox";
 import { Compile } from "typebox/compile";
-import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
-import { errorMessage } from "../meta/runtime-values.ts";
-import { hashJsonValue } from "../meta/stable-json.ts";
+import { asRecord, isNumber, isString, type JsonValue, keyIfDefined, textOf } from "../meta/json-shape.ts";
+import { hashJsonValue } from "../meta/digest.ts";
+import { errorMessage } from "../meta/process.ts";
 
 const RUBRIC_ITEM_ID = /^[a-z][a-z0-9-]*$/u;
 
@@ -82,7 +81,7 @@ export function rubricFaults(objective: Objective | undefined, checkIds: readonl
       Object.hasOwn(Object.prototype, item.id) ||
       RESERVED_RUBRIC_IDS.has(item.id)
     ) {
-      faults.push(`objective.items names an invalid item ${isString(item.id) ? item.id : ""}`);
+      faults.push(`objective.items names an invalid item ${textOf(item.id)}`);
       continue;
     }
     if (seen.has(item.id)) faults.push(`objective.items names ${item.id} twice`);
@@ -126,45 +125,14 @@ export function objectiveLine(objective: Objective, reader: "exam" | "build" = "
     : `A valid answer beats any invalid one. Compare valid answers on ${quantity} using ${listed}.`;
 }
 
-function validateContractIdentity(contract: Contract): void {
-  if (contract.answerFormat !== undefined) answerSchema(contract.answerFormat);
-  const ids = contract.rules.map((rule) => rule.id);
-  const twice = ids.find((id, index) => ids.indexOf(id) !== index);
-  if (twice !== undefined) throw new Error(`the contract names rule ${twice} twice`);
-}
-
-export function contractHash(contract: Contract): string {
-  validateContractIdentity(contract);
-  return hashJsonValue(contract);
-}
-
-export function publicObjective({ items, ...objective }: Objective) {
-  return {
-    ...objective,
-    ...keyIfDefined(
-      "items",
-      items?.map(({ id, kind, weight }) => ({
-        id,
-        ...keyIfDefined("kind", kind),
-        ...keyIfDefined("weight", weight),
-      })),
-    ),
-  };
-}
-
-export function publicContract({ objective, ...contract }: Contract) {
-  return {
-    ...contract,
-    ...keyIfDefined("objective", objective === undefined ? undefined : publicObjective(objective)),
-  };
-}
-
-export function publicContractHash(contract: Contract): string {
-  validateContractIdentity(contract);
-  return hashJsonValue(publicContract(contract));
-}
-
 const COMPILED = new WeakMap<object, ReturnType<typeof Compile>>();
+
+function answerSchema(answerFormat: Contract["answerFormat"]): TSchema {
+  if (!isString(asRecord(answerFormat)?.type))
+    throw new Error("the contract's answer format is not a JSON Schema with a type");
+  // SAFETY: a JSON Schema, which TypeBox's checker reads as it does its own.
+  return answerFormat as TSchema;
+}
 
 export function answerFormatFault(answerFormat: Contract["answerFormat"], answer: JsonValue): string | null {
   if (answerFormat === undefined) return null;
@@ -185,10 +153,36 @@ export function answerFormatFault(answerFormat: Contract["answerFormat"], answer
   }
 }
 
-function answerSchema(answerFormat: Contract["answerFormat"]): TSchema {
-  if (!isString(asRecord(answerFormat)?.type)) {
-    throw new Error("the contract's answer format is not a JSON Schema with a type");
-  }
-  // SAFETY: a JSON Schema, which TypeBox's checker reads as it does its own.
-  return answerFormat as TSchema;
+function validateContractIdentity(contract: Contract): void {
+  if (contract.answerFormat !== undefined) answerSchema(contract.answerFormat);
+  const ids = contract.rules.map((rule) => rule.id);
+  const twice = ids.find((id, index) => ids.indexOf(id) !== index);
+  if (twice !== undefined) throw new Error(`the contract names rule ${twice} twice`);
 }
+
+export function contractHash(contract: Contract): string {
+  validateContractIdentity(contract);
+  return hashJsonValue(contract);
+}
+
+export const publicObjective = ({ items, ...objective }: Objective) => ({
+  ...objective,
+  ...keyIfDefined(
+    "items",
+    items?.map(({ id, kind, weight }) => ({
+      id,
+      ...keyIfDefined("kind", kind),
+      ...keyIfDefined("weight", weight),
+    })),
+  ),
+});
+
+export const publicContract = ({ objective, ...contract }: Contract) => ({
+  ...contract,
+  ...keyIfDefined("objective", objective === undefined ? undefined : publicObjective(objective)),
+});
+
+export const publicContractHash = (contract: Contract): string => {
+  validateContractIdentity(contract);
+  return hashJsonValue(publicContract(contract));
+};

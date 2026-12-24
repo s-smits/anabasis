@@ -1,6 +1,11 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
-import type { TranscriptContext } from "@earendil-works/pi-ai";
+import {
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxToolCall,
+  type TranscriptContext,
+} from "@earendil-works/pi-ai";
 import type { AuditorConfig } from "../src/audit/auditor.ts";
 import { judgePair } from "../src/audit/judge.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
@@ -8,11 +13,10 @@ import type { Contract } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { unfinished } from "../src/kernel/trace.ts";
 import type { Task } from "../src/kernel/verify.ts";
-import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
+import { mkdtempSync, rmSync, storedZip } from "../src/meta/filesystem.ts";
 import { isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
-import { storedZip } from "../src/meta/zip.ts";
 
 const CANARY = "hidden-canary-j4";
 const PNG_1X1 =

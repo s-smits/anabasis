@@ -4,7 +4,7 @@ import { LOG_FILE } from "#src/kernel/log.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, mainTree } from "#src/meta/git.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { compareCodeUnits } from "#src/meta/stable-json.ts";
+import { compareCodeUnits } from "#src/meta/digest.ts";
 import { plural } from "#src/meta/text.ts";
 import { receipts } from "#tools/runs/receipt.ts";
 import { archiveOf, domainOf } from "#tools/runs/registry.ts";
@@ -20,14 +20,6 @@ export interface Semver {
 
 type AttentionTier = "direct" | "near" | "mid" | "distant" | "other-setting";
 type Direction = "same" | "older" | "newer";
-
-interface Attention {
-  readonly gap: number;
-  readonly weight: number;
-  readonly tier: AttentionTier;
-  readonly samePack: boolean;
-  readonly direction: Direction;
-}
 
 interface Totals {
   readonly activeHours: number;
@@ -64,52 +56,9 @@ export interface OutsideRef {
   readonly summary: string;
 }
 
-interface CohortRow extends Totals {
-  readonly releaseLabel: string;
-  readonly semver: Semver | null;
-  readonly attention: Attention;
-  readonly runs: number;
-  readonly samePackRuns: number;
-  readonly priorPromptRuns: number;
-}
-
-interface ExpandedPeer {
-  readonly run: BacktrackRun;
-  readonly attention: Attention;
-  readonly synthesis: SynthesisRef | null;
-  readonly outside: OutsideRef | null;
-}
-
-interface BacktrackReport {
-  readonly domain: string;
-  readonly pack: string;
-  readonly setting: string;
-  readonly targetRelease: string;
-  readonly targets: readonly BacktrackRun[];
-  readonly cohorts: readonly CohortRow[];
-  readonly expanded: readonly ExpandedPeer[];
-  readonly midConstraints: readonly {
-    readonly releaseLabel: string;
-    readonly folder: string;
-    readonly constraint: string;
-  }[];
-  readonly distantCount: number;
-  readonly distantReleases: readonly string[];
-  readonly otherSettingCount: number;
-  readonly newerCount: number;
-  readonly deltaLines: readonly string[];
-}
-
-interface CohortKey {
-  readonly semver: Semver | null;
-  readonly pack: string;
-  readonly setting: string;
-}
-
-interface ReleaseRef {
-  readonly tag: string | null;
-  readonly label: string;
-}
+type Attention = ReturnType<typeof attentionOf>;
+type CohortRow = ReturnType<typeof aggregateCohort>;
+type ReleaseRef = { readonly tag: string | null; readonly label: string };
 
 const SEMVER_TAG = /\bv(\d+)\.(\d+)\.(\d+)(?:\.\d+)?\b/u;
 const DESCRIBED = /^(v\d[^-]*)-(\d+)-g[0-9a-f]+$/u;
@@ -137,10 +86,8 @@ const afterTally = (r: Pick<Totals, "afterWins" | "afterLosses" | "afterTies">) 
   `${String(r.afterWins)}-${String(r.afterLosses)}-${String(r.afterTies)}`;
 
 export function parseReleaseTag(text: string | null | undefined): Semver | null {
-  const m = text === null || text === undefined ? null : SEMVER_TAG.exec(text);
-  if (m === null) {
-    return null;
-  }
+  const m = text == null ? null : SEMVER_TAG.exec(text);
+  if (m === null) return null;
   const [major, minor, patch] = [Number(m[1]), Number(m[2]), Number(m[3])];
   return { major, minor, patch, tag: `v${String(major)}.${String(minor)}.${String(patch)}` };
 }
@@ -151,24 +98,29 @@ export function versionGap(
 ): { readonly gap: number; readonly direction: Direction } {
   const order = other.major - target.major || other.minor - target.minor || other.patch - target.patch;
   const direction: Direction = order === 0 ? "same" : order < 0 ? "older" : "newer";
-  if (order === 0) {
-    return { gap: 0, direction };
-  }
+  if (order === 0) return { gap: 0, direction };
   const [maj, min] = [Math.abs(target.major - other.major), Math.abs(target.minor - other.minor)];
-  if (maj === 0 && min === 0) {
+  if (maj === 0 && min === 0)
     return { gap: Math.min(0.95, Math.abs(target.patch - other.patch) * 0.1), direction };
-  }
   const tie = direction === "older" ? 0.1 / (1 + other.patch) : 0.1 * (1 - 1 / (1 + other.patch));
   return { gap: maj * 10 + min + tie, direction };
 }
 
 const baseSetting = (setting: string): string => setting.replace(/ judged(?:\([^)]*\))?$/u, "");
 
-export function attentionOf(target: CohortKey, other: CohortKey): Attention {
+export function attentionOf(
+  target: { readonly semver: Semver | null; readonly pack: string; readonly setting: string },
+  other: { readonly semver: Semver | null; readonly pack: string; readonly setting: string },
+) {
   const samePack = other.pack === target.pack;
-  if (baseSetting(other.setting) !== baseSetting(target.setting)) {
-    return { gap: Infinity, weight: 0, tier: "other-setting", samePack, direction: "older" };
-  }
+  if (baseSetting(other.setting) !== baseSetting(target.setting))
+    return {
+      gap: Infinity,
+      weight: 0,
+      tier: "other-setting" as const,
+      samePack,
+      direction: "older" as const,
+    };
   const { gap, direction } =
     target.semver !== null && other.semver !== null
       ? versionGap(target.semver, other.semver)
@@ -181,7 +133,7 @@ function aggregateCohort(
   head: { readonly releaseLabel: string; readonly semver: Semver | null; readonly attention: Attention },
   group: readonly BacktrackRun[],
   targetPack: string,
-): CohortRow {
+) {
   const sum = (k: Exclude<keyof Totals, "repriced">) => group.reduce((t, r) => t + r[k], 0);
   const samePackRuns = group.filter((r) => r.pack === targetPack).length;
   return {
@@ -211,16 +163,15 @@ function aggregateCohort(
 function buildDeltaLines(
   target: CohortRow,
   cohorts: readonly CohortRow[],
-  expanded: readonly ExpandedPeer[],
+  expanded: readonly { readonly run: BacktrackRun; readonly synthesis: SynthesisRef | null }[],
 ): string[] {
   const near = cohorts.find(
     ({ attention }) => attention.direction === "older" && attention.tier !== "distant",
   );
-  if (near === undefined) {
+  if (near === undefined)
     return ["Nearest prior release: none under this domain and setting (no cross-version delta available)."];
-  }
   const constraints = expanded.flatMap(({ run, synthesis }) =>
-    run.releaseLabel === near.releaseLabel && synthesis?.constraint !== null && synthesis !== null
+    run.releaseLabel === near.releaseLabel && synthesis?.constraint != null
       ? [`  - ${run.name}: ${clip(synthesis.constraint, 200)}`]
       : [],
   );
@@ -241,21 +192,24 @@ export function buildBacktrack(
   peers: readonly BacktrackRun[],
   syntheses: ReadonlyMap<string, SynthesisRef>,
   outside: ReadonlyMap<string, OutsideRef>,
-): BacktrackReport {
+) {
   const lead = targets[0];
-  if (lead === undefined) {
-    throw new Error("backtrack requires at least one target campaign");
-  }
+  if (lead === undefined) throw new Error("backtrack requires at least one target campaign");
   const targetNames = new Set(targets.map(({ name }) => name));
   const targetSemver = parseReleaseTag(lead.releaseTag ?? lead.releaseLabel);
-  const targetKey: CohortKey = { semver: targetSemver, pack: lead.pack, setting: lead.setting };
+  const targetKey = { semver: targetSemver, pack: lead.pack, setting: lead.setting };
   const targetCohort = aggregateCohort(
     { releaseLabel: lead.releaseLabel, semver: targetSemver, attention: TARGET_ATTENTION },
     targets,
     lead.pack,
   );
   const grouped = new Map<string, { semver: Semver | null; attention: Attention; runs: BacktrackRun[] }>();
-  const expanded: ExpandedPeer[] = [];
+  const expanded: {
+    readonly run: BacktrackRun;
+    readonly attention: Attention;
+    readonly synthesis: SynthesisRef | null;
+    readonly outside: OutsideRef | null;
+  }[] = [];
   const distantReleases = new Set<string>();
   let [distantCount, otherSettingCount, newerCount] = [0, 0, 0];
   for (const peer of peers) {
@@ -264,36 +218,29 @@ export function buildBacktrack(
       targetNames.has(peer.name) ||
       peer.ending === "environment" ||
       (peer.activeHours === 0 && peer.dollars === 0 && peer.compared === 0 && !peer.live)
-    ) {
+    )
       continue;
-    }
     const semver = parseReleaseTag(peer.releaseTag ?? peer.releaseLabel);
     const attention = attentionOf(targetKey, { semver, pack: peer.pack, setting: peer.setting });
-    if (attention.tier === "other-setting") {
-      otherSettingCount += 1;
-    } else if (attention.direction === "newer") {
-      newerCount += 1;
-    } else if (attention.tier === "distant") {
+    if (attention.tier === "other-setting") otherSettingCount += 1;
+    else if (attention.direction === "newer") newerCount += 1;
+    else if (attention.tier === "distant") {
       distantCount += 1;
       distantReleases.add(peer.releaseLabel);
     } else {
       const held = grouped.get(peer.releaseLabel);
-      if (held === undefined) {
-        grouped.set(peer.releaseLabel, { semver, attention, runs: [peer] });
-      } else {
+      if (held === undefined) grouped.set(peer.releaseLabel, { semver, attention, runs: [peer] });
+      else {
         held.runs.push(peer);
-        if (attention.weight > held.attention.weight) {
-          held.attention = attention;
-        }
+        if (attention.weight > held.attention.weight) held.attention = attention;
       }
-      if (attention.tier === "direct" || attention.tier === "near") {
+      if (attention.tier === "direct" || attention.tier === "near")
         expanded.push({
           run: peer,
           attention,
           synthesis: syntheses.get(peer.name) ?? null,
           outside: outside.get(peer.name) ?? null,
         });
-      }
     }
   }
   const cohorts = [...grouped]
@@ -308,9 +255,7 @@ export function buildBacktrack(
     .flatMap(({ releaseLabel }) =>
       (grouped.get(releaseLabel)?.runs ?? []).flatMap((run) => {
         const ref = syntheses.get(run.name);
-        if (ref?.constraint === null || ref === undefined || seen.has(ref.folder)) {
-          return [];
-        }
+        if (ref?.constraint == null || seen.has(ref.folder)) return [];
         seen.add(ref.folder);
         return [{ releaseLabel, folder: ref.folder, constraint: clip(ref.constraint, 200) }];
       }),
@@ -332,7 +277,7 @@ export function buildBacktrack(
   };
 }
 
-export function formatBacktrack(report: BacktrackReport): string[] {
+export function formatBacktrack(report: ReturnType<typeof buildBacktrack>): string[] {
   const targetRow = aggregateCohort(
     {
       releaseLabel: `TARGET (${report.targetRelease})`,
@@ -352,7 +297,7 @@ export function formatBacktrack(report: BacktrackReport): string[] {
     return `| ${r.name} | ${r.releaseLabel} | ${r.pack} | ${a.tier} | ${a.weight.toFixed(2)} | ${r.activeHours.toFixed(1)} | ${String(r.promotions)}/${String(r.compared)} | ${String(r.confirmed)}/${String(r.reads)} | ${afterTally(r)} | ${String(r.aaSteps)}/${String(r.controls)} | $${String(Math.round(r.repriced ?? r.dollars))} | ${out} | ${syn} |`;
   });
   const constraints = report.expanded.flatMap(({ run, synthesis }) =>
-    synthesis?.constraint !== null && synthesis !== null
+    synthesis?.constraint != null
       ? [`- ${run.name} (${run.releaseLabel}): ${clip(synthesis.constraint, 200)}`]
       : [],
   );
@@ -470,15 +415,11 @@ function mappedRuns(
 
 function outsideDetailsOf(wriRoot: string): Map<string, OutsideRef> {
   const found = new Map<string, OutsideRef>();
-  if (!existsSync(wriRoot)) {
-    return found;
-  }
+  if (!existsSync(wriRoot)) return found;
   for (const path of ledgerFiles(wriRoot, wriRoot, OUTSIDE)) {
     for (const cells of rowsOf(readFileSync(path, "utf8"), "run")) {
       const name = cells[0]?.trim() ?? "";
-      if (name === "") {
-        continue;
-      }
+      if (name === "") continue;
       const fair = (cells[5] ?? "").trim();
       found.set(name, {
         status: /[a-z]+/u.exec((cells.at(-1) ?? "").toLowerCase())?.[0] ?? "unknown",
@@ -491,9 +432,7 @@ function outsideDetailsOf(wriRoot: string): Map<string, OutsideRef> {
 
 async function loadDomainArchive(domain: string, repo: string, cache: Map<string, ReleaseRef | null>) {
   const archive = archiveOf(mainTree(repo));
-  if (!existsSync(archive)) {
-    return [];
-  }
+  if (!existsSync(archive)) return [];
   const loaded = await loadRuns({ home: archive, since: "2026-10-01", names: [domain], repo });
   return mappedRuns(
     loaded.runs
@@ -514,25 +453,20 @@ export async function backtrackForLogs(logs: readonly string[], repo: string): P
     const name = campaignName(log);
     const loaded = await loadRuns({ home: dirname(dirname(log)), since: "2020-01-01", names: [name], repo });
     const match = loaded.runs.find((r) => r.name === name);
-    if (match !== undefined) {
-      targetPairs.push([match, log]);
-    }
+    if (match !== undefined) targetPairs.push([match, log]);
   }
   const targets = mappedRuns(targetPairs, repo, cache);
   const lead = targets[0];
-  if (lead === undefined) {
-    return ["history: target campaign log could not be folded (rehearsal or empty)"];
-  }
+  if (lead === undefined) return ["history: target campaign log could not be folded (rehearsal or empty)"];
   const wriRoot = join(mainTree(repo), ".ana", "wri");
   const peers = await loadDomainArchive(lead.domain, repo, cache);
-  if (peers.every((p) => targets.some((t) => t.name === p.name))) {
+  if (peers.every((p) => targets.some((t) => t.name === p.name)))
     return [
       `# Same-domain version backtracking: ${lead.domain} (${lead.pack})`,
       "",
       `Target release: ${lead.releaseLabel} · setting: ${lead.setting} · targets: ${targets.map(({ name }) => name).join(", ")}`,
       `No older same-domain runs found for domain \`${lead.domain}\` in the archive.`,
     ];
-  }
   return formatBacktrack(
     buildBacktrack(targets, peers, synthesesByCampaign(wriRoot), outsideDetailsOf(wriRoot)),
   );
@@ -543,9 +477,7 @@ export async function backtrackForDomain(domain: string, repo: string): Promise<
   const wriRoot = join(mainTree(repo), ".ana", "wri");
   const all = await loadDomainArchive(domain, repo, cache);
   const newest = all.at(-1);
-  if (newest === undefined) {
-    return [`history: no archived runs found for domain \`${domain}\``];
-  }
+  if (newest === undefined) return [`history: no archived runs found for domain \`${domain}\``];
   const targets = all.filter(
     (r) => r.releaseLabel === newest.releaseLabel && r.setting === newest.setting && r.pack === newest.pack,
   );

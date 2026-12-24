@@ -1,11 +1,16 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
-import type { AssistantMessage, FauxResponseStep } from "@earendil-works/pi-ai";
+import {
+  type AssistantMessage,
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  type FauxResponseStep,
+  fauxToolCall,
+} from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { read } from "../src/kernel/log.ts";
 import { billOf, freezePrices, ledgerOf } from "../src/kernel/meter.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
-import { isFunction } from "../src/meta/json-shape.ts";
+import { isFunction, keyIfDefined } from "../src/meta/json-shape.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { existsSync, mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";

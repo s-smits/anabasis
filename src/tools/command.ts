@@ -1,6 +1,6 @@
+import type { Limits } from "../kernel/solves.ts";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
-import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import type { Limits } from "../kernel/condition.ts";
+import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { type Engine, engineReadRoots, pinnedEngines, type VerifierTree } from "../kernel/verify.ts";
 import {
   chmodSync,
@@ -17,21 +17,20 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
-import type { ToolOverlay } from "../sandbox/linux-bwrap.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { join, resolve } from "../meta/path.ts";
-import { runtimeProcess } from "../meta/process.ts";
-import { errorMessage } from "../meta/runtime-values.ts";
-import { claimRoot, endHolders, hostFolder } from "../sandbox/sandbox-root.ts";
+import { errorMessage, runtimeProcess } from "../meta/process.ts";
+import { killProcessGroupId } from "../meta/subprocess.ts";
+import { claimRoot, endHolders, type SolveDirs } from "../sandbox/policy.ts";
 import {
   commandIsolationPolicy,
   shellQuote,
+  type SolveIsolationPolicy,
+  solveIsolationPolicy,
   stageCommandIsolation,
   toolTreeEnv,
 } from "../sandbox/isolation.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
-import { BUILT_COMMAND_SCRATCH_ROOT } from "../sandbox/policy.ts";
-import { solveIsolationPolicy, type SolveIsolationPolicy } from "../sandbox/base.ts";
+import { keyIfDefined } from "../meta/json-shape.ts";
 
 export function linkInput(link: string, target: string | null): void {
   const prior = lstatSync(link, { throwIfNoEntry: false });
@@ -40,15 +39,6 @@ export function linkInput(link: string, target: string | null): void {
     rmSync(link);
   } else if (prior !== undefined) renameSync(link, `${link}.local-${crypto.randomUUID()}`);
   if (target !== null) symlinkSync(target, link);
-}
-
-export interface SolveDirs {
-  readonly root: string;
-  readonly home: string;
-  readonly temp: string;
-  readonly staged: string;
-  readonly host: string;
-  readonly overlay?: ToolOverlay;
 }
 
 type ShellLimits = Pick<Limits, "shellDefaultSeconds" | "shellMaxSeconds">;
@@ -83,11 +73,10 @@ export const INSTALLER_NOTE: Readonly<Record<Exclude<NetworkReach, "unreached">,
   uv: " uv is installed, so use it for Python packages (`uv init`, `uv add`, `uv remove`, `uv run`, `uv tree`) rather than pip.",
   pip: " uv is not installed, so use pip for Python packages.",
 };
-export function networkSentence(network: NetworkReach): string {
-  return network === "unreached"
+export const networkSentence = (network: NetworkReach): string =>
+  network === "unreached"
     ? "It has no network access: a package index could not be reached from inside the sandbox when this process started, so nothing can be installed."
     : `It has network access: a package index was reached from inside the sandbox when this process started.${INSTALLER_NOTE[network]}`;
-}
 export const UNREACHED_MS = 10 * 60_000;
 const REACH = new Map<string, { readonly at: number; readonly probe: Promise<NetworkReach> }>();
 const COMPARISON_REACH = new Map<string, Promise<NetworkReach>>();
@@ -111,13 +100,15 @@ interface SandboxOptions {
   readonly toolBuildWrite?: string | undefined;
 }
 
-const SHELL = new NodeExecutionEnv({ cwd: "/", shellPath: "/bin/sh", shellEnv: {} });
+let shellPromise: Promise<NodeExecutionEnv> | undefined;
+const shellEnv = (): Promise<NodeExecutionEnv> =>
+  (shellPromise ??= import("@earendil-works/pi-durable/env/node").then(
+    ({ NodeExecutionEnv: Env }) => new Env({ cwd: "/", shellPath: "/bin/sh", shellEnv: {} }),
+  ));
 let runSeq = 0;
 const activeRuns = new Map<string, number>();
 
-export function reserveSeconds(wallSeconds: number): number {
-  return Math.min(60, Math.floor(wallSeconds / 8));
-}
+export const reserveSeconds = (wallSeconds: number): number => Math.min(60, Math.floor(wallSeconds / 8));
 
 export function usedSeconds(clock: SolveClock | undefined, now = performance.now()): number | null {
   const started = clock?.started ?? null;
@@ -139,17 +130,6 @@ export function heldSeconds(
     : { asked, seconds, nearEnd: false };
 }
 
-export function solveDirs(id: string): SolveDirs {
-  const root = join(BUILT_COMMAND_SCRATCH_ROOT, `solve-${id}`);
-  return {
-    root,
-    home: join(root, "home"),
-    temp: join(root, "tmp"),
-    staged: join(root, "staged"),
-    host: hostFolder(root),
-  };
-}
-
 export function solverSandbox(sandbox: CommandSandbox): CommandSandbox {
   const { dirs } = sandbox;
   if (sandbox.toolTree === null) return sandbox;
@@ -164,9 +144,9 @@ export function solverSandbox(sandbox: CommandSandbox): CommandSandbox {
   return { ...sandbox, toolTree, dirs: { ...dirs, overlay } };
 }
 
-export function makeSolveDirs(dirs: SolveDirs): void {
+export const makeSolveDirs = (dirs: SolveDirs): void => {
   for (const dir of [dirs.home, dirs.temp, dirs.staged, dirs.host]) mkdirSync(dir, { recursive: true });
-}
+};
 
 export async function sandboxBase(
   dirs: SolveDirs,
@@ -266,11 +246,7 @@ export async function probeSandbox(
       `if true 2>/dev/null > ${shellQuote(written)}; then echo 'host folder: written'; else echo 'host folder: refused'; fi`,
       "cat brought > own && cat own || echo 'own folder: not written and read back'",
     ].join("\n");
-    let out = "";
-    const { exitCode } = await runSandboxed(sandbox, command, {
-      onData: (data) => {
-        out += data.toString();
-      },
+    const { exitCode, output: out } = await captureSandboxed(sandbox, command, {
       stage: (into) => writeFileSync(join(into, "brought"), `${SANDBOX_PROBE_MARK}\n`),
     });
     const lines = out.trim().split("\n");
@@ -286,16 +262,28 @@ export async function probeSandbox(
   }
 }
 
-async function probeReach(sandbox: CommandSandbox): Promise<NetworkReach> {
-  let out = "";
-  await runSandboxed({ ...sandbox, toolTree: null, toolBuild: null }, REACH_COMMAND, {
+export async function captureSandboxed(
+  sandbox: CommandSandbox,
+  command: string,
+  options: Omit<SandboxOptions, "onData"> = {},
+): Promise<{ readonly exitCode: number | null; readonly output: string }> {
+  const chunks: Buffer[] = [];
+  const { exitCode } = await runSandboxed(sandbox, command, {
+    ...options,
     onData: (data) => {
-      out += data.toString();
+      chunks.push(data);
     },
+  });
+  return { exitCode, output: Buffer.concat(chunks).toString("utf8") };
+}
+
+async function probeReach(sandbox: CommandSandbox): Promise<NetworkReach> {
+  const out = await captureSandboxed({ ...sandbox, toolTree: null, toolBuild: null }, REACH_COMMAND, {
     timeout: 30,
-  }).catch(() => undefined);
-  if (!out.includes(REACH_MARK)) return "unreached";
-  return out.includes(UV_MARK) ? "uv" : "pip";
+  })
+    .then(({ output }) => output)
+    .catch(() => "");
+  return !out.includes(REACH_MARK) ? "unreached" : out.includes(UV_MARK) ? "uv" : "pip";
 }
 
 export async function networkReach(
@@ -326,14 +314,6 @@ export async function networkReach(
   return current.probe;
 }
 
-function killGroup(group: number): void {
-  try {
-    runtimeProcess.kill(-group, "SIGKILL");
-  } catch {
-    // process group already exited
-  }
-}
-
 export async function runSandboxed(
   sandbox: CommandSandbox,
   command: string,
@@ -358,18 +338,22 @@ export async function runSandboxed(
       toolBuild: sandbox.toolBuild ?? null,
       toolBuildWrite: options.toolBuildWrite ?? null,
     });
-    const envScript =
-      options.envScript === false
-        ? {}
-        : keyIfDefined("BASH_ENV", toolTreeEnv(sandbox.toolTree, dirs.overlay?.lower));
-    const policy = { ...basePolicy, environment: { ...basePolicy.environment, ...envScript } };
+    const policy = {
+      ...basePolicy,
+      environment: {
+        ...basePolicy.environment,
+        ...(options.envScript === false
+          ? {}
+          : keyIfDefined("BASH_ENV", toolTreeEnv(sandbox.toolTree, dirs.overlay?.lower))),
+      },
+    };
     const line =
       into === null
         ? command
         : `w=$(mktemp -d "$TMPDIR/in.XXXXXX") || exit\ncp -R ${shellQuote(into)}/. "$w" && cd "$w" && {\n${command}\n}\ns=$?\ncd / && rm -rf "$w"\nexit $s`;
     const staged = stageCommandIsolation(policy, profileFile, line);
     const seconds = options.bound ?? heldSeconds(options.timeout, sandbox).seconds;
-    const result = await SHELL.exec(
+    const result = await (await shellEnv()).exec(
       `echo $$ > ${shellQuote(leader)}\n${staged}`,
       {
         cwd: options.cwd ?? dirs.home,
@@ -396,7 +380,7 @@ export async function runSandboxed(
     if (remaining <= 0) {
       endHolders(dirs.root, { group, spareOwn: true });
     } else if (group !== undefined) {
-      killGroup(group);
+      killProcessGroupId(group, "SIGKILL");
     }
     rmSync(leader, { force: true });
     rmSync(profileFile, { force: true });

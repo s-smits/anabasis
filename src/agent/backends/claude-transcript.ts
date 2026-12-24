@@ -1,8 +1,17 @@
+import type { Api, AssistantMessage, Model, Usage } from "@earendil-works/pi-ai";
+import type { Spent } from "../../kernel/meter.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "../../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../../meta/json-runtime.ts";
-import { asRecord, asString, isRecord, isString, type JsonObject } from "../../meta/json-shape.ts";
-import { join } from "../../meta/path.ts";
-import { isSafePathSegment } from "../../meta/path-segment.ts";
+import {
+  asRecord,
+  asString,
+  isRecord,
+  isString,
+  type JsonObject,
+  keyIfDefined,
+  keysIf,
+} from "../../meta/json-shape.ts";
+import { isSafePathSegment, join } from "../../meta/path.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 
 export const CLAUDE_PROJECT_DIR = "seat";
@@ -62,12 +71,8 @@ function parsedLines(jsonl: string): readonly (readonly [string, JsonObject])[] 
   });
 }
 
-function idsOf(blocks: readonly JsonObject[], type: string, key: string): readonly string[] {
-  return blocks.flatMap((block) => {
-    const id = block[key];
-    return block.type === type && isString(id) ? [id] : [];
-  });
-}
+const idsOf = (blocks: readonly JsonObject[], type: string, key: string): readonly string[] =>
+  blocks.flatMap((block) => (block.type === type && isString(block[key]) ? [block[key]] : []));
 
 const shortTool = (name: string) => (name.startsWith(TOOL_PREFIX) ? name.slice(TOOL_PREFIX.length) : name);
 
@@ -181,6 +186,7 @@ function forkPoint(
 }
 
 function unpinned(line: string): string {
+  if (!line.includes("prompt_snapshot") && !line.includes("\\u")) return line;
   const entry = parsedLines(line)[0]?.[1];
   const { systemPrompt: _pinned, ...attachment } = asRecord(entry?.attachment) ?? {};
   return attachment.type === "prompt_snapshot" ? capturedJsonStringify({ ...entry, attachment }) : line;
@@ -202,9 +208,7 @@ export function stageFork(configDir: string, fork: ClaudeFork) {
   };
 }
 
-function hostCalls(turn: TranscriptTurn) {
-  return turn.open.filter((id) => !turn.searches.includes(id));
-}
+const hostCalls = (turn: TranscriptTurn) => turn.open.filter((id) => !turn.searches.includes(id));
 
 export function stageResume(
   configDir: string,
@@ -265,4 +269,55 @@ export function saveTranscript(
   writeFileSync(temp, snapshot);
   renameSync(temp, target);
   return null;
+}
+
+export const usageOf = (input = 0, output = 0, cacheRead = 0, reasoning = 0): Usage => ({
+  input,
+  output,
+  cacheRead,
+  cacheWrite: 0,
+  totalTokens: input + output + cacheRead,
+  ...keysIf(reasoning > 0, () => ({ reasoning })),
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+});
+
+const USAGE_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] as const;
+const COST_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "total"] as const;
+
+export function addUsage(into: Usage, usage: Usage): void {
+  for (const field of USAGE_FIELDS) into[field] += usage[field];
+  for (const field of COST_FIELDS) into.cost[field] += usage.cost[field];
+  if (usage.cacheWrite1h !== undefined) into.cacheWrite1h = (into.cacheWrite1h ?? 0) + usage.cacheWrite1h;
+  if (usage.reasoning !== undefined) into.reasoning = (into.reasoning ?? 0) + usage.reasoning;
+}
+
+export const emptyTurn = (model: Model<Api>, responseModel?: string): AssistantMessage => ({
+  role: "assistant",
+  content: [],
+  api: model.api,
+  provider: model.provider,
+  model: model.id,
+  ...keyIfDefined("responseModel", responseModel),
+  usage: usageOf(),
+  stopReason: "stop",
+  timestamp: Date.now(),
+});
+
+export function finishAgentRun(
+  stops: readonly AbortSignal[],
+  turns: readonly AssistantMessage[],
+  thrown: string | null,
+  spent: Spent,
+) {
+  const cut = stops.some((stop) => stop.aborted);
+  const last = turns.at(-1);
+  return {
+    cut,
+    thrown,
+    crash: cut
+      ? null
+      : (thrown ??
+        (last?.stopReason === "error" ? (last.errorMessage ?? "the provider failed the turn") : null)),
+    spent,
+  };
 }

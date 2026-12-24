@@ -1,9 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { foreignHead, placeOf, UNAME_PLACES } from "#src/harness/place.ts";
+import { foreignTreeFiles, placeOf, UNAME_PLACES } from "#src/harness/setup.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
-import type { JsonObject } from "#src/meta/json-shape.ts";
+import { type JsonObject, keyIfDefined } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { join } from "#src/meta/path.ts";
 import { append } from "#src/kernel/log.ts";
 import { GOES_ON, type Live, liveHere, liveOf, payerOf, seatsIn } from "../tools/runs/receipt.ts";
@@ -265,8 +264,14 @@ describe("the machines a kept harness's programs run on", () => {
       ["darwin-arm64", elf(183), "an ELF binary for machine 183"],
       ["linux-x64", SCRIPT, null],
     ];
-    for (const [place, head, why] of rows) {
-      expect([place, foreignHead(head, placeOf(place))]).toEqual([place, why]);
+    const dir = mkdtempSync(join(tmpdir(), "foreign-head-"));
+    try {
+      for (const [place, head, why] of rows) {
+        writeFileSync(join(dir, "probe"), head);
+        expect([place, foreignTreeFiles(dir, placeOf(place))[0]?.why ?? null]).toEqual([place, why]);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
     expect(() => placeOf("windows-x64")).toThrow("names no machine");
   });

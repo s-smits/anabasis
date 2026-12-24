@@ -1,11 +1,11 @@
+import { ended, practiceRan, settingId } from "../src/kernel/solves.ts";
 import { formatComparisonHistory } from "../src/builder/prompt.ts";
-import { stopRule } from "../src/campaign/admission.ts";
-import { comparisonsOf, referenceRoom } from "../src/campaign/state.ts";
+import { comparisonsOf, referenceRoom, stopRule } from "../src/campaign/admission.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import { selectComparison } from "../tools/campaign/campaign-terms.ts";
 import { describe, expect, it } from "bun:test";
 import { Type } from "typebox";
-import { auditPractice, practiceAdvice } from "../src/audit/practice.ts";
+import { auditPractice, practiceAdvice } from "../src/audit/draft-audit.ts";
 import { text, tool } from "../src/tools/answer.ts";
 import { scriptedModel } from "./helpers/fixture-pack.ts";
 import { exactPracticeSummary } from "../src/builder/store.ts";
@@ -13,7 +13,6 @@ import { compared, NO_LABELS } from "../src/campaign/comparison.ts";
 import { checkpoint, scoredSet } from "../src/campaign/round.ts";
 import { nextAction, practiceDue } from "../src/campaign/scheduler.ts";
 import { judgedPairs, scored } from "../src/kernel/compare.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { type Contract, contractHash, publicContractHash } from "../src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import {
@@ -24,14 +23,12 @@ import {
   publicDraw,
   releaseOrder,
 } from "../src/kernel/reports.ts";
-import { ended, practiceRan } from "../src/kernel/solves.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { mkdirSync, mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
-import { isString, type JsonObject } from "../src/meta/json-shape.ts";
-import { keyIfDefined, keysIf } from "../src/meta/optional-key.ts";
+import { isString, type JsonObject, keyIfDefined, keysIf } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 
 interface Campaign {
@@ -67,7 +64,7 @@ function solved(
   measures: readonly number[],
 ) {
   const condition = conditionOf(task, harness);
-  const id = conditionId(condition);
+  const id = hashJsonValue(condition);
   return [
     event("condition.recorded", { id, condition: requireJsonValue(condition) }),
     ...outcome.split("").flatMap((letter, at) => {
@@ -253,7 +250,7 @@ it("reviews only new practice within budget and keeps private reasoning out of h
       append(log, kind, kind === "solve.finished" ? { ...data, responseModels: ["m2"] } : data);
     }
     const shorter = conditionOf("p0", OTHER, { wallSeconds: 30 });
-    const condition = conditionId(shorter);
+    const condition = hashJsonValue(shorter);
     append(log, "condition.recorded", { id: condition, condition: requireJsonValue(shorter) });
     append(log, "solve.started", { solve: "short", condition });
     append(log, "solve.finished", {
@@ -459,7 +456,7 @@ describe("what practice tells the Builder", () => {
         events.push(...solved("g-1", version, REFERENCE, refOutcome, []));
         if (candidateAside && id === "t0") {
           const cond = conditionOf(version, OTHER);
-          const cid = conditionId(cond);
+          const cid = hashJsonValue(cond);
           events.push(event("condition.recorded", { id: cid, condition: requireJsonValue(cond) }));
           for (let at = 0; at < 2; at += 1) {
             solves += 1;
@@ -785,7 +782,7 @@ describe("what practice tells the Builder", () => {
             return [...ref, ...solved("g-aside", task, OTHER, index >= 7 ? "PP" : "FF", [])];
           }
           const cond = conditionOf(task, OTHER);
-          const cid = conditionId(cond);
+          const cid = hashJsonValue(cond);
           solves += 1;
           const s1 = `s-${String(solves)}`;
           solves += 1;
@@ -965,7 +962,7 @@ describe("what practice tells the Builder", () => {
               seq += 1;
               const solveId = `sr-${terminalKind}-${String(variant)}-${String(seq)}`;
               const cond = conditionOf(version, harness.digest);
-              const cid = conditionId(cond);
+              const cid = hashJsonValue(cond);
               append(log, "condition.recorded", { id: cid, condition: requireJsonValue(cond) });
               append(log, "solve.started", { solve: solveId, condition: cid, comparison });
               let ending:
@@ -1064,7 +1061,7 @@ describe("what practice tells the Builder", () => {
               solve: async (version, harness, comparison) => {
                 seq += 1;
                 const solveId = `st-${String(swap)}-${String(seq)}`;
-                const cid = conditionId(conditionOf(version, harness.digest));
+                const cid = hashJsonValue(conditionOf(version, harness.digest));
                 append(log, "condition.recorded", {
                   id: cid,
                   condition: requireJsonValue(conditionOf(version, harness.digest)),

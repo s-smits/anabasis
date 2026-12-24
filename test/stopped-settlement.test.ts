@@ -1,3 +1,4 @@
+import { recordCondition, settingId } from "../src/kernel/solves.ts";
 import { afterAll, expect, it, spyOn } from "bun:test";
 import {
   compared,
@@ -17,10 +18,8 @@ import {
   wrongAsFailed,
 } from "../src/campaign/comparison.ts";
 import { epochsOf } from "../src/campaign/climb.ts";
-import { checkpoint, type CheckpointRequest } from "../src/campaign/round.ts";
-import { settleReading } from "../src/campaign/settle.ts";
+import { checkpoint, type CheckpointRequest, settleReading } from "../src/campaign/round.ts";
 import { scored } from "../src/kernel/compare.ts";
-import { recordCondition, settingId } from "../src/kernel/condition.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { stopRule } from "../src/campaign/admission.ts";
 import { lastReports, pairsReported } from "../src/kernel/reports.ts";
@@ -30,10 +29,9 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { asRecord, asString, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join, resolve } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
-import { agreement, clears, settledLabels } from "../src/audit/agreement.ts";
-import type { Ruling } from "../src/audit/auditor.ts";
+import { join, resolve } from "../src/meta/path.ts";
+import { agreement, clears, type Ruling, settledLabels } from "../src/audit/agreement.ts";
 import { labelLines, settleCommand } from "../tools/campaign/settle.ts";
 import { safeguardTriggers } from "../tools/wri/climb.ts";
 import { indexOf } from "../tools/wri/folds.ts";

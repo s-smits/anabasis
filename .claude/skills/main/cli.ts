@@ -1,9 +1,10 @@
+import type { Tally } from "#src/kernel/compare.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { isNumber, isString } from "#src/meta/json-shape.ts";
+import { asStrings, isNumber, isString } from "#src/meta/json-shape.ts";
 import { homedir } from "#src/meta/os.ts";
+import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { isAbsolute, relative, resolve } from "#src/meta/path.ts";
-import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
+import { hasText, printed as markdownTable } from "#src/meta/text.ts";
 
 export const SKILL_REPO = resolve(import.meta.dir, "..", "..", "..");
 
@@ -107,7 +108,7 @@ function commandArgs(spec: CommandSpec, parsed: Parsed, die: ExitWith): CommandA
     value,
     required: (name) => {
       const found = value(name);
-      if (found === null || found === "") die(`--${name} is required`);
+      if (!hasText(found)) die(`--${name} is required`);
       return found;
     },
     int: (name) => {
@@ -144,7 +145,7 @@ function commandArgs(spec: CommandSpec, parsed: Parsed, die: ExitWith): CommandA
     list: (name) => {
       kindOf(name, "list");
       const all = parsed.values[name];
-      return Array.isArray(all) ? all.filter(isString) : [];
+      return asStrings(all);
     },
   };
 }
@@ -224,4 +225,34 @@ export async function runCommand(
     die(errorMessage(error), error instanceof CommandFailure ? error.code : 1);
   }
   if (isNumber(code)) runtimeProcess.exitCode = code;
+}
+
+export const MISSING = "-";
+
+export const money = (value: number | null): string => (value === null ? MISSING : value.toFixed(0));
+
+export const formatTally = ({ wins, losses, ties }: Tally): string =>
+  `${String(wins)}-${String(losses)}-${String(ties)}`;
+
+export function printed(
+  head: readonly string[],
+  rows: readonly (readonly string[])[],
+  format: "md" | "tsv" = "md",
+): string {
+  return format === "tsv"
+    ? [head, ...rows].map((row) => row.join("\t")).join("\n")
+    : markdownTable(head, rows);
+}
+
+export function countsLine(counts: Readonly<Record<string, number>>, empty = "none"): string {
+  return (
+    Object.entries(counts)
+      .map(([key, count]) => `${key} ${String(count)}`)
+      .join(", ") || empty
+  );
+}
+
+export function formatOf(args: CommandArgs): "md" | "tsv" {
+  const format = args.value("format") ?? "md";
+  return format === "md" || format === "tsv" ? format : args.die(`--format takes md or tsv; got ${format}`);
 }

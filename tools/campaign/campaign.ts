@@ -1,36 +1,55 @@
-import { clampThinkingLevel } from "@earendil-works/pi-ai";
-import type { Api, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
-import { THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
-import { antigravityExecutable } from "#src/agent/backends/antigravity-auth.ts";
+import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "#src/sandbox/isolation.ts";
+import {
+  type Condition,
+  type Limits,
+  recordCondition,
+  type Setting,
+  settingId,
+  type solverLast,
+} from "#src/kernel/solves.ts";
+import {
+  type Api,
+  clampThinkingLevel,
+  type Model,
+  type Models,
+  type ThinkingLevel,
+} from "@earendil-works/pi-ai";
+import { antigravityExecutable, usesExternalWebSearch } from "#src/agent/backends/antigravity-auth.ts";
 import { claudeExecutable, servedByClaude, SWEEP_COMPACT_WINDOW } from "#src/agent/backends/claude.ts";
 import { CLAUDE_SESSIONS_DIR, type ClaudeFork } from "#src/agent/backends/claude-transcript.ts";
-import {
-  type BackendOptions,
-  backends,
-  compactionMode,
-  usesExternalWebSearch,
-} from "#src/agent/backends/models.ts";
+import { type BackendOptions, backends, compactionMode } from "#src/agent/backends/models.ts";
 import { type AuditorConfig, auditRejection } from "#src/audit/auditor.ts";
 import { judgePair, type PairRequest } from "#src/audit/judge.ts";
 import { practised, type Practised } from "#src/builder/session.ts";
 import { resolveSolverTools, writeProgramsControl } from "#src/builder/store.ts";
-import { comparisonToolsPinner, STARTED } from "#src/campaign/comparison.ts";
-import { DIGEST, namesOf } from "#src/campaign/names.ts";
-import { type Opening, openingOf } from "#src/campaign/opening.ts";
-import { draftOf } from "#src/examiner/draft.ts";
+import { comparisonToolsPinner } from "#src/campaign/comparison.ts";
+import { DIGEST, namesOf } from "#src/campaign/admission.ts";
+import {
+  draftOf,
+  LIMITS,
+  type Opening,
+  openingOf,
+  type Recorded,
+  recordedSetting,
+} from "#src/campaign/opening.ts";
 import { PROGRAMS_OF } from "#src/harness/files.ts";
-import { openHarness } from "#src/harness/open.ts";
-import { treeContent } from "#src/meta/digest.ts";
+import { openHarness } from "#src/harness/programs.ts";
 import { writeStarter } from "#src/harness/starter.ts";
 import { departure } from "#src/kernel/acceptance.ts";
-import { recordCondition, settingId } from "#src/kernel/condition.ts";
-import type { Condition, Limits, Setting } from "#src/kernel/condition.ts";
 import { type Contract, contractHash } from "#src/kernel/contract.ts";
-import { append, eventsOf, LOG_FILE, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import {
+  append,
+  CALL_KINDS,
+  eventsOf,
+  LOG_FILE,
+  type LogEvent,
+  read,
+  readCompact,
+  TRACE_KINDS,
+} from "#src/kernel/log.ts";
 import { freezePrices, priceKey } from "#src/kernel/meter.ts";
 import { latestBuilt, promoted } from "#src/kernel/reports.ts";
-import { SIZE } from "#src/kernel/size.ts";
-import type { solverLast } from "#src/kernel/solves.ts";
+import { SIZE } from "#src/kernel/compare.ts";
 import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import { traceOf } from "#src/kernel/trace.ts";
 import type { Verifier } from "#src/kernel/verify.ts";
@@ -44,19 +63,18 @@ import {
   rmSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
-import { gitMaybe, worktrees } from "#src/meta/git.ts";
+import { worktrees } from "#src/meta/git.ts";
+import { hold, release } from "#src/meta/subprocess.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { keyIfDefined, textOf } from "#src/meta/json-shape.ts";
 import { homedir } from "#src/meta/os.ts";
-import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
-import { hashJsonValue, sameJsonValue } from "#src/meta/stable-json.ts";
-import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "#src/sandbox/base.ts";
-import { SEED_FILE } from "../runs/registry.ts";
+import { basename, dirname, isSafePathSegment, join, resolve } from "#src/meta/path.ts";
+import { hashJsonValue, sameJsonValue } from "#src/meta/digest.ts";
+import { campaignLog, CODE_TREES, codeOf, FOLLOWED, REPO, SEED_FILE, treeFault } from "../runs/registry.ts";
 import { stageExam, sweepResources, taskCheckers } from "./exam.ts";
 
+const THINKING_LEVELS: readonly ThinkingLevel[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 type NamedSolver = { readonly model: string; readonly effort: ThinkingLevel; readonly window?: number };
 type CampaignArgs = {
   readonly name: string;
@@ -74,24 +92,13 @@ type Solver = {
 };
 
 export const PROMOTED = "promoted";
-export const LIMITS = {
-  wallSeconds: 1800,
-  modelTurns: 50,
-  turns: 24,
-  shellDefaultSeconds: 300,
-  shellMaxSeconds: 900,
-  concurrency: 4,
-} as const satisfies Limits;
-export const REPO = resolve(import.meta.dir, "..", "..");
-export const FOLLOWED = "ana-followed";
+export { campaignLog, CODE_TREES, codeOf, FOLLOWED, LIMITS, type Recorded, recordedSetting, REPO, treeFault };
 export const PACK_OPTIONS = { name: { type: "string" } } as const;
 export const FORK_OPTIONS = {
   "fork-from": { type: "string" },
   "at-turn": { type: "string" },
   nudge: { type: "string" },
 } as const;
-const RUNTIME = ["@anthropic-ai/claude-agent-sdk", "@earendil-works/pi-ai", "@earendil-works/pi-durable"];
-export const CODE_TREES = ["src", "vendor", "tools/campaign", "tools/eval"] as const;
 
 export const sweepOptions = (
   home = homedir(),
@@ -147,13 +154,15 @@ export function seatFork(
   if (fork === null) {
     if (!isSafePathSegment(from)) throw new Error(`--fork-from ${from}: name a session or a .jsonl path`);
     for (const dir of dirs) {
-      const events = read(join(dir, LOG_FILE));
-      const started = events.find(({ kind, data }) => kind === `${seat}.started` && data.session === from);
-      const root = isString(started?.data.conversation) ? started.data.conversation : from;
+      const events = readCompact(join(dir, LOG_FILE), CALL_KINDS);
+      const started = eventsOf(events, `${seat}.started`).find(
+        ({ event }) => event.data.session === from,
+      )?.event;
+      const root = textOf(started?.data.conversation, from);
       const transcript = join(dir, CLAUDE_SESSIONS_DIR, `${root}.jsonl`);
       if (!existsSync(transcript)) continue;
       const turn = root === from ? atTurn : traceOf(events, seat, from).turns[atTurn - 1]?.turn;
-      if (turn === null || turn === undefined)
+      if (turn == null)
         throw new Error(`--at-turn ${String(atTurn)}: session ${from} recorded fewer ${seat} turns`);
       fork = { transcript, atTurn: turn };
       break;
@@ -175,27 +184,11 @@ export const worktreesOf = (repo: string): string[] => {
     .filter((tree) => tree !== own && existsSync(tree));
 };
 
-export function treeFault(tree: string): string | null {
-  const own = gitMaybe(tree, "rev-parse", "--path-format=absolute", "--git-dir");
-  if (own === null) return null;
-  const moved =
-    own === gitMaybe(tree, "rev-parse", "--path-format=absolute", "--git-common-dir")
-      ? "is its repository's main worktree"
-      : existsSync(join(own, FOLLOWED))
-        ? `is kept at the top of the open stack (${FOLLOWED})`
-        : null;
-  return moved === null
-    ? null
-    : `${tree} ${moved}, which is checked out again under a running seat; start a run or a simulation from a worktree of its own (\`git worktree add --detach <path> <commit>\`, as \`runs fresh\` makes one)`;
-}
-
 export function seatBackends(options: BackendOptions): ReturnType<typeof backends> {
   const fault = treeFault(REPO);
   if (fault !== null) throw new Error(fault);
   return backends(options);
 }
-
-export const campaignLog = (name: string): string => join(REPO, ".ana", "d2", name, LOG_FILE);
 
 export function harnessNamed(flags: {
   readonly name?: string | undefined;
@@ -207,50 +200,16 @@ export function harnessNamed(flags: {
 
 export function packNamed(flags: { readonly name?: string | undefined }, also = ""): CampaignArgs {
   if (flags.name === undefined) throw new Error(`name --name${also}`);
-  if (draftOf(read(campaignLog(flags.name), TRACE_KINDS)) === null)
+  if (draftOf(readCompact(campaignLog(flags.name), TRACE_KINDS)) === null)
     throw new Error(
       `campaign ${flags.name} holds no exam of its own, which only a campaign that opened from a prompt drafts (tools/campaign/harness-builder.ts --prompt)`,
     );
   return { name: flags.name };
 }
 
-export function codeOf(tree: string): { runtime: { bun: string }; host: string } {
-  const pins = parseJsonAs<{ dependencies: Record<string, string> }>(
-    readFileSync(join(tree, "package.json"), "utf8"),
-  ).dependencies;
-  const lock = join(tree, "bun.lock");
-  const resolved = existsSync(lock) ? asRecord(Bun.JSONC.parse(readFileSync(lock, "utf8"))) : null;
-  const packages = asRecord(resolved?.packages) ?? {};
-  const named = (entry: JsonValue | undefined) =>
-    ["dependencies", "optionalDependencies", "peerDependencies"].flatMap((field) =>
-      Object.keys(asRecord(asRecord(entry)?.[field]) ?? {}),
-    );
-  const production = new Map<string, JsonValue | undefined>();
-  const visit = (parent: readonly string[], names: readonly string[]): void => {
-    for (const name of names) {
-      const place = [...parent.map((_, cut) => [...parent.slice(0, parent.length - cut), name]), [name]].find(
-        (each) => packages[each.join("/")] !== undefined,
-      );
-      const key = place?.join("/") ?? "";
-      if (place === undefined || production.has(key)) continue;
-      const entry = packages[key];
-      production.set(key, entry);
-      visit(place, named(Array.isArray(entry) ? entry[2] : undefined));
-    }
-  };
-  visit([], named(asRecord(resolved?.workspaces)?.[""]));
-  const trees = CODE_TREES.map((part) =>
-    existsSync(join(tree, part)) ? treeContent(join(tree, part)) : null,
-  );
-  return {
-    runtime: { ...Object.fromEntries(RUNTIME.map((n) => [n, pins[n] ?? "unpinned"])), bun: Bun.version },
-    host: hashJsonValue([...trees, resolved === null ? null : Object.fromEntries(production)]),
-  };
-}
-
 let here: ReturnType<typeof codeOf> | undefined;
 
-export function recordedUnder(given: {
+function recordedUnder(given: {
   readonly contract: Contract;
   readonly verifierTools: string;
   readonly limits: Limits;
@@ -312,7 +271,7 @@ function makeSolveOnce(given: {
   readonly conditionOf: ReturnType<typeof recordedUnder>["conditionOf"];
 }) {
   let solves = 0;
-  const pinTools = comparisonToolsPinner(() => read(given.written, TRACE_KINDS));
+  const pinTools = comparisonToolsPinner(() => readCompact(given.written, TRACE_KINDS));
   return async (
     task: TaskPackage,
     harness: Kept,
@@ -417,7 +376,7 @@ export async function openCampaign(args: CampaignArgs) {
     conditionOf,
     setting,
     reviewers: (reader: AuditorConfig) => {
-      const prompt = openingOf(read(written, TRACE_KINDS))?.prompt ?? undefined;
+      const prompt = openingOf(readCompact(written, TRACE_KINDS))?.prompt ?? undefined;
       const sandbox = (c: string) => ({ repoRoot: REPO, otherTrees: trees, engines: { checks: c, tools } });
       return {
         practiceReviewer: {
@@ -482,7 +441,7 @@ export async function resolveCheckpoint(
       writeProgramsControl(s, source.dir, source.digest),
     );
   }
-  const events = read(campaign.log, TRACE_KINDS);
+  const events = readCompact(campaign.log, TRACE_KINDS);
   const built = asked === "latest" ? latestBuilt(events) : asked === PROMOTED ? promoted(events) : null;
   if (asked === "starter" || ((asked === "latest" || asked === PROMOTED) && built === null))
     return await starter(campaign);
@@ -553,14 +512,6 @@ export function projectOf(log: string, named: string | undefined, was: Opening |
       `--project ${project}: this campaign belongs to project ${recorded}, and keeps it; another project takes a campaign of its own`,
     );
   return project;
-}
-
-export interface Recorded {
-  readonly solver: { readonly model: string; readonly effort: string; readonly window?: number } | null;
-  readonly minutes: number;
-  readonly modelTurns: number | null;
-  readonly target: number;
-  readonly solves: number;
 }
 
 type SettingFlags = Readonly<Partial<Record<keyof typeof SETTING_OPTIONS | "target", string | undefined>>>;
@@ -673,35 +624,6 @@ export function settingNamed(values: SettingFlags): AskedSetting["named"] {
   };
 }
 
-export function recordedSetting(events: readonly LogEvent[]): Recorded | null {
-  const { solver, minutes, turns, modelTurns, target, solves } =
-    eventsOf(events, SETTING_KIND).at(-1)?.event.data ?? {};
-  const by = asRecord(solver);
-  if (isNumber(turns) && turns !== LIMITS.turns)
-    throw new Error(
-      `the campaign's setting was recorded with ${String(turns)} prompts a solve, and this source gives every solve ${String(LIMITS.turns)}: no tally on record speaks for it. Run it from the commit it was recorded at`,
-    );
-  if (!isNumber(minutes) || !isNumber(target) || (modelTurns !== null && !isNumber(modelTurns))) return null;
-  const hasSolver =
-    isString(by?.model) && isString(by.effort) && (by.window === undefined || isNumber(by.window));
-  if (solver !== null && !hasSolver) return null;
-  const lastSolves = eventsOf(events, STARTED).at(-1)?.event.data.solves;
-  return {
-    solver:
-      isString(by?.model) && isString(by.effort)
-        ? {
-            model: by.model,
-            effort: by.effort,
-            ...keyIfDefined("window", isNumber(by.window) ? by.window : undefined),
-          }
-        : null,
-    minutes,
-    modelTurns,
-    target,
-    solves: isNumber(solves) ? solves : isNumber(lastSolves) ? lastSolves : SIZE.solves,
-  };
-}
-
 export function settingAsked(values: SettingFlags, recorded: Recorded | null): AskedSetting {
   const flags: SettingFlags =
     recorded === null
@@ -784,4 +706,26 @@ export function firstRecord(
     ...(ran.limits.modelTurns === undefined ? [] : [`--solve-model-turns ${String(ran.limits.modelTurns)}`]),
   ].join(" ");
   return `the campaign's log records no setting yet, and this command names another than its last test-side solves ran under, which was ${was}. Name that setting, which is then recorded as the campaign's; another setting is another campaign (tools/campaign/campaign.ts)`;
+}
+
+export async function runLockedCampaign<T>(
+  log: string,
+  name: string,
+  dryRun: boolean,
+  run: (lockNow: () => void) => Promise<T>,
+): Promise<T> {
+  const lock = join(dirname(log), "campaign.lock");
+  let locked = false;
+  const acquire = (): void => {
+    if (dryRun || locked) return;
+    mkdirSync(dirname(lock), { recursive: true });
+    if (!hold(lock)) throw new Error(`campaign ${name} is already held by another live campaign process`);
+    locked = true;
+  };
+  if (existsSync(dirname(log))) acquire();
+  try {
+    return await run(acquire);
+  } finally {
+    if (locked) release(lock);
+  }
 }

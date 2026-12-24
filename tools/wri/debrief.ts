@@ -1,18 +1,33 @@
 import type { Api, AssistantMessage, Model, ThinkingLevel } from "@earendil-works/pi-ai";
-import { codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
+import { codexAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
 import { backends, CODEX } from "#src/agent/backends/models.ts";
 import { runAgent, textsOf } from "#src/agent/session.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { type Call, type TraceRole, tracesIn, type Turn } from "#src/kernel/trace.ts";
-import { boundText } from "#src/meta/bounded-text.ts";
+import { boundText } from "#src/meta/text.ts";
 import { sha256 } from "#src/meta/digest.ts";
-import { mkdirSync, readFileSync, replaceFile, withFileLock } from "#src/meta/filesystem.ts";
+import {
+  assertContainedNoSymlink,
+  isContainedRegularFile,
+  mkdirSync,
+  readFileSync,
+  replaceFile,
+  withFileLock,
+} from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isObject, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import {
+  asArray,
+  asRecord,
+  asString,
+  isObject,
+  isString,
+  type JsonObject,
+  numberOf,
+  textOf,
+} from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { assertContainedNoSymlink, isContainedRegularFile } from "#src/meta/path-containment.ts";
-import { pooled } from "#src/meta/pool.ts";
+import { pooled } from "#src/meta/subprocess.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { modelNamed, sweepOptions } from "#tools/campaign/campaign.ts";
 import { modelOf } from "#tools/runs/fresh.ts";
@@ -101,13 +116,10 @@ function samplePairs(pairs: readonly LogEvent[]): readonly LogEvent[] {
   const latest = pairs.toReversed();
   const priority = [
     latest.find(
-      ({ data }) =>
-        (Array.isArray(data.disagreed) && data.disagreed.length > 0) ||
-        data.swap === "skipped" ||
-        data.judge === 0,
+      ({ data }) => asArray(data.disagreed).length > 0 || data.swap === "skipped" || data.judge === 0,
     ),
-    latest.find(({ data }) => isNumber(data.judge) && data.judge >= 1),
-    latest.find(({ data }) => isNumber(data.judge) && data.judge <= -1),
+    latest.find(({ data }) => numberOf(data.judge) >= 1),
+    latest.find(({ data }) => numberOf(data.judge) <= -1),
   ];
   const selected = new Set(priority.filter((pair) => pair !== undefined));
   for (const pair of latest) {
@@ -121,7 +133,7 @@ const milestonesOf =
   (always: readonly string[], own: readonly string[], ids: ReadonlySet<string>) =>
   ({ kind, data }: LogEvent) =>
     (always.includes(kind) && (kind !== "comparison.reported" || isString(data.session))) ||
-    (own.includes(kind) && ids.has(asString(data.session) ?? ""));
+    (own.includes(kind) && ids.has(textOf(data.session)));
 
 function discoverSeatTarget(
   events: readonly LogEvent[],
@@ -132,16 +144,16 @@ function discoverSeatTarget(
   const last = starts.at(-1)?.event.data;
   const sid = asString(last?.session);
   if (sid === null) return null;
-  const conv = asString(last?.conversation) ?? sid;
+  const conv = textOf(last?.conversation, sid);
   const grouped =
     role === "examiner"
       ? starts.flatMap(({ event: { data } }) => {
           const s = asString(data.session);
-          return s !== null && (asString(data.conversation) ?? s) === conv ? [s] : [];
+          return s !== null && textOf(data.conversation, s) === conv ? [s] : [];
         })
       : [sid];
   const ids = new Set(grouped);
-  const post = role === "examiner-draft" && events.some(({ kind }) => kind === "exam.started");
+  const post = role === "examiner-draft" && eventsOf(events, "exam.started").length > 0;
   const latestHarness =
     role === "builder"
       ? asString(
@@ -316,12 +328,7 @@ function activeWindowOf(
   for (const [index, event] of events.entries()) {
     if (event.kind === compactKind) {
       const sid = asString(target.traceRole === "referee" ? event.data.reader : event.data.session);
-      if (
-        (event.data.error === null || event.data.error === undefined) &&
-        sid !== null &&
-        target.ids.has(sid)
-      )
-        compactById.set(sid, index);
+      if (event.data.error == null && sid !== null && target.ids.has(sid)) compactById.set(sid, index);
     }
     if (target.matchMilestone(event))
       milestones.push(`[Event ${String(index)} ${event.kind}] ${projectMilestone(target.role, event)}`);

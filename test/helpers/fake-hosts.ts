@@ -8,14 +8,14 @@ import {
 } from "../../src/meta/filesystem.ts";
 import { parseJsonAs } from "../../src/meta/json-runtime.ts";
 import { tmpdir } from "../../src/meta/os.ts";
-import { join } from "../../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, processAnswers, runtimeProcess } from "../../src/meta/process.ts";
+import { join } from "../../src/meta/path.ts";
 import { decodeOutput, runSync } from "../../src/meta/subprocess.ts";
 
 const COMMIT = "a".repeat(40);
 const REPO = join(import.meta.dir, "../..");
 
-const RECORD = `import { appendFileSync, existsSync, readFileSync } from "node:fs";
+const RECORD = `import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const fake = (name) => existsSync(process.env.FAKE_NOW + "/" + name) ? readFileSync(process.env.FAKE_NOW + "/" + name, "utf8") : process.env[name];
 appendFileSync(process.env.FAKE_CALLS, JSON.stringify({tool: process.argv[1].split("/").at(-1), args}) + "\\n");`;
@@ -45,7 +45,6 @@ else if (script.includes("holds")) console.log((peer.holds ?? [process.env.FAKE_
 else if (script.includes("status") && script.includes("ANA_HOP")) console.log(peer.status ?? "no local runs");
 else console.log(process.env.FAKE_PREPARED);`,
   "rsync": `${RECORD}
-import { mkdirSync, writeFileSync } from "node:fs";
 const source = args.at(-2);
 const remote = source.includes(":");
 const quoted = remote ? source.split(":").slice(1).join(":").slice(0,-1) : "";
@@ -57,7 +56,6 @@ if (args.includes("-n")) { const real = Bun.spawnSync(["/usr/bin/rsync", "-a", "
 if (process.env.FAKE_TRANSFER_FAIL === "1" || (process.env.FAKE_TRANSFER_FAIL_FROM !== undefined && from.includes(process.env.FAKE_TRANSFER_FAIL_FROM))) { mkdirSync(into, {recursive: true}); writeFileSync(into + "log.jsonl", "partial"); process.exit(23); }
 mkdirSync(into, {recursive: true}); const copied = Bun.spawnSync(["/usr/bin/rsync", "-a", ...args.filter((arg) => arg.startsWith("--include=") || arg.startsWith("--exclude=")), from + "/", into], {env: {...process.env, PATH: "/usr/bin:/bin"}}); process.stderr.write(copied.stderr); process.exit(copied.exitCode);`,
   "git": `${RECORD}
-import { mkdirSync, rmSync } from "node:fs";
 if (args.includes("fetch")) {
   const moving = fake("FAKE_FETCH_STARTS");
   if (moving !== undefined) rmSync(process.env.FAKE_NOW + "/FAKE_FETCH_STARTS");
@@ -76,7 +74,6 @@ else if (args.includes("worktree") && args.includes("remove")) rmSync(args.at(-1
   "ps": `${RECORD}\nif (process.env.FAKE_PS_FAIL === "1") process.exit(1); console.log(JSON.parse(process.env.FAKE_PS_TABLE ?? "{}")[args.join(" ")] ?? fake("FAKE_PS") ?? "");`,
   "lsof": `${RECORD}\nconsole.log(process.env.FAKE_CWDS ?? "");`,
   "host-bun": `${RECORD}
-import { mkdirSync } from "node:fs";
 if (args.includes("install")) {
   if (process.env.FAKE_INSTALL_DELAY) await Bun.sleep(Number(process.env.FAKE_INSTALL_DELAY));
   mkdirSync("node_modules", {recursive: true});

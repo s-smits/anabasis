@@ -1,8 +1,8 @@
+import { settingId } from "../src/kernel/solves.ts";
 import { describe, expect, it } from "bun:test";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { climbText } from "../tools/wri/climb.ts";
 import { judgeDecisions } from "../tools/wri/promotion.ts";
 import { overview } from "../tools/wri/read.ts";
@@ -29,7 +29,7 @@ const freeze = event("build.checkpoint", { session: "b-1", harness: fresh });
 
 function practice(solve: string, harness: string, task = "released", seconds = 7200) {
   const under = conditionOf(task, harness, { wallSeconds: seconds });
-  const condition = conditionId(under);
+  const condition = hashJsonValue(under);
   return [
     event("condition.recorded", { id: condition, condition: requireJsonValue(under) }),
     event("solve.started", { solve, condition }),

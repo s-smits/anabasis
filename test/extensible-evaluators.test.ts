@@ -1,13 +1,13 @@
+import { proposalsOf, recordCondition, settingId } from "../src/kernel/solves.ts";
 import { afterEach, expect, it } from "bun:test";
 import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 import type { AuditorConfig } from "../src/audit/auditor.ts";
+import { admittedExtensions } from "../src/examiner/draft.ts";
 import { checkpoint, type CheckpointRequest } from "../src/campaign/round.ts";
 import { examine } from "../src/examiner/session.ts";
 import { writing } from "../src/examiner/write.ts";
 import { liveChecker } from "../src/kernel/acceptance.ts";
 import { DEFAULT_LEVEL } from "../src/kernel/compare.ts";
-import { recordCondition, settingId } from "../src/kernel/condition.ts";
-import { proposalsOf } from "../src/kernel/history.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { EVALUATOR_FILE } from "../src/meta/bundle-layout.ts";
@@ -23,16 +23,10 @@ import {
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { basename, dirname, join } from "../src/meta/path.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { requireJsonValue } from "../src/meta/digest.ts";
 import { publicView } from "../src/solver/prompt.ts";
 import { openCampaign, settingAsked } from "../tools/campaign/campaign.ts";
-import {
-  checkerExtensionFault,
-  contractOf,
-  readPack,
-  stageExam,
-  taskCheckers,
-} from "../tools/campaign/exam.ts";
+import { contractOf, readPack, stageExam, taskCheckers } from "../tools/campaign/exam.ts";
 import { runExamine } from "../tools/eval/examine.ts";
 import { grade } from "../tools/wri/drafted.ts";
 import { checkRows, programOnDisk } from "../tools/wri/rejections.ts";
@@ -387,43 +381,43 @@ it("applies canonical family release and decoded text/base64 input identity rega
   expect(taskSets(read(log)).held).toHaveLength(0);
 });
 
-it("unifies admission authority across checkerExtensionFault and reopen, rejecting tampered bytes, altered controls, and tasks preceding admission", async () => {
+it("unifies admission authority across admittedExtensions and reopen, rejecting tampered bytes, altered controls, and tasks preceding admission", async () => {
   const { log, route, ask, reopen } = fixture();
   await ask({ checker: extension, add: [proposed(15)] });
   const task = present(proposalsOf(read(log))[0]?.task);
   const history = read(log);
   const frozenAt = history.findLastIndex((e) => e.kind === "contract.frozen");
   const frozen = route.checker;
-  expect(checkerExtensionFault(history, frozen, frozenAt)).toBeNull();
+  expect(admittedExtensions(history, frozen, frozenAt).fault).toBeNull();
   expect(
-    checkerExtensionFault(
+    admittedExtensions(
       history.filter((e) => e.kind !== "referee.draft"),
       frozen,
       frozenAt,
-    ),
+    ).fault,
   ).toContain("Unapproved");
   expect(
-    checkerExtensionFault(
+    admittedExtensions(
       history.filter((e) => e.kind !== "checker.admitted"),
       frozen,
       frozenAt,
-    ),
+    ).fault,
   ).toContain("unadmitted task checker");
   const alteredDigest = history.map((e) =>
     e.kind === "referee.draft" ? { ...e, data: { ...e.data, draftDigest: "0".repeat(64) } } : e,
   );
-  expect(checkerExtensionFault(alteredDigest, frozen, frozenAt)).toContain("Unapproved");
+  expect(admittedExtensions(alteredDigest, frozen, frozenAt).fault).toContain("Unapproved");
   expect(() => reopen(alteredDigest)).toThrow("Unapproved");
   const validAudit = present(history.find((e) => e.kind === "referee.draft"));
   const rescuedLate = [...alteredDigest, validAudit];
-  expect(checkerExtensionFault(rescuedLate, frozen, frozenAt)).toContain("Unapproved");
+  expect(admittedExtensions(rescuedLate, frozen, frozenAt).fault).toContain("Unapproved");
   expect(() => reopen(rescuedLate)).toThrow("Unapproved");
   const admitIdx = history.findIndex((e) => e.kind === "checker.admitted");
   const propIdx = history.findIndex((e) => e.kind === "task.proposed");
   const reordered = [...history];
   const [propEv] = reordered.splice(propIdx, 1);
   reordered.splice(admitIdx, 0, present(propEv));
-  expect(checkerExtensionFault(reordered, frozen, frozenAt)).toContain("unadmitted task checker");
+  expect(admittedExtensions(reordered, frozen, frozenAt).fault).toContain("unadmitted task checker");
   expect(() => reopen(reordered)).toThrow("unadmitted task checker");
   expect(() =>
     reopen(

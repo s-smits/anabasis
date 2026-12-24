@@ -4,21 +4,19 @@ import type { AuditorConfig } from "#src/audit/auditor.ts";
 import {
   type DraftAuditCase,
   type DraftAuditFinding,
-  draftContentDigest,
   draftInstrumentDigest,
   formatDraftFinding,
   persistedDraftDefects,
   reviewDraft,
 } from "#src/audit/draft-audit.ts";
-import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
+import { type AgentConfig, draftOf, openingOf } from "#src/campaign/opening.ts";
 import { DEFECTS_AFTER_FREEZE, INSTRUMENT_MISMATCH, unaudited } from "#src/campaign/scheduler.ts";
-import { type Draft, draftOf, type DraftReading } from "#src/examiner/draft.ts";
+import { type Draft, draftContentDigest, type DraftReading } from "#src/examiner/draft.ts";
 import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
-import { read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
-import { isString } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { isString, keyIfDefined } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import {
@@ -87,7 +85,7 @@ function draftAuditGate(given: DraftReview & { readonly session: string }) {
     const clear = { faults: [], notes };
     if (given.auditor === null || given.reader === null) return clear;
     const { audits, sessionAudits, latest, earlier, priorTargets, draftDigest } = persistedDraftDefects(
-      read(given.log, TRACE_KINDS),
+      readCompact(given.log, TRACE_KINDS),
       given.session,
       tasks,
     );
@@ -153,7 +151,7 @@ function draftAuditGate(given: DraftReview & { readonly session: string }) {
 
 function finishDraft(log: string, id: string, last: DraftSeen | undefined, requireAudit: boolean): void {
   const after = read(log);
-  if (last === undefined || !after.some(({ kind, data }) => kind === "exam.drafted" && data.session === id))
+  if (last === undefined || !eventsOf(after, "exam.drafted").some(({ event }) => event.data.session === id))
     return;
   const currentInstrument = seenInstrument(last);
   const error = unaudited(after, currentInstrument, requireAudit);
@@ -179,7 +177,7 @@ async function recoverStandingDraft(
 ): Promise<Examined | null> {
   const { log, events, jobs, auditor, reader } = given;
   const standing = draftOf(events);
-  const priorSession = events.findLast(({ kind }) => kind === "exam.drafted")?.data.session;
+  const priorSession = eventsOf(events, "exam.drafted").at(-1)?.event.data.session;
   if (standing === null || !isString(priorSession)) return null;
   const preliminary = unaudited(events);
   if (preliminary !== null && !isRetryableAuditError(preliminary)) return null;
@@ -189,7 +187,7 @@ async function recoverStandingDraft(
   const needed = unaudited(events, currentInstrument);
   if (!isRetryableAuditError(needed) && needed !== INSTRUMENT_MISMATCH) return null;
   const { faults: auditFaults } = await draftAuditGate({ ...given, session: priorSession })(seen);
-  const afterError = unaudited(read(log), currentInstrument);
+  const afterError = unaudited(readCompact(log, TRACE_KINDS), currentInstrument);
   if (isRetryableAuditError(afterError)) throw auditFailure(afterError);
   const emit = (ended: Examined["ended"]): Examined => {
     const out: Examined = { ended, puts: 0, held: [], refused: [] };
@@ -307,7 +305,7 @@ export async function draftCommand(
     id,
     examiner: { model: examiner, effort: values["examiner-effort"] },
     reviewer: { model: values.reviewer, effort: values["reviewer-effort"] },
-    setting: settingAsked(values, recordedSetting(read(campaignLog(name)))),
+    setting: settingAsked(values, recordedSetting(readCompact(campaignLog(name), TRACE_KINDS))),
     tries: Number(values.tries),
     minutes: Number(values.minutes),
     turns: Number(values.turns),

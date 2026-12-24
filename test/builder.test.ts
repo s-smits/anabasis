@@ -1,3 +1,4 @@
+import { type Condition, recordCondition, settingId } from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import {
   createModels,
@@ -8,26 +9,32 @@ import {
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { CLAUDE_COMPACTED } from "../src/agent/backends/claude.ts";
-import { crashedRun } from "../src/campaign/state.ts";
+import { crashedRun } from "../src/campaign/admission.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
-import { build, building, layPractice, openingFor, session, writeOpening } from "../src/builder/session.ts";
-import type { BuildRequest, PracticeTask } from "../src/builder/session.ts";
 import {
-  comparisonProgramUsage,
+  build,
+  building,
+  type BuildRequest,
+  layPractice,
+  openingFor,
+  type PracticeTask,
+  session,
+  writeOpening,
+} from "../src/builder/session.ts";
+import {
+  comparisonProgramUsageMap,
   exactPracticeSummary,
   HOME_TOOL_TREE,
   lastPractice,
-  practiceRecords,
   snapshot,
 } from "../src/builder/store.ts";
 import { type Bench, listedPractice, PRACTICE_WAIT_SECONDS, practiceLeft } from "../src/builder/tools.ts";
 import { formatKeys, readHarnessFiles } from "../src/harness/files.ts";
-import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, read } from "../src/kernel/log.ts";
 import { DELIVERABLES, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import { traceOf } from "../src/kernel/trace.ts";
-import { latestBuilt } from "../src/kernel/reports.ts";
+import { latestBuilt, practiceRecords } from "../src/kernel/reports.ts";
 import type { Ending } from "../src/kernel/solve.ts";
 import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import {
@@ -43,22 +50,20 @@ import {
   renameSync,
   rmSync,
   statSync,
+  storedZip,
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { isFunction, isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { isFunction, isNumber, isString, type JsonObject, keysIf } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { keysIf } from "../src/meta/optional-key.ts";
-import { dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
-import { storedZip } from "../src/meta/zip.ts";
+import { dirname, join } from "../src/meta/path.ts";
 import { withFirstTurnCompaction } from "./helpers/examiner-seat.ts";
 import type { AuditFinding } from "../src/audit/auditor.ts";
 import { publicResource, text, tool } from "../src/tools/answer.ts";
-import { openHarness } from "../src/harness/open.ts";
+import { openHarness } from "../src/harness/programs.ts";
 import { writeStarter } from "../src/harness/starter.ts";
-import { osIsolationSupport } from "../src/sandbox/base.ts";
-import { CLOSED } from "./helpers/wall.ts";
+import { CLOSED, osIsolationSupport } from "./helpers/wall.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT } from "../src/sandbox/policy.ts";
 import { resolveCheckpoint } from "../tools/campaign/campaign.ts";
 import { endCut } from "../tools/campaign/harness-builder.ts";
@@ -894,14 +899,18 @@ describe.concurrent("a Builder session", () => {
       s,
       s.walled,
     );
-    const finishes = s.of(BUILD_CALL).filter(({ tool: name }) => name === "finish");
+    const finishes = s
+      .of(BUILD_CALL)
+      .filter(({ tool: name }) => name === "finish")
+      .map((entry) => entry.text);
     expect(finishes).toHaveLength(3);
-    expect(finishes[0]?.text).toContain("is unmeasured.");
-    expect(finishes[1]?.text).toContain("is unmeasured.");
-    expect(finishes[2]?.text).toContain("Finished.");
-    const traced = s.of(BUILD_CALL).find(({ tool: name }) => name === READ_TRACE);
-    expect(traced?.isError).toBe(false);
-    expect(traced?.text).toContain("ending: rejection set aside");
+    const [f0, f1, f2] = finishes;
+    expect(f0).toContain("is unmeasured.");
+    expect(f1).toContain("is unmeasured.");
+    expect(f2).toContain("Finished.");
+    const traced = s.of(BUILD_CALL).filter(({ tool: name }) => name === READ_TRACE);
+    expect(traced.map((entry) => entry.isError)).toEqual([false]);
+    expect(traced.map((entry) => entry.text)[0]).toContain("ending: rejection set aside");
     expect(built.ended).toBe("finished");
   });
 
@@ -927,11 +936,15 @@ describe.concurrent("a Builder session", () => {
       s,
       s.walled,
     );
-    const finishes = s.of(BUILD_CALL).filter(({ tool: name }) => name === "finish");
+    const finishes = s
+      .of(BUILD_CALL)
+      .filter(({ tool: name }) => name === "finish")
+      .map((entry) => entry.text);
     expect(finishes).toHaveLength(3);
-    expect(finishes[0]?.text).toContain("is unmeasured.");
-    expect(finishes[1]?.text).toContain("is unmeasured.");
-    expect(finishes[2]?.text).toContain("Finished.");
+    const [f0, f1, f2] = finishes;
+    expect(f0).toContain("is unmeasured.");
+    expect(f1).toContain("is unmeasured.");
+    expect(f2).toContain("Finished.");
     expect(built.ended).toBe("finished");
   });
 
@@ -961,19 +974,17 @@ describe.concurrent("a Builder session", () => {
         return finding;
       };
       const built = await session(ruling === "absent" ? s.request : { ...s.request, auditor }, s, s.walled);
-      const calls = s.of(BUILD_CALL);
-      expect(calls[0]?.text).toContain("t-2: rejection set aside. Solve s-3.");
-      expect(calls[1]?.text).toContain("ending: rejection set aside");
-      expect(calls[2]?.text).not.toContain("- s-3,");
+      const [first, second, third, fourth] = s.of(BUILD_CALL).map((entry) => entry.text);
+      expect(first).toContain("t-2: rejection set aside. Solve s-3.");
+      expect(second).toContain("ending: rejection set aside");
+      expect(third).not.toContain("- s-3,");
       const defect = ruling === "check-defect";
       expect(
         practiceRecords(s.events()).records.get("v2")?.get(s.digest) ?? { solves: [], passed: 0 },
       ).toEqual(defect ? { solves: [], passed: 0 } : { solves: ["s-4"], passed: 1 });
       expect(s.sent.join("\n")).not.toContain(CHECK);
       expect(s.sent.join("\n")).not.toContain(REASON);
-      expect(JSON.stringify(calls[3]?.text ?? null).includes("t-2 is no longer a practice task")).toBe(
-        defect,
-      );
+      expect(JSON.stringify([fourth]).includes("t-2 is no longer a practice task")).toBe(defect);
       expect(s.of(BUILD_FINISHED)[0]).toMatchObject({ practiceSolves: defect ? 1 : 2, changed: false });
       expect(s.of("task.state").filter(({ state }) => state === "disputed")).toEqual(
         defect ? [{ version: "v2", state: "disputed", session: "b-1", solve: "s-3" }] : [],
@@ -3053,48 +3064,47 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     });
     const [practisedCheck, checked, emptied] = s
       .of(BUILD_CALL)
-      .filter(({ tool: name }) => name === "check_harness");
-    expect(practisedCheck?.text).toContain("Hooks: before_submit (1/1 nudged in practice).\n");
-    expect(practisedCheck?.text).toContain(
+      .filter(({ tool: name }) => name === "check_harness")
+      .map((row) => row.text);
+    for (const needle of [
+      "Hooks: before_submit (1/1 nudged in practice).\n",
       "Practice use: run 1/1 (1 failed call, 1 multi-cmd failed call). Help-only: hello 1/1.\n",
-    );
-    expect(checked?.text).toContain(
+    ]) {
+      expect(practisedCheck).toContain(needle);
+    }
+    for (const needle of [
       "Libraries: lib/clean_mod.py, lib/deadmod.py, lib/editmod.py, lib/helper.py, lib/usedmod.py.\n",
-    );
-    expect(checked?.text).toContain("Hooks: before_submit (no practice on this version).\n");
-    expect(checked?.text).toContain("Docs: unused-guide.md, used-guide.md.\n");
-    expect(checked?.text).toContain("Practice use: no practice on this version.\n");
-    expect(checked?.text).not.toContain("run 1/1");
-    expect(checked?.text).toContain(
+      "Hooks: before_submit (no practice on this version).\n",
+      "Docs: unused-guide.md, used-guide.md.\n",
+      "Practice use: no practice on this version.\n",
       "Startup check (clean PYTHONPATH): bin/bad-import: ModuleNotFoundError: No module named 'no_such_dep_xyz'; bin/bad-interp:",
-    );
-    expect(checked?.text).toContain(
       "bin/offline-fetch: error: No solution found when resolving --with dependencies; bin/silent-127: exit 127.",
-    );
-    expect(checked?.text).not.toContain("hooks/before_submit:");
-    expect(checked?.text).not.toContain("Names a practice task id");
-    expect(checked?.text).not.toContain("Unused Python modules");
-    expect(checked?.text).not.toContain("Unused docs");
-    expect(checked?.text).toContain(
       "Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (bin/late, lib/helper.py): exported harnesses run without this exam's schema.",
-    );
-    expect(checked?.text).toContain(
       "Practice and comparisons refuse unvendored package fetchers (bin/offline-fetch):",
-    );
-    expect(checked?.text).toContain(
       "Practice and comparisons refuse unknown parameter keys in agent/tools-spec.json (run.mode: choices): use type, description, optional, or enum.",
-    );
-    expect(checked?.text).toContain(
       "Advisory (non-blocking): guide names campaign rule ids (R1) and answer keys (cohortSummary); keep BUILT_AGENTS.md portable to unseen domain tasks.",
-    );
-    expect(checked?.text).not.toContain("bin/run");
-    expect(emptied?.text).toContain("Programs: none.");
-    expect(emptied?.text).toContain(
+    ]) {
+      expect(checked).toContain(needle);
+    }
+    for (const absent of [
+      "run 1/1",
+      "hooks/before_submit:",
+      "Names a practice task id",
+      "Unused Python modules",
+      "Unused docs",
+      "bin/run",
+    ]) {
+      expect(checked).not.toContain(absent);
+    }
+    for (const needle of [
+      "Programs: none.",
       "Startup check (clean PYTHONPATH): hooks/before_submit: ModuleNotFoundError: No module named 'no_such_hook_dep_xyz'.",
-    );
-    expect(emptied?.text).not.toContain("Practice use");
-    expect(emptied?.text).not.toContain("Unused Python modules");
-    expect(emptied?.text).not.toContain("Unused docs");
+    ]) {
+      expect(emptied).toContain(needle);
+    }
+    for (const absent of ["Practice use", "Unused Python modules", "Unused docs"]) {
+      expect(emptied).not.toContain(absent);
+    }
   }, 120_000);
 
   it("keeps the shared view read-only and omits private Judge criteria", async () => {
@@ -3139,7 +3149,8 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       },
     });
     const calls = s.of(BUILD_CALL);
-    const bashOut = isString(calls[0]?.text) ? calls[0].text : "";
+    const [bashCall, writePrac, writeContract, readContract] = calls;
+    const bashOut = isString(bashCall?.text) ? bashCall.text : "";
     const [contractJson = "", taskJson = "", writeChecks = ""] = bashOut.split("---SPLIT---");
     expect(contractJson).toContain('"id": "prose"');
     expect(contractJson).toContain('"kind": "judge"');
@@ -3152,10 +3163,10 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       "r-denied",
       "local",
     ]);
-    expect(calls[1]?.isError).toBe(true);
-    expect(calls[2]?.isError).toBe(true);
-    expect(calls[3]?.text).toContain('"id": "prose"');
-    expect(calls[3]?.text).not.toContain(secretCriterion);
+    expect([writePrac?.isError, writeContract?.isError]).toEqual([true, true]);
+    const readText = readContract?.text;
+    expect(readText).toContain('"id": "prose"');
+    expect(readText).not.toContain(secretCriterion);
   }, 60_000);
 });
 
@@ -3988,9 +3999,11 @@ describe("harness file checks and practice task mentions", () => {
       ];
       const expectedLine =
         "Programs run: pyrun 1/1 (1 multi-cmd failed call). Help-only: extra-est 1/1. No direct call observed: did-est 0/1.";
-      expect(comparisonProgramUsage(compLog, "g-1", "cand-h", compStates)).toBe(expectedLine);
-      expect(comparisonProgramUsage(compLog, "g-2", "cand-h", compStates)).toBeNull();
-      expect(comparisonProgramUsage(compLog, "g-1", "no-tools-h", compStates)).toBeNull();
+      const usageOf = (log: typeof compLog, id: string, fresh: string) =>
+        comparisonProgramUsageMap(log, [{ id, fresh }], compStates).get(id) ?? null;
+      expect(usageOf(compLog, "g-1", "cand-h")).toBe(expectedLine);
+      expect(usageOf(compLog, "g-2", "cand-h")).toBeNull();
+      expect(usageOf(compLog, "g-1", "no-tools-h")).toBeNull();
       const perturbed = compLog.map((event) =>
         event.kind === "solve.started"
           ? { ...event, data: { ...event.data, task: "secret-held-999" } }
@@ -4001,7 +4014,7 @@ describe("harness file checks and practice task mentions", () => {
               }
             : event,
       );
-      expect(comparisonProgramUsage(perturbed, "g-1", "cand-h", compStates)).toBe(expectedLine);
+      expect(usageOf(perturbed, "g-1", "cand-h")).toBe(expectedLine);
     } finally {
       rmSync(compStates, { recursive: true, force: true });
     }

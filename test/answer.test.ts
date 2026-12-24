@@ -15,8 +15,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
-import { ending, text, tool } from "../src/tools/answer.ts";
-import { sendMessage } from "../src/tools/message.ts";
+import { ending, sendMessage, text, tool } from "../src/tools/answer.ts";
 import { present } from "./helpers/matchers.ts";
 
 const homes: string[] = [];

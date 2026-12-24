@@ -1,21 +1,38 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand, SKILL_REPO } from "#skills/main/cli.ts";
-import { campaignLogs, type Found, rehearsed } from "#skills/main/logs.ts";
+import { campaignLogs, type Found, rehearsed, type Span, spansOf, unionMs } from "#skills/main/logs.ts";
 import { falseSteps } from "#skills/main/stats.ts";
-import { type Span, spansOf, unionMs } from "#skills/main/time.ts";
 import { startOf } from "#src/campaign/comparison.ts";
-import { short } from "#src/campaign/move.ts";
+import { short } from "#src/campaign/admission.ts";
 import { type Paired, type StepTest, stepTestIn, wholePoints } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { ownersOf } from "#src/kernel/trace.ts";
-import { DAY_MS, HOUR_MS } from "#src/meta/clock.ts";
-import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
-import { median } from "#src/meta/tally.ts";
+import { DAY_MS, HOUR_MS, median } from "#src/meta/text.ts";
+import {
+  asNumbers,
+  asRecord,
+  asStrings,
+  isNumber,
+  isString,
+  type JsonValue,
+  numberOf,
+} from "#src/meta/json-shape.ts";
+import { errorMessage } from "#src/meta/process.ts";
 import { dollars } from "#tools/runs/summary.ts";
-import { formatTally, FROM, loadTree, lost, MEASURES, panelMain, treeMechanism, won } from "./panel.ts";
-import type { Measure, Points, Tree } from "./panel.ts";
+import {
+  formatTally,
+  FROM,
+  loadTree,
+  lost,
+  type Measure,
+  MEASURES,
+  panelMain,
+  type Points,
+  type Tree,
+  treeMechanism,
+  won,
+} from "./panel.ts";
 import { readsStarter, selfTerms } from "./record.ts";
 
 const USAGE = `usage:
@@ -105,7 +122,7 @@ export function emptyTotals() {
 }
 type Totals = ReturnType<typeof emptyTotals>;
 
-const numbers = (v: JsonValue | undefined) => (Array.isArray(v) ? v.filter(isNumber) : []);
+const numbers = asNumbers;
 const scoresOf = ({ validity, objective, bill }: Points) => ({
   scored: wholePoints(validity + objective + bill),
   unbilled: wholePoints(validity + objective),
@@ -160,7 +177,7 @@ function aaOf(
 ): Reading["aa"] {
   const terms = selfTerms(events, report);
   if (terms === null) return null;
-  const tasks = Array.isArray(report.data.versions) ? report.data.versions.filter(isString) : [];
+  const tasks = asStrings(report.data.versions);
   const scores = tree
     .pairsOf(events, tasks, terms.sides, terms.solves)
     .map((pair) => scoresOf(tree.points(pair)));
@@ -179,7 +196,7 @@ function readingsOf(tree: Tree, events: readonly LogEvent[], totals: Totals): Re
     const pairs = new Map(tree.pairsReported(events, report).map((pair) => [pair.task, pair]));
     const sets = [scoredSet(tree, frontier, pairs, totals), scoredSet(tree, retained, pairs, totals)];
     const differences = sets.flatMap((set) => set.differences);
-    const level = isNumber(recorded) ? recorded : 0;
+    const level = numberOf(recorded);
     const method = stepTestIn(startOf(events, report.session));
     const screened = report.data.screened === true;
     const unbilled = sets.every((set) => set.unbilled !== null)
@@ -413,10 +430,9 @@ export function campaignLines(tree: Tree, found: Found, totals: Totals): string[
   }
   if (rehearsed(events)) return [];
   totals.campaigns += 1;
-  const promotions = events.flatMap(({ kind, data }, index): Promotion[] =>
-    kind === "harness.promoted" && isString(data.from) && isString(data.harness)
-      ? [{ key: `${data.from}>${data.harness}`, index }]
-      : [],
+  const promotions = eventsOf(events, "harness.promoted").flatMap(
+    ({ index, event: { data } }): Promotion[] =>
+      isString(data.from) && isString(data.harness) ? [{ key: `${data.from}>${data.harness}`, index }] : [],
   );
   totals.recorded += promotions.length;
   const readings = readingsOf(tree, events, totals);

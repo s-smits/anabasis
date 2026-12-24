@@ -1,22 +1,22 @@
-import { keepCutNotes, sessionDirs, spent } from "#src/builder/session.ts";
+import { examinerSessions, lastHost } from "#src/kernel/solves.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import {
+  LIMITS,
   PAUSE,
   pauseCountOf,
   pauseKindsOf,
   pausePointReached,
   pauseWaitMs,
   pendingAfterReport,
-} from "#src/campaign/signal.ts";
-import { EXAMINER_HOMES, examinerDirs, restoreHome } from "#src/examiner/shell.ts";
-import { lastHost } from "#src/kernel/condition.ts";
-import { append, LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
-import { endedData, lastReports } from "#src/kernel/reports.ts";
-import { examinerSessions } from "#src/kernel/solves.ts";
+  recordedSetting,
+} from "#src/campaign/opening.ts";
+import { append, eventsOf, LOG_FILE, type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { endedData, lastReports, spent } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { unfinished } from "#src/kernel/trace.ts";
 import {
+  containsPath,
   cpSync,
   existsSync,
   mkdirSync,
@@ -28,13 +28,17 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, isString } from "#src/meta/json-shape.ts";
-import { keysIf } from "#src/meta/optional-key.ts";
+import { asRecord, isString, keysIf } from "#src/meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import { containsPath } from "#src/meta/path-containment.ts";
-import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
-import { compareCodeUnits } from "#src/meta/stable-json.ts";
+import {
+  capturedExecPath,
+  capturedSpawn,
+  errorMessage,
+  parseArgs,
+  runtimeProcess,
+} from "#src/meta/process.ts";
+import { compareCodeUnits } from "#src/meta/digest.ts";
+import { pushTo } from "#src/meta/text.ts";
 import {
   decodeOutput,
   processGroupExists,
@@ -42,17 +46,25 @@ import {
   runTextSyncOrThrow,
   terminateAndReapProcessGroupId,
 } from "#src/meta/subprocess.ts";
-import { claim, releaseRoot } from "#src/sandbox/sandbox-root.ts";
-import { solveDirs, type SolveDirs } from "#src/tools/command.ts";
-import { codeOf, LIMITS, recordedSetting } from "../campaign/campaign.ts";
+import {
+  claim,
+  EXAMINER_HOMES,
+  examinerDirs,
+  keepCutNotes,
+  releaseRoot,
+  restoreHome,
+  sessionDirs,
+  type SolveDirs,
+  solveDirs,
+} from "#src/sandbox/policy.ts";
 import { rawLocalForRoot } from "./host-config.ts";
-import { allowedLogins, type Env, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
+import { type Env, keepsItself, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
 import {
   activePauseSince,
   effectiveEndedOf,
   GOES_ON,
   lastLaunch,
-  launchedIn,
+  launchOf,
   launchRun,
   payerOf,
   receipts,
@@ -65,6 +77,7 @@ import {
   DRAFT,
   everyRun,
   flagOf,
+  hostOf,
   installAt,
   isCampaign,
   keeperLogPath,
@@ -75,7 +88,9 @@ import {
   openComparisons,
   processes,
   publishedAt,
+  type Run,
   runNamed,
+  type Running,
   runsAs,
   SEED_FILE,
   standing,
@@ -84,7 +99,6 @@ import {
   wholeLines,
   writers,
 } from "./registry.ts";
-import type { Run, Running } from "./registry.ts";
 import { logAcross } from "./snapshots.ts";
 
 export const WAIT_HOURS = "0.25";
@@ -101,17 +115,13 @@ export interface StartGuard {
   readonly expectedLaunchAt: string | null;
   readonly afterMove: boolean;
 }
-
-interface SeedCut {
-  readonly before?: string | undefined;
-  readonly events?: string | undefined;
-}
+type SeedCut = { readonly before?: string | undefined; readonly events?: string | undefined };
 
 export function family(table: string, pid: number): number[] {
   const started = new Map<number, number[]>();
   for (const row of table.trim().split("\n")) {
     const [child = 0, parent = 0] = row.trim().split(/\s+/u).map(Number);
-    started.set(parent, [...(started.get(parent) ?? []), child]);
+    pushTo(started, parent, child);
   }
   const found = [pid];
   for (const next of found) found.push(...(started.get(next) ?? []));
@@ -121,7 +131,8 @@ export function family(table: string, pid: number): number[] {
 export function unreleasedSandboxes(
   run: Pick<Run, "path" | "seed">,
 ): (SolveDirs & { readonly build: string | null })[] {
-  const events = logEvents(run.path).slice(run.seed === true ? seedCut(dirname(run.path)) : 0);
+  const all = logEvents(run.path);
+  const events = run.seed === true ? all.slice(seedCut(dirname(run.path))) : all;
   const seats = unfinished(events).flatMap<SolveDirs & { readonly build: string | null }>(({ of, id }) => {
     if (!isString(id)) return [];
     return of === "solve"
@@ -139,12 +150,10 @@ export function unreleasedSandboxes(
 }
 
 function afterStop(run: Run, ran: readonly string[]): string {
-  if (runsAs(ran, [EXAMINE, DRAFT])) {
+  if (runsAs(ran, [EXAMINE, DRAFT]))
     return "An Examiner session's id names one session: the next takes another --session";
-  }
-  if (runsAs(ran, [BUILDER])) {
+  if (runsAs(ran, [BUILDER]))
     return "Continue under the same campaign name to resume an unfinished durable Builder";
-  }
   const session = flagOf(ran, "--session");
   return (
     (session === undefined ? null : spent(logEvents(run.path), session)) ??
@@ -187,10 +196,9 @@ export function recordStop(run: Run, now = Date.now()): boolean {
   if (
     events.length === 0 ||
     effectiveEndedOf(events) !== null ||
-    activePauseSince(events, launchedIn(run, events), now, true) !== null
-  ) {
+    activePauseSince(events, launchOf(run, events).index, now, true) !== null
+  )
     return false;
-  }
   append(run.path, "campaign.ended", endedData(events, { ending: "stop", why: "runs stop" }));
   return true;
 }
@@ -246,9 +254,7 @@ export async function stop(
         if (values.yes) {
           await terminateAndReapProcessGroupId(pid);
           console.log(`  its keeper, pid ${String(pid)}, ended`);
-        } else {
-          console.log(`${run.name} in ${run.tree}: keeper pid ${String(pid)}`);
-        }
+        } else console.log(`${run.name} in ${run.tree}: keeper pid ${String(pid)}`);
       }
     }
   }
@@ -261,9 +267,8 @@ export async function stop(
   if (!acted) console.log("none of these is running");
   const left = processes();
   for (const run of named) {
-    if (stoppedControllers.has(run.name) && writers(run, left).length === 0 && recordStop(run)) {
+    if (stoppedControllers.has(run.name) && writers(run, left).length === 0 && recordStop(run))
       console.log(`  ${run.name}: recorded campaign.ended (stop)`);
-    }
     const released = await release(run, left, values.yes ? "release" : "describe");
     acted ||= released > 0;
   }
@@ -283,11 +288,10 @@ export function loginEnv(env: Env, login: string | undefined): { [k: string]: st
   const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !NUMBERED.test(key)));
   if (login === undefined) return kept;
   const token = tokenOf(env, login);
-  if (token === undefined) {
+  if (token === undefined)
     throw new Error(
       `${TOKEN}${login} is not set: run the verb under bun --env-file=<the file that holds it>`,
     );
-  }
   return { ...kept, [TOKEN]: token, ANA_LOGIN: login };
 }
 
@@ -300,13 +304,17 @@ export function heldBy(events: readonly LogEvent[], after: string, base: number)
     `one more ${kinds.join(" or ")}, past ${String(base)}`,
   );
   if (after === "next") return [...more, ...held(open.has("solve"), "its open solves")];
-  const led = events.slice(events.findLastIndex(({ kind }) => kind === "build.started"));
+  const ledAt = eventsOf(events, "build.started").at(-1)?.index ?? -1;
+  const ledStart = ledAt < 0 ? Math.max(0, events.length - 1) : ledAt;
   return [
     ...more,
     ...(after === "reported" ? pendingAfterReport(events) : []),
     ...held(open.has("exam") || open.has("draft"), "the open Examiner session or draft"),
     ...held(openComparisons(events).length > 0, "the open comparison"),
-    ...held(!unfinished(led).every(({ of }) => of === "build"), "the open solve or Referee reading"),
+    ...held(
+      !unfinished(events, events.length - 1, ledStart).every(({ of }) => of === "build"),
+      "the open solve or Referee reading",
+    ),
   ];
 }
 
@@ -410,7 +418,7 @@ function launchSuperseded(run: Run, guard: StartGuard | null, ownPid: number | n
     return true;
   }
   const latest = logEvents(run.path);
-  return activePauseSince(latest, launchedIn(run, latest), Date.now(), guard.afterMove) !== null;
+  return activePauseSince(latest, launchOf(run, latest).index, Date.now(), guard.afterMove) !== null;
 }
 
 export async function start(
@@ -464,12 +472,8 @@ export async function start(
 }
 
 function dryRun(run: Run, flags: readonly string[], env: ReturnType<typeof loginEnv>, at: string) {
-  const d2 = "tools/d2/harness-builder.ts";
-  const script = existsSync(join(run.tree, BUILDER))
-    ? BUILDER
-    : existsSync(join(run.tree, d2))
-      ? d2
-      : BUILDER;
+  const script =
+    [BUILDER, "tools/d2/harness-builder.ts"].find((s) => existsSync(join(run.tree, s))) ?? BUILDER;
   const command = [capturedExecPath, script, "--name", run.name, ...flags];
   const dry = runSync([...command, "--dry-run"], { cwd: run.tree, env });
   console.log(decodeOutput(dry.stdout).trim().split("\n").slice(-4).join("\n"));
@@ -507,9 +511,6 @@ export function leaveKeeper(run: Run, logins: readonly string[] | undefined, wai
   console.log(`${run.name}: kept by pid ${String(child.pid)}; ${out}`);
 }
 
-export const keepsItself = (env: Env, login: string | undefined): boolean =>
-  env.ANA_KEEP !== "off" && login !== undefined && allowedLogins(env).some((other) => other !== login);
-
 async function launchRunKeeper(
   run: Run,
   flags: readonly string[],
@@ -517,9 +518,8 @@ async function launchRunKeeper(
 ): Promise<void> {
   const started = await start(run, flags, { login, at, guard: null });
   if (started === "writing") throw new Error(`${run.name} is already being written in ${run.tree}`);
-  if (started === "running" && keepsItself(runtimeProcess.env, login)) {
+  if (started === "running" && keepsItself(runtimeProcess.env, login))
     leaveKeeper(run, undefined, WAIT_HOURS);
-  }
 }
 
 export function lastRun(run: Run) {
@@ -538,13 +538,11 @@ export async function launch(args: readonly string[]): Promise<void> {
     options: { login: { type: "string" }, yes: { type: "boolean", default: false } },
   });
   const [name, ...flags] = positionals;
-  if (name === undefined || flags.some((flag) => flag === "--name" || flag.startsWith("--name="))) {
+  if (name === undefined || flags.some((flag) => flag === "--name" || flag.startsWith("--name=")))
     throw new Misused();
-  }
   const held = everyRun().find((run) => run.name.toLowerCase() === name.toLowerCase() && isCampaign(run));
-  if (held !== undefined) {
+  if (held !== undefined)
     throw new Error(`${name} names a campaign in ${dirname(held.path)}: go on with it by runs continue`);
-  }
   const run = campaignOf(runtimeProcess.cwd(), name);
   if (!values.yes) return said(run, `would start ${BUILDER} ${flags.join(" ")}`);
   await launchRunKeeper(run, flags, { login: values.login, at: undefined });
@@ -633,14 +631,12 @@ export async function pause(args: readonly string[]): Promise<void> {
 }
 
 function prefixLineCount(lines: readonly string[], cut: SeedCut): number {
-  if (cut.before !== undefined && cut.events !== undefined) {
+  if (cut.before !== undefined && cut.events !== undefined)
     throw new Error("name --before or --events, not both");
-  }
   if (cut.events !== undefined) {
     const count = Number(cut.events);
-    if (!Number.isInteger(count) || count < 0 || count > lines.length) {
+    if (!Number.isInteger(count) || count < 0 || count > lines.length)
       throw new Error(`--events ${cut.events}: the log holds ${String(lines.length)} events`);
-    }
     return count;
   }
   if (cut.before === undefined) return lines.length;
@@ -685,17 +681,13 @@ export function treeAsRan(from: string, cut: SeedCut, repo: string): string {
   );
 }
 
-export function hostOf(tree: string): string | undefined {
-  return ["src", "vendor", "package.json"].every((part) => existsSync(join(tree, part)))
-    ? codeOf(tree).host
-    : undefined;
-}
-
 function seedPointsOf(events: readonly LogEvent[]): string[] {
-  const starterReads = new Set<unknown>(epochsOf(events).flatMap(({ starter_read }) => starter_read ?? []));
+  const starterReads = new Set<unknown>(
+    epochsOf(events, false).flatMap(({ starter_read }) => starter_read ?? []),
+  );
   const reports = new Map(lastReports(events).map((report) => [report.index, report.data.reading]));
   const solveOf = new Map(
-    events.flatMap(({ kind, data }) => (kind === "referee.finding" ? [[data.reader, data.solve]] : [])),
+    eventsOf(events, "referee.finding").map(({ event: { data } }) => [data.reader, data.solve] as const),
   );
   const readers = new Set<unknown>();
   return events.flatMap(({ kind, data }, index) => {
@@ -716,7 +708,7 @@ function seedPointsOf(events: readonly LogEvent[]): string[] {
 
 export function codeLine(tree: string, folder: string): string {
   const here = hostOf(tree);
-  const ran = lastHost(read(join(folder, LOG_FILE)));
+  const ran = lastHost(readCompact(join(folder, LOG_FILE), TRACE_KINDS));
   if (here === undefined) return `code: ${tree} holds no host code to read`;
   if (ran === undefined) return `code: ${here.slice(0, 8)} here; the seed records no condition by its cut`;
   return `code: ${here.slice(0, 8)} here, ${ran === here ? "the code" : `not the ${ran.slice(0, 8)}`} its source ran at the cut`;
@@ -741,13 +733,13 @@ export function seedCampaign(from: string, to: string, cut: SeedCut) {
       }
     };
     for (const part of ["exams", "states"]) copy(part);
-    const events = read(join(to, LOG_FILE));
-    for (const { kind, data } of events) {
-      if (kind === "build.started" && isString(data.session)) copy(join("memory", data.session));
+    const events = readCompact(join(to, LOG_FILE), TRACE_KINDS);
+    for (const { event } of eventsOf(events, "build.started")) {
+      if (isString(event.data.session)) copy(join("memory", event.data.session));
     }
-    const last = events.findLast(
-      ({ kind, data }) => SEED_HOME_ENDS.has(kind) && !(data.ended === "crashed" && Number(data.running) > 0),
-    )?.data.session;
+    const last = eventsOf(events, ["exam.finished", "draft.finished"]).findLast(
+      ({ event: { data } }) => !(data.ended === "crashed" && Number(data.running) > 0),
+    )?.event.data.session;
     const restored =
       isString(last) && restoreHome(join(from, EXAMINER_HOMES), last, join(to, "examiner-home"));
     if (

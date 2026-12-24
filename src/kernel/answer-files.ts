@@ -1,10 +1,23 @@
 import { sha256 } from "../meta/digest.ts";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "../meta/filesystem.ts";
-import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
+import {
+  decodeUtf8Strict,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  storedZip,
+  writeFileSync,
+  zipTexts,
+} from "../meta/filesystem.ts";
+import {
+  asRecord,
+  isNumber,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  keyIfDefined,
+} from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
-import { boundText } from "../meta/bounded-text.ts";
-import { storedZip, zipTexts } from "../meta/zip.ts";
+import { boundText } from "../meta/text.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 
 export interface AnswerFile {
@@ -28,38 +41,28 @@ export interface FileManifest {
 }
 
 const SHOWN_BYTES = 4096;
+export const ANSWER_FORMAT_FILE = "public/answer-format.json";
+export const BEFORE_SUBMIT_NUDGE_PREFIX = "Submit paused by harness before_submit hook";
 const NAME_BYTES = 255;
 
 export const ANSWER_FILE = "answer.json";
 export const DELIVERABLES = { folder: "deliverables", count: 64, bytes: 16 * 1024 * 1024 };
+const RESERVED_ROOTS = ["public", DELIVERABLES.folder, ANSWER_FILE] as const;
 export function isReservedWorkspacePath(path: string): boolean {
   const lower = path.toLowerCase();
-  return (
-    lower === "public" ||
-    lower.startsWith("public/") ||
-    lower === DELIVERABLES.folder ||
-    lower.startsWith(`${DELIVERABLES.folder}/`) ||
-    lower === ANSWER_FILE ||
-    lower.startsWith(`${ANSWER_FILE}/`)
-  );
+  return RESERVED_ROOTS.some((root) => lower === root || lower.startsWith(`${root}/`));
 }
 export const TASK_FILES = "public/files";
 
 function filing(): (path: string, bytes: Buffer) => AnswerFile {
   let left = DELIVERABLES.bytes;
   return (path, bytes) => {
-    let text: string | undefined;
-    try {
-      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-    } catch {
-      /* Binary files have no text field. */
-    }
     const { members, used } = zipTexts(bytes, left);
     left -= used;
     return {
       path,
       base64: bytes.toString("base64"),
-      ...keyIfDefined("text", text),
+      ...keyIfDefined("text", decodeUtf8Strict(bytes)),
       ...keyIfDefined("entries", members.length > 0 ? members : undefined),
     };
   };
@@ -106,21 +109,32 @@ function checkCaptureBounds(count: number, totalBytes: number): void {
   }
 }
 
-export function capturedFiles(value: JsonValue | undefined): AnswerFile[] {
-  if (!Array.isArray(value)) throw new Error("invalid answer file capture");
+export function capturedBuffers(
+  rows: readonly { readonly path: string; readonly bytes: Uint8Array }[],
+): AnswerFile[] {
   let total = 0;
   const filed = filing();
-  const files = value.map((entry) => {
-    const row = asRecord(entry);
-    if (!isString(row?.path) || !isString(row.base64)) throw new Error("invalid captured file");
-    const bytes = Buffer.from(row.base64, "base64");
-    if (bytes.toString("base64") !== row.base64) throw new Error("invalid file base64");
-    total += bytes.length;
-    return filed(row.path, bytes);
+  const files = rows.map(({ path, bytes }) => {
+    const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+    total += buf.length;
+    return filed(path, buf);
   });
   checkCaptureBounds(files.length, total);
   if (!safePaths(files.map((file) => file.path))) throw new Error("invalid answer file path");
   return files;
+}
+
+export function capturedFiles(value: JsonValue | undefined): AnswerFile[] {
+  if (!Array.isArray(value)) throw new Error("invalid answer file capture");
+  return capturedBuffers(
+    value.map((entry) => {
+      const row = asRecord(entry);
+      if (!isString(row?.path) || !isString(row.base64)) throw new Error("invalid captured file");
+      const bytes = Buffer.from(row.base64, "base64");
+      if (bytes.toString("base64") !== row.base64) throw new Error("invalid file base64");
+      return { path: row.path, bytes };
+    }),
+  );
 }
 
 export function fileRowBytes(row: Record<string, JsonValue | undefined>): Buffer | null {
@@ -142,19 +156,39 @@ export function fileRowBytes(row: Record<string, JsonValue | undefined>): Buffer
 
 export function textFiles(rows: readonly ControlFile[]): AnswerFile[] {
   const archived = rows.flatMap((row) => ("entries" in row ? [row.entries.map(({ path }) => path)] : []));
-  if (![rows.map(({ path }) => path), ...archived].every(safePaths)) {
+  if (![rows.map(({ path }) => path), ...archived].every(safePaths))
     throw new Error("invalid answer file path");
-  }
-  let total = 0;
-  const filed = filing();
-  const files = rows.map((row) => {
-    const bytes = fileRowBytes(row);
-    if (bytes === null) throw new Error("invalid file base64");
-    total += bytes.length;
-    return filed(row.path, bytes);
+  return capturedBuffers(
+    rows.map((row) => {
+      const bytes = fileRowBytes(row);
+      if (bytes === null) throw new Error("invalid file base64");
+      return { path: row.path, bytes };
+    }),
+  );
+}
+
+export function mapPublicInputFiles(
+  publicInput: JsonValue,
+  onFile: (row: JsonObject, path: string, bytes: Buffer | null) => JsonValue,
+): JsonValue {
+  const record = asRecord(publicInput);
+  if (record === null || !Array.isArray(record.files)) return publicInput;
+  return {
+    ...record,
+    files: record.files.map((entry) => {
+      const row = asRecord(entry);
+      return row === null || !isString(row.path) ? entry : onFile(row, row.path, fileRowBytes(row));
+    }),
+  };
+}
+
+export function publicInputFiles(publicInput: JsonValue): (readonly [string, Buffer])[] {
+  const out: (readonly [string, Buffer])[] = [];
+  mapPublicInputFiles(publicInput, (_row, path, bytes) => {
+    if (bytes !== null) out.push([path, bytes]);
+    return null;
   });
-  checkCaptureBounds(files.length, total);
-  return files;
+  return out;
 }
 
 const storeOf = (log: string) => join(dirname(log), "states", DELIVERABLES.folder);

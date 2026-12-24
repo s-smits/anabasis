@@ -1,22 +1,17 @@
+import { recordCondition, settingId } from "../../../src/kernel/solves.ts";
 import { setSystemTime } from "bun:test";
 import { compared, fixedIn, NO_LABELS } from "../../../src/campaign/comparison.ts";
-import { settleReading } from "../../../src/campaign/settle.ts";
-import { recordCondition, settingId } from "../../../src/kernel/condition.ts";
+import { settleReading } from "../../../src/campaign/round.ts";
 import { append, type EventKind, LOG_FILE, read } from "../../../src/kernel/log.ts";
 import { comparedAs } from "../../../src/kernel/reports.ts";
 import { sha256 } from "../../../src/meta/digest.ts";
 import { mkdirSync, writeFileSync } from "../../../src/meta/filesystem.ts";
-import { asRecord, type JsonObject, type JsonValue } from "../../../src/meta/json-shape.ts";
-import { keyIfDefined } from "../../../src/meta/optional-key.ts";
+import { asRecord, type JsonObject, type JsonValue, keyIfDefined } from "../../../src/meta/json-shape.ts";
 import { join, resolve } from "../../../src/meta/path.ts";
-import type { Ruling } from "../../../src/audit/auditor.ts";
+import type { Ruling } from "../../../src/audit/agreement.ts";
 import type { Query, Tier } from "../src/models.ts";
-import { campaignAnswer, campaignsAnswer } from "../src/server/campaigns.ts";
-import type { Reading } from "../src/server/context.ts";
-import { harnessAnswer, harnessDiffAnswer, harnessFileAnswer } from "../src/server/harness.ts";
-import { eventAnswer, logAnswer } from "../src/server/log.ts";
-import { moveAnswer, solveAnswer } from "../src/server/move.ts";
-import { taskAnswer, tasksAnswer } from "../src/server/tasks.ts";
+import { HANDLERS } from "../src/server/api.ts";
+import type { Reading } from "../src/server/logs.ts";
 
 export const MARKERS = {
   hidden: "hidden-quartz-5521",
@@ -849,18 +844,18 @@ export function writeFixtureCampaign(root: string): Fixture {
 export function answersOver(root: string, tier: Tier) {
   const reading: Reading = { repo: root, trees: "directory", tier };
   return {
-    campaigns: () => campaignsAnswer(reading, {}),
-    campaign: (key: string) => campaignAnswer(reading, { key }),
-    move: (key: string, move: string) => moveAnswer(reading, { key, move }),
-    solve: (key: string, id: string) => solveAnswer(reading, { key, id }),
-    tasks: (key: string) => tasksAnswer(reading, { key }),
-    task: (key: string, id: string) => taskAnswer(reading, { key, id }),
-    log: (query: Query<"log">) => logAnswer(reading, query),
-    event: (key: string, index: number) => eventAnswer(reading, { key, index: String(index) }),
-    harness: (key: string, digest: string) => harnessAnswer(reading, { key, digest }),
+    campaigns: () => HANDLERS.campaigns(reading, {}),
+    campaign: (key: string) => HANDLERS.campaign(reading, { key }),
+    move: (key: string, move: string) => HANDLERS.move(reading, { key, move }),
+    solve: (key: string, id: string) => HANDLERS.solve(reading, { key, id }),
+    tasks: (key: string) => HANDLERS.tasks(reading, { key }),
+    task: (key: string, id: string) => HANDLERS.task(reading, { key, id }),
+    log: (query: Query<"log">) => HANDLERS.log(reading, query),
+    event: (key: string, index: number) => HANDLERS.event(reading, { key, index: String(index) }),
+    harness: (key: string, digest: string) => HANDLERS.harness(reading, { key, digest }),
     harnessFile: (key: string, digest: string, path: string) =>
-      harnessFileAnswer(reading, { key, digest, path }),
-    harnessDiff: (key: string, a: string, b: string) => harnessDiffAnswer(reading, { key, a, b }),
+      HANDLERS["harness-file"](reading, { key, digest, path }),
+    harnessDiff: (key: string, a: string, b: string) => HANDLERS["harness-diff"](reading, { key, a, b }),
   };
 }
 

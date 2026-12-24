@@ -1,6 +1,9 @@
-import { antigravityAuthStatus } from "../../src/agent/backends/antigravity-auth.ts";
-import type { AntigravityAuthState } from "../../src/agent/backends/antigravity-auth.ts";
-import { type CodexAuthState, codexAuthStatus } from "../../src/agent/backends/codex-auth.ts";
+import {
+  type AntigravityAuthState,
+  antigravityAuthStatus,
+  type CodexAuthState,
+  codexAuthStatus,
+} from "../../src/agent/backends/antigravity-auth.ts";
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "../../src/meta/filesystem.ts";
 import { gitMaybe } from "../../src/meta/git.ts";
 import { capturedJsonParse } from "../../src/meta/json-runtime.ts";
@@ -153,7 +156,7 @@ export function tokenCommandRefusal(terminal: "tty" | "non-tty", env: Env): stri
 
 export function assessSetup(probe: SetupProbe): SetupReport {
   const bunOk = probe.bunPin !== null && probe.bunVersion === probe.bunPin;
-  const wallOk = probe.wall === "darwin" || probe.wall === "linux-ready" || probe.wall === "passed";
+  const wallOk = ["darwin", "linux-ready", "passed"].includes(probe.wall);
   const depsOk = probe.deps === "ok";
   const hasClaude = probe.claudeOAuth.length > 0;
   const hasCodex = probe.codexAuth === "ready" || probe.codexAuth === "expired";
@@ -404,7 +407,7 @@ async function configureToken(root: string): Promise<number> {
   const authCode = await runStep([binary, "setup-token"], root);
   if (authCode !== 0) return authCode;
   const token = await readHiddenToken();
-  if (token === null || token === "") {
+  if (!hasText(token)) {
     console.error("No token saved; .env was not modified.");
     return 1;
   }

@@ -19,44 +19,7 @@ const TIER_ORDER = new Map<string, number>([
   ["I3", 3],
 ]);
 
-interface FileStat {
-  readonly adds: number;
-  readonly dels: number;
-}
-
-interface PullSpan {
-  readonly number: number;
-  readonly head: string;
-  readonly sha: string;
-  readonly rank: string;
-  readonly draft: boolean;
-  readonly commits: number;
-  readonly adds: number;
-  readonly dels: number;
-  readonly files: number;
-  readonly flags: readonly string[];
-}
-
-interface FileHotspot {
-  readonly path: string;
-  readonly touches: number;
-  readonly gross: number;
-  readonly net: number;
-  readonly ratio: number;
-  readonly prs: readonly number[];
-}
-
-interface StackAnalysis {
-  readonly trunk: string;
-  readonly spans: readonly PullSpan[];
-  readonly sides: readonly Pull[];
-  readonly totalCommits: number;
-  readonly grossLines: number;
-  readonly netLines: number;
-  readonly hotspots: readonly FileHotspot[];
-  readonly modeABlocks: readonly (readonly number[])[];
-  readonly warnings: readonly string[];
-}
+type FileStat = { readonly adds: number; readonly dels: number };
 
 export function parseNumstat(raw: string): Map<string, FileStat> {
   const found = new Map<string, FileStat>();
@@ -87,7 +50,10 @@ function spanFlags(paths: readonly string[]): string[] {
   return flags;
 }
 
-function collectWarnings(spans: readonly PullSpan[], sides: readonly Pull[]): string[] {
+function collectWarnings(
+  spans: readonly { readonly number: number; readonly rank: string; readonly flags: readonly string[] }[],
+  sides: readonly Pull[],
+): string[] {
   const warnings: string[] = [];
   const withFlag = (flag: string) =>
     spans.filter(({ flags }) => flags.includes(flag)).map(({ number }) => `#${String(number)}`);
@@ -134,7 +100,7 @@ export function analyzeStack(
     readonly commitCount: (from: string, to: string) => number;
   },
   topNumber: number | null = null,
-): StackAnalysis {
+) {
   const { stacks, sides } = chains(pulls);
   const full =
     topNumber === null
@@ -144,7 +110,18 @@ export function analyzeStack(
   const line = cut > 0 ? full.slice(0, cut) : full;
 
   const touches = new Map<string, { gross: number; prs: number[] }>();
-  const spans: PullSpan[] = [];
+  const spans: {
+    readonly number: number;
+    readonly head: string;
+    readonly sha: string;
+    readonly rank: string;
+    readonly draft: boolean;
+    readonly commits: number;
+    readonly adds: number;
+    readonly dels: number;
+    readonly files: number;
+    readonly flags: readonly string[];
+  }[] = [];
   let [prevSha, totalCommits, grossLines] = [baseSha, 0, 0];
 
   for (const pull of line) {
@@ -223,7 +200,7 @@ export function analyzeStack(
   };
 }
 
-export function formatAnalysis(report: StackAnalysis, limit = DEFAULT_LIMIT): string {
+export function formatAnalysis(report: ReturnType<typeof analyzeStack>, limit = DEFAULT_LIMIT): string {
   if (report.spans.length === 0) return "consolidate-stack analyze: no open stack found";
   const macroRatio = (report.grossLines / Math.max(1, report.netLines)).toFixed(2);
   const lines = [

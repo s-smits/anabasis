@@ -1,10 +1,9 @@
-import { asRecord, isString } from "../meta/json-shape.ts";
+import { asRecord, isString, keysIf, textOf } from "../meta/json-shape.ts";
 import { capturedJsonParse, parseJsonAs } from "../meta/json-runtime.ts";
-import { keysIf } from "../meta/optional-key.ts";
 import { delimiter } from "../meta/path.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
-import { zipMembers } from "../meta/zip.ts";
+import { zipMembers } from "../meta/filesystem.ts";
 import { toolchainPathDirs } from "../sandbox/policy.ts";
 import { type AnswerFile, DELIVERABLES, type FileManifest, readAnswerFiles } from "./answer-files.ts";
 import EXTRACT_PY from "./extract.py" with { type: "text" };
@@ -14,7 +13,7 @@ interface Formulas {
   readonly formulaError: number;
 }
 
-export interface Extracted {
+interface Extracted {
   readonly path: string;
   readonly kind:
     | "text"
@@ -69,13 +68,12 @@ function runExtractor(
     timeout: limits.pdfMs,
     maxBuffer: PY_MAX_BUFFER,
   });
-  if (ran.cappedAt !== null) {
-    const host = `${tool} exceeded ${String(ran.cappedAt)} bytes of output`;
-    return { fault: host, hostFault: host };
-  }
-  if (ran.exitCode === 0) return { stdout: decodeOutput(ran.stdout) };
-  if (ran.exitCode === null) {
-    const host = `${tool} ${ran.signal === null ? "is not installed on this host" : `timed out (${ran.signal})`}`;
+  if (ran.exitCode === 0 && ran.cappedAt === null) return { stdout: decodeOutput(ran.stdout) };
+  if (ran.cappedAt !== null || ran.exitCode === null) {
+    const host =
+      ran.cappedAt !== null
+        ? `${tool} exceeded ${String(ran.cappedAt)} bytes of output`
+        : `${tool} ${ran.signal === null ? "is not installed on this host" : `timed out (${ran.signal})`}`;
     return { fault: host, hostFault: host };
   }
   return { fault: lastLine(decodeOutput(ran.stderr)) || `${tool} exited ${String(ran.exitCode)}` };
@@ -136,7 +134,29 @@ function pdfOf(bytes: Buffer, limits = EXTRACT): Pick<Extracted, "text" | "fault
   return { text, fault: null };
 }
 
+const ZIP_FORMATS = [
+  ["xlsx", "sheet", (m: ReadonlyMap<string, string>) => m.has("xl/workbook.xml")],
+  ["docx", "document", (m: ReadonlyMap<string, string>) => m.has("word/document.xml")],
+  [
+    "pptx",
+    "slides",
+    (m: ReadonlyMap<string, string>) => [...m.keys()].some((n) => /^ppt\/slides\/slide\d+\.xml$/u.test(n)),
+  ],
+] as const;
+
+const EXTRACTED = new WeakMap<AnswerFile, Extracted>();
+
 export function extract(file: AnswerFile, limits = EXTRACT): Extracted {
+  if (limits === EXTRACT) {
+    const cached = EXTRACTED.get(file);
+    if (cached !== undefined) return cached;
+  }
+  const result = computeExtract(file, limits);
+  if (limits === EXTRACT) EXTRACTED.set(file, result);
+  return result;
+}
+
+function computeExtract(file: AnswerFile, limits: typeof EXTRACT): Extracted {
   const { path } = file;
   const members = new Map((file.entries ?? []).map((entry) => [entry.path, entry.text]));
   const base = { path, formulas: null, fault: null };
@@ -144,19 +164,10 @@ export function extract(file: AnswerFile, limits = EXTRACT): Extracted {
   const lower = path.toLowerCase();
   const zipLike = members.size > 0 || isZip(bytes);
   try {
-    if (zipLike && (lower.endsWith(".xlsx") || members.has("xl/workbook.xml"))) {
-      return { ...base, kind: "sheet", ...pyExtract("xlsx", bytes, limits) };
-    }
-    if (zipLike && (lower.endsWith(".docx") || members.has("word/document.xml"))) {
-      return { ...base, kind: "document", ...pyExtract("docx", bytes, limits) };
-    }
-    if (
-      zipLike &&
-      (lower.endsWith(".pptx") ||
-        [...members.keys()].some((name) => /^ppt\/slides\/slide\d+\.xml$/u.test(name)))
-    ) {
-      return { ...base, kind: "slides", ...pyExtract("pptx", bytes, limits) };
-    }
+    const zipped = zipLike
+      ? ZIP_FORMATS.find(([ext, , has]) => lower.endsWith(`.${ext}`) || has(members))
+      : undefined;
+    if (zipped !== undefined) return { ...base, kind: zipped[1], ...pyExtract(zipped[0], bytes, limits) };
     if (members.size > 0) {
       return {
         ...base,
@@ -194,7 +205,7 @@ const IMAGE_EXT = {
 } as const;
 
 function joinedText(value: unknown): string {
-  return Array.isArray(value) ? value.filter(isString).join("") : isString(value) ? value : "";
+  return Array.isArray(value) ? value.filter(isString).join("") : textOf(value);
 }
 
 function notebookImages(filePath: string, text: string): { readonly path: string; readonly bytes: Buffer }[] {
@@ -257,22 +268,19 @@ export function deliverableAnomalies(file: AnswerFile, limits = EXTRACT): string
   ];
 }
 
-export function formatDeliveredFiles(log: string, files: readonly FileManifest[]): string {
-  return readAnswerFiles(log, files)
-    .map((raw) => {
+export const formatDeliveredFiles = (log: string, files: readonly FileManifest[]): string =>
+  readAnswerFiles(log, files)
+    .map((raw, at) => {
       const issues = deliverableAnomalies(raw);
-      const bytes = Buffer.from(raw.base64, "base64").length;
+      const bytes = files[at]?.bytes ?? Buffer.from(raw.base64, "base64").length;
       return `${raw.path} (${String(bytes)} B${issues.length === 0 ? "" : `; ${issues.join(", ")}`})`;
     })
     .join(", ");
-}
 
-export function headOf(extracted: Pick<Extracted, "path" | "kind" | "fault">): string[] {
-  return [
-    `${extracted.path} (${extracted.kind})`,
-    ...(extracted.fault === null ? [] : ["Extraction incomplete."]),
-  ];
-}
+export const headOf = ({ path, kind, fault }: Pick<Extracted, "path" | "kind" | "fault">): string[] => [
+  `${path} (${kind})`,
+  ...(fault === null ? [] : ["Extraction incomplete."]),
+];
 
 export function fairCapLengths(sizes: readonly number[], budget: number): number {
   let left = Math.max(0, budget);

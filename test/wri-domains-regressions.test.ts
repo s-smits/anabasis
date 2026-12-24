@@ -1,15 +1,14 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { BARE_HARNESS_DIGEST, openHarness } from "../src/harness/open.ts";
+import { BARE_HARNESS_DIGEST } from "../src/harness/files.ts";
+import { openHarness } from "../src/harness/programs.ts";
 import { writeBare } from "../src/harness/starter.ts";
 import { callPrograms, summarizeSolvePrograms } from "../src/kernel/call-programs.ts";
-import { conditionId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
-import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
+import { type JsonObject, type JsonValue, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { join } from "../src/meta/path.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { BEFORE_SUBMIT } from "../src/tools/answer.ts";
 import { placeHarness, sourceNamed } from "../studies/shared/bundle.ts";
 import { JOBBENCH_CANONICAL_MAX } from "../tools/runs/bench-store.ts";
@@ -49,7 +48,7 @@ function writeJson(file: string, value: JsonValue): void {
 
 function syntheticLog(promotions: readonly string[], opening: JsonObject = {}): LogEvent[] {
   const cond = conditionOf("t-1", PROMO_2);
-  const condId = conditionId(cond);
+  const condId = hashJsonValue(cond);
   const events: LogEvent[] = [
     { at: AT, kind: "campaign.opened", data: { starter: STARTER, ...opening } },
     { at: AT, kind: "condition.recorded", data: { id: condId, condition: requireJsonValue(cond) } },
@@ -567,7 +566,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     });
 
     const starterCond = conditionOf("t-1", STARTER);
-    const id = conditionId(starterCond);
+    const id = hashJsonValue(starterCond);
     const events: LogEvent[] = [
       ...syntheticLog([PROMO_1, PROMO_2]),
       { at: AT, kind: "condition.recorded", data: { id, condition: requireJsonValue(starterCond) } },
@@ -1107,7 +1106,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     writeFileSync(join(docsDir, "ignored.md"), "# Ignored\n");
 
     const cond = conditionOf("t-1", PROMO_1);
-    const cid = conditionId(cond);
+    const cid = hashJsonValue(cond);
     const events: LogEvent[] = [
       { at: AT, kind: "condition.recorded", data: { id: cid, condition: requireJsonValue(cond) } },
       {

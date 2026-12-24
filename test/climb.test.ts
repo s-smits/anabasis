@@ -1,6 +1,8 @@
+import { settingId } from "../src/kernel/solves.ts";
+import { ANSWER_FILE } from "../src/kernel/answer-files.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { drawLines } from "#skills/comparison-reading/scripts/size.ts";
-import { stopRule } from "../src/campaign/admission.ts";
+import { campaignState, type Plan, stopRule } from "../src/campaign/admission.ts";
 import {
   climbReportData,
   type Epoch,
@@ -13,10 +15,8 @@ import {
 import { planOf } from "../src/campaign/opening.ts";
 import { scoredSet } from "../src/campaign/round.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
-import { campaignState, type Plan } from "../src/campaign/state.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine } from "../src/examiner/session.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import { GUIDE_FILE } from "../src/meta/bundle-layout.ts";
 import {
@@ -27,13 +27,11 @@ import {
   rmSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
-import { keysIf } from "../src/meta/optional-key.ts";
+import { asRecord, isNumber, isString, type JsonObject, keysIf } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join, resolve } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
-import { ANSWER_FILE } from "../src/tools/answer.ts";
+import { join, resolve } from "../src/meta/path.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import type { Seats } from "../tools/campaign/campaign-terms.ts";
 import { barLines, epochLine, promotionCosts, riskLines, validityOf } from "../tools/campaign/close.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
@@ -583,7 +581,7 @@ describe("a campaign against its bars", () => {
       objectives?: readonly number[],
     ) => {
       const ran = condition(task, harness);
-      const id = conditionId(ran);
+      const id = hashJsonValue(ran);
       return [
         event("condition.recorded", { id, condition: requireJsonValue(ran) }),
         ...valid.flatMap((each, at) => {

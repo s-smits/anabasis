@@ -19,8 +19,7 @@ import { join } from "../../../src/meta/path.ts";
 import { type AnswerOf, type Endpoint, type Query, type Tier, TOKEN_HEADER } from "../src/models.ts";
 import { handleApiRequest } from "../src/server/api.ts";
 import { campaignsFound } from "../src/server/logs.ts";
-import { steppedOf } from "../src/server/moves.ts";
-import { campaignReading, campaignRow, factsIn } from "../src/server/campaigns.ts";
+import { campaignReading, campaignRow, factsIn, steppedOf } from "../src/server/campaigns.ts";
 import { type Fixture, MARKERS, writeFixtureCampaign, writeLedCampaign } from "./fixture-campaign.ts";
 
 interface Copied {
@@ -655,5 +654,30 @@ describe("where each task and harness stands", () => {
     const afterAbandon = await ask("log", { key }, "default", root);
     expect(afterAbandon.answer.rows.some(({ what }) => what === "Pending checkpoint released")).toBe(true);
     expect(afterAbandon.answer.rows.some(({ what }) => what === "Pending comparison abandoned")).toBe(true);
+  });
+
+  test("never caches a torn tail snapshot across a same-size commit", async () => {
+    const { root, dir } = copy();
+    const logPath = join(dir, "log.jsonl");
+    const key = `${root.split("/").at(-1) ?? ""}/${fixture.name}`;
+    const original = await Bun.file(logPath).text();
+    const next = `${capturedJsonStringify({
+      at: "2026-12-19T22:02:00.000Z",
+      kind: "campaign.word",
+      data: { word: "note", why: "healed-tail-check" },
+    })}\n`;
+    const sameLenTorn = `${next.slice(0, -2)}  `;
+    expect(Buffer.byteLength(sameLenTorn)).toBe(Buffer.byteLength(next));
+    writeFileSync(logPath, `${original}${sameLenTorn}`);
+    const tornList = await ask("campaigns", {}, "default", root);
+    expect(tornList.answer.issues.some(({ message }) => message.includes("last line is torn"))).toBe(true);
+    const torn = await ask("log", { key }, "default", root);
+    expect(torn.answer.issues.some(({ message }) => message.includes("last line is torn"))).toBe(true);
+    writeFileSync(logPath, `${original}${next}`);
+    const healedList = await ask("campaigns", {}, "default", root);
+    expect(healedList.answer.issues).toEqual([]);
+    const healed = await ask("log", { key }, "default", root);
+    expect(healed.answer.issues).toEqual([]);
+    expect(healed.answer.rows.length).toBe(torn.answer.rows.length + 1);
   });
 });

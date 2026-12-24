@@ -171,6 +171,7 @@ await asked(["status"], hostsOf(), "configured");`,
     expect(result.err).toContain("the value of ANA_LOGINS");
     expect(`${result.out}${result.err}`).not.toContain(SECRET);
     expect(asked.code).not.toBe(0);
+    expect(asked.err).toContain("the value of ANA_LOGINS");
     expect(`${asked.out}${asked.err}`).not.toContain(SECRET);
     expect(made.sshCalls()).toEqual([]);
   });

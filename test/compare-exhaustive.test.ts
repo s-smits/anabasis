@@ -1,16 +1,21 @@
+import { settingId } from "../src/kernel/solves.ts";
 import { describe, expect, it } from "bun:test";
 import {
   decidedBy,
   DEFAULT_LEVEL,
   differenceOf,
   draw,
+  EXAMINE_BATCH,
   informative,
   isReferenceSaturated,
   isScreenLosing,
   isSignificant,
   isSignificantTwoSided,
   isStepResult,
+  isUnderpoweredPool,
+  MIN_POWERED_TASKS,
   minDetectableWinRate,
+  minSignificantTallies,
   minUnanimousTasks,
   objectiveRuleIn,
   objectiveScoreDelta,
@@ -20,18 +25,21 @@ import {
   remainingCodeHeadroom,
   scored,
   scoresIn,
+  SCREEN_TASKS,
   signFlipP,
+  SIZE,
+  sizeLines,
   spreadApart,
   testOf,
   TIE_TOLERANCE,
   upperBound,
+  validityConsistency,
   wholePoints,
   wilcoxonP,
 } from "../src/kernel/compare.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
+import { keyIfDefined } from "../src/meta/json-shape.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 import {
   headroomStatus,
@@ -40,16 +48,6 @@ import {
   poolOf,
   releaseOrder,
 } from "../src/kernel/reports.ts";
-import { SCREEN_TASKS } from "../src/campaign/round.ts";
-import {
-  EXAMINE_BATCH,
-  isUnderpoweredPool,
-  MIN_POWERED_TASKS,
-  minSignificantTallies,
-  SIZE,
-  sizeLines,
-  validityConsistency,
-} from "../src/kernel/size.ts";
 
 const LEVELS = [0.02, 0.05, 0.1, 0.25];
 
@@ -903,7 +901,7 @@ describe("the protocol's measured constants", () => {
     const setting = settingId(conditionOf("v1", "h0"));
     const condEv = (task: string, harness: string): [string, LogEvent] => {
       const c = conditionOf(task, harness);
-      const id = conditionId(c);
+      const id = hashJsonValue(c);
       return [id, ev("condition.recorded", { id, condition: requireJsonValue(c) })];
     };
     const solved = (
@@ -979,8 +977,8 @@ describe("the protocol's measured constants", () => {
       ...tasks.flatMap((t) => {
         const ending = t.startsWith("f") ? { outcome: "fail", kind: "no-answer" } : { outcome: "pass" };
         return [
-          ...solved(`o-${t}`, "g-1", t, conditionId(conditionOf(t, "h0")), ending),
-          ...solved(`n-${t}`, "g-1", t, conditionId(conditionOf(t, "h1")), ending),
+          ...solved(`o-${t}`, "g-1", t, hashJsonValue(conditionOf(t, "h0")), ending),
+          ...solved(`n-${t}`, "g-1", t, hashJsonValue(conditionOf(t, "h1")), ending),
         ];
       }),
       reported("g-1", tasks),

@@ -1,16 +1,31 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { hostRoute, parseCliArgs, runCommand, SKILL_REPO } from "#skills/main/cli.ts";
-import { campaignLabel, campaignName, namedLogs } from "#skills/main/logs.ts";
-import { countsLine, formatTally, printed } from "#skills/main/print.ts";
+import {
+  countsLine,
+  formatTally,
+  hostRoute,
+  parseCliArgs,
+  printed,
+  runCommand,
+  SKILL_REPO,
+} from "#skills/main/cli.ts";
+import {
+  campaignLabel,
+  campaignName,
+  namedLogs,
+  overloadOf,
+  spansOf,
+  unionMs,
+  waitedMs,
+  waitsOf,
+} from "#skills/main/logs.ts";
 import { summed } from "#skills/main/stats.ts";
-import { overloadOf, spansOf, unionMs, waitedMs, waitsOf } from "#skills/main/time.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { MINUTE_MS } from "#src/meta/clock.ts";
+import { MINUTE_MS } from "#src/meta/text.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { repoRoot } from "#src/meta/git.ts";
 import { homedir, tmpdir } from "#src/meta/os.ts";
-import { join } from "#src/meta/path.ts";
 import { capturedExecPath } from "#src/meta/process.ts";
+import { join } from "#src/meta/path.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 
 describe("parseCliArgs", () => {

@@ -1,22 +1,23 @@
 #!/usr/bin/env bun
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
+import { type CommandArgs, formatTally, runCommand } from "#skills/main/cli.ts";
 import { campaignLogs, namedLogs, rehearsed } from "#skills/main/logs.ts";
-import { formatTally } from "#skills/main/print.ts";
 import { summed } from "#skills/main/stats.ts";
 import {
   aloneOf,
   POST_PROMOTION_OUTCOMES,
   postPromotionOutcome,
+  type Split,
+  type StarterRead,
   starterReads,
   TASK_COHORTS,
+  type TaskCohort,
 } from "#src/campaign/climb.ts";
-import type { Split, StarterRead, TaskCohort } from "#src/campaign/climb.ts";
-import { calledBy, namesOf } from "#src/campaign/names.ts";
+import { calledBy, namesOf } from "#src/campaign/admission.ts";
 import { isSignificant, signedRanks, type StepTest, type Tally, testOf } from "#src/kernel/compare.ts";
-import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { poolOf } from "#src/kernel/reports.ts";
 import { solvesIn } from "#src/kernel/solves.ts";
-import { isString } from "#src/meta/json-shape.ts";
+import { textOf } from "#src/meta/json-shape.ts";
 import { plural } from "#src/meta/text.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { formatGapCell, sideGap } from "#tools/wri/pairs.ts";
@@ -249,7 +250,7 @@ function campaignLines(
     ? new Map(
         solvesIn(events).map(({ id, ending }) => {
           const kind = ending?.kind ?? ending?.outcome;
-          return [id, isString(kind) ? kind : "not recorded"];
+          return [id, textOf(kind, "not recorded")];
         }),
       )
     : new Map<string, string>();
@@ -265,7 +266,7 @@ function campaignLines(
 
 export function starterLines(events: readonly LogEvent[], rows: "tasks" | "reads" = "reads"): string[] {
   const reads = starterReads(events);
-  if (reads.length === 0 && !events.some(({ kind }) => kind === "harness.promoted")) {
+  if (reads.length === 0 && eventsOf(events, "harness.promoted").length === 0) {
     return ["no promotion in this log, so no starter read"];
   }
   return [...LEGEND, ...campaignLines(events, reads, rows)];
@@ -279,7 +280,7 @@ if (import.meta.main) {
       const rows = args.flag("tasks") ? "tasks" : "reads";
       if (args.flag("all") === named.length > 0) args.die("name one campaign or more, or pass --all");
       if (named.length === 1) {
-        console.log(starterLines(read(await logAcross(named[0] ?? ""), TRACE_KINDS), rows).join("\n"));
+        console.log(starterLines(readCompact(await logAcross(named[0] ?? ""), TRACE_KINDS), rows).join("\n"));
         return;
       }
       const part = args.value("name") ?? "";
@@ -291,7 +292,7 @@ if (import.meta.main) {
       const campaigns = new Set<string>();
       const lines: string[] = [];
       for (const { name, path } of logs) {
-        const events = read(path, TRACE_KINDS);
+        const events = readCompact(path, TRACE_KINDS);
         if (args.flag("all") && rehearsed(events)) continue;
         const own = starterReads(events).filter(({ key }) => !kept.has(key));
         for (const each of own) kept.set(each.key, each);

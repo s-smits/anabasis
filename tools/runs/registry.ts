@@ -1,7 +1,7 @@
 import { EXAMINE } from "#src/campaign/admission.ts";
-import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
+import { LOG_FILE, type LogEvent, readCompact, readFirstOfKind } from "#src/kernel/log.ts";
 import { lastReports, startedComparisons } from "#src/kernel/reports.ts";
-import { sha256 } from "#src/meta/digest.ts";
+import { hashJsonValue, sha256, treeContent } from "#src/meta/digest.ts";
 import {
   existsSync,
   mkdirSync,
@@ -15,14 +15,20 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, mainTree, worktrees } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
-import { isString } from "#src/meta/json-shape.ts";
+import { asRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { homedir } from "#src/meta/os.ts";
+import { capturedExecPath, errorMessage, runtimeProcess, warn } from "#src/meta/process.ts";
 import { basename, dirname, isAbsolute, join, resolve } from "#src/meta/path.ts";
-import { capturedExecPath, runtimeProcess, warn } from "#src/meta/process.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
 import { decodeOutput, runSync, runTextOrThrow, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
-import { configuredRuntime, quoted, shellPath, sshScript, treeBun } from "./host-config.ts";
-import type { Bench, Host } from "./host-config.ts";
+import {
+  type Bench,
+  configuredRuntime,
+  type Host,
+  quoted,
+  shellPath,
+  sshScript,
+  treeBun,
+} from "./host-config.ts";
 
 export interface Run {
   readonly name: string;
@@ -49,6 +55,8 @@ export const KEEPING = "--here";
 export const CAMPAIGNS = join(".ana", "d2");
 export const ARCHIVE = join("data", "runs");
 export const HERE = "here";
+export const FOLLOWED = "ana-followed";
+export const REPO = resolve(import.meta.dir, "..", "..");
 export const NAMING: ReadonlySet<string> = new Set(["stop", "continue", "pause", "keep", "copy"]);
 const SWITCHES = new Set(["--yes", "--all", "--json", "--hold", "--here"]);
 const BY_HAND = [EXAMINE, "tools/campaign/checkpoint.ts", "tools/campaign/session.ts", DRAFT];
@@ -242,14 +250,10 @@ export function keepBestOrigin<T extends { readonly name: string; readonly score
   item: T,
 ): T | null {
   const prev = byOrigin.get(key);
-  if (prev === undefined) {
+  const cmp = prev === undefined ? 1 : compareScores(item.score, prev.score);
+  if (cmp > 0 || (cmp === 0 && item.name < (prev?.name ?? ""))) {
     byOrigin.set(key, item);
-    return null;
-  }
-  const cmp = compareScores(item.score, prev.score);
-  if (cmp > 0 || (cmp === 0 && item.name < prev.name)) {
-    byOrigin.set(key, item);
-    return prev;
+    return prev ?? null;
   }
   return item;
 }
@@ -260,11 +264,14 @@ export function promptOpeningOf(
   if (!existsSync(path)) return null;
   const raw = readHeadSync(path, PROMPT_HEAD_BYTES).toString("utf8");
   const nl = raw.indexOf("\n");
-  const line = nl === -1 ? (wholeLines(path).split("\n", 1)[0] ?? "") : raw.slice(0, nl);
-  if (line === "") return null;
   try {
-    const first = parseJsonAs<{ at?: string; kind?: string; data?: { prompt?: unknown } }>(line);
-    if (first.kind !== "campaign.opened" || !isString(first.data?.prompt)) return null;
+    const first =
+      nl !== -1
+        ? parseJsonAs<{ at?: string; kind?: string; data?: { prompt?: unknown } }>(raw.slice(0, nl))
+        : raw.slice(0, 128).includes('"kind":"campaign.opened"')
+          ? readFirstOfKind(path, "campaign.opened")
+          : null;
+    if (first === null || first.kind !== "campaign.opened" || !isString(first.data?.prompt)) return null;
     const opened = Date.parse(first.at ?? "");
     return { opened: Number.isNaN(opened) ? 0 : opened, promptHash: sha256(first.data.prompt) };
   } catch {
@@ -274,7 +281,7 @@ export function promptOpeningOf(
 
 export function logEvents(path: string): LogEvent[] {
   if (!existsSync(path)) throw new Error(`no log at ${path}`);
-  return read(path);
+  return readCompact(path, null);
 }
 
 export function readLog(path: string): { readonly events: LogEvent[]; readonly size: number } | null {
@@ -441,9 +448,8 @@ export function publishedAt(tree: string, revision: string): string {
 }
 
 export function installAt(tree: string, commit: string): void {
-  if (gitText(tree, "status", "--porcelain") !== "") {
+  if (gitText(tree, "status", "--porcelain") !== "")
     throw new Error(`${tree} holds a change no commit names`);
-  }
   if (gitText(tree, "rev-parse", "HEAD") !== commit) gitText(tree, "checkout", "-q", "--detach", commit);
   runTextSyncOrThrow(["nice", "-n", "10", capturedExecPath, "install", "--frozen-lockfile"], { cwd: tree });
 }
@@ -535,4 +541,62 @@ export async function readControllers(hosts: readonly Host[]): Promise<(Host | n
       return promise;
     }),
   );
+}
+
+const RUNTIME = ["@anthropic-ai/claude-agent-sdk", "@earendil-works/pi-ai", "@earendil-works/pi-durable"];
+export const CODE_TREES = ["src", "vendor", "tools/campaign", "tools/eval"] as const;
+
+export function codeOf(tree: string): { runtime: { bun: string }; host: string } {
+  const pins = parseJsonAs<{ dependencies: Record<string, string> }>(
+    readFileSync(join(tree, "package.json"), "utf8"),
+  ).dependencies;
+  const lock = join(tree, "bun.lock");
+  const resolved = existsSync(lock) ? asRecord(Bun.JSONC.parse(readFileSync(lock, "utf8"))) : null;
+  const packages = asRecord(resolved?.packages) ?? {};
+  const named = (entry: JsonValue | undefined) =>
+    ["dependencies", "optionalDependencies", "peerDependencies"].flatMap((field) =>
+      Object.keys(asRecord(asRecord(entry)?.[field]) ?? {}),
+    );
+  const production = new Map<string, JsonValue | undefined>();
+  const visit = (parent: readonly string[], names: readonly string[]): void => {
+    for (const name of names) {
+      const place = [...parent.map((_, cut) => [...parent.slice(0, parent.length - cut), name]), [name]].find(
+        (each) => packages[each.join("/")] !== undefined,
+      );
+      const key = place?.join("/") ?? "";
+      if (place === undefined || production.has(key)) continue;
+      const entry = packages[key];
+      production.set(key, entry);
+      visit(place, named(Array.isArray(entry) ? entry[2] : undefined));
+    }
+  };
+  visit([], named(asRecord(resolved?.workspaces)?.[""]));
+  const trees = CODE_TREES.map((part) =>
+    existsSync(join(tree, part)) ? treeContent(join(tree, part)) : null,
+  );
+  return {
+    runtime: { ...Object.fromEntries(RUNTIME.map((n) => [n, pins[n] ?? "unpinned"])), bun: Bun.version },
+    host: hashJsonValue([...trees, resolved === null ? null : Object.fromEntries(production)]),
+  };
+}
+
+export const hostOf = (tree: string): string | undefined =>
+  ["src", "vendor", "package.json"].every((part) => existsSync(join(tree, part)))
+    ? codeOf(tree).host
+    : undefined;
+
+export const campaignLog = (name: string): string => join(REPO, CAMPAIGNS, name, LOG_FILE);
+
+export function treeFault(tree: string): string | null {
+  const own = gitMaybe(tree, "rev-parse", "--path-format=absolute", "--git-dir");
+  if (own === null) return null;
+  const moved =
+    own === gitMaybe(tree, "rev-parse", "--path-format=absolute", "--git-common-dir")
+      ? "is its repository's main worktree"
+      : existsSync(join(own, FOLLOWED))
+        ? `is kept at the top of the open stack (${FOLLOWED})`
+        : null;
+  return moved === null
+    ? null
+    : `${tree} ${moved}, which is checked out again under a running seat; start a run or a simulation from a worktree of its own (\`git worktree add --detach <path> <commit>\`, as \`runs fresh\` makes one)`;
 }

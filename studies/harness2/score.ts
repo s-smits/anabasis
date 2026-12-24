@@ -1,17 +1,27 @@
+import { usesExternalWebSearch } from "#src/agent/backends/antigravity-auth.ts";
 import type { Models, ThinkingLevel } from "@earendil-works/pi-ai";
-import { PROGRAMS_OF, stripHostOnly } from "#src/harness/files.ts";
-import { openHarness } from "#src/harness/open.ts";
-import { allowedExternalSymlinkTarget, materializeToolchain, toolTreeSetup } from "#src/harness/setup.ts";
+import { PROGRAMS_OF } from "#src/harness/files.ts";
+import { openHarness } from "#src/harness/programs.ts";
+import {
+  allowedExternalSymlinkTarget,
+  materializeToolchain,
+  placeOf,
+  toolTreeSetup,
+} from "#src/harness/setup.ts";
 import { toolchainSearchDirs } from "#src/sandbox/isolation.ts";
-import { foreignPrograms, placeOf } from "#src/harness/place.ts";
 import { read } from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
 import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
-import { sha256, sha256OfFile, treeContent } from "#src/meta/digest.ts";
+import { hashJsonValue, sha256, sha256OfFile, treeContent } from "#src/meta/digest.ts";
 import {
   appendFileSync,
+  assertContainedNoSymlink,
+  containsPath,
   cpSync,
   existsSync,
+  hasEscapingSymlinkInTree,
+  isContainedRealDir,
+  isContainedRegularFile,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -24,22 +34,19 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { isNumber, isRecord, isString, type JsonObject } from "#src/meta/json-shape.ts";
-import { keyIfDefined, keyIfNotNull, keysIf } from "#src/meta/optional-key.ts";
-import { tmpdir } from "#src/meta/os.ts";
-import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import {
-  assertContainedNoSymlink,
-  containsPath,
-  hasEscapingSymlinkInTree,
-  isContainedRealDir,
-  isContainedRegularFile,
-} from "#src/meta/path-containment.ts";
-import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
-import { hashJsonValue } from "#src/meta/stable-json.ts";
+  isNumber,
+  isRecord,
+  isString,
+  type JsonObject,
+  keyIfDefined,
+  keyIfNotNull,
+  keysIf,
+} from "#src/meta/json-shape.ts";
+import { tmpdir } from "#src/meta/os.ts";
+import { capturedExecPath, errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { usesExternalWebSearch } from "#src/agent/backends/models.ts";
 import { LIMITS, modelNamed } from "#tools/campaign/campaign.ts";
 import {
   type ConditionLock,
@@ -67,8 +74,9 @@ import {
   placeHarness,
   sourceNamed,
   stripBytecodeDirs,
+  stripHostOnly,
 } from "../shared/bundle.ts";
-import { rebuildForeignPython, uvPython } from "../shared/foreign-python.ts";
+import { foreignPrograms, rebuildForeignPython, uvPython } from "../shared/foreign-python.ts";
 import { RESULT_FILE, TRACE_FILE } from "../shared/pi-solve.ts";
 import {
   DEFAULT_JUDGE_EFFORT,
@@ -412,6 +420,35 @@ async function exportPiTree(
   renameSync(part, into);
 }
 
+async function validateExportedTree(
+  into: string,
+  place: ReturnType<typeof placeOf>,
+  requireMetaFile: boolean,
+) {
+  if (hasEscapingSymlinkInTree(into)) throw new Error(`${into}: escaping symlink inside exported tree`);
+  const metaPath = join(into, "export.json");
+  if (requireMetaFile && !isContainedRegularFile(into, metaPath))
+    throw new Error(`${into}: missing or symlinked export.json`);
+  const record = readJson(metaPath);
+  if (!isRecord(record) || record.mode !== "pi")
+    throw new Error(
+      `${into} is not a native pi tree (mode=${text(field(record, "mode")) || "claude"}); choose another --name`,
+    );
+  const hDir = join(into, HARNESS_DIR);
+  assertExactHarnessEntries(hDir);
+  const actualDigest = harnessExportDigest(hDir);
+  const exportDigest = isString(record.exportDigest) ? record.exportDigest : undefined;
+  if (exportDigest !== undefined && actualDigest !== exportDigest)
+    throw new Error(
+      `${into}: exportDigest mismatch (${actualDigest.slice(0, 8)} vs ${exportDigest.slice(0, 8)})`,
+    );
+  const opened = await openHarness(hDir);
+  const toolchain = "toolchain" in record ? record.toolchain : join(HARNESS_DIR, TOOL_TREE_DIR);
+  const ownTree = isString(toolchain) ? assertContainedNoSymlink(into, join(into, toolchain)) : null;
+  if (ownTree !== null) await foreignPrograms(ownTree, place);
+  return { record, opened, ownTree, exportDigest: exportDigest ?? actualDigest };
+}
+
 export async function provisionTree(options: {
   readonly tree: string;
   readonly place: ReturnType<typeof placeOf>;
@@ -420,47 +457,22 @@ export async function provisionTree(options: {
 }): Promise<string> {
   const into = resolve(options.tree);
   if (!isContainedRealDir(dirname(into), into)) throw new Error(`${into}: tree must be a real directory`);
-  if (hasEscapingSymlinkInTree(into)) throw new Error(`${into}: escaping symlink inside exported tree`);
-  const metaPath = join(into, "export.json");
-  if (!isContainedRegularFile(into, metaPath)) throw new Error(`${into}: missing or symlinked export.json`);
-  const record = readJson(metaPath);
-  if (!isRecord(record) || record.mode !== "pi") throw new Error(`${into}: export.json mode is not 'pi'`);
+  const { record, opened, ownTree } = await validateExportedTree(into, options.place, true);
   const expected = options.expectedHarness;
   if (expected !== undefined && expected !== "") {
     if (expected.startsWith(PROGRAMS_OF)) {
-      const parent = expected.slice(PROGRAMS_OF.length);
-      if (record.programsOf !== parent) {
+      if (record.programsOf !== expected.slice(PROGRAMS_OF.length))
         throw new Error(`${into}: export.json programsOf disagrees with ${expected.slice(0, 20)}`);
-      }
-      if (
-        lstatSync(join(into, HARNESS_DIR, AGENT_DIR, GUIDE_FILE), { throwIfNoEntry: false }) !== undefined
-      ) {
+      if (lstatSync(join(into, HARNESS_DIR, AGENT_DIR, GUIDE_FILE), { throwIfNoEntry: false }) !== undefined)
         throw new Error(`${into}: programs-of control tree cannot carry ${GUIDE_FILE}`);
-      }
     } else if (record.harness !== expected) {
       throw new Error(`${into}: export.json harness disagrees with ${expected.slice(0, 8)}`);
     }
   }
-  const hDir = join(into, HARNESS_DIR);
-  assertExactHarnessEntries(hDir);
-  if (isString(record.exportDigest)) {
-    const actual = harnessExportDigest(hDir);
-    if (actual !== record.exportDigest) {
-      throw new Error(
-        `${into}: exportDigest mismatch (${actual.slice(0, 8)} vs ${record.exportDigest.slice(0, 8)})`,
-      );
-    }
-  }
-  const opened = await openHarness(hDir);
-  const toolchain = "toolchain" in record ? field(record, "toolchain") : join(HARNESS_DIR, TOOL_TREE_DIR);
-  let toolBuild: string | null = null;
-  if (isString(toolchain)) {
-    const ownTree = assertContainedNoSymlink(into, join(into, toolchain));
-    await foreignPrograms(ownTree, options.place);
-    if (toolTreeSetup(ownTree) !== null) {
-      toolBuild = (await materializeToolchain(ownTree, { repoRoot: REPO_ROOT })).buildDir;
-    }
-  }
+  const toolBuild =
+    ownTree !== null && toolTreeSetup(ownTree) !== null
+      ? (await materializeToolchain(ownTree, { repoRoot: REPO_ROOT })).buildDir
+      : null;
   const py = await ownPython(into, options.env ?? envOf([]), [], toolBuild);
   return `${basename(into)}: verified ${opened.digest.slice(0, 8)} for ${options.place.name}${py === null ? "" : ` (${py})`}`;
 }
@@ -475,39 +487,21 @@ function splitPiArm(raw: string): readonly [string, string | undefined] {
 async function exportedTreeArm(name: string, dir: string, place: ReturnType<typeof placeOf>): Promise<Arm> {
   if (dir.trim() === "") throw new Error("pi:tree: requires a directory path");
   const into = resolve(dir);
-  if (hasEscapingSymlinkInTree(into)) throw new Error(`${into}: escaping symlink inside tree`);
-  const record = readJson(join(into, "export.json"));
-  if (field(record, "mode") !== "pi") {
-    throw new Error(
-      `${into} is not a native pi tree (mode=${text(field(record, "mode")) || "claude"}); choose another --name`,
-    );
-  }
-  const hDir = join(into, HARNESS_DIR);
-  assertExactHarnessEntries(hDir);
-  const opened = await openHarness(hDir);
-  const rawDigest = field(record, "exportDigest");
-  const exportDigest = isString(rawDigest) ? rawDigest : undefined;
-  if (exportDigest !== undefined && harnessExportDigest(hDir) !== exportDigest) {
-    throw new Error(`${into}: exportDigest mismatch; refusing modified exported harness`);
-  }
-  const digest = field(record, "harness") ?? opened.digest;
-  const toolchain =
-    isRecord(record) && "toolchain" in record ? field(record, "toolchain") : join(HARNESS_DIR, TOOL_TREE_DIR);
-  if (isString(toolchain)) {
-    await foreignPrograms(assertContainedNoSymlink(into, join(into, toolchain)), place);
-  }
+  const { record, opened, exportDigest } = await validateExportedTree(into, place, false);
+  const digest = record.harness ?? opened.digest;
   const priced = `${into}.build.json`;
-  const build = (() => {
-    if (!existsSync(priced)) return null;
-    const [of, usd] = [field(readJson(priced), "of"), field(readJson(priced), "usd")];
+  let build: Build | null = null;
+  if (existsSync(priced)) {
+    const raw = readJson(priced);
+    const [of, usd] = [field(raw, "of"), field(raw, "usd")];
     if (!isString(of) || !isNumber(usd)) throw new Error(`${priced} names no build`);
-    return { of, usd };
-  })();
+    build = { of, usd };
+  }
   return {
     name,
     harness: isString(digest) ? digest : into,
     portableHarness: opened.digest,
-    exportDigest: exportDigest ?? harnessExportDigest(hDir),
+    exportDigest,
     tree: into,
     build,
     label: (task) => `${name}__${keyOf(task)}`,
@@ -830,12 +824,14 @@ async function runScoreTasks(tasks: readonly string[], ctx: ScoreContext): Promi
   const { jb, store, judged, arm, spend, config, agent } = ctx;
   const attemptBudget = Number(config.budgetUsd);
   const probes: string[] = [];
+  const unknownBudgetStop = (task: string) => {
+    if (spend.maxUsd === undefined || !spend.hasUnknownCost()) return false;
+    console.log(`${task}: unknown solver cost under --max-usd ($${String(spend.maxUsd)}); stopping`);
+    runtimeProcess.exitCode = 1;
+    return true;
+  };
   for (const task of tasks.filter((one) => !existsSync(join(judged, `${keyOf(one)}.json`)))) {
-    if (spend.maxUsd !== undefined && spend.hasUnknownCost()) {
-      console.log(`${task}: unknown solver cost under --max-usd ($${String(spend.maxUsd)}); stopping`);
-      runtimeProcess.exitCode = 1;
-      break;
-    }
+    if (unknownBudgetStop(task)) break;
     const left = spend.remaining();
     if (left !== undefined && left <= 0) {
       console.log(
@@ -861,17 +857,11 @@ async function runScoreTasks(tasks: readonly string[], ctx: ScoreContext): Promi
           agent,
         );
       } catch (error) {
-        const msg = ctx.blinded
-          ? redactBlindText(errorMessage(error), ctx.blindSecrets)
-          : errorMessage(error);
-        console.log(`${task}: ${msg}`);
+        const msg = errorMessage(error);
+        console.log(`${task}: ${ctx.blinded ? redactBlindText(msg, ctx.blindSecrets) : msg}`);
       }
     }
-    if (spend.maxUsd !== undefined && spend.hasUnknownCost()) {
-      console.log(`${task}: unknown solver cost under --max-usd ($${String(spend.maxUsd)}); stopping`);
-      runtimeProcess.exitCode = 1;
-      break;
-    }
+    if (unknownBudgetStop(task)) break;
     if (arm.tree !== null && !parseRolloutLog(store, task, label).ran) {
       console.log(`${task}: no rollout ended with a result, a non-result; scoring again rolls it again`);
       runtimeProcess.exitCode = 1;
@@ -966,10 +956,12 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
     const judged = assertContainedNoSymlink(out, join(out, "judged", arm.name));
     const judgeHash = judgeHashOf(jb);
     const runtime = conditionOf(runtimeFields(solve, judgeModel, effort));
-    const rubrics: Record<string, string> = {};
-    for (const task of tasks) {
-      rubrics[task] = sha256OfFile(values.rubrics ?? join(jb, "dataset", "main", task, "RUBRICS.json"));
-    }
+    const rubrics = Object.fromEntries(
+      tasks.map((task) => [
+        task,
+        sha256OfFile(values.rubrics ?? join(jb, "dataset", "main", task, "RUBRICS.json")),
+      ]),
+    );
     const lock: ConditionLock = {
       arm: arm.name,
       harness: arm.harness,
@@ -991,9 +983,7 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
       rubrics,
     };
     console.log(
-      blinded
-        ? `arm ${arm.name}: [blinded], ${String(tasks.length)} tasks into ${judged}`
-        : `arm ${arm.name}: ${arm.harness}, ${String(tasks.length)} tasks into ${judged}`,
+      `arm ${arm.name}: ${blinded ? "[blinded]" : arm.harness}, ${String(tasks.length)} tasks into ${judged}`,
     );
     if (solve !== undefined && arm.tree !== null) {
       console.log(
@@ -1005,68 +995,61 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
     console.log(
       `  judge: ${judgeModel} at ${effort}, native cached (5m), each file cut at ${String(cap ?? MAX_CHARS_PER_FILE)} characters${maxUsd === undefined ? "" : `, cap $${String(maxUsd)}`}`,
     );
-    for (const task of tasks) {
+    for (const task of tasks)
       console.log(
         `  ${task}: ${arm.label(task)} under ${blinded ? "[blinded]" : (arm.tree ?? "stored output")}`,
       );
-    }
     if (values["dry-run"] === true) return;
-    if (values.yes !== true) {
+    if (values.yes !== true)
       throw new Error("scoring starts paid sessions and judgements; --yes is the operator's word for it");
-    }
     mkdirSync(judged, { recursive: true });
     writeConditionLock(out, arm.name, lock);
     const installer = ownInstaller(python);
     if (installer !== null) console.log(`  installer: ${installer}`);
-    const needles = [
-      store,
-      OUTPUT,
-      "model_traj",
-      "eval_result",
-      "RUBRICS.json",
-      join(jb, "dataset"),
-      join(jb, "eval"),
-      join(out, "judged"),
-      "huggingface.co",
-      "hf.co/",
-      "google-research/harness2",
-      "workbuddy",
-    ];
-    const how: Judging = {
-      model: judgeModel,
-      effort,
-      rubrics: values.rubrics,
-      cap,
-      judgeHash,
-      models: control.judgeModels,
-      extract: control.extract,
-    };
-    const spend = makeSpendTracker({
-      out,
-      store,
-      armName: arm.name,
-      peer,
-      extraArms: control.budgetArms,
-      tasks: [...new Set([...tasks, ...(control.budgetTasks ?? [])])],
-      maxUsd,
-    });
-    const agent = !pi || solve === undefined ? undefined : piAgent(config, solve, denyRoots, buildDigest);
-    const ctx: ScoreContext = {
+    await runScoreTasks(tasks, {
       jb,
       store,
       judged,
       arm,
       solve,
-      how,
-      needles,
+      how: {
+        model: judgeModel,
+        effort,
+        rubrics: values.rubrics,
+        cap,
+        judgeHash,
+        models: control.judgeModels,
+        extract: control.extract,
+      },
+      needles: [
+        store,
+        OUTPUT,
+        "model_traj",
+        "eval_result",
+        "RUBRICS.json",
+        join(jb, "dataset"),
+        join(jb, "eval"),
+        join(out, "judged"),
+        "huggingface.co",
+        "hf.co/",
+        "google-research/harness2",
+        "workbuddy",
+      ],
       solveOnly: values["solve-only"] === true,
       blinded,
       blindSecrets: control.blindSecrets ?? [],
-      spend,
+      spend: makeSpendTracker({
+        out,
+        store,
+        armName: arm.name,
+        peer,
+        extraArms: control.budgetArms,
+        tasks: [...new Set([...tasks, ...(control.budgetTasks ?? [])])],
+        maxUsd,
+      }),
       config,
-      agent,
-    };
-    await runScoreTasks(tasks, ctx);
+      agent: !pi || solve === undefined ? undefined : piAgent(config, solve, denyRoots, buildDigest),
+    });
   };
   let blindFailure: string | null = null;
   try {

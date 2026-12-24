@@ -1,6 +1,11 @@
+import { mkdtempSync, realpathSync, rmSync } from "../../src/meta/filesystem.ts";
 import { gitMaybe, gitText } from "../../src/meta/git.ts";
 import { parseJsonAs } from "../../src/meta/json-runtime.ts";
+import { tmpdir } from "../../src/meta/os.ts";
+import { errorMessage } from "../../src/meta/process.ts";
+import { join } from "../../src/meta/path.ts";
 import { decodeOutput, runSync } from "../../src/meta/subprocess.ts";
+import { git, short } from "./gate.ts";
 
 export const MERGEABLE_CONTEXT = "mergeable";
 export const STACK_MEMBERS = String.raw`map(select(.open)) | first // empty | "\(.number) \(.pull_requests | map(select(.state == "open") | .number) | join(",")) \(.pull_requests | map(select(.state != "open") | .number) | join(","))"`;
@@ -86,6 +91,21 @@ export function stackStart(root: string, pulls: readonly { readonly number: numb
   return 0;
 }
 
+const graphql = (root: string, query: string, jq: string, extra: readonly string[] = []) =>
+  gh(root, [
+    "api",
+    "graphql",
+    "-F",
+    "owner={owner}",
+    "-F",
+    "name={repo}",
+    ...extra,
+    "-f",
+    `query=${query}`,
+    "--jq",
+    jq,
+  ]);
+
 export const postStatus = (
   root: string,
   sha: string,
@@ -102,9 +122,7 @@ export const postStatus = (
   ]).ok;
 
 export function statusBoard(root: string): Board {
-  const shown = new Map<string, string>();
-  const asked = new Set<string>();
-  const pending = new Set<string>();
+  const [shown, asked, pending] = [new Map<string, string>(), new Set<string>(), new Set<string>()];
   const post = (sha: string, status: Status): void => {
     const key = `${sha}\t${status.context}`;
     const now = `${status.state}\t${status.description}`;
@@ -125,18 +143,7 @@ export function statusBoard(root: string): Board {
     for (const sha of shas) asked.add(sha);
     if (objects.length === 0) return;
     const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${objects.join(" ")} } }`;
-    const answer = gh(root, [
-      "api",
-      "graphql",
-      "-F",
-      "owner={owner}",
-      "-F",
-      "name={repo}",
-      "--jq",
-      SHOWN,
-      "-f",
-      `query=${query}`,
-    ]);
+    const answer = graphql(root, query, SHOWN);
     for (const row of answer.ok ? answer.out.split("\n") : []) {
       const [sha = "", context = "", ...now] = row.split("\t");
       shown.set(`${sha}\t${context}`, now.join("\t"));
@@ -281,14 +288,16 @@ export function doubled(
   });
 }
 
+const isAncestor = (root: string, older: string, newer: string): boolean =>
+  gitMaybe(root, "merge-base", "--is-ancestor", older, newer) !== null;
+
 export function doubledLines(
   root: string,
   open: readonly Pull[],
   about: (pull: Pull, repeats: readonly Pull[]) => boolean = () => true,
 ): string[] {
   if (open.length > 0) gitText(root, "fetch", "-q", "origin", ...open.map((pull) => pull.headRefOid));
-  const holds = (head: string, other: string) =>
-    gitMaybe(root, "merge-base", "--is-ancestor", other, head) !== null;
+  const holds = (head: string, other: string) => isAncestor(root, other, head);
   return doubled(open, holds)
     .filter(({ pull, repeats }) => about(pull, repeats))
     .map(({ pull, repeats }) => {
@@ -303,3 +312,134 @@ export function doubledLines(
       return `#${String(pull.number)} (${pull.headRefName}, on ${pull.baseRefName}) repeats the commits of ${named}: ${mend}.`;
     });
 }
+
+export type FormerHead = (parent: Pull, child: string) => string | null;
+export class Unreplayable extends Error {}
+
+const HEADS = String.raw`.data.repository.pullRequest.timelineItems.nodes | reverse | .[] | (.beforeCommit.oid // .commit.oid // empty)`;
+const TIMELINE =
+  "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { " +
+  "pullRequest(number: $number) { timelineItems(last: 100, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT, PULL_REQUEST_COMMIT]) { " +
+  "nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid } } ... on PullRequestCommit { commit { oid } } } } } } }";
+
+export function onCheckout<T>(root: string, sha: string, read: (tree: string) => T): T {
+  const tree = realpathSync(mkdtempSync(join(tmpdir(), "ana-checkout-")));
+  rmSync(tree, { recursive: true, force: true });
+  git(root, ["worktree", "add", "-q", "--detach", tree, sha]);
+  try {
+    return read(tree);
+  } finally {
+    git(root, ["worktree", "remove", "--force", tree]);
+  }
+}
+
+function replayed(root: string, pull: Pull, from: string, onto: string): string {
+  if (from === pull.headRefOid) return onto;
+  const range = `${from}..${pull.headRefOid}`;
+  let reply: string;
+  try {
+    reply = gitText(root, "replay", "--ref-action=print", "--onto", onto, "--ref", "refs/ana/replay", range);
+  } catch (cause) {
+    reply = errorMessage(cause);
+  }
+  const to = /^update \S+ ([0-9a-f]{40})/mu.exec(reply)?.[1];
+  const how = `\`git rebase --onto ${short(onto)} ${short(from)} ${pull.headRefName}\``;
+  if (to === undefined) {
+    throw new Unreplayable(
+      `#${String(pull.number)} does not replay cleanly onto ${short(onto)} (${reply.trim()}): resolve it with ${how}`,
+    );
+  }
+  const subjects = (span: string) => gitText(root, "log", "--reverse", "--format=%s", span);
+  if (subjects(range) !== subjects(`${onto}..${to}`)) {
+    throw new Unreplayable(
+      `replaying #${String(pull.number)}'s ${range} dropped or changed commits: replay it with ${how}`,
+    );
+  }
+  return to;
+}
+
+export function restacked(
+  root: string,
+  line: readonly Pull[],
+  trunk: string,
+  formerHead: FormerHead,
+): Map<number, string> {
+  const heads = new Map<number, string>();
+  let below: { pull: Pull | null; was: string; now: string } = { pull: null, was: trunk, now: trunk };
+  for (const pull of line) {
+    const head = pull.headRefOid;
+    let to = head;
+    if (!isAncestor(root, below.now, head)) {
+      const from = isAncestor(root, below.was, head)
+        ? below.was
+        : below.pull === null
+          ? gitText(root, "merge-base", trunk, head)
+          : formerHead(below.pull, head);
+      if (from === null) {
+        throw new Unreplayable(
+          `#${String(pull.number)} holds none of the heads GitHub records for the pull request beneath it: ` +
+            `replay it with \`git rebase --onto ${short(below.now)} <the head it was built on> ${pull.headRefName}\``,
+        );
+      }
+      to = replayed(root, pull, from, below.now);
+    }
+    heads.set(pull.number, to);
+    below = { pull, was: head, now: to };
+  }
+  return heads;
+}
+
+export const formerHeadOnGitHub =
+  (root: string): FormerHead =>
+  (parent, child) => {
+    const answer = graphql(root, TIMELINE, HEADS, ["-F", `number=${String(parent.number)}`]);
+    return (
+      (answer.ok ? answer.out.split("\n") : [])
+        .filter((sha) => sha !== parent.headRefOid)
+        .find((sha) => isAncestor(root, sha, child)) ?? null
+    );
+  };
+
+export const leasedPush = (
+  moves: readonly { readonly pull: Pull; readonly to: string }[],
+  verify: "verify" | "no-verify",
+): string[] => [
+  "push",
+  "--atomic",
+  ...(verify === "verify" ? [] : ["--no-verify"]),
+  ...moves.map(({ pull }) => `--force-with-lease=refs/heads/${pull.headRefName}:${pull.headRefOid}`),
+  "origin",
+  ...moves.map(({ pull, to }) => `${to}:refs/heads/${pull.headRefName}`),
+];
+
+export function movesOf(root: string, line: readonly Pull[], trunk: string): { pull: Pull; to: string }[] {
+  const heads = restacked(root, line, trunk, formerHeadOnGitHub(root));
+  return line.flatMap((pull) => {
+    const to = heads.get(pull.number) ?? pull.headRefOid;
+    return to === pull.headRefOid ? [] : [{ pull, to }];
+  });
+}
+
+export function pushMoves(
+  root: string,
+  moves: readonly { readonly pull: Pull; readonly to: string }[],
+  say: (line: string) => void,
+): string | null {
+  const pushed = runSync(["git", ...leasedPush(moves, "verify")], { cwd: root });
+  if (pushed.exitCode !== 0) return decodeOutput(pushed.stderr).trim();
+  for (const { pull, to } of moves) {
+    say(
+      `whoever builds on ${pull.headRefName}: git rebase --onto ${short(to)} ${short(pull.headRefOid)} ${pull.headRefName}`,
+    );
+  }
+  const shown = (open: readonly Pull[]) =>
+    moves.every(({ pull, to }) => open.find((each) => each.number === pull.number)?.headRefOid === to);
+  for (let looks = 0; looks < 30 && !shown(openPulls(root)); looks += 1) Bun.sleepSync(2000);
+  return null;
+}
+
+export const movedFrom = (open: readonly Pull[], pulls: readonly Pull[]): number =>
+  pulls.findIndex((pull) => {
+    const now = open.find((each) => each.number === pull.number);
+    return now?.headRefOid !== pull.headRefOid || now.baseRefName !== pull.baseRefName;
+  });

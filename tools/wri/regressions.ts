@@ -1,15 +1,14 @@
-import { formatTally } from "#skills/main/print.ts";
+import { formatTally } from "#skills/main/cli.ts";
 import { climbReportData } from "#src/campaign/climb.ts";
 import { summarizeSolvePrograms } from "#src/kernel/call-programs.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
+import { asArray, asRecord, isString, numberOf } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { median } from "#src/meta/tally.ts";
+import { median } from "#src/meta/text.ts";
 import {
-  armFaults,
   type BenchRecord,
   formatCriteria,
   hasOneBefore,
@@ -18,105 +17,13 @@ import {
   JOBBENCH_TASKS,
   pairedArmsOf,
   type PairedBenchArm,
-  pairInstrumentFaults,
+  pairFaults,
   readJudgedStoreSnapshot,
   type SolverTier,
   type StoreSnapshot,
 } from "../runs/bench-store.ts";
 import { indexOf } from "./folds.ts";
 import type { DomainReadiness } from "./trajectory.ts";
-
-interface CohortArmRow {
-  readonly arm: string;
-  readonly harness: string;
-  readonly flags: readonly string[];
-  readonly builtTotal: number;
-  readonly baselineTotal: number;
-  readonly maxTotal: number;
-  readonly delta: number;
-  readonly builtCriteria: string;
-  readonly baselineCriteria: string;
-  readonly builtSolveUsd: number;
-  readonly baselineSolveUsd: number;
-  readonly wins: number;
-  readonly losses: number;
-  readonly ties: number;
-  readonly uncutBuilt: number;
-  readonly uncutBaseline: number;
-  readonly uncutMax: number;
-  readonly uncutDelta: number;
-  readonly builtCuts: number;
-  readonly baselineCuts: number;
-}
-
-interface RuntimeCohort {
-  readonly runtime: string;
-  readonly baselineTier: SolverTier;
-  readonly fullTaskCount: number;
-  readonly uncutTaskCount: number;
-  readonly rows: readonly CohortArmRow[];
-  readonly baselineAllRange: readonly [number, number] | null;
-  readonly baselineUncutRange: readonly [number, number] | null;
-  readonly medianAllDelta: number | null;
-  readonly medianUncutDelta: number | null;
-  readonly bestByDelta: CohortArmRow | null;
-  readonly bestByRaw: CohortArmRow | null;
-  readonly targetVerdict: string | null;
-}
-
-interface RubricMiss {
-  readonly index: number;
-  readonly weight: number;
-  readonly passed: number;
-  readonly total: number;
-}
-
-interface TaskDelta {
-  readonly task: string;
-  readonly builtPoints: number;
-  readonly baselinePoints: number;
-  readonly total: number;
-  readonly delta: number;
-  readonly builtCuts: number;
-  readonly baselineCuts: number;
-  readonly builtRubricMisses: readonly RubricMiss[];
-  readonly baselineRubricMisses: readonly RubricMiss[];
-  readonly builtToolsUsed: readonly string[];
-}
-
-interface ToolTransferRow {
-  readonly tool: string;
-  readonly campaignSolves: number;
-  readonly externalTasks: number;
-  readonly externalWins: number;
-  readonly externalLosses: number;
-}
-
-interface RegressionReport {
-  readonly readiness: DomainReadiness;
-  readonly status: "below-min-promo" | "ablation-needed" | "no-bench" | "scored";
-  readonly builtTotal: number;
-  readonly baselineTotal: number;
-  readonly maxTotal: number;
-  readonly delta: number;
-  readonly builtCriteria: string;
-  readonly baselineCriteria: string;
-  readonly droppedBaselineTasks: readonly string[];
-  readonly wins: number;
-  readonly losses: number;
-  readonly ties: number;
-  readonly builtSolveUsd: number;
-  readonly builtJudgeUsd: number;
-  readonly baselineSolveUsd: number;
-  readonly baselineJudgeUsd: number;
-  readonly guideBytes: number | null;
-  readonly internalStarterSummary: string;
-  readonly tasks: readonly TaskDelta[];
-  readonly tools: readonly ToolTransferRow[];
-  readonly campaignSolveCount: number;
-  readonly externalTrajCount: number;
-  readonly cohorts: readonly RuntimeCohort[];
-}
 
 const T_ONE_SIDED_90 = [
   3.0777, 1.8856, 1.6377, 1.5332, 1.4759, 1.4398, 1.4149, 1.3968, 1.383, 1.3722, 1.3634, 1.3562, 1.3502,
@@ -134,14 +41,11 @@ function oneSidedT90(k: number): number {
 
 export function baselineBand(values: readonly number[]) {
   const k = values.length;
-  if (k === 0) {
+  if (k === 0)
     return { k: 0, mean: null, sd: null, se: null, range: null, halfWidth: null, lower: null, upper: null };
-  }
   const mean = values.reduce((s, v) => s + v, 0) / k;
   const range: readonly [number, number] = [Math.min(...values), Math.max(...values)];
-  if (k < 2) {
-    return { k, mean, sd: null, se: null, range, halfWidth: null, lower: null, upper: null };
-  }
+  if (k < 2) return { k, mean, sd: null, se: null, range, halfWidth: null, lower: null, upper: null };
   const sd = Math.sqrt(values.reduce((s, v) => s + (v - mean) ** 2, 0) / (k - 1));
   const halfWidth = oneSidedT90(k) * sd * Math.sqrt(1 + 1 / k);
   return {
@@ -166,44 +70,32 @@ export function tallyPaired(built: readonly BenchRecord[], base: readonly BenchR
   let [wins, losses, ties] = [0, 0, 0];
   for (const [i, b] of built.entries()) {
     const a = base[i];
-    if (a === undefined) {
-      continue;
-    }
-    if (b.points > a.points) {
-      wins += 1;
-    } else if (b.points < a.points) {
-      losses += 1;
-    } else {
-      ties += 1;
-    }
+    if (a === undefined) continue;
+    if (b.points > a.points) wins += 1;
+    else if (b.points < a.points) losses += 1;
+    else ties += 1;
   }
   return { wins, losses, ties };
 }
 
+type VerdictRow = { readonly arm: string; readonly uncutBuilt: number; readonly uncutDelta: number };
+
 function cohortVerdict(
-  target: CohortArmRow | undefined,
+  target: VerdictRow | undefined,
   baselines: readonly number[],
   tier: SolverTier,
-  best: CohortArmRow | null,
+  best: VerdictRow | null,
 ): string | null {
-  if (target === undefined) {
-    return null;
-  }
+  if (target === undefined) return null;
   const band = baselineBand(baselines);
-  if (band.k < 2 || band.mean === null || band.sd === null || band.halfWidth === null) {
+  if (band.k < 2 || band.mean === null || band.sd === null || band.halfWidth === null)
     return `insufficient-baseline (k=${String(band.k)} same-runtime ${tier}; direction only)`;
-  }
   const { k, mean, sd, halfWidth: w } = band;
   const label = `${tier} band ${(mean - w).toFixed(1)}–${(mean + w).toFixed(1)} (k=${String(k)}, mean ${mean.toFixed(1)}, s ${sd.toFixed(1)}, one-sided 10%)`;
-  if (target.uncutBuilt > mean + w) {
-    return `above ${label}`;
-  }
-  if (target.uncutBuilt < mean - w) {
-    return `below ${label}`;
-  }
-  if (best !== null && best.uncutDelta - target.uncutDelta > w) {
+  if (target.uncutBuilt > mean + w) return `above ${label}`;
+  if (target.uncutBuilt < mean - w) return `below ${label}`;
+  if (best !== null && best.uncutDelta - target.uncutDelta > w)
     return `regressed vs best (${best.arm}, gap ${String(target.uncutDelta - best.uncutDelta)} > ${w.toFixed(0)}) within ${label}`;
-  }
   return `within ${label}`;
 }
 
@@ -215,7 +107,7 @@ function buildRuntimeCohort(options: {
   readonly pairs: readonly PairedBenchArm[];
   readonly targetArm: string | null;
   readonly isJobBench: boolean;
-}): RuntimeCohort {
+}) {
   const { store, snap, runtime, baselineTier, pairs, targetArm, isJobBench } = options;
   const fullTaskCount = isJobBench
     ? JOBBENCH_TASKS.length
@@ -231,22 +123,11 @@ function buildRuntimeCohort(options: {
         full.every((p) => ![...p.built, ...p.baseline].some((r) => r.task === t && isCut(r))),
     ),
   );
-  const rows: CohortArmRow[] = pairs.map((p) => {
+  const canonicalTotals = isJobBench ? JOBBENCH_CANONICAL_MAX : undefined;
+  const rows = pairs.map((p) => {
     const [builtTotal, baselineTotal] = [sumBy(p.built, "points"), sumBy(p.baseline, "points")];
     const [uB, uBase] = [p.built.filter((r) => fair.has(r.task)), p.baseline.filter((r) => fair.has(r.task))];
     const [uncutBuilt, uncutBaseline] = [sumBy(uB, "points"), sumBy(uBase, "points")];
-    const ownFaults = [
-      ...armFaults(store, p.arm, snap.byArm.get(p.arm) ?? [], snap, {
-        role: "built",
-        canonicalTotals: isJobBench ? JOBBENCH_CANONICAL_MAX : undefined,
-      }),
-      ...armFaults(store, p.baselineArm, snap.byArm.get(p.baselineArm) ?? [], snap, {
-        role: "baseline",
-        canonicalTotals: isJobBench ? JOBBENCH_CANONICAL_MAX : undefined,
-        leadHarness: p.harness,
-      }),
-      ...pairInstrumentFaults(p.built, p.baseline),
-    ];
     return {
       arm: p.arm,
       harness: p.harness,
@@ -258,7 +139,7 @@ function buildRuntimeCohort(options: {
         ...(p.droppedBaselineTasks.length > 0
           ? [`${String(p.droppedBaselineTasks.length)} undelivered-baseline dropped`]
           : []),
-        ...ownFaults,
+        ...pairFaults(store, p, snap, { canonicalTotals }),
       ],
       builtTotal,
       baselineTotal,
@@ -300,6 +181,8 @@ function buildRuntimeCohort(options: {
   };
 }
 
+type RuntimeCohort = ReturnType<typeof buildRuntimeCohort>;
+
 function parseJsonSafe(raw: string) {
   try {
     return asRecord(capturedJsonParse(raw));
@@ -308,78 +191,66 @@ function parseJsonSafe(raw: string) {
   }
 }
 
-function rubricMissesFor(store: string, arm: string, task: string): RubricMiss[] {
+function rubricMissesFor(store: string, arm: string, task: string) {
   const [group = "", name = "", extra] = task.split("/");
-  if (extra !== undefined || name === "") {
-    return [];
-  }
+  if (extra !== undefined || name === "") return [];
   const dir = join(store, "dataset", group, name, "eval_result", `eval_${arm}__${group}__${name}`);
   const file = existsSync(dir) ? readdirSync(dir).find((e) => e.endsWith("_judge.json")) : undefined;
   const rubrics = file === undefined ? null : parseJsonSafe(readFileSync(join(dir, file), "utf8"))?.rubrics;
-  return (Array.isArray(rubrics) ? rubrics : []).flatMap((entry, pos) => {
+  return asArray(rubrics).flatMap((entry, pos) => {
     const item = asRecord(entry);
     const res = asRecord(item?.result);
-    if (item === null || res === null || res.passed === true) {
-      return [];
-    }
+    if (item === null || res === null || res.passed === true) return [];
     return [
       {
-        index: (isNumber(item.index) ? item.index : pos) + 1,
-        weight: isNumber(item.weight) ? item.weight : 0,
-        passed: isNumber(res.criteria_passed) ? res.criteria_passed : 0,
-        total: isNumber(res.criteria_count) ? res.criteria_count : 0,
+        index: numberOf(item.index, pos) + 1,
+        weight: numberOf(item.weight),
+        passed: numberOf(res.criteria_passed),
+        total: numberOf(res.criteria_count),
       },
     ];
   });
 }
 
+type RubricMiss = ReturnType<typeof rubricMissesFor>[number];
+
 function commandsInLine(line: string): string[] {
   const obj = line.trim() === "" ? null : parseJsonSafe(line);
-  if (obj === null) {
-    return [];
-  }
+  if (obj === null) return [];
   if (obj.kind === "solve.call") {
     const args = asRecord(asRecord(obj.data)?.args ?? asRecord(obj.data)?.input);
     return isString(args?.command) ? [args.command] : [];
   }
   const content = obj.type === "assistant" ? asRecord(obj.message)?.content : undefined;
-  return (Array.isArray(content) ? content : []).flatMap((b) => {
+  return asArray(content).flatMap((b) => {
     const input = asRecord(asRecord(b)?.input ?? asRecord(b)?.arguments);
     return isString(input?.command) ? [input.command] : [];
   });
 }
 
-function emptyReport(
-  readiness: DomainReadiness,
-  cohorts: readonly RuntimeCohort[],
-  status: RegressionReport["status"],
-): RegressionReport {
-  return {
-    readiness,
-    status,
-    builtTotal: 0,
-    baselineTotal: 0,
-    maxTotal: 0,
-    delta: 0,
-    builtCriteria: UNKNOWN,
-    baselineCriteria: UNKNOWN,
-    droppedBaselineTasks: [],
-    wins: 0,
-    losses: 0,
-    ties: 0,
-    builtSolveUsd: 0,
-    builtJudgeUsd: 0,
-    baselineSolveUsd: 0,
-    baselineJudgeUsd: 0,
-    guideBytes: null,
-    internalStarterSummary: "n/a",
-    tasks: [],
-    tools: [],
-    campaignSolveCount: 0,
-    externalTrajCount: 0,
-    cohorts,
-  };
-}
+const EMPTY_LIST: readonly never[] = [];
+const EMPTY_SCORED = {
+  builtTotal: 0,
+  baselineTotal: 0,
+  maxTotal: 0,
+  delta: 0,
+  builtCriteria: UNKNOWN,
+  baselineCriteria: UNKNOWN,
+  droppedBaselineTasks: EMPTY_LIST,
+  wins: 0,
+  losses: 0,
+  ties: 0,
+  builtSolveUsd: 0,
+  builtJudgeUsd: 0,
+  baselineSolveUsd: 0,
+  baselineJudgeUsd: 0,
+  guideBytes: null,
+  internalStarterSummary: "n/a",
+  tasks: EMPTY_LIST,
+  tools: EMPTY_LIST,
+  campaignSolveCount: 0,
+  externalTrajCount: 0,
+};
 
 function externalTools(store: string, arm: string, tasks: readonly string[], toolNames: readonly string[]) {
   const counts = new Map<string, number>();
@@ -394,13 +265,9 @@ function externalTools(store: string, arm: string, tasks: readonly string[], too
           .toSorted()
           .at(-1)
       : undefined;
-    if (latest === undefined) {
-      continue;
-    }
+    if (latest === undefined) continue;
     trajCount += 1;
-    if (toolNames.length === 0) {
-      continue;
-    }
+    if (toolNames.length === 0) continue;
     const cmds = readFileSync(join(tDir, latest), "utf8")
       .split("\n")
       .flatMap(commandsInLine)
@@ -409,9 +276,7 @@ function externalTools(store: string, arm: string, tasks: readonly string[], too
       .filter((row) => row.substantiveCalls > 0)
       .map((row) => row.name);
     byTask.set(task, used);
-    for (const t of used) {
-      counts.set(t, (counts.get(t) ?? 0) + 1);
-    }
+    for (const t of used) counts.set(t, (counts.get(t) ?? 0) + 1);
   }
   return { counts, byTask, trajCount };
 }
@@ -471,12 +336,17 @@ export function analyzeRegressions(
   readiness: DomainReadiness,
   events: readonly LogEvent[],
   campaignDir = dirname(readiness.log),
-): RegressionReport {
+) {
   const cohorts = cohortsFor(readiness);
-  if (!readiness.evalsActive) return emptyReport(readiness, cohorts, "below-min-promo");
-  if (readiness.qualifiedPair === null || readiness.store === null) {
-    return emptyReport(readiness, cohorts, readiness.ablationNeeded ? "ablation-needed" : "no-bench");
-  }
+  if (!readiness.evalsActive)
+    return { ...EMPTY_SCORED, readiness, cohorts, status: "below-min-promo" as const };
+  if (readiness.qualifiedPair === null || readiness.store === null)
+    return {
+      ...EMPTY_SCORED,
+      readiness,
+      cohorts,
+      status: readiness.ablationNeeded ? ("ablation-needed" as const) : ("no-bench" as const),
+    };
   const pair = readiness.qualifiedPair;
   const { arm, baselineArm, harness } = pair;
   const { store } = readiness;
@@ -498,7 +368,7 @@ export function analyzeRegressions(
   const solves = indexed.solves.filter((s) => s.harness === harness);
   const insideCounts = insideTools(indexed.traces, new Set(solves.map((s) => s.id)), toolNames);
   const { counts: outsideCounts, byTask, trajCount } = externalTools(store, arm, pair.sharedTasks, toolNames);
-  const tasks: TaskDelta[] = pair.built
+  const tasks = pair.built
     .flatMap((b, i) => {
       const a = pair.baseline[i];
       if (a === undefined) return [];
@@ -530,7 +400,7 @@ export function analyzeRegressions(
       : `${sr.session}: ${sr.confirmed ? "confirmed" : "unconfirmed"} (overall ${formatTally(sr.stored)}, post-promotion ${formatTally(sr.cohorts["post-promotion"].whole)}, ${sr.after})`;
   return {
     readiness,
-    status: "scored",
+    status: "scored" as const,
     builtTotal,
     baselineTotal,
     maxTotal: sumBy(pair.built, "total"),
@@ -559,6 +429,8 @@ export function analyzeRegressions(
   };
 }
 
+type RegressionReport = ReturnType<typeof analyzeRegressions>;
+
 const formatMisses = (misses: readonly RubricMiss[]) =>
   misses.length === 0
     ? "none"
@@ -567,9 +439,7 @@ const formatMisses = (misses: readonly RubricMiss[]) =>
         .join(" ");
 
 function formatCohortLines(cohorts: readonly RuntimeCohort[], targetArm: string | null): string[] {
-  if (cohorts.length === 0) {
-    return [];
-  }
+  if (cohorts.length === 0) return [];
   const out = [
     "",
     "## Cross-version cohort backtrack (paired arms in store, stratified by runtime and baseline tier)",
@@ -596,9 +466,7 @@ function formatCohortLines(cohorts: readonly RuntimeCohort[], targetArm: string 
         `  best paired delta: ${c.bestByDelta.arm} (fair-uncut ${signed(c.bestByDelta.uncutDelta)}, all ${signed(c.bestByDelta.delta)})${rawNote}`,
       );
     }
-    if (c.targetVerdict !== null) {
-      out.push(`  target verdict: ${c.targetVerdict}`);
-    }
+    if (c.targetVerdict !== null) out.push(`  target verdict: ${c.targetVerdict}`);
     for (const r of c.rows) {
       const crit =
         r.builtCriteria !== UNKNOWN || r.baselineCriteria !== UNKNOWN

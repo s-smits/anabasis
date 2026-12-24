@@ -1,3 +1,5 @@
+import { settingId } from "../src/kernel/solves.ts";
+import { solveDirs } from "../src/sandbox/policy.ts";
 import { describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -13,17 +15,25 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { asRecord, isString } from "../src/meta/json-shape.ts";
-import { hashJsonValue } from "../src/meta/stable-json.ts";
-import { openHarness, sourceTreeContent } from "../src/harness/open.ts";
-import { foreignTreeFiles, placeOf } from "../src/harness/place.ts";
-import { harnessCapabilities, installedPrograms } from "../src/harness/programs.ts";
-import { materializeToolchain, setupFault, solverToolsIdentity } from "../src/harness/setup.ts";
+import { hashJsonValue } from "../src/meta/digest.ts";
+import {
+  harnessCapabilities,
+  installedPrograms,
+  openHarness,
+  sourceTreeContent,
+} from "../src/harness/programs.ts";
+import {
+  foreignTreeFiles,
+  materializeToolchain,
+  placeOf,
+  setupFault,
+  solverToolsIdentity,
+} from "../src/harness/setup.ts";
 import { writeBare } from "../src/harness/starter.ts";
 import { pinComparisonBuilds } from "../src/kernel/compare.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { comparisonToolsPinner, rejections } from "../src/campaign/comparison.ts";
 import { resolveSolverTools, snapshot, writeProgramsControl } from "../src/builder/store.ts";
-import { networkReach, runSandboxed, sandboxBase, solveDirs } from "../src/tools/command.ts";
+import { networkReach, runSandboxed, sandboxBase } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { writeConditionLock } from "../tools/runs/bench-contract.ts";
 import { isTerminalSolverOutcome } from "../tools/runs/bench-store.ts";
@@ -551,8 +561,8 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
       };
       const condA = { ...baseCond, solverTools: "h1+build:aaaa" };
       const condB = { ...baseCond, solverTools: "h1+build:bbbb" };
-      const idA = conditionId(condA);
-      const idB = conditionId(condB);
+      const idA = hashJsonValue(condA);
+      const idB = hashJsonValue(condB);
       const events = [
         {
           at: "2026-01-01T00:00:00Z",

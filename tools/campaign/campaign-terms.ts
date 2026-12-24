@@ -1,27 +1,48 @@
 import { STARTED, startOf } from "#src/campaign/comparison.ts";
 import { needsStarterCheck, starterIn } from "#src/campaign/climb.ts";
-import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import {
+  comparisonsOf,
+  crashedRun,
+  type Plan,
+  referenceRoom,
+  type ScheduledAction,
+  sessionEnded,
+  short,
+} from "#src/campaign/admission.ts";
+import {
+  ABLATION_AFTER,
+  ablationPause,
   affords,
   AGENT_ROLES,
+  type AgentConfig,
   BudgetExhausted,
+  type ControlSignal,
+  draftObjectiveOf,
+  draftRecord,
   flying,
   inFlight,
+  type Opening,
   openingOf,
+  PAUSE,
+  paused,
   planOf,
   TERMS,
 } from "#src/campaign/opening.ts";
-import type { AgentConfig, Opening } from "#src/campaign/opening.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
-import { ABLATION_AFTER, ablationPause, type ControlSignal, PAUSE, paused } from "#src/campaign/signal.ts";
-import { comparisonsOf, crashedRun, type Plan, referenceRoom, sessionEnded } from "#src/campaign/state.ts";
-import { draftOf } from "#src/examiner/draft.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
-import { append, CALL_KINDS, eachEvent, eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import {
+  append,
+  CALL_KINDS,
+  countLogLines,
+  eachEvent,
+  eventsOf,
+  type LogEvent,
+  readCompact,
+  TRACE_KINDS,
+} from "#src/kernel/log.ts";
 import {
   type Cap,
   freshIncumbent,
@@ -30,15 +51,22 @@ import {
   poolOf,
   referenceOf,
 } from "#src/kernel/reports.ts";
-import { poweredFloor, SIZE } from "#src/kernel/size.ts";
+import { poweredFloor, SIZE } from "#src/kernel/compare.ts";
 import { heldAtGate } from "#src/kernel/task.ts";
 import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
-import { asRecord, asString, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import {
+  asRecord,
+  asString,
+  isNumber,
+  isString,
+  type JsonObject,
+  keyIfDefined,
+  textOf,
+} from "#src/meta/json-shape.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
-import { dirname, resolve } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
-import { sameJsonValue } from "#src/meta/stable-json.ts";
+import { dirname, resolve } from "#src/meta/path.ts";
+import { sameJsonValue } from "#src/meta/digest.ts";
 import { plural } from "#src/meta/text.ts";
 import { waiting, type WaitingSeat, waitOut } from "#src/solver/run.ts";
 import type { DraftAuditor } from "../eval/draft.ts";
@@ -47,13 +75,14 @@ import { PRACTICE, prepare, ungated } from "./prepare.ts";
 import { runPromote } from "./promote.ts";
 import {
   assertKnownReviewer,
+  type Campaign,
   capRead,
   COMPARISON_OPTIONS,
   knownReviewer,
+  type Seated,
   SESSION_OPTIONS,
   solved,
 } from "./round.ts";
-import type { Campaign, Seated } from "./round.ts";
 
 export interface Host {
   readonly load: () => number;
@@ -82,7 +111,7 @@ function isPaused(log: string, began: number, now: number, wallSeconds: number):
     },
     (kind) => kind !== "campaign.word",
   );
-  return hasPause && paused(read(log), began, now, wallSeconds);
+  return hasPause && paused(readCompact(log, TRACE_KINDS), began, now, wallSeconds);
 }
 
 export function gated(
@@ -92,7 +121,7 @@ export function gated(
     host = seated === solved ? HOST : SCRIPTED_HOST,
   }: { readonly seated: Seated; readonly host?: Host | undefined; readonly loaded: boolean },
   log: string,
-  began = read(log).length,
+  began = countLogLines(log),
 ): Seated {
   const clock = host.now ?? Date.now;
   return (campaign, given) => {
@@ -143,17 +172,16 @@ export function crashedSeat(events: readonly LogEvent[]): WaitingSeat {
 }
 
 export async function waitCrashed(log: string, host: Host = HOST): Promise<void> {
-  const events = read(log, CALL_KINDS);
+  const events = readCompact(log, CALL_KINDS);
   const seat = crashedSeat(events);
   const { count, crash } = crashedRun(events);
   if ((await waitOut(log, crash, host.sleep, new Date(), seat)) || crash === null || !NETWORK.test(crash)) {
     return;
   }
   if (count === 0 || count >= CRASHES_IN_A_ROW) return;
-  const ended = events.findLastIndex(
-    ({ kind }) => kind === "exam.finished" || kind === "build.finished" || kind === "draft.finished",
-  );
-  if (events.slice(ended + 1).some(({ kind, data }) => kind === WAITED && data.for === "network")) return;
+  const ended = eventsOf(events, ["exam.finished", "build.finished", "draft.finished"]).at(-1)?.index ?? -1;
+  if (eventsOf(events, WAITED).some(({ index, event: { data } }) => index > ended && data.for === "network"))
+    return;
   const ms = count === 1 ? NETWORK_WAITS_MS[0] : NETWORK_WAITS_MS[1];
   console.log(
     `the network failed the last session: the campaign waits ${String(ms / 60_000)} minutes, then goes on`,
@@ -164,7 +192,7 @@ export async function waitCrashed(log: string, host: Host = HOST): Promise<void>
 
 export function checkAblationPause(log: string, values: Pick<Values, "ablation">): string | null {
   if (!values.ablation) return null;
-  const why = ablationPause(read(log));
+  const why = ablationPause(readCompact(log, TRACE_KINDS));
   if (why === null) return null;
   append(log, "campaign.word", { word: PAUSE, why, after: ABLATION_AFTER });
   console.log(`pausing on ${why}`);
@@ -317,7 +345,7 @@ export async function promoteMade(
 }
 
 export function revertMade(log: string, owed: Extract<ScheduledAction, { move: "revert" }>): void {
-  const from = referenceOf(read(log, TRACE_KINDS)) ?? "starter";
+  const from = referenceOf(readCompact(log, TRACE_KINDS)) ?? "starter";
   moved(log, owed, { harness: owed.harness });
   append(log, "harness.reverted", { harness: owed.harness, from, reason: owed.why });
 }
@@ -358,7 +386,7 @@ function resolvePrompt(
   const prompt = given ?? was?.prompt ?? null;
   if (prompt === null)
     throw new Error(`give the prompt the campaign opens from with --prompt: ${log} holds none`);
-  if (was !== null && was.prompt !== prompt && draftOf(events) !== null)
+  if (was !== null && was.prompt !== prompt && draftRecord(events) !== null)
     throw new Error(
       "the campaign's exam was drafted from another prompt than this command gives: a prompt names one campaign, and another takes a name of its own",
     );
@@ -402,7 +430,7 @@ export function opened(
   seats: "paid" | "scripted",
   heard: readonly ControlSignal[] = [],
 ): Opening {
-  const events = read(log, CALL_KINDS);
+  const events = readCompact(log, CALL_KINDS);
   const was = openingOf(events);
   const budget = resolveBudget(values, was, seats, heard);
   const prompt = resolvePrompt(values, was, log, events);
@@ -420,7 +448,8 @@ export function opened(
     examiner: seatOf(values.examiner, values["examiner-effort"], was?.seats.examiner),
     reviewer: seatOf(values.reviewer, values["reviewer-effort"], was?.seats.reviewer),
   };
-  const began = events.findLast(({ kind, data }) => kind === STARTED && isNumber(data.level))?.data.level;
+  const began = eventsOf(events, STARTED).findLast(({ event: { data } }) => isNumber(data.level))?.event.data
+    .level;
   if (isNumber(began) && values.level !== undefined && Number(values.level) !== began)
     throw new Error(
       `--level ${values.level}: the campaign's comparisons began at level ${String(began)}, and a term is never moved after a result. Drop the flag; another level is another campaign`,
@@ -430,7 +459,7 @@ export function opened(
   if (
     was !== null &&
     externalWebSearch !== (was.externalWebSearch === true) &&
-    events.some(({ kind }) => kind === STARTED || kind === "solve.started")
+    eventsOf(events, [STARTED, "solve.started"]).length > 0
   )
     throw new Error(
       `--${externalWebSearch ? "" : "no-"}external-web-search: solves already began; changing it mid-campaign breaks comparability`,
@@ -463,7 +492,7 @@ export function opened(
   if (seats === "paid") {
     if (resolvedSeats.reviewer === null)
       throw new Error("name --reviewer: a paid campaign needs a Referee to rule its rejections");
-    if (frozenChecker(events) !== null && hasJudge(draftOf(events)?.objective))
+    if (frozenChecker(events) !== null && hasJudge(draftObjectiveOf(events)))
       assertKnownReviewer(resolvedSeats.reviewer.model);
   }
   counted(
@@ -477,7 +506,7 @@ export function opened(
     opening,
     was === null ? resolvedSeats.examiner !== null : freshIncumbent(events),
   );
-  const { answers: _heard, led: _led, ...kept } = events.findLast(({ kind }) => kind === OPENED)?.data ?? {};
+  const { answers: _heard, led: _led, ...kept } = eventsOf(events, OPENED).at(-1)?.event.data ?? {};
   if (!values["dry-run"] && (heard.length > 0 || !sameJsonValue(kept, record))) {
     mkdirSync(dirname(log), { recursive: true });
     append(log, OPENED, {
@@ -490,8 +519,8 @@ export function opened(
 
 export function nextId(events: readonly LogEvent[], prefix: string): string {
   const taken = events.flatMap(({ data }) => {
-    const id = isString(data.session) && data.session.startsWith(`${prefix}-`) ? data.session : "";
-    const nth = Number(id.slice(prefix.length + 1));
+    const id = textOf(data.session);
+    const nth = id.startsWith(`${prefix}-`) ? Number(id.slice(prefix.length + 1)) : Number.NaN;
     return Number.isInteger(nth) ? [nth] : [];
   });
   return `${prefix}-${String(Math.max(0, ...taken) + 1)}`;
@@ -640,7 +669,7 @@ export function comparisonOf(decided: CompareMove, turn: Turn) {
 }
 
 export function turnOf({ log, values, opening, seats, held, campaign }: TurnSource): Turn {
-  const events = read(log);
+  const events = readCompact(log, CALL_KINDS);
   const admits = (values.admit ?? "")
     .split(",")
     .map((id) => id.trim())
@@ -708,6 +737,6 @@ export function examinedLine(
   }
   const label = EXAM_DONE.has(ended.ended)
     ? "ended whole"
-    : (EXAM_END[asString(ended.ended) ?? ""] ?? "ended at its limits");
+    : (EXAM_END[textOf(ended.ended)] ?? "ended at its limits");
   return `Examiner session ${begun} ${label}, and had ${plural(Array.isArray(ended.held) ? ended.held.length : 0, "task")} admitted.`;
 }

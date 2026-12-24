@@ -1,10 +1,7 @@
-import { AGENT_DIR } from "../meta/bundle-layout.ts";
+import { AGENT_DIR, CODING_TOOLS } from "../meta/bundle-layout.ts";
 import { mkdirSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { join } from "../meta/path.ts";
-import { CODING_TOOLS } from "../tools/coding.ts";
-
-const HOST_ONLY_LINE = /(?:^|\r?\n)#{1,6}[ \t]+Validity and score[ \t]*(?:#+[ \t]*)?(?=\r?\n|$)/iu;
 
 const CHECKER = "check-rota";
 
@@ -159,11 +156,6 @@ Example guide
 ${EXAMPLE.guide.trimEnd()}
 \`\`\`
 `;
-
-export function portableGuide(guide: string): string {
-  const match = HOST_ONLY_LINE.exec(guide);
-  return match === null ? guide : guide.slice(0, match.index);
-}
 
 export function writeBare(dir: string): void {
   mkdirSync(join(dir, AGENT_DIR), { recursive: true });

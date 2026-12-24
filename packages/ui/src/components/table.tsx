@@ -1,18 +1,39 @@
 import {
+  type ColumnDef,
+  type ColumnFiltersState,
   getCoreRowModel,
   getFacetedRowModel,
   getFilteredRowModel,
   getSortedRowModel,
+  type SortingState,
   useReactTable,
 } from "@tanstack/react-table";
-import type { ColumnDef, ColumnFiltersState, SortingState } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { Fragment, type ReactNode, useMemo } from "react";
+import type { Withheld } from "../models.ts";
 import { useKept } from "../route.ts";
-import { Filters, Search } from "../views/controls.tsx";
-import { Choose } from "./picker.tsx";
+import { matchesTerms } from "../views/campaign-data.ts";
+import { Choose, Filters, Search } from "./picker.tsx";
 import { Button, NoSignal } from "./primitives.tsx";
-import { matchesTerms } from "./tool-call.tsx";
+
+const WHY = {
+  label: "while its rejection waits for a person's label",
+  report: "until its comparison reports",
+} as const satisfies Record<Exclude<Withheld, null>, string>;
+
+export function ExamSide({ what }: { what: string }): React.JSX.Element {
+  return (
+    <p className="ana-exam-side">
+      The exam side holds {what}: start the server with <code>--exam-side</code> to open it.
+    </p>
+  );
+}
+
+export const withheldWords = (why: Exclude<Withheld, null>): string => WHY[why];
+
+export function RulingWithheld({ why }: { why: Exclude<Withheld, null> }): React.JSX.Element {
+  return <p className="ana-exam-side">The ruling is withheld {WHY[why]}, in either tier.</p>;
+}
 
 const ROWS = 200;
 

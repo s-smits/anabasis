@@ -356,7 +356,7 @@ describe.skipIf(!osIsolationSupport().ok)("a verdict's checks", () => {
   it("leave no tool running once a check has run past its time", async () => {
     for (const wipes of [false, true]) {
       const said = await within(brief(task("linger", { wipes }), {}), 5000);
-      expect(said).toMatchObject({ kind: "faulty", check: "lingers" });
+      expect(said).toEqual({ kind: "faulty", check: "lingers", reason: "the check timed out after 300 ms" });
       await untilMarked(LINGER, false);
     }
   });

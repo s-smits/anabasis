@@ -80,11 +80,11 @@ Reuse existing owners (`design-and-seats`, `try-before-launch`, `run-improvement
 Whenever both Claude and Codex have quota headroom, evaluate substantive seat, prompt, or campaign overhauls **on both families at the same commit**:
 
 1. **Paired run or simulation:** Launch one Claude and one Codex `--ablation` (or paired `live-seat.ts` cuts) at the same commit on one shared domain (`buffer`, `truss`, or `jobstat`).
-2. **Joint WRI triage:** Run `wri2p2.ts` across both logs and classify each finding before editing:
+2. **Joint WRI triage:** Read both logs and classify each finding before editing:
    - **Shared structural defect** (wall, contract, billing, scheduler, thread contention) -> fix upstream at the single owner.
    - **Single-family-exposed latent defect** (GPT schema/DOA trap; Opus fragile CLI or family collapse) -> fix structurally so both families benefit.
    - **Genuine behavioural divergence** (wake throughput vs generator density; turn horizon vs early submit) -> resolve via neutral host mechanics, never provider-branched prompts.
-3. **Dual-family Keep-or-Revert parity and release proofs:** A PR keeps only if it improves at least one family on its target factor and trips no hard revert trigger (`run-improvement-campaign` §4) on the other family. Tagged releases (`bun run land -- <top> --merge --tag vX.Y.Z [--proof <run>]...`) print an advisory release-proof summary on `0.x` tags (patch `>= 1` confirmed promo/family, minor `>= 2` confirmed promos/family) and block `major >= 1` tags unless the `4`-cell single-campaign `0`-revert bar (`>= 2` confirmed promos per cell across `{claude, openai-codex} x {>= 2 domains}`, `0` A/A false steps, `0` unadmitted instruments) passes or is explicitly waived (`--waive-proof <reason>`).
+3. **Dual-family Keep-or-Revert parity and release proofs:** A PR keeps only if it improves at least one family on its target factor and meets no bar for withdrawal (`run-improvement-campaign` §8) on the other family. Tagged releases (`bun run land -- <top> --merge --tag vX.Y.Z [--proof <run>]...`) print an advisory release-proof summary on `0.x` tags (patch `>= 1` confirmed promo/family, minor `>= 2` confirmed promos/family) and block `major >= 1` tags unless the `4`-cell single-campaign `0`-revert bar (`>= 2` confirmed promos per cell across `{claude, openai-codex} x {>= 2 domains}`, `0` A/A false steps, `0` unadmitted instruments) passes or is explicitly waived (`--waive-proof <reason>`).
 
 ### Mode B: Asymmetric propagation (intermediate draft PRs when one family is quota-capped)
 

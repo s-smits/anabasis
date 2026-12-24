@@ -429,10 +429,6 @@ function commandRefusal(words: readonly string[], scope: Scope): string | null {
     if (wri !== -1 && plain.slice(wri + 1).some((w) => PRIMARY.has(w))) {
       return "the primary's step";
     }
-    const loop = plain.findIndex((w) => basename(w) === "wri2p2.ts" || basename(w) === "wri2p2");
-    if (loop !== -1 && plain.slice(loop + 1).includes("open")) {
-      return "the primary's step";
-    }
   }
   if (tool === "git") {
     const verb = rest.find((w, i) => !w.startsWith("-") && !["-C", "-c"].includes(rest[i - 1] ?? ""));

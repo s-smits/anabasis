@@ -38,4 +38,4 @@ For **behavioural rewrites** (prompts, verifier/acceptance gates, scoring/decisi
 | Step 5 verification after deleting/replacing high-importance tests | [test-code-alignment](../test-code-alignment/SKILL.md) (`mutate.ts --old`, `reach.ts`, `<= 10%` answered cap) |
 | Proving a behavioural compartment rewrite before live spend | [try-before-launch](../try-before-launch/SKILL.md) (paired before/after + regression control) |
 | Publishing the squashed rewrite commit or folding a multi-PR stack | [stack-pr](../stack-pr/SKILL.md) (`land --sanitize`) or [consolidate-stack](../consolidate-stack/SKILL.md) |
-| Picking the 1–2 urgent compartments after a paused ablation | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) (`plan.md`, Keep-or-Revert) |
+| Choosing what to repair after a pause | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) §6 |

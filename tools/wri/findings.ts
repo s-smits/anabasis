@@ -1,5 +1,5 @@
-import { DAY_MS, printed } from "#src/meta/text.ts";
-import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
+import { DAY_MS } from "#src/meta/text.ts";
+import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { domainOf, packOf } from "../runs/registry.ts";
 
@@ -41,18 +41,14 @@ const VETTING = "vetting.md";
 const REGISTER = join(REFERENCES, "standing-findings.md");
 const DATED = /^(\d{4}-\d{2}-\d{2})-/u;
 const FINDING = /lane\d+-[a-z]+\d+|\d+(?:\.\d+)?|primary/gu;
-const OUTCOMES = ["confirmed", "refuted", "inconclusive", "not-observed", "pending"] as const;
-const OUTCOME_SYNONYMS = new Map<string, (typeof OUTCOMES)[number]>([
+const OUTCOME_SYNONYMS = new Map<string, string>([
   ["held", "confirmed"],
+  ["holds", "confirmed"],
   ["falsified", "refuted"],
   ["unreached", "not-observed"],
   ["not observed", "not-observed"],
 ]);
-const COUNTED_LINE = "Log events at resolution:";
 const COUNTED = /^Log events at resolution: (\d+)\.?$/mu;
-const OPPOSED = "Intentionally opposed";
-const PULL_LINE = /^[-*\s]*\*?\*?Pull requests?\*?\*?:\*?\*?\s*(.+)$/gmu;
-const LEADING_PULLS = /^#\d+(?:\s*,\s*#\d+)*/u;
 
 const stripNonProse = (t: string) =>
   t.replaceAll(/<!--[\s\S]*?-->/gu, "").replaceAll(/^```[\s\S]*?^```/gmu, "");
@@ -69,14 +65,6 @@ export function section(markdown: string, heading: string): string {
   const rest = lines.slice(from + 1);
   const end = rest.findIndex((l) => l.startsWith("## "));
   return (end === -1 ? rest : rest.slice(0, end)).join("\n").trim();
-}
-
-export function sectionOf(text: string, heading: string): string[] | null {
-  const lines = stripNonProse(text).split("\n");
-  const start = lines.findIndex((l) => l.trim() === `## ${heading}`);
-  if (start === -1) return null;
-  const end = lines.findIndex((l, i) => i > start && l.startsWith("## "));
-  return lines.slice(start + 1, end === -1 ? undefined : end).filter((l) => l.trim() !== "");
 }
 
 export function lanesOf(markdown: string): Lane[] {
@@ -125,7 +113,7 @@ export const ownersOf = (markdown: string): string[] =>
     return cell === undefined ? [] : [...cell.matchAll(/`([^`]+)`/gu)].flatMap(([, o]) => o ?? []);
   });
 
-export function checkedStepsOf(campaigns: readonly string[]): string[][] {
+function checkedStepsOf(campaigns: readonly string[]): string[][] {
   return [
     ...[...new Set(campaigns.map(domainOf))].map((d) => [WRI, "backtrack", "--domain", d]),
     ...[...new Set(campaigns.map(packOf))].flatMap((p) => [
@@ -138,7 +126,7 @@ export function checkedStepsOf(campaigns: readonly string[]): string[][] {
   ];
 }
 
-export function missingRecordSections(record: string, campaigns: readonly string[]): string[][] {
+function missingRecordSections(record: string, campaigns: readonly string[]): string[][] {
   const sections = record.split(/^## /mu).slice(1);
   return checkedStepsOf(campaigns).filter(
     (words) =>
@@ -147,13 +135,6 @@ export function missingRecordSections(record: string, campaigns: readonly string
       ),
   );
 }
-
-export const recordStep = (owed: number, dir: string): string[] =>
-  owed === 0
-    ? []
-    : [
-        `${String(owed)} read(s) of the record across runs are owed, which the primary makes while the lane sessions work: bun ${RECORD_VERB} --out ${dir}`,
-      ];
 
 export function recordWith(
   record: string,
@@ -205,10 +186,6 @@ export function findingsIn(vetting: string) {
   });
 }
 
-export const confirmedIn = (vetting: string): string[] =>
-  findingsIn(vetting)
-    .filter(({ verdict }) => verdict === "confirmed")
-    .map(({ id }) => id);
 export const standingLines = (register = readFileSync(REGISTER, "utf8")): string =>
   rowsOf(register, "key")
     .map(([key = "", finding = ""]) => `- \`${key}\`: ${finding}`)
@@ -393,21 +370,6 @@ export function findingsLedger(root: string, until: number, days: number): strin
   ];
 }
 
-type Parent = {
-  readonly name: string;
-  readonly predictions: string;
-  readonly outcomes: string;
-  readonly plan?: string;
-};
-type Carried = { readonly run: string; readonly tokens: ReadonlySet<string> };
-type RunLedgers = Parent & {
-  readonly plan: string;
-  readonly awaited: boolean;
-  readonly older: string;
-  readonly events: number | null;
-};
-type Resolved = Pick<RunLedgers, "predictions" | "outcomes" | "events">;
-
 const isSep = (cells: readonly string[] | null | undefined) =>
   cells?.every((c) => /^(?=..):?-+:?$/u.test(c)) === true;
 
@@ -483,9 +445,6 @@ export function idsOf(text: string): string[] {
     .filter(Boolean);
 }
 
-export const hasInlineOutcomes = (predictions: string): boolean =>
-  forecastTables(predictions).some(({ header }) => header.includes("outcome"));
-
 export function outcomesOf(text: string): Map<string, string> {
   return new Map(
     forecastTables(text).flatMap(({ header, rows }) => {
@@ -499,180 +458,21 @@ export function outcomesOf(text: string): Map<string, string> {
   );
 }
 
-const carriedOf = (predictions: string): ReadonlySet<string> =>
-  new Set(
-    (sectionOf(predictions, "Carried") ?? [])
-      .join("\n")
-      .matchAll(/(?<![\w.-])[a-z][\w.-]*:[A-Za-z]\w*(?:-\w+)*(?![\w:]|-\w)/gu)
-      .map(([t]) => t),
-  );
-const carriedName = (run: string, id: string) => (id.includes(":") ? id : `${run}:${id}`);
-const requiredIds = (predictions: string): string[] => [
-  ...new Set([...idsOf(predictions), ...carriedOf(predictions)]),
-];
-const unconfirmedIds = (ids: readonly string[], outcomes: string) => {
-  const out = outcomesOf(outcomes);
-  return ids.filter((id) => out.get(id) !== "confirmed");
-};
-const resolvedEventCount = (outcomes: string) => {
-  const c = COUNTED.exec(stripNonProse(outcomes))?.[1];
-  return c === undefined ? null : Number(c);
-};
 const outsideIds = (predictions: string) =>
   forecastTables(predictions).flatMap(({ header, rows }) =>
     rows
       .filter((r) => r[header.indexOf("group")]?.toLowerCase() === "outside")
       .map(([id = ""]) => stripTicks(id)),
   );
-const staleOf = ({ predictions, outcomes, events }: Resolved) => {
-  if (events === null || events <= (resolvedEventCount(outcomes) ?? 0)) return [];
-  const outside = outsideIds(predictions);
-  return [...outcomesOf(outcomes)]
-    .filter(([id, o]) => (o === "not-observed" || o === "pending") && !outside.includes(id))
+const SETTLED = new Set(["confirmed", "refuted", "inconclusive", "not-observed"]);
+
+export function openForecasts(text: string, events: number): string[] {
+  const outside = outsideIds(text);
+  const counted = Number(COUNTED.exec(stripNonProse(text))?.[1] ?? 0);
+  return [...outcomesOf(text)]
+    .filter(([id]) => !outside.includes(id))
+    .filter(([, o]) => !SETTLED.has(o) || (o === "not-observed" && events > counted))
     .map(([id]) => id);
-};
-
-export function unresolvedOf(ledgers: Resolved, read: string | undefined, from: string): string[] {
-  const { predictions, outcomes, events } = ledgers;
-  const [predicted, outcome, stale] = [requiredIds(predictions), outcomesOf(outcomes), staleOf(ledgers)];
-  const unsettled = predicted.filter((id) => !OUTCOMES.some((w) => w === outcome.get(id)));
-  const outside = outsideIds(predictions).filter((id) => !unsettled.includes(id));
-  const stray = [...outcome.keys()].filter((id) => !predicted.includes(id));
-  const arrived = read === "scored" || read === "skipped";
-  const waiting = outside.filter((id) => (outcome.get(id) === "pending") === arrived);
-  const counted = resolvedEventCount(outcomes);
-  const record = events === null ? "" : `, and record "${COUNTED_LINE} ${String(events)}" on its own line`;
-  return [
-    unsettled.length > 0
-      ? `resolve ${unsettled.join(", ")} from the log as ${OUTCOMES.join(", ")} (use pending only until the deciding event occurs), citing the count or event and UTC timestamp${record}`
-      : "",
-    stale.length > 0
-      ? `${stale.join(", ")} were resolved as not-observed or pending at ${counted === null ? "no recorded event count" : `${String(counted)} events`}, and the log now has ${String(events)} events: re-resolve them${record}`
-      : "",
-    waiting.length === 0
-      ? ""
-      : arrived
-        ? `${waiting.join(", ")} remain pending while ${OUTSIDE} marks this run as ${read ?? ""}: resolve each from those benchmark counts`
-        : `${waiting.join(", ")} depend on an external evaluation, and ${OUTSIDE} does not yet mark this run as scored or skipped: keep them pending until it does`,
-    stray.length > 0 ? `${stray.join(", ")} are not predicted in ${from}` : "",
-  ].filter(Boolean);
-}
-
-export const notDoneOf = (plan: string): string[] =>
-  stripNonProse(plan)
-    .split("\n")
-    .filter((l) => /^## Not done\b/u.test(l))
-    .flatMap((l) => sectionOf(plan, l.slice(3).trim()) ?? []);
-
-const formatOutcome = (run: RunLedgers, id: string) => {
-  const o = outcomesOf(run.outcomes).get(id) ?? "";
-  return OUTCOMES.some((w) => w === o) ? (staleOf(run).includes(id) ? `${o}, stale` : o) : "unresolved";
-};
-
-export const cycleViewOf = (runs: readonly RunLedgers[]): string[] =>
-  printed(
-    ["run", "id", "outcome"],
-    runs.flatMap((r) => requiredIds(r.predictions).map((id) => [r.name, id, formatOutcome(r, id)])),
-  ).split("\n");
-
-export function droppedOf(runs: readonly RunLedgers[], carried: readonly Carried[]): string[] {
-  const linesOf = (among: readonly RunLedgers[]) =>
-    among.flatMap((run) => {
-      const [outcome, opposed] = [outcomesOf(run.outcomes), (sectionOf(run.plan, OPPOSED) ?? []).join("\n")];
-      const others = new Set(carried.filter((e) => e.run !== run.name).flatMap(({ tokens }) => [...tokens]));
-      const left = requiredIds(run.predictions)
-        .map((id) => ({ id, status: outcome.get(id) ?? "" }))
-        .filter(
-          ({ id, status }) =>
-            (status === "not-observed" || status === "refuted") &&
-            !others.has(carriedName(run.name, id)) &&
-            !names(opposed, id),
-        );
-      return left.length === 0
-        ? []
-        : [`- ${run.name}: ${left.map(({ id, status }) => `${id} (${status})`).join(", ")}`];
-    });
-  const [dropped, unaudited] = [
-    linesOf(runs.filter(({ plan }) => plan !== "")),
-    linesOf(runs.filter(({ awaited }) => !awaited)),
-  ];
-  return [
-    "# Dropped predictions: refuted or not observed, uncarried by any fork and not retired",
-    "",
-    ...(dropped.length === 0 ? ["- none"] : dropped),
-    ...(unaudited.length === 0
-      ? []
-      : [
-          "",
-          "# Unaudited runs: refuted or not observed in a stopped run without an investigation, uncarried by any fork",
-          "",
-          ...unaudited,
-        ]),
-  ];
-}
-
-export function stillMissingOf(run: RunLedgers): string[] {
-  const listed = (lines: readonly string[]) => (lines.length === 0 ? ["- none"] : lines);
-  return [
-    `# Still missing: ${run.name}`,
-    "",
-    "## Unconfirmed",
-    "",
-    ...listed(
-      unconfirmedIds(requiredIds(run.predictions), run.outcomes).map(
-        (id) => `- ${id}: ${formatOutcome(run, id)}`,
-      ),
-    ),
-    "",
-    "## Not done",
-    "",
-    ...(run.plan === "" ? ["- no plan yet"] : listed(notDoneOf(run.plan))),
-    "",
-    "## Intentionally opposed",
-    "",
-    ...listed(sectionOf(run.plan, OPPOSED) ?? sectionOf(run.older, OPPOSED) ?? []),
-  ];
-}
-
-export function carryOf(
-  predictions: string,
-  parents: readonly Parent[],
-): { owed: string[]; missing: string[] } {
-  const owed = parents.flatMap(({ name, predictions: p, outcomes, plan = "" }) => {
-    const opposed = (sectionOf(plan, OPPOSED) ?? []).join("\n");
-    return unconfirmedIds(idsOf(p), outcomes)
-      .filter((id) => !names(opposed, id))
-      .map((id) => carriedName(name, id));
-  });
-  const carried = carriedOf(predictions);
-  return { owed, missing: owed.filter((t) => !carried.has(t)) };
-}
-
-export function pullsOf(plan: string): number[] {
-  const nums: number[] = [];
-  for (const m of stripNonProse(plan).matchAll(PULL_LINE)) {
-    const rest = (m[1] ?? "").trim();
-    if (/^none\b/iu.test(rest)) {
-      continue;
-    }
-    for (const [, digits] of (LEADING_PULLS.exec(rest)?.[0] ?? "").matchAll(/#(\d+)/gu)) {
-      const v = Number(digits);
-      if (!nums.includes(v)) {
-        nums.push(v);
-      }
-    }
-  }
-  return nums;
-}
-
-export const noPullOf = (plan: string): boolean =>
-  [...stripNonProse(plan).matchAll(PULL_LINE)].some((m) => /^none\b.*\S/iu.test((m[1] ?? "").trim()));
-
-export function names(text: string, token: string): boolean {
-  return new RegExp(
-    `(?:^|[^\\w-])${token.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`)}(?:[^\\w-]|$)`,
-    "mu",
-  ).test(stripNonProse(text));
 }
 
 const ledgerFolders = (root: string, dir: string) => [
@@ -689,54 +489,6 @@ export const ledgerFiles = (root: string, dir: string, file: string): string[] =
   ledgerFolders(root, dir)
     .map((f) => join(f, file))
     .filter(existsSync);
-
-export function predictionFiles(root: string, dir: string, run: string): string[] {
-  const canonical = join(root, "predictions", `${run}.md`);
-  const direct = [
-    ...new Set([
-      ...(existsSync(canonical) ? [canonical] : []),
-      ...ledgerFiles(root, dir, `predictions-${run}.md`),
-    ]),
-  ];
-  if (direct.length > 0 || !existsSync(root)) {
-    return direct;
-  }
-  return readdirSync(root)
-    .filter((e) => DATED.test(e))
-    .map((e) => join(root, e, `predictions-${run}.md`))
-    .filter(existsSync);
-}
-
-export const predictionOf = (root: string, dir: string, run: string): string | null => {
-  const found = predictionFiles(root, dir, run);
-  return found.length === 1 ? (found[0] ?? null) : null;
-};
-
-export const carriedIn = (root: string, dir: string): Carried[] => [
-  ...ledgerFolders(root, dir)
-    .filter((f) => existsSync(f) && statSync(f).isDirectory())
-    .flatMap((f) =>
-      readdirSync(f)
-        .filter((n) => /^predictions-.+\.md$/u.test(n))
-        .map((n) => ({
-          run: n.slice("predictions-".length, -".md".length),
-          tokens: carriedOf(readFileSync(join(f, n), "utf8")),
-        })),
-    ),
-  ...(existsSync(join(root, "predictions")) && statSync(join(root, "predictions")).isDirectory()
-    ? readdirSync(join(root, "predictions"))
-        .filter((n) => n.endsWith(".md") && !n.startsWith("outcomes-"))
-        .map((n) => ({
-          run: n.replace(/^predictions-/u, "").slice(0, -".md".length),
-          tokens: carriedOf(readFileSync(join(root, "predictions", n), "utf8")),
-        }))
-    : []),
-];
-
-export const ledgerOf = (root: string, dir: string, file: string): string | null => {
-  const found = ledgerFiles(root, dir, file);
-  return found.length === 1 ? (found[0] ?? null) : null;
-};
 
 export const outsideOf = (root: string, dir = root): Map<string, string> =>
   new Map(
@@ -757,16 +509,3 @@ export const pendingOutsideReads = (
       ([run]) =>
         `outside · ${run} · external benchmark pending in ${OUTSIDE}: run it when login capacity opens, then mark the row scored or skipped`,
     );
-
-export const launchForks = (deviations: string): string[] =>
-  rowsOf(deviations, "step")
-    .filter(([step]) => step === "launch")
-    .flatMap(([, r = ""]) => r.match(/[\w.-]+-forkedPR\d+(?:-\w+)*/gu) ?? []);
-
-export function madeBy(plan: string, deviations: string, name: string): boolean {
-  const pull = pullsOf(plan).at(-1) ?? null;
-  const fork = /forkedPR(\d+)(?!\d)/u.exec(name)?.[1];
-  return (
-    (pull !== null && fork !== undefined && Number(fork) === pull) || launchForks(deviations).includes(name)
-  );
-}

@@ -1,26 +1,13 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import {
-  deferredBy,
   domainBreakers,
-  dueLines,
-  nextOf,
-  openingOf,
   promptDriftWarnings,
+  stepOf,
 } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
 import { pulse } from "#tools/runs/pulse.ts";
 import { promptOpeningOf, type Run } from "#tools/runs/registry.ts";
-import { clockTurns, progressOf as rowOf, triggerOf } from "#tools/runs/summary.ts";
-import {
-  carriedIn,
-  carryOf,
-  checkedStepsOf,
-  idsOf,
-  madeBy,
-  noPullOf,
-  outcomesOf,
-  pullsOf,
-  unresolvedOf,
-} from "#tools/wri/findings.ts";
+import { progressOf as rowOf, triggerOf } from "#tools/runs/summary.ts";
+import { idsOf, openForecasts, outcomesOf } from "#tools/wri/findings.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
@@ -116,9 +103,6 @@ describe("the trigger across promotions 0..5 and non-promotion bounds", () => {
     const pausedRow = rowOf(live, pausedLog, now);
     expect(pausedRow.ablationPaused).toBe(true);
     expect(triggerOf(pausedRow)).toBe("ablation pause");
-    expect(openingOf({ ...live, ablationPaused: true }, "ablation pause", [])[0]).toBe(
-      "step: open · ablation pause",
-    );
 
     const endedAfterPause = [...pausedLog, event(4, "campaign.ended", { ending: "stop" })];
     expect(rowOf({ ...live, live: false }, endedAfterPause, now).ablationPaused).toBe(false);
@@ -135,266 +119,32 @@ describe("the trigger across promotions 0..5 and non-promotion bounds", () => {
   });
 });
 
-describe("a run's step at promotions 1..5 and exact-count deferredBy", () => {
-  const row = { name: "r1", host: "here", live: true };
-  const pausing = (args: string[]) => [{ pid: 1, cwd: "/w", args }];
+describe("the step a run is due", () => {
+  const row = { name: "r1", live: true };
+  const none = { path: "p.md", open: [] };
 
-  it("emits decide at promotions 1..4 and ceiling pause at 5+", () => {
-    for (const promos of [1, 2, 3, 4]) {
-      const trigger = promos === 1 ? "1 promotion" : `${String(promos)} promotions`;
-      const lines = openingOf({ ...row, promotions: promos }, trigger, []);
-      expect(lines[0]).toStartWith(`step: decide · ${trigger};`);
-      expect(lines[1]).toBe("  bun run runs pause r1 --after reported --yes");
-    }
-    const atCeiling = openingOf({ ...row, promotions: 5 }, "5 promotions", []);
-    expect(atCeiling[0]).toStartWith("step: pause · 5 promotions; ceiling reached (5 promotions)");
-    expect(atCeiling[1]).toBe("  bun run runs pause r1 --after reported --yes");
-
-    const clockPause = openingOf({ ...row, promotions: 0 }, "12.0 h since opening", []);
-    expect(clockPause[0]).toBe(
-      "step: pause · 12.0 h since opening; the investigation opens once the run stops after its next comparison",
-    );
+  it("asks for a decision on a live run at a trigger, until a pause of that run is armed", () => {
+    const decide =
+      "decide · r1 · 1 promotion · read it, then continue or pause (run-improvement-campaign §5)";
+    expect(stepOf(row, null, false, none)).toBeNull();
+    expect(stepOf(row, "1 promotion", false, none)).toBe(decide);
+    expect(stepOf(row, "1 promotion", true, none)).toBeNull();
   });
 
-  it("keeps past a promotion only when the deviation names that exact promotion trigger", () => {
-    const clockDev = ["| step | reason |\n| --- | --- |\n| pause:r1 | still climbing |"];
-    expect(deferredBy(clockDev, "r1", "12.0 h since opening", 0)).toBe("still climbing");
-    expect(deferredBy(clockDev, "r1", "1 promotion", 1)).toBeNull();
-
-    const p1Dev = ["| step | reason |\n| --- | --- |\n| pause:r1 | past 1 promotion: waiting for P2 |"];
-    expect(deferredBy(p1Dev, "r1", "1 promotion", 1)).toBe("past 1 promotion: waiting for P2");
-    expect(deferredBy(p1Dev, "r1", "2 promotions", 2)).toBeNull();
-
-    const p2Dev = ["| step | reason |\n| --- | --- |\n| pause:r1 | past 2 promotions: waiting for P3 |"];
-    expect(deferredBy(p2Dev, "r1", "2 promotions", 2)).toBe("past 2 promotions: waiting for P3");
-    expect(deferredBy(p2Dev, "r1", "3 promotions", 3)).toBeNull();
-  });
-
-  it("waits while a pause of the run is armed, and opens once the run has stopped", () => {
-    const armed = pausing(["bun", "tools/runs/cli.ts", "pause", "r1", "--after", "reported", "--yes"]);
-    expect(openingOf({ ...row, promotions: 2 }, "2 promotions", armed)[0]).toStartWith("step: waits");
-    expect(
-      openingOf(
-        { ...row, promotions: 2 },
-        "2 promotions",
-        pausing(["bun", "tools/runs/cli.ts", "continue", "r1", "--after", "reported"]),
-      )[0],
-    ).toStartWith("step: pause");
-    expect(
-      openingOf(
-        { ...row, promotions: 2 },
-        "2 promotions",
-        pausing(["bun", "tools/runs/cli.ts", "continue", "r1"]),
-      )[0],
-    ).toStartWith("step: decide");
-    expect(
-      openingOf({ ...row, promotions: 2 }, "2 promotions", pausing(["bun", "cli.ts", "pause", "r2"]))[0],
-    ).toStartWith("step: decide");
-    expect(openingOf({ ...row, live: false, promotions: 1 }, "1 promotion", armed)[0]).toBe(
-      "step: open · 1 promotion",
+  it("asks a rested run for its open forecasts, names a missing file, and is quiet once they are settled", () => {
+    const open = { path: "p.md", open: ["f1", "f3"] };
+    const settle = "settle · r1 · ablation pause · f1, f3 still open in p.md";
+    expect(stepOf({ ...row, live: false }, "ablation pause", false, open)).toBe(settle);
+    expect(stepOf({ ...row, ablationPaused: true }, "ablation pause", false, open)).toBe(settle);
+    expect(stepOf({ ...row, live: false }, "ablation pause", false, none)).toBeNull();
+    expect(stepOf({ ...row, live: false }, "closed (stop)", false, { path: "p.md", open: null })).toBe(
+      "read · r1 · closed (stop) · no forecast in p.md",
     );
-    expect(openingOf(row, null, [])).toEqual(["step: run"]);
+    expect(stepOf(row, "1 promotion", false, open)).toStartWith("decide");
   });
 });
 
-describe("the clock trigger", () => {
-  it("says the second a live run's clock trigger turns, which a timer set to the minute would miss", () => {
-    const opened = [event(46.5 / 3600, "campaign.opened")];
-    const minute = OPENED + 12 * HOUR;
-    const early = rowOf({ name: "r1", host: "here", live: true }, opened, minute);
-    expect(triggerOf(early)).toBeNull();
-    const turns = clockTurns(early, minute);
-    expect(turns).toBe("2026-11-04T12:00:47Z");
-    const read = (when: number) => triggerOf(rowOf({ name: "r1", host: "here", live: true }, opened, when));
-    expect(read(Date.parse(turns))).toBe("12.0 h since opening");
-    expect(read(Date.parse(turns) - 1000)).toBeNull();
-    const step = openingOf(early, null, [], null, turns);
-    expect(step).toEqual([`step: run · its clock trigger turns at ${turns}`]);
-    const lines = dueLines([{ row: early, last: minute, dir: null, step }], () => minute, minute);
-    expect(lines).toEqual([
-      "due at 2026-11-04T12:00Z · nothing owed · 1 run(s) live",
-      `run · r1 · its clock trigger turns at ${turns}`,
-    ]);
-    expect(openingOf({ ...early, live: false }, null, [], null, turns)).toEqual(["step: run"]);
-  });
-});
-
-function seedIteration(root: string, options: { readonly overview: string; readonly plan?: string }): string {
-  const cycle = join(root, "2026-11-23-cycle-v0131");
-  const dir = join(root, "2026-11-23-demo");
-  mkdirSync(join(dir, "lanes"), { recursive: true });
-  mkdirSync(cycle, { recursive: true });
-  writeFileSync(join(dir, "iteration.json"), JSON.stringify({ opened: at(0), runs: ["r1"], protocol: 2 }));
-  writeFileSync(join(dir, "investigation.json"), JSON.stringify({ logs: ["/tmp/r1/log.jsonl"] }));
-  writeFileSync(
-    join(dir, "shared-instructions.md"),
-    "## Prior state\nfilled\n## Campaigns under review\nfilled\n## Notes\nfilled\n",
-  );
-  writeFileSync(join(dir, "overview.md"), options.overview);
-  writeFileSync(
-    join(dir, "record.md"),
-    checkedStepsOf(["r1"])
-      .map((words) => `## ${words.join(" ")}\nread at 2026-11-23T00:00Z, exit 0\n`)
-      .join("\n"),
-  );
-  writeFileSync(join(dir, "lanes", "01-report.md"), "Lane 1 report\nno finding\n");
-  writeFileSync(
-    join(dir, "launch.json"),
-    JSON.stringify({
-      sessions: [{ name: "s1", task: "t", ownedPaths: [join(dir, "lanes", "01-report.md")] }],
-    }),
-  );
-  if (options.plan !== undefined) {
-    writeFileSync(join(dir, "synthesis.md"), "# Synthesis\n");
-    writeFileSync(join(dir, "reports.md"), "# Reports\n");
-    writeFileSync(join(cycle, "predictions-r1.md"), "| id | claim |\n| --- | --- |\n| P1 | holds |\n");
-    writeFileSync(
-      join(cycle, "outcomes-r1.md"),
-      "Log events at resolution: 10\n\n| id | outcome |\n| --- | --- |\n| P1 | held |\n",
-    );
-    writeFileSync(
-      join(dir, "vetting.md"),
-      [
-        "| id | finding | lanes | standing | owner | importance | verdict | fate |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
-        "| vet-1 | P1 clean | 1 | new | `src/kernel/verify.ts` | I3 | refuted | no action |",
-      ].join("\n"),
-    );
-    writeFileSync(join(dir, "cross-domain.md"), "# Cross-domain\n");
-    writeFileSync(join(dir, "plan.md"), options.plan);
-  }
-  return dir;
-}
-
-describe("WRI2P2 gate hygiene: isolated auto-skip, zero-PR plans, and opposed carry pruning", () => {
-  it("asks for the debrief beside the lanes and before the synthesis, unless a reason to skip it is recorded", () => {
-    const root = scratch();
-    const quiet = seedIteration(join(root, "quiet"), { overview: "REFUSALS BY CHECK (lane 2): 0\n" });
-    const next = () => nextOf(quiet, { root: join(root, "quiet") });
-    const report = join(quiet, "lanes", "01-report.md");
-    const besideLanes = () => {
-      rmSync(report);
-      const lines = next();
-      writeFileSync(report, "Lane 1 report\nno finding\n");
-      expect(lines[0]).toStartWith("step: reports");
-      return lines.some((line) => line.includes(" debrief --out "));
-    };
-    expect(besideLanes()).toBe(true);
-    expect(next()[0]).toStartWith("step: debrief");
-    writeFileSync(
-      join(quiet, "deviations.md"),
-      "| step | reason |\n| --- | --- |\n| debrief | not approved |\n",
-    );
-    expect(next()[0]).toStartWith("step: synthesise");
-    expect(next()).toContain("deviated: debrief · not approved");
-    expect(besideLanes()).toBe(false);
-    rmSync(join(quiet, "deviations.md"));
-    mkdirSync(join(quiet, "debriefs"));
-    for (const [status, step] of [
-      ["skipped", "debrief"],
-      ["failed", "debrief"],
-      ["completed", "synthesise"],
-    ] as const) {
-      writeFileSync(join(quiet, "debriefs", "INDEX.md"), `| r1 | builder | ${status} | b-1 |\n`);
-      expect(next()[0]).toStartWith(`step: ${step}`);
-    }
-  });
-
-  it("closes cleanly with Pull request: none without levers.md or cross-domain.md", () => {
-    const root = scratch();
-    const dir = seedIteration(root, {
-      overview: "REFUSALS BY CHECK (lane 1): 0\n",
-      plan: [
-        "# Plan",
-        "- Pull request: none — all findings refuted",
-        "## Intentionally opposed",
-        "- none",
-      ].join("\n"),
-    });
-    expect(nextOf(dir, { root, campaigns: [], lengthOf: () => 10 })[0]).toBe(
-      "step: done · no code change (see plan.md)",
-    );
-  });
-
-  it("supports bulleted 1-2 compartment PRs, canonical predictions/<run>.md inline outcomes, and 0-promo jobstat outside skip", () => {
-    const planText = "# Plan\n- **Pull requests**: #101, #102\n## Intentionally opposed\n- none\n";
-    expect(pullsOf(planText)).toEqual([101, 102]);
-    expect(pullsOf("Pull request: none — superseded by #199\n")).toEqual([]);
-    expect(noPullOf("Pull request: none — superseded by #199\n")).toBe(true);
-    expect(noPullOf("```\nPull request: none — template\n```\n")).toBe(false);
-    expect(pullsOf("Pull request: #101 (reverts #88)\n")).toEqual([101]);
-    expect(madeBy(planText, "", "buffer-fresh-opus-forkedPR101-x")).toBe(false);
-    expect(madeBy(planText, "", "buffer-fresh-opus-forkedPR102-x")).toBe(true);
-
-    const root = scratch();
-    const dir = join(root, "2026-12-07-jobstat-demo");
-    const run = "jobstat-fresh-opus-forkedPR100-x";
-    mkdirSync(join(dir, "lanes"), { recursive: true });
-    mkdirSync(join(root, "predictions"), { recursive: true });
-    writeFileSync(join(dir, "iteration.json"), JSON.stringify({ opened: at(0), runs: [run], protocol: 2 }));
-    writeFileSync(join(dir, "investigation.json"), JSON.stringify({ logs: [`/tmp/${run}/log.jsonl`] }));
-    writeFileSync(
-      join(dir, "shared-instructions.md"),
-      "## Prior state\nfilled\n## Campaigns under review\nfilled\n## Notes\nfilled\n",
-    );
-    writeFileSync(
-      join(dir, "record.md"),
-      checkedStepsOf([run])
-        .map((words) => `## ${words.join(" ")}\nread at 2026-12-07T00:00Z, exit 0\n`)
-        .join("\n"),
-    );
-    writeFileSync(join(dir, "lanes", "01-report.md"), "Lane 1 report\nno finding\n");
-    writeFileSync(
-      join(dir, "launch.json"),
-      JSON.stringify({
-        sessions: [{ name: "s1", task: "t", ownedPaths: [join(dir, "lanes", "01-report.md")] }],
-      }),
-    );
-    writeFileSync(join(dir, "synthesis.md"), "# Synthesis\n");
-    writeFileSync(join(dir, "reports.md"), "# Reports\n");
-    writeFileSync(
-      join(root, "predictions", `${run}.md`),
-      [
-        "| id | PR | group | claim | refuted if | outcome |",
-        "| --- | --- | --- | --- | --- | --- |",
-        "| P1 | #100 | first | holds | fails | confirmed |",
-        "",
-        "Log events at resolution: 42",
-      ].join("\n"),
-    );
-    writeFileSync(join(root, "predictions", "outcomes-other.md"), "## Carried\n- other:P9\n");
-    expect(carriedIn(root, dir).some((entry) => entry.run.startsWith("outcomes-"))).toBe(false);
-    writeFileSync(
-      join(dir, "vetting.md"),
-      [
-        "| id | finding | lanes | standing | owner | importance | verdict | fate |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
-        "| vet-1 | P1 clean | 1 | new | `src/kernel/verify.ts` | I3 | refuted | none |",
-      ].join("\n"),
-    );
-    writeFileSync(join(dir, "plan.md"), planText);
-    const pending = nextOf(dir, { root, campaigns: [], lengthOf: () => 42, promotionsOf: () => 0 });
-    expect(pending[0]).toStartWith("step: launch");
-    expect(pending.join(" ")).toContain("forkedPR102");
-    expect(pending.join(" ")).not.toMatch(/--yes|--ablation/u);
-
-    const fork = "jobstat-fresh-opus-forkedPR102-x";
-    writeFileSync(
-      join(root, "predictions", `${fork}.md`),
-      "| id | PR | group | claim | refuted if | outcome |\n| --- | --- | --- | --- | --- | --- |\n| P2 | #102 | first | ok | fails | pending |\n",
-    );
-
-    expect(nextOf(dir, { root, campaigns: [fork], lengthOf: () => 42, promotionsOf: () => 0 })[0]).toBe(
-      `step: done · #101, #102 measured by ${fork}`,
-    );
-    expect(nextOf(dir, { root, campaigns: [fork], lengthOf: () => 42, promotionsOf: () => 1 })[0]).toBe(
-      `step: done · #101, #102 measured by ${fork}`,
-    );
-    expect(
-      nextOf(dir, { root, campaigns: [fork], lengthOf: () => 42, promotionsOf: () => 2 })[0],
-    ).toStartWith("step: outside ·");
-  });
-
+describe("domain alerts", () => {
   it("raises domain circuit breaker only on >= 2 consecutive newest finished/ablation-paused 0-promo runs with >= 6 comparisons", () => {
     const mk = (
       name: string,
@@ -470,39 +220,6 @@ describe("WRI2P2 gate hygiene: isolated auto-skip, zero-PR plans, and opposed ca
     expect(parsed?.opened).toBe(OPENED);
     expect(parsed?.promptHash).toMatch(/^[0-9a-f]{64}$/u);
   });
-
-  it("excludes parent predictions retired under ## Intentionally opposed from carryOf and normalizes legacy outcomes", () => {
-    const parent = {
-      name: "parent-run",
-      predictions: "| id | claim |\n| --- | --- |\n| P1 | keeps |\n| P2 | retires |\n| P3 | ok |\n",
-      outcomes: "| id | outcome |\n| --- | --- |\n| P1 | not-observed |\n| P2 | unreached |\n| P3 | held |\n",
-      plan: "## Intentionally opposed\n- P2: superseded by prompt rewrite\n",
-    };
-    expect(outcomesOf(parent.outcomes)).toEqual(
-      new Map([
-        ["P1", "not-observed"],
-        ["P2", "not-observed"],
-        ["P3", "confirmed"],
-      ]),
-    );
-    const child = "## Carried\n- parent-run:P1\n";
-    expect(carryOf(child, [parent])).toEqual({ owed: ["parent-run:P1"], missing: [] });
-    expect(carryOf("## Carried\n", [parent])).toEqual({
-      owed: ["parent-run:P1"],
-      missing: ["parent-run:P1"],
-    });
-    expect(
-      unresolvedOf(
-        {
-          predictions: "| id | group | claim |\n| --- | --- | --- |\n| P1 | first | spend <= $55 |\n",
-          outcomes: "| id | outcome |\n| --- | --- |\n| P1 | inconclusive ($66 between $55 and $75) |\n",
-          events: 10,
-        },
-        undefined,
-        "predictions.md",
-      ),
-    ).toEqual([]);
-  });
 });
 
 describe("prediction forms", () => {
@@ -523,17 +240,33 @@ describe("prediction forms", () => {
           other("f2", "pending", true),
           form("f3", "not observed", false),
         ].join("\n");
-        const left = (events: number, read?: string) =>
-          unresolvedOf({ predictions: text, outcomes: text, events }, read, "p.md").join("\n");
         expect(idsOf(text).toSorted()).toEqual(["f1", "f2", "f3"]);
         expect(Object.fromEntries(outcomesOf(text))).toEqual({
           f1: "confirmed",
           f2: "pending",
           f3: "not-observed",
         });
-        expect(left(0)).toBe("");
-        expect(left(0, "scored")).toContain("f2 remain pending");
-        expect(left(9)).toContain("f3 were resolved as not-observed or pending");
+        expect(openForecasts(text, 0)).toEqual([]);
+        expect(openForecasts(text, 9)).toEqual(["f3"]);
+        expect(openForecasts(`${text}\nLog events at resolution: 9\n`, 9)).toEqual([]);
+      }
+    }
+  });
+
+  it("keeps a forecast open until its outcome is one of the four settled words", () => {
+    for (const [outcome, open] of [
+      ["pending", true],
+      ["probably", true],
+      ["", true],
+      ["held, 7 of 7", false],
+      ["holds, 0 of 25", false],
+      ["falsified", false],
+      ["inconclusive ($66 between $55 and $75)", false],
+      ["**refuted**", false],
+    ] as const) {
+      for (const form of forms) {
+        expect(openForecasts(form("f1", outcome, false), 5)).toEqual(open ? ["f1"] : []);
+        expect(openForecasts(form("f1", outcome, true), 5)).toEqual([]);
       }
     }
   });
@@ -829,7 +562,7 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
       "demo-run reached 2 harness.promoted; 2 harness.promoted (2 promoted in 0 compared, 3 events)",
     );
     expect(out).toContain(
-      "Backtrack predictions-demo-run.md against the log and decide pause (--after reported) vs continue (up to 5).",
+      "Read the comparison and settle the forecasts it can settle, then continue or pause.",
     );
 
     const endedLog = join(dir, "ended.jsonl");
@@ -870,7 +603,7 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     const ablatedOut = await new Response(ablatedHit.stdout).text();
     expect(await ablatedHit.exited).toBe(0);
     expect(ablatedOut).toContain("reached an ablation pause before any bound; 0 harness.promoted");
-    expect(ablatedOut).toContain("open WRI2P2");
+    expect(ablatedOut).toContain("settle its forecasts");
 
     const resumedLog = join(dir, "resumed.jsonl");
     writeFileSync(

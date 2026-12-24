@@ -539,7 +539,7 @@ describe("a wake", () => {
     const quiet = wokenHistory(log.events, tasks, log.events.length);
     expect(quiet).toMatchObject({
       latestComparison: null,
-      reviews: null,
+      reviews: quiet.health,
       groups: [],
       promoted: null,
       refused: [],
@@ -556,9 +556,10 @@ describe("a resumed comparison at a wake", () => {
     log.reported("b-1", ["h1", "h2"], ["run"]);
     const since = log.events.length;
     log.reported("b-1", ["h1", "h2"], ["run"]);
-    expect(wokenHistory(log.events, [fixture("run")], since)).toMatchObject({
+    const quiet = wokenHistory(log.events, [fixture("run")], since);
+    expect(quiet).toMatchObject({
       latestComparison: null,
-      reviews: null,
+      reviews: quiet.health,
       groups: [],
       promoted: null,
       refused: [],
@@ -622,20 +623,18 @@ describe("a task the reference passed every attempt on", () => {
     const log = logged();
     log.add("campaign.setting", { modelTurns: 20, minutes: 30, solves: 2 });
     log.hold(["shut", "open"]);
-    for (const comparison of ["c-1", "c-2"]) {
-      log.solved(comparison, "shut", "h1", [true, true], [7, 6]);
-      log.solved(comparison, "shut", "h2", [true, true]);
-      log.solved(comparison, "open", "h1", [true, false]);
-      log.solved(comparison, "open", "h2", [true, true]);
-      log.reported(comparison, ["h1", "h2"], ["shut", "open"]);
-    }
+    log.solved("c-1", "shut", "h1", [true, true], [7, 6]);
+    log.solved("c-1", "shut", "h2", [true, true]);
+    log.solved("c-1", "open", "h1", [true, false]);
+    log.solved("c-1", "open", "h2", [true, true]);
+    log.reported("c-1", ["h1", "h2"], ["shut", "open"]);
     log.add("comparison.reported", { ...log.events.at(-1)?.data, session: "l-1", ladder: true });
     const told = taskHistory(log.events, ["shut", "open"].map(fixture));
     expect(block(told, "Passed every").shut).toContain("in 6, 7 of 20 turns");
     expect(block(told, "Passed every").open).toBeUndefined();
-    expect(block(told, "Passed some").open).toContain("reference passed 2/4 attempts across 2 comparisons");
+    expect(block(told, "Passed some").open).toBe("open (fixture); in 11 of 20 turns");
     expect(told.latestComparison).toBe(
-      "Latest comparison (c-2) scored 2 tasks. Named families seen once in this draw: 0/1. Largest family: 2. Ref validity: 3/4 (75%; 1/2 all-pass). Ref median turns: 7/20 (65% unused).",
+      "Latest comparison (c-1) scored 2 tasks. Named families seen once in this draw: 0/1. Largest family: 2. Ref validity: 3/4 (75%; 1/2 all-pass). Ref median turns: 7/20 (65% unused).",
     );
     log.solved("c-3", "shut", "h7", [false, false]);
     log.solved("c-3", "shut", "h8", [false, false]);
@@ -644,7 +643,7 @@ describe("a task the reference passed every attempt on", () => {
     expect(Array.isArray(turns) ? turns.toSorted((a, b) => Number(a) - Number(b)) : turns).toEqual([6, 7]);
     log.add(TASK_STATE, { version: "v-shut", state: "released" });
     expect(block(taskHistory(log.events, [fixture("shut")]), "practice").shut).toContain(
-      "in 6, 7 of 20 turns; reference passed 4/4 attempts across 2 comparisons",
+      "in 6, 7 of 20 turns; reference passed 2/2 attempts",
     );
   });
 
@@ -938,9 +937,6 @@ describe("a task the reference passed every attempt on", () => {
       fixture("t-split"),
     ]);
     expect(afterSecond.reviews ?? "").not.toContain("High-variance held");
-    expect(
-      [told, afterSecond].map(({ health }) => /attempt \(comparisons\): ([^.]*)\./u.exec(health)?.[1]),
-    ).toEqual([undefined, "t-split (2)"]);
 
     const concLog = logged();
     for (let i = 1; i <= 6; i += 1) {
@@ -1031,7 +1027,7 @@ describe("a task the reference passed every attempt on", () => {
       expect(summary).toContain("Ref code mean 0.7 (headroom 0)");
       expect(summary).not.toContain("Ref headroom:");
     }
-    expect(promoTold.reviews).toBeNull();
+    expect(promoTold.reviews).toBe(promoTold.health);
     expect(promoTold.groups.flatMap((group) => group.lines).join("\n")).not.toContain("saturated");
   });
 
@@ -1083,9 +1079,8 @@ describe("a task the reference passed every attempt on", () => {
     const low = taskHistory(log.events, [fixture("old-sat"), fixture("fresh-hard")], { wakeAfter: cut });
     expect(low.wake?.reviews ?? "").not.toContain("Saturated held");
     expect(low.wake?.reviews ?? "").not.toContain("draft audit");
-    expect(
-      taskHistory(log.events, [fixture("old-sat")], { wakeAfter: log.events.length }).wake?.reviews,
-    ).toBeNull();
+    const quiet = taskHistory(log.events, [fixture("old-sat")], { wakeAfter: log.events.length }).wake;
+    expect(quiet?.reviews).toBe(quiet?.health);
     if (low.wake === undefined) throw new Error("expected wake view");
     expect(wakeMessage(low.wake, { wallSeconds: 600, turns: 10, puts: 5 })).not.toContain(">80%");
 
@@ -1553,9 +1548,10 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     const told = taskHistory(log.events, ["t-1", "t-skip", "prac"].map(fixture));
     expect(told.latestComparison).toBe("Latest comparison (c-1) scored 0 tasks. Stopped on check defects.");
     expect(told.reviews).toStartWith(
-      "reviews.json (newest first): 1 finding (1 check-defect), 1 draft audit.\nPractised families, closed for good: fixture. ",
+      `reviews.json (newest first): 1 finding (1 check-defect), 1 draft audit.\n${told.health}\nPractised families, closed for good: fixture. `,
     );
-    expect(taskHistory([], []).reviews).toBeNull();
+    const empty = taskHistory([], []);
+    expect(empty.reviews).toBe(empty.health);
 
     const s = seat("write", [finish, finish]);
     append(s.log, "referee.draft", {
@@ -1801,7 +1797,6 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     log.add("build.checkpoint", { session: "b-1", harness: "h3", incumbent: "h1" });
     const drawing = wake();
     expect(drawing).toContain("0 of 12 new tasks ready");
-    expect(drawing).toContain("Reference passed every attempt (comparisons): t-2 (2).");
     expect(drawing).toContain("2 held, 0 without a recorded outcome, 1 in practice.");
     expect(drawing).toContain("Write fresh tasks for the frozen candidate");
     for (let count = 1; count <= 13; count++) {

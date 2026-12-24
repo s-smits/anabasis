@@ -6,11 +6,13 @@ import {
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import type { Draft } from "#src/examiner/draft.ts";
+import { examine } from "#src/examiner/session.ts";
 import { append, LOG_FILE } from "#src/kernel/log.ts";
 import { mkdirSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import type { JsonObject } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
+import type { Seats } from "#tools/campaign/campaign-terms.ts";
 import { exampleId } from "#tools/campaign/exam.ts";
 
 export const FORMAT = { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] };
@@ -89,6 +91,28 @@ export function scriptedModel(calls: readonly Step[], asked = 0, provider = "fau
   return { model: faux.getModel(), models: () => models, rest: undefined };
 }
 
+export const FINISH_IDLE: readonly [string, JsonObject] = ["finish", { note: "Nothing further." }];
+
+export const proposing = (count: number, from = 0, asked: JsonObject = {}): readonly [string, JsonObject] => [
+  "update_taskset",
+  {
+    add: Array.from({ length: count }, (_, n) => ({
+      family: `written-${String(n + from)}`,
+      public_input: { ...asked, base: 2, rehearsal_copy: { of: "ex-001", n: n + from } },
+      hidden: null,
+    })),
+  },
+];
+
+export function supplying(count: number, asked?: JsonObject): NonNullable<Seats["examine"]> {
+  let from = 0;
+  return (request, wall) => {
+    const batch = proposing(count, from, asked);
+    from += count;
+    return examine({ ...request, ...scriptedModel([batch, FINISH_IDLE]) }, wall);
+  };
+}
+
 export const fixtureDraft = (tasks: readonly FixtureTask[], answered = tasks.length): Draft => ({
   domain: "Fixture products",
   scope: "A task gives a base and asks for six times it.",
@@ -112,7 +136,11 @@ export function layOutPack(folder: string, tasks: readonly FixtureTask[], answer
 
 export function layOutDraft(folder: string, draft: Draft): void {
   mkdirSync(folder, { recursive: true });
-  append(join(folder, LOG_FILE), "campaign.opened", { prompt: OPENED_FROM[1], solver: SOLVER });
+  append(join(folder, LOG_FILE), "campaign.opened", {
+    freshIncumbent: true,
+    prompt: OPENED_FROM[1],
+    solver: SOLVER,
+  });
   append(join(folder, LOG_FILE), "exam.drafted", {
     session: "d-1",
     draft: parseJsonAs<JsonObject>(capturedJsonStringify(draft)),

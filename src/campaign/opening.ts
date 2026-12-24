@@ -13,7 +13,7 @@ import {
   readCompact,
 } from "../kernel/log.ts";
 import { billedAll } from "../kernel/meter.ts";
-import { type Cap, lastReports, maxStalledRoundsOf, referenceOf } from "../kernel/reports.ts";
+import { type Cap, freshIncumbent, lastReports, maxStalledRoundsOf, referenceOf } from "../kernel/reports.ts";
 import { existsSync } from "../meta/filesystem.ts";
 import { parseJsonAs } from "../meta/json-runtime.ts";
 import {
@@ -164,6 +164,14 @@ export async function flying<T>(log: string, run: () => Promise<T>): Promise<T> 
   } finally {
     FLYING.set(log, inFlight(log) - 1);
   }
+}
+
+export const comparedReusedTasks = (events: readonly LogEvent[]): boolean =>
+  eventsOf(events, "campaign.opened").length > 0 && !freshIncumbent(events);
+
+export function assertContinuable(events: readonly LogEvent[]): void {
+  if (comparedReusedTasks(events))
+    throw new Error("this campaign compared harnesses on reused tasks: it can be read, and a new one opened");
 }
 
 export function openingOf(events: readonly LogEvent[], upTo = events.length): Opening | null {

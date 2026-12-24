@@ -447,7 +447,8 @@ function admissionSaid(text: JsonValue | undefined): (string | number | null)[][
     if (said === null) {
       return line === "" ||
         line.includes("proposed in this session (room for ") ||
-        line.startsWith("Target not yet met.") ||
+        /^\d+ held, /u.test(line) ||
+        line.startsWith("Write new tasks. ") ||
         line.startsWith("Draft limit reached ")
         ? []
         : [["", "", null]];
@@ -1260,7 +1261,6 @@ describe("one Examiner conversation across the host's asks", () => {
     const [opening = "", , woken = ""] = s.sent;
     const called = s.of(CALLED).find(({ tool }) => tool === "steer")?.text;
     const told = isString(called) ? called : "";
-    expect(told).toContain("Continue writing tasks");
     expect(woken).toContain(JSON.stringify(told.split("\n\n").at(-1)).slice(1, -1));
     expect(opening).toContain("## Frozen Contract");
     expect(woken).toContain("## Frozen Contract");

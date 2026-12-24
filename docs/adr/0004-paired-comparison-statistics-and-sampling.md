@@ -19,9 +19,8 @@ Promotion decisions rest on paired comparisons of a candidate harness against th
    - Comparison solves alternate arm order across slots and tasks so provider drift over time affects both arms symmetrically.
    - Empirical A/A controls split the reference's own solves using a 4-element mirrored pattern (`0,3` vs `1,2` mod 4). An earlier chronological split exhibited order bias across 234 controls (446–363, `p = 0.004`), which balanced to 405–404 once mirrored.
 
-3. **Epoch-tiered, family-interleaved frontier sampling (`src/campaign/round.ts`, `scoredSet`, `frontierOverlap`)**
-   - `scoredSet` draws up to `target` tasks from `poolOf(events).frontier`, ordered from the newest epoch backwards (and within each epoch, tasks written since the last non-ladder comparison first, then by ascending prior draw count), interleaving task families round-robin and capping any single family at `FAMILY_SHARE = 0.4` when three or more families exist unless other families cannot fill the target.
-   - `frontierOverlap` caps projected overlap at `OVERLAP_LIMIT = 0.8` between consecutive `no-step` candidate comparisons on the same reference, reading reported readings and executed tasks so candidate outcomes never cross the wall.
+3. **Family-interleaved draw from newly written tasks (`src/campaign/round.ts`, `scoredSet`)**
+   - Only tasks proposed after the pair was frozen can be drawn (`poolOf`, `src/kernel/reports.ts`). `scoredSet` takes up to `target` of them, one family after another, in an order fixed by the public contract. No task is scored in two comparisons.
 
 4. **Archived starter confirmations stay readable (`src/campaign/climb.ts`, `againstStarter`, `starterReads`)**
    - No campaign re-tests a promotion against the starter or reverts it. One comparison against the frozen incumbent on newly written tasks decides.

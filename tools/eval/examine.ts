@@ -1,7 +1,7 @@
 import { practiceAdvice } from "#src/audit/draft-audit.ts";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { layPractice, publishShared } from "#src/builder/session.ts";
-import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
+import { type AgentConfig, assertContinuable, openingOf } from "#src/campaign/opening.ts";
 import { examine, type Session } from "#src/examiner/session.ts";
 import { scanTaskLeaks } from "#src/harness/files.ts";
 import { eventsOf, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
@@ -180,7 +180,9 @@ export async function examineCommand(
   if (id === undefined || examiner === undefined) throw new Error("name --session and --examiner");
   if (kill?.aborted === true) throw new Error(`session ${id} was stopped before it began`);
   const pack = packNamed(values, ", --session and --examiner");
-  const setting = settingAsked(values, recordedSetting(readCompact(campaignLog(pack.name), TRACE_KINDS)));
+  const events = readCompact(campaignLog(pack.name), TRACE_KINDS);
+  assertContinuable(events);
+  const setting = settingAsked(values, recordedSetting(events));
   await runExamine({
     campaign: await openCampaign({ ...pack, ...setting.named }),
     setting,

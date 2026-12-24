@@ -4,7 +4,6 @@ import {
   comparisonsOf,
   crashedRun,
   type Plan,
-  referenceRoom,
   type ScheduledAction,
   SESSION_FINISHED_KINDS,
   short,
@@ -15,6 +14,7 @@ import {
   affords,
   AGENT_ROLES,
   type AgentConfig,
+  assertContinuable,
   BudgetExhausted,
   type ControlSignal,
   draftObjectiveOf,
@@ -28,8 +28,7 @@ import {
   planOf,
   TERMS,
 } from "#src/campaign/opening.ts";
-import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
-import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
+import { CRASHES_IN_A_ROW, tasksToAskFor } from "#src/campaign/scheduler.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
@@ -43,15 +42,8 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
-import {
-  type Cap,
-  freshIncumbent,
-  latestBuilt,
-  MAX_STALLED_ROUNDS,
-  poolOf,
-  referenceOf,
-} from "#src/kernel/reports.ts";
-import { poweredFloor, SIZE } from "#src/kernel/compare.ts";
+import { type Cap, MAX_STALLED_ROUNDS } from "#src/kernel/reports.ts";
+import { SIZE } from "#src/kernel/compare.ts";
 import { heldAtGate } from "#src/kernel/task.ts";
 import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import {
@@ -280,8 +272,7 @@ const FLAG_SPECS = {
   level: `one-sided p-value cutoff for a step (default ${COMPARISON_OPTIONS.level.default}, lower is stricter)`,
   minutes: "a Builder conversation's deadline in minutes of its own time (1440)",
   turns: "a Builder conversation's session turn limit (300)",
-  practice:
-    "0 releases no practice; above it a new campaign releases every compared task, an older one this many",
+  practice: "0 releases no practice; any other number releases every task a comparison has used",
   admit:
     "author-computed checks admitted by name under --hitl (judged items use tools/eval/accept.ts --admit-judge)",
   promotions: "the promotions after which the campaign ends on the operator's word; none to lift it (none)",
@@ -325,13 +316,11 @@ export const moved = (
 export async function prepared(
   { seats, values, campaign }: Pick<Turn, "seats" | "values" | "campaign">,
   practice: number | undefined,
-  picked?: readonly (readonly [string, string])[],
 ): Promise<number> {
   return (seats.prepare ?? prepare)({
     campaign: campaign ?? (await openCampaign(packNamed(values))),
     practice: practice ?? PRACTICE,
     level: Number(values.level),
-    picked,
   });
 }
 
@@ -389,8 +378,8 @@ function resolvePrompt(
   return prompt;
 }
 
-const openingRecord = (o: Opening, fresh: boolean): JsonObject => ({
-  ...keyIfDefined("freshIncumbent", fresh || undefined),
+const openingRecord = (o: Opening): JsonObject => ({
+  freshIncumbent: true,
   project: o.project,
   budget: o.budget === null ? null : { ...o.budget },
   patience: o.patience,
@@ -428,6 +417,7 @@ export function opened(
 ): Opening {
   const events = readCompact(log, CALL_KINDS);
   const was = openingOf(events);
+  assertContinuable(events);
   const budget = resolveBudget(values, was, seats, heard);
   const prompt = resolvePrompt(values, was, log, events);
   const solver = seatOf(
@@ -490,6 +480,8 @@ export function opened(
       throw new Error("name --reviewer: a paid campaign needs a Referee to rule its rejections");
     if (frozenChecker(events) !== null && hasJudge(draftObjectiveOf(events)))
       assertKnownReviewer(resolvedSeats.reviewer.model);
+    if (resolvedSeats.examiner === null)
+      throw new Error("name --examiner: a paid campaign needs an Examiner to write its tasks");
   }
   counted(
     opening.patience,
@@ -498,10 +490,7 @@ export function opened(
   const cap = opening.terms.promotions;
   if (cap !== undefined && cap !== "none")
     counted(Number(cap), `--promotions ${cap}: the promotions before the campaign ends`);
-  const record = openingRecord(
-    opening,
-    was === null ? resolvedSeats.examiner !== null : freshIncumbent(events),
-  );
+  const record = openingRecord(opening);
   const { answers: _heard, led: _led, ...kept } = eventsOf(events, OPENED).at(-1)?.event.data ?? {};
   if (!values["dry-run"] && (heard.length > 0 || !sameJsonValue(kept, record))) {
     mkdirSync(dirname(log), { recursive: true });
@@ -532,8 +521,6 @@ export const sharedOf = ({ plan, opening, seats }: Turn) => ({
 
 export function examinerRun(turn: Turn, session: string, kind: "draft" | "write") {
   const { examiner } = turn.opening.seats;
-  if (turn.seats.seated === solved && examiner === null)
-    throw new Error("name --examiner: the campaign needs an Examiner session");
   return {
     session,
     examiner: { model: examiner?.model ?? SCRIPTED, effort: examiner?.effort ?? DEFAULTS.effort },
@@ -548,75 +535,18 @@ export const readAgainst = (events: readonly LogEvent[], fresh: string, referenc
     (each) => each.fresh === fresh && each.old === reference && each.report?.scored !== null,
   );
 
-export const headroomStatus = (
+export function notComparable(
   events: readonly LogEvent[],
-  reference = referenceOf(events) ?? starterIn(events),
-): "saturated" | "unsolvable" | "open" => referenceRoom(comparisonsOf(events), reference)?.status ?? "open";
-
-const shortOfTasks = (events: readonly LogEvent[], { wanted }: Plan): boolean =>
-  poolOf(events).frontier.length < poweredFloor(wanted.level, wanted.target);
-
-export function selectComparison(input: {
-  readonly events: readonly LogEvent[];
-  readonly plan: Plan;
-  readonly decided: ScheduledAction;
-  readonly working: string;
-  readonly reference: string;
-  readonly contractHash: () => string;
-  readonly hasExaminer: boolean;
-  readonly examiningSession: string | null;
-}):
-  | { readonly move: CompareMove; readonly froze?: string; readonly note: string; readonly needsTasks?: true }
-  | { readonly refused: string; readonly needsTasks?: true } {
-  const { events, plan, decided, working, reference, hasExaminer, examiningSession } = input;
-  const latest = latestBuilt(events);
-  const nextStep =
-    examiningSession === null
-      ? "Fresh tasks are needed before comparing another candidate."
-      : `Examiner session ${examiningSession} is still writing tasks.`;
-  const scheduled =
-    decided.move === "compare" &&
-    (working === reference || (decided.fresh === "latest" && working === latest));
-  if (!scheduled && working === reference)
-    return { refused: "harness/ is the reference harness: there is nothing to compare until it changes." };
-  if (freshIncumbent(events) && working === starterIn(events))
-    return { refused: "The Starter Pack is the original baseline. Change harness/ before comparing." };
-  if (!scheduled && readAgainst(events, working, reference))
-    return {
-      refused: `harness/ is harness ${short(working)}, which a comparison has read against the reference, and nothing in it has changed since: there is nothing new to compare. Between equal harnesses one comparison reads a step as often as its level, and a harness changed in little draws that chance again.`,
-    };
-  const mayAsk = hasExaminer && supplyRun(events, plan) < plan.patience;
-  const supply = mayAsk && shortOfTasks(events, plan) ? { needsTasks: true as const } : {};
-  if (scheduled) {
-    const note =
-      working === reference
-        ? `harness/ is the reference harness, so the ${decided.fresh} harness was read against it.`
-        : "";
-    return { move: decided, note, ...supply };
-  }
-  if (mayAsk) {
-    const status =
-      decided.move === "examine" && decided.code === "no-room" ? headroomStatus(events, reference) : "open";
-    if (status !== "open")
-      return {
-        refused: `${status === "unsolvable" ? "The last comparison recorded no valid reference answer." : "The last comparison left too little scoring headroom for the reference harness."} ${nextStep}`,
-        needsTasks: true,
-      };
-    const repeat = freshIncumbent(events)
-      ? null
-      : frontierOverlap(events, plan.wanted.target, input.contractHash(), reference);
-    if (repeat !== null && repeat.ratio >= OVERLAP_LIMIT)
-      return {
-        refused: `This comparison would draw ${String(repeat.overlap)} of ${String(repeat.total)} frontier tasks (${String(Math.round(repeat.ratio * 100))}%) already scored in comparison ${repeat.priorSession}. ${nextStep}`,
-        needsTasks: true,
-      };
-  }
-  return {
-    move: { move: "compare", code: LED, fresh: working, reference: "promoted", why: CHOSE },
-    note: "",
-    ...supply,
-    ...keyIfDefined("froze", working === latest ? undefined : working),
-  };
+  working: string,
+  reference: string,
+): string | null {
+  if (working === reference)
+    return "harness/ is the reference harness: there is nothing to compare until it changes.";
+  if (working === starterIn(events))
+    return "The Starter Pack is the original baseline. Change harness/ before comparing.";
+  return readAgainst(events, working, reference)
+    ? `harness/ is harness ${short(working)}, which a comparison has read against the reference, and nothing in it has changed since: there is nothing new to compare. Between equal harnesses one comparison reads a step as often as its level, and a harness changed in little draws that chance again.`
+    : null;
 }
 
 export function comparisonOf(decided: CompareMove, turn: Turn) {

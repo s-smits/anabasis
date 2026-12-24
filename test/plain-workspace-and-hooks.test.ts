@@ -12,7 +12,7 @@ import { inAuditWorkspace, verifyDirTool } from "../src/audit/probe.ts";
 import { firstMessage, formatComparisonHistory, replicateDivergence } from "../src/builder/prompt.ts";
 import { stopRule } from "../src/campaign/admission.ts";
 import { fixedIn, swapped } from "../src/campaign/comparison.ts";
-import { checkpoint, frontierOverlap, scoredSet, settleReading } from "../src/campaign/round.ts";
+import { checkpoint, settleReading } from "../src/campaign/round.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import { type Draft, draftFaults, drafting, isPythonEvaluator } from "../src/examiner/draft.ts";
@@ -570,7 +570,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
     const history = {
       health: "",
       latestComparison: null,
-      reviews: null,
+      reviews: "",
       groups: [],
       promoted: null,
       refused: [],
@@ -592,7 +592,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       const [contract, text] = [{ ...files, conventions: given }, given === "" ? null : given];
       const told = [
         firstMessage(contract, [], limits, { ...past, brief: text }),
-        examinerOpening(contract, [], { ...history, reviews: text }, limits, { brief: text, budget: null }),
+        examinerOpening(contract, [], { ...history, reviews: given }, limits, { brief: text, budget: null }),
       ];
       const headings = told.map(
         (message) => message.split(/conventions:|brief|review observations/iu).length,
@@ -600,7 +600,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       expect(told.map((message) => message.split("GIVEN-TEXT").length)).toEqual(
         given === "" ? [1, 1] : [3, 4],
       );
-      expect(headings).toEqual(given === "" ? [1, 1] : [3, 4]);
+      expect(headings).toEqual(given === "" ? [1, 2] : [3, 4]);
     }
   });
 
@@ -854,10 +854,6 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
       expect(counter.reading).toBe("no-step");
       const beforeSettle = read(cLog);
       expect(campaignOf(beforeSettle).steps.find((s) => s.step === "comparison")?.tasks).toBe(SCREEN_TASKS);
-      const nextDraw = scoredSet(beforeSettle, 4, "h").tasks;
-      expect(nextDraw.every((t) => cTasks.slice(SCREEN_TASKS).includes(t))).toBe(true);
-      const overlap = frontierOverlap(beforeSettle, cTasks.length, "h", "old");
-      expect(overlap?.overlap).toBe(SCREEN_TASKS);
       const settledCounter = settleReading(
         cLog,
         "g-counter",

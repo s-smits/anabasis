@@ -486,9 +486,12 @@ export function hostSession(seat: {
   };
 }
 
+let awake = false;
+
 export function stayAwake(): void {
-  if (runtimeProcess.platform === "darwin")
-    capturedSpawn(["caffeinate", "-s", "-w", String(runtimeProcess.pid)]).unref();
+  if (awake || runtimeProcess.platform !== "darwin") return;
+  capturedSpawn(["caffeinate", "-s", "-w", String(runtimeProcess.pid)]).unref();
+  awake = true;
 }
 
 export function projectOf(log: string, named: string | undefined, was: Opening | null): string {

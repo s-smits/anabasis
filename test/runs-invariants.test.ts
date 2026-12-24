@@ -314,16 +314,18 @@ describe("the machines a kept harness's programs run on", () => {
   it("reads a prompt-opened campaign with a frozen exam and zero tasks as examine, not prepare", () => {
     const at = "2026-11-22T00:00:00.000Z";
     const events = [
-      logged(at, "campaign.opened", { prompt: "statistical diagnostics", attended: false }),
+      logged(at, "campaign.opened", { prompt: "statistical diagnostics", freshIncumbent: true }),
       logged(at, "exam.drafted", { session: "d-1", draft: { tasks: [] } }),
       logged(at, "checker.read", { contract: "c1", checks: "k1", faults: [] }),
       logged(at, "contract.frozen", { contract: "c1", checks: "k1" }),
     ] as const;
     expect(planOn(events).unprepared).toBe(false);
-    expect(decidedOn(events).move).toBe("examine");
+    expect(decidedOn(events)?.move).toBe("examine");
+    const older = logged(at, "campaign.opened", { prompt: "statistical diagnostics" });
+    expect(decidedOn([older, ...events.slice(1)])).toBeNull();
     const packEvents = events.slice(1);
     expect(planOn(packEvents).unprepared).toBe(true);
-    expect(decidedOn(packEvents).move).toBe("prepare");
+    expect(decidedOn(packEvents)?.move).toBe("prepare");
   });
 });
 

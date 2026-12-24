@@ -320,7 +320,7 @@ async function rollout(ask: Asked, root: string) {
       : sandboxedEnv(sandbox);
   const hooks = solveHooks({
     env,
-    toolTree: sandbox === null ? harness.toolTree : sandbox.toolTree,
+    installed: capabilities.hooks,
     home: cwd,
     staged: dirs.staged,
     clock,

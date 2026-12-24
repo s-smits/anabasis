@@ -3,7 +3,6 @@ import type { ToolExecutionResult } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { AgentTool } from "../agent/session.ts";
 import { BEFORE_SUBMIT_NUDGE_PREFIX, DELIVERABLES } from "../kernel/answer-files.ts";
-import { installedHooks } from "../harness/programs.ts";
 import { HOOK_NAMES, type HookName, HOOKS } from "../meta/bundle-layout.ts";
 import { sha256OfFile, statEntries } from "../meta/digest.ts";
 import { mkdirSync, replaceFile } from "../meta/filesystem.ts";
@@ -23,7 +22,7 @@ const UNWATCHED = /(?:^|\/)(?:\.[^/]*|node_modules|__pycache__)(?:\/|$)/u;
 
 interface HookSeat {
   readonly env: Pick<ExecutionEnv, "exec">;
-  readonly toolTree: string | null;
+  readonly installed: readonly string[];
   readonly home: string;
   readonly staged: string;
   readonly clock: SolveClock;
@@ -64,11 +63,10 @@ function workIn(home: string): ReadonlyMap<string, string> {
   }
 }
 
-export function solveHooks({ env, toolTree, home, staged, clock, turnsLeft, prefix }: HookSeat) {
+export function solveHooks({ env, installed, home, staged, clock, turnsLeft, prefix }: HookSeat) {
   const figures: Partial<Record<HookName, { ran: number; spoke: number; failed: number; seconds: number }>> =
     {};
-  const inputs = toolTree === null ? "" : inputsClause(home, staged);
-  const installed = new Set(toolTree === null ? [] : installedHooks(toolTree));
+  const inputs = installed.length === 0 ? "" : inputsClause(home, staged);
   const heard = new Set<string>();
   let seen: ReadonlyMap<string, string> | undefined;
   let timeouts = 0;
@@ -77,7 +75,7 @@ export function solveHooks({ env, toolTree, home, staged, clock, turnsLeft, pref
   const run = async (name: HookName, context: Context, about: JsonObject = {}): Promise<string | null> => {
     const { seconds, bytes } = HOOKS[name];
     const left = clock.seconds - usedSeconds(clock) - reserveSeconds(clock.seconds);
-    if (!installed.has(name) || left <= seconds) return null;
+    if (!installed.includes(name) || left <= seconds) return null;
     const began = performance.now();
     let said = "";
     const command = `${inputs}"$ANA_TOOLCHAIN/hooks/${name}" ${shellQuote(capturedJsonStringify(about))}`;
@@ -113,7 +111,7 @@ export function solveHooks({ env, toolTree, home, staged, clock, turnsLeft, pref
   return {
     start: (context: Context) => run("start", context),
     watched: (tool: AgentTool): AgentTool =>
-      tool.name === "read" || !installed.has("after_command")
+      tool.name === "read" || !installed.includes("after_command")
         ? tool
         : {
             ...tool,

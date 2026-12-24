@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { asRecord, asStrings, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";
@@ -972,7 +972,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
 describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
   const passing = () => winning(GRADED_MANY);
 
-  it("releases the opening tasks, lets the Examiner choose later practice and promotes B then C only on new incumbent draws", async () => {
+  it("releases the opening tasks, then every task of a comparison without a visible loss, and promotes B then C only on new incumbent draws", async () => {
     const name = `${STEM}-incumbent`;
     names.push(name);
     const log = join(REPO, ".ana", "d2", name, LOG_FILE);
@@ -999,12 +999,6 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
       session: "d-1",
       draft: parseJsonAs<JsonObject>(capturedJsonStringify(fixtureDraft(MANY))),
     });
-    const pickPostCompare: Step = {
-      wait: async () => [
-        "update_taskset",
-        { practice: [proposalsOf(logOf(name)).find((task) => task.family === "written-20")?.taskId ?? ""] },
-      ],
-    };
     const ending = await harnessBuilder(flags, {
       seated: builderScript(winning(GRADED_MANY), [
         CHANGE_GUIDE,
@@ -1026,8 +1020,6 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
                 "send_message",
                 { to: "builder", message: "Wake two general tip: verify zero-row edge cases." },
               ],
-              pickPostCompare,
-              FINISH_IDLE,
               proposing(12, 40),
               FINISH_IDLE,
             ]),
@@ -1042,12 +1034,15 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
       [10, 0.05],
     ]);
     expect(ending).toMatchObject({ ending: "operator" });
-    const releases = of(name, "task.state").filter((row) => row.state === "released");
+    const releases = of(name, "task.state")
+      .filter((row) => row.state === "released")
+      .flatMap((row) => asStrings(row.versions));
     const opening = proposalsOf(logOf(name)).slice(0, MANY.length);
-    expect(releases.slice(0, -1).map((row) => row.version)).toEqual(opening.map((task) => task.version));
-    expect(releases.at(-1)?.session).toBe("x-2");
+    expect(releases.slice(0, MANY.length)).toEqual(opening.map((task) => task.version));
+    expect(releases.slice(MANY.length).toSorted()).toEqual(asStrings(b?.tasks).toSorted());
+    expect(said(name, "compare").join("\n")).toContain("New practice tasks from this comparison");
     const drafts = of(name, EXAM_STARTED).map(({ limits }) => asRecord(limits)?.proposals);
-    expect(drafts).toEqual([36, 0, 36]);
+    expect(drafts).toEqual([36, 36]);
     const logEvents = logOf(name);
     const secondReleaseAt = logEvents.findLastIndex(
       ({ kind, data }) => kind === "task.state" && data.state === "released",
@@ -1101,7 +1096,7 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     }
     for (const [row, session] of [
       [b, "x-1"],
-      [c, "x-3"],
+      [c, "x-2"],
     ] as const) {
       const ids = of(name, "task.proposed")
         .filter((task) => task.session === session)
@@ -1112,7 +1107,7 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     }
   });
 
-  it("preserves Examiner release discretion, keeps paused 9+11 checkpoints intact on resume, releases genuine stalls without synthetic reports, and avoids duplicate post-report work on resume", async () => {
+  it("releases spent practice once after a pause, keeps paused 9+11 checkpoints intact on resume, ends a genuine stall with its harness still frozen, and avoids duplicate post-report work on resume", async () => {
     const freshSeed = (stem: string, extra: readonly string[] = []) => {
       const name = `${STEM}-${stem}`;
       names.push(name);
@@ -1138,14 +1133,7 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
       return { name, log, flags };
     };
 
-    const discretion = freshSeed("discretion-pause", [
-      "--target",
-      "12",
-      "--practice",
-      "2",
-      "--promotions",
-      "2",
-    ]);
+    const spent = freshSeed("spent-pause", ["--target", "12", "--practice", "2", "--promotions", "2"]);
     let pauseClock = Date.now();
     const fastHost = {
       ...HOST,
@@ -1154,16 +1142,16 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
         pauseClock += 400_000;
       },
     };
-    await harnessBuilder(discretion.flags, {
+    await harnessBuilder(spent.flags, {
       host: fastHost,
       seated: builderScript(winning(GRADED_MANY), [
         CHANGE_GUIDE,
         {
           wait: async () => {
-            append(discretion.log, "campaign.word", {
+            append(spent.log, "campaign.word", {
               word: "pause",
               after: "reported",
-              base: of(discretion.name, REPORTED).length,
+              base: of(spent.name, REPORTED).length,
               why: "pause-after-report",
             });
             return ["compare", {}];
@@ -1174,26 +1162,20 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
       examine: (request, wall) =>
         examine({ ...request, ...scripted([proposing(12, 60), FINISH_IDLE]), rest: request.rest }, wall),
     });
-    expect(of(discretion.name, REPORTED)).toHaveLength(1);
-    expect(of(discretion.name, "harness.promoted")).toHaveLength(1);
-    expect(taskSets(logOf(discretion.name)).released).toHaveLength(MANY.length);
-    const examSessionsBefore = of(discretion.name, EXAMINED).length;
-    await harnessBuilder([...discretion.flags, "--moves", "4"], {
-      host: fastHost,
-      seated: builderScript(winning(GRADED_MANY), IDLE),
-      examine: (request, wall) =>
-        examine({ ...request, ...scripted([FINISH_IDLE]), rest: request.rest }, wall),
-    });
-    expect(of(discretion.name, "harness.promoted")).toHaveLength(1);
-    expect(of(discretion.name, EXAMINED)).toHaveLength(examSessionsBefore + 1);
-    expect(taskSets(logOf(discretion.name)).released).toHaveLength(MANY.length);
-    await harnessBuilder([...discretion.flags, "--moves", "2"], {
-      host: fastHost,
-      seated: builderScript(winning(GRADED_MANY), IDLE),
-      examine: (request, wall) =>
-        examine({ ...request, ...scripted([FINISH_IDLE]), rest: request.rest }, wall),
-    });
-    expect(of(discretion.name, EXAMINED)).toHaveLength(examSessionsBefore + 1);
+    expect(of(spent.name, REPORTED)).toHaveLength(1);
+    expect(of(spent.name, "harness.promoted")).toHaveLength(1);
+    expect(taskSets(logOf(spent.name)).released).toHaveLength(MANY.length);
+    const examSessionsBefore = of(spent.name, EXAMINED).length;
+    for (const moves of ["4", "2"]) {
+      await harnessBuilder([...spent.flags, "--moves", moves], {
+        host: fastHost,
+        seated: builderScript(winning(GRADED_MANY), IDLE),
+        examine: unwritten,
+      });
+      expect(of(spent.name, "harness.promoted")).toHaveLength(1);
+      expect(of(spent.name, EXAMINED)).toHaveLength(examSessionsBefore);
+      expect(taskSets(logOf(spent.name)).released).toHaveLength(MANY.length + 12);
+    }
 
     const paused9 = freshSeed("pause-after-9", ["--target", "20", "--practice", "1"]);
     await harnessBuilder(paused9.flags, {
@@ -1317,22 +1299,16 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
         ...IDLE,
       ]),
       examine: (request, wall) =>
-        examine(
-          {
-            ...request,
-            ...scripted([proposing(9, 200), FINISH_IDLE, FINISH_IDLE, FINISH_IDLE]),
-            rest: request.rest,
-          },
-          wall,
-        ),
+        examine({ ...request, ...scripted([proposing(9, 200), FINISH_IDLE]), rest: request.rest }, wall),
     });
     const stalledEvents = logOf(stalled.name);
-    expect(pendingDecision(stalledEvents)).toBeNull();
+    expect(pendingDecision(stalledEvents)).not.toBeNull();
+    expect(poolOf(stalledEvents).frontier).toHaveLength(9);
     expect(of(stalled.name, REPORTED)).toHaveLength(0);
-    expect(stalledEvents.some(({ kind, data }) => kind === "build.checkpoint" && data.harness === null)).toBe(
-      true,
+    expect(of(stalled.name, "build.checkpoint").filter(({ incumbent }) => isString(incumbent))).toHaveLength(
+      1,
     );
-    expect(said(stalled.name, "compare").join("\n")).toContain("9 tasks ready, need at least 15");
+    expect(of(stalled.name, "campaign.ended").at(-1)).toMatchObject({ ending: "exam" });
   });
 
   it("climbs A->B->C in one conversation: refreshes kept/ and compares the next candidate without a starter read", async () => {

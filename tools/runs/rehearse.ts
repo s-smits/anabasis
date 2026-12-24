@@ -31,7 +31,7 @@ import { shellQuote } from "#src/sandbox/isolation.ts";
 import { selectedCodingTools } from "#src/tools/answer.ts";
 import { campaignLog, starter } from "../campaign/campaign.ts";
 import { checkpointCommand } from "../campaign/checkpoint.ts";
-import { packControls, stagedExamOf } from "../campaign/exam.ts";
+import { packControls, readPack, stagedExamOf } from "../campaign/exam.ts";
 import { harnessBuilder } from "../campaign/harness-builder.ts";
 import type { Seated } from "../campaign/round.ts";
 import { sessionCommand } from "../campaign/session.ts";
@@ -138,17 +138,15 @@ function scripted(calls: readonly (readonly [string, JsonObject] | FauxResponseF
 }
 
 function scriptedBuilder() {
-  let [changed, compared, examined] = [false, false, false];
+  let [changed, compared, refused] = [false, false, false];
   const choose: FauxResponseFactory = (context) => {
     const last = JSON.stringify(context.messages.at(-1));
     const comparing = context.messages.some(
       (m) => m.role === "system" && m.toolsAdded?.some(({ name }) => name === "compare") === true,
     );
-    if (compared && (last.includes("Call examine") || last.includes("refused the compare")) && !examined) {
-      [changed, compared, examined] = [true, false, true];
-      return fauxAssistantMessage(fauxToolCall("examine", {}), TOOL_USE);
-    }
-    if (compared && last.includes("call compare again")) {
+    const refusal = last.includes("refused the compare");
+    if (compared && (last.includes("call compare again") || (refusal && !refused))) {
+      refused ||= refusal;
       return fauxAssistantMessage(fauxToolCall("compare", {}), TOOL_USE);
     }
     const finish =
@@ -158,7 +156,7 @@ function scriptedBuilder() {
       last.includes("call finish again");
     const name = finish ? "finish" : changed ? "compare" : "bash";
     [changed, compared] = name === "bash" ? [true, false] : [false, name === "compare"];
-    if (name === "finish") examined = false;
+    if (name === "finish") refused = false;
     const args =
       name === "bash"
         ? { command: `printf '\\nA rehearsal added this line.\\n' >> "$HOME/${GUIDE}"` }
@@ -290,7 +288,15 @@ function draftedSource(name: string) {
   const seed = asRecord(capturedJsonParse(readFileSync(join(dirname(log), SEED_FILE), "utf8")));
   const sourceLog = isString(seed?.from) ? join(seed.from, LOG_FILE) : null;
   const source = sourceLog === null ? [] : read(sourceLog);
-  const proposals = proposalsOf(source);
+  const logEvents = readCompact(log, TRACE_KINDS);
+  const admitted = new Set(
+    eventsOf(logEvents, "checker.admitted").flatMap(({ event: { data } }) =>
+      isString(data.digest) ? [data.digest] : [],
+    ),
+  );
+  const proposals = proposalsOf(source).filter(
+    ({ task }) => task?.checker === undefined || admitted.has(task.checker),
+  );
   const asked = new Map(
     proposals.flatMap(({ task }) => (task === null ? [] : [[task.taskId, contentOf(task)]])),
   );
@@ -300,27 +306,20 @@ function draftedSource(name: string) {
       ? [{ taskId: content, answer, files: readAnswerFiles(sourceLog, files ?? []), refusedBy: null }]
       : [];
   });
-  const logEvents = readCompact(log, TRACE_KINDS);
-  const admitted = new Set(
-    eventsOf(logEvents, "checker.admitted").flatMap(({ event: { data } }) =>
-      isString(data.digest) ? [data.digest] : [],
-    ),
-  );
-  const unsupported = proposals.find(({ task }) => task?.checker !== undefined && !admitted.has(task.checker))
-    ?.task?.checker;
-  if (unsupported !== undefined) {
-    throw new Misused(
-      `source campaign uses task checker ${unsupported.slice(0, 8)} not admitted in this rehearsal log; replay is unsupported`,
-    );
-  }
   const held = new Set(proposalsOf(logEvents).map(({ version }) => version));
   const passed = new Set(passes.map(({ taskId }) => taskId));
+  const controls = packControls(staged.bundle);
+  const accepted = new Set(controls.flatMap((one) => (one.refusedBy === null ? [one.taskId] : [])));
+  const opening = readPack(staged.bundle, staged.checks).tasks.filter(({ taskId }) => accepted.has(taskId));
   return {
-    graded: [...packControls(staged.bundle), ...passes],
+    graded: [...controls, ...passes],
     later: proposals.flatMap(({ version, task, session }) =>
       task !== null && session !== null && !held.has(version) ? [task] : [],
     ),
-    answered: proposals.flatMap(({ task }) => (task !== null && passed.has(contentOf(task)) ? [task] : [])),
+    answered: [
+      ...opening,
+      ...proposals.flatMap(({ task }) => (task !== null && passed.has(contentOf(task)) ? [task] : [])),
+    ],
   };
 }
 
@@ -341,6 +340,7 @@ function scriptedExaminer(
       copies += 1;
       copied.push({
         ...source,
+        family: `${source.family} (copy ${String(copies)})`,
         publicInput: { ...asRecord(source.publicInput), [COPY]: { of: source.taskId, n: copies } },
       });
     }

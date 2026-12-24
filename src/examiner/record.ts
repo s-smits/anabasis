@@ -438,7 +438,15 @@ export function referenceTrial(events: readonly LogEvent[], from = 0) {
       const unread = ending === null || (ending.outcome === "non-result" && !checkCouldNotRun(ending));
       return answer === undefined || unread
         ? []
-        : [{ taskId: textOf(start.task), answer, files, valid: ending.outcome === "pass" }];
+        : [
+            {
+              taskId: textOf(start.task),
+              answer,
+              files,
+              valid: ending.outcome === "pass",
+              measure: objectiveOf(verdicts.get(id)?.checker),
+            },
+          ];
     }),
     whole: tried.length > 0 && tried.every(({ ending }) => ending !== null && ending.kind !== "killed"),
   };
@@ -555,7 +563,7 @@ function collectTaskRows(
     const version = proposals.get(taskId)?.version ?? "";
     const state = states.get(version);
     const inFrontier = state === "held" && frontier.has(version);
-    if (inFrontier || (frontier.size === 0 && state === "held")) heldFamilies.push(family);
+    if (inFrontier) heldFamilies.push(family);
     if (inFrontier || (ctx.drawing && state === "held")) heldIdByVersion.set(version, taskId);
     if (state === "refused" || compared?.has(version) === false) continue;
     const [ans, fault, flaggedReason] = [answered.get(version), faulted.get(taskId), flagged.get(version)];
@@ -616,7 +624,7 @@ function supplyHealthLines(
   const ready = pool.frontier.length;
   const request =
     ready < target
-      ? "Write fresh tasks for the frozen candidate."
+      ? "Write fresh tasks for the frozen candidate. Where a kind of work leaves the reference room, write several tasks of it, each with other data and another decision, before you build the next checker."
       : "Target met. Call `finish` when satisfied with coverage.";
   const [highVariance, repeated]: [string[], string[]] = [[], []];
   for (const [v, id] of heldIdByVersion) {
@@ -625,23 +633,20 @@ function supplyHealthLines(
     if (row !== undefined && row.comparisons > 1 && row.attempted > 0 && row.passed === row.attempted)
       repeated.push(`${id} (${String(row.comparisons)})`);
   }
-  const conc = familyConcentration(heldFamilies);
+  const conc = familyConcentration(heldFamilies, target);
   let [heldCount, spent] = [0, 0];
   for (const [v, state] of ctx.states) {
     if (state !== "held") continue;
     heldCount += 1;
     if (pool.outcomes.has(v)) spent += 1;
   }
-  const ask = eventsOf(ctx.events, "campaign.move").findLast(({ event }) => event.data.move === "examine");
   return keep([
     current &&
       `${String(pool.held)} held, ${String(heldCount - spent)} without a recorded outcome, ${String(pool.released)} in practice.`,
     current &&
       (ctx.drawing
         ? `${String(ready)} of ${plural(target, "new task")} ready. ${request}`
-        : ask?.event.data.code === "practice"
-          ? "The held tasks can no longer count in a comparison. Review them for practice. Release first the families where sound attempts differed in quality, since those show the Builder which choice mattered. Discard easy repeats unless they test a distinct failure. Then call `finish`."
-          : "Write new tasks. No harness is frozen yet, so they serve practice only."),
+        : "Write new tasks. No harness is frozen yet, so they serve practice only."),
     repeated.length > 0 &&
       `Reference passed every attempt (comparisons): ${repeated.join(", ")}. Check for remaining differences in quality.`,
     highVariance.length > 0 &&
@@ -708,7 +713,8 @@ export function taskHistory(
       keep([
         active && formatInventory(cut !== undefined),
         (active || ctx.isFresh) && health !== "" && health,
-        active && releasedFamilies.length > 0 && `Closed practice families: ${releasedFamilies.join(", ")}.`,
+        releasedFamilies.length > 0 &&
+          `Practised families, closed for good: ${releasedFamilies.join(", ")}. The Builder prepares for these kinds of work. Let about half of the next exam ask for them again, each in a new family whose data, sources and decision make the practised answer useless, and the rest for kinds not practised. Where a checker you already have fits the new data, use it again.`,
       ]).join("\n") || null;
     const promotion = cut === undefined || since > cut ? events[since] : undefined;
     let promoted: string | null = null;

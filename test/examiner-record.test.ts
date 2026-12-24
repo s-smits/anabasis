@@ -878,7 +878,7 @@ describe("a task the reference passed every attempt on", () => {
     expect(concTold.reviews ?? "").not.toContain("First-compare saturation");
     expect(concTold.reviews).toContain("Family concentration: alpha 6/8 (2 families).");
     concLog.add("harness.promoted", { harness: "h2", from: "h1" });
-    expect(taskHistory(concLog.events, concTasks).reviews).toContain("Family concentration: alpha 6/8");
+    expect(taskHistory(concLog.events, concTasks).reviews ?? "").not.toContain("Family concentration");
     concLog.hold(["b-3"], "beta");
     const afterPromotion = [...concTasks, { taskId: "b-3", family: "beta" }];
     expect(taskHistory(concLog.events, afterPromotion).reviews ?? "").not.toContain("Family concentration");
@@ -1460,8 +1460,8 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     expect(revOut.map(({ text }) => text).join("\n")).not.toContain("holistic: tie, swap-skipped");
     const told = taskHistory(log.events, ["t-1", "t-skip", "prac"].map(fixture));
     expect(told.latestComparison).toBe("Latest comparison (c-1) scored 0 tasks. Stopped on check defects.");
-    expect(told.reviews).toBe(
-      "reviews.json (newest first): 1 finding (1 check-defect), 1 draft audit.\nClosed practice families: fixture.",
+    expect(told.reviews).toStartWith(
+      "reviews.json (newest first): 1 finding (1 check-defect), 1 draft audit.\nPractised families, closed for good: fixture. ",
     );
     expect(taskHistory([], []).reviews).toBeNull();
 
@@ -1670,7 +1670,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     expect(pureJudgeTold.latestComparison).not.toContain("judge eligible");
   });
 
-  it("asks for practice review before freeze and fresh tasks after freeze", () => {
+  it("asks for fresh tasks once a candidate is frozen", () => {
     const log = logged();
     log.add("campaign.opened", { starter: "h1", freshIncumbent: true });
     log.add("campaign.setting", { target: 12, solves: 2 });
@@ -1678,7 +1678,6 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     const wake = () => wakeMessage(taskHistory(log.events, tasks), { wallSeconds: 600, turns: 10, puts: 5 });
     log.add("campaign.move", { move: "examine", code: "tasks" });
     expect(wake()).toContain("Write new tasks");
-    expect(wake()).not.toContain("Discard easy repeats");
     log.hold(["t-1", "t-2", "t-3"]);
     log.solved("g-1", "t-1", "h1", [true, true]);
     log.solved("g-1", "t-1", "h2", [true, true]);
@@ -1695,21 +1694,13 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       scored: { differences: [0] },
       valid: { old: [0, 0, 1], fresh: [0, 0, 1], informative: { old: 1, fresh: 1 } },
     });
-    log.add("campaign.move", { move: "examine", code: "practice" });
-    const review = wake();
-    expect(review).toContain("Discard easy repeats");
-    expect(review).not.toContain("asks for more tasks");
-    expect(review).not.toContain("Write fresh tasks");
-
-    log.add("campaign.move", { move: "examine", code: "tasks", answers: ["request"] });
     expect(wake()).toContain("Write new tasks");
-    expect(wake()).not.toContain("Discard easy repeats");
+    expect(wake()).not.toContain("Write fresh tasks");
 
     log.add("build.checkpoint", { session: "b-1", harness: "h3", incumbent: "h1" });
     const drawing = wake();
     expect(drawing).toContain("0 of 12 new tasks ready");
     expect(drawing).toContain("Write fresh tasks for the frozen candidate");
-    expect(drawing).not.toContain("Discard easy repeats");
     for (let count = 1; count <= 13; count++) {
       log.hold([`fresh-${String(count)}`]);
       const history = taskHistory(log.events, tasks);

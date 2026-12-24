@@ -172,7 +172,7 @@ const DRAFT_COMMON = {
       id: Type.String({ pattern: "^check-[a-z0-9-]+$" }),
       rule: Type.String({ description: "Primary rule id enforced." }),
       rules: optStrs("Extra rule ids enforced."),
-      assertion: nonEmpty("Property verified, in a sentence a solver may read."),
+      assertion: nonEmpty("Property verified, in one sentence."),
       tools: optStrs(TOOLS_DESCRIPTION),
     }),
     { minItems: 1 },
@@ -443,7 +443,7 @@ export function drafting(
         const { faults, auditsLeft, trial } = reading;
         if (trial !== undefined)
           return text(
-            `${trialText(trial)}\nRevise the exam where this shows a problem, or put the same draft again. Either goes on to the review, and this one is not counted.`,
+            `${trialText(trial)}\nA part of the score that every answer earns in full ranks nobody and shrinks the gaps in the rest, so give it only the weight that makes leaving it out lose. Revise the exam where this shows a problem, or put the same draft again to go on to the review. This one is not counted.`,
           );
         if (unformed.length === 0) tries += 1;
         if (faults.length === 0) {

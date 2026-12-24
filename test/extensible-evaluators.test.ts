@@ -482,14 +482,14 @@ it("requires both authorisation and an independent conclusive audit", async () =
   expect(read(log).some((e) => e.kind === "checker.admitted" || e.kind === "task.proposed")).toBe(false);
 });
 
-it("tries changed files again only while plain solves earn full credit, and says once after the review that they do", async () => {
-  const scored = (target: string) =>
+it("tries changed files again only while plain solves earn full credit, and says when a changed checker moves their credit", async () => {
+  const scored = (target: string, width = 10) =>
     pythonCheck(
       NUMBER,
       `def score(item_id, request, runtime):
     public = request["publicTask"]["publicInput"]
     values = public["values"]
-    return max(0, 1 - abs(float(_given(request)) - ${target}) / 10)
+    return max(0, 1 - abs(float(_given(request)) - ${target}) / ${String(width)})
 `,
     );
   const refused = { task: 0, ...handed("none"), check: "check-product" };
@@ -508,10 +508,10 @@ it("tries changed files again only while plain solves earn full credit, and says
   const admitted = ["check-product", "objective"];
   const { dir, log } = fixture({ root: join(REPO, ".ana", "d2"), customDraft: graded, admitted });
   const solver = { model: "claude/claude-opus-5-5", effort: "medium" } as const;
-  const send = (a: number, b: number, pad = "") =>
+  const send = (a: number, b: number, width?: number) =>
     call("update_taskset", {
       checker: {
-        evaluator: `${scored("sorted(values)[len(values) // 2]")}${pad}`,
+        evaluator: scored("sorted(values)[len(values) // 2]", width),
         tasks: [sample(a), sample(b)],
         accept_controls: [a, b].map((n, task) => ({ task, ...handed(String(n)) })),
         baseline_controls: [a, b].map((n, task) => ({ task, ...handed(String(n + 5)) })),
@@ -523,12 +523,11 @@ it("tries changed files again only while plain solves earn full credit, and says
   const steps = [
     send(4, 9),
     send(14, 19),
-    send(14, 19),
     send(44, 19),
     send(44, 19),
-    send(44, 19),
-    send(24, 29, " "),
-    send(34, 39, " "),
+    send(24, 29, 12),
+    send(24, 29, 50),
+    send(34, 39, 50),
     finish,
   ];
   const examiner = scripted(
@@ -549,29 +548,20 @@ it("tries changed files again only while plain solves earn full credit, and says
     examiner: solver,
     id: "x-2",
     setting: settingAsked({ solver: solver.model, "solver-effort": solver.effort }, null),
-    checkerReviewer: scripted([...probed, sound, ...probed, sound, ...probed, sound]),
+    checkerReviewer: scripted([...probed, sound, ...probed, sound]),
     requireWitness: true,
     solver: { model: scriptedModel([]).model, models: () => present(solves.shift()).models() },
     session: (request, sandbox) =>
       examine({ ...request, model: examiner.model, models: examiner.models }, sandbox),
   });
   const heard = told.slice(1).map((text) => {
+    if (text.includes("was valid at 0.583333 and is valid at 0.9 under the changed checker")) return "moved";
     if (text.includes("The original reference tried")) return "tried";
-    if (text.includes("The review found no fault, but")) return "still solved";
     return text.includes("held out") ? "admitted" : text;
   });
-  expect(heard).toEqual([
-    "tried",
-    "tried",
-    "still solved",
-    "tried",
-    "still solved",
-    "admitted",
-    "tried",
-    "admitted",
-  ]);
+  expect(heard).toEqual(["tried", "tried", "tried", "admitted", "tried", "moved", "admitted"]);
   expect(calibrationsOf(read(log))).toHaveLength(7);
-  expect(read(log).filter(({ kind }) => kind === "referee.draft")).toHaveLength(3);
+  expect(read(log).filter(({ kind }) => kind === "referee.draft")).toHaveLength(2);
 });
 
 it("tries each family of a checker on plain solves, keeps a refused answer in view until approval, and regrades the held task after reopening", async () => {

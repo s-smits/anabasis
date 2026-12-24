@@ -10,6 +10,7 @@ import {
   ranUnder,
   rejected,
   settingId,
+  verdictsOf,
   wrongPasses,
   wrongPassesIn,
 } from "./solves.ts";
@@ -27,14 +28,17 @@ import {
   numberOf,
   textOf,
 } from "../meta/json-shape.ts";
-import { countBy, hasText, pushTo } from "../meta/text.ts";
+import { countBy, hasText, mean, pushTo } from "../meta/text.ts";
 import {
   judgeIn,
   minUnanimousTasks,
+  objectiveCeiling,
   objectiveRuleIn,
+  objectiveScoreDelta,
   pairArms,
   type Paired,
   splitMirroredAA,
+  TIE_TOLERANCE,
   validityConsistency,
 } from "./compare.ts";
 import {
@@ -46,7 +50,7 @@ import {
   REFERENCE_KINDS,
 } from "./log.ts";
 import { releasedVersions, taskSets, taskStates } from "./task.ts";
-import { validScores } from "./verify.ts";
+import { objectiveOf, validScores } from "./verify.ts";
 
 export interface ComparisonReport {
   readonly session: string;
@@ -301,12 +305,9 @@ function computePool(events: readonly LogEvent[], upTo = events.length) {
       const report = reportAt.get(index);
       if (report === undefined) continue;
       const side = report.data.fresh === reference ? "fresh" : report.data.old === reference ? "old" : null;
-      const refHarness = side === null ? undefined : report.data[side];
       for (const task of asStrings(report.data.aside)) {
         outcomes.set(task, "awaiting-review");
-        const own = isString(refHarness)
-          ? (rejectedIn.get(solveKey(report.session, task, refHarness)) ?? [])
-          : [];
+        const own = rejectedIn.get(solveKey(report.session, task, textOf(report.data.old))) ?? [];
         if (own.some((solve) => rulings.get(solve) !== "solver-fail")) {
           awaiting.delete(task);
           awaiting.add(task);
@@ -489,7 +490,53 @@ export function releaseOrder(
   ]);
 }
 
-export function familyConcentration(families: readonly (string | null | undefined)[], minPool = 6) {
+function creditLost(events: readonly LogEvent[], { session, data }: ComparisonReport): Map<string, number> {
+  const rule = objectiveRuleIn(data);
+  const { bests } = poolOf(events);
+  const [rulings, verdicts] = [effectiveRulings(events), verdictsOf(events)];
+  const wrong = wrongPasses(asRecord(asRecord(data.settled)?.passes) ?? {});
+  const own = ranUnder(events).filter(
+    (solve) =>
+      solve.under.side === "test" &&
+      solve.start.comparison === session &&
+      solve.under.harness === data.old &&
+      passed(solve) !== null &&
+      !isExcludedRejection(events, solve, rulings),
+  );
+  const lostBy = (solve: (typeof own)[number]): number => {
+    if (passed(solve) !== true || wrong.has(solve.id)) return 1;
+    if (rule === undefined) return 0;
+    const ceiling = objectiveCeiling(rule, bests.get(solve.under.task));
+    return Math.max(0, objectiveScoreDelta(rule, ceiling, objectiveOf(verdicts.get(solve.id)?.checker)));
+  };
+  return new Map(
+    [...Map.groupBy(own, ({ under }) => under.task)].map(([task, list]) => {
+      const lost = mean(list.map(lostBy)) ?? 0;
+      return [task, lost < TIE_TOLERANCE ? 0 : lost];
+    }),
+  );
+}
+
+export function freshPractice(events: readonly LogEvent[], practice: number): string[] {
+  if (practice === 0 || pendingDecision(events) !== null) return [];
+  const [previous, last] = [undefined, undefined, ...lastReports(events)].slice(-2);
+  if (last?.data.reading === "check-defects") return [];
+  const earlier = new Set(
+    eventsOf(events, "task.proposed", previous?.index ?? -1).map(({ event }) => event.data.version),
+  );
+  const frontier = poolOf(events).frontier.filter((version) => !earlier.has(version));
+  const lost = last === undefined ? new Map<string, number>() : creditLost(events, last);
+  const saturated = [...lost.values()].every((credit) => credit === 0);
+  const families = familiesOf(events);
+  const familyOf = (version: string) => {
+    const family = families.get(version);
+    return hasText(family) ? canonicalFamily(family) : version;
+  };
+  const open = new Set(frontier.filter((version) => saturated || lost.get(version) !== 0).map(familyOf));
+  return frontier.filter((version) => open.has(familyOf(version)));
+}
+
+export function familyConcentration(families: readonly (string | null | undefined)[], planned: number) {
   const valid = families.filter((family): family is string => isString(family) && family !== "");
   const ranked = Object.entries(countBy(valid, (family) => family)).toSorted(([, a], [, b]) => b - a);
   const [topFamily = null, top = 0] = ranked[0] ?? [];
@@ -498,8 +545,7 @@ export function familyConcentration(families: readonly (string | null | undefine
     distinct: ranked.length,
     top,
     topFamily,
-    concentrated:
-      valid.length >= minPool && (top * 20 >= valid.length * 7 || ranked.length * 2 < valid.length),
+    concentrated: top * 4 > Math.max(valid.length, planned),
   };
 }
 

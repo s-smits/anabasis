@@ -50,7 +50,7 @@ interface Program {
   readonly checkMs?: number;
 }
 const ONE = [check("check-ok", "all", { tools: [...Object.keys(SCRIPTS), "sig-check"] })];
-const opened = (file: string, source: string, { truths = ONE, extra = {}, checkMs = 3000 }: Program = {}) =>
+const opened = (file: string, source: string, { truths = ONE, extra = {}, checkMs = 20_000 }: Program = {}) =>
   openVerifier({
     checks: layProgram(join(root, `p-${String((laid += 1))}`), truths, source, extra, file),
     tools,

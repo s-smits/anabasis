@@ -61,10 +61,18 @@ const READINGS: readonly [Reading, Reading, Reading, Reading, Reading] = [
   { reading: "not-scored", tally: [0, 0, 0], old: [0, 0, 0], fresh: [0, 0, 0] },
 ];
 const event = (kind: EventKind, data: JsonObject): LogEvent => ({ at: AT, kind, data });
-const heldOut = (version: string) => [
-  event("task.proposed", { version, taskId: version }),
+const heldOut = (version: string, more: JsonObject = {}) => [
+  event("task.proposed", { version, taskId: version, ...more }),
   event("task.gate", { version, gate: 1, outcome: "passed" }),
 ];
+const released = (version: string) => event("task.state", { version, state: "released" });
+const checkpoint = (session: string, harness: string) => event(CHECKPOINT_EVENT, { session, harness });
+const started = (session: string, old: string, fresh: string, more: JsonObject = {}) =>
+  event("comparison.started", { session, old, fresh, starter: STARTER, ...more });
+const report = (session: string, old: string, fresh: string, more: JsonObject = {}) =>
+  event(REPORTED_EVENT, { session, old, fresh, starter: STARTER, ...more });
+const promoted = (harness: string, from = STARTER) => event(PROMOTED_EVENT, { harness, from });
+const reverted = (from: string) => event(REVERTED_EVENT, { harness: STARTER, from });
 const frozenPair = (events: readonly LogEvent[], harness: string) =>
   event(CHECKPOINT_EVENT, { session: `b-${harness}`, harness, incumbent: referenceOf(events) ?? STARTER });
 
@@ -75,15 +83,10 @@ function compared(
   level = PLAN.wanted.level,
 ) {
   const session = id ?? `g${String(events.length)}`;
-  const started =
-    id === undefined ? [event("comparison.started", { session, old, fresh, starter: STARTER })] : [];
+  const opened = id === undefined ? [started(session, old, fresh)] : [];
   return readings.map(({ reading, tally, old: oldValid, fresh: freshValid }) => [
-    ...started,
-    event(REPORTED_EVENT, {
-      session,
-      old,
-      fresh,
-      starter: STARTER,
+    ...opened,
+    report(session, old, fresh, {
       level,
       reading,
       ...tallied(...tally),
@@ -114,7 +117,10 @@ function answers(events: readonly LogEvent[], move: ScheduledAction, plan: Plan)
       const fresh = Array.from({ length: 6 }, (_, at) => `${id}t${String(at)}`);
       const finished = (more: JsonObject) => event("exam.finished", { session: id, refused: [], ...more });
       return [
-        [finished({ held: fresh, proposed: 6, ended: "finished" }), ...fresh.flatMap(heldOut)],
+        [
+          finished({ held: fresh, proposed: 6, ended: "finished" }),
+          ...fresh.flatMap((version) => heldOut(version)),
+        ],
         [finished({ held: [], proposed: 0, ended: "finished" })],
         [finished({ held: [], proposed: 0, ended: "crashed", crash: "overloaded" })],
       ];
@@ -164,9 +170,7 @@ const reportsOf = (events: readonly LogEvent[]) =>
 function broken(events: readonly LogEvent[], plan: Plan, decided: ScheduledAction): string | null {
   const reference = referenceOf(events) ?? STARTER;
   const reports = reportsOf(events);
-  const promotedAt = events.findLastIndex(
-    ({ kind }) => kind === PROMOTED_EVENT || kind === "harness.reverted",
-  );
+  const promotedAt = events.findLastIndex(({ kind }) => kind === PROMOTED_EVENT || kind === REVERTED_EVENT);
   const stopped = events.some(({ kind, data }) => kind === "campaign.word" && data.word === "stop");
   if (stopped && decided.move !== "end") return "a stop the operator left did not end the campaign";
   const spent = plan.left !== null && plan.left.dollars < plan.left.reserve;
@@ -181,8 +185,8 @@ function broken(events: readonly LogEvent[], plan: Plan, decided: ScheduledActio
     return "the budget ended the campaign before a step read was promoted";
   }
   const activeAt = activePromotionAt(events) ?? -1;
-  const revertsInEpoch = events.filter(({ kind }, at) => at > activeAt && kind === "harness.reverted").length;
-  const lastRevertAt = events.findLastIndex(({ kind }) => kind === "harness.reverted");
+  const revertsInEpoch = events.filter(({ kind }, at) => at > activeAt && kind === REVERTED_EVENT).length;
+  const lastRevertAt = events.findLastIndex(({ kind }) => kind === REVERTED_EVENT);
   const epochAt = Math.max(activeAt, lastRevertAt);
   const epoch = reports.filter(({ at, fresh }) => at > epochAt && fresh !== STARTER);
   const fruitless =
@@ -244,9 +248,16 @@ function explore(start: readonly LogEvent[], plan: Plan, depth: number): State[]
   return seen;
 }
 
-const OPENED = [READ, FROZEN, ...Array.from({ length: 8 }, (_, at) => `v${String(at)}`).flatMap(heldOut)];
+const OPENED = [
+  READ,
+  FROZEN,
+  ...Array.from({ length: 8 }, (_, at) => `v${String(at)}`).flatMap((version) => heldOut(version)),
+];
 const PAIRED = [...OPENED, frozenPair([], "h1")];
-const WRITTEN = [...PAIRED, ...Array.from({ length: 8 }, (_, at) => `w${String(at)}`).flatMap(heldOut)];
+const WRITTEN = [
+  ...PAIRED,
+  ...Array.from({ length: 8 }, (_, at) => `w${String(at)}`).flatMap((version) => heldOut(version)),
+];
 const firstReading = (reading: Reading) =>
   compared(WRITTEN, { fresh: "h1", old: STARTER }, [reading])[0] ?? [];
 const PROMOTED = [...WRITTEN, ...firstReading(READINGS[0]), event(PROMOTED_EVENT, { harness: "h1" })];
@@ -343,42 +354,30 @@ describe("the folds the table and the operator read", () => {
   });
 
   it("list every comparison that measured a harness as the new side, at its first place and its last reading", () => {
-    const readings = ["h2", "h3"].flatMap((fresh) =>
-      [undefined, "base"].flatMap((old) => [undefined, "step"].map((reading) => ({ fresh, old, reading }))),
-    );
-    const log = readings.map(({ fresh, old, reading }, at) =>
-      event(REPORTED_EVENT, {
-        session: `b-${String(at)}`,
-        fresh,
-        ...keyIfDefined("old", old),
-        ...keyIfDefined("reading", reading),
-      }),
-    );
-    const reread = event(REPORTED_EVENT, { session: "b-0", fresh: "h2", old: "base", reading: "no-step" });
-    for (const harness of ["h2", "h3", "h9"]) {
-      const expected = readings.flatMap(({ fresh, old, reading }, at) =>
-        fresh === harness && old !== undefined && reading !== undefined
-          ? [{ comparison: `b-${String(at)}`, against: old, reading }]
-          : [],
-      );
-      expect(comparedAs(log, harness)).toEqual(expected);
-      expect(comparedAs([...log, reread], harness)).toEqual(
-        harness === "h2"
-          ? [{ comparison: "b-0", against: "base", reading: "no-step" }, ...expected]
-          : expected,
-      );
-    }
+    const log = [
+      report("b-0", "base", "h2", { reading: "step" }),
+      event(REPORTED_EVENT, { session: "b-1", fresh: "h2", reading: "step" }),
+      report("b-2", "base", "h2"),
+      report("b-3", "h2", "h3", { reading: "no-step" }),
+      report("b-4", "h9", "h2", { reading: "no-step" }),
+    ];
+    const last = { comparison: "b-4", against: "h9", reading: "no-step" };
+    expect(comparedAs(log, "h2")).toEqual([{ comparison: "b-0", against: "base", reading: "step" }, last]);
+    expect(comparedAs(log, "h3")).toEqual([{ comparison: "b-3", against: "h2", reading: "no-step" }]);
+    expect(comparedAs(log, "base")).toEqual([]);
+    const reread = report("b-0", "base", "h2", { reading: "no-step" });
+    expect(comparedAs([...log, reread], "h2")).toEqual([
+      { comparison: "b-0", against: "base", reading: "no-step" },
+      last,
+    ]);
   });
 
   it("open the next Builder session on a harness promoted while the session ran, though it restored its parent", () => {
     const finished = (session: string, harness: string, changed: boolean) =>
       event("build.finished", { session, harness, changed, ended: "finished" });
-    const frozen = event("build.checkpoint", { session: "b-1", harness: "B" });
-    const restored = [finished("b-0", "P", true), frozen, finished("b-1", "P", false)];
+    const restored = [finished("b-0", "P", true), checkpoint("b-1", "B"), finished("b-1", "P", false)];
     expect(latestBuilt(restored)).toBe("P");
-    expect(
-      latestBuilt(restored.toSpliced(2, 0, event(PROMOTED_EVENT, { harness: "B", from: STARTER }))),
-    ).toBe("B");
+    expect(latestBuilt(restored.toSpliced(2, 0, promoted("B")))).toBe("B");
   });
 });
 
@@ -447,26 +446,21 @@ describe("the decision table, searched", () => {
 
   it("doubts a task set aside on the reference's rejection until that rejection is ruled the solver's", () => {
     const { recorded, id } = cond("d-1", STARTER);
-    const aside = (labels: JsonObject) => [
-      ...heldOut("d-1"),
-      recorded,
-      event("comparison.started", { session: "g-d", old: STARTER, fresh: "h1", starter: STARTER }),
-      event("solve.started", { solve: "o-d-1", condition: id, comparison: "g-d" }),
-      event("solve.finished", { solve: "o-d-1", ending: { outcome: "fail", kind: "rejected" } }),
-      event(REPORTED_EVENT, {
-        session: "g-d",
-        old: STARTER,
-        fresh: "h1",
-        starter: STARTER,
-        scored: null,
-        versions: [],
-        reading: "not-scored",
-        aside: ["d-1"],
-        settled: { labels },
-      }),
-    ];
     const lists = (labels: JsonObject) => {
-      const { frontier, awaitingReview } = poolOf(aside(labels));
+      const { frontier, awaitingReview } = poolOf([
+        ...heldOut("d-1"),
+        recorded,
+        started("g-d", STARTER, "h1"),
+        event("solve.started", { solve: "o-d-1", condition: id, comparison: "g-d" }),
+        event("solve.finished", { solve: "o-d-1", ending: { outcome: "fail", kind: "rejected" } }),
+        report("g-d", STARTER, "h1", {
+          scored: null,
+          versions: [],
+          reading: "not-scored",
+          aside: ["d-1"],
+          settled: { labels },
+        }),
+      ]);
       return { frontier, awaitingReview };
     };
     expect([lists({}), lists({ "o-d-1": "check-defect" }), lists({ "o-d-1": "solver-fail" })]).toEqual([
@@ -479,18 +473,17 @@ describe("the decision table, searched", () => {
   it("keeps a frozen pair waiting until its own comparison or a change of reference", () => {
     const opened = event("campaign.opened", { starter: STARTER, freshIncumbent: true });
     const frozen = event(CHECKPOINT_EVENT, { harness: "h1", incumbent: STARTER });
-    const report = (old: string, fresh: string) =>
-      event(REPORTED_EVENT, { session: "g-1", old, fresh, scored: null, versions: [] });
+    const read = (old: string, fresh: string) => report("g-1", old, fresh, { scored: null, versions: [] });
     const until = [opened, ...heldOut("early"), frozen];
     const pair = { after: 3, old: STARTER, fresh: "h1" };
     for (const [later, waits] of [
       [[], pair],
       [[event(CHECKPOINT_EVENT, { harness: "h2" })], pair],
-      [[report(STARTER, "h2")], pair],
-      [[report("h0", "h1")], pair],
-      [[report(STARTER, "h1")], null],
-      [[event(PROMOTED_EVENT, { harness: "h2", from: STARTER })], null],
-      [[event(REVERTED_EVENT, { harness: STARTER, from: "h2" })], null],
+      [[read(STARTER, "h2")], pair],
+      [[read("h0", "h1")], pair],
+      [[read(STARTER, "h1")], null],
+      [[promoted("h2")], null],
+      [[reverted("h2")], null],
       [[event(CHECKPOINT_EVENT, { harness: null, incumbent: STARTER })], null],
     ] as const) {
       const events = [...until, ...later, ...heldOut("late")];
@@ -498,8 +491,8 @@ describe("the decision table, searched", () => {
       expect(poolOf(events).frontier).toEqual(waits === null ? ["early", "late"] : ["late"]);
       expect(poolOf(events, pair.after).frontier).toEqual([]);
     }
-    expect(pendingDecision([opened, report(STARTER, "h1")])).toBeNull();
-    expect(pendingDecision([report(STARTER, "h1"), frozen])).not.toBeNull();
+    expect(pendingDecision([opened, read(STARTER, "h1")])).toBeNull();
+    expect(pendingDecision([read(STARTER, "h1"), frozen])).not.toBeNull();
     expect(publicDraw(until, ["early", "early", "unknown"], "seed").toSorted()).toEqual(["early", "unknown"]);
   });
 
@@ -534,360 +527,185 @@ describe("the decision table, searched", () => {
     expect(new Set(won.map(({ decided }) => decided.move))).toEqual(new Set(["promote"]));
   });
 
-  it("keeps inherited tasks from triggering empty-campaign examine, and preserves sticky roomful counts in stopRule", () => {
-    const held = (version: string): LogEvent[] => [
-      event("task.proposed", { version }),
-      event("task.gate", { version, gate: 1, outcome: "passed" }),
-    ];
-    const inheritedOnly: LogEvent[] = [
-      READ,
-      event("contract.frozen", { contract: "c", checks: "k" }),
-      ...held("t-old"),
-      event(PROMOTED_EVENT, { harness: "h1", from: STARTER, rests: [] }),
-    ];
-    const move = nextAction(inheritedOnly, { ...PLAN, practice: 0 });
-    expect(move.why).not.toContain("the campaign holds no task");
-
-    const sticky: LogEvent[] = [
-      event("build.checkpoint", { session: "b-1", harness: "h1" }),
-      event(REPORTED_EVENT, {
-        session: "g-1",
-        old: STARTER,
-        fresh: "h1",
-        starter: STARTER,
-        versions: ["t-1", "t-2"],
-        reading: "no-step",
-        scored: { wins: 1, losses: 1, ties: 0, p: 0.75, unsolved: 0 },
-        valid: { old: [1, 1, 0], fresh: [1, 1, 0] },
-        aside: [],
-      }),
-      event(REPORTED_EVENT, {
-        session: "g-2",
-        old: STARTER,
-        fresh: "h1",
-        starter: STARTER,
-        versions: ["t-1", "t-2"],
-        reading: "no-step",
-        scored: { wins: 0, losses: 0, ties: 2, p: 1, unsolved: 0 },
-        valid: { old: [0, 0, 2], fresh: [0, 0, 2], informative: { old: 0, fresh: 0 } },
-        aside: [],
-      }),
-    ];
-    expect(stopRule(sticky)).toMatchObject({ sinceStep: 1 });
+  it("asks for no exam where only inherited tasks are held, and counts readings with room since the last step", () => {
+    const inherited = [READ, FROZEN, ...heldOut("t-old"), promoted("h1")];
+    expect(nextAction(inherited, { ...PLAN, practice: 0 }).why).not.toContain("the campaign holds no task");
+    const read = (session: string, valid: JsonObject) =>
+      report(session, STARTER, "h1", { versions: ["t-1", "t-2"], reading: "no-step", valid });
+    const roomless = { old: [0, 0, 2], fresh: [0, 0, 2], informative: { old: 0, fresh: 0 } };
+    expect(
+      stopRule([
+        checkpoint("b-1", "h1"),
+        read("g-1", { old: [1, 1, 0], fresh: [1, 1, 0] }),
+        read("g-2", roomless),
+      ]),
+    ).toMatchObject({ sinceStep: 1 });
   });
 
-  it("keeps prior-epoch tasks out of the frontier", () => {
-    const solve = (
-      id: string,
-      condition: string,
-      comparison: string,
-      outcome: "pass" | "fail" | "rejected",
-    ) => [
-      event("solve.started", { solve: id, condition, comparison }),
-      event("solve.finished", {
-        solve: id,
-        ending:
-          outcome === "pass"
-            ? { outcome: "pass" }
-            : { outcome: "fail", kind: outcome === "fail" ? "no-answer" : "rejected" },
-      }),
+  it("keeps tasks from before the last promotion out of the frontier of an older log", () => {
+    const [earlier, present] = [
+      ["old-1", "old-2"],
+      ["cur-1", "cur-2"],
     ];
-
-    const priorTasks = ["old-1", "old-2", "old-3", "old-4"];
-    const epochTasks = ["cur-1", "cur-2", "cur-3", "cur-4"];
-    const g1Solves = priorTasks.flatMap((task, index) => {
-      const cOld = cond(task, STARTER);
-      const cFresh = cond(task, "h1");
-      return [
-        cOld.recorded,
-        cFresh.recorded,
-        ...solve(`g1-o-${String(index)}`, cOld.id, "g-1", "fail"),
-        ...solve(`g1-f-${String(index)}`, cFresh.id, "g-1", "fail"),
-      ];
-    });
-    const g2Solves = epochTasks.flatMap((task, index) => {
-      const cOld = cond(task, "h1");
-      const cFresh = cond(task, STARTER);
-      return [
-        cOld.recorded,
-        cFresh.recorded,
-        ...solve(`g2-o-${String(index)}`, cOld.id, "g-2", index < 2 ? "pass" : "fail"),
-        ...(index === 3
-          ? []
-          : solve(
-              `g2-n-${String(index)}`,
-              cOld.id,
-              "g-2",
-              index === 1 ? "pass" : index === 2 ? "rejected" : "fail",
-            )),
-        ...solve(`g2-f-${String(index)}`, cFresh.id, "g-2", "fail"),
-      ];
-    });
-    const { setting } = cond("old-1", "h1");
-    const crossEpoch: LogEvent[] = [
-      ...priorTasks.flatMap(heldOut),
-      ...g1Solves,
-      event(REPORTED_EVENT, {
-        session: "g-1",
-        old: STARTER,
-        fresh: "h1",
-        starter: STARTER,
-        setting,
-        solves: 1,
-        versions: priorTasks,
-        reading: "step",
-        scored: { wins: 4, losses: 0, ties: 0, p: 0.06, unsolved: 0 },
-        valid: { old: [4, 0], fresh: [4, 0] },
-        aside: [],
-      }),
-      event("task.state", { version: "old-1", state: "released" }),
-      event(PROMOTED_EVENT, { harness: "h1", from: STARTER, rests: [] }),
-      ...epochTasks.flatMap(heldOut),
-      event("comparison.started", { session: "g-2", old: "h1", fresh: STARTER, starter: STARTER }),
-      ...g2Solves,
-      event(REPORTED_EVENT, {
-        session: "g-2",
-        old: "h1",
-        fresh: STARTER,
-        starter: STARTER,
-        setting,
-        solves: 2,
-        versions: epochTasks,
-        reading: "no-step",
-        scored: { wins: 0, losses: 0, ties: 4, p: 1, unsolved: 4 },
-        valid: { old: [4, 0], fresh: [4, 0] },
-        aside: [],
-      }),
+    const log = [
+      ...earlier.flatMap((task) => heldOut(task)),
+      report("g-1", STARTER, "h1", { versions: earlier, reading: "step" }),
+      released("old-1"),
+      promoted("h1"),
+      ...present.flatMap((task) => heldOut(task)),
+      started("g-2", "h1", STARTER),
+      report("g-2", "h1", STARTER, { versions: present, reading: "no-step" }),
     ];
-    const pool = poolOf(crossEpoch);
-    expect(pool.frontier).toEqual(epochTasks);
+    expect(poolOf(log).frontier).toEqual(present);
   });
 
-  it("resets pre-revert no-step patience at harness.reverted while bounding revert cycles and preserving checkpoints", () => {
-    const reportRow = (session: string, fresh: string, reading: "step" | "no-step") =>
-      event(REPORTED_EVENT, {
-        session,
-        old: STARTER,
-        fresh,
-        starter: STARTER,
+  it("counts patience anew from a promotion, and each promotion taken back as one reading without a step", () => {
+    const read = (nth: number, reading: "step" | "no-step") => [
+      checkpoint(`b-${String(nth)}`, `h${String(nth)}`),
+      report(`g-${String(nth)}`, STARTER, `h${String(nth)}`, {
         versions: ["t1"],
         reading,
-        scored: { wins: reading === "step" ? 6 : 0, losses: 0, ties: reading === "step" ? 0 : 6 },
         valid: { old: [0, 6, 0], fresh: [0, 6, 0], informative: { old: 6, fresh: 6 } },
-      });
-    const beforeRevert: LogEvent[] = [
+      }),
+    ];
+    const takenBack = (harness: string) => [promoted(harness), reverted(harness)];
+    const until = [
       event("campaign.opened", { patience: 3 }),
-      event(CHECKPOINT_EVENT, { session: "b-1", harness: "h1" }),
-      reportRow("g-1", "h1", "no-step"),
-      event(CHECKPOINT_EVENT, { session: "b-2", harness: "h2" }),
-      reportRow("g-2", "h2", "no-step"),
-      event(CHECKPOINT_EVENT, { session: "b-3", harness: "h3" }),
-      reportRow("g-3", "h3", "step"),
-      event(PROMOTED_EVENT, { harness: "h3", from: STARTER, rests: [] }),
+      ...read(1, "no-step"),
+      ...read(2, "no-step"),
+      ...read(3, "step"),
     ];
-    expect(stopRule(beforeRevert)).toEqual({ sinceStep: 0, stop: false });
-    const afterRevert: LogEvent[] = [
-      ...beforeRevert,
-      event(REVERTED_EVENT, { harness: STARTER, from: "h3", reason: "unconfirmed" }),
-    ];
-    expect(stopRule(afterRevert)).toEqual({ sinceStep: 1, stop: false });
-    const afterOneMore: LogEvent[] = [
-      ...afterRevert,
-      event(CHECKPOINT_EVENT, { session: "b-4", harness: "h4" }),
-      reportRow("g-4", "h4", "no-step"),
-    ];
-    expect(stopRule(afterOneMore)).toEqual({ sinceStep: 2, stop: false });
-    const threeReverts: LogEvent[] = [
-      ...afterRevert,
-      event(CHECKPOINT_EVENT, { session: "b-4", harness: "h4" }),
-      reportRow("g-4", "h4", "step"),
-      event(PROMOTED_EVENT, { harness: "h4", from: STARTER, rests: [] }),
-      event(REVERTED_EVENT, { harness: STARTER, from: "h4", reason: "unconfirmed" }),
-      event(CHECKPOINT_EVENT, { session: "b-5", harness: "h5" }),
-      reportRow("g-5", "h5", "step"),
-      event(PROMOTED_EVENT, { harness: "h5", from: STARTER, rests: [] }),
-      event(REVERTED_EVENT, { harness: STARTER, from: "h5", reason: "unconfirmed" }),
-    ];
-    expect(stopRule(threeReverts)).toEqual({ sinceStep: 3, stop: true });
+    const once = [...until, ...takenBack("h3")];
+    const thrice = [...once, ...read(4, "step"), ...takenBack("h4"), ...read(5, "step"), ...takenBack("h5")];
+    for (const [log, sinceStep, stop] of [
+      [[...until, promoted("h3")], 0, false],
+      [once, 1, false],
+      [[...once, ...read(4, "no-step")], 2, false],
+      [thrice, 3, true],
+    ] as const)
+      expect(stopRule(log)).toEqual({ sinceStep, stop });
   });
 
-  it("enforces permanent whole-family practice separation across release, re-authoring, retirement, promotion, and reversion", () => {
-    const taskEv = (version: string, family: string): LogEvent[] => [
-      event("task.proposed", { version, taskId: version, family }),
-      event("task.gate", { version, gate: 1, outcome: "passed" }),
-    ];
-    const base: LogEvent[] = [
+  it("closes a released family for good, through new tasks, retirement, promotion and reversion", () => {
+    const task = (version: string) => heldOut(version, { family: `fam-${version.slice(0, 1)}` });
+    const reauthored = [
       event("campaign.opened", { starter: STARTER }),
-      ...taskEv("a1", "fam-a"),
-      ...taskEv("a2", "fam-a"),
-      ...taskEv("b1", "fam-b"),
-      ...taskEv("b2", "fam-b"),
+      ...["a1", "a2", "b1", "b2"].flatMap(task),
+      released("a1"),
+      released("a2"),
+      ...["a3", "c1"].flatMap(task),
     ];
-    const released: LogEvent[] = [
-      ...base,
-      event("task.state", { version: "a1", state: "released" }),
-      event("task.state", { version: "a2", state: "released" }),
+    const retired = [
+      ...reauthored,
+      ...["a1", "a2"].map((version) => event("task.state", { version, state: "disputed" })),
+      promoted("h1"),
+      ...["a4", "d1"].flatMap(task),
     ];
-    expect([...releasedFamiliesOf(released)]).toEqual(["fam-a"]);
-
-    const reauthored: LogEvent[] = [...released, ...taskEv("a3", "fam-a"), ...taskEv("c1", "fam-c")];
-    expect(poolOf(reauthored).frontier).toEqual(["b1", "b2", "c1"]);
+    const back = [...retired, reverted("h1"), ...["a5", "e1"].flatMap(task)];
+    for (const [log, frontier] of [
+      [reauthored, ["b1", "b2", "c1"]],
+      [retired, ["d1"]],
+      [back, ["b1", "b2", "c1", "d1", "e1"]],
+    ] as const) {
+      expect([...releasedFamiliesOf(log)]).toEqual(["fam-a"]);
+      expect(poolOf(log).frontier).toEqual([...frontier]);
+    }
     expect(scoredSet(reauthored, 10, "c-hash").tasks).not.toContain("a3");
-    const hist = taskHistory(reauthored, [
+    const history = taskHistory(reauthored, [
       { taskId: "a1", family: "fam-a" },
       { taskId: "b1", family: "fam-b" },
     ]);
-    expect(hist.metrics.releasedFamilies).toEqual(["fam-a"]);
-    expect(hist.reviews).toContain("fam-a");
-
-    const retiredAndPromoted: LogEvent[] = [
-      ...reauthored,
-      event("task.state", { version: "a1", state: "disputed" }),
-      event("task.state", { version: "a2", state: "disputed" }),
-      event(PROMOTED_EVENT, { harness: "h1", from: STARTER }),
-      ...taskEv("a4", "fam-a"),
-      ...taskEv("d1", "fam-d"),
-    ];
-    expect([...releasedFamiliesOf(retiredAndPromoted)]).toEqual(["fam-a"]);
-    expect(poolOf(retiredAndPromoted).frontier).toEqual(["d1"]);
-
-    const reverted: LogEvent[] = [
-      ...retiredAndPromoted,
-      event(REVERTED_EVENT, { harness: STARTER, from: "h1" }),
-      ...taskEv("a5", "fam-a"),
-      ...taskEv("e1", "fam-e"),
-    ];
-    expect([...releasedFamiliesOf(reverted)]).toEqual(["fam-a"]);
-    expect(poolOf(reverted).frontier).not.toContain("a3");
-    expect(poolOf(reverted).frontier).not.toContain("a4");
-    expect(poolOf(reverted).frontier).not.toContain("a5");
-    expect(poolOf(reverted).frontier).toContain("e1");
+    expect(history.metrics.releasedFamilies).toEqual(["fam-a"]);
+    expect(history.reviews).toContain("fam-a");
   });
 
-  it("advances a stalled partial freshIncumbent draw once >= floor tasks exist and keeps incumbentOnly promotions free of automatic starter reversion", () => {
-    const freshPlan = { ...PLAN, wanted: { target: 20, solves: 2, level: 0.1 } };
-    const admitTask = (v: string): LogEvent[] => [
-      event("task.proposed", { version: v, taskId: v, family: `fam-${v}` }),
-      event("task.gate", { version: v, gate: 1, outcome: "passed" }),
-    ];
-    const base: LogEvent[] = [
-      event("campaign.opened", { freshIncumbent: true, starter: STARTER }),
-      event("exam.drafted", { session: "d-1" }),
-      event("contract.frozen", { contract: "c", checks: "k" }),
-    ];
-    const p1Tasks = Array.from({ length: 16 }, (_, i) => `p1-${String(i)}`);
-    const opening = { ...freshPlan, practice: 1, patience: 1 };
-    expect(nextAction(base, opening)).toMatchObject({ move: "examine", code: "tasks" });
-    const ready = [...base, ...admitTask("p-0")];
-    const released = [...ready, event("task.state", { version: "p-0", state: "released" })];
-    expect(
-      [ready, [...released, ...admitTask("p-1")], released].map((events) => nextAction(events, opening).move),
-    ).toEqual(["prepare", "prepare", "build"]);
-    expect(nextAction(ready, { ...opening, practice: 0 }).move).toBe("build");
-    const partialFrozen: LogEvent[] = [
-      ...base,
-      event(CHECKPOINT_EVENT, { session: "b-1", harness: "h1", incumbent: STARTER }),
-      ...p1Tasks.flatMap(admitTask),
-      event("exam.finished", { session: "x-2", ended: "finished", held: p1Tasks }),
-    ];
-    expect(nextAction(partialFrozen, freshPlan)).toMatchObject({ move: "examine", code: "decision" });
-    const frozen = [
-      ...partialFrozen,
-      event("exam.finished", { session: "x-3", ended: "finished", held: [] }),
-    ];
-    expect(nextAction(frozen, freshPlan)).toMatchObject({
-      move: "compare",
-      code: "decision",
-      fresh: "h1",
-      reference: STARTER,
-    });
-    expect(
-      nextAction([...frozen, event("campaign.word", { word: "tasks", why: "more" })], freshPlan),
-    ).toMatchObject({ move: "examine", code: "decision", answers: [frozen.length] });
-    const underway = event("comparison.started", {
-      session: "g-open",
-      old: STARTER,
-      fresh: "h1",
-      starter: STARTER,
-    });
-    expect(nextAction([...frozen, underway], freshPlan)).toMatchObject({ move: "compare", id: "g-open" });
+  const FRESH_PLAN = { ...PLAN, wanted: { target: 20, solves: 2, level: 0.1 } };
+  const BASE = [
+    event("campaign.opened", { freshIncumbent: true, starter: STARTER }),
+    event("exam.drafted", { session: "d-1" }),
+    FROZEN,
+  ];
+  const DRAWN = Array.from({ length: 16 }, (_, at) => `p1-${String(at)}`);
+  const written = (version: string) => heldOut(version, { family: `fam-${version}` });
 
-    const twoPromos: LogEvent[] = [
-      ...base,
-      ...admitTask("p-0"),
-      event("task.state", { version: "p-0", state: "released" }),
-      event("comparison.started", {
-        session: "g-1",
-        old: STARTER,
-        fresh: "h1",
-        starter: STARTER,
-        level: 0.1,
-      }),
-      event(REPORTED_EVENT, {
-        session: "g-1",
-        old: STARTER,
-        fresh: "h1",
-        starter: STARTER,
-        level: 0.1,
-        reading: "step",
-        versions: ["t-1"],
-        scored: { wins: 12, losses: 1, ties: 7, differences: Array.from({ length: 12 }, () => 50) },
-      }),
-      event(PROMOTED_EVENT, { harness: "h1", from: STARTER }),
-      event("comparison.started", { session: "g-2", old: "h1", fresh: "h2", starter: STARTER, level: 0.1 }),
-      event(REPORTED_EVENT, {
-        session: "g-2",
-        old: "h1",
-        fresh: "h2",
-        starter: STARTER,
-        level: 0.1,
-        reading: "step",
-        versions: ["t-2"],
-        scored: { wins: 12, losses: 1, ties: 7, differences: Array.from({ length: 12 }, () => 50) },
-      }),
-      event(PROMOTED_EVENT, { harness: "h2", from: "h1" }),
+  it("prepares practice while it is owed, and builds once it is released or none is owed", () => {
+    const opening = { ...FRESH_PLAN, practice: 1, patience: 1 };
+    expect(nextAction(BASE, opening)).toMatchObject({ move: "examine", code: "tasks" });
+    const ready = [...BASE, ...written("p-0")];
+    const given = [...ready, released("p-0")];
+    for (const [events, practice, move] of [
+      [ready, 1, "prepare"],
+      [[...given, ...written("p-1")], 1, "prepare"],
+      [given, 1, "build"],
+      [ready, 0, "build"],
+    ] as const)
+      expect(nextAction(events, { ...opening, practice }).move).toBe(move);
+    expect(tasksToAskFor(BASE, { ...FRESH_PLAN, practice: 4 })).toBe(0);
+  });
+
+  it("compares a frozen pair on fewer tasks than wanted once writing stalls above the floor", () => {
+    const wrote = (session: string, held: string[]) =>
+      event("exam.finished", { session, ended: "finished", held });
+    const partial = [
+      ...BASE,
+      event(CHECKPOINT_EVENT, { session: "b-1", harness: "h1", incumbent: STARTER }),
+      ...DRAWN.flatMap(written),
+      wrote("x-2", DRAWN),
     ];
-    expect(epochsOf(twoPromos).at(-1)).toMatchObject({
+    const stalled = [...partial, wrote("x-3", [])];
+    for (const [events, move] of [
+      [partial, { move: "examine", code: "decision" }],
+      [stalled, { move: "compare", code: "decision", fresh: "h1", reference: STARTER }],
+      [
+        [...stalled, event("campaign.word", { word: "tasks", why: "more" })],
+        { move: "examine", code: "decision", answers: [stalled.length] },
+      ],
+      [[...stalled, started("g-open", STARTER, "h1")], { move: "compare", id: "g-open" }],
+    ] as const)
+      expect(nextAction(events, FRESH_PLAN)).toMatchObject(move);
+  });
+
+  it("builds on after a second promotion, and ends without room only after three full comparisons", () => {
+    const climbed = [
+      ...BASE,
+      ...written("p-0"),
+      released("p-0"),
+      ...[
+        ["g-1", STARTER, "h1"],
+        ["g-2", "h1", "h2"],
+      ].flatMap(([session = "", old = "", fresh = ""]) => [
+        started(session, old, fresh, { level: 0.1 }),
+        report(session, old, fresh, { level: 0.1, reading: "step", versions: [`t-${session}`] }),
+        promoted(fresh, old),
+      ]),
+    ];
+    expect(epochsOf(climbed).at(-1)).toMatchObject({
       reference: "h2",
       incumbentOnly: true,
       confirmed: false,
     });
-    expect(nextAction(twoPromos, freshPlan)).toMatchObject({ move: "build" });
-    expect(tasksToAskFor(base, { ...freshPlan, practice: 4 })).toBe(0);
-    const closedComp = (id: string, over: JsonObject = {}) => [
-      event("comparison.started", {
-        session: id,
-        old: "h2",
-        fresh: `c-${id}`,
-        starter: STARTER,
-        level: 0.05,
-      }),
-      event(REPORTED_EVENT, {
-        session: id,
-        old: "h2",
-        fresh: `c-${id}`,
-        starter: STARTER,
+    const roomless = (session: string, more: JsonObject = {}) => [
+      started(session, "h2", `c-${session}`, { level: 0.05 }),
+      report(session, "h2", `c-${session}`, {
         level: 0.05,
         reading: "no-step",
         versions: ["v-1", "v-2"],
         valid: { old: [0, 0, 2], fresh: [0, 0, 2], informative: { old: 0, fresh: 0 } },
-        ...over,
+        ...more,
       }),
     ];
-    const screened = [...twoPromos, ...closedComp("g-3", { screened: true }), ...closedComp("g-4")];
-    expect(nextAction(screened, { ...freshPlan, patience: 2 }).move).toBe("build");
-    const rebuilt = event("build.finished", {
-      session: "b-2",
-      harness: "c-g-4",
-      changed: true,
-      ended: "finished",
-    });
-    const writtenSince = [...screened, rebuilt, ...p1Tasks.flatMap(admitTask)];
-    expect(nextAction(writtenSince, { ...freshPlan, patience: 2 }).move).toBe("build");
-    const saturated = [...twoPromos, ...closedComp("g-3"), ...closedComp("g-4"), ...closedComp("g-5")];
-    expect(nextAction(saturated, { ...freshPlan, patience: 3 })).toMatchObject({
-      move: "end",
-      code: "no-room",
-    });
+    const screened = [...climbed, ...roomless("g-3", { screened: true }), ...roomless("g-4")];
+    const built = { session: "b-2", harness: "c-g-4", changed: true, ended: "finished" };
+    for (const [events, patience, move] of [
+      [climbed, 2, { move: "build" }],
+      [screened, 2, { move: "build" }],
+      [[...screened, event("build.finished", built), ...DRAWN.flatMap(written)], 2, { move: "build" }],
+      [
+        [...climbed, ...["g-3", "g-4", "g-5"].flatMap((session) => roomless(session))],
+        3,
+        { move: "end", code: "no-room" },
+      ],
+    ] as const)
+      expect(nextAction(events, { ...FRESH_PLAN, patience })).toMatchObject(move);
   });
 });

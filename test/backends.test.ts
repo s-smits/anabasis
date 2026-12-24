@@ -19,14 +19,15 @@ import {
   compactionPolicy,
   retryPolicy,
 } from "../src/agent/backends/models.ts";
-import { runAgent } from "../src/agent/session.ts";
 import { read } from "../src/kernel/log.ts";
 import { traceOf } from "../src/kernel/trace.ts";
-import { asRecord, type JsonValue, keyIfDefined } from "../src/meta/json-shape.ts";
+import { asRecord, type JsonObject, type JsonValue, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { errorMessage } from "../src/meta/process.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { join } from "../src/meta/path.ts";
+import { withEnv } from "./helpers/env.ts";
+import { runSeat } from "./helpers/seat-run.ts";
 
 const home = mkdtempSync(join(tmpdir(), "ana-backends-"));
 const previous = Bun.env.CODEX_HOME;
@@ -34,21 +35,56 @@ const options: BackendOptions = {
   claude: { executable: claudeExecutable(), compaction: "off", home: tmpdir() },
 };
 
-const makeAuth = (seconds: number, account: string) => {
+const jwt = (exp: number, account?: string) => {
   const claims = {
-    exp: Math.floor(Date.now() / 1000) + seconds,
-    "https://api.openai.com/auth": { chatgpt_account_id: account },
+    exp,
+    ...(account === undefined ? {} : { "https://api.openai.com/auth": { chatgpt_account_id: account } }),
   };
-  const access = ["e30", Buffer.from(JSON.stringify(claims)).toString("base64url"), "sig"].join(".");
-  return { access, raw: JSON.stringify({ tokens: { access_token: access, refresh_token: "r" } }) };
+  return ["e30", Buffer.from(JSON.stringify(claims)).toString("base64url"), "sig"].join(".");
 };
+const tokens = (access: string, refresh?: string) =>
+  JSON.stringify({ tokens: { access_token: access, ...keyIfDefined("refresh_token", refresh) } });
+const lay = (raw: string) => {
+  writeFileSync(join(home, "auth.json"), raw);
+};
+const login = (seconds: number, account: string) => {
+  const access = jwt(Math.floor(Date.now() / 1000) + seconds, account);
+  const raw = tokens(access, "r");
+  lay(raw);
+  return { access, raw };
+};
+
+const STREAMED = { headers: { "Content-Type": "text/event-stream" } };
+const line = (event: JsonObject) => `data: ${JSON.stringify(event)}\n\n`;
+const sse = (event: JsonObject) => new Response(line(event), STREAMED);
+const streaming = (start: (controller: ReadableStreamDefaultController) => void) =>
+  new Response(new ReadableStream({ start }), STREAMED);
+const silent = () =>
+  streaming((controller) => {
+    controller.enqueue(
+      new TextEncoder().encode(line({ type: "response.created", response: { id: "resp-silent" } })),
+    );
+  });
+const aborted = () => new DOMException("The operation was aborted.", "AbortError");
+const answering = (answer: (init?: RequestInit) => Response): typeof globalThis.fetch =>
+  Object.assign(async (_input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => answer(init), {
+    preconnect: globalThis.fetch.preconnect,
+  });
+
+function codex(id = "gpt-6.2-sol") {
+  const models = backends(options);
+  const provider = models.getProvider("openai-codex");
+  const model = models.getModel("openai-codex", id);
+  if (provider === undefined || model === undefined) throw new Error(`the Codex catalog has no ${id}`);
+  return { models, provider, model };
+}
 
 beforeAll(() => {
   Bun.env.CODEX_HOME = home;
 });
 
 beforeEach(() => {
-  writeFileSync(join(home, "auth.json"), makeAuth(3600, "test-login").raw);
+  login(3600, "test-login");
 });
 
 afterAll(() => {
@@ -160,466 +196,270 @@ describe("the three backends", () => {
   });
 
   it("reloads an unexpired Codex login inside the 5-minute refresh window without refreshing, and fails retryably once expired", async () => {
-    const expiringSoon = makeAuth(60, "test-soon");
-    writeFileSync(join(home, "auth.json"), expiringSoon.raw);
-    const models = backends(options);
-    const provider = models.getProvider("openai-codex");
-    const oauth = provider?.auth.oauth;
-    if (provider === undefined || oauth === undefined) {
-      throw new Error("the Codex OAuth provider is missing");
-    }
+    const { models, provider } = codex();
+    const { oauth } = provider.auth;
+    if (oauth === undefined) throw new Error("the Codex OAuth provider is missing");
     let refreshes = 0;
-    models.setProvider({
-      ...provider,
-      auth: {
-        ...provider.auth,
-        oauth: {
-          ...oauth,
-          refresh: async (credential) => {
-            refreshes += 1;
-            return { ...credential, expires: Date.now() + 3_600_000 };
-          },
-        },
-      },
-    });
-    expect((await models.getAuth("openai-codex"))?.auth.apiKey).toBe(expiringSoon.access);
-    expect(refreshes).toBe(0);
-    expect(readFileSync(join(home, "auth.json"), "utf8")).toBe(expiringSoon.raw);
+    const refresh: typeof oauth.refresh = async (credential) => {
+      refreshes += 1;
+      return { ...credential, expires: Date.now() + 3_600_000 };
+    };
+    models.setProvider({ ...provider, auth: { ...provider.auth, oauth: { ...oauth, refresh } } });
+    const key = async () => (await models.getAuth("openai-codex"))?.auth.apiKey;
+    const kept = () => readFileSync(join(home, "auth.json"), "utf8");
 
-    const expired = makeAuth(-60, "test-expired");
-    writeFileSync(join(home, "auth.json"), expired.raw);
-    let failure: unknown;
-    try {
-      await models.getAuth("openai-codex");
-    } catch (error) {
-      failure = error;
-    }
-    const reason = errorMessage(failure);
+    const expiringSoon = login(60, "test-soon");
+    expect(await key()).toBe(expiringSoon.access);
+    expect(kept()).toBe(expiringSoon.raw);
+
+    const expired = login(-60, "test-expired");
+    const reason = await key().then(String, errorMessage);
     expect(reason).toContain("Codex CLI login expired");
     await expect(models.logout("openai-codex")).rejects.toThrow("codex logout");
-    expect(nonRetryableProvider(reason)).toBe(false);
-    expect(nonRetryableProvider("Provided authentication token is expired.")).toBe(true);
-    expect(nonRetryableProvider("Your authentication token has expired. Please try refreshing it.")).toBe(
-      true,
-    );
-    expect(refreshes).toBe(0);
-    expect(readFileSync(join(home, "auth.json"), "utf8")).toBe(expired.raw);
+    for (const [said, final] of [
+      [reason, false],
+      ["Provided authentication token is expired.", true],
+      ["Your authentication token has expired. Please try refreshing it.", true],
+    ] as const)
+      expect(nonRetryableProvider(said)).toBe(final);
+    expect(kept()).toBe(expired.raw);
 
-    const renewed = makeAuth(3600, "test-renewed");
-    writeFileSync(join(home, "auth.json"), renewed.raw);
-    expect((await models.getAuth("openai-codex"))?.auth.apiKey).toBe(renewed.access);
+    const renewed = login(3600, "test-renewed");
+    expect(await key()).toBe(renewed.access);
     expect(refreshes).toBe(0);
   });
 
-  it("records the model Codex serves from its terminal event, leaving an absent model and backend bill unknown", async () => {
-    const claims = {
-      exp: Math.floor(Date.now() / 1000) + 60 * 60,
-      "https://api.openai.com/auth": { chatgpt_account_id: "test-account" },
-    };
-    const access = ["e30", Buffer.from(JSON.stringify(claims)).toString("base64url"), "sig"].join(".");
-    writeFileSync(
-      join(home, "auth.json"),
-      JSON.stringify({ tokens: { access_token: access, refresh_token: "r" } }),
-    );
-    let served: string | undefined = "gpt-served-snapshot";
-    const fetch = Object.assign(
-      async () => {
-        const event = {
-          type: "response.completed",
-          response: {
-            id: "resp-test",
-            status: "completed",
-            ...keyIfDefined("model", served),
-            output: [],
-            usage: {
-              input_tokens: 10,
-              input_tokens_details: { cached_tokens: 3 },
-              output_tokens: 4,
-              output_tokens_details: { reasoning_tokens: 2 },
-              total_tokens: 14,
-            },
-          },
-        };
-        return new Response(`data: ${JSON.stringify(event)}\n\n`, {
-          headers: { "Content-Type": "text/event-stream" },
-        });
-      },
-      { preconnect: globalThis.fetch.preconnect },
-    );
-    const models = backends(options);
-    expect((await models.getAuth("openai-codex"))?.auth.apiKey).toBe(access);
-    const provider = models.getProvider("openai-codex");
-    const model = models.getModel("openai-codex", "gpt-6.1-sol");
-    if (provider === undefined || model === undefined) throw new Error("the Codex provider is missing");
-    const observed: JsonValue[] = [];
-    const full = await models
-      .stream(
-        model,
-        { messages: [] },
-        {
-          transport: "sse",
-          fetch,
-          onProviderStreamEvent: (event) => {
-            observed.push(asRecord(asRecord(event)?.response)?.model ?? null);
+  describe("a seat on Codex", () => {
+    const completed = (model?: string) =>
+      sse({
+        type: "response.completed",
+        response: {
+          id: "resp-test",
+          status: "completed",
+          ...keyIfDefined("model", model),
+          output: [],
+          usage: {
+            input_tokens: 10,
+            input_tokens_details: { cached_tokens: 3 },
+            output_tokens: 4,
+            output_tokens_details: { reasoning_tokens: 2 },
+            total_tokens: 14,
           },
         },
-      )
-      .result();
-    expect(full).toMatchObject({ model: model.id, responseModel: served });
-    expect(observed).toEqual([served]);
-    models.setProvider({
-      ...provider,
-      streamSimple: (asked, context, request) =>
-        provider.streamSimple(asked, context, { ...request, transport: "sse", fetch }),
+      });
+
+    it("records the model Codex serves from its terminal event, and leaves an absent one unknown", async () => {
+      const { models, provider, model } = codex("gpt-6.1-sol");
+      const log = join(home, "codex.jsonl");
+      const seen: JsonValue[] = [];
+      const onProviderStreamEvent = (event: unknown) => {
+        seen.push(asRecord(asRecord(event)?.response)?.model ?? null);
+      };
+      for (const [id, served] of [
+        ["served", "gpt-served-snapshot"],
+        ["absent", undefined],
+      ] as const) {
+        const over = { transport: "sse", fetch: answering(() => completed(served)) } as const;
+        const full = await models
+          .stream(model, { messages: [] }, { ...over, onProviderStreamEvent })
+          .result();
+        expect([full.model, full.responseModel, seen.splice(0)]).toEqual([
+          model.id,
+          served,
+          [served ?? null],
+        ]);
+        models.setProvider({
+          ...provider,
+          streamSimple: (asked, context, request) =>
+            provider.streamSimple(asked, context, { ...request, ...over }),
+        });
+        const sat = await runSeat({ models: () => models, id, model, trace: { log, of: "solve" } });
+        expect(sat.crash).toBeNull();
+        expect(traceOf(read(log), "solve", id).turns[0]).toMatchObject({
+          model: served ?? null,
+          usage: { input: 7, output: 4, cacheRead: 3, reasoning: 2 },
+        });
+      }
     });
-    const log = join(home, "codex.jsonl");
-    for (const id of ["served", "absent"]) {
-      const sat = await runAgent({
+
+    it("ends on a stop that comes between two tries, with the failed try in the log", async () => {
+      const { models, provider, model } = codex("gpt-6.1-sol");
+      const log = join(home, "retry.jsonl");
+      const stop = new AbortController();
+      const caches: (string | undefined)[] = [];
+      models.setProvider({
+        ...provider,
+        streamSimple: (asked, context, request) => {
+          if (caches.push(request?.sessionId) === 1) setTimeout(() => stop.abort(), 120);
+          const over = { transport: "sse", timeoutMs: 20, fetch: answering(silent) } as const;
+          return provider.streamSimple(asked, context, { ...request, ...over });
+        },
+      });
+      const sat = await runSeat({
         models: () => models,
-        id,
+        id: "cut",
+        cacheSessionId: "shared-cache-key",
         model,
-        effort: "medium",
-        system: "A seat.",
-        opening: "Begin.",
-        tools: [],
-        turns: [],
-        stops: [],
+        stops: [stop.signal],
         trace: { log, of: "solve" },
       });
-      expect(sat.crash).toBeNull();
-      const [turn] = traceOf(read(log), "solve", id).turns;
-      expect(turn?.model).toBe(served ?? null);
-      expect(turn?.usage).toMatchObject({ input: 7, output: 4, cacheRead: 3, reasoning: 2 });
-      served = undefined;
-    }
+      expect(sat.cut).toBe(true);
+      expect(new Set(caches)).toEqual(new Set(["shared-cache-key"]));
+      expect(read(log).flatMap(({ kind, data }) => (kind === "solve.turn" ? [data] : []))).toMatchObject([
+        { solve: "cut", turn: 1, stopReason: "error" },
+      ]);
+    });
 
-    const abortDuringRetry = new AbortController();
-    let retryCalls = 0;
-    const retryModels = backends(options);
-    retryModels.setProvider({
-      ...provider,
-      streamSimple: (asked, context, request) => {
-        retryCalls += 1;
-        if (retryCalls === 1) setTimeout(() => abortDuringRetry.abort(), 120);
-        expect(request?.sessionId).toBe("shared-cache-key");
-        return provider.streamSimple(asked, context, {
-          ...request,
-          transport: "sse",
-          timeoutMs: 20,
-          fetch: Object.assign(
-            async () =>
-              new Response(
-                new ReadableStream({
-                  start(controller) {
-                    controller.enqueue(
-                      new TextEncoder().encode(
-                        `data: ${JSON.stringify({ type: "response.created", response: { id: "resp-retry-abort" } })}\n\n`,
-                      ),
-                    );
-                  },
-                }),
-                { headers: { "Content-Type": "text/event-stream" } },
-              ),
-            { preconnect: globalThis.fetch.preconnect },
-          ),
-        });
-      },
+    it("gives Claude a session of its own where Codex shares a pair's cache", async () => {
+      const { access } = login(3600, "test-login");
+      const { models, provider, model } = codex("gpt-6.1-sol");
+      const seen: (string | undefined)[] = [];
+      const claude = models.getProvider("claude");
+      const seat = models.getModels("claude")[0];
+      if (claude === undefined || seat === undefined) throw new Error("the Claude provider is missing");
+      models.setProvider({
+        ...claude,
+        auth: fauxProvider().provider.auth,
+        streamSimple: (_asked, context, request) => {
+          seen.push(request?.sessionId);
+          const over = { apiKey: access, transport: "sse", fetch: answering(() => completed()) } as const;
+          return provider.streamSimple(model, context, { ...request, ...over });
+        },
+      });
+      await runSeat({ models: () => models, id: "pair:ab", cacheSessionId: "pair", model: seat });
+      expect(seen).toEqual(["pair:ab"]);
     });
-    const aborted = await runAgent({
-      models: () => retryModels,
-      id: "aborted-mid-retry",
-      cacheSessionId: "shared-cache-key",
-      model,
-      effort: "medium",
-      system: "A seat.",
-      opening: "Begin.",
-      tools: [],
-      turns: [],
-      stops: [abortDuringRetry.signal],
-      trace: { log, of: "solve" },
-    });
-    expect(aborted.cut).toBe(true);
-    const abortedTurns = read(log).filter(
-      ({ kind, data }) => kind === "solve.turn" && data.solve === "aborted-mid-retry",
-    );
-    expect(abortedTurns).toHaveLength(1);
-    expect(abortedTurns[0]?.data).toMatchObject({ turn: 1, stopReason: "error" });
-
-    const claudeSeen: (string | undefined)[] = [];
-    const claudeStub = backends(options);
-    const claudeModel = claudeStub.getModels("claude")[0];
-    const claudeBase = claudeStub.getProvider("claude");
-    if (claudeBase === undefined || claudeModel === undefined) throw new Error("claude provider is missing");
-    claudeStub.setProvider({
-      ...claudeBase,
-      auth: fauxProvider().provider.auth,
-      streamSimple: (_asked, context, request) => {
-        claudeSeen.push(request?.sessionId);
-        return provider.streamSimple(model, context, { ...request, apiKey: access, transport: "sse", fetch });
-      },
-    });
-    await runAgent({
-      models: () => claudeStub,
-      id: "pair:ab",
-      cacheSessionId: "pair",
-      model: claudeModel,
-      effort: "medium",
-      system: "A seat.",
-      opening: "Begin.",
-      tools: [],
-      turns: [],
-      stops: [],
-    });
-    expect(claudeSeen).toEqual(["pair:ab"]);
   });
 
   it("carries Codex reset times from stream error events and 429 headers onto errorMessage", async () => {
-    const models = backends(options);
-    const model = models.getModel("openai-codex", "gpt-6.2-sol");
-    if (model === undefined) throw new Error("gpt-6.2-sol is missing");
-    const resetUnix = 1_791_811_800;
-    const expectedIso = new Date(resetUnix * 1000).toISOString();
-    const at = (unix: number) => (msg: string) =>
-      expect(resetOf(msg, new Date())?.getTime()).toBe(unix * 1000);
-    const inSeconds = (seconds: number) => (msg: string) =>
-      expect((resetOf(msg, new Date())?.getTime() ?? 0) - Date.now()).toBeWithin(
-        (seconds - 10) * 1000,
-        (seconds + 1) * 1000,
-      );
-    const windows = {
-      "x-codex-primary-reset-at": String(resetUnix),
-      "x-codex-secondary-reset-at": String(resetUnix + 60),
-    };
-    const cases: readonly {
-      readonly make: () => Response;
-      readonly check: (msg: string, served?: string) => void;
-    }[] = [
-      {
-        make: () =>
-          new Response(
-            `data: ${JSON.stringify({
-              type: "error",
-              error: {
-                type: "usage_limit_reached",
-                message: "The usage limit has been reached",
-                resets_at: resetUnix,
-              },
-            })}\n\n`,
-            { headers: { "Content-Type": "text/event-stream" } },
+    const { models, model } = codex();
+    const AT = 1_791_811_800;
+    const LIMIT = { message: "The usage limit has been reached" };
+    const BUSY = { message: "Too many requests" };
+    const windows = { "x-codex-primary-reset-at": String(AT), "x-codex-secondary-reset-at": String(AT + 60) };
+    const failed = (error: JsonObject, more: JsonObject = {}) =>
+      sse({ type: "response.failed", response: { ...more, error } });
+    const refused = (headers: Record<string, string>, error: JsonObject = BUSY) =>
+      Response.json({ error }, { status: 429, headers });
+    const inAWhile = new Date(Date.now() + 90_000).toUTCString();
+    for (const [answer, reset, message, served] of [
+      [
+        () => sse({ type: "error", error: { ...LIMIT, type: "usage_limit_reached", resets_at: AT } }),
+        { at: AT },
+        LIMIT.message,
+      ],
+      [
+        () =>
+          failed({ ...LIMIT, code: "usage_limit_reached", resets_in_seconds: 5400 }, { model: "gpt-served" }),
+        { within: 5400 },
+        LIMIT.message,
+        "gpt-served",
+      ],
+      [() => failed({ message: "Too many requests (retry-after: 45)" }), { within: 45 }],
+      [
+        () => refused({ "x-codex-primary-reset-after-seconds": "600", "retry-after": "900" }),
+        { within: 600 },
+      ],
+      [() => refused({ "x-codex-primary-reset-at": "0", "retry-after": "900" }), { within: 900 }],
+      [() => refused({ "retry-after": "1" }), { within: 1 }],
+      [() => refused({ "retry-after": inAWhile }), { within: 90 }],
+      [() => refused({ "x-codex-secondary-used-percent": "99", ...windows }), { at: AT }],
+      [() => refused({ "x-codex-secondary-used-percent": "100", ...windows }), { at: AT + 60 }],
+      [
+        () =>
+          refused(
+            { "x-codex-primary-reset-at": String(AT) },
+            { ...LIMIT, code: "usage_limit_reached", plan_type: "plus" },
           ),
-        check: (msg) => {
-          expect(msg).toContain("The usage limit has been reached");
-          expect(resetOf(msg, new Date("2026-10-12T10:00:00Z"))?.toISOString()).toBe(expectedIso);
-        },
-      },
-      {
-        make: () =>
-          new Response(
-            `data: ${JSON.stringify({
-              type: "response.failed",
-              response: {
-                model: "gpt-served",
-                error: {
-                  code: "usage_limit_reached",
-                  message: "The usage limit has been reached",
-                  resets_in_seconds: 5400,
-                },
-              },
-            })}\n\n`,
-            { headers: { "Content-Type": "text/event-stream" } },
-          ),
-        check: (msg, served) => {
-          inSeconds(5400)(msg);
-          expect(served).toBe("gpt-served");
-        },
-      },
-      ...(
-        [
-          [{ "x-codex-primary-reset-after-seconds": "600", "retry-after": "900" }, inSeconds(600)],
-          [{ "x-codex-primary-reset-at": "0", "retry-after": "900" }, inSeconds(900)],
-          [{ "retry-after": "1" }, inSeconds(1)],
-          [{ "x-codex-secondary-used-percent": "99", ...windows }, at(resetUnix)],
-          [{ "x-codex-secondary-used-percent": "100", ...windows }, at(resetUnix + 60)],
-          [{}, (msg: string) => expect(resetOf(msg, new Date())).toBeNull()],
-        ] as const
-      ).map(([headers, check]) => ({
-        make: () => Response.json({ error: { message: "Too many requests" } }, { status: 429, headers }),
-        check,
-      })),
-      {
-        make: () =>
-          Response.json(
-            {
-              error: {
-                code: "usage_limit_reached",
-                message: "The usage limit has been reached",
-                plan_type: "plus",
-              },
-            },
-            { status: 429, headers: { "x-codex-primary-reset-at": String(resetUnix) } },
-          ),
-        check: (msg) => {
-          expect(resetOf(msg, new Date("2026-10-12T10:00:00Z"))?.toISOString()).toBe(expectedIso);
-        },
-      },
-      {
-        make: () =>
-          Response.json(
-            { error: { message: "Too many requests" } },
-            { status: 429, headers: { "retry-after": new Date(Date.now() + 90_000).toUTCString() } },
-          ),
-        check: (msg) => {
-          const parsed = resetOf(msg, new Date());
-          expect(parsed).not.toBeNull();
-          expect(waitableProviderReason(msg, new Date())).toBe(true);
-          inSeconds(90)(msg);
-        },
-      },
-      {
-        make: () =>
-          new Response(
-            `data: ${JSON.stringify({
-              type: "response.failed",
-              response: { error: { message: "Too many requests (retry-after: 45)" } },
-            })}\n\n`,
-            { headers: { "Content-Type": "text/event-stream" } },
-          ),
-        check: (msg) => {
-          const parsed = resetOf(msg, new Date());
-          expect(parsed).not.toBeNull();
-          expect(waitableProviderReason(msg, new Date())).toBe(true);
-          inSeconds(45)(msg);
-        },
-      },
-    ];
-    for (const entry of cases) {
-      const fetch: typeof globalThis.fetch = Object.assign(async () => entry.make(), {
-        preconnect: globalThis.fetch.preconnect,
-      });
-      const result = await models.stream(model, { messages: [] }, { transport: "sse", fetch }).result();
+        { at: AT },
+      ],
+      [() => refused({}), null],
+    ] as const satisfies readonly (readonly [
+      () => Response,
+      { readonly at: number } | { readonly within: number } | null,
+      message?: string,
+      served?: string,
+    ])[]) {
+      const over = { transport: "sse", fetch: answering(answer) } as const;
+      const result = await models.stream(model, { messages: [] }, over).result();
+      const said = result.errorMessage ?? "";
       expect(result.stopReason).toBe("error");
-      entry.check(result.errorMessage ?? "", result.responseModel);
+      expect(said).toContain(message ?? "");
+      expect(result.responseModel).toBe(served);
+      expect(waitableProviderReason(said, new Date())).toBe(reset !== null);
+      const until = resetOf(said, new Date())?.getTime() ?? null;
+      if (reset === null) expect(until).toBeNull();
+      else if ("at" in reset) expect(until).toBe(reset.at * 1000);
+      else {
+        const left = (until ?? 0) - Date.now();
+        expect(left).toBeWithin((reset.within - 10) * 1000, (reset.within + 1) * 1000);
+      }
     }
   });
 
-  it("applies default Codex stream timeout and aborts silent WebSocket hangs as retryable errors", async () => {
+  it("gives up on a silent Codex stream as an error worth another try, and tells a caller's stop apart", async () => {
     expect(CODEX_STREAM_TIMEOUT_MS).toBe(360_000);
-    const models = backends(options);
-    const model = models.getModel("openai-codex", "gpt-6.2-sol");
-    if (model === undefined) throw new Error("gpt-6.2-sol is missing");
-    let sawSignal = false;
-    const fetch: typeof globalThis.fetch = Object.assign(
-      async (
-        _input: Parameters<typeof globalThis.fetch>[0],
-        init?: Parameters<typeof globalThis.fetch>[1],
-      ) => {
-        sawSignal = init?.signal !== undefined;
-        return new Response(
-          `data: ${JSON.stringify({
-            type: "response.completed",
-            response: { id: "resp-to", status: "completed", output: [], usage: {} },
-          })}\n\n`,
-          { headers: { "Content-Type": "text/event-stream" } },
-        );
-      },
-      { preconnect: globalThis.fetch.preconnect },
-    );
-    const ok = await models.streamSimple(model, { messages: [] }, { transport: "sse", fetch }).result();
-    expect(ok.stopReason).toBe("stop");
-    expect(sawSignal).toBe(true);
+    const { models, model } = codex();
+    const ask = async (
+      fetch: typeof globalThis.fetch,
+      more: { readonly timeoutMs?: number; readonly signal?: AbortSignal } = {},
+    ) => await models.streamSimple(model, { messages: [] }, { transport: "sse", fetch, ...more }).result();
 
-    const hungSseFetch: typeof globalThis.fetch = Object.assign(
-      async () =>
-        new Response(
-          new ReadableStream({
-            start(controller) {
-              controller.enqueue(
-                new TextEncoder().encode(
-                  `data: ${JSON.stringify({ type: "response.created", response: { id: "resp-sse-hang" } })}\n\n`,
-                ),
-              );
-            },
-          }),
-          { headers: { "Content-Type": "text/event-stream" } },
-        ),
-      { preconnect: globalThis.fetch.preconnect },
-    );
-    const hungSse = await models
-      .streamSimple(model, { messages: [] }, { transport: "sse", fetch: hungSseFetch, timeoutMs: 80 })
-      .result();
-    expect(hungSse.stopReason).toBe("error");
-    expect(hungSse.errorMessage).toContain("idle timeout");
-    expect(isRetryableAssistantError(hungSse)).toBe(true);
-
-    const callerAbort = new AbortController();
-    callerAbort.abort();
-    const abortedByCaller = await models
-      .streamSimple(
-        model,
-        { messages: [] },
-        { transport: "sse", fetch: hungSseFetch, timeoutMs: 80, signal: callerAbort.signal },
-      )
-      .result();
-    expect(abortedByCaller.stopReason).toBe("aborted");
-
-    const abortedByRuntimeFetch: typeof globalThis.fetch = Object.assign(
-      async () => {
-        throw new DOMException("The operation was aborted.", "AbortError");
-      },
-      { preconnect: globalThis.fetch.preconnect },
-    );
-    const abortedMidStreamFetch: typeof globalThis.fetch = Object.assign(
-      async () =>
-        new Response(
-          new ReadableStream({
-            start(controller) {
-              controller.error(new DOMException("The operation was aborted.", "AbortError"));
-            },
-          }),
-          { headers: { "Content-Type": "text/event-stream" } },
-        ),
-      { preconnect: globalThis.fetch.preconnect },
-    );
-    for (const badFetch of [abortedByRuntimeFetch, abortedMidStreamFetch]) {
-      const runtimeAborted = await models
-        .streamSimple(model, { messages: [] }, { transport: "sse", fetch: badFetch })
-        .result();
-      expect(runtimeAborted.stopReason).toBe("error");
-      expect(isRetryableAssistantError(runtimeAborted)).toBe(true);
-    }
+    let signalled = false;
+    const done = answering((init) => {
+      signalled = init?.signal !== undefined;
+      return sse({
+        type: "response.completed",
+        response: { id: "resp-to", status: "completed", output: [], usage: {} },
+      });
+    });
+    expect((await ask(done)).stopReason).toBe("stop");
+    expect(signalled).toBe(true);
 
     const midway = new AbortController();
-    const abortedMidway = models
-      .streamSimple(model, { messages: [] }, { transport: "sse", fetch: hungSseFetch, signal: midway.signal })
-      .result();
     setTimeout(() => midway.abort(), 20);
-    expect(await abortedMidway).toMatchObject({ stopReason: "aborted", errorMessage: "Request was aborted" });
+    expect(await ask(answering(silent), { timeoutMs: 80, signal: AbortSignal.abort() })).toMatchObject({
+      stopReason: "aborted",
+    });
+    expect(await ask(answering(silent), { signal: midway.signal })).toMatchObject({
+      stopReason: "aborted",
+      errorMessage: "Request was aborted",
+    });
 
-    const server = Bun.serve({
+    using server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
-      fetch(req, srv) {
-        return srv.upgrade(req) ? undefined : new Response("upgrade", { status: 426 });
+      fetch(request, upgrading) {
+        return upgrading.upgrade(request) ? undefined : new Response("upgrade", { status: 426 });
       },
       websocket: {
-        message(ws) {
-          ws.send(JSON.stringify({ type: "response.created", response: { id: "resp-1" } }));
+        message(socket) {
+          socket.send(JSON.stringify({ type: "response.created", response: { id: "resp-1" } }));
         },
       },
     });
-    try {
-      const hung = await models
-        .streamSimple(
-          { ...model, baseUrl: `http://127.0.0.1:${String(server.port)}/backend-api` },
-          { messages: [] },
-          { transport: "websocket", timeoutMs: 80 },
-        )
-        .result();
-      expect(hung.stopReason).toBe("error");
-      expect(hung.errorMessage).toContain("idle timeout");
-      expect(isRetryableAssistantError(hung)).toBe(true);
-    } finally {
-      await server.stop(true);
+    const socket = { ...model, baseUrl: `http://127.0.0.1:${String(server.port)}/backend-api` };
+    const refused = answering(() => {
+      throw aborted();
+    });
+    const broken = answering(() =>
+      streaming((controller) => {
+        controller.error(aborted());
+      }),
+    );
+    for (const [failed, why] of [
+      [ask(answering(silent), { timeoutMs: 80 }), "idle timeout"],
+      [
+        models.streamSimple(socket, { messages: [] }, { transport: "websocket", timeoutMs: 80 }).result(),
+        "idle timeout",
+      ],
+      [ask(refused), ""],
+      [ask(broken), ""],
+    ] as const) {
+      const result = await failed;
+      expect(result.stopReason).toBe("error");
+      expect(result.errorMessage).toContain(why);
+      expect(isRetryableAssistantError(result)).toBe(true);
     }
   });
 });
@@ -633,71 +473,50 @@ it("lets durable retry Codex, Google, OpenRouter and the endpoints at the previo
   }
 });
 
-it("classifies Codex auth state without exposing tokens", () => {
-  const fresh = join(tmpdir(), `ana-codex-status-${String(Date.now())}`);
-  const prev = Bun.env.CODEX_HOME;
-  try {
-    Bun.env.CODEX_HOME = fresh;
-    expect(codexAuthStatus(1000)).toBe("missing");
-    const secret = "fake-refresh-secret-value";
-    const jwt = (exp: number, accountId?: string) =>
-      `h.${Buffer.from(
-        JSON.stringify(
-          accountId === undefined
-            ? { exp }
-            : { exp, "https://api.openai.com/auth": { chatgpt_account_id: accountId } },
-        ),
-      ).toString("base64url")}.s`;
-    writeFileSync(
-      join(home, "auth.json"),
-      JSON.stringify({ tokens: { access_token: jwt(1000), refresh_token: secret } }),
-    );
-    Bun.env.CODEX_HOME = home;
-    for (const [now, expected] of [
-      [100_000, "ready"],
-      [699_999, "ready"],
-      [700_000, "expired"],
-      [1_100_000, "expired"],
+describe("the Codex login", () => {
+  const SECRET = "fake-refresh-secret-value";
+  const nowhere = join(home, "nowhere");
+  const withLogin = async (inline: string | undefined, run: () => void, folder = home) => {
+    await withEnv({ CODEX_HOME: folder, [CODEX_AUTH_ENV]: inline }, run);
+  };
+
+  it("is missing, ready, expired or invalid, told without its tokens", async () => {
+    for (const [file, inline, folder, now, state] of [
+      ["", undefined, nowhere, 1000, "missing"],
+      [tokens(jwt(1000), SECRET), undefined, home, 100_000, "ready"],
+      [tokens(jwt(1000), SECRET), undefined, home, 699_999, "ready"],
+      [tokens(jwt(1000), SECRET), undefined, home, 700_000, "expired"],
+      [tokens(jwt(1000), SECRET), undefined, home, 1_100_000, "expired"],
+      ["{not-json", undefined, home, 100_000, "invalid"],
+      ["", tokens(jwt(1000), SECRET), nowhere, 100_000, "ready"],
+      ["", "{bad", nowhere, 100_000, "invalid"],
     ] as const) {
-      const state = codexAuthStatus(now);
-      expect(state).toBe(expected);
-      expect(state).not.toContain(secret);
+      lay(file);
+      await withLogin(inline, () => expect(codexAuthStatus(now)).toBe(state), folder);
     }
-    writeFileSync(join(home, "auth.json"), "{not-json");
-    expect(codexAuthStatus(100_000)).toBe("invalid");
-    writeFileSync(
-      join(home, "auth.json"),
-      JSON.stringify({ tokens: { access_token: jwt(2000, "acct-a"), refresh_token: "disk-refresh" } }),
-    );
-    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({
-      tokens: { access_token: jwt(1000, "acct-a"), refresh_token: "env-refresh" },
-    });
-    expect(codexCredential().refresh).toBe("disk-refresh");
-    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({
-      tokens: { access_token: jwt(2000, "acct-a"), refresh_token: "env-refresh" },
-    });
-    expect(codexCredential().refresh).toBe("env-refresh");
-    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({
-      tokens: { access_token: jwt(1000, "acct-b"), refresh_token: "env-refresh" },
-    });
-    expect(codexCredential().refresh).toBe("env-refresh");
-    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({
-      tokens: { access_token: jwt(1000), refresh_token: "env-refresh" },
-    });
-    expect(codexCredential().refresh).toBe("env-refresh");
-    Bun.env.CODEX_HOME = fresh;
-    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({ tokens: { access_token: jwt(1000), refresh_token: secret } });
-    expect(codexAuthStatus(100_000)).toBe("ready");
-    expect(codexCredential().refresh).toBe(secret);
-    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({ tokens: { access_token: jwt(1000) } });
-    expect(() => codexCredential()).toThrow(`${CODEX_AUTH_ENV} holds no ChatGPT login`);
-    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({ tokens: { access_token: "h.e30.s", refresh_token: secret } });
-    expect(() => codexCredential()).toThrow(`${CODEX_AUTH_ENV}: the access token carries no expiry`);
-    Bun.env[CODEX_AUTH_ENV] = "{bad";
-    expect(codexAuthStatus(100_000)).toBe("invalid");
-  } finally {
-    Reflect.deleteProperty(Bun.env, CODEX_AUTH_ENV);
-    if (prev === undefined) delete Bun.env.CODEX_HOME;
-    else Bun.env.CODEX_HOME = prev;
-  }
+  });
+
+  it("comes from the environment, or from the file where that holds a newer one of the same account", async () => {
+    lay(tokens(jwt(2000, "acct-a"), "disk"));
+    for (const [exp, account, folder, from] of [
+      [1000, "acct-a", home, "disk"],
+      [2000, "acct-a", home, "env"],
+      [1000, "acct-b", home, "env"],
+      [1000, undefined, home, "env"],
+      [1000, "acct-a", nowhere, "env"],
+    ] as const)
+      await withLogin(
+        tokens(jwt(exp, account), "env"),
+        () => expect(codexCredential().refresh).toBe(from),
+        folder,
+      );
+  });
+
+  it("is refused without a refresh token or an expiry", async () => {
+    for (const [inline, why] of [
+      [tokens(jwt(1000)), "holds no ChatGPT login"],
+      [tokens("h.e30.s", SECRET), "the access token carries no expiry"],
+    ] as const)
+      await withLogin(inline, () => expect(() => codexCredential()).toThrow(why));
+  });
 });

@@ -71,12 +71,12 @@ describe("each login's live runs, on every host", () => {
   it("takes a login's cap from its subscription, below its own entry and above the bare number", () => {
     const env = {
       ANA_LOGIN_SUBS: "1:ultra,2:max,3:ultra,4:pro200,codex:pro200,antigravity:ultra",
-      ANA_LOGIN_RUNS: "5,3:3",
+      ANA_LOGIN_RUNS: "5,3:4",
     };
     expect(["1", "2", "3", "4", "5", "codex", "antigravity"].map((login) => capOf(env, login))).toEqual([
-      "2",
-      "1",
       "3",
+      "1",
+      "4",
       "5",
       "5",
       "4",
@@ -298,7 +298,7 @@ describe("the machines a kept harness's programs run on", () => {
     });
     const env = { ANA_LOGINS: structured, CLAUDE_CODE_OAUTH_TOKEN1: "t1", CLAUDE_CODE_OAUTH_TOKEN2: "t2" };
     expect(allowedLogins(env)).toEqual(["2"]);
-    expect(["1", "2", "3", "4", "codex"].map((id) => capOf(env, id))).toEqual(["2", "2", "2", null, "1"]);
+    expect(["1", "2", "3", "4", "codex"].map((id) => capOf(env, id))).toEqual(["2", "2", "3", null, "1"]);
     for (const bad of [
       "{broken",
       JSON.stringify({ inactive: { claude1: {} } }),

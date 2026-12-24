@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src
 import type { JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { BEFORE_SUBMIT } from "../src/tools/answer.ts";
+import { BEFORE_SUBMIT_NUDGE_PREFIX } from "../src/kernel/answer-files.ts";
 import { catalogueText, lanesOf, ownersOf } from "../tools/wri/findings.ts";
 import { readerOutput, READERS, sourceOf } from "../tools/wri/derive.ts";
 import { type Trigger, TRIGGERS } from "../tools/wri/folds.ts";
@@ -67,10 +67,7 @@ async function derived(secret: (tag: string) => string, at: string) {
     event.kind === "solve.call" && event.data.tool === "submit"
       ? {
           ...event,
-          data: {
-            ...event.data,
-            text: `${BEFORE_SUBMIT.nudgePrefix} (check 1 of 2):\n${secret("hook feedback")}`,
-          },
+          data: { ...event.data, text: `${BEFORE_SUBMIT_NUDGE_PREFIX}:\n${secret("hook feedback")}` },
         }
       : event,
   );
@@ -110,7 +107,7 @@ describe("the no-quote wall", () => {
     const [one, two] = [await derived(SECRETS[0], "one"), await derived(SECRETS[1], "two")];
     expect(Object.keys(one).length).toBeGreaterThan(20);
     expect(one.calls).toContain("toolset:");
-    expect(one.calls).toContain("before_submit: present (nudged");
+    expect(one.calls).toContain("hooks: before_submit (paused");
     expect(one.tasks).toContain("CANARY statement");
     expect(two.tasks).not.toEqual(one.tasks);
     expect(new Set(one.tasks?.match(/CANARY \w+/gu))).toEqual(new Set(["CANARY statement"]));

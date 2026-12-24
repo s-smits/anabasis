@@ -20,7 +20,7 @@ import { firstMessage as examinerOpening } from "../src/examiner/prompt.ts";
 import { examinerShell, inExaminerSandbox } from "../src/examiner/shell.ts";
 import { writing } from "../src/examiner/write.ts";
 import { readHarnessFiles } from "../src/harness/files.ts";
-import { beforeSubmitHook } from "../src/harness/programs.ts";
+import { installedHooks } from "../src/harness/programs.ts";
 import { readChecker } from "../src/kernel/acceptance.ts";
 import { isSignificant, SCREEN_TASKS, signTestP, testOf } from "../src/kernel/compare.ts";
 import { lastReports, pairsReported, publicDraw } from "../src/kernel/reports.ts";
@@ -35,7 +35,7 @@ import { EXAMINER_HOMES, restoreHome } from "../src/sandbox/policy.ts";
 import { openVerifier, readBrief } from "../src/kernel/verify.ts";
 import { packageGate } from "../src/kernel/task.ts";
 import { firstTurn, seededDigests, seedHome, systemPrompt } from "../src/solver/prompt.ts";
-import { BEFORE_SUBMIT, openDesk, submitHookCommand, submitTool } from "../src/tools/answer.ts";
+import { openDesk, submitTool, text as toolText } from "../src/tools/answer.ts";
 import {
   contractOf,
   packageOf,
@@ -451,10 +451,10 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       const hookPath = join(toolTree, "hooks", "before_submit");
       writeFileSync(hookPath, "#!/bin/sh\nexit 0\n");
       chmodSync(hookPath, 0o644);
-      expect(beforeSubmitHook(toolTree)).toBeNull();
+      expect(installedHooks(toolTree)).toEqual([]);
       expect(readHarnessFiles(root, [], []).plainBins).toBe(1);
       chmodSync(hookPath, 0o755);
-      expect(beforeSubmitHook(toolTree)).toBe(hookPath);
+      expect(installedHooks(toolTree)).toEqual(["before_submit"]);
       expect(readHarnessFiles(root, [], []).plainBins).toBe(0);
 
       const escaped = join(root, "outside");
@@ -462,7 +462,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       chmodSync(escaped, 0o755);
       rmSync(hookPath);
       symlinkSync(escaped, hookPath);
-      expect(beforeSubmitHook(toolTree)).toBeNull();
+      expect(installedHooks(toolTree)).toEqual([]);
 
       const contract: Contract = {
         conventions: "",
@@ -526,7 +526,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       const submit = submitTool(desk, contract, seededDigests(task.publicInput, [], true), async () => {
         calls += 1;
         if (calls === 2) writeFileSync(join(home, "formatted.txt"), "ok\n");
-        return calls <= 2 ? `missing check #${String(calls)}` : null;
+        return calls <= 2 ? toolText(`missing check #${String(calls)}`) : null;
       });
       expect(JSON.stringify([submit.description, submit.parameters])).not.toContain("answer.json");
       // SAFETY: `submitTool` only reads `env` from `ToolExecutionApi`.
@@ -537,21 +537,20 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       } as unknown as ToolExecutionApi;
       const first = await submit.execute({}, api, BACKGROUND_CONTEXT);
       expect(desk.submitted).toBeUndefined();
-      expect(first.output?.[0]?.type === "text" ? first.output[0].text : "").toContain("check 1 of 2");
+      expect(first.output?.[0]?.type === "text" ? first.output[0].text : "").toContain("missing check #1");
       const second = await submit.execute({}, api, BACKGROUND_CONTEXT);
       expect(desk.submitted).toBeUndefined();
-      expect(second.output?.[0]?.type === "text" ? second.output[0].text : "").toContain("check 2 of 2");
+      expect(second.output?.[0]?.type === "text" ? second.output[0].text : "").toContain("missing check #2");
       const third = await submit.execute({}, api, BACKGROUND_CONTEXT);
       expect(third.control?.terminate).toBe(true);
       expect(desk.submitted).toEqual({
         files: [".github/workflows/ci.yml", ".gitignore", "formatted.txt", "report.txt"],
         deleted: ["old.txt"],
       });
-      expect(calls).toBe(2);
+      expect(calls).toBe(3);
       const again = openDesk();
-      const repeat = submitTool(again, contract, {}, async () => "same warning");
-      expect((await repeat.execute({}, api, BACKGROUND_CONTEXT)).control?.terminate).not.toBe(true);
-      expect((await repeat.execute({}, api, BACKGROUND_CONTEXT)).control?.terminate).toBe(true);
+      const plain = submitTool(again, contract, {});
+      expect((await plain.execute({}, api, BACKGROUND_CONTEXT)).control?.terminate).toBe(true);
       expect(again.submitted).not.toHaveProperty("deleted");
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -1294,68 +1293,5 @@ CHECKS = {"check-paths": check_paths}
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
-
-  it("skips BEFORE_SUBMIT.gate when turns or wall time run short and fails open on hook timeout or exec errors", async () => {
-    let calls = 0;
-    let remaining: number | undefined = 1;
-    let wall: number | undefined = 120;
-    const pause = BEFORE_SUBMIT.gate(
-      async () => {
-        calls += 1;
-        return "fix report";
-      },
-      () => remaining,
-      () => wall,
-    );
-    expect(await pause(BACKGROUND_CONTEXT)).toBeNull();
-    remaining = 0;
-    expect(await pause(BACKGROUND_CONTEXT)).toBeNull();
-    remaining = undefined;
-    wall = BEFORE_SUBMIT.seconds;
-    expect(await pause(BACKGROUND_CONTEXT)).toBeNull();
-    expect(calls).toBe(0);
-    remaining = 2;
-    wall = BEFORE_SUBMIT.seconds + 5;
-    const nudged = await pause(BACKGROUND_CONTEXT);
-    expect(calls).toBe(1);
-    expect(nudged?.output?.[0]).toMatchObject({ type: "text" });
-    const stop = new AbortController();
-    const stopped = BEFORE_SUBMIT.gate(async () => {
-      stop.abort();
-      return "fix report";
-    })({ ...BACKGROUND_CONTEXT, abortSignal: stop.signal });
-    await expect(stopped).rejects.toThrow("cancelled");
-    const fakeEnv = (
-      mode: "timeout" | "throw" | "fail" | "pass",
-      said = "",
-    ): Parameters<typeof BEFORE_SUBMIT.run>[0] => ({
-      exec: async (_, options, context) => {
-        for (const char of said) options?.onOutput?.(char, context, { stream: "stdout" });
-        if (mode === "throw") throw new Error("spawn EACCES");
-        if (mode === "timeout") {
-          return {
-            ok: false,
-            error: Object.assign(new Error("timed out"), {
-              name: "ExecutionError",
-              code: "timeout" as const,
-            }),
-          };
-        }
-        return { ok: true, value: { exitCode: mode === "pass" ? 0 : 1, output: "", truncated: false } };
-      },
-    });
-    for (const quiet of ["timeout", "throw", "pass"] as const)
-      expect(await BEFORE_SUBMIT.run(fakeEnv(quiet), "hook", BACKGROUND_CONTEXT)).toBeNull();
-    expect(await BEFORE_SUBMIT.run(fakeEnv("fail"), "hook", BACKGROUND_CONTEXT)).toContain(
-      "exited with status 1",
-    );
-    const long = await BEFORE_SUBMIT.run(fakeEnv("fail", "x".repeat(20_000)), "hook", BACKGROUND_CONTEXT);
-    expect(long).toBe(BEFORE_SUBMIT.format(1, "x".repeat(BEFORE_SUBMIT.bytes * 2)));
-    const freshStaged = join(mkdtempSync(join(tmpdir(), "ana-hook-staged-")), "nested", "staged");
-    const hookCmd = submitHookCommand(freshStaged, "/bin/true", { "input.csv": "abc" });
-    expect(hookCmd).toContain("ANA_INPUTS=");
-    expect(existsSync(join(freshStaged, "inputs.json"))).toBe(true);
-    rmSync(join(freshStaged, "..", ".."), { recursive: true, force: true });
   });
 });

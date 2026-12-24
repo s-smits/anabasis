@@ -812,7 +812,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
         "<addendum>",
         "<project_context>",
         "Keep general method.",
-        "Harness guidance is optional.",
+        "built for this kind of work",
         "<cwd>",
         "<environment>",
         "cd does not persist between commands",
@@ -870,7 +870,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(instructionDry.prompt).not.toContain("wrap-campaign");
       expect(instructionDry.prompt).not.toContain("link-campaign");
       expect(instructionDry.prompt).not.toContain("campaign_helper");
-      expect(instructionDry.prompt).not.toContain("## Pre-submit verification hook");
+      expect(instructionDry.prompt).not.toContain("## What runs by itself");
       for (const stripped of [
         "bin/wrap-campaign",
         "bin/link-campaign",
@@ -900,7 +900,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(bare.prompt).not.toContain("<tools>");
       expect(bare.prompt).not.toContain("<project_context>");
       expect(bare.prompt).not.toContain("<harness_capabilities>");
-      expect(bare.prompt).not.toContain("Harness guidance is optional.");
+      expect(bare.prompt).not.toContain("built for this kind of work");
       expect(bare.prompt).not.toContain("This task has no input.json, public/ folder, or answer.json");
       const codexDefault = dryRun(
         "codex-default-off",

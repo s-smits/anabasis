@@ -52,6 +52,7 @@ import {
   formatBytes,
   type Harness,
   installedDocs,
+  installedHooks,
   installedPrograms,
   openHarness,
 } from "../harness/programs.ts";
@@ -67,6 +68,7 @@ import {
 import { writeStarter } from "../harness/starter.ts";
 import { installToolCli, selectedCodingTools, text, tool } from "../tools/answer.ts";
 import { captureSandboxed, type CommandSandbox } from "../tools/command.ts";
+import { hookText } from "../tools/hooks.ts";
 import { namesOf, short } from "../campaign/admission.ts";
 
 export interface HarnessSnapshot {
@@ -456,19 +458,20 @@ export function comparisonProgramUsageMap(
   const runs = steps.map(({ id, fresh }) => ({
     id,
     programs: installedPrograms(join(states, fresh, TOOL_TREE_DIR)),
-    solves: ran
-      .filter(({ start, under }) => start.comparison === id && under.harness === fresh)
-      .map((solve) => solve.id),
+    solves: ran.filter(({ start, under }) => start.comparison === id && under.harness === fresh),
   }));
   const calls = readSolveCalls(
     log,
-    runs.flatMap(({ solves }) => solves),
+    runs.flatMap(({ solves }) => solves.map((solve) => solve.id)),
   );
   return new Map(
     runs.flatMap(({ id, programs, solves }) => {
-      const tries = solves.map((solve) => calls.get(solve) ?? []);
-      const usage = programUsageLine(tries, programs, "Programs run");
-      return usage === null ? [] : [[id, usage] as const];
+      const tries = solves.map((solve) => calls.get(solve.id) ?? []);
+      const usage = [
+        programUsageLine(tries, programs, "Programs run"),
+        hookText(solves.map(({ end }) => end)),
+      ].filter(Boolean);
+      return usage.length === 0 ? [] : [[id, usage.join(" ")] as const];
     }),
   );
 }
@@ -523,6 +526,7 @@ function checkSummary(
     `Programs: ${programs.join(", ") || "none"}.`,
     (libraries.length > 0 || envScript) &&
       `Libraries: ${shortList(libraries, 8) || "none"}${envScript ? " (env.sh auto-sourced)" : ""}.`,
+    listed("Hooks", installedHooks(harness.toolTree)),
     listed("Docs", docs),
     programUsageLine(tries, programs),
     harness.guide === null
@@ -602,7 +606,13 @@ async function checkBinSmoke(
         arg: native.some((entry) => entry.name === name) ? "{}" : "--help",
       }));
   };
-  const targets = [...binsIn(toolTree, "", tools), ...binsIn(build, "build/", [])].slice(0, BIN_SMOKE_CAP);
+  const hooks = installedHooks(toolTree).map((name) => ({
+    label: `hooks/${name}`,
+    path: join(toolTree ?? "", "hooks", name),
+    arg: "{}",
+  }));
+  const bins = [...binsIn(toolTree, "", tools), ...binsIn(build, "build/", [])];
+  const targets = [...hooks, ...bins].slice(0, BIN_SMOKE_CAP);
   const issues = await pooled(targets, BINS_AT_ONCE, async (target): Promise<string | null> => {
     try {
       const cmd = `w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$w"' EXIT && mkdir "$w/cache" "$w/home" && (cd "$w/home" && env ${build === null ? "-u PYTHONPATH " : ""}UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$w/cache" ${shellQuote(target.path)} ${target.arg}) </dev/null >/dev/null`;
@@ -655,7 +665,7 @@ export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool 
   return tool({
     name: "check_harness",
     description:
-      "Validate harness/ (free): open/freeze check, env.sh, installed programs & docs, practice use, portability, and campaign coupling.",
+      "Validate harness/ (free): open/freeze check, env.sh, installed programs, hooks & docs, practice use, portability, and campaign coupling.",
     parameters: Type.Object({}),
     execute: async (_args, _api, context) =>
       await frozen(bench, async ({ dir, harness }) => {

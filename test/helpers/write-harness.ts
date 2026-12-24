@@ -10,6 +10,7 @@ interface Written {
   readonly env?: string;
   readonly libraries?: Readonly<Record<string, string>>;
   readonly programs?: Readonly<Record<string, string>>;
+  readonly hooks?: Readonly<Record<string, string>>;
   readonly hostPrograms?: Readonly<Record<string, string>>;
 }
 
@@ -24,6 +25,7 @@ export function writeHarness(dir: string, harness: Written): void {
   for (const [sub, entries] of [
     ["lib", harness.libraries],
     ["bin", harness.programs],
+    ["hooks", harness.hooks],
     [TOOL_HOST_DIR, harness.hostPrograms],
   ] as const) {
     const dest = join(dir, ".toolchain", sub);

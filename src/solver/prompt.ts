@@ -2,7 +2,7 @@ import type { Limits } from "../kernel/solves.ts";
 import { ANSWER_FILE, ANSWER_FORMAT_FILE, isReservedWorkspacePath } from "../kernel/answer-files.ts";
 import { INLINE_INPUT_BYTES, instructionOf, opened, seededPath, taskFiles } from "../kernel/task.ts";
 import { boundText, plural } from "../meta/text.ts";
-import { GUIDE_FILE, INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
+import { GUIDE_FILE, HOOK_NAMES, type HookName, INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
 import { sha256 } from "../meta/digest.ts";
 import { mkdirSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
@@ -110,6 +110,15 @@ const groupedLibraries = (paths: readonly string[]): string[] =>
     (left) => `- ...and ${String(left)} more directories`,
   );
 
+const HOOK_TOLD: Readonly<Record<HookName, string>> = {
+  start:
+    "- Before your first turn the harness read this workspace. What it found stands in the first message.",
+  after_command:
+    "- After a command, write or edit that changed files it looks at the change. It speaks only when it has something for you, at the end of that result.",
+  before_submit:
+    "- `submit` looks at your work once. If it finds something it pauses you a single time, so submit when you believe the work is right.",
+};
+
 function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined): string | null {
   if (capabilities === undefined) return null;
   const groups = [
@@ -149,11 +158,14 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
     ...(capabilities.docs.length === 0
       ? []
       : [`## Reference docs (\`$ANA_HARNESS_DOCS\`)\nInstalled docs: ${listedInline(capabilities.docs)}.`]),
-    ...(capabilities.hook
-      ? [
-          "## Pre-submit verification hook\n`submit` runs `$ANA_TOOLCHAIN/hooks/before_submit` (up to 2 distinct warnings). Check the requested files yourself. A hook can miss a defect or flag unrelated work.",
-        ]
-      : []),
+    ...(capabilities.hooks.length === 0
+      ? []
+      : [
+          [
+            "## What runs by itself",
+            ...HOOK_NAMES.flatMap((name) => (capabilities.hooks.includes(name) ? [HOOK_TOLD[name]] : [])),
+          ].join("\n"),
+        ]),
   ];
   return groups.length === 0
     ? null
@@ -202,7 +214,7 @@ export const promptEnvelope = ({
   const guidance =
     guide === null && capBlock === null
       ? ""
-      : " Harness guidance is optional. Use tools where they save work or catch mistakes. Follow the task’s deliverables, tool permissions, limits and submission rules even if the guide differs. Check that consequential options took effect. Native and CLI calls run the same code.";
+      : " The harness below was built for this kind of work. Use its tools wherever they fit: they take over whole stages, and some run by themselves where stated. If one contradicts your own check of the inputs, trust your check. The task’s deliverables, tool permissions, limits and submission rules come before the guide. Native and CLI calls run the same code.";
   return [
     "You are an expert coding assistant operating inside pi, a coding agent harness.",
     `<addendum>\n${addendum}${guidance}\n</addendum>`,
@@ -233,6 +245,11 @@ export const publicView = ({ taskId, family, publicInput }: PublicTask): PublicT
 });
 
 export { workspaceInstruction };
+
+export const openedWith = (opening: string, found: string | null): string =>
+  found === null
+    ? opening
+    : `${opening}\n\n<harness_start>\nThe harness read this workspace before you began:\n${found}\n</harness_start>`;
 
 export function firstTurn(
   task: PublicTask,

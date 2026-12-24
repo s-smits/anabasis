@@ -740,6 +740,66 @@ if Path("a b.txt").read_text() == "damaged":
     expect(submits[1]?.data.text).toContain("Submitted.");
   });
 
+  it.concurrent(
+    "carries hook output to the Solver at all three moments and survives hooks that crash or hang",
+    async () => {
+      const write = (name: string) =>
+        fauxAssistantMessage(fauxToolCall("write", { path: name, content: '{"answer":"42"}' }), toolUse);
+      const submit = fauxAssistantMessage(fauxToolCall("submit", {}), toolUse);
+      const script = (body: string): [string, number] => [`#!/bin/sh\n${body}\n`, 0o755];
+      const helpful = setup([write("notes.json"), write("answer.json"), submit, submit]);
+      const spec = JSON.stringify({ presets: ["bash", "write"], tools: [] });
+      lay(helpful.request.harness, {
+        "agent/tools-spec.json": spec,
+        ".toolchain/lib/word.txt": "from-the-toolchain",
+        ".toolchain/hooks/start": script('ls; cat "$ANA_TOOLCHAIN/lib/word.txt"'),
+        ".toolchain/hooks/after_command": script('case "$1" in *notes*) echo "look again at $1";; esac'),
+        ".toolchain/hooks/before_submit": script("echo one last look; exit 1"),
+      });
+      expect(await solve(helpful.request, noWait)).toEqual({ outcome: "pass" });
+      expect(helpful.sent[0]).toContain("<harness_start>");
+      expect(helpful.sent[0]).toContain("from-the-toolchain");
+      const results = helpful
+        .events()
+        .flatMap(({ kind, data }) => (kind === "solve.call" ? [data.text] : []));
+      expect(results[0]).toContain('[after_command] look again at {"tool":"write","changed":["notes.json"]}');
+      expect(results[1]).not.toContain("after_command");
+      expect(results[2]).toContain("one last look");
+      expect(results[3]).toContain("Submitted.");
+      const ended = (from: typeof helpful) =>
+        from.events().find(({ kind }) => kind === "solve.finished")?.data.hooks;
+      expect(ended(helpful)).toMatchObject({
+        start: { ran: 1, spoke: 1, failed: 0 },
+        after_command: { ran: 2, spoke: 1, failed: 0 },
+        before_submit: { ran: 1, spoke: 1, failed: 0 },
+      });
+
+      const broken = setup([write("answer.json"), submit], {
+        limits: { ...LIMITS, shellDefaultSeconds: 1, shellMaxSeconds: 1 },
+      });
+      lay(broken.request.harness, {
+        "agent/tools-spec.json": spec,
+        ".toolchain/hooks/start": script("echo half; sleep 20"),
+        ".toolchain/hooks/after_command": script("echo half; exit 9"),
+        ".toolchain/hooks/before_submit": script("echo half; kill -9 $$"),
+      });
+      expect(await solve(broken.request, noWait)).toEqual({ outcome: "pass" });
+      expect(broken.sent.join("\n")).not.toContain("half");
+      const failed = { ran: 1, spoke: 0, failed: 1 };
+      expect(ended(broken)).toMatchObject({ start: failed, after_command: failed, before_submit: failed });
+
+      const plain = setup([write("answer.json"), submit]);
+      rmSync(plain.request.harness, { recursive: true });
+      writeStarter(plain.request.harness);
+      expect(await solve(plain.request, noWait)).toEqual({ outcome: "pass" });
+      expect(ended(plain)).toBeUndefined();
+      expect(plain.sent.join("\n")).not.toMatch(
+        /harness_start|after_command|runs by itself|built for this kind/u,
+      );
+    },
+    60_000,
+  );
+
   it.concurrent("maps CLI flags to the original native keys without running the tool for help", async () => {
     const { sent, request, events } = setup([
       fauxAssistantMessage(

@@ -1,6 +1,6 @@
 import { testsBySession } from "#src/campaign/climb.ts";
 import { isAblationPaused, PAUSE, pausePointReached, reachedPausesSince } from "#src/campaign/opening.ts";
-import { beforeSubmitHook, installedDocs, installedPrograms } from "#src/harness/programs.ts";
+import { installedDocs, installedHooks, installedPrograms } from "#src/harness/programs.ts";
 import {
   type EventKind,
   eventsOf,
@@ -326,13 +326,9 @@ function harnessFootprintLines(runPath: string, log: readonly LogEvent[], from: 
     const tree = join(statesDir, digest, TOOL_TREE_DIR);
     if (!existsSync(tree)) return [];
     try {
-      const [programs, hook, docs] = [
-        installedPrograms(tree),
-        beforeSubmitHook(tree) !== null,
-        installedDocs(tree),
-      ];
+      const [programs, hooks, docs] = [installedPrograms(tree), installedHooks(tree), installedDocs(tree)];
       return [
-        `◆ harness ${digest.slice(0, 8)} footprint: ${plural(programs.length, "program")}${hook ? ", before_submit" : ""}${docs.length > 0 ? `, ${plural(docs.length, "doc")}` : ""}`,
+        `◆ harness ${digest.slice(0, 8)} footprint: ${plural(programs.length, "program")}${hooks.map((name) => `, ${name}`).join("")}${docs.length > 0 ? `, ${plural(docs.length, "doc")}` : ""}`,
       ];
     } catch {
       return [];

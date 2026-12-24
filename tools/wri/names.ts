@@ -3,10 +3,10 @@ import { short } from "#src/campaign/admission.ts";
 import { DRAFT_NOTES_HEADING, draftOf } from "#src/campaign/opening.ts";
 import { formatKeys, QUOTE_WORDS, readHarnessFiles, scanTaskLeaks, toolSpec } from "#src/harness/files.ts";
 import {
-  beforeSubmitHook,
   formatBytes,
   harnessInventory,
   installedDocs,
+  installedHooks,
   installedPrograms,
 } from "#src/harness/programs.ts";
 import { BEFORE_SUBMIT_NUDGE_PREFIX } from "#src/kernel/answer-files.ts";
@@ -339,7 +339,7 @@ interface ToolsetMeta {
   readonly programs: readonly string[];
   readonly shipped: ReadonlySet<string>;
   readonly native: ReadonlySet<string>;
-  readonly hook: boolean;
+  readonly hooks: readonly string[];
   readonly docs: readonly string[];
 }
 
@@ -433,7 +433,8 @@ function formatToolsetScope(
     ...(unobserved.length > 0 ? [`unobserved: ${unobserved.join(", ")}`] : []),
   ];
   const nudged = done.filter((s) => usage.get(s.id)?.hookNudged === true).length;
-  const hookText = meta.hook ? `present (nudged ${String(nudged)}/${String(total)})` : "absent";
+  const hookText =
+    meta.hooks.length === 0 ? "none" : `${meta.hooks.join(", ")} (paused ${String(nudged)}/${String(total)})`;
   const readDocs = meta.docs.filter((d) => done.some((s) => usage.get(s.id)?.docsRead.has(d) === true));
   const readSet = new Set(readDocs);
   const bashDocs = meta.docs.filter(
@@ -448,7 +449,7 @@ function formatToolsetScope(
   const wroteRan = done.filter((s) => usage.get(s.id)?.wroteThenRan === true).length;
   const adhocNoOk = adhocSolves.filter((s) => (usage.get(s.id)?.ok.size ?? 0) === 0).length;
   const progSummary = `${String(ok.length)}/${String(meta.programs.length)} ok${progParts.length > 0 ? ` (${progParts.join("; ")}); ${taskCoverage(done, usage)}` : ""}`;
-  return `  ${scope.harness.slice(0, 8)} (${tag}): programs ${progSummary}; before_submit: ${hookText}; docs: ${docsText}; ad-hoc: ${String(adhocSolves.length)}/${String(total)} solves (${String(wroteRan)} wrote+ran, ${String(adhocNoOk)} with 0 ok harness calls)`;
+  return `  ${scope.harness.slice(0, 8)} (${tag}): programs ${progSummary}; hooks: ${hookText}; docs: ${docsText}; ad-hoc: ${String(adhocSolves.length)}/${String(total)} solves (${String(wroteRan)} wrote+ran, ${String(adhocNoOk)} with 0 ok harness calls)`;
 }
 
 export function toolsetCollector(harnesses: readonly string[], statesDir?: string) {
@@ -458,12 +459,12 @@ export function toolsetCollector(harnesses: readonly string[], statesDir?: strin
   for (const harness of harnesses) {
     const tree = join(statesDir, harness, TOOL_TREE_DIR);
     if (!existsSync(tree)) continue;
-    const [programs, hook, docs] = [
+    const [programs, hooks, docs] = [
       installedPrograms(tree),
-      beforeSubmitHook(tree) !== null,
+      installedHooks(tree),
       installedDocs(tree).map(({ name }) => name),
     ];
-    if (programs.length > 0 || hook || docs.length > 0) {
+    if (programs.length > 0 || hooks.length > 0 || docs.length > 0) {
       let tools;
       try {
         tools = asRecord(toolSpec(join(statesDir, harness)))?.tools;
@@ -474,7 +475,7 @@ export function toolsetCollector(harnesses: readonly string[], statesDir?: strin
       const native = new Set(
         Array.isArray(tools) ? tools.map((t) => asRecord(t)?.name).filter(isString) : [],
       );
-      metaByHarness.set(harness, { programs, shipped: new Set(programs), native, hook, docs });
+      metaByHarness.set(harness, { programs, shipped: new Set(programs), native, hooks, docs });
     }
   }
   if (metaByHarness.size === 0 && unreadable.length === 0) return null;
@@ -547,7 +548,7 @@ export function toolsetCollector(harnesses: readonly string[], statesDir?: strin
       return out.length === 0
         ? []
         : [
-            "toolset: per kept harness and scope (measured solves only), shipped .toolchain/bin ok (>=1 successful native or enclosing shell call) vs error-only vs help-flag-only vs unobserved with solo/compound error splits, how many tasks those programs served, before_submit nudges, confirmed doc reads vs bash refs, and ad-hoc scripting",
+            "toolset: per kept harness and scope (measured solves only), shipped .toolchain/bin ok (>=1 successful native or enclosing shell call) vs error-only vs help-flag-only vs unobserved with solo/compound error splits, how many tasks those programs served, installed hooks and submit pauses, confirmed doc reads vs bash refs, and ad-hoc scripting",
             ...out,
           ];
     },

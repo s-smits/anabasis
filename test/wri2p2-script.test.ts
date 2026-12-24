@@ -310,6 +310,8 @@ describe("prediction forms", () => {
   });
 });
 
+const UNTIL = join(import.meta.dir, "../.claude/skills/run-improvement-campaign/scripts/until.ts");
+
 describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
   it("surfaces every promotion 1..4 as a decision point and 5 as investigation due without re-firing", () => {
     const root = scratch();
@@ -565,6 +567,41 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     expect(reportedWithTally.said.join("\n")).toContain("◆ reported step 8-1-11");
   });
 
+  it("until.ts --quiet wakes on a log without a new event, and leaves one that still moves to the hour limit", async () => {
+    const dir = join(scratch(), "silent-run");
+    mkdirSync(dir, { recursive: true });
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const waited = async (file: string, lastMinutesAgo: number, ...more: JsonObject[]) => {
+      const log = join(dir, file);
+      const rows = [
+        { at: ago(120), kind: "campaign.opened", data: {} },
+        { at: ago(lastMinutesAgo), kind: "build.started", data: { session: "b-1" } },
+        ...more,
+      ];
+      writeFileSync(log, `${rows.map((each) => JSON.stringify(each)).join("\n")}\n`);
+      const flags = ["--at", "comparison.reported:1", "--quiet", "45", "--hours", "1"];
+      const ran = capturedSpawn([capturedExecPath, UNTIL, log, ...flags], { stdout: "pipe", stderr: "pipe" });
+      const out = await new Response(ran.stdout).text();
+      expect(await ran.exited).toBe(0);
+      return out;
+    };
+    const now = new Date().toISOString();
+    const limit = { for: "provider", ms: 180 * 60_000 };
+    const just = { for: "provider", ms: 68 * 60_000 };
+    const [silent, moving, paused, limited, freed] = await Promise.all([
+      waited("silent.jsonl", 50),
+      waited("moving.jsonl", 40),
+      waited("paused.jsonl", 50, { at: now, kind: "campaign.word", data: { word: "pause", why: "asked" } }),
+      waited("limited.jsonl", 80, { at: ago(70), kind: "campaign.waited", data: limit }),
+      waited("freed.jsonl", 80, { at: ago(70), kind: "campaign.waited", data: just }),
+    ]);
+    expect(silent).toContain("reached 45 minutes without a new event");
+    expect(paused).toContain("reached 45 minutes without a new event");
+    expect(moving).toContain("reached 1 raw hours with no bound reached");
+    expect(limited).toContain("reached 1 raw hours with no bound reached");
+    expect(freed).toContain("reached 1 raw hours with no bound reached");
+  });
+
   it("until.ts --at harness.promoted:next wakes immediately when count already exceeds start + 1 on explicit count and rejects invalid targets", async () => {
     const root = scratch();
     const dir = join(root, "demo-run");
@@ -576,16 +613,7 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
         .map((each) => JSON.stringify(each))
         .join("\n")}\n`,
     );
-    const script = join(
-      import.meta.dir,
-      "..",
-      ".claude",
-      "skills",
-      "run-improvement-campaign",
-      "scripts",
-      "until.ts",
-    );
-    const hit = capturedSpawn([capturedExecPath, script, log, "--at", "harness.promoted:2"], {
+    const hit = capturedSpawn([capturedExecPath, UNTIL, log, "--at", "harness.promoted:2"], {
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -605,7 +633,7 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
         .map((each) => JSON.stringify(each))
         .join("\n")}\n`,
     );
-    const nextHit = capturedSpawn([capturedExecPath, script, endedLog, "--at", "harness.promoted:next"], {
+    const nextHit = capturedSpawn([capturedExecPath, UNTIL, endedLog, "--at", "harness.promoted:next"], {
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -629,10 +657,10 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
         .map((each) => JSON.stringify(each))
         .join("\n")}\n`,
     );
-    const ablatedHit = capturedSpawn(
-      [capturedExecPath, script, ablatedLog, "--at", "harness.promoted:next"],
-      { stdout: "pipe", stderr: "pipe" },
-    );
+    const ablatedHit = capturedSpawn([capturedExecPath, UNTIL, ablatedLog, "--at", "harness.promoted:next"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
     const ablatedOut = await new Response(ablatedHit.stdout).text();
     expect(await ablatedHit.exited).toBe(0);
     expect(ablatedOut).toContain("reached an ablation pause before any bound; 0 harness.promoted");
@@ -654,16 +682,16 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
         .map((each) => JSON.stringify(each))
         .join("\n")}\n`,
     );
-    const resumedHit = capturedSpawn(
-      [capturedExecPath, script, resumedLog, "--at", "harness.promoted:next"],
-      { stdout: "pipe", stderr: "pipe" },
-    );
+    const resumedHit = capturedSpawn([capturedExecPath, UNTIL, resumedLog, "--at", "harness.promoted:next"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
     const resumedOut = await new Response(resumedHit.stdout).text();
     expect(await resumedHit.exited).toBe(0);
     expect(resumedOut).toContain("reached an ending before any bound; 0 harness.promoted");
     expect(resumedOut).not.toContain("ablation pause");
 
-    const bad = capturedSpawn([capturedExecPath, script, log, "--at", "harness.promoted:zero"], {
+    const bad = capturedSpawn([capturedExecPath, UNTIL, log, "--at", "harness.promoted:zero"], {
       stdout: "pipe",
       stderr: "pipe",
     });

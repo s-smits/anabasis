@@ -417,15 +417,11 @@ export function conversing(start: Session<"write">): {
         slot.wake = resolve;
       });
     };
-    const own: NonNullable<typeof live> = {
-      slot,
-      conversed: start({ ...request, rest }, sandbox).finally(() => {
-        slot.wake = null;
-        if (live === own) live = null;
-      }),
-    };
-    live = own;
-    return await Promise.race([answered.promise, own.conversed]);
+    const conversed = start({ ...request, rest }, sandbox).finally(() => {
+      slot.wake = null;
+    });
+    live = { slot, conversed };
+    return await Promise.race([answered.promise, conversed]);
   };
   return {
     session,

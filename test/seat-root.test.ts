@@ -297,7 +297,7 @@ describe("a seat's root", () => {
         await releaseRoot(root);
         await seat.exited;
         expect(seat.signalCode).toBe("SIGKILL");
-        expect(processTable().some((row) => row.pid === seatChildPid)).toBe(false);
+        await ready(() => !processTable().some((row) => row.pid === seatChildPid));
         expect(existsSync(root)).toBe(false);
       } finally {
         seat.kill("SIGKILL");

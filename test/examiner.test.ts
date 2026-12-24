@@ -620,8 +620,15 @@ describe("a session that writes tasks", () => {
       expect(examined.held).toHaveLength(2);
       expect(examined.ended).toBe(wanted === 1 ? "supplied" : "finished");
       expect(s.of("exam.turn")).toHaveLength(3);
+      expect(read(s.log).find(({ kind }) => kind === CALLED)?.data.text).toEndWith("; 3 proposals left.");
       expect(JSON.stringify(s.of(CALLED))).not.toMatch(/target met|target not yet met|replacement credit/iu);
     }
+    const full = seat("write", [propose(2, 3, 4, 5), finish]);
+    const { limits } = full.request;
+    expect(await examine({ ...full.request, wanted: 1, limits: { ...limits, turns: 1 } })).toMatchObject({
+      ended: "turns",
+    });
+    expect(full.of(CALLED)[0]?.text).toContain("Draft limit reached.");
   });
 
   it("runs the checks on an instance with an answer of its own, and keeps of a pass only that the instance has a valid answer", async () => {

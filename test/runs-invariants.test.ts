@@ -20,7 +20,7 @@ describe("each login's live runs, on every host", () => {
     const tree = mkdtempSync(join(tmpdir(), "live-kept-"));
     try {
       const run: Run = { name: "kept", tree, path: join(tree, "log.jsonl"), end: "comparison.reported" };
-      const keeper = { pid: 1, cwd: tree, args: ["bun", "tools/runs/cli.ts", "keep", "kept", "--here"] };
+      const keeper = { pid: 101.5, cwd: tree, args: ["bun", "tools/runs/cli.ts", "keep", "kept", "--here"] };
       const held: Live[] = [{ name: "kept", login: null, host: "here", unwritten: true }];
       for (const [ending, live] of [
         [null, held],

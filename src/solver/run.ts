@@ -16,6 +16,7 @@ import {
   resetOf,
   unanswered,
 } from "../kernel/solve.ts";
+import { sameServedModel } from "../kernel/trace.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
 import { clockText } from "../meta/text.ts";
 import {
@@ -210,6 +211,18 @@ export async function solve(request: SolveRequest, wait?: (ms: number) => Promis
   }
 }
 
+const servedModels = (turns: readonly AssistantMessage[]): string[] => [
+  ...new Set(
+    turns.flatMap((turn) => [
+      ...asStrings([turn.responseModel]),
+      ...(turn.diagnostics ?? []).flatMap(({ details }) => asStrings(asRecord(details)?.models)),
+    ]),
+  ),
+];
+
+const substitute = (turns: readonly AssistantMessage[], model: Model<Api>): string | undefined =>
+  servedModels(turns).find((served) => !sameServedModel(served, model.id));
+
 async function attemptSolve(
   request: SolveRequest,
   id: string,
@@ -236,14 +249,7 @@ async function attemptSolve(
     ending,
     ...run.spent,
     prompts: run.prompts,
-    responseModels: [
-      ...new Set(
-        run.turns.flatMap((turn) => [
-          ...asStrings([turn.responseModel]),
-          ...(turn.diagnostics ?? []).flatMap(({ details }) => asStrings(asRecord(details)?.models)),
-        ]),
-      ),
-    ],
+    responseModels: servedModels(run.turns),
     harness: run.harness,
     homeBytes: run.homeBytes,
     ...keyIfDefined("network", run.network),
@@ -404,7 +410,8 @@ async function executeSolve(
       most: limits.modelTurns,
       onTurn: timer.onTurn,
       onTool: timer.onTool,
-      over: () => desk.submitted !== undefined || desk.flagged !== undefined,
+      over: () =>
+        desk.submitted !== undefined || (desk.flagged ?? substitute(turns, request.model)) !== undefined,
       next: async () => {
         if (prompts >= limits.turns) return null;
         prompts += 1;
@@ -526,6 +533,13 @@ export async function judge(request: SolveRequest, id: string, run: SolveRun): P
       reason: run.movedReason ?? `${request.harness} changed during the solve`,
     };
   }
+  const other = substitute(run.turns, request.model);
+  if (other !== undefined)
+    return {
+      outcome: "non-result",
+      kind: "provider",
+      reason: `${other} answered in place of ${request.model.id}`,
+    };
   if (run.submitted !== undefined) {
     const fault = answerFormatFault(request.contract.answerFormat, run.submitted);
     const verdict =

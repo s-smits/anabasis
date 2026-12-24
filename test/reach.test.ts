@@ -79,8 +79,9 @@ it("enters", () => { const b = new Box(); b.val = 1; expect(hit() + blockArrow([
     const first = await reach(link, "--json");
     expect(first.exitCode).toBe(1);
     expect(capturedJsonParse(first.stdout)).toMatchObject({
-      totals: { functions: 16, entered: 8, answered: 0, unentered: 7, listed: 1 },
-      unentered: [
+      totals: { functions: 16, entered: 8, answered: 0, open: 7, allowed: 1 },
+      allowed: [{ file: "tools/lenient.ts", name: "beside", line: 2 }],
+      open: [
         ...[
           "missed:2",
           "missedArrow:8",
@@ -132,8 +133,8 @@ it("enters", () => { const b = new Box(); b.val = 1; expect(hit() + blockArrow([
     });
     const changed = await reach(tree, "--diff", base, "--json");
     expect(capturedJsonParse(changed.stdout)).toMatchObject({
-      totals: { functions: 2, unentered: 1, listed: 1 },
-      unentered: [{ file: "src/fresh.ts", name: "untracked", line: 1 }],
+      totals: { functions: 2, open: 1, allowed: 1 },
+      open: [{ file: "src/fresh.ts", name: "untracked", line: 1 }],
     });
     for (const wrong of [["--diff", "nowhere"], ["src/none.ts"], ["--reverse", "src"], ["../outside"]])
       expect((await reach(tree, ...wrong)).exitCode).not.toBe(0);

@@ -11,7 +11,7 @@ import { openHarness } from "#src/harness/programs.ts";
 import type { Control } from "#src/kernel/acceptance.ts";
 import { isWorkspaceContract } from "#src/kernel/contract.ts";
 import { ANSWER_FILE, DELIVERABLES, readAnswerFiles } from "#src/kernel/answer-files.ts";
-import { examinerSessions, proposalsOf, verdictsOf } from "#src/kernel/solves.ts";
+import { calibrationsOf, examinerSessions, proposalsOf, verdictsOf } from "#src/kernel/solves.ts";
 import { eventsOf, LOG_FILE, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { Task } from "#src/kernel/verify.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
@@ -79,11 +79,16 @@ export function sidesOf(flag: string): Sides {
 }
 
 function answersOf(graded: readonly Control[], log: string | null) {
+  const trial = new Set(log === null ? [] : calibrationsOf(read(log)).map(({ id }) => id));
   const solved =
     log === null
       ? []
-      : [...verdictsOf(read(log)).values()].flatMap(({ task, answer, files, checker }) =>
-          task === null || answer === undefined || checker === null || checker.kind === "faulty"
+      : [...verdictsOf(read(log)).values()].flatMap(({ solve, task, answer, files, checker }) =>
+          trial.has(solve) ||
+          task === null ||
+          answer === undefined ||
+          checker === null ||
+          checker.kind === "faulty"
             ? []
             : [
                 {

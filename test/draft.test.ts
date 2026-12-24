@@ -1,4 +1,5 @@
 import { countedSolves, practiceRan, solverLast, solvesIn } from "../src/kernel/solves.ts";
+import { cutSessions } from "../src/kernel/trace.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import type { AuditorConfig } from "../src/audit/auditor.ts";
@@ -13,13 +14,15 @@ import { draftOf } from "../src/campaign/opening.ts";
 import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
-import { systemPrompt, TASK_DEPTH } from "../src/examiner/prompt.ts";
+import { FULL_CREDIT, systemPrompt, TASK_DEPTH } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults, departure, frozenChecker } from "../src/kernel/acceptance.ts";
+import { ANSWER_FILE } from "../src/kernel/answer-files.ts";
 import { TIE_TOLERANCE } from "../src/kernel/compare.ts";
 import { codeObjective, objectiveLine, publicObjective } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
+import { billedAll } from "../src/kernel/meter.ts";
 import { HOST_TOOLS_FILE, pinnedEngines, readBrief, verifierToolsDigest } from "../src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { hashJsonValue, sha256OfFile } from "../src/meta/digest.ts";
@@ -362,7 +365,9 @@ describe("draft shape and session gate", () => {
       );
       expect(mode.opening).toContain(prompt);
       expect(mode.system).toContain("treat any grading formula in the brief as a proposal");
-      expect(mode.system.includes("use one `judge` item without a scoring function")).toBe(lane === "judged");
+      expect(mode.system.includes("score the computed work and let a Judge settle ties")).toBe(
+        lane === "judged",
+      );
       const put = toolOf(mode);
       const check = (args: JsonObject): void => {
         validateToolArguments(put, { type: "toolCall", id: "draft", name: put.name, arguments: args });
@@ -767,7 +772,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       ungated(camp, calEvents).length,
       history.groups.length,
       history.metrics.tasks.length,
-    ]).toEqual([0, 0, null, null, 0, 0, 0]);
+    ]).toEqual([0, 0, null, null, 3, 1, 3]);
 
     append(calLog, "exam.drafted", {
       session: "d-2",
@@ -789,6 +794,118 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       await draftCommand([...flags, "--session", id], putting(...puts));
     }
     expect(nextAction(read(campaignLog(spent)), PROMPTED)).toMatchObject({ move: "end", ending: "exam" });
+  });
+
+  it("starts the reference trial by default, once, before the review, and never refuses or spends a draft", async () => {
+    const repaired =
+      'export const checks = { "check-product": (req) => { if (req.artifact.answer === "17") throw new Error("cannot read " + req.artifact.answer + "-secret"); return req.artifact.answer === String(req.publicTask.publicInput.base * 6); } };\n';
+    const answering = (answer: string) => [
+      ["write", { path: ANSWER_FILE, content: capturedJsonStringify({ answer }) }] as const,
+      ["submit", {}] as const,
+    ];
+    const starting = (
+      name: string,
+      drafts: readonly Draft[],
+      solves: readonly Parameters<typeof scriptedModel>[0][],
+    ) => {
+      const log = campaignLog(name);
+      const [openings, audits, left]: [string[], number[], (typeof solves)[number][]] = [[], [], [...solves]];
+      const started = () => read(log).filter(({ kind }) => kind === "solve.started").length;
+      const run = async (id: string) =>
+        await runDraft({
+          name,
+          id,
+          tries: 1,
+          examiner: { model: SOLVER, effort: "high" },
+          reviewer: REVIEWER,
+          audit: referee(() => {
+            audits.push(started());
+            return SOUND_AUDIT;
+          }),
+          scripted: {
+            examiner: scriptedModel([
+              {
+                wait: async (context) => {
+                  openings.push(capturedJsonStringify(context.messages));
+                  return ["draft_exam", draftArgs(drafts[openings.length - 1] ?? SOUND)];
+                },
+              },
+              ["finish", { note: NOTE }],
+            ]),
+            solver: {
+              model: scriptedModel([]).model,
+              models: () => scriptedModel(left.shift() ?? [{ error: "unscripted solve" }], 4).models(),
+            },
+          },
+        });
+      return { log, openings, audits, started, run };
+    };
+
+    const name = `${STEM}-trial`;
+    opened(name, false, REVIEWER);
+    const trial = starting(
+      name,
+      [{ ...SOUND, evaluator: repaired }, SOUND],
+      [answering("12"), answering("17"), [{ error: "authentication token is expired" }]],
+    );
+    const first = await trial.run("d-1");
+    expect([first.ended, first.puts, trial.audits, trial.started()]).toEqual(["finished", 0, [], 3]);
+    const [told = ""] = callTexts(trial.log);
+    const lines = [
+      "ex-001: valid; 2 turns",
+      "ex-002: a check crashed on its answer; check check-product",
+      "ex-003: no result, which says nothing about the exam",
+    ];
+    for (const line of [...lines, FULL_CREDIT]) expect(told).toContain(line);
+    const second = await trial.run("d-2");
+    expect([second.ended, trial.audits, trial.started()]).toEqual(["stands", [3], 3]);
+    for (const line of lines) expect(trial.openings[1]).toContain(line);
+    expect([told, ...trial.openings].join("")).not.toContain("17-secret");
+    expect(callTexts(trial.log).at(-1)).toContain("The draft stands");
+
+    const events = read(trial.log);
+    const camp = await openCampaign(packNamed({ name }));
+    const history = taskHistory(
+      events,
+      [...camp.packages()].map(([, task]) => task),
+    );
+    expect(history.metrics.tasks).toHaveLength(3);
+    expect(capturedJsonStringify(history)).not.toContain("check-product");
+    const billed = events.flatMap(({ kind, data }) =>
+      kind === "solve.finished" ? [Number(data.billed)] : [],
+    );
+    expect(billed).toHaveLength(3);
+    expect(billedAll(events)).toBeGreaterThanOrEqual(billed.reduce((sum, one) => sum + one, 0));
+    expect([countedSolves(events).length, practiceRan(events).length]).toEqual([0, 0]);
+
+    const cut = `${STEM}-trial-cut`;
+    opened(cut, false, REVIEWER);
+    const seeded = read(trial.log).filter(({ kind, data }) =>
+      kind === "condition.recorded" ? true : kind === "solve.started" && data.task === "ex-001",
+    );
+    append(campaignLog(cut), "draft.started", { session: "d-1" });
+    for (const { kind, data } of seeded) append(campaignLog(cut), kind, data);
+    expect(cutSessions(read(campaignLog(cut)))).toMatchObject([{ session: "d-1", tries: 0 }]);
+    const resumed = starting(cut, [SOUND], [answering("12"), answering("18"), answering("24")]);
+    expect((await resumed.run("d-2")).puts).toBe(0);
+    expect(resumed.started()).toBe(4);
+    expect(
+      cutSessions(read(campaignLog(cut)).filter(({ kind }) => kind !== "draft.finished")).find(
+        ({ session }) => session === "d-2",
+      ),
+    ).toMatchObject({ tries: 0 });
+
+    const poor = `${STEM}-trial-poor`;
+    opened(poor, false, REVIEWER);
+    append(campaignLog(poor), "campaign.opened", {
+      prompt: "A fixture.",
+      solver: { model: SOLVER, effort: "high" },
+      seats: { reviewer: REVIEWER },
+      budget: { dollars: 5, reserve: 2 },
+    });
+    const unaffordable = starting(poor, [SOUND], []);
+    const stood = await unaffordable.run("d-1");
+    expect([stood.ended, unaffordable.audits]).toEqual(["stands", [0]]);
   });
 
   it("passes direct family-tagged priorFindings across revisions, enforces MAX_AUDITS=3 & TOCTOU provenance, and recovers from usage limits", async () => {

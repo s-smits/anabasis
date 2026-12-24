@@ -37,7 +37,7 @@ export const FAIR =
   "Author original tasks from domain principles (web search may verify standards or APIs; never fetch or copy public benchmarks). Check only published rules, scope, conventions and cited standards. Define required outputs once in the public brief and accept equivalent work unless exact layouts are essential. Cross-check decisive results against public inputs, verify a minimal complete answer and confirm its narrative counts agree with delivered data. Never leak generating parameters, planted faults or solving recipes in publicInput or family names, and vary constants across tasks.";
 
 export const ORACLE_GROUNDING =
-  "Generate verifiable facts forward from exact ground truth (never an LLM-solved sample). Allow different conclusions where the evidence supports them. Keep reference values, invariants, partial-credit scales and Judge evidence in `hidden`, and submit complete answers separately as witnesses. For noisy quantities, use conditional expectations or averaged proper scores before linear normalisation.";
+  "Generate verifiable facts forward from exact ground truth (never an LLM-solved sample). Allow different conclusions where the evidence supports them. Where the brief leaves the method open, check what sound methods share rather than agreement with yours, so sound work you did not list keeps full credit and wrong work loses. Fix a method only where the job itself does, never to make grading easier. Keep reference values, invariants, partial-credit scales and Judge evidence in `hidden`, and submit complete answers separately as witnesses. For noisy quantities, use conditional expectations or averaged proper scores before linear normalisation.";
 
 function ranking(objective?: Objective): string {
   if (!objective) return "Without an objective, valid answers always tie.";
@@ -76,9 +76,9 @@ const grouped = (groups: HistoryView["groups"]) =>
     .map(({ heading, lines }) => `${heading}:\n${lines.map((line) => `- ${line}`).join("\n")}`)
     .join("\n\n");
 
-function comparisonFeedback(report: string): string {
-  return `${report}\nWhen the reference earns full credit, check whether the brief gave a recipe. What could it skip that the recipient still needs?`;
-}
+export const FULL_CREDIT =
+  "When the reference earns full credit, check whether the brief gave a recipe. What could it skip that the recipient still needs?";
+const comparisonFeedback = (report: string): string => `${report}\n${FULL_CREDIT}`;
 
 export function firstMessage(
   contract: Contract,

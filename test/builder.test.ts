@@ -81,6 +81,7 @@ import { resolveCheckpoint } from "../tools/campaign/campaign.ts";
 import { endCut } from "../tools/campaign/harness-builder.ts";
 import { lay } from "./helpers/lay.ts";
 import { logged } from "./helpers/logged.ts";
+import { waitFor } from "./helpers/processes.ts";
 
 const BUILD_CALL = "build.call";
 const BUILD_FINISHED = "build.finished";
@@ -2970,8 +2971,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         const started = () =>
           existsSync(cache) &&
           readdirSync(cache, { recursive: true }).some((name) => String(name).endsWith("/started"));
-        for (let i = 0; i < 400 && !started(); i += 1) await Bun.sleep(25);
-        expect(started()).toBe(true);
+        await waitFor(started);
         stop.abort();
         expect(await running).toMatchObject({ ended: "killed", harness: null, changed: false });
         expect(cut.of(BUILD_FINISHED)).toEqual([]);

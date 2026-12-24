@@ -284,6 +284,7 @@ let seen = 0; it("first", () => { seen += 1; expect(ready(1)).toBe(true); }); it
       [1, " 0 pass\n 1 fail\n 1 error\nRan 1 test across 1 file. [1.00ms]", 1, null],
     ] as const)
       expect(verdictOf(exitCode, stderr, files)).toBe(verdict);
+    expect([1, 2].map((named) => verdictOf(0, tail(1, 0), 1, named))).toEqual([false, null]);
   });
 });
 

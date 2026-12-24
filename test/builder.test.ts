@@ -1944,8 +1944,10 @@ describe.concurrent("what a practice solve used", () => {
       ],
       { tree: true },
     );
-    await s.run();
+    const calls = [{ tool: "bash", args: { command: "ls" } }];
+    await s.run({ practise: s.practising(() => ({ calls })) });
     const [clean, tied] = s.told("practice");
+    expect(clean).toContain("Harness programs run: none of 1.");
     expect(clean).not.toContain("to this campaign");
     expect(tied).toContain("harness/ ties the guide (public/task.json) to this campaign");
   });
@@ -2975,6 +2977,8 @@ describe("the readers of practice records", () => {
     ]);
     const stale = await records({ stale: true });
     expect(summary(stale)).toBe("0 practice solves on these exact bytes");
+    const neither = practiceRecords(stale, "none", "gone").records.get("v1");
+    expect([neither?.get("ref")?.solves, neither?.get("past")?.solves]).toEqual([["r-1", "r-2"], ["p-1"]]);
     expect(listed(stale)).toEqual([
       "- t-1 (family fixture): No candidate practice. Reference: passed 2 of 2. Solves: r-new-1, r-new-2.",
     ]);
@@ -3022,14 +3026,18 @@ describe("the readers of practice records", () => {
     const limits = { ...old.limits, wallSeconds: old.limits.wallSeconds + 60 };
     s.solve("old-1", { calls: [{ turn: 1, tool: "bash", args: { command: "old-setting" } }] });
     s.solve("new-1", { condition: recordCondition(s.request.log, { ...old, limits }) });
+    s.add("solve.turn", { solve: "old-1", turn: 1, text: "Said at the end." });
     const built = await building(s.request);
     expect(built.opening).toContain("new-1");
     expect(built.opening).not.toContain("old-1");
-    expect(built.nudge).toContain("This session so far: 0 of");
+    expect(built.nudge).toContain(
+      `This session so far: 0 of ${String(LIMITS.turns)} turns, 0 of ${String(LIMITS.wallSeconds / 60)} minutes active`,
+    );
     const noticed = built.tools.filter(({ description }) => description.includes(sandboxNotice("uv")));
     expect(noticed.map(({ name }) => name)).toEqual(["bash"]);
     await s.run();
     expect(s.told(READ_TRACE)[0]).toContain("old-setting");
+    expect(s.told(READ_TRACE)[0]).toContain("closing text: Said at the end.");
     s.solve("lost-1", { ending: { outcome: "fail", kind: "no-answer" } });
     const { fails } = campaignOf(s.events());
     expect(fails.find(({ solve }) => solve === "lost-1")?.kind).toBe("no-answer");

@@ -4,25 +4,26 @@ import { runtimeProcess } from "./process.ts";
 import { dlopen, FFIType, ptr } from "bun:ffi";
 
 const DECODER = new TextDecoder();
-let developerBinDirs: string[] | undefined;
+const answers = new Map<string, string | undefined>();
+
+export function darwinAnswer(...command: string[]): string | undefined {
+  const asked = command.join(" ");
+  if (runtimeProcess.platform === "darwin" && !answers.has(asked)) {
+    const found = Bun.which(command[0] ?? "") === null ? undefined : Bun.spawnSync(command);
+    const said = found?.success === true ? found.stdout.toString().trim() : "";
+    answers.set(asked, said === "" ? undefined : said);
+  }
+  return answers.get(asked);
+}
 
 export function activeDeveloperBinDirs(): string[] {
-  if (developerBinDirs !== undefined) return developerBinDirs;
-  developerBinDirs = [];
-  if (runtimeProcess.platform !== "darwin") return developerBinDirs;
-  try {
-    const found = Bun.spawnSync({ cmd: ["xcode-select", "-p"], stdout: "pipe", stderr: "pipe" });
-    const directory = found.success ? found.stdout.toString().trim() : "";
-    if (directory !== "") {
-      developerBinDirs = [
+  const directory = darwinAnswer("xcode-select", "-p");
+  return directory === undefined
+    ? []
+    : [
         join(directory, "usr", "bin"),
         join(directory, "Toolchains", "XcodeDefault.xctoolchain", "usr", "bin"),
       ];
-    }
-  } catch {
-    // No xcode-select on this host: the bare name is the answer and PATH resolves it.
-  }
-  return developerBinDirs;
 }
 
 export const developerTool = (found: string): string =>

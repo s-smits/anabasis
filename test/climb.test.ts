@@ -912,6 +912,10 @@ describe("a campaign against its bars", () => {
         ).read?.fresh;
       expect(readOf(["older", "h9"], [reference, "h8"])).toBeUndefined();
       expect(readOf([reference, "h9"], [reference, "h8"])).toBe("h9");
+      const again = [...unjudged, ...compared("g-2", "h1", "h2", pre, { reading: "step" })];
+      const since = (log: readonly LogEvent[]) =>
+        campaignState(log, planAt(80)).sinceReference.map(({ id }) => id);
+      expect([since(again), since([...again, promotedTo("h2", "h1")])]).toEqual([["g-2"], []]);
     });
   });
 });

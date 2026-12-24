@@ -247,6 +247,7 @@ describe.concurrent("Claude provider launch", () => {
   const elsewhere = mkdtempSync(join(root, "cwd-"));
   const compaction = { window: SWEEP_COMPACT_WINDOW };
   const LAUNCHES: readonly {
+    asked: string;
     options: Partial<Omit<ClaudeOptions, "home">>;
     account?: string;
     turn: Turn;
@@ -254,12 +255,14 @@ describe.concurrent("Claude provider launch", () => {
     env: readonly (string | undefined)[];
   }[] = [
     {
+      asked: "with a long cache and window",
       options: { compaction, cacheTtl: "1h" },
       turn: { model: opus.id, reasoning: "xhigh" },
       flags: [`${opus.id}[1m]`, "xhigh", "WebSearch", "summarized"],
       env: ["token", undefined, "300000", undefined, "1h"],
     },
     {
+      asked: "without web search, elsewhere, on an API key",
       options: { webSearch: false, cwd: elsewhere, cacheTtl: "5m" },
       account: "claude-api",
       turn: { reasoning: "xhigh" },
@@ -267,49 +270,53 @@ describe.concurrent("Claude provider launch", () => {
       env: [undefined, "token", undefined, "1", "5m"],
     },
     {
+      asked: "with its own effort and cache",
       options: { compaction },
       turn: {},
       flags: [haiku.id, undefined, "WebSearch", undefined],
       env: ["token", undefined, "300000", undefined, undefined],
     },
   ];
-  it.each(LAUNCHES)("launches Claude Code as asked: %j", async ({ options, account, turn, flags, env }) => {
-    using box = sandbox(options, TEXT, account);
-    expect((await box.turn([OPENING], turn)).errorMessage).toBeUndefined();
-    const launch = box.launch();
-    expect(["--model", "--effort", "--tools", "--thinking-display"].map(launch.flag)).toEqual([...flags]);
-    expect(launch.flag("--permission-mode")).toBe("bypassPermissions");
-    for (const arg of [
-      ..."--allow-dangerously-skip-permissions --strict-mcp-config --include-partial-messages".split(" "),
-      ..."--setting-sources= --no-session-persistence".split(" "),
-    ])
-      expect(launch.argv).toContain(arg);
-    expect(realpathSync.native(launch.cwd)).toBe(realpathSync.native(options.cwd ?? box.home));
-    const init = launch.request("initialize");
-    expect(init).toMatchObject({
-      systemPrompt: ["You are a solver."],
-      systemPromptSnapshot: false,
-      skills: [],
-      sdkMcpServers: ["custom-tools"],
-      toolAliases: { read: "mcp__custom-tools__read" },
-    });
-    expect(init?.appendSystemPrompt).toBeUndefined();
-    expect(launch.stdin.find((line) => line.type === "user")?.client_composed).toBe(true);
-    expect(launch.env).toMatchObject({
-      HOME: box.home,
-      CLAUDE_CONFIG_DIR: join(box.home, "claude-config"),
-      CLAUDE_CODE_PROJECT_DIR_NAME: CLAUDE_PROJECT_DIR,
-      ENABLE_CLAUDEAI_MCP_SERVERS: "0",
-      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-    });
-    expect([
-      launch.env.CLAUDE_CODE_OAUTH_TOKEN,
-      launch.env.ANTHROPIC_API_KEY,
-      launch.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW,
-      launch.env.DISABLE_AUTO_COMPACT,
-      launch.env.CLAUDE_CODE_PROMPT_CACHE_TTL,
-    ]).toEqual([...env]);
-  });
+  it.each(LAUNCHES)(
+    "launches Claude Code as asked: $asked",
+    async ({ options, account, turn, flags, env }) => {
+      using box = sandbox(options, TEXT, account);
+      expect((await box.turn([OPENING], turn)).errorMessage).toBeUndefined();
+      const launch = box.launch();
+      expect(["--model", "--effort", "--tools", "--thinking-display"].map(launch.flag)).toEqual([...flags]);
+      expect(launch.flag("--permission-mode")).toBe("bypassPermissions");
+      for (const arg of [
+        ..."--allow-dangerously-skip-permissions --strict-mcp-config --include-partial-messages".split(" "),
+        ..."--setting-sources= --no-session-persistence".split(" "),
+      ])
+        expect(launch.argv).toContain(arg);
+      expect(realpathSync.native(launch.cwd)).toBe(realpathSync.native(options.cwd ?? box.home));
+      const init = launch.request("initialize");
+      expect(init).toMatchObject({
+        systemPrompt: ["You are a solver."],
+        systemPromptSnapshot: false,
+        skills: [],
+        sdkMcpServers: ["custom-tools"],
+        toolAliases: { read: "mcp__custom-tools__read" },
+      });
+      expect(init?.appendSystemPrompt).toBeUndefined();
+      expect(launch.stdin.find((line) => line.type === "user")?.client_composed).toBe(true);
+      expect(launch.env).toMatchObject({
+        HOME: box.home,
+        CLAUDE_CONFIG_DIR: join(box.home, "claude-config"),
+        CLAUDE_CODE_PROJECT_DIR_NAME: CLAUDE_PROJECT_DIR,
+        ENABLE_CLAUDEAI_MCP_SERVERS: "0",
+        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      });
+      expect([
+        launch.env.CLAUDE_CODE_OAUTH_TOKEN,
+        launch.env.ANTHROPIC_API_KEY,
+        launch.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW,
+        launch.env.DISABLE_AUTO_COMPACT,
+        launch.env.CLAUDE_CODE_PROMPT_CACHE_TTL,
+      ]).toEqual([...env]);
+    },
+  );
 });
 
 describe.concurrent("Claude turns", () => {
@@ -553,7 +560,9 @@ describe.concurrent("Claude guards and interrupts", () => {
     ];
     for (const [messages, error, extra] of refusals)
       expect((await box.turn(messages, extra)).errorMessage).toContain(error);
-    expect((await box.turn([OPENING], { signal: AbortSignal.abort() })).stopReason).toBe("aborted");
+    const early = await box.turn([OPENING], { signal: AbortSignal.abort() });
+    expect(early.stopReason).toBe("aborted");
+    expect(early.errorMessage).toContain("before its turn");
     box.shutdown.abort();
     expect((await box.turn([OPENING])).stopReason).toBe("aborted");
     expect(box.launch().launches).toBe(0);

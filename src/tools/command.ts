@@ -253,7 +253,7 @@ export async function probeSandbox(
   } catch (error) {
     return `the sandbox probe did not run: ${errorMessage(error)}`;
   } finally {
-    if (folder !== null) rmSync(folder, { recursive: true, force: true });
+    if (folder !== null) rmSync(folder, { recursive: true });
     rmSync(join(sandbox.dirs.staged, "probe"), { force: true });
   }
 }

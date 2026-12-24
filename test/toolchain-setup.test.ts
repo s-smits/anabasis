@@ -32,7 +32,7 @@ import { writeBare } from "../src/harness/starter.ts";
 import { pinComparisonBuilds } from "../src/kernel/compare.ts";
 import { comparisonToolsPinner, rejections } from "../src/campaign/comparison.ts";
 import { resolveSolverTools, snapshot, writeProgramsControl } from "../src/builder/store.ts";
-import { networkReach, runSandboxed, sandboxBase } from "../src/tools/command.ts";
+import { networkReach, runSandboxed, sandboxBase, UNREACHED_MS } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { writeConditionLock } from "../tools/runs/bench-contract.ts";
 import { isTerminalSolverOutcome } from "../tools/runs/bench-store.ts";
@@ -283,6 +283,20 @@ ln -s /bin/sh "$ANA_TOOLCHAIN_BUILD/bin/sh-link"`,
     const sandbox = { base, dirs, toolTree: null, toolBuild: place.work, limits: LIMITS };
     const reach = await networkReach(sandbox, { comparison: `probe-cmp-${String(process.pid)}` });
     expect(reach).toBe("unreached");
+    let asked = 0;
+    const probe = async () => {
+      asked += 1;
+      return "unreached" as const;
+    };
+    const [apart, now] = [{ ...sandbox, base: { ...base, policyHash: "asked again" } }, Date.now()];
+    for (const [since, probes] of [
+      [0, 1],
+      [UNREACHED_MS - 1, 1],
+      [UNREACHED_MS, 2],
+    ] as const) {
+      await networkReach(apart, { now: now + since, probe });
+      expect(asked).toBe(probes);
+    }
   }, 60_000);
 });
 

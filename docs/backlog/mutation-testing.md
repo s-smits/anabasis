@@ -19,6 +19,7 @@ The skill is `.claude/skills/test-code-alignment/`. Work on this list belongs th
 | A sweep works on a frozen copy | Edits during a run changed the scripts halfway |
 | A test that costs over ten minutes for each catch, and never noticed one in this file, is left out where a nearer test enters the function | Ten tests took most of the time on faults nothing catches. Replayed over a sweep with 3,934 catches, this limit skips none of them. The rule reads earlier results, so there is no list to keep |
 | A test that hangs twice on a fault and passes without it has caught it | One loop that blocked the program hung six test files and used to stay without a verdict |
+| A test asked for by name that did not run gives no verdict, and its whole file is asked instead | A name that held a temporary folder changed on every run. No test ran, and that read as a miss |
 | Faults in code that ends processes or deletes folders run only shut in | Such a fault once ended every program on four machines |
 | Kinds that say nothing are not planted | A third of the misses in `src/` stood in numbers from 1000 up, which no test should pin |
 
@@ -61,6 +62,7 @@ The tools and the page code come next, in this order: the repository's own check
 - **Fix in one batch, then sweep.** A sweep after every repair took most of the hours.
 - **Doubt the miss.** Many were a test not tried, or tried in an older form.
 - **Ask what follows before a guard goes.** Two guards that no test missed were needed.
+- **Ask what an empty or broken value becomes before a line gets shorter.** `Number("")` is 0 where `parseInt` gives no number, and 0 names a process group. No planted fault shows that.
 - **Name a setting instead of answering for it.** A named setting is not planted, and the code reads better.
 - **Fewer switches.** Every option for choosing tests was a way to read a wrong result.
 - **Lines decide.** The first pass added 2,501 lines of tests. Shared helpers and tables took back about 1,200.

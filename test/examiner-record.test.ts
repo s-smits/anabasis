@@ -925,6 +925,25 @@ describe("a task the reference passed every attempt on", () => {
     expect(told.reviews ?? "").not.toContain("Saturated held");
     expect(told.reviews).toContain("High-variance held (1): t-split.");
     expect(told.reviews).not.toContain("t-quiet");
+    const checkpoint = {
+      at: "",
+      kind: "build.checkpoint",
+      data: { harness: "h3", incumbent: "h1" },
+    } as const;
+    for (const [pending, released, named] of [
+      [true, "t-quiet", true],
+      [true, "t-split", false],
+      [false, "t-quiet", false],
+    ] as const) {
+      const state = {
+        at: "",
+        kind: TASK_STATE,
+        data: { version: `v-${released}`, state: "released" },
+      } as const;
+      const events = [...log.events, ...(pending ? [checkpoint] : []), state];
+      const { reviews } = taskHistory(events, [fixture("t-quiet"), fixture("t-split")]);
+      expect((reviews ?? "").includes("High-variance held (1): t-split.")).toBe(named);
+    }
     log.solved("g-2", "t-split", "h1", [0.799, 0.799], [6, 6]);
     log.solved("g-2", "t-split", "h2", [0.799, 0.799], [6, 6]);
     log.reported("g-2", ["h1", "h2"], ["t-split"], {

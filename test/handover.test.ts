@@ -255,8 +255,8 @@ describe("a led Builder's lifetime and bill", () => {
     c.solved("p1", HA, "fail");
     c.solved("p1", HA, "fail", undefined, 1);
     c.record("exam.started", { session: "x-1" });
-    c.record("exam.turn", { session: "x-1", turn: 1, usage: { cost: { total: 0.5 } } });
-    c.record("exam.finished", { session: "x-1", ended: "finished", billed: 0.5, held: [] });
+    c.record("exam.turn", { session: "x-1", turn: 1, usage: { cost: { total: 0.75 } } });
+    c.record("exam.finished", { session: "x-1", ended: "finished", billed: 0.75, held: [] });
     c.record("comparison.started", { session: "g-1" });
     c.solved("s1", HA, "pass", "g-1");
     c.record("build.turn", { session: "b-1", turn: 2, usage: { cost: { total: 0.25 } } });

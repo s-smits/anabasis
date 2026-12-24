@@ -59,7 +59,6 @@ export function unitScore(value: number): number | null {
 export function deepFreeze(root: unknown): void {
   const found = isObject(root) ? [root] : [];
   for (const node of found) {
-    if (Object.isFrozen(node)) continue;
     Object.freeze(node);
     for (const child of Object.values(node)) if (isObject(child)) found.push(child);
   }

@@ -139,6 +139,7 @@ const EVENT_FORMATTERS = new Map<string, LineFormatter>(
           .join(" "),
       };
     },
+    "checker.admitted": () => ({ group: "campaign", what: "Task checker admitted" }),
     "checker.read": checkerLine,
     "contract.frozen": checkerLine,
     "harness.version": (data) => ({

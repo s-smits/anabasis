@@ -26,7 +26,6 @@ import { departure } from "#src/kernel/acceptance.ts";
 import { recordCondition, settingId } from "#src/kernel/condition.ts";
 import type { Condition, Limits, Setting } from "#src/kernel/condition.ts";
 import { type Contract, contractHash } from "#src/kernel/contract.ts";
-import { writtenTasks } from "#src/kernel/history.ts";
 import { append, eventsOf, LOG_FILE, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { freezePrices, priceKey } from "#src/kernel/meter.ts";
 import { latestBuilt, promoted } from "#src/kernel/reports.ts";
@@ -34,8 +33,6 @@ import { SIZE } from "#src/kernel/size.ts";
 import type { solverLast } from "#src/kernel/solves.ts";
 import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import { traceOf } from "#src/kernel/trace.ts";
-import { checkProgramVersion, openVerifier, verifierToolsDigest } from "#src/kernel/verify.ts";
-import type { Task } from "#src/kernel/verify.ts";
 import {
   cpSync,
   existsSync,
@@ -58,7 +55,7 @@ import { capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue, sameJsonValue } from "#src/meta/stable-json.ts";
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "#src/sandbox/base.ts";
 import { SEED_FILE } from "../runs/registry.ts";
-import { contractOf, packageOf, readPack, stageExam, sweepResources } from "./exam.ts";
+import { stageExam, sweepResources, taskCheckers } from "./exam.ts";
 
 interface CampaignArgs {
   readonly name: string;
@@ -331,7 +328,7 @@ function makeSolveOnce(given: {
   readonly contract: Contract;
   readonly resources: ReturnType<typeof sweepResources>;
   readonly limits: Limits;
-  readonly verify: ReturnType<typeof openVerifier>;
+  readonly verify: ReturnType<typeof taskCheckers>["verify"];
   readonly externalWebSearch: true | undefined;
   readonly conditionOf: ReturnType<typeof recordedUnder>["conditionOf"];
 }) {
@@ -385,19 +382,15 @@ export async function openCampaign(args: CampaignArgs) {
   const { bundle, checks } = stageExam(dir, draft);
   const tools = join(bundle, ".toolchain");
   const trees = worktreesOf(REPO);
-  const verify = openVerifier({ checks, tools, otherTrees: trees });
-  const captured = verify.identity;
-  const { brief, tasks } = readPack(bundle, checks);
-  if (captured !== undefined && hashJsonValue(checkProgramVersion(checks)) !== captured.checks) {
-    throw new Error(`${log}: check program changed while opening verifier`);
-  }
-  const contract = contractOf(brief, draft.answerFormat);
+  const { verify, pack, packages, admit, brief, tasks, contract, checker } = taskCheckers({
+    log,
+    draft,
+    bundle,
+    checks,
+    events,
+    otherTrees: trees,
+  });
   const resources = sweepResources(brief);
-  const checker = {
-    contract: contractHash(contract),
-    checks: captured?.checks ?? hashJsonValue(checkProgramVersion(checks)),
-    tools: captured?.tools ?? verifierToolsDigest({ checks, tools }),
-  };
   const moved = departure(events, checker);
   if (moved !== null) throw new Error(`${log}: ${moved}`);
   const limits = args.limits ?? LIMITS;
@@ -408,14 +401,6 @@ export async function openCampaign(args: CampaignArgs) {
     limits,
     externalWebSearch,
   });
-  const pack = (task: Task): TaskPackage => packageOf(checks, task);
-  const packages = (): Map<string, TaskPackage> =>
-    new Map(
-      [...tasks, ...writtenTasks(read(log, TRACE_KINDS))].map((task) => {
-        const packaged = pack(task);
-        return [taskVersion(packaged), packaged];
-      }),
-    );
   const written = args.trial ?? log;
   const persistDir = join(dirname(log), CLAUDE_SESSIONS_DIR);
   const solveOnce = makeSolveOnce({
@@ -446,13 +431,18 @@ export async function openCampaign(args: CampaignArgs) {
     test: { ...testSolverOf(args, events), side: "test" } as const,
     verify,
     pack,
+    admit,
     packages,
     solveOnce,
     conditionOf,
     setting,
     reviewers: (reader: AuditorConfig) => {
       const prompt = openingOf(read(written, TRACE_KINDS))?.prompt ?? undefined;
-      const sandbox = { repoRoot: REPO, otherTrees: trees, engines: { checks, tools } };
+      const sandbox = (task: TaskPackage) => ({
+        repoRoot: REPO,
+        otherTrees: trees,
+        engines: { checks: task.checks, tools },
+      });
       return {
         practiceReviewer: {
           ...reader,
@@ -461,11 +451,14 @@ export async function openCampaign(args: CampaignArgs) {
         auditor: (solve: string, task: TaskPackage, kill: AbortSignal) =>
           auditRejection(
             { ...reader, kill },
-            { solve, task, contract, checks, verify, log: written, sandbox },
+            { solve, task, contract, checks: task.checks, verify, log: written, sandbox: sandbox(task) },
           ),
         reviewer: priceKey(reader.model),
         pair: (task: TaskPackage, asked: PairRequest, kill: AbortSignal) =>
-          judgePair({ ...reader, kill }, { log: written, task, contract, prompt, sandbox, ...asked }),
+          judgePair(
+            { ...reader, kill },
+            { log: written, task, contract, prompt, sandbox: sandbox(task), ...asked },
+          ),
       };
     },
     reader: (model: Model<Api>, effort: ThinkingLevel): AuditorConfig => ({

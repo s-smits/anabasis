@@ -1,4 +1,5 @@
-import { Type } from "typebox";
+import { type Static, Type } from "typebox";
+import { Check } from "typebox/value";
 import type { AgentTool } from "../agent/session.ts";
 import { openingOf } from "../campaign/opening.ts";
 import { type AnswerFile, keepAnswerFiles, textFiles } from "../kernel/answer-files.ts";
@@ -6,13 +7,7 @@ import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel
 import { deliverableAnomalies } from "../kernel/extract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
 import { append, CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
-import {
-  lastReports,
-  pendingDecision,
-  poolOf,
-  releasedFamiliesOf,
-  startedComparisons,
-} from "../kernel/reports.ts";
+import { pendingDecision, poolOf, releasedFamiliesOf, requireBetweenDraws } from "../kernel/reports.ts";
 import { packageGate as checkPackage, type TaskPackage, taskSets, taskVersion } from "../kernel/task.ts";
 import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
 import { formatFailureDetails, formatScores, objectiveOf, scoresOf } from "../kernel/verify.ts";
@@ -27,7 +22,7 @@ import { errorMessage } from "../meta/runtime-values.ts";
 import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import { text, tool } from "../tools/answer.ts";
-import { TEXT_FILES } from "./draft.ts";
+import { CHECKER_EXTENSION, type CheckerExtension, TEXT_FILES } from "./draft.ts";
 import { type CheckRow, firstMessage, type SolveBudget, systemPrompt, wakeMessage } from "./prompt.ts";
 import { measured, reviewsOf, taskHistory } from "./record.ts";
 import { type ExaminerRuntime, fromHome } from "./shell.ts";
@@ -44,6 +39,7 @@ interface Terms {
   readonly checks: readonly CheckRow[];
   readonly tasks: readonly Task[];
   readonly wanted: number;
+  readonly admitChecker?: (source: string | CheckerExtension, signal: AbortSignal) => Promise<string>;
   readonly pack: (task: Task) => TaskPackage;
   readonly budget: SolveBudget | null;
   readonly verify: Verifier | null;
@@ -66,7 +62,10 @@ interface Desk {
   readonly within: <T>(work: () => Promise<T>) => Promise<T>;
   proposed: number;
   readonly seen: Map<string, "now" | "earlier">;
-  readonly pending: Map<string, { readonly id: string; readonly witness?: Witness }>;
+  readonly pending: Map<
+    string,
+    { readonly id: string; readonly checker?: string; readonly witness?: Witness }
+  >;
   readonly tried: Map<string, TriedTask>;
   readonly planted: Set<string>;
   held: string[];
@@ -94,13 +93,11 @@ const INLINE_WITNESS = {
   ),
   files: TEXT_FILES,
 };
-const GIVEN = Type.Union(
-  [Type.Object({ ...SPELLED, ...INLINE_WITNESS }), Type.Object({ reference: NAMED })],
-  {
-    description:
-      "An instance in the shape of the existing tasks (optionally with inline witness answer/files), or its checked reference.",
-  },
-);
+const INSTANCE = Type.Object({ ...SPELLED, ...INLINE_WITNESS });
+const GIVEN = Type.Union([INSTANCE, Type.Object({ reference: NAMED })], {
+  description:
+    "An instance in the shape of the existing tasks (optionally with inline witness answer/files), or its checked reference.",
+});
 const PLANTED =
   "it carries, whole, an answer that passed try_answer. Remove complete answer files or values from public input and hidden fields. Supply them separately as the witness.";
 const PLANTED_TEXT_MIN_BYTES = 64;
@@ -111,16 +108,10 @@ function carries(value: JsonValue, planted: ReadonlySet<string>): boolean {
   return inner.some((each) => carries(each, planted));
 }
 
-function instanceOf(
-  taskId: string,
-  given: {
-    readonly family: string;
-    readonly public_input: unknown;
-    readonly hidden: unknown;
-  },
-): Task {
+function instanceOf(taskId: string, given: Static<typeof INSTANCE>, checker?: string): Task {
   return {
     taskId,
+    ...keyIfDefined("checker", checker),
     family: given.family,
     // SAFETY: update_taskset arguments are JSON values parsed by the provider runtime.
     publicInput: given.public_input as JsonValue,
@@ -129,10 +120,8 @@ function instanceOf(
   };
 }
 
-function heldAs(request: Terms, events: readonly LogEvent[], candidate: Task): Task | undefined {
-  const content = contentOf(candidate);
-  return [...writtenTasks(events), ...request.tasks].find((task) => contentOf(task) === content);
-}
+const trialKey = (task: Omit<Task, "taskId">) =>
+  task.checker === undefined ? contentOf(task) : hashJsonValue([contentOf(task), task.checker]);
 
 function measureOf(contract: Contract, verdict: VerifyResult): JsonObject {
   const declared = contract.objective;
@@ -258,11 +247,11 @@ function recordBestWitness(
   witness: Witness,
 ): void {
   const measure = objectiveOf(verdict);
-  const prior = desk.tried.get(content);
-  const best = isBetterMeasure(desk.request.contract.objective?.direction, measure, prior?.best?.measure)
+  const previous = desk.tried.get(content)?.best;
+  const best = isBetterMeasure(desk.request.contract.objective?.direction, measure, previous?.measure)
     ? { ...witness, measure }
-    : prior?.best;
-  desk.tried.set(content, { instance: prior?.instance ?? instance, ...keyIfDefined("best", best) });
+    : previous;
+  desk.tried.set(content, { instance, ...keyIfDefined("best", best) });
   for (const digest of witnessFingerprints(desk.request.contract, witness)) desk.planted.add(digest);
 }
 
@@ -276,7 +265,7 @@ async function evaluateDraft(
   const content = contentOf(instance);
   const task = request.pack(instance);
   const version = taskVersion(task);
-  const witness = entry.witness ?? desk.tried.get(content)?.best;
+  const witness = entry.witness ?? desk.tried.get(trialKey(instance))?.best;
   const reason = refusalOf(request.contract, task, desk.planted, context.releasedFamilies);
   if (reason !== null) return { kind: "refused", content, instance, version, reason };
   if (request.verify === null || witness === undefined) {
@@ -333,7 +322,13 @@ function commitEvaluatedBatch(desk: Desk, evaluated: readonly EvaluatedDraft[]):
       version,
       instance: { taskId, family, publicInput, hidden },
     } = entry;
-    append(log, "task.proposed", { version, taskId, session, task: { taskId, family, publicInput, hidden } });
+    append(log, "task.proposed", {
+      version,
+      taskId,
+      session,
+      ...keyIfDefined("checker", entry.instance.checker),
+      task: { taskId, family, publicInput, hidden },
+    });
     if (entry.kind === "refused") {
       append(log, TASK_ADMISSION, { version, gate: 1, outcome: "refused", reason: entry.reason });
       append(log, "task.state", { version, state: "refused", session });
@@ -342,7 +337,7 @@ function commitEvaluatedBatch(desk: Desk, evaluated: readonly EvaluatedDraft[]):
     }
     if (entry.verified !== undefined) {
       const { verdict, witness } = entry.verified;
-      recordBestWitness(desk, entry.content, entry.instance, verdict, witness);
+      recordBestWitness(desk, trialKey(entry.instance), entry.instance, verdict, witness);
       append(log, "task.feasible", {
         version,
         session,
@@ -359,16 +354,10 @@ const spent = (desk: Desk): boolean => desk.proposed >= desk.request.limits.puts
 
 function takeProposed(
   desk: Desk,
-  given:
-    | { readonly reference: string }
-    | {
-        readonly family: string;
-        readonly public_input: unknown;
-        readonly hidden: unknown;
-        readonly answer?: unknown;
-        readonly files?: Parameters<typeof textFiles>[0];
-      },
+  given: Static<typeof GIVEN>,
   stop: AbortSignal,
+  releasedInputs: ReadonlySet<string>,
+  checker?: string,
 ): string | { readonly instance: Task; readonly witness?: Witness } {
   let base: Omit<Task, "taskId">;
   let witness: Witness | undefined;
@@ -377,6 +366,7 @@ function takeProposed(
     if (checked === undefined) {
       return `Unknown instance reference ${given.reference}. Known references: ${desk.tried.size === 0 ? "none" : [...desk.tried.keys()].join(", ")}.`;
     }
+    if (checker !== undefined && checked.checker !== checker) return "The reference uses another checker.";
     base = checked;
   } else {
     if (given.answer !== undefined || given.files !== undefined) {
@@ -384,18 +374,20 @@ function takeProposed(
       if (!prepared.ok) return prepared.reason;
       witness = prepared.witness;
     }
-    base = instanceOf("", given);
+    base = instanceOf("", given, checker);
   }
+  if (releasedInputs.size > 0 && releasedInputs.has(hashJsonValue(base.publicInput)))
+    return "These inputs were released for practice.";
   const content = contentOf(base);
   const before = desk.seen.get(content);
   if (before === "now") return "An instance proposed before was not taken again.";
   if (before === "earlier") return "An instance an earlier session wrote was not taken again.";
   const pending = desk.pending.get(content);
-  const resolvedWitness = witness ?? pending?.witness;
+  const resolvedWitness = witness ?? (pending?.checker === base.checker ? pending?.witness : undefined);
   if (
-    desk.request.requireWitness === true &&
+    (desk.request.requireWitness === true || base.checker !== undefined) &&
     resolvedWitness === undefined &&
-    desk.tried.get(content)?.best === undefined
+    desk.tried.get(trialKey(base))?.best === undefined
   ) {
     return "Run a passing try_answer on this task before calling update_taskset. You can also include an inline witness (answer/files) on the entry.";
   }
@@ -404,27 +396,26 @@ function takeProposed(
   }
   if (stop.aborted) return "An instance was not taken: the session has ended.";
   desk.seen.set(content, "now");
-  const taskId =
-    pending?.id ??
-    (() => {
-      desk.proposed += 1;
-      return `${desk.request.id}-${String(desk.proposed).padStart(3, "0")}`;
-    })();
-  desk.pending.set(content, { id: taskId, ...keyIfDefined("witness", resolvedWitness) });
+  if (!pending) desk.proposed += 1;
+  const taskId = pending?.id ?? `${desk.request.id}-${String(desk.proposed).padStart(3, "0")}`;
+  desk.pending.set(content, {
+    id: taskId,
+    ...keyIfDefined("checker", base.checker),
+    ...keyIfDefined("witness", resolvedWitness),
+  });
   return { instance: { ...base, taskId }, ...keyIfDefined("witness", resolvedWitness) };
 }
 
 function chooseTasks(events: readonly LogEvent[], remove: readonly string[], practice: readonly string[]) {
-  const reported = new Set(lastReports(events).map((row) => row.session));
-  if (startedComparisons(events).some((id) => !reported.has(id)))
-    throw new Error("Wait for the registered comparison to finish.");
+  requireBetweenDraws(events);
   const { held, states } = taskSets(events);
   const eligible = new Set(held);
   const proposals = proposalsOf(events);
   const rows = proposals.filter((t) => eligible.has(t.version));
+  const byId = Map.groupBy(rows, (t) => t.taskId);
   const select = (ids: readonly string[]) =>
     ids.map((id) => {
-      const found = rows.filter((t) => t.taskId === id);
+      const found = byId.get(id) ?? [];
       if (found.length !== 1 || !found[0]) {
         const matches = proposals.filter((t) => t.taskId === id);
         const state = matches.length === 1 && matches[0] ? states.get(matches[0].version) : null;
@@ -445,31 +436,57 @@ function chooseTasks(events: readonly LogEvent[], remove: readonly string[], pra
   const released = rows.filter((t) => selected.includes(t) || (t.family !== null && families.has(t.family)));
   if (removed.some((t) => released.includes(t)))
     throw new Error("A task cannot be discarded and released with its family together.");
-  return { removed, released, families };
+  return { removed, released, families, proposals };
 }
 
 function updateTaskset(desk: Desk): AgentTool {
+  const extensions = desk.request.admitChecker !== undefined;
+  const selector = Type.Union([Type.String({ minLength: 1 }), CHECKER_EXTENSION]);
+  const hint = extensions
+    ? " Optional checker selects an admitted digest for the batch or supplies an evaluator in the original language with audit-only examples and controls. The frozen rules and tools apply. New code needs acceptance and audit."
+    : "";
   const ids = Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1, uniqueItems: true }));
   return tool(
     fromHome(desk.home, {
       name: "update_taskset",
-      description:
-        "Edit the exam in one call. add accepts new tasks with inline witnesses or try_answer references. remove takes task IDs to discard privately. practice takes task IDs and publishes their whole families, public inputs only. Omitted tasks stay. Accepted additions stand. If any addition fails, existing tasks stay private and unchanged. Read metrics.json for IDs and reference outcomes. Admission runs no Solver.",
+      description: `Edit the exam in one call. add accepts new tasks with inline witnesses or try_answer references. remove takes task IDs to discard privately. practice takes task IDs and publishes their whole families, public inputs only. Omitted tasks stay. Accepted additions stand. If any addition fails, existing tasks stay private and unchanged. Read metrics.json for IDs and reference outcomes. Admission runs no Solver.${hint}`,
       parameters: Type.Object(
-        { add: Type.Optional(Type.Array(GIVEN, { minItems: 1 })), remove: ids, practice: ids },
+        {
+          add: Type.Optional(Type.Array(GIVEN, { minItems: 1 })),
+          remove: ids,
+          practice: ids,
+          ...(extensions ? { checker: Type.Optional(selector) } : {}),
+        },
         { minProperties: 1, additionalProperties: false },
       ),
-      execute: async ({ add = [], remove = [], practice = [] }, _api, context) => {
+      execute: async ({ add = [], remove = [], practice = [], checker }, _api, context) => {
         const signal =
           context.abortSignal === undefined ? desk.stop : AbortSignal.any([desk.stop, context.abortSignal]);
         signal.throwIfAborted();
-        const { log, id: session } = desk.request;
+        const { log, id: session, admitChecker } = desk.request;
         const events = read(log, OPENING_KINDS);
-        const { removed, released, families } = chooseTasks(events, remove, practice);
+        const { removed, released, families, proposals } = chooseTasks(events, remove, practice);
         if (add.length > 0 && spent(desk) && desk.pending.size === 0)
           throw new Error("This session can propose no further task. Call finish.");
-        const instances = add.map((given) => takeProposed(desk, given, signal));
-        const releasedFamilies = new Set([...releasedFamiliesOf(events), ...families]);
+        let selected: string | undefined;
+        if (checker !== undefined) {
+          if (!admitChecker || add.length === 0 || !Check(selector, checker))
+            throw new Error("Supply a checker only with new tasks on an enabled exam.");
+          selected = await desk.within(() => admitChecker(checker, signal));
+        }
+        const releasedFamilies = releasedFamiliesOf(
+          events,
+          new Map(proposals.map((t) => [t.version, t.family])),
+        );
+        for (const family of families) releasedFamilies.add(family);
+        const releasedInputs = new Set(
+          extensions && releasedFamilies.size > 0
+            ? [...desk.request.tasks, ...proposals.flatMap(({ task }) => (task ? [task] : []))]
+                .filter((t) => releasedFamilies.has(t.family))
+                .map((t) => hashJsonValue(t.publicInput))
+            : [],
+        );
+        const instances = add.map((given) => takeProposed(desk, given, signal, releasedInputs, selected));
         const evaluated = await desk.within(() =>
           pooled(
             instances,
@@ -481,8 +498,10 @@ function updateTaskset(desk: Desk): AgentTool {
           ),
         );
         signal.throwIfAborted();
+        if (extensions) requireBetweenDraws(read(log, OPENING_KINDS));
         const before = desk.held.length;
         const lines = commitEvaluatedBatch(desk, evaluated);
+        if (selected !== undefined) lines.unshift(`Checker: ${selected}`);
         const complete = desk.held.length === before + add.length;
         if (!complete && removed.length + released.length > 0)
           lines.push("Existing tasks unchanged because some additions failed.");
@@ -558,8 +577,7 @@ function tryDiagnostics(files: readonly AnswerFile[] | undefined): string {
   return anomalies.length === 0 ? "" : `\nDeliverable anomalies: ${anomalies.join("; ")}.`;
 }
 
-function tryTool(desk: Desk, verify: Verifier): AgentTool {
-  const { log, contract } = desk.request;
+function tryTool(desk: Desk): AgentTool {
   return tool(
     fromHome(desk.home, {
       name: "try_answer",
@@ -567,6 +585,9 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
         "Run the checks on a candidate instance with your answer, returning check verdicts and an instance reference for update_taskset (you may call try_answer multiple times in one turn). A try enters no task in the exam; passing answers are kept for the Referee.",
       parameters: Type.Object({
         ...SPELLED,
+        ...(desk.request.admitChecker === undefined
+          ? {}
+          : { checker: Type.Optional(Type.String({ minLength: 1 })) }),
         answer: Type.Optional(
           Type.Unknown({
             description: "Answer JSON (required only when the domain declares answer_format).",
@@ -575,11 +596,16 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
         files: TEXT_FILES,
       }),
       execute: async (args, _api, context) => {
-        const candidate = instanceOf("try", args);
+        const { verify, contract, log, admitChecker, tasks } = desk.request;
+        if (!verify) throw new Error("No verifier for this exam.");
+        if (args.checker !== undefined && (!admitChecker || !isString(args.checker)))
+          throw new Error("Select an admitted checker.");
+        const candidate = instanceOf("try", args, args.checker);
         const prepared = normalizeWitness(contract, args.answer, args.files);
         const events = read(log, CALL_KINDS);
-        const content = contentOf(candidate);
-        const instance = heldAs(desk.request, events, candidate) ?? candidate;
+        const content = trialKey(candidate);
+        const matches = (task: Task) => trialKey(task) === content;
+        const instance = writtenTasks(events).find(matches) ?? tasks.find(matches) ?? candidate;
         const admission = () => {
           const refused = refusalOf(
             contract,
@@ -599,12 +625,11 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
         const verdict = await desk.within(() =>
           verify(instance, witness.answer, verifySignal, witness.files),
         );
-        const prior = desk.tried.get(content);
-        desk.tried.set(content, { instance, ...keyIfDefined("best", prior?.best) });
+        let coverageNote = "";
         if (verdict.kind === "pass") {
           recordPassedTry({ desk, events, instance, content, verdict, witness });
-        }
-        const coverageNote = verdict.kind === "pass" ? tryDiagnostics(witness.files) : "";
+          coverageNote = tryDiagnostics(witness.files);
+        } else desk.tried.set(content, { ...desk.tried.get(content), instance });
         const { objective } = measureOf(contract, verdict);
         const itemScores = formatScores(scoresOf(verdict) ?? {}, (id, value) => `${id}=${measured(value)}`);
         const measure =
@@ -628,8 +653,7 @@ function admittedDrafts(events: readonly LogEvent[]): Task[] {
 
 function syncExamHome(
   home: string | undefined,
-  asked: Terms,
-  events: readonly LogEvent[],
+  tasks: readonly Task[],
   state: {
     readonly history: ReturnType<typeof taskHistory>;
     readonly reviews: ReturnType<typeof reviewsOf>;
@@ -642,25 +666,17 @@ function syncExamHome(
   replaceFile(join(home, "reviews.json"), `${capturedJsonStringify(state.reviews, null, 2)}\n`);
   replaceFile(join(home, "opening.md"), `${state.opening}\n`);
   const tasksDir = join(home, "tasks");
-  let stat: ReturnType<typeof lstatSync> | null;
-  try {
-    stat = lstatSync(tasksDir);
-  } catch {
-    stat = null;
-  }
-  if (stat !== null && !stat.isDirectory()) rmSync(tasksDir, { force: true });
+  const stat = lstatSync(tasksDir, { throwIfNoEntry: false });
+  if (stat && !stat.isDirectory()) rmSync(tasksDir, { force: true });
   mkdirSync(tasksDir, { recursive: true });
-  const allTasks = new Map(
-    [...asked.tasks, ...writtenTasks(events)].map((task) => [task.taskId, task] as const),
-  );
   const current = new Set<string>();
-  for (const { taskId, family, publicInput, hidden } of allTasks.values()) {
+  for (const { taskId, family, publicInput, hidden, checker } of tasks) {
     if (!isSafePathSegment(taskId)) continue;
     const name = `${taskId}.json`;
     current.add(name);
     replaceFile(
       join(tasksDir, name),
-      `${capturedJsonStringify({ taskId, family, publicInput, hidden }, null, 2)}\n`,
+      `${capturedJsonStringify({ taskId, family, publicInput, hidden, checker }, null, 2)}\n`,
     );
   }
   for (const name of state.hostTasks) {
@@ -675,7 +691,6 @@ export function writing(
   runtime: Pick<ExaminerRuntime, "pinned"> | undefined,
   { stop = new AbortController().signal, within = (work) => work(), home }: Lent = {},
 ) {
-  const { verify } = request;
   const before = read(request.log, OPENING_KINDS);
   const hostTasks = new Set<string>();
   const openedOn = (asked: Terms, events: readonly LogEvent[], wakeAfter?: number) => {
@@ -687,7 +702,7 @@ export function writing(
       brief: openingOf(events)?.prompt ?? null,
       budget: asked.budget,
     });
-    syncExamHome(home, asked, events, { history, reviews, opening, hostTasks });
+    syncExamHome(home, tasks, { history, reviews, opening, hostTasks });
     return { opening, health: history.health, wake: history.wake ?? history, refused: history.refused };
   };
   let askSince: number | undefined;
@@ -753,7 +768,7 @@ export function writing(
         engines: (runtime?.pinned ?? []).map(({ name, sha256 }) => ({ name, sha256 })),
       };
     },
-    tools: [updateTaskset(desk), ...(verify === null ? [] : [tryTool(desk, verify)])],
+    tools: [updateTaskset(desk), ...(request.verify === null ? [] : [tryTool(desk)])],
     enters: "Nothing in your home enters the exam: a task enters it through update_taskset alone",
     nudge: "Propose further tasks",
     finish:

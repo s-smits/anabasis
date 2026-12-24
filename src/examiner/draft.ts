@@ -172,6 +172,28 @@ const OBJECTIVE_FIELDS = {
   ),
   tools: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { description: TOOLS_DESCRIPTION })),
 };
+const CHECKER_FIELDS = {
+  evaluator: EVALUATOR_SCHEMA,
+  accept_controls: Type.Array(Type.Object(CONTROL)),
+  baseline_controls: Type.Optional(
+    Type.Array(Type.Object(CONTROL), {
+      description:
+        "For quantitative objectives, supply a valid answer with a plausible mistake that changes a consequential decision and worsens the overall result.",
+    }),
+  ),
+  reject_controls: Type.Array(
+    Type.Object({ ...CONTROL, check: Type.String({ description: "Check id that must refuse it." }) }),
+  ),
+};
+export const CHECKER_EXTENSION = Type.Object(
+  {
+    ...CHECKER_FIELDS,
+    tasks: Type.Array(Type.Object(TASK_FIELDS), { minItems: 2 }),
+  },
+  { additionalProperties: false },
+);
+export type CheckerExtension = Static<typeof CHECKER_EXTENSION>;
+
 const DRAFT_COMMON = {
   domain: Type.String({ minLength: 1, description: "Domain name." }),
   scope: Type.String({
@@ -206,17 +228,7 @@ const DRAFT_COMMON = {
     }),
   ),
   checks: Type.Array(CHECK_ITEM_SCHEMA, { minItems: 1 }),
-  evaluator: EVALUATOR_SCHEMA,
-  accept_controls: Type.Array(Type.Object(CONTROL)),
-  baseline_controls: Type.Optional(
-    Type.Array(Type.Object(CONTROL), {
-      description:
-        "For quantitative objectives, supply a valid answer with a plausible mistake that changes a consequential decision and worsens the overall result.",
-    }),
-  ),
-  reject_controls: Type.Array(
-    Type.Object({ ...CONTROL, check: Type.String({ description: "Check id that must refuse it." }) }),
-  ),
+  ...CHECKER_FIELDS,
 };
 const OBJECTIVE_DESCRIPTION = "Objective spec (or empty when validity-only).";
 const draftParameters = (lane: RubricLane) =>
@@ -454,7 +466,7 @@ export const checkRuleIds = (check: {
   readonly rules?: readonly string[] | undefined;
 }): string[] => [...new Set([check.rule, ...(check.rules ?? [])])];
 
-export function draftFaults(draft: Draft, lane: RubricLane = "judged"): string[] {
+export function draftFaults(draft: Draft, lane: RubricLane = "judged", minimum = EXAMPLES): string[] {
   if (draft.answerFormat !== undefined && asRecord(draft.answerFormat)?.type !== "object") {
     return [
       "the answer format is not a JSON Schema of type object: a solver's answer is one JSON object, which the schema describes",
@@ -488,9 +500,9 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged"): string[]
     ...(draft.objectiveTools ?? []).flatMap((toolId) =>
       isSafePathSegment(toolId) ? [] : [`objective names invalid verifier tool ${toolId}`],
     ),
-    ...(draft.tasks.length < EXAMPLES
+    ...(draft.tasks.length < minimum
       ? [
-          `the draft holds ${plural(draft.tasks.length, "example task")}, and at least ${String(EXAMPLES)} are needed`,
+          `the draft holds ${plural(draft.tasks.length, "example task")}, and at least ${String(minimum)} are needed`,
         ]
       : []),
     ...(hidden === 0 || hidden === draft.tasks.length
@@ -517,6 +529,31 @@ function duplicatePublicInputs(tasks: readonly Draft["tasks"][number][]): string
   });
 }
 
+export function checkerFields(args: CheckerExtension) {
+  const controlOf = ({ task, answer, files }: DraftArgs["accept_controls"][number]): DraftControl => ({
+    task,
+    answer:
+      answer === undefined
+        ? { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) }
+        : // SAFETY: a tool's arguments are JSON the provider parsed.
+          (answer as JsonValue),
+    ...keyIfDefined("files", files),
+  });
+  return {
+    evaluator: isString(args.evaluator) ? args.evaluator : "",
+    tasks: args.tasks.map(({ family, public_input, hidden }) => ({
+      family,
+      // SAFETY: draft_exam task public_input is a JSON value resolved by fromHome above.
+      publicInput: public_input as JsonValue,
+      // SAFETY: draft_exam task hidden field is a JSON value resolved by fromHome above.
+      hidden: decodedJsonText((hidden ?? null) as JsonValue),
+    })),
+    accept: args.accept_controls.map(controlOf),
+    ...keyIfDefined("baseline", args.baseline_controls?.map(controlOf)),
+    reject: args.reject_controls.map((row) => ({ ...controlOf(row), check: row.check })),
+  };
+}
+
 function draftedFrom(args: DraftArgs): Draft {
   const { quantity, direction, items, tools, scalarTieBreak } = args.objective;
   const rubric: readonly RubricItem[] | undefined =
@@ -537,15 +574,6 @@ function draftedFrom(args: DraftArgs): Draft {
           ...keyIfDefined("items", rubric),
         }
       : undefined;
-  const controlOf = ({ task, answer, files }: DraftArgs["accept_controls"][number]): DraftControl => ({
-    task,
-    answer:
-      answer === undefined
-        ? { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) }
-        : // SAFETY: a tool's arguments are JSON the provider parsed.
-          (answer as JsonValue),
-    ...keyIfDefined("files", files),
-  });
   return {
     domain: args.domain,
     scope: args.scope,
@@ -573,22 +601,12 @@ function draftedFrom(args: DraftArgs): Draft {
         ),
       };
     }),
-    evaluator: isString(args.evaluator) ? args.evaluator : "",
+    ...checkerFields(args),
     ...keyIfDefined("objective", objective),
     ...keyIfDefined(
       "objectiveTools",
       tools !== undefined && tools.length > 0 ? [...new Set(tools)] : undefined,
     ),
-    tasks: args.tasks.map(({ family, public_input, hidden }) => ({
-      family,
-      // SAFETY: draft_exam task public_input is a JSON value resolved by fromHome above.
-      publicInput: public_input as JsonValue,
-      // SAFETY: draft_exam task hidden field is a JSON value resolved by fromHome above.
-      hidden: decodedJsonText((hidden ?? null) as JsonValue),
-    })),
-    accept: args.accept_controls.map(controlOf),
-    ...keyIfDefined("baseline", args.baseline_controls?.map(controlOf)),
-    reject: args.reject_controls.map((row) => ({ ...controlOf(row), check: row.check })),
   };
 }
 

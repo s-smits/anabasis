@@ -39,6 +39,7 @@ const UNBILLED: ReadonlySet<EventKind> = new Set([
   "verdict",
   "condition.recorded",
   "exam.drafted",
+  "checker.admitted",
   "exam.revised",
   "task.proposed",
   "task.feasible",

@@ -264,11 +264,11 @@ function packageFault(contract: Contract, task: TaskPackage): string | null {
   return null;
 }
 
-export function taskVersion(task: TaskPackage): string {
+export function taskVersion(task: TaskPackage, captured?: Readonly<Record<string, string>>): string {
   const { checks, ...parts } = task;
   let program: JsonValue;
   try {
-    program = checkProgramVersion(checks);
+    program = captured ?? checkProgramVersion(checks);
   } catch (error) {
     program = { unreadable: errorMessage(error) };
   }

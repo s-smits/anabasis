@@ -83,6 +83,7 @@ export interface EvaluationRequest {
 export const CHECK_PROGRAM_CONTRACT = "check-program/v1";
 
 export type Task = PublicTask<JsonValue> & {
+  readonly checker?: string;
   readonly hidden: JsonValue;
 };
 

@@ -9,7 +9,7 @@ import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { practiceRan, verdictsOf } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
-import { openVerifier, spelled, type Task } from "#src/kernel/verify.ts";
+import { spelled, type Task } from "#src/kernel/verify.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { resolveJsonPath } from "#src/meta/json-evidence.ts";
@@ -19,7 +19,7 @@ import { join, sep } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { plural } from "#src/meta/text.ts";
-import { contractOf, readPack, stagedExamOf } from "#tools/campaign/exam.ts";
+import { contractOf, readPack, stagedExamOf, taskCheckers } from "#tools/campaign/exam.ts";
 import { archiveOf } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { WRI } from "./findings.ts";
@@ -341,23 +341,22 @@ function answersOf(options: GradeOptions, events: ReturnType<typeof read>): Grad
 }
 
 export async function grade(options: GradeOptions): Promise<number> {
-  const staged = stagedExamOf(options.log);
+  const events = read(options.log);
+  const staged = stagedExamOf(options.log, events);
   if (staged === null) {
     throw new Error("the campaign drafted no exam of its own");
   }
   if (options.answers !== undefined && options.set.length > 0) {
     throw new Error("--set changes one answer, not a folder");
   }
-  const events = read(options.log);
-  const tasks = new Map<string, Task>(
-    [...writtenTasks(events), ...readPack(staged.bundle).tasks].map((t) => [t.taskId, t]),
-  );
-  const answerFormat = draftOf(events)?.answerFormat;
-  const verify = openVerifier({
-    checks: staged.checks,
-    tools: join(staged.bundle, ".toolchain"),
+  const { answerFormat } = staged.draft;
+  const { verify, tasks: examples } = taskCheckers({
+    ...staged,
+    log: options.log,
+    events,
     packRoots: [staged.bundle],
   });
+  const tasks = new Map<string, Task>([...writtenTasks(events), ...examples].map((t) => [t.taskId, t]));
   const judged = async (task: Task, answer: JsonValue, files?: readonly AnswerFile[]) => {
     const fault = answerFormatFault(answerFormat, answer);
     return fault === null ? spelled(await verify(task, answer, undefined, files)) : `fail format: ${fault}`;

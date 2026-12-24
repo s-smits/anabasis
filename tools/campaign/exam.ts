@@ -1,26 +1,47 @@
+import { Check } from "typebox/value";
+import type { AuditorConfig } from "#src/audit/auditor.ts";
+import { draftContentDigest, formatDraftFinding, reviewDraft } from "#src/audit/draft-audit.ts";
+import { openingOf } from "#src/campaign/opening.ts";
+import { proposalsOf, writtenTasks } from "#src/kernel/history.ts";
+import { requireBetweenDraws } from "#src/kernel/reports.ts";
+import { sha256 } from "#src/meta/digest.ts";
 import { refuseNamingHome } from "#src/builder/store.ts";
-import { checkRuleIds, type Draft, draftOf, isPythonEvaluator } from "#src/examiner/draft.ts";
-import { type Control, readChecker, type ToolAvailability } from "#src/kernel/acceptance.ts";
-import { type ControlFile, textFiles } from "#src/kernel/answer-files.ts";
 import {
-  type Contract,
-  contractHash,
-  type Objective,
-  objectiveLine,
-  publicObjective,
-} from "#src/kernel/contract.ts";
-import { read, TRACE_KINDS } from "#src/kernel/log.ts";
-import type { TaskPackage } from "#src/kernel/task.ts";
+  CHECKER_EXTENSION,
+  type CheckerExtension,
+  checkerFields,
+  checkRuleIds,
+  type Draft,
+  draftFaults,
+  draftOf,
+  isPythonEvaluator,
+  type RubricLane,
+} from "#src/examiner/draft.ts";
+import {
+  authoredFaults,
+  checkerDigest,
+  type Control,
+  frozenChecker,
+  liveChecker,
+  readChecker,
+  type ToolAvailability,
+} from "#src/kernel/acceptance.ts";
+import { type ControlFile, textFiles } from "#src/kernel/answer-files.ts";
+import { type Contract, contractHash, objectiveLine, publicObjective } from "#src/kernel/contract.ts";
+import { append, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import {
   applicableTruthChecks,
+  type Brief,
   CHECK_PROGRAM_CONTRACT,
   checkProgramVersion,
+  decided,
   HOST_TOOLS_FILE,
   openVerifier,
   readBrief,
   resolveVerifierTool,
   type Task,
-  verifierToolsDigest,
+  type Verifier,
 } from "#src/kernel/verify.ts";
 import {
   BRIEF_FILE,
@@ -42,12 +63,12 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
+import { isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
-import { hashJsonValue } from "#src/meta/stable-json.ts";
+import { hashJsonValue, requireJsonValue } from "#src/meta/stable-json.ts";
 import { toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
 import { type PublicResource, publicResource } from "#src/tools/answer.ts";
 
@@ -56,13 +77,12 @@ interface Staged {
   readonly checks: string;
 }
 
-interface PackBrief {
+interface PackBrief extends Brief {
   readonly domain: string;
   readonly scope?: string;
   readonly conventions?: string;
   readonly ruleDecisions: readonly (JsonObject & { id: string; statement: string; visibility: string })[];
-  readonly truthChecks: readonly { assertion: string; execution: { publicInputPaths: string[] } }[];
-  readonly objective?: Objective;
+  readonly truthChecks: (Brief["truthChecks"][number] & { readonly assertion: string })[];
 }
 
 interface PackControls {
@@ -141,8 +161,8 @@ export const contractOf = (brief: PackBrief, answerFormat: JsonValue | undefined
   ...keyIfDefined("objective", brief.objective),
 });
 
-export function packageOf(checks: string, task: Task): TaskPackage {
-  const cited = applicableTruthChecks(readBrief(checks), task).flatMap((check) => check.citedDecisionIds);
+export function packageOf(checks: string, task: Task, brief = readBrief(checks)): TaskPackage {
+  const cited = applicableTruthChecks(brief, task).flatMap((check) => check.citedDecisionIds);
   return { ...task, ruleIds: [...new Set(cited)], checks };
 }
 
@@ -184,14 +204,14 @@ const examStaged = (dir: string, draft: Draft): Staged => {
   return { bundle: join(root, "bundle"), checks: join(root, "checks") };
 };
 
-export function stagedExamOf(log: string): Staged | null {
-  const draft = draftOf(read(log, TRACE_KINDS));
+export function stagedExamOf(log: string, events = read(log, TRACE_KINDS)) {
+  const draft = draftOf(events);
   if (draft === null) return null;
   const staged = examStaged(dirname(log), draft);
   if (!existsSync(staged.checks)) {
     throw new Error(`the campaign's drafted exam is not staged at ${staged.checks}`);
   }
-  return staged;
+  return { ...staged, draft };
 }
 
 function stageTools(bundle: string, draft: Draft, sourceHome?: string): void {
@@ -312,56 +332,196 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
   return { bundle, checks };
 }
 
+interface Exam extends Staged {
+  readonly log: string;
+  readonly draft: Draft;
+  readonly events: readonly LogEvent[];
+  readonly packRoots?: readonly string[];
+  readonly otherTrees?: readonly string[];
+}
+
+function openExam(
+  staged: Staged,
+  draft: Draft,
+  environment: Pick<Exam, "bundle" | "otherTrees" | "packRoots"> = staged,
+) {
+  const { bundle, checks } = staged;
+  const { otherTrees, packRoots } = environment;
+  const tools = join(environment.bundle, TOOL_TREE_DIR);
+  const verify = openVerifier({ checks, tools, otherTrees, packRoots });
+  const pack = readPack(bundle, checks);
+  const contract = contractOf(pack.brief, draft.answerFormat);
+  const program = checkProgramVersion(checks);
+  if (verify.identity?.checks !== hashJsonValue(program))
+    throw new Error("check program changed while opening verifier");
+  const checker = { contract: contractHash(contract), ...verify.identity };
+  return { ...pack, bundle, checks, tools, verify, checker, contract, program };
+}
+
+type OpenExam = ReturnType<typeof openExam>;
+
+async function controlsOf(seen: OpenExam, width: number, extension = false) {
+  const { bundle, checks, tools, verify, checker, contract, tasks, brief } = seen;
+  const controls = packControls(bundle);
+  const reading = await readChecker({
+    verify: extension ? (task, answer, _signal, files) => decided(verify, task, answer, files) : verify,
+    brief,
+    contract,
+    tasks,
+    controls,
+    found: toolOnPath(dirname(tools)),
+    width,
+  });
+  const after = liveChecker(contract, { checks, tools });
+  if (after.checks !== checker.checks || after.tools !== checker.tools)
+    throw new Error("exam instrument (contract, checks, or verifier tools) changed during checker read");
+  return { checks, contract, tasks, controls, verify, reading };
+}
+
 export async function draftReading(dir: string, draft: Draft, width: number, sourceHome?: string) {
   try {
-    const { bundle, checks } = stageExam(dir, draft, sourceHome);
-    const tools = join(bundle, ".toolchain");
-    const verify = openVerifier({ checks, tools });
-    const captured = verify.identity;
-    if (captured === undefined) throw new Error("verifier missing captured instrument identity");
-    const pack = readPack(bundle, checks);
-    const contract = contractOf(pack.brief, draft.answerFormat);
-    const controls = packControls(bundle);
-    const checker = {
-      contract: contractHash(contract),
-      checks: captured.checks,
-      tools: captured.tools,
-    };
-    const brief = readBrief(checks);
-    if (hashJsonValue(checkProgramVersion(checks)) !== checker.checks) {
-      throw new Error("check program changed while opening verifier");
-    }
-    const reading = await readChecker({
-      verify,
-      brief,
-      contract,
-      tasks: pack.tasks,
-      controls,
-      found: toolOnPath(bundle),
-      width,
-    });
-    const afterChecks = hashJsonValue(checkProgramVersion(checks));
-    const afterTools = verifierToolsDigest({ checks, tools });
-    const drift =
-      afterChecks !== checker.checks || afterTools !== checker.tools
-        ? ["exam instrument (contract, checks, or verifier tools) changed during checker read"]
-        : [];
-    const faults: readonly string[] = [...reading.faults, ...drift];
-    return {
-      faults,
-      read: {
-        bundle,
-        checker,
-        reading,
-        checks,
-        checkIds: brief.truthChecks.map(({ id }) => id),
-        contract,
-        tasks: pack.tasks,
-        controls,
-        verify,
-      },
-    };
+    const exam = openExam(stageExam(dir, draft, sourceHome), draft);
+    const result = await controlsOf(exam, width);
+    return { faults: result.reading.faults, read: { ...result, bundle: exam.bundle, checker: exam.checker } };
   } catch (error) {
     return { faults: [`the check program could not be put to its controls: ${errorMessage(error)}`] };
   }
+}
+
+function authority(events: readonly LogEvent[]) {
+  requireBetweenDraws(events);
+  const opening = openingOf(events);
+  const frozen = frozenChecker(events);
+  if (!opening || opening.attended || !frozen)
+    throw new Error("Checker extensions require an authorised unattended frozen exam.");
+  const { admitted, faults, despite } = events.findLast((e) => e.kind === "contract.frozen")?.data ?? {};
+  if (faults !== undefined || despite !== undefined || !Array.isArray(admitted))
+    throw new Error("Missing clean checker approval");
+  return { opening, frozen, admitted: new Set(admitted.filter(isString)) };
+}
+
+function extensionOf(exam: Exam, source: CheckerExtension, lane?: RubricLane) {
+  const { baseline: _baseline, ...shared } = exam.draft;
+  const draft = { ...shared, ...checkerFields(source) };
+  if (lane) {
+    const faults = draftFaults(draft, lane, 2);
+    if (faults.length > 0) throw new Error(faults.join("\n"));
+  }
+  const seen = openExam(stageExam(dirname(exam.log), draft), draft, exam);
+  if (seen.program[isPythonEvaluator(draft) ? EVALUATOR_PY_FILE : EVALUATOR_FILE] !== sha256(draft.evaluator))
+    throw new Error("Unapproved or changed checker");
+  return seen;
+}
+
+function requireApproval(base: OpenExam, seen: OpenExam, session: string, prior: readonly LogEvent[]) {
+  const { admitted, frozen } = authority(prior);
+  const audit = prior.findLast((e) => e.kind === "referee.draft" && e.data.session === session)?.data;
+  const instrument = checkerDigest(seen.checker);
+  if (
+    frozen.contract !== seen.checker.contract ||
+    frozen.tools !== seen.checker.tools ||
+    frozen.checks !== base.checker.checks ||
+    audit?.verdict !== "sound" ||
+    isString(audit.error) ||
+    !Array.isArray(audit.probeRows) ||
+    audit.probeRows.length === 0 ||
+    base.brief.truthChecks.some((c) => !admitted.has(c.id)) ||
+    audit.instrumentDigest !== instrument ||
+    audit.draftDigest !== draftContentDigest(instrument, seen.tasks, packControls(seen.bundle))
+  )
+    throw new Error("Unapproved or changed checker");
+}
+
+export function taskCheckers(exam: Exam) {
+  const { log, events } = exam;
+  const base = openExam(exam, exam.draft, exam);
+  const known = new Map<string | undefined, OpenExam>([[undefined, base]]);
+  function resolve(digest: string | undefined) {
+    const selected = known.get(digest);
+    if (!selected || hashJsonValue(checkProgramVersion(selected.checks)) !== selected.checker.checks)
+      throw new Error("Unknown or changed task checker");
+    return selected;
+  }
+  for (const [index, event] of events.entries()) {
+    const { kind, data } = event;
+    if (kind === "checker.admitted") {
+      const { source, digest, session } = data;
+      if (!Check(CHECKER_EXTENSION, source) || session !== `checker-${hashJsonValue(source)}`)
+        throw new Error("Invalid checker admission");
+      const seen = extensionOf(exam, source);
+      if (digest !== seen.checker.checks || known.has(digest)) throw new Error("Invalid or changed checker");
+      requireApproval(base, seen, session, events.slice(0, index));
+      known.set(digest, seen);
+    }
+    if (kind === "task.proposed" && (known.size > 1 || data.checker !== undefined)) {
+      const row = proposalsOf([event])[0];
+      const task = row?.task;
+      const seen = known.get(task?.checker);
+      if (!seen) throw new Error("Unknown task checker");
+      if (!task || row.version !== taskVersion(packageOf(seen.checks, task, seen.brief), seen.program))
+        throw new Error("Task version does not match its checker");
+    }
+  }
+  const route: Verifier = (task, ...args) =>
+    (task.checker === undefined ? base : resolve(task.checker)).verify(task, ...args);
+  const pack = (task: Task) => {
+    const seen = resolve(task.checker);
+    return packageOf(seen.checks, task, seen.brief);
+  };
+  async function admit(
+    reader: AuditorConfig,
+    repoRoot: string,
+    source: string | CheckerExtension,
+    signal: AbortSignal,
+  ) {
+    const { opening, admitted } = authority(read(log, TRACE_KINDS));
+    if (isString(source)) return resolve(source).checker.checks;
+    const seen = extensionOf(exam, source, opening.judged ? "judged" : "code-only");
+    const digest = seen.checker.checks;
+    if (known.has(digest)) return resolve(digest).checker.checks;
+    if (digest === base.checker.checks) throw new Error("Use the opening checker without an extension.");
+    const { reading, ...target } = await controlsOf(seen, 2, true);
+    const errors = [...reading.faults, ...authoredFaults(reading.checks, admitted)];
+    if (errors.length > 0) throw new Error(errors.join("\n"));
+    const session = `checker-${hashJsonValue(source)}`;
+    const review = await reviewDraft(
+      { ...reader, kill: signal },
+      {
+        ...target,
+        log,
+        session,
+        prompt: opening.prompt ?? "",
+        notes: reading.notes,
+        canJudge: opening.judged,
+        sandbox: {
+          repoRoot,
+          otherTrees: exam.otherTrees ?? [],
+          engines: { checks: seen.checks, tools: seen.tools },
+        },
+      },
+    );
+    if (review.verdict !== "sound")
+      throw new Error([review.summary, ...review.findings.map((x) => formatDraftFinding(x))].join("\n"));
+    signal.throwIfAborted();
+    requireApproval(base, seen, session, read(log, TRACE_KINDS));
+    if (!known.has(digest)) {
+      append(log, "checker.admitted", { session, digest, source: requireJsonValue(source) });
+      known.set(digest, seen);
+    }
+    return digest;
+  }
+  const { brief, contract, checker, tasks } = base;
+  const verify = Object.assign(route, base.verify);
+  function packages() {
+    const snapshot = new Map<string | undefined, OpenExam>();
+    return new Map(
+      [...tasks, ...writtenTasks(read(log, TRACE_KINDS))].map((task) => {
+        const seen = snapshot.get(task.checker) ?? resolve(task.checker);
+        snapshot.set(task.checker, seen);
+        const entry = packageOf(seen.checks, task, seen.brief);
+        return [taskVersion(entry, seen.program), entry];
+      }),
+    );
+  }
+  return { brief, contract, checker, tasks, verify, pack, packages, admit };
 }

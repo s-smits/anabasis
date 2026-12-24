@@ -1,3 +1,4 @@
+import type { AuditorConfig } from "#src/audit/auditor.ts";
 import { practiceAdvice } from "#src/audit/practice.ts";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
@@ -5,7 +6,6 @@ import { examine, type Session } from "#src/examiner/session.ts";
 import { read } from "#src/kernel/log.ts";
 import { EXAMINE_BATCH } from "#src/kernel/size.ts";
 import { taskSets, taskStates } from "#src/kernel/task.ts";
-import { readBrief } from "#src/kernel/verify.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
@@ -53,6 +53,7 @@ export async function runExamine(input: {
   readonly fork?: Parameters<typeof seatFork>[3] | undefined;
   readonly session?: Session<"write"> | undefined;
   readonly requireWitness?: boolean | undefined;
+  readonly checkerReviewer?: AuditorConfig;
   readonly kill?: AbortSignal | undefined;
 }): Promise<void> {
   const {
@@ -65,6 +66,7 @@ export async function runExamine(input: {
     minutes = Number(EXAMINE_OPTIONS.minutes.default),
     turns = Number(EXAMINE_OPTIONS.turns.default),
     session = examine,
+    checkerReviewer,
     requireWitness = input.session === undefined,
     kill,
   } = input;
@@ -81,6 +83,7 @@ export async function runExamine(input: {
       mode: "write",
       practiceAdvice: () => practiceAdvice(read(campaign.log), "examiner"),
       verify: campaign.verify,
+      ...keyIfDefined("admitChecker", checkerReviewer && campaign.admit.bind(null, checkerReviewer, REPO)),
       requireWitness,
       budget: {
         modelTurns: setting.named.limits.modelTurns ?? null,
@@ -88,9 +91,9 @@ export async function runExamine(input: {
         solves: setting.solves,
       },
       contract: campaign.contract,
-      checks: readBrief(campaign.checks).truthChecks.map((check, index) => ({
+      checks: campaign.brief.truthChecks.map((check) => ({
         id: check.id,
-        assertion: campaign.brief.truthChecks[index]?.assertion ?? "",
+        assertion: check.assertion ?? "",
         families: check.execution.families,
       })),
       tasks: [...campaign.packages()].flatMap(([version, task]) =>

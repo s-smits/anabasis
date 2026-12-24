@@ -167,18 +167,20 @@ it("reviews only new practice within budget and keeps private reasoning out of h
   const delivered: string[] = [];
   const trace = tool({
     name: "read_trace",
-    description: "Unused",
+    description: "Read a practice trace.",
     parameters: Type.Object({}),
-    execute: async () => text("unused"),
+    execute: async () => text("Trace excerpt"),
   });
   const prompts: string[] = [];
   const reviewer = scriptedModel([
     {
       wait: async (ctx) => {
         prompts.push(JSON.stringify(ctx.messages.at(-1)));
-        return ["send_message", { to: "builder", message: "Check units." }];
+        return ["read_trace", {}];
       },
     },
+    ...Array.from({ length: 11 }, () => ["read_trace", {}] as const),
+    ["send_message", { to: "builder", message: "Check units." }],
     {
       wait: async (ctx) => {
         prompts.push(JSON.stringify(ctx.messages.at(-1)));
@@ -205,7 +207,7 @@ it("reviews only new practice within budget and keeps private reasoning out of h
         reported: report.index,
       },
       signal: aborted ? AbortSignal.abort() : new AbortController().signal,
-      reviewer: { ...reviewer, effort: "medium" },
+      reviewer: { ...reviewer, effort: "medium", wallSeconds: 75 },
       steer: async (message) => {
         delivered.push(message);
       },
@@ -229,7 +231,14 @@ it("reviews only new practice within budget and keeps private reasoning out of h
     append(log, "task.feasible", { version: "p0", objective: { measure: 0.87543, direction: "lower" } });
     append(log, "referee.practice", { cut: true, crash: null, turns: 0 });
     await review();
-    expect(findings().at(-1)?.data).toMatchObject({ solves: 4, to: "builder", turns: 1, crash: null });
+    expect(findings().at(-1)?.data).toMatchObject({
+      solves: 4,
+      to: "builder",
+      turns: 13,
+      cut: false,
+      crash: null,
+    });
+    expect(prompts[0]).toContain("75 seconds");
     expect(prompts[0]).toContain(`other revision h2 · passing reference ${peer} · pass`);
     expect(prompts[0]).not.toContain("compared candidate");
     expect(prompts[0]).toContain("12 to 25% worse");

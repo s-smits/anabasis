@@ -3,6 +3,7 @@ import { passAgreement, settledPassLabels } from "#src/audit/agreement.ts";
 import { draftDeliverableInfo } from "#src/examiner/draft.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { DELIVERABLES, manifestOf } from "#src/kernel/answer-files.ts";
+import { proposalsOf } from "#src/kernel/history.ts";
 import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import {
   checkerVerdict,
@@ -242,7 +243,9 @@ export function checkRows(events: readonly LogEvent[], disk: OnDisk): string[] {
   const indexedReadings = eventsOf(events, "checker.read").flatMap(({ index, event: { data } }) =>
     isString(data.checks) ? [{ index, checks: data.checks }] : [],
   );
-  const programOf = (s: Solve) => indexedReadings.findLast(({ index }) => index < s.index)?.checks ?? null;
+  const bound = new Map(proposalsOf(events).map(({ version, task }) => [version, task?.checker]));
+  const programOf = (s: Solve) =>
+    bound.get(s.version) ?? indexedReadings.findLast(({ index }) => index < s.index)?.checks ?? null;
   const [asked, side, labels] = [askedOf(log), sideOf(log), labelsIn(events)];
   const under = (s: Solve) => program !== null && programOf(s) === program;
   const rowsRead = new Map(

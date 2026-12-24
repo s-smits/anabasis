@@ -202,7 +202,10 @@ describe("a campaign's reading", () => {
         repeat: null,
         tally: { wins: 4, losses: 0, ties: 0 },
         valid: { old: [4, 0, 0], fresh: [0, 0, 4] },
-        means: { old: { billed: 1.5, turns: 14 }, fresh: { billed: 1.5, turns: 14 } },
+        means: {
+          old: { billed: 1.5, turns: 14, seconds: 222.4 },
+          fresh: { billed: 1.5, turns: 14, seconds: 222.4 },
+        },
         rulings: { "solver-fail": 1, "check-defect": 0, unclear: 0 },
         billed: 3.5,
         begun: 2,
@@ -448,10 +451,16 @@ describe("the Builder's filter over that reading", () => {
       /bbbbbbbb.*aaaaaaaa.*4 tasks.*5 turns.*2 won.*0 lost.*2 tied.*inconclusive/u,
     );
     expect(told.join("\n")).not.toMatch(/s[1-4]\b|0\.0625|valid|earned/u);
-    expect(told[0]).toContain("Mean solve: $1.50 / 14.0 turns vs reference $1.50 / 14.0 turns.");
+    expect(told[0]).toContain(
+      "Mean solve: $1.50 / 14.0 turns / 222.4s vs reference $1.50 / 14.0 turns / 222.4s.",
+    );
   });
 
-  it("reports per-side mean solve cost and turns from finished pass/fail solves, excluding non-results", () => {
+  it.each([
+    [0, 81, "40.5s"],
+    [81, 0, "40.5s"],
+    [0, null, "time unavailable"],
+  ] as const)("averages pass/fail durations %s and %s", (pass, fail, expected) => {
     const c = campaign();
     const setting = settingId(conditionOf("any", "any"));
     c.record("comparison.started", {
@@ -464,21 +473,12 @@ describe("the Builder's filter over that reading", () => {
       level: 0.1,
       tasks: ["s1", "s2"],
     });
-    const addSolve = ({
-      solve,
-      task,
-      harness,
-      outcome,
-      billed,
-      turns,
-    }: {
-      solve: string;
-      task: string;
-      harness: string;
-      outcome: "pass" | "fail" | "non-result";
-      billed: number;
-      turns: number;
-    }) => {
+    for (const { solve, task, harness, outcome, ...usage } of [
+      { solve: "m-1", task: "s1", harness: HA, outcome: "pass", billed: 1, turns: 8, seconds: pass },
+      { solve: "m-2", task: "s2", harness: HA, outcome: "fail", billed: 1.4, turns: 12, seconds: fail },
+      { solve: "m-3", task: "s1", harness: HB, outcome: "pass", billed: 2.4, turns: 18, seconds: 37 },
+      { solve: "m-4", task: "s2", harness: HB, outcome: "non-result", billed: 99, turns: 50, seconds: 999 },
+    ]) {
       c.record("solve.started", {
         solve,
         condition: recordCondition(c.log, conditionOf(task, harness)),
@@ -488,15 +488,9 @@ describe("the Builder's filter over that reading", () => {
         solve,
         harness,
         ending: outcome === "pass" ? { outcome } : { outcome, kind: "rejected" },
-        billed,
-        turns,
-        seconds: 60,
+        ...usage,
       });
-    };
-    addSolve({ solve: "m-1", task: "s1", harness: HA, outcome: "pass", billed: 1, turns: 8 });
-    addSolve({ solve: "m-2", task: "s2", harness: HA, outcome: "fail", billed: 1.4, turns: 12 });
-    addSolve({ solve: "m-3", task: "s1", harness: HB, outcome: "pass", billed: 2.4, turns: 18 });
-    addSolve({ solve: "m-4", task: "s2", harness: HB, outcome: "non-result", billed: 99, turns: 50 });
+    }
     c.record("comparison.reported", {
       session: "g-1",
       old: HA,
@@ -510,7 +504,9 @@ describe("the Builder's filter over that reading", () => {
       aside: [],
     });
     const [told] = formatComparisonHistory(campaignOf(c.events()).steps);
-    expect(told).toContain("Mean solve: $2.40 / 18.0 turns vs reference $1.20 / 10.0 turns.");
+    expect(told).toContain(
+      `Mean solve: $2.40 / 18.0 turns / 37.0s vs reference $1.20 / 10.0 turns / ${expected}.`,
+    );
   });
 
   it("tells a report that also scored the bill by the tally its step was read on", () => {

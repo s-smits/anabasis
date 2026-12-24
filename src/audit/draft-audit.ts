@@ -164,7 +164,7 @@ const PARAMETERS = Type.Object({
       task: Type.String({ minLength: 1 }),
       rule: optStr("For vacuous-pass: broken rule id (e.g. R1)."),
       check: optStr("For check-defect: refusing or throwing check id."),
-      item: optStr("For objective-defect or judged coverage-defect: item id."),
+      item: optStr("For objective-defect or coverage-defect: item id."),
       probe: Type.Optional(
         Type.Integer({
           minimum: 1,
@@ -206,10 +206,9 @@ function findingRefusal(
   if (f.kind === "coverage-defect") {
     if (!tasks.has(f.task)) return `unknown example task ${f.task}`;
     const shown = row?.task === f.task && conclusive(row) && row.changed.kind === "pass";
-    if (f.probe !== undefined && !(shown && losesCredit(row, contract.objective)))
-      return `probe ${String(f.probe)} does not show a passing changed answer that scores lower on ${f.task}`;
-    const judged = (contract.objective?.items ?? []).some((i) => i.kind === "judge" && i.id === f.item);
-    return f.item !== undefined && !judged ? "coverage-defect item must name a judged rubric item" : null;
+    return f.probe !== undefined && !(shown && losesCredit(row, contract.objective))
+      ? `probe ${String(f.probe)} does not show a passing changed answer that scores lower on ${f.task}`
+      : null;
   }
   const p = String(f.probe);
   if (row === undefined || !(conclusive(row) || throwsIn(row) !== null))

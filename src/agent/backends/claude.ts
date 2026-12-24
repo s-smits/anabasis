@@ -39,7 +39,7 @@ import { sha256 } from "../../meta/digest.ts";
 import { mkdirSync } from "../../meta/filesystem.ts";
 import { asRecord, isString, type JsonObject, keyIfDefined, keysIf } from "../../meta/json-shape.ts";
 import { dirname, join } from "../../meta/path.ts";
-import { errorMessage, runtimeProcess, warn } from "../../meta/process.ts";
+import { errorMessage, runtimeProcess } from "../../meta/process.ts";
 import { raceTimed } from "../../meta/subprocess.ts";
 import { waitableProviderReason } from "../../kernel/solve.ts";
 import { type BackendSpend, claudeSpend } from "../../kernel/meter.ts";
@@ -511,17 +511,12 @@ async function saveTurn({ session, last, turn, signal }: TurnReader): Promise<vo
   const host = turn.content.flatMap((block) => (block.type === "toolCall" ? [block.id] : []));
   const stop = stopOf(session, signal);
   const deadline = performance.now() + 10_000;
-  try {
-    for (;;) {
-      const fault = session.persist(last, host);
-      if (fault === null) return;
-      if (stop.aborted) throw new Error(INTERRUPTED);
-      if (performance.now() > deadline) throw new Error(`Claude did not persist the last turn (${fault})`);
-      await Bun.sleep(LOOK_AGAIN_MS);
-    }
-  } catch (error) {
-    if (host.length > 0) throw error;
-    warn(`Claude transcript save skipped: ${errorMessage(error)}`);
+  for (;;) {
+    const fault = session.persist(last, host);
+    if (fault === null) return;
+    if (stop.aborted) throw new Error(INTERRUPTED);
+    if (performance.now() > deadline) throw new Error(`Claude did not persist the last turn (${fault})`);
+    await Bun.sleep(LOOK_AGAIN_MS);
   }
 }
 

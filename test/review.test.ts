@@ -1741,8 +1741,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
     const covSeat = setup([
       badDefect({ kind: "coverage-defect", probe: 1, reason: "has probe" }, "bad1"),
       badDefect({ kind: "coverage-defect", task: "t-999", reason: "unknown task" }, "bad2"),
-      badDefect({ kind: "coverage-defect", item: "acc", reason: "code item" }, "bad3"),
-      badDefect({ kind: "vacuous-pass", rule: "R1", reason: "missing probe" }, "bad4"),
+      badDefect({ kind: "vacuous-pass", rule: "R1", reason: "missing probe" }, "bad3"),
       writeAnswer({ span: 99, members: [{ area: 1 }] }, "t-1"),
       verifyTask("t-1"),
       reviewCall({
@@ -1790,7 +1789,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
     expect(direct.sent[0]).toContain("Judge criterion (figure): Check that the chart supports the decision.");
     expect(direct.sent[0]).not.toContain("The Judge decides unless");
     expect([covRes.verdict, covRes.findings.length]).toEqual(["defects", 2]);
-    expect(refusedIn(covSeat.log, "referee.draft.refused")).toHaveLength(5);
+    expect(refusedIn(covSeat.log, "referee.draft.refused")).toHaveLength(4);
     expect(covRes.findings.map((f) => formatDraftFinding(f))).toEqual([
       "independent check audit (coverage-defect on t-1 [beam]): annex obligation unchecked",
       "independent check audit (coverage-defect on t-1 [beam], item memo): grades heading count",

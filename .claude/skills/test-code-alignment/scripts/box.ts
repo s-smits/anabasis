@@ -12,7 +12,12 @@ const CONTENTS = [DOCKERFILE, "package.json", "bun.lock", "packages/ui/package.j
 const REPOSITORY = "ana-mutate-box";
 const INSIDE = "/etc/ana-mutate-box";
 const MEMORY_EVENTS = "/sys/fs/cgroup/memory.events";
-const LIMITS = "--cpus 4 --memory 8g --pids-limit 4096";
+const SIZE: Readonly<Record<BoxEngine, string>> = {
+  docker: "{{.NCPU}} {{.MemTotal}}",
+  podman: "{{.Host.CPUs}} {{.Host.MemTotal}}",
+};
+const LIMITS =
+  'NR == 1 && /^[0-9]+ [0-9]+$/ && $1 > 1 && $2 > 2 ^ 30 { c = $1 - 1; m = $2 / 2; g = 8 * 2 ^ 30; if (c > 4) c = 4; if (m > g) m = g; printf "--cpus %d --memory %.0f", c, m }';
 const ALONE = "bwrap --dev-bind / / --unshare-user --unshare-pid --proc /proc --die-with-parent".split(" ");
 const KILLED_FROM_INSIDE = 137;
 const ENDS_PROCESSES =
@@ -98,8 +103,10 @@ export function boxRun(engine: BoxEngine, image: string, dir: string, command: s
           `if [ "$(podman info --format '{{.Host.Security.Rootless}}')" = true ]; then set -- "$@" --userns=keep-id; fi`,
         ]
       : []),
+    `limits="$(${engine} info --format '${SIZE[engine]}' | awk '${LIMITS}')"`,
+    'if [ -z "$limits" ]; then echo "the engine names no size with room for a box" >&2; exit 1; fi',
     boxEnd(engine, dir),
     'awake=""; if [ "$(uname -s)" = Darwin ]; then awake="caffeinate -i"; fi',
-    `exec $awake ${engine} run --rm --init -i --pull=never --name ${nameOf(dir)} ${LIMITS} --network none --cap-drop ALL --user "$(id -u):$(id -g)" -e HOME=/box --security-opt no-new-privileges --security-opt seccomp=unconfined --security-opt apparmor=unconfined ${OPEN[engine]} "$@" -w "$d" ${quoted(image)} ${command}`,
+    `exec $awake ${engine} run --rm --init -i --pull=never --name ${nameOf(dir)} $limits --pids-limit 4096 --network none --cap-drop ALL --user "$(id -u):$(id -g)" -e HOME=/box --security-opt no-new-privileges --security-opt seccomp=unconfined --security-opt apparmor=unconfined ${OPEN[engine]} "$@" -w "$d" ${quoted(image)} ${command}`,
   ].join("\n");
 }

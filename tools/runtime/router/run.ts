@@ -26,6 +26,7 @@ import {
   NO_VERDICT,
   ownName,
   quoted,
+  REMOTE_HOSTS,
   RUNNER_SLOTS,
   shellPath,
   snapshotTree,
@@ -137,9 +138,12 @@ function setting(name: string, fallback: number): number {
   return Number(text);
 }
 
+const ANY_HOST = new Set(["", "auto", "all"]);
+
 function listed(choice: string): { hosts: readonly Host[]; benches: readonly Bench[] } {
   try {
-    return { hosts: hostsOf(), benches: benchesOf() };
+    const remote = ANY_HOST.has(choice) ? [] : hostsOf(runtimeProcess.env[REMOTE_HOSTS] ?? "", REMOTE_HOSTS);
+    return { hosts: [...hostsOf(), ...remote], benches: benchesOf() };
   } catch (error) {
     if (choice === "") {
       say(`${errorMessage(error)}; runs here`);
@@ -212,7 +216,7 @@ async function placesFor(
   const { hosts, benches } = listed(choice);
   if (choice === "" && hosts.length === 0) return here;
   const waitMs = setting("ANA_RUNNER_PICK_WAIT", 5) * 1000;
-  if (choice === "" || choice === "auto" || choice === "all") {
+  if (ANY_HOST.has(choice)) {
     const started = performance.now();
     const benched = new Set(benches.flatMap((b) => (b.host === undefined ? [] : [b.host.name])));
     const { order: read, silent } = await minuteLoads(

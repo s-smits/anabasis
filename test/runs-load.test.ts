@@ -3,8 +3,10 @@ import { rmSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber } from "#src/meta/json-shape.ts";
 import { availableParallelism, systemType } from "#src/meta/os.ts";
+import { join } from "#src/meta/path.ts";
+import { capturedExecPath } from "#src/meta/process.ts";
 import { ownName } from "../tools/runs/host-config.ts";
-import { frameOf, loadwatch, minuteLoads, readingOf } from "../tools/runs/load.ts";
+import { frameOf, loadwatch, minuteLoads, movedBy, readingOf, windowOf } from "../tools/runs/load.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 
 const fixtures: string[] = [];
@@ -184,4 +186,44 @@ test("loadwatch prints one-shot placement, short window, JSON output, and reject
     if (orig === undefined) delete Bun.env.ANA_HOSTS;
     else Bun.env.ANA_HOSTS = orig;
   }
+});
+
+test("the live view scrolls only when it is taller than the terminal", () => {
+  const lines = ["title", ...Array.from({ length: 20 }, (_, at) => `row ${String(at + 1)}`)];
+  expect(windowOf(lines, 21, 5)).toEqual({ top: 0, shown: lines });
+  for (let height = 1; height < 21; height += 1) {
+    for (const wanted of [-5, 0, 3, 99]) {
+      const { top, shown } = windowOf(lines, height, wanted);
+      const room = Math.max(1, height - 2);
+      expect(shown.length).toBe(room + 2);
+      expect(shown.slice(0, -1)).toEqual(["title", ...lines.slice(1 + top, 1 + top + room)]);
+      expect(top).toBe(Math.max(0, Math.min(wanted, 20 - room)));
+    }
+  }
+  const keys = ["\u001B[A", "\u001BOB\u001BOB\u001BOB", " ", "\u001B[5~", "jjk", "x", "\u001B[C"];
+  expect(keys.map((typed) => movedBy(typed, 13))).toEqual([-1, 3, 10, -10, 1, 0, 0]);
+  expect(windowOf(lines, 12, Number(movedBy("\u001B[F", 12))).top).toBe(10);
+  expect([movedBy("q", 13), movedBy("\u0003", 13)]).toEqual(["quit", "quit"]);
+});
+
+test("the live view shows a server outside, and the placement view does not", async () => {
+  const entry = { name: "web", ssh: "web.invalid", tree: "~/x", bun: "bun", box: "podman" };
+  const env = { ...Bun.env, ANA_HOSTS: "[]", ANA_REMOTE_HOSTS: JSON.stringify([entry]) };
+  const script = (...args: readonly string[]) =>
+    `import { loadwatch } from ${JSON.stringify(join(import.meta.dir, "../tools/runs/load.ts"))}; await loadwatch(${JSON.stringify(args)});`;
+  const placing = Bun.spawnSync([capturedExecPath, "-e", script("--json")], { env, stderr: "pipe" });
+  expect(placing.stdout.toString()).toContain(ownName());
+  expect(placing.stdout.toString()).not.toContain("web");
+  const live = Bun.spawn([capturedExecPath, "-e", script("--live", "1")], {
+    env,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  let shown = "";
+  for await (const chunk of live.stdout) {
+    shown += new TextDecoder().decode(chunk);
+    if (shown.includes("ctrl-c quits") && shown.includes("load: the load average")) live.kill("SIGTERM");
+  }
+  expect(shown).toContain("web ");
+  expect(await live.exited).toBe(0);
 });

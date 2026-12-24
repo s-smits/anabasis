@@ -14,8 +14,6 @@ import { isSafePathSegment, join } from "../../meta/path.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 
 export const CLAUDE_PROJECT_DIR = "seat";
-export const TOOL_SERVER = "custom-tools";
-export const TOOL_PREFIX = `mcp__${TOOL_SERVER}__`;
 export const CLAUDE_SESSIONS_DIR = "claude-sessions";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
@@ -32,11 +30,12 @@ export interface ClaudeFork {
 
 interface TranscriptTurn {
   readonly turn: number;
+  readonly message: string | null;
+  readonly saidLine: number;
   readonly endUuid: string;
   readonly endLine: number;
   readonly open: readonly string[];
   readonly calls: readonly string[];
-  readonly tools: readonly string[];
   readonly thinking: string;
   readonly compactedInside: boolean;
 }
@@ -50,11 +49,12 @@ export interface ParsedTranscript {
 }
 
 interface TurnAcc {
+  readonly message: string | null;
+  saidLine: number;
   end: string;
   endLine: number;
   readonly open: Set<string>;
   readonly calls: string[];
-  readonly tools: string[];
   thinking: string;
   compactedInside: boolean;
 }
@@ -73,8 +73,6 @@ function parsedLines(jsonl: string): readonly (readonly [string, JsonObject])[] 
 
 const idsOf = (blocks: readonly JsonObject[], type: string, key: string): readonly string[] =>
   blocks.flatMap((block) => (block.type === type && isString(block[key]) ? [block[key]] : []));
-
-const shortTool = (name: string) => (name.startsWith(TOOL_PREFIX) ? name.slice(TOOL_PREFIX.length) : name);
 
 function thinkingHead(blocks: readonly JsonObject[]): string {
   for (const block of blocks) {
@@ -109,11 +107,12 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
       const id = asString(message.id);
       if (current === null || id === null || id !== messageId) {
         current = {
+          message: id,
+          saidLine: lineIndex,
           end: entry.uuid,
           endLine: lineIndex,
           open: new Set(),
           calls: [],
-          tools: [],
           thinking: "",
           compactedInside: false,
         };
@@ -121,6 +120,7 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
       }
       assistantUuid = entry.uuid;
       messageId = id;
+      current.saidLine = lineIndex;
       current.end = entry.uuid;
       current.endLine = lineIndex;
       if (current.thinking === "") current.thinking = thinkingHead(blocks);
@@ -128,7 +128,6 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
         if (block.type !== "tool_use" || !isString(block.id)) continue;
         current.open.add(block.id);
         current.calls.push(block.id);
-        if (isString(block.name)) current.tools.push(shortTool(block.name));
       }
     } else if (current === null) {
       continue;
@@ -157,11 +156,12 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
     compactions,
     turns: turns.map((turn, index) => ({
       turn: index + 1,
+      message: turn.message,
+      saidLine: turn.saidLine,
       endUuid: turn.end,
       endLine: turn.endLine,
       open: [...turn.open],
       calls: turn.calls,
-      tools: turn.tools,
       thinking: turn.thinking,
       compactedInside: turn.compactedInside,
     })),
@@ -215,10 +215,16 @@ export function stageFork(configDir: string, fork: ClaudeFork) {
 export function stageResume(
   configDir: string,
   persist: ClaudePersist,
+  message: string | undefined,
   results: readonly { readonly tool_use_id: string | undefined }[],
 ): string {
-  const source = join(persist.dir, `${persist.seat}.jsonl`);
-  const { sessionId, turns, lines } = transcriptTurns(readFileSync(source, "utf8"));
+  const saved = transcriptTurns(readFileSync(join(persist.dir, `${persist.seat}.jsonl`), "utf8"));
+  const known = saved.turns.findLast((turn) => message === undefined || turn.message === message);
+  if (known === undefined) throw new Error("Claude's saved conversation lacks the last turn on record");
+  const { sessionId, turns, lines } =
+    known.turn === saved.turns.length
+      ? saved
+      : transcriptTurns(saved.lines.slice(0, known.saidLine + 1).join("\n"));
   const last = turns.at(-1);
   if (sessionId === null || last === undefined) throw new Error("Missing Claude conversation");
   if (!results.every(({ tool_use_id: id }) => isString(id) && last.open.includes(id)))

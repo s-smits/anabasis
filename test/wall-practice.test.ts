@@ -484,43 +484,28 @@ describe("practice after a comparison", () => {
   ];
   const picked = (log: readonly LogEvent[], practice = 6) => freshPractice(log, practice).toSorted();
 
-  it("releases whole every family the reference left credit in or never met, and all of them once it lost nothing", () => {
+  it("releases every task of the comparison, whatever either side scored on it", () => {
+    const every = Object.keys(FAMILIES).toSorted();
     const room = { b1: [0.7, 0.8] };
-    expect(picked(comparedOnce(room))).toEqual(["b1", "b2", "spare"]);
     expect(picked(comparedOnce(room), 0)).toEqual([]);
-    expect(picked(comparedOnce({ ...room, a1: [0.996, 1] }))).toEqual(["b1", "b2", "spare"]);
-    expect(picked(comparedOnce(room, {}, { refused: "c1" }))).toEqual(["b1", "b2", "c1", "spare"]);
-    expect(picked(comparedOnce({}))).toEqual(Object.keys(FAMILIES).toSorted());
-  });
-
-  it("ignores the other harness, also once that one is promoted", () => {
-    const [room, others] = [{ b1: [0.7, 0.8] }, { a1: [0, 0], a2: [0.1, 0.2] }];
-    expect(picked(comparedOnce(room, others))).toEqual(picked(comparedOnce(room)));
-    const promoted = event("harness.promoted", { harness: OTHER, session: "g-1" });
-    expect(picked([...comparedOnce(room, others), promoted])).toEqual(["b1", "b2", "spare"]);
-  });
-
-  it("never lets credit above the author's answer hide a loss, and counts one of exactly the tie's width", () => {
-    const none = { b1: [0, 0], b2: [0, 0] };
-    for (const [measure, log] of [
-      [0.5, comparedOnce({ b1: [0.9, 0.1] })],
-      [0.01, comparedOnce(none, none)],
-    ] as const) {
-      const authored = ["b1", "b2"].map((version) =>
-        event("task.feasible", { version, objective: { measure, direction: "higher" } }),
-      );
-      expect(picked([...log.slice(0, -1), ...authored, ...log.slice(-1)])).toEqual(["b1", "b2", "spare"]);
-    }
+    for (const log of [
+      comparedOnce({}),
+      comparedOnce(room),
+      comparedOnce(room, { a1: [0, 0], a2: [0.1, 0.2] }),
+      comparedOnce(room, {}, { refused: "c1" }),
+      [...comparedOnce(room), event("harness.promoted", { harness: OTHER, session: "g-1" })],
+    ])
+      expect(picked(log)).toEqual(every);
   });
 
   it("releases every task written while no candidate waits", () => {
     const log = comparedOnce({ b1: [0.7, 0.8] });
     const opening = log.slice(0, 1 + 2 * Object.keys(FAMILIES).length);
     expect(picked(opening)).toEqual(Object.keys(FAMILIES).toSorted());
-    expect(picked([...log, ...heldOut("asked")])).toEqual(["asked", "b1", "b2", "spare"]);
+    expect(picked([...log, ...heldOut("asked")])).toEqual(["asked", ...Object.keys(FAMILIES)].toSorted());
   });
 
-  it("leaves what an earlier comparison withheld out of practice", () => {
+  it("leaves what an earlier comparison kept back out of practice", () => {
     const first = comparedOnce({ b1: [0.7, 0.8] });
     const release = event("task.state", { versions: ["b1", "b2", "spare"], state: "released" });
     const report = first.at(-1)?.data ?? {};
@@ -535,12 +520,13 @@ describe("practice after a comparison", () => {
       ]),
       event("comparison.reported", { ...report, session: "g-2", versions: ["d1", "d2"] }),
     ];
-    expect(picked([...first, release, ...second])).toEqual(["d1"]);
+    expect(picked([...first, release, ...second])).toEqual(["d1", "d2"]);
   });
 
   it("releases nothing twice, while a candidate waits or after faulty checks", () => {
     const log = comparedOnce({ b1: [0.7, 0.8] });
-    const release = event("task.state", { versions: ["b1", "b2", "spare"], state: "released" });
+    const every = Object.keys(FAMILIES).toSorted();
+    const release = event("task.state", { versions: every, state: "released" });
     const frozen = event("build.checkpoint", { session: "b-1", harness: "h3", incumbent: REFERENCE });
     for (const events of [
       [...log, release],
@@ -553,7 +539,7 @@ describe("practice after a comparison", () => {
       practiceDue(log, 6, 0.05)
         ?.picked.map(([version]) => version)
         .toSorted(),
-    ).toEqual(["b1", "b2", "spare"]);
+    ).toEqual(every);
     expect(practiceDue([...log, release], 6, 0.05)).toBeNull();
   });
 });
@@ -780,7 +766,7 @@ describe("what practice tells the Builder", () => {
         ];
         for (const log of [current, [...current, promoted]]) {
           const spent = freshPractice(log, 2).map((v) => idByVersion.get(v) ?? v);
-          expect(spent).toEqual(["t0", "t1", "t2", "t3"]);
+          expect(spent.toSorted()).toEqual([...idByVersion.values()].toSorted());
           selections.add(JSON.stringify([picked, spent]));
         }
       }

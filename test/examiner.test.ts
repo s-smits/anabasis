@@ -549,6 +549,14 @@ describe("a session that writes tasks", () => {
     const mode = writing(s.request, undefined, { home });
     expect(readFileSync(join(home, "tasks", "e-1.json"), "utf8")).toContain('"seed": 5');
     expect(mode.opening).toContain("- e-1 (fixture); no valid answer on record");
+    const shown = (tasks: typeof s.request.tasks) => {
+      mode.ask({ ...s.request, tasks });
+      return readdirSync(join(home, "tasks")).toSorted();
+    };
+    writeFileSync(join(home, "tasks", "own.json"), "{}");
+    expect([shown([]), shown(s.request.tasks)]).toEqual([["own.json"], ["e-1.json", "own.json"]]);
+    rmSync(join(home, "tasks", "e-1.json"));
+    expect(shown([])).toEqual(["own.json"]);
     await examine(s.request);
     const opening = s.sent[0] ?? "";
     for (const said of [

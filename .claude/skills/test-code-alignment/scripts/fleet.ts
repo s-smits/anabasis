@@ -25,7 +25,7 @@ import {
   takeSlot,
   taskOn,
 } from "#tools/runtime/router/slot.ts";
-import { barredFrom, boxable, inBox } from "./box.ts";
+import { barredFrom, boxable, hostKind, type HostKind, hostKindOf } from "./box.ts";
 import type { Entered, TestNames } from "./entered.ts";
 import type { Result, Yields } from "./shared.ts";
 import { TYPES } from "./types.ts";
@@ -63,7 +63,7 @@ interface RemoteWorker {
   readonly name: string;
   readonly host: Host;
   readonly workers: number;
-  readonly boxed: boolean;
+  readonly is: HostKind;
 }
 
 interface LocalWorker {
@@ -74,7 +74,8 @@ interface LocalWorker {
 
 type Worker = LocalWorker | RemoteWorker;
 
-const isBoxed = (worker: Worker): boolean => (worker.kind === "local" ? inBox() : worker.boxed);
+const kindOf = (worker: Worker): HostKind => (worker.kind === "local" ? hostKind() : worker.is);
+const isBoxed = (worker: Worker): boolean => kindOf(worker) === "box";
 
 const ANSWER_MS = 25_000;
 const HERE = "here";
@@ -117,19 +118,20 @@ async function joinFleet(host: Host, benches: readonly Bench[]): Promise<RemoteW
       "ssh",
       ...sshOptions(host.ssh),
       host.ssh,
-      "if [ `uname` = Linux ] && command -v bwrap >/dev/null; then echo boxed; else echo bare; fi; getconf _NPROCESSORS_ONLN",
+      "if [ `uname` != Linux ]; then echo mac; elif command -v bwrap >/dev/null; then echo box; else echo bare; fi; getconf _NPROCESSORS_ONLN",
     ],
     { timeout: ANSWER_MS },
   );
   const [said, cores] = stdout.trim().split("\n");
-  if (exitCode !== 0 || (said !== "boxed" && said !== "bare")) return `no answer: ${firstLine(stderr)}`;
+  const is = hostKindOf(said);
+  if (exitCode !== 0 || is === undefined) return `no answer: ${firstLine(stderr)}`;
   return {
     kind: "remote",
     passedOn: new Set(),
     name: host.name,
     host,
     workers: mutantsAtOnce(Number(cores)),
-    boxed: said === "boxed",
+    is,
   };
 }
 
@@ -511,7 +513,7 @@ export async function runFleetMutants<J extends FleetJob>(
   const ineligible = new Set(
     workers.flatMap((w) =>
       tasks.flatMap(({ job: { file } }) =>
-        barredFrom(isBoxed(w), file, guarded) ? [`${w.name}\0${file}`] : [],
+        barredFrom(kindOf(w), file, guarded) === null ? [] : [`${w.name}\0${file}`],
       ),
     ),
   );

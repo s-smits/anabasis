@@ -134,6 +134,15 @@ describe("a campaign's reading", () => {
   it("holds each step's handover once, in the order the steps started", () => {
     const c = campaign();
     c.record("exam.started", { session: "x-1" });
+    for (const [version, outcome] of [
+      ["n1", "passed"],
+      ["n2", "refused"],
+      ["n3", "refused"],
+    ] as const) {
+      c.record("task.proposed", { version, session: "x-1" });
+      c.record("task.gate", { version, gate: 1, outcome });
+    }
+    expect(steps(c, "examiner")).toMatchObject([{ proposed: 3, held: 1, refused: 2 }]);
     c.record("exam.finished", {
       session: "x-1",
       ended: "finished",
@@ -189,7 +198,7 @@ describe("a campaign's reading", () => {
         unfinished: null,
         changed: true,
         practiceSolves: 2,
-        until: 21,
+        until: 27,
         fails: 1,
         billed: 7,
       },

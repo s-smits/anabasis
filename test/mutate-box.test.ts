@@ -12,6 +12,7 @@ import { capturedExecPath, capturedSpawn, processAnswers } from "../src/meta/pro
 import { join } from "../src/meta/path.ts";
 import { afterAll, expect, it } from "bun:test";
 import {
+  barredFrom,
   boxOnly,
   boxVerdict,
   inBox,
@@ -59,6 +60,15 @@ it("keeps to a box what ends processes, deletes folders or hands either a path o
   ]) {
     expect([file, guarded(file)]).toEqual([file, false]);
   }
+  const runs = (host: Parameters<typeof barredFrom>[0]) =>
+    ["plain.ts", "ender.ts", "darwin-x.ts"].map(
+      (file) => barredFrom(host, file, new Set(["ender.ts"])) === null,
+    );
+  expect([runs("box"), runs("mac"), runs("bare")]).toEqual([
+    [true, true, false],
+    [true, false, true],
+    [true, false, false],
+  ]);
 });
 
 it.skipIf(inBox())("runs plain mutants without a box, and leaves guarded ones unrun", () => {

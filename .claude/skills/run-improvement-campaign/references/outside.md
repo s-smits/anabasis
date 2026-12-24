@@ -4,7 +4,7 @@ Does a harness built from a domain prompt alone beat the plain solver, and match
 
 ## When to run it
 
-A `jobstat` campaign that rests with at least 2 retained promotions (`minPromo`) earns one read per harness against the plain solver of the same sitting. It is paid and needs the operator's word:
+A `jobstat` campaign that rests with a retained promotion (`minPromo`) earns one read per harness against the plain solver of the same sitting. It is paid and needs the operator's word:
 
 ```sh
 bun run runs bench <campaign> [--harness <digest>] [--login N] [--max-usd 250] [--wait] --yes

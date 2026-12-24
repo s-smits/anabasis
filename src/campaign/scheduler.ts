@@ -267,8 +267,7 @@ function decision(state: CampaignState): Move | null {
   const asked = requestedTasks(state);
   if (asked !== null) return asked;
   const missing = shortBy(state);
-  const powered = poweredFloor(state.plan.wanted.level, state.plan.wanted.target);
-  if (missing > 0 && !(state.supply.held >= powered && idleSessions(state) > 0)) {
+  if (missing > 0 && state.supply.held < poweredFloor(state.plan.wanted.level, state.plan.wanted.target)) {
     return examine(state, `write ${plural(missing, "new task")} for the frozen candidate and incumbent`);
   }
   return {

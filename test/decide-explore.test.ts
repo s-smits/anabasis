@@ -764,7 +764,7 @@ describe("the decision table, searched", () => {
     expect(poolOf(reverted).frontier).toContain("e1");
   });
 
-  it("advances a stalled partial freshIncumbent draw once >= floor tasks exist and keeps incumbentOnly promotions free of automatic starter reversion", () => {
+  it("compares a frozen pair once >= floor tasks exist and keeps incumbentOnly promotions free of automatic starter reversion", () => {
     const freshPlan = { ...PLAN, wanted: { ...PLAN.wanted, target: 20 } };
     const admitTask = (v: string): LogEvent[] => [
       event("task.proposed", { version: v, taskId: v, family: `fam-${v}` }),
@@ -784,16 +784,11 @@ describe("the decision table, searched", () => {
       [ready, [...released, ...admitTask("p-1")], released].map((events) => nextAction(events, opening).move),
     ).toEqual(["prepare", "prepare", "build"]);
     expect(nextAction(ready, { ...opening, practice: 0 }).move).toBe("build");
-    const partialFrozen: LogEvent[] = [
+    const frozen: LogEvent[] = [
       ...base,
       event(CHECKPOINT_EVENT, { session: "b-1", harness: "h1", incumbent: STARTER }),
       ...p1Tasks.flatMap(admitTask),
       event("exam.finished", { session: "x-2", ended: "finished", held: p1Tasks }),
-    ];
-    expect(nextAction(partialFrozen, freshPlan)).toMatchObject({ move: "examine", code: "decision" });
-    const frozen = [
-      ...partialFrozen,
-      event("exam.finished", { session: "x-3", ended: "finished", held: [] }),
     ];
     expect(nextAction(frozen, freshPlan)).toMatchObject({
       move: "compare",

@@ -448,8 +448,10 @@ const BESIDE: Readonly<Record<Recipient, string>> = {
 Attack from every side. Run the candidate’s tools and hooks as the Solver meets them, on inputs you have changed: another layout, a missing column, other units, two sources that disagree, a request of a kind it never practised. \`export ANA_TOOLCHAIN=$PWD/harnesses/candidate/.toolchain; PATH=$ANA_TOOLCHAIN/bin:$PATH; [ -f $ANA_TOOLCHAIN/env.sh ] && . $ANA_TOOLCHAIN/env.sh; <name> '<json>'\`, and \`$ANA_TOOLCHAIN/hooks/<name> '{"changed":["<file>"]}'\`. Rank the deliveries of one task blind and say why, then open its sides.json. What did the harness make worse: a finding the plain work had and this lost, a claim firmer than its files allow, a habit in every delivery that nobody asked for? Turn the Builder’s tests on work you know to be good and work you know to be poor. Does the right one win? Hunt for the tool nobody ran, the hook that speaks about nothing and the one that stays silent on a real fault.
 Send what would lose the next comparison, the worst first, each with what you ran and what you saw. Keep advice general, with no task IDs or answers.`,
   examiner:
-    "You now have the Examiner beside you, and your messages reach it alone. You see the work of the Solver without a harness. checks/ holds the scorer, which stays as it is. plain-answers/ holds what each try delivered per task, its score and marks in scores.json and the private values in hidden.json, with the `points` each answer is marked on. A point that is taste, or that plain work already meets, separates nobody. The list of solves withholds the result of a compared try, so take it from there. The aim is tasks that reward sound work in any fair form and leave a capable generalist something real to lose. A key that the public files contradict, or sound work marked down for its spelling (`4.0` for `4`), is a fault of the exam and no room to win. If the tasks are too easy, say so plainly and describe three commissions that would not be, each with the point that ordinary work would miss.",
+    "You now have the Examiner beside you, and your messages reach it alone. You see the work of the Solver without a harness. checks/ holds the scorer, which stays as it is. plain-answers/ holds what each try delivered per task, its score in scores.json and the private values in hidden.json. The list of solves withholds the result of a compared try, so take it from there. The aim is tasks that reward sound work in any fair form and leave a capable generalist something real to lose. A key that the public files contradict, or sound work marked down for its spelling (`4.0` for `4`), is a fault of the exam and no room to win. If the tasks are too easy, say so plainly and describe three commissions that would not be, each with the point that ordinary work would miss.",
 };
+const POINTS =
+  "hidden.json also holds the `points` a compared answer is marked on, and scores.json its marks. The share of the points it meets is half of its score, or all of it where nothing is computed. Practice is scored by code alone, so its tries have no marks. A point that is taste, or that plain work already meets, separates nobody.";
 const isAuditOf = (reader: string, to: Recipient) =>
   reader.startsWith("practice-") && reader.endsWith(`-${to}`);
 
@@ -706,7 +708,7 @@ async function criticise(input: PracticeReview, to: Recipient): Promise<void> {
           models: reviewer.models,
           model: reviewer.model,
           effort: reviewer.effort,
-          system: `${SYSTEM}\n${BESIDE[to]}\nThe operator’s brief:\n${openingOf(events)?.prompt ?? ""}`,
+          system: `${SYSTEM}\n${BESIDE[to]}\n${to === "examiner" && hasJudge(input.contract.objective) ? `${POINTS}\n` : ""}The operator’s brief:\n${openingOf(events)?.prompt ?? ""}`,
           opening,
           persistence: { dir: store, offset, elapsed: clock.seconds },
           cwd: ws.cwd,

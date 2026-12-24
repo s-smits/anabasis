@@ -450,15 +450,14 @@ describe("scheduler decision boundaries", () => {
       CHECKED,
       FROZEN,
       ev("build.checkpoint", { session: "b-1", harness: "h-1", incumbent: STARTER }),
-      ...manyHeld("t", powered),
+      ...manyHeld("t", powered - 1),
     ];
     const large = { ...PLAN, practice: null, wanted: { ...PLAN.wanted, target: 40 } };
     expect(nextAction(undecided, large)).toMatchObject({ move: "examine", code: "decision" });
-    const compares = { move: "compare", fresh: "h-1" };
-    expect(nextAction([...undecided, examFin("x-1")], large)).toMatchObject(compares);
-    const oneShort = [...undecided, ...manyHeld("u", 39 - powered)];
-    expect(nextAction(oneShort, large)).toMatchObject({ move: "examine", code: "decision" });
-    expect(nextAction([...oneShort, ...held("last")], large)).toMatchObject(compares);
+    expect(nextAction([...undecided, ...held("last")], large)).toMatchObject({
+      move: "compare",
+      fresh: "h-1",
+    });
   });
 
   it("asks only for what the frozen pair still lacks, and for nothing before or after its decision", () => {

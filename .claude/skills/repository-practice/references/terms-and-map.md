@@ -32,7 +32,7 @@ src/audit/      Auditor (`auditor.ts`, `draft-audit.ts`, `judge.ts`, `agreement.
 src/tools/      command (`runSandboxed`), coding (pi tools), answer (submit)
 src/harness/    starter harness, open, shim
 src/builder/    Builder session, tools, checkpoint `store.ts`
-src/examiner/   draft, `difficulty.ts`, `record.ts` (`taskHistory`), shell (sandboxed Examiner home)
+src/examiner/   draft, `prompt.ts`, `record.ts` (`taskHistory`), shell (sandboxed Examiner home)
 src/campaign/   `scheduler.ts` (`nextAction`), `state.ts`, `summary.ts`, `signal.ts`, `climb.ts`, names
 tools/eval/     accept, examine, draft
 tools/campaign/ campaign commands, solve queue (host)

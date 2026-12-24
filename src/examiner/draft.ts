@@ -34,8 +34,7 @@ import { compareCodeUnits, hashJsonValue, sameJsonValue } from "../meta/digest.t
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
-import { DIFFICULTY_SCALE } from "./difficulty.ts";
-import { budgetLine, FAIR, ORACLE_GROUNDING, type SolveBudget, TASK } from "./prompt.ts";
+import { budgetLine, FAIR, ORACLE_GROUNDING, type SolveBudget, TASK, TASK_DEPTH } from "./prompt.ts";
 import { fromHome } from "./shell.ts";
 
 interface DraftControl {
@@ -238,15 +237,18 @@ const draftParameters = (lane: RubricLane) => {
 type DraftArgs = Static<ReturnType<typeof draftParameters>>;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
-const LANE_CHOICE = `Use computation alone when it settles quality. Otherwise name the evidence and consequence in one \`judge\` item.
-- If a numerical lead should decide, use weighted \`code\` items or a scalar \`objective\` (\`scalarTieBreak: true\`). The Judge breaks ties.
-- If misleading interpretation or a figure could outweigh that lead, use one \`judge\` item without a scoring function.`;
+const LANE_CHOICE = `When computation settles quality, use it alone. Numerical ties then stand. Otherwise name the evidence and its consequence in one unweighted \`judge\` item.
+- If a numerical lead should decide but tied results can differ materially, include that item alongside weighted \`code\` items or a scalar \`objective\`. Set \`scalarTieBreak: true\` only for the scalar with a Judge.
+- If a misleading conclusion or figure could outweigh a numerical lead, use one \`judge\` item without a scoring function. Keep verifiable essentials in validity.`;
 const LANE_CODE =
-  'This campaign has no judging reviewer. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
+  'This campaign has no judging reviewer. Score only verifiable consequences of a choice. Leave open judgements unscored and never enforce one preferred explanation. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
 
 const systemPromptOf = (lane: RubricLane): string =>
   [
     "You are the Examiner. Draft the campaign's exam from the operator's prompt: public rules, scope, conventions, checks, objective, example tasks, and controls.",
+    `## What the recipient needs
+- Before choosing examples or checks, ask what the operator expects the Solver to decide. Respect choices fixed by standards or instructions. Where selecting sources, choosing a method or interpreting evidence is part of the job, leave that work to the Solver. Give enough public evidence to justify a choice in the requested work.
+- Imagine two answers with identical correct figures. One calls the conclusion robust even though a plausible alternative reverses it. Would the recipient act differently? If the brief calls for that judgement, make it part of the assignment even when the calculation is prescribed. Rank the verifiable consequences or, where available, use the Judge to assess the reasoning.`,
     `## Workspace & Contract
 - ${TASK}
 - Prefer **plain workspace mode** (omit \`answer_format\`): put each task's brief in \`INSTRUCTION.md\` with inputs under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<path>"}\`). Use contrasting examples of the full job. A required working file cannot be replaced by a summary.
@@ -256,7 +258,7 @@ const systemPromptOf = (lane: RubricLane): string =>
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
 - Validity comes first; pairwise gaps below ${FLOOR} (of the larger magnitude or on [0, 1]) tie. ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
 - Sound unconventional answers should keep credit; polished answers with a consequential mistake must lose. ${ORACLE_GROUNDING} Scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands).`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
+    `## Difficulty Calibration\n${TASK_DEPTH}`,
     `## Check Program
 - Prefer **Python** (\`evaluator_language: "python"\` -> \`evaluator.py\`: \`check(check_id, request, runtime)\` and \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`; \`CHECKS\`/\`SCORES\` dicts take precedence; TypeScript also supported).
 - Use per-task \`hidden\` data for variations. Keep the contract open to new evaluators via \`update_taskset\`. Fix the cause of an audit finding without prescribing one valid implementation.

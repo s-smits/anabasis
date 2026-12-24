@@ -1684,5 +1684,17 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     expect(drawing).toContain("0 of 12 new tasks ready");
     expect(drawing).toContain("Write fresh tasks for the frozen candidate");
     expect(drawing).not.toContain("Discard easy repeats");
+    for (let count = 1; count <= 13; count++) {
+      log.hold([`fresh-${String(count)}`]);
+      const history = taskHistory(log.events, tasks);
+      const message = wakeMessage(history, { wallSeconds: 600, turns: 10, puts: 5 });
+      for (const text of [history.health, message]) {
+        expect(text).toContain(`${String(count)} of 12 new tasks ready`);
+        expect(text.includes("Write fresh tasks")).toBe(count < 12);
+        expect(text.includes("finish")).toBe(count >= 12);
+      }
+    }
+    for (const version of ["v-fresh-1", "v-fresh-2"]) log.add(TASK_STATE, { version, state: "refused" });
+    expect(wake()).toContain("11 of 12 new tasks ready. Write fresh tasks");
   });
 });

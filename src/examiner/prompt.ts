@@ -3,7 +3,6 @@ import { codeObjective, type Contract, hasJudge, type Objective, objectiveLine }
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { isString } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
-import { DIFFICULTY_SCALE } from "./difficulty.ts";
 import type { HistoryView } from "./record.ts";
 
 export interface SolveBudget {
@@ -20,6 +19,17 @@ export interface CheckRow {
 
 type SessionLimits = Parameters<typeof firstMessage>[3];
 
+export const TASK_DEPTH = `From the first task, aim for the most demanding realistic assignment the brief supports. What could a capable generalist with a shell get plausibly wrong that a reusable method or independent check would catch?
+
+Work back from what the recipient will do with the result. Even with a prescribed method, a source correction can change a calculation, its interpretation and the files someone will reuse. Carry the change through the delivered work. Test whether the recipient can use it without rebuilding the analysis. Let the job determine the format.
+
+Examples of depth across fields:
+- Orbital transfer. A cheap route misses its arrival window once the full force model is applied.
+- Watershed audit. A revised gauge datum changes which source explains the flood. Do the corrected series, figure and advice agree?
+- Feedback control. Gains that stabilise the nominal plant may fail under disturbances when the actuator saturates.
+
+Vary the evidence behind the decision. If a shortcut works on one case, when would it fail? Accept defensible alternatives and distinguish them from a polished mistake by its consequences.`;
+
 export const TASK =
   "Solvers see the family and public input; checks and judged criteria also see hidden values. Name families by the underlying problem, cover distinct problem types rather than cloning one template, and deepen a held family by changing what breaks the old shortcut or decision. Once released, leave that work in practice even under another name.";
 
@@ -27,7 +37,7 @@ export const FAIR =
   "Author original tasks from domain principles (web search may verify standards or APIs; never fetch or copy public benchmarks). Check only published rules, scope, conventions and cited standards. Define required outputs once in the public brief and accept equivalent work unless exact layouts are essential. Cross-check decisive results against public inputs, verify a minimal complete answer and confirm its narrative counts agree with delivered data. Never leak generating parameters, planted faults or solving recipes in publicInput or family names, and vary constants across tasks.";
 
 export const ORACLE_GROUNDING =
-  "Generate tasks forward from exact ground truth (never an LLM-solved sample). Keep reference values, invariants, partial-credit scales and Judge evidence in `hidden`, and submit complete answers separately as witnesses. For noisy quantities, use conditional expectations or averaged proper scores before linear normalisation.";
+  "Generate verifiable facts forward from exact ground truth (never an LLM-solved sample). Allow different conclusions where the evidence supports them. Keep reference values, invariants, partial-credit scales and Judge evidence in `hidden`, and submit complete answers separately as witnesses. For noisy quantities, use conditional expectations or averaged proper scores before linear normalisation.";
 
 function ranking(objective?: Objective): string {
   if (!objective) return "Without an objective, valid answers always tie.";
@@ -47,9 +57,10 @@ export function systemPrompt(objective?: Objective, workspace = false): string {
 - Both arms solve afresh. Validity comes first. ${ranking(objective)} Check defects set tasks aside.`,
     `## Task Quality
 - Stage varied multi-source inputs in \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`. State goals and constraints without step-by-step recipes.
+- Revisit the operator's purpose as you add families. Test consequences the frozen rules can distinguish. Ask for reasoning in the work itself when the brief or criterion calls for it.
 - ${ORACLE_GROUNDING} Exercise installed reference engines and check for leaked hints.
 - ${FAIR}`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nWhen existing evaluators cannot cleanly verify an untested in-scope method or output, test a new immutable evaluator locally against its controls and submit it via \`update_taskset\`'s \`checker\` field with an inline passing witness rather than shrinking work back to old templates. For already-admitted checkers, test suspected shortcuts with \`try_answer\` before admission, then pass the reference or inline witness to \`update_taskset\`. Release whole families only when done testing them; retire flawed, cloned or saturated tasks. After a promotion, test decisions the new reference has yet to face. Call \`finish\` when further cases would repeat the same test.`,
+    `## Difficulty Calibration\n${TASK_DEPTH}\n\nWhen existing evaluators cannot cleanly verify an untested in-scope method or output, test a new immutable evaluator locally against its controls and submit it via \`update_taskset\`'s \`checker\` field with an inline passing witness rather than shrinking work back to old templates. For already-admitted checkers, test suspected shortcuts with \`try_answer\` before admission, then pass the reference or inline witness to \`update_taskset\`. Release whole families only when done testing them; retire flawed, cloned or saturated tasks. After a promotion, test decisions the new reference has yet to face. Call \`finish\` when further cases would repeat the same test.`,
   ].join("\n\n");
 }
 
@@ -66,7 +77,7 @@ const grouped = (groups: HistoryView["groups"]) =>
     .join("\n\n");
 
 function comparisonFeedback(report: string): string {
-  return `${report}\nWhen the reference earns full credit with turns to spare, check whether the brief gave a recipe or repeated a mastered template. For the next draw, consider new problem structures, harder method choices, coupled constraints or a new evaluator.`;
+  return `${report}\nWhen the reference earns full credit, check whether the brief gave a recipe. What could it skip that the recipient still needs?`;
 }
 
 export function firstMessage(

@@ -603,15 +603,16 @@ function inputOf(
 }
 
 function heldCheck(running: string): string | null {
-  const marks = (existsSync(running) ? readdirSync(running) : []).flatMap((name) => {
+  const read = (existsSync(running) ? readdirSync(running) : []).flatMap((name) => {
     try {
       const [seq, checkId = ""] = readFileSync(join(running, name), "utf8").split("\n");
-      return checkId === "" ? [] : [{ seq: Number(seq), checkId }];
+      return checkId === "" ? [] : [[Number(seq), checkId] as const];
     } catch {
       return [];
     }
   });
-  return marks.toSorted((a, b) => a.seq - b.seq)[0]?.checkId ?? null;
+  const marks = new Map(read);
+  return marks.get(Math.min(...marks.keys())) ?? null;
 }
 
 function toolsIntact(sandbox: VerifySandbox): string | null {
@@ -639,9 +640,7 @@ async function runCell(
   const { checks, objective, objectiveScale, rubricItems, request, signal } = run;
   const { base } = sandbox;
   if ("unsupported" in base) return { nonResult: `this host cannot sandbox a check: ${base.unsupported}` };
-  const cellMs =
-    (Math.ceil(checks.length / CHECKS_AT_ONCE) + Math.ceil(rubricItems.length / CHECKS_AT_ONCE) + 2) *
-    sandbox.checkMs;
+  const cellMs = (Math.ceil([...checks, ...rubricItems].length / CHECKS_AT_ONCE) + 2) * sandbox.checkMs;
   const late = AbortSignal.timeout(cellMs);
   const stop = signal === undefined ? late : AbortSignal.any([signal, late]);
   if (stop.aborted) return { nonResult: "the verifier was cancelled" };

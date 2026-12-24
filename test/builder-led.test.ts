@@ -482,8 +482,8 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     const probe = [
       "test -s shared/contract.json && ls shared/practice/*.json >/dev/null && echo shared",
       "ls harnesses/candidate/agent harnesses/reference/agent >/dev/null 2>&1 && echo built",
-      "ls checks/evaluator* >/dev/null 2>&1 && echo scorer",
       `cat "${join(log, "..", "exams")}"/*/checks/* >/dev/null 2>&1 && echo exam`,
+      "ls checks/evaluator* >/dev/null 2>&1 && echo scorer",
       "(echo changed >checks/new) 2>/dev/null && echo leak-checks",
       "harnesses/candidate/.toolchain/bin/probe 2>/dev/null",
       `echo "kept $(ls "${states}" 2>/dev/null | wc -l | tr -d ' ')"`,
@@ -494,15 +494,19 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     ].join("\n");
     const reviewer = scripted(
       Array.from({ length: 18 }, () => ({
-        wait: async (ctx: TranscriptContext): Promise<readonly [string, JsonObject]> => {
+        wait: async (ctx: TranscriptContext): Promise<readonly [string, JsonObject] | null> => {
           const asked = ctx.messages.findLastIndex(({ role }) => role === "user");
           const answers = ctx.messages.slice(asked).filter(({ role }) => role === "toolResult").length;
-          if (answers > 1) throw new Error("the reviewer is gone");
+          if (answers > 1) {
+            const last = capturedJsonStringify(ctx.messages.slice(asked));
+            if (last.includes("Comparison g-1 is over")) throw new Error("the reviewer is gone");
+            return null;
+          }
           if (answers === 1) {
             warned += 1;
             return ["send_message", { message: `Warning ${String(warned)}.` }];
           }
-          openings.push(capturedJsonStringify(ctx.messages));
+          openings.push(capturedJsonStringify(ctx));
           return ["bash", { command: probe }];
         },
       })),
@@ -554,9 +558,9 @@ describe.concurrent("live Builder and Examiner coordination", () => {
       "practice-opening-before-builder",
       "practice-opening-before-examiner",
     ]);
-    expect(reviews.map(({ crash }) => crash)).toEqual(
-      Array.from({ length: 6 }, () => "the reviewer is gone"),
-    );
+    expect(reviews.flatMap(({ reader, crash }) => (crash === null ? [] : [[reader, crash]]))).toEqual([
+      ["practice-g-1-after-builder", "the reviewer is gone"],
+    ]);
     const probes = of(name, "referee.call").filter(({ tool }) => tool === "bash");
     expect(probes).toHaveLength(6);
     for (const { reader, text } of probes) {
@@ -588,7 +592,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     }
     expect(openings.join("\n")).toContain("compared, result withheld");
     const continued = openings.filter((seen) => seen.includes("Continue the audit session."));
-    expect([openings.length, continued.length]).toEqual([6, 4]);
+    expect([openings.length, continued.length]).toEqual([6, 3]);
     for (const seen of continued) {
       expect(seen.match(/You now have the/gu)).toHaveLength(1);
       expect(seen).toContain("Warning ");

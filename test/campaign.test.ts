@@ -1,7 +1,10 @@
 import { recordCondition, settingId } from "../src/kernel/solves.ts";
 import { afterAll, beforeEach, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 import { hold, release } from "../src/meta/subprocess.ts";
-import { append, read } from "../src/kernel/log.ts";
+import { append, eventsOf, read } from "../src/kernel/log.ts";
+import { auditPractice } from "../src/audit/draft-audit.ts";
+import { text, tool } from "../src/tools/answer.ts";
+import { Type } from "typebox";
 import { DEFAULT_LEVEL, SCREEN_TASKS, sizeLines } from "../src/kernel/compare.ts";
 import { latestBuilt, promoted, publicDraw } from "../src/kernel/reports.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
@@ -252,6 +255,91 @@ describe("a campaign", () => {
     expect(read(campaign.log)).toHaveLength(events);
     expect(await prepare("--target", "3")).toBe(
       ["6 held out, 2 released for practice", ...sizeLines(3, DEFAULT_LEVEL)].join("\n"),
+    );
+  });
+
+  it("lets each critic go on in its own Claude conversation, review after review", async () => {
+    const campaign = await openCampaign(ARGS);
+    const executable = join(root, "claude");
+    const fake = join(import.meta.dir, "fixtures", "fake-claude-cli.ts");
+    writeFileSync(executable, `#!/bin/sh\nexec '${runtimeProcess.execPath}' '${fake}' "$@"\n`, {
+      mode: 0o755,
+    });
+    const found = Bun.resolveSync;
+    const swapped = spyOn(Bun, "resolveSync").mockImplementation((id, from) =>
+      id.endsWith("/claude") ? executable : found(id, from),
+    );
+    const token = Bun.env.CLAUDE_CODE_OAUTH_TOKEN;
+    Bun.env.CLAUDE_CODE_OAUTH_TOKEN = "token";
+    const dir = join(root, "critics");
+    lay(dir, { "log.jsonl": "", "shared/contract.json": "{}", "states/a/HARNESS.md": "a" });
+    const log = join(dir, "log.jsonl");
+    const { practiceReviewer } = campaign.reviewers(campaign.reader(campaign.test.model, "medium"));
+    const sid = "11111111-2222-3333-4444-555555555555";
+    const homes: string[] = [];
+    try {
+      for (const last of [null, "g-1", "g-2"])
+        await auditPractice({
+          log,
+          repoRoot: REPO,
+          tasks: [],
+          sharedDir: join(dir, "shared"),
+          contract: { objective: { quantity: "score", direction: "higher" } },
+          place: "before",
+          last,
+          old: "a",
+          fresh: "a",
+          trace: () =>
+            tool({
+              name: "read_trace",
+              description: "Read a trace.",
+              parameters: Type.Object({}),
+              execute: async () => text("none"),
+            }),
+          signal: new AbortController().signal,
+          reviewer: {
+            ...practiceReviewer,
+            models: (home, shutdown, cwd, id) => {
+              const uuid = `${id ?? ""}-${String(homes.push(home))}`;
+              const content = [{ type: "text", text: "No further findings." }];
+              const reply = {
+                type: "assistant",
+                uuid,
+                sessionId: sid,
+                message: { id: uuid, model: "claude-opus-5-5", content, usage: {} },
+              };
+              const stream = (type: string, delta?: JsonObject) =>
+                JSON.stringify({ type: "stream_event", session_id: sid, event: { type, delta, usage: {} } });
+              lay(home, {
+                "replay.jsonl": [
+                  JSON.stringify({ ...reply, parent_tool_use_id: null, session_id: sid }),
+                  stream("message_delta", { stop_reason: "end_turn" }),
+                  stream("message_stop"),
+                  JSON.stringify({
+                    type: "result",
+                    subtype: "success",
+                    is_error: false,
+                    session_id: sid,
+                    modelUsage: {},
+                    total_cost_usd: 0,
+                  }),
+                  "",
+                ].join("\n"),
+                "delayed.jsonl": `${JSON.stringify(reply)}\n`,
+              });
+              return practiceReviewer.models(home, shutdown, cwd, id);
+            },
+          },
+        });
+    } finally {
+      swapped.mockRestore();
+      if (token === undefined) delete Bun.env.CLAUDE_CODE_OAUTH_TOKEN;
+      else Bun.env.CLAUDE_CODE_OAUTH_TOKEN = token;
+    }
+    const notes = eventsOf(read(log), "referee.practice").map(({ event }) => event.data);
+    const fault = treeFault(REPO);
+    expect(notes.map(({ crash, turns }) => [crash, turns])).toEqual(
+      Array.from({ length: 6 }, () => [fault, fault === null ? 1 : 0]),
     );
   });
 

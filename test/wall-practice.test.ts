@@ -7,7 +7,7 @@ import { describe, expect, it } from "bun:test";
 import { auditPractice, practiceAdvice } from "../src/audit/draft-audit.ts";
 import { traceTool } from "../src/builder/tools.ts";
 import { scriptedModel } from "./helpers/fixture-pack.ts";
-import type { TranscriptContext } from "@earendil-works/pi-ai";
+import { getCurrentSystemPrompt, type TranscriptContext } from "@earendil-works/pi-ai";
 import { exactPracticeSummary } from "../src/builder/store.ts";
 import { compared, NO_LABELS } from "../src/campaign/comparison.ts";
 import { checkpoint, scoredSet } from "../src/campaign/round.ts";
@@ -158,7 +158,6 @@ function groups(campaigns: readonly Campaign[]) {
   return [...found.values()];
 }
 
-const besides = (opening: string) => (opening.includes("the Examiner beside you") ? 0 : 1);
 const LOOK = "ls harnesses harnesses/candidate/.toolchain/; ls -d checks; cat plain-answers/*/*.json";
 
 async function reviewed(
@@ -181,6 +180,7 @@ async function reviewed(
     append(log, kind, key > 0 && kind === "task.proposed" ? { ...data, task } : data);
   }
   const views: string[][] = [];
+  const seats = new Set<string | undefined>();
   const halted = new AbortController();
   const reviewer = scriptedModel(
     crash
@@ -190,13 +190,15 @@ async function reviewed(
             const [opening = "", ...results] = ctx.messages.flatMap(({ role, content }) =>
               role === "user" || role === "toolResult" ? [JSON.stringify(content)] : [],
             );
+            const role = JSON.stringify(getCurrentSystemPrompt(ctx.messages));
+            const besides = role.includes("the Examiner beside you") ? 0 : 1;
             const listed = [...opening.matchAll(/(s-\d+) · task/gu)].map(([, id]) => id ?? "");
             if (halt && !halted.signal.aborted) halted.abort();
             if (results.length > 4) return null;
             const solve = [listed.at(0), listed.at(-1), "s-9"][results.length];
             if (solve !== undefined) return ["read_trace", { solve }];
             if (results.length === 3) return ["bash", { command: LOOK }];
-            views.push([opening, ...results]);
+            views[besides] = [`${role}\n${opening}`, ...results];
             return ["send_message", { message: `Seen ${String(listed.length)}.` }];
           },
         })),
@@ -217,12 +219,20 @@ async function reviewed(
       // SAFETY: `read_trace` reads the bench's tasks and log only.
       trace: (listed) => traceTool(bench as unknown as Parameters<typeof traceTool>[0], listed),
       signal,
-      reviewer: { ...reviewer, effort: "medium", wallSeconds: 75 },
+      reviewer: {
+        ...reviewer,
+        effort: "medium",
+        wallSeconds: 75,
+        models: (_home, _shutdown, _cwd, id) => {
+          seats.add(id);
+          return reviewer.models();
+        },
+      },
     });
   try {
     await review(aborted ? AbortSignal.abort() : halted.signal);
     if (again) await review();
-    return { events: read(log), views: views.toSorted(([a = ""], [b = ""]) => besides(a) - besides(b)) };
+    return { events: read(log), views: views.filter(() => true), seats };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -241,7 +251,8 @@ describe("the Practice Auditor", () => {
 
   it("reads released work, withholds compared results and shows the Examiner’s critic no built harness", async () => {
     const earlier = event("referee.practice", { reader: "earlier", to: "builder", message: "Check units." });
-    const { events, views } = await reviewed([...seedOf({}), earlier], { again: true });
+    const { events, views, seats } = await reviewed([...seedOf({}), earlier], { again: true });
+    expect(seats).toEqual(new Set(["critic-builder", "critic-examiner"]));
     const notes = notesIn(events)
       .slice(1)
       .map(({ reader, to, message, crash, cut }) => JSON.stringify([reader, to, message, crash, cut]));
@@ -312,6 +323,19 @@ describe("the Practice Auditor", () => {
     expect([reader, seen, rest]).toEqual(["practice-b-1-after-builder", 1, []]);
     expect(numberOf(billed)).toBeWithin(1e-6, 0.5);
     expect(numberOf(seconds)).toBeWithin(0, took);
+  });
+
+  it("delivers a warning sent just before the host died", async () => {
+    const sent = (isError: boolean, message: string) =>
+      event("referee.call", {
+        reader: "practice-b-1-before-builder",
+        tool: "send_message",
+        args: { message },
+        isError,
+      });
+    const { events } = await reviewed([...seedOf({}), sent(true, "Refused."), sent(false, "Too easy.")]);
+    const told = notesIn(events).filter(({ to }) => to === "builder");
+    expect(told.map(({ message }) => message)).toEqual(["Too easy.\n\nSeen 8."]);
   });
 
   it("keeps compared results from the Builder’s critic and the other harness’s from the Examiner’s", async () => {

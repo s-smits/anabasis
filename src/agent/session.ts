@@ -297,6 +297,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
       },
       BACKGROUND_CONTEXT,
     );
+    if (resumed) compactions.resume(await harness.usage(BACKGROUND_CONTEXT));
     harness.observeCommits({
       advance: (publication) => {
         compactions.committed(publication);

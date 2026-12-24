@@ -19,7 +19,10 @@ import { isString, keyIfDefined, keysIf } from "#src/meta/json-shape.ts";
 import { availableParallelism, tmpdir } from "#src/meta/os.ts";
 import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
-import { isCompleteResult, type LocalBatchOutcome, report, runFleetMutants } from "./fleet.ts";
+import { ownBox } from "#tools/runs/host-config.ts";
+import { boxable, boxOnly } from "./box.ts";
+import { isCompleteResult, type LocalBatchOutcome, runFleetMutants } from "./fleet.ts";
+import { report } from "./report.ts";
 import {
   type BaselineStore,
   loadBaselineStore,
@@ -509,6 +512,9 @@ async function runLocalBatch(req: {
   return { completed, baselineFailed, timedOut };
 }
 
+const BOX_ONLY =
+  "near code that ends processes or deletes folders, so its mutants run only in a box; add --fleet, and ANA_BOX=docker or podman to use the engine running here";
+
 export async function runMutants(root: string, jobs: readonly Job[], settings: Settings) {
   const realRoot = realpathSync(root);
   const prior = new Map<string, Map<string, Result>>();
@@ -539,30 +545,29 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     if (settings.stream === true) console.log(`@RESULT ${line}`);
     else appendFileSync(job.out, `${line}\n`);
   };
-  let cloneLock: string | null = null;
+  const cloneLock = `${settings.clones}.ana-mutate.lock`;
+  const lockSt = lstatSync(cloneLock, { throwIfNoEntry: false });
+  if (lockSt !== undefined && !lockSt.isSymbolicLink()) {
+    throw new Error(`refusing non-lock path: ${cloneLock}`);
+  }
+  mkdirSync(dirname(cloneLock), { recursive: true });
+  if (!hold(cloneLock, "mutate")) {
+    throw new Error(`clone prefix is held by another mutation run: ${settings.clones}`);
+  }
   let scratch: Awaited<ReturnType<typeof mutationScratch>> | undefined;
+  const boxed = settings.fleet === true && boxable(realRoot) && ownBox(realRoot) !== undefined;
+  const guarded = boxOnly(realRoot);
   const openLocal = async (workers: number): Promise<LocalContext> => {
-    if (cloneLock === null) {
-      const lock = `${settings.clones}.ana-mutate.lock`;
-      const lockSt = lstatSync(lock, { throwIfNoEntry: false });
-      if (lockSt !== undefined && !lockSt.isSymbolicLink()) {
-        throw new Error(`refusing non-lock path: ${lock}`);
-      }
-      mkdirSync(dirname(lock), { recursive: true });
-      if (!hold(lock, "mutate")) {
-        throw new Error(`clone prefix is held by another mutation run: ${settings.clones}`);
-      }
-      cloneLock = lock;
-      if (settings.temporaryClones === true) scratch = await mutationScratch("workers");
-    }
+    if (settings.temporaryClones === true) scratch ??= await mutationScratch("workers");
     const clones = scratch === undefined ? settings.clones : join(scratch.path, "worker");
     return createLocalContext(root, realRoot, tasks, workers, { ...settings, clones, yields });
   };
   const defaultLocal = Math.min(4, Math.max(1, Math.floor(availableParallelism() / 2)));
   try {
     if (settings.fleet === true) {
-      const localWorkers = settings.local ?? settings.jobs ?? defaultLocal;
-      if (localWorkers < 0) throw new Error("--local must be non-negative");
+      const asked = settings.local ?? settings.jobs ?? defaultLocal;
+      const localWorkers = boxed ? 0 : asked;
+      if (asked < 0) throw new Error("--local must be non-negative");
       let localCtx: LocalContext | null = null;
       const stop = new AbortController();
       const onStop = () => stop.abort();
@@ -572,6 +577,8 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
         root,
         tasks,
         localWorkers,
+        boxWorkers: boxed ? asked : 0,
+        guarded,
         stopAtKill: settings.stopAtKill,
         seconds: settings.seconds,
         deadline: settings.deadline,
@@ -601,6 +608,8 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     }
     const requested = settings.local ?? settings.jobs ?? defaultLocal;
     if (requested <= 0) throw new Error("no local workers available (--local must be positive)");
+    const refused = new Set(tasks.map(({ job }) => job.file)).intersection(guarded);
+    if (refused.size > 0) throw new Error(`${[...refused].join(", ")}: ${BOX_ONLY}`);
     const outcome = await runLocalBatch({
       root,
       ctx: await openLocal(requested),
@@ -613,7 +622,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     if (settings.stream === true) console.log(`@DONE ${String(outcome.completed.size)} ${String(unrun)}`);
     return { read: outcome.completed.size, held, unrun };
   } finally {
-    if (cloneLock !== null) release(cloneLock);
+    release(cloneLock);
     await scratch?.release();
   }
 }
@@ -680,7 +689,7 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
     }
     clonesPrefix = args.value("clones") ?? join(tmpdir(), `ana-mutate-batch-${String(Bun.nanoseconds())}`);
     runJobs = batch.jobs.map((j) => ({
-      file: j.file,
+      file: safeNorm(first, j.file, real),
       out: "",
       suites: j.suites,
       ...keysIf(j.ids !== undefined, () => ({ ids: new Set(j.ids) })),

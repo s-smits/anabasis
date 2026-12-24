@@ -16,7 +16,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { hostname, tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
-import { dirname, join } from "../src/meta/path.ts";
+import { basename, dirname, join } from "../src/meta/path.ts";
 import { runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import { MUTATION_RUNS, RUNNER_SLOTS } from "../tools/runs/host-config.ts";
 import { release } from "../tools/runs/manage.ts";
@@ -280,11 +280,12 @@ describe("the check runner's slots", () => {
       git(worker, "update-ref", "refs/mutate/base", "HEAD");
       const past = new Date(Date.now() - 9 * DAY);
       utimesSync(worker, past, past);
-      const lock = `${worker}-clones.ana-mutate.lock`;
+      mkdirSync(`${worker}-side`);
+      const lock = join(`${worker}-side`, "clones.ana-mutate.lock");
       symlinkSync("1111111111 gone Thu Jan  1 00:00:00 1970 mutate", lock);
       writeFileSync(
         join(bin, "gio"),
-        '#!/bin/sh\nset -eu\ntest "$1" = trash\ntest -L "$2-clones.ana-mutate.lock"\nmv "$2" "$HOME/moved"\n',
+        '#!/bin/sh\nset -eu\ntest "$1" = trash\ncase "$2" in *-side) test -L "$2/clones.ana-mutate.lock" ;; esac\nmv "$2" "$HOME/"\n',
         { mode: 0o755 },
       );
       const invoke = (...flags: string[]) =>
@@ -296,7 +297,9 @@ describe("the check runner's slots", () => {
       expect(existsSync(worker)).toBe(true);
       expect(invoke("--yes")).toContain(worker);
       expect(invoke("--yes")).not.toContain(worker);
-      expect(existsSync(join(home, "moved"))).toBe(true);
+      expect(
+        existsSync(join(home, basename(worker))) && existsSync(join(home, `${basename(worker)}-side`)),
+      ).toBe(true);
       expect(lstatSync(lock, { throwIfNoEntry: false })).toBeUndefined();
       expect(git(repo, "rev-parse", "trunk")).toBe(git(repo, "rev-parse", "HEAD"));
     },
@@ -311,9 +314,11 @@ describe("the check runner's slots", () => {
     git(worker, "add", "source.ts");
     commit(worker, "worker");
     const base = git(worker, "rev-parse", "HEAD");
-    const prefix = `${worker}-clones`;
+    const side = `${worker}-side`;
+    mkdirSync(side);
+    const prefix = join(side, "clones");
     const clone = `${prefix}.clone-0`;
-    const baseline = `${worker}-baselines.json`;
+    const baseline = join(side, "baselines.json");
     prepareClones(worker, prefix, 1, base);
     const cache = JSON.stringify({ commit: base, suites: {} });
     writeFileSync(baseline, cache);
@@ -321,7 +326,7 @@ describe("the check runner's slots", () => {
     expect(preview()).toEqual([]);
     git(worker, "update-ref", "refs/mutate/base", base);
     expect(preview(6)).toEqual([]);
-    expect(preview()).toEqual([worker, baseline, clone]);
+    expect(preview()).toEqual([worker, side]);
     const holder = capturedSpawn(["sleep", "30"], { cwd: clone });
     try {
       expect(preview()).toEqual([]);
@@ -335,7 +340,7 @@ describe("the check runner's slots", () => {
     const recent = new Date(Date.now() + 3 * DAY);
     utimesSync(baseline, recent, recent);
     expect(preview()).toEqual([]);
-    expect(preview(11)).toEqual([worker, baseline, clone]);
+    expect(preview(11)).toEqual([worker, side]);
     const marker = join(clone, ".ana-mutate-clone");
     writeFileSync(marker, "ana-mutate-clone:fresh");
     expect(preview(11)).toEqual([]);
@@ -355,7 +360,7 @@ describe("the check runner's slots", () => {
     writeFileSync(join(clone, "ignored"), "keep");
     expect(preview(11)).toEqual([]);
     rmSync(join(clone, "ignored"));
-    expect(preview(11)).toEqual([worker, baseline, clone]);
+    expect(preview(11)).toEqual([worker, side]);
     commit(clone, "retained work");
     expect(preview(11)).toEqual([]);
     expect(readFileSync(baseline, "utf8")).toBe(cache);

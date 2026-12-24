@@ -271,22 +271,23 @@ function cleanCopy(path: string, clone: boolean): boolean {
   );
 }
 
-function mutationGroup(root: string, paths: readonly string[]): boolean {
+function mutationGroup(root: string, side: string, lock: string): boolean {
   if (!cleanCopy(root, false)) return false;
   const base = gitMaybe(root, "rev-parse", "--verify", "refs/mutate/base");
   if (base === null || base !== gitMaybe(root, "rev-parse", "HEAD")) return false;
   const tree = gitMaybe(root, "rev-parse", "HEAD^{tree}");
   return (
     tree !== null &&
-    paths.every((path) => {
-      if (path === root) return true;
-      if (path === `${root}-baselines.json` && stat(path)?.isFile() === true) {
+    readdirSync(side).every((name) => {
+      const path = join(side, name);
+      if (path === lock || name === "context") return true;
+      if (name === "baselines.json" && stat(path)?.isFile() === true) {
         const cache = asRecord(capturedJsonParse(readFileSync(path, "utf8")));
         return cache?.commit === base && isRecord(cache.suites);
       }
       const marker = join(path, ".ana-mutate-clone");
       return (
-        /^-clones\.clone-\d+$/u.test(path.slice(root.length)) &&
+        /^clones\.clone-\d+$/u.test(name) &&
         cleanCopy(path, true) &&
         gitMaybe(path, "rev-parse", "HEAD^{tree}") === tree &&
         stat(marker)?.isFile() === true &&
@@ -306,21 +307,19 @@ export function trashIdleMutations(sweep: Sweep, home = homedir()): string[] {
 
 function retireMutation(sweep: Sweep, folder: string, entry: string): string[] {
   const root = join(folder, entry);
-  const lock = `${root}-clones.ana-mutate.lock`;
+  const side = `${root}-side`;
+  if (stat(side)?.isDirectory() !== true) return [];
+  const lock = join(side, "clones.ana-mutate.lock");
   if (stat(lock) && !/ (?:mutate|retire)$/u.test(recordIn(lock))) return [];
   if (stat(`${lock}.next`) || (sweep.yes ? !hold(lock, "retire") : lockHeld(lock))) return [];
   try {
-    const paths = readdirSync(folder)
-      .filter((name) => name.startsWith(entry))
-      .map((name) => join(folder, name))
-      .filter((path) => path !== lock);
-    if (!paths.includes(root) || paths.some((path) => daysSince(sweep, lstatSync(path).mtimeMs) < TREE_DAYS))
-      return [];
-    if (!mutationGroup(root, paths) || users().some((line) => line.includes(root))) return [];
+    const inside = readdirSync(side).map((name) => join(side, name));
+    const paths = [root, ...inside.filter((path) => path !== lock)];
+    if (paths.some((path) => daysSince(sweep, lstatSync(path).mtimeMs) < TREE_DAYS)) return [];
+    if (!mutationGroup(root, side, lock) || users().some((line) => line.includes(root))) return [];
     say(sweep, `${root}: idle mutation worker and its scratch files, to the Trash`);
-    const siblings = paths.filter((path) => path !== root);
-    const moved = trash(sweep, siblings);
-    return moved.length === siblings.length ? [...trash(sweep, [root]), ...moved] : moved;
+    const moved = trash(sweep, [side]);
+    return moved.length === 1 ? [...trash(sweep, [root]), ...moved] : moved;
   } catch (error) {
     warn(`${root}: ${errorMessage(error)}, kept`);
     return [];

@@ -36,13 +36,24 @@ const OPERAND_FLAGS = new Set([
   "--env-file",
   "--cwd",
 ]);
-const IDLE_WALL_SECONDS = 180;
+const positive = (name: string, text: string): number => {
+  if (!/^[1-9]\d*$/u.test(text)) throw new Error(`${name} must be a positive integer`);
+  return Number(text);
+};
+const IDLE_WALL_SECONDS = positive("ANA_TEST_IDLE_SECONDS", Bun.env.ANA_TEST_IDLE_SECONDS ?? "180");
 const AGENT_MARKERS = new Set(["CLAUDECODE", "AGENT", "REPL_ID", "GITHUB_ACTIONS"]);
 const GRACE_MS = 15_000;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 
 export const PER_TEST_WALL_MS = 60_000;
 
+export const TEST_COMMAND = [
+  runtimeProcess.execPath,
+  "--no-orphans",
+  "test",
+  "--preload",
+  join(import.meta.dir, "keep-orphans.ts"),
+];
 const COMMON_FLAGS = [
   "--max-concurrency=4",
   `--timeout=${String(PER_TEST_WALL_MS)}`,
@@ -55,8 +66,8 @@ interface WalledRun {
   exitCode: number | null;
   reported: Set<string>;
   failed: Set<string>;
-  interrupted: Set<string>;
-  incomplete: Set<string>;
+  unfinished: Set<string>;
+  listed: boolean;
   inFlight: string | null;
   errors: number;
 }
@@ -67,18 +78,10 @@ let active: Bun.Subprocess | null = null;
 
 const fileIdentity = (path: string): string => (existsSync(path) ? realpathSync(path) : path);
 
-function hostLoad(): number {
-  const pinned = Bun.env.ANA_TEST_HOST_LOAD;
-  if (pinned === undefined) return loadavg()[0] ?? 0;
-  if (!/^\d+(?:\.\d+)?$/u.test(pinned)) throw new Error("ANA_TEST_HOST_LOAD must be a non-negative number");
-  return Number(pinned);
-}
+const hostLoad = (): number => loadavg()[0] ?? 0;
 
 function workerCount(override: string | undefined): number {
-  if (override !== undefined) {
-    if (!/^[1-9]\d*$/u.test(override)) throw new Error("ANA_TEST_WORKERS must be a positive integer");
-    return Number(override);
-  }
+  if (override !== undefined) return positive("ANA_TEST_WORKERS", override);
   const cores = availableParallelism();
   return Math.max(2, cores - 2 - Math.round(Math.max(0, hostLoad() - cores) / 2));
 }
@@ -134,70 +137,60 @@ function testCommand(requested: readonly string[], workers: string | undefined):
   requestedFiles(requested);
   const browsers = workers === undefined && requested.some((path) => path.includes("packages/ui/test"));
   const count = browsers ? Math.min(4, workerCount(workers)) : workerCount(workers);
-  const command = [
-    runtimeProcess.execPath,
-    "test",
-    `--parallel=${String(count)}`,
-    "--no-isolate",
-    ...COMMON_FLAGS,
-  ];
-  return requested.length === 0 ? [...command, "./test"] : [...command, ...requested];
+  const command = [...TEST_COMMAND, `--parallel=${String(count)}`, "--no-isolate", ...COMMON_FLAGS];
+  return [...command, ...requested];
 }
 
-async function describeTree(pid: number): Promise<number[]> {
-  const ps = Bun.spawn(["ps", "-axo", "pid=,ppid=,%cpu=,args="], { stdout: "pipe", stderr: "ignore" });
-  const rows = (await new Response(ps.stdout).text())
+function processRows(): string[][] {
+  const listed = decodeOutput(runSync(["ps", "-axo", "pid=,ppid=,%cpu=,args="]).stdout);
+  return listed
     .trim()
     .split("\n")
     .map((line) => line.trim().split(/\s+/u));
-  const parentOf = new Map(rows.map(([child, parent]) => [Number(child), Number(parent)]));
-  const descendants = new Set<number>();
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const [child, parent] of parentOf) {
-      if (!descendants.has(child) && (parent === pid || descendants.has(parent))) {
-        descendants.add(child);
-        grew = true;
-      }
-    }
-  }
-  const lines = rows
-    .filter(([child]) => descendants.has(Number(child)))
-    .map((row) => boundText(row.toSpliced(1, 1).join(" "), 240).shown);
-  console.error(`idle-wall: descendants when the wall fired (pid, %cpu, command):\n${lines.join("\n")}`);
-  return [...descendants];
 }
 
-async function killStrays(pids: number[]): Promise<void> {
-  const strays = pids.filter(processAnswers);
-  for (const pid of strays) {
+function descendantsOf(pid: number): string[][] {
+  const rows = processRows();
+  const found = new Set([String(pid)]);
+  for (let before = 0; before < found.size;) {
+    before = found.size;
+    for (const [child = "", parent = ""] of rows) if (found.has(parent)) found.add(child);
+  }
+  return rows.filter(([child = ""]) => found.has(child) && Number(child) !== pid);
+}
+
+function end(rows: readonly string[][]): void {
+  for (const pid of rows.map(([first]) => Number(first)).filter((one) => one > 1)) {
     try {
       runtimeProcess.kill(pid, "SIGKILL");
     } catch {
-      // Stray may have exited between scan and kill.
+      // Process may have exited since the scan.
     }
   }
-  for (let elapsed = 0; elapsed < 500 && strays.some(processAnswers); elapsed += 10) await Bun.sleep(10);
-  if (strays.length > 0) {
-    console.error(
-      `idle-wall: ended ${String(strays.length)} descendant(s) outside the group: ${strays.join(", ")}`,
-    );
-  }
-  const survivors = strays.filter(processAnswers);
-  if (survivors.length > 0) console.error(`idle-wall: descendants survived SIGKILL: ${survivors.join(", ")}`);
 }
 
-function endNaming(roots: readonly string[]): void {
-  for (const row of decodeOutput(runSync(["ps", "-axo", "pid=,args="]).stdout).split("\n")) {
-    const [, pid = "", args = ""] = /^\s*(\d+)\s+(.*)$/u.exec(row) ?? [];
-    if (Number(pid) === runtimeProcess.pid || !roots.some((root) => args.includes(root))) continue;
-    try {
-      runtimeProcess.kill(Number(pid), "SIGKILL");
-    } catch {
-      // Process may have exited since scan.
-    }
+async function killStrays(rows: readonly string[][]): Promise<void> {
+  const answers = ([pid]: readonly string[]) => processAnswers(Number(pid));
+  const pidsOf = (some: readonly string[][]) => some.map(([pid]) => pid).join(", ");
+  const strays = rows.filter(answers);
+  end(strays);
+  for (let elapsed = 0; elapsed < 500 && strays.some(answers); elapsed += 10) await Bun.sleep(10);
+  if (strays.length > 0) {
+    console.error(
+      `idle-wall: ended ${String(strays.length)} descendant(s) outside the group: ${pidsOf(strays)}`,
+    );
   }
+  const survivors = strays.filter(answers);
+  if (survivors.length > 0) console.error(`idle-wall: descendants survived SIGKILL: ${pidsOf(survivors)}`);
 }
+
+const endNaming = (roots: readonly string[]): void =>
+  end(
+    processRows().filter(
+      ([pid, ...rest]) =>
+        Number(pid) !== runtimeProcess.pid && roots.some((root) => rest.slice(2).join(" ").includes(root)),
+    ),
+  );
 
 function startWall(child: Bun.Subprocess, state: { lastOutputAt: number; walled: boolean }) {
   let cleanup: Promise<void> = Promise.resolve();
@@ -211,7 +204,9 @@ function startWall(child: Bun.Subprocess, state: { lastOutputAt: number; walled:
       console.error(
         `idle-wall: no output for ${String(wall)} s at a load average of ${busy.toFixed(1)} on ${String(availableParallelism())} cores; interrupting the test run.`,
       );
-      const descendants = await describeTree(child.pid);
+      const descendants = descendantsOf(child.pid);
+      const lines = descendants.map((row) => boundText(row.toSpliced(1, 1).join(" "), 240).shown);
+      console.error(`idle-wall: descendants when the wall fired (pid, %cpu, command):\n${lines.join("\n")}`);
       if (!(await interruptAndReapProcessGroup(child, GRACE_MS))) {
         console.error("idle-wall: some process in the group survived SIGKILL.");
       }
@@ -228,8 +223,8 @@ function outputReader(cwd: string) {
   const run: Omit<WalledRun, "exitCode"> = {
     reported: new Set<string>(),
     failed: new Set<string>(),
-    interrupted: new Set<string>(),
-    incomplete: new Set<string>(),
+    unfinished: new Set<string>(),
+    listed: false,
     inFlight: null,
     errors: 0,
   };
@@ -244,24 +239,17 @@ function outputReader(cwd: string) {
           .replaceAll("\\", "/"),
       ),
     );
-  let list: "running" | "not-started" | null = null;
   const scanLine = (line: string): void => {
-    if (line.startsWith("Interrupted while still running:")) {
-      list = "running";
+    if (/^(?:Interrupted while still running:|\d+ file\(s\) had not started:$)/u.test(line)) {
+      run.listed = true;
       return;
     }
-    if (/^\d+ file\(s\) had not started:$/u.test(line)) {
-      list = "not-started";
-      return;
-    }
-    if (list !== null && /^ {2}\S/u.test(line)) {
-      (list === "running" ? run.interrupted : run.incomplete).add(norm(line));
-      return;
-    }
-    list = null;
-    const ended = /^✗ (.+?) \((worker crashed|aborted:|no live workers)/u.exec(line);
-    if (ended !== null) {
-      (ended[2] === "worker crashed" ? run.interrupted : run.incomplete).add(norm(ended[1] ?? ""));
+    const named = run.listed
+      ? /^ {2}\S+\.(?:test|spec)\.[cm]?[jt]sx?:?(?: \(\d+s\))?$/u.exec(line)?.[0]
+      : undefined;
+    const ended = named ?? /^✗ (.+?) \((?:worker crashed|aborted:|no live workers)/u.exec(line)?.[1];
+    if (ended !== undefined) {
+      run.unfinished.add(norm(ended));
       return;
     }
     if (/^\S+\.(?:test|spec)\.[cm]?[jt]sx?:$/u.test(line)) {
@@ -334,7 +322,12 @@ function attribute(
   asked: readonly string[],
 ): { rerun: readonly string[] | null; exitCode: number; because: Reason; subject: readonly string[] } {
   if (first.errors > 0) {
-    return { rerun: null, exitCode: first.exitCode ?? 1, because: "unhandled-error", subject: [] };
+    return {
+      rerun: null,
+      exitCode: Math.max(1, first.exitCode ?? 1),
+      because: "unhandled-error",
+      subject: [],
+    };
   }
   if (first.exitCode !== null) {
     return { rerun: null, exitCode: first.exitCode, because: "stands", subject: [] };
@@ -343,11 +336,7 @@ function attribute(
     return { rerun: null, exitCode: 1, because: "already-failed", subject: [...first.failed] };
   }
   const remaining = [
-    ...new Set([
-      ...first.interrupted,
-      ...first.incomplete,
-      ...asked.filter((file) => !first.reported.has(file) || file === first.inFlight),
-    ]),
+    ...new Set([...first.unfinished, ...asked.filter((file) => !first.listed || !first.reported.has(file))]),
   ];
   return remaining.length === 0
     ? { rerun: null, exitCode: 1, because: "none-left", subject: remaining }
@@ -359,9 +348,12 @@ async function main(): Promise<number> {
   const temporaryRoot = mkdtempSync(`${SUITE_SCRATCH_ROOT}/`);
   claim(temporaryRoot);
   const roots = [temporaryRoot, realpathSync(temporaryRoot)];
-  const requested = Bun.argv.slice(2);
+  const given = Bun.argv.slice(2);
+  const requested = given.length === 0 ? ["./test"] : given;
   const onSignal = (signal: NodeJS.Signals) => () => {
+    const left = active === null ? [] : descendantsOf(active.pid);
     if (active !== null) killProcessGroup(active, signal);
+    end(left);
     endNaming(roots);
     const exit = () => runtimeProcess.exit(130);
     releaseRoot(temporaryRoot).then(exit, exit);
@@ -376,21 +368,13 @@ async function main(): Promise<number> {
   try {
     const { cwd, fileIndexes } = scanRequest(requested);
     const first = await runSandboxed(testCommand(requested, Bun.env.ANA_TEST_WORKERS), temporaryRoot, cwd);
-    const asked =
-      requested.length === 0
-        ? readdirSync(join(REPO_ROOT, "test"))
-            .filter((name) => TEST_FILE.test(name))
-            .toSorted(compareCodeUnits)
-            .map((name) => fileIdentity(join(REPO_ROOT, "test", name)))
-        : requestedFiles(requested);
-    const step = attribute(first, asked);
+    const step = attribute(first, requestedFiles(requested));
     if (step.because !== "stands") {
       const silence = "the suite was ended by the idle wall";
-      const interrupted = step.subject.filter((file) => first.interrupted.has(file)).length;
       const said: Record<Exclude<Reason, "stands">, string> = {
         "already-failed": `idle-wall: error: ${silence}; ${String(step.subject.length)} file(s) had already failed: ${relative(step.subject)}`,
         "none-left": `idle-wall: error: ${silence} with no file left unfinished that it can name, so nothing can run again and there is no exit code to take as the verdict.`,
-        "never-finished": `idle-wall: retrying ${String(interrupted)} interrupted and ${String(step.subject.length - interrupted)} unfinished file(s) one at a time in one fresh process: ${relative(step.subject)}`,
+        "never-finished": `idle-wall: retrying ${String(step.subject.length)} unfinished file(s) one at a time in one fresh process: ${relative(step.subject)}`,
         "unhandled-error": `test-suite: error: ${String(first.errors)} error(s) printed outside any test, which running any file again cannot clear.`,
       };
       console.error(said[step.because]);
@@ -398,8 +382,7 @@ async function main(): Promise<number> {
     if (step.rerun === null) return step.exitCode;
     const again = await runSandboxed(
       [
-        runtimeProcess.execPath,
-        "test",
+        ...TEST_COMMAND,
         ...COMMON_FLAGS,
         ...requested.filter((_, index) => !fileIndexes.includes(index)),
         ...step.rerun,
@@ -410,7 +393,7 @@ async function main(): Promise<number> {
     if (again.exitCode === null) {
       console.error("idle-wall: error: the rerun was ended by the idle wall named above.");
     }
-    return again.exitCode ?? 1;
+    return attribute(again, []).exitCode;
   } finally {
     endNaming(roots);
     await releaseRoot(temporaryRoot).catch(() => {

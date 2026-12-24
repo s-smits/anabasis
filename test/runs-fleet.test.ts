@@ -16,6 +16,7 @@ import { held } from "../src/meta/subprocess.ts";
 import { keyIfDefined } from "../src/meta/json-shape.ts";
 import { SYNCED_PROGRAMS_ONLY_MARKER } from "../tools/runs/bench-contract.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
+import { waitFor } from "./helpers/processes.ts";
 
 const fixtures: string[] = [];
 const prepare =
@@ -207,8 +208,7 @@ describe.concurrent("campaign snapshots", () => {
       "-e",
       `import { hold } from ${JSON.stringify(join(import.meta.dir, "..", "src", "meta", "subprocess.ts"))}; hold(${JSON.stringify(join(lock, "holder"))}); await Bun.sleep(30000);`,
     ]);
-    const holding = performance.now() + 10_000;
-    while (!held(join(lock, "holder")) && performance.now() < holding) await Bun.sleep(20);
+    await waitFor(() => held(join(lock, "holder")));
     const ready = join(made.root, "reader-ready");
     const script = join(made.root, "reader.ts");
     writeFileSync(
@@ -222,9 +222,7 @@ describe.concurrent("campaign snapshots", () => {
       stderr: "pipe",
     });
     try {
-      const started = performance.now() + 5000;
-      while (!existsSync(ready) && performance.now() < started) await Bun.sleep(5);
-      expect(existsSync(ready)).toBe(true);
+      await waitFor(() => existsSync(ready));
       await Bun.sleep(1500);
       expect(existsSync(copied)).toBe(false);
     } finally {

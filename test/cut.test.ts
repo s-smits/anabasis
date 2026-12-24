@@ -66,6 +66,8 @@ function campaign(name: string, steps: readonly Step[], unanswered: readonly num
   return { source, events: read(join(source, "log.jsonl")) };
 }
 
+const roomy = () => false;
+
 const STEPS: readonly Step[] = [
   ["write", { path: "notes.md", content: "first\n" }],
   ["send_message", { message: "one" }],
@@ -122,11 +124,8 @@ describe("cutting a session right before a moment", () => {
       const cutEvents = events.findIndex(
         ({ kind, data }) => kind === "exam.turn" && data.turn === atTurn + 1,
       );
-      const said = await homeAt({ source, tree: ROOT, target }, events, {
-        seat: "exam",
-        session: "x-1",
-        cutEvents,
-      });
+      const cut = { seat: "exam", session: "x-1", cutEvents } as const;
+      const said = await homeAt({ source, tree: ROOT, target }, events, cut, roomy);
       return { said, home: join(target, "examiner-home") };
     };
     const late = await at("late", 5);
@@ -161,16 +160,16 @@ describe("cutting a session right before a moment", () => {
     const target = join(tmp, "seeds", "sim-lost");
     mkdirSync(target, { recursive: true });
     const cut = { seat: "exam", session: "x-1", cutEvents: 5 } as const;
-    await expect(homeAt({ source, tree: ROOT, target }, events, cut)).rejects.toThrow(
+    await expect(homeAt({ source, tree: ROOT, target }, events, cut, roomy)).rejects.toThrow(
       "T2 worked in x-1 and fails now",
     );
     const unsaved: LogEvent[] = [
       { at: "", kind: "draft.finished", data: { session: "d-1", ended: "stands" } },
       ...events,
     ];
-    await expect(homeAt({ source, tree: ROOT, target }, unsaved, { ...cut, cutEvents: 2 })).rejects.toThrow(
-      "d-1 left no saved folder",
-    );
+    await expect(
+      homeAt({ source, tree: ROOT, target }, unsaved, { ...cut, cutEvents: 2 }, roomy),
+    ).rejects.toThrow("d-1 left no saved folder");
   });
 
   it("prints a ready command with the steering prompt, and starts other models at a session boundary", () => {

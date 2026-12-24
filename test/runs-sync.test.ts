@@ -308,3 +308,20 @@ describe.concurrent("a host that does not answer", () => {
     expect(made.sshCalls()).toEqual([]);
   });
 });
+
+test("a machine that does not answer is named, and a move there reads as out of step", async () => {
+  const made = fixture();
+  const [checked, asked] = await Promise.all([
+    made.run(["--check"], { fleet: { offline: true } }),
+    made.drive(
+      `import { outOfStep } from "REPOSITORY/tools/runs/sync.ts";
+import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts";
+const [host] = hostsOf();
+console.log(JSON.stringify(await outOfStep("runner", host, "read")));`,
+      made.environment({}, {}, { offline: true }),
+    ),
+  ]);
+  expect(checked.code).toBe(1);
+  expect(checked.out).toContain("1 did not answer");
+  expect(parseJsonAs<string[]>(asked.out)).toEqual(["runner did not answer"]);
+});

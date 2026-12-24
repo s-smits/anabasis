@@ -1,4 +1,4 @@
-import { openSync } from "#src/meta/filesystem.ts";
+import { existsSync, openSync } from "#src/meta/filesystem.ts";
 import { repoRoot } from "#src/meta/git.ts";
 import { join } from "#src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
@@ -33,11 +33,9 @@ function unclean(root: string, line: readonly string[]): string[] {
   return failing;
 }
 
-function secretsIn(root: string, line: readonly string[], tips: readonly string[]): boolean {
-  const found = tips.flatMap((tip) => {
-    const first = line.find((commit) => gitSays(root, ["merge-base", "--is-ancestor", commit, tip]));
-    if (first === undefined) return [];
-    const { hits, refusedPaths } = scanAdded([parentOf(root, first), tip]);
+function secretsIn(root: string, line: readonly string[]): boolean {
+  const found = line.flatMap((commit) => {
+    const { hits, refusedPaths } = scanAdded([parentOf(root, commit), commit]);
     return hits.length + refusedPaths.length === 0 ? [] : [report(hits, refusedPaths)];
   });
   for (const shown of found) console.error(shown);
@@ -52,7 +50,7 @@ function unformatted(root: string, line: readonly string[], tips: readonly strin
       git(root, ["diff", "--name-only", "--diff-filter=ACMR", parentOf(root, first), tip]),
     );
     return changed.flatMap((path) => {
-      if (!FORMATTED.test(path) || path.startsWith("vendor/")) return [];
+      if (!FORMATTED.test(path)) return [];
       const input = runSync(["git", "show", `${tip}:${path}`], { cwd: root }).stdout;
       const output = runSync([capturedExecPath, "fmt", "--no-script", `--stdin-filepath=${path}`], {
         cwd: root,
@@ -79,6 +77,7 @@ async function mark(root: string, pushed: readonly { readonly branch: string; re
       return;
     }
     await Bun.sleep(2000);
+    if (!existsSync(root)) return;
   }
   let open: Pull[];
   try {
@@ -146,7 +145,7 @@ async function checked(
   const holds = (below: string, above: string): boolean =>
     gitSays(root, ["merge-base", "--is-ancestor", below, above]);
   const tips = heads.filter((head) => heads.every((other) => other === head || !holds(head, other)));
-  if (secretsIn(root, line, tips)) {
+  if (secretsIn(root, line)) {
     say("the secret scan found a credential-shaped literal in what this push adds. Nothing was pushed.");
     return false;
   }

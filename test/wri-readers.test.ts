@@ -2755,6 +2755,17 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
           { at: "2026-11-01T00:05:00Z", kind: "campaign.ended", data: { ending: "stop" } },
         ]).triggers.some((t) => t.name === "SOLVE NEVER FINISHED" && t.detail === "1 solve"),
       ).toBe(true);
+      const unfinished = (...kinds: LogEvent["kind"][]) =>
+        overview(
+          kinds.map((kind, i) => ({
+            at: `2026-11-01T00:0${String(i)}:00Z`,
+            kind,
+            data: { session: `s-${String(i)}`, ended: "finished", ending: "stop" },
+          })),
+        ).triggers.find((t) => t.name === "EXAMINER NEVER FINISHED")?.detail;
+      expect(unfinished("build.started", "campaign.ended")).toBeUndefined();
+      expect(unfinished("exam.finished", "build.started", "campaign.ended")).toBeUndefined();
+      expect(unfinished("exam.finished", "exam.started", "campaign.ended")).toBe("s-1");
 
       const withDraft: LogEvent[] = [
         {

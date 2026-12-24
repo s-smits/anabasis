@@ -13,7 +13,6 @@ import { noReactEffectRule } from "./rules/no-react-effect.ts";
 import { noShortCircuitedAwaitRule } from "./rules/no-short-circuited-await.ts";
 import { noSideEffectInPredicateRule } from "./rules/no-side-effect-in-predicate.ts";
 import { noTimedTestSentinelRule } from "./rules/no-timed-test-sentinel.ts";
-import { noTransposedArgumentRule } from "./rules/no-transposed-argument.ts";
 import { noUnprovenUnknownParameterRule } from "./rules/no-unproven-unknown-parameter.ts";
 import { requireAbortRaceGuardRule } from "./rules/require-abort-race-guard.ts";
 import { requireCapturedJsonRuntimeRule } from "./rules/require-captured-json-runtime.ts";
@@ -36,7 +35,6 @@ const anaPlugin = eslintCompatPlugin({
     "no-short-circuited-await": noShortCircuitedAwaitRule,
     "no-side-effect-in-predicate": noSideEffectInPredicateRule,
     "no-timed-test-sentinel": noTimedTestSentinelRule,
-    "no-transposed-argument": noTransposedArgumentRule,
     "no-unproven-unknown-parameter": noUnprovenUnknownParameterRule,
     "require-abort-race-guard": requireAbortRaceGuardRule,
     "require-captured-json-runtime": requireCapturedJsonRuntimeRule,

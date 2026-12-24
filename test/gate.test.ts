@@ -413,7 +413,7 @@ describe.concurrent("proveCommits", () => {
   const pulses = [
     [
       "an idle-wall rerun",
-      `${red}idle-wall: retrying 1 interrupted and 0 unfinished file(s) one at a time in one fresh process: test/two.test.ts`,
+      `${red}idle-wall: retrying 1 unfinished file(s) one at a time in one fresh process: test/two.test.ts`,
       true,
     ],
     ["an idle-wall error", `${red}idle-wall: error: the suite was ended by the idle wall`, false],

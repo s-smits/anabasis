@@ -1,40 +1,30 @@
-import type { CommandArgs } from "#skills/main/cli.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
-import { gitCaptured, gitMaybe } from "#src/meta/git.ts";
+import { gitCaptured, gitMaybe, mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, keyIfDefined, textOf } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
-import { capturedSpawn, errorMessage, runtimeProcess } from "#src/meta/process.ts";
-import { compareCodeUnits } from "#src/meta/digest.ts";
+import { homedir } from "#src/meta/os.ts";
+import { capturedExecPath, capturedSpawn, errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { killProcessGroup, runCaptured, sshOptions } from "#src/meta/subprocess.ts";
-import { byFrequency, countBy } from "#src/meta/text.ts";
 import {
   type Bench,
   benchesForRoot,
+  type BoxEngine,
   checkHost,
   checkSlots,
   configuredRuntime,
   type Host,
   hostsFor,
   MUTATION_RUNS,
+  ownBox,
   ownName,
   quoted,
   shellPath,
   snapshotTree,
   sshCommand,
 } from "#tools/runs/host-config.ts";
-import {
-  answeredBy,
-  functionsOf,
-  LEDGER,
-  linesOf,
-  mutantIds,
-  mutantsOf,
-  type Result,
-  resultsOf,
-  verdictOf,
-  type Yields,
-} from "./shared.ts";
+import { boxable, boxBuild, boxEnd, boxImage, boxReady, boxRun } from "./box.ts";
+import type { Result, Yields } from "./shared.ts";
 
 export interface FleetJob {
   readonly file: string;
@@ -58,8 +48,14 @@ export interface LocalBatchOutcome {
   readonly timedOut: boolean;
 }
 
+interface Box {
+  readonly engine: BoxEngine;
+  readonly image: string;
+}
+
 interface RemoteWorker {
   readonly kind: "remote";
+  readonly passedOn: Set<string>;
   readonly name: string;
   readonly host: Host;
   readonly system: string;
@@ -67,40 +63,49 @@ interface RemoteWorker {
   readonly dir: string;
   readonly bun: string;
   readonly commit: string;
+  readonly box: Box | null;
 }
 
 interface LocalWorker {
   readonly kind: "local";
   readonly name: "here";
-  readonly system: string;
   readonly workers: number;
 }
 
 type Worker = LocalWorker | RemoteWorker;
 
+const boxOf = (worker: Worker): Box | null => (worker.kind === "local" ? null : worker.box);
+
 const MIN_FREE_KIB = 3 * 1024 * 1024;
 const SETUP_TIMEOUT_MS = 25_000;
 const READY_TIMEOUT_MS = 120_000;
+const BUILD_TIMEOUT_MS = 600_000;
 const REMOTE_PATH = "$PATH:$HOME/.bun/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin";
+const HERE = "here";
 const SETUP_OK = "ANA_SETUP_OK";
 const READY_OK = "ANA_READY_OK";
 const RESULT_PREFIX = "@RESULT ";
 const BASELINE_FAIL_PREFIX = "@BASELINE_FAIL ";
+const UNMUTATED_FAILURE = "did not pass unmutated";
 const DONE_PREFIX = "@DONE";
 const DONE_LINE = /^@DONE (\d+) (\d+)$/u;
 
-const remoteSsh = (host: Host, script: string) => [
-  "ssh",
-  ...sshOptions(host.ssh),
-  host.ssh,
-  `/bin/bash --norc -c ${quoted(script)}`,
-];
+const onHost = (host: Host, script: string) =>
+  host.name === HERE
+    ? ["/bin/bash", "--norc", "-c", script]
+    : ["ssh", ...sshOptions(host.ssh), host.ssh, `/bin/bash --norc -c ${quoted(script)}`];
+
+function thisMachine(root: string, checks: number): Host[] {
+  const box = checks === 0 ? undefined : ownBox(root);
+  if (box === undefined) return [];
+  return [{ name: HERE, ssh: HERE, tree: mainTree(root), bun: capturedExecPath, checks, box }];
+}
 
 const cleanupRemoteDir = (host: Host, relDir: string) =>
   runCaptured(
-    remoteSsh(
+    onHost(
       host,
-      `rm -rf "$HOME/${relDir}-clones"* "$HOME/${relDir}-baselines.json" "$HOME/${relDir}.probe" && rm -rf "$HOME/${relDir}"`,
+      `${host.box === undefined ? "" : `export PATH="${REMOTE_PATH}"; ${boxEnd(host.box, relDir)}; `}rm -rf "$HOME/${relDir}-side" "$HOME/${relDir}.probe" && rm -rf "$HOME/${relDir}"`,
     ),
     { timeout: 15_000 },
   ).catch(() => undefined);
@@ -117,10 +122,16 @@ function pinnedBun(root: string): string {
   }
 }
 
-function setupScript(host: Host, relDir: string, pin: string, benches: readonly Bench[]): string {
+function setupScript(
+  host: Host,
+  relDir: string,
+  pin: string,
+  benches: readonly Bench[],
+  box: Box | null,
+): string {
   const configured = configuredRuntime(host).bun;
   const holdChecks = benches
-    .filter((bench) => bench.host?.name === host.name)
+    .filter((bench) => (bench.host?.name ?? HERE) === host.name)
     .map(
       ({ sitting }) =>
         `st="$(${shellPath(sitting)} status 2>/dev/null | head -n1 || true)"\nif [ "$st" != "idle" ]; then exit 75; fi`,
@@ -128,9 +139,10 @@ function setupScript(host: Host, relDir: string, pin: string, benches: readonly 
   return [
     "set -eu",
     ...holdChecks,
+    ...(box === null ? [] : [`export PATH="${REMOTE_PATH}"`, boxReady(box.engine)]),
     `d="$HOME/${relDir}"`,
     'if [ -L "$d" ] || [ -e "$d" ]; then exit 73; fi',
-    'mkdir -p "$d"',
+    'mkdir -p "$d" "$d-side"',
     'probe="$d.probe"; rm -f "$probe"; printf \'#!/bin/sh\\n\' >"$probe"; chmod +x "$probe"',
     '"$probe" & p=$!; (sleep 5; kill -9 "$p") >/dev/null 2>&1 & g=$!; disown "$g" 2>/dev/null || true',
     'if ! wait "$p" 2>/dev/null; then kill -9 "$g" 2>/dev/null || true; rm -f "$probe"; exit 69; fi',
@@ -147,7 +159,13 @@ function setupScript(host: Host, relDir: string, pin: string, benches: readonly 
   ].join("\n");
 }
 
-function checkoutScript(host: Host, relDir: string, commit: string, bun: string): string {
+function checkoutScript(
+  host: Host,
+  relDir: string,
+  commit: string,
+  bun: string,
+  build: string | null,
+): string {
   return [
     "set -eu",
     `export PATH="${REMOTE_PATH}"`,
@@ -159,16 +177,25 @@ function checkoutScript(host: Host, relDir: string, commit: string, bun: string)
     "git -c advice.detachedHead=false checkout -q --force --detach refs/mutate/base",
     `[ "$(git rev-parse HEAD)" = ${quoted(commit)} ]`,
     "git clean -ffdxq -e /node_modules -e /packages/ui/node_modules",
-    'for sub in "." "packages/ui"; do',
-    '  pkg="$sub/package.json"; lock="$sub/bun.lock"; nm="$sub/node_modules"',
-    '  if [ -f "$pkg" ] && [ -f "$lock" ]; then',
-    '    if [ -d "$tree/$nm" ] && cmp -s "$pkg" "$tree/$pkg" && cmp -s "$lock" "$tree/$lock"; then',
-    '      rm -rf "$nm"; ln -s "$tree/$nm" "$nm"',
-    "    else",
-    '      rm -rf "$nm"; "$bun_bin" install --frozen-lockfile --cwd "$sub" >/dev/null',
-    "    fi",
-    "  fi",
-    "done",
+    ...(build === null
+      ? [
+          'for sub in "." "packages/ui"; do',
+          '  pkg="$sub/package.json"; lock="$sub/bun.lock"; nm="$sub/node_modules"',
+          '  if [ -f "$pkg" ] && [ -f "$lock" ]; then',
+          '    if [ -d "$tree/$nm" ] && cmp -s "$pkg" "$tree/$pkg" && cmp -s "$lock" "$tree/$lock"; then',
+          '      rm -rf "$nm"; ln -s "$tree/$nm" "$nm"',
+          "    else",
+          '      rm -rf "$nm"; "$bun_bin" install --frozen-lockfile --cwd "$sub" >/dev/null',
+          "    fi",
+          "  fi",
+          "done",
+        ]
+      : [
+          "rm -rf node_modules packages/ui/node_modules",
+          "ln -s /opt/deps/node_modules node_modules",
+          "ln -s /opt/deps/packages/ui/node_modules packages/ui/node_modules",
+          build,
+        ]),
     `printf '${READY_OK}\\n'`,
   ].join("\n");
 }
@@ -177,9 +204,12 @@ const firstLine = (text: string): string => text.trim().split("\n")[0] ?? "";
 
 const SETUP_FAULTS: Readonly<Record<number, string>> = {
   69: "new programs do not start",
+  71: "the container engine asked for does not run there",
   73: "its run folder exists already",
   75: "a benchmark holds it",
 };
+
+const LEFT_UNTOUCHED: ReadonlySet<number | null> = new Set([71, 73, 75]);
 
 const setupFault = ({ exitCode, stderr }: { readonly exitCode: number | null; readonly stderr: string }) =>
   SETUP_FAULTS[exitCode ?? -1] ?? `setup gave no answer: ${firstLine(stderr)}`;
@@ -194,29 +224,45 @@ async function prepareRemote(req: {
 }): Promise<RemoteWorker | string> {
   const { host, root, commit, pin, benches, runTag } = req;
   const relDir = `${MUTATION_RUNS}/${runTag}`;
-  const setup = await runCaptured(remoteSsh(host, setupScript(host, relDir, pin, benches)), {
+  const box =
+    host.box !== undefined && boxable(root) ? { engine: host.box, image: boxImage(root, pin) } : null;
+  const abandon = async (why: string) => {
+    await cleanupRemoteDir(host, relDir);
+    return why;
+  };
+  const setup = await runCaptured(onHost(host, setupScript(host, relDir, pin, benches, box)), {
     timeout: SETUP_TIMEOUT_MS,
   });
   const lines = setup.stdout.trim().split("\n");
-  if (setup.exitCode !== 0 || lines.at(-1) !== SETUP_OK) return setupFault(setup);
+  if (LEFT_UNTOUCHED.has(setup.exitCode)) return setupFault(setup);
+  if (setup.exitCode !== 0 || lines.at(-1) !== SETUP_OK) return abandon(setupFault(setup));
   const [freeText = "", bun = "", system = ""] = lines;
   if (!/^\d+$/u.test(freeText) || Number(freeText) < MIN_FREE_KIB || bun === "") {
-    return bun === "" ? "no Bun" : `${(Number(freeText) / 1024 ** 2).toFixed(1)} GiB of disk free`;
+    return abandon(bun === "" ? "no Bun" : `${(Number(freeText) / 1024 ** 2).toFixed(1)} GiB of disk free`);
   }
   const push = await gitCaptured(
     root,
-    ["push", "--quiet", "--no-verify", "--force", `${host.ssh}:${relDir}`, `${commit}:refs/mutate/base`],
+    [
+      "push",
+      "--quiet",
+      "--no-verify",
+      "--force",
+      host.name === HERE ? join(homedir(), relDir) : `${host.ssh}:${relDir}`,
+      `${commit}:refs/mutate/base`,
+    ],
     { env: { ...runtimeProcess.env, GIT_SSH_COMMAND: sshCommand(host.ssh) }, timeout: READY_TIMEOUT_MS },
   );
-  if (push.exitCode !== 0) return `push failed: ${firstLine(push.stderr)}`;
-  const ready = await runCaptured(remoteSsh(host, checkoutScript(host, relDir, commit, bun)), {
-    timeout: READY_TIMEOUT_MS,
+  if (push.exitCode !== 0) return abandon(`push failed: ${firstLine(push.stderr)}`);
+  const build = box === null ? null : boxBuild(box.engine, box.image, pin);
+  const ready = await runCaptured(onHost(host, checkoutScript(host, relDir, commit, bun, build)), {
+    timeout: build === null ? READY_TIMEOUT_MS : BUILD_TIMEOUT_MS,
   });
   if (ready.exitCode !== 0 || ready.stdout.trim().split("\n").at(-1) !== READY_OK) {
-    return `checkout failed: ${firstLine(ready.stderr)}`;
+    return abandon(`checkout failed: ${firstLine(ready.stderr)}`);
   }
   return {
     kind: "remote",
+    passedOn: new Set(),
     name: host.name,
     host,
     system,
@@ -224,26 +270,17 @@ async function prepareRemote(req: {
     dir: relDir,
     bun,
     commit,
+    box,
   };
 }
 
-const OS_OWNERS: ReadonlyMap<string, string> = new Map([
-  ["src/sandbox/linux-bwrap.ts", "Linux"],
-  ["src/sandbox/isolation.ts", "Darwin"],
-]);
-
 export function takeFleetBatch<J extends FleetJob>(
   queue: FleetTask<J>[],
-  worker: { readonly name: string; readonly system: string; readonly workers: number },
+  worker: { readonly name: string; readonly workers: number },
   totalWorkers: number,
   ineligible: ReadonlySet<string>,
-  liveSystems: ReadonlySet<string>,
 ): FleetTask<J>[] {
-  const canTake = (item: FleetTask<J>): boolean => {
-    if (ineligible.has(`${worker.name}\0${item.job.file}`)) return false;
-    const pref = OS_OWNERS.get(item.job.file);
-    return pref === undefined || pref === worker.system || !liveSystems.has(pref);
-  };
+  const canTake = (item: FleetTask<J>): boolean => !ineligible.has(`${worker.name}\0${item.job.file}`);
   const firstIdx = queue.findIndex(canTake);
   if (firstIdx === -1) return [];
   const cap = Math.max(
@@ -412,15 +449,20 @@ async function runRemoteBatch<J extends FleetJob>(req: {
     "--timeout",
     String(seconds),
     "--clones",
-    `"$HOME/${worker.dir}-clones"`,
+    `"$HOME/${worker.dir}-side/clones"`,
     "--baseline-cache",
-    `"$HOME/${worker.dir}-baselines.json"`,
+    `"$HOME/${worker.dir}-side/baselines.json"`,
     ...(stopAtKill ? ["--stop-at-kill"] : []),
     ...(Number.isFinite(deadline) ? ["--until", quoted(new Date(deadline).toISOString())] : []),
   ];
   const caffeinate = worker.system === "Darwin" ? "caffeinate -i " : "";
-  const cmd = `set -eu; export PATH="${REMOTE_PATH}"; cd "$HOME/${worker.dir}"; exec ${caffeinate}${quoted(worker.bun)} .claude/skills/test-code-alignment/scripts/mutate.ts ${flags.join(" ")}`;
-  const child = capturedSpawn(remoteSsh(worker.host, cmd), {
+  const mutate = `.claude/skills/test-code-alignment/scripts/mutate.ts ${flags.join(" ")}`;
+  const start =
+    worker.box === null
+      ? `exec ${caffeinate}${quoted(worker.bun)} ${mutate}`
+      : boxRun(worker.box.engine, worker.box.image, worker.dir, `bun ${mutate}`);
+  const cmd = `set -eu; export PATH="${REMOTE_PATH}"; cd "$HOME/${worker.dir}"\n${start}`;
+  const child = capturedSpawn(onHost(worker.host, cmd), {
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
@@ -476,7 +518,15 @@ async function runRemoteBatch<J extends FleetJob>(req: {
       streamState.doneCounts.tested === completed.size &&
       streamState.doneCounts.tested + streamState.doneCounts.unrun === batch.length &&
       (completed.size > 0 || baselineFailed.size > 0);
-    if (!sawDone && errText.trim() !== "") console.error(`${worker.name}: ${firstLine(errText)}`);
+    const [warnings = [], rest = []] = [true, false].map((warns) =>
+      errText.split("\n").filter((line) => line.includes(UNMUTATED_FAILURE) === warns),
+    );
+    for (const line of warnings.filter((one) => !worker.passedOn.has(one))) {
+      worker.passedOn.add(line);
+      console.error(`${worker.name}: ${line}`);
+    }
+    const fault = firstLine(rest.join("\n"));
+    if (!sawDone && fault !== "") console.error(`${worker.name}: ${fault}`);
     if (streamState.protocolError === true || (sawDone && !countsOk)) {
       return { completed: new Set<string>(), baselineFailed: new Set<string>(), ok: false };
     }
@@ -494,6 +544,8 @@ export async function runFleetMutants<J extends FleetJob>(req: {
   readonly root: string;
   readonly tasks: readonly FleetTask<J>[];
   readonly localWorkers: number;
+  readonly boxWorkers: number;
+  readonly guarded: ReadonlySet<string>;
   readonly stopAtKill: boolean;
   readonly seconds: number;
   readonly deadline: number;
@@ -507,6 +559,8 @@ export async function runFleetMutants<J extends FleetJob>(req: {
     root,
     tasks,
     localWorkers,
+    boxWorkers,
+    guarded,
     stopAtKill,
     seconds,
     deadline,
@@ -516,15 +570,14 @@ export async function runFleetMutants<J extends FleetJob>(req: {
     runLocal,
     recordResult,
   } = req;
-  const localSystem = runtimeProcess.platform === "darwin" ? "Darwin" : "Linux";
-  const workers: Worker[] =
-    localWorkers > 0 ? [{ kind: "local", name: "here", system: localSystem, workers: localWorkers }] : [];
+  const workers: Worker[] = localWorkers > 0 ? [{ kind: "local", name: "here", workers: localWorkers }] : [];
   const remotes: RemoteWorker[] = [];
+  const peers = (checkHost()?.trim() ?? "") === HERE ? [] : hostsFor(root);
   const candidates =
-    Date.now() < deadline &&
-    (checkHost()?.trim() ?? "") !== "here" &&
-    gitMaybe(root, "rev-parse", "--git-dir") !== null
-      ? hostsFor(root).filter((host) => exclude?.has(host.name) !== true && exclude?.has(host.ssh) !== true)
+    Date.now() < deadline && gitMaybe(root, "rev-parse", "--git-dir") !== null
+      ? [...thisMachine(root, boxWorkers), ...peers].filter(
+          (host) => exclude?.has(host.name) !== true && exclude?.has(host.ssh) !== true,
+        )
       : [];
   if (candidates.length > 0) {
     const commit = snapshotTree(root, "mutate snapshot");
@@ -532,11 +585,7 @@ export async function runFleetMutants<J extends FleetJob>(req: {
     const benches = benchesForRoot(root);
     const runTag = `${ownName()}-${String(runtimeProcess.pid)}-${crypto.randomUUID().slice(0, 8)}`;
     const ready = await Promise.all(
-      candidates.map(async (host) => {
-        const remote = await prepareRemote({ host, root, commit, pin, benches, runTag });
-        if (isString(remote)) await cleanupRemoteDir(host, `${MUTATION_RUNS}/${runTag}`);
-        return remote;
-      }),
+      candidates.map((host) => prepareRemote({ host, root, commit, pin, benches, runTag })),
     );
     for (const [at, remote] of ready.entries()) {
       if (isString(remote)) console.error(`${candidates[at]?.name ?? ""} sits out: ${remote}`);
@@ -548,13 +597,21 @@ export async function runFleetMutants<J extends FleetJob>(req: {
     throw new Error("no mutation workers available (all hosts unavailable or excluded)");
   }
   console.error(
-    `mutants run on ${workers.map((w) => `${w.name} (${String(w.workers)})`).join(", ")} at once`,
+    `mutants run on ${workers.map((w) => `${w.name} (${String(w.workers)}${boxOf(w) === null ? "" : ` in ${boxOf(w)?.engine ?? ""}`})`).join(", ")} at once`,
   );
   const expected = new Set(tasks.map((task) => task.mutant.id));
   const doneIds = new Set<string>();
   const queue = [...tasks];
   const live = new Set<Worker>(workers);
-  const ineligible = new Set<string>();
+  const boxedFiles = tasks.flatMap(({ job }) => (guarded.has(job.file) ? [job.file] : []));
+  const ineligible = new Set(
+    workers.flatMap((w) => (boxOf(w) === null ? boxedFiles.map((file) => `${w.name}\0${file}`) : [])),
+  );
+  if (boxedFiles.length > 0 && workers.every((w) => boxOf(w) === null)) {
+    console.error(
+      `${String(boxedFiles.length)} mutants stay unrun: they are near code that ends processes or deletes folders, and no box takes part`,
+    );
+  }
   const waiters: (() => void)[] = [];
   const wake = () => {
     while (waiters.length > 0) waiters.pop()?.();
@@ -564,9 +621,8 @@ export async function runFleetMutants<J extends FleetJob>(req: {
     const settled = await Promise.allSettled(
       workers.map(async (worker) => {
         while (Date.now() < deadline && live.has(worker) && !signal.aborted) {
-          const liveSystems = new Set([...live].map((w) => w.system));
           const totalW = [...live].reduce((sum, w) => sum + w.workers, 0);
-          const batch = takeFleetBatch(queue, worker, totalW, ineligible, liveSystems);
+          const batch = takeFleetBatch(queue, worker, totalW, ineligible);
           if (batch.length === 0) {
             if (inFlight === 0) {
               wake();
@@ -625,144 +681,4 @@ export async function runFleetMutants<J extends FleetJob>(req: {
     await Promise.allSettled(remotes.map((w) => cleanupRemoteDir(w.host, w.dir)));
   }
   return { read: doneIds.size, unrun: Math.max(0, expected.size - doneIds.size) };
-}
-
-const ANSWERED_SHARE = 0.1;
-type Site = Pick<Result, "id" | "file" | "line" | "label">;
-
-export function clustersOf(
-  root: string,
-  survivors: readonly Site[],
-  ids = new Map<string, Map<string, Site>>(),
-) {
-  return [...Map.groupBy(survivors, (r) => r.file)]
-    .flatMap(([file, rows]) => {
-      const fns = existsSync(join(root, file)) ? functionsOf(root, file) : [];
-      const groups = Map.groupBy(rows, (row) => {
-        const offset = Number(row.id.slice(file.length + 1).split(":")[0]);
-        return fns.findLast((fn) => fn.start <= offset && offset < fn.end);
-      });
-      const total = ids.get(file)?.size ?? (existsSync(join(root, file)) ? mutantIds(root, file).size : 0);
-      const dense = rows.length >= 10 || (rows.length >= 2 && total > 0 && rows.length / total >= 0.2);
-      return [...groups].map(([owner, group]) => ({
-        file,
-        fn: owner?.name ?? "<module>",
-        line: owner?.declLine ?? Math.min(...group.map((row) => row.line)),
-        count: group.length,
-        share: total === 0 ? "unknown" : `${String(rows.length)}/${String(total)}`,
-        route: dense || group.length >= 5 ? "commit-r" : "review E2E path",
-        operators: byFrequency(group, (row) => row.label)
-          .map(([label, hits]) => `${label} ×${String(hits.length)}`)
-          .join(", "),
-        sites: group.toSorted(
-          (a, b) => a.line - b.line || compareCodeUnits(a.label, b.label) || compareCodeUnits(a.id, b.id),
-        ),
-      }));
-    })
-    .toSorted(
-      (a, b) =>
-        b.count - a.count ||
-        compareCodeUnits(a.file, b.file) ||
-        a.line - b.line ||
-        compareCodeUnits(a.fn, b.fn),
-    );
-}
-
-function comparison({ killed }: Result, old: string) {
-  const others = new Set(Object.entries(killed).flatMap(([n, k]) => (n === old ? [] : [k])));
-  const kept = others.has(true);
-  if (!kept && (killed[old] == null || others.has(null))) return "unread";
-  return `${killed[old] === true ? "O" : "-"}${kept ? "N" : "-"}`;
-}
-
-export function report(args: CommandArgs, results: readonly string[]): number {
-  for (const file of results) {
-    if (!existsSync(file)) return args.die(`results file does not exist: ${file}`);
-  }
-  const before = args.value("before");
-  if (before !== null && !existsSync(before)) return args.die(`--before file does not exist: ${before}`);
-  const [old, rows, sources, ids] = [
-    args.value("old"),
-    resultsOf(...results),
-    new Map<string, string[]>(),
-    new Map<string, Map<string, Site>>(),
-  ];
-  const sourceOf = (f: string) => {
-    if (!sources.has(f)) sources.set(f, existsSync(f) ? readFileSync(f, "utf8").split("\n") : []);
-    return sources.get(f) ?? [];
-  };
-  const ledger = linesOf(LEDGER);
-  const staleIds = new Set<string>();
-  const sitesOf = (file: string) => {
-    const cached = ids.get(file);
-    if (cached !== undefined) return cached;
-    const sites = new Map((existsSync(file) ? mutantsOf(".", file) : []).map((m) => [m.id, m]));
-    ids.set(file, sites);
-    return sites;
-  };
-  const answered = answeredBy(
-    ledger.join("\n"),
-    (f, l) => sourceOf(f)[l - 1] ?? "",
-    (file) => sitesOf(file).values(),
-  );
-  const current = ({ file, id, label, line }: Result) => {
-    const site = sitesOf(file).get(id);
-    if (site?.line === line && site.label === label) return true;
-    staleIds.add(id);
-    return false;
-  };
-  const classified = rows.map((row) => {
-    const verdict = old === null ? verdictOf(row) : comparison(row, old);
-    if (verdict === "O-" && !current(row)) return { row, verdict: "unread" };
-    if (verdict !== "survived") return { row, verdict };
-    return { row, verdict: !current(row) ? "unread" : answered(row) ? "answered" : verdict };
-  });
-  if (staleIds.size > 0)
-    console.error(
-      `${String(staleIds.size)} stale mutant IDs counted as unread. Regenerate with mutate.ts list --ids.`,
-    );
-  const loss = old === null ? "survived" : "O-";
-  const unanswered = classified.filter(({ verdict }) => verdict === loss || verdict === "unread");
-  const found = before === null ? 0 : resultsOf(before).filter((r) => verdictOf(r) === "survived").length;
-  const answers = classified.filter(({ verdict }) => verdict === "answered").length;
-  const overAnswered = before !== null && answers > found * ANSWERED_SHARE;
-  if (overAnswered) {
-    console.error(
-      `${String(answers)} survivors answered of the ${String(found)} the pass found; fix all but ${String(Math.floor(found * ANSWERED_SHARE))}`,
-    );
-  }
-  const open = Number(unanswered.length > 0 || overAnswered);
-  if (args.flag("survivors")) {
-    for (const { row } of unanswered) console.log(row.id);
-    return open;
-  }
-  if (args.flag("clusters")) {
-    const measured = classified.filter(({ verdict }) => verdict !== "unread").length;
-    const survived = unanswered.flatMap(({ row, verdict }) => (verdict === loss ? [row] : []));
-    console.log("file  function  survived  route  file share  operators");
-    for (const c of clustersOf(".", survived, ids)) {
-      console.log(
-        `${c.file}  ${c.fn}:${String(c.line)}  ${String(c.count)}  ${c.route}  ${c.share}  ${c.operators}`,
-      );
-      for (const [line, group] of Map.groupBy(c.sites, (site) => site.line)) {
-        console.log(
-          `  ${String(line)} [${group.map((site) => site.label).join(", ")}] ${sourceOf(c.file)[line - 1]?.trim() ?? ""}`,
-        );
-      }
-    }
-    for (const { row, verdict } of unanswered)
-      if (verdict === "unread") console.log(`${staleIds.has(row.id) ? "stale" : "unread"}  ${row.id}`);
-    console.log(
-      `${String(survived.length)}/${String(measured)} ${loss}, ${String(rows.length - measured)} unread`,
-    );
-    return open;
-  }
-  const cols =
-    old === null ? ["killed", "answered", "survived", "unread"] : ["ON", "O-", "-N", "--", "unread"];
-  console.log(["file", ...cols].join("  "));
-  for (const [file, group] of byFrequency(classified, ({ row }) => row.file)) {
-    const counts = countBy(group, ({ verdict }) => verdict);
-    console.log([file, ...cols.map((k) => String(counts[k] ?? 0))].join("  "));
-  }
-  return open;
 }

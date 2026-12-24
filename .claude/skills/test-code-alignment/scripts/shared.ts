@@ -295,6 +295,12 @@ export function indexSuites(rawRoot: string, explicitSuites?: readonly string[])
   }
   const spawnersOf = (owner: string): readonly string[] =>
     (dirSpawnerGates(root, dirname(owner), dirSpawners).get(owner) ?? []).map((g) => g.host);
+  const hooks = join(root, ".githooks");
+  const hookTexts = (existsSync(hooks) ? readdirSync(hooks) : []).map(
+    (name) => [`.githooks/${name}`, readFileSync(join(hooks, name), "utf8")] as const,
+  );
+  const hooksOf = (owner: string) =>
+    hookTexts.flatMap(([path, text]) => (text.includes(owner) ? [path] : []));
   let timings: ReadonlyMap<string, number> | null = null;
   const stemOf = (p: string) => basename(p).replace(/(?:\.test)?\.ts$/u, "");
   return {
@@ -304,14 +310,16 @@ export function indexSuites(rawRoot: string, explicitSuites?: readonly string[])
         const lit = parsed.get(s);
         return (
           lit?.spawns === true &&
-          (mentionsSpawnPath(lit, file) || mentionsSpawnPath(lit, relative(dirname(s), file)))
+          [file, ...hooksOf(file)].some(
+            (path) => mentionsSpawnPath(lit, path) || mentionsSpawnPath(lit, relative(dirname(s), path)),
+          )
         );
       }),
     }),
     orderedFor: (owner: string, extras: readonly string[] = []): string[] => {
       timings ??= timingsOf(root);
       const activeTimings = timings;
-      const targets = [owner, ...spawnersOf(owner)];
+      const targets = [owner, ...spawnersOf(owner), ...hooksOf(owner)];
       const affinityOf = (target: string, test: string) => {
         const [o, t] = [stemOf(target), stemOf(test)];
         return t === o
@@ -703,18 +711,21 @@ export function mutantIds(root: string, file: string, lines?: ReadonlySet<number
 export function collectMutantTasks<
   J extends { readonly file: string; readonly out: string; readonly ids?: ReadonlySet<string> },
 >(root: string, jobs: readonly J[]) {
-  return jobs.flatMap((job) => {
-    const mutants = mutantsOf(root, job.file);
+  const tasks = jobs.flatMap((job) => {
+    const mutants = mutantsOf(root, job.file).filter(({ id }) => job.ids?.has(id) ?? true);
     const wanted = [...(job.ids ?? [])].filter((id) => id.startsWith(`${job.file}:`));
-    const current = new Set(mutants.map(({ id }) => id));
-    const stale = wanted.filter((id) => !current.has(id)).length;
+    const stale = wanted.length - mutants.length;
     if (stale > 0) {
       console.error(
         `stale --only IDs in ${job.file}: ${String(stale)}/${String(wanted.length)} matched no current mutant (code moved since recorded)`,
       );
     }
-    return mutants.filter(({ id }) => job.ids?.has(id) ?? true).map((mutant) => ({ mutant, job }));
+    return mutants.map((mutant) => ({ mutant, job }));
   });
+  if (tasks.length === 0 && jobs.some(({ ids }) => ids !== undefined && ids.size > 0)) {
+    throw new Error("none of the IDs asked for is a mutant of these files, so nothing ran");
+  }
+  return tasks;
 }
 
 export type Yields = Map<string, { runs: number; kills: number }>;

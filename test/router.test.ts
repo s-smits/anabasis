@@ -21,6 +21,7 @@ import { dirname, join } from "../src/meta/path.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 
 import { execTextSync, spawnTextSync } from "./helpers/bun-spawn-sync.ts";
+import { waitFor } from "./helpers/processes.ts";
 
 const ROUTER = join(import.meta.dir, "..", "tools", "runtime", "router");
 const realPs = Bun.which("ps") ?? "/bin/ps";
@@ -55,6 +56,7 @@ if [[ -e "$home/load" && "\${args[*]:1}" == *proc/loadavg* ]]; then
   exit 0
 fi
 if [[ -e "$home/no-chrome" && "\${args[*]:1}" == *google-chrome* ]]; then exit 1; fi
+if [[ "\${args[*]:1}" == *"git replay"* ]]; then [[ ! -e "$home/old-git" ]]; exit; fi
 if [[ -e "$home/has-chrome" && "\${args[*]:1}" == *google-chrome* ]]; then exit 0; fi
 if [[ -e "$home/flaky" ]]; then
   left="$(cat "$home/flaky")"
@@ -76,7 +78,7 @@ case "$*" in *run.js*) exec ${capturedExecPath} "$@" ;; esac
 if [[ "\${1-}" == --version ]]; then echo 1.4.2; exit 0; fi
 if [[ "\${1-}" == install ]]; then exit 0; fi
 printf 'bun=%s\\tactive=%s\\tstrict=%s\\tworkers=%s\\tbail=%s\\tclimb=%s\\tpaths=%s\\thostLoad=%s\\thosts=%s\\targs=%s\\n' "$0" "\${ANA_RUNNER_ACTIVE-}" \\
-  "\${ANA_LINT_STRICT-}" "\${ANA_TEST_WORKERS-}" "\${ANA_TEST_BAIL-}" "\${ANA_CLIMB-}" "\${ANA_LINT_PATHS-}" "\${ANA_TEST_HOST_LOAD-}" "\${ANA_HOSTS-}" "$*" >>"$HOME/bun.log"
+  "\${ANA_LINT_STRICT-}" "\${ANA_TEST_WORKERS-}" "\${ANA_TEST_BAIL-}" "\${ANA_CLIMB-}" "\${ANA_LINT_PATHS-}" "\${ANA_TEST_IDLE_SECONDS-}" "\${ANA_HOSTS-}" "$*" >>"$HOME/bun.log"
 status=0
 for arg in "$@"; do
   case "$arg" in
@@ -159,7 +161,7 @@ const STRIPPED_ENV = new Set([
   "ANA_RUNNER_ACTIVE",
   "ANA_RUNNER_SPARE_HELD",
   "ANA_TEST_WORKERS",
-  "ANA_TEST_HOST_LOAD",
+  "ANA_TEST_IDLE_SECONDS",
   "ANA_LINT_STRICT",
   "ANA_LINT_PATHS",
   "ANA_TEST_BAIL",
@@ -386,14 +388,6 @@ function makeCase(options: { readonly copySource?: boolean } = {}) {
     spreadLoads,
     fresh,
   };
-}
-
-async function waitFor(check: () => boolean, seconds = 20): Promise<void> {
-  const deadline = performance.now() + seconds * 1000;
-  while (!check()) {
-    if (performance.now() > deadline) throw new Error("condition did not settle");
-    await Bun.sleep(50);
-  }
 }
 
 async function routedCase(args: readonly string[], cwd = templateSource) {
@@ -711,7 +705,7 @@ describe.concurrent("which host runs a task", () => {
     ]);
   });
 
-  it("skips hosts without Chrome for gate and browser tests under auto, but not gate --static", async () => {
+  it("skips hosts without Chrome or a new enough git for the tasks that need them, but not for gate --static", async () => {
     const setupChrome = () => {
       const sb = makeCase();
       sb.spreadLoads();
@@ -724,7 +718,7 @@ describe.concurrent("which host runs a task", () => {
         const sb = setupChrome();
         const gate = await sb.run(["run", "gate"], { ANA_CHECK_HOST: "auto" });
         expect(gate.status, gate.stderr).toBe(0);
-        expect(gate.stderr).toMatch(/chrome: skipping [^\n]*m1[^\n]*\(no Chrome installed\)/u);
+        expect(gate.stderr).toMatch(/skipping [^\n]*m1 \(no Chrome\)/u);
         expect(calls(sb.hostHome("fake-mac"))).toEqual([]);
         expect(calls(sb.hostHome("fake-linux")).length > 0 || calls(sb.home).length > 0).toBe(true);
       })(),
@@ -734,15 +728,25 @@ describe.concurrent("which host runs a task", () => {
           ANA_CHECK_HOST: "auto",
         });
         expect(browser.status, browser.stderr).toBe(0);
-        expect(browser.stderr).toMatch(/chrome: skipping [^\n]*m1[^\n]*\(no Chrome installed\)/u);
+        expect(browser.stderr).toMatch(/skipping [^\n]*m1 \(no Chrome\)/u);
         expect(calls(sb.hostHome("fake-mac"))).toEqual([]);
         expect(sb.ran("fake-linux") || calls(sb.home).length > 0).toBe(true);
       })(),
       (async () => {
+        const sb = makeCase();
+        sb.spreadLoads();
+        writeFileSync(join(sb.hostHome("fake-mac"), "old-git"), "");
+        const tests = await sb.run(["test"], { ANA_CHECK_HOST: "auto" });
+        expect(tests.status, tests.stderr).toBe(0);
+        expect(tests.stderr).toMatch(/skipping [^\n]*m1 \(no git replay --ref\)/u);
+        expect(calls(sb.hostHome("fake-mac"))).toEqual([]);
+      })(),
+      (async () => {
         const sb = setupChrome();
+        writeFileSync(join(sb.hostHome("fake-mac"), "old-git"), "");
         const staticGate = await sb.run(["run", "gate", "--", "--static"], { ANA_CHECK_HOST: "auto" });
         expect(staticGate.status, staticGate.stderr).toBe(0);
-        expect(staticGate.stderr).not.toContain("chrome: skipping");
+        expect(staticGate.stderr).not.toContain("skipping");
         expect(lastCall(sb.hostHome("fake-mac"))?.args).toBe("run gate --static");
       })(),
     ]);
@@ -1009,7 +1013,7 @@ describe.concurrent("which host runs a task", () => {
       ANA_CHECK_HOST: "m1",
       ANA_CLIMB: "1",
       ANA_LINT_PATHS: "src/a.ts",
-      ANA_TEST_HOST_LOAD: "2",
+      ANA_TEST_IDLE_SECONDS: "2",
     });
     expect(result.status, result.stderr).toBe(0);
     expect(lastCall(sb.hostHome("fake-mac"))).toMatchObject({ climb: "1", paths: "src/a.ts", hostLoad: "2" });
@@ -1531,5 +1535,19 @@ esac
     ).toBe(4);
     expect(performance.now() - quick).toBeLessThan(3000);
     expect(heldIn(sb.queueOf("local"))).toEqual([]);
+  });
+
+  it("ends its task and frees the slot when it is told to stop", async () => {
+    const sb = makeCase();
+    const slots = slotHarness(sb);
+    try {
+      const [child] = await slots.started("stopped", { ANA_CHECK_HOST: "here" });
+      expect(heldIn(sb.queueOf("local"))).toHaveLength(1);
+      child.kill("SIGTERM");
+      expect(await child.exited).toBe(130);
+      expect(heldIn(sb.queueOf("local"))).toEqual([]);
+    } finally {
+      await slots.released();
+    }
   });
 });

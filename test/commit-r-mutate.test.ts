@@ -1,9 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import {
-  clustersOf,
-  handleStreamLine,
-  takeFleetBatch,
-} from "../.claude/skills/test-code-alignment/scripts/fleet.ts";
+import { handleStreamLine, takeFleetBatch } from "../.claude/skills/test-code-alignment/scripts/fleet.ts";
+import { clustersOf } from "../.claude/skills/test-code-alignment/scripts/report.ts";
 import { parseBunVerdict } from "../.claude/skills/test-code-alignment/scripts/local-runner.ts";
 import {
   indexSuites,
@@ -26,7 +23,7 @@ import { gitCaptured, gitText, gitTextInEnv } from "../src/meta/git.ts";
 import { hold, release, runCaptured } from "../src/meta/subprocess.ts";
 import { capturedJsonParse } from "../src/meta/json-runtime.ts";
 import { asRecord } from "../src/meta/json-shape.ts";
-import { capturedExecPath, processAnswers, runtimeProcess } from "../src/meta/process.ts";
+import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { snapshotTree } from "../tools/runs/host-config.ts";
 import { localPipe, rowsOf, runReach, runScript, scratchRoot, SCRIPT } from "./helpers/mutation.ts";
@@ -331,12 +328,12 @@ describe("the mutation oracle", () => {
 
   it("records a mutant that hangs past --timeout as unread, never as a kill, and ends what its test started", () => {
     const tree = join(root, "hang-tree");
-    const pids = join(root, "hang-pids");
+    const [starts, marker] = [join(root, "hang-starts"), join(root, "hang-kid")];
     mkdirSync(tree);
     writeFileSync(join(tree, "c.ts"), "export const done = (x: number) => x > 1;\n");
     writeFileSync(
       join(tree, "c.test.ts"),
-      `import { appendFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nimport { done } from "./c.ts";\nit("ends", () => {\n  const kid = Bun.spawn(["sleep", "300"], { stdio: ["ignore", "ignore", "ignore"] });\n  appendFileSync(${JSON.stringify(pids)}, \`\${kid.pid}\\n\`);\n  while (!done(2)) {}\n  expect(done(2)).toBe(true);\n});\n`,
+      `import { appendFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nimport { done } from "./c.ts";\nit("ends", () => {\n  Bun.spawn([process.execPath, "-e", "await Bun.sleep(300000)", ${JSON.stringify(marker)}], { stdio: ["ignore", "ignore", "ignore"] });\n  appendFileSync(${JSON.stringify(starts)}, "started\\n");\n  while (!done(2)) {}\n  expect(done(2)).toBe(true);\n});\n`,
     );
     const suites = join(root, "hang-suites.json");
     writeFileSync(suites, JSON.stringify({ old: ["c.test.ts"], new: ["c.test.ts"] }));
@@ -370,9 +367,14 @@ describe("the mutation oracle", () => {
         .map(({ id }) => id)
         .join("\n"),
     );
-    const started = readFileSync(pids, "utf8").trim().split("\n").map(Number);
-    expect(started.length).toBeGreaterThan(2);
-    expect(started.filter((pid) => processAnswers(pid))).toStrictEqual([]);
+    expect(readFileSync(starts, "utf8").trim().split("\n").length).toBeGreaterThan(2);
+    const control = Bun.spawn([capturedExecPath, "-e", "await Bun.sleep(300000)", marker], {
+      stdio: ["ignore", "ignore", "ignore"],
+    });
+    const listed = Bun.spawnSync(["ps", "-axww", "-o", "pid=,args="]).stdout.toString();
+    control.kill("SIGKILL");
+    const alive = listed.split("\n").filter((line) => line.includes(marker));
+    expect(alive.map((line) => Number.parseInt(line, 10))).toStrictEqual([control.pid]);
   }, 60_000);
 
   it("refuses to run mutants when a baseline suite fails or gives no verdict unmutated", () => {
@@ -450,6 +452,10 @@ describe("the mutation oracle", () => {
       ["m.ts:39:> -> >=", { pass: true, fail: null, spawned: false }],
       ["m.ts:91:< -> <=", { pass: false, fail: null, spawned: true }],
     ]);
+    writeFileSync(only, "m.ts:999:moved\n");
+    const none = runScript("run", tree, "m.ts", "--out", out, "--suites", suites, "--only", only);
+    expect(none.exitCode).toBe(2);
+    expect(none.stderr.toString()).toContain("none of the IDs asked for is a mutant of these files");
     const mixed = join(root, "mixed-out.jsonl");
     writeFileSync(
       mixed,
@@ -687,6 +693,17 @@ describe("the mutation oracle", () => {
       'import { expect, it } from "bun:test";\nimport { run } from "../src/host.ts";\nit("runs", () => expect(typeof run).toBe("function"));\n',
     );
     expect(indexSuites(spawnerTree).orderedFor("src/child.ts")).toStrictEqual(["test/host.test.ts"]);
+    mkdirSync(join(spawnerTree, ".githooks"));
+    writeFileSync(join(spawnerTree, ".githooks", "pre-push"), 'exec bun "$(dirname "$0")/../src/child.ts"\n');
+    writeFileSync(
+      join(spawnerTree, "test", "hook.test.ts"),
+      'import { join } from "node:path";\nconst hook = join(import.meta.dir, "..", ".githooks", "pre-push");\nBun.spawnSync(["sh", hook]);\n',
+    );
+    expect(indexSuites(spawnerTree).byFile("src/child.ts").spawned).toStrictEqual(["test/hook.test.ts"]);
+    expect(indexSuites(spawnerTree).orderedFor("src/child.ts").toSorted()).toStrictEqual([
+      "test/hook.test.ts",
+      "test/host.test.ts",
+    ]);
     expect(
       spawnerGatesFor(spawnerTree, ["src/child.ts"])
         .get("src/child.ts")
@@ -1075,46 +1092,15 @@ describe("the mutation oracle", () => {
         job: jobOf("src/kernel/size.ts"),
       },
     ];
-    const macBatch = takeFleetBatch(
+    const hostBatch = takeFleetBatch(
       q,
-      { name: "here", system: "Darwin", workers: 2 },
+      { name: "here", workers: 2 },
       4,
-      new Set(["here\0src/kernel/size.ts"]),
-      new Set(["Darwin", "Linux"]),
+      new Set(["here\0src/sandbox/linux-bwrap.ts", "here\0src/sandbox/isolation.ts"]),
     );
-    expect(macBatch.map((x) => x.mutant.id)).toEqual(["mac-1"]);
-    const linuxOnlyQ = [
-      {
-        mutant: { id: "lin-only", file: "src/sandbox/linux-bwrap.ts", line: 1, label: "a" },
-        job: jobOf("src/sandbox/linux-bwrap.ts"),
-      },
-    ];
-    expect(
-      takeFleetBatch(
-        linuxOnlyQ,
-        { name: "here", system: "Darwin", workers: 2 },
-        4,
-        new Set(),
-        new Set(["Darwin", "Linux"]),
-      ),
-    ).toEqual([]);
-    expect(
-      takeFleetBatch(
-        linuxOnlyQ,
-        { name: "here", system: "Darwin", workers: 2 },
-        4,
-        new Set(),
-        new Set(["Darwin"]),
-      ).map((x) => x.mutant.id),
-    ).toEqual(["lin-only"]);
-    const linuxBatch = takeFleetBatch(
-      q,
-      { name: "box", system: "Linux", workers: 2 },
-      4,
-      new Set(),
-      new Set(["Darwin", "Linux"]),
-    );
-    expect(linuxBatch.map((x) => x.mutant.id)).toEqual(["lin-1", "gen-1"]);
+    expect(hostBatch.map((x) => x.mutant.id)).toEqual(["gen-1"]);
+    const boxBatch = takeFleetBatch(q, { name: "box", workers: 2 }, 4, new Set());
+    expect(boxBatch.map((x) => x.mutant.id)).toEqual(["lin-1", "mac-1"]);
 
     const byFile = new Map([
       [
@@ -1320,6 +1306,12 @@ describe("the mutation oracle", () => {
 
     const [fakeBin, fakeHome] = [join(root, "drop-bin"), join(root, "drop-home")];
     const dropOut = join(root, "drop.jsonl");
+    writeFileSync(
+      join(batchTree, "sour.test.ts"),
+      'import { expect, it } from "bun:test";\nimport { ok } from "./good.ts";\nit("sour", () => expect(ok(1)).toBe("sour"));\n',
+    );
+    const dropSuites = join(root, "drop-suites.json");
+    writeFileSync(dropSuites, JSON.stringify({ good: ["good.test.ts"], sour: ["sour.test.ts"] }));
     mkdirSync(fakeBin);
     mkdirSync(fakeHome);
     writeFileSync(
@@ -1345,7 +1337,7 @@ esac
         "--out",
         dropOut,
         "--suites",
-        fleetSuites,
+        dropSuites,
       ].concat(["--fleet", "--local", "0"]),
       {
         env: {
@@ -1361,7 +1353,8 @@ esac
       },
     );
     expect(dropped.stderr.toString()).toContain("drop-box gave no verdict");
-    expect(rowsOf(dropOut).map((row) => row.killed)).toEqual([{ good: true }]);
+    expect(dropped.stderr.toString().match(/drop-box: baseline suite "sour" did not pass/gu)).toHaveLength(1);
+    expect(rowsOf(dropOut).map((row) => row.killed)).toEqual([{ good: true, sour: null }]);
 
     const started = join(root, "stop-started.txt");
     writeFileSync(

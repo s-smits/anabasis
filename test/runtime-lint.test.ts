@@ -3,10 +3,20 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/files
 import { join, resolve } from "../src/meta/path.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
-import { BUN_LINT_ARGS, type Diagnostic, optionalFinding, strictByConfig } from "../tools/runtime/lint.ts";
+import {
+  BUN_LINT_ARGS,
+  type Diagnostic,
+  optionalFinding,
+  oxlintDiagnostics,
+  strictByConfig,
+} from "../tools/runtime/lint.ts";
 import { spawnTextSync } from "./helpers/bun-spawn-sync.ts";
 
 describe("runtime lint configuration", () => {
+  it("refuses a linter that answers with something other than findings", async () => {
+    await expect(oxlintDiagnostics(["--help"])).rejects.toThrow("produced no json");
+  });
+
   it("rejects abandoned async work, hidden promises, loose conditions, missing variants and unsafe any", () => {
     const root = resolve(import.meta.dirname, "..");
     const dir = mkdtempSync(join(tmpdir(), "ana-runtime-lint-"));

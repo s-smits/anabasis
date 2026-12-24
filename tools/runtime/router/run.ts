@@ -41,7 +41,7 @@ const FORWARDED = [
   "ANA_LINT_PATHS",
   "ANA_TEST_BAIL",
   "ANA_TEST_WORKERS",
-  "ANA_TEST_HOST_LOAD",
+  "ANA_TEST_IDLE_SECONDS",
   "ANA_CLIMB",
 ];
 const EXIT = { usage: 2, unavailable: 69, noSlot: 75, interrupted: 130, noVerdict: 255 } as const;
@@ -52,7 +52,27 @@ const BUN_TIMES = "test/.test-timings.json";
 const NEWEST_SHARE = 0.3;
 const LEAST_CHUNK_MS = 20_000;
 const CHROME_MAC = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const CHROME_PROBE = `[ -n "\${ANA_UI_CHROME:-}" ] && [ -x "$ANA_UI_CHROME" ] || [ -x "${CHROME_MAC}" ] || command -v google-chrome >/dev/null 2>&1 || command -v google-chrome-stable >/dev/null 2>&1`;
+const CHROME_PROBE = `if [ -n "\${ANA_UI_CHROME:-}" ]; then [ -x "$ANA_UI_CHROME" ]; else [ -x "${CHROME_MAC}" ] || command -v google-chrome >/dev/null 2>&1 || command -v google-chrome-stable >/dev/null 2>&1; fi`;
+
+interface Need {
+  readonly name: string;
+  readonly probe: string;
+  readonly wants: (task: readonly string[]) => boolean;
+}
+
+const runsTests = (task: readonly string[]): boolean =>
+  task[0] === "test" || (task[0] === "gate" && !task.includes("--static"));
+const NEEDS: readonly Need[] = [
+  {
+    name: "Chrome",
+    probe: CHROME_PROBE,
+    wants: (task) =>
+      runsTests(task) &&
+      (task[0] === "gate" ||
+        task.some((arg) => arg.includes("packages/ui") || /browser-[^/]*\.test\./u.test(arg))),
+  },
+  { name: "git replay --ref", probe: "git replay -h 2>&1 | grep -q -- --ref-action", wants: runsTests },
+];
 
 interface Ran {
   readonly status: number;
@@ -630,41 +650,34 @@ async function sharded(
   return exits.find((status) => status !== 0) ?? 0;
 }
 
-const needsChrome = (task: readonly string[]): boolean =>
-  task[0] === "gate"
-    ? !task.includes("--static")
-    : task[0] === "test" &&
-      task.slice(1).some((arg) => arg.includes("packages/ui") || /browser-[^/]*\.test\./u.test(arg));
-
-async function hasChrome(place: Place, timeoutMs: number): Promise<boolean> {
-  if (place === undefined) {
-    const configured = runtimeProcess.env.ANA_UI_CHROME ?? "";
-    if (configured !== "") return existsSync(configured);
-    return existsSync(CHROME_MAC) || (await runCaptured(["/bin/sh", "-c", CHROME_PROBE])).exitCode === 0;
-  }
-  return (
-    (await runCaptured(["ssh", ...sshOptions(place.ssh), place.ssh, CHROME_PROBE], { timeout: timeoutMs }))
-      .exitCode === 0
+const lacksOf = async (place: Place, needs: readonly Need[], timeoutMs: number): Promise<string[]> => {
+  const held = await Promise.all(
+    needs.map(async ({ probe }) => {
+      const asked = `PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"; ${probe}`;
+      const argv =
+        place === undefined ? ["/bin/sh", "-c", asked] : ["ssh", ...sshOptions(place.ssh), place.ssh, asked];
+      return (await runCaptured(argv, { timeout: timeoutMs })).exitCode === 0;
+    }),
   );
-}
+  return needs.flatMap(({ name }, at) => (held[at] === true ? [] : [name]));
+};
 
-async function filterChromePlaces(places: readonly Place[]): Promise<readonly Place[]> {
+async function ablePlaces(places: readonly Place[], task: readonly string[]): Promise<readonly Place[]> {
+  const needs = NEEDS.filter(({ wants }) => wants(task));
   const waitMs = setting("ANA_RUNNER_PICK_WAIT", 5) * 1000;
-  const checks = await Promise.all(
-    places.map(async (place) => ({ place, ok: await hasChrome(place, waitMs) })),
+  const asked = await Promise.all(
+    places.map(async (place) => ({ place, lacks: await lacksOf(place, needs, waitMs) })),
   );
-  const capable = checks.filter(({ ok }) => ok).map(({ place }) => place);
-  if (capable.length === places.length) return places;
-  const skipped = checks.filter(({ ok }) => !ok).map(({ place }) => place?.name ?? ownName());
-  if (capable.length > 0) {
-    say(`chrome: skipping ${skipped.join(", ")} (no Chrome installed)`);
-    return capable;
+  const unable = asked.filter(({ lacks }) => lacks.length > 0);
+  if (unable.length === 0) return places;
+  const named = unable.map(({ place, lacks }) => `${place?.name ?? ownName()} (no ${lacks.join(", no ")})`);
+  if (unable.length < places.length) {
+    say(`skipping ${named.join(", ")}`);
+    return asked.filter(({ lacks }) => lacks.length === 0).map(({ place }) => place);
   }
-  if (await hasChrome(undefined, waitMs)) {
-    say(`chrome: no selected host has Chrome (${skipped.join(", ")}); running locally`);
-    return [undefined];
-  }
-  return places;
+  if ((await lacksOf(undefined, needs, waitMs)).length > 0) return places;
+  say(`no selected host has what the task needs: ${named.join(", ")}; running locally`);
+  return [undefined];
 }
 
 async function main(argv: readonly string[]): Promise<number> {
@@ -690,7 +703,7 @@ async function main(argv: readonly string[]): Promise<number> {
     TEST_FILE.test(arg) || statSync(join(root, arg), { throwIfNoEntry: false })?.isDirectory() === true;
   const shards = all && task[0] === "test" && task.slice(1).every(isPath);
   const { places: rawPlaces, picked, linux } = await placesFor(shards);
-  const places = picked && needsChrome(task) ? await filterChromePlaces(rawPlaces) : rawPlaces;
+  const places = picked ? await ablePlaces(rawPlaces, task) : rawPlaces;
   let commit: string | null = null;
   const commitOf = (): string => (commit ??= snapshotTree(root, "runner snapshot"));
   if (shards) return await sharded(job, places, linux, commitOf);

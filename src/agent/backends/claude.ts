@@ -50,12 +50,12 @@ import {
   saveTranscript,
   stageFork,
   stageResume,
-  TOOL_PREFIX,
-  TOOL_SERVER,
   usageOf,
 } from "./claude-transcript.ts";
 
 const CLAUDE_PROVIDER = "claude";
+const TOOL_SERVER = "custom-tools";
+const TOOL_PREFIX = `mcp__${TOOL_SERVER}__`;
 export const CLAUDE_API_PROVIDER = "claude-api";
 const ACCOUNTS = new Map([
   [
@@ -335,10 +335,11 @@ function open(
     name.slice(0, MAX_MCP_TOOL_NAME) === name
       ? name
       : `${name.slice(0, MAX_MCP_TOOL_NAME - 9)}_${sha256(name).slice(0, 8)}`;
-  const tools = getCurrentTools(context.messages).map((tool) => {
+  const given = getCurrentTools(context.messages);
+  const tools = given.map((tool) => {
     const name = wire(tool.name);
     resolved.set(`${TOOL_PREFIX}${name}`, tool.name);
-    resolved.set(name, tool.name);
+    resolved.set(tool.name, tool.name);
     return {
       name,
       description: tool.description,
@@ -376,6 +377,7 @@ function open(
           : stageResume(
               configDir,
               persist,
+              context.messages.findLast((message) => message.role === "assistant")?.responseId,
               restore.map((result) => ({
                 type: "tool_result",
                 tool_use_id: result.toolCallId,
@@ -386,12 +388,12 @@ function open(
       ),
       ...keysIf(staged !== undefined, () => ({ forkSession: true })),
       ...keyIfDefined("resumeSessionAt", staged?.resumeSessionAt),
-      systemPrompt: { type: "custom", prompt: own, snapshot: staged === undefined },
+      systemPrompt: { type: "custom", prompt: own, snapshot: false },
       tools: claude.webSearch === false ? [] : CLI_TOOLS,
       skills: [],
       ...keysIf(tools.length > 0, () => ({
         mcpServers: { [TOOL_SERVER]: createToolServer(TOOL_SERVER, tools) },
-        toolAliases: Object.fromEntries(tools.map(({ name }) => [name, `${TOOL_PREFIX}${name}`])),
+        toolAliases: Object.fromEntries(given.map(({ name }) => [name, `${TOOL_PREFIX}${wire(name)}`])),
       })),
       verbatimPrompts: true,
       permissionMode: "bypassPermissions",
@@ -640,6 +642,7 @@ function take(reader: TurnReader, message: SDKAssistantMessage): void {
   if (served === "<synthetic>") return;
   const { model, turn, pending, servedModels } = reader;
   reader.last = message;
+  turn.responseId = message.message.id;
   if (!servedModels.includes(served)) servedModels.push(served);
   if (turn.responseModel === undefined || sameServedModel(turn.responseModel, model.id))
     turn.responseModel = served;

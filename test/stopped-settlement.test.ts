@@ -352,10 +352,7 @@ it("uses the promotion reader's settled wrong passes in safeguard nine", async (
   const settled = compared(failed.events, fixed, failed.labels);
   const events = billed.map((event) =>
     event.kind === REPORTED
-      ? {
-          ...event,
-          data: { ...event.data, ...asRecord(settled), settled: { labels: {}, passes } },
-        }
+      ? { ...event, data: { ...event.data, ...asRecord(settled), settled: { labels: {}, passes } } }
       : event,
   );
   events.push({

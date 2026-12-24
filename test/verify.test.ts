@@ -441,10 +441,7 @@ export const objective = (req) => ("files" in req ? req.files.length : 42);`,
       ];
       expect(
         await openVerifier({ checks: fileChecks, tools })(task("plain"), { value: 1 }, undefined, files),
-      ).toEqual({
-        kind: "pass",
-        objective: 2,
-      });
+      ).toEqual({ kind: "pass", objective: 2 });
       const request = { artifact: { value: 1 }, publicTask: task("plain"), hidden: null, files };
       const missing = { ...truth, execution: { ...truth.execution, filePaths: ["missing.txt"] } };
       expect(checkEvaluationRequest(missing, request).files).toEqual([]);
@@ -525,10 +522,7 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
       kind: "faulty",
       check: "nanTimeout",
     });
-    expect(await quick(task("hungTool"), { value: 1 })).toMatchObject({
-      kind: "faulty",
-      check: "hungTool",
-    });
+    expect(await quick(task("hungTool"), { value: 1 })).toMatchObject({ kind: "faulty", check: "hungTool" });
 
     const fakeHome = join(root, "fake-home");
     const fakeTools = join(fakeHome, "bundle-tools");
@@ -656,10 +650,7 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
     });
     expect(
       await verifyEdge(rubricTask, { ok: true, acc: 0.8, cal: 0.4, list: [], mutateArr: true }),
-    ).toMatchObject({
-      kind: "faulty",
-      check: "objective",
-    });
+    ).toMatchObject({ kind: "faulty", check: "objective" });
 
     writeFileSync(
       join(edgeDir, EVALUATOR_FILE),
@@ -885,18 +876,12 @@ export const checks = {
     const verifyHijack = openVerifier({ checks: hijackDir, tools });
     expect(
       await verifyHijack({ taskId: "t-hijack", family: "cell", publicInput: {}, hidden: {} }, {}),
-    ).toEqual({
-      kind: "fail",
-      blocking: ["forge"],
-    });
+    ).toEqual({ kind: "fail", blocking: ["forge"] });
 
     writeFileSync(join(hijackDir, EVALUATOR_FILE), "export const checks = { forge: () => true };\n");
     expect(
       await verifyHijack({ taskId: "t-hijack", family: "cell", publicInput: {}, hidden: {} }, {}),
-    ).toEqual({
-      kind: "fail",
-      blocking: ["forge"],
-    });
+    ).toEqual({ kind: "fail", blocking: ["forge"] });
 
     const driftTools = join(root, "drift-tools");
     mkdirSync(join(driftTools, "bin"), { recursive: true });

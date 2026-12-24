@@ -128,11 +128,7 @@ describe("per-machine .toolchain/setup build cache", () => {
       expect(caps.programs).toContain("run-hello");
 
       const stampFirst = readFileSync(join(first.buildDir ?? "", "stamp.txt"), "utf8");
-      const second = await materializeToolchain(toolTree, {
-        repoRoot: REPO_ROOT,
-        cacheRoot,
-        network: false,
-      });
+      const second = await materializeToolchain(toolTree, { repoRoot: REPO_ROOT, cacheRoot, network: false });
       expect(second.cached).toBe(true);
       expect(second.buildDir).toBe(first.buildDir);
       expect(second.outputDigest).toBe(first.outputDigest);
@@ -152,20 +148,10 @@ describe("per-machine .toolchain/setup build cache", () => {
 
       const base = await sandboxBase(
         solveRoot,
-        {
-          repoRoot: REPO_ROOT,
-          network: false,
-          readAllowRoots: [toolTree],
-        },
+        { repoRoot: REPO_ROOT, network: false, readAllowRoots: [toolTree] },
         "setup solve test",
       );
-      const sandbox = {
-        base,
-        dirs: solveRoot,
-        toolTree,
-        toolBuild: rebuilt.buildDir,
-        limits: TEST_LIMITS,
-      };
+      const sandbox = { base, dirs: solveRoot, toolTree, toolBuild: rebuilt.buildDir, limits: TEST_LIMITS };
       let out = "";
       const ran = await runSandboxed(sandbox, "hello --help && run-hello", {
         onData: (chunk) => {
@@ -355,11 +341,7 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
     try {
       const { harnessDir } = makeNativeHarness(home);
       writeFileSync(join(harnessDir, "agent", "BUILT_AGENTS.md"), "# Guide\nUse hello.\n");
-      const bench = {
-        request: { states, repoRoot: REPO_ROOT },
-        home,
-        tree: null,
-      };
+      const bench = { request: { states, repoRoot: REPO_ROOT }, home, tree: null };
       const frozen = await snapshot(bench);
       const { solverTools: toolsId, toolBuild } = await resolveSolverTools(
         { dir: frozen.dir, digest: frozen.harness.digest },
@@ -696,11 +678,7 @@ ln -s /bin/sh "$ANA_TOOLCHAIN_BUILD/bin/sh-link"
       try {
         await expect(
           snapshot(
-            {
-              request: { states: slowStates, repoRoot: REPO_ROOT },
-              home: slowHome,
-              tree: null,
-            },
+            { request: { states: slowStates, repoRoot: REPO_ROOT }, home: slowHome, tree: null },
             ac.signal,
           ),
         ).rejects.toThrow();

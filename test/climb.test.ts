@@ -236,10 +236,7 @@ describe("the chance of a false promotion among an epoch's attempts", () => {
       ...attempt("g-3", "S", "h3").data,
       frontier: { differences: [0], falseRate: 0.05 },
     });
-    const stepped = event(REPORTED, {
-      ...attempt("g-1", "S", "h2").data,
-      frontier: { differences: [1, 1] },
-    });
+    const stepped = event(REPORTED, { ...attempt("g-1", "S", "h2").data, frontier: { differences: [1, 1] } });
     const log = [started, stepped, attempt("g-2", "S", "h2"), rated];
     const [epoch] = epochsOf(log);
     expect(epoch?.falsePromotion).toMatchObject({ attempts: 3, errors: 0, controls: 0 });
@@ -640,9 +637,7 @@ describe("a campaign against its bars", () => {
         setting: SETTING,
         versions: TASKS6,
         scored: { differences: TASKS6.map(() => 0) },
-        ...keysIf(extra.starterObjectives !== undefined, () => ({
-          objective: { direction: "lower" },
-        })),
+        ...keysIf(extra.starterObjectives !== undefined, () => ({ objective: { direction: "lower" } })),
       }),
     ];
     const promoted = [reported("g-1", "S", "h1"), promotedTo("h1", "S"), ...TASKS6.flatMap(heldOut)];
@@ -688,10 +683,7 @@ describe("a campaign against its bars", () => {
       ...promoted,
       ...compared("g-2", "h1", "S", 2, { starter: drifts, noise: allZero, judged: true }),
     ];
-    expect(epochsOf(judgedTiedLog)[0]?.falsePromotion).toMatchObject({
-      controls: 0,
-      tied: 1,
-    });
+    expect(epochsOf(judgedTiedLog)[0]?.falsePromotion).toMatchObject({ controls: 0, tied: 1 });
     expect(barLines(judgedTiedLog)[2]).toBe(
       "- Baseline A/A control: 1 judged starter comparison excluded (no starter split-arm judge votes). Observational only.",
     );

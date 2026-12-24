@@ -598,10 +598,7 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
         level: 0.02,
       }),
       event(1.2, "solve.started", { solve: "s-1", comparison: "g-1", task: "t1", condition: "c1" }),
-      event(1.3, "solve.finished", {
-        solve: "s-1",
-        ending: { outcome: "pass", kind: "valid" },
-      }),
+      event(1.3, "solve.finished", { solve: "s-1", ending: { outcome: "pass", kind: "valid" } }),
       event(1.4, "solve.started", { solve: "s-2", comparison: "g-1", task: "t1", condition: "c2" }),
       event(1.5, "solve.finished", {
         solve: "s-2",
@@ -703,12 +700,7 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
       event(2.5, "task.gate", { version: "v1", outcome: "refused" }),
       event(2.6, "task.gate", { version: "v2", outcome: "refused" }),
       event(2.7, "task.gate", { version: "v3", outcome: "refused" }),
-      event(2.75, "build.finished", {
-        session: "b-0",
-        ended: "finished",
-        changed: true,
-        harness: badDigest,
-      }),
+      event(2.75, "build.finished", { session: "b-0", ended: "finished", changed: true, harness: badDigest }),
       event(2.8, "build.finished", {
         session: "b-1",
         ended: "finished",

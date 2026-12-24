@@ -167,9 +167,7 @@ type SandboxEnvironmentArgs =
       readonly network?: NetworkReach | undefined;
       readonly sandboxed?: true | undefined;
     })
-  | {
-      readonly sandboxed: false;
-    };
+  | { readonly sandboxed: false };
 
 export function sandboxEnvironment(args: SandboxEnvironmentArgs): string {
   const runtime =

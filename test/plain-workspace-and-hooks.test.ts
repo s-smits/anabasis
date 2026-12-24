@@ -463,10 +463,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
           { path: "audit.sqlite", bytes: 1000, sha256: "2" },
         ],
       },
-      {
-        passed: false,
-        files: [{ path: "memo.md", bytes: 1000, sha256: "3" }],
-      },
+      { passed: false, files: [{ path: "memo.md", bytes: 1000, sha256: "3" }] },
     ]);
     expect(diff).toContain("outcome split (1/2 passed)");
     expect(diff).toContain("audit.sqlite (1/2)");
@@ -511,13 +508,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
           solverTools: harness,
           verifierTools: "v1",
           sandbox: "sb",
-          limits: {
-            wallSeconds: 60,
-            turns: 4,
-            shellDefaultSeconds: 10,
-            shellMaxSeconds: 10,
-            concurrency: 2,
-          },
+          limits: { wallSeconds: 60, turns: 4, shellDefaultSeconds: 10, shellMaxSeconds: 10, concurrency: 2 },
           host: "h1",
           side: "test",
         });
@@ -689,13 +680,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
           solverTools: "s1",
           verifierTools: "v1",
           sandbox: "sb",
-          limits: {
-            wallSeconds: 60,
-            turns: 4,
-            shellDefaultSeconds: 10,
-            shellMaxSeconds: 10,
-            concurrency: 2,
-          },
+          limits: { wallSeconds: 60, turns: 4, shellDefaultSeconds: 10, shellMaxSeconds: 10, concurrency: 2 },
           host: "h1",
           side: "test",
         });
@@ -759,24 +744,13 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
       expect(settledCounter.scored?.p).toBeLessThanOrEqual(0.05);
       const afterSettle = read(cLog);
       expect(stopRule(afterSettle).sinceStep).toBe(0);
-      append(cLog, "build.finished", {
-        session: "b-1",
-        harness: "cand",
-        changed: true,
-        ended: "finished",
-      });
+      append(cLog, "build.finished", { session: "b-1", harness: "cand", changed: true, ended: "finished" });
       const plan = {
         patience: 6,
         unprepared: false,
         practice: null,
         starter: "old",
-        wanted: {
-          target: 12,
-          solves: 2,
-          level: 0.05,
-          builds: false,
-          cap: { dollars: 100, reserve: 1 },
-        },
+        wanted: { target: 12, solves: 2, level: 0.05, builds: false, cap: { dollars: 100, reserve: 1 } },
         pastStop: null,
         prompted: false,
         admits: [],

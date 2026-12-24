@@ -602,10 +602,7 @@ describe.concurrent("Claude turn protocol and provider error mapping", () => {
 
   it("maps refusal, rate-limit error, and non-success subtypes to provider errors", async () => {
     const limit = (status: "allowed" | "rejected") =>
-      JSON.stringify({
-        type: "rate_limit_event",
-        rate_limit_info: { status, resetsAt: 1_700_000_000 },
-      });
+      JSON.stringify({ type: "rate_limit_event", rate_limit_info: { status, resetsAt: 1_700_000_000 } });
     const cases: readonly (readonly [(raw: string) => string, string])[] = [
       [(raw) => raw.replaceAll('"stop_reason":"end_turn"', '"stop_reason":"refusal"'), "refusal"],
       [
@@ -1037,13 +1034,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
         home,
         models: (_, shutdown) =>
           modelsWith(
-            claudeProvider({
-              home,
-              executable,
-              shutdown,
-              compaction: "off",
-              persist: { dir, seat },
-            }),
+            claudeProvider({ home, executable, shutdown, compaction: "off", persist: { dir, seat } }),
           ),
         persistence: { dir: join(dir, "pi"), offset, elapsed: () => 0 },
         model: haiku,

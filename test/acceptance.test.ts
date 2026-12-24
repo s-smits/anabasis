@@ -263,10 +263,7 @@ describe("control tallies, faults, and instruments", () => {
     const mixedBrief: Brief = {
       ...BRIEF,
       truthChecks: [
-        {
-          ...OK_CHECK,
-          execution: { ...OK_CHECK.execution, requiredToolIds: ["alpha", "beta"] },
-        },
+        { ...OK_CHECK, execution: { ...OK_CHECK.execution, requiredToolIds: ["alpha", "beta"] } },
       ],
     };
     const mixed = await reading({
@@ -1045,21 +1042,14 @@ describe("rubric sensitivity, baselines, and probe edges", () => {
 
     const singleTask = await runEdge(
       makeTasks(1, (id) => ({ k: id })),
-      async () => ({
-        kind: "pass",
-        objective: 0.5,
-        scores: { acc: 0.5 },
-      }),
+      async () => ({ kind: "pass", objective: 0.5, scores: { acc: 0.5 } }),
     );
     expect(singleTask.faults.some((f) => f.includes("passed every other example task"))).toBe(false);
     expect(singleTask.notes.some((n) => n.includes("code rubric item acc"))).toBe(true);
 
     const zeroAccepted = await runEdge(
       makeTasks(2, (id) => ({ k: id })),
-      async () => ({
-        kind: "fail",
-        blocking: ["ok"],
-      }),
+      async () => ({ kind: "fail", blocking: ["ok"] }),
     );
     expect(zeroAccepted.notes.some((n) => n.includes("code rubric item acc"))).toBe(false);
 

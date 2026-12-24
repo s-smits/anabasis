@@ -180,10 +180,7 @@ const of = (name: string, kind: string, first = false): JsonObject[] => {
 
 const builderScript =
   (base: Seated, calls: readonly Step[]): Seated =>
-  (campaign, given) => ({
-    ...base(campaign, given),
-    builder: scripted(calls),
-  });
+  (campaign, given) => ({ ...base(campaign, given), builder: scripted(calls) });
 
 const said = (name: string, tool: string): string[] =>
   of(name, CALLED).flatMap((call) => (call.tool === tool && isString(call.text) ? [call.text] : []));
@@ -693,10 +690,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     };
     expect(
       await harnessBuilder([...seeded(name), "--practice", "4", "--target", "5", ...LEVEL], seats),
-    ).toMatchObject({
-      move: "end",
-      ending: "finished",
-    });
+    ).toMatchObject({ move: "end", ending: "finished" });
     const at = positions(name);
     expect(at(EXAM_STARTED)).toBeLessThan(at(`${CALLED}:practice`));
     expect(at(`${CALLED}:practice`)).toBeLessThan(at(EXAMINED));

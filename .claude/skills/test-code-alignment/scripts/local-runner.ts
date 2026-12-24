@@ -122,10 +122,7 @@ export async function runBunTest(
       timeout: seconds * 1000,
       ...keyIfDefined("signal", limits.signal),
     });
-    return {
-      said: parseBunVerdict(ran.exitCode, ran.stderr, paths.length, grouped),
-      stderr: ran.stderr,
-    };
+    return { said: parseBunVerdict(ran.exitCode, ran.stderr, paths.length, grouped), stderr: ran.stderr };
   } finally {
     await runTmp.release();
   }

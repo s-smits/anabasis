@@ -779,12 +779,7 @@ export function writing(
     result: () => ({ puts: desk.proposed, held: desk.held, refused: desk.refused }),
     ask: (next: Terms) => {
       desk.pending.clear();
-      Object.assign(desk, {
-        request: next,
-        proposed: 0,
-        held: [],
-        refused: [],
-      });
+      Object.assign(desk, { request: next, proposed: 0, held: [], refused: [] });
       const events = read(next.log, OPENING_KINDS);
       if (pendingDecision(events) !== null) desk.tried.clear();
       const since = events.findLastIndex(({ kind }) => kind === "exam.started");

@@ -544,9 +544,5 @@ export function solveEconomyOf(
   const turnCaps = [
     ...new Set(solves.flatMap((solve) => (solve.modelTurns === null ? [] : [solve.modelTurns]))),
   ].toSorted((a, b) => a - b);
-  return {
-    meanBill: mean(bills),
-    validTurnsMedian: median(validTurns),
-    turnCaps,
-  };
+  return { meanBill: mean(bills), validTurnsMedian: median(validTurns), turnCaps };
 }

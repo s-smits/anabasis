@@ -61,11 +61,7 @@ export interface Host {
   readonly now?: (() => number) | undefined;
 }
 
-export const HOST: Host = {
-  load: () => loadavg()[0] ?? 0,
-  cores: availableParallelism(),
-  waitMs: 30_000,
-};
+export const HOST: Host = { load: () => loadavg()[0] ?? 0, cores: availableParallelism(), waitMs: 30_000 };
 
 const LOOKS = 60;
 const PAUSE_POLL_MS = 5000;
@@ -220,9 +216,7 @@ export interface Turn {
 
 export type Values = ReturnType<typeof flagsOf>;
 
-type TurnSource = Pick<Turn, "values" | "opening" | "seats" | "held" | "campaign"> & {
-  readonly log: string;
-};
+type TurnSource = Pick<Turn, "values" | "opening" | "seats" | "held" | "campaign"> & { readonly log: string };
 
 const DEFAULTS = { reserve: COMPARISON_OPTIONS.reserve.default, effort: "high" } as const;
 const STR = { type: "string" } as const;

@@ -495,11 +495,7 @@ function scoreComponents(pair: Paired) {
     const scale = (freshValid * oldValid * each) / votes.length;
     const raw = judgedGainTotal(pair, weights, votes) * scale;
     const objective = tieBreak ? Math.sign(raw) * Math.max(1, Math.abs(raw)) : raw;
-    return {
-      validity,
-      objective,
-      judged: { weights, votes, scale },
-    };
+    return { validity, objective, judged: { weights, votes, scale } };
   }
   return { validity, objective: codeGainTotal(pair) * each, judged: null };
 }

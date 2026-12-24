@@ -307,12 +307,7 @@ describe("the three backends", () => {
       auth: fauxProvider().provider.auth,
       streamSimple: (_asked, context, request) => {
         claudeSeen.push(request?.sessionId);
-        return provider.streamSimple(model, context, {
-          ...request,
-          apiKey: access,
-          transport: "sse",
-          fetch,
-        });
+        return provider.streamSimple(model, context, { ...request, apiKey: access, transport: "sse", fetch });
       },
     });
     await runAgent({
@@ -386,12 +381,7 @@ describe("the three backends", () => {
                 plan_type: "plus",
               },
             },
-            {
-              status: 429,
-              headers: {
-                "x-codex-primary-reset-at": String(resetUnix),
-              },
-            },
+            { status: 429, headers: { "x-codex-primary-reset-at": String(resetUnix) } },
           ),
         check: (msg) => {
           expect(resetOf(msg, new Date("2026-10-12T10:00:00Z"))?.toISOString()).toBe(expectedIso);
@@ -531,9 +521,7 @@ it("classifies Codex auth state without exposing tokens", () => {
     expect(codexCredential().refresh).toBe(secret);
     Bun.env[CODEX_AUTH_ENV] = JSON.stringify({ tokens: { access_token: jwt(1000) } });
     expect(() => codexCredential()).toThrow(`${CODEX_AUTH_ENV} holds no ChatGPT login`);
-    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({
-      tokens: { access_token: "h.e30.s", refresh_token: secret },
-    });
+    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({ tokens: { access_token: "h.e30.s", refresh_token: secret } });
     expect(() => codexCredential()).toThrow(`${CODEX_AUTH_ENV}: the access token carries no expiry`);
     Bun.env[CODEX_AUTH_ENV] = "{bad";
     expect(codexAuthStatus(100_000)).toBe("invalid");

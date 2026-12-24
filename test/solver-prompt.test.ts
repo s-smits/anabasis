@@ -97,10 +97,7 @@ describe("the solver's system prompt", () => {
 
     const libOnly = systemPrompt({
       ...TOLD,
-      capabilities: caps({
-        envScript: true,
-        libraries: ["lib/anastat/survey.py", "R/fit.R"],
-      }),
+      capabilities: caps({ envScript: true, libraries: ["lib/anastat/survey.py", "R/fit.R"] }),
     });
     expect(libOnly).toContain("## Libraries and runtime environment");
     expect(libOnly).toContain("`$ANA_TOOLCHAIN/env.sh` is sourced automatically");
@@ -109,10 +106,7 @@ describe("the solver's system prompt", () => {
     expect(libOnly).toContain("- `R/`: `fit.R`");
     expect(libOnly).not.toContain("## CLI programs");
 
-    const hookOnly = systemPrompt({
-      ...TOLD,
-      capabilities: caps({ hook: true }),
-    });
+    const hookOnly = systemPrompt({ ...TOLD, capabilities: caps({ hook: true }) });
     expect(hookOnly).toContain("## Pre-submit verification hook");
     expect(hookOnly).toContain("`$ANA_TOOLCHAIN/hooks/before_submit`");
     expect(hookOnly).not.toContain("## CLI programs");
@@ -204,11 +198,7 @@ describe("what a solve opens with", () => {
           { path: "data/sales.csv", file: "data/sales.csv", bytes: 21 },
           { path: "notes/memo.md", file: "notes/memo.md", bytes: 7 },
           { path: "book.xlsx", file: "book.xlsx", bytes: 4 },
-          {
-            path: "pack.zip",
-            file: "pack.zip",
-            bytes: readFileSync(join(home, "pack.zip")).length,
-          },
+          { path: "pack.zip", file: "pack.zip", bytes: readFileSync(join(home, "pack.zip")).length },
           ...rows.slice(4),
         ],
       });
@@ -273,11 +263,7 @@ describe("what a solve opens with", () => {
   });
 
   it("bounds oversized inline publicInput in firstTurn on UTF-8 boundaries and points to public/task.json", () => {
-    const huge = {
-      taskId: "t-huge",
-      family: "fixture",
-      publicInput: { workspace: "€".repeat(30 * 1024) },
-    };
+    const huge = { taskId: "t-huge", family: "fixture", publicInput: { workspace: "€".repeat(30 * 1024) } };
     const message = firstTurn(huge);
     expect(message).toContain("read public/task.json for the full public input");
     expect(message).not.toContain("\uFFFD");
@@ -286,10 +272,7 @@ describe("what a solve opens with", () => {
 
   it("lists installed .toolchain/docs/ in <harness_capabilities> only when present", () => {
     expect(systemPrompt(TOLD)).not.toContain("## Reference docs");
-    const withDocs = systemPrompt({
-      ...TOLD,
-      capabilities: caps({ docs: ["audit.md"] }),
-    });
+    const withDocs = systemPrompt({ ...TOLD, capabilities: caps({ docs: ["audit.md"] }) });
     expect(withDocs).toContain("## Reference docs (`$ANA_HARNESS_DOCS`)");
     expect(withDocs).toContain("Installed docs: `audit.md`.");
   });

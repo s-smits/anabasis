@@ -80,10 +80,7 @@ describe.concurrent("placing a fresh campaign", () => {
 
   it("checks a new writer against live replies while an existing run still needs recovery evidence", async () => {
     const made = fixture();
-    const env = {
-      FAKE_OFFLINE: "1",
-      [`CLAUDE_CODE_OAUTH_TOKEN${LOGIN}`]: "fixture",
-    };
+    const env = { FAKE_OFFLINE: "1", [`CLAUDE_CODE_OAUTH_TOKEN${LOGIN}`]: "fixture" };
     const result = await made.runAsync(
       `
       import { mkdirSync,writeFileSync } from "node:fs"

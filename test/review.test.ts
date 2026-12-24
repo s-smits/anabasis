@@ -675,10 +675,7 @@ describe("rejection adjudication and host shortcuts", () => {
 
     expect(
       withReplacedField({ span: 12, members: [{ area: 3 }, { area: 4 }] }, "$.members[1].area", 7),
-    ).toEqual({
-      span: 12,
-      members: [{ area: 3 }, { area: 7 }],
-    });
+    ).toEqual({ span: 12, members: [{ area: 3 }, { area: 7 }] });
   });
 
   it("handles deliverable text normalization, nested paths, archive members, and timeout/error/kill exits", async () => {
@@ -1522,12 +1519,7 @@ describe("adversarial draft audit", () => {
   it("enforces float-boundary objective-defect thresholds and scalar prompt phrasing", async () => {
     const unitContract: Contract = {
       ...CONTRACT,
-      objective: {
-        quantity: "score",
-        direction: "higher",
-        scale: "unit",
-        items: [{ id: "acc", weight: 1 }],
-      },
+      objective: { quantity: "score", direction: "higher", scale: "unit", items: [{ id: "acc", weight: 1 }] },
     };
     const boundary035Verify: Verifier = async (_t, a) => {
       const val = asRecord(a)?.span === 12 ? 0.35 : 0.34;
@@ -1732,11 +1724,7 @@ describe("adversarial draft audit", () => {
         },
         { at: "", kind: "exam.drafted", data: { session: "d-1" } },
       ]),
-    ).toMatchObject({
-      audits: 1,
-      sessionAudits: 1,
-      lastSummary: "pass-1 defects",
-    });
+    ).toMatchObject({ audits: 1, sessionAudits: 1, lastSummary: "pass-1 defects" });
   });
 });
 
@@ -2556,12 +2544,7 @@ describe("audit deliverable staging, engine mounts, and exact-byte replicate reu
       const workDir = join(tmp, "work");
       mkdirSync(workDir, { recursive: true });
       writeFileSync(join(workDir, "out.txt"), "mutated");
-      const task: Task = {
-        taskId: "t-race",
-        family: "f",
-        publicInput: { v: 1 },
-        hidden: { v: 1 },
-      };
+      const task: Task = { taskId: "t-race", family: "f", publicInput: { v: 1 }, hidden: { v: 1 } };
       const rows: ProbeRow[] = [];
       const [started, gate] = [Promise.withResolvers<void>(), Promise.withResolvers<VerifyResult>()];
       const slowVerify: Verifier = (_t, _a, _sig, files) => {

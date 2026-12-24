@@ -446,10 +446,7 @@ describe("WRI agent self-debrief", () => {
     ).toEqual(["| full | builder", "| full | examiner"]);
 
     const foreign = await debrief(["--out", out, "--log", makeTurn0Log(join(root, "foreign")), "--dry-run"]);
-    expect(foreign).toMatchObject({
-      code: 2,
-      err: containing("is not part of the investigation"),
-    });
+    expect(foreign).toMatchObject({ code: 2, err: containing("is not part of the investigation") });
     const synth = runSync([capturedExecPath, "tools/wri/wri.ts", "synthesis", "--out", out]);
     expect(synth.exitCode).toBe(0);
     const prompt = readFileSync(join(out, "synthesis-prompt.md"), "utf8");
@@ -474,24 +471,14 @@ describe("WRI agent self-debrief", () => {
       }),
       debrief(["--log", full, "--out", badOut, "--roles", "builder"]),
     ]);
-    expect(both).toMatchObject({
-      code: 0,
-      out: containing("builder: skipped (not active in log)"),
-    });
+    expect(both).toMatchObject({ code: 0, out: containing("builder: skipped (not active in log)") });
     expect(readdirSync(join(out, "debriefs")).filter((name) => name.endsWith("builder.md"))).toEqual([
       "both-full-builder.md",
     ]);
     expect(debriefsSummaryOf(out)).toContain("| both-turn0 | builder | skipped | - |");
-    expect(dry).toMatchObject({
-      code: 0,
-      calls: [],
-      out: containing("examiner-draft: dry-run d-1"),
-    });
+    expect(dry).toMatchObject({ code: 0, calls: [], out: containing("examiner-draft: dry-run d-1") });
     expect(existsSync(join(root, "wri-dry"))).toBe(false);
-    expect(mutated).toMatchObject({
-      code: 2,
-      err: containing("debrief mutated a campaign log"),
-    });
+    expect(mutated).toMatchObject({ code: 2, err: containing("debrief mutated a campaign log") });
     expect(existsSync(join(root, "wri-edited"))).toBe(false);
     expect(escaped).toMatchObject({ code: 2, err: containing("symbolic link") });
     expect(readdirSync(escapeTarget)).toEqual([]);

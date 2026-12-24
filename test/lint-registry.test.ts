@@ -394,11 +394,7 @@ describe("tree findings and CLI boundaries", () => {
     expect(notSlop.stderr.toString()).toContain("usage: bun run not-slop");
     const census = Bun.spawnSync(
       [capturedExecPath, join(OXLINT, "simplify-census.ts"), "__no_such_shape__"],
-      {
-        cwd: REPO,
-        stdout: "pipe",
-        stderr: "pipe",
-      },
+      { cwd: REPO, stdout: "pipe", stderr: "pipe" },
     );
     expect(census.exitCode).toBe(0);
     expect(census.stdout.toString().trim().split("\n")).toHaveLength(1);

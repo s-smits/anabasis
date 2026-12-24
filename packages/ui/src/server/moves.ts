@@ -135,10 +135,7 @@ function validShare(counts: readonly number[]): Share {
 }
 
 export function steppedOf(
-  tested: {
-    readonly differences: readonly number[];
-    readonly unbilled?: readonly number[];
-  },
+  tested: { readonly differences: readonly number[]; readonly unbilled?: readonly number[] },
   method?: StepTest,
 ) {
   const { wins, losses, ties, p } = testOf(tested.unbilled ?? tested.differences, method);
@@ -263,12 +260,7 @@ export const barsIn = once((log): ComparisonBar[] => {
       tasks: move.tasks,
       tally: move.tally,
       reading: move.reading,
-      ...reportFieldsOf({
-        move,
-        report: reported(events, move.id),
-        pairs: pairs.get(move.id) ?? [],
-        method,
-      }),
+      ...reportFieldsOf({ move, report: reported(events, move.id), pairs: pairs.get(move.id) ?? [], method }),
       load: records.get(`comparison ${move.id}`)?.load ?? null,
       named: move.named,
       cut: move.cut,

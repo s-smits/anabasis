@@ -160,12 +160,7 @@ export const SpendChart = memo(function SpendChart({
               stroke="var(--ana-text)"
               strokeOpacity={0.55}
               strokeDasharray={mark.toStarter ? "4 3" : "2 3"}
-              label={{
-                value: mark.label,
-                position: "top",
-                fill: "var(--ana-dim)",
-                fontSize: 11,
-              }}
+              label={{ value: mark.label, position: "top", fill: "var(--ana-dim)", fontSize: 11 }}
             />
           ))}
         </ComposedChart>

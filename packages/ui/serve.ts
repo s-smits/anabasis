@@ -52,10 +52,7 @@ Bun.stdin.text().then(leave, leave);
 
 const { values } = parseArgs({
   args: Bun.argv.slice(2),
-  options: {
-    "exam-side": { type: "boolean", default: false },
-    repo: { type: "string" },
-  },
+  options: { "exam-side": { type: "boolean", default: false }, repo: { type: "string" } },
 });
 const TOKEN_FILE = join(import.meta.dir, ".token");
 const keptToken = existsSync(TOKEN_FILE) ? readFileSync(TOKEN_FILE, "utf8").trim() : "";
@@ -75,10 +72,7 @@ const server = Bun.serve({
   hostname: "127.0.0.1",
   port: Number(Bun.env.PORT ?? 5173),
   development: true,
-  routes: {
-    "/": index,
-    "/api/*": (request) => handleApiRequest(options, request),
-  },
+  routes: { "/": index, "/api/*": (request) => handleApiRequest(options, request) },
 });
 
 const tier = options.examSide ? "the exam side" : "the default tier";

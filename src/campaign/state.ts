@@ -20,12 +20,7 @@ export interface Plan {
   readonly currentInstrument?: string;
 }
 
-type Compared = {
-  readonly id: string;
-  readonly at: number;
-  readonly old: string;
-  readonly fresh: string;
-} & (
+type Compared = { readonly id: string; readonly at: number; readonly old: string; readonly fresh: string } & (
   | { readonly report: JsonObject; readonly reported: number }
   | { readonly report: null; readonly reported: null }
 );

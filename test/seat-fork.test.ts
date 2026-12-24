@@ -55,10 +55,7 @@ describe("seatFork", () => {
     });
     expect(
       seatFork(sim.log, "exam", claude, { "fork-from": "/a/b.jsonl", "at-turn": "4" })?.seat.fork,
-    ).toEqual({
-      transcript: "/a/b.jsonl",
-      atTurn: 4,
-    });
+    ).toEqual({ transcript: "/a/b.jsonl", atTurn: 4 });
   });
 
   it("refuses forks off a seed, off Claude, without a turn, or past what was recorded", () => {

@@ -14,13 +14,7 @@ import {
   settingNamed,
 } from "../tools/campaign/campaign.ts";
 
-const UNNAMED: Recorded = {
-  solver: null,
-  minutes: 30,
-  modelTurns: 50,
-  target: 20,
-  solves: 2,
-};
+const UNNAMED: Recorded = { solver: null, minutes: 30, modelTurns: 50, target: 20, solves: 2 };
 const UNLIMITED: Recorded = { ...UNNAMED, minutes: 120, modelTurns: null };
 const SHORT: Recorded = {
   solver: { model: "claude/claude-sonnet-5-5", effort: "low" },

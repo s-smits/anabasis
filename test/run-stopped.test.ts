@@ -182,11 +182,7 @@ describe("where a run stands, in one fold every reader shares", () => {
     });
     expect(
       stateOf([provider(60, 1), event(25, "campaign.word", { word: "pause" })], writing, NOW + 2 * MINUTE),
-    ).toEqual({
-      kind: "quiet",
-      kept: false,
-      since: NOW - 25 * MINUTE,
-    });
+    ).toEqual({ kind: "quiet", kept: false, since: NOW - 25 * MINUTE });
     expect(stateOf([provider(50, 90), event(25, "build.started")], writing, NOW)).toEqual({
       kind: "quiet",
       kept: false,
@@ -203,11 +199,7 @@ describe("where a run stands, in one fold every reader shares", () => {
       since: NOW - 25 * MINUTE,
     });
     expect(stateOf([event(120, "campaign.word", { word: "pause" }), provider(30, 60)], writing, NOW)).toEqual(
-      {
-        kind: "waiting",
-        kept: false,
-        wait: { for: "provider", until: NOW + 60 * MINUTE },
-      },
+      { kind: "waiting", kept: false, wait: { for: "provider", until: NOW + 60 * MINUTE } },
     );
     expect(
       stateOf(
@@ -259,10 +251,7 @@ describe("where a run stands, in one fold every reader shares", () => {
         { writing: false, kept: true },
         NOW,
       ),
-    ).toEqual({
-      kind: "stopped",
-      pause: { at: new Date(NOW - 8 * MINUTE).toISOString(), why: "ablation" },
-    });
+    ).toEqual({ kind: "stopped", pause: { at: new Date(NOW - 8 * MINUTE).toISOString(), why: "ablation" } });
     expect(
       stateOf(
         [event(120, "campaign.word", { word: "pause", why: "runs pause" }), event(119, "build.finished")],
@@ -361,11 +350,7 @@ describe("where a run stands, in one fold every reader shares", () => {
         writing,
         NOW,
       ),
-    ).toEqual({
-      kind: "waiting",
-      kept: false,
-      wait: { for: "provider", until: NOW + 15 * MINUTE },
-    });
+    ).toEqual({ kind: "waiting", kept: false, wait: { for: "provider", until: NOW + 15 * MINUTE } });
     const practiceWithBackgroundExam = [
       event(70, "build.started", { session: "b-1" }),
       event(68, "exam.started", { session: "e-1" }),
@@ -474,18 +459,12 @@ describe("where a run stands, in one fold every reader shares", () => {
     const concurrentOlderAndPostPauseWait = [
       event(70, "comparison.started", { comparison: "g-1" }),
       event(64, "solve.started", { solve: "s-old-1", comparison: "g-1" }),
-      event(63, "solve.finished", {
-        solve: "s-old-1",
-        ending: { outcome: "non-result", kind: "provider" },
-      }),
+      event(63, "solve.finished", { solve: "s-old-1", ending: { outcome: "non-result", kind: "provider" } }),
       provider(62, 180, { solve: "s-old-1" }),
       provider(61, 200, { referee: "judge-old" }),
       event(60, "campaign.word", { word: "pause", after: "compacted", base: 0, why: "runs pause" }),
       event(55, "solve.compacted", { solve: "s-new-1" }),
-      event(50, "solve.finished", {
-        solve: "s-new-1",
-        ending: { outcome: "non-result", kind: "provider" },
-      }),
+      event(50, "solve.finished", { solve: "s-new-1", ending: { outcome: "non-result", kind: "provider" } }),
       provider(49, 120, { solve: "s-new-1" }),
     ];
     expect(stateOf(concurrentOlderAndPostPauseWait, writing, NOW)).toEqual({
@@ -514,10 +493,7 @@ describe("where a run stands, in one fold every reader shares", () => {
       event(70, "comparison.started", { comparison: "g-1" }),
       event(69, "solve.started", { solve: "s-a-1", comparison: "g-1" }),
       event(68, "solve.started", { solve: "s-b-1", comparison: "g-1" }),
-      event(67, "solve.finished", {
-        solve: "s-a-1",
-        ending: { outcome: "non-result", kind: "provider" },
-      }),
+      event(67, "solve.finished", { solve: "s-a-1", ending: { outcome: "non-result", kind: "provider" } }),
       provider(66, 120, { solve: "s-a-1" }),
       event(65, "campaign.word", { word: "pause", after: "compacted", base: 0, why: "runs pause" }),
       event(64, "solve.compacted", { solve: "s-b-1" }),
@@ -541,10 +517,7 @@ describe("where a run stands, in one fold every reader shares", () => {
       event(60, "comparison.started", { comparison: "g-1" }),
       event(60, "campaign.word", { word: "pause", after: "compacted", base: 0, why: "runs pause" }),
       event(55, "solve.compacted", { solve: "s-same-1" }),
-      event(55, "solve.finished", {
-        solve: "s-same-1",
-        ending: { outcome: "non-result", kind: "provider" },
-      }),
+      event(55, "solve.finished", { solve: "s-same-1", ending: { outcome: "non-result", kind: "provider" } }),
       provider(55, 120, { solve: "s-same-1" }),
     ];
     expect(stateOf(sameMsPostPauseWait, writing, NOW)).toEqual({
@@ -639,10 +612,7 @@ describe("where a run stands, in one fold every reader shares", () => {
     });
     expect(
       runState(expiredPauseTurnRun, read(expiredPauseTurnRun.path, TRACE_KINDS), expiredKeptProcess, NOW),
-    ).toEqual({
-      kind: "stopped",
-      pause: { at: at(200), why: "ordinary pause" },
-    });
+    ).toEqual({ kind: "stopped", pause: { at: at(200), why: "ordinary pause" } });
     expect(liveHere("here", expiredKeptProcess, [expiredPauseTurnRun])).toEqual([]);
 
     const trailingWordRun = copy("wri-test-ended-word", null);

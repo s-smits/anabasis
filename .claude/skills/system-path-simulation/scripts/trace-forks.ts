@@ -566,12 +566,7 @@ async function runCut(args: CommandArgs): Promise<number> {
   if (args.flag("json")) {
     console.log(
       capturedJsonStringify(
-        {
-          ...resolved,
-          target,
-          basename: basename(target),
-          ...(emptyHome ? { examinerHome: "empty" } : {}),
-        },
+        { ...resolved, target, basename: basename(target), ...(emptyHome ? { examinerHome: "empty" } : {}) },
         null,
         2,
       ),

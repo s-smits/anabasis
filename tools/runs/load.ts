@@ -147,10 +147,7 @@ export async function minuteLoads(hosts: readonly (Host | undefined)[], waitMs: 
       sample === null ? [] : [{ label, host, share: sample.loads[0] / sample.cores, system: sample.system }],
     )
     .toSorted((a, b) => a.share - b.share);
-  return {
-    order,
-    silent: rows.flatMap(({ label, sample }) => (sample === null ? [label] : [])),
-  };
+  return { order, silent: rows.flatMap(({ label, sample }) => (sample === null ? [label] : [])) };
 }
 
 function bar(value: number, most: number): string {

@@ -409,10 +409,7 @@ export function pulse(
         : kind === REPORTED
           ? reportLine(data, isString(data.session) ? tests.get(data.session) : undefined)
           : (EVENT_FORMATTERS[kind]?.(data) ?? null);
-    return {
-      line,
-      below: kind === PROMOTED ? climbed.slice(1) : climbed,
-    };
+    return { line, below: kind === PROMOTED ? climbed.slice(1) : climbed };
   });
   const pauseLabel = armedPauseLabel(log, stand.begun, open, now);
   const lines = [

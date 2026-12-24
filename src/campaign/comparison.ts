@@ -362,12 +362,7 @@ function setsOf(
 ) {
   const named = familiesOf(events);
   const familyOf = (task: string) => named.get(task) ?? "unnamed";
-  const frontier: Entered = {
-    tasks: fixed.tasks,
-    aside,
-    ...tested,
-    of: pairs.map(({ task }) => task),
-  };
+  const frontier: Entered = { tasks: fixed.tasks, aside, ...tested, of: pairs.map(({ task }) => task) };
   const families = Object.fromEntries(
     [...new Set(fixed.tasks.map(familyOf))].map((family) => {
       const diffs = tested.differences.filter((_, at) => familyOf(pairs[at]?.task ?? "") === family);

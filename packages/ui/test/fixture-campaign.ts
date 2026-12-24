@@ -112,11 +112,7 @@ const HARNESSES = {
   d: sha256("fixture harness d"),
   e: sha256("fixture harness e"),
 };
-const UNITS = {
-  starter: HARNESSES.starter,
-  a: sha256("units harness a"),
-  b: sha256("units harness b"),
-};
+const UNITS = { starter: HARNESSES.starter, a: sha256("units harness a"), b: sha256("units harness b") };
 const CAP = { dollars: 12, reserve: 0.5 };
 const ROOM_ANSWERED = new Set(["word-02", "word-07", "word-08", "word-10", "word-11", "word-12", "word-16"]);
 const range = (prefix: string, from: number, to: number): string[] =>

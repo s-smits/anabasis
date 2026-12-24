@@ -81,16 +81,7 @@ function pollLog(
 
 if (import.meta.main) {
   await runCommand(
-    {
-      name: "until",
-      usage: USAGE,
-      options: {
-        at: "text",
-        hours: "number",
-        say: "text",
-      },
-      positionals: 1,
-    },
+    { name: "until", usage: USAGE, options: { at: "text", hours: "number", say: "text" }, positionals: 1 },
     async (args: CommandArgs) => {
       const at = args.value("at");
       const hours = args.number("hours");

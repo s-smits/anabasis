@@ -632,13 +632,7 @@ describe("a round", () => {
           detectable: 0.95,
           falseRate: 1 / 16,
         },
-        frontier: {
-          ...tested,
-          tasks: HELD,
-          aside: [],
-          differences: [1000, 1000, 1000, 1000],
-          of: HELD,
-        },
+        frontier: { ...tested, tasks: HELD, aside: [], differences: [1000, 1000, 1000, 1000], of: HELD },
         retained: "unmeasured",
         families: {
           f1: { frontier: { wins: 2, losses: 0, ties: 0 } },
@@ -902,11 +896,7 @@ describe("a round", () => {
     }
     {
       const { s, report } = await compared(step, { concurrency: 4 });
-      expect(report).toMatchObject({
-        scored: { wins: 4, losses: 0, ties: 0 },
-        short: [],
-        reading: "step",
-      });
+      expect(report).toMatchObject({ scored: { wins: 4, losses: 0, ties: 0 }, short: [], reading: "step" });
       expect(s.asked).toHaveLength(16);
       expect(s.solved()).toHaveLength(16);
     }
@@ -1822,13 +1812,7 @@ describe("the scored set", () => {
     const started = {
       at,
       kind: "comparison.started",
-      data: {
-        session: "g-1",
-        old: "S",
-        fresh: "h1",
-        starter: "S",
-        tasks: picked.tasks,
-      },
+      data: { session: "g-1", old: "S", fresh: "h1", starter: "S", tasks: picked.tasks },
     } as const;
     const reportedNoStep = {
       at,

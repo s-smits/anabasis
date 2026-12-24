@@ -48,13 +48,7 @@ const CONTRACT: Contract = {
   rules: [],
   scope: "Fixture.",
 };
-const LIMITS = {
-  wallSeconds: 600,
-  turns: 20,
-  shellDefaultSeconds: 30,
-  shellMaxSeconds: 60,
-  concurrency: 1,
-};
+const LIMITS = { wallSeconds: 600, turns: 20, shellDefaultSeconds: 30, shellMaxSeconds: 60, concurrency: 1 };
 const walled = osIsolationSupport().ok;
 const toolUse = { stopReason: "toolUse" } as const;
 const scratches: string[] = [];
@@ -549,10 +543,7 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
                 fauxAssistantMessage(fauxToolCall("inspect", {}), toolUse),
                 fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
               ],
-              {
-                harness: request.harness,
-                repoRoot: request.repoRoot,
-              },
+              { harness: request.harness, repoRoot: request.repoRoot },
             ).request,
             toolBuild: { dir, outputDigest },
           },
@@ -588,9 +579,7 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
       fauxAssistantMessage(fauxToolCall("inspect_20", args), toolUse),
       fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
     ]);
-    writeHarness(request.harness, {
-      spec: { presets: [], tools },
-    });
+    writeHarness(request.harness, { spec: { presets: [], tools } });
     linkLauncher(
       request.harness,
       tools.map(({ name }) => name),
@@ -882,11 +871,7 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
       await solve(once.request, async (ms) => {
         waits.push(ms);
       }),
-    ).toEqual({
-      outcome: "non-result",
-      kind: "provider",
-      reason: disabled,
-    });
+    ).toEqual({ outcome: "non-result", kind: "provider", reason: disabled });
     expect([waits, once.finished().length]).toEqual([[], 1]);
     const cloudflare = "Claude Code: Failed to authenticate. API Error: 403 Attention Required! | Cloudflare";
     const blocked = setup([

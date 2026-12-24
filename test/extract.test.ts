@@ -77,10 +77,7 @@ describe("the offline file extractor", () => {
         [cell("A1", "<f>SUM(Sales[Amount])</f><v>42.17</v>"), cell("B1", "<f>SUM(B:B)</f><v>2</v>")],
       ]),
     );
-    expect(evaluated.formulas).toEqual({
-      uncachedFormula: 0,
-      formulaError: 0,
-    });
+    expect(evaluated.formulas).toEqual({ uncachedFormula: 0, formulaError: 0 });
     expect(deliverableAnomalies(workbook([[cell("A1", "<f>SUM(Sales[Amount])</f><v>42</v>")]]))).toEqual([]);
     expect(
       deliverableAnomalies(
@@ -162,11 +159,7 @@ describe("the offline file extractor", () => {
     expect(bad.text).toBe("{not json");
     expect(
       extract({ path: "chart.png", base64: Buffer.from([0x89, 0x50]).toString("base64") }),
-    ).toMatchObject({
-      kind: "binary",
-      text: "",
-      fault: null,
-    });
+    ).toMatchObject({ kind: "binary", text: "", fault: null });
     const pdf = extract({ path: "report.pdf", base64: Buffer.from("not a pdf").toString("base64") });
     expect([pdf.kind, pdf.text, pdf.fault === null]).toEqual(["pdf", "", false]);
     const validPdf = [
@@ -221,10 +214,7 @@ describe("the offline file extractor", () => {
     const sheet = extract(nsSheet);
     expect(sheet.fault).toBeNull();
     expect(sheet.text).toBe("## Summary\n42\t²\n\n## Detail\nok");
-    expect(sheet.formulas).toEqual({
-      uncachedFormula: 0,
-      formulaError: 0,
-    });
+    expect(sheet.formulas).toEqual({ uncachedFormula: 0, formulaError: 0 });
     expect(extract({ path: nsSheet.path, base64: nsSheet.base64 })).toMatchObject({
       kind: "sheet",
       text: "## Summary\n42\t²\n\n## Detail\nok",

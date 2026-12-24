@@ -313,13 +313,7 @@ class SandboxedEnv implements ExecutionEnv {
         content === undefined
           ? undefined
           : Buffer.from(isString(content) ? Buffer.from(content, "utf8") : content).toString("base64");
-      const payload = {
-        op,
-        args,
-        cwd: this.cwd,
-        max: MAX_BYTES,
-        ...keyIfDefined("content", encoded),
-      };
+      const payload = { op, args, cwd: this.cwd, max: MAX_BYTES, ...keyIfDefined("content", encoded) };
       const wire = `${capturedJsonStringify(payload)}\n`;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const active = this.worker ?? openWorker();
@@ -368,10 +362,7 @@ class SandboxedEnv implements ExecutionEnv {
   private async callExec(
     args: unknown[],
     context: Context,
-    extra: {
-      bound: number;
-      onText: (frame: Extract<Frame<ShellExecResult>, { text: string }>) => void;
-    },
+    extra: { bound: number; onText: (frame: Extract<Frame<ShellExecResult>, { text: string }>) => void },
   ): Promise<Wire<ShellExecResult>> {
     const signal = this.signal(context);
     return await this.serial<Wire<ShellExecResult>>(async () => {

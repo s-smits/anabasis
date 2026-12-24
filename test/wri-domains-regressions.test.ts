@@ -52,16 +52,8 @@ function syntheticLog(promotions: readonly string[], opening: JsonObject = {}): 
   const condId = conditionId(cond);
   const events: LogEvent[] = [
     { at: AT, kind: "campaign.opened", data: { starter: STARTER, ...opening } },
-    {
-      at: AT,
-      kind: "condition.recorded",
-      data: { id: condId, condition: requireJsonValue(cond) },
-    },
-    {
-      at: AT,
-      kind: "solve.started",
-      data: { solve: "s-1", task: "t-1", condition: condId },
-    },
+    { at: AT, kind: "condition.recorded", data: { id: condId, condition: requireJsonValue(cond) } },
+    { at: AT, kind: "solve.started", data: { solve: "s-1", task: "t-1", condition: condId } },
     {
       at: AT,
       kind: "solve.call",
@@ -74,11 +66,7 @@ function syntheticLog(promotions: readonly string[], opening: JsonObject = {}): 
         text: "ok",
       },
     },
-    {
-      at: AT,
-      kind: "solve.finished",
-      data: { solve: "s-1", outcome: "passed", harness: PROMO_2 },
-    },
+    { at: AT, kind: "solve.finished", data: { solve: "s-1", outcome: "passed", harness: PROMO_2 } },
   ];
   let prev = STARTER;
   for (const [idx, harness] of promotions.entries()) {
@@ -172,11 +160,7 @@ function writeBenchArm(spec: {
           rubrics: item.rubrics.map((rubric) => ({
             index: rubric.index,
             weight: rubric.weight,
-            result: {
-              passed: rubric.passed,
-              criteria_passed: rubric.cPassed,
-              criteria_count: rubric.cTotal,
-            },
+            result: { passed: rubric.passed, criteria_passed: rubric.cPassed, criteria_count: rubric.cTotal },
           })),
         },
       );
@@ -218,12 +202,7 @@ describe("bareSolver (--arm pi:base) harness placement", () => {
 
 describe("EVAL_RUNNER minPromo and domain matching", () => {
   it("validates optional minPromo on EVAL_RUNNER entries", () => {
-    const base = {
-      name: "statbench",
-      store: "bench/store",
-      sitting: "bin/sitting.sh",
-      packs: ["jobstat"],
-    };
+    const base = { name: "statbench", store: "bench/store", sitting: "bin/sitting.sh", packs: ["jobstat"] };
     expect(benchesOf({ EVAL_RUNNER: JSON.stringify([{ ...base, minPromo: 2 }]) })[0]?.minPromo).toBe(2);
     expect(benchesOf({ EVAL_RUNNER: JSON.stringify([{ ...base, minPromo: 0 }]) })[0]?.minPromo).toBe(0);
     expect(() => benchesOf({ EVAL_RUNNER: JSON.stringify([{ ...base, minPromo: -1 }]) })).toThrow(
@@ -924,11 +903,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     );
     const extra = log
       .filter(({ data }) => data.solve === "s9")
-      .map(({ kind, data, at }) => ({
-        at,
-        kind,
-        data: { ...data, solve: "extra", responseModel: opus },
-      }));
+      .map(({ kind, data, at }) => ({ at, kind, data: { ...data, solve: "extra", responseModel: opus } }));
     log.splice(
       log.findIndex((e) => e.kind === "comparison.reported"),
       0,
@@ -1031,10 +1006,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       unattributed: 0,
     });
     expect(
-      callPrograms({
-        tool: "bash",
-        args: { command: "boot --help && boot run data.csv && boot -- --help" },
-      }),
+      callPrograms({ tool: "bash", args: { command: "boot --help && boot run data.csv && boot -- --help" } }),
     ).toEqual({
       programs: ["boot", "boot", "boot"],
       helpOnly: [],
@@ -1074,12 +1046,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       compound: true,
       unattributed: 0,
     });
-    expect(
-      callPrograms({
-        tool: "bash",
-        args: { command: "cd /missing && boot run" },
-      }),
-    ).toEqual({
+    expect(callPrograms({ tool: "bash", args: { command: "cd /missing && boot run" } })).toEqual({
       programs: ["boot"],
       helpOnly: [],
       interpreted: [],
@@ -1265,13 +1232,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       {
         at: AT,
         kind: "solve.call",
-        data: {
-          solve: "s-1",
-          tool: "bash",
-          args: { command: "flaky-tool b" },
-          isError: false,
-          text: "ok",
-        },
+        data: { solve: "s-1", tool: "bash", args: { command: "flaky-tool b" }, isError: false, text: "ok" },
       },
       {
         at: AT,
@@ -1381,13 +1342,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       {
         at: AT,
         kind: "solve.call",
-        data: {
-          solve: "s-3",
-          tool: "bash",
-          args: { command: "dead-tool run" },
-          isError: false,
-          text: "ok",
-        },
+        data: { solve: "s-3", tool: "bash", args: { command: "dead-tool run" }, isError: false, text: "ok" },
       },
       {
         at: AT,

@@ -96,9 +96,7 @@ function streamResponse(): Response {
     })}\n\n`,
     "data: [DONE]\n\n",
   ];
-  return new Response(lines.join(""), {
-    headers: { "Content-Type": "text/event-stream" },
-  });
+  return new Response(lines.join(""), { headers: { "Content-Type": "text/event-stream" } });
 }
 
 beforeAll(() => {

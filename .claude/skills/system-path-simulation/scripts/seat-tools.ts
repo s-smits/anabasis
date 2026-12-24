@@ -335,10 +335,7 @@ function examinerActorMode(mode: PrintableMode): PrintableMode {
   const finishSchema = {
     name: "finish",
     description: mode.finish,
-    parameters: Type.Object({
-      note: Type.String({ minLength: 1 }),
-      environment_notes: ENVIRONMENT_NOTES,
-    }),
+    parameters: Type.Object({ note: Type.String({ minLength: 1 }), environment_notes: ENVIRONMENT_NOTES }),
   };
   const coding = directCodingTools(["bash", "read", "write"]).map(({ name, description, parameters }) => ({
     name,
@@ -418,11 +415,7 @@ async function composeBuilder(input: {
   const events = read(log);
   const led = script === BUILDER ? termsMod.flagsOf([...flags, "--name", name, "--dry-run"]) : null;
   const parsed =
-    led ??
-    parseArgs({
-      args: [...flags, "--name", name],
-      options: roundMod.SESSION_OPTIONS,
-    }).values;
+    led ?? parseArgs({ args: [...flags, "--name", name], options: roundMod.SESSION_OPTIONS }).values;
   const setting = campMod.settingAsked(parsed, campMod.recordedSetting(events));
   const campaign = await campMod.openCampaign({ ...campMod.packNamed(parsed), ...setting.named });
   const [parent, reference] = await Promise.all([

@@ -15,11 +15,7 @@ interface Back {
   readonly backLabel: string;
 }
 
-const BY = {
-  referee: "Auditor",
-  host: "host (non-reproducible failure)",
-  label: "human review",
-} as const;
+const BY = { referee: "Auditor", host: "host (non-reproducible failure)", label: "human review" } as const;
 
 function Verdict({ detail }: { detail: SolveDetail }) {
   if (detail.verdict === undefined) {
@@ -80,11 +76,7 @@ function SolveDetailView({
   navigation,
   back,
   backLabel,
-}: Back & {
-  detail: SolveDetail;
-  reading: CampaignReading;
-  navigation: Navigation;
-}) {
+}: Back & { detail: SolveDetail; reading: CampaignReading; navigation: Navigation }) {
   const { solve } = detail;
   const task = solve.taskId ?? shortHash(solve.task, 8);
   const ruled =

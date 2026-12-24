@@ -38,12 +38,7 @@ it("runs after the flaky file", () => appendFileSync(${JSON.stringify(after)}, "
     capturedExecPath,
     [suite, "--cwd", work, "./a-flaky.test.ts", "./b-after.test.ts"],
     {
-      env: {
-        ...Bun.env,
-        ANA_TEST_BAIL: bail ? "1" : "",
-        ANA_TEST_WORKERS: "1",
-        ANA_TEST_HOST_LOAD: load,
-      },
+      env: { ...Bun.env, ANA_TEST_BAIL: bail ? "1" : "", ANA_TEST_WORKERS: "1", ANA_TEST_HOST_LOAD: load },
       timeout: 120_000,
     },
   );

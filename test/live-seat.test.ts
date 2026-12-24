@@ -474,11 +474,7 @@ describe("live-seat draft visibility", () => {
       },
     ]);
     const cut = resolveCutEvent(camp, events, "x-1", 2);
-    expect(cut).toMatchObject({
-      seat: "exam",
-      cutEvents: 6,
-      preCompaction: true,
-    });
+    expect(cut).toMatchObject({ seat: "exam", cutEvents: 6, preCompaction: true });
     expect(resolveCutEvent(camp, events, "x-1", 3).cutEvents).toBe(8);
 
     const beforeTrace = traceReadingOf(camp, events, 0, "x-1");

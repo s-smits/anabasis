@@ -135,12 +135,7 @@ export function packControls(bundle: string): Control[] {
     answer: JsonValue,
     files: ControlFile[] | undefined,
     refusedBy: string | null,
-  ): Control => ({
-    taskId,
-    answer,
-    refusedBy,
-    ...keyIfDefined("files", files && textFiles(files)),
-  });
+  ): Control => ({ taskId, answer, refusedBy, ...keyIfDefined("files", files && textFiles(files)) });
   return [
     ...accept.map(({ taskId, artifact, files }) => toControl(taskId, artifact, files, null)),
     ...baseline.map(({ taskId, artifact, files }) => ({

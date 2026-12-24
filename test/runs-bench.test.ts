@@ -164,15 +164,8 @@ describe("runs bench", () => {
         effort: "high",
         externalWebSearch: true,
       }),
-      conditionOf({
-        runtime: "pi-durable",
-        judgeModel: "claude/claude-haiku-4-5",
-      }),
-      conditionOf({
-        runtime: "pi-durable",
-        judgeModel: "claude/claude-haiku-4-5",
-        judgeEffort: "low",
-      }),
+      conditionOf({ runtime: "pi-durable", judgeModel: "claude/claude-haiku-4-5" }),
+      conditionOf({ runtime: "pi-durable", judgeModel: "claude/claude-haiku-4-5", judgeEffort: "low" }),
     ]).toEqual([
       "claude-code",
       "pi (opus@high)",
@@ -594,18 +587,11 @@ describe("runs bench", () => {
       }),
     ).toThrow(/not programs-of:bbbbbbbb/u);
     expect(() =>
-      heldAs(store, "programs-of:B", "pi-aaaaaaaa", {
-        as: "pi-aaaaaaaa",
-        modes,
-        programsOf: progMap,
-      }),
+      heldAs(store, "programs-of:B", "pi-aaaaaaaa", { as: "pi-aaaaaaaa", modes, programsOf: progMap }),
     ).toThrow(/not programs-of:B/u);
-    expect(() =>
-      heldAs(store, "programs-of:B", "pi-aaaaaaaa", {
-        as: "pi-aaaaaaaa",
-        modes,
-      }),
-    ).toThrow(/not programs-of:B/u);
+    expect(() => heldAs(store, "programs-of:B", "pi-aaaaaaaa", { as: "pi-aaaaaaaa", modes })).toThrow(
+      /not programs-of:B/u,
+    );
     expect(() =>
       heldAs(progStore, "B", "pi-programs-aaaaaaaa", {
         as: "pi-programs-aaaaaaaa",

@@ -82,10 +82,7 @@ export interface EvaluationRequest {
 
 export const CHECK_PROGRAM_CONTRACT = "check-program/v1";
 
-export type Task = PublicTask<JsonValue> & {
-  readonly checker?: string;
-  readonly hidden: JsonValue;
-};
+export type Task = PublicTask<JsonValue> & { readonly checker?: string; readonly hidden: JsonValue };
 
 export interface VerifierTree {
   readonly checks: string;
@@ -106,11 +103,7 @@ interface Closed {
 }
 
 export type VerifyResult =
-  | {
-      readonly kind: "pass";
-      readonly objective?: number;
-      readonly scores?: Readonly<Record<string, number>>;
-    }
+  | { readonly kind: "pass"; readonly objective?: number; readonly scores?: Readonly<Record<string, number>> }
   | {
       readonly kind: "fail";
       readonly blocking: readonly string[];

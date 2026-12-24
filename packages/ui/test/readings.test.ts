@@ -240,13 +240,7 @@ describe("the wall between the tiers", () => {
           withheld: answer.withheld,
           ruling: "ruling" in answer,
           row: "ruling" in answer.solve,
-        }).toEqual({
-          id,
-          tier,
-          withheld: "label",
-          ruling: false,
-          row: false,
-        });
+        }).toEqual({ id, tier, withheld: "label", ruling: false, row: false });
       }
     }
     const { answer: campaign } = await ask("campaign", { key: KEY }, "default");
@@ -521,21 +515,13 @@ describe("the harness boundary", () => {
           path,
           value: file.answer.value,
           leaked: file.text.includes(MARKERS.hidden),
-        }).toEqual({
-          target,
-          path,
-          value: null,
-          leaked: false,
-        });
+        }).toEqual({ target, path, value: null, leaked: false });
       }
       const diff = await ask("harness-diff", { key, a: fixture.harnesses.starter, b: a }, "default", root);
       expect({
         target,
         leaked: [listed.text, diff.text].some((text) => text.includes(MARKERS.hidden)),
-      }).toEqual({
-        target,
-        leaked: false,
-      });
+      }).toEqual({ target, leaked: false });
     }
   });
 });

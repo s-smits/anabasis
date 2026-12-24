@@ -97,11 +97,7 @@ function billing(models: ReturnType<ReturnType<typeof seat>["request"]["models"]
           ...event,
           message: {
             ...event.message,
-            usage: {
-              ...usage,
-              output,
-              totalTokens: usage.totalTokens - usage.output + output,
-            },
+            usage: { ...usage, output, totalTokens: usage.totalTokens - usage.output + output },
           },
         });
       }
@@ -337,31 +333,11 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
     symlinkSync(outside, join(keep, "metrics.json"));
     mkdirSync(join(keep, "opening.md"));
     const ran = condition("v-e", "h1");
-    append(s.log, "task.proposed", {
-      version: "v-e",
-      taskId: EXAMPLE.taskId,
-      task: { ...EXAMPLE },
-    });
-    append(s.log, "comparison.started", {
-      session: "g-1",
-      starter: "h1",
-      old: "h1",
-      fresh: "h2",
-    });
-    append(s.log, "condition.recorded", {
-      id: conditionId(ran),
-      condition: requireJsonValue(ran),
-    });
-    append(s.log, "solve.started", {
-      solve: "t-1",
-      condition: conditionId(ran),
-      comparison: "g-1",
-    });
-    append(s.log, "solve.call", {
-      solve: "t-1",
-      tool: "bash",
-      args: { command: "ls" },
-    });
+    append(s.log, "task.proposed", { version: "v-e", taskId: EXAMPLE.taskId, task: { ...EXAMPLE } });
+    append(s.log, "comparison.started", { session: "g-1", starter: "h1", old: "h1", fresh: "h2" });
+    append(s.log, "condition.recorded", { id: conditionId(ran), condition: requireJsonValue(ran) });
+    append(s.log, "solve.started", { solve: "t-1", condition: conditionId(ran), comparison: "g-1" });
+    append(s.log, "solve.call", { solve: "t-1", tool: "bash", args: { command: "ls" } });
     append(s.log, "solve.finished", {
       solve: "t-1",
       ending: { outcome: "fail", kind: "rejected" },
@@ -374,11 +350,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
     ]);
     expect(readdirSync(keep).toSorted()).toEqual(["metrics.json", "opening.md", "reviews.json", "tasks"]);
     const metrics = parseJsonAs<{ tasks: JsonObject[] }>(readFileSync(join(keep, "metrics.json"), "utf8"));
-    expect(metrics.tasks[0]?.referenceTrace).toEqual({
-      valid: false,
-      turns: 2,
-      tools: { bash: 1 },
-    });
+    expect(metrics.tasks[0]?.referenceTrace).toEqual({ valid: false, turns: 2, tools: { bash: 1 } });
   });
 
   it("keeps an ask's home at its rest, before the conversation it rests in ends", async () => {
@@ -497,25 +469,18 @@ describe("a session that writes tasks", () => {
       const put = toolOf(mode, PROPOSE);
       const unknown = await invoke(put, "unknown", { add: [{ reference: "missing" }] });
       expect(unknown.output).toEqual([
-        {
-          type: "text",
-          text: containing(`Known references: ${String(reference)}`),
-        },
+        { type: "text", text: containing(`Known references: ${String(reference)}`) },
       ]);
       expect(mode.result().puts).toBe(0);
       expect(s.of(PROPOSED)).toHaveLength(0);
-      await invoke(put, "propose", {
-        add: [byReference ? { reference: String(reference) } : instance(7)],
-      });
+      await invoke(put, "propose", { add: [byReference ? { reference: String(reference) } : instance(7)] });
       expect(mode.result().held).toHaveLength(1);
       expect(s.of("task.feasible")).toMatchObject([{ answer: GOOD }]);
       results.push(s.of(PROPOSED));
       await invoke(put, "duplicate", { add: [instance(7), { reference: String(reference) }] });
       expect(mode.result().puts).toBe(1);
       const next = writing({ ...s.request, id: "x-2", verify }, undefined);
-      const expired = await invoke(toolOf(next), "expired", {
-        add: [{ reference: String(reference) }],
-      });
+      const expired = await invoke(toolOf(next), "expired", { add: [{ reference: String(reference) }] });
       expect(expired.output).toEqual([{ type: "text", text: containing("Known references: none") }]);
     }
     expect(results[0]).toEqual(results[1]);
@@ -650,9 +615,7 @@ describe("a session that writes tasks", () => {
       tried(8, { answer: "1", unit: "N" }),
       tried(9, GOOD, '{"seed": 1}'),
       tried(10),
-      call(PROPOSE, {
-        add: [...[7, 8, 9].map(instance), { ...instance(10), hidden: '{"seed": 1}' }],
-      }),
+      call(PROPOSE, { add: [...[7, 8, 9].map(instance), { ...instance(10), hidden: '{"seed": 1}' }] }),
       finish,
       finish,
     ]);
@@ -1222,11 +1185,7 @@ describe("one Examiner conversation across the host's asks", () => {
   it("tells a conversation opening afresh the drafts the gate refused, where a wake tells none", async () => {
     const s = seat("write", [propose(null), propose(2), finish, finish]);
     const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 1 }];
-    await examine({
-      ...s.request,
-      wanted: 1,
-      rest: async () => asks.shift() ?? null,
-    });
+    await examine({ ...s.request, wanted: 1, rest: async () => asks.shift() ?? null });
     const refusal = "## Refused Drafts (Not in Exam)";
     expect(s.of(TASK_ADMISSION).map(({ outcome }) => outcome)).toContain("refused");
     expect(s.sent[0]).not.toContain(refusal);
@@ -1480,14 +1439,7 @@ describe("one Examiner conversation across the host's asks", () => {
     );
     const s = seat("write", [propose(2), bash("echo wrap-1"), multiWrapBash, finish, propose(3), finish]);
     const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 1 }];
-    const examined = await examine(
-      {
-        ...s.request,
-        wanted: 1,
-        rest: async () => asks.shift() ?? null,
-      },
-      WALL,
-    );
+    const examined = await examine({ ...s.request, wanted: 1, rest: async () => asks.shift() ?? null }, WALL);
     expect(examined.ended).toBe("supplied");
     expect(s.of("exam.finished").map(({ session, ended, crash }) => [session, ended, crash])).toEqual([
       ["x-1", "supplied", null],
@@ -1564,9 +1516,7 @@ describe("one Examiner conversation across the host's asks", () => {
       expect(() => check(filled as JsonObject)).not.toThrow();
       expect(
         prepared({ ...large, answer, files: [{ path: "chart.png", base64: { from_file: "chart.png" } }] }),
-      ).toMatchObject({
-        files: [{ path: "chart.png", base64: rawBin.toString("base64") }],
-      });
+      ).toMatchObject({ files: [{ path: "chart.png", base64: rawBin.toString("base64") }] });
       expect(prepared({ ...large, public_input: { from_file: "public.json" }, answer })).toMatchObject({
         public_input: {
           files: [

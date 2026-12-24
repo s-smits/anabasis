@@ -37,11 +37,7 @@ const RULES: readonly SecretRule[] = [
     what: "an AWS access key id",
     pattern: /\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b/gu,
   },
-  {
-    id: "google-api-key",
-    what: "a Google API key",
-    pattern: /\bAIza[0-9A-Za-z_-]{35}\b/gu,
-  },
+  { id: "google-api-key", what: "a Google API key", pattern: /\bAIza[0-9A-Za-z_-]{35}\b/gu },
   {
     id: "private-key-block",
     what: "a private key block",

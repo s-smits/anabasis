@@ -586,10 +586,7 @@ describe("a keeper's looks, scripted", () => {
     transient.state.open = false;
     transient.state.otherKeeper = true;
     transient.state.events = [
-      event(ENDED, {
-        ending: "environment",
-        why: "3 sessions in a row crashed (fetch failed)",
-      }),
+      event(ENDED, { ending: "environment", why: "3 sessions in a row crashed (fetch failed)" }),
     ];
     await transient.look(NOW);
     expect(transient.state.acted).toEqual(["start 2"]);
@@ -659,10 +656,7 @@ describe("a keeper's looks, scripted", () => {
     expect(await run([ended("Provider is not configured")])).toMatchObject({ done: true, acted: [] });
     expect(
       await run([ended("disabled Claude subscription access")], [`--builder=${OPUS}`], null),
-    ).toMatchObject({
-      done: true,
-      acted: [],
-    });
+    ).toMatchObject({ done: true, acted: [] });
 
     const both = [opening("openai/gpt-5"), refTurn, claudeTurn];
     expect(await run([...both, ended("the judge recorded no vote (requires more credits)")])).toMatchObject({
@@ -776,10 +770,7 @@ describe("a keeper's looks, scripted", () => {
       event("comparison.started", { comparison: "g-1" }),
       event("solve.started", { solve: "s-a-1", comparison: "g-1", model: "openai-codex/gpt-6.2-sol" }),
       event("solve.started", { solve: "s-b-1", comparison: "g-1", model: "openai-codex/gpt-6.2-sol" }),
-      event("solve.finished", {
-        solve: "s-a-1",
-        ending: { outcome: "non-result", kind: "provider" },
-      }),
+      event("solve.finished", { solve: "s-a-1", ending: { outcome: "non-result", kind: "provider" } }),
       waited(2, "provider", { solve: "s-a-1" }),
       event("solve.turn", { solve: "s-b-1", turn: 1, stopReason: "stop" }),
       event("solve.finished", { solve: "s-b-1" }),
@@ -992,9 +983,7 @@ describe("the login a run goes on with", () => {
     const codexOpening = event("campaign.opened", {
       seats: { builder: { model: "openai-codex/gpt-6.1-sol", effort: "high" } },
     });
-    const claudeOpening = event("campaign.opened", {
-      seats: { builder: { model: OPUS, effort: "high" } },
-    });
+    const claudeOpening = event("campaign.opened", { seats: { builder: { model: OPUS, effort: "high" } } });
     const claudeSolver = event("campaign.setting", {
       solver: { model: OPUS, effort: "high" },
       minutes: 30,

@@ -546,12 +546,7 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
   const acceptedExtra =
     accepted === undefined
       ? undefined
-      : {
-          accepted: {
-            answer: accepted.answer,
-            files: readAnswerFiles(fail.log, accepted.files),
-          },
-        };
+      : { accepted: { answer: accepted.answer, files: readAnswerFiles(fail.log, accepted.files) } };
   const target = {
     slot: fail.task.taskId,
     task: fail.task,

@@ -112,9 +112,7 @@ export function sweepOptions(
       cacheTtl: "5m",
       shutdown,
     },
-    antigravity: {
-      executable: antigravityExecutable(),
-    },
+    antigravity: { executable: antigravityExecutable() },
   };
 }
 
@@ -293,12 +291,7 @@ export function recordedUnder(given: {
       harness: Kept,
       by: Solver,
       solverTools: string = harness.digest,
-    ): Condition => ({
-      ...settingOf(by),
-      harness: harness.digest,
-      task: taskVersion(task),
-      solverTools,
-    }),
+    ): Condition => ({ ...settingOf(by), harness: harness.digest, task: taskVersion(task), solverTools }),
     setting: (by: Solver) => settingId(settingOf(by)),
   };
 }
@@ -550,10 +543,7 @@ export function hostSession(seat: {
         ),
         ...keyIfDefined("fork", seat.fork),
       },
-      antigravity: {
-        ...base.antigravity,
-        ...keyIfDefined("webSearch", seat.webSearch),
-      },
+      antigravity: { ...base.antigravity, ...keyIfDefined("webSearch", seat.webSearch) },
     });
   };
 }

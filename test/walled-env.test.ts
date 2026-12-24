@@ -144,10 +144,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
     await withSeat(async (env) => {
       const shell = await env.exec(
         ["/bin/sh", "-c", String.raw`printf 'before the end\n'; sleep 10`],
-        {
-          timeout: 5,
-          spill: { afterBytes: 1, afterLines: 1 },
-        },
+        { timeout: 5, spill: { afterBytes: 1, afterLines: 1 } },
         context,
       );
       expect(shell.ok).toBe(false);
@@ -165,9 +162,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       const started = Promise.withResolvers<void>();
       const running = env.exec(
         'i=0; while :; do i=$((i+1)); echo $i > "$HOME/beat"; echo ready; sleep 0.01; done',
-        {
-          onOutput: () => started.resolve(),
-        },
+        { onOutput: () => started.resolve() },
         withAbortSignal(abort.signal, context),
       );
       await started.promise;

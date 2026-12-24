@@ -20,10 +20,7 @@ interface DiffLine {
   readonly text: string;
 }
 
-type Shown = {
-  readonly path: string;
-  readonly digest: string;
-} & (
+type Shown = { readonly path: string; readonly digest: string } & (
   | { readonly kind: "file"; readonly file: string; readonly answer: HarnessFile }
   | { readonly kind: "diff"; readonly answer: HarnessDiff }
 );

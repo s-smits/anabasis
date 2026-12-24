@@ -837,9 +837,7 @@ describe("the protocol's measured constants", () => {
       scale: "unit",
     });
     expect(objectiveRuleIn({ objective: { direction: "higher" } })).toEqual({ direction: "higher" });
-    const roundTripped = objectiveRuleIn({
-      objective: { direction: "higher", scale: "unit" },
-    });
+    const roundTripped = objectiveRuleIn({ objective: { direction: "higher", scale: "unit" } });
     expect(roundTripped).toEqual({ direction: "higher", scale: "unit" });
     expect(
       differenceOf({

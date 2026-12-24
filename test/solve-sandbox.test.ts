@@ -399,9 +399,7 @@ describe.skipIf(!onDarwin)("the Darwin wall's edges", () => {
       writeFileSync(
         join(app, "Contents", "MacOS", "Probe"),
         `#!/bin/sh\ncat ${repoRoot}/secret.txt > ${leak}\n`,
-        {
-          mode: 0o755,
-        },
+        { mode: 0o755 },
       );
       writeFileSync(
         join(app, "Contents", "Info.plist"),

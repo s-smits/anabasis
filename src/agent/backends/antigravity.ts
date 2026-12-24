@@ -269,11 +269,7 @@ async function executeDomainTool(
       ...keysIf(allDiagnostics.length > 0, () => ({ diagnostics: allDiagnostics })),
     });
     seat.onTool?.("end", callId, tool.name);
-    return {
-      content,
-      isError: result.isError === true,
-      terminated: seat.over?.() === true,
-    };
+    return { content, isError: result.isError === true, terminated: seat.over?.() === true };
   } catch (error) {
     const text = errorMessage(error);
     run.sink?.afterTool(call, { output: [{ type: "text", text }], isError: true });
@@ -419,10 +415,7 @@ function spawnAntigravity(
       ...keysIf(deny.length > 0, () => ({ deny })),
     },
   });
-  const env = antigravityEnv({
-    ...(isolatedHome === null ? {} : { HOME: isolatedHome }),
-    ...options.env,
-  });
+  const env = antigravityEnv({ ...(isolatedHome === null ? {} : { HOME: isolatedHome }), ...options.env });
   const toolTree = asString(seat.toolTree);
   const toolBuild = toolTree === null ? null : (seat.toolBuild ?? null);
   const cli = toolTree === null || seat.toolCliStaging === undefined ? null : toolCliDir(seat.toolCliStaging);

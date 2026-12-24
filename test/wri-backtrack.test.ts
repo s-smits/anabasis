@@ -71,12 +71,7 @@ describe("versionGap and attentionOf monotonicity (bounded exhaustive over semve
     const targetKey = { semver: target, pack: "jobstat-anabasis-v9", setting: SETTING_A };
     for (let minor = 0; minor <= 14; minor += 1) {
       for (let patch = 0; patch <= 3; patch += 1) {
-        const other: Semver = {
-          major: 0,
-          minor,
-          patch,
-          tag: `v0.${String(minor)}.${String(patch)}`,
-        };
+        const other: Semver = { major: 0, minor, patch, tag: `v0.${String(minor)}.${String(patch)}` };
         expect(parseReleaseTag(`after ${other.tag}`)).toEqual(other);
         const { gap, direction } = versionGap(target, other);
         expect(gap).toBeGreaterThanOrEqual(0);

@@ -89,10 +89,9 @@ function enclosingTypeScope(node: ESTree.Node): ESTree.Node {
   return node;
 }
 
-function declaredTypeBinding(node: ESTree.Node): {
-  readonly alias: ESTree.TSTypeAliasDeclaration | null;
-  readonly name: string;
-} | null {
+function declaredTypeBinding(
+  node: ESTree.Node,
+): { readonly alias: ESTree.TSTypeAliasDeclaration | null; readonly name: string } | null {
   if (node.type === "TSTypeAliasDeclaration") return { alias: node, name: node.id.name };
   if (NAMED_DECLS.has(node.type) && "id" in node && node.id?.type === "Identifier") {
     return { alias: null, name: node.id.name };

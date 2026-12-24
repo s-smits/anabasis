@@ -289,12 +289,7 @@ async function runSetupBuild(
       "toolchain setup",
     );
     const { exitCode } = await runSandboxed(
-      {
-        base,
-        dirs,
-        toolTree: realTree,
-        limits: { shellDefaultSeconds: timeout, shellMaxSeconds: timeout },
-      },
+      { base, dirs, toolTree: realTree, limits: { shellDefaultSeconds: timeout, shellMaxSeconds: timeout } },
       shellQuote(join(realTree, TOOL_TREE_SETUP)),
       {
         cwd: genDir,

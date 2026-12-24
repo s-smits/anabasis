@@ -70,11 +70,7 @@ export function keepReading(
     rows: checks.map((row) => ({ ...row, missing: [...row.missing] })),
     doNothing:
       unformed === null
-        ? {
-            answer: idle,
-            tasks: rejected.length,
-            rejected: reading.idleRejections,
-          }
+        ? { answer: idle, tasks: rejected.length, rejected: reading.idleRejections }
         : { unformed },
     admitted: [...admitted],
     faults: [...faults],

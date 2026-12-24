@@ -98,10 +98,7 @@ describe.concurrent("host execution", () => {
       ),
       made.runAsync(
         'import { scriptOn } from "REPOSITORY/tools/runs/snapshots.ts"; import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await scriptOn(hostsOf()[0]!, "tools/example.ts", []);',
-        {
-          FAKE_EXECUTE: "1",
-          ANA_HOSTS: JSON.stringify([{ ...made.host, tree, envFiles: [envFile] }]),
-        },
+        { FAKE_EXECUTE: "1", ANA_HOSTS: JSON.stringify([{ ...made.host, tree, envFiles: [envFile] }]) },
       ),
     ]);
     expect(refused.code).toBe(1);

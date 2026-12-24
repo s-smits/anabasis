@@ -10,11 +10,10 @@ export function Search({
   onChange,
   placeholder,
   ...input
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  placeholder: string;
-} & Omit<ComponentProps<"input">, "type" | "value" | "onChange" | "placeholder">): React.JSX.Element {
+}: { value: string; onChange: (value: string) => void; placeholder: string } & Omit<
+  ComponentProps<"input">,
+  "type" | "value" | "onChange" | "placeholder"
+>): React.JSX.Element {
   return (
     <div className="ana-search">
       <SearchIcon aria-hidden="true" />

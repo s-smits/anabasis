@@ -484,10 +484,7 @@ describe.concurrent("one landing of a clone at a time", () => {
     };
     const over = (note: string): boolean => note === "#5 sanitizing";
     const apart = held();
-    const waiting = holdAlone(apart.clone, () => undefined, 20, {
-      note: "#4 sanitizing",
-      over: () => false,
-    });
+    const waiting = holdAlone(apart.clone, () => undefined, 20, { note: "#4 sanitizing", over: () => false });
     const early = await Promise.race([waiting.then(() => "held"), Bun.sleep(200).then(() => "waiting")]);
     expect(early, "a holder outside its claim is waited for").toBe("waiting");
     expect(apart.holder.killed).toBe(false);
@@ -502,10 +499,7 @@ describe.concurrent("one landing of a clone at a time", () => {
         said.push(line);
       },
       20,
-      {
-        note: "#6 sanitizing",
-        over,
-      },
+      { note: "#6 sanitizing", over },
     );
     await holder.exited;
     expect(holder.signalCode).toBe("SIGTERM");

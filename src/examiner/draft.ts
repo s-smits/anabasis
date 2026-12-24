@@ -94,10 +94,7 @@ export const TEXT_FILES = Type.Optional(
   ),
 );
 const CONTROL = {
-  task: Type.Integer({
-    minimum: 0,
-    description: "Index into `tasks` (from 0).",
-  }),
+  task: Type.Integer({ minimum: 0, description: "Index into `tasks` (from 0)." }),
   answer: Type.Optional(Type.Unknown({ description: "Required only when `answer_format` is declared." })),
   files: TEXT_FILES,
 };
@@ -125,10 +122,7 @@ const CHECK_ITEM_SCHEMA = Type.Object({
   tools: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { description: TOOLS_DESCRIPTION })),
 });
 const EVALUATOR_SCHEMA = Type.Union([
-  Type.String({
-    minLength: 1,
-    description: "Evaluator source (Python or TypeScript).",
-  }),
+  Type.String({ minLength: 1, description: "Evaluator source (Python or TypeScript)." }),
   Type.Object({ from_file: Type.String({ minLength: 1 }) }),
 ]);
 const RUBRIC_ITEM_CODE = Type.Object({
@@ -161,12 +155,7 @@ const rubricItemsSchema = (lane: RubricLane) =>
           'Weighted `[0, 1]` `code` rubric items (`quantity` + `direction: "higher"` required), each mapped to `scores[id]`.',
       });
 const OBJECTIVE_FIELDS = {
-  quantity: Type.Optional(
-    Type.String({
-      pattern: "\\S",
-      description: "Objective quantity and unit.",
-    }),
-  ),
+  quantity: Type.Optional(Type.String({ pattern: "\\S", description: "Objective quantity and unit." })),
   direction: Type.Optional(
     Type.Union([Type.Literal("lower"), Type.Literal("higher")], { description: "Better direction." }),
   ),
@@ -186,10 +175,7 @@ const CHECKER_FIELDS = {
   ),
 };
 export const CHECKER_EXTENSION = Type.Object(
-  {
-    ...CHECKER_FIELDS,
-    tasks: Type.Array(Type.Object(TASK_FIELDS), { minItems: 2 }),
-  },
+  { ...CHECKER_FIELDS, tasks: Type.Array(Type.Object(TASK_FIELDS), { minItems: 2 }) },
   { additionalProperties: false },
 );
 export type CheckerExtension = Static<typeof CHECKER_EXTENSION>;
@@ -253,10 +239,7 @@ const draftParameters = (lane: RubricLane) =>
     ),
     tasks: Type.Array(Type.Object(TASK_FIELDS)),
   });
-const DRAFT_PARAMETERS = {
-  judged: draftParameters("judged"),
-  "code-only": draftParameters("code-only"),
-};
+const DRAFT_PARAMETERS = { judged: draftParameters("judged"), "code-only": draftParameters("code-only") };
 type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
@@ -697,10 +680,7 @@ export function drafting(
           );
         }
         if (faults.length === 0) {
-          append(terms.log, "exam.drafted", {
-            session: terms.id,
-            draft: parseJsonAs<JsonObject>(seen),
-          });
+          append(terms.log, "exam.drafted", { session: terms.id, draft: parseJsonAs<JsonObject>(seen) });
           desk.stands = true;
           return ending(text("The draft stands: it is the campaign's exam. The session ends here."));
         }

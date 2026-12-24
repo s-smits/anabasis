@@ -318,9 +318,5 @@ export function promotionSpendMarks(
       held.toStarter ||= promotion.toStarter;
     }
   }
-  return [...byMove].map(([move, { labels, toStarter }]) => ({
-    move,
-    label: labels.join(", "),
-    toStarter,
-  }));
+  return [...byMove].map(([move, { labels, toStarter }]) => ({ move, label: labels.join(", "), toStarter }));
 }

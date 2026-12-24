@@ -50,10 +50,7 @@ function makeFakeAgy(name: string, body: string): string {
 }
 
 function modelsFor(antigravity: AntigravityOptions) {
-  return backends({
-    claude: { executable: claudeExecutable(), compaction: "off", home: root },
-    antigravity,
-  });
+  return backends({ claude: { executable: claudeExecutable(), compaction: "off", home: root }, antigravity });
 }
 
 describe("the Antigravity CLI backend", () => {

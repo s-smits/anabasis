@@ -64,12 +64,7 @@ export const requireSafetyCommentForTypeAssertionRule = defineRule({
       {
         type: "object",
         properties: {
-          markers: {
-            type: "array",
-            items: { type: "string", minLength: 1 },
-            minItems: 1,
-            uniqueItems: true,
-          },
+          markers: { type: "array", items: { type: "string", minLength: 1 }, minItems: 1, uniqueItems: true },
         },
         additionalProperties: false,
       },

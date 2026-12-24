@@ -335,9 +335,7 @@ async function executeSolve(
     const defined = await Promise.resolve()
       .then(() => solverTools(request, harness, commandSandbox, desk, searchTools))
       .catch(brokenHarness);
-    network = await networkReach(commandSandbox, {
-      ...keyIfDefined("comparison", request.comparison),
-    });
+    network = await networkReach(commandSandbox, { ...keyIfDefined("comparison", request.comparison) });
     const prompt = systemPrompt({
       home: dirs.home,
       guide: harness.guide,

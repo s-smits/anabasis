@@ -201,14 +201,7 @@ export function pendingSignals(events: readonly LogEvent[]): ControlSignal[] {
     const kind = SIGNAL_KINDS.find((each) => each === data.word);
     return kind === undefined
       ? []
-      : [
-          {
-            at,
-            kind,
-            why: isString(data.why) ? data.why : "",
-            dollars: asNumber(data.dollars),
-          },
-        ];
+      : [{ at, kind, why: isString(data.why) ? data.why : "", dollars: asNumber(data.dollars) }];
   });
   const acknowledged = new Set(
     ANSWER_KINDS.flatMap((kind) =>

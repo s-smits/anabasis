@@ -200,12 +200,7 @@ describe("the pairs a comparison reads from its log", () => {
               ? splitMirroredAA(
                   events,
                   TASKS,
-                  {
-                    ...read,
-                    harness: read.old,
-                    setting: SETTING,
-                    comparison: COMPARISON,
-                  },
+                  { ...read, harness: read.old, setting: SETTING, comparison: COMPARISON },
                   solves,
                 )
               : pairArms(events, TASKS, { ...read, setting: SETTING, comparison: COMPARISON }, solves);
@@ -315,10 +310,7 @@ describe("the pairs a comparison reads from its log", () => {
       event("task.gate", { version: "v0", gate: 1, outcome: "passed" }),
       event("condition.recorded", oldC),
       event("condition.recorded", newC),
-      event("comparison.started", {
-        session: COMPARISON,
-        ...keysIf(noise, () => ({ noise: true })),
-      }),
+      event("comparison.started", { session: COMPARISON, ...keysIf(noise, () => ({ noise: true })) }),
       ...(noise
         ? passSolves("old", oldC.id, solves * 2)
         : [...passSolves("old", oldC.id, solves), ...passSolves("new", newC.id, solves)]),

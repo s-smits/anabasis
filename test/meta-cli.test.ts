@@ -79,11 +79,7 @@ describe("shared skill library helpers", () => {
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
   test("parses number and time options and refuses empty, non-decimal, non-finite, or non-ISO values", async () => {
-    const spec = {
-      name: "t",
-      usage: "",
-      options: { n: "number", at: "time", text: "text" },
-    } as const;
+    const spec = { name: "t", usage: "", options: { n: "number", at: "time", text: "text" } } as const;
     let got: { n: number | null; at: number | null } | undefined;
     await runCommand(
       spec,

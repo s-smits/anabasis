@@ -54,11 +54,7 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-mutate-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const localPipe = () =>
-  ({
-    env: { ...Bun.env, ANA_CHECK_HOST: "here", ANA_HOSTS: "[]" },
-    stdout: "pipe",
-    stderr: "pipe",
-  }) as const;
+  ({ env: { ...Bun.env, ANA_CHECK_HOST: "here", ANA_HOSTS: "[]" }, stdout: "pipe", stderr: "pipe" }) as const;
 
 const runScript = (...argv: string[]) => Bun.spawnSync([capturedExecPath, SCRIPT, ...argv], localPipe());
 const runReach = (...argv: string[]) => Bun.spawnSync([capturedExecPath, REACH, ...argv], localPipe());
@@ -960,10 +956,7 @@ describe("the nightly pass", () => {
     ).toBe(true);
     expect(
       capturedJsonParse(readFileSync(`${diffStem("src_sandbox_extra")}.suites.json`, "utf8")),
-    ).toStrictEqual({
-      extra: ["test/extra.test.ts"],
-      "extra-indirect": ["test/extra-indirect.test.ts"],
-    });
+    ).toStrictEqual({ extra: ["test/extra.test.ts"], "extra-indirect": ["test/extra-indirect.test.ts"] });
     expect(
       readFileSync(join(state, head2, `survivors.diff-${head.slice(0, 9)}.ids.txt`), "utf8")
         .trim()
@@ -1147,9 +1140,7 @@ describe("deterministic function reachability (reach.ts)", () => {
     const scoped = runReach(repoRoot, "--lcov", emptyLcov, "--json");
     expect([0, 1]).toContain(scoped.exitCode);
     expect(scoped.stderr.toString()).toBe("");
-    expect(capturedJsonParse(scoped.stdout.toString())).toMatchObject({
-      stale: [],
-    });
+    expect(capturedJsonParse(scoped.stdout.toString())).toMatchObject({ stale: [] });
   });
 
   it("separates disconnected blocks and helpers from tooling, spawned children and shared lines", () => {
@@ -1350,14 +1341,7 @@ describe("deterministic function reachability (reach.ts)", () => {
     const runA = runReach(treeLink, "--suites", "test/a.test.ts", "--save-lcov", lcovA, "--json");
     expect(runA.exitCode).toBe(1);
     expect(capturedJsonParse(runA.stdout.toString())).toMatchObject({
-      totals: {
-        functions: 21,
-        entered: 8,
-        answered: 0,
-        unentered: 8,
-        "spawn-only": 3,
-        "inline-arrow": 2,
-      },
+      totals: { functions: 21, entered: 8, answered: 0, unentered: 8, "spawn-only": 3, "inline-arrow": 2 },
       stale: [],
       redundant: [],
       inlineArrows: [
@@ -1614,9 +1598,7 @@ describe("deterministic function reachability (reach.ts)", () => {
     const uiJson = asRecord(capturedJsonParse(uiScoped.stdout.toString()));
     expect(Object.keys(asRecord(uiJson?.compartments) ?? {})).toContain("packages/ui/src/server");
     expect(Object.keys(asRecord(uiJson?.compartments) ?? {}).some((k) => k.startsWith("tools"))).toBe(false);
-    expect(uiJson).toMatchObject({
-      stale: [{ file: "packages/ui/src/live.ts", name: "browserOnly" }],
-    });
+    expect(uiJson).toMatchObject({ stale: [{ file: "packages/ui/src/live.ts", name: "browserOnly" }] });
     expect(uiJson?.unentered).toContainEqual({
       file: "packages/ui/src/server/ui-core.ts",
       line: 1,
@@ -1930,10 +1912,7 @@ describe("deterministic function reachability (reach.ts)", () => {
           "--baseline-cache",
           cacheFile,
         ],
-        {
-          ...localPipe(),
-          stdin: new TextEncoder().encode(JSON.stringify({ commit, jobs })),
-        },
+        { ...localPipe(), stdin: new TextEncoder().encode(JSON.stringify({ commit, jobs })) },
       );
     const first = runBatch([
       { file: "bad.ts", suites: { bad: ["bad.test.ts"] } },

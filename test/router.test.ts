@@ -693,12 +693,7 @@ describe.concurrent("which host runs a task", () => {
         const started = performance.now();
         const hung = await sb.run(
           ["test"],
-          {
-            ANA_CHECK_HOST: "zbook",
-            ANA_RUNNER_SPARE_HELD: "1",
-            ANA_RUNNER_PICK_WAIT: "1",
-            EVAL_RUNNER,
-          },
+          { ANA_CHECK_HOST: "zbook", ANA_RUNNER_SPARE_HELD: "1", ANA_RUNNER_PICK_WAIT: "1", EVAL_RUNNER },
           sb.source,
           { direct: true },
         );
@@ -1017,11 +1012,7 @@ describe.concurrent("which host runs a task", () => {
       ANA_TEST_HOST_LOAD: "2",
     });
     expect(result.status, result.stderr).toBe(0);
-    expect(lastCall(sb.hostHome("fake-mac"))).toMatchObject({
-      climb: "1",
-      paths: "src/a.ts",
-      hostLoad: "2",
-    });
+    expect(lastCall(sb.hostHome("fake-mac"))).toMatchObject({ climb: "1", paths: "src/a.ts", hostLoad: "2" });
   });
 
   it("leads a gate and runs fast static checks in a bounded local queue under all, validating ANA_HOSTS", async () => {

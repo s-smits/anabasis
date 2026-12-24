@@ -264,11 +264,7 @@ function staleCopyLimits(read: (path: string) => string | null): SourcePolicyFin
     const text = read(path);
     if (text === null) {
       return [
-        {
-          check: "stale-copy-limit",
-          path,
-          detail: "copied-file ceiling names a file that no longer exists",
-        },
+        { check: "stale-copy-limit", path, detail: "copied-file ceiling names a file that no longer exists" },
       ];
     }
     return sizeFindings(path, text).length === 0

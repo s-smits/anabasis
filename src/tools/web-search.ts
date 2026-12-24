@@ -53,10 +53,7 @@ export function webSearchTool(
             : AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), context.abortSignal]);
         const response = await fetch(endpoint, {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${apiKey}`,
-          },
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
           body: capturedJsonStringify({
             query: cleaned,
             max_results: max_results ?? 5,

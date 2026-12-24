@@ -326,9 +326,7 @@ describe("cancelling queued solves", () => {
           (error: unknown) => error instanceof Error && error === reason,
         ),
         new Promise<boolean>((resolve) => {
-          deadline.addEventListener("abort", () => resolve(false), {
-            once: true,
-          });
+          deadline.addEventListener("abort", () => resolve(false), { once: true });
         }),
       ]);
       await sleeping.promise;
@@ -338,16 +336,7 @@ describe("cancelling queued solves", () => {
       expect(held.calls).toEqual([]);
       expect(waits(log).map(({ data }) => data)).toEqual(
         queued === "load"
-          ? [
-              {
-                task: TASK.taskId,
-                harness: HARNESS.digest,
-                comparison: "x-1",
-                load: 99,
-                cores: 4,
-                ms: 1234,
-              },
-            ]
+          ? [{ task: TASK.taskId, harness: HARNESS.digest, comparison: "x-1", load: 99, cores: 4, ms: 1234 }]
           : [],
       );
     }

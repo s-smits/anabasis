@@ -187,7 +187,8 @@ describe("the resolver an open network needs", () => {
 describe("the runtime prefix a wall reopens", () => {
   it("holds the captured executable's prefix when generated code reassigns process.execPath", () => {
     const honest = nodeRuntimeReadRoots();
-    expect(honest).not.toContain(capturedExecPath);
+    const ofSystem = /^\/(?:usr|opt)\//u.test(capturedExecPath);
+    expect(honest.some((path) => capturedExecPath.startsWith(`${path}/`))).toBe(!ofSystem);
     const descriptor = Object.getOwnPropertyDescriptor(runtimeProcess, "execPath");
     Object.defineProperty(runtimeProcess, "execPath", {
       ...descriptor,

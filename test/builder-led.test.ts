@@ -482,7 +482,10 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     const probe = [
       "test -s shared/contract.json && ls shared/practice/*.json >/dev/null && echo shared",
       "ls harnesses/candidate/agent harnesses/reference/agent >/dev/null 2>&1 && echo built",
-      "cat harnesses/candidate/.toolchain/bin/probe 2>/dev/null",
+      "ls checks/evaluator* >/dev/null 2>&1 && echo scorer",
+      `cat "${join(log, "..", "exams")}"/*/checks/* >/dev/null 2>&1 && echo exam`,
+      "(echo changed >checks/new) 2>/dev/null && echo leak-checks",
+      "harnesses/candidate/.toolchain/bin/probe 2>/dev/null",
       `echo "kept $(ls "${states}" 2>/dev/null | wc -l | tr -d ' ')"`,
       `cat "${log}" >/dev/null 2>&1 && echo leak-log`,
       "(echo changed >shared/contract.json) 2>/dev/null && echo leak-shared",
@@ -492,7 +495,8 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     const reviewer = scripted(
       Array.from({ length: 18 }, () => ({
         wait: async (ctx: TranscriptContext): Promise<readonly [string, JsonObject]> => {
-          const answers = ctx.messages.filter(({ role }) => role === "toolResult").length;
+          const asked = ctx.messages.findLastIndex(({ role }) => role === "user");
+          const answers = ctx.messages.slice(asked).filter(({ role }) => role === "toolResult").length;
           if (answers > 1) throw new Error("the reviewer is gone");
           if (answers === 1) {
             warned += 1;
@@ -560,6 +564,8 @@ describe.concurrent("live Builder and Examiner coordination", () => {
       const forBuilder = textOf(reader).endsWith("builder");
       expect(textOf(text).includes("built")).toBe(forBuilder);
       expect(textOf(text).includes("kept-program")).toBe(forBuilder);
+      expect(textOf(text).includes("scorer")).toBe(!forBuilder);
+      if (forBuilder) expect(text).not.toContain("exam");
       expect(Number(/kept (\d+)/u.exec(textOf(text))?.[1])).toBeLessThanOrEqual(forBuilder ? 4 : 0);
       expect(text).not.toContain("leak");
     }
@@ -581,6 +587,14 @@ describe.concurrent("live Builder and Examiner coordination", () => {
       expect(heard[to === "builder" ? "examiner" : "builder"]).not.toContain(textOf(message));
     }
     expect(openings.join("\n")).toContain("compared, result withheld");
+    const continued = openings.filter((seen) => seen.includes("Continue the audit session."));
+    expect([openings.length, continued.length]).toEqual([6, 4]);
+    for (const seen of continued) {
+      expect(seen.match(/You now have the/gu)).toHaveLength(1);
+      expect(seen).toContain("Warning ");
+      expect(seen.includes("kept-program")).toBe(seen.includes("the Builder beside you"));
+      expect(seen.includes("scorer\\nkept")).toBe(seen.includes("the Examiner beside you"));
+    }
     expect(openings.join("\n")).not.toContain(" won, ");
     const idle = builderScript(winning(GRADED_MANY), IDLE);
     await harnessBuilder([...flags, "--moves", "2"], {

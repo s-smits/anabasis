@@ -31,7 +31,7 @@ RULES = {"as listed": lambda shift: 0, "longest first": lambda shift: -shift["ho
 def plan(limits, rule):
     spare = {p["id"]: p["maxHours"] for p in limits["staff"]}
     rows = []
-    for shift in sorted(limits["shifts"], key=RULES[rule]):
+    for shift in sorted(limits["shifts"], key=rule):
         person = max(spare, key=spare.get)
         spare[person] -= shift["hours"]
         rows.append({"staff": person, "shift": shift["id"]})
@@ -70,7 +70,7 @@ if sys.argv[1:] == ["--spec"]:
 try:
     args = json.loads(sys.argv[1])
     limits = json.loads(Path(args["limits"]).read_text(), parse_float=Decimal)
-    rotas = {rule: plan(limits, rule) for rule in RULES}
+    rotas = {name: plan(limits, rule) for name, rule in RULES.items()}
     if "draft" in args:
         rotas["your draft"] = json.loads(Path(args["draft"]).read_text())
     over = {}
@@ -99,7 +99,7 @@ sys.exit(over[best] > 0)
   },
   guide: `# Operating Guide
 
-\`plan-rota\` goes from the limits file to a saved rota. Where equally good rotas differ, find what in the request should decide it and say so. A rota can meet every individual limit and still leave a required shift uncovered. After a change by hand, \`from rota import assess\` refuses an uncovered shift and gives each person’s hours beside their limit.
+\`plan-rota\` goes from the limits file to a saved rota. Where equally good rotas differ, find what in the request should decide it and say so. After \`from rota import assess, plan\`, \`plan(limits, rule)\` tries a rule of your own and \`assess(rota, limits)\` refuses an uncovered shift and gives each person’s hours beside their limit.
 `,
 };
 
@@ -109,9 +109,9 @@ You own everything under \`harness/\`. Each solve starts fresh with the task, yo
 
 ## Designing a domain toolkit
 
-Be ambitious about how much work a tool takes over. Aim for a whole stage that the solver would otherwise write and debug on each task, from the files as they arrive to a result the next stage can use. One tool might link the sources and report what does not reconcile. Another might run several sound methods on the same data, try each on held-back or simulated cases with a known answer, and show where the conclusion changes. With Bash and common libraries the solver already does most calculations well, so a tool for one formula saves little. Offer smaller pieces as functions, with a working import and call in the guide itself, since a separate list of functions is rarely opened. Or let a tool write the chosen functions into the solver’s script, so that what it delivers also runs without your harness. Register only what serves most kinds of task. Compare traces with and without the tool. If the solver still writes the same code, find out whether the tool is too small, too rigid or hard to discover.
+Be ambitious about how much work a tool takes over. Aim for a whole stage that the solver would otherwise write, debug and wait for on each task. One call should run every function that applies and say what it left out, since functions on a menu are seldom chosen. One tool might link the sources and report what does not reconcile. Another might take the solver’s own calculation as a function, rerun it with other sound choices and values, and report where the decision turns and which choice the evidence supports. Let it time a small run first, use \`$ANA_SOLVE_CPUS\` workers and stop with what it has before a command would time out. The solver already does one subject’s calculation well, and a tool with fixed inputs for it rarely fits the next task. Let a tool write its functions into the solver’s script, so that the delivery also runs without your harness. Register only what serves most kinds of task and try it on several released ones. Compare traces with and without the tool. If the solver still writes the same code, the tool is too small, too rigid or hard to discover.
 
-In the example below one call reads the limits, tries several rules, checks each rota, saves the best and names what is still open. The solver’s own scripts can import the same functions. Keep results usable in memory. When writing to a supplied path, test a new subdirectory and report write failures before claiming success.
+In the example below one call reads the limits, tries several rules, checks each rota, saves the best and names what is still open. It covers one kind of task to stay short, but \`plan\` takes any rule the solver writes. Keep results usable in memory. When writing to a supplied path, test a new subdirectory and report write failures before claiming success.
 
 For example, save this as \`.toolchain/lib/rota.py\`. The inputs are parsed objects and the return value can feed a report or the next calculation.
 
@@ -125,9 +125,9 @@ Test imports from a fresh workspace, including package dependencies. For this ex
 
 Work from \`harness/\`. Each entry in \`agent/tools-spec.json\` names an executable at \`.toolchain/bin/<name>\`. It receives one JSON argument in the solver's workspace under shell limits.
 
-The description of each registered tool is loaded in every solve. Related tools can share a launcher. Keep build scripts outside \`bin/\`.
+Every tool’s description and parameters load in every solve, so keep both short. Related tools can share a launcher. Keep build scripts outside \`bin/\`.
 
-Regenerate the manifest from the implementation’s schema or argument parser when it changes. Describe when to use each tool, its output, units and defaults. The example emits its definition with \`--spec\`.
+Regenerate the manifest from the implementation’s schema or argument parser when it changes. Describe when to use each tool, its output, units and defaults. A check should find what the solver misses, such as a figure in the report that its own files contradict. One that also fires on sound work is soon ignored. The example emits its definition with \`--spec\`.
 
 With Bash enabled, Anabasis generates \`ana-tool NAME --field value\` and help from the same parameters. Implement only the JSON entry point. For example, \`startDate\` becomes \`--start-date\`. Check \`--help\` for numbered flags when names collide. A boolean flag alone means true, or pass \`true\` or \`false\` explicitly. For a string list use one flag followed by several values. Omitted optional fields stay absent.
 

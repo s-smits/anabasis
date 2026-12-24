@@ -2929,7 +2929,7 @@ describe.concurrent("what a practice solve used", () => {
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
     expect(s.sent[0]).toContain("Which work does the Solver keep rebuilding");
-    expect(s.sent[0]).toContain("a working import and call in the guide itself");
+    expect(s.sent[0]).toContain("extend, merge or remove tools before adding advice");
     expect(s.sent[0]).toContain("`agent/tools-spec.json`");
   });
 });
@@ -3189,7 +3189,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[5]).toContain("installed-greeting");
     expect(calls[6]).toContain("harness/.toolchain/bin/named name your home");
     expect(calls[8]).toMatch(
-      /The harness opens\.\\nPrograms: greet, hello, real\.\\nLibraries: lib\/helper\.py, lib\/inspect\.py \(env\.sh auto-sourced\)\.\\nPractice use: no practice on this version\.\\nGuide: 2 lines \(\d+ B\)\.\\nOpening overhead: ~\d+ tokens\/turn \(guide \+ tool schemas\)\.\\nPractice and comparisons refuse it: it ties \.toolchain\/lib\/inspect\.py to this campaign\./u,
+      /The harness opens\.\\nPrograms: greet, hello, real\.\\nLibraries: lib\/helper\.py, lib\/inspect\.py \(env\.sh auto-sourced\)\.\\nGuide: 2 lines \(\d+ B\)\.\\nOpening overhead: ~\d+ tokens\/turn \(guide \+ tool schemas\)\.\\nPractice and comparisons refuse it: it ties \.toolchain\/lib\/inspect\.py to this campaign\./u,
     );
     expect(calls[8]).toMatch(/Digest: [0-9a-f]{8} \(0 practice solves on these exact bytes\)\./u);
     expect(calls[8]).not.toContain("Names a practice task id:");
@@ -3320,7 +3320,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       .filter(({ tool: name }) => name === "check_harness")
       .map((row) => row.text);
     for (const needle of [
-      "Practice use: once 1/1, run 1/1 (1 failed call, 1 multi-cmd failed call). Help-only: hello 1/1. No direct call observed: idle 0/1.\n",
+      "Practice tasks that ran each program, in any revision: once 1/1, run 1/1 (1 failed call, 1 multi-cmd failed call). Help-only: hello 1/1. No direct call observed: idle 0/1.\n",
     ]) {
       expect(practisedCheck).toContain(needle);
     }
@@ -3329,7 +3329,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     for (const needle of [
       "Libraries: lib/clean_mod.py, lib/deadmod.py, lib/editmod.py, lib/helper.py, lib/usedmod.py.\n",
       "Docs: unused-guide.md, used-guide.md.\n",
-      "Practice use: no practice on this version.\n",
+      "Practice tasks that ran each program, in any revision: once 1/1, run 1/1 (1 failed call, 1 multi-cmd failed call). Help-only: hello 1/1. No direct call observed: bad-import 0/1,",
       "Startup check (clean PYTHONPATH): bin/bad-import: ModuleNotFoundError: No module named 'no_such_dep_xyz'; bin/bad-interp:",
       "bin/offline-fetch: error: No solution found when resolving --with dependencies; bin/silent-126: exit 126; bin/silent-127: exit 127.",
       "Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (bin/late, lib/helper.py): exported harnesses run without this exam's schema.",
@@ -3341,7 +3341,6 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       expect(checked).toContain(needle);
     }
     for (const absent of [
-      "run 1/1",
       "Names a practice task id",
       "Unused Python modules",
       "Unused docs",

@@ -158,9 +158,12 @@ function groups(campaigns: readonly Campaign[]) {
   return [...found.values()];
 }
 
+const besides = (opening: string) => (opening.includes("the Examiner beside you") ? 0 : 1);
+const LOOK = "ls harnesses harnesses/candidate/.toolchain/; ls -d checks; cat plain-answers/*/*.json";
+
 async function reviewed(
   seed: readonly LogEvent[],
-  { dollars = 5, aborted = false, again = false, crash = false, after = false, halt = false } = {},
+  { dollars = 5, aborted = false, again = false, crash = false, after = false, halt = false, key = 0 } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "ana-practice-review-"));
   const [log, sharedDir] = [join(dir, "log.jsonl"), join(dir, "shared")];
@@ -168,7 +171,15 @@ async function reviewed(
     mkdirSync(join(dir, each), { recursive: true });
   symlinkSync("../tree-1", join(dir, "states/h2/.toolchain"));
   append(log, "campaign.opened", { prompt: "Build a harness.", budget: { dollars, reserve: 1 } });
-  for (const { kind, data } of seed) append(log, kind, data);
+  const draft = { tasks: [], evaluator: "" };
+  if (key > 0) {
+    mkdirSync(join(dir, "exams", hashJsonValue(draft).slice(0, 16), "checks"), { recursive: true });
+    append(log, "exam.drafted", { draft });
+  }
+  for (const { kind, data } of seed) {
+    const task = { taskId: data.taskId ?? "", family: "f", publicInput: {}, hidden: { key } };
+    append(log, kind, key > 0 && kind === "task.proposed" ? { ...data, task } : data);
+  }
   const views: string[][] = [];
   const halted = new AbortController();
   const reviewer = scriptedModel(
@@ -184,8 +195,7 @@ async function reviewed(
             if (results.length > 4) return null;
             const solve = [listed.at(0), listed.at(-1), "s-9"][results.length];
             if (solve !== undefined) return ["read_trace", { solve }];
-            if (results.length === 3)
-              return ["bash", { command: "ls harnesses harnesses/candidate/.toolchain/" }];
+            if (results.length === 3) return ["bash", { command: LOOK }];
             views.push([opening, ...results]);
             return ["send_message", { message: `Seen ${String(listed.length)}.` }];
           },
@@ -212,7 +222,7 @@ async function reviewed(
   try {
     await review(aborted ? AbortSignal.abort() : halted.signal);
     if (again) await review();
-    return { events: read(log), views: views.toSorted(([a = ""], [b = ""]) => a.length - b.length) };
+    return { events: read(log), views: views.toSorted(([a = ""], [b = ""]) => besides(a) - besides(b)) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -268,6 +278,18 @@ describe("the Practice Auditor", () => {
     expect(practiceAdvice([...next, later], "examiner")).toBe("Later.");
   });
 
+  it("shows answer keys and points to the Examiner’s critic alone", async () => {
+    const [first = [], second = []] = await Promise.all(
+      [41, 42].map(async (key) => (await reviewed(seedOf({}), { key })).views),
+    );
+    const [[forExaminer = [], forBuilder = []], [changed = [], same = []]] = [first, second];
+    expect(same).toEqual(forBuilder);
+    expect(changed.slice(0, 4)).toEqual(forExaminer.slice(0, 4));
+    expect(forExaminer[4]).toMatch(/checks.*key[^0-9]*41.*valid/u);
+    expect(changed[4]).toMatch(/checks.*key[^0-9]*42.*valid/u);
+    expect(forBuilder.join("")).not.toMatch(/key|valid/u);
+  });
+
   it("has only the Builder's critic read a comparison that is over", async () => {
     solves = 0;
     const [released, call] = [
@@ -292,7 +314,9 @@ describe("the Practice Auditor", () => {
     expect(numberOf(seconds)).toBeWithin(0, took);
   });
 
-  it("reads the same bytes whichever harness won and whatever a compared solve scored", async () => {
+  it("keeps compared results from the Builder’s critic and the other harness’s from the Examiner’s", async () => {
+    const kinds = (seen: readonly (readonly string[] | undefined)[]) =>
+      new Set(seen.map((view) => JSON.stringify(view))).size;
     const measured = (a: number, b: number) => ({
       reference: ["PP", "PP", "PP"],
       other: ["PP", "PP", "PP"],
@@ -310,9 +334,11 @@ describe("the Practice Auditor", () => {
       },
     });
     const runs = await Promise.all(
-      [measured(1, 2), measured(2, 1), measured(0.3, 0.3)].map((each) => reviewed(seedOf(each))),
+      [measured(1, 2), measured(1, 0.3), measured(0.3, 2)].map((each) => reviewed(seedOf(each))),
     );
-    expect(new Set(runs.map(({ views }) => JSON.stringify(views))).size).toBe(1);
+    const [first, second, third] = runs.map(({ views }) => views[0]);
+    expect(kinds(runs.map(({ views }) => views[1]))).toBe(1);
+    expect([kinds([first, second]), kinds([first, third])]).toEqual([1, 2]);
     const failing = await Promise.all(
       [
         ["PP", "PP"],
@@ -322,7 +348,8 @@ describe("the Practice Auditor", () => {
         reviewed(seedOf({ reference: [reference, "PP", "PP"], other: [other, "PP", "PP"] })),
       ),
     );
-    expect(new Set(failing.map(({ views }) => JSON.stringify(views.map(([first]) => first)))).size).toBe(1);
+    expect(kinds(failing.map(({ views }) => views[1]?.slice(0, 1)))).toBe(1);
+    expect(kinds(failing.slice(0, 2).map(({ views }) => views[0]?.slice(0, 1)))).toBe(1);
   });
 
   it("records a crash as the review it was, repeats a stopped one, and spends nothing without budget", async () => {

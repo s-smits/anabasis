@@ -345,7 +345,7 @@ async function pauseAt(
   console.log(
     after === "next"
       ? `${run.name}: starting no further solve, and letting its open ones finish, ${String(allowed / 60_000)} minutes at most`
-      : `${run.name}: waiting for ${awaited(after).join(", ")} past ${String(base)}, with nothing but the Builder's conversation open${after === "reported" ? " and no promotion left unread against the starter" : ""}`,
+      : `${run.name}: waiting for ${awaited(after).join(", ")} past ${String(base)}, with nothing but the Builder's conversation open${after === "reported" ? " and no reported step awaiting promotion" : ""}`,
   );
   const preArm = after === "next" || ready === null;
   let armedFor = "";

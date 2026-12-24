@@ -6,7 +6,7 @@ import {
   publicInputFiles,
   safePaths,
 } from "../kernel/answer-files.ts";
-import { codeObjective, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { answerImages, extract, fairCapLengths } from "../kernel/extract.ts";
 import { append, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, sumSpent } from "../kernel/meter.ts";
@@ -105,11 +105,7 @@ function focusOf(contract: Contract): string {
     .flatMap((i) => (i.kind === "judge" ? [i.criterion.trim()] : []))
     .filter(Boolean);
   if (focus.length === 0) return HOLISTIC_LINE;
-  const scope =
-    codeObjective(contract.objective) === undefined
-      ? "Weigh the focus in the context of the whole task."
-      : "Automated checks cover part of this task. Judge the domain focus below, using numeric results only where they affect that judgement.";
-  return `${HOLISTIC_LINE}\n${scope}\nDomain focus: ${focus.join(" ")}`;
+  return `${HOLISTIC_LINE}\nWeigh the focus in the context of the whole task.\nDomain focus: ${focus.join(" ")}`;
 }
 
 const summarizePublicInput = (publicInput: JsonValue): JsonValue =>

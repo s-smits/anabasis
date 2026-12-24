@@ -54,12 +54,18 @@ export function unreleasedHintLeak(campaign: Campaign, message: string): string 
     const { publicInput, hidden, ...rest } = packageOf(version);
     return { version, ...rest, publicInput: [publicInput, hidden] };
   });
+  const kept = released.map((version) => ({
+    version,
+    taskId: null,
+    family: null,
+    publicInput: packageOf(version).hidden,
+  }));
   const criteria = (campaign.contract.objective?.items ?? []).flatMap((item) =>
     item.kind === "judge" ? [item.criterion] : [],
   );
   const hit = scanTaskLeaks(
     [{ digest: "hint", entries: [["message", message]] }],
-    [...unreleased, { version: "judge", taskId: null, family: null, publicInput: criteria }],
+    [...unreleased, ...kept, { version: "judge", taskId: null, family: null, publicInput: criteria }],
     false,
   ).scanned[0]?.hits.find(
     ({ kind, text: m }) =>
@@ -77,7 +83,7 @@ export const builderHints = (campaign: Campaign, deliver: (message: string) => v
       const leak = unreleasedHintLeak(campaign, message);
       if (leak !== null)
         throw new Error(
-          `Message names unreleased held-out ${leak}; ground it in public rules or released practice.`,
+          `Message names private ${leak}; put it in other words, from public rules or released practice.`,
         );
       deliver(message);
     },

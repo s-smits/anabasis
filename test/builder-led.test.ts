@@ -6,7 +6,7 @@ import { isAblationPaused, pendingSignals } from "../src/campaign/opening.ts";
 import { examine } from "../src/examiner/session.ts";
 import { append, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
 import { pendingDecision, poolOf } from "../src/kernel/reports.ts";
-import { taskSets } from "../src/kernel/task.ts";
+import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import {
   cpSync,
   existsSync,
@@ -39,6 +39,7 @@ import {
 } from "../tools/campaign/campaign.ts";
 import { flagsOf, HOST, opened, type Seats, turnOf } from "../tools/campaign/campaign-terms.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
+import { unreleasedHintLeak } from "../tools/eval/examine.ts";
 import type { Seated } from "../tools/campaign/round.ts";
 import { settleCommand } from "../tools/campaign/settle.ts";
 import { wordCommand } from "../tools/campaign/signal.ts";
@@ -649,6 +650,31 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     const shells = of(name, CALLED).filter(({ tool }) => tool === "bash");
     expect(shells.at(-1)?.text).toContain("LINK-CANARY");
     expect(of(name, COMPARED)).toEqual([]);
+  });
+
+  it("refuses a hint that quotes a point the Judge weighs, also once its task is released", async () => {
+    const name = `${STEM}-judged-point`;
+    const values = flagsOf(await prepared(name));
+    const log = logFile(name);
+    const point = "state what happens to the reserve when the late shipment never arrives";
+    const task = {
+      taskId: "x-9-001",
+      family: "judged-point",
+      publicInput: { base: 2 },
+      hidden: { seed: 1, unasked: [point] },
+    };
+    const campaign = await openCampaign(packNamed(values));
+    const version = taskVersion(campaign.pack(task));
+    append(log, "task.proposed", { version, taskId: task.taskId, task });
+    append(log, "task.gate", { version, gate: 1, outcome: "passed" });
+    const leak = () => unreleasedHintLeak(campaign, `Have the harness ${point}.`);
+    expect(leak()).toContain("phrase");
+    append(log, "task.state", { version, state: "released", why: "practice" });
+    expect(taskSets(read(log)).released).toContain(version);
+    expect(leak()).toContain("phrase");
+    expect(
+      unreleasedHintLeak(campaign, "Have the harness test what its method takes for granted."),
+    ).toBeNull();
   });
 
   it("starts the opening Examiner an operator asks for, and releases its tasks for practice only once it ends", async () => {

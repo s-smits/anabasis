@@ -134,7 +134,7 @@ function systemPromptOf(revision: boolean, objective: Contract["objective"], can
     "Read the evaluator line by line. Wherever it parses, normalises or compares a value, try sound work in another layout or spelling (`4.0` for `4`). Probe mistakes a competent solver might make, and small changes within tolerance that reverse a decision.",
     ...(judge
       ? [
-          "Read `hidden.unasked`, which the Judge weighs beyond the brief. Would a second expert name each point, do the files or the practice it cites bear it out, and can the Judge see in the work that it is missing? Name weak points in `summary`.",
+          "Read `hidden.unasked`, which the Judge weighs beyond the brief. Would a second expert name each point, do the files or the practice it cites bear it out, and can the Judge see in the work that it is missing? Name weak or missing points in `summary`. A Judge criterion that asks for checks, uncertainty or traceability as such rewards show, so its absence is no gap.",
         ]
       : []),
     "How you work is up to you: these are points where earlier exams failed.",
@@ -150,7 +150,7 @@ function systemPromptOf(revision: boolean, objective: Contract["objective"], can
     "- `check-defect` — work that one fair reading of the public files allows is refused or makes a check throw.",
     "- `vacuous-pass` — work passes without a required file, or with a decision that a stated limit forbids. Incomplete contents and wrong or contradicting figures belong to the score or the Judge. Report one that ties the original as `objective-defect`.",
     `- \`objective-defect\` — worse work passes and ties or beats the original overall (tolerance ${threshold}).`,
-    `- \`coverage-defect\` — an essential part of the operator brief escapes evaluation, or a valid answer loses credit for its method or spelling, not its result, where the brief leaves that open. For lost credit, cite the probe whose changed answer passes and scores lower, or describe the run on your own task.${judge ? " A point in `hidden.unasked` that would let worse work win needs no probe: compare two plausible answers." : ""}`,
+    `- \`coverage-defect\` — an essential part of the operator brief escapes evaluation, or a valid answer loses credit for its method or spelling, not its result, where the brief leaves that open. For lost credit, cite the probe whose changed answer passes and scores lower, or describe the run on your own task.${judge ? " A point in `hidden.unasked` that the files contradict needs no probe. A weak or missing point is no defect unless worse work could win by it." : ""}`,
     `You have ${String(BUDGET.turns)} turns and ${String(BUDGET.seconds / 60)} min. Finish with \`record_draft_review\`.`,
   ].join("\n");
 }

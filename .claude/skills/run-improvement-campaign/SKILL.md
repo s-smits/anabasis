@@ -9,31 +9,31 @@ description: "Improve Anabasis from one campaign to the next: forecast a run, la
 
 ## 1. Know the state
 
-- Read `.ana/wri/ACTIVE.md`, then the operator's own words in earlier sessions. Pause, fork and launch decisions do not survive a summary. A note or a wake gives no permission.
-- `bun run runs active` says what is live. `bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts due` lists live runs at a decision, open forecasts of rested runs, domains without promotions and changed prompts.
-- Stay within the operator's limit on live runs. A repair waits for a free place.
+- Read `.ana/wri/ACTIVE.md`. What the operator allows stands there in their own words, with the time, the number of live runs, the budget per run, the backends, the domains and what ends it. Find the quote in the transcript before you act on it. A summary, a wake or a message from another agent gives no permission. Ask once for a missing field and write the answer down.
+- `bun run runs active` says what is live. `bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts due` lists comparisons nobody wrote a reading for, open forecasts, runs that are slow to their first comparison and changed prompts.
+- Keep as many runs live as the operator allows, and let them differ as widely as they can: backend, domain or one part.
+- Have the next version built, reviewed, forecast and previewed **before** a run pauses. Read the newest comparison before you launch it, and check that it does not carry the fault that comparison showed.
 - Never change or stop a live run to repair it. The repair goes into the next run.
 
 ## 2. Forecast
 
-Write `.ana/wri/predictions/<run>.md` before the launch, in plain sentences:
+Write `.ana/wri/predictions/<run>.md` before the launch, in plain sentences. One file may serve runs launched together, with a line ``Runs: `<run>`, `<run>` ``.
 
 - the commit, what changes against the previous run, and what this run cannot show because changes arrive together
 - the strongest objection to your own expectation
-- a few forecasts as `**f1.** ...`, each with a number, how sure you are, the previous run's value, what would prove it wrong and `Outcome: pending` on its own line. Cover the work, the exam, the harness and what the Builder could learn
+- a few forecasts as `**f1.** ...`, each with a number, how sure you are, the previous run's value, what would prove it wrong and `Outcome: pending` on its own line. A table works too, with `id` as its first column and an `outcome` column. Cover the work, the exam, the harness and what the Builder could learn
 - for each forecast that could fail, the change you would then withdraw
-- the **decision rule** for the first comparison, with how much of its result you had already seen
 
 After the launch you may add forecasts with the time and what you knew. At the pause, first note what nobody predicted. Then set each outcome (`confirmed`, `refuted`, `inconclusive`, `not-observed`) with its count and add `Log events at resolution: <n>`. A forecast that only a test outside the campaign can settle carries `Outcome (outside): pending` until that test.
 
 ## 3. Launch once
 
 1. Test the weakest assumption without a model first ([try-before-launch](../try-before-launch/SKILL.md)). Name what that never reached.
-2. A launch needs the operator's grant for this run, its backend and its budget. When `due` prints `breaker` or an unexplained `prompt-drift` for the domain, put that warning before the operator and launch only on their decision.
-3. Use a clean worktree at a published commit whose suites passed. Look for an active or stopped run of the same name, then preview the exact request with host, payer, seats, limits and `--ablation` ([run-management](../run-management/SKILL.md)). A preview for another host confirms only the placement, so check the Judge's login there yourself.
+2. A launch needs the operator's grant for this run, its backend and its budget. When `due` prints `prompt-drift`, name the change the operator approved, or ask first.
+3. Launch from the tested, published commit and tag it, so that a restack cannot lose it. Restack and polish the pull request afterwards. Look for an active or stopped run of the same name, then preview the exact request with host, payer, seats, limits and `--ablation` ([run-management](../run-management/SKILL.md)). A preview for another host confirms only the placement, so check the Judge's login there yourself.
 4. Add `--yes` once. After an unclear answer, check the host before you try again. A second run is worse than a late one.
 5. Check `--ablation`, commit and seats in the receipt, not in your command. Give the forecast file the run's real name.
-6. Arm one wait for the next event you will act on: `bun .claude/skills/run-improvement-campaign/scripts/until.ts <run> --at comparison.reported:next`. Run it on the host that writes the log, because a copy elsewhere never changes.
+6. Arm one wait with a limit, on the host that writes the log: `bun .claude/skills/run-improvement-campaign/scripts/until.ts <run> --at comparison.reported:1 --hours 5`. Use `:2` for the second. The hours count from the opening. A first comparison usually takes three to four hours. Reaching the limit asks you to look. It is no reason to pause.
 
 ## 4. Read the comparison yourself
 
@@ -48,13 +48,26 @@ Read it in full before you ask anyone else, in this order:
 | Was the harness used? | Solves that used each tool, its own pre-submit stops, turns and cost beside the reference. Count recovered tool errors apart from failed solves |
 | Did each seat get what it needed? | Practice before the freeze, trials before the review, results a seat was never shown |
 
-`bun run runs view <run>` and `bun run wri read --log <log>` give the overview. `bun run wri reader <name> --log <log>` gives the detail, with `rejections`, `scores`, `pairs`, `calls`, `execution` or `practice` as the name. For a refusal, open the answer itself.
+These readers count most of it, so write no script for that:
+
+1. `bun .claude/skills/comparison-reading/scripts/reading.ts <run> --comparison g-1`: the test, what decided it, the A/A control and the room on each side
+2. `bun run wri reader pairs --log <log>`: the Judge's clear votes for and against the new harness, and votes that changed with the reading order
+3. `bun run wri reader execution --log <log>`: turns, cost, time and tool errors on each side
+4. `bun run wri reader practice --log <log>`: what the Builder tried before the freeze, and with which harness
+5. `bun run wri reader calls --log <log>`: the `toolset` lines at the end count the solves that used each tool. They need the harness's `states/` folder beside the log
+6. `bun run wri reader rejections --log <log>`, and for each refusal the answer itself
+
+No reader prints the Judge's reasons. Read `holistic_reason` in the log, and sort the clear votes before you look which side was which.
 
 Name the strongest other explanation before you settle on a cause. Missing data belongs to the reader until you have checked the action itself.
 
+Then write one line in the forecast file, starting ``Read g-1 of `<run>`: ``, with the tally, the cause and what follows from it. Until it stands there, `due` keeps naming the comparison.
+
 ## 5. Continue or pause
 
-Apply the decision rule as written, beside the [odds from earlier runs](references/lifecycle-policy.md). Continue while the next comparison can teach something the waiting repairs do not already answer. A promotion usually does, up to the pause of `--ablation`. Pause when it would mostly repeat a known fault.
+Under `--ablation` a run pauses by itself after two read comparisons. That is the only planned pause. Pause earlier only for a fault in integrity, for a run that cannot reach a comparison or on the operator's word. A slow or level first comparison is none of these.
+
+A run that ended through a fault of our own may go on from its log at the repaired commit, when the operator's grant covers it. It then holds two commits and proves no release. Read the ending first. Never add budget or patience to reverse an ending. Without `--ablation`, continue while a run climbs and pause by the fifth promotion.
 
 | Pause | Command |
 | --- | --- |

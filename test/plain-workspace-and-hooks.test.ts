@@ -11,7 +11,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { inAuditWorkspace, verifyDirTool } from "../src/audit/probe.ts";
 import { firstMessage, formatComparisonHistory, replicateDivergence } from "../src/builder/prompt.ts";
 import { stopRule } from "../src/campaign/admission.ts";
-import { fixedIn } from "../src/campaign/comparison.ts";
+import { fixedIn, swapped } from "../src/campaign/comparison.ts";
 import { checkpoint, frontierOverlap, scoredSet, settleReading } from "../src/campaign/round.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
@@ -867,6 +867,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
       expect(settledCounter.reading).toBe("not-scored");
       expect(settledCounter.scored?.p).toBeLessThanOrEqual(0.05);
       const afterSettle = read(cLog);
+      expect(swapped(afterSettle, "g-counter")?.swapped).toBe("not-scored");
       expect(stopRule(afterSettle).sinceStep).toBe(0);
       append(cLog, "build.finished", { session: "b-1", harness: "cand", changed: true, ended: "finished" });
       const plan = {

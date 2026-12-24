@@ -22,7 +22,8 @@ Owned by [test-code-alignment](../../test-code-alignment/SKILL.md) (`scripts/rea
 Model check only when a rewrite introduces or replaces a protocol between concurrent actors: a lock and its takeover, claiming and releasing a sandbox root, a process lifecycle, or seats that wait on each other. Elsewhere the bounded exhaustive and state-space checks above find the same faults on the real code.
 
 - Keep the model `<name>.tla.ts` in scratch and import the pure production fold it drives. A hand-copied abstraction proves only itself.
-- Run `bunx --bun tla@0.0.24 -checkDeadlock -strictThrows -continue -noTE <name>.tla.ts`. The defaults allow deadlock and stop at the first violation.
+- Run `bunx --bun tla@0.0.24 -checkDeadlock -strictThrows -continue -noTE -lncheck final -coverage 1 <name>.tla.ts`. The defaults allow deadlock and stop at the first violation. An action whose last coverage count is `0:0` was never taken, so the pass says nothing about it. Leave `-coverage` out where it crashes on a run of more than a minute.
+- After a rewrite of a modelled owner, check the model against the new code before running it again. A model of code that is gone still passes.
 - An invariant finds a bad state. A hang needs a liveness tag such as `@eventually` or `@leadsTo`. Add `@fair` only to an action the real system guarantees will run.
 - Seed the fault the protocol is meant to prevent and see the check fail before trusting a pass.
 - Replay each counterexample in the real code. Keep that replay as the regression test and discard the model.

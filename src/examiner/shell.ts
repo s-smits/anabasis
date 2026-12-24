@@ -19,7 +19,7 @@ import {
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import { isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
-import { dirname, isSafePathSegment, join, resolve } from "../meta/path.ts";
+import { dirname, join, resolve } from "../meta/path.ts";
 import { errorMessage, warn } from "../meta/process.ts";
 import { EXAMINER_HOMES, examinerDirs, snapshotHome } from "../sandbox/policy.ts";
 import {
@@ -213,7 +213,6 @@ export function syncExamHome(
     readonly metrics: ReturnType<typeof taskHistory>["metrics"];
     readonly reviews: ReturnType<typeof reviewsOf>;
     readonly opening: string;
-    readonly hostTasks: Set<string>;
   },
 ): void {
   if (home === undefined) return;
@@ -222,16 +221,11 @@ export function syncExamHome(
   replaceFile(join(home, "opening.md"), `${state.opening}\n`);
   const tasksDir = join(home, "tasks");
   const stat = lstatSync(tasksDir, { throwIfNoEntry: false });
-  if (stat && !stat.isDirectory()) rmSync(tasksDir, { force: true });
+  if (stat && !stat.isDirectory()) rmSync(tasksDir);
   mkdirSync(tasksDir, { recursive: true });
-  for (const name of state.hostTasks) rmSync(join(tasksDir, name), { force: true });
-  state.hostTasks.clear();
   for (const { taskId, family, publicInput, hidden, checker } of tasks) {
-    if (!isSafePathSegment(taskId)) continue;
-    const name = `${taskId}.json`;
-    state.hostTasks.add(name);
     replaceFile(
-      join(tasksDir, name),
+      join(tasksDir, `${taskId}.json`),
       `${capturedJsonStringify({ taskId, family, publicInput, hidden, checker }, null, 2)}\n`,
     );
   }

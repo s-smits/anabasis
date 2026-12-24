@@ -9,6 +9,7 @@ import {
   type Api,
   type AssistantMessage,
   type AssistantMessageEventStream,
+  calculateCost,
   createAssistantMessageEventStream,
   createProvider,
   envApiKeyAuth,
@@ -20,21 +21,18 @@ import {
   type SimpleStreamOptions,
   type StopReason,
   type ThinkingLevel,
+  type Tool,
+  type ToolResultMessage,
   type TranscriptContext,
   type Usage,
 } from "@earendil-works/pi-ai";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
-import {
-  extractAllToolResults,
-  type McpResult,
-} from "../../../vendor/pi-claude-bridge/extract-tool-results.ts";
-import { createToolServer } from "../../../vendor/pi-claude-bridge/mcp-server.ts";
+import type { CallToolRequest } from "@modelcontextprotocol/sdk/types.js";
 import {
   makePromptStream,
   type PromptStream,
   userMessage,
 } from "../../../vendor/pi-claude-bridge/prompt-stream.ts";
-import { updateUsage } from "../../../vendor/pi-claude-bridge/usage.ts";
 import { sameServedModel, TRACE_TEXT_BYTES } from "../../kernel/trace.ts";
 import { boundText } from "../../meta/text.ts";
 import { sha256 } from "../../meta/digest.ts";
@@ -46,18 +44,19 @@ import { raceTimed } from "../../meta/subprocess.ts";
 import { waitableProviderReason } from "../../kernel/solve.ts";
 import { type BackendSpend, claudeSpend } from "../../kernel/meter.ts";
 import {
-  addUsage,
   CLAUDE_PROJECT_DIR,
   type ClaudeFork,
   type ClaudePersist,
-  emptyTurn,
   saveTranscript,
   stageFork,
   stageResume,
-  usageOf,
 } from "./claude-transcript.ts";
+import { addUsage, emptyTurn, QUIET_MS, refused, type ToolAnswer, toolServer, usageOf } from "./common.ts";
 
 const CLAUDE_PROVIDER = "claude";
+const TOOL_SERVER = "custom-tools";
+const TOOL_PREFIX = `mcp__${TOOL_SERVER}__`;
+const TOOL_USE_ID = "claudecode/toolUseId";
 export const CLAUDE_API_PROVIDER = "claude-api";
 const ACCOUNTS = new Map([
   [
@@ -79,14 +78,11 @@ const ACCOUNTS = new Map([
 ]);
 const API = "claude-agent-sdk";
 
-const SERVER = "custom-tools";
-const TOOL_PREFIX = `mcp__${SERVER}__`;
 const MAX_MCP_TOOL_NAME = 64 - TOOL_PREFIX.length;
 const CLI_TOOLS = ["WebSearch"];
 const INTERRUPT_MS = 1000;
 const USAGE_MS = 5000;
 const LOOK_AGAIN_MS = 50;
-const QUIET_MS = 30 * 60_000;
 const INTERRUPTED = "the Claude Code request was interrupted";
 const UNFINISHED_NATIVE = "no result before the turn ended";
 type EffortMap = Readonly<Partial<Record<ThinkingLevel, EffortLevel>>>;
@@ -102,15 +98,14 @@ interface Session {
   readonly query: Query;
   readonly prompt: PromptStream;
   readonly abort: AbortController;
-  readonly parked: Map<McpResult["toolCallId"], (result: McpResult) => void>;
-  readonly early: Map<McpResult["toolCallId"], McpResult>;
+  readonly parked: Map<string, (result: ToolAnswer) => void>;
+  readonly early: Map<string, ToolAnswer>;
   reading: boolean;
   resumeAt: number | null;
   readonly quiet: number;
   readonly provider: string;
   readonly wireNames: ReadonlyMap<string, string>;
-  readonly persist?:
-    ((message: SDKAssistantMessage, pending: readonly string[]) => string | null) | undefined;
+  readonly persist?: ((message: SDKAssistantMessage, host: readonly string[]) => string | null) | undefined;
 }
 
 type TurnEnd = Extract<StopReason, "stop" | "length" | "toolUse">;
@@ -293,13 +288,19 @@ async function runTurn(req: TurnRequest): Promise<TurnEnd> {
   if (key === undefined) throw new Error("the Claude backend needs a sessionId: one per Claude Code query");
   if (options.signal?.aborted === true) throw new Error(`session ${key} was aborted before its turn`);
   if (claude.shutdown?.aborted === true) throw new Error(`session ${key} was shut down before its turn`);
-  const { results, stopIdx } = extractAllToolResults(context.messages.map((message) => ({ ...message })));
+  const stopIdx = context.messages.findLastIndex(({ role }) => role === "assistant");
+  const since = context.messages.slice(stopIdx + 1);
+  const results = since.flatMap((message): ToolResultMessage[] =>
+    message.role === "toolResult"
+      ? [{ ...message, content: message.content.filter((part) => part.type !== "text" || part.text !== "") }]
+      : [],
+  );
   let session = sessions.get(key);
   if (session?.reading === true) {
     throw new Error(`session ${key} already has a turn in flight: concurrent seats need distinct sessionIds`);
   }
   const restoring = session === undefined && stopIdx !== -1;
-  const steer = userContentOf(context.messages.slice(stopIdx + 1));
+  const steer = userContentOf(since);
   if (restoring && (claude.persist === undefined || claude.fork !== undefined))
     throw new Error(`no live Claude Code query in session ${key} holds this conversation`);
   if (steer === null && results.length === 0)
@@ -325,7 +326,7 @@ async function runTurn(req: TurnRequest): Promise<TurnEnd> {
 function open(
   { claude, model, context, options }: TurnRequest,
   key: string,
-  restore?: readonly McpResult[],
+  restore?: readonly ToolResultMessage[],
 ): Session {
   const parked: Session["parked"] = new Map();
   const early: Session["early"] = new Map();
@@ -334,23 +335,23 @@ function open(
     name.slice(0, MAX_MCP_TOOL_NAME) === name
       ? name
       : `${name.slice(0, MAX_MCP_TOOL_NAME - 9)}_${sha256(name).slice(0, 8)}`;
-  const tools = getCurrentTools(context.messages).map((tool) => {
+  const given = getCurrentTools(context.messages);
+  const tools = given.map((tool) => {
     const name = wire(tool.name);
-    if (name !== tool.name) resolved.set(name, tool.name);
-    return {
-      name,
-      description: tool.description,
-      inputSchema: tool.parameters,
-      handler: (toolCallId: string) =>
-        new Promise<McpResult>((resolve) => {
-          const ready = early.get(toolCallId);
-          if (ready) {
-            early.delete(toolCallId);
-            resolve(ready);
-          } else parked.set(toolCallId, resolve);
-        }),
-    };
+    resolved.set(`${TOOL_PREFIX}${name}`, tool.name);
+    resolved.set(tool.name, tool.name);
+    return { ...tool, name };
   });
+  const answer = async ({ name }: Tool, { _meta: meta }: CallToolRequest["params"]) => {
+    const id = meta?.[TOOL_USE_ID];
+    if (!isString(id)) throw new Error(`${name}: Claude Code sent no ${TOOL_USE_ID} with its call`);
+    const ready = early.get(id);
+    early.delete(id);
+    if (ready !== undefined) return ready;
+    const { promise, resolve } = Promise.withResolvers<ToolAnswer>();
+    parked.set(id, resolve);
+    return await promise;
+  };
   const prompt = makePromptStream();
   const abort = new AbortController();
   const effort = options.reasoning && claudeEffort(model, options.reasoning);
@@ -366,7 +367,7 @@ function open(
       cwd: claude.cwd ?? claude.home,
       model: LONG_CONTEXT.has(model.id) ? `${model.id}[1m]` : model.id,
       ...keyIfDefined("effort", effort),
-      ...keyIfDefined("extraArgs", effort && { "thinking-display": "summarized" }),
+      ...keyIfDefined("thinking", effort && ({ type: "adaptive", display: "summarized" } as const)),
       ...keyIfDefined(
         "resume",
         restore === undefined || persist === undefined
@@ -374,6 +375,7 @@ function open(
           : stageResume(
               configDir,
               persist,
+              context.messages.findLast((message) => message.role === "assistant")?.responseId,
               restore.map((result) => ({
                 type: "tool_result",
                 tool_use_id: result.toolCallId,
@@ -384,10 +386,16 @@ function open(
       ),
       ...keysIf(staged !== undefined, () => ({ forkSession: true })),
       ...keyIfDefined("resumeSessionAt", staged?.resumeSessionAt),
-      systemPrompt: own,
+      systemPrompt: { type: "custom", prompt: own, snapshot: false },
       tools: claude.webSearch === false ? [] : CLI_TOOLS,
       skills: [],
-      ...keysIf(tools.length > 0, () => ({ mcpServers: { [SERVER]: createToolServer(SERVER, tools) } })),
+      ...keysIf(tools.length > 0, () => ({
+        mcpServers: {
+          [TOOL_SERVER]: { type: "sdk", name: TOOL_SERVER, instance: toolServer(TOOL_SERVER, tools, answer) },
+        },
+        toolAliases: Object.fromEntries(given.map(({ name }) => [name, `${TOOL_PREFIX}${wire(name)}`])),
+      })),
+      verbatimPrompts: true,
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
       strictMcpConfig: true,
@@ -412,10 +420,10 @@ function open(
     ...keyIfDefined(
       "persist",
       persist &&
-        ((message: SDKAssistantMessage, pending: readonly string[]) =>
+        ((message: SDKAssistantMessage, host: readonly string[]) =>
           message.session_id === staged?.resume
             ? null
-            : saveTranscript(configDir, persist, message.session_id, message.uuid, pending)),
+            : saveTranscript(configDir, persist, message.session_id, message.uuid, host)),
     ),
   };
   sessions.set(key, session);
@@ -457,7 +465,7 @@ function claudeEnv(
   };
 }
 
-function deliver(session: Session, result: McpResult): void {
+function deliver(session: Session, result: ToolResultMessage): void {
   const id = result.toolCallId;
   const resolve = session.parked.get(id);
   if (!resolve) session.early.set(id, result);
@@ -500,19 +508,19 @@ async function readTurn(
 
 async function saveTurn({ session, last, turn, signal }: TurnReader): Promise<void> {
   if (!session.persist || !last) return;
-  const pending = turn.content.flatMap((block) => (block.type === "toolCall" ? [block.id] : []));
+  const host = turn.content.flatMap((block) => (block.type === "toolCall" ? [block.id] : []));
   const stop = stopOf(session, signal);
   const deadline = performance.now() + 10_000;
   try {
     for (;;) {
-      const fault = session.persist(last, pending);
+      const fault = session.persist(last, host);
       if (fault === null) return;
       if (stop.aborted) throw new Error(INTERRUPTED);
       if (performance.now() > deadline) throw new Error(`Claude did not persist the last turn (${fault})`);
       await Bun.sleep(LOOK_AGAIN_MS);
     }
   } catch (error) {
-    if (pending.length > 0) throw error;
+    if (host.length > 0) throw error;
     warn(`Claude transcript save skipped: ${errorMessage(error)}`);
   }
 }
@@ -538,7 +546,7 @@ async function readMessages(reader: TurnReader, resumeAt: number | null): Promis
         });
       } else if (message.type === "stream_event" && message.event.type === "message_delta") {
         apiStop = message.event.delta.stop_reason;
-        updateUsage(turn, message.event.usage, model);
+        takeUsage(turn, message.event.usage, model);
       } else if (
         message.type === "stream_event" &&
         message.event.type === "message_stop" &&
@@ -634,6 +642,7 @@ function take(reader: TurnReader, message: SDKAssistantMessage): void {
   if (served === "<synthetic>") return;
   const { model, turn, pending, servedModels } = reader;
   reader.last = message;
+  turn.responseId = message.message.id;
   if (!servedModels.includes(served)) servedModels.push(served);
   if (turn.responseModel === undefined || sameServedModel(turn.responseModel, model.id))
     turn.responseModel = served;
@@ -644,21 +653,31 @@ function take(reader: TurnReader, message: SDKAssistantMessage): void {
     } else if (block.type === "tool_use") {
       const { id, name } = block;
       const args = asRecord(block.input) ?? {};
-      if (!name.startsWith(TOOL_PREFIX)) pending.set(id, { tool: name, args, at: performance.now() });
-      else {
-        const wire = name.slice(TOOL_PREFIX.length);
-        turn.content.push({
-          type: "toolCall",
-          id,
-          name: reader.session.wireNames.get(wire) ?? wire,
-          arguments: args,
-        });
-      }
+      const registered = reader.session.wireNames.get(name);
+      if (registered === undefined) pending.set(id, { tool: name, args, at: performance.now() });
+      else turn.content.push({ type: "toolCall", id, name: registered, arguments: args });
     }
   }
-  const longWrite = message.message.usage.cache_creation?.ephemeral_1h_input_tokens;
-  if (longWrite !== undefined) turn.usage.cacheWrite1h = longWrite;
-  updateUsage(turn, message.message.usage, model);
+  takeUsage(turn, message.message.usage, model);
+}
+
+type Told<T> = { readonly [K in keyof T]?: T[K] | null };
+
+function takeUsage(
+  { usage }: AssistantMessage,
+  told: Told<SDKAssistantMessage["message"]["usage"]>,
+  model: Model<Api>,
+): void {
+  usage.input = told.input_tokens ?? usage.input;
+  usage.output = told.output_tokens ?? usage.output;
+  usage.cacheRead = told.cache_read_input_tokens ?? usage.cacheRead;
+  usage.cacheWrite = told.cache_creation_input_tokens ?? usage.cacheWrite;
+  const longWrite = told.cache_creation?.ephemeral_1h_input_tokens ?? usage.cacheWrite1h;
+  if (longWrite !== undefined) usage.cacheWrite1h = longWrite;
+  const reasoning = told.output_tokens_details?.thinking_tokens ?? usage.reasoning;
+  if (reasoning !== undefined) usage.reasoning = reasoning;
+  usage.totalTokens = usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
+  calculateCost(model, usage);
 }
 
 function close(key: string, session: Session): void {
@@ -680,7 +699,7 @@ function close(key: string, session: Session): void {
   }
   setTimeout(end, INTERRUPT_MS).unref();
   for (const resolve of session.parked.values()) {
-    resolve({ content: [{ type: "text", text: "the query was closed" }] });
+    resolve(refused("the query was closed"));
   }
   session.parked.clear();
   session.early.clear();

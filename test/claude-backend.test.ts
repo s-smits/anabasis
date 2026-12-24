@@ -207,7 +207,7 @@ function sandbox(
   };
 }
 
-describe.concurrent("Claude provider validation and SDK 0.3.332 launch surface", () => {
+describe.concurrent("Claude provider validation", () => {
   it("validates account ids, compaction window bounds, and long-context clamping", () => {
     expect([servedByClaude("claude"), servedByClaude("claude-api"), servedByClaude("openai-codex")]).toEqual([
       true,
@@ -232,7 +232,7 @@ describe.concurrent("Claude provider validation and SDK 0.3.332 launch surface",
   });
 });
 
-describe.concurrent("Claude SDK 0.3.332 launch surface", () => {
+describe.concurrent("Claude SDK launch surface", () => {
   it("launches Claude Code with account credentials, cwd, effort, tools, compaction, and cacheTtl", async () => {
     const workspace = mkdtempSync(join(root, "cwd-"));
     const cases: readonly [
@@ -307,9 +307,12 @@ describe.concurrent("Claude SDK 0.3.332 launch surface", () => {
         );
         expect(init).toMatchObject({
           systemPrompt: ["You are a solver."],
+          systemPromptSnapshot: false,
           skills: [],
           sdkMcpServers: ["custom-tools"],
+          toolAliases: { read: "mcp__custom-tools__read" },
         });
+        expect(launch.stdin.find((line) => line.type === "user")?.client_composed).toBe(true);
         expect(init?.appendSystemPrompt).toBeUndefined();
         expect(launch.env).toMatchObject({
           HOME: box.home,
@@ -1011,7 +1014,7 @@ describe.concurrent("Claude seat home claim lifecycle", () => {
   });
 });
 
-describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forking", () => {
+describe.concurrent("Claude SDK transcript persistence and turn-k forking", () => {
   const sid = "11111111-2222-3333-4444-555555555555";
   const row = (type: string, uuid: string, extra: JsonObject = {}) =>
     JSON.stringify({ type, uuid, sessionId: sid, ...extra });
@@ -1020,7 +1023,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
   const transcript = `${[
     row("user", "u0", { message: { role: "user", content: "Open." } }),
     assistant("a1-think", "msg_1", [{ type: "thinking", thinking: "hmm" }]),
-    assistant("a1-tool", "msg_1", [{ type: "tool_use", id: "tu_1", name: "bash" }]),
+    assistant("a1-tool", "msg_1", [{ type: "tool_use", id: "tu_1", name: "mcp__custom-tools__bash" }]),
     row("user", "u1-res", {
       message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: "ok" }] },
     }),
@@ -1136,7 +1139,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
       withSid,
     );
     try {
-      const prior = await sandboxedPrior;
+      const prior: AssistantMessage = { ...(await sandboxedPrior), responseId: "msg_2" };
       const result = await resume.turn([
         OPENING,
         prior,
@@ -1167,6 +1170,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
     try {
       const prior: AssistantMessage = {
         ...(await sandboxedPrior),
+        responseId: "msg_1",
         content: [{ type: "toolCall", id: "tu_1", name: "bash", arguments: {} }],
         stopReason: "toolUse",
       };
@@ -1256,6 +1260,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
       await forked.turn([{ role: "user", content: "Try non-uniform constraints.", timestamp: 0 }]);
       const launch = forked.launched();
       expect(launch.argv).toContain("--fork-session");
+      expect(launch.stdin.map((line) => asRecord(line.request)?.systemPromptSnapshot)).toContain(false);
       expect([flag(launch, "--resume"), flag(launch, "--resume-session-at")]).toEqual([sid, "att-1"]);
       expect(launch.argv).not.toContain("--no-session-persistence");
       expect(launch.env.CLAUDE_CODE_PROJECT_DIR_NAME).toBe(CLAUDE_PROJECT_DIR);
@@ -1455,46 +1460,52 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
       },
     ]);
 
-    const mixedTurnOne = [
-      JSON.stringify({
-        type: "assistant",
-        parent_tool_use_id: null,
-        message: {
-          model: "claude-haiku-4-5-20251001",
-          content: [
-            { type: "tool_use", id: "ws-par", name: "WebSearch", input: { query: "parallel search" } },
-            { type: "tool_use", id: "mcp-par", name: "mcp__custom-tools__read", input: { path: "a.txt" } },
-          ],
-          usage: { input_tokens: 4, output_tokens: 6 },
-        },
-      }),
-      JSON.stringify({
-        type: "stream_event",
-        event: {
-          type: "message_delta",
-          delta: { stop_reason: "tool_use" },
-          usage: { input_tokens: 4, output_tokens: 6 },
-        },
-      }),
-      JSON.stringify({ type: "stream_event", event: { type: "message_stop" } }),
-    ].join("\n");
-    const mixed = sandbox({ compaction: "off" }, "claude", TEXT, () => `${mixedTurnOne}\n`);
-    try {
-      const t1 = await mixed.turn([OPENING]);
-      expect(t1.stopReason).toBe("toolUse");
-      expect(t1.diagnostics).toHaveLength(1);
-      expect(t1.diagnostics?.[0]?.type).toBe(CLAUDE_NATIVE_TOOL);
-      expect(t1.diagnostics?.[0]?.details).toEqual({
-        toolCallId: "ws-par",
-        tool: "WebSearch",
-        args: { query: "parallel search" },
-        isError: false,
-        unfinished: true,
-        text: "no result before the turn ended",
-        ms: null,
-      });
-    } finally {
-      mixed.shutdown.abort();
+    const mixedTurn = (name: string) =>
+      [
+        JSON.stringify({
+          type: "assistant",
+          parent_tool_use_id: null,
+          message: {
+            model: "claude-haiku-4-5-20251001",
+            content: [
+              { type: "tool_use", id: "ws-par", name, input: { query: "parallel search" } },
+              { type: "tool_use", id: "mcp-par", name: "mcp__custom-tools__read", input: { path: "a.txt" } },
+            ],
+            usage: { input_tokens: 4, output_tokens: 6 },
+          },
+        }),
+        JSON.stringify({
+          type: "stream_event",
+          event: {
+            type: "message_delta",
+            delta: { stop_reason: "tool_use" },
+            usage: { input_tokens: 4, output_tokens: 6 },
+          },
+        }),
+        JSON.stringify({ type: "stream_event", event: { type: "message_stop" } }),
+      ].join("\n");
+    for (const tool of ["WebSearch", "bash", "mcp__custom-tools__no_such_tool"]) {
+      const mixed = sandbox({ compaction: "off" }, "claude", TEXT, () => `${mixedTurn(tool)}\n`);
+      try {
+        const t1 = await mixed.turn([OPENING]);
+        expect(t1.stopReason).toBe("toolUse");
+        expect(t1.content.flatMap((block) => (block.type === "toolCall" ? [block.id] : []))).toEqual([
+          "mcp-par",
+        ]);
+        expect(t1.diagnostics).toHaveLength(1);
+        expect(t1.diagnostics?.[0]?.type).toBe(CLAUDE_NATIVE_TOOL);
+        expect(t1.diagnostics?.[0]?.details).toEqual({
+          toolCallId: "ws-par",
+          tool,
+          args: { query: "parallel search" },
+          isError: false,
+          unfinished: true,
+          text: "no result before the turn ended",
+          ms: null,
+        });
+      } finally {
+        mixed.shutdown.abort();
+      }
     }
   });
 
@@ -1649,7 +1660,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
         message: {
           id: "msg_tool",
           model: haiku.id,
-          content: [{ type: "tool_use", id: "tu_delayed", name: "mcp__custom-tools__bash", input: {} }],
+          content: [{ type: "tool_use", id: "tu_delayed", name: "mcp__custom-tools__read", input: {} }],
           usage: { input_tokens: 4, output_tokens: 2 },
         },
       }),
@@ -1682,7 +1693,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
           message: {
             id: "msg_tool",
             model: haiku.id,
-            content: [{ type: "tool_use", id: "tu_delayed", name: "mcp__custom-tools__bash", input: {} }],
+            content: [{ type: "tool_use", id: "tu_delayed", name: "mcp__custom-tools__read", input: {} }],
           },
         })}\n`,
       );
@@ -1691,7 +1702,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
       const turn = await okBox.turn([OPENING]);
       expect(turn.stopReason).toBe("toolUse");
       const resumedConfig = mkdtempSync(join(root, "tool-resume-"));
-      stageResume(resumedConfig, { dir, seat: "tool-ok" }, [{ tool_use_id: "tu_delayed" }]);
+      stageResume(resumedConfig, { dir, seat: "tool-ok" }, undefined, [{ tool_use_id: "tu_delayed" }]);
       const staged = readFileSync(
         join(resumedConfig, "projects", CLAUDE_PROJECT_DIR, `${toolSid}.jsonl`),
         "utf8",
@@ -1737,10 +1748,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
         message: {
           id: "msg_tool",
           model: haiku.id,
-          content: [
-            { type: "tool_use", id: "tu_delayed", name: "mcp__custom-tools__bash", input: {} },
-            { type: "tool_use", id: "tu_extra", name: "mcp__custom-tools__read", input: {} },
-          ],
+          content: [{ type: "tool_use", id: "tu_other", name: "mcp__custom-tools__read", input: {} }],
         },
       })}\n`,
     );
@@ -1748,7 +1756,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
       const failed = await badBox.turn([OPENING]);
       expect(failed.stopReason).toBe("error");
       expect(failed.errorMessage).toContain(
-        "Claude did not persist the last turn (open tools mismatch (disk [tu_delayed,tu_extra] vs expected [tu_delayed]))",
+        "Claude did not persist the last turn (open calls [tu_other] on disk lack one of [tu_delayed])",
       );
       expect(existsSync(join(dir, "tool-bad.jsonl"))).toBe(false);
     } finally {

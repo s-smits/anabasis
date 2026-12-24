@@ -335,7 +335,13 @@ function programTools(declared: readonly JsonValue[], tree: string | null): Prog
   ]);
   return declared.map((entry) => {
     const { name, description, parameters } = asRecord(entry) ?? {};
-    if (!isString(name) || !IDENTIFIER.test(name) || names.has(name) || Object.hasOwn(Object.prototype, name))
+    if (
+      !isString(name) ||
+      !IDENTIFIER.test(name) ||
+      name.startsWith("mcp__") ||
+      names.has(name) ||
+      Object.hasOwn(Object.prototype, name)
+    )
       throw new Error(
         `${TOOLS_SPEC_FILE} needs distinct tool names matching ${IDENTIFIER.source} without replacing built-ins`,
       );

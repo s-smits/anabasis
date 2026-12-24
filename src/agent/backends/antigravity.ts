@@ -1,15 +1,14 @@
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
+import { boundOutput, OutputBuffer, type OutputLimits } from "@earendil-works/chord/output";
 import {
   type Api,
   type AssistantMessage,
   type AssistantMessageEventStream,
   createAssistantMessageEventStream,
   createProvider,
-  type ImageContent,
   type Model,
   type Models,
   type Provider,
-  type TextContent,
   type ThinkingLevel,
   type ThinkingLevelMap,
 } from "@earendil-works/pi-ai";
@@ -19,9 +18,11 @@ import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import type {
   ToolDiagnostic,
   ToolExecutionApi,
+  ToolExecutionResult,
   ToolHookCall,
   ToolRegistration,
 } from "@earendil-works/pi-durable";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { sessionMeter } from "../../kernel/meter.ts";
 import { CODING_TOOLS as CODING_TOOL_NAMES } from "../../meta/bundle-layout.ts";
 import {
@@ -45,12 +46,21 @@ import {
 } from "../../meta/json-shape.ts";
 import { join } from "../../meta/path.ts";
 import { capturedSpawn, errorMessage } from "../../meta/process.ts";
-import { createLineReader, decodeOutput, terminateAndReapProcessGroupId } from "../../meta/subprocess.ts";
+import { createLineReader, terminateAndReapProcessGroupId } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
 import { removeWhole } from "../../sandbox/policy.ts";
 import { toolchainSearchDirs, toolCliDir, toolTreeEnv } from "../../sandbox/isolation.ts";
-import { addUsage, emptyTurn, finishAgentRun, usageOf } from "./claude-transcript.ts";
 import type { AgentRun, AgentSpec, traceSink } from "../session.ts";
+import {
+  addUsage,
+  emptyTurn,
+  finishAgentRun,
+  QUIET_MS,
+  refused,
+  type ToolAnswer,
+  toolServer,
+  usageOf,
+} from "./common.ts";
 import {
   ANTIGRAVITY_PROVIDER,
   antigravityAuthStatus,
@@ -65,8 +75,8 @@ import { resetOf } from "../../kernel/solve.ts";
 const API = "antigravity-cli";
 const SERVER = "anabasis";
 const AGENT_NAME = "anabasis-seat";
-const QUIET_MS = 30 * 60_000;
 const MAX_LINE_BYTES = 16 * 1024 * 1024;
+const OUTPUT_LIMITS: OutputLimits = { maxBytes: 50 * 1024, maxLines: 2000, retain: "head" };
 const CODING_TOOLS: ReadonlySet<string> = new Set(CODING_TOOL_NAMES);
 const isCut = (stops: readonly AbortSignal[]): boolean => stops.some((stop) => stop.aborted);
 const XHIGH: ThinkingLevelMap = {
@@ -101,13 +111,14 @@ interface AntigravitySeatContext {
   readonly stops: readonly AbortSignal[];
   readonly meter: Pick<ReturnType<typeof sessionMeter>, "turn" | "spent">;
   readonly sink: ReturnType<typeof traceSink> | undefined;
+  readonly record: (message: AssistantMessage) => void;
+  readonly over: () => boolean;
   readonly options: AntigravityOptions;
 }
 
 interface StreamState {
   readonly run: AntigravitySeatContext;
   readonly executable: string;
-  readonly over: () => boolean;
   readonly stopProcess: () => Promise<void>;
   readonly writePrompt: (content: string) => Promise<void>;
   readonly activeTools: Set<string>;
@@ -204,30 +215,44 @@ export function antigravityProvider(options: AntigravityOptions = {}): Provider 
   return provider;
 }
 
-const failed = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
+function boundParts(parts: ToolAnswer["content"], limits: OutputLimits) {
+  const texts = parts.filter((part) => part.type === "text");
+  const { text, droppedBytes, droppedLines } = boundOutput(texts.map((part) => part.text).join(""), limits);
+  const kept = limits.retain === "head" ? texts[0] : texts.at(-1);
+  const output =
+    droppedBytes === 0
+      ? parts
+      : parts.flatMap((part): ToolAnswer["content"] =>
+          part.type !== "text" ? [part] : part === kept ? [{ ...part, text }] : [],
+        );
+  return { output, droppedBytes, droppedLines };
+}
 
 async function executeDomainTool(
-  run: AntigravitySeatContext,
+  { seat, sink, shutdown }: AntigravitySeatContext,
   tool: ToolRegistration,
-  callId: string,
+  id: string,
   args: JsonObject,
 ) {
-  const { seat } = run;
-  const call: ToolHookCall = { type: "toolCall", id: callId, name: tool.name, arguments: args };
-  run.sink?.beforeTool(call);
-  seat.onTool?.("start", callId, tool.name);
-  let streamed = "";
-  const diagnostics: ToolDiagnostic[] = [];
+  const call: ToolHookCall = { type: "toolCall", id, name: tool.name, arguments: args };
+  sink?.beforeTool(call);
+  seat.onTool?.("start", id, tool.name);
+  const limits = { ...OUTPUT_LIMITS, ...tool.outputLimits };
+  const streamed = new OutputBuffer(limits);
+  const reported: ToolDiagnostic[] = [];
   const api: Partial<Pick<ToolExecutionApi, "env">> &
     Pick<ToolExecutionApi, "callId" | "output" | "retainedOutput" | "diagnostic" | "agent"> = {
     ...keyIfDefined("env", seat.env),
-    callId,
-    output: (chunk) => {
-      streamed += chunk instanceof Uint8Array ? decodeOutput(chunk) : chunk;
+    callId: id,
+    output: (chunk, skipped) => {
+      streamed.push(chunk, skipped);
     },
-    retainedOutput: () => ({ text: streamed, truncated: false }),
+    retainedOutput: () => {
+      const { text, droppedBytes } = streamed.snapshot();
+      return { text, truncated: droppedBytes > 0 };
+    },
     diagnostic: (note) => {
-      diagnostics.push(note);
+      reported.push(note);
     },
     agent: async () => ({
       thinkingLevel: "off",
@@ -238,7 +263,7 @@ async function executeDomainTool(
       sections: [],
     }),
   };
-  try {
+  const execute = async () => {
     const prepared =
       tool.prepareArguments === undefined ? args : (asRecord(tool.prepareArguments(args)) ?? args);
     const validated: unknown = validateToolArguments(
@@ -246,57 +271,47 @@ async function executeDomainTool(
       { ...call, arguments: prepared },
     );
     // SAFETY: Anabasis host domain tools read only `env`, `callId`, `output`, `retainedOutput`, `diagnostic`, and `agent`.
-    const result = await tool.execute(
+    return await tool.execute(
       validated,
       api as ToolExecutionApi,
-      withAbortSignal(run.shutdown, BACKGROUND_CONTEXT),
+      withAbortSignal(shutdown, BACKGROUND_CONTEXT),
     );
-    const resDiags = result.diagnostics ?? [];
-    const blocks: (TextContent | ImageContent)[] = [
-      ...(result.output ?? []).flatMap((p): (TextContent | ImageContent)[] =>
-        p.type === "text"
-          ? [{ type: "text", text: p.text }]
-          : p.type === "image"
-            ? [{ type: "image", data: p.data, mimeType: p.mimeType }]
-            : [],
-      ),
-      ...resDiags.flatMap((n): TextContent[] =>
-        hasText(n.message) ? [{ type: "text", text: n.message }] : [],
-      ),
-    ];
-    const content: (TextContent | ImageContent)[] =
-      blocks.length > 0 ? blocks : [{ type: "text", text: streamed }];
+  };
+  try {
+    const result = await execute().catch((error: unknown): ToolExecutionResult => ({
+      isError: true,
+      diagnostics: [{ severity: "error", code: "tool_error", message: errorMessage(error) }],
+    }));
+    streamed.end();
+    const { text, ...dropped } = streamed.snapshot();
+    const { output, droppedBytes, droppedLines } =
+      result.output === undefined
+        ? { ...dropped, output: text === "" ? [] : [{ type: "text" as const, text }] }
+        : boundParts(result.output, limits);
+    const diagnostics: ToolDiagnostic[] = [...reported, ...(result.diagnostics ?? [])];
+    if (droppedBytes > 0)
+      diagnostics.push({
+        severity: "warn",
+        code: "truncated",
+        message: `Output truncated to its ${limits.retain === "head" ? "beginning" : "end"}: ${String(droppedLines)} lines, ${String(droppedBytes)} bytes dropped`,
+      });
     const isError = result.isError === true;
-    run.sink?.afterTool(call, { output: content, isError, diagnostics });
-    return { content, isError };
-  } catch (error) {
-    const { content, isError } = failed(errorMessage(error));
-    run.sink?.afterTool(call, { output: content, isError });
-    return { content, isError };
+    sink?.afterTool(call, { output, isError, diagnostics });
+    const notes = diagnostics.map(({ severity, message }) => `[${severity}] ${message}`).join("\n");
+    return {
+      content:
+        notes === ""
+          ? output
+          : [...output, { type: "text" as const, text: `<harness>\n${notes}\n</harness>` }],
+      isError,
+    };
   } finally {
-    seat.onTool?.("end", callId, tool.name);
+    seat.onTool?.("end", id, tool.name);
   }
 }
 
-async function startMcpBridge(run: AntigravitySeatContext, domainTools: readonly ToolRegistration[]) {
-  const [
-    { McpServer },
-    { WebStandardStreamableHTTPServerTransport },
-    { CallToolRequestSchema, ListToolsRequestSchema },
-  ] = await Promise.all([
-    import("@modelcontextprotocol/sdk/server/mcp.js"),
-    import("@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"),
-    import("@modelcontextprotocol/sdk/types.js"),
-  ]);
+function startMcpBridge(run: AntigravitySeatContext, domainTools: readonly ToolRegistration[]) {
   const token = crypto.randomUUID();
-  const byName = new Map(domainTools.map((each) => [each.name, each]));
-  const listPayload = {
-    tools: domainTools.map(({ name, description, parameters }) => ({
-      name,
-      description,
-      inputSchema: { type: "object" as const, ...asRecord(parameters) },
-    })),
-  };
   let queue: Promise<unknown> = Promise.resolve();
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -307,19 +322,15 @@ async function startMcpBridge(run: AntigravitySeatContext, domainTools: readonly
         return new Response("unauthorized", { status: 401 });
       if (request.method !== "POST")
         return new Response("Method Not Allowed", { status: 405, headers: { allow: "POST" } });
-      const mcp = new McpServer({ name: SERVER, version: "1.0.0" }, { capabilities: { tools: {} } });
-      mcp.server.setRequestHandler(ListToolsRequestSchema, () => listPayload);
-      mcp.server.setRequestHandler(CallToolRequestSchema, async (req) => {
-        const tool = byName.get(req.params.name);
-        if (tool === undefined) return failed(`Unknown tool: ${req.params.name}`);
+      const mcp = toolServer(SERVER, domainTools, async (tool, params) => {
         const next = queue.then(() =>
           run.shutdown.aborted
-            ? failed("the Antigravity seat was aborted")
+            ? refused("the Antigravity seat was aborted")
             : executeDomainTool(
                 run,
                 tool,
                 `agy-mcp-${crypto.randomUUID()}`,
-                asRecord(req.params.arguments) ?? {},
+                asRecord(params.arguments) ?? {},
               ),
         );
         queue = next.catch(() => undefined);
@@ -450,10 +461,7 @@ function spawnAntigravity(
 }
 
 function recordTurn(state: StreamState, message: AssistantMessage): void {
-  message.usage.cost = { ...message.usage.cost, total: state.run.meter.turn(message) };
-  state.run.seat.turns.push(message);
-  state.run.sink?.turn(message);
-  state.run.seat.onTurn?.(message);
+  state.run.record(message);
   state.turnRecorded = true;
 }
 
@@ -476,7 +484,7 @@ async function handleStepUpdate(state: StreamState, update: JsonObject): Promise
     }
     const callId = `agy-step-${String(index)}`;
     if (phase === "ACTIVE") {
-      if (state.over()) {
+      if (state.run.over()) {
         await state.stopProcess();
         return false;
       }
@@ -524,7 +532,7 @@ async function handleStepUpdate(state: StreamState, update: JsonObject): Promise
 async function handleResult(state: StreamState, result: JsonObject): Promise<boolean> {
   const { run } = state;
   const { seat } = run;
-  const stopped = () => state.over() || run.shutdown.aborted;
+  const stopped = () => state.run.over() || run.shutdown.aborted;
   let retry = false;
   const status = textOf(result.status, "ERROR");
   const total = parseUsage(result.usage);
@@ -586,7 +594,7 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
 
 async function readFrames(
   reader: ReturnType<typeof createLineReader>,
-  base: Pick<StreamState, "run" | "executable" | "over" | "stopProcess" | "writePrompt">,
+  base: Pick<StreamState, "run" | "executable" | "stopProcess" | "writePrompt">,
   quietMs: number,
 ): Promise<boolean> {
   const state: StreamState = {
@@ -624,7 +632,7 @@ async function readFrames(
 }
 
 export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<AgentRun> {
-  const { seat } = run;
+  const { seat, over } = run;
   const executable = antigravityExecutable(run.options.executable);
   if (executable === null) {
     const thrown = "Antigravity CLI (`agy`) not found on PATH: install it or set ANA_ANTIGRAVITY_CLI";
@@ -634,10 +642,9 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
     isObject(seat.toolTree) || (seat.env !== undefined && seat.trace?.of !== "solve")
       ? seat.tools
       : seat.tools.filter((each) => !CODING_TOOLS.has(each.name));
-  const mcp = domainTools.length > 0 ? await startMcpBridge(run, domainTools) : null;
+  const mcp = domainTools.length > 0 ? startMcpBridge(run, domainTools) : null;
   const unstage = stageWorkspace(run.workDir, seat.system, mcp);
   const isolated = run.options.env?.HOME === undefined ? stageAntigravityHome() : null;
-  const over = () => seat.over?.() === true || (seat.most !== undefined && seat.turns.length >= seat.most);
 
   let thrown: string | null = null;
   let proc: Bun.Subprocess<"pipe", "pipe", "pipe"> | undefined;
@@ -695,7 +702,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
         await writePrompt(seat.opening);
         const completed = await readFrames(
           reader,
-          { run, executable, over, stopProcess, writePrompt },
+          { run, executable, stopProcess, writePrompt },
           run.options.quiet ?? QUIET_MS,
         );
         await endStdin();

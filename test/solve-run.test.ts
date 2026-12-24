@@ -734,7 +734,7 @@ if Path("a b.txt").read_text() == "damaged":
       ),
       fauxAssistantMessage(
         fauxToolCall("bash", {
-          command: `ana-tool echo_args --start-date 'a b' --start-date-3 c --start-date-2 42 --help-2 false --files 'one two' --files '$(echo three)' --rate 5 --input-csv sheet --group-id row --sql query`,
+          command: `ana-tool echo_args --start-date 'a b' --start-date-3 c --start-date-2 42 --help-2 --files 'one two' --files '$(echo three)' --rate 5 --input-csv sheet --group-id row --sql query`,
         }),
         toolUse,
       ),
@@ -746,7 +746,7 @@ if Path("a b.txt").read_text() == "damaged":
       ),
       fauxAssistantMessage(
         fauxToolCall("bash", {
-          command: `for x in NaN inf -inf 1e500; do ana-tool echo_args --rate="$x" --start-date a --start-date-3 b --start-date-2 42 --help-2 false --files ok --input-csv sheet --group-id row --sql query 2>&1 || continue; exit 1; done; ! ana-tool echo_args --rate 1 --start-date a --start-date-3 b --start-date-2 42 --help-2 false --files --input-csv sheet --group-id row --sql query 2>&1`,
+          command: `for x in NaN inf -inf 1e500; do ana-tool echo_args --rate="$x" --start-date a --start-date-3 b --start-date-2 42 --help-2 false --files ok --input-csv sheet --group-id row --sql query 2>&1 || continue; exit 1; done; ! ana-tool echo_args --rate 1 --start-date a --start-date-3 b --start-date-2 42 --help-2 false --files --input-csv sheet --group-id row --sql query 2>&1; ! ana-tool echo_args --help-2 maybe 2>&1`,
         }),
         toolUse,
       ),
@@ -790,7 +790,8 @@ if Path("a b.txt").read_text() == "damaged":
     expect(invalid).not.toContain("Traceback");
     const expectedJson =
       'echo_args {"startDate": "a b", "start_date": "c", "start-date-2": 42, "help": false, "files": ["one two", "$(echo three)"], "rate": 5, "inputCSV": "sheet", "groupID": "row", "SQL": "query"}';
-    expect(calls[1]?.data.text).toContain(expectedJson);
+    expect(invalid).toContain("expected true or false");
+    expect(calls[1]?.data.text).toContain(expectedJson.replace('"help": false', '"help": true'));
     expect(calls[2]?.data.text).toContain(expectedJson);
   });
 

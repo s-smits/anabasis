@@ -3,17 +3,18 @@ import { mkdirSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { join } from "../meta/path.ts";
 
-const CHECKER = "check-rota";
+const PLANNER = "plan-rota";
 
 const TOOL = {
-  name: CHECKER,
-  description: "Check shift coverage and individual hour limits. Report hours and any excess per person.",
+  name: PLANNER,
+  description:
+    "Go from staff limits and shifts to a saved rota. Tries several rules, checks each against the hour limits, saves the best and names the shifts on which equally good rotas differ.",
   parameters: {
-    rota: { type: "string", description: "Path to JSON assignments with staff and shift IDs." },
     limits: { type: "string", description: "Path to JSON staff limits and shift lengths in hours." },
-    violations: {
-      type: "boolean",
-      description: "Only show people over their limit. Defaults to false.",
+    out: { type: "string", description: "Path for the best rota, as JSON assignments of staff to shifts." },
+    draft: {
+      type: "string",
+      description: "Path to a rota of your own to compare with the others.",
       optional: true,
     },
   },
@@ -24,6 +25,17 @@ export const EXAMPLE = {
   env: 'export PYTHONPATH="$ANA_TOOLCHAIN/lib${PYTHONPATH:+:$PYTHONPATH}"',
   libraries: {
     "rota.py": `from collections import Counter
+
+RULES = {"as listed": lambda shift: 0, "longest first": lambda shift: -shift["hours"]}
+
+def plan(limits, rule):
+    spare = {p["id"]: p["maxHours"] for p in limits["staff"]}
+    rows = []
+    for shift in sorted(limits["shifts"], key=RULES[rule]):
+        person = max(spare, key=spare.get)
+        spare[person] -= shift["hours"]
+        rows.append({"staff": person, "shift": shift["id"]})
+    return {"assignments": rows}
 
 def assess(rota, limits):
     hours = {s["id"]: s["hours"] for s in limits["shifts"]}
@@ -41,13 +53,13 @@ def assess(rota, limits):
 `,
   },
   programs: {
-    [CHECKER]: `#!/usr/bin/env python3
+    [PLANNER]: `#!/usr/bin/env python3
 import json, sys
 from decimal import Decimal
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from rota import assess
+from rota import RULES, assess, plan
 
 spec = json.loads(r'''${capturedJsonStringify(TOOL, null, 2)}''')
 
@@ -57,28 +69,37 @@ if sys.argv[1:] == ["--spec"]:
 
 try:
     args = json.loads(sys.argv[1])
-    violations = args.get("violations", False)
-    if not isinstance(violations, bool):
-        raise ValueError("violations must be true or false")
     limits = json.loads(Path(args["limits"]).read_text(), parse_float=Decimal)
-    rota = json.loads(Path(args["rota"]).read_text())
-    results = assess(rota, limits)
-except (OSError, ValueError, KeyError, TypeError) as error:
-    print(f"Invalid rota or limits: {error}", file=sys.stderr)
+    rotas = {rule: plan(limits, rule) for rule in RULES}
+    if "draft" in args:
+        rotas["your draft"] = json.loads(Path(args["draft"]).read_text())
+    over = {}
+    for name, rota in rotas.items():
+        hours = assess(rota, limits)
+        over[name] = sum(max(0, used - cap) for used, cap in hours.values())
+        listed = ", ".join(f"{p} {used} of {cap}" for p, (used, cap) in hours.items())
+        print(f"{name}: {over[name]} hours over the limits ({listed})")
+    best = min(over, key=over.get)
+    out = Path(args["out"])
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(rotas[best]))
+except (OSError, ValueError, LookupError, TypeError) as error:
+    print(f"No rota saved: {error}", file=sys.stderr)
     sys.exit(2)
 
-for person, (hours, cap) in results.items():
-    over = hours - cap
-    if violations and over <= 0:
-        continue
-    state = f"over by {over}" if over > 0 else "ok"
-    print(f"{person}: {hours} of {cap} hours, {state}")
-sys.exit(any(hours > cap for hours, cap in results.values()))
+owners = {}
+for name, rota in rotas.items():
+    if over[name] == over[best]:
+        for row in rota["assignments"]:
+            owners.setdefault(row["shift"], set()).add(row["staff"])
+undecided = sorted(shift for shift, people in owners.items() if len(people) > 1)
+print(f"Saved '{best}' to {out}. Equally good rotas differ on: {', '.join(undecided) or 'nothing'}.")
+sys.exit(over[best] > 0)
 `,
   },
   guide: `# Operating Guide
 
-For repeated comparisons, \`from rota import assess\` gives you each person’s hours and limit from parsed rota and limits objects. Count hours from the stated shift lengths. A rota can meet every individual limit and still leave a required shift uncovered. Check both conditions on the final assignments.
+\`plan-rota\` goes from the limits file to a saved rota. Where equally good rotas differ, find what in the request should decide it and say so. A rota can meet every individual limit and still leave a required shift uncovered. After a change by hand, \`from rota import assess\` refuses an uncovered shift and gives each person’s hours beside their limit.
 `,
 };
 
@@ -88,9 +109,9 @@ You own everything under \`harness/\`. Each solve starts fresh with the task, yo
 
 ## Designing a domain toolkit
 
-Build what the solver would otherwise write and debug on each task, such as a search, a reconciliation across files or an independent check. It already calls common libraries well, so a wrapper around one saves little unless it adds something the solver tends to miss.
+Be ambitious about how much work a tool takes over. Aim for a whole stage that the solver would otherwise write and debug on each task, from the files as they arrive to a result the next stage can use. One tool might link the sources and report what does not reconcile. Another might run several sound methods on the same data, try each on held-back or simulated cases with a known answer, and show where the conclusion changes. With Bash and common libraries the solver already does most calculations well, so a tool for one formula saves little. Offer smaller pieces as functions its own scripts can import, and register only what is worth its place in every solve. Compare traces with and without the tool. If the solver still writes the same code, find out whether the tool is too small, too rigid or hard to discover.
 
-Choose the interface that saves work. A script comparing rotas needs the hours for each person. A solver checking a finished rota needs a clear explanation of any violation. Both can call the same function. Keep results usable in memory. When writing to a supplied path, test a new subdirectory and report write failures before claiming success.
+In the example below one call reads the limits, tries several rules, checks each rota, saves the best and names what is still open. The solver’s own scripts can import the same functions. Keep results usable in memory. When writing to a supplied path, test a new subdirectory and report write failures before claiming success.
 
 For example, save this as \`.toolchain/lib/rota.py\`. The inputs are parsed objects and the return value can feed a report or the next calculation.
 
@@ -104,32 +125,32 @@ Test imports from a fresh workspace, including package dependencies. For this ex
 
 Work from \`harness/\`. Each entry in \`agent/tools-spec.json\` names an executable at \`.toolchain/bin/<name>\`. It receives one JSON argument in the solver's workspace under shell limits.
 
-Each registered interface takes context on every solve. Related tools can share a launcher. Keep build scripts outside \`bin/\`.
+The description of each registered tool is loaded in every solve. Related tools can share a launcher. Keep build scripts outside \`bin/\`.
 
 Regenerate the manifest from the implementation’s schema or argument parser when it changes. Describe when to use each tool, its output, units and defaults. The example emits its definition with \`--spec\`.
 
 With Bash enabled, Anabasis generates \`ana-tool NAME --field value\` and help from the same parameters. Implement only the JSON entry point. For example, \`startDate\` becomes \`--start-date\`. Check \`--help\` for numbered flags when names collide. A boolean flag alone means true, or pass \`true\` or \`false\` explicitly. For a string list use one flag followed by several values. Omitted optional fields stay absent.
 
-Save this adapter as \`.toolchain/bin/${CHECKER}\`. It reopens the finished files independently of the generator.
+Save this adapter as \`.toolchain/bin/${PLANNER}\`.
 
 \`\`\`python
-${EXAMPLE.programs[CHECKER].trimEnd()}
+${EXAMPLE.programs[PLANNER].trimEnd()}
 \`\`\`
 
-Create the directories you use and make the file executable. Generate the manifest from your tools, listing each executable once in the command below. This example keeps the four coding presets and registers one tool. Try it with local fixtures, including an over-limit rota and an unknown shift.
+Create the directories you use and make the file executable. Generate the manifest from your tools, listing each executable once in the command below. This example keeps the four coding presets and registers one tool. Try it with local fixtures, including limits that no rota can meet and a draft with an unknown shift.
 
 \`\`\`sh
-chmod +x .toolchain/bin/${CHECKER}
-python3 - .toolchain/bin/${CHECKER} <<'PY'
+chmod +x .toolchain/bin/${PLANNER}
+python3 - .toolchain/bin/${PLANNER} <<'PY'
 import json, subprocess, sys
 tools = [json.loads(subprocess.check_output([p, "--spec"])) for p in sys.argv[1:]]
 with open("agent/tools-spec.json", "w") as out:
     json.dump({"presets": ${capturedJsonStringify(CODING_TOOLS)}, "tools": tools}, out)
 PY
-.toolchain/bin/${CHECKER} '{"rota":"draft.json","limits":"data/limits.json"}'
+.toolchain/bin/${PLANNER} '{"limits":"data/limits.json","out":"results/rota.json"}'
 \`\`\`
 
-Run \`check_harness\` after changing the manifest to enable the CLI in your shell. Try \`ana-tool --help\`, \`ana-tool ${CHECKER} --help\` and \`ana-tool ${CHECKER} --rota draft.json --limits data/limits.json --violations\` from the fixture directory. Remove fixtures before freezing.
+Run \`check_harness\` after changing the manifest to enable the CLI in your shell. Try \`ana-tool --help\`, \`ana-tool ${PLANNER} --help\` and \`ana-tool ${PLANNER} --limits data/limits.json --out results/rota.json --draft draft.json\` from the fixture directory. Remove fixtures before freezing.
 
 Use distinct names of up to 45 letters, digits, underscores or hyphens, starting with a letter. A type alone (e.g. \`"path": "string"\`) is a required argument. Use the object form above for descriptions and optional arguments. For a fixed choice use \`{"type":"string","enum":["hours","days"],"description":"Time unit"}\`. The native call and CLI reject other values. Check the same choices in the library for direct imports. Apply defaults only to omitted options. Use \`string\`, \`number\`, \`integer\`, \`boolean\` or \`string[]\`. For no arguments use \`{}\`. Check valid, misspelt and omitted options against known results, including combinations that take different code paths. Pass paths for large inputs. You can change the coding tools in \`presets\`. Without a spec the solver gets the four defaults.
 
@@ -144,7 +165,7 @@ Use distinct names of up to 45 letters, digits, underscores or hyphens, starting
 
 An optional executable \`.toolchain/hooks/before_submit\` can pause submission for up to two distinct warnings (30 s per check). Reuse the explicit tool’s checks. Identify requested outputs without assuming flat \`./\` layout. Sandboxed hooks can read \`$ANA_INPUTS\`, a read-only JSON file mapping initial workspace paths to SHA-256 hex digests. Compare content, never timestamps. If the variable is absent, inputs are unknown. A new or modified file can still be scratch work. Open each supported file with a reader for its format. Check what the recipient needs, such as a working formula or agreement between a table and its source.
 
-Exit nonzero only for a specific defect you can explain and the solver can fix. Leave ambiguous targets, downloads and scratch files alone. A format you cannot read is unverified. Test an immediate write, a damaged required file and an unrelated file. If no file was checked, say so.
+Exit nonzero only for a specific defect you can explain and the solver can fix. Never hold a task to a format seen only in practice, since a value that is wrong there can be requested in another task. Leave ambiguous targets, downloads and scratch files alone. A format you cannot read is unverified. Test an immediate write, a damaged required file and an unrelated file. If no file was checked, say so.
 
 ## Workspace layout & portability
 

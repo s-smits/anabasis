@@ -923,7 +923,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     const out = join(root, "export-boundary-out");
     const hostSplit = await campaign("export-host-split", () => undefined, {
       ...EXAMPLE,
-      guide: `# Operating Guide\n\nRun check-rota.\n\n${HOST_ONLY}\nRun check-task-rota.\n`,
+      guide: `# Operating Guide\n\nRun plan-rota.\n\n${HOST_ONLY}\nRun check-task-rota.\n`,
       hostPrograms: { "check-task-rota": "#!/bin/sh\n# reads public/task.json\necho adapter\n" },
     });
     const legacy = await campaign("export-legacy", () => undefined, {
@@ -1063,7 +1063,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       ),
     ).toMatchObject({ harness: hostSplit.child, stripped: ["host/check-task-rota"] });
     expect(existsSync(join(hostTree, "harness", TOOL_TREE_DIR, TOOL_HOST_DIR))).toBe(false);
-    expect(existsSync(join(hostTree, "harness", TOOL_TREE_DIR, "bin", "check-rota"))).toBe(true);
+    expect(existsSync(join(hostTree, "harness", TOOL_TREE_DIR, "bin", "plan-rota"))).toBe(true);
     expect(readFileSync(join(hostTree, "harness", "agent", "BUILT_AGENTS.md"), "utf8")).not.toContain(
       "check-task-rota",
     );
@@ -1086,7 +1086,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       return runSync(["/bin/bash", "-c", `${prefix}; ${cmd}`], { cwd: root });
     };
     expect(shellIn(hostTree, "command -v check-task-rota").exitCode).not.toBe(0);
-    expect(decodeOutput(shellIn(hostTree, "command -v check-rota").stdout)).toContain("/bin/check-rota");
+    expect(decodeOutput(shellIn(hostTree, "command -v plan-rota").stdout)).toContain("/bin/plan-rota");
     expect(shellIn(legacyTree, "command -v check-deliverables").exitCode).not.toBe(0);
     expect(shellIn(legacyTree, "command -v check-answer").exitCode).not.toBe(0);
     const scan = shellIn(legacyTree, "ws-scan");

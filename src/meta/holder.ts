@@ -13,6 +13,7 @@ import { runtimeProcess } from "./process.ts";
 import { decodeOutput, runSync } from "./subprocess.ts";
 
 let own = "";
+const MAX_PID = runtimeProcess.platform === "darwin" ? 99_998 : 4_194_304;
 
 function recordOf(pid: number): string | null {
   const { exitCode, stdout, stderr } = runSync(["/bin/ps", "-o", "lstart=", "-p", String(pid)], {
@@ -42,7 +43,7 @@ export function recordIn(file: string): string {
 export function holderOf(file: string): { readonly pid: number; readonly note: string } | null {
   const record = recordIn(file);
   const pid = Number.parseInt(record, 10);
-  if (!record.startsWith(`${String(pid)} ${hostname()} `)) return null;
+  if (!(pid > 0 && pid <= MAX_PID) || !record.startsWith(`${String(pid)} ${hostname()} `)) return null;
   const live = recordOf(pid);
   if (live === null) return { pid, note: "" };
   return matchesRecord(record, live) ? { pid, note: record.slice(live.length + 1) } : null;
@@ -62,24 +63,35 @@ function locked<T>(file: string, act: () => T): T {
   }
 }
 
-export function take(file: string, note = ""): string | null {
+function writeLink(file: string, target: string): void {
+  const written = `${file}.next`;
+  rmSync(written, { force: true });
+  symlinkSync(target, written);
+  renameSync(written, file);
+}
+
+export function take(
+  file: string,
+  note = "",
+  allow: (replaced: string) => boolean = () => true,
+): string | null {
   const mine = ownRecord();
-  if (mine === "") return null;
+  if (mine === "") throw new Error("cannot identify current process for lock");
   return locked(file, () => {
     if (held(file)) return null;
     const replaced = recordIn(file);
-    const written = `${file}.next`;
-    rmSync(written, { force: true });
-    symlinkSync(note === "" ? mine : `${mine} ${note}`, written);
-    renameSync(written, file);
+    if (!allow(replaced)) return null;
+    writeLink(file, note === "" ? mine : `${mine} ${note}`);
     return replaced;
   });
 }
 
-export function release(file: string): void {
+export function release(file: string, restore = ""): void {
   try {
     locked(file, () => {
-      if (matchesRecord(recordIn(file), ownRecord())) rmSync(file);
+      if (!matchesRecord(recordIn(file), ownRecord())) return;
+      if (restore === "") rmSync(file);
+      else writeLink(file, restore);
     });
   } catch {
     // A record left behind reads as free once this process ends.

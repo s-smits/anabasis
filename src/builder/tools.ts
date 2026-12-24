@@ -576,18 +576,15 @@ export function practiceTool(bench: Bench): AgentTool {
     execute: async (args) => {
       choosePracticeTasks(bench, args.tasks);
       const under = args.under ?? "harness";
-      const queued = inFlight > 0;
+      const ran = under === "reference" ? bench.reference : await snapshot(bench, bench.kill);
+      const [queued, prior] = [inFlight > 0, bench.practising];
       inFlight += 1;
-      const prior = bench.practising;
-      const freezing = under === "reference" ? null : snapshot(bench, bench.kill);
-      let steerOnFinish = false;
+      const steered = Promise.withResolvers<boolean>();
       const run = prior
         .then(async () => {
-          const frozen = freezing === null ? null : await freezing;
           if (bench.fatal !== null) throw new Error(PRACTICE_FAULT);
           if (bench.note !== null || bench.kill.aborted) throw new Error("The session has ended.");
           const chosen = choosePracticeTasks(bench, args.tasks);
-          const ran = frozen ?? bench.reference;
           const failed = new AbortController();
           const kill = AbortSignal.any([bench.kill, failed.signal]);
           bench.spent += chosen.length;
@@ -611,9 +608,8 @@ export function practiceTool(bench: Bench): AgentTool {
             try {
               return [await practise(bench, task, ran, kill)];
             } catch (error) {
-              if (error instanceof BudgetExhausted || error === kill.reason) {
+              if (error instanceof BudgetExhausted || error === kill.reason)
                 return skip(error instanceof BudgetExhausted);
-              }
               bench.fatal ??= asError(error);
               failed.abort();
               return [];
@@ -636,26 +632,30 @@ export function practiceTool(bench: Bench): AgentTool {
         .finally(() => {
           inFlight -= 1;
         });
-      const tail = run.then(
-        (late) => (steerOnFinish ? bench.steer(`Practice begun earlier has finished:\n${late}`) : undefined),
-        (error: unknown) =>
-          steerOnFinish ? bench.steer(`Practice begun earlier failed: ${errorMessage(error)}`) : undefined,
-      );
+      const tail = run
+        .then(
+          (late) => `Practice begun earlier has finished:\n${late}`,
+          (error: unknown) => `Practice begun earlier failed: ${errorMessage(error)}`,
+        )
+        .then(async (note) => ((await steered.promise) ? bench.steer(note) : undefined));
       bench.practising = tail.catch(() => undefined).then(() => undefined);
-      if (freezing !== null) await freezing;
       const keepWorking =
         "Continue independent work now, or end your turn with plain text (without bash sleep) to wait until its results arrive.";
       if (queued) {
-        steerOnFinish = true;
+        steered.resolve(true);
         return text(`Practice queued behind an in-flight batch. ${keepWorking}`);
       }
       const seconds = request.practiceWaitSeconds ?? PRACTICE_WAIT_SECONDS;
       const cutoff = Promise.withResolvers<null>();
       const timer = setTimeout(() => cutoff.resolve(null), seconds * SECOND_MS);
-      const done = await Promise.race([run, cutoff.promise]).finally(() => clearTimeout(timer));
-      if (done !== null) return text(done);
-      steerOnFinish = true;
-      return text(`Practice is still running after ${String(seconds)} s. ${keepWorking}`);
+      let done: string | null | undefined;
+      try {
+        done = await Promise.race([run, cutoff.promise]);
+      } finally {
+        clearTimeout(timer);
+        steered.resolve(done === null);
+      }
+      return text(done ?? `Practice is still running after ${String(seconds)} s. ${keepWorking}`);
     },
   });
 }

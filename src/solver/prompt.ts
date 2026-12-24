@@ -204,7 +204,7 @@ export const promptEnvelope = ({
   const guidance =
     guide === null && capBlock === null
       ? ""
-      : " Harness guidance is optional. Use tools where they save work or catch mistakes. Follow the task’s deliverables, tool permissions, limits and submission rules even if the guide differs.";
+      : " Harness guidance is optional. Use tools where they save work or catch mistakes. Follow the task’s deliverables, tool permissions, limits and submission rules even if the guide differs. Check that consequential options took effect. Native and CLI calls run the same code.";
   return [
     "You are an expert coding assistant operating inside pi, a coding agent harness.",
     `<addendum>\n${addendum}${guidance}\n</addendum>`,

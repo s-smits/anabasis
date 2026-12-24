@@ -287,17 +287,16 @@ export function releasePendingPractice(
   bench?: Bench,
 ): Promise<boolean> {
   const release = Promise.resolve(context.releasing).then(() => releaseOnce(context, cause, bench));
-  context.releasing = release.then(
-    () => undefined,
-    () => undefined,
-  );
+  const settle = () => undefined;
+  context.releasing = release.then(settle, settle);
   return release;
 }
 
 async function releaseOnce(context: CampaignContext, cause: string, bench?: Bench): Promise<boolean> {
   if (spent(context, bench)) return false;
   const { turn, decided } = actionTurn(context);
-  if (decided.move === "promote" || decided.move === "revert" || decided.move === "end") return false;
+  const stop = decided.move === "promote" || decided.move === "revert" || decided.move === "end";
+  if (stop || boundedPause(turn.events, context.began)) return false;
   const before = taskSets(turn.events).released.length;
   const selected = practiceDue(
     turn.events,

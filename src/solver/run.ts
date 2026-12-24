@@ -3,7 +3,7 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Limits } from "../kernel/condition.ts";
 import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
-import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
+import { type AnswerFile, DELIVERABLES, keepAnswerFiles } from "../kernel/answer-files.ts";
 import { append, read } from "../kernel/log.ts";
 import { NOTHING_SPENT, priceKey } from "../kernel/meter.ts";
 import {
@@ -26,7 +26,7 @@ import { errorMessage } from "../meta/runtime-values.ts";
 import { type AgentRun, type AgentTool, runAgent } from "../agent/session.ts";
 import { claimRoot, type ReleaseRoot } from "../sandbox/sandbox-root.ts";
 import { BEFORE_SUBMIT, type Desk, openDesk, type PublicResource, submitTool } from "../tools/answer.ts";
-import { codingTools, selectedCodingTools } from "../tools/coding.ts";
+import { codingTools, selectedCodingTools, submitHookCommand } from "../tools/coding.ts";
 import { tavilySearchTools } from "../tools/web-search.ts";
 import { sandboxedEnv } from "../tools/env.ts";
 import {
@@ -38,10 +38,9 @@ import {
   usedSeconds,
 } from "../tools/command.ts";
 import type { CommandSandbox, NetworkReach, SolveClock } from "../tools/command.ts";
-import { shellQuote } from "../sandbox/isolation.ts";
 import { type Harness, openHarness } from "../harness/open.ts";
 import { materializeToolchain } from "../harness/setup.ts";
-import { pathsUnder, treeStamp } from "../meta/digest.ts";
+import { pathsUnder, sha256OfFile, treeStamp } from "../meta/digest.ts";
 import { beforeSubmitHook, harnessCapabilities } from "../harness/programs.ts";
 import { firstTurn, NUDGE, seededDigests, seedHome, systemPrompt } from "./prompt.ts";
 
@@ -231,6 +230,7 @@ async function attemptSolve(
     ...keyIfDefined("comparison", request.comparison),
   });
   const run = await executeSolve(request, id, searchTools);
+  const seconds = (performance.now() - started) / 1000;
   const [ending] = await Promise.all([judge(request, id, run), run.released]);
   append(request.log, "solve.finished", {
     solve: id,
@@ -241,7 +241,7 @@ async function attemptSolve(
     harness: run.harness,
     homeBytes: run.homeBytes,
     ...keyIfDefined("network", run.network),
-    seconds: (performance.now() - started) / 1000,
+    seconds,
     load: loadavg(),
   });
   if (ending.outcome === "non-result" && ending.kind === "verifier") {
@@ -480,16 +480,42 @@ export function timed(tool: AgentTool, { clock, turns, modelTurns }: Used): Agen
   };
 }
 
+function initialFiles(home: string): Record<string, string> | undefined {
+  const inputs = new Map<string, string>();
+  let bytes = 0;
+  let entries = 0;
+  try {
+    for (const path of new Bun.Glob("**").scanSync({ cwd: home, dot: true, onlyFiles: false })) {
+      if (++entries > DELIVERABLES.count) return undefined;
+      const full = join(home, path);
+      const stat = lstatSync(full);
+      if (stat.isDirectory()) continue;
+      bytes += stat.size;
+      if (!stat.isFile() || bytes > DELIVERABLES.bytes) return undefined;
+      inputs.set(path, sha256OfFile(full));
+    }
+    return Object.fromEntries(inputs);
+  } catch {
+    return undefined;
+  }
+}
+
 export function beforeSubmitRunner(
   installed: boolean,
   sandbox: CommandSandbox,
+  seeded?: Readonly<Record<string, string>>,
 ): ((context: Context) => Promise<string | null>) | undefined {
   if (!installed || sandbox.toolTree === null) return undefined;
-  const hookPath = join(sandbox.toolTree, "hooks/before_submit");
+  const { home, staged } = sandbox.dirs;
+  const command = submitHookCommand(
+    staged,
+    join(sandbox.toolTree, "hooks/before_submit"),
+    seeded ?? initialFiles(home),
+  );
   return async (context) => {
     let out = "";
     try {
-      const { exitCode } = await runSandboxed(sandbox, shellQuote(hookPath), {
+      const { exitCode } = await runSandboxed(sandbox, command, {
         timeout: BEFORE_SUBMIT.seconds,
         signal: context.abortSignal,
         onData: (data) => {
@@ -515,11 +541,12 @@ function solverTools(
   desk: Desk,
   searchTools: readonly AgentTool[],
 ): AgentTool[] {
-  const hook = beforeSubmitRunner(beforeSubmitHook(harness.toolTree) !== null, sandbox);
-  const digests = seededDigests(
-    request.task.publicInput,
-    request.resources,
-    isWorkspaceContract(request.contract),
+  const workspace = isWorkspaceContract(request.contract);
+  const digests = seededDigests(request.task.publicInput, request.resources, workspace);
+  const hook = beforeSubmitRunner(
+    beforeSubmitHook(harness.toolTree) !== null,
+    sandbox,
+    workspace ? digests : undefined,
   );
   return [
     ...codingTools(sandbox, selectedCodingTools(harness.presets), harness.tools),

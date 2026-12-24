@@ -61,6 +61,10 @@ describe("opening a harness", () => {
       [{ ...tool, parameters: { rota: "unknown" } }],
       [{ ...tool, parameters: { rota: { type: "string", description: "" } } }],
       [{ ...tool, parameters: { rota: { type: "string", description: "Path", optional: "true" } } }],
+      ...[[], ["hrs", "hrs"], ["days", 1], "hours", null].map((choices) => [
+        { ...tool, parameters: { unit: { type: "string", description: "Unit", enum: choices } } },
+      ]),
+      [{ ...tool, parameters: { unit: { type: "integer", description: "Unit", enum: ["hours"] } } }],
       [{ ...tool, parameters: { "bad field": "number" } }],
       ...["ana-tool", "bash", "web_search", "submit", "missing", "../outside", "x$HOME"].map((name) => [
         { ...tool, name },

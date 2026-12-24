@@ -305,18 +305,18 @@ describe("the comment ratchet", () => {
     ).toBe("path\tcount\nsrc/b.ts\t2\n");
     expect([
       isExemptComment({ value: "!/usr/bin/env bun", placement: "shebang", fileRole: "other" }),
-      isExemptComment({ value: " SAFETY: validated", placement: "normal", fileRole: "other" }),
       isExemptComment({
-        value: " SAFETY: orphan note",
+        value: " SAFETY: checked under flock before rename",
         placement: "normal",
         fileRole: "other",
-        attachedSafety: false,
       }),
+      isExemptComment({ value: " SAFETY: ok", placement: "normal", fileRole: "other" }),
+      isExemptComment({ value: "* @invariant ", placement: "normal", fileRole: "other" }),
       isExemptComment({ value: " oxlint-disable-next-line", placement: "normal", fileRole: "other" }),
       isExemptComment({ value: " no fix: ambiguous", placement: "normal", fileRole: "rule" }),
       isExemptComment({ value: " mentions `SAFETY:` in prose", placement: "normal", fileRole: "other" }),
       isExemptComment({ value: " ordinary comment", placement: "normal", fileRole: "other" }),
-    ]).toStrictEqual([true, true, false, true, true, false, false]);
+    ]).toStrictEqual([true, true, false, true, true, true, false, false]);
     expect([
       isSubstantiveSafetyComment(" SAFETY: `KINDS.has(row.kind)` admitted it above."),
       isSubstantiveSafetyComment(" SAFETY: as above."),

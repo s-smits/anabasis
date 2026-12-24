@@ -57,7 +57,7 @@ import { materializeToolchain, setupFault, solverToolsIdentity, toolTreeSetup } 
 import { beforeSubmitHook, formatBytes, installedDocs, installedPrograms } from "../harness/programs.ts";
 import { writeStarter } from "../harness/starter.ts";
 import { BEFORE_SUBMIT, text, tool } from "../tools/answer.ts";
-import { CODING_TOOLS, installToolCli, selectedCodingTools } from "../tools/coding.ts";
+import { CODING_TOOLS, installToolCli, selectedCodingTools, submitHookCommand } from "../tools/coding.ts";
 import { type CommandSandbox, runSandboxed } from "../tools/command.ts";
 import { short } from "../campaign/move.ts";
 import { namesOf } from "../campaign/names.ts";
@@ -628,7 +628,7 @@ function checkSummary(
   return [
     "The harness opens.",
     harness.tools.length > 0 &&
-      `Solver tools: ${harness.tools.map(({ name }) => name).join(", ")}. Definitions: ${formatBytes(Buffer.byteLength(capturedJsonStringify(harness.tools)))} of JSON. Test with ana-tool <name> --help.`,
+      `Solver tools: ${harness.tools.map(({ name }) => name).join(", ")}. Definitions: ${formatBytes(Buffer.byteLength(capturedJsonStringify(harness.tools)))} of JSON. Check ana-tool <name> --help against the current implementation.`,
     `Programs: ${programs.join(", ") || "none"}.`,
     (libraries.length > 0 || envScript) &&
       `Libraries: ${libraries.slice(0, 8).join(", ") || "none"}${libraries.length > 8 ? `, +${String(libraries.length - 8)} more` : ""}${envScript ? " (env.sh auto-sourced)" : ""}.`,
@@ -731,7 +731,8 @@ async function checkBinSmoke(
     if (aborted()) return null;
     const chunks: Buffer[] = [];
     try {
-      const program = shellQuote(target.path);
+      const program =
+        target.path === hook ? submitHookCommand(sandbox.dirs.staged, hook, {}) : shellQuote(target.path);
       const cmd = `w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$w"' EXIT && mkdir "$w/cache" "$w/home" && (cd "$w/home" && env ${build === null ? "-u PYTHONPATH " : ""}UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$w/cache" ${program} ${target.arg}) </dev/null >/dev/null`;
       const { exitCode } = await runSandboxed(sandbox, cmd, {
         onData: (data) => {
@@ -748,15 +749,13 @@ async function checkBinSmoke(
         .map((each) => each.trim())
         .find((each) => BIN_SMOKE_ERR_RE.test(each));
       if (line !== undefined) return `${target.label}: ${line.slice(0, 140)}`;
-      if (exitCode === 126 || exitCode === 127) {
-        const last =
-          out
-            .split("\n")
-            .findLast((each) => each.trim() !== "")
-            ?.trim() ?? `exit ${String(exitCode)}`;
-        return `${target.label}: ${last.slice(0, 140)}`;
-      }
-      return null;
+      if (exitCode !== 126 && exitCode !== 127) return null;
+      const last =
+        out
+          .split("\n")
+          .findLast((each) => each.trim() !== "")
+          ?.trim() ?? `exit ${String(exitCode)}`;
+      return `${target.label}: ${last.slice(0, 140)}`;
     } catch (error) {
       if (aborted()) return null;
       const msg = errorMessage(error);

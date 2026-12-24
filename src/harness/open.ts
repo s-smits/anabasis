@@ -97,7 +97,21 @@ function programTools(declared: readonly JsonValue[], tree: string | null): Prog
           `${TOOLS_SPEC_FILE} has an invalid description or optional flag for ${name}.${field}`,
         );
       }
-      return [field, { ...schema, description: help }] as const;
+      const choices = parameter.enum;
+      if (
+        choices !== undefined &&
+        (type !== "string" ||
+          !Array.isArray(choices) ||
+          choices.length === 0 ||
+          !choices.every(isString) ||
+          new Set(choices).size !== choices.length)
+      ) {
+        throw new Error(`${TOOLS_SPEC_FILE} needs distinct string choices for ${name}.${field}`);
+      }
+      return [
+        field,
+        { ...schema, description: help, ...keysIf(choices !== undefined, () => ({ enum: choices })) },
+      ] as const;
     });
     const required = keys.filter((key) => asRecord(fields[key])?.optional !== true);
     return {

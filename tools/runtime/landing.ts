@@ -36,7 +36,11 @@ export async function holdAlone(
       say(
         `another land (pid ${String(found.pid)}, ${found.note}) covers less than this one; ending it, its passes kept`,
       );
-      runtimeProcess.kill(found.pid, "SIGTERM");
+      try {
+        runtimeProcess.kill(found.pid, "SIGTERM");
+      } catch {
+        // Prior holder exited between `holderOf` and `kill`.
+      }
       await Bun.sleep(Math.min(pauseMs, 1000));
       continue;
     }

@@ -93,47 +93,35 @@ export function cloneDirectory(source: string, destination: string): void {
     throw new Error("Cannot clone the toolchain. The harness and solve must share an APFS volume.");
 }
 
+function checkLockWait(signal?: AbortSignal, deadlineMs?: number): void {
+  if (signal?.aborted === true) throw new Error("aborted while waiting for file lock");
+  if (deadlineMs !== undefined && Date.now() >= deadlineMs)
+    throw new Error("timed out waiting for file lock");
+}
+
 async function awaitWithAbort(
   promise: Promise<void>,
   signal?: AbortSignal,
   deadlineMs?: number,
 ): Promise<void> {
   if (signal?.aborted === true) throw new Error("aborted while waiting for file lock");
-  if (deadlineMs !== undefined && Date.now() >= deadlineMs)
-    throw new Error("timed out waiting for file lock");
-  const waiters: Promise<void>[] = [promise];
-  let onAbort: (() => void) | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  if (signal !== undefined) {
-    waiters.push(
-      new Promise<void>((_resolve, reject) => {
-        onAbort = () => reject(new Error("aborted while waiting for file lock"));
-        signal.addEventListener("abort", onAbort, { once: true });
-      }),
-    );
-  }
-  if (deadlineMs !== undefined) {
-    waiters.push(
-      new Promise<void>((_resolve, reject) => {
-        timer = setTimeout(
-          () => reject(new Error("timed out waiting for file lock")),
+  checkLockWait(signal, deadlineMs);
+  if (signal === undefined && deadlineMs === undefined) return await promise;
+  const gate = Promise.withResolvers<never>();
+  const onAbort = () => gate.reject(new Error("aborted while waiting for file lock"));
+  signal?.addEventListener("abort", onAbort, { once: true });
+  const timer =
+    deadlineMs === undefined
+      ? undefined
+      : setTimeout(
+          () => gate.reject(new Error("timed out waiting for file lock")),
           Math.max(1, deadlineMs - Date.now()),
         );
-      }),
-    );
-  }
   try {
-    await Promise.race(waiters);
+    await Promise.race([promise, gate.promise]);
   } finally {
-    if (onAbort !== undefined && signal !== undefined) signal.removeEventListener("abort", onAbort);
+    signal?.removeEventListener("abort", onAbort);
     if (timer !== undefined) clearTimeout(timer);
-  }
-}
-
-function checkLockWait(signal?: AbortSignal, deadlineMs?: number): void {
-  if (signal?.aborted === true) throw new Error("aborted while waiting for file lock");
-  if (deadlineMs !== undefined && Date.now() >= deadlineMs) {
-    throw new Error("timed out waiting for file lock");
   }
 }
 
@@ -142,16 +130,12 @@ export async function withAsyncFileLock<T>(
   fn: () => Promise<T>,
   options?: { readonly signal?: AbortSignal | undefined; readonly deadlineMs?: number | undefined },
 ): Promise<T> {
-  const signal = options?.signal;
-  const deadlineMs = options?.deadlineMs;
+  const { signal, deadlineMs } = options ?? {};
   checkLockWait(signal, deadlineMs);
   mkdirSync(dirname(lockPath), { recursive: true });
   const key = resolve(lockPath);
   const prior = ASYNC_LOCKS.get(key) ?? Promise.resolve();
-  let release!: () => void;
-  const gate = new Promise<void>((done) => {
-    release = done;
-  });
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
   const tail = prior.then(() => gate);
   ASYNC_LOCKS.set(key, tail);
   try {
@@ -160,8 +144,8 @@ export async function withAsyncFileLock<T>(
     const fd = openSync(lockPath, "a");
     try {
       while (flockFn()(fd, LOCK_EX | LOCK_NB) !== 0) {
-        checkLockWait(signal, deadlineMs);
         await Bun.sleep(40);
+        checkLockWait(signal, deadlineMs);
       }
       return await fn();
     } finally {
@@ -169,7 +153,11 @@ export async function withAsyncFileLock<T>(
     }
   } finally {
     release();
-    if (ASYNC_LOCKS.get(key) === tail) ASYNC_LOCKS.delete(key);
+    // SAFETY: wait for `tail` before deleting `key` so an aborted waiter cannot break queue exclusion.
+    const clear = () => {
+      if (ASYNC_LOCKS.get(key) === tail) ASYNC_LOCKS.delete(key);
+    };
+    tail.then(clear, clear);
   }
 }
 

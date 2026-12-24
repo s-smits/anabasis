@@ -439,16 +439,45 @@ describe("what a seat left", () => {
     20_000,
   );
 
-  it("refuses a root nobody has claimed without writing a claim beside it, even for a moment", async () => {
-    const { parent, root } = unclaimed();
-    mkdirSync(join(root, "home"), { recursive: true });
-    aged(1, parent);
-    const before = lstatSync(parent).mtimeMs;
-    await expect(claimRoot(root)).rejects.toThrow("EEXIST");
-    expect([existsSync(join(root, "home")), there(claimOf(root))]).toEqual([true, false]);
-    expect(lstatSync(parent).mtimeMs).toBe(before);
-    rmSync(parent, { recursive: true, force: true });
+  it("refuses an unclaimed root, dangling symlink, or orphan host folder without writing a claim beside it", async () => {
+    for (const make of [
+      (root: string) => mkdirSync(join(root, "home"), { recursive: true }),
+      (root: string) => symlinkSync("/no-such-target", root),
+      (root: string) => mkdirSync(hostFolder(root), { recursive: true }),
+    ]) {
+      const { parent, root } = unclaimed();
+      make(root);
+      aged(1, parent);
+      const before = lstatSync(parent).mtimeMs;
+      await expect(claimRoot(root)).rejects.toThrow("EEXIST");
+      expect(there(claimOf(root))).toBe(false);
+      expect(lstatSync(parent).mtimeMs).toBe(before);
+      rmSync(parent, { recursive: true, force: true });
+    }
   });
+
+  it.skipIf(!onDarwin)(
+    "leaves no orphan aside claim when moving an unmovable abandoned root fails",
+    async () => {
+      const { parent, root } = unclaimed();
+      const holder = claimant(root);
+      try {
+        await ready(() => existsSync(join(root, "home")));
+        holder.kill("SIGKILL");
+        await holder.exited;
+        expect(Bun.spawnSync(["/usr/bin/chflags", "uchg", root]).exitCode).toBe(0);
+        await expect(claimRoot(root)).rejects.toThrow();
+        expect(readdirSync(parent).filter((name) => name.includes(".left-"))).toEqual([]);
+        expect([there(claimOf(root)), claimed(root)]).toEqual([true, false]);
+      } finally {
+        holder.kill("SIGKILL");
+        await holder.exited;
+        Bun.spawnSync(["/usr/bin/chflags", "-R", "nouchg", parent]);
+        rmSync(parent, { recursive: true, force: true });
+      }
+    },
+    20_000,
+  );
 
   it("takes an unclaimed root only once nothing has written it since the bound, and none it is told to spare", async () => {
     const parent = mkdtempSync(join(tmpdir(), "ana-seat-root-"));

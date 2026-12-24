@@ -8,7 +8,13 @@ import { deliverableAnomalies } from "../kernel/extract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
 import { append, CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import { pendingDecision, poolOf, releasedFamiliesOf, requireBetweenDraws } from "../kernel/reports.ts";
-import { packageGate as checkPackage, type TaskPackage, taskSets, taskVersion } from "../kernel/task.ts";
+import {
+  packageGate as checkPackage,
+  releasedVersions,
+  type TaskPackage,
+  taskSets,
+  taskVersion,
+} from "../kernel/task.ts";
 import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
 import { formatFailureDetails, formatScores, objectiveOf, scoresOf } from "../kernel/verify.ts";
 import { lstatSync, mkdirSync, replaceFile, rmSync } from "../meta/filesystem.ts";
@@ -406,7 +412,12 @@ function takeProposed(
   return { instance: { ...base, taskId }, ...keyIfDefined("witness", resolvedWitness) };
 }
 
-function chooseTasks(events: readonly LogEvent[], remove: readonly string[], practice: readonly string[]) {
+function chooseTasks(
+  events: readonly LogEvent[],
+  known: readonly Task[],
+  remove: readonly string[],
+  practice: readonly string[],
+) {
   requireBetweenDraws(events);
   const { held, states } = taskSets(events);
   const eligible = new Set(held);
@@ -436,7 +447,27 @@ function chooseTasks(events: readonly LogEvent[], remove: readonly string[], pra
   const released = rows.filter((t) => selected.includes(t) || (t.family !== null && families.has(t.family)));
   if (removed.some((t) => released.includes(t)))
     throw new Error("A task cannot be discarded and released with its family together.");
-  return { removed, released, families, proposals };
+  const exposed = new Set(
+    eventsOf(events, "task.state").flatMap(({ event }) => releasedVersions(event.data)),
+  );
+  for (const row of released) exposed.add(row.version);
+  const inputOf = (row: (typeof proposals)[number]) => {
+    const task = row.task ?? known.find((t) => t.taskId === row.taskId);
+    if (!task) throw new Error(`Cannot check public inputs for ${row.version}.`);
+    return hashJsonValue(task.publicInput);
+  };
+  const releasedInputs = new Set(proposals.filter((t) => exposed.has(t.version)).map(inputOf));
+  if (released.length > 0) {
+    for (const row of rows) {
+      if (!exposed.has(row.version) && !removed.includes(row) && releasedInputs.has(inputOf(row)))
+        throw new Error(
+          `${row.taskId ?? row.version} has the same public input. Remove or release it in this call.`,
+        );
+    }
+  }
+  const releasedFamilies = releasedFamiliesOf(events, new Map(proposals.map((t) => [t.version, t.family])));
+  for (const family of families) releasedFamilies.add(family);
+  return { removed, released, releasedFamilies, releasedInputs };
 }
 
 function updateTaskset(desk: Desk): AgentTool {
@@ -465,7 +496,12 @@ function updateTaskset(desk: Desk): AgentTool {
         signal.throwIfAborted();
         const { log, id: session, admitChecker } = desk.request;
         const events = read(log, OPENING_KINDS);
-        const { removed, released, families, proposals } = chooseTasks(events, remove, practice);
+        const { removed, released, releasedFamilies, releasedInputs } = chooseTasks(
+          events,
+          desk.request.tasks,
+          remove,
+          practice,
+        );
         if (add.length > 0 && spent(desk) && desk.pending.size === 0)
           throw new Error("This session can propose no further task. Call finish.");
         let selected: string | undefined;
@@ -474,18 +510,6 @@ function updateTaskset(desk: Desk): AgentTool {
             throw new Error("Supply a checker only with new tasks on an enabled exam.");
           selected = await desk.within(() => admitChecker(checker, signal));
         }
-        const releasedFamilies = releasedFamiliesOf(
-          events,
-          new Map(proposals.map((t) => [t.version, t.family])),
-        );
-        for (const family of families) releasedFamilies.add(family);
-        const releasedInputs = new Set(
-          extensions && releasedFamilies.size > 0
-            ? [...desk.request.tasks, ...proposals.flatMap(({ task }) => (task ? [task] : []))]
-                .filter((t) => releasedFamilies.has(t.family))
-                .map((t) => hashJsonValue(t.publicInput))
-            : [],
-        );
         const instances = add.map((given) => takeProposed(desk, given, signal, releasedInputs, selected));
         const evaluated = await desk.within(() =>
           pooled(

@@ -19,6 +19,8 @@ Runs below `minPromo` need no external read and no ceremonial `outside-reads.md`
 | run | digest | step: tally, measure | starter read: confirmed, written-after | fair five: built, base | first task & outside pair | scored, skipped or owed |
 ```
 
+Every 3 days, at zero compute, run `studies/harness2/score.ts table --out <store> --tasks <the eight>` and `promotion-tuner/scripts/trend.ts --bench <store>`, tally `outside-reads.md` and append a dated section to the cycle's `cycle.md`. Before quoting a `docs/plan.md` snapshot, check it against `gh run list --workflow ci.yml --limit 5`, `promotion-tuner/scripts/table.ts`, `comparison-reading/scripts/starter-reads.ts` (older logs) and `score.ts table`.
+
 ## Eight-task partitions and judge quirks
 
 Always pass `--tasks` explicitly to `studies/harness2/score.ts`:

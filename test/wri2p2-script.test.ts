@@ -14,6 +14,7 @@ import {
   carriedIn,
   carryOf,
   checkedStepsOf,
+  idsOf,
   madeBy,
   noPullOf,
   outcomesOf,
@@ -480,6 +481,45 @@ describe("WRI2P2 gate hygiene: isolated auto-skip, zero-PR plans, and opposed ca
         "predictions.md",
       ),
     ).toEqual([]);
+  });
+});
+
+describe("prediction forms", () => {
+  type Form = (id: string, outcome: string, outside: boolean) => string;
+  const table: Form = (id, outcome, outside) =>
+    `| id | group | claim | outcome |\n| --- | --- | --- | --- |\n| ${id} | ${outside ? "outside" : "first"} | holds | ${outcome} |\n`;
+  const written =
+    (mark: string): Form =>
+    (id, outcome, outside) =>
+      `${mark}**${id}.** The work gets better.\nWrong if: it does not.\n\nOutcome${outside ? " (outside)" : ""}: ${outcome}\n`;
+  const forms = [table, written(""), written("- "), written("2. "), written("### ")];
+
+  it("reads the same forecasts from a table, a paragraph, a list or headings, alone or mixed", () => {
+    for (const form of forms) {
+      for (const other of forms) {
+        const text = [
+          form("f1", "confirmed, 5 of 8 at 14:02 UTC", false),
+          other("f2", "pending", true),
+          form("f3", "not observed", false),
+        ].join("\n");
+        const left = (events: number, read?: string) =>
+          unresolvedOf({ predictions: text, outcomes: text, events }, read, "p.md").join("\n");
+        expect(idsOf(text).toSorted()).toEqual(["f1", "f2", "f3"]);
+        expect(Object.fromEntries(outcomesOf(text))).toEqual({
+          f1: "confirmed",
+          f2: "pending",
+          f3: "not-observed",
+        });
+        expect(left(0)).toBe("");
+        expect(left(0, "scored")).toContain("f2 remain pending");
+        expect(left(9)).toContain("f3 were resolved as not-observed or pending");
+      }
+    }
+  });
+
+  it("leaves a bold id without its own outcome as prose", () => {
+    expect(idsOf("- **B7** (an earlier repair) is unread\n\n**f1.** No outcome follows.\n")).toEqual([]);
+    expect(idsOf("**f1.** Claim.\n\n## Notes\nOutcome: pending\n")).toEqual([]);
   });
 });
 

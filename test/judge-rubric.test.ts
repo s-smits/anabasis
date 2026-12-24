@@ -138,11 +138,13 @@ describe("the unified rubric", () => {
       [{ judge_points: sound }, false],
       [{ judge_points: [sound] }, false],
       [{ judge_points: [sound, at(POINTS.longest)] }, true],
-      [{ judge_points: Array.from({ length: POINTS.most }, () => sound) }, true],
-      [{ judge_points: Array.from({ length: POINTS.most + 1 }, () => sound) }, false],
+      [{ judge_points: Array.from({ length: POINTS.most }, (_, i) => at(POINTS.shortest + i)) }, true],
+      [{ judge_points: Array.from({ length: POINTS.most + 1 }, (_, i) => at(POINTS.shortest + i)) }, false],
       [{ judge_points: [sound, at(POINTS.shortest - 1)] }, false],
       [{ judge_points: [sound, at(POINTS.longest + 1)] }, false],
       [{ judge_points: [sound, `${sound}\n${sound}`] }, false],
+      [{ judge_points: [at(POINTS.longest), `${sound}\r${sound}`] }, false],
+      [{ judge_points: [sound, ` ${sound} `] }, false],
       [{ judge_points: [sound, 7] }, false],
     ];
     for (const [hidden, accepted] of cases) {

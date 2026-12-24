@@ -77,10 +77,14 @@ const extension = {
   reject_controls: [{ task: 0, answer: { answer: "6" }, check: "check-product" }],
 };
 
+const probed = ["ex-001", "ex-002"].flatMap((task) => [
+  call("write", { path: `work/${task}/answer.json`, content: '{"answer":"999"}' }),
+  call("verify_dir", { task }),
+]);
+
 function scripted(
   responses = [
-    call("write", { path: "work/ex-001/answer.json", content: '{"answer":"999"}' }),
-    call("verify_dir", { task: "ex-001" }),
+    ...probed,
     call("record_draft_review", { verdict: "sound", findings: [], summary: "Wrong median rejected." }),
   ],
 ) {
@@ -551,15 +555,13 @@ it("validates add payloads before paying for admitChecker and rejects opening-ch
   expect(read(log).filter((e) => e.kind === "checker.admitted")).toHaveLength(0);
 
   const retryingReader = scripted([
-    call("write", { path: "work/ex-001/answer.json", content: '{"answer":"999"}' }),
-    call("verify_dir", { task: "ex-001" }),
+    ...probed,
     call("record_draft_review", {
       verdict: "defects",
       summary: "Needs stricter bound",
       findings: [{ kind: "coverage-defect", task: "ex-001", reason: "Check scaling across inputs." }],
     }),
-    call("write", { path: "work/ex-001/answer.json", content: '{"answer":"999"}' }),
-    call("verify_dir", { task: "ex-001" }),
+    ...probed,
     call("record_draft_review", { verdict: "sound", summary: "ok", findings: [] }),
   ]);
   const signal = new AbortController().signal;

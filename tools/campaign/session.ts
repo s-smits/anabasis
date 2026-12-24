@@ -20,7 +20,6 @@ export async function sessionCommand(args: readonly string[], seated: Seated = s
     minutes: Number(values.minutes),
     turns: Number(values.turns),
     practiceSolves: Number(values["practice-solves"]),
-    pastStop: values["past-stop"],
     seated,
   });
 }

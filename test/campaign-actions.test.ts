@@ -1,5 +1,4 @@
 import { describe, expect, it } from "bun:test";
-import { cohortSplitSummary } from "../src/campaign/climb.ts";
 import type { Plan, ScheduledAction } from "../src/campaign/admission.ts";
 import { append, type EventKind, type LogEvent } from "../src/kernel/log.ts";
 import { comparisonToolErrors } from "../src/kernel/trace.ts";
@@ -45,7 +44,6 @@ const PLAN: Plan = {
   unprepared: false,
   practice: 2,
   wanted: { target: 5, level: 0.1, solves: 2 },
-  pastStop: null,
   prompted: false,
   admits: [],
   left: null,
@@ -108,7 +106,7 @@ const refusedOf = (result: ReturnType<typeof selectComparison>): string => {
 };
 
 describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
-  it("handles reference match, scheduled starter/latest priority, duplicate refusal, lazy contractHash, and checkpoint freezing", () => {
+  it("handles reference match, scheduled priority, duplicate refusal, lazy contractHash, and checkpoint freezing", () => {
     const base = [...manyHeld("t", 6), ev("build.checkpoint", { session: "b-1", harness: H1 })];
     let hashed = 0;
     const countHash = () => {
@@ -120,17 +118,9 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     );
     expect(hashed).toBe(0);
 
-    expect(pick(base, { working: STARTER, decided: COMPARE_STARTER, contractHash: countHash })).toEqual({
-      move: COMPARE_STARTER,
-      note: "harness/ is the reference harness, so the starter harness was read against it.",
-    });
     expect(pick(base, { working: STARTER, decided: COMPARE_LATEST, contractHash: countHash })).toEqual({
       move: COMPARE_LATEST,
       note: "harness/ is the reference harness, so the latest harness was read against it.",
-    });
-    expect(pick(base, { working: H1, decided: COMPARE_STARTER, contractHash: countHash })).toEqual({
-      move: COMPARE_STARTER,
-      note: "The table's comparison of the starter ran first: compare reads harness/ next.",
     });
     expect(hashed).toBe(0);
 
@@ -158,21 +148,6 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
       note: "",
       froze: H2,
     });
-
-    const owedEvents = [
-      ...manyHeld("t", 6),
-      ev("comparison.started", { session: "g-1", old: STARTER, fresh: H1, starter: STARTER }),
-      ev("comparison.reported", { session: "g-1", old: STARTER, fresh: H1, reading: "step" }),
-      ev("harness.promoted", { harness: H1 }),
-    ];
-    expect(
-      refusedOf(
-        pick(owedEvents, {
-          working: H2,
-          decided: { move: "examine", code: "examine", why: "need new tasks" },
-        }),
-      ),
-    ).toContain("starter comparison");
   });
 
   it("enforces exact frontier OVERLAP_LIMIT refusal, active Examiner guidance, and supply patience bypass", () => {
@@ -469,38 +444,6 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     expect(formatCampaignStatus({ events: manyHeld("t", 15), plan: target20 }, undefined, AT)).not.toContain(
       "Scorable frontier pool is thin",
     );
-    const promotedBase = [
-      ev("checker.read", { contract: "c", checks: "k", faults: [] }),
-      ...manyHeld("t", 10),
-      ev("task.state", { version: "t-0", state: "released" }),
-      ...priorComp(
-        Array.from({ length: 10 }, (_, i) => `t-${String(i)}`),
-        H1,
-      ).map((entry) =>
-        entry.kind === "comparison.reported" ? ev(entry.kind, { ...entry.data, reading: "step" }) : entry,
-      ),
-      ev("harness.promoted", { harness: H1, from: STARTER }),
-    ];
-    const starterShort = formatCampaignStatus(
-      { events: [...promotedBase, ...manyHeld("p", 3)], plan: target20 },
-      undefined,
-      AT,
-    );
-    expect(starterShort).toContain("Promoted reference awaits its starter comparison");
-    expect(starterShort).not.toContain("Scorable frontier pool is thin");
-    expect(
-      formatCampaignStatus({ events: [...promotedBase, ...manyHeld("p", 3)], plan: target20 }, "x-4", AT),
-    ).toContain("New practice releases wait for this check.");
-    const starterReady = formatCampaignStatus(
-      { events: [...promotedBase, ...manyHeld("p", 15)], plan: target20 },
-      undefined,
-      AT,
-    );
-    expect(starterReady).toContain(
-      "Promoted reference awaits its starter comparison on post-promotion tasks (run first by the next compare).",
-    );
-    expect(starterReady).not.toContain("Scorable frontier pool is thin");
-
     const noRoomPlan = { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 } };
     const lowRoomReport = (valid: JsonObject): LogEvent[] => [
       ev("checker.read", { contract: "c", checks: "k", faults: [] }),
@@ -560,23 +503,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     );
   });
 
-  it("summarises aggregate starter origin splits and per-arm comparison tool-error rates", () => {
-    const zero = { wins: 0, losses: 0, ties: 0 };
-    const split = (wins: number, losses: number, ties: number) => ({
-      whole: { wins, losses, ties },
-      validity: zero,
-      rest: zero,
-    });
-    expect(
-      cohortSplitSummary({
-        cohorts: {
-          selection: split(6, 1, 0),
-          "prior-unseen": split(0, 0, 0),
-          "post-promotion": split(1, 5, 2),
-        },
-      }),
-    ).toBe("selection 6-1-0, post-promotion 1-5-2");
-
+  it("reads per-arm comparison tool-error rates", () => {
     const oldCond = condition("t-0", STARTER);
     const freshCond = condition("t-0", H1);
     const oldId = hashJsonValue(oldCond);

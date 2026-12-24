@@ -13,7 +13,7 @@ import { openCampaign, REPO, settingAsked } from "../tools/campaign/campaign.ts"
 import { examineCommand, runExamine } from "../tools/eval/examine.ts";
 import { SEED_FILE } from "../tools/runs/registry.ts";
 import { invoke } from "./helpers/examiner-seat.ts";
-import { fixtureTasks, layOutPack } from "./helpers/fixture-pack.ts";
+import { fixtureDraft, fixtureTasks, layOutDraft, layOutPack } from "./helpers/fixture-pack.ts";
 import { present } from "./helpers/matchers.ts";
 
 const STEM = `test-examine-command-${String(runtimeProcess.pid)}`;
@@ -77,10 +77,16 @@ describe("the Examiner command", () => {
     const dir = join(REPO, ".ana", "d2", name);
     const log = join(dir, "log.jsonl");
     const point = "Trace why the panel keeps fewer first exits than the raw count suggests.";
-    layOutPack(
-      dir,
-      fixtureTasks(1).map((task) => ({ ...task, hidden: { judge_points: [point] } })),
-    );
+    const criterion = "Would the reader order the right amount from the base the answer names?";
+    layOutDraft(dir, {
+      ...fixtureDraft(fixtureTasks(1).map((task) => ({ ...task, hidden: { judge_points: [point] } }))),
+      objective: {
+        quantity: "use",
+        direction: "higher",
+        scale: "unit",
+        items: [{ id: "use", kind: "judge", criterion }],
+      },
+    });
     mkdirSync(join(dir, CLAUDE_SESSIONS_DIR), { recursive: true });
     writeFileSync(
       join(dir, CLAUDE_SESSIONS_DIR, "x-1.jsonl"),
@@ -130,7 +136,7 @@ describe("the Examiner command", () => {
     append(log, "task.proposed", { version });
     append(log, "task.gate", { version, gate: 1, outcome: "passed" });
     expect(taskSets(read(log)).held).toEqual([version]);
-    for (const message of [`Look at ${taskId} closely.`, `A tip: ${point}`]) {
+    for (const message of [`Look at ${taskId} closely.`, `A tip: ${point}`, `A tip: ${criterion}`]) {
       await expect(invoke(send, "m-2", { message })).rejects.toThrow("names unreleased held-out");
     }
   });

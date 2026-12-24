@@ -14,7 +14,7 @@ Expands `AGENTS.md` §1–3 and owns all seat surfaces (`src/{builder,examiner,s
 | 2. Stance | [references/stance.md](references/stance.md) | Code owns conditions, models own content; freedom over guards |
 | 3. Seats & tools | [references/seats.md](references/seats.md) | Each seat's view, tools, and home files |
 | 3. Operator & harness | [references/operator-and-harness.md](references/operator-and-harness.md) | Seven §3 operator decisions; `bareSolver` / `baseStarter` / `builtSolver` |
-| Examiner difficulty | [references/examiner-complexity.md](references/examiner-complexity.md) | Shared task guidance and blind difficulty estimates |
+| Examiner difficulty | [references/examiner-complexity.md](references/examiner-complexity.md) | Shared task guidance, blind difficulty estimates and recurring ways a brief or contract loses depth |
 | Harness checkpoints | [references/harness-audit.md](references/harness-audit.md) | Saved checkpoint inventory/diff, pre-promotion & blind handover audit, contract owners |
 
 ## Core editing rules

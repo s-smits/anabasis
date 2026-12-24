@@ -30,4 +30,14 @@ bun .claude/skills/comparison-reading/scripts/reading.ts --zone <log or campaign
 bun run wri reader aim <campaign folder>
 ```
 
+## 4. Recurring ways an exam loses depth
+
+Check these before changing a brief, the draft gate or the contract.
+
+- **Turn-0 contract narrowing.** Freezing the contract and the checker together tempts the Examiner to reduce multi-artefact work (`.xlsx` workbooks, `.sqlite`, `.ipynb`, figures, `.docx`/`.pdf`/`.md` memos) to 1–3 flat CSV numbers that are easy to grade. Later variety between families cannot restore the lost workflow depth (about 7–9 solver turns, against about 28 in external work). Keep contracts open to deliverables that suit each family, and interpret hidden checkpoints per task instead of through one fixed schema.
+- **Latent-parameter shortcuts.** An analytical brief built around unstated parameters of a data-generating process steers the Examiner towards synthetic parameter recovery. Coupling between stages, diagnostics, figures and justification then become optional. Open a brief as a coherent commission (`"Build a harness for..."` with `Workflow`, `Harness` and `Evaluation` sections), without bare fragments or benchmark leaks.
+- **Prompt drift.** Where revised briefs share one external baseline, stay within about 400 words, with at most 30% added or removed and at most 30% replaced against the original text. Beyond that the runs no longer answer the same question.
+
+## 5. What to claim
+
 Claim "the exam is harder" only when blind difficulty distributions or fresh comparison headroom exceed control; claim "supply rose" only when held-task share rises and time to first comparison falls across fresh campaigns replicated in a second domain.

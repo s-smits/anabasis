@@ -35,6 +35,27 @@ even after a neutral ballot. A numerical contract uses the witness and attainabl
 The count cannot exceed scored coverage. Only the paired reading decides a step.
 Below the floor, distinguish a reference with no valid answer from one with too little room.
 
+## When ties come from the exam
+
+Rule these out before blaming the Builder for a comparison with few untied tasks.
+
+- **Scoring plateaus and ungraded surfaces.** Ungraded columns or files, wide full-credit bands and
+  compressed curves (`1 / (1 + r)` near 0.70) tie 70–90% of distinct outputs and leave the
+  signed-rank test too few untied tasks to reach its level (`minUnanimousTasks`). Lowering
+  `TIE_TOLERANCE` mainly exposes replicate noise. Score every material stage continuously, and pair
+  code ties with blinded judging of qualitative and methodological choices.
+- **Judge poles.** Naive holistic judging rewards length, while prompts that look only for defects
+  exceed 90% `neither` on call 1. Mixed wins can also follow the prose once code checks saturate.
+  Keep `AB`/`BA` judging blinded and on material evidence and consequence. Remove cues about length,
+  bytes and formula counts, spread `.xlsx` previews across sheets and show embedded workbook plots.
+- **Effort ceilings.** A strong base solver at high effort can spend 20–28 minutes on its own
+  pipeline and tie more than 90% of tasks. Use a lower effort where headroom needs it. Many untied
+  tasks alone prove little when the A/A control is untied too, because that is solver noise.
+
+An in-loop step still needs unseen work. Matched `runs bench` reads of `builtSolver`, `bareSolver` and
+`programs-of:<digest>` separate transfer from operating-system porting, runtime gaps and guide drag
+([outside.md](../../run-improvement-campaign/references/outside.md)).
+
 ## Improvement patience
 
 `stopRule` (`src/campaign/admission.ts`) counts eligible moves since the last promotion. A move is

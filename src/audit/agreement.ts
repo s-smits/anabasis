@@ -1,6 +1,6 @@
 import { eventsOf, type LogEvent } from "../kernel/log.ts";
 import { labelsIn, normalizeRuling } from "../kernel/solves.ts";
-import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
+import { isString } from "../meta/json-shape.ts";
 
 export const RULINGS = ["solver-fail", "check-defect", "unclear"] as const;
 export type Ruling = (typeof RULINGS)[number];
@@ -127,18 +127,4 @@ export function passAgreement(labels: ReadonlyMap<string, PassLabel>) {
     wrongRate,
     clears: decided >= LEAST_PASS_LABELS && wrongRate !== null && wrongRate <= MAX_WRONG_PASS,
   };
-}
-
-export function labelled<Word extends string>(
-  file: JsonValue,
-  known: readonly Word[],
-): { labels: Map<string, Word>; open: string[] } {
-  const labels = new Map<string, Word>();
-  const open: string[] = [];
-  for (const [solve, value] of Object.entries(asRecord(file) ?? {})) {
-    const word = known.find((each) => each === value);
-    if (word === undefined) open.push(solve);
-    else labels.set(solve, word);
-  }
-  return { labels, open };
 }

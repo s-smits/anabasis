@@ -14,7 +14,10 @@ For a **pre-launch review**, start with the operator's scope, [the nine stages](
 Derive truth directly from `.ana/d2/*/log.jsonl`, `gh pr list`, `wri2p2.ts due`, and `data/bench/jobbench/scored/` rather than hand-maintained status logs. Use three files under `.ana/wri/`:
 
 1. **`.ana/wri/ACTIVE.md`** (`<= 30` lines): dated operator grant, pack, mode, seats, payer, cap, deadline, concurrency and session claim. For a single launch keep these together in its private plan. Gate and pause overrides live strictly in `deviations.md` (`| pause:<run> | <reason> |`, `| <step> | <reason> |`), read by `wri2p2.ts`.
-2. **`.ana/wri/predictions/<run>.md`**: `6–12` count-based rows (`| id | PR | group | claim | refuted if | outcome |`) plus `Log events at resolution: <n>` at the bottom. Update `outcome` in place on pause or end (`confirmed` | `refuted` | `not-observed` | `pending`; resolve every non-`outside` `pending` row once stopped).
+2. **`.ana/wri/predictions/<run>.md`**: name the commit, then say what this campaign should find out, what you expect and the strongest rival explanation. Use simple, complete sentences that someone can return to later. Choose the form that fits each question: a paragraph, two competing explanations, a comparison with an earlier run, a close reading of chosen tasks or a table of counts. Cover the work, the exam, the harness and what the Builder could learn, as well as the machinery that changed. Say what each likely ending would mean for the next decision. Write as many forecasts as that decision needs.
+   - **Forecasts to settle later** need an id and what would prove them wrong. Use a table with `id` and `outcome` columns, or write `**f1.** ...` with `Outcome: pending` on a later line. Mark one that only an external benchmark can settle with the group `outside`, or `Outcome (outside): pending`.
+   - **After the launch** you may still add forecasts. Give the time and what you had already seen.
+   - **At the pause** first note what nobody predicted. Then set each outcome (`confirmed`, `refuted`, `inconclusive`, `not-observed`, or `pending` until an external result arrives) and record `Log events at resolution: <n>`.
 3. **`.ana/wri/<YYYY-MM-DD>-<slug>/plan.md`** (beside `lanes/`, `synthesis.md`, and `vetting.md`): Baseline Lock, decision, up to two target compartments with simulation tier, `## Not done`, `## Intentionally opposed`, and `Pull request: #N` / `Pull requests: #A, #B` / `Pull request: none — <reason>`.
 
 On a scheduled return, recover the original grant and deadline, current commit, existing run receipts and last unresolved question. A wake adds no authority. In the same private plan record one observation, its denominator, what could disprove it, the action taken and the next unresolved question. If the evidence is unchanged, choose a different test. Do not repeat an audit merely because the clock advanced.
@@ -36,7 +39,7 @@ bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts next <dir>
 bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts ledger <dir>
 ```
 
-1. **Rest & resolve:** wait for the active comparison or owed starter read, then resolve `.ana/wri/predictions/<run>.md` in place at the stopped event count.
+1. **Rest & resolve:** wait for the active comparison, then resolve `.ana/wri/predictions/<run>.md` in place at the stopped event count.
 2. **6-lane WRI:** run `wri2p2.ts open <run>[,<peer>]` and execute [whole-run-investigation](../whole-run-investigation/SKILL.md) (lanes `1`–`6`, `wri record`, `collect`, `synthesis.md`; on promoted `jobstat`, hold `synthesis` until `wri regressions --log <run>` exits `0` or `outside-reads.md` logs `skipped`/faulted).
 3. **Adversarial vet (`vetting.md`, `vettingFaults === 0`):** backtrack every prediction ID first, then challenge every synthesis claim against `git log <run-commit>..HEAD`, the embedded A/A control and replicate variance, and subtraction before addition (`AGENTS.md` rule 13).
 

@@ -511,7 +511,7 @@ async function probeReading(
           ...new Set((singleByRun.get(run) ?? []).filter(unchanged).map(({ omittedPath }) => omittedPath)),
         ].map(
           (path) =>
-            `[unchecked-file:${run.taskId}:${path}] Removing deliverable ${path} from ${run.taskId} left checks passing within ${FLOOR} of its objective. Verify ${path} in checks/objective if computable, or confirm a judged criterion covers it.`,
+            `[unchecked-file:${run.taskId}:${path}] Removing deliverable ${path} from ${run.taskId} left checks passing within ${FLOOR} of its objective. If the task requires this file, verify its presence and non-empty content independently of any judgement of quality.`,
         ),
       ),
       ...rubric.notes,

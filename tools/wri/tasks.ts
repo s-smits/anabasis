@@ -13,14 +13,15 @@ import {
 import { OPENING, proposalsOf, writersOf } from "#src/kernel/history.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { firstComparisonSaturation, lastReports, poolOf } from "#src/kernel/reports.ts";
-import { practiceRan } from "#src/kernel/solves.ts";
-import { taskSets } from "#src/kernel/task.ts";
+import { ended, practiceRan } from "#src/kernel/solves.ts";
+import { admissionsOf, releasedVersions, taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asNumber, asRecord, asString, isNumber, isRecord, isString } from "#src/meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { hasWholeToken, plural } from "#src/meta/text.ts";
+import { workspaceInstruction } from "#src/solver/prompt.ts";
 import { exampleId } from "#tools/campaign/exam.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { type Index, indexOf, practiceOf, type Solve, strings, tally } from "./folds.ts";
@@ -31,7 +32,6 @@ export const VALUE_BYTES = 1500;
 const USAGE = `usage:\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> [--shape | --rows]\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> --task <id | version prefix>`;
 const REFERENCE_HOME = "reference-harness";
 const NOT_RECORDED = "not recorded";
-const NEAR_FLOOR = 0.55;
 
 export function proposedTasks(events: readonly LogEvent[]) {
   const drafted = new Map((draftOf(events)?.tasks ?? []).map((ex, i) => [exampleId(i), ex]));
@@ -625,53 +625,138 @@ export function aimRows(events: readonly LogEvent[]): string[] {
   ];
 }
 
-export function nearnessRows(events: readonly LogEvent[]): string[] {
-  const shinglesOf = (v: string) => {
-    const words = v.toLowerCase().match(/[a-z0-9]+/gu) ?? [];
-    if (words.length < 3) return new Set(words.length > 0 ? [words.join(" ")] : []);
+function duplicateRows(
+  tasks: readonly {
+    id: string;
+    brief: string;
+    draws: readonly { session: string }[];
+  }[],
+): string[] {
+  const floor = 0.55;
+  const groups = Map.groupBy(tasks, ({ brief }) => brief);
+  const copies = [...groups.values()].filter((group) => group.length > 1);
+  const earlier = new Map<string, Set<string>>();
+  const near: { score: number; line: string }[] = [];
+  for (const [brief, group] of groups) {
+    const words = brief.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
     const grams = new Set<string>();
-    for (let i = 2; i < words.length; i++) grams.add(`${words[i - 2]} ${words[i - 1]} ${words[i]}`);
-    return grams;
-  };
-  const { states } = taskSets(events);
-  const tasks = proposedTasks(events)
-    .filter((t) => states.get(t.version) !== "refused")
-    .map((t) => ({
-      id: t.taskId ?? t.version,
-      session: t.session ?? "none",
-      grams: shinglesOf(capturedJsonStringify(t.input?.publicInput ?? null)),
-    }));
-  if (tasks.length < 2) {
-    return ["nearness: fewer than two proposed tasks on record"];
-  }
-  const pairs: { session: string; id: string; nearest: string; score: number }[] = [];
-  for (const cur of tasks) {
-    let [bestScore, bestId] = [0, ""];
-    for (const prev of tasks) {
-      if (prev === cur) break;
-      const [small, large] =
-        cur.grams.size <= prev.grams.size ? [cur.grams, prev.grams] : [prev.grams, cur.grams];
-      if (small.size === 0 || small.size / large.size < Math.max(bestScore, NEAR_FLOOR)) continue;
-      let shared = 0;
-      for (const gram of small) if (large.has(gram)) shared++;
-      const score = shared / (small.size + large.size - shared);
-      if (score > bestScore) {
-        bestScore = score;
-        bestId = prev.id;
+    for (let i = 2; i < words.length; i++) grams.add(words.slice(i - 2, i + 1).join(" "));
+    if (grams.size === 0) continue;
+    const ids = group.map(({ id }) => id).join(",");
+    let score = 0;
+    let nearest = "";
+    for (const [other, prev] of earlier) {
+      if (Math.min(grams.size, prev.size) < Math.max(floor, score) * Math.max(grams.size, prev.size))
+        continue;
+      const shared = grams.intersection(prev).size;
+      const overlap = shared / (grams.size + prev.size - shared);
+      if (overlap > score) {
+        nearest = other;
+        score = overlap;
       }
     }
-    if (bestScore >= NEAR_FLOOR)
-      pairs.push({ session: cur.session, id: cur.id, nearest: bestId, score: bestScore });
+    earlier.set(ids, grams);
+    if (score >= floor) near.push({ score, line: [ids, nearest, score.toFixed(3)].join("\t") });
   }
-  pairs.sort((a, b) => b.score - a.score);
   return [
-    `nearness: ${String(pairs.length)} of ${String(tasks.length)} proposed tasks reach >= ${NEAR_FLOOR.toFixed(2)} 3-gram Jaccard wording overlap with an earlier task`,
-    ...(pairs.length === 0
-      ? ["none"]
-      : [
-          "session\ttask\tnearest\tjaccard",
-          ...pairs.slice(0, 40).map((p) => `${p.session}\t${p.id}\t${p.nearest}\t${p.score.toFixed(2)}`),
-        ]),
+    `Repeated briefs ignoring whitespace: ${String(copies.length)} clusters, ${String(tasks.length - groups.size)} extra copies. Check whether inputs change the decision.`,
+    "identical instructions\tshared registrations",
+    ...copies.map((group) => {
+      const registrations = Map.groupBy(
+        group.flatMap(({ id, draws }) => draws.map(({ session }) => ({ id, session }))),
+        ({ session }) => session,
+      );
+      const shared = [...registrations].flatMap(([session, members]) =>
+        members.length > 1 ? [`${session}=${members.map(({ id }) => id).join(",")}`] : [],
+      );
+      return [group.map(({ id }) => id).join(","), shared.join(" ") || "none"].join("\t");
+    }),
+    `distinct instructions\tnearest earlier\tword trigram Jaccard >= ${floor.toFixed(2)}`,
+    ...near
+      .toSorted((a, b) => b.score - a.score)
+      .slice(0, 40)
+      .map(({ line }) => line),
+  ];
+}
+
+export function nearnessRows(events: readonly LogEvent[]): string[] {
+  const admitted = admissionsOf(events);
+  const releases = new Map(
+    eventsOf(events, "task.state").flatMap(({ index, event }) =>
+      releasedVersions(event.data).map((version) => [version, index] as const),
+    ),
+  );
+  const practice = new Map<string, number>();
+  for (const { under, finished } of ended(practiceRan(events))) {
+    if ((releases.get(under.task) ?? Infinity) < finished)
+      practice.set(under.task, Math.min(practice.get(under.task) ?? Infinity, finished));
+  }
+  const proposed = new Map(
+    eventsOf(events, "task.proposed").map(({ index, event }) => [event.data.version, index]),
+  );
+  const draws = eventsOf(events, "comparison.started").map(({ index, event }) => ({
+    index,
+    session: asString(event.data.session) ?? String(index),
+    versions: new Set(strings(event.data.tasks)),
+  }));
+  const tasks = proposedTasks(events).flatMap(({ input, taskId, family, version }) => {
+    if (input === undefined || !isString(family) || family === "" || admitted.get(version) === false)
+      return [];
+    const brief = workspaceInstruction(input.publicInput, []).trim().replaceAll(/\s+/gu, " ");
+    if (brief === "") return [];
+    const words = new Set(brief.toLowerCase().match(/[\p{L}_]{4,}/gu));
+    return [
+      {
+        id: taskId ?? version,
+        version,
+        family,
+        brief,
+        words,
+        draws: draws.filter(({ versions }) => versions.has(version)),
+      },
+    ];
+  });
+  const counts = countBy(
+    tasks.flatMap(({ words }) => [...words]),
+    (word) => word,
+  );
+  const weight = (word: string) => Math.log((1 + tasks.length) / (counts[word] ?? 1)) ** 2;
+  const norms = new Map(
+    tasks.map((task) => [task, Math.sqrt([...task.words].reduce((n, w) => n + weight(w), 0))]),
+  );
+  const rows: { score: number; line: string }[] = [];
+  for (const from of tasks) {
+    const finished = practice.get(from.version);
+    if (finished === undefined) continue;
+    for (const to of tasks) {
+      if (from.family === to.family) continue;
+      const draw = to.draws.find(({ index }) => index > finished);
+      if (!draw) continue;
+      let shared = 0;
+      for (const word of from.words) if (to.words.has(word)) shared += weight(word);
+      if (shared === 0) continue;
+      const score = shared / ((norms.get(from) ?? 0) * (norms.get(to) ?? 0));
+      const later = (proposed.get(to.version) ?? 0) > (releases.get(from.version) ?? Infinity);
+      rows.push({
+        score,
+        line: [
+          from.id,
+          to.id,
+          draw.session,
+          later ? "after release" : "already proposed",
+          score.toFixed(3),
+        ].join("\t"),
+      });
+    }
+  }
+  return [
+    `nearness: ${String(tasks.length)} named briefs. Review shared decisions across families. Wording alone cannot establish leakage.`,
+    "practice\theld-out\tfirst draw after practice\ttarget proposed\tIDF cosine",
+    ...rows
+      .toSorted((a, b) => b.score - a.score)
+      .slice(0, 10)
+      .map(({ line }) => line),
+    ...duplicateRows(tasks),
   ];
 }
 

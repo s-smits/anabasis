@@ -576,6 +576,9 @@ function addUsage(into: Usage, usage: Usage): void {
   for (const field of ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] as const) {
     into[field] += usage[field];
   }
+  for (const field of ["input", "output", "cacheRead", "cacheWrite", "total"] as const) {
+    into.cost[field] += usage.cost[field];
+  }
   if (usage.cacheWrite1h !== undefined) into.cacheWrite1h = (into.cacheWrite1h ?? 0) + usage.cacheWrite1h;
   if (usage.reasoning !== undefined) into.reasoning = (into.reasoning ?? 0) + usage.reasoning;
 }

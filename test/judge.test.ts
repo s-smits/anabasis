@@ -663,7 +663,7 @@ describe("the pairwise judge", () => {
       ],
     });
     const probeOutputs: string[] = [];
-    const marker = "[Turn 3 of 7, 0:11 of 2:00 used]";
+    const marker = "[Turn 3 of 7, 11 s of 2 min used]";
     const reply = (context: TranscriptContext) => {
       const shown = JSON.stringify(context);
       const bashResult = context.messages.find((m) => m.role === "toolResult" && m.toolName === "bash");

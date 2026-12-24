@@ -836,7 +836,7 @@ if Path("a b.txt").read_text() == "damaged":
       const looked = calls[1]?.text;
       if (!isString(looked)) throw new Error("Missing the task's text");
       for (const fact of ["t-1", "fixture", "base"]) expect(looked).toContain(fact);
-      expect(looked.match(/\b\d+:\d\d\b/gu)).toEqual([expect.stringMatching(/^0:\d\d$/u), "10:00"]);
+      expect(looked).toMatch(/used: \d+ s of 10 min/u);
       const [done] = finished();
       expect(done?.data.turns).toBe(5);
       expect(done?.data.prompts).toBe(1);
@@ -892,7 +892,7 @@ if Path("a b.txt").read_text() == "damaged":
       ]);
       expect(calls[0]?.text).toContain('"base": 7');
       expect(calls[1]?.text).toContain('"additionalProperties": false');
-      expect(calls[4]?.text).toMatch(/\/home\n+\[Solve time used: 0:\d\d of 10:00\]$/u);
+      expect(calls[4]?.text).toMatch(/\/home\n+\[Solve time used: \d+ s of 10 min\]$/u);
       expect(sent[0]).toContain('"name":"submit"');
       expect(sent[0]).toContain("answer.json");
       expect(sent[0]).toContain("1 file");
@@ -965,7 +965,7 @@ if Path("a b.txt").read_text() == "damaged":
         ["3", "3"],
       ]);
       for (const text of said) {
-        expect(text.match(/\b\d+:\d\d\b/gu)).toEqual([expect.stringMatching(/^0:\d\d$/u), "10:00"]);
+        expect(text).toMatch(/used: \d+ s of 10 min/u);
       }
       const last = setup([written, scale, fauxAssistantMessage(fauxToolCall("submit", {}), toolUse)], {
         limits,
@@ -1028,7 +1028,7 @@ if Path("a b.txt").read_text() == "damaged":
       expect(cut).toMatchObject({ tool: "bash", isError: true });
       expect(cut?.text).toContain("began");
       expect(cut?.text).toMatch(/\b2[78] seconds\b/u);
-      expect(cut?.text).toMatch(/0:(?:2\d|3[01]) of 0:32/u);
+      expect(cut?.text).toMatch(/used: (?:2\d|3[01]) s of 32 s\]/u);
     },
     120_000,
   );

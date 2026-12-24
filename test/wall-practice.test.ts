@@ -284,7 +284,7 @@ describe("the Practice Auditor", () => {
     const [forExaminer = [], forBuilder = []] = views;
     for (const [opening = "", ...calls] of views) {
       expect(opening).toContain("Build a harness.");
-      expect(opening).toContain("up to 1:15");
+      expect(opening).toContain("up to 1 min 15 s");
       expect(opening).toContain("2 tasks released, 2 not.");
       expect(opening.match(/compared, result withheld/gu)?.length).toBe(opening === forExaminer[0] ? 2 : 4);
       expect(opening).toContain("reference h1 · pass.");

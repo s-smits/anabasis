@@ -45,7 +45,7 @@ export function systemPrompt(objective?: Objective, workspace?: boolean): string
   return [
     `You are the Examiner. Write held-out tasks under the public rules${workspace === true ? "" : ", answer format,"} and checks. ${TASK}`,
     `## Home & Scoring
-- Solvers run in a shell within the solve budget. You never see Builder harnesses; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, turns, item means and \`referenceTrace\`), \`tasks/<id>.json\` and \`reviews.json\`.
+- Solvers run in a shell within the solve budget. You never see Builder harnesses; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, turns, item means and \`referenceTrace\`), \`tasks/<id>.json\`, \`reviews.json\` and \`plain-answers/<task>/\`: what the solver delivered without a harness, on the opening examples or in its last comparison, there with \`scores.json\`.
 - Both arms solve afresh. Validity comes first. ${ranking(objective)} Check defects set tasks aside.`,
     `## Task Quality
 - Stage varied multi-source inputs in \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`. State goals and constraints without step-by-step recipes.
@@ -69,8 +69,9 @@ const grouped = (groups: HistoryView["groups"]) =>
     .join("\n\n");
 
 export const FULL_CREDIT =
-  "When the reference comes close to the best answer the files support, treat the task as below the difficulty scale, however it reads, and ask what the score cannot see. If the files settle every figure, score what follows from the work instead of planting more traps in the files.";
-const comparisonFeedback = (report: string): string => `${report}\n${FULL_CREDIT}`;
+  "Full or nearly full credit puts a task below the difficulty scale, however it reads: leave the solver a choice the files now make, instead of hiding more errors. Lost credit is room only when the key, recomputed from the public files, holds and another sound method keeps its credit.";
+const comparisonFeedback = (report: string): string =>
+  `${report}\n${FULL_CREDIT}\nOpen \`plain-answers/\` before you write. Build on work that fairly lost credit: ask for the same judgement in a new situation, with a further decision resting on it. Where work was solved in full, ask for a harder decision or another kind of work.`;
 
 export function firstMessage(
   contract: Contract,

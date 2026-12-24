@@ -2,8 +2,9 @@ import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import type { TSchema } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
-import { DELIVERABLES } from "../kernel/answer-files.ts";
-import type { Engine, Task } from "../kernel/verify.ts";
+import { writeSlot } from "../audit/probe.ts";
+import { DELIVERABLES, readAnswerFiles } from "../kernel/answer-files.ts";
+import { type Engine, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
 import { eventsOf, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import {
   containsPath,
@@ -31,7 +32,7 @@ import {
   networkSentence,
 } from "../tools/command.ts";
 import { codingTools } from "../tools/answer.ts";
-import type { reviewsOf, taskHistory } from "./record.ts";
+import type { plainWork, reviewsOf, taskHistory } from "./record.ts";
 import { installedPrograms } from "../harness/programs.ts";
 
 const FROM_FILE =
@@ -203,6 +204,31 @@ function homeFile(home: string | undefined, path: string, encoding: "raw" | "jso
     throw new Error(`from_file names ${path}, which is not valid JSON: ${errorMessage(error)}`, {
       cause: error,
     });
+  }
+}
+
+export const PLAIN_ANSWERS = "plain-answers";
+
+export function showPlainWork(
+  home: string,
+  log: string,
+  { tasks }: NonNullable<ReturnType<typeof plainWork>>,
+): void {
+  const into = join(home, PLAIN_ANSWERS);
+  rmSync(into, { recursive: true, force: true });
+  for (const { taskId, tries } of tasks) {
+    for (const [nth, { files = [] }] of tries.entries())
+      writeSlot(
+        join(into, taskId, String(nth + 1)),
+        { answer: null, files: readAnswerFiles(log, files) },
+        true,
+      );
+    const scores = tries.map(({ kind, checker }) => ({
+      valid: kind === "pass",
+      score: objectiveOf(checker),
+      items: scoresOf(checker),
+    }));
+    replaceFile(join(into, taskId, "scores.json"), `${capturedJsonStringify(scores, null, 2)}\n`);
   }
 }
 

@@ -14,6 +14,7 @@ import {
   isPythonEvaluator,
 } from "#src/examiner/draft.ts";
 import { measured, referenceTrial } from "#src/examiner/record.ts";
+import { PLAIN_ANSWERS } from "#src/examiner/shell.ts";
 import {
   checkerDigest,
   type Control,
@@ -392,9 +393,8 @@ function requireApproval(base: OpenExam, seen: OpenExam, session: string, prior:
 
 type PublicExam = Pick<OpenExam, "contract" | "tasks">;
 
-const SHOWN = "plain-answers";
 function clearShown(home: string | undefined): void {
-  if (home !== undefined) rmSync(join(home, SHOWN), { recursive: true, force: true });
+  if (home !== undefined) rmSync(join(home, PLAIN_ANSWERS), { recursive: true, force: true });
 }
 
 interface PlainAnswer {
@@ -435,7 +435,7 @@ export function plainAnswers(log: string) {
       const latest = new Map(kept.map(({ task, plain }) => [task.taskId, plain] as const).toReversed());
       if (home !== undefined)
         for (const [taskId, answered] of latest)
-          writeSlot(join(home, SHOWN, taskId), answered, isWorkspaceContract(contract));
+          writeSlot(join(home, PLAIN_ANSWERS, taskId), answered, isWorkspaceContract(contract));
       return lines.size === 0 ? [] : tasks.map(({ taskId }) => lines.get(taskId) ?? `${taskId}: not tried`);
     },
     async remark(

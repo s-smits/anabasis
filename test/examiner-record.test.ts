@@ -1,12 +1,13 @@
 import { ranUnder, settingId, solvesIn } from "../src/kernel/solves.ts";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { wakeMessage } from "../src/examiner/prompt.ts";
+import { FULL_CREDIT, wakeMessage } from "../src/examiner/prompt.ts";
 import { referenceTrial, reviewsOf, taskHistory } from "../src/examiner/record.ts";
 import { examine } from "../src/examiner/session.ts";
 import { writing } from "../src/examiner/write.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import type { Ending } from "../src/kernel/solve.ts";
-import { mkdtempSync, readFileSync, rmSync } from "../src/meta/filesystem.ts";
+import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "../src/meta/filesystem.ts";
 import { isNumber, isString, type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
@@ -733,7 +734,11 @@ describe("a task the reference passed every attempt on", () => {
     log.add("solve.call", { solve: "t-1", tool: "bash", args: { command: "python3 solve.py" } });
     log.add("solve.call", { solve: "t-2", tool: "bash", args: { command: "cat  notes.txt" } });
     log.solved("g-1", "t1", "h-built", [true], [1]);
-    log.add("solve.call", { solve: "t-3", tool: "bash", args: { command: "SECRET_BUILDER_CMD" } });
+    log.add("solve.call", {
+      solve: "t-3",
+      tool: "SECRET_BUILDER_TOOL",
+      args: { command: "SECRET_BUILDER_CMD" },
+    });
     log.solved("g-1", "t2", "h1", [false, false], [4, 6]);
     const long = `run ${"x".repeat(130)}`;
     for (const command of [long, "two", "three", "four", "five"]) {
@@ -749,8 +754,8 @@ describe("a task the reference passed every attempt on", () => {
     const told = taskHistory(log.events, [fixture("t1"), fixture("t2")]);
     const [first, second] = told.metrics.tasks;
     expect([first?.referenceTrace, second?.referenceTrace]).toEqual([
-      { valid: true, turns: 3, tools: { bash: 1 } },
-      { valid: false, turns: 6, tools: { bash: 6 } },
+      { valid: true, turns: 3 },
+      { valid: false, turns: 6 },
     ]);
     expect([told.metrics.turnBudget, second]).toStrictEqual([
       null,
@@ -773,13 +778,9 @@ describe("a task the reference passed every attempt on", () => {
     log.solved("g-2", "t1", "h-cand2", [true], [1]);
     log.add("solve.call", { solve: "t-7", tool: "bash", args: { command: "UNPROMOTED_CAND2_CMD" } });
     const afterPromo = taskHistory(log.events, [fixture("t1"), fixture("t2")]);
-    expect(afterPromo.metrics.tasks[0]?.referenceTrace).toEqual({
-      valid: true,
-      turns: 1,
-      tools: { bash: 1 },
-    });
+    expect(afterPromo.metrics.tasks[0]?.referenceTrace).toEqual({ valid: true, turns: 1 });
     expect(afterPromo.metrics.tasks[1]?.referenceTrace).toBeNull();
-    expect(JSON.stringify(afterPromo.metrics.tasks)).not.toContain("SECRET_BUILDER_CMD");
+    expect(JSON.stringify(afterPromo.metrics)).not.toMatch(/SECRET_BUILDER_(CMD|TOOL)/u);
     expect(JSON.stringify(afterPromo.metrics.tasks)).not.toContain("UNPROMOTED_CAND2_CMD");
     log.add("verdict", {
       solve: "t-3",
@@ -799,6 +800,67 @@ describe("a task the reference passed every attempt on", () => {
     expect(taskHistory(log.events, [fixture("t1")]).metrics.tasks[0]?.referenceTrace).toMatchObject({
       deliveredFiles: 1,
     });
+  });
+
+  it("lays out what the starter delivered in its last comparison, each try with its own score, and no other harness's work", () => {
+    const s = seat("write", [finish]);
+    const { answerFormat: _, ...contract } = s.request.contract;
+    const asked = { ...s.request, contract };
+    const home = mkdtempSync(join(tmpdir(), "ana-exam-plain-home-"));
+    const log = logged();
+    let told = 0;
+    const record = () => {
+      for (const { kind, data } of log.events.slice(told)) append(s.log, kind, data);
+      told = log.events.length;
+    };
+    const solved = (session: string, task: string, harness: string, scores: readonly number[]) => {
+      log.solved(session, task, harness, scores);
+      const ids = log.events.slice(-3 * scores.length).filter(({ kind }) => kind === "solve.started");
+      for (const [nth, { data }] of ids.entries())
+        log.add("verdict", {
+          solve: data.solve ?? "",
+          task,
+          kind: "pass",
+          answer: null,
+          objective: scores[nth] ?? 0,
+          files: keepAnswerFiles(
+            s.log,
+            textFiles([{ path: "out/memo.md", text: `${session} ${harness} ${String(nth)}` }]),
+          ).map((file) => ({ ...file })),
+        });
+    };
+    const laid = () =>
+      readdirSync(join(home, "plain-answers"), { recursive: true, encoding: "utf8" })
+        .filter((path) => /\.(?:md|json)$/u.test(path))
+        .toSorted((a, b) => a.localeCompare(b));
+    const laidText = (path: string) => readFileSync(join(home, "plain-answers", path), "utf8");
+    const memo = (path: string) => laidText(path.replace("<files>", "out/memo.md"));
+    try {
+      log.hold(["a", "b"]);
+      log.add("comparison.started", { session: "g-1", starter: "h1", old: "h1", fresh: "h-built" });
+      solved("g-1", "a", "h1", [0.4, 0.9]);
+      solved("g-1", "a", "h-built", [1, 1]);
+      log.reported("g-1", ["h1", "h-built"], ["a"]);
+      record();
+      const mode = writing(asked, undefined, { home });
+      expect(laid()).toHaveLength(3);
+      expect([memo("a/1/<files>"), memo("a/2/<files>")]).toEqual(["g-1 h1 0", "g-1 h1 1"]);
+      expect(laidText("a/scores.json")).toMatch(/"score": 0\.4[^]*"score": 0\.9/u);
+
+      solved("g-2", "b", "h1", [0.7, 0.7]);
+      solved("g-2", "b", "h-next", [1, 1]);
+      log.reported("g-2", ["h1", "h-next"], ["b"]);
+      log.add("harness.promoted", { harness: "h-next", from: "h1", rests: [{ comparison: "g-2" }] });
+      solved("g-3", "a", "h-next", [1, 1]);
+      solved("g-3", "a", "h-last", [1, 1]);
+      log.reported("g-3", ["h-next", "h-last"], ["a"]);
+      log.add("comparison.reported", { session: "g-4", old: "h1", fresh: "h-last", scored: null });
+      record();
+      mode.ask(asked);
+      expect([memo("b/1/<files>"), laid().some((path) => path.startsWith("a"))]).toEqual(["g-2 h1 0", false]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it("keeps the task writer's history fixed under candidate successes, code gaps and winner changes", () => {
@@ -1036,7 +1098,7 @@ describe("a task the reference passed every attempt on", () => {
     expect(highView.latestComparison).toContain("Ref validity: 4/4 (100%; 2/2 all-pass).");
     const next = wakeMessage(highView, { wallSeconds: 600, turns: 10, puts: 5 });
     expect(next).toContain("Named families seen once in this draw: 2/2");
-    expect(next).toContain("ask what the score cannot see");
+    expect(next).toContain(FULL_CREDIT);
     expect(next).not.toContain(">80%");
   });
 });

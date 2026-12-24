@@ -73,7 +73,7 @@ interface PairScope {
 
 const DETECTION_CHANCE = 0.8;
 export const UNMEASURED = "unmeasured" as const;
-export const DEFAULT_LEVEL = 0.05;
+export const DEFAULT_LEVEL = 0.15;
 export const SCREEN_TASKS = 10;
 export const SCREEN_MIN_TASKS = 12;
 export const TIE_TOLERANCE = 0.01;

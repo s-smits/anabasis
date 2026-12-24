@@ -12,7 +12,6 @@ import {
 import {
   activePromotionAt,
   type Cap,
-  freshIncumbent,
   headroomStatus,
   INTERRUPTED,
   lastReports,
@@ -191,11 +190,12 @@ function sizeOf(supply: Supply, wanted: Pick<CompareRequest, "target" | "level" 
     wanted.judged === true || wanted.judged === "tie-break"
       ? wanted.solves + (wanted.solves % 2 === 0 ? wanted.solves / 2 : 0)
       : 0;
+  const priced = Math.max(scored, floor);
   return {
     scored,
     floor,
-    test: 2 * scored * wanted.solves,
-    judging: pairs * (supply.pairCost ?? JUDGE_PAIR_PRIOR_DOLLARS) * scored,
+    test: 2 * priced * wanted.solves,
+    judging: pairs * (supply.pairCost ?? JUDGE_PAIR_PRIOR_DOLLARS) * priced,
   };
 }
 
@@ -325,7 +325,7 @@ export function admitSession(
         stopped(supply),
       ]),
       notes: [
-        `${String(supply.released)} released for practice · no comparison follows this session: tools/campaign/checkpoint.ts compares what the campaign's sessions leave`,
+        `${String(supply.released)} released for practice · no comparison follows this session`,
         ...holding([[supply.released === 0, UNRELEASED]]),
         ...(cap !== null && afforded !== null && practiceSolves !== undefined && afforded < practiceSolves
           ? [
@@ -353,16 +353,6 @@ export function comparisonsOf(events: readonly LogEvent[]): Compared[] {
         : { report: last.data, reported: last.index }),
     };
   });
-}
-
-export function referenceRoom(reports: readonly Compared[], reference: string | null) {
-  const last = reports.findLast(
-    (each): each is ReportedComparison =>
-      each.report !== null && (each.old === reference || each.fresh === reference),
-  );
-  if (last === undefined) return null;
-  const side = last.old === reference ? "old" : "fresh";
-  return { last, side, status: headroomStatus(last.report, side) } as const;
 }
 
 export const heldOut = (data: JsonObject): boolean => asArray(data.held).length > 0;
@@ -409,12 +399,11 @@ export const compareRequestOf = (plan: Plan, target = plan.wanted.target) => ({
 });
 
 export function campaignState(events: readonly LogEvent[], plan: Plan) {
-  const [supply, all, reference, latest, fresh] = [
+  const [supply, all, reference, latest] = [
     supplyOf(events),
     comparisonsOf(events),
     referenceOf(events),
     latestBuilt(events),
-    freshIncumbent(events),
   ];
   const reports = all.filter((each): each is ReportedComparison => each.report !== null);
   const starter = starterIn(events);
@@ -429,8 +418,6 @@ export function campaignState(events: readonly LogEvent[], plan: Plan) {
     events,
     plan,
     supply,
-    fresh,
-    refAt,
     signals: pendingSignals(events),
     refused: new Set<string>(refusals(supply, { ...compareRequestOf(plan), judged }).map(({ code }) => code)),
     all,
@@ -438,7 +425,6 @@ export function campaignState(events: readonly LogEvent[], plan: Plan) {
     sinceReference: reports.filter(({ at }) => at > refAt),
     reference,
     starter,
-    latest,
     waiting,
     read,
   };

@@ -1,20 +1,11 @@
 import { unadmitted } from "../kernel/acceptance.ts";
-import { comparisonFloor, minUnanimousTasks, poweredFloor } from "../kernel/compare.ts";
-import { eventsOf, type LogEvent, REFERENCE_KINDS } from "../kernel/log.ts";
-import {
-  freshIncumbent,
-  freshPractice,
-  headroomStatus,
-  INTERRUPTED,
-  pendingDecision,
-  poolOf,
-  releaseOrder,
-} from "../kernel/reports.ts";
+import { poweredFloor } from "../kernel/compare.ts";
+import { eventsOf, type LogEvent } from "../kernel/log.ts";
+import { freshPractice, headroomStatus, INTERRUPTED, pendingDecision, poolOf } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
 import { taskSets } from "../kernel/task.ts";
 import { asArray, isString, numberOf, textOf } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
-import { gatedSince } from "./climb.ts";
 import { draftRecord, openingOf } from "./opening.ts";
 import {
   campaignState,
@@ -22,29 +13,22 @@ import {
   type Ending,
   heldOut,
   type Plan,
-  referenceRoom,
   type ScheduledAction,
   sessionInterrupted,
   short,
 } from "./admission.ts";
 
 const PROMOTED = "harness.promoted";
-const SHORT_OF_TASKS = ["no-held", "held-short"] as const;
-const WANTS_TASKS = "need more evaluation tasks before comparing";
-const BUILDS_AND_ASKS = "Builder continues and requests new tasks";
 export const DEFECTS_AFTER_FREEZE = "draft audit found defects after freeze";
 export const INSTRUMENT_MISMATCH = "audited exam instrument differs from current staged instrument";
-const wantsTasks = ({ refused }: CampaignState): boolean => SHORT_OF_TASKS.some((code) => refused.has(code));
 
 type CampaignState = ReturnType<typeof campaignState>;
 type Move<Each = ScheduledAction> = Each extends unknown ? Omit<Each, "code"> : never;
-type Reading = CampaignState["reports"][number];
 
 const DRAFTS = 3;
 export const CRASHES_IN_A_ROW = DRAFTS;
 
 const end = (ending: Ending, why: string) => ({ move: "end" as const, ending, why });
-const compare = (why: string): Move => ({ move: "compare", fresh: "latest", reference: "promoted", why });
 
 const ROWS: readonly {
   readonly code: string;
@@ -68,17 +52,7 @@ const ROWS: readonly {
   { code: "tasks", move: tasks },
   { code: "step", move: pendingPromotion },
   { code: "no-room", move: noRoom },
-  { code: "unread", move: (state) => (wantsTasks(state) ? null : uncomparedTasks(state)) },
-  {
-    code: "build",
-    move: (state) =>
-      wantsTasks(state)
-        ? (outOfPatience(state, "tasks", WANTS_TASKS) ?? {
-            move: "build",
-            why: `${WANTS_TASKS}: ${BUILDS_AND_ASKS}`,
-          })
-        : { move: "build", why: buildsOn(state) },
-  },
+  { code: "build", move: (state) => ({ move: "build", why: buildsOn(state) }) },
 ];
 
 export function nextAction(events: readonly LogEvent[], plan: Plan): ScheduledAction {
@@ -95,68 +69,24 @@ export const unpromoted = (events: readonly LogEvent[], plan: Plan, harness: str
     ? null
     : `harness ${short(harness)} has not beaten the reference harness in a comparison yet`;
 
-function heldOutAfter(events: readonly LogEvent[], after: number): number {
-  const held = new Set(poolOf(events).frontier);
-  return gatedSince(events, after).filter((v) => held.has(v)).length;
+function idleSessions({ events }: CampaignState): number {
+  const since = pendingDecision(events)?.after ?? -1;
+  const usable = new Set<unknown>([...poolOf(events).frontier, ...taskSets(events).released]);
+  let idle = 0;
+  for (const { index, event } of eventsOf(events, "exam.finished")) {
+    if (index <= since) continue;
+    if (asArray(event.data.held).some((version) => usable.has(version))) idle = 0;
+    else if (heldOut(event.data) || !sessionInterrupted(event)) idle += 1;
+  }
+  return idle;
 }
 
-const enoughWrittenSince = (state: CampaignState, reading: Reading): boolean =>
-  !wantsTasks(state) &&
-  heldOutAfter(state.events, Math.max(reading.at, state.refAt)) >= minUnanimousTasks(state.plan.wanted.level);
-
-function stalledRounds({ events, reports, reference }: CampaignState) {
-  const sound = reports.filter(({ report }) => report.reading !== "check-defects");
-  const read = Math.max(...sound.map(({ at }) => at));
-  const compared = sound.map(({ id, old, report, reported }) => ({
-    at: reported,
-    id,
-    gain: report.reading !== "not-scored" && (old !== reference || headroomStatus(report) === "open"),
-  }));
-  const gatedAt = new Map(
-    eventsOf(events, "task.gate").map(({ index, event: { data } }) => [data.version, index] as const),
-  );
-  const eligible = new Set([...poolOf(events).frontier, ...taskSets(events).released]);
-  const reviews = new Set(
-    eventsOf(events, "campaign.move").flatMap(({ event: { data } }) =>
-      data.move === "examine" && data.code === "practice" ? [data.session] : [],
-    ),
-  );
-  const examined = eventsOf(events, "exam.finished").flatMap(({ index: at, event }) => {
-    if (reviews.has(event.data.session)) return [];
-    const held: readonly unknown[] = asArray(event.data.held);
-    const lastGate = Math.max(...held.map((v) => (isString(v) ? (gatedAt.get(v) ?? at) : at)));
-    const passed = heldOut(event.data) ? lastGate < read : sessionInterrupted(event);
-    return passed ? [] : [{ at, id: null, gain: held.some((v) => isString(v) && eligible.has(v)) }];
-  });
-  const frozen = pendingDecision(events);
-  const readings =
-    frozen === null
-      ? [...compared, ...examined].toSorted((one, other) => one.at - other.at)
-      : examined.filter(({ at }) => at > frozen.after);
-  return readings.slice(readings.findLastIndex(({ gain }) => gain) + 1);
+function examine(state: CampaignState, why: string): Move {
+  const idle = idleSessions(state);
+  return idle < state.plan.patience
+    ? { move: "examine", why }
+    : end("exam", `${plural(idle, "Examiner session")} in a row added no evaluation tasks: ${why}`);
 }
-
-const attemptsIn = (run: ReturnType<typeof stalledRounds>): number =>
-  run.length - Number(isString(run[0]?.id));
-export const supplyRun = (events: readonly LogEvent[], plan: Plan): number =>
-  attemptsIn(stalledRounds(campaignState(events, plan)));
-
-function outOfPatience(state: CampaignState, wants: "tasks" | "room", why: string): Move | null {
-  const run = stalledRounds(state);
-  if (attemptsIn(run) < state.plan.patience) return null;
-  const ids = run.flatMap(({ id }) => (id === null ? [] : [id]));
-  const idle = plural(run.length - ids.length, "Examiner session");
-  const summary =
-    ids.length === 0
-      ? `${idle} in a row added no evaluation tasks`
-      : `${plural(run.length, "round")} in a row left too little scoring headroom: ${ids.length === 1 ? "comparison" : "comparisons"} ${ids.join(", ")} left the reference too little headroom${ids.length === run.length ? "" : ` and ${idle} added no evaluation tasks`}`;
-  return wants === "tasks"
-    ? end("exam", `${summary} (${why}): Examiner could not produce valid tasks`)
-    : end("no-room", `${summary} (${why}): Examiner could not create tasks with scoring headroom`);
-}
-
-const examine = (state: CampaignState, wants: "tasks" | "room", why: string): Move =>
-  outOfPatience(state, wants, why) ?? { move: "examine", why };
 
 function stop({ events, plan, signals }: CampaignState): Move | null {
   const stopped = signals.find(({ kind }) => kind === "stop");
@@ -326,6 +256,9 @@ function requestedTasks(state: CampaignState): Move | null {
     : null;
 }
 
+const shortBy = ({ plan, supply, events }: CampaignState): number =>
+  pendingDecision(events) === null ? 0 : Math.max(0, plan.wanted.target - supply.held);
+
 function decision(state: CampaignState): Move | null {
   const pair = pendingDecision(state.events);
   if (pair === null) return null;
@@ -333,12 +266,8 @@ function decision(state: CampaignState): Move | null {
   if (asked !== null) return asked;
   const missing = shortBy(state);
   const powered = poweredFloor(state.plan.wanted.level, state.plan.wanted.target);
-  if (missing > 0 && !(state.supply.held >= powered && attemptsIn(stalledRounds(state)) > 0)) {
-    return examine(
-      state,
-      "tasks",
-      `write ${plural(missing, "new task")} for the frozen candidate and incumbent`,
-    );
+  if (missing > 0 && !(state.supply.held >= powered && idleSessions(state) > 0)) {
+    return examine(state, `write ${plural(missing, "new task")} for the frozen candidate and incumbent`);
   }
   return {
     move: "compare",
@@ -348,8 +277,8 @@ function decision(state: CampaignState): Move | null {
   };
 }
 
-function tasks(state: CampaignState): Move | ScheduledAction | null {
-  const { events, plan, supply, all, waiting } = state;
+function tasks(state: CampaignState): Move | null {
+  const { events, plan, supply, all } = state;
   if (plan.unprepared) {
     return {
       move: "prepare",
@@ -357,44 +286,14 @@ function tasks(state: CampaignState): Move | ScheduledAction | null {
     };
   }
   if (taskSets(events).held.length + supply.released === 0)
-    return examine(state, "tasks", "no evaluation tasks exist yet");
-  const spare = state.fresh && all.length === 0 && Number(plan.practice) > 0 && supply.held > 0;
-  if (
-    spare ||
-    (supply.released === 0 &&
-      practiceDue(events, plan.practice, plan.wanted.level, plan.wanted.target) !== null)
-  ) {
+    return examine(state, "no evaluation tasks exist yet");
+  if ((all.length === 0 || supply.released === 0) && freshPractice(events, plan.practice ?? 0).length > 0)
     return { move: "prepare", why: "initial practice tasks are still held: releasing them" };
-  }
-  const asked = requestedTasks(state);
-  if (asked !== null) return asked;
-  const missing = all.length > 0 || state.fresh ? 0 : shortBy(state);
-  if (missing === 0) return null;
-  const notYetCompared =
-    waiting === null
-      ? "no comparison has run yet"
-      : `harness ${short(waiting)} has not been compared under the current settings`;
-  return examine(
-    state,
-    "tasks",
-    `need ${plural(missing, "more evaluation task")} before the first comparison and initial practice release (${notYetCompared}): waking Examiner to write more`,
-  );
+  return requestedTasks(state);
 }
 
 export const tasksToAskFor = (events: readonly LogEvent[], plan: Plan): number =>
   shortBy(campaignState(events, plan));
-
-function shortBy({ plan, supply, all, events, fresh, refAt }: CampaignState): number {
-  if (fresh) {
-    return pendingDecision(events) === null ? 0 : Math.max(0, plan.wanted.target - supply.held);
-  }
-  const practice = Math.max(0, (plan.practice ?? 0) - releasedSince(events, refAt).length);
-  const floor =
-    all.length === 0
-      ? poweredFloor(plan.wanted.level, plan.wanted.target)
-      : Math.max(plan.wanted.target, comparisonFloor(plan.wanted.level));
-  return Math.max(0, practice + floor - supply.held);
-}
 
 function unfinished({ all }: CampaignState): Move | null {
   const open = all.find(({ report }) => report === null);
@@ -409,17 +308,14 @@ function unfinished({ all }: CampaignState): Move | null {
       };
 }
 
-function readStep({ sinceReference, reference, starter, fresh }: CampaignState, harness: string): boolean {
+function readStep({ sinceReference, reference, starter }: CampaignState, harness: string): boolean {
   return (
     harness !== reference &&
     harness !== starter &&
     reference !== null &&
     sinceReference.some(
       ({ fresh: cand, old, report }) =>
-        cand === harness &&
-        old === reference &&
-        report.reading === "step" &&
-        (!fresh || report.capped !== true),
+        cand === harness && old === reference && report.reading === "step" && report.capped !== true,
     )
   );
 }
@@ -435,126 +331,24 @@ function pendingPromotion(state: CampaignState): Move | null {
       };
 }
 
-function noRoom(state: CampaignState): Move | null {
-  const { reports, sinceReference, reference, fresh } = state;
-  if (fresh) {
-    const scored = sinceReference.filter(
-      ({ report }) => (report.reading === "step" || report.reading === "no-step") && report.screened !== true,
-    );
-    const closed = scored.slice(scored.findLastIndex(({ report }) => headroomStatus(report) === "open") + 1);
-    return closed.length >= state.plan.patience
-      ? end(
-          "no-room",
-          `${plural(closed.length, "comparison")} in a row left no scoring headroom (${closed.map(({ id, report }) => `${id} ${headroomStatus(report)}`).join(", ")}): Examiner could not create tasks with scoring headroom`,
-        )
-      : null;
-  }
-  const room = referenceRoom(reports, reference);
-  if (room === null || room.status === "open" || enoughWrittenSince(state, room.last)) return null;
-  const { last, side, status } = room;
-  const why =
-    status === "unsolvable"
-      ? `comparison ${last.id} recorded no valid reference answer: waking Examiner to write new tasks`
-      : side === "old"
-        ? `comparison ${last.id} left too little scoring headroom for the reference harness: waking Examiner to write new tasks`
-        : `harness ${short(reference ?? "")} is the current reference and comparison ${last.id} left too little scoring headroom for it: waking Examiner to write harder tasks`;
-  return examine(state, "room", why);
-}
-
-function uncomparedTasks(state: CampaignState): Move | null {
-  const { read, waiting, fresh } = state;
-  if (fresh || waiting === null || read === null || !enoughWrittenSince(state, read)) return null;
-  const later = "and Examiner added new tasks since";
-  if (read.report.reading === "not-scored") return compare(`comparison ${read.id} scored no tasks, ${later}`);
-  const whatItLeft = {
-    saturated: "left too little scoring headroom",
-    unsolvable: "recorded no valid reference answer",
-    open: null,
-  }[headroomStatus(read.report)];
-  return whatItLeft === null ? null : compare(`comparison ${read.id} ${whatItLeft}, ${later}`);
+function noRoom({ sinceReference, plan }: CampaignState): Move | null {
+  const scored = sinceReference.filter(
+    ({ report }) => (report.reading === "step" || report.reading === "no-step") && report.screened !== true,
+  );
+  const closed = scored.slice(scored.findLastIndex(({ report }) => headroomStatus(report) === "open") + 1);
+  return closed.length >= plan.patience
+    ? end(
+        "no-room",
+        `${plural(closed.length, "comparison")} in a row left no scoring headroom (${closed.map(({ id, report }) => `${id} ${headroomStatus(report)}`).join(", ")}): Examiner could not create tasks with scoring headroom`,
+      )
+    : null;
 }
 
 function buildsOn({ read, waiting }: CampaignState): string {
   if (read !== null) {
-    return `comparison ${read.id} read ${textOf(read.report.reading)}, so harness ${short(read.fresh)} did not replace the reference: ${BUILDS_AND_ASKS}`;
+    return `comparison ${read.id} read ${textOf(read.report.reading)}, so harness ${short(read.fresh)} did not replace the reference: Builder continues`;
   }
   return waiting === null
     ? "no candidate harness differs from the current reference"
     : `harness ${short(waiting)} has not been compared yet: Builder will trigger a comparison when ready`;
-}
-
-function releasedSince(
-  events: readonly LogEvent[],
-  from: number,
-  released = taskSets(events).released,
-): string[] {
-  const before = new Set(taskSets(events, from).released);
-  return released.filter((version) => !before.has(version));
-}
-
-export function practiceDue(
-  events: readonly LogEvent[],
-  practice: number | null,
-  level: number,
-  target?: number,
-  seed = "0",
-): {
-  readonly to: number;
-  readonly said: string;
-  readonly picked: readonly (readonly [string, string])[];
-} | null {
-  if (practice === null) return null;
-  if (freshIncumbent(events)) {
-    const picked = freshPractice(events, practice);
-    return picked.length === 0
-      ? null
-      : {
-          to: practice,
-          said: "no comparison can count these tasks any more",
-          picked: picked.map((version) => [version, ":"] as const),
-        };
-  }
-  const sets = taskSets(events);
-  const seen = new Set<unknown>();
-  let [since, promotedAt] = [-1, -1];
-  for (const {
-    index: at,
-    event: { kind, data },
-  } of eventsOf(events, [...REFERENCE_KINDS, "comparison.reported"])) {
-    if (kind === "comparison.reported") {
-      if (seen.has(data.session)) continue;
-      seen.add(data.session);
-      since = at;
-    } else [since, promotedAt] = [at, at];
-  }
-  const releases = releasedSince(events, since, sets.released);
-  const count = releases.length;
-  const heldBefore = taskSets(events, since).held;
-  const frontierBefore = poolOf(events, since).frontier;
-  const nonFrontier = releases.filter((v) => heldBefore.includes(v) && !frontierBefore.includes(v)).length;
-  const { frontier } = poolOf(events);
-  const reserve = target === undefined ? comparisonFloor(level) : poweredFloor(level, target);
-  const allowance =
-    sets.released.length === 0 && promotedAt === -1 && frontier.length < reserve
-      ? 1
-      : Math.max(0, frontier.length - reserve - nonFrontier);
-  const last = eventsOf(events, [PROMOTED, "task.state"], since).findLast(
-    ({ event: { kind, data } }) => kind === PROMOTED || data.state === "released",
-  )?.index;
-  const written = gatedSince(events, last).filter(
-    (v) => sets.states.get(v) === "held" || sets.states.get(v) === "released",
-  ).length;
-  const owed = Math.min(
-    Math.max(0, practice - count),
-    allowance,
-    Math.max(0, Math.max(1, Math.floor(written / 2)) - count),
-  );
-  const picked = releaseOrder(events, frontier, Math.min(owed, Math.floor(frontier.length / 2)), seed);
-  return picked.length === 0
-    ? null
-    : {
-        to: sets.released.length + owed,
-        said: `${String(count)} of ${plural(practice, "practice task")} released${since === -1 ? "" : " since the last comparison"}`,
-        picked,
-      };
 }

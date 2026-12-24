@@ -107,7 +107,7 @@ export function firstMessage(
     ...(tasks.latestComparison === null
       ? []
       : [`## Latest Comparison\n${comparisonFeedback(tasks.latestComparison)}`]),
-    ...(tasks.reviews === null ? [] : [`## Review Observations\n${tasks.reviews}`]),
+    `## Review Observations\n${tasks.reviews}`,
     tasks.groups.length === 0
       ? "## Current Exam\nNo tasks yet."
       : `## Current Exam (Reference Measurements — Context Only)\n${grouped(tasks.groups)}`,

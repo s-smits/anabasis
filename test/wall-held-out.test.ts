@@ -1,9 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { formatComparisonHistory, formatPracticeFailures } from "../src/builder/prompt.ts";
-import { practiceDue } from "../src/campaign/scheduler.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
-import { poolOf, practiceRecords, releaseOrder, spent } from "../src/kernel/reports.ts";
+import { freshPractice, poolOf, practiceRecords, spent } from "../src/kernel/reports.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
 import { wriCampaign } from "./helpers/wri-campaign.ts";
@@ -101,8 +100,7 @@ function builderView(events: readonly LogEvent[]): string {
       held: sets.held,
       released: sets.released,
       pool: poolOf(events),
-      owed: practiceDue(events, 1000, 0.1),
-      order: releaseOrder(events, sets.held, sets.held.length, "seed"),
+      owed: freshPractice(events, 1000),
       spent: ["b-1", "b-2"].map((session) => spent(events, session)),
     },
     null,

@@ -487,23 +487,20 @@ async function composeBuilder(input: {
     },
     ...(led !== null && opening !== null
       ? {
-          campaign: actionsMod.campaignTools(
-            {
-              log,
-              values: led,
-              opening,
-              seats: { seated: roundMod.solved },
-              held: roundMod.solved,
-              campaign,
-              setting,
-              paid: "scripted",
-              maxMoves: 1,
-              used: 0,
-              began: before,
-              failed: null,
-            },
-            "starts-nothing",
-          ),
+          campaign: actionsMod.campaignTools({
+            log,
+            values: led,
+            opening,
+            seats: { seated: roundMod.solved },
+            held: roundMod.solved,
+            campaign,
+            setting,
+            paid: "scripted",
+            maxMoves: 1,
+            used: 0,
+            began: before,
+            failed: null,
+          }),
         }
       : {}),
   };

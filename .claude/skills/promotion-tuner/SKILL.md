@@ -72,8 +72,6 @@ Re-propose only with evidence the sweep lacked:
 | Fixed net-win share (`>= 0.25N`, `>= 0.3N`) or win ratio `>= 0.65` (`2026-11-29` sweep) | `321`, `288`, `352` | `54/388`, `31/354`, `119/522` | false steps far above bar |
 | Validity only (`objective=0`, `2026-11-29` sweep) | `33` | `0/19` | objective carries most steps |
 
-`frontierOverlap` (`OVERLAP_LIMIT`) fired in `9/395` archived logs, each on a near-full redraw, so it stays.
-
 ## When to combine or hand off
 
 | Scenario | Combine with / hand off to |

@@ -6,7 +6,7 @@ import { auditPractice } from "../src/audit/draft-audit.ts";
 import { text, tool } from "../src/tools/answer.ts";
 import { Type } from "typebox";
 import { DEFAULT_LEVEL, SCREEN_TASKS, sizeLines } from "../src/kernel/compare.ts";
-import { latestBuilt, promoted, publicDraw } from "../src/kernel/reports.ts";
+import { latestBuilt, promoted } from "../src/kernel/reports.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { GUIDE_FILE, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { fixtureDraft, fixtureTasks, layOutDraft, layOutPack } from "./helpers/fixture-pack.ts";
@@ -50,8 +50,7 @@ import {
   runCheckpoint,
   SESSION_OPTIONS,
 } from "../tools/campaign/round.ts";
-import { scoredSet } from "../src/campaign/round.ts";
-import { contractHash, publicContractHash } from "../src/kernel/contract.ts";
+import { contractHash } from "../src/kernel/contract.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { condition as testCondition } from "./helpers/examiner-seat.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
@@ -229,18 +228,18 @@ describe("a campaign", () => {
     expect(ungated(campaign, read(campaign.log)).map((task) => task.taskId)).toEqual(
       TASKS.map((task) => task.taskId),
     );
-    const summary = ["6 held out, 2 released for practice", ...sizeLines(6, DEFAULT_LEVEL)].join("\n");
+    const summary = ["0 held out, 8 released for practice", ...sizeLines(0, DEFAULT_LEVEL)].join("\n");
     const [proposed, ...lines] = (await prepare()).split("\n");
     expect(proposed).toBe("7 of the pack's tasks proposed: 7 held out, 0 refused");
     expect(lines[0]).toBe(
       `${TASKS[0]?.taskId ?? ""}: an accepted answer passes today's verifier, so a valid answer to it is on record`,
     );
     expect(
-      lines.slice(1, 3).every((line) => line.endsWith(": released for practice, and never scored")),
+      lines.slice(1, 9).every((line) => line.endsWith(": released for practice, and no longer scored")),
     ).toBe(true);
-    expect(lines.slice(3).join("\n")).toBe(summary);
+    expect(lines.slice(9).join("\n")).toBe(summary);
     const sets = taskSets(read(campaign.log));
-    expect([sets.held.length, sets.released.length]).toEqual([6, 2]);
+    expect([sets.held.length, sets.released.length]).toEqual([0, 8]);
     expect([...sets.held, ...sets.released].toSorted()).toEqual([...versions, extra].toSorted());
     const packages = campaign.packages();
     expect(packages.get(extra)).toMatchObject({ taskId: "x-1-001", hidden: { seed: 1 }, ruleIds: ["R1"] });
@@ -253,9 +252,7 @@ describe("a campaign", () => {
     const events = read(campaign.log).length;
     expect(await prepare()).toBe(summary);
     expect(read(campaign.log)).toHaveLength(events);
-    expect(await prepare("--target", "3")).toBe(
-      ["6 held out, 2 released for practice", ...sizeLines(3, DEFAULT_LEVEL)].join("\n"),
-    );
+    expect(await prepare("--target", "3")).toBe(summary);
   });
 
   it("lets each critic go on in its own Claude conversation, review after review", async () => {
@@ -422,12 +419,12 @@ describe("a campaign", () => {
 
   it("takes a person's label of a held-out task as infeasible, and refuses it", async () => {
     const campaign = await openCampaign(ARGS);
-    await prepare();
+    await prepare("--practice", "0");
     const packages = campaign.packages();
     const [gone = ""] = taskSets(read(campaign.log)).held;
     const idOf = (version: string) => packages.get(version)?.taskId ?? "";
     const told = await prepare("--infeasible", idOf(gone), "--note", "no member carries it");
-    expect(told).toStartWith(`${idOf(gone)}: refused as infeasible\n4 held out, 2 released`);
+    expect(told).toStartWith(`${idOf(gone)}: refused as infeasible\n6 held out, 0 released`);
     const sets = taskSets(read(campaign.log));
     expect(sets.states.get(gone)).toBe("refused");
     expect(
@@ -442,8 +439,10 @@ describe("a campaign", () => {
       },
     ]);
     expect(await prepare("--practice", "4", "--infeasible", idOf(gone))).toContain("is no held-out task");
-    expect(taskSets(read(campaign.log)).released).toHaveLength(2);
-    expect(await prepare("--infeasible", idOf(sets.released[0] ?? ""))).toContain("is no held-out task");
+    expect(taskSets(read(campaign.log)).released).toEqual([]);
+    await prepare();
+    const [released = ""] = taskSets(read(campaign.log)).released;
+    expect(await prepare("--infeasible", idOf(released))).toContain("is no held-out task");
     expect(await prepare("--infeasible", "t-99")).toContain("t-99 is no held-out task of this campaign");
   });
 
@@ -594,16 +593,16 @@ describe("a campaign", () => {
   it("refuses a paid comparison started by hand where a launch of it would be refused", async () => {
     const campaign = await openCampaign(ARGS);
     const flags = [...PACK, "--cap", "100", "--reviewer", SERVED, "--parent", "starter"];
-    const unread = "the campaign's checker has never been read: run tools/eval/accept.ts";
+    const unpaired = "The decision needs the frozen pair";
     await expect(
       checkpointCommand(["--id", "z-5", "--new", "starter", ...flags.slice(0, -2)]),
-    ).rejects.toThrow(unread);
+    ).rejects.toThrow(unpaired);
     await expect(
       checkpointCommand(
         ["--id", "z-5", "--new", "starter", ...flags.slice(0, -2)],
         rehearsal(() => undefined),
       ),
-    ).rejects.toThrow("there is nothing to compare");
+    ).rejects.toThrow(unpaired);
     expect(read(campaign.log).some(({ data }) => data.session === "z-5")).toBe(false);
   });
 
@@ -683,7 +682,7 @@ describe("a campaign", () => {
     } finally {
       release(lock);
     }
-    await expect(checkpointCommand(named, seats)).rejects.toThrow("there is nothing to compare");
+    await expect(checkpointCommand(named, seats)).rejects.toThrow("the frozen pair");
     expect(against).toEqual([join(campaign.states, digest), least.dir]);
     await promote("--harness", "starter", "--yes");
     expect(await resolveCheckpoint(campaign, "--reference", "promoted")).toEqual(least);
@@ -796,170 +795,6 @@ describe("the judged comparison's reserve", () => {
           true,
         ]);
       }
-    }
-  });
-
-  it("reads the starter over the whole target and draws the candidate screen across the full selected set", async () => {
-    const pool = fixtureTasks(20 + SCREEN_TASKS).map((task, i) => ({
-      ...task,
-      family: `fam-${String(i % 5)}`,
-    }));
-    layOutPack(folderOf(STARTER_DRAW), pool, 0);
-    const campaign = await openCampaign({ name: STARTER_DRAW });
-    const baseStarter = await starter(campaign);
-    const makeHarness = async (note: string) => {
-      const dir = mkdtempSync(join(root, "harness-"));
-      cpSync(baseStarter.dir, dir, { recursive: true });
-      writeFileSync(join(dir, "agent", GUIDE_FILE), `${note}\n`);
-      const kept = await openHarness(dir);
-      cpSync(dir, join(campaign.states, kept.digest), { recursive: true });
-      return kept;
-    };
-    const h1 = await makeHarness("candidate one");
-    const h2 = await makeHarness("candidate two");
-    append(campaign.log, "campaign.opened", { patience: 2 });
-    append(campaign.log, "checker.read", {
-      contract: contractHash(campaign.contract),
-      checks: "k",
-      faults: [],
-    });
-    append(campaign.log, "contract.frozen", { contract: contractHash(campaign.contract), checks: "k" });
-    append(campaign.log, "solve.started", {
-      solve: "prior-bill",
-      task: "prior",
-      harness: baseStarter.digest,
-      condition: "c-prior",
-    });
-    append(campaign.log, "solve.finished", { solve: "prior-bill", ending: { outcome: "pass" }, billed: 1 });
-    append(campaign.log, "harness.promoted", { harness: h1.digest, from: baseStarter.digest });
-    const admit = (task: (typeof pool)[number]) => {
-      const version = taskVersion(campaign.pack(task));
-      append(campaign.log, "task.proposed", { version, family: task.family, taskId: task.taskId });
-      append(campaign.log, "task.gate", { version, outcome: "passed", gate: 1 });
-      return version;
-    };
-    for (const task of pool.slice(0, 20)) admit(task);
-    const expectedStarter = scoredSet(read(campaign.log), 20, publicContractHash(campaign.contract)).tasks;
-    let solveSeq = 0;
-    const sampleCond = testCondition(expectedStarter[0] ?? "", baseStarter.digest);
-    const condSetting = settingId(sampleCond);
-    const seated: NonNullable<Parameters<typeof runCheckpoint>[0]["seated"]> = () => ({
-      paid: true,
-      builder: null,
-      setting: condSetting,
-      solve: (pkg, harness, _signal, comparison) => {
-        solveSeq += 1;
-        const solve = `sv-${String(solveSeq)}`;
-        const version = taskVersion(pkg);
-        const condObj = testCondition(version, harness.digest);
-        const cond = hashJsonValue(condObj);
-        append(campaign.log, "condition.recorded", { id: cond, condition: requireJsonValue(condObj) });
-        append(campaign.log, "solve.started", {
-          solve,
-          task: version,
-          harness: harness.digest,
-          condition: cond,
-          comparison: comparison ?? null,
-        });
-        const ending = { outcome: "pass" as const };
-        append(campaign.log, "solve.finished", { solve, ending, billed: 0.1, turns: 1 });
-        append(campaign.log, "verdict", {
-          solve,
-          task: version,
-          harness: harness.digest,
-          valid: true,
-          checker: { checks: {} },
-        });
-        return Promise.resolve({ solve, ending });
-      },
-    });
-    const setting = settingAsked({ target: "20", solves: "2" }, null);
-    const logSpy = spyOn(console, "log").mockImplementation(() => undefined);
-    try {
-      await expect(
-        runCheckpoint({
-          campaign,
-          setting,
-          cap: { dollars: 59, reserve: 1 },
-          id: "g-short",
-          reference: h1.digest,
-          fresh: baseStarter.digest,
-          level: 0.02,
-          defects: 3,
-          reviewer: { model: SERVED, effort: "medium" },
-          seated,
-        }),
-      ).rejects.toThrow("budget cap");
-      const starterReport = await runCheckpoint({
-        campaign,
-        setting,
-        cap: { dollars: 85, reserve: 1 },
-        id: "g-starter",
-        reference: h1.digest,
-        fresh: baseStarter.digest,
-        level: 0.02,
-        defects: 3,
-        reviewer: { model: SERVED, effort: "medium" },
-        seated,
-      });
-      expect(starterReport.versions).toHaveLength(20);
-      const starterStart = read(campaign.log).find(
-        ({ kind, data }) => kind === "comparison.started" && data.session === "g-starter",
-      )?.data;
-      expect(starterStart?.tasks).toEqual(expectedStarter);
-      expect(starterStart?.screen).toBeUndefined();
-
-      const added = pool.slice(20).map(admit);
-      const trace = read(campaign.log);
-      const selected = scoredSet(trace, 20, publicContractHash(campaign.contract)).tasks;
-      expect(new Set(selected.slice(0, SCREEN_TASKS))).toEqual(new Set(added));
-      const candReport = await runCheckpoint({
-        campaign,
-        setting,
-        cap: { dollars: 85, reserve: 1 },
-        id: "g-cand",
-        reference: h1.digest,
-        fresh: h2.digest,
-        level: 0.02,
-        defects: 3,
-        reviewer: { model: SERVED, effort: "medium" },
-        seated,
-      });
-      expect(candReport.versions).toHaveLength(20);
-      const candStart = read(campaign.log).find(
-        ({ kind, data }) => kind === "comparison.started" && data.session === "g-cand",
-      )?.data;
-      const draw = publicDraw(trace, selected, "g-cand");
-      expect(candStart?.tasks).toEqual(draw);
-      const freshCount = draw.slice(0, SCREEN_TASKS).filter((task) => added.includes(task)).length;
-      expect(freshCount).toBeGreaterThan(0);
-      expect(freshCount).toBeLessThan(SCREEN_TASKS);
-      expect(candStart?.screen).toBe(SCREEN_TASKS);
-
-      append(campaign.log, "harness.promoted", { harness: h2.digest, from: h1.digest });
-      append(campaign.log, "comparison.started", {
-        session: "g-resumed-bad",
-        old: h2.digest,
-        fresh: baseStarter.digest,
-        starter: baseStarter.digest,
-        tasks: expectedStarter,
-      });
-      await expect(
-        runCheckpoint({
-          campaign,
-          setting,
-          cap: { dollars: 85, reserve: 1 },
-          id: "g-resumed-bad",
-          reference: h2.digest,
-          fresh: baseStarter.digest,
-          level: -0.01,
-          defects: 3,
-          reviewer: { model: SERVED, effort: "medium" },
-          seated,
-        }),
-      ).rejects.toThrow("level lies between 0 and 1");
-    } finally {
-      logSpy.mockRestore();
     }
   });
 

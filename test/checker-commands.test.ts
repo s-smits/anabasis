@@ -204,11 +204,11 @@ suite("acceptance and freezing over a drafted exam", () => {
 suite("rehearsal over a drafted exam", () => {
   it.concurrent("refuses a second Builder and reads the first checkpoint over a seed", async () => {
     const seeded = folder(SEED);
-    const taken = await command("tools/campaign/prepare.ts", { name: SOURCE, practice: "1" });
+    const taken = await command("tools/campaign/prepare.ts", { name: SOURCE, practice: "0" });
     expect(taken.code).toBe(0);
     expect(taskSets(read(join(folder(SOURCE), LOG)))).toMatchObject({
-      held: [anyOf(String)],
-      released: [anyOf(String)],
+      held: [anyOf(String), anyOf(String)],
+      released: [],
     });
     const cli = async (...args: string[]) => {
       const child = capturedSpawn([capturedExecPath, "tools/runs/cli.ts", ...args], {
@@ -228,10 +228,22 @@ suite("rehearsal over a drafted exam", () => {
     const of = (kind: string) => held(SEED, kind);
 
     expect((await cli("seed", "--from", folder(SOURCE), "--name", WHOLE)).code).toBe(0);
-    const whole = await cli("rehearse", "--name", WHOLE, "--project", "fixture", "--held", "none:none");
+    const whole = await cli(
+      "rehearse",
+      "--name",
+      WHOLE,
+      "--project",
+      "fixture",
+      "--held",
+      "none:none",
+      "--supply",
+      "5",
+      "--target",
+      "5",
+    );
     expect([whole.code, whole.said.includes("the rehearsal went as scripted")]).toEqual([0, true]);
     expect(held(WHOLE, "exam.finished").length).toBeGreaterThan(0);
-    expect(held(WHOLE, "comparison.reported")).toMatchObject([{ scored: { wins: 0, losses: 0, ties: 1 } }]);
+    expect(held(WHOLE, "comparison.reported")).toMatchObject([{ scored: { wins: 0, losses: 0, ties: 5 } }]);
     const lines = () => read(join(seeded, LOG)).length;
     const before = lines();
     expect((await rehearse("--id", "g-0", "--target", "0")).said).toMatch(/--target 0.*at least one/u);
@@ -249,22 +261,23 @@ suite("rehearsal over a drafted exam", () => {
     expect(of("solve.started")).toEqual([]);
     expect(of("campaign.setting")).toHaveLength(1);
 
-    const compared = await rehearse("--id", "g-1", "--new", "latest", "--level", "0.02");
-    expect(compared.code).toBe(0);
-    expect(of("comparison.reported")).toMatchObject([
-      { session: "g-1", fresh: one?.harness, reading: "no-step", scored: { wins: 1, losses: 0, ties: 0 } },
-    ]);
+    const unpaired = await rehearse("--id", "g-1", "--new", "latest");
+    expect(unpaired.code).not.toBe(0);
+    expect(unpaired.said).toContain("needs the frozen pair");
+    expect(of("comparison.started")).toEqual([]);
     const again = await rehearse("--no-comparison", "--session", "b-1");
     expect(again.code).toBe(0);
     expect(again.said).toContain("b-1");
     expect(again.said).toContain(isString(one?.harness) ? one.harness : "missing harness");
     expect(of("build.started")).toHaveLength(1);
 
-    const viewed = (await cli("view", SEED, "--level", "0.02")).said;
+    const viewed = (await cli("view", SEED)).said;
     expect(
       viewed.split("\n").filter((line) => line.includes("Builder session (finished): from")),
     ).toHaveLength(1);
-    expect(viewed).toMatch(/1 task.*2 rollouts per arm.*0\.02.*1 won.*0 lost.*0 tied.*no-step/u);
+    expect((await cli("view", WHOLE)).said).toMatch(
+      /5 tasks.*2 rollouts per arm.*0\.15.*0 won.*0 lost.*5 tied.*no-step/u,
+    );
     expect(viewed).not.toContain("  a round");
     expect((await cli("view", SEED, "--cap", "100")).said).toContain("Unknown option '--cap'");
     const tabled = (
@@ -274,7 +287,7 @@ suite("rehearsal over a drafted exam", () => {
         .split("\n")[0] ?? ""
     ).trim();
     expect(tabled).toContain(": ");
-    const terms = ["--project", "fixture", "--level", "0.02"];
+    const terms = ["--project", "fixture"];
     expect((await rehearse(...terms, "--dry-run")).said).toContain(`next · ${tabled}`);
     const rehearsed = await rehearse(...terms);
     expect(rehearsed.code).toBe(0);

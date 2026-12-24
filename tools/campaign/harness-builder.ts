@@ -1,5 +1,5 @@
 import { backends } from "#src/agent/backends/models.ts";
-import { nextAction, supplyRun } from "#src/campaign/scheduler.ts";
+import { nextAction } from "#src/campaign/scheduler.ts";
 import { decidedLine, type ScheduledAction } from "#src/campaign/admission.ts";
 import {
   AGENT_ROLES,
@@ -20,10 +20,10 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
-import { endedData, endedOf, freshIncumbent, pendingDecision, poolOf } from "#src/kernel/reports.ts";
+import { endedData, endedOf, pendingDecision } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { cutSessions } from "#src/kernel/trace.ts";
-import { comparisonFloor, isUnderpoweredPool, sizeLines } from "#src/kernel/compare.ts";
+import { comparisonFloor, sizeLines } from "#src/kernel/compare.ts";
 import { existsSync, mkdirSync } from "#src/meta/filesystem.ts";
 import { asString, asStrings, type JsonObject, keyIfDefined } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
@@ -252,13 +252,6 @@ async function converse(
     { session },
   );
   try {
-    const startExaminer =
-      named.move === "examine" ||
-      (named.move === "build" &&
-        (seats.seated === solved || seats.examine !== undefined) &&
-        !freshIncumbent(turn.events) &&
-        isUnderpoweredPool(poolOf(turn.events).frontier.length, turn.plan.wanted.target) &&
-        supplyRun(turn.events, turn.plan) < turn.plan.patience);
     await runSession({
       campaign: context.campaign,
       setting: context.setting,
@@ -270,7 +263,7 @@ async function converse(
       turns: Number(values.turns ?? SESSION_OPTIONS.turns.default),
       practiceSolves: Number(SESSION_OPTIONS["practice-solves"].default),
       seated: context.held,
-      campaignTools: campaignTools(context, startExaminer ? "starts-examiner" : "starts-nothing"),
+      campaignTools: campaignTools(context, named.move === "examine"),
     });
   } catch (error) {
     const failed = readCompact(log, TRACE_KINDS).findLast(

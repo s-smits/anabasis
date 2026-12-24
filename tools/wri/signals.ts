@@ -6,7 +6,7 @@ import { deliverablesSummary, familiesOf } from "#src/kernel/solves.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { costLine, roleOf, spendOf } from "#src/kernel/meter.ts";
 import { familyConcentration } from "#src/kernel/reports.ts";
-import { isUnderpoweredPool, MIN_POWERED_TASKS, SIZE } from "#src/kernel/compare.ts";
+import { MIN_POWERED_TASKS, SIZE } from "#src/kernel/compare.ts";
 import {
   type Call,
   isHighToolErrorRate,
@@ -212,7 +212,8 @@ export function signalTriggers(log: Index): Trigger[] {
     const raw = asRecord(last.scored);
     const det = raw !== null && "detectable" in raw ? raw.detectable : undefined;
     const tasks = scored.wins + scored.losses + scored.ties;
-    if (det === undefined) return isUnderpoweredPool(tasks) ? [`${session} (${String(tasks)} tasks)`] : [];
+    if (det === undefined)
+      return tasks > 0 && tasks < MIN_POWERED_TASKS ? [`${session} (${String(tasks)} tasks)`] : [];
     const untied = `${String(scored.wins + scored.losses)}/${String(tasks)} untied`;
     if (det === null) return [`${session} (unpowered, ${untied})`];
     return isNumber(det) && det > UNDERPOWERED_DETECTABLE

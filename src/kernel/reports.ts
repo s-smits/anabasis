@@ -405,86 +405,6 @@ export function publicDraw(events: readonly LogEvent[], versions: readonly strin
     .map(({ version }) => version);
 }
 
-function referenceFailedTasks(events: readonly LogEvent[]): Set<string> {
-  const reference = referenceOf(events);
-  const rulings = effectiveRulings(events);
-  const byComparison = Map.groupBy(
-    ranUnder(events).filter(
-      (solve) =>
-        solve.under.side === "test" && isString(solve.start.comparison) && solve.under.harness === reference,
-    ),
-    (solve) => textOf(solve.start.comparison),
-  );
-  const failed = new Set<string>();
-  for (const { session, data } of lastReports(events, "all")) {
-    const required = Number(data.solves);
-    const wrong = wrongPasses(asRecord(asRecord(data.settled)?.passes) ?? {});
-    const own = (byComparison.get(session) ?? []).filter((solve) => settingId(solve.under) === data.setting);
-    for (const [task, list] of Map.groupBy(own, (solve) => solve.under.task)) {
-      if (list.some((solve) => isExcludedRejection(events, solve, rulings))) {
-        failed.delete(task);
-        continue;
-      }
-      const counted = list.filter((solve) => passed(solve) !== null).slice(0, required);
-      if (counted.length < required) continue;
-      if (counted.every((solve) => passed(solve) === true && !wrong.has(solve.id))) {
-        failed.delete(task);
-      } else {
-        failed.add(task);
-      }
-    }
-  }
-  return failed;
-}
-
-export function releaseOrder(
-  events: readonly LogEvent[],
-  pool: readonly string[],
-  count: number,
-  seed: string,
-): [string, string][] {
-  const { held, released } = taskSets(events);
-  const [heldSet, releasedSet, poolSet] = [new Set(held), new Set(released), new Set(pool)];
-  const prior = beforePromotion(events);
-  const priorEpoch = new Set([...prior.held, ...prior.released]);
-  const failed = [...referenceFailedTasks(events)].filter(
-    (v) => !priorEpoch.has(v) && (heldSet.has(v) || releasedSet.has(v)),
-  );
-  const failedSet = new Set(failed);
-  const familyByVersion = familiesOf(events);
-  const familyOf = (v: string) => familyByVersion.get(v) ?? v;
-  const membersByFamily = Map.groupBy(pool, familyOf);
-  const [chosen, seenFamilies]: [string[], Set<string>] = [[], new Set()];
-  let failedReleased = failed.filter((v) => releasedSet.has(v)).length;
-  const failedLimit = Math.floor(failed.length / 2);
-  for (const version of [
-    ...publicDraw(
-      events,
-      failed.filter((v) => poolSet.has(v)),
-      seed,
-    ),
-    ...publicDraw(
-      events,
-      pool.filter((v) => !failedSet.has(v)),
-      seed,
-    ),
-  ]) {
-    const family = familyOf(version);
-    if (seenFamilies.has(family)) continue;
-    seenFamilies.add(family);
-    const members = membersByFamily.get(family) ?? [];
-    const famFailed = members.filter((m) => failedSet.has(m)).length;
-    if (chosen.length + members.length > count || (famFailed > 0 && failedReleased + famFailed > failedLimit))
-      continue;
-    chosen.push(...members);
-    failedReleased += famFailed;
-  }
-  return chosen.map((v) => [
-    v,
-    failedSet.has(v) ? ": the reference harness failed it in the last comparison, and it is" : ":",
-  ]);
-}
-
 export function freshPractice(events: readonly LogEvent[], practice: number): string[] {
   if (practice === 0 || pendingDecision(events) !== null) return [];
   const [previous, last] = [undefined, undefined, ...lastReports(events)].slice(-2);
@@ -492,7 +412,9 @@ export function freshPractice(events: readonly LogEvent[], practice: number): st
   const earlier = new Set(
     eventsOf(events, "task.proposed", previous?.index ?? -1).map(({ event }) => event.data.version),
   );
-  return poolOf(events).frontier.filter((version) => !earlier.has(version));
+  const { frontier, awaitingReview } = poolOf(events);
+  const compared = new Set([...frontier, ...awaitingReview]);
+  return taskSets(events).held.filter((version) => compared.has(version) && !earlier.has(version));
 }
 
 export function familyConcentration(families: readonly (string | null | undefined)[], planned: number) {

@@ -17,13 +17,7 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "../kernel/log.ts";
-import {
-  canonicalFamily,
-  freshIncumbent,
-  poolOf,
-  releasedFamiliesOf,
-  requireBetweenDraws,
-} from "../kernel/reports.ts";
+import { canonicalFamily, poolOf, releasedFamiliesOf, requireBetweenDraws } from "../kernel/reports.ts";
 import {
   packageGate as checkPackage,
   publicInputIdentity,
@@ -710,8 +704,7 @@ export function writing(
       askSince = since;
       const { opening, wake } = openedOn(next, events, since);
       told = opening;
-      const message = wakeMessage(wake, next.limits);
-      return freshIncumbent(events) ? message : `Continue writing tasks under the same exam.\n\n${message}`;
+      return wakeMessage(wake, next.limits);
     },
   };
 }

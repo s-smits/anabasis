@@ -208,7 +208,6 @@ describe("a campaign's reading", () => {
         reading: "step",
         vetoed: false,
         grain: null,
-        repeat: null,
         tally: { wins: 4, losses: 0, ties: 0 },
         valid: { old: [4, 0, 0], fresh: [0, 0, 4] },
         means: {
@@ -226,7 +225,6 @@ describe("a campaign's reading", () => {
         reading: null,
         vetoed: false,
         grain: null,
-        repeat: { with: "b-1", tasks: 4 },
         tally: null,
         valid: null,
         rulings: { "solver-fail": 0, "check-defect": 0, unclear: 0 },
@@ -368,7 +366,7 @@ describe("a comparison's terms", () => {
 });
 
 describe("how far a comparison's tasks are independent draws", () => {
-  it("says the largest family's share and the attempt before it on the same tasks, naming no family", () => {
+  it("says the largest family's share, naming no family", () => {
     const c = campaign();
     const families = (...sizes: number[]) =>
       Object.fromEntries(
@@ -388,12 +386,7 @@ describe("how far a comparison's tasks are independent draws", () => {
     expect(steps(c, "comparison").at(-1)).toMatchObject({ grain: { largest: 0, of: 0 } });
     const lines = viewLines("truss", campaignOf(c.events()), Date.now()).slice(2);
     expect(lines[0]).toContain("3 of 4 tallied frontier tasks in one family");
-    expect(lines[0]).not.toContain("also drawn");
-    expect(lines[1]).toContain("4 of 4 tasks also drawn by g-1");
-    expect(lines[1]).not.toContain("one family");
-    expect(lines[2]).toContain("4 of 4 tasks also drawn by g-2");
-    expect(lines[2]).not.toContain("one family");
-    expect(lines[3]).not.toMatch(/also drawn|one family/u);
+    expect(lines.slice(1).join("\n")).not.toContain("one family");
     expect(lines.join("\n")).not.toContain("kin-");
   });
 });
@@ -475,11 +468,6 @@ describe("the Builder's filter over that reading", () => {
     const firstCmp = handoverSteps.find((s) => s.step === "comparison");
     if (firstCmp) {
       expect(formatComparisonHistory([{ ...firstCmp, reading: "step", tally: null }])).toEqual([]);
-      const repeating = [0, 1].map((tasks) => ({ ...firstCmp, repeat: { with: "g-again", tasks } }));
-      expect(formatComparisonHistory(repeating).map((line) => line.includes("g-again"))).toEqual([
-        false,
-        true,
-      ]);
     }
     const told = formatComparisonHistory(handoverSteps);
     expect(told).toHaveLength(7);

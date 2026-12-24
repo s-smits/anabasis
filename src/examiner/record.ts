@@ -21,7 +21,6 @@ import { eventsOf, type LogEvent, REFERENCE_KINDS } from "../kernel/log.ts";
 import {
   type ComparisonReport,
   familyConcentration,
-  freshIncumbent,
   lastReports,
   pairsReported,
   pendingDecision,
@@ -57,7 +56,6 @@ interface TaskSolveStats {
   readonly turns: readonly number[];
   readonly measures: readonly number[];
   readonly itemMeans: Readonly<Record<string, number>>;
-  readonly comparisons: number;
   readonly passed: number;
   readonly attempted: number;
   readonly spread: boolean;
@@ -65,7 +63,7 @@ interface TaskSolveStats {
 export interface HistoryView {
   readonly health: string;
   readonly latestComparison: string | null;
-  readonly reviews: string | null;
+  readonly reviews: string;
   readonly metrics: {
     readonly activeFrontier: number;
     readonly turnBudget: number | null;
@@ -477,9 +475,8 @@ function buildContext(events: readonly LogEvent[]) {
     for (const pair of pairs) {
       const valid = (pair.solves?.[side] ?? []).filter((_, nth) => pair[side][nth] === true);
       const checkers = valid.flatMap((s) => verdicts.get(s)?.checker ?? []);
-      const prior = answered.get(pair.task) ?? { comparisons: 0, passed: 0, attempted: 0 };
+      const prior = answered.get(pair.task) ?? { passed: 0, attempted: 0 };
       const stats: TaskSolveStats = {
-        comparisons: prior.comparisons + 1,
         passed: prior.passed + valid.length,
         attempted: prior.attempted + pair[side].length,
         turns: valid.flatMap((s) => took.get(s) ?? []),
@@ -494,7 +491,6 @@ function buildContext(events: readonly LogEvent[]) {
   const setting = eventsOf(events, "campaign.setting").at(-1)?.event.data;
   return {
     events,
-    isFresh: freshIncumbent(events),
     drawing: pendingDecision(events) !== null,
     drafts,
     proposals,
@@ -571,10 +567,7 @@ function collectTaskRows(
       keep([
         `${taskId} (${family})`,
         ...(plain ? [] : rowDetail(block, version, ans, ctx)),
-        !plain &&
-          ans !== undefined &&
-          (practised || ans.comparisons > 1) &&
-          `reference passed ${ratio(ans.passed, ans.attempted)} attempts across ${plural(ans.comparisons, "comparison")}`,
+        practised && ans !== undefined && `reference passed ${ratio(ans.passed, ans.attempted)} attempts`,
         fault !== undefined && `check fault: ${[...fault].join(", ")}`,
         !plain && !practised && flaggedReason !== undefined && `flagged by ref: ${flaggedReason}`,
       ]).join("; "),
@@ -582,12 +575,7 @@ function collectTaskRows(
     const ansFields =
       ans === undefined
         ? { turns: [], measures: [], itemMeans: {} }
-        : {
-            turns: ans.turns,
-            measures: ans.measures,
-            itemMeans: ans.itemMeans,
-            comparisons: ans.comparisons,
-          };
+        : { turns: ans.turns, measures: ans.measures, itemMeans: ans.itemMeans };
     metricRows.push({
       taskId,
       family,
@@ -609,30 +597,22 @@ function supplyHealthLines(
   ctx: RecordContext,
   { heldIdByVersion, heldFamilies }: ReturnType<typeof collectTaskRows>,
 ): string[] {
-  const { pool, target, isFresh: current } = ctx;
+  const { pool, target } = ctx;
   const ready = pool.frontier.length;
   const request =
     ready < target
       ? "Write fresh tasks for the frozen candidate. Where a kind of work leaves the reference room, write several tasks of it, each with other data and another decision."
       : "Target met. Call `finish` when satisfied with coverage.";
-  const [highVariance, repeated]: [string[], string[]] = [[], []];
-  for (const [v, id] of heldIdByVersion) {
-    const row = ctx.answered.get(v);
-    if (pool.outcomes.get(v) === "reference-all" && row?.spread === true) highVariance.push(id);
-    if (row !== undefined && row.comparisons > 1 && row.passed === row.attempted)
-      repeated.push(`${id} (${String(row.comparisons)})`);
-  }
+  const highVariance = [...heldIdByVersion].flatMap(([v, id]) =>
+    pool.outcomes.get(v) === "reference-all" && ctx.answered.get(v)?.spread === true ? [id] : [],
+  );
   const conc = familyConcentration(heldFamilies, target);
   const unseen = [...ctx.states].filter(([v, state]) => state === "held" && !pool.outcomes.has(v)).length;
   return keep([
-    current &&
-      `${String(pool.held)} held, ${String(unseen)} without a recorded outcome, ${String(pool.released)} in practice.`,
-    current &&
-      (ctx.drawing
-        ? `${String(ready)} of ${plural(target, "new task")} ready. ${request}`
-        : "Write new tasks. No harness is frozen yet, so they serve practice only."),
-    repeated.length > 0 &&
-      `Reference passed every attempt (comparisons): ${repeated.join(", ")}. Check for remaining differences in quality.`,
+    `${String(pool.held)} held, ${String(unseen)} without a recorded outcome, ${String(pool.released)} in practice.`,
+    ctx.drawing
+      ? `${String(ready)} of ${plural(target, "new task")} ready. ${request}`
+      : "Write new tasks. No harness is frozen yet, so they serve practice only.",
     highVariance.length > 0 &&
       `High-variance held (${String(highVariance.length)}): ${highVariance.join(", ")}.`,
     conc.concentrated &&
@@ -688,13 +668,12 @@ export function taskHistory(
         .join("\n\n") || null;
     const active = cut === undefined || latestComparison !== null;
     const health = supplyHealthLines(ctx, full).join("\n");
-    const reviews =
-      keep([
-        active && formatInventory(cut !== undefined),
-        (active || ctx.isFresh) && health !== "" && health,
-        releasedFamilies.length > 0 &&
-          `Practised families, closed for good: ${releasedFamilies.join(", ")}. The Builder prepares for these kinds of work. Let about half of the next exam ask for them again, each in a new family whose data, sources and decision make the practised answer useless, and the rest for kinds not practised.`,
-      ]).join("\n") || null;
+    const reviews = keep([
+      active && formatInventory(cut !== undefined),
+      health,
+      releasedFamilies.length > 0 &&
+        `Practised families, closed for good: ${releasedFamilies.join(", ")}. The Builder prepares for these kinds of work. Let about half of the next exam ask for them again, each in a new family whose data, sources and decision make the practised answer useless, and the rest for kinds not practised.`,
+    ]).join("\n");
     let promoted: string | null = null;
     if (promotion !== undefined && (cut === undefined || promotion.index >= cut)) {
       const on = asRecord(asArray(promotion.event.data.rests)[0])?.comparison;

@@ -30,6 +30,7 @@ interface SessionBase {
   readonly externalWebSearch?: boolean | undefined;
   readonly kill?: AbortSignal;
   readonly opened?: () => void;
+  readonly turning?: () => void;
   readonly practiceAdvice?: () => string;
   readonly messaging?: AgentTool;
   readonly rest?: ((examined: Examined) => Promise<Ask | null>) | undefined;
@@ -340,6 +341,7 @@ async function examining(
       trace: { log, of: mode.kind, as: () => asks.now.current.id },
       before: () => {
         if (!withinBudget(log, spent)) throw new Error("the campaign budget has no reserve left");
+        request.turning?.();
       },
       turns,
       over: () => !cycle.pending && askOver(),

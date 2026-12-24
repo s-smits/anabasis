@@ -12,7 +12,7 @@ import {
   supplyOf,
 } from "#src/campaign/admission.ts";
 import { climbReportData, starterIn } from "#src/campaign/climb.ts";
-import { isAblationPaused, openingOf, planOf } from "#src/campaign/opening.ts";
+import { comparedReusedTasks, isAblationPaused, openingOf, planOf } from "#src/campaign/opening.ts";
 import { nextAction } from "#src/campaign/scheduler.ts";
 import { type Campaign, campaignOf, type CampaignStep, openSteps } from "#src/campaign/summary.ts";
 import { formatHarnessInventory, latestHarnessInventory } from "#src/harness/programs.ts";
@@ -87,7 +87,7 @@ function stepLine(step: CampaignStep, now: number, called: Called): string {
       `Builder session (${stateOf(step, now)}): from ${called(step.parent ?? "")}${step.ended === null ? "" : `, ${result}`}, ${plural(step.practiceSolves, "practice solve")} · ${dollars(step.billed)}`,
     );
   }
-  const { tally, valid, rulings, grain, repeat } = step;
+  const { tally, valid, rulings, grain } = step;
   const outcome =
     step.reading === null
       ? `no report yet (${step.cut ? "interrupted" : "in progress"}): ${plural(step.solved, "solve")} finished, ${String(step.begun - step.solved)} ${step.cut ? "cut" : "open"}`
@@ -102,8 +102,6 @@ function stepLine(step: CampaignStep, now: number, called: Called): string {
       grain !== null &&
         grain.largest >= 2 &&
         `${String(grain.largest)} of ${plural(grain.of, "tallied frontier task")} in one family`,
-      repeat !== null &&
-        `${String(repeat.tasks)} of ${plural(step.tasks, "task")} also drawn by ${repeat.with}`,
       valid !== null &&
         `valid answers per task (${valid.old.map((_, i) => String(i)).join("/")}): reference ${valid.old.join("/")}, candidate ${valid.fresh.join("/")}`,
       step.points !== null &&
@@ -157,8 +155,8 @@ export function planOn(events: readonly LogEvent[], values: ViewFlags = {}): Pla
   );
 }
 
-export const decidedOn = (events: readonly LogEvent[], values: ViewFlags = {}): ScheduledAction =>
-  nextAction(events, planOn(events, values));
+export const decidedOn = (events: readonly LogEvent[], values: ViewFlags = {}): ScheduledAction | null =>
+  comparedReusedTasks(events) ? null : nextAction(events, planOn(events, values));
 
 function harnessSummaryRow(
   logPath: string,
@@ -200,6 +198,7 @@ export async function view(args: readonly string[]): Promise<void> {
   const climb = climbReportData(events);
   const { barLines, epochLine } = await import("../campaign/close.ts");
   const harnessLine = harnessSummaryRow(run.path, campaign, events, called);
+  const decided = decidedOn(events, values);
   console.log(
     [
       ...lines.slice(0, 2),
@@ -210,7 +209,7 @@ export async function view(args: readonly string[]): Promise<void> {
       ...climb.epochs.map((epoch) => `  ${epochLine(epoch, called, climb.reads)}`),
       ...barLines(events, climb).map((bar) => `  ${bar}`),
       `${isAblationPaused(events) ? "Rests on --ablation, going on needs the operator's word. After that" : "Next step"}${open.length === 0 ? "" : ` (with ${open.join(", ")} still open)`}`,
-      `  ${decidedLine(decidedOn(events, values))}`,
+      `  ${decided === null ? "none: this campaign compared harnesses on reused tasks, so it can only be read" : decidedLine(decided)}`,
     ].join("\n"),
   );
 }

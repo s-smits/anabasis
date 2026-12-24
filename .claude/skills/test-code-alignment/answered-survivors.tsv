@@ -25,7 +25,6 @@ src/agent/backends/claude.ts	delete if	if (signal?.aborted === true) interrupt()
 src/agent/backends/claude.ts	delete if	if (sessions.get(key) !== session) return;	unit-only	It keeps a late failure of an old query from closing the one that replaced it, within the second the old one takes to end.
 src/agent/backends/antigravity.ts	0 -> 1	idleTimeout: 0,	unit-only	A quiet connection of one second would be closed; only a slow tool shows it.
 src/agent/backends/antigravity.ts	true -> false	await server.stop(true).catch(() => undefined);	unit-only	Whether open connections are cut at once or drained as the seat closes.
-src/agent/backends/antigravity.ts	false -> true	retainedOutput: () => ({ text: streamed, truncated: false }),	unit-only	The bridge keeps all output, and nothing of its own reads the mark.
 src/examiner/record.ts	&& -> ||	const complete = isNumber(judge) && isNumber(holistic);	equivalent	The Judge writes both scores or neither: 2,624 of 2,624 recorded pairs.
 src/kernel/verify.ts	|| -> &&	return results.length !== expect.count || (written?.measured !== null && measured === null)	unit-only	The host's own child writes one result a check and a well-formed measure, so either half only refuses a line that child never writes.
 src/audit/draft-audit.ts	> -> >=	index > since && (data.to === "both" || data.to === to) ? [textOf(data.message)] : [],	equivalent	A review's message and a turn or a start are different events, so they never share a position in the log.

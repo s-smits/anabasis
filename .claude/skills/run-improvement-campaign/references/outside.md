@@ -24,7 +24,7 @@ A harness is built on one machine and read on another. Before the pair, `runs be
 
 ## When a task fails
 
-One failed task does not end the pair. The plain solver still gets its half once at least one task was marked, unless someone stopped the first half. Work that was delivered but not marked is marked later from the kept files, without solving again. The judge's reader shares its Python with the solver, so add nothing to it between the two halves. Give the late marking its own copy of that Python with the missing library, and say so beside the score.
+One failed task does not end the pair. The plain solver still gets its half once at least one task was marked, unless someone stopped the first half, the cap is reached or the cost of a failed task is unknown. Work that was delivered but not marked is marked later from the kept files, without solving again. The judge's reader shares its Python with the solver, so add nothing to it between the two halves. Give the late marking its own copy of that Python with the missing library, and say so beside the score.
 
 ## The eight tasks
 

@@ -587,16 +587,19 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     };
     const now = new Date().toISOString();
     const limit = { for: "provider", ms: 180 * 60_000 };
-    const [silent, moving, paused, limited] = await Promise.all([
+    const just = { for: "provider", ms: 68 * 60_000 };
+    const [silent, moving, paused, limited, freed] = await Promise.all([
       waited("silent.jsonl", 50),
       waited("moving.jsonl", 40),
       waited("paused.jsonl", 50, { at: now, kind: "campaign.word", data: { word: "pause", why: "asked" } }),
       waited("limited.jsonl", 80, { at: ago(70), kind: "campaign.waited", data: limit }),
+      waited("freed.jsonl", 80, { at: ago(70), kind: "campaign.waited", data: just }),
     ]);
     expect(silent).toContain("reached 45 minutes without a new event");
     expect(paused).toContain("reached 45 minutes without a new event");
     expect(moving).toContain("reached 1 raw hours with no bound reached");
     expect(limited).toContain("reached 1 raw hours with no bound reached");
+    expect(freed).toContain("reached 1 raw hours with no bound reached");
   });
 
   it("until.ts --at harness.promoted:next wakes immediately when count already exceeds start + 1 on explicit count and rejects invalid targets", async () => {

@@ -45,6 +45,7 @@ import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { LIMITS, modelNamed } from "#tools/campaign/campaign.ts";
 import {
   type ConditionLock,
+  joinedConditionLock,
   readBlindRegistry,
   readConditionLock,
   validateArmName,
@@ -1042,6 +1043,7 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
       console.log(
         `  ${task}: ${arm.label(task)} under ${blinded ? "[blinded]" : (arm.tree ?? "stored output")}`,
       );
+    joinedConditionLock(out, arm.name, lock);
     if (values["dry-run"] === true) return;
     if (values.yes !== true)
       throw new Error("scoring starts paid sessions and judgements; --yes is the operator's word for it");

@@ -4,10 +4,11 @@ import { campaignName } from "#skills/main/logs.ts";
 import { isAblationPaused } from "#src/campaign/opening.ts";
 import { type EventKind, eventsOf, isKind, type LogEvent } from "#src/kernel/log.ts";
 import { effectiveEndedOf } from "#src/kernel/reports.ts";
+import { resolve } from "#src/meta/path.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/text.ts";
 import { logEvents } from "#tools/runs/registry.ts";
 import { PROMOTED, REPORTED } from "#tools/runs/summary.ts";
-import { standingWaits } from "#tools/runs/receipt.ts";
+import { launchOf, stateOf } from "#tools/runs/receipt.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 
 type BoundSpec = { readonly kind: EventKind; readonly target: number | "next" };
@@ -33,15 +34,16 @@ function boundOf(text: string): BoundSpec {
   return { kind, target: Number(count) };
 }
 
-function untilLine(name: string, events: readonly LogEvent[], wait: Wait, now: number): string | null {
+function untilLine(log: string, events: readonly LogEvent[], wait: Wait, now: number): string | null {
+  const name = campaignName(log);
+  const launched = launchOf(log, events);
   const { bound, hours, quiet, say } = wait;
   const count = bound === null ? 0 : eventsOf(events, bound.kind).length;
   const opened = eventsOf(events, "campaign.opened")[0]?.event.at;
   const since = opened === undefined ? null : (now - Date.parse(opened)) / HOUR_MS;
   const ablationPaused = isAblationPaused(events);
-  const waits = standingWaits(events).some(({ wait: { until } }) => until > now);
-  const last = events.findLast(({ kind }) => kind !== "campaign.word")?.at ?? "";
-  const silent = waits ? 0 : (now - Date.parse(last)) / MINUTE_MS;
+  const state = stateOf(events, { writing: true, kept: false }, now, launched.index, launched.at);
+  const silent = state.kind === "quiet" ? (now - state.since) / MINUTE_MS : 0;
   const why = [
     bound !== null && count >= bound.count ? `${String(bound.count)} ${bound.kind}` : null,
     effectiveEndedOf(events) !== null ? "an ending before any bound" : null,
@@ -97,10 +99,9 @@ if (import.meta.main) {
       if (hours !== null && !(hours > 0)) args.die("--hours must be a number above 0");
       if (quiet !== null && !(quiet > 0)) args.die("--quiet must be a number above 0");
       if (spec === null && hours === null && quiet === null) args.die("name --at, --quiet or --hours");
-      const log = await logAcross(args.positionals[0] ?? "");
+      const log = resolve(await logAcross(args.positionals[0] ?? ""));
       if (log.includes("/data/runs/"))
         args.die(`${log} is a copy nobody writes to: wait on the host that writes the log`);
-      const name = campaignName(log);
       let state = pollLog(log, { sig: "", events: [] });
       if (state === null || state.events.length === 0) {
         throw new CommandFailure(`${log} holds no readable event`);
@@ -124,7 +125,7 @@ if (import.meta.main) {
         }
         misses = 0;
         state = next;
-        const line = untilLine(name, state.events, wait, Date.now());
+        const line = untilLine(log, state.events, wait, Date.now());
         if (line !== null) return console.log(line);
         await Bun.sleep(POLL_MS);
       }

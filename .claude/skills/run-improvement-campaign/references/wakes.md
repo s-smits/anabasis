@@ -16,14 +16,14 @@ A wake is never the operator. It gives no permission to launch, continue, stop, 
 | --- | --- | --- |
 | **Launched** | Confirm one run, commit, seats and `--ablation` on the host | a wait on `contract.frozen:1`, 3 hours: the exam was accepted |
 | **Exam accepted** | Read its audits, requests and the room it leaves. Settle the forecasts about the exam | a wait on `comparison.reported:1` |
-| **First comparison** | Read it in full ([section 4](../SKILL.md)), write the `Read g-1` line, tell the operator | a wait on `comparison.reported:2` |
+| **First comparison** | Read it in full ([section 4](../SKILL.md)), write the `Read g-1` line, tell the operator | a wait on `comparison.reported:2`, with more `--hours` than the first |
 | **Second comparison, run paused** | Read it, settle every forecast, investigate. Launch the next version if it is granted and does not carry the fault you found | the waits of the next run |
-| **Promotion without `--ablation`** | Read it, then continue or pause by [section 5](../SKILL.md). From the second one an outside read is due | a wait on `comparison.reported:next` |
+| **Promotion without `--ablation`** | Read it, then continue or pause by [section 5](../SKILL.md). From the second one an outside read is due once the run rests | a wait on `comparison.reported:next` |
 | **Ended early** | Read the ending and the last ten events before any theory. Our own fault: reproduce it first | a wait on the repair's checks |
-| **Log silent** | Look at the process, the last event and the provider's message. A named limit is no fault | a reminder shortly after the reset, or a report of the fault |
-| **Run waits on the operator** (labels, a refused exam, another served model) | Say which decision is theirs and what it costs to wait | a wait on `campaign.move:next` |
+| **Log silent** | Look at the process, the last event and the provider's message. A named limit is no fault | the same wait again if the run is alive, a reminder for the reset, or a report of the fault |
+| **Run waits on the operator** (labels, a served model that changed) | Say which decision is theirs and what it costs to wait | a reminder, and the next wait once they have acted |
 | **Pause or move asked** | Read back when it takes effect | a wait on the command, then confirm on the host |
-| **Benchmark started** | Read the report of the moved tools before the pair | a wait on the runner's process |
+| **Benchmark started** | Look whether the trial of the moved tools stopped the pair. If so, read its report | a wait on the runner's process |
 | **Benchmark ended** | Count the marked tasks on both sides before you read a score | a late marking or the missing half, then the verdict |
 | **Review or investigation ready** | Check each finding at source, repair or say why not | a wait on the checks |
 | **Checks ready** | Read the counts, not the exit code | the step that waited on them |
@@ -36,7 +36,7 @@ A wake is never the operator. It gives no permission to launch, continue, stop, 
 bun .claude/skills/run-improvement-campaign/scripts/until.ts <log> --at comparison.reported:1 --quiet 60 --hours 5
 ```
 
-Run it on the host that writes the log, as a background command of the session that must wake. It ends on the event, an ending, a pause after two comparisons, `--quiet` minutes without a new event (a hang, a lost process or a pause by hand) and `--hours` since the opening. A run that waits on a named provider limit does not count as silent. A slow check, a long command and a retried turn write nothing for a while, so keep `--quiet` at 60 or more. After it ends, set up the next one in the same turn.
+Run it on the host that writes the log, as a background command of the session that must wake. It ends on the event, an ending, a pause after two comparisons, `--quiet` minutes without a new event (a hang, a lost process or a pause by hand) and `--hours` since the opening. Always give `--hours`: a limit of one seat covers all of them, and a hang behind it shows nowhere else. A run that waits on a named provider limit does not count as silent. A slow check, a long command and a retried turn write nothing for a while, so keep `--quiet` at 60 or more. After it ends, set up the next one in the same turn.
 
 ## The regular check and the reminders
 

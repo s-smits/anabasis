@@ -173,6 +173,7 @@ export function stepsOf(plan: Plan): Step[] {
   const idle = `out=$(${sitting} status) && [ "$(printf '%s\\n' "$out" | head -n 1)" = idle ]`;
   const waitIdle = `while out=$(${sitting} status) || exit $?; [ "$(printf '%s\\n' "$out" | head -n 1)" != idle ]; do sleep 300; done`;
   const rolled = `${plan.store}/${quoted(`rolled-${label}.log`)}`;
+  const marked = `ls ${plan.store}/judged/${quoted(label)}/*.json > /dev/null 2>&1`;
   const clearStage = shellOn(holder, `rm -rf -- ${stage}`);
   const exported: Step[] = [
     {
@@ -219,7 +220,7 @@ export function stepsOf(plan: Plan): Step[] {
       ),
     on(
       `roll ${label}, then ${baselineLabel}, on login ${login}`,
-      `nohup sh -c ${quoted(`${reference} --yes; [ $? -le 1 ] && ${bare} --yes`)} >> ${rolled} 2>&1 < /dev/null & echo "rolling in process $!, which writes ${rolled}; the sitting's status names the arm"`,
+      `nohup sh -c ${quoted(`${reference} --yes; [ $? -le 1 ] && ${marked} && ${bare} --yes`)} >> ${rolled} 2>&1 < /dev/null & echo "rolling in process $!, which writes ${rolled}; the sitting's status names the arm"`,
     ),
   ];
 }

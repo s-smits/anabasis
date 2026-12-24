@@ -34,7 +34,7 @@ After the launch you may add forecasts with the time and what you knew. At the p
 3. Launch from the tested, published commit and tag it, so that a restack cannot lose it. Restack and polish the pull request afterwards. Look for an active or stopped run of the same name, then preview the exact request with host, payer, seats, limits and `--ablation` ([run-management](../run-management/SKILL.md)). A preview for another host confirms only the placement, so check the Judge's login there yourself.
 4. Add `--yes` once. After an unclear answer, check the host before you try again. A second run is worse than a late one.
 5. Check `--ablation`, commit and seats in the receipt, not in your command. Give the forecast file the run's real name.
-6. Set up the first wait from [Wakes](references/wakes.md) in the same turn. A first comparison usually takes three to four hours. Reaching a limit asks you to look. It is no reason to pause.
+6. Set up the first wait from [Wakes](references/wakes.md) in the same turn. A first comparison usually takes three to four hours. When the wait ends on its hours or on silence, look. Neither is a reason to pause.
 
 ## 4. Read the comparison yourself
 
@@ -121,7 +121,7 @@ Take an unlanded change out of the stack and close it. Leave a commit that a run
 
 ## 9. Hand on
 
-Keep `ACTIVE.md` at 30 lines or fewer by replacing old ones: what the operator allowed in their own words, decisions, mistakes not to repeat. Counts and dropped ideas go in a dated folder beside it. Read the clock before you write a time.
+Keep `ACTIVE.md` at 30 lines or fewer by replacing old ones: what the operator allowed in their own words, the wakes that are set, decisions, mistakes not to repeat. Counts and dropped ideas go in a dated folder beside it. Read the clock before you write a time.
 
 ## Traps
 

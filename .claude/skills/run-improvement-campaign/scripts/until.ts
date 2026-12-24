@@ -7,6 +7,7 @@ import { effectiveEndedOf } from "#src/kernel/reports.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/text.ts";
 import { logEvents } from "#tools/runs/registry.ts";
 import { PROMOTED, REPORTED } from "#tools/runs/summary.ts";
+import { standingWaits } from "#tools/runs/receipt.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 
 type BoundSpec = { readonly kind: EventKind; readonly target: number | "next" };
@@ -38,7 +39,9 @@ function untilLine(name: string, events: readonly LogEvent[], wait: Wait, now: n
   const opened = eventsOf(events, "campaign.opened")[0]?.event.at;
   const since = opened === undefined ? null : (now - Date.parse(opened)) / HOUR_MS;
   const ablationPaused = isAblationPaused(events);
-  const silent = (now - Date.parse(events.at(-1)?.at ?? "")) / MINUTE_MS;
+  const waits = standingWaits(events).some(({ wait: { until } }) => until > now);
+  const last = events.findLast(({ kind }) => kind !== "campaign.word")?.at ?? "";
+  const silent = waits ? 0 : (now - Date.parse(last)) / MINUTE_MS;
   const why = [
     bound !== null && count >= bound.count ? `${String(bound.count)} ${bound.kind}` : null,
     effectiveEndedOf(events) !== null ? "an ending before any bound" : null,
@@ -95,6 +98,8 @@ if (import.meta.main) {
       if (quiet !== null && !(quiet > 0)) args.die("--quiet must be a number above 0");
       if (spec === null && hours === null && quiet === null) args.die("name --at, --quiet or --hours");
       const log = await logAcross(args.positionals[0] ?? "");
+      if (log.includes("/data/runs/"))
+        args.die(`${log} is a copy nobody writes to: wait on the host that writes the log`);
       const name = campaignName(log);
       let state = pollLog(log, { sig: "", events: [] });
       if (state === null || state.events.length === 0) {

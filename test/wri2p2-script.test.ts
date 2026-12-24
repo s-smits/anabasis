@@ -570,12 +570,13 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
   it("until.ts --quiet wakes on a log without a new event, and leaves one that still moves to the hour limit", async () => {
     const dir = join(scratch(), "silent-run");
     mkdirSync(dir, { recursive: true });
-    const waited = async (file: string, lastMinutesAgo: number) => {
-      const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const waited = async (file: string, lastMinutesAgo: number, ...more: JsonObject[]) => {
       const log = join(dir, file);
       const rows = [
         { at: ago(120), kind: "campaign.opened", data: {} },
         { at: ago(lastMinutesAgo), kind: "build.started", data: { session: "b-1" } },
+        ...more,
       ];
       writeFileSync(log, `${rows.map((each) => JSON.stringify(each)).join("\n")}\n`);
       const flags = ["--at", "comparison.reported:1", "--quiet", "45", "--hours", "1"];
@@ -584,9 +585,18 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
       expect(await ran.exited).toBe(0);
       return out;
     };
-    const [silent, moving] = await Promise.all([waited("silent.jsonl", 50), waited("moving.jsonl", 40)]);
+    const now = new Date().toISOString();
+    const limit = { for: "provider", ms: 180 * 60_000 };
+    const [silent, moving, paused, limited] = await Promise.all([
+      waited("silent.jsonl", 50),
+      waited("moving.jsonl", 40),
+      waited("paused.jsonl", 50, { at: now, kind: "campaign.word", data: { word: "pause", why: "asked" } }),
+      waited("limited.jsonl", 80, { at: ago(70), kind: "campaign.waited", data: limit }),
+    ]);
     expect(silent).toContain("reached 45 minutes without a new event");
+    expect(paused).toContain("reached 45 minutes without a new event");
     expect(moving).toContain("reached 1 raw hours with no bound reached");
+    expect(limited).toContain("reached 1 raw hours with no bound reached");
   });
 
   it("until.ts --at harness.promoted:next wakes immediately when count already exceeds start + 1 on explicit count and rejects invalid targets", async () => {

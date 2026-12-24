@@ -374,7 +374,10 @@ export async function openCampaign(args: CampaignArgs) {
       const prompt = openingOf(readCompact(written, TRACE_KINDS))?.prompt ?? undefined;
       const sandbox = (c: string) => ({ repoRoot: REPO, otherTrees: trees, engines: { checks: c, tools } });
       return {
-        practiceReviewer: reader,
+        practiceReviewer: {
+          ...reader,
+          models: hostSession({ webSearch: false, cacheTtl: "5m", persistDir }),
+        },
         auditor: (solve: string, task: TaskPackage, kill: AbortSignal) =>
           auditRejection(
             { ...reader, kill },

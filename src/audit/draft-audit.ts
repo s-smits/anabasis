@@ -3,7 +3,7 @@ import { parentToolTree, programUsageLine, readSolveCalls } from "../builder/sto
 import { draftContentDigest } from "../examiner/draft.ts";
 import { PLAIN_ANSWERS, showPlainWork } from "../examiner/shell.ts";
 import { checkerDigest, type Control, liveChecker } from "../kernel/acceptance.ts";
-import { gapBasis, objectiveScoreDelta, TIE_TOLERANCE } from "../kernel/compare.ts";
+import { gapBasis, objectiveCeiling, objectiveScoreDelta, TIE_TOLERANCE } from "../kernel/compare.ts";
 import { codeObjective, type Contract, hasJudge, isWorkspaceContract } from "../kernel/contract.ts";
 import { append, CALL_KINDS, eventsOf, type LogEvent, read, readCompact } from "../kernel/log.ts";
 import { ended, passed, proposalsOf, type Ran, ranUnder, verdictsOf } from "../kernel/solves.ts";
@@ -17,8 +17,8 @@ import {
   type VerifierTree,
   type VerifyResult,
 } from "../kernel/verify.ts";
-import { boundText, clockText, hasText, mean, plural } from "../meta/text.ts";
-import { asString, isString, keyIfDefined, numberOf, textOf } from "../meta/json-shape.ts";
+import { boundText, clockText, mean, plural } from "../meta/text.ts";
+import { asRecord, asString, isString, keyIfDefined, numberOf, textOf } from "../meta/json-shape.ts";
 import { basename, dirname, join } from "../meta/path.ts";
 import { ending, ENVIRONMENT_NOTES, sendMessage, text, tool } from "../tools/answer.ts";
 import { type ExaminerSandboxPolicy, linkInput } from "../tools/command.ts";
@@ -42,7 +42,7 @@ import { short } from "../campaign/admission.ts";
 import { priceKey } from "../kernel/meter.ts";
 import { exampleId, taskSets } from "../kernel/task.ts";
 import { unfinished } from "../kernel/trace.ts";
-import { existsSync, mkdirSync, replaceFile } from "../meta/filesystem.ts";
+import { existsSync, mkdirSync, replaceFile, rmSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { errorMessage } from "../meta/process.ts";
 import { CODING_TOOLS, TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
@@ -198,16 +198,11 @@ function keepsCredit({ item }: DraftDefect, row: DraftProbeRow, objective: Contr
   );
 }
 
-function findingRefusal(
-  f: DraftDefect,
-  row: DraftProbeRow | undefined,
-  contract: Contract,
-  tasks: ReadonlyMap<string, Task>,
-): string | null {
+function findingRefusal(f: DraftDefect, row: DraftProbeRow | undefined, contract: Contract): string | null {
   if (f.kind === "coverage-defect") {
-    if (!tasks.has(f.task)) return `unknown example task ${f.task}`;
+    if (f.probe === undefined) return null;
     const shown = row?.task === f.task && conclusive(row) && row.changed.kind === "pass";
-    return f.probe !== undefined && !(shown && losesCredit(row, contract.objective))
+    return !(shown && losesCredit(row, contract.objective))
       ? `probe ${String(f.probe)} does not show a passing changed answer that scores lower on ${f.task}`
       : null;
   }
@@ -258,9 +253,7 @@ function refusal(
   const byId = new Map(rows.map((r) => [r.id, r]));
   return (
     args.findings
-      .map((f) =>
-        findingRefusal(f, f.probe === undefined ? undefined : byId.get(f.probe), target.contract, tasks),
-      )
+      .map((f) => findingRefusal(f, f.probe === undefined ? undefined : byId.get(f.probe), target.contract))
       .find((p) => p !== null) ?? null
   );
 }
@@ -386,7 +379,7 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
       system: systemPromptOf(revision, contract.objective, target.canJudge !== false),
       opening: packet(target, examples),
       log,
-      over: () => recorded.review !== undefined,
+      over: () => recorded.review !== undefined || !affords(log, 0),
       most: BUDGET.turns,
       defaultSeconds: BUDGET.seconds,
       next: "Nothing is recorded until you call record_draft_review.",
@@ -500,32 +493,46 @@ function stageScoring(home: string, log: string, exam: StagedExam, solves: reado
 
 function askOf(input: PracticeReview, to: Recipient, events: readonly LogEvent[], goesOn: boolean): string[] {
   const { released, held } = taskSets(events);
-  const brief = openingOf(events)?.prompt;
   const earlier = messagesTo(events, to);
   const situation = [
     input.place === "before"
       ? "The Builder asks for a comparison. After this review the host freezes its harness and the Examiner writes the tasks that count."
       : `Comparison ${input.last ?? ""} is over. Its released tasks are now practice.`,
     `You have up to ${clockText(input.reviewer.wallSeconds ?? BUDGET.seconds)}.`,
-    `${plural(released.length, "task")} released, ${String(held.length)} not. After a comparison the host releases each family in which the reference lost credit, or every family when it lost none.`,
+    `${plural(released.length, "task")} released, ${String(held.length)} not. After a comparison the host releases only the families in which the reference lost credit, or every family when it lost none, so released work can look harder than the exam was.`,
   ];
   if (goesOn)
     return [
       "Continue the audit session. Your workspace is new and its folders are up to date.",
       ...situation,
     ];
-  return [
-    ...situation,
-    ...(hasText(brief) ? [`The operator’s brief:\n${brief}`] : []),
-    BESIDE[to],
-    ...(earlier.length === 0 ? [] : [`Your earlier messages:\n${earlier.join("\n\n")}`]),
-  ];
+  return [...situation, ...(earlier.length === 0 ? [] : [`Your earlier messages:\n${earlier.join("\n\n")}`])];
 }
+
+function keptTurns(store: string, events: readonly LogEvent[], to: Recipient): number {
+  const own = (kind: "referee.turn" | typeof AUDIT) =>
+    eventsOf(events, kind).filter(({ event }) => isAuditOf(textOf(event.data.reader), to));
+  const turns = own("referee.turn").length;
+  if (turns > 0 && existsSync(store) && !isString(own(AUDIT).at(-1)?.event.data.crash)) return turns;
+  rmSync(store, { recursive: true, force: true });
+  return 0;
+}
+
+const sentIn = (log: string, reader: string): string[] =>
+  eventsOf(
+    read(log, (kind) => kind !== "referee.call"),
+    "referee.call",
+  ).flatMap(({ event: { data } }) =>
+    data.reader === reader && data.tool === "send_message" && data.isError !== true
+      ? [textOf(asRecord(data.args)?.message)]
+      : [],
+  );
 
 const typical = (solves: readonly Ran[], field: "seconds" | "billed") =>
   mean(solves.map(({ end }) => numberOf(end?.[field]))) ?? 0;
 
 function toolFigures({ log, old, fresh }: PracticeReview, solves: readonly Ran[]): string[] {
+  if (solves.length === 0) return [];
   return [["Candidate", fresh] as const, ["Reference", old] as const].flatMap(([role, digest]) => {
     const own = solves.filter(({ under }) => under.harness === digest);
     if (own.length === 0) return [`${role}: no solves on released tasks yet.`];
@@ -544,14 +551,23 @@ function toolFigures({ log, old, fresh }: PracticeReview, solves: readonly Ran[]
   });
 }
 
-function creditFigures(events: readonly LogEvent[], solves: readonly Ran[]): string[] {
+function creditFigures(
+  { contract }: PracticeReview,
+  events: readonly LogEvent[],
+  solves: readonly Ran[],
+): string[] {
+  if (solves.length === 0) return [];
   const verdicts = verdictsOf(events);
+  const rule = codeObjective(contract.objective);
+  const top = rule === undefined ? null : objectiveCeiling(rule, undefined);
   const tasks = [...Map.groupBy(solves, ({ under }) => under.task).values()].map((tries) =>
     tries.map(({ id }) => verdicts.get(id)?.checker),
   );
   const seen = tasks.flat();
   const scores = seen.map(objectiveOf).filter((score) => score !== null);
-  const full = tasks.filter((tries) => tries.every((each) => (objectiveOf(each) ?? 0) >= 1 - TIE_TOLERANCE));
+  const full = tasks.filter((tries) =>
+    tries.every((each) => Math.abs((objectiveOf(each) ?? Number.NaN) - (top ?? Number.NaN)) <= TIE_TOLERANCE),
+  );
   const items = Map.groupBy(
     seen.flatMap((each) => Object.entries(scoresOf(each) ?? {})),
     ([item]) => item,
@@ -565,7 +581,7 @@ function creditFigures(events: readonly LogEvent[], solves: readonly Ran[]): str
     ...(scores.length === 0
       ? []
       : [
-          `Mean score ${(mean(scores) ?? 0).toFixed(2)}, full credit in every try on ${String(full.length)}. Items that lost credit, by mean: ${lost.join(", ") || "none"}.`,
+          `Mean score ${(mean(scores) ?? 0).toFixed(2)}${top === null ? "" : `, full credit in every try on ${String(full.length)}`}. Items that lost credit, by mean: ${lost.join(", ") || "none"}.`,
         ]),
   ];
 }
@@ -577,12 +593,10 @@ async function criticise(input: PracticeReview, to: Recipient): Promise<void> {
   if (eventsOf(events, AUDIT).some(({ event }) => event.data.reader === reader)) return;
   const billIn = (seen: readonly LogEvent[]) =>
     unfinished(seen).find(({ id }) => id === reader)?.dollars ?? 0;
-  const [began, turns, messages]: [number, AgentSpec["turns"], string[]] = [performance.now(), [], []];
+  const [began, turns]: [number, AgentSpec["turns"]] = [performance.now(), []];
+  const messages = sentIn(log, reader);
   const store = join(dirname(log), "auditor", to);
-  const recorded = eventsOf(events, "referee.turn").filter(({ event }) =>
-    isAuditOf(textOf(event.data.reader), to),
-  ).length;
-  const offset = existsSync(store) && !servedByAntigravity(reviewer.model.provider) ? recorded : 0;
+  const offset = servedByAntigravity(reviewer.model.provider) ? 0 : keptTurns(store, events, to);
   const open = new Set(taskSets(events).released);
   const starter = starterIn(events) ?? input.old;
   const solves = ended(ranUnder(events)).filter(
@@ -602,11 +616,7 @@ async function criticise(input: PracticeReview, to: Recipient): Promise<void> {
   const run = async () => {
     const opening = [
       ...askOf(input, to, events, offset > 0),
-      ...(solves.length === 0
-        ? []
-        : to === "builder"
-          ? toolFigures(input, solves)
-          : creditFigures(events, solves)),
+      ...(to === "builder" ? toolFigures(input, solves) : creditFigures(input, events, solves)),
       solves.length === 0 ? "There is no work of the Solver to read yet." : "The Solver’s work:",
       ...solveLines(input, events, solves, titled),
     ].join("\n");
@@ -647,11 +657,11 @@ async function criticise(input: PracticeReview, to: Recipient): Promise<void> {
       },
       (ws) =>
         runAgent({
-          id: reader,
+          id: `critic-${to}`,
           models: reviewer.models,
           model: reviewer.model,
           effort: reviewer.effort,
-          system: SYSTEM,
+          system: `${SYSTEM}\n${BESIDE[to]}\nThe operator’s brief:\n${openingOf(events)?.prompt ?? ""}`,
           opening,
           persistence: { dir: store, offset, elapsed: () => (performance.now() - began) / 1000 },
           cwd: ws.cwd,
@@ -662,6 +672,7 @@ async function criticise(input: PracticeReview, to: Recipient): Promise<void> {
           trace: { log, of: "referee", as: () => reader },
           stops: [signal, AbortSignal.timeout((reviewer.wallSeconds ?? BUDGET.seconds) * 1000)],
           over: () => !affords(log, 0),
+          most: BUDGET.turns,
         }),
     );
   };

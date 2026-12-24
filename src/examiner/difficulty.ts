@@ -13,7 +13,7 @@ export const DIFFICULTY_SCALE = `From the first task, aim for grades 5–7 where
 
 ${GRADES.map((grade) => `- ${grade}`).join("\n")}
 
-Work is below the scale when the brief, a note or a discredited draft points at the deciding step, however technical the repair. State the rules and facts a recipient would. Let the data show where the usual method fails. Climb through parts that build on each other, never through vagueness or more files. The files must hold what a sound answer needs, within the solve limits.
+Work is below the scale when the brief, a requested field, a note or a discredited draft points at the deciding step, however technical the repair. State the rules and facts a recipient would. Let the data show where the usual method fails. Climb through parts that build on each other, never through vagueness or more files. The files must hold what a sound answer needs, within the solve limits.
 
 Examples (grade 0 -> 4 -> 7):
 - Orbital transfer. Fuel reserve under uncertain burns -> a force model that fits until arrival -> route, window, reserve and recovery plan that agree with the crew's schedule and the budget on every launch date.

@@ -1740,7 +1740,6 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
     };
     const covSeat = setup([
       badDefect({ kind: "coverage-defect", probe: 1, reason: "has probe" }, "bad1"),
-      badDefect({ kind: "coverage-defect", task: "t-999", reason: "unknown task" }, "bad2"),
       badDefect({ kind: "vacuous-pass", rule: "R1", reason: "missing probe" }, "bad3"),
       writeAnswer({ span: 99, members: [{ area: 1 }] }, "t-1"),
       verifyTask("t-1"),
@@ -1754,6 +1753,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
         findings: [
           { kind: "coverage-defect", task: "t-1", reason: "annex obligation unchecked" },
           { kind: "coverage-defect", task: "t-1", item: "memo", reason: "grades heading count" },
+          { kind: "coverage-defect", task: "own", reason: "refuses 4.0 for 4" },
         ],
         summary: "coverage holes",
       }),
@@ -1788,11 +1788,12 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
     expect(direct.sent[0]).toContain("The Judge ranks valid work");
     expect(direct.sent[0]).toContain("Judge criterion (figure): Check that the chart supports the decision.");
     expect(direct.sent[0]).not.toContain("The Judge decides unless");
-    expect([covRes.verdict, covRes.findings.length]).toEqual(["defects", 2]);
-    expect(refusedIn(covSeat.log, "referee.draft.refused")).toHaveLength(4);
+    expect([covRes.verdict, covRes.findings.length]).toEqual(["defects", 3]);
+    expect(refusedIn(covSeat.log, "referee.draft.refused")).toHaveLength(3);
     expect(covRes.findings.map((f) => formatDraftFinding(f))).toEqual([
       "independent check audit (coverage-defect on t-1 [beam]): annex obligation unchecked",
       "independent check audit (coverage-defect on t-1 [beam], item memo): grades heading count",
+      "independent check audit (coverage-defect on own): refuses 4.0 for 4",
     ]);
     const [firstCov] = covRes.findings;
     if (firstCov === undefined) throw new Error("expected first coverage finding");

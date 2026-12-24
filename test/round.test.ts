@@ -1913,7 +1913,7 @@ describe("a judged comparison", () => {
     expect(report.reading).toBe("step");
   });
 
-  it("stops asking after three silent answers, and after the first refusal no retry clears", async () => {
+  it("stops each of its two rounds after three silent answers, and at the first refusal no retry clears", async () => {
     const asked = [];
     const ended = "the judge's session ended";
     for (const [at, [said, answers]] of (
@@ -1939,7 +1939,7 @@ describe("a judged comparison", () => {
       ).rejects.toThrow("the judge marked no point of");
       asked.push(calls);
     }
-    expect(asked).toEqual([3, 1, 16 + 11]);
+    expect(asked).toEqual([6, 1, 16 + 11]);
   });
 
   it("asks for a full lane of marks while the price of earlier ones and their retries leaves room, else for one", async () => {

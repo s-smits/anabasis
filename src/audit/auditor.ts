@@ -43,7 +43,7 @@ import {
   textOf,
 } from "../meta/json-shape.ts";
 import { hashJsonValue } from "../meta/digest.ts";
-import { waitOut } from "../solver/run.ts";
+import { rested, waitOut } from "../solver/run.ts";
 import { ending, endingWith, ENVIRONMENT_NOTES, text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type Ruling, RULINGS } from "./agreement.ts";
@@ -410,7 +410,7 @@ export async function runAuditSession(given: {
   const { id, reader, log, over, most, defaultSeconds } = given;
   const totals: Spent[] = [];
   const wallSeconds = reader.wallSeconds ?? defaultSeconds;
-  for (;;) {
+  for (let reruns = 0; ; reruns += 1) {
     const clock = sessionClock(performance.now(), wallSeconds);
     const turns: AssistantMessage[] = [];
     let nudgedTurn: number | undefined;
@@ -442,10 +442,13 @@ export async function runAuditSession(given: {
     if (
       over() ||
       totals.filter(({ billed }) => billed > 0).length > 1 ||
-      !(await waitOut(log, error, reader.sleep, new Date(), {
-        ...keyIfDefined("kill", reader.kill),
-        referee: id,
-      }))
+      !(
+        (await waitOut(log, error, reader.sleep, new Date(), {
+          ...keyIfDefined("kill", reader.kill),
+          referee: id,
+        })) ||
+        (error !== null && (await rested(error, reruns, reader.kill, reader.sleep)))
+      )
     ) {
       return {
         reader: id,

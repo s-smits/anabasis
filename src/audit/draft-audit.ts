@@ -463,7 +463,7 @@ const messagesTo = (events: readonly LogEvent[], to: Recipient, since = Number.N
 export function practiceAdvice(events: readonly LogEvent[], to: Recipient): string {
   const heard =
     to === "examiner"
-      ? eventsOf(events, "comparison.started").at(-1)
+      ? eventsOf(events, "exam.started", eventsOf(events, "comparison.started").at(-1)?.index ?? 0).at(-1)
       : eventsOf(events, "build.turn").findLast(
           ({ event: { data } }) => data.stopReason !== "error" && data.stopReason !== "aborted",
         );

@@ -1039,8 +1039,9 @@ describe("rejection adjudication and host shortcuts", () => {
     }
 
     const limit = "the account's session limit is reached";
-    const errored = setup([fauxAssistantMessage("", { stopReason: "error", errorMessage: limit })]);
-    expect((await auditRejection(errored.reader, errored.fail())).ruling).toBeNull();
+    const errored = setup(copies(8, fauxAssistantMessage("", { stopReason: "error", errorMessage: limit })));
+    const rest = async () => {};
+    expect((await auditRejection({ ...errored.reader, sleep: rest }, errored.fail())).ruling).toBeNull();
     expect(read(errored.log).findLast((e) => e.kind === FINDING)?.data).toMatchObject({
       ruling: null,
       error: limit,
@@ -1498,14 +1499,14 @@ describe("adversarial draft audit", () => {
     for (const [msgs, wantSummary, wantErr] of [
       [copies(150, verifyTask("t-1")), "draft audit recorded no verdict", undefined],
       [
-        [fauxAssistantMessage("", { stopReason: "error", errorMessage: "provider down" })],
+        copies(8, fauxAssistantMessage("", { stopReason: "error", errorMessage: "provider down" })),
         "draft audit skipped: provider down",
         "provider down",
       ],
     ] as const) {
       const open = setup([...msgs]);
       const { pass: _none, ...unnumbered } = open.draftCase();
-      const skipped = await reviewDraft(open.reader, unnumbered);
+      const skipped = await reviewDraft({ ...open.reader, sleep: async () => {} }, unnumbered);
       expect([skipped.verdict, skipped.summary, skipped.error]).toEqual(["skipped", wantSummary, wantErr]);
       expect(open.sent.findIndex((said) => said.includes("wrap up"))).toBe(wantErr === undefined ? 148 : -1);
       const logged = read(open.log).find(({ kind }) => kind === "referee.draft")?.data;

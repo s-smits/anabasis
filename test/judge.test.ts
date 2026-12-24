@@ -130,7 +130,13 @@ async function marked(said: Said, given: Given = {}) {
   const kept = keepAnswerFiles(log, files).map((file) => ({ ...file }));
   append(log, "verdict", { solve: "s-1", task: TASK.taskId, kind: "pass", answer, files: kept });
   const error = await markAnswer(
-    { model: faux.getModel(), effort: "medium", models: () => models, ...keyIfDefined("kill", given.kill) },
+    {
+      model: faux.getModel(),
+      effort: "medium",
+      models: () => models,
+      sleep: async () => {},
+      ...keyIfDefined("kill", given.kill),
+    },
     {
       log,
       comparison: "g-1",
@@ -190,11 +196,13 @@ describe("the Judge", () => {
     }
   });
 
-  it("bills a failed, stuck or killed session without a share, and waits out a usage limit once", async () => {
-    const ended = "the judge's login is at its limit";
+  it("bills a failed, stuck or killed session without a share, and asks again after a passing fault or one usage limit", async () => {
+    const ended = "the model is not supported";
+    const passing = "the connection was lost";
     const limit = "limit reached";
     for (const [turns, calls, said, waits, kill] of [
       [["Reading.", ended], 2, ended, 0, undefined],
+      [["Reading.", passing], 3, null, 0, undefined],
       [["Reading.", limit, "Reading again.", limit], 4, "the judge marked nothing on s-1", 1, undefined],
       [[], 0, "the judge marked nothing on s-1", 0, AbortSignal.abort()],
       [[limit], 2, null, 1, undefined],
@@ -203,7 +211,7 @@ describe("the Judge", () => {
       const { sent, error, events, data } = await marked(
         () => {
           const next = turns[turn++] ?? marking(ALL);
-          if (next === ended) throw new Error(ended);
+          if (next === ended || next === passing) throw new Error(next);
           if (next === limit) throw new Error(`${limit}|${String(Math.floor(Date.now() / 1000) - 57)}`);
           return next;
         },

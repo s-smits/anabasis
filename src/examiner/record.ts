@@ -419,11 +419,12 @@ function buildContext(events: readonly LogEvent[]) {
     const side = report.data.fresh === reference ? "fresh" : report.data.old === reference ? "old" : null;
     if (side === null) continue;
     const pairs: Paired[] = pairsReported(events, report).map(
-      ({ task, old, fresh, solves: s, objective }) => ({
+      ({ task, old, fresh, solves: s, objective, marked }) => ({
         task,
         old,
         fresh,
         ...keyIfDefined("solves", s),
+        ...keyIfDefined("marked", marked),
         ...keyIfDefined("objective", objective && { ...objective, [side === "old" ? "fresh" : "old"]: [] }),
       }),
     );

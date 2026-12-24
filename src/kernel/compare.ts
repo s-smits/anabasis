@@ -337,6 +337,7 @@ export function informative(
   }
   const rule = pair.objective;
   if (rule === undefined) return false;
+  if (pair.marked !== undefined && !rule[side].some(isNumber)) return true;
   const best = topOf(pair, bests.get(pair.task));
   return hasHeadroomAgainst(rule, side, isNumber(best) ? observedObjectiveCeiling(rule, best) : null);
 }

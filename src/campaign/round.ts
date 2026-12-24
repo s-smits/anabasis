@@ -294,8 +294,9 @@ async function judgeAll(
     }
   };
   for (let tries = 0; tries < 2; tries += 1) {
+    silent = 0;
     for (let rest = left(); rest.length > 0;) {
-      if (fatal !== null || silent >= SILENT || !going()) break;
+      if (fatal !== null || silent >= SILENT * concurrency || !going()) break;
       const size = open(rest.slice(0, concurrency).length);
       await Promise.all(rest.slice(0, size).map(ask));
       rest = rest.slice(size);

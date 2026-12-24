@@ -71,7 +71,7 @@ const verify: Verifier = async (task, answer) =>
     : { kind: "fail", blocking: ["span"] };
 
 type Step = readonly [string, JsonObject] | { readonly error: string };
-async function review(ids: readonly string[], steps: readonly Step[], mayReturn = true) {
+async function review(ids: readonly string[], steps: readonly Step[], mayReturn = true, idle = 8) {
   const log = join(mkdtempSync(join(root, "log-")), "log.jsonl");
   const versions = ids.map((id) => {
     const version = taskVersion(pack(taskOf(id)));
@@ -92,10 +92,10 @@ async function review(ids: readonly string[], steps: readonly Step[], mayReturn 
         return step;
       },
     })),
-    8,
+    idle,
   );
   await reviewBatch(
-    { ...reader, effort: "medium" },
+    { ...reader, effort: "medium", sleep: async () => {} },
     { log, contract: CONTRACT, checks, verify, pack, prompt: "Build a harness." },
     versions,
     mayReturn,
@@ -164,13 +164,19 @@ describe("the Auditor's review of new tasks", () => {
     expect(batch.error).toContain("529");
     expect(toReview(log)).toEqual(versions);
 
+    const better = { span: 12, points: pointsOf(7) };
+    const repair: Step = ["repair_task", { task: "t-1", why: "Added the missing consequence." }];
+    const cut = await review(["t-1", "t-2"], [edited("t-1", better), repair], true, 200);
+    expect(cut.batch.reviewed).toEqual([taskVersion(pack(taskOf("t-1", better)))]);
+    expect(toReview(cut.log)).toEqual(cut.versions.slice(1));
+
     const asked: boolean[] = [];
     const third = async (open: readonly string[], mayReturn: boolean) => {
       asked.push(mayReturn);
-      append(log, "referee.batch", { reviewed: asked.length === 3 ? [...open] : [], returned: 0 });
+      append(log, "referee.batch", { reviewed: asked.length >= 3 ? [...open] : [], returned: 0 });
     };
     expect(await reviewWritten(log, third)).toBe(true);
-    expect(asked).toEqual([true, true, true]);
+    expect(asked).toEqual([true, true, true, true]);
     expect([await reviewWritten(log, third), await reviewWritten(log, undefined)]).toEqual([false, false]);
     append(log, "task.proposed", {
       version: "v-new",
@@ -183,6 +189,6 @@ describe("the Auditor's review of new tasks", () => {
       asked.push(mayReturn);
     };
     await expect(reviewWritten(log, never)).rejects.toThrow("could not read 1 new task in 3 tries");
-    expect(asked.slice(3)).toEqual([false, false, false]);
+    expect(asked.slice(4)).toEqual([false, false, false]);
   });
 });

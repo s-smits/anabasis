@@ -179,6 +179,17 @@ export async function waitOut(
   return !stopped();
 }
 
+export async function rested(
+  reason: string,
+  reruns: number,
+  kill?: AbortSignal,
+  wait?: (ms: number) => Promise<void>,
+): Promise<boolean> {
+  if (reruns >= RERUNS || nonRetryableProvider(reason)) return false;
+  await waiting(30_000 * 2 ** reruns, kill, wait);
+  return kill?.aborted !== true;
+}
+
 export async function solve(request: SolveRequest, wait?: (ms: number) => Promise<void>): Promise<Ending> {
   const searchTools = tavilySearchTools(request.model.provider, request.externalWebSearch);
   for (let attempt = 1, reruns = 0; ; attempt++) {
@@ -194,13 +205,8 @@ export async function solve(request: SolveRequest, wait?: (ms: number) => Promis
       }))
     )
       continue;
-    if (reruns === RERUNS || (ending.kind === "provider" && nonRetryableProvider(ending.reason))) {
-      return ending;
-    }
-    const delay = 30_000 * 2 ** reruns;
+    if (!(await rested(ending.reason, reruns, request.kill, wait))) return ending;
     reruns += 1;
-    await waiting(delay, request.kill, wait);
-    if (request.kill?.aborted === true) return ending;
   }
 }
 

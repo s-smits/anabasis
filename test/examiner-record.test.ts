@@ -1017,7 +1017,7 @@ describe("a task the reference passed every attempt on", () => {
     expect(highView.latestComparison).toContain("Ref validity: 4/4 (100%; 2/2 all-pass).");
     const next = wakeMessage(highView, { wallSeconds: 600, turns: 10, puts: 5 });
     expect(next).toContain("Named families seen once in this draw: 2/2");
-    expect(next).toContain("check whether the brief gave a recipe");
+    expect(next).toContain("ask what the score cannot see");
     expect(next).not.toContain(">80%");
   });
 });

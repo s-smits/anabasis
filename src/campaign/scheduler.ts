@@ -79,7 +79,7 @@ const ROWS: readonly {
         : {
             move: "build",
             why:
-              state.read?.report.reading === "not-scored"
+              state.read?.report.reading === "not-scored" || state.read?.report.reading === "check-defects"
                 ? `comparison ${state.read.id} scored no tasks: ${BUILDS_AND_ASKS}`
                 : buildsOn(state),
           },
@@ -114,7 +114,10 @@ function stalledRounds({ events, reports, reference }: CampaignState) {
   const compared = reports.map(({ id, old, report, reported }) => ({
     at: reported,
     id,
-    gain: report.reading !== "not-scored" && (old !== reference || headroomStatus(report) === "open"),
+    gain:
+      report.reading !== "not-scored" &&
+      report.scored !== null &&
+      (old !== reference || headroomStatus(report) === "open"),
   }));
   const gatedAt = new Map(
     eventsOf(events, "task.gate").map(({ index, event: { data } }) => [data.version, index] as const),
@@ -288,7 +291,7 @@ function drafting(events: readonly LogEvent[]): Move {
 }
 
 function bound(state: CampaignState): Move | null {
-  const { events, plan, refused, supply, read, all } = state;
+  const { events, plan, refused, supply, read, all, reports } = state;
   const { left } = plan;
   if (left !== null && left.dollars < left.reserve) {
     return end(
@@ -309,10 +312,14 @@ function bound(state: CampaignState): Move | null {
       `${plural(supply.stop.sinceStep, "comparison")} in a row showed no improvement (patience limit: ${String(plan.patience)})`,
     );
   }
-  if (read?.report.reading === "check-defects") {
+  const faulty = reports
+    .filter(({ report }) => report.reading !== "not-scored")
+    .slice(-2)
+    .filter(({ report }) => report.reading === "check-defects");
+  if (faulty.length === 2) {
     return end(
       "exam",
-      `comparison ${read.id} stopped on its check defects: the check program needs its author before more is spent`,
+      `comparisons ${faulty.map(({ id }) => id).join(" and ")} both stopped on check defects: the check program needs its author before more is spent`,
     );
   }
   if (read?.report.reading === "not-scored" && read.report.capped === true) {

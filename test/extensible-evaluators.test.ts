@@ -1,6 +1,12 @@
-import { proposalsOf, recordCondition, settingId } from "../src/kernel/solves.ts";
+import {
+  calibrationsOf,
+  countedSolves,
+  proposalsOf,
+  recordCondition,
+  settingId,
+} from "../src/kernel/solves.ts";
 import { afterEach, expect, it } from "bun:test";
-import { createModels, fauxProvider } from "@earendil-works/pi-ai";
+import { createModels, fauxProvider, type FauxResponseStep } from "@earendil-works/pi-ai";
 import type { AuditorConfig } from "../src/audit/auditor.ts";
 import { admittedExtensions } from "../src/examiner/draft.ts";
 import { checkpoint, type CheckpointRequest } from "../src/campaign/round.ts";
@@ -9,6 +15,7 @@ import { writing } from "../src/examiner/write.ts";
 import { liveChecker } from "../src/kernel/acceptance.ts";
 import { DEFAULT_LEVEL } from "../src/kernel/compare.ts";
 import { append, read } from "../src/kernel/log.ts";
+import { ANSWER_FILE } from "../src/kernel/answer-files.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { EVALUATOR_FILE } from "../src/meta/bundle-layout.ts";
 import {
@@ -32,6 +39,7 @@ import { grade } from "../tools/wri/drafted.ts";
 import { checkRows, programOnDisk } from "../tools/wri/rejections.ts";
 import { call, failed, finish, invoke, REPO, SOUND, toolOf } from "./helpers/examiner-seat.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
+import { scriptedModel } from "./helpers/fixture-pack.ts";
 import { present } from "./helpers/matchers.ts";
 
 const dirs: string[] = [];
@@ -83,7 +91,7 @@ const probed = ["ex-001", "ex-002"].flatMap((task) => [
 ]);
 
 function scripted(
-  responses = [
+  responses: FauxResponseStep[] = [
     ...probed,
     call("record_draft_review", { verdict: "sound", findings: [], summary: "Wrong median rejected." }),
   ],
@@ -454,22 +462,54 @@ it("requires both authorisation and an independent conclusive audit", async () =
   expect(read(log).some((e) => e.kind === "checker.admitted" || e.kind === "task.proposed")).toBe(false);
 });
 
-it("routes a scripted Examiner through the campaign API and regrades the held task after reopening", async () => {
+it("tries a new checker on plain solves once, reviews its revision with the same answers, and regrades the held task after reopening", async () => {
   const { dir, log } = fixture({ root: join(REPO, ".ana", "d2") });
   const solver = { model: "claude/claude-opus-5-5", effort: "medium" } as const;
   const load = () => openCampaign({ name: basename(dir), solver });
-  const examiner = scripted([call("update_taskset", { checker: extension, add: [proposed(25)] }), finish]);
+  const send = (checker: typeof extension) => call("update_taskset", { checker, add: [proposed(25)] });
+  const told: string[] = [];
+  const examiner = scripted([
+    send(extension),
+    (context) => {
+      told.push(JSON.stringify(context.messages.at(-1)));
+      return send({ ...extension, evaluator: `${extension.evaluator}\n` });
+    },
+    finish,
+  ]);
+  const packets: string[] = [];
+  const [probe, ...rest] = probed;
+  const reviewer = scripted([
+    (context) => {
+      packets.push(JSON.stringify(context.messages));
+      return present(probe);
+    },
+    ...rest,
+    call("record_draft_review", { verdict: "sound", findings: [], summary: "Wrong median rejected." }),
+  ]);
+  const solved = ["4", "8"].map((answer) =>
+    scriptedModel([
+      ["write", { path: ANSWER_FILE, content: JSON.stringify({ answer }) }],
+      ["submit", {}],
+    ]),
+  );
   const campaign = await load();
   await runExamine({
     campaign,
     examiner: solver,
     id: "x-2",
-    setting: settingAsked({}, null),
-    checkerReviewer: scripted(),
+    setting: settingAsked({ solver: solver.model, "solver-effort": solver.effort }, null),
+    checkerReviewer: reviewer,
     requireWitness: true,
+    solver: { model: scriptedModel([]).model, models: () => present(solved.shift()).models() },
     session: (request, sandbox) =>
       examine({ ...request, model: examiner.model, models: examiner.models }, sandbox),
   });
+  expect(calibrationsOf(read(log))).toHaveLength(2);
+  expect(countedSolves(read(log))).toHaveLength(0);
+  expect(read(log).filter(({ kind }) => kind === "referee.draft")).toHaveLength(1);
+  expect(told.join("")).toContain("Nothing is admitted yet");
+  expect(told.join("")).toContain("failed check-product");
+  expect(packets.join("")).toContain("ex-002/ (trend) — original, solver");
   const replay = await load();
   const version = present(taskSets(read(log)).held[0]);
   const task = present(replay.packages().get(version));

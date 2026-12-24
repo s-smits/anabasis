@@ -18,7 +18,7 @@ import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { eventsOf, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
 import { isString, keyIfDefined } from "#src/meta/json-shape.ts";
-import { dirname, join } from "#src/meta/path.ts";
+import { basename, dirname, join } from "#src/meta/path.ts";
 import { errorMessage, parseArgs } from "#src/meta/process.ts";
 import { pooled } from "#src/meta/subprocess.ts";
 import {
@@ -44,7 +44,7 @@ import { keepReading } from "./accept.ts";
 
 export type DraftAuditor = (reader: AuditorConfig, target: DraftAuditCase) => Promise<DraftAuditFinding>;
 type DraftSeen = NonNullable<Awaited<ReturnType<typeof draftReading>>["read"]>;
-interface Scripted {
+export interface Scripted {
   readonly examiner: Partial<Parameters<Session<"draft">>[0]>;
   readonly solver: Partial<Parameters<ReturnType<typeof solvePath>["solveOnce"]>[2]>;
 }
@@ -80,14 +80,14 @@ const isRetryableAuditError = (error: string | null): error is string =>
 const seenInstrument = (seen: DraftSeen): string =>
   draftInstrumentDigest(seen.contract, { checks: seen.checks, tools: join(seen.bundle, ".toolchain") });
 
-function referenceTrialOf(
-  name: string,
+export function referenceTrialOf(
+  log: string,
   session: string,
   setting: AskedSetting,
-  scripted: Scripted["solver"] | undefined,
+  scripted?: Scripted["solver"],
 ) {
-  return async (seen: DraftSeen, signal?: AbortSignal): Promise<void> => {
-    const log = campaignLog(name);
+  const name = basename(dirname(log));
+  return async (seen: Omit<DraftSeen, "controls" | "reading">, signal?: AbortSignal): Promise<void> => {
     const events = readCompact(log, TRACE_KINDS);
     const { solver, limits } = setting.named;
     const by = { ...testSolverOf({ name, solver }, events), ...scripted, side: "calibrate" } as const;
@@ -283,7 +283,7 @@ export async function runDraft(input: {
   const recovered = await recoverStandingDraft({ ...review, events, jobs });
   if (recovered !== null) return recovered;
   const solves = session === examine && (setting.named.solver ?? opening?.solver ?? null) !== null;
-  const trial = solves ? referenceTrialOf(name, id, setting, input.scripted?.solver) : null;
+  const trial = solves ? referenceTrialOf(log, id, setting, input.scripted?.solver) : null;
   const tried = () => [...referenceTrial(readCompact(log, TRACE_KINDS)).lines.values()];
   let offered = false;
   let last: DraftSeen | undefined;

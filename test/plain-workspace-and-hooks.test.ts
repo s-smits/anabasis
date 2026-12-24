@@ -20,7 +20,7 @@ import { firstMessage as examinerOpening } from "../src/examiner/prompt.ts";
 import { examinerShell, inExaminerSandbox } from "../src/examiner/shell.ts";
 import { writing } from "../src/examiner/write.ts";
 import { readHarnessFiles } from "../src/harness/files.ts";
-import { installedHooks } from "../src/harness/programs.ts";
+import { hasSubmitHook } from "../src/harness/programs.ts";
 import { readChecker } from "../src/kernel/acceptance.ts";
 import { isSignificant, SCREEN_TASKS, signTestP, testOf } from "../src/kernel/compare.ts";
 import { lastReports, pairsReported, publicDraw } from "../src/kernel/reports.ts";
@@ -451,10 +451,10 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       const hookPath = join(toolTree, "hooks", "before_submit");
       writeFileSync(hookPath, "#!/bin/sh\nexit 0\n");
       chmodSync(hookPath, 0o644);
-      expect(installedHooks(toolTree)).toEqual([]);
+      expect(hasSubmitHook(toolTree)).toBe(false);
       expect(readHarnessFiles(root, [], []).plainBins).toBe(1);
       chmodSync(hookPath, 0o755);
-      expect(installedHooks(toolTree)).toEqual(["before_submit"]);
+      expect(hasSubmitHook(toolTree)).toBe(true);
       expect(readHarnessFiles(root, [], []).plainBins).toBe(0);
 
       const escaped = join(root, "outside");
@@ -462,7 +462,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       chmodSync(escaped, 0o755);
       rmSync(hookPath);
       symlinkSync(escaped, hookPath);
-      expect(installedHooks(toolTree)).toEqual([]);
+      expect(hasSubmitHook(toolTree)).toBe(false);
 
       const contract: Contract = {
         conventions: "",

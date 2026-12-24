@@ -2,7 +2,7 @@ import type { Limits } from "../kernel/solves.ts";
 import { ANSWER_FILE, ANSWER_FORMAT_FILE, isReservedWorkspacePath } from "../kernel/answer-files.ts";
 import { INLINE_INPUT_BYTES, instructionOf, opened, seededPath, taskFiles } from "../kernel/task.ts";
 import { boundText, plural } from "../meta/text.ts";
-import { GUIDE_FILE, HOOK_NAMES, type HookName, INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
+import { GUIDE_FILE, INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
 import { sha256 } from "../meta/digest.ts";
 import { mkdirSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
@@ -110,15 +110,6 @@ const groupedLibraries = (paths: readonly string[]): string[] =>
     (left) => `- ...and ${String(left)} more directories`,
   );
 
-const HOOK_TOLD: Readonly<Record<HookName, string>> = {
-  start:
-    "- Before your first turn a harness program looked at this workspace. What it had to say stands in `<harness_start>` in the first message; without that block nothing was looked at. Open the files yourself either way.",
-  after_command:
-    "- After a tool call that changed files it looks at the change. It speaks only when it has something for you, at the end of that result. Its silence is no approval.",
-  before_submit:
-    "- `submit` looks at your work once. If it finds something it pauses you a single time, so submit when you believe the work is right.",
-};
-
 function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined): string | null {
   if (capabilities === undefined) return null;
   const groups = [
@@ -158,14 +149,11 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
     ...(capabilities.docs.length === 0
       ? []
       : [`## Reference docs (\`$ANA_HARNESS_DOCS\`)\nInstalled docs: ${listedInline(capabilities.docs)}.`]),
-    ...(capabilities.hooks.length === 0
-      ? []
-      : [
-          [
-            "## What runs by itself",
-            ...HOOK_NAMES.flatMap((name) => (capabilities.hooks.includes(name) ? [HOOK_TOLD[name]] : [])),
-          ].join("\n"),
-        ]),
+    ...(capabilities.hook
+      ? [
+          "## What runs by itself\n`submit` looks at your work once. If it finds something it pauses you a single time, so submit when you believe the work is right.",
+        ]
+      : []),
   ];
   return groups.length === 0
     ? null
@@ -214,7 +202,7 @@ export const promptEnvelope = ({
   const guidance =
     guide === null && capBlock === null
       ? ""
-      : " The harness below was built on other tasks of related kinds. Let its tools take over the stages they fit; some run by themselves where stated. Read for yourself the files your conclusion rests on, and if a tool contradicts your own check of them, trust your check. The task’s deliverables, tool permissions, limits and submission rules come before the guide. Native and CLI calls run the same code.";
+      : " The harness below was built on other tasks of related kinds. Let its tools take over the stages they fit. Read for yourself the files your conclusion rests on, and if a tool contradicts your own check of them, trust your check. The task’s deliverables, tool permissions, limits and submission rules come before the guide. Native and CLI calls run the same code.";
   return [
     "You are an expert coding assistant operating inside pi, a coding agent harness.",
     `<addendum>\n${addendum}${guidance}\n</addendum>`,
@@ -245,11 +233,6 @@ export const publicView = ({ taskId, family, publicInput }: PublicTask): PublicT
 });
 
 export { workspaceInstruction };
-
-export const openedWith = (opening: string, found: string | null): string =>
-  found === null
-    ? opening
-    : `${opening}\n\n<harness_start>\nAn automatic first look, which may have missed things:\n${found}\n</harness_start>`;
 
 export function firstTurn(
   task: PublicTask,

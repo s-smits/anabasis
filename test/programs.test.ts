@@ -177,7 +177,7 @@ describe("the programs a harness installed", () => {
       binLines: 2,
       libFiles: 2,
       libLines: 5,
-      hooks: ["before_submit"],
+      hook: true,
       docs: ["methods.md"],
       docBytes: 25,
       guideLines: 2,
@@ -187,11 +187,11 @@ describe("the programs a harness installed", () => {
       linked: true,
     });
     expect(inv === null ? "" : formatHarnessInventory(inv)).toBe(
-      "2 programs (2L: native-bin, stat-scan) · 2 lib (5L) · hooks: before_submit · 1 doc (25 B) · guide 2L (25 B)",
+      "2 programs (2L: native-bin, stat-scan) · 2 lib (5L) · hook · 1 doc (25 B) · guide 2L (25 B)",
     );
     expect(
       inv === null ? "" : formatHarnessInventory({ ...inv, programs: ["one"], libFiles: 1, docs: [] }),
-    ).toBe("1 program (2L: one) · 1 lib (5L) · hooks: before_submit · guide 2L (25 B)");
+    ).toBe("1 program (2L: one) · 1 lib (5L) · hook · guide 2L (25 B)");
     expect([512, 1023, 1024, 2048, 1024 ** 2, 2 * 1024 ** 2].map(formatBytes)).toEqual([
       "512 B",
       "1023 B",
@@ -210,7 +210,7 @@ describe("the programs a harness installed", () => {
       binLines: 0,
       libFiles: 0,
       libLines: 0,
-      hooks: [],
+      hook: false,
       docs: [],
       docBytes: 0,
       guideLines: null,
@@ -266,7 +266,7 @@ describe("the programs a harness installed", () => {
       libraries: ["R/fit.R", "lib/anastat/__init__.py", "lib/anastat/survey.py"],
       envScript: true,
       docs: ["survey.md"],
-      hooks: ["before_submit"],
+      hook: true,
       hasBuild: false,
     });
     const withTool = {
@@ -300,7 +300,7 @@ describe("the programs a harness installed", () => {
         libraries: [],
         envScript: false,
         docs: [],
-        hooks: [],
+        hook: false,
         hasBuild: false,
       });
     }

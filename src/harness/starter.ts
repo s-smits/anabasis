@@ -1,4 +1,4 @@
-import { AGENT_DIR, CODING_TOOLS, HOOKS } from "../meta/bundle-layout.ts";
+import { AGENT_DIR, CODING_TOOLS } from "../meta/bundle-layout.ts";
 import { mkdirSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { join } from "../meta/path.ts";
@@ -97,34 +97,6 @@ print(f"Saved '{best}' to {out}. Equally good rotas differ on: {', '.join(undeci
 sys.exit(over[best] > 0)
 `,
   },
-  hooks: {
-    after_command: `#!/usr/bin/env python3
-import json, sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from rota import assess
-
-def read(path, *keys):
-    try:
-        data = json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) and all(key in data for key in keys) else None
-
-known = [found for path in Path(".").rglob("*.json") if (found := read(path, "staff", "shifts"))]
-for path in json.loads(sys.argv[1]).get("changed", []):
-    rota = read(path, "assignments")
-    if rota is None or len(known) != 1:
-        continue
-    try:
-        over = [f"{p} {used} of {cap}" for p, (used, cap) in assess(rota, known[0]).items() if used > cap]
-    except (ValueError, LookupError, TypeError) as error:
-        over = [str(error)]
-    if over:
-        print(f"{path} breaks the staff limits: {', '.join(over)}.")
-`,
-  },
   guide: `# Operating Guide
 
 - When a request holds staff limits and shifts, call \`plan-rota\` first. It saves the best rota.
@@ -143,35 +115,13 @@ Build few tools and let each take over a whole stage that the solver would other
 
 Thinking is a stage too. Take the solver’s calculation as a function, test what it takes for granted, and rerun it with other sound choices and values where the decision could turn on them. Time a small run first, use \`$ANA_SOLVE_CPUS\` workers and stop with what you have before a command would time out.
 
-## Three moments that come by themselves
-
-A solver forgets a tool it has to remember. Put what always matters in a hook, an executable the host runs in the solver’s workspace with your toolchain. All three are optional.
-
-| \`.toolchain/hooks/\` | When it runs | What the solver sees | Limit |
-| --- | --- | --- | --- |
-| \`start\` | once, before the first turn | your output in the opening message, up to ${String(HOOKS.start.bytes)} characters | ${String(HOOKS.start.seconds)} s |
-| \`after_command\` | after a successful call that changed files | your output at the end of that result, up to ${String(HOOKS.after_command.bytes)} characters | ${String(HOOKS.after_command.seconds)} s |
-| \`before_submit\` | at \`submit\` | your output, if you exit with a status other than 0. It pauses the solver once | ${String(HOOKS.before_submit.seconds)} s |
-
-\`after_command\` follows any successful call that changed files, your native tools included, and gets one JSON argument, \`{"tool":"bash","changed":["report.md"]}\`. The others get \`{}\`. \`$ANA_INPUTS\` names a JSON file that maps each path the solver started with to its SHA-256, when the host could list them.
-
-Let \`start\` point to versions, gaps and open questions, and never to a conclusion: the solver must still open the files. \`after_command\` can rerun a calculation the moment it is written. Speak only on evidence from this workspace and stay silent on sound work, because a hook that talks every time is soon ignored. Try each hook on a good delivery as well as on a poor one. Keep its notes in \`$TMPDIR\`: a file it leaves in the workspace is handed in with the work.
-
-Only standard output counts, and \`start\` and \`after_command\` say the same thing once. A time-out shows nothing, and neither does a status other than 0 from those two. \`before_submit\` shows what it printed when it ends with a status from 1 to 125, so let a crash print nothing. Two time-outs switch \`after_command\` off. Practice and comparisons tell you how often each ran, spoke and failed.
-
-This example stays silent until a saved rota breaks the limits. Save it as \`.toolchain/hooks/after_command\`.
-
-\`\`\`python
-${EXAMPLE.hooks.after_command.trimEnd()}
-\`\`\`
-
-It uses the library of the example tool, \`.toolchain/lib/rota.py\`:
+The example tool below rests on this library, \`.toolchain/lib/rota.py\`:
 
 \`\`\`python
 ${EXAMPLE.libraries["rota.py"].trimEnd()}
 \`\`\`
 
-Test imports and hooks from a fresh workspace, including package dependencies. For this example, put \`${EXAMPLE.env}\` in \`.toolchain/env.sh\`.
+Test imports from a fresh workspace, including package dependencies. For this example, put \`${EXAMPLE.env}\` in \`.toolchain/env.sh\`.
 
 ## Registering a native tool
 
@@ -189,10 +139,10 @@ Save this adapter as \`.toolchain/bin/${PLANNER}\`.
 ${EXAMPLE.programs[PLANNER].trimEnd()}
 \`\`\`
 
-In one call it reads the limits, tries several rules, checks each rota, saves the best and names what is still open. Create the directories you use and make each file executable. The command below writes the manifest with the four coding presets and one tool. Try limits that no rota can meet and a draft with an unknown shift.
+In one call it reads the limits, tries several rules, checks each rota, saves the best and names what is still open. Create the directories you use and make the file executable. The command below writes the manifest with the four coding presets and one tool. Try limits that no rota can meet and a draft with an unknown shift.
 
 \`\`\`sh
-chmod +x .toolchain/bin/${PLANNER} .toolchain/hooks/after_command
+chmod +x .toolchain/bin/${PLANNER}
 python3 - .toolchain/bin/${PLANNER} <<'PY'
 import json, subprocess, sys
 tools = [json.loads(subprocess.check_output([p, "--spec"])) for p in sys.argv[1:]]
@@ -208,7 +158,7 @@ Use distinct names of up to 45 letters, digits, underscores or hyphens, starting
 
 ## Other components
 
-- Keep \`agent/BUILT_AGENTS.md\` short. Every rule names its trigger: when you see this, do that. Leave out what a hook or tool already does by itself.
+- Keep \`agent/BUILT_AGENTS.md\` short. Every rule names its trigger: when you see this, do that. Leave out what a tool already does by itself.
 - Vendor libraries and portable dependencies under \`.toolchain/\` for offline use on Linux. Its \`bin/\` is on PATH. Resolve paths from \`$ANA_TOOLCHAIN\`. Bash sources \`.toolchain/env.sh\` automatically.
 - Compile native dependencies with an executable \`.toolchain/setup\`. Write its outputs to \`$ANA_TOOLCHAIN_BUILD\`. They are cached per machine and read-only in solves, with \`$ANA_TOOLCHAIN_BUILD/bin\` on PATH. Keep \`.toolchain/\` itself free of compiled binaries. Your own shell has no build directory, so test programs that need it with \`check_harness\` and practice.
 

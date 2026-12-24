@@ -21,7 +21,7 @@ import { endingOf, latestBuilt, promoted } from "#src/kernel/reports.ts";
 import {
   AGENT_DIR,
   GUIDE_FILE,
-  isHookPath,
+  SUBMIT_HOOK,
   TOOL_HOST_DIR,
   TOOL_TREE_DIR,
   TOOLS_SPEC_FILE,
@@ -292,7 +292,7 @@ function coupledFiles(harnessDir: string, answerKeys: readonly string[]): Set<st
   const info = readHarnessFiles(harnessDir, answerKeys, []);
   const coupled = new Set([...info.campaignRefFiles, ...info.coupledBins]);
   const candidates = info.written
-    .filter(({ path }) => isBinPath(path) || isLibraryPath(path) || isHookPath(path))
+    .filter(({ path }) => isBinPath(path) || isLibraryPath(path) || path === SUBMIT_HOOK.path)
     .map(({ path, text }) => {
       const stems = new Set<string>();
       for (const [, fromMod, importList, pyMod, jsMod] of text.matchAll(IMPORT_REF_RE)) {
@@ -380,7 +380,8 @@ export function stripHostOnly(
     removed.push(rel);
   };
   for (const rel of [...campaignFiles].toSorted()) {
-    if ((isLibraryPath(rel) || isHookPath(rel)) && existsSync(join(root, rel))) drop(join(root, rel), rel);
+    if ((isLibraryPath(rel) || rel === SUBMIT_HOOK.path) && existsSync(join(root, rel)))
+      drop(join(root, rel), rel);
   }
   for (const dir of toolTreeSearchDirs(root)) {
     for (const e of readdirSync(dir, { withFileTypes: true })) {

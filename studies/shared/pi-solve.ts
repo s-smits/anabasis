@@ -1,5 +1,5 @@
 import { removeWhole, type SolveDirs } from "#src/sandbox/policy.ts";
-import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type AssistantMessage, createModels, type ThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -32,11 +32,11 @@ import {
   solverSandbox,
 } from "#src/tools/command.ts";
 import { sandboxedEnv } from "#src/tools/env.ts";
-import { solveHooks } from "#src/tools/hooks.ts";
+import { submitHook } from "#src/tools/hooks.ts";
 import { CAMPAIGN_FILE_RE } from "#src/harness/files.ts";
 import { harnessCapabilities, openHarness } from "#src/harness/programs.ts";
 import { materializeToolchain } from "#src/harness/setup.ts";
-import { NUDGE, openedWith, promptEnvelope, sandboxEnvironment } from "#src/solver/prompt.ts";
+import { NUDGE, promptEnvelope, sandboxEnvironment } from "#src/solver/prompt.ts";
 import { startDeadline, timed } from "#src/solver/run.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
 import { trajectoryOf } from "./atif.ts";
@@ -144,7 +144,7 @@ function duty(ask: Asked, guide: string | null): string {
 
 function submitTool(
   said: { submitted: boolean },
-  beforeSubmit: ReturnType<typeof solveHooks>["beforeSubmit"],
+  beforeSubmit: ReturnType<typeof submitHook>["beforeSubmit"],
 ): AgentTool {
   return tool({
     name: "submit",
@@ -318,9 +318,9 @@ async function rollout(ask: Asked, root: string) {
           },
         })
       : sandboxedEnv(sandbox);
-  const hooks = solveHooks({
+  const hook = submitHook({
     env,
-    installed: capabilities.hooks,
+    installed: capabilities.hook,
     home: cwd,
     staged: dirs.staged,
     clock,
@@ -330,10 +330,9 @@ async function rollout(ask: Asked, root: string) {
   const defined = [
     ...(sandbox === null
       ? directCodingTools(selected, prefix, harness.tools)
-      : codingTools(sandbox, selected, harness.tools)
-    ).map(hooks.watched),
+      : codingTools(sandbox, selected, harness.tools)),
     ...searchTools,
-    submitTool(said, hooks.beforeSubmit),
+    submitTool(said, hook.beforeSubmit),
   ];
   const started = performance.now();
   clock.started = started;
@@ -363,7 +362,6 @@ async function rollout(ask: Asked, root: string) {
     checkBudget().catch(() => undefined);
   };
   const stops = [deadline.signal, budget.signal];
-  const found = await hooks.start(withAbortSignal(AbortSignal.any(stops), BACKGROUND_CONTEXT));
   let crash: string | null = null;
   let spent: Awaited<ReturnType<typeof runAgent>>["spent"];
   try {
@@ -373,7 +371,7 @@ async function rollout(ask: Asked, root: string) {
       id: "pi-solve",
       effort: ask.effort,
       system: prompt,
-      opening: openedWith(ask.instruction, found),
+      opening: ask.instruction,
       tools,
       env,
       toolTree: sandbox?.dirs.overlay ?? sandbox?.toolTree ?? harness.toolTree,
@@ -434,7 +432,7 @@ async function rollout(ask: Asked, root: string) {
     effort: ask.effort,
     sandboxed: ask.sandbox,
     prompts,
-    ...keyIfDefined("hooks", hooks.figures()),
+    ...keyIfDefined("hooks", hook.figures()),
     seconds: (performance.now() - started) / 1000,
     ...spent,
   };

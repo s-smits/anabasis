@@ -466,8 +466,25 @@ describe("scheduler decision boundaries", () => {
     ];
     expect(supplyRun(gatedAfterCompare, PLAN)).toBe(0);
 
+    const powered = poweredFloor(PLAN.wanted.level, 40);
+    const undecided = [
+      ev("campaign.opened", { freshIncumbent: true }),
+      CHECKED,
+      FROZEN,
+      ev("build.checkpoint", { session: "b-1", harness: "h-1", incumbent: STARTER }),
+      ...manyHeld("t", powered),
+    ];
+    const large = { ...PLAN, practice: null, wanted: { ...PLAN.wanted, target: 40 } };
+    expect(nextAction(undecided, large)).toMatchObject({ move: "examine", code: "decision" });
+    expect(nextAction([...undecided, examFin("x-1")], large)).toMatchObject({
+      move: "compare",
+      fresh: "h-1",
+    });
+
     const emptyFirst = [...base, examFin("x-1"), examFin("x-2")];
     expect(supplyRun(emptyFirst, PLAN)).toBe(2);
+    const review = ev("campaign.move", { move: "examine", code: "practice", session: "x-1" });
+    expect(supplyRun([review, ...emptyFirst], PLAN)).toBe(1);
 
     const shortWithPatienceSpent = [
       CHECKED,

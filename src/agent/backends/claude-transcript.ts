@@ -302,8 +302,9 @@ const COST_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "total"] as c
 export function addUsage(into: Usage, usage: Usage): void {
   for (const field of USAGE_FIELDS) into[field] += usage[field];
   for (const field of COST_FIELDS) into.cost[field] += usage.cost[field];
-  if (usage.cacheWrite1h !== undefined) into.cacheWrite1h = (into.cacheWrite1h ?? 0) + usage.cacheWrite1h;
-  if (usage.reasoning !== undefined) into.reasoning = (into.reasoning ?? 0) + usage.reasoning;
+  for (const field of ["cacheWrite1h", "reasoning"] as const) {
+    if (usage[field] !== undefined) into[field] = (into[field] ?? 0) + usage[field];
+  }
 }
 
 export const emptyTurn = (model: Model<Api>, responseModel?: string): AssistantMessage => ({

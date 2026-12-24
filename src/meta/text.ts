@@ -1,5 +1,3 @@
-import { compareCodeUnits } from "./digest.ts";
-
 const NL = 0x0a;
 
 export function hasText(value: string | null | undefined): value is string {
@@ -58,7 +56,7 @@ export function countBy<T>(values: readonly T[], key: (value: T) => string): Rec
 
 export const byFrequency = <T, K extends string>(values: readonly T[], key: (value: T) => K) =>
   [...Map.groupBy(values, key)]
-    .toSorted(([a], [b]) => compareCodeUnits(a, b))
+    .toSorted(([a], [b]) => a.localeCompare(b))
     .toSorted(([, left], [, right]) => right.length - left.length);
 
 export const mean = (values: readonly number[]): number | null =>

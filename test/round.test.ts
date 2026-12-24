@@ -1515,7 +1515,14 @@ describe("a round", () => {
     const s = await setup([edit, finish], () => REJECTED);
     const ruled = { s1: "check-defect", s2: "check-defect", s3: "check-defect" } as const;
     const objective = { direction: "lower" } as const;
-    const report = await s.built("b-1", { auditor: referee(s.log, ruled), defects: 1, objective });
+    const tries = (version: string) => s.asked.filter((one) => one.version === version).length;
+    const before: number[] = [];
+    const reader = referee(s.log, ruled);
+    const auditor = async (solve: string, version: string) => {
+      before.push(tries(version));
+      return await reader(solve, version);
+    };
+    const report = await s.built("b-1", { auditor, defects: 1, objective });
     expect(report).toMatchObject({
       scored: null,
       aside: ["s1", "s2"],
@@ -1528,7 +1535,7 @@ describe("a round", () => {
     const last = reached.at(-1) ?? "";
     expect(reached.filter((version) => version in ruled)).toHaveLength(2);
     expect(last in ruled).toBe(true);
-    expect(s.asked.filter(({ version }) => version === last)).toHaveLength(1);
+    expect([...new Set([...before, tries(last)])]).toEqual([4]);
     expect(stopRule(read(s.log))).toEqual({ sinceStep: 0, stop: false });
   });
 

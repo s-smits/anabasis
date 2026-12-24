@@ -7,6 +7,7 @@ import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel
 import {
   acceptedAnswers,
   checkerVerdict,
+  passed,
   proposalsOf,
   ranUnder,
   solvesIn,
@@ -231,8 +232,9 @@ function packet(given: {
   readonly verdict: LoggedVerdict;
   readonly acceptedFiles: readonly AnswerFile[] | null;
   readonly refusing: ReadonlyMap<string, Refusing>;
+  readonly others: readonly string[];
 }): string {
-  const { fail, verdict, acceptedFiles, refusing } = given;
+  const { fail, verdict, acceptedFiles, refusing, others } = given;
   const statements = new Map(fail.contract.rules.map((rule) => [rule.id, rule.statement]));
   const lines = [...refusing].map(
     ([id, { fields, rules }]) =>
@@ -257,7 +259,28 @@ function packet(given: {
       ? "Edit work/ and call verify_dir."
       : `Edit work/answer.json or work/${DELIVERABLES.folder}/ and call verify_dir.`,
     `Refusing checks:\n${lines.join("\n") || "(none named)"}`,
+    ...others,
   ].join("\n\n");
+}
+
+function otherTries(events: readonly LogEvent[], solve: string, blocking: readonly string[]): string[] {
+  const ran = ranUnder(events, solvesIn(events));
+  const own = ran.find(({ id }) => id === solve);
+  if (own === undefined || !isString(own.start.comparison)) return [];
+  const verdicts = verdictsOf(events);
+  const others = ran.filter(
+    (each) =>
+      each.id !== solve &&
+      each.under.task === own.under.task &&
+      each.start.comparison === own.start.comparison &&
+      passed(each) !== null,
+  );
+  const same = others.filter(({ id }) =>
+    blockingOf(verdicts.get(id)?.checker ?? null).some((check) => blocking.includes(check)),
+  );
+  return [
+    `Other tries of this task so far: ${String(others.length)}. Refused by the same check: ${String(same.length)}.`,
+  ];
 }
 
 const DELIVERABLE_FILE = `${FILE}${DELIVERABLES.folder}/`;
@@ -559,7 +582,13 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
       session: {
         reader,
         system: SYSTEM_PROMPT,
-        opening: packet({ fail, verdict, acceptedFiles: acceptedExtra?.accepted.files ?? null, refusing }),
+        opening: packet({
+          fail,
+          verdict,
+          acceptedFiles: acceptedExtra?.accepted.files ?? null,
+          refusing,
+          others: otherTries(events, fail.solve, verdict.blocking),
+        }),
         log: fail.log,
         over: () => found.ruling !== undefined,
         most: MODEL_TURN_LIMIT,

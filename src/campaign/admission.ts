@@ -1,5 +1,5 @@
 import { frozenChecker } from "../kernel/acceptance.ts";
-import { comparisonFloor, sizeLines } from "../kernel/compare.ts";
+import { comparisonFloor, poweredFloor, sizeLines } from "../kernel/compare.ts";
 import {
   CALL_KINDS,
   type EventKind,
@@ -190,7 +190,7 @@ function sizeOf(supply: Supply, wanted: Pick<CompareRequest, "target" | "level" 
     wanted.judged === true || wanted.judged === "tie-break"
       ? wanted.solves + (wanted.solves % 2 === 0 ? wanted.solves / 2 : 0)
       : 0;
-  const priced = Math.max(scored, floor);
+  const priced = Math.max(scored, poweredFloor(wanted.level, wanted.target));
   return {
     scored,
     floor,

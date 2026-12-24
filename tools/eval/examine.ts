@@ -54,12 +54,18 @@ export function unreleasedHintLeak(campaign: Campaign, message: string): string 
     const { publicInput, hidden, ...rest } = packageOf(version);
     return { version, ...rest, publicInput: [publicInput, hidden] };
   });
+  const kept = released.map((version) => ({
+    version,
+    taskId: null,
+    family: null,
+    publicInput: packageOf(version).hidden,
+  }));
   const criteria = (campaign.contract.objective?.items ?? []).flatMap((item) =>
     item.kind === "judge" ? [item.criterion] : [],
   );
   const hit = scanTaskLeaks(
     [{ digest: "hint", entries: [["message", message]] }],
-    [...unreleased, { version: "judge", taskId: null, family: null, publicInput: criteria }],
+    [...unreleased, ...kept, { version: "judge", taskId: null, family: null, publicInput: criteria }],
     false,
   ).scanned[0]?.hits.find(
     ({ kind, text: m }) =>

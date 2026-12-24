@@ -29,7 +29,7 @@ Every metric delegates to its owning module:
 - Whole-release powered A/A honesty (full local archive population): [table.ts](../promotion-tuner/scripts/table.ts)
 - First-seen saturation & settlement: [reports.ts](../../../src/kernel/reports.ts), [summary.ts](../../../tools/runs/summary.ts)
 - Last 5 genuine `synthesis.md` WRIs & vetting rows (excluding `review*.md`/`ab-synthesis.md` stand-ins): [index.ts](../../../tools/wri/index.ts), [findings.ts](../../../tools/wri/findings.ts)
-- Domain breakers & prompt drift: [wri2p2.ts](../run-improvement-campaign/scripts/wri2p2.ts)
+- Prompt drift: [wri2p2.ts](../run-improvement-campaign/scripts/wri2p2.ts)
 - External JobBench strata, 8-task partitions & Student-t prediction bound (`df <= 30` exact table, Cornish-Fisher asymptotic `df > 30`): [bench.ts](../../../tools/runs/bench.ts), [regressions.ts](../../../tools/wri/regressions.ts), [outside.md](../run-improvement-campaign/references/outside.md)
 - Release proof advisory & shared run-integrity check: [release-proof.ts](../../../tools/runtime/release-proof.ts)
 
@@ -41,7 +41,7 @@ External transfer (`jobstat` → JobBench) is the primary optimisation target; `
 
 | Regime | `jobstat` : `buffer` | Policy |
 | --- | --- | --- |
-| **Domain circuit breaker or prompt drift active** | **`0 : 1`** | Halt ordinary `jobstat` launches when `breaker · jobstat` or unresolved `prompt-drift · jobstat` fires (`wri2p2.ts due`). Audit frozen inputs, rubric headroom, and grounding first; reopen only after a proved structural fix passes bounded simulation or operator §3 decision. |
+| **Prompt drift unexplained** | **`0 : 1`** | Explain `prompt-drift · jobstat` (`wri2p2.ts due`) before the next ordinary `jobstat` launch. |
 | **Normal steady state** | **`2 : 1`** | Two fresh `jobstat` ablation campaigns per one `buffer` control (~90% of dollars on `jobstat` + JobBench at 1 pair per promoted run, while preserving ~1 comparison-bearing `buffer` run per release tag). |
 | **Shared scoring / supply / scheduler overhaul** | **`1 : 1`** | Pair `jobstat` and `buffer` evenly until matched controls confirm no generality regression. |
 | **Every candidate version tag** | **Recommended fresh `buffer` canary** | Check for a fresh, settled (`ended` or `ablationPaused`), clean-receipt, measurement-valid `buffer` run at the exact release `headSha` (passing shared `release-proof.ts` integrity checks: one provider family, an exam frozen without faults, audited sound and fully admitted, `0` reverts, `>= 1` powered A/A, `0` A/A false steps), reported per solver family (`claude` and `openai-codex` recommended on shared solver/scoring changes, plus any other verified family; reuse a qualifying release proof whenever it is `buffer`). |
@@ -64,9 +64,9 @@ Never feed external task text, rubrics, scores, or benchmark-keyed repairs into 
 
 | Moment | Action |
 | --- | --- |
-| **Mid-run anomaly** ([campaign-checkup](../campaign-checkup/SKILL.md)) | Run default `snapshot.ts` to place live saturation, A/A, and alerts beside the last 5 WRIs and active domain breakers. |
+| **Mid-run anomaly** ([campaign-checkup](../campaign-checkup/SKILL.md)) | Run default `snapshot.ts` to place live saturation, A/A, and alerts beside the last 5 WRIs. |
 | **After a pause, before a change is kept or withdrawn** ([run-improvement-campaign](../run-improvement-campaign/SKILL.md) §8) | Run `snapshot.ts --log <run> --baseline <locked-baseline>`. Reconcile the matched active-hour table (with 95% Wilson CIs; incompatible or seeded pairs are marked ineligible), retained promotions, unseen `written-after` split (older logs), last 5 WRI `I0`/`I1` carry/operator items, and external pairs before applying the bars in §8. |
-| **Before a fresh launch** ([run-improvement-campaign](../run-improvement-campaign/SKILL.md) §3) | Reread `snapshot.ts` alongside `wri2p2.ts due` to verify domain breakers, prompt drift, and cadence (`0:1`, `1:1`, or `2:1`), and record the regression falsifier in predictions. |
+| **Before a fresh launch** ([run-improvement-campaign](../run-improvement-campaign/SKILL.md) §3) | Reread `snapshot.ts` alongside `wri2p2.ts due` to verify prompt drift and cadence (`0:1`, `1:1`, or `2:1`), and record the regression falsifier in predictions. |
 | **Before every release tag** (release pipeline) | Run `snapshot.ts --head <full-sha> --tag v<x.y.z> --proof <claude-run> --proof <codex-run> --log <buffer-canary> --baseline <locked-buffer-baseline>` immediately before `land --merge --tag` (and before tagging an already-merged commit). Any change to `headSha` invalidates earlier sign-off. |
 
 ## 5. Explicit exclusions

@@ -150,10 +150,14 @@ A solver forgets a tool it has to remember. Put what always matters in a hook, a
 | \`.toolchain/hooks/\` | When it runs | What the solver sees | Limit |
 | --- | --- | --- | --- |
 | \`start\` | once, before the first turn | your output in the opening message, up to ${String(HOOKS.start.bytes)} characters | ${String(HOOKS.start.seconds)} s |
-| \`after_command\` | after a bash, write or edit call that changed files | your output at the end of that result, up to ${String(HOOKS.after_command.bytes)} characters | ${String(HOOKS.after_command.seconds)} s |
+| \`after_command\` | after a successful call that changed files | your output at the end of that result, up to ${String(HOOKS.after_command.bytes)} characters | ${String(HOOKS.after_command.seconds)} s |
 | \`before_submit\` | at \`submit\` | your output, if you exit with a status other than 0. It pauses the solver once | ${String(HOOKS.before_submit.seconds)} s |
 
-\`after_command\` gets one JSON argument, \`{"tool":"bash","changed":["report.md"]}\`, and the others get \`{}\`. \`$ANA_INPUTS\` names a JSON file with the SHA-256 of every file the solver started with, when the host could list them. \`start\` can map the sources and say what does not reconcile. \`after_command\` can rerun a calculation the moment it is written. Speak only when you have something the solver would act on, and stay silent on sound work: a hook that talks every time is soon ignored. Only standard output counts, and the same text is shown once. A crash or a time-out shows nothing and is counted as failed, as is a status other than 0 from \`start\` or \`after_command\`. Practice and comparisons tell you how often each ran, spoke and failed.
+\`after_command\` follows any successful call that changed files, your native tools included, and gets one JSON argument, \`{"tool":"bash","changed":["report.md"]}\`. The others get \`{}\`. \`$ANA_INPUTS\` names a JSON file that maps each path the solver started with to its SHA-256, when the host could list them.
+
+Let \`start\` point to versions, gaps and open questions, and never to a conclusion: the solver must still open the files. \`after_command\` can rerun a calculation the moment it is written. Speak only on evidence from this workspace and stay silent on sound work, because a hook that talks every time is soon ignored. Try each hook on a good delivery as well as on a poor one. Keep its notes in \`$TMPDIR\`: a file it leaves in the workspace is handed in with the work.
+
+Only standard output counts, and \`start\` and \`after_command\` say the same thing once. A time-out shows nothing, and neither does a status other than 0 from those two. \`before_submit\` shows what it printed when it ends with a status from 1 to 125, so let a crash print nothing. Two time-outs switch \`after_command\` off. Practice and comparisons tell you how often each ran, spoke and failed.
 
 This example stays silent until a saved rota breaks the limits. Save it as \`.toolchain/hooks/after_command\`.
 

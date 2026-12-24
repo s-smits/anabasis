@@ -112,9 +112,9 @@ const groupedLibraries = (paths: readonly string[]): string[] =>
 
 const HOOK_TOLD: Readonly<Record<HookName, string>> = {
   start:
-    "- Before your first turn the harness read this workspace. What it found stands in the first message.",
+    "- Before your first turn a harness program looked at this workspace. What it had to say stands in `<harness_start>` in the first message; without that block nothing was looked at. Open the files yourself either way.",
   after_command:
-    "- After a command, write or edit that changed files it looks at the change. It speaks only when it has something for you, at the end of that result.",
+    "- After a tool call that changed files it looks at the change. It speaks only when it has something for you, at the end of that result. Its silence is no approval.",
   before_submit:
     "- `submit` looks at your work once. If it finds something it pauses you a single time, so submit when you believe the work is right.",
 };
@@ -214,7 +214,7 @@ export const promptEnvelope = ({
   const guidance =
     guide === null && capBlock === null
       ? ""
-      : " The harness below was built for this kind of work. Use its tools wherever they fit: they take over whole stages, and some run by themselves where stated. If one contradicts your own check of the inputs, trust your check. The task’s deliverables, tool permissions, limits and submission rules come before the guide. Native and CLI calls run the same code.";
+      : " The harness below was built on other tasks of related kinds. Let its tools take over the stages they fit; some run by themselves where stated. Read for yourself the files your conclusion rests on, and if a tool contradicts your own check of them, trust your check. The task’s deliverables, tool permissions, limits and submission rules come before the guide. Native and CLI calls run the same code.";
   return [
     "You are an expert coding assistant operating inside pi, a coding agent harness.",
     `<addendum>\n${addendum}${guidance}\n</addendum>`,
@@ -249,7 +249,7 @@ export { workspaceInstruction };
 export const openedWith = (opening: string, found: string | null): string =>
   found === null
     ? opening
-    : `${opening}\n\n<harness_start>\nThe harness read this workspace before you began:\n${found}\n</harness_start>`;
+    : `${opening}\n\n<harness_start>\nAn automatic first look, which may have missed things:\n${found}\n</harness_start>`;
 
 export function firstTurn(
   task: PublicTask,

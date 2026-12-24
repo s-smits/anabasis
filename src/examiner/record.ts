@@ -589,15 +589,16 @@ function supplyHealthLines(
     heldCount += 1;
     if (pool.outcomes.has(v)) spent += 1;
   }
+  const ask = eventsOf(ctx.events, "campaign.move").findLast(({ event }) => event.data.move === "examine");
   return keep([
     current &&
       `${String(pool.held)} held, ${String(heldCount - spent)} without a recorded outcome, ${String(pool.released)} in practice.`,
     current &&
-      (!ctx.drawing
-        ? spent > 0
-          ? `${plural(spent, "held task")} appeared in a comparison. Release useful spent families for practice before the next candidate freezes.`
-          : "The next comparison only scores tasks written after the candidate freezes; tasks held now will not be scored in it. Release a useful family for practice now when worth retiring it, and keep the rest for fresh post-freeze variants."
-        : `${String(pool.frontier.length)} of ${plural(target, "new task")} ready. Write fresh instances for the next comparison.${spent > 0 ? ` ${plural(spent, "spent held task")} can be released as practice.` : ""}`),
+      (ctx.drawing
+        ? `${String(pool.frontier.length)} of ${plural(target, "new task")} ready. Write fresh tasks for the frozen candidate.`
+        : ask?.event.data.code === "practice"
+          ? "Review existing tasks for practice. Discard easy repeats unless they test a distinct failure. Release useful families, then call `finish`. Only tasks written after the candidate freezes can count in the next comparison."
+          : "Write new tasks. Only tasks written after freeze can count in the next comparison."),
     repeated.length > 0 &&
       `Reference passed every attempt (comparisons): ${repeated.join(", ")}. Check for remaining differences in quality.`,
     highVariance.length > 0 &&

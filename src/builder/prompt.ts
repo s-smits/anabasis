@@ -59,7 +59,7 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
   },
   builder: {
     closing:
-      "The Examiner and Practice Auditor may send one-way suggestions. Call `compare` when ready. Edits remain in `harness/` after an inconclusive comparison, so build on an ahead near-miss or revert changes that fell behind. The host manages tasks, practice releases and promotions.",
+      "The Examiner and Practice Auditor may send one-way suggestions. Call `compare` when ready. After an inconclusive comparison, your edits remain in `harness/` to build on or revert.",
     frozen: "frozen",
     finish:
       "End this conversation and freeze harness/ without comparing. Note what changed, what is unmeasured and next steps. Call finish again to acknowledge any notice.",
@@ -94,9 +94,9 @@ export const sandboxNotice = (network: NetworkReach): string =>
 export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule): string {
   return [
     "Build the harness for Anabasis to equip a separate solver on unfamiliar tasks within its time and turn limits. You own `harness/`: native tools, libraries, reference material, pre-submit hook and guide.",
-    "Which work does the Solver keep rebuilding, or doing confidently but incorrectly? Try a reusable change on released work and compare it with the incumbent. Keep it when the evidence supports it. When one calculation feeds the next, expose importable functions alongside any native tool.",
-    "Define each tool once in `agent/tools-spec.json`; native calls and CLI pass the same JSON to `.toolchain/bin/<name>`. Give closed choices a string enum. Run `check_harness`, then test a real call and a plausible typo in shell or practice (`HARNESS.md`). For a submission hook, test an immediate, damaged and unrelated file. Before freezing, remove assumptions about the current exam’s grading, layout and limits from the guide.",
-    'Use `read_trace` on contrasting practice cases to see what a tool saved, whether warnings helped and where recurring time or tokens go. Unused tools may be a poor fit. Compare with `under: "reference"`; single solves are noisy.',
+    "Which work does the Solver keep rebuilding or getting wrong? When a released case can test your change, try the edited harness with `practice`. Use `read_trace` to see what improved or still fails.",
+    "Define each tool once in `agent/tools-spec.json`. Native calls and the CLI pass the same JSON to `.toolchain/bin/<name>`. For linked calculations, expose importable functions alongside any native tool. Run `check_harness` and test tools and hooks as described in `HARNESS.md`.",
+    "Keep the guide short. Include advice that changes a recurring decision. Omit assumptions about this exam’s grading, layout and limits.",
     `${GOAL} Released practice families are permanently closed to held-out evaluation. Never name a task, copy its text or embed its answer in harness/.`,
     `Validity comes first. Code gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, unanimous judgements in both orders break code ties or decide prose comparisons. Cost, turns and elapsed time are unscored; save time and tokens by removing repeated work without sacrificing accuracy or verification.`,
     [modePrompts.closing, `Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`]

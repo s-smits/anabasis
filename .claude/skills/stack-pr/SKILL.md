@@ -45,7 +45,7 @@ gh pr create --draft --base <parent> --head <branch> --title "<title>" --body-fi
 bun .claude/skills/stack-pr/scripts/republish.ts --link <new-pr> --yes
 ```
 
-Once GitHub shows the new head, `--link` extends the existing native stack with just the missing PRs. It checks out no branch, edits no bases and pushes no commits. A complete stack needs no writes. A single PR can stand alone.
+Once GitHub shows the new head, `--link` extends the uppermost native stack or creates one if none exists. It preserves splits, edits no bases and pushes no commits. A fully linked chain needs no writes. A single PR can stand alone.
 
 Standard push runs `git diff --check` + secrets (`ANA_PUSH_VERIFY=1` adds `gate -- --static`); commits stay unproved until `bun run land -- <top> --sanitize` (`ANA_GATE_FRESH=1` bypasses tree-hash cache). Every PR opens as draft with one `importance:I0`–`I3` label and `>= 1` category (`CATEGORIES`, `tools/runtime/land.ts`).
 - **Title:** imperative `<= 10` words in canonical nouns (no colon, rationale, or prefix like `Ix:`, `stackN:`, `area(scope):`; keep operator titles verbatim).
@@ -62,7 +62,7 @@ bun .claude/skills/stack-pr/scripts/republish.ts --onto-main <top> [--append <ot
 bun .claude/skills/stack-pr/scripts/republish.ts --resume [--yes]
 ```
 
-Add `--yes` to apply. Replay keeps unchanged heads, retargets changed bases before the atomic leased push, then links and checks the result on GitHub. Only one publisher runs per clone. If publication stops, inspect `--resume` in the same clone. It checks GitHub again before repeating a write. If the trunk or a branch has moved outside the plan, inspect the remote changes and replan. Resolve forks, overlapping rewritten history, conflicting commits and split or reordered native stacks explicitly before proceeding. Use [consolidate-stack](../consolidate-stack/SKILL.md) for reordering or absorbing PRs.
+Add `--yes` to apply. Replay keeps unchanged heads, retargets changed bases before the atomic leased push, then links and checks the result on GitHub. Only one publisher runs per clone. If publication stops, inspect `--resume` in the same clone. It checks GitHub again before repeating a write. If the trunk or a branch has moved outside the plan, inspect the remote changes and replan. Resolve forks, overlapping history and conflicting commits first. Native stacks must cover the chain from the bottom in order, without gaps or overlaps. Use [consolidate-stack](../consolidate-stack/SKILL.md) for reordering or absorbing PRs.
 
 Before a manual rewrite, check `gh pr list --base <branch>` and retarget dependants first so GitHub keeps them open. Confirm GitHub shows the pushed head before `--sanitize`.
 

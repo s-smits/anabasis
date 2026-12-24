@@ -321,8 +321,8 @@ function examined(w: Writer, session: string, ids: readonly string[], refused: r
   w.traced("exam", { session }, [
     [
       "Writing inputs the reference may miscount.",
-      "propose_tasks",
-      { tasks: ids.map((id) => ({ id, hidden: `${MARKERS.hidden}-${id}` })) },
+      "update_taskset",
+      { add: ids.map((id) => ({ id, hidden: `${MARKERS.hidden}-${id}` })) },
       "proposed",
     ],
     ["Done.", "finish", { note: "inputs with clustered letters" }, "finished"],

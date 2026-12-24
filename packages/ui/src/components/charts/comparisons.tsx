@@ -78,9 +78,11 @@ function promotionWord(promotion: Promotion, names: Readonly<Record<string, stri
   const despite = promotion.despite === null ? "" : `, despite: ${promotion.despite}`;
   const tally = promotion.againstStarter;
   const starter =
-    tally === null
-      ? "; not yet read against the starter"
-      : `; against the starter ${tallyText(tally)}, ${promotion.confirmed ? "confirmed" : "not confirmed"}`;
+    promotion.incumbentOnly === true
+      ? "; fresh incumbent comparison"
+      : tally === null
+        ? "; not yet read against the starter"
+        : `; against the starter ${tallyText(tally)}, ${promotion.confirmed ? "confirmed" : "not confirmed"}`;
   return `${named}${despite}${starter}`;
 }
 
@@ -366,9 +368,7 @@ export const ComparisonsChart = memo(function ComparisonsChart({ bars, promotion
     const slot = slots[index];
     if (slot?.kind !== "bar") return null;
     const step = slot.bar.reading === "step";
-    const word = [KIND_WORD[slot.bar.kind], step ? "significant" : null]
-      .filter((part) => part !== null)
-      .join(", ");
+    const word = [KIND_WORD[slot.bar.kind], step && "significant"].filter(Boolean).join(", ");
     const openLabel = (event: MouseEvent) => {
       event.stopPropagation();
       onOpen(slot.bar.move);

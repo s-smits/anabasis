@@ -28,6 +28,7 @@ import {
   waitedMs,
   waitsOf,
 } from "#src/kernel/meter.ts";
+import { releasedVersions } from "#src/kernel/task.ts";
 import { activePromotionAt, AT_A_LIMIT, lastReports, releasedFamiliesOf } from "#src/kernel/reports.ts";
 import { type Call, callsOf, type Traced, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
@@ -258,10 +259,9 @@ export function inheritedPracticeReleases(events: readonly LogEvent[]): string[]
     } else if (kind === "task.state" && data.state === "released") {
       const activeAt = activePromotionAt(events.slice(0, i));
       if (activeAt === null) continue;
-      const v = text(data.version);
-      const p = proposedAt.get(v);
-      if (p !== undefined && p < activeAt) {
-        inherited.push(v);
+      for (const v of releasedVersions(data)) {
+        const p = proposedAt.get(v);
+        if (p !== undefined && p < activeAt) inherited.push(v);
       }
     }
   }

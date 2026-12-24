@@ -218,7 +218,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
         undefined,
       );
       const tryTool = writer.tools.find((t) => t.name === "try_answer");
-      const proposeTool = writer.tools.find((t) => t.name === "propose_tasks");
+      const proposeTool = writer.tools.find((t) => t.name === "update_taskset");
       const tried = await tryTool?.execute(
         {
           family: "f1",
@@ -234,7 +234,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       )?.[1];
       expect(ref).toBeDefined();
       const proposed = await proposeTool?.execute(
-        { tasks: [{ reference: ref }] },
+        { add: [{ reference: ref }] },
         DUMMY_API,
         BACKGROUND_CONTEXT,
       );

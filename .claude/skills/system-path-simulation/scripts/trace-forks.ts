@@ -23,7 +23,7 @@ const FORK_SEATS: readonly ForkSeat[] = ["draft", "exam"];
 const FORK_ROLES: readonly (ForkSeat | "all")[] = [...FORK_SEATS, "all"];
 const ALL_ROLES: readonly (TraceRole | "all")[] = [...TRACE_ROLES, "all"];
 const SLOW_MS = 30_000;
-const WAIT_TOOLS = new Set(["compare", "wait", "practice"]);
+const WAIT_TOOLS = new Set(["compare", "practice"]);
 const SIGNAL_TOOLS = new Set([
   "draft_exam",
   "check_harness",
@@ -31,7 +31,7 @@ const SIGNAL_TOOLS = new Set([
   "submit",
   "record_draft_review",
   "record_ruling",
-  "propose_tasks",
+  "update_taskset",
   "finish",
 ]);
 const ERROR_LINE = /error|denied|not found|no such|not permitted|timed out|refused|invalid|cannot|failed/iu;

@@ -6,7 +6,13 @@ import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel
 import { deliverableAnomalies } from "../kernel/extract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
 import { append, CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
-import { poolOf, releasedFamiliesOf } from "../kernel/reports.ts";
+import {
+  lastReports,
+  pendingDecision,
+  poolOf,
+  releasedFamiliesOf,
+  startedComparisons,
+} from "../kernel/reports.ts";
 import { packageGate as checkPackage, type TaskPackage, taskSets, taskVersion } from "../kernel/task.ts";
 import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
 import { formatFailureDetails, formatScores, objectiveOf, scoresOf } from "../kernel/verify.ts";
@@ -65,7 +71,7 @@ interface Desk {
   readonly planted: Set<string>;
   held: string[];
   refused: string[];
-  readonly refreshOpening: () => void;
+  readonly refreshOpening: () => string;
   readonly home: string | undefined;
 }
 
@@ -96,7 +102,7 @@ const GIVEN = Type.Union(
   },
 );
 const PLANTED =
-  "it carries, whole, an answer that passed try_answer in this session: a planted answer is for try_answer alone, and no task holds one, in its public input or its hidden values";
+  "it carries, whole, an answer that passed try_answer. Remove complete answer files or values from public input and hidden fields. Supply them separately as the witness.";
 const PLANTED_TEXT_MIN_BYTES = 64;
 
 function carries(value: JsonValue, planted: ReadonlySet<string>): boolean {
@@ -116,9 +122,9 @@ function instanceOf(
   return {
     taskId,
     family: given.family,
-    // SAFETY: propose_tasks arguments are JSON values parsed by the provider runtime.
+    // SAFETY: update_taskset arguments are JSON values parsed by the provider runtime.
     publicInput: given.public_input as JsonValue,
-    // SAFETY: propose_tasks hidden field is a JSON value parsed by the provider runtime.
+    // SAFETY: update_taskset hidden field is a JSON value parsed by the provider runtime.
     hidden: decodedJsonText((given.hidden ?? null) as JsonValue),
   };
 }
@@ -165,8 +171,6 @@ function tried(verdict: VerifyResult): string {
   if (verdict.kind === "faulty") return `Check ${verdict.check} could not decide: ${verdict.reason}`;
   return `The checks could not run: ${verdict.reason}`;
 }
-
-const SKIP_NON_FAMILY = (kind: EventKind) => kind !== "task.proposed" && kind !== "task.state";
 
 function refusalOf(
   contract: Contract,
@@ -286,7 +290,7 @@ async function evaluateDraft(
     return {
       kind: "retry",
       content,
-      line: `${instance.taskId}: verifier unavailable (${verdict.reason}); retry propose_tasks to reuse ${instance.taskId}.`,
+      line: `${instance.taskId}: verifier unavailable (${verdict.reason}); retry update_taskset to reuse ${instance.taskId}.`,
     };
   }
   if (verdict.kind !== "pass") {
@@ -393,7 +397,7 @@ function takeProposed(
     resolvedWitness === undefined &&
     desk.tried.get(content)?.best === undefined
   ) {
-    return "Run a passing try_answer on this task before calling propose_tasks. You can also include an inline witness (answer/files) on the entry.";
+    return "Run a passing try_answer on this task before calling update_taskset. You can also include an inline witness (answer/files) on the entry.";
   }
   if (pending === undefined && spent(desk)) {
     return "An instance was not taken: this session can propose no further task.";
@@ -410,27 +414,62 @@ function takeProposed(
   return { instance: { ...base, taskId }, ...keyIfDefined("witness", resolvedWitness) };
 }
 
-function proposeTool(desk: Desk): AgentTool {
+function chooseTasks(events: readonly LogEvent[], remove: readonly string[], practice: readonly string[]) {
+  const reported = new Set(lastReports(events).map((row) => row.session));
+  if (startedComparisons(events).some((id) => !reported.has(id)))
+    throw new Error("Wait for the registered comparison to finish.");
+  const { held, states } = taskSets(events);
+  const eligible = new Set(held);
+  const proposals = proposalsOf(events);
+  const rows = proposals.filter((t) => eligible.has(t.version));
+  const select = (ids: readonly string[]) =>
+    ids.map((id) => {
+      const found = rows.filter((t) => t.taskId === id);
+      if (found.length !== 1 || !found[0]) {
+        const matches = proposals.filter((t) => t.taskId === id);
+        const state = matches.length === 1 && matches[0] ? states.get(matches[0].version) : null;
+        throw new Error(
+          `${id} is ${state ?? "unknown or ambiguous"}. Choose a unique held task ID from metrics.json.`,
+        );
+      }
+      return found[0];
+    });
+  const removed = select(remove);
+  const selected = select(practice);
+  const families = new Set(
+    selected
+      .map((t) => t.family)
+      .filter(isString)
+      .filter(Boolean),
+  );
+  const released = rows.filter((t) => selected.includes(t) || (t.family !== null && families.has(t.family)));
+  if (removed.some((t) => released.includes(t)))
+    throw new Error("A task cannot be discarded and released with its family together.");
+  return { removed, released, families };
+}
+
+function updateTaskset(desk: Desk): AgentTool {
+  const ids = Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1, uniqueItems: true }));
   return tool(
     fromHome(desk.home, {
-      name: "propose_tasks",
+      name: "update_taskset",
       description:
-        "Put task instances to the host's gate, optionally carrying an inline witness (answer/files) to verify and propose in one call. The gate verifies package shape and any author witness under the task's final id. Of each it says held out, or refused with its reason. No solver is put to it there.",
-      parameters: Type.Object({
-        tasks: Type.Array(GIVEN, { minItems: 1 }),
-      }),
-      execute: async (args, _api, context) => {
-        context.abortSignal?.throwIfAborted();
-        const signal = desk.stop;
-        if (spent(desk) && desk.pending.size === 0) {
+        "Edit the exam in one call. add accepts new tasks with inline witnesses or try_answer references. remove takes task IDs to discard privately. practice takes task IDs and publishes their whole families, public inputs only. Omitted tasks stay. Accepted additions stand. If any addition fails, existing tasks stay private and unchanged. Read metrics.json for IDs and reference outcomes. Admission runs no Solver.",
+      parameters: Type.Object(
+        { add: Type.Optional(Type.Array(GIVEN, { minItems: 1 })), remove: ids, practice: ids },
+        { minProperties: 1, additionalProperties: false },
+      ),
+      execute: async ({ add = [], remove = [], practice = [] }, _api, context) => {
+        const signal =
+          context.abortSignal === undefined ? desk.stop : AbortSignal.any([desk.stop, context.abortSignal]);
+        signal.throwIfAborted();
+        const { log, id: session } = desk.request;
+        const events = read(log, OPENING_KINDS);
+        const { removed, released, families } = chooseTasks(events, remove, practice);
+        if (add.length > 0 && spent(desk) && desk.pending.size === 0)
           throw new Error("This session can propose no further task. Call finish.");
-        }
-        const instances = args.tasks.map((given) => takeProposed(desk, given, signal));
-        const used = `${String(desk.proposed)} of ${plural(desk.request.limits.puts, "draft")} put to the gate in this session.`;
-        const verifySignal =
-          context.abortSignal === undefined ? signal : AbortSignal.any([signal, context.abortSignal]);
-        const heldBefore = desk.held.length;
-        const releasedFamilies = releasedFamiliesOf(read(desk.request.log, SKIP_NON_FAMILY));
+        const instances = add.map((given) => takeProposed(desk, given, signal));
+        const releasedFamilies = new Set([...releasedFamiliesOf(events), ...families]);
         const evaluated = await desk.within(() =>
           pooled(
             instances,
@@ -438,15 +477,35 @@ function proposeTool(desk: Desk): AgentTool {
             async (entry): Promise<EvaluatedDraft> =>
               isString(entry)
                 ? { kind: "skip", line: entry }
-                : evaluateDraft(desk, entry, { releasedFamilies, signal: verifySignal }),
+                : evaluateDraft(desk, entry, { releasedFamilies, signal }),
           ),
         );
+        signal.throwIfAborted();
+        const before = desk.held.length;
         const lines = commitEvaluatedBatch(desk, evaluated);
-        if (desk.held.length > heldBefore) desk.refreshOpening();
-        const said = `${lines.join("\n")}\n${used}`;
-        return text(
-          spent(desk) && desk.pending.size === 0 ? `${said}\nDraft limit reached. Call finish.` : said,
+        const complete = desk.held.length === before + add.length;
+        if (!complete && removed.length + released.length > 0)
+          lines.push("Existing tasks unchanged because some additions failed.");
+        for (const [state, tasks] of [
+          ["refused", removed],
+          ["released", released],
+        ] as const) {
+          if (!complete || tasks.length === 0) continue;
+          const versions = tasks.map((row) => row.version);
+          append(log, "task.state", { versions, state, session });
+          desk.held = desk.held.filter((version) => !versions.includes(version));
+          lines.push(
+            `${state === "refused" ? "Discarded" : "Released for practice"} ${tasks.map((t) => t.taskId).join(", ")}.`,
+          );
+        }
+        const health = desk.refreshOpening();
+        lines.push(
+          `${String(desk.proposed)} of ${plural(desk.request.limits.puts, "draft")} put to the gate in this session.`,
+          health,
         );
+        if (spent(desk) && desk.pending.size === 0)
+          lines.push("Draft limit reached. You can still remove tasks or release practice.");
+        return text(lines.filter(Boolean).join("\n"));
       },
     }),
   );
@@ -505,7 +564,7 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
     fromHome(desk.home, {
       name: "try_answer",
       description:
-        "Run the checks on a candidate instance with your answer, returning check verdicts and an instance reference for propose_tasks (you may call try_answer multiple times in one turn). A try enters no task in the exam; passing answers are kept for the Referee.",
+        "Run the checks on a candidate instance with your answer, returning check verdicts and an instance reference for update_taskset (you may call try_answer multiple times in one turn). A try enters no task in the exam; passing answers are kept for the Referee.",
       parameters: Type.Object({
         ...SPELLED,
         answer: Type.Optional(
@@ -521,16 +580,18 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
         const events = read(log, CALL_KINDS);
         const content = contentOf(candidate);
         const instance = heldAs(desk.request, events, candidate) ?? candidate;
-        const refused = refusalOf(
-          contract,
-          desk.request.pack(instance),
-          new Set(),
-          releasedFamiliesOf(events),
-        );
-        const admission = refused === null ? "" : `The gate would refuse this instance: ${refused}\n`;
+        const admission = () => {
+          const refused = refusalOf(
+            contract,
+            desk.request.pack(instance),
+            desk.planted,
+            releasedFamiliesOf(events),
+          );
+          return refused === null ? "" : `The gate would refuse this instance: ${refused}\n`;
+        };
         if (context.abortSignal?.aborted === true) throw new Error("The session has ended.");
         if (!prepared.ok) {
-          return text(`${admission}${prepared.reason}`);
+          return text(`${admission()}${prepared.reason}`);
         }
         const { witness } = prepared;
         const verifySignal =
@@ -551,7 +612,7 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
             ? ` By the objective it measures ${measured(objective.measure)}${itemScores === "" ? "" : ` (${itemScores})`}.`
             : "";
         return text(
-          `${admission}${tried(verdict)}${measure}${coverageNote}\nInstance reference: ${content}.`,
+          `${admission()}${tried(verdict)}${measure}${coverageNote}\nInstance reference: ${content}.`,
         );
       },
     }),
@@ -627,7 +688,7 @@ export function writing(
       budget: asked.budget,
     });
     syncExamHome(home, asked, events, { history, reviews, opening, hostTasks });
-    return { opening, wake: history.wake ?? history, refused: history.refused };
+    return { opening, health: history.health, wake: history.wake ?? history, refused: history.refused };
   };
   let askSince: number | undefined;
   let told = openedOn(request, before).opening;
@@ -637,14 +698,18 @@ export function writing(
     within,
     home,
     proposed: 0,
-    seen: new Map(admittedDrafts(before).map((task) => [contentOf(task), "earlier"] as const)),
+    seen: new Map(
+      [...request.tasks, ...admittedDrafts(before)].map((task) => [contentOf(task), "earlier"] as const),
+    ),
     pending: new Map(),
     tried: new Map(),
     planted: new Set(),
     held: [],
     refused: [],
     refreshOpening: () => {
-      told = openedOn(desk.request, read(desk.request.log, OPENING_KINDS)).opening;
+      const state = openedOn(desk.request, read(desk.request.log, OPENING_KINDS));
+      told = state.opening;
+      return state.health;
     },
   };
   return {
@@ -688,8 +753,8 @@ export function writing(
         engines: (runtime?.pinned ?? []).map(({ name, sha256 }) => ({ name, sha256 })),
       };
     },
-    tools: [proposeTool(desk), ...(verify === null ? [] : [tryTool(desk, verify)])],
-    enters: "Nothing in your home enters the exam: a task enters it through propose_tasks alone",
+    tools: [updateTaskset(desk), ...(verify === null ? [] : [tryTool(desk, verify)])],
+    enters: "Nothing in your home enters the exam: a task enters it through update_taskset alone",
     nudge: "Propose further tasks",
     finish:
       "Finish when further tasks would add little. In the private note to the operator, give the task ID and reproduction for any defect in admitted work.",
@@ -706,6 +771,7 @@ export function writing(
         refused: [],
       });
       const events = read(next.log, OPENING_KINDS);
+      if (pendingDecision(events) !== null) desk.tried.clear();
       const since = events.findLastIndex(({ kind }) => kind === "exam.started");
       askSince = since;
       const { opening, wake } = openedOn(next, events, since);

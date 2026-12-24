@@ -148,7 +148,7 @@ export function wriCampaign(secret: (tag: string) => string): LogEvent[] {
   put("exam.call", {
     session: "x-1",
     turn: 1,
-    tool: "propose_tasks",
+    tool: "update_taskset",
     args: proposal,
     text: secret("examiner result"),
     isError: false,

@@ -5,6 +5,7 @@ import { DRAFT_TOOL, HOST_TOOL, unadmitted } from "#src/kernel/acceptance.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { spendOf } from "#src/kernel/meter.ts";
 import { type Traced, type TraceRole, tracesIn } from "#src/kernel/trace.ts";
+import { releasedVersions } from "#src/kernel/task.ts";
 import { HOST_TOOLS_FILE } from "#src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
@@ -289,9 +290,7 @@ function wallScanOf(events: readonly LogEvent[]) {
   } of eventsOf(events, WALL_TARGET_KINDS)) {
     const version = text(data.version);
     if (kind === "task.state") {
-      if (data.state === "released" && version !== "" && !releasedAt.has(version)) {
-        releasedAt.set(version, index);
-      }
+      for (const task of releasedVersions(data)) if (!releasedAt.has(task)) releasedAt.set(task, index);
     } else if (kind === "task.proposed") {
       const taskId = text(data.taskId) || text(asRecord(data.task)?.taskId);
       if (version !== "" && taskId.length >= MIN_TASK_ID_LEN) {

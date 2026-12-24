@@ -21,13 +21,13 @@ export interface CheckRow {
 type SessionLimits = Parameters<typeof firstMessage>[3];
 
 export const TASK =
-  "A task has a family name naming its distinct structural problem archetype (shared across sibling tasks, not one domain-wide umbrella label), a public input and hidden values. Solvers read family and public input; checks and judged criteria receive hidden values.";
+  "Solvers see the family and public input. Checks and judged criteria also see hidden values. Name families by the underlying problem. Reuse a held family for new cases where the same skill applies but different evidence changes the right decision. A new topic alone does not make a new family.";
 
 export const FAIR =
   "Author original tasks from domain principles (web search may verify real standards or APIs; never search for, fetch, or copy tasks from public benchmarks). Check only published rules, scope, conventions and cited standards. Define required outputs once in the public brief or template and check against that definition. Specify exact files, sheets or fields only when essential. Otherwise accept equivalent work. Derive intermediate quantities inside the checker unless the recipient needs them delivered. Cross-check decisive results independently against the public inputs. For each task, verify a complete answer with only the requested outputs. If a correct answer fails, revise the task or, before freeze, the checker. Never leak generating parameters, latent processes, planted faults or solving procedures in publicInput or family names, and vary generating constants across tasks so practice cannot memorise them.";
 
 export const ORACLE_GROUNDING =
-  "Generate tasks forward from exact ground truth (never an ad-hoc or LLM-solved sample). Keep expected values for every computable stage and numeric field, domain invariants, smooth partial-credit scales and Judge references in `hidden`. When scoring noisy or probabilistic quantities numerically, use the deterministic data-implied conditional reference or average proper scores across conditional draws before linear normalisation.";
+  "Generate tasks forward from exact ground truth (never an ad-hoc or LLM-solved sample). Keep expected values for computable stages and fields, invariants, partial-credit scales and evidence for the Judge in `hidden`. Submit complete answers separately as witnesses. When scoring noisy or probabilistic quantities numerically, use the deterministic data-implied conditional reference or average proper scores across conditional draws before linear normalisation.";
 
 function ranking(objective?: Objective): string {
   if (!objective) return "Without an objective, valid answers always tie.";
@@ -46,15 +46,15 @@ export function systemPrompt(objective?: Objective, workspace = false): string {
 - Solvers run in a shell with the harness guide, programs, and their own code within the solve budget. You never see Builder harnesses or command text; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, repeat counts, turns, item means, and \`referenceTrace\`), \`tasks/<id>.json\`, and \`reviews.json\`.
 - Both arms solve afresh. Validity comes first. ${ranking(objective)} Check defects set tasks aside.`,
     `## Task Quality
-- Author realistic, feasible tasks across diverse families and multi-source \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`, varying input formats, filenames, source conflicts and cross-file anomalies without giving away the solution.
+- Author realistic tasks with multi-source \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`, varying input formats, filenames, source conflicts and cross-file anomalies without giving away the solution.
 - ${ORACLE_GROUNDING} Exercise installed reference engines and check for leaked hints.
 - ${FAIR}`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nWhat plausible shortcut would change a decision the recipient cares about? When the reference keeps passing, check whether the scores distinguish that shortcut from sound work. If the choice is routine, vary the evidence that drives it or move on. An equally sound alternative should still succeed. If unsure whether the checks notice the shortcut, try it with \`try_answer\` on a new instance before admission. After such a probe, supply the correct witness inline (\`answer\`/\`files\`) in \`propose_tasks\`. Otherwise a prior passing witness also works. Earlier tasks remain eligible to catch regressions. When several distinct cases are ready, propose them together. After a promotion, cover a range of decisions the new reference has yet to face. Call \`finish\` when further cases would repeat the same test.`,
+    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nWhen the reference repeatedly succeeds with one short script, check what the brief decided for it. If the work has become routine, let a conflicting source or a fragile assumption change the downstream decision. A fast, complete solution is fine. Would a plausible shortcut still score as well? If unsure, try it with \`try_answer\` on a new instance before admission. After such a probe, supply the correct witness inline (\`answer\`/\`files\`) in \`update_taskset\`. Otherwise a prior passing witness also works. Keep distinctive challenges. Release whole families for practice only when done testing them. Retire flawed or redundant tasks. Batch changes in \`update_taskset\`. After a promotion, cover a range of decisions the new reference has yet to face. Call \`finish\` when further cases would repeat the same test.`,
   ].join("\n\n");
 }
 
 export function budgetLine({ modelTurns, minutes, solves }: SolveBudget): string {
-  return `Every solve of a task is held to ${modelTurns === null ? "no fixed number of the solver's own turns" : `${plural(modelTurns, "turn")} of the solver's own`}, a turn being one reply with the tool calls in it, and ${plural(minutes, "minute")}, and a comparison solves each task ${plural(solves, "time")} under each harness. This is the budget, fixed by the campaign's setting for every solve of it; it is no target of yours.`;
+  return `Every solve of a task is held to ${modelTurns === null ? "no fixed number of the solver's own turns" : `${plural(modelTurns, "turn")} of the solver's own`}, a turn being one reply with the tool calls in it, and ${plural(minutes, "minute")}, and a comparison solves each task ${plural(solves, "time")} under each harness. Allow room for the full job and independent verification. Speed alone tells you little about difficulty.`;
 }
 
 const limitsLine = (limits: SessionLimits, lead: string) =>

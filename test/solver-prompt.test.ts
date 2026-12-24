@@ -79,7 +79,7 @@ describe("the solver's system prompt", () => {
 
   it("states the command limits and progressively injects grouped harness capabilities without host paths", () => {
     expect(systemPrompt(TOLD)).not.toContain("<harness_capabilities>");
-    expect(systemPrompt(TOLD)).not.toContain("built for this kind of work");
+    expect(systemPrompt(TOLD)).not.toContain("built on other tasks of related kinds");
     const prompt = systemPrompt({
       ...TOLD,
       limits: { shellDefaultSeconds: 30, shellMaxSeconds: 60 },
@@ -94,7 +94,7 @@ describe("the solver's system prompt", () => {
       expect(commandLimits(systemPrompt({ ...TOLD, wallSeconds }))).toEqual([300, 900, reserve]);
     }
     expect(prompt).toContain("Harness executables on PATH: `inspect_table`.");
-    expect(prompt).toContain("built for this kind of work");
+    expect(prompt).toContain("built on other tasks of related kinds");
     expect(prompt).toContain("trust your check");
     expect(prompt).not.toContain("before writing custom code");
     expect(prompt).not.toContain("## CLI programs");
@@ -124,7 +124,7 @@ describe("the solver's system prompt", () => {
     }
 
     const told = HOOK_NAMES.map((name) => systemPrompt({ ...TOLD, capabilities: caps({ hooks: [name] }) }));
-    for (const [at, line] of ["Before your first turn", "After a command", "`submit` looks"].entries())
+    for (const [at, line] of ["Before your first turn", "After a tool call", "`submit` looks"].entries())
       expect(told.map((each) => each.includes(line))).toEqual(HOOK_NAMES.map((_, nth) => nth === at));
     for (const each of told) expect(each).toContain("## What runs by itself");
     expect(systemPrompt({ ...TOLD, capabilities: caps({}) })).not.toContain("## What runs by itself");

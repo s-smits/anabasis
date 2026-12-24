@@ -1382,9 +1382,7 @@ if Path("a b.txt").read_text() == "damaged":
             fauxToolCall("bash", {
               command: [
                 `printf '{"answer":"42"}\\n' > answer.json`,
-                `mkdir -p "$ANA_TOOLCHAIN/hooks"`,
                 `printf '#!/bin/sh\\ntest -f ready.flag || { echo missing ready.flag; exit 1; }\\n' > "$ANA_TOOLCHAIN/hooks/before_submit"`,
-                `chmod +x "$ANA_TOOLCHAIN/hooks/before_submit"`,
               ].join(" && "),
             }),
             toolUse,
@@ -1395,7 +1393,7 @@ if Path("a b.txt").read_text() == "damaged":
         ],
         { limits: { ...LIMITS, modelTurns: 6 } },
       );
-      mkdirSync(join(liveHook.request.harness, ".toolchain", "bin"), { recursive: true });
+      lay(liveHook.request.harness, { ".toolchain/hooks/before_submit": ["#!/bin/sh\nexit 0\n", 0o755] });
       expect(await solve(liveHook.request, noWait)).toEqual({ outcome: "pass" });
       const liveSubmits = liveHook
         .events()

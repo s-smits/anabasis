@@ -3,6 +3,7 @@ import type { ToolExecutionResult } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { AgentTool } from "../agent/session.ts";
 import { BEFORE_SUBMIT_NUDGE_PREFIX, DELIVERABLES } from "../kernel/answer-files.ts";
+import { installedHooks } from "../harness/programs.ts";
 import { HOOK_NAMES, type HookName, HOOKS } from "../meta/bundle-layout.ts";
 import { sha256OfFile, statEntries } from "../meta/digest.ts";
 import { mkdirSync, replaceFile } from "../meta/filesystem.ts";
@@ -12,16 +13,16 @@ import { join } from "../meta/path.ts";
 import { boundText, plural } from "../meta/text.ts";
 import { shellQuote } from "../sandbox/isolation.ts";
 import { text, withLine } from "./answer.ts";
-import { type SolveClock, usedSeconds } from "./command.ts";
+import { reserveSeconds, type SolveClock, usedSeconds } from "./command.ts";
 
 const HELD = 16_384;
 const NAMED_CHANGES = 100;
-const WATCHED: ReadonlySet<string> = new Set(["bash", "edit", "write"]);
+const TIMEOUTS_ALLOWED = 2;
 const LAST_FINDING_STATUS = 125;
 const UNWATCHED = /(?:^|\/)(?:\.[^/]*|node_modules|__pycache__)(?:\/|$)/u;
 
 interface HookSeat {
-  readonly env: Pick<ExecutionEnv, "exec" | "exists">;
+  readonly env: Pick<ExecutionEnv, "exec">;
   readonly toolTree: string | null;
   readonly home: string;
   readonly staged: string;
@@ -67,14 +68,16 @@ export function solveHooks({ env, toolTree, home, staged, clock, turnsLeft, pref
   const figures: Partial<Record<HookName, { ran: number; spoke: number; failed: number; seconds: number }>> =
     {};
   const inputs = toolTree === null ? "" : inputsClause(home, staged);
+  const installed = new Set(toolTree === null ? [] : installedHooks(toolTree));
   const heard = new Set<string>();
+  let seen: ReadonlyMap<string, string> | undefined;
+  let timeouts = 0;
   let paused = false;
 
   const run = async (name: HookName, context: Context, about: JsonObject = {}): Promise<string | null> => {
     const { seconds, bytes } = HOOKS[name];
-    if (toolTree === null || clock.seconds - usedSeconds(clock) <= seconds) return null;
-    const installed = await env.exists(join(toolTree, "hooks", name), context);
-    if (!installed.ok || !installed.value) return null;
+    const left = clock.seconds - usedSeconds(clock) - reserveSeconds(clock.seconds);
+    if (!installed.has(name) || left <= seconds) return null;
     const began = performance.now();
     let said = "";
     const command = `${inputs}"$ANA_TOOLCHAIN/hooks/${name}" ${shellQuote(capturedJsonStringify(about))}`;
@@ -91,11 +94,12 @@ export function solveHooks({ env, toolTree, home, staged, clock, turnsLeft, pref
       )
       .catch(() => null);
     const status = ran?.ok === true ? ran.value.exitCode : null;
+    if (name === "after_command" && ran?.ok === false && ran.error.code === "timeout") timeouts += 1;
     const found =
       name === "before_submit" && status !== 0 && status !== null && status <= LAST_FINDING_STATUS;
     const { shown } = boundText(found || (status === 0 && name !== "before_submit") ? said : "", bytes);
     const failed = status !== 0 && (!found || shown === "");
-    const speaks = shown !== "" && !heard.has(shown);
+    const speaks = shown !== "" && (name === "before_submit" || !heard.has(shown));
     figures[name] ??= { ran: 0, spoke: 0, failed: 0, seconds: 0 };
     const own = figures[name];
     own.ran += 1;
@@ -109,19 +113,23 @@ export function solveHooks({ env, toolTree, home, staged, clock, turnsLeft, pref
   return {
     start: (context: Context) => run("start", context),
     watched: (tool: AgentTool): AgentTool =>
-      toolTree === null || !WATCHED.has(tool.name)
+      tool.name === "read" || !installed.has("after_command")
         ? tool
         : {
             ...tool,
             execute: async (args, api, context) => {
-              const before = workIn(home);
+              seen ??= workIn(home);
+              const before = seen;
               const result = await tool.execute(args, api, context);
-              const changed = [...workIn(home)].flatMap(([path, stamp]) =>
+              if (result.isError === true || timeouts >= TIMEOUTS_ALLOWED) return result;
+              seen = workIn(home);
+              const changed = [...seen].flatMap(([path, stamp]) =>
                 before.get(path) === stamp ? [] : [path],
               );
               if (changed.length === 0) return result;
               const about = { tool: tool.name, changed: changed.slice(0, NAMED_CHANGES) };
               const note = await run("after_command", context, about);
+              seen = workIn(home);
               return note === null ? result : withLine(result, api, `[after_command] ${note}`);
             },
           },

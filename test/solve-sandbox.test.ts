@@ -215,7 +215,7 @@ exit 1
       rmSync(join(toolTree, "hooks"), { recursive: true });
       lay(toolTree, { "env.sh": "exit 1\n" });
       expect(await said(idle)).toBe("");
-      expect(idle.figures()).toBeUndefined();
+      expect(idle.figures()).toMatchObject({ before_submit: { ran: 1, spoke: 0, failed: 1 } });
       expect(await said(hooksOf(null))).toBe("");
       await env.cleanup(BACKGROUND_CONTEXT);
     });

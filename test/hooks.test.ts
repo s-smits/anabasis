@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
+import { err, ExecutionError } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Type } from "typebox";
 import { type AgentTool, textsOf } from "../src/agent/session.ts";
@@ -27,7 +28,7 @@ let seats = 0;
 
 function seat(
   hooks: Readonly<Record<string, string>> | null,
-  { turnsLeft = 5, seconds = 600, blocked = false } = {},
+  { turnsLeft = 5, seconds = 600, blocked = false, hangs = false } = {},
 ) {
   const dir = join(root, String((seats += 1)));
   const [home, tree] = [join(dir, "home"), join(dir, ".toolchain")];
@@ -41,21 +42,21 @@ function seat(
     shellEnv: { PATH: runtimeProcess.env.PATH, ANA_TOOLCHAIN: tree },
   });
   const made = solveHooks({
-    env,
+    env: hangs ? { exec: async () => err(new ExecutionError("timeout", "timeout:10")) } : env,
     toolTree: hooks === null ? null : tree,
     home,
     staged: join(dir, "staged"),
     clock: { started: null, seconds },
     turnsLeft: () => turnsLeft,
   });
-  const writer = (name: string, act: (path: string) => void): AgentTool =>
+  const writer = (name: string, act: (path: string) => void, isError = false): AgentTool =>
     tool({
       name,
       description: "Act on the workspace.",
       parameters: Type.Object({}),
       execute: async () => {
         act(home);
-        return text("done");
+        return { ...text("done"), isError };
       },
     });
   const said = async (made_: AgentTool) =>
@@ -83,34 +84,58 @@ describe("the three moments of a harness", () => {
     }
   });
 
-  it("runs after_command only when a coding tool changed the work, names the files and repeats no text", async () => {
+  it("runs after_command whenever a tool changed the work, names the files and repeats no text", async () => {
     const { hooks, writer, said } = seat({ after_command: `echo "$1" | grep -q loud && echo "$1"; exit 0` });
     const calls = async (name: string, act: (path: string) => void) =>
       await said(hooks.watched(writer(name, act)));
     expect(await calls("bash", () => undefined)).toBe("done");
     expect(await calls("bash", (home) => mkdirSync(join(home, ".cache")))).toBe("done");
     expect(await calls("bash", (home) => writeFileSync(join(home, ".cache", "loud.txt"), "x"))).toBe("done");
-    expect(await calls("submit", (home) => writeFileSync(join(home, "loud.md"), "x"))).toBe("done");
+    expect(await calls("read", (home) => writeFileSync(join(home, "seen.md"), "x"))).toBe("done");
     expect(hooks.figures()).toBeUndefined();
     expect(await calls("bash", (home) => writeFileSync(join(home, "quiet.md"), "x"))).toBe("done");
-    for (const [at, name] of ["bash", "edit", "write"].entries())
+    for (const [at, name] of ["bash", "edit", "plan-rota"].entries())
       expect(await calls(name, (home) => writeFileSync(join(home, "loud.md"), "x".repeat(at + 2)))).toBe(
         `done[after_command] {"tool":"${name}","changed":["loud.md"]}`,
       );
-    expect(await calls("write", (home) => writeFileSync(join(home, "loud.md"), "again"))).toBe("done");
+    expect(await calls("bash", (home) => writeFileSync(join(home, "loud.md"), "again"))).toBe("done");
     expect(hooks.figures()).toMatchObject({ after_command: { ran: 5, spoke: 3, failed: 0 } });
   });
 
-  it("leaves a failed call and a crashing after_command alone", async () => {
-    const { hooks, writer, said } = seat({ after_command: "echo broken; exit 1" });
-    const refuses = writer("bash", (home) => {
-      writeFileSync(join(home, "half.md"), "x");
-      throw new Error("Command exited with code 2");
-    });
-    await expect(said(hooks.watched(refuses))).rejects.toThrow("Command exited with code 2");
+  it("waits past a failed call, takes its files up at the next one, and never sees what a hook wrote", async () => {
+    const { hooks, writer, said } = seat({ after_command: `echo "$1"; echo note >>own-notes.md` });
+    const act = (name: string, path: string, isError = false): AgentTool =>
+      hooks.watched(writer(name, (home) => lay(home, { [path]: crypto.randomUUID() }), isError));
+    expect(await said(act("bash", "half.md", true))).toBe("done");
     expect(hooks.figures()).toBeUndefined();
-    expect(await said(hooks.watched(writer("write", (home) => lay(home, { "a.md": "x" }))))).toBe("done");
-    expect(hooks.figures()).toMatchObject({ after_command: { ran: 1, spoke: 0, failed: 1 } });
+    expect(await said(act("write", "whole.md"))).toBe(
+      'done[after_command] {"tool":"write","changed":["half.md","whole.md"]}',
+    );
+    expect(await said(hooks.watched(writer("bash", () => undefined)))).toBe("done");
+    expect(hooks.figures()).toMatchObject({ after_command: { ran: 1, spoke: 1, failed: 0 } });
+  });
+
+  it("counts a crashing after_command, and gives up one that hangs twice", async () => {
+    const write = (made: ReturnType<typeof seat>) =>
+      made.said(
+        made.hooks.watched(made.writer("write", (home) => lay(home, { "a.md": crypto.randomUUID() }))),
+      );
+    const crashing = seat({ after_command: "echo broken; exit 1" });
+    expect(await write(crashing)).toBe("done");
+    expect(crashing.hooks.figures()).toMatchObject({ after_command: { ran: 1, spoke: 0, failed: 1 } });
+    const hanging = seat({ after_command: "echo late" }, { hangs: true });
+    for (let call = 0; call < 4; call += 1) expect(await write(hanging)).toBe("done");
+    expect(hanging.hooks.figures()).toMatchObject({ after_command: { ran: 2, spoke: 0, failed: 2 } });
+  });
+
+  it("stops the submission of a fault that after_command had already named", async () => {
+    const same = "echo the total is off; exit";
+    const { hooks, writer, said } = seat({ after_command: `${same} 0`, before_submit: `${same} 1` });
+    expect(await said(hooks.watched(writer("write", (home) => lay(home, { "a.md": "x" }))))).toContain(
+      "total",
+    );
+    const pause = await hooks.beforeSubmit(BACKGROUND_CONTEXT);
+    expect(textsOf(pause?.output ?? []).join("")).toContain("the total is off");
   });
 
   it("pauses submit once, knows the first inputs, and never when it cannot start or time runs short", async () => {
@@ -131,7 +156,7 @@ describe("the three moments of a harness", () => {
       expect(await silent.hooks.beforeSubmit(BACKGROUND_CONTEXT)).toBeNull();
       expect(silent.hooks.figures()).toMatchObject({ before_submit: { ran: 1, spoke: 0, failed } });
     }
-    for (const short of [{ turnsLeft: 1 }, { seconds: HOOKS.before_submit.seconds }]) {
+    for (const short of [{ turnsLeft: 1 }, { seconds: HOOKS.before_submit.seconds + 4 }]) {
       const late = seat({ before_submit: "echo stop; exit 1" }, short);
       expect(await late.hooks.beforeSubmit(BACKGROUND_CONTEXT)).toBeNull();
       expect(late.hooks.figures()).toBeUndefined();

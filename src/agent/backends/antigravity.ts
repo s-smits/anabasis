@@ -404,10 +404,7 @@ function spawnAntigravity(
     disableSlashCommands: true,
     artifactReviewPolicy: "always-proceed",
     queuedMessages: "send-immediately",
-    permissions: {
-      ...keysIf(domainTools.length > 0, () => ({ allow: [`mcp(${SERVER}/*)`] })),
-      ...keysIf(deny.length > 0, () => ({ deny })),
-    },
+    permissions: { ...keysIf(domainTools.length > 0, () => ({ allow: [`mcp(${SERVER}/*)`] })), deny },
   });
   const env = antigravityEnv({ ...(isolatedHome === null ? {} : { HOME: isolatedHome }), ...options.env });
   const toolTree = asString(seat.toolTree);

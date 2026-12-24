@@ -423,7 +423,7 @@ writeFileSync(
     expect(settings?.agentMode).toBe(overlay ? undefined : "accept-edits");
     expect(settings?.permissions).toEqual({
       allow: ["mcp(anabasis/*)"],
-      ...keyIfDefined("deny", overlay ? ["command(*)", "write_file(*)", "read_file(*)"] : undefined),
+      deny: overlay ? ["command(*)", "write_file(*)", "read_file(*)"] : [],
     });
     expect(captured?.eager).toBe(true);
     const isolatedHome = asString(captured?.home) ?? "";

@@ -210,7 +210,9 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       expect((await env.readTextFile("does-not-exist", context)).ok).toBe(false);
       const abort = new AbortController();
       abort.abort();
+      const working = workersOf(wall);
       const refused = await env.readTextFile("batch-0.txt", withAbortSignal(abort.signal, context));
+      expect(workersOf(wall)).toEqual(working);
       expect(refused.ok).toBe(false);
       if (!refused.ok) expect(refused.error.code).toBe("aborted");
       expect((await env.createTempDir("no", withAbortSignal(abort.signal, context))).ok).toBe(false);
@@ -220,7 +222,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       expect(value(await env.readTextFile("after-abort.txt", context))).toBe("\uFEFFrecovered");
       let heard = 0;
       const thrown = await env.exec(
-        "for i in 1 2 3 4 5; do echo $i; sleep 0.05; done",
+        "seq 1 300000",
         {
           onOutput: () => {
             heard += 1;

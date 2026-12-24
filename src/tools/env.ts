@@ -416,8 +416,6 @@ class SandboxedEnv implements ExecutionEnv {
       ok: true,
       value: {
         next: async (maxEntries, ctx) => {
-          const refused = this.aborted(ctx, path);
-          if (refused !== undefined) return refused;
           if (closed || !Number.isSafeInteger(maxEntries) || maxEntries <= 0)
             return { ok: false, error: new FileError("invalid", "Closed reader or invalid page size", path) };
           const now = await this.listDir(path, ctx);

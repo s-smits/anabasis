@@ -276,9 +276,11 @@ export async function captureSandboxed(
   return { exitCode, output: Buffer.concat(chunks).toString("utf8") };
 }
 
+const REACH_SECONDS = 30;
+
 async function probeReach(sandbox: CommandSandbox): Promise<NetworkReach> {
   const out = await captureSandboxed({ ...sandbox, toolTree: null, toolBuild: null }, REACH_COMMAND, {
-    timeout: 30,
+    timeout: REACH_SECONDS,
   })
     .then(({ output }) => output)
     .catch(() => "");

@@ -132,6 +132,11 @@ function systemPromptOf(revision: boolean, objective: Contract["objective"], can
     "Where interpretation matters, consider two submissions that agree on every computed result. If one would mislead the recipient, does validity, scoring or the Judge tell them apart?",
     "Trace one consequential fact from source through the accepted work to the decision. Where the brief leaves the method open, try a different sound method, not a relabelled copy. Round an accepted answer as a professional would report it. Check required files and the data behind figures. A `solver` answer used only the public files. Where it differs from `original` or was refused, decide from the brief which is right.",
     "Read the evaluator line by line. Wherever it parses, normalises or compares a value, try sound work in another layout or spelling (`4.0` for `4`). Probe mistakes a competent solver might make, and small changes within tolerance that reverse a decision.",
+    ...(judge
+      ? [
+          "Read `hidden.unasked`, which the Judge weighs beyond the brief. Would a second expert name each point, do the files or the practice it cites bear it out, and can the Judge see in the work that it is missing? Name weak points in `summary`.",
+        ]
+      : []),
     "How you work is up to you: these are points where earlier exams failed.",
     "Challenge any grading formula, even in the brief, that rewards worse work.",
     "The evaluator also scores later tasks from new families. Where code scores a type of answer no example uses, score a sound and a mistaken answer to a small task of your own. Fitting only these examples is a `coverage-defect`.",
@@ -145,7 +150,7 @@ function systemPromptOf(revision: boolean, objective: Contract["objective"], can
     "- `check-defect` — work that one fair reading of the public files allows is refused or makes a check throw.",
     "- `vacuous-pass` — work passes without a required file, or with a decision that a stated limit forbids. Incomplete contents and wrong or contradicting figures belong to the score or the Judge. Report one that ties the original as `objective-defect`.",
     `- \`objective-defect\` — worse work passes and ties or beats the original overall (tolerance ${threshold}).`,
-    `- \`coverage-defect\` — an essential part of the operator brief escapes evaluation, or a valid answer loses credit for its method or spelling, not its result, where the brief leaves that open. For lost credit, cite the probe whose changed answer passes and scores lower, or describe the run on your own task.`,
+    `- \`coverage-defect\` — an essential part of the operator brief escapes evaluation, or a valid answer loses credit for its method or spelling, not its result, where the brief leaves that open. For lost credit, cite the probe whose changed answer passes and scores lower, or describe the run on your own task.${judge ? " A point in `hidden.unasked` that would let worse work win needs no probe: compare two plausible answers." : ""}`,
     `You have ${String(BUDGET.turns)} turns and ${String(BUDGET.seconds / 60)} min. Finish with \`record_draft_review\`.`,
   ].join("\n");
 }
@@ -433,7 +438,7 @@ const BESIDE: Readonly<Record<Recipient, string>> = {
   builder:
     "You now have the Builder beside you, and your messages reach it alone. harnesses/ holds the candidate and the reference. Call their tools as the Solver does: `export ANA_TOOLCHAIN=$PWD/harnesses/candidate/.toolchain; PATH=$ANA_TOOLCHAIN/bin:$PATH; [ -f $ANA_TOOLCHAIN/env.sh ] && . $ANA_TOOLCHAIN/env.sh; <name> '<json>'`. The aim is a harness whose tools take over most of the work in most kinds of task, that the Solver trusts and uses, and that leads it to better decisions. Find what stands in the way. Prose or fewer turns alone prove little. Keep advice general, with no task IDs or answers.",
   examiner:
-    "You now have the Examiner beside you, and your messages reach it alone. You see the work of the Solver without a harness. checks/ holds the scorer, which stays as it is. plain-answers/ holds what each try delivered per task, its points in scores.json and the values the scorer uses in hidden.json. The list of solves withholds the result of a compared try, so take it from there. The aim is tasks that reward sound work in any fair form and leave a capable generalist something real to lose. A key that the public files contradict, or sound work marked down for its spelling (`4.0` for `4`), is a fault of the exam and no room to win. If the tasks are too easy, say so plainly and describe one that would not be.",
+    "You now have the Examiner beside you, and your messages reach it alone. You see the work of the Solver without a harness. checks/ holds the scorer, which stays as it is. plain-answers/ holds what each try delivered per task, its points in scores.json and the values the scorer uses in hidden.json, with what the Judge weighs beyond the brief in `unasked`. A point there that is taste, or that the plain work already shows, separates nobody. The list of solves withholds the result of a compared try, so take it from there. The aim is tasks that reward sound work in any fair form and leave a capable generalist something real to lose. A key that the public files contradict, or sound work marked down for its spelling (`4.0` for `4`), is a fault of the exam and no room to win. If the tasks are too easy, say so plainly and describe one that would not be.",
 };
 const isAuditOf = (reader: string, to: Recipient) =>
   reader.startsWith("practice-") && reader.endsWith(`-${to}`);

@@ -31,6 +31,7 @@ import {
   rmSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
+import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
@@ -384,8 +385,8 @@ writeFileSync(
             api.diagnostic({ severity: "info", message: "kept" });
             return {
               output: [
-                { type: "text", text: api.retainedOutput().text },
                 { type: "image", data: "AA==", mimeType: "image/png" },
+                { type: "text", text: `${api.retainedOutput().text}\r\n` },
               ],
             };
           },
@@ -449,7 +450,11 @@ writeFileSync(
     expect(captured?.invalidError).toBe(true);
     const validResult = asRecord(captured?.validResult);
     expect(validResult?.isError).toBe(false);
-    expect(validResult?.content).toMatchObject([{ text: "accepted:42" }, { type: "image" }]);
+    expect(validResult?.content).toMatchObject([
+      { type: "image" },
+      { text: "accepted:42\r\n" },
+      { text: "<harness>\n[info] kept\n</harness>" },
+    ]);
     expect(captured?.prompts).toEqual(["First prompt", "Second prompt"]);
 
     expect(toolEvents.filter((event) => event === "end:submit")).toHaveLength(2);
@@ -874,6 +879,46 @@ for await (const line of createInterface({ input: process.stdin })) {
       expect(run.crash).toBeNull();
       expect(turns.at(-1)?.content).toEqual([{ type: "text", text: "2:Continue." }]);
     } else expect(run.crash).toContain(input === 1 ? "Quota limit exceeded" : "before a result");
+  });
+
+  it("shows what a command printed when it fails or prints too much, as Pi does", async () => {
+    const workDir = mkdtempSync(join(root, "work-"));
+    const recordPath = join(workDir, "answers.json");
+    const commands = ["echo seen; exit 3", "echo late; sleep 5", "seq 1 30000"];
+    const fakeAgy = makeFakeAgy(
+      "seat-output",
+      `${MCP_HELPER}
+import { writeFileSync } from "node:fs";
+const answers = [];
+for (const [id, command] of ${JSON.stringify(commands)}.entries())
+{
+  const { result } = await (await mcpCall(id, "bash", { command, timeout: 1 })).json();
+  answers.push({ isError: result.isError, text: result.content.map(({ text }) => text).join("|") });
+}
+writeFileSync(${JSON.stringify(recordPath)}, JSON.stringify(answers));
+console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "done" } }));`,
+    );
+    const run = await runAgent({
+      ...neonOf({ executable: fakeAgy }),
+      id: "seat-output",
+      effort: "high",
+      system: "s",
+      opening: "go",
+      cwd: workDir,
+      env: new NodeExecutionEnv({ cwd: workDir }),
+      turns: [],
+      tools: directCodingTools(["bash"]),
+      stops: [],
+    });
+    expect(run.crash).toBeNull();
+    const answers = parseJsonAs<{ isError: boolean; text: string }[]>(readFileSync(recordPath, "utf8"));
+    expect(answers.map(({ isError }) => isError)).toEqual([true, true, false]);
+    const [failed = "", late = "", long = ""] = answers.map(({ text }) => text);
+    expect(failed).toBe("seen\n|<harness>\n[error] Command exited with code 3\n</harness>");
+    expect(late).toBe("late\n|<harness>\n[error] Command timed out after 1 seconds\n</harness>");
+    expect(long).toContain("\n30000\n|<harness>\n[info] Full output: ");
+    expect(long).toContain("[warn] Output truncated to its end: 28");
+    expect(long.length).toBeLessThan(52_000);
   });
 
   it("stops cleanly and reaps the child process when aborted", async () => {

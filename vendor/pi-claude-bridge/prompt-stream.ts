@@ -1,6 +1,6 @@
 // Copied from pi-claude-bridge 0.9.1 at main (github.com/elidickinson/pi-claude-bridge, e870bc89, MIT, see
-// LICENSE): src/prompt-stream.ts, verbatim. Only this file and mcp-server.ts come over:
-// src/agent/backends/claude.ts replaces the rest.
+// LICENSE): src/prompt-stream.ts, verbatim. Only this file comes over:
+// src/agent/backends/claude.ts and common.ts replace the rest.
 // Long-lived streaming-input prompt for query().
 //
 // The SDK accepts `prompt: AsyncIterable<SDKUserMessage>` and pumps it to the

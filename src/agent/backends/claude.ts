@@ -21,11 +21,13 @@ import {
   type SimpleStreamOptions,
   type StopReason,
   type ThinkingLevel,
+  type Tool,
+  type ToolResultMessage,
   type TranscriptContext,
   type Usage,
 } from "@earendil-works/pi-ai";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
-import { createToolServer, type McpResult } from "../../../vendor/pi-claude-bridge/mcp-server.ts";
+import type { CallToolRequest } from "@modelcontextprotocol/sdk/types.js";
 import {
   makePromptStream,
   type PromptStream,
@@ -42,20 +44,19 @@ import { raceTimed } from "../../meta/subprocess.ts";
 import { waitableProviderReason } from "../../kernel/solve.ts";
 import { type BackendSpend, claudeSpend } from "../../kernel/meter.ts";
 import {
-  addUsage,
   CLAUDE_PROJECT_DIR,
   type ClaudeFork,
   type ClaudePersist,
-  emptyTurn,
   saveTranscript,
   stageFork,
   stageResume,
-  usageOf,
 } from "./claude-transcript.ts";
+import { addUsage, emptyTurn, QUIET_MS, refused, type ToolAnswer, toolServer, usageOf } from "./common.ts";
 
 const CLAUDE_PROVIDER = "claude";
 const TOOL_SERVER = "custom-tools";
 const TOOL_PREFIX = `mcp__${TOOL_SERVER}__`;
+const TOOL_USE_ID = "claudecode/toolUseId";
 export const CLAUDE_API_PROVIDER = "claude-api";
 const ACCOUNTS = new Map([
   [
@@ -82,7 +83,6 @@ const CLI_TOOLS = ["WebSearch"];
 const INTERRUPT_MS = 1000;
 const USAGE_MS = 5000;
 const LOOK_AGAIN_MS = 50;
-const QUIET_MS = 30 * 60_000;
 const INTERRUPTED = "the Claude Code request was interrupted";
 const UNFINISHED_NATIVE = "no result before the turn ended";
 type EffortMap = Readonly<Partial<Record<ThinkingLevel, EffortLevel>>>;
@@ -98,8 +98,8 @@ interface Session {
   readonly query: Query;
   readonly prompt: PromptStream;
   readonly abort: AbortController;
-  readonly parked: Map<McpResult["toolCallId"], (result: McpResult) => void>;
-  readonly early: Map<McpResult["toolCallId"], McpResult>;
+  readonly parked: Map<string, (result: ToolAnswer) => void>;
+  readonly early: Map<string, ToolAnswer>;
   reading: boolean;
   resumeAt: number | null;
   readonly quiet: number;
@@ -290,7 +290,7 @@ async function runTurn(req: TurnRequest): Promise<TurnEnd> {
   if (claude.shutdown?.aborted === true) throw new Error(`session ${key} was shut down before its turn`);
   const stopIdx = context.messages.findLastIndex(({ role }) => role === "assistant");
   const since = context.messages.slice(stopIdx + 1);
-  const results = since.flatMap((message): McpResult[] =>
+  const results = since.flatMap((message): ToolResultMessage[] =>
     message.role === "toolResult"
       ? [{ ...message, content: message.content.filter((part) => part.type !== "text" || part.text !== "") }]
       : [],
@@ -326,7 +326,7 @@ async function runTurn(req: TurnRequest): Promise<TurnEnd> {
 function open(
   { claude, model, context, options }: TurnRequest,
   key: string,
-  restore?: readonly McpResult[],
+  restore?: readonly ToolResultMessage[],
 ): Session {
   const parked: Session["parked"] = new Map();
   const early: Session["early"] = new Map();
@@ -340,20 +340,18 @@ function open(
     const name = wire(tool.name);
     resolved.set(`${TOOL_PREFIX}${name}`, tool.name);
     resolved.set(tool.name, tool.name);
-    return {
-      name,
-      description: tool.description,
-      inputSchema: tool.parameters,
-      handler: (toolCallId: string) =>
-        new Promise<McpResult>((resolve) => {
-          const ready = early.get(toolCallId);
-          if (ready) {
-            early.delete(toolCallId);
-            resolve(ready);
-          } else parked.set(toolCallId, resolve);
-        }),
-    };
+    return { ...tool, name };
   });
+  const answer = async ({ name }: Tool, { _meta: meta }: CallToolRequest["params"]) => {
+    const id = meta?.[TOOL_USE_ID];
+    if (!isString(id)) throw new Error(`${name}: Claude Code sent no ${TOOL_USE_ID} with its call`);
+    const ready = early.get(id);
+    early.delete(id);
+    if (ready !== undefined) return ready;
+    const { promise, resolve } = Promise.withResolvers<ToolAnswer>();
+    parked.set(id, resolve);
+    return await promise;
+  };
   const prompt = makePromptStream();
   const abort = new AbortController();
   const effort = options.reasoning && claudeEffort(model, options.reasoning);
@@ -392,7 +390,9 @@ function open(
       tools: claude.webSearch === false ? [] : CLI_TOOLS,
       skills: [],
       ...keysIf(tools.length > 0, () => ({
-        mcpServers: { [TOOL_SERVER]: createToolServer(TOOL_SERVER, tools) },
+        mcpServers: {
+          [TOOL_SERVER]: { type: "sdk", name: TOOL_SERVER, instance: toolServer(TOOL_SERVER, tools, answer) },
+        },
         toolAliases: Object.fromEntries(given.map(({ name }) => [name, `${TOOL_PREFIX}${wire(name)}`])),
       })),
       verbatimPrompts: true,
@@ -465,7 +465,7 @@ function claudeEnv(
   };
 }
 
-function deliver(session: Session, result: McpResult): void {
+function deliver(session: Session, result: ToolResultMessage): void {
   const id = result.toolCallId;
   const resolve = session.parked.get(id);
   if (!resolve) session.early.set(id, result);
@@ -699,7 +699,7 @@ function close(key: string, session: Session): void {
   }
   setTimeout(end, INTERRUPT_MS).unref();
   for (const resolve of session.parked.values()) {
-    resolve({ content: [{ type: "text", text: "the query was closed" }] });
+    resolve(refused("the query was closed"));
   }
   session.parked.clear();
   session.early.clear();

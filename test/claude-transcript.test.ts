@@ -1,13 +1,12 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import {
-  addUsage,
   CLAUDE_PROJECT_DIR,
   saveTranscript,
   stageFork,
   stageResume,
   transcriptTurns,
-  usageOf,
 } from "../src/agent/backends/claude-transcript.ts";
+import { addUsage, usageOf } from "../src/agent/backends/common.ts";
 import {
   existsSync,
   mkdirSync,

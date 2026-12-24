@@ -31,7 +31,7 @@ import {
   claudeSpendNow,
   servedByClaude,
 } from "./backends/claude.ts";
-import { finishAgentRun } from "./backends/claude-transcript.ts";
+import { finishAgentRun } from "./backends/common.ts";
 import { compactionPolicy, compactionTrace, retryPolicy } from "./backends/models.ts";
 import { append } from "../kernel/log.ts";
 import { durableSpend, sessionMeter, type Spent } from "../kernel/meter.ts";
@@ -225,12 +225,19 @@ function sessionFor(spec: AgentSpec) {
     model: { provider: spec.model.provider, modelId: spec.model.id },
     thinkingLevel: spec.effort,
   };
-  return { home, meter, stops, done, shutdown, sink, models, storage, agent };
+  const record = (message: AssistantMessage, retried?: readonly string[]) => {
+    message.usage.cost = { ...message.usage.cost, total: meter.turn(message) };
+    spec.turns.push(message);
+    sink?.turn(message, retried);
+    spec.onTurn?.(message);
+  };
+  const over = () => spec.over?.() === true || (spec.most !== undefined && spec.turns.length >= spec.most);
+  return { home, meter, stops, done, shutdown, sink, models, storage, agent, record, over };
 }
 
 export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
   const session = sessionFor(spec);
-  const { home, meter, stops, done, shutdown, sink } = session;
+  const { home, meter, stops, done, shutdown, sink, record, over } = session;
   try {
     if (!servedByAntigravity(spec.model.provider)) return await runDurable(spec, session);
     return await runAntigravitySeat({
@@ -240,6 +247,8 @@ export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
       stops,
       meter,
       sink,
+      record,
+      over,
       options: antigravityOptionsOf(session.models()),
     });
   } finally {
@@ -377,7 +386,7 @@ async function fence(context: Context, halt: () => void): Promise<never> {
 function sessionHooks(
   spec: AgentSpec,
   halt: () => void,
-  { meter, shutdown, sink }: ReturnType<typeof sessionFor>,
+  { meter, shutdown, sink, record, over }: ReturnType<typeof sessionFor>,
   steer: () => ((content: string) => Promise<void>) | undefined,
 ) {
   const tools = toolHooks(spec, sink);
@@ -395,7 +404,6 @@ function sessionHooks(
       halt();
     },
   };
-  const over = () => spec.over?.() === true || (spec.most !== undefined && spec.turns.length >= spec.most);
   const guarded = async <T>(context: Context, action: () => Promise<T>): Promise<T> => {
     try {
       return await action();
@@ -406,13 +414,10 @@ function sessionHooks(
     }
   };
   const recordTurn = (message: AssistantMessage) => {
-    message.usage.cost = { ...message.usage.cost, total: meter.turn(message) };
-    spec.turns.push(message);
-    sink?.turn(
+    record(
       message,
       failed.splice(0).map(({ errorMessage: said }) => said ?? "provider failure"),
     );
-    spec.onTurn?.(message);
   };
   const before = async (
     _event: { readonly messages: readonly Message[] },

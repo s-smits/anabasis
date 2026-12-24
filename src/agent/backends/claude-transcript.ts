@@ -36,7 +36,6 @@ interface TranscriptTurn {
   readonly endLine: number;
   readonly open: readonly string[];
   readonly calls: readonly string[];
-  readonly native: readonly string[];
   readonly tools: readonly string[];
   readonly thinking: string;
   readonly compactedInside: boolean;
@@ -53,7 +52,7 @@ export interface ParsedTranscript {
 interface TurnAcc {
   end: string;
   endLine: number;
-  readonly open: Map<string, unknown>;
+  readonly open: Set<string>;
   readonly calls: string[];
   readonly tools: string[];
   thinking: string;
@@ -101,6 +100,7 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
     if (entry.subtype === "compact_boundary") {
       compactions.push(turns.length);
       if (current !== null && current.open.size > 0) current.compactedInside = true;
+      else current = null;
     }
     if (!isString(entry.uuid) || entry.isSidechain === true || entry.teamName !== undefined) continue;
     const message = asRecord(entry.message);
@@ -111,7 +111,7 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
         current = {
           end: entry.uuid,
           endLine: lineIndex,
-          open: new Map(),
+          open: new Set(),
           calls: [],
           tools: [],
           thinking: "",
@@ -126,7 +126,7 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
       if (current.thinking === "") current.thinking = thinkingHead(blocks);
       for (const block of blocks) {
         if (block.type !== "tool_use" || !isString(block.id)) continue;
-        current.open.set(block.id, block.name);
+        current.open.add(block.id);
         current.calls.push(block.id);
         if (isString(block.name)) current.tools.push(shortTool(block.name));
       }
@@ -159,11 +159,8 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
       turn: index + 1,
       endUuid: turn.end,
       endLine: turn.endLine,
-      open: [...turn.open.keys()],
+      open: [...turn.open],
       calls: turn.calls,
-      native: [...turn.open].flatMap(([id, name]) =>
-        isString(name) && name.startsWith(TOOL_PREFIX) ? [] : [id],
-      ),
       tools: turn.tools,
       thinking: turn.thinking,
       compactedInside: turn.compactedInside,
@@ -202,12 +199,6 @@ function forkPoint(
   return { resume: parsed.sessionId, at: turn.endUuid, endLine: turn.endLine };
 }
 
-function unpinned(line: string): string {
-  const entry = parsedLines(line)[0]?.[1];
-  const { systemPrompt: _pinned, ...attachment } = asRecord(entry?.attachment) ?? {};
-  return attachment.type === "prompt_snapshot" ? capturedJsonStringify({ ...entry, attachment }) : line;
-}
-
 function stage(configDir: string, id: string, lines: readonly string[]): string {
   const project = join(configDir, "projects", CLAUDE_PROJECT_DIR);
   mkdirSync(project, { recursive: true });
@@ -218,13 +209,8 @@ function stage(configDir: string, id: string, lines: readonly string[]): string 
 export function stageFork(configDir: string, fork: ClaudeFork) {
   const parsed = transcriptTurns(readFileSync(fork.transcript, "utf8"));
   const { resume, at, endLine } = forkPoint(parsed, fork.atTurn);
-  return {
-    resume: stage(configDir, resume, parsed.lines.slice(0, endLine + 1).map(unpinned)),
-    resumeSessionAt: at,
-  };
+  return { resume: stage(configDir, resume, parsed.lines.slice(0, endLine + 1)), resumeSessionAt: at };
 }
-
-const hostCalls = (turn: TranscriptTurn) => turn.open.filter((id) => !turn.native.includes(id));
 
 export function stageResume(
   configDir: string,
@@ -235,33 +221,18 @@ export function stageResume(
   const { sessionId, turns, lines } = transcriptTurns(readFileSync(source, "utf8"));
   const last = turns.at(-1);
   if (sessionId === null || last === undefined) throw new Error("Missing Claude conversation");
-  const pending = new Set(hostCalls(last));
-  for (const result of results) {
-    if (!isString(result.tool_use_id) || !pending.delete(result.tool_use_id))
-      throw new Error("Claude and Pi disagree about the last tool call");
-  }
-  if (pending.size > 0) throw new Error("Missing results for the last Claude tool calls");
-  if (results.length === 0 && last.native.length === 0) return stage(configDir, sessionId, lines);
-  const interrupted = last.native.map((id) => ({
-    type: "tool_result",
-    tool_use_id: id,
-    is_error: true,
-    content: "The call was interrupted before its result was saved.",
-  }));
+  if (!results.every(({ tool_use_id: id }) => isString(id) && last.open.includes(id)))
+    throw new Error("Claude and Pi disagree about the last tool call");
+  if (results.length === 0) return stage(configDir, sessionId, lines);
   const reply = capturedJsonStringify({
     type: "user",
     uuid: crypto.randomUUID(),
     parentUuid: last.endUuid,
     sessionId,
     timestamp: new Date().toISOString(),
-    message: { role: "user", content: [...results, ...interrupted] },
+    message: { role: "user", content: results },
   });
   return stage(configDir, sessionId, [...lines, reply]);
-}
-
-export interface OpenCalls {
-  readonly host: readonly string[];
-  readonly native: readonly string[];
 }
 
 export function saveTranscript(
@@ -269,7 +240,7 @@ export function saveTranscript(
   persist: ClaudePersist,
   sessionId: string,
   uuid: string,
-  { host, native }: OpenCalls,
+  host: readonly string[],
 ): string | null {
   if (!isSafePathSegment(persist.seat) || !isSafePathSegment(sessionId)) return "unsafe transcript path";
   const source = join(configDir, "projects", CLAUDE_PROJECT_DIR, `${sessionId}.jsonl`);
@@ -277,11 +248,11 @@ export function saveTranscript(
   const snapshot = readFileSync(source, "utf8");
   if (!snapshot.includes(uuid)) return `assistant uuid ${uuid} not yet on disk`;
   const parsed = transcriptTurns(snapshot);
-  const open = parsed.turns.at(-1)?.open.filter((id) => !native.includes(id)) ?? [];
+  const open = parsed.turns.at(-1)?.open ?? [];
   if (parsed.assistantUuid !== uuid)
     return `assistant uuid mismatch (disk ${parsed.assistantUuid ?? "none"} vs ${uuid})`;
-  if (open.length !== host.length || !host.every((id) => open.includes(id)))
-    return `open tools mismatch (disk [${open.join(",")}] vs expected [${host.join(",")}])`;
+  if (!host.every((id) => open.includes(id)))
+    return `open calls [${open.join(",")}] on disk lack one of [${host.join(",")}]`;
   mkdirSync(persist.dir, { recursive: true });
   const target = join(persist.dir, `${persist.seat}.jsonl`);
   const temp = `${target}.${String(runtimeProcess.pid)}.tmp`;

@@ -1,26 +1,20 @@
-import {
-  cpSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "../src/meta/filesystem.ts";
+import { cpSync, mkdtempSync, readFileSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedSpawn } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
 
 import { afterAll, describe, expect, it } from "bun:test";
 
-import { execTextSync } from "./helpers/bun-spawn-sync.ts";
 import { fakeBun, gatesRun, logLines } from "./helpers/fake-bun.ts";
+import { gatedRepo, gitAt, grown, short } from "./helpers/gated-repo.ts";
 import { lay } from "./helpers/lay.ts";
+import { waitFor } from "./helpers/processes.ts";
 
 const hook = join(import.meta.dir, "..", ".githooks", "pre-push");
 const fixture = mkdtempSync(join(tmpdir(), "ana-pre-push-"));
 const template = join(fixture, "template");
-const absent = "0".repeat(40);
-const verify = { ANA_PUSH_VERIFY: "1" };
+const ABSENT = "0".repeat(40);
+const VERIFY = { ANA_PUSH_VERIFY: "1" };
 const STATIC = [
   "install --frozen-lockfile",
   "run format:check",
@@ -30,191 +24,118 @@ const STATIC = [
   "tools/loc/source-policy.ts",
   "run simplify -- --gate",
 ];
-
-const gitIn = (cwd: string, ...args: string[]): string => execTextSync("git", args, { cwd }).trim();
-function commit(cwd: string, file: string, text: string, message: string): string {
-  writeFileSync(join(cwd, file), text);
-  gitIn(cwd, "add", file);
-  gitIn(cwd, "commit", "-qm", message);
-  return gitIn(cwd, "rev-parse", "HEAD");
-}
-const short = (sha: string): string => sha.slice(0, 9);
-
-mkdirSync(join(template, "src"), { recursive: true });
-mkdirSync(join(template, "test"));
-gitIn(template, "init", "-q", "-b", "main");
-gitIn(template, "config", "user.email", "fixture@localhost");
-gitIn(template, "config", "user.name", "fixture");
-lay(template, {
-  "src/b.ts": "export const b = 1;\n",
-  "test/owner.test.ts": 'import { owner } from "../src/owner.ts";\nexport { owner };\n',
-});
-gitIn(template, "add", "-A");
-const base = commit(template, "src/owner.ts", "export const owner = 1;\n", "base");
-const docs = commit(template, "README.md", "two\n", "docs");
-const source = commit(template, "src/owner.ts", "export const owner = 2;\n", "source");
-const second = commit(template, "src/b.ts", "export const b = 2;\n", "second");
-gitIn(template, "update-ref", "refs/remotes/origin/main", base);
+const { base, docs, source, second } = gatedRepo(template);
 
 afterAll(() => rmSync(fixture, { recursive: true, force: true }));
 
-let nextBox = 0;
 function sandbox() {
-  const dir = join(fixture, `box-${String(nextBox)}`);
-  nextBox += 1;
-  const work = join(dir, "work");
-  const bin = join(dir, "bin");
-  const log = join(dir, "gates.log");
-  const ghLog = join(dir, "gh.log");
-  mkdirSync(bin, { recursive: true });
+  const dir = mkdtempSync(join(fixture, "box-"));
+  const [work, bin] = [join(dir, "work"), join(dir, "bin")];
+  const [log, ghLog] = [join(dir, "gates.log"), join(dir, "gh.log")];
   cpSync(template, work, { recursive: true });
+  const gh = `#!/bin/sh\necho "$*" >> "${ghLog}"\ncase "$*" in "pr list"*) printf '%s\\n' "\${ANA_FAKE_PULLS:-[]}" ;; *"/status --jq"*) echo 0 ;; esac\n`;
+  lay(bin, { gh: [gh, 0o755] });
   const fake = fakeBun(bin, log);
-  writeFileSync(
-    join(bin, "gh"),
-    `#!/bin/sh\necho "$*" >> "${ghLog}"\ncase "$*" in "pr list"*) printf '%s\\n' "\${ANA_FAKE_PULLS:-[]}" ;; *"/status --jq"*) echo 0 ;; esac\n`,
-    { mode: 0o755 },
-  );
-  const git = (...args: string[]): string => gitIn(work, ...args);
-  const blob = (text: string): string =>
-    execTextSync("git", ["hash-object", "-w", "--stdin"], { cwd: work, stdin: text }).trim();
-  const withFile = (from: string, name: string, text = name): string =>
-    execTextSync("git", ["mktree"], {
-      cwd: work,
-      stdin: `${[git("ls-tree", from), `100644 blob ${blob(text)}\t${name}`].filter((row) => row !== "").join("\n")}\n`,
-    }).trim();
-  const stepsOver = (sha: string): string[] =>
-    logLines(log).flatMap((row) => {
-      const [at = "", args = ""] = row.split("\t");
-      return at === sha ? [args] : [];
-    });
-  const statusesPosted = (): string[] =>
-    logLines(ghLog).flatMap(
-      (call) => /statuses\/(\w+) -f state=pending -f context=mergeable /u.exec(call)?.[1] ?? [],
-    );
-  const push = async (updates: readonly string[], env: Record<string, string> = {}, to = "origin") => {
-    const child = capturedSpawn(["sh", hook, to, "fixture-remote"], {
-      cwd: work,
-      stdin: new TextEncoder().encode(`${updates.join("\n")}\n`),
-      stdout: "pipe",
-      stderr: "pipe",
-      env: { ...Bun.env, ANA_GATE_FRESH: "", ...fake, ...env },
-    });
-    const [stdout, stderr, status] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    return { status, stdout, stderr };
+  return {
+    git: gitAt(work),
+    grown: (from: string, files: Readonly<Record<string, string>>, onto = from) =>
+      grown(work, from, files, onto),
+    gates: () => gatesRun(log),
+    clear: () => {
+      for (const path of [log, ghLog]) rmSync(path, { force: true });
+    },
+    stepsOver: (sha: string): string[] =>
+      logLines(log).flatMap((row) => (row.startsWith(`${sha}\t`) ? [row.split("\t")[1] ?? ""] : [])),
+    ghCalls: () => logLines(ghLog),
+    pushes: async (
+      status: number,
+      updates: readonly string[],
+      env: Record<string, string> = {},
+      to = "origin",
+    ): Promise<string> => {
+      const child = capturedSpawn(["sh", hook, to, "fixture-remote"], {
+        cwd: work,
+        stdin: new TextEncoder().encode(`${updates.join("\n")}\n`),
+        stdout: "ignore",
+        stderr: "pipe",
+        env: { ...Bun.env, ANA_GATE_FRESH: "", ...fake, ...env },
+      });
+      const said = await new Response(child.stderr).text();
+      expect(await child.exited, said).toBe(status);
+      return said;
+    },
   };
-  return { work, log, ghLog, git, withFile, stepsOver, statusesPosted, push };
 }
 
 const update = (local: string, remote: string, branch = "topic"): string =>
   `refs/heads/${branch} ${local} refs/heads/${branch} ${remote}`;
 
 describe.concurrent("pre-push", () => {
-  it("checks a documentation-only update with git diff --check and runs no gate step", async () => {
-    const { log, push } = sandbox();
-    const result = await push([update(docs, base)]);
-    expect(result.status).toBe(0);
-    expect(result.stderr).toContain(
-      "documentation only: git diff --check, the formatter and the secret scan passed on 1 commit.",
-    );
-    expect(gatesRun(log)).toEqual([]);
+  it("runs no gate step for documentation, for plain source or for a deleted branch", async () => {
+    const { gates, pushes } = sandbox();
+    expect(await pushes(0, [update(docs, base)])).toContain("documentation only");
+    await pushes(0, [update(second, docs)]);
+    await pushes(0, [update(ABSENT, second)]);
+    expect(gates()).toEqual([]);
   });
 
-  it.each(["spaced.ts", "NOTES.md"])(
-    "refuses whitespace in %s below the head before any gate runs",
-    async (file) => {
-      const { log, git, withFile, push } = sandbox();
-      const unclean = git("commit-tree", withFile(docs, file, "x \n"), "-p", docs, "-m", "spaced");
-      const head = git(
-        "commit-tree",
-        withFile(unclean, file === "spaced.ts" ? "c.ts" : "NEXT.md"),
-        "-p",
-        unclean,
-        "-m",
-        "head",
-      );
-      const result = await push([update(head, docs)]);
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain(`git diff --check fails on ${short(unclean)}. Nothing was pushed.`);
-      expect(gatesRun(log)).toEqual([]);
-    },
-  );
-
-  it("refuses a file bun fmt would rewrite at the pushed head, whatever the working tree holds", async () => {
-    const { log, git, withFile, push } = sandbox();
-    const head = git(
-      "commit-tree",
-      withFile(docs, "loose.ts", "export const loose = {a:1}\n"),
-      "-p",
-      docs,
-      "-m",
-      "loose",
-    );
-    const result = await push([update(head, docs)]);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain(`bun fmt would rewrite ${short(head)}:loose.ts`);
-    expect(gatesRun(log)).toEqual([]);
-  });
-
-  it("refuses a push that adds a credential-shaped literal, documentation included, before any step runs", async () => {
-    const { log, git, withFile, push } = sandbox();
-    const key = ["AKIA", "5J3KLMNOPQRSTUVW"].join("");
-    const leaked = git(
-      "commit-tree",
-      withFile(docs, "NOTES.md", `aws: "${key}"\n`),
-      "-p",
-      docs,
-      "-m",
-      "notes",
-    );
-    const removed = git("commit-tree", `${docs}^{tree}`, "-p", leaked, "-m", "without the notes");
-    const head = git("commit-tree", withFile(removed, "c.ts"), "-p", removed, "-m", "head");
-    const result = await push([update(head, docs)]);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("NOTES.md:1: ");
-    expect(result.stderr).toContain(
-      "the secret scan found a credential-shaped literal in what this push adds.",
-    );
-    expect(gatesRun(log)).toEqual([]);
-  });
-
-  it("checks a plain push of source with git diff --check and the secret scan, and runs no gate step", async () => {
-    const { log, push } = sandbox();
-    const result = await push([update(second, docs)]);
-    expect(result.status).toBe(0);
-    expect(gatesRun(log)).toEqual([]);
+  const key = ["AKIA", "5J3KLMNOPQRSTUVW"].join("");
+  it.each<[string, Record<string, string>, above: Record<string, string> | null, (sha: string) => string]>([
+    [
+      "whitespace in source below the head",
+      { "spaced.ts": "x \n" },
+      { "c.ts": "c" },
+      (sha) => `git diff --check fails on ${short(sha)}. Nothing was pushed.`,
+    ],
+    [
+      "whitespace in documentation below the head",
+      { "NOTES.md": "x \n" },
+      { "NEXT.md": "next" },
+      (sha) => `git diff --check fails on ${short(sha)}. Nothing was pushed.`,
+    ],
+    [
+      "a file bun fmt would rewrite at the head, whatever the working tree holds",
+      { "loose.ts": "export const loose = {a:1}\n" },
+      null,
+      (sha) => `bun fmt would rewrite ${short(sha)}:loose.ts`,
+    ],
+    [
+      "a credential-shaped literal, also in documentation a later commit removes",
+      { "NOTES.md": `aws: "${key}"\n` },
+      {},
+      () => "NOTES.md:1: ",
+    ],
+  ])("refuses %s, before any gate step", async (_what, files, above, says) => {
+    const { grown: grow, gates, pushes } = sandbox();
+    const faulty = grow(docs, files);
+    const kept = above !== null && Object.keys(above).length > 0;
+    const head = above === null ? faulty : grow(kept ? faulty : docs, above, faulty);
+    expect(await pushes(1, [update(head, docs)])).toContain(says(faulty));
+    expect(gates()).toEqual([]);
   });
 
   it("gives the pushed head its static steps and the tests near its own change where the push asks", async () => {
-    const { log, stepsOver, push } = sandbox();
-    const result = await push([update(second, docs)], verify);
-    expect(result.status).toBe(0);
-    expect(gatesRun(log)).toEqual([`${second} -`]);
+    const { gates, stepsOver, clear, pushes } = sandbox();
+    await pushes(0, [update(second, docs)], VERIFY);
+    expect(gates()).toEqual([`${second} -`]);
     const steps = stepsOver(second);
     expect(steps.slice(0, 3)).toEqual(STATIC.slice(0, 3));
     expect(steps.slice(3).toSorted()).toEqual(STATIC.slice(3).toSorted());
-    expect(stepsOver(source)).toEqual([]);
-    rmSync(log, { force: true });
-    expect((await push([update(source, docs)], verify)).status).toBe(0);
-    expect(gatesRun(log)).toEqual([`${source} test/owner.test.ts`]);
+    clear();
+    await pushes(0, [update(source, docs)], VERIFY);
+    expect(gates()).toEqual([`${source} test/owner.test.ts`]);
   });
 
   it("refuses a push whose head fails the strict lint, and names the step and its log", async () => {
-    const { push } = sandbox();
-    const result = await push([update(second, docs)], { ...verify, ANA_FAKE_FAIL: `${second} lint` });
-    expect(result.status).toBe(1);
-    const last = result.stderr.trimEnd().split("\n").at(-1) ?? "";
-    expect(last).toStartWith(`pre-push: ${short(second)} FAILS lint ON ITS OWN. Nothing was pushed. Log: `);
-    expect(readFileSync(last.slice(last.indexOf("Log: ") + 5), "utf8")).toContain(
-      "gate: step lint failed (exit 1)",
-    );
+    const { pushes } = sandbox();
+    const said = await pushes(1, [update(second, docs)], { ...VERIFY, ANA_FAKE_FAIL: `${second} lint` });
+    const [says = "", log = ""] = (said.trimEnd().split("\n").at(-1) ?? "").split(" Log: ");
+    expect(says).toBe(`pre-push: ${short(second)} FAILS lint ON ITS OWN. Nothing was pushed.`);
+    expect(readFileSync(log, "utf8")).toContain("gate: step lint failed (exit 1)");
   });
 
   it("marks pending the pushed head and the open pull requests stacked above it once its checks pass", async () => {
-    const { ghLog, git, withFile, statusesPosted, push } = sandbox();
+    const { grown: grow, ghCalls, clear, pushes } = sandbox();
     const pull = (number: number, head: string, onto: string) => ({
       number,
       headRefName: head,
@@ -223,62 +144,42 @@ describe.concurrent("pre-push", () => {
       isDraft: true,
       labels: [],
     });
-    const pulls = JSON.stringify([
-      pull(1, "topic", "main"),
-      pull(2, "above", "topic"),
-      pull(3, "higher", "above"),
-      pull(4, "beside", "main"),
-    ]);
-    const elsewhere = await push([update(second, docs)], { ANA_FAKE_PULLS: pulls }, "fixture-remote");
-    expect(elsewhere.status).toBe(0);
-    expect(elsewhere.stderr).not.toContain("marked pending");
-    const result = await push([update(second, docs)], { ANA_FAKE_PULLS: pulls });
-    expect(result.status).toBe(0);
-    expect(result.stderr).toContain("marked pending once GitHub holds the push");
-    for (let waited = 0; statusesPosted().length < 3 && waited < 10_000; waited += 100) await Bun.sleep(100);
-    expect(statusesPosted()).toEqual([second, "above".padEnd(40, "0"), "higher".padEnd(40, "0")]);
-    rmSync(ghLog, { force: true });
-    const unclean = git("commit-tree", withFile(docs, "spaced.ts", "x \n"), "-p", docs, "-m", "spaced");
-    expect((await push([update(unclean, docs)], { ANA_FAKE_PULLS: pulls })).status).toBe(1);
+    const open = {
+      ANA_FAKE_PULLS: JSON.stringify([
+        pull(1, "topic", "main"),
+        pull(2, "above", "topic"),
+        pull(3, "higher", "above"),
+        pull(4, "beside", "main"),
+      ]),
+    };
+    const pending = (): string[] =>
+      ghCalls().flatMap(
+        (call) => /statuses\/(\w+) -f state=pending -f context=mergeable /u.exec(call)?.[1] ?? [],
+      );
+    expect(await pushes(0, [update(second, docs)], open, "fixture-remote")).not.toContain("marked pending");
+    expect(await pushes(0, [update(second, docs)], open)).toContain("marked pending");
+    await waitFor(() => pending().length >= 3);
+    expect(pending()).toEqual([second, "above".padEnd(40, "0"), "higher".padEnd(40, "0")]);
+    clear();
+    await pushes(1, [update(grow(docs, { "spaced.ts": "x \n" }), docs)], open);
     await Bun.sleep(300);
-    expect(logLines(ghLog)).toEqual([]);
+    expect(ghCalls()).toEqual([]);
   });
 
   it("checks only the pushed heads no other pushed head holds", async () => {
-    const { log, git, withFile, push } = sandbox();
-    const oldTrunk = git("commit-tree", withFile(base, "gone.txt"), "-p", base, "-m", "old trunk");
-    const oldDocs = git("commit-tree", withFile(docs, "gone.txt"), "-p", oldTrunk, "-m", "docs");
-    const oldSource = git("commit-tree", withFile(source, "gone.txt"), "-p", oldDocs, "-m", "source");
-    const oldSecond = git("commit-tree", withFile(second, "gone.txt"), "-p", oldSource, "-m", "second");
-    const edited = git(
-      "commit-tree",
-      withFile(source, "extra.ts", "export const extra = 1;\n"),
-      "-p",
-      docs,
-      "-m",
-      "source",
+    const { grown: grow, gates, pushes } = sandbox();
+    const gone = { "gone.txt": "gone" };
+    const oldSource = grow(source, gone, grow(docs, gone, grow(base, gone)));
+    const oldSecond = grow(second, gone, oldSource);
+    const extra = { "extra.ts": "export const extra = 1;\n" };
+    const edited = grow(source, extra, docs);
+    const replayed = grow(second, extra, edited);
+    const beside = grow(source, { "beside.ts": "export const beside = 1;\n" });
+    await pushes(
+      0,
+      [update(edited, oldSource, "parent"), update(replayed, oldSecond), update(beside, ABSENT, "beside")],
+      VERIFY,
     );
-    const replayed = git(
-      "commit-tree",
-      withFile(second, "extra.ts", "export const extra = 1;\n"),
-      "-p",
-      edited,
-      "-m",
-      "second",
-    );
-    const beside = git(
-      "commit-tree",
-      withFile(source, "beside.ts", "export const beside = 1;\n"),
-      "-p",
-      source,
-      "-m",
-      "beside",
-    );
-    const result = await push(
-      [update(edited, oldSource, "parent"), update(replayed, oldSecond), update(beside, absent, "beside")],
-      verify,
-    );
-    expect(result.status).toBe(0);
-    expect(gatesRun(log)).toEqual([`${replayed} -`, `${beside} -`]);
+    expect(gates()).toEqual([`${replayed} -`, `${beside} -`]);
   });
 });

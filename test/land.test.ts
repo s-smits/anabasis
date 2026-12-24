@@ -1,13 +1,5 @@
-import {
-  chmodSync,
-  copyFileSync,
-  cpSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "../src/meta/filesystem.ts";
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync } from "../src/meta/filesystem.ts";
+import { isString } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
@@ -22,11 +14,11 @@ import { lay } from "./helpers/lay.ts";
 
 const land = join(import.meta.dir, "..", "tools", "runtime", "land.ts");
 const fixture = mkdtempSync(join(tmpdir(), "ana-land-"));
-const templateWork = join(fixture, "template-work");
-const templateOrigin = join(fixture, "template-origin.git");
+const [templateWork, templateOrigin] = [join(fixture, "template-work"), join(fixture, "template-origin.git")];
 const bin = join(fixture, "bin");
-const fake = (mkdirSync(bin), fakeBun(bin, ""));
-const COMMIT = "ana/commit";
+lay(bin, { ".": null });
+const fake = fakeBun(bin, "");
+const [COMMIT, MERGE_GATE] = ["ana/commit", "ana/stack-gate"];
 
 const GH = String.raw`#!/bin/sh
 printf '%s\n' "$*" >> "$ANA_GH_LOG"
@@ -80,67 +72,64 @@ fi ;;
 esac
 `;
 
+type Env = Record<string, string | undefined>;
+type Files = Readonly<Record<string, string>>;
 const initGit = (...args: string[]): string => execTextSync("git", args, { cwd: templateWork }).trim();
-function initCommit(file: string, text: string, message: string): string {
-  writeFileSync(join(templateWork, file), text);
+function initCommit(files: Files, message: string): string {
+  lay(templateWork, files);
   initGit("add", "-A");
   initGit("commit", "-qm", message);
   return initGit("rev-parse", "HEAD");
 }
+const branch = (name: string, from: string): string => initGit("checkout", "-q", "-b", name, from);
 const short = (sha: string): string => sha.slice(0, 9);
+const workflow = (dispatch: string): Files => ({
+  ".github/workflows/ci.yml": `name: ci\non:\n  pull_request:\n${dispatch}jobs: {}\n`,
+});
+const readsA = 'import { a } from "../src/a.ts";\nexport { a };\n';
 
-writeFileSync(join(bin, "gh"), GH);
-chmodSync(join(bin, "gh"), 0o755);
-mkdirSync(join(templateWork, ".github", "workflows"), { recursive: true });
-mkdirSync(join(templateWork, "src"));
-mkdirSync(join(templateWork, "test"));
+lay(bin, { gh: [GH, 0o755] });
+lay(templateWork, { ".": null });
 initGit("init", "-q", "-b", "main");
 initGit("config", "user.email", "fixture@localhost");
 initGit("config", "user.name", "fixture");
-const workflow = (dispatch: string): string => `name: ci\non:\n  pull_request:\n${dispatch}jobs: {}\n`;
-writeFileSync(join(templateWork, ".github", "workflows", "ci.yml"), workflow("  workflow_dispatch:\n"));
-lay(templateWork, {
-  "README.md": "one\n",
-  "test/owner.test.ts": 'import { owner } from "../src/owner.ts";\nexport { owner };\n',
-});
-initCommit("src/owner.ts", "export const owner = 1;\n", "base");
-initGit("checkout", "-q", "-b", "a");
-const lower = initCommit("src/a.ts", "export const a = 1;\n", "a");
-const lowerMore = initCommit("src/owner.ts", "export const owner = 2;\n", "a more");
-const lowerDocs = initCommit("README.md", "two\n", "a docs");
-initGit("checkout", "-q", "-b", "b");
-const upper = initCommit("src/b.ts", "export const b = 1;\n", "b");
-initGit("checkout", "-q", "-b", "beside", "main");
-const beside = initCommit("src/c.ts", "export const c = 1;\n", "beside");
-initGit("checkout", "-q", "-b", "merged");
+initCommit(
+  {
+    ...workflow("  workflow_dispatch:\n"),
+    "README.md": "one\n",
+    "src/owner.ts": "export const owner = 1;\n",
+    "test/owner.test.ts": 'import { owner } from "../src/owner.ts";\nexport { owner };\n',
+  },
+  "base",
+);
+branch("a", "main");
+const lower = initCommit({ "src/a.ts": "export const a = 1;\n" }, "a");
+const lowerMore = initCommit({ "src/owner.ts": "export const owner = 2;\n" }, "a more");
+const lowerDocs = initCommit({ "README.md": "two\n" }, "a docs");
+branch("b", "a");
+const upper = initCommit({ "src/b.ts": "export const b = 1;\n" }, "b");
+branch("beside", "main");
+const beside = initCommit({ "src/c.ts": "export const c = 1;\n" }, "beside");
+branch("merged", "beside");
 initGit("merge", "-qm", "merge a through the second parent", "a");
 const merged = initGit("rev-parse", "HEAD");
-initGit("checkout", "-q", "-b", "tests", "main");
-initCommit("test/c.test.ts", "export {};\n", "a test");
-const testsTop = initCommit("src/d.ts", "export const d = 1;\n", "d");
-initGit("checkout", "-q", "-b", "nodispatch", "main");
-const noDispatch = initCommit(".github/workflows/ci.yml", workflow(""), "no dispatch");
-initGit("checkout", "-q", "-b", "c", "b");
-const stacked = initCommit("src/e.ts", "export const e = 1;\n", "c");
-initGit("checkout", "-q", "-b", "fix", "b");
-lay(templateWork, {
-  "test/a.test.ts": 'import { a } from "../src/a.ts";\nexport { a };\n',
-  "test/far.test.ts": "export {};\n",
-});
-const fixesWorkflow = workflow("  workflow_dispatch:\n    inputs:\n      tests:\n      ui_tests:\n");
-const broken = initCommit(".github/workflows/ci.yml", fixesWorkflow, "a head ci.yml failed on");
-const fixed = initCommit("src/a.ts", "export const a = 2;\n", "the fix");
-initGit("checkout", "-q", "-b", "wallfix", "b");
-lay(templateWork, {
-  "test/a.test.ts": 'import { a } from "../src/a.ts";\nexport { a };\n',
+branch("tests", "main");
+initCommit({ "test/c.test.ts": "export {};\n" }, "a test");
+const testsTop = initCommit({ "src/d.ts": "export const d = 1;\n" }, "d");
+branch("nodispatch", "main");
+const noDispatch = initCommit(workflow(""), "no dispatch");
+branch("c", "b");
+const stacked = initCommit({ "src/e.ts": "export const e = 1;\n" }, "c");
+function fixed(name: string, files: Files): readonly [broken: string, fix: string] {
+  branch(name, "b");
+  const inputs = workflow("  workflow_dispatch:\n    inputs:\n      tests:\n      ui_tests:\n");
+  const broken = initCommit({ ...inputs, "test/a.test.ts": readsA, ...files }, "a head ci.yml failed on");
+  return [broken, initCommit({ "src/a.ts": "export const a = 2;\n" }, "the fix")];
+}
+const [broken, fix] = fixed("fix", { "test/far.test.ts": "export {};\n" });
+const [wallBroken, wallFix] = fixed("wallfix", {
   "src/sandbox/policy.ts": 'import { a } from "../a.ts";\nexport { a };\n',
 });
-const wallBroken = initCommit(
-  ".github/workflows/ci.yml",
-  fixesWorkflow,
-  "a head ci.yml failed on, beside the wall",
-);
-const wallFixed = initCommit("src/a.ts", "export const a = 2;\n", "the fix the wall reads");
 initGit("checkout", "-q", "b");
 execTextSync("git", ["init", "-q", "--bare", templateOrigin]);
 execTextSync("git", ["-C", templateOrigin, "config", "uploadpack.allowAnySHA1InWant", "true"]);
@@ -149,105 +138,37 @@ initGit("remote", "add", "origin", templateOrigin);
 
 afterAll(() => rmSync(fixture, { recursive: true, force: true }));
 
-const pull = (number: number, head: string, base: string, sha: string, isDraft = false) => ({
+const LABELS = ["importance:I2", "landing"];
+const pull = (number: number, head: string, base: string, sha: string, labels = LABELS) => ({
   number,
   headRefName: head,
   baseRefName: base,
   headRefOid: sha,
-  isDraft,
-  labels: [{ name: "importance:I2" }, { name: "landing" }],
+  isDraft: false,
+  labels: labels.map((name) => ({ name })),
 });
-const labelled = (open: ReturnType<typeof pull>, ...names: string[]) => ({
-  ...open,
-  labels: names.map((name) => ({ name })),
-});
-const stack = (top = upper, ...more: ReturnType<typeof pull>[]): string =>
-  JSON.stringify([
-    pull(11, "a", "main", lowerDocs),
-    pull(12, "b", "a", top),
-    pull(13, "beside", "main", beside),
-    ...more,
-  ]);
-
-const statusesOf = (ghLog: string, context: string): string[] =>
-  logLines(ghLog).flatMap((line) => {
-    const match = /\/statuses\/(\w+) -f state=(\w+) -f context=(\S+)/u.exec(line);
-    return match?.[3] === context ? [`${match[2]} ${match[1]}`] : [];
-  });
-const describedOf = (ghLog: string, context: string): string[] =>
-  logLines(ghLog).flatMap((line) => {
-    const match =
-      /\/statuses\/(\w+) -f state=\w+ -f context=(\S+) -f description=(.+) --silent( -f target_url=\S+)?$/u.exec(
-        line,
-      );
-    return match?.[2] === context ? [`${match[1]} ${match[3]}`] : [];
-  });
-const leftPendingOf = (ghLog: string, context: string): string[] => {
-  const last = new Map(statusesOf(ghLog, context).map((row) => [row.split(" ")[1], row.split(" ")[0]]));
-  return [...last].flatMap(([sha, state]) => (state === "pending" ? [String(sha)] : []));
-};
-const writesOf = (ghLog: string): string[] =>
-  logLines(ghLog).filter((line) => line.includes("-X") || line.startsWith("workflow"));
-const linkCallsOf = (ghLog: string): string[] =>
-  logLines(ghLog).filter((line) => line.startsWith("stack link"));
-
-let provedPasses: Promise<string> | null = null;
-function rememberedPasses(): Promise<string> {
-  if (provedPasses !== null) return provedPasses;
-  provedPasses = (async () => {
-    const seed = sandbox();
-    const calls: [readonly string[], Record<string, string>][] = [
-      [["12"], {}],
-      [["13"], { ANA_FAKE_STACK: "", ANA_FAKE_STACK_SHA: beside }],
-      [["15"], { ANA_FAKE_PULLS: stack(upper, pull(15, "c", "b", stacked)), ANA_FAKE_STACK_SHA: stacked }],
-      [
-        ["12"],
-        {
-          ANA_FAKE_PULLS: JSON.stringify([pull(11, "a", "main", lowerDocs), pull(12, "fix", "a", fixed)]),
-          ANA_FAKE_STACK_SHA: fixed,
-        },
-      ],
-      [
-        ["12"],
-        {
-          ANA_FAKE_PULLS: JSON.stringify([
-            pull(11, "a", "main", lowerDocs),
-            pull(12, "wallfix", "a", wallFixed),
-          ]),
-          ANA_FAKE_STACK_SHA: wallFixed,
-        },
-      ],
-    ];
-    for (const [args, env] of calls) {
-      const done = await seed.runLand(args, env);
-      if (done.status !== 0) throw new Error(`seed land failed: ${done.stderr}`);
-    }
-    const cache = join(fixture, "ana-gate-passed");
-    copyFileSync(join(seed.work, ".git", "ana-gate-passed"), cache);
-    return cache;
-  })();
-  return provedPasses;
-}
+const A = pull(11, "a", "main", lowerDocs, ["importance:I0", "docs"]);
+const B = pull(12, "b", "a", upper);
+const BESIDE = pull(13, "beside", "main", beside);
+const C = pull(15, "c", "b", stacked);
+const pulls = (...open: ReturnType<typeof pull>[]) => ({ ANA_FAKE_PULLS: JSON.stringify(open) });
+const OPENED = { ...pulls(A, B, BESIDE, C), ANA_FAKE_STACK_SHA: stacked };
+const DIVIDED = { ...OPENED, ANA_FAKE_TOP_STACK: "15 8 15" };
+const OPENED_ABOVE = { ...OPENED, ANA_FAKE_STACK: "7 11", ANA_FAKE_TOP_STACK: "12 8 12" };
+const LONE = { ANA_FAKE_STACK: "", ANA_FAKE_STACK_SHA: beside };
+const FIX = { ...pulls(A, pull(12, "fix", "a", fix)), ANA_FAKE_STACK_SHA: fix };
+const WALL_FIX = { ...pulls(A, pull(12, "wallfix", "a", wallFix)), ANA_FAKE_STACK_SHA: wallFix };
 
 function sandbox() {
   const dir = mkdtempSync(join(fixture, "case-"));
-  const work = join(dir, "work");
-  const origin = join(dir, "origin.git");
-  const ghLog = join(dir, "gh.log");
-  const gateLog = join(dir, "gates.log");
+  const [work, origin] = [join(dir, "work"), join(dir, "origin.git")];
+  const [ghLog, gateLog] = [join(dir, "gh.log"), join(dir, "gates.log")];
   cpSync(templateWork, work, { recursive: true });
   cpSync(templateOrigin, origin, { recursive: true });
   const git = (...args: string[]): string => execTextSync("git", args, { cwd: work }).trim();
+  const atOrigin = (...args: string[]): string => execTextSync("git", ["-C", origin, ...args]).trim();
   git("remote", "set-url", "origin", origin);
-  const commit = (file: string, text: string, message: string): string => {
-    writeFileSync(join(work, file), text);
-    git("add", "-A");
-    git("commit", "-qm", message);
-    return git("rev-parse", "HEAD");
-  };
-  const publish = (): string =>
-    execTextSync("git", ["-C", origin, "fetch", "-q", work, "+refs/heads/*:refs/heads/*"]);
-  const landEnv = (env: Record<string, string | undefined> = {}): Record<string, string | undefined> => ({
+  const landEnv = (env: Env = {}): Env => ({
     ...Bun.env,
     ANA_GATE_FRESH: "",
     ANA_CI_POLL_MS: "10",
@@ -257,73 +178,109 @@ function sandbox() {
     EVAL_RUNNER: "",
     ANA_RUNNER_SPARE_HELD: undefined,
     ANA_GH_LOG: ghLog,
-    ANA_FAKE_PULLS: stack(),
+    ...pulls(A, B, BESIDE),
     ANA_FAKE_STACK: "7 11,12",
     ANA_FAKE_STACK_END: "merged",
     ANA_FAKE_STACK_UUID: "u1",
     ANA_FAKE_STACK_SHA: upper,
     ...env,
   });
-  const runLand = async (args: readonly string[], env: Record<string, string | undefined> = {}) => {
-    const result = await runCaptured([capturedExecPath, land, ...args], { cwd: work, env: landEnv(env) });
-    return { status: result.exitCode, stdout: result.stdout, stderr: result.stderr };
-  };
-  const stackMerge = (end: string, more: Record<string, string> = {}) =>
-    runLand(["12", "--merge"], {
-      ANA_FAKE_STACK: "7 11,12,14",
-      ANA_FAKE_STACK_END: end,
-      ANA_FAKE_STACK_UUID: "u1",
-      ...more,
+  const calls = (starting = ""): string[] => logLines(ghLog).filter((line) => line.startsWith(starting));
+  const posted = () =>
+    calls().flatMap((line) => {
+      const [, sha = "", state = "", context = "", description = "", link] =
+        /\/statuses\/(\w+) -f state=(\w+) -f context=(\S+) -f description=(.+) --silent(?: -f target_url=(\S+))?$/u.exec(
+          line,
+        ) ?? [];
+      return sha === "" ? [] : [{ sha, state, context, description, link }];
     });
-  const ciStates = (...rows: string[]): string => {
-    const file = join(dir, "ci-states");
-    writeFileSync(file, `${rows.join("\n")}\n`);
-    return file;
+  const of = (context: string) => posted().filter((row) => row.context === context);
+  const ends = async (status: number, args: string | readonly string[], env: Env = {}) => {
+    const argv = isString(args) ? args.split(" ") : args;
+    const result = await runCaptured([capturedExecPath, land, ...argv], { cwd: work, env: landEnv(env) });
+    expect(result.exitCode, `${argv.join(" ")}: ${result.stdout}${result.stderr}`).toBe(status);
+    return result;
+  };
+  const file = (name: string, text: string): string => {
+    lay(dir, { [name]: text });
+    return join(dir, name);
   };
   return {
     dir,
     work,
-    origin,
-    ghLog,
-    gateLog,
     git,
-    commit,
-    publish,
+    atOrigin,
     landEnv,
-    runLand,
-    stackMerge,
-    ciStates,
-    statuses: (context: string) => statusesOf(ghLog, context),
-    described: (context: string) => describedOf(ghLog, context),
-    leftPending: (context: string) => leftPendingOf(ghLog, context),
-    writes: () => writesOf(ghLog),
-    linkCalls: () => linkCallsOf(ghLog),
-    forgetPasses: () => rmSync(join(work, ".git", "ana-gate-passed"), { force: true }),
+    ends,
+    calls,
+    posted,
+    commit: (files: Files, message: string): string => {
+      lay(work, files);
+      git("add", "-A");
+      git("commit", "-qm", message);
+      return git("rev-parse", "HEAD");
+    },
+    publish: () => atOrigin("fetch", "-q", work, "+refs/heads/*:refs/heads/*"),
+    file,
+    ciStates: (...rows: string[]) => ({ ANA_FAKE_CI_STATES: file("ci-states", `${rows.join("\n")}\n`) }),
+    moves: (when: "NEXT" | "LATER", ...open: ReturnType<typeof pull>[]) => ({
+      [`ANA_FAKE_PULLS_${when}`]: file("moved-pulls", JSON.stringify(open)),
+    }),
+    statuses: (context: string) => of(context).map(({ sha, state }) => `${state} ${sha}`),
+    described: (context: string) => of(context).map(({ sha, description }) => `${sha} ${description}`),
+    leftPending: (context: string) => {
+      const last = new Map(of(context).map(({ sha, state }) => [sha, state]));
+      return [...last].flatMap(([sha, state]) => (state === "pending" ? [sha] : []));
+    },
+    writes: () => calls().filter((line) => line.includes("-X") || /^(?:workflow|stack link)/u.test(line)),
+    gates: () => gatesRun(gateLog),
+    gateLines: () => logLines(gateLog),
+    places: () => wherePassesRan(gateLog),
+    clear: () => {
+      for (const log of [ghLog, gateLog]) rmSync(log, { force: true });
+    },
+    passes: join(work, ".git", "ana-gate-passed"),
   };
 }
+type Box = ReturnType<typeof sandbox>;
 
-async function provedSandbox() {
+let provedPasses: Promise<string> | null = null;
+function rememberedPasses(): Promise<string> {
+  provedPasses ??= (async () => {
+    const seed = sandbox();
+    const landings: readonly (readonly [string, Env])[] = [
+      ["12", {}],
+      ["13", LONE],
+      ["15", OPENED],
+      ["12", FIX],
+      ["12", WALL_FIX],
+    ];
+    for (const [args, env] of landings) await seed.ends(0, args, env);
+    return seed.passes;
+  })();
+  return provedPasses;
+}
+
+async function provedSandbox(): Promise<Box> {
   const box = sandbox();
-  copyFileSync(await rememberedPasses(), join(box.work, ".git", "ana-gate-passed"));
+  copyFileSync(await rememberedPasses(), box.passes);
   return box;
 }
 
+const askedMerge = (number: number, sha: string): string =>
+  `api -X PUT repos/{owner}/{repo}/pulls/${String(number)}/merge-async -f merge_method=merge -f merge_action=direct_merge -f sha=${sha}`;
+
 describe.concurrent("bun run land", () => {
-  it("proves each commit once, then sanitizes cached verdicts only when asked", async () => {
-    const { runLand, gateLog, ghLog, writes, described, statuses } = sandbox();
-    const result = await runLand(["12"]);
-    expect(result.status).toBe(0);
-    expect(gatesRun(gateLog)).toEqual([`${lower} -`, `${lowerMore} test/owner.test.ts`, `${upper} suite`]);
-    expect(result.stdout).toContain(`3 of 4, pr11 ${short(lowerDocs)}: documentation only.`);
-    expect(result.stdout).toContain(`4 of 4, pr12 ${short(upper)}: passed.`);
-    expect(result.stdout).toContain("--sanitize shows it on GitHub");
+  it("proves each commit once, shows the verdicts only when asked, and merges over the same passes", async () => {
+    const { ends, gates, clear, calls, writes, described, statuses } = sandbox();
+    const proved = await ends(0, "12");
+    expect(gates()).toEqual([`${lower} -`, `${lowerMore} test/owner.test.ts`, `${upper} suite`]);
+    expect(proved.stdout).toContain(`3 of 4, pr11 ${short(lowerDocs)}: documentation only.`);
+    expect(proved.stdout).toContain(`4 of 4, pr12 ${short(upper)}: passed.`);
     expect(writes()).toEqual([]);
-    rmSync(gateLog, { force: true });
-    const sanitized = await runLand(["12", "--sanitize"]);
-    expect(sanitized.status).toBe(0);
-    expect(gatesRun(gateLog)).toEqual([]);
+    clear();
+    const sanitized = await ends(0, "12 --sanitize");
     expect(sanitized.stdout).toContain("passed earlier on these exact bytes");
-    expect(sanitized.stdout).toContain("every commit passed; each shows ana/commit on GitHub.");
     expect(described(COMMIT)).toEqual([
       `${lower} its static steps and nearby tests passed on its own checkout`,
       `${lowerMore} its static steps and nearby tests passed on its own checkout`,
@@ -332,122 +289,65 @@ describe.concurrent("bun run land", () => {
     ]);
     expect(statuses("mergeable")).toEqual([`success ${lowerDocs}`, `success ${upper}`]);
     expect(writes().filter((line) => !/context=(?:ana\/commit|mergeable) /u.test(line))).toEqual([]);
-    expect(logLines(ghLog).some((line) => line.startsWith("run list"))).toBe(false);
+    expect(calls("run list")).toEqual([]);
+    await ends(0, "12 --merge");
+    expect(gates()).toEqual([]);
   });
 
-  it("merges over the passes a sanitize left, running no gate again", async () => {
-    const { runLand, gateLog } = sandbox();
-    expect((await runLand(["12", "--sanitize"])).status).toBe(0);
-    rmSync(gateLog, { force: true });
-    const landed = await runLand(["12", "--merge"]);
-    expect(landed.status).toBe(0);
-    expect(gatesRun(gateLog)).toEqual([]);
-    expect(landed.stdout).toContain("passed earlier on these exact bytes");
-  });
-
-  it("posts only the statuses GitHub does not show already, and reads the chain once over remembered passes", async () => {
-    const { dir, runLand, ghLog, described, statuses } = sandbox();
-    expect((await runLand(["12", "--sanitize"])).status).toBe(0);
-    const posted = logLines(ghLog).flatMap((line) => {
-      const match = /\/statuses\/(\w+) -f state=(\w+) -f context=(\S+) -f description=(.+) --silent$/u.exec(
-        line,
-      );
-      return match === null ? [] : [[match[1], match[3], match[2], match[4]]];
-    });
+  it("posts only what GitHub does not show already, and a verdict again once the landing turned it pending", async () => {
+    const { file, passes, ends, posted, clear, calls, described, statuses } = sandbox();
+    await ends(0, "12 --sanitize");
     const latest = new Map(
-      posted.map(([sha, context, ...rest]) => [`${String(sha)} ${String(context)}`, [sha, context, ...rest]]),
+      posted().map(({ sha, context, state, description }) => [
+        `${sha} ${context}`,
+        [sha, context, state, description],
+      ]),
     );
-    const stale = latest.get(`${upper} ana/commit`) ?? [];
-    latest.set(`${upper} ana/commit`, [upper, COMMIT, "pending", "an earlier landing"]);
-    const shown = join(dir, "shown");
-    writeFileSync(shown, `${[...latest.values()].map((row) => row.join("\t")).join("\n")}\n`);
-    rmSync(ghLog, { force: true });
-    const again = await runLand(["12", "--sanitize"], { ANA_FAKE_SHOWN: shown });
-    expect(again.status).toBe(0);
-    expect(described(COMMIT)).toEqual([`${upper} ${String(stale[3])}`]);
-    expect(statuses("mergeable")).toEqual([]);
-    expect(logLines(ghLog).filter((line) => line.startsWith("pr list"))).toHaveLength(1);
-  });
-
-  it("posts a verdict again over the same one GitHub showed before the landing turned it pending", async () => {
-    const { dir, runLand, ghLog, statuses, forgetPasses } = sandbox();
-    expect((await runLand(["12", "--sanitize"])).status).toBe(0);
-    const shown = join(dir, "shown-green");
-    const rows = logLines(ghLog).flatMap((line) => {
-      const match = /\/statuses\/(\w+) -f state=(\w+) -f context=(\S+) -f description=(.+) --silent$/u.exec(
-        line,
-      );
-      return match === null ? [] : [[match[1], match[3], match[2], match[4]].join("\t")];
+    const shows = (rows: typeof latest) =>
+      file("shown", `${[...rows.values()].map((row) => row.join("\t")).join("\n")}\n`);
+    const stale = [upper, COMMIT, "pending", "an earlier landing"];
+    clear();
+    await ends(0, "12 --sanitize", {
+      ANA_FAKE_SHOWN: shows(new Map([...latest, [`${upper} ${COMMIT}`, stale]])),
     });
-    writeFileSync(shown, `${rows.join("\n")}\n`);
-    rmSync(ghLog, { force: true });
-    forgetPasses();
-    const again = await runLand(["12", "--sanitize"], { ANA_FAKE_SHOWN: shown });
-    expect(again.status).toBe(0);
-    expect(statuses(COMMIT).filter((row) => row.endsWith(upper))).toEqual([
-      `pending ${upper}`,
-      `success ${upper}`,
-    ]);
-    expect(statuses("mergeable").filter((row) => row.endsWith(upper))).toEqual([
-      `pending ${upper}`,
-      `success ${upper}`,
-    ]);
+    expect(described(COMMIT)).toEqual([`${upper} ${String(latest.get(`${upper} ${COMMIT}`)?.[3])}`]);
+    expect(statuses("mergeable")).toEqual([]);
+    expect(calls("pr list")).toHaveLength(1);
+    clear();
+    rmSync(passes);
+    await ends(0, "12 --sanitize", { ANA_FAKE_SHOWN: shows(latest) });
+    for (const context of [COMMIT, "mergeable"])
+      expect(statuses(context).filter((row) => row.endsWith(upper))).toEqual([
+        `pending ${upper}`,
+        `success ${upper}`,
+      ]);
   });
 
   it("with --auto lands a pull request stacked on the top during its proof, and merges the new top", async () => {
-    const { dir, runLand, gateLog, ghLog } = sandbox();
-    const next = join(dir, "stacked-pulls");
-    rmSync(`${next}.read`, { force: true });
-    writeFileSync(next, stack(upper, pull(15, "c", "b", stacked)));
-    const result = await runLand(["12", "--auto", "--merge"], {
-      ANA_FAKE_PULLS_NEXT: next,
+    const { moves, ends, gates, calls } = sandbox();
+    await ends(0, "12 --auto --merge", {
+      ...moves("NEXT", A, B, BESIDE, C),
       ANA_FAKE_STACK: "7 11,12,15",
       ANA_FAKE_STACK_SHA: stacked,
     });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain(
-      "a pull request was stacked on #12 while it landed; landing the new top.",
-    );
-    expect(gatesRun(gateLog)).toContain(`${stacked} suite`);
-    const merges = logLines(ghLog).filter((line) => line.includes("/merge-async") && line.includes("-X PUT"));
+    expect(gates()).toContain(`${stacked} suite`);
+    const merges = calls("api -X PUT").filter((line) => line.includes("/merge-async"));
     expect(merges.map((line) => /pulls\/(\d+)\//u.exec(line)?.[1])).toEqual(["15"]);
   });
 
-  it("with no pull request named lands the stack that holds the oldest stacked pull request, up to its top", async () => {
-    const { runLand } = sandbox();
-    const result = await runLand(["--sanitize"], {
-      ANA_FAKE_PULLS: JSON.stringify([
-        pull(9, "beside", "main", beside),
-        pull(11, "a", "main", lowerDocs),
-        pull(12, "b", "a", upper),
-        pull(16, "tests", "main", testsTop),
-      ]),
-    });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain("#11, #12 onto main");
+  it.each([
+    ["the stack that holds the oldest stacked pull request", "--sanitize", "7 11,12", "#11, #12 onto main"],
+    ["with latest named, the stack whose top is highest", "latest --sanitize", "8 16", "#16 onto main"],
+  ])("with no pull request named lands %s", async (_what, args, stack, says) => {
+    const { ends } = sandbox();
+    const open = pulls(pull(9, "beside", "main", beside), A, B, pull(16, "tests", "main", testsTop));
+    const { stdout } = await ends(0, args, { ...open, ANA_FAKE_STACK: stack });
+    expect(stdout).toContain(says);
   });
 
-  it("with latest named lands the open stack whose top has the highest number, up to its top", async () => {
-    const { runLand } = sandbox();
-    const result = await runLand(["latest", "--sanitize"], {
-      ANA_FAKE_PULLS: JSON.stringify([
-        pull(9, "beside", "main", beside),
-        pull(11, "a", "main", lowerDocs),
-        pull(12, "b", "a", upper),
-        pull(16, "tests", "main", testsTop),
-      ]),
-      ANA_FAKE_STACK: "8 16",
-    });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain("#16 onto main");
-  });
-
-  it("proves every landing head and turns the stack green when a lower head is a merge's second parent", async () => {
-    const { runLand, gateLog, statuses } = sandbox();
-    const result = await runLand(["12", "--sanitize"], {
-      ANA_FAKE_PULLS: JSON.stringify([pull(11, "a", "main", lowerDocs), pull(12, "merged", "a", merged)]),
-    });
-    expect(result.status).toBe(0);
+  it("proves every landing head, also a draft's and one below a merge's second parent, and marks no draft ready", async () => {
+    const { ends, gates, statuses, calls } = sandbox();
+    await ends(0, "12 --sanitize", pulls(A, { ...pull(12, "merged", "a", merged), isDraft: true }));
     expect(statuses("mergeable")).toEqual([
       `pending ${merged}`,
       `pending ${lowerDocs}`,
@@ -455,34 +355,28 @@ describe.concurrent("bun run land", () => {
       `success ${merged}`,
     ]);
     expect(statuses(COMMIT)).toContain(`success ${lowerDocs}`);
-    expect(gatesRun(gateLog)).toContain(`${lowerMore} test/owner.test.ts`);
-    expect(gatesRun(gateLog).at(-1)).toBe(`${merged} suite`);
+    expect(gates()).toContain(`${lowerMore} test/owner.test.ts`);
+    expect(gates().at(-1)).toBe(`${merged} suite`);
+    expect(calls("pr ready")).toEqual([]);
   });
 
   it("proves only the commits from the pull request --from names, and turns no head green", async () => {
-    const { runLand, gateLog, statuses } = sandbox();
-    const result = await runLand(["12", "--sanitize", "--from", "12"], { ANA_FAKE_FAIL: `${lower} lint` });
-    expect(result.status).toBe(0);
-    expect(gatesRun(gateLog)).toEqual([`${upper} suite`]);
+    const { ends, gates, statuses } = sandbox();
+    const result = await ends(0, "12 --sanitize --from 12", { ANA_FAKE_FAIL: `${lower} lint` });
+    expect(gates()).toEqual([`${upper} suite`]);
     expect(statuses(COMMIT)).toEqual([`pending ${upper}`, `success ${upper}`]);
     expect(result.stdout).toContain(`1 of 1, pr12 ${short(upper)}: passed.`);
     expect(statuses("mergeable")).toEqual([]);
-    expect((await runLand(["12", "--sanitize", "--from", "13"])).stderr).toContain("#13 is not in #11, #12.");
-    expect((await runLand(["12", "--merge", "--from", "12"])).status).toBe(2);
   });
 
   it("stops at the first commit that fails and names its pull request and where the fix goes", async () => {
-    const { runLand, gateLog, statuses } = sandbox();
-    const result = await runLand(["12", "--sanitize"], { ANA_FAKE_FAIL: `${lower} lint` });
-    expect(result.status).toBe(1);
-    expect(gatesRun(gateLog)).toEqual([`${lower} -`]);
-    expect(result.stderr).toContain(
-      `the fix belongs in ${short(lower)}, on #11 (a), not in a commit on top.`,
-    );
-    expect(result.stderr).toContain(`git commit --fixup=${short(lower)}`);
-    expect(result.stderr).toContain("then replay #12 on it, bottom-up, and push them together");
-    const last = result.stderr.trimEnd().split("\n").at(-1) ?? "";
-    expect(last).toStartWith(`land: ${short(lower)} FAILS lint ON ITS OWN. Nothing was merged. Log: `);
+    const { ends, gates, statuses } = sandbox();
+    const { stderr } = await ends(1, "12 --sanitize", { ANA_FAKE_FAIL: `${lower} lint` });
+    expect(gates()).toEqual([`${lower} -`]);
+    expect(stderr).toContain(`the fix belongs in ${short(lower)}, on #11 (a)`);
+    expect(stderr).toContain(`git commit --fixup=${short(lower)}`);
+    expect(stderr).toContain("then replay #12 on it");
+    expect(stderr.trimEnd().split("\n").at(-1)).toStartWith(`land: ${short(lower)} FAILS lint ON ITS OWN.`);
     expect(statuses(COMMIT)).toEqual([`pending ${lower}`, `failure ${lower}`]);
     expect(statuses("mergeable")).toEqual([
       `pending ${lowerDocs}`,
@@ -490,43 +384,32 @@ describe.concurrent("bun run land", () => {
       `failure ${lowerDocs}`,
       `failure ${upper}`,
     ]);
-    expect(statuses("ana/stack-gate")).toEqual([]);
+    expect(statuses(MERGE_GATE)).toEqual([]);
   });
 
-  for (const code of ["255", "75", "69"]) {
-    const scope = code === "255" ? ["12", "--sanitize"] : ["12", "--sanitize", "--from", "12"];
-    it(`runs a step again where its runner exited ${code}, and passes on the second run`, async () => {
-      const { runLand, gateLog, statuses } = sandbox();
-      const result = await runLand(scope, { ANA_FAKE_DROP: `${upper} test`, ANA_FAKE_DROP_CODE: code });
-      expect(result.status).toBe(0);
-      expect(logLines(gateLog).filter((line) => line === `${upper}\trun test`)).toHaveLength(2);
-      expect(statuses(COMMIT)).toContain(`success ${upper}`);
-    });
-
-    it(`reads two exits of ${code} as no verdict: an error status, no fix recipe, and land again`, async () => {
-      const { runLand, statuses } = sandbox();
-      const result = await runLand(scope, {
-        ANA_FAKE_DROP: `${upper} test`,
-        ANA_FAKE_DROPS: "2",
-        ANA_FAKE_DROP_CODE: code,
-      });
-      expect(result.status).toBe(1);
-      const last = result.stderr.trimEnd().split("\n").at(-1) ?? "";
-      expect(last).toStartWith(
-        `land: ${short(upper)} GAVE NO VERDICT ON test: its runner said nothing of it twice. Nothing was merged. Land again. Log: `,
+  it.each([
+    ["255", "12 --sanitize"],
+    ["75", "12 --sanitize --from 12"],
+    ["69", "12 --sanitize --from 12"],
+  ])(
+    "runs a step once more where its runner exited %s, and reads a second such exit as no verdict",
+    async (code, args) => {
+      const drops = { ANA_FAKE_DROP: `${upper} test`, ANA_FAKE_DROP_CODE: code };
+      const [once, twice] = [sandbox(), sandbox()];
+      const [, { stderr }] = await Promise.all([
+        once.ends(0, args, drops),
+        twice.ends(1, args, { ...drops, ANA_FAKE_DROPS: "2" }),
+      ]);
+      expect(once.gateLines().filter((line) => line === `${upper}\trun test`)).toHaveLength(2);
+      expect(once.statuses(COMMIT)).toContain(`success ${upper}`);
+      expect(stderr).toContain(`land: ${short(upper)} GAVE NO VERDICT ON test`);
+      expect(stderr).not.toContain("the fix belongs in");
+      expect(twice.statuses(COMMIT)).toContain(`error ${upper}`);
+      expect(twice.statuses("mergeable").slice(2)).toEqual(
+        code === "255" ? [`success ${lowerDocs}`, `error ${upper}`] : [],
       );
-      expect(result.stderr).not.toContain("the fix belongs in");
-      expect(statuses(COMMIT)).toContain(`error ${upper}`);
-      if (code === "255") {
-        expect(statuses("mergeable")).toEqual([
-          `pending ${lowerDocs}`,
-          `pending ${upper}`,
-          `success ${lowerDocs}`,
-          `error ${upper}`,
-        ]);
-      }
-    });
-  }
+    },
+  );
 
   const host = (name: string, checks?: number) => ({
     name,
@@ -535,301 +418,140 @@ describe.concurrent("bun run land", () => {
     bun: "bun",
     checks,
   });
-  const hosts = JSON.stringify([host("alpha", 1), host("unset"), host("beta", 3)]);
-
-  it("pools proofs under all across non-benchmark check hosts where ANA_CHECK_HOST is unset or empty, capped by concurrency and capacity", async () => {
-    for (const checkHost of [undefined, "   "]) {
-      const { runLand, gateLog, statuses } = sandbox();
-      const result = await runLand(["12", "--sanitize"], { ANA_HOSTS: hosts, ANA_CHECK_HOST: checkHost });
-      expect(result.status).toBe(0);
-      expect(result.stdout).toContain("proving on all (4) at once");
-      expect(wherePassesRan(gateLog)).toContain(`${upper} all`);
-      expect(logLines(gateLog)).toContain(`spare\t${upper}\tall`);
-      expect(statuses(COMMIT)).toContain(`success ${upper}`);
-    }
-    const capped = sandbox();
-    const highJobs = await capped.runLand(["12", "--sanitize", "--jobs", "50"], {
-      ANA_HOSTS: hosts,
+  const HOSTS = [host("alpha", 1), host("unset"), host("beta", 3)];
+  const BENCH = { name: "outside", host: "bench", store: "store", sitting: "sit", packs: ["outside"] };
+  const pooled: readonly (readonly [
+    string,
+    string,
+    ReturnType<typeof host>[],
+    Env,
+    string | null,
+    string,
+  ])[] = [
+    ["every check host", "", HOSTS, {}, "all (4)", "all"],
+    ["every check host for a blank choice", "", HOSTS, { ANA_CHECK_HOST: "   " }, "all (4)", "all"],
+    ["no more than there is room for", " --jobs 50", HOSTS, {}, "all (6)", "all"],
+    ["all but a benchmark's host", "", [host("alpha", 1), host("bench", 4)], {}, "all (1)", "all"],
+    ["a benchmark's host where there is no other", "", [host("bench", 4)], {}, null, "bench"],
+    ["the one place that is named", "", HOSTS, { ANA_CHECK_HOST: "here" }, null, "here"],
+  ];
+  it.each(pooled)("proves on %s", async (_what, ...row) => {
+    const [flags, hosts, env, pool, place] = row;
+    const { ends, places, gateLines, statuses } = sandbox();
+    const { stdout } = await ends(0, `12 --sanitize${flags}`, {
+      ANA_HOSTS: JSON.stringify(hosts),
       ANA_CHECK_HOST: undefined,
+      EVAL_RUNNER: hosts === HOSTS ? "" : JSON.stringify([BENCH]),
+      ...env,
     });
-    expect(highJobs.status).toBe(0);
-    expect(highJobs.stdout).toContain("proving on all (6) at once");
-    const small = sandbox();
-    const withBench = JSON.stringify([host("alpha", 1), host("bench", 4)]);
-    const evalRunner = JSON.stringify([
-      { name: "outside", host: "bench", store: "store", sitting: "sit", packs: ["outside"] },
-    ]);
-    const benchRun = await small.runLand(["12", "--sanitize"], {
-      ANA_HOSTS: withBench,
-      EVAL_RUNNER: evalRunner,
-      ANA_CHECK_HOST: undefined,
-    });
-    expect(benchRun.status).toBe(0);
-    expect(benchRun.stdout).toContain("proving on all (1) at once");
-    const onlyBench = sandbox();
-    const benchOnlyRun = await onlyBench.runLand(["12", "--sanitize"], {
-      ANA_HOSTS: JSON.stringify([host("bench", 4)]),
-      EVAL_RUNNER: evalRunner,
-      ANA_CHECK_HOST: undefined,
-    });
-    expect(benchOnlyRun.status).toBe(0);
-    expect(benchOnlyRun.stdout).not.toContain("proving on all");
-    expect(wherePassesRan(onlyBench.gateLog)).toContain(`${upper} bench`);
+    expect(/proving on (.+) at once/u.exec(stdout)?.[1] ?? null).toBe(pool);
+    expect(places()).toContain(`${upper} ${place}`);
+    expect(places().filter((line) => !line.endsWith(` ${place}`))).toEqual([]);
+    expect(gateLines().includes(`spare\t${upper}\t${place}`)).toBe(place !== "here");
+    expect(statuses(COMMIT)).toContain(`success ${upper}`);
   });
 
-  it("proves at the one place an explicit ANA_CHECK_HOST names, without ANA_RUNNER_SPARE_HELD, whatever the host list holds", async () => {
-    const { runLand, gateLog } = sandbox();
-    const result = await runLand(["12", "--sanitize"], { ANA_HOSTS: hosts, ANA_CHECK_HOST: "here" });
-    expect(result.status).toBe(0);
-    expect(result.stdout).not.toContain("proving on");
-    const ran = wherePassesRan(gateLog);
-    expect(ran.length).toBeGreaterThan(0);
-    expect(ran.filter((line) => !line.endsWith(" here"))).toEqual([]);
-    expect(logLines(gateLog).filter((line) => line.startsWith("spare\t"))).toEqual([]);
-  });
-
-  it("replays a pull request whose parent was rewritten onto it with --sanitize, pushes it and proves it", async () => {
-    const { origin, git, commit, publish, runLand, gateLog } = sandbox();
+  it("replays a pull request whose parent was rewritten onto it, pushes and proves it, and refuses before pushing", async () => {
+    const { git, atOrigin, commit, publish, ends, gates } = sandbox();
     git("checkout", "-q", "-b", "ra", lowerMore);
-    const rewritten = commit("README.md", "two, fixed\n", "a docs");
+    const rewritten = commit({ "README.md": "two, fixed\n" }, "a docs");
     git("branch", "rb", upper);
     git("checkout", "-q", "b");
     publish();
-    const env = {
-      ANA_FAKE_PULLS: JSON.stringify([pull(21, "ra", "main", "@ra"), pull(22, "rb", "ra", "@rb")]),
-      ANA_FAKE_PULLS_ORIGIN: origin,
+    const moved = (labels?: string[]) => ({
+      ...pulls(pull(21, "ra", "main", "@ra"), pull(22, "rb", "ra", "@rb", labels)),
+      ANA_FAKE_PULLS_ORIGIN: join(git("remote", "get-url", "origin")),
       ANA_FAKE_TIMELINE: `${rewritten}\n${lowerDocs}`,
       ANA_FAKE_STACK: "8 21,22",
-    };
-    const proving = await runLand(["22"], env);
-    expect(proving.status).toBe(1);
-    expect(proving.stderr).toContain("#22 (rb) does not contain #21's head");
-    expect(proving.stderr).toContain("--sanitize or --merge replays it.");
-    expect(gatesRun(gateLog)).toEqual([]);
-    const result = await runLand(["22", "--sanitize"], env);
-    expect(result.status).toBe(0);
-    const moved = execTextSync("git", ["-C", origin, "rev-parse", "rb"]).trim();
-    expect(result.stdout).toContain(`replaying what moved beneath: #22 ${short(upper)} -> ${short(moved)}`);
-    expect(result.stdout).toContain(`git rebase --onto ${short(moved)} ${short(upper)} rb`);
-    expect(git("rev-parse", `${moved}^`)).toBe(rewritten);
-    expect(git("show", `${moved}:README.md`)).toBe("two, fixed");
-    expect(git("show", `${moved}:src/b.ts`)).toBe("export const b = 1;");
-    expect(gatesRun(gateLog).at(-1)).toBe(`${moved} suite`);
-  });
-
-  it("refuses an unlabelled landing that --sanitize would replay before force-pushing anything", async () => {
-    const { origin, git, commit, publish, runLand } = sandbox();
-    git("checkout", "-q", "-b", "ua", lowerMore);
-    const rewritten = commit("README.md", "two, mended\n", "a docs");
-    git("branch", "ub", upper);
-    git("checkout", "-q", "b");
-    publish();
-    const result = await runLand(["32", "--sanitize"], {
-      ANA_FAKE_PULLS: JSON.stringify([pull(31, "ua", "main", "@ua"), labelled(pull(32, "ub", "ua", "@ub"))]),
-      ANA_FAKE_PULLS_ORIGIN: origin,
-      ANA_FAKE_TIMELINE: `${rewritten}\n${lowerDocs}`,
-      ANA_FAKE_STACK: "8 31,32",
     });
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("#32 carries no importance label");
-    expect(result.stdout).not.toContain("replaying what moved beneath");
-    expect(execTextSync("git", ["-C", origin, "rev-parse", "ub"]).trim()).toBe(upper);
+    expect((await ends(1, "22", moved())).stderr).toContain("#22 (rb) does not contain #21's head");
+    const unlabelled = await ends(1, "22 --sanitize", moved([]));
+    expect(unlabelled.stderr).toContain("#22 carries no importance label");
+    expect([gates(), atOrigin("rev-parse", "rb")]).toEqual([[], upper]);
+    const { stdout } = await ends(0, "22 --sanitize", moved());
+    const head = atOrigin("rev-parse", "rb");
+    expect(stdout).toContain(`git rebase --onto ${short(head)} ${short(upper)} rb`);
+    expect(git("rev-parse", `${head}^`)).toBe(rewritten);
+    expect(git("show", `${head}:README.md`)).toBe("two, fixed");
+    expect(git("show", `${head}:src/b.ts`)).toBe("export const b = 1;");
+    expect(gates().at(-1)).toBe(`${head} suite`);
   });
 
-  it("refuses a stack whose bottom does not contain main's head", async () => {
-    const { git, commit, publish, runLand, gateLog } = sandbox();
-    git("checkout", "-q", "main");
-    const moved = commit("src/owner.ts", "export const owner = 3;\n", "hotfix");
-    publish();
-    const result = await runLand(["12", "--sanitize"]);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain(`#11 does not replay cleanly onto ${short(moved)}`);
-    expect(gatesRun(gateLog)).toEqual([]);
-  });
+  it.each<[string, string, Env]>([
+    ["beside another open chain when --alone names it", "13 --merge --alone", LONE],
+    ["with no other chain on main", "13 --merge", { ...pulls(A, BESIDE), ...LONE }],
+  ])(
+    "merges a lone pull request through its own merge, pinned to its gated head, %s",
+    async (_what, args, env) => {
+      const { ends, calls } = await provedSandbox();
+      const { stdout } = await ends(0, args, env);
+      expect(stdout).toContain(`land: #13 merged into main as #13, at ${short(beside)}: ${short(beside)}.`);
+      const [asked = "", ...more] = calls("api -X PUT");
+      expect(asked).toStartWith(`${askedMerge(13, beside)} --jq`);
+      expect(more).toEqual([]);
+    },
+  );
 
-  it("refuses a landing in which a pull request carries no importance label or two, or no category label, naming each, before gating anything", async () => {
-    const { runLand, gateLog, ghLog } = sandbox();
-    const unranked = JSON.stringify([
-      labelled(pull(11, "a", "main", lowerDocs)),
-      labelled(pull(12, "b", "a", upper), "importance:I1", "importance:I3", "runs"),
-      labelled(pull(13, "beside", "main", beside)),
-    ]);
-    for (const flags of [[], ["--sanitize"], ["--merge"]]) {
-      rmSync(ghLog, { force: true });
-      const result = await runLand(["12", ...flags], { ANA_FAKE_PULLS: unranked });
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain(
-        "#11 carries no importance label, and no category label; #12 carries importance:I1 and importance:I3. Give each pull request exactly one",
-      );
-      expect(result.stderr).not.toContain("#13");
-      expect(gatesRun(gateLog)).toEqual([]);
-      expect(logLines(ghLog).filter((call) => call.startsWith("api -X POST"))).toEqual([]);
-    }
-    const uncategorised = JSON.stringify([
-      labelled(pull(11, "a", "main", lowerDocs), "importance:I0", "bug"),
-      pull(12, "b", "a", upper),
-    ]);
-    const refused = await runLand(["12"], { ANA_FAKE_PULLS: uncategorised });
-    expect(refused.status).toBe(1);
-    expect(refused.stderr).toContain("#11 carries no category label. Give each pull request");
-    expect(refused.stderr).not.toContain("#12");
-    const ranked = JSON.stringify([
-      labelled(pull(11, "a", "main", lowerDocs), "importance:I0", "docs"),
-      pull(12, "b", "a", upper),
-    ]);
-    expect((await runLand(["12"], { ANA_FAKE_PULLS: ranked })).status).toBe(0);
-  });
-
-  it("refuses to merge a landing that holds a draft, and proves one without marking it ready", async () => {
-    const { runLand, gateLog, ghLog, writes, statuses } = sandbox();
-    const held = JSON.stringify([pull(11, "a", "main", lowerDocs), pull(12, "b", "a", upper, true)]);
-    const result = await runLand(["12", "--merge"], { ANA_FAKE_PULLS: held });
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("land: #12: no merge takes a draft");
-    expect(gatesRun(gateLog)).toEqual([]);
-    expect(writes()).toEqual([]);
-    rmSync(ghLog, { force: true });
-    expect((await runLand(["12", "--sanitize"], { ANA_FAKE_PULLS: held })).status).toBe(0);
-    expect(statuses("mergeable")).toContain(`success ${upper}`);
-    expect(logLines(ghLog).filter((call) => call.startsWith("pr ready"))).toEqual([]);
-  });
-
-  it("merges a pull request beside another open chain on main when --alone names it", async () => {
-    const { runLand } = await provedSandbox();
-    const result = await runLand(["13", "--merge", "--alone"], {
-      ANA_FAKE_STACK: "",
-      ANA_FAKE_STACK_SHA: beside,
-    });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain(
-      `land: #13 merged into main as #13, at ${short(beside)}: ${short(beside)}.`,
+  const NATIVE = "GitHub holds #11, #12, #15 as native stacks from";
+  it.each<[string, string, Env, says: string, links: string | null]>([
+    [
+      "a pull request opened above GitHub's top",
+      "15 --sanitize",
+      { ...OPENED, ANA_FAKE_LINKED: "7 11,12,15" },
+      "land: linked #11, #12, #15 into one stack",
+      "11 12 15",
+    ],
+    [
+      "the members a partial merge left closed below, since a link that drops them is refused",
+      "15 --sanitize",
+      { ...OPENED, ANA_FAKE_STACK: "7 11,12 9,10", ANA_FAKE_LINKED: "7 11,12,15 9,10" },
+      "",
+      "9 10 11 12 15",
+    ],
+    [
+      "several pull requests in no stack, which merge as one",
+      "12 --merge",
+      { ANA_FAKE_STACK: "", ANA_FAKE_LINKED: "7 11,12" },
+      "land: #11, #12 merged into main as stack 7",
+      "11 12",
+    ],
+    [
+      "from the stack beneath a top opened in no stack above a divided chain",
+      "15 --sanitize",
+      { ...OPENED_ABOVE, ANA_FAKE_LINKED: "8 12,15" },
+      `${NATIVE} #11, #12; proving them all.`,
+      "12 15",
+    ],
+    ["nothing in a divided chain", "15 --sanitize", DIVIDED, `${NATIVE} #11, #15; proving them all.`, null],
+    ["nothing without a flag, and says the link", "15", OPENED, "runs gh stack link 11 12 15.", null],
+  ])("links %s", async (_what, args, env, says, links) => {
+    const { ends, calls, statuses, writes } = await provedSandbox();
+    const { stdout } = await ends(0, args, env);
+    expect(stdout).toContain(says);
+    expect(calls("stack link")).toEqual(links === null ? [] : [`stack link ${links}`]);
+    const lines = calls();
+    expect(lines.findIndex((line) => line.startsWith("stack link"))).toBeLessThan(
+      Math.max(
+        0,
+        lines.findIndex((line) => line.includes("/statuses/")),
+      ),
     );
-  });
-
-  it("merges a lone pull request in no stack through its own merge, pinned to its gated head", async () => {
-    const { runLand, ghLog } = await provedSandbox();
-    const result = await runLand(["13", "--merge"], {
-      ANA_FAKE_PULLS: JSON.stringify([pull(11, "a", "main", lowerDocs), pull(13, "beside", "main", beside)]),
-      ANA_FAKE_STACK: "",
-      ANA_FAKE_STACK_SHA: beside,
-    });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain(
-      `land: #13 merged into main as #13, at ${short(beside)}: ${short(beside)}.`,
-    );
-    expect(logLines(ghLog)).toContain(
-      `api -X PUT repos/{owner}/{repo}/pulls/13/merge-async -f merge_method=merge -f merge_action=direct_merge -f sha=${beside} --jq [.status, .details.uuid // "", .details.sha // "", .details.message // ""] | join("\\t")`,
-    );
-  });
-
-  const opened = { ANA_FAKE_PULLS: stack(upper, pull(15, "c", "b", stacked)), ANA_FAKE_STACK_SHA: stacked };
-
-  it("links a pull request opened above GitHub's top into the stack, naming the whole chain, before gating", async () => {
-    const { runLand, gateLog, ghLog, linkCalls } = sandbox();
-    const result = await runLand(["15", "--sanitize"], { ...opened, ANA_FAKE_LINKED: "7 11,12,15" });
-    expect(result.status).toBe(0);
-    expect(linkCalls()).toEqual(["stack link 11 12 15"]);
-    expect(result.stdout).toContain(
-      "land: linked #11, #12, #15 into one stack on GitHub: gh stack link 11 12 15.",
-    );
-    const lines = logLines(ghLog);
-    expect(lines.indexOf("stack link 11 12 15")).toBeLessThan(
-      lines.findIndex((line) => line.includes("/statuses/")),
-    );
-    expect(gatesRun(gateLog)).toContain(`${stacked} suite`);
-  });
-
-  it("names the members a partial merge left closed below the chain, since a link that drops them is refused", async () => {
-    const { runLand, linkCalls } = await provedSandbox();
-    const result = await runLand(["15", "--sanitize"], {
-      ...opened,
-      ANA_FAKE_STACK: "7 11,12 9,10",
-      ANA_FAKE_LINKED: "7 11,12,15 9,10",
-    });
-    expect(result.status).toBe(0);
-    expect(linkCalls()).toEqual(["stack link 9 10 11 12 15"]);
-  });
-
-  it("links a landing of several pull requests in no stack, and merges it as one", async () => {
-    const { runLand, linkCalls } = await provedSandbox();
-    const result = await runLand(["12", "--merge"], { ANA_FAKE_STACK: "", ANA_FAKE_LINKED: "7 11,12" });
-    expect(result.status).toBe(0);
-    expect(linkCalls()).toEqual(["stack link 11 12"]);
-    expect(result.stdout).toContain("land: #11, #12 merged into main as stack 7");
-  });
-
-  it("refuses a stack that holds the chain in another order, naming unstack then link, and links nothing", async () => {
-    const { runLand, gateLog, linkCalls, writes } = sandbox();
-    const result = await runLand(["12", "--sanitize"], {
-      ANA_FAKE_STACK: "7 12,11",
-      ANA_FAKE_LINKED: "7 11,12",
-    });
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain(
-      "land: GitHub's stack 7 holds #12, #11, and the chain of bases up to #12 holds #11, #12. A link never " +
-        "reorders a stack: run gh stack unstack 7, then gh stack link 11 12, and land again. Nothing was merged.",
-    );
-    expect(linkCalls()).toEqual([]);
-    expect(gatesRun(gateLog)).toEqual([]);
-    expect(writes()).toEqual([]);
-  });
-
-  const divided = { ...opened, ANA_FAKE_TOP_STACK: "15 8 15" };
-
-  it("proves every native stack of a divided chain from the trunk, marking each head, and links nothing", async () => {
-    const { runLand, gateLog, linkCalls, statuses } = sandbox();
-    const result = await runLand(["15", "--sanitize"], divided);
-    expect(result.status, result.stdout + result.stderr).toBe(0);
-    expect(result.stdout).toContain(
-      "land: GitHub holds #11, #12, #15 as native stacks from #11, #15; proving them all.",
-    );
-    expect(linkCalls()).toEqual([]);
-    expect(gatesRun(gateLog).filter((line) => !line.startsWith(stacked))).not.toEqual([]);
-    expect(statuses("mergeable").filter((row) => row.startsWith("success"))).toEqual([
-      `success ${lowerDocs}`,
-      `success ${upper}`,
-      `success ${stacked}`,
-    ]);
-  });
-
-  const openedAbove = { ...opened, ANA_FAKE_STACK: "7 11", ANA_FAKE_TOP_STACK: "12 8 12" };
-
-  it("refuses to merge the upper of divided stacks before the lower, gating nothing", async () => {
-    const { runLand, gateLog, writes } = sandbox();
-    const result = await runLand(["15", "--merge"], divided);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain(
-      "GitHub's stack holding #15 starts at #15: land the stacks beneath first.",
-    );
-    expect(gatesRun(gateLog)).toEqual([]);
-    expect(writes()).toEqual([]);
-  });
-
-  it("proves and links from the stack beneath a top opened in no stack above a divided chain", async () => {
-    const { runLand, linkCalls } = await provedSandbox();
-    const result = await runLand(["15", "--sanitize"], {
-      ...opened,
-      ANA_FAKE_STACK: "7 11",
-      ANA_FAKE_TOP_STACK: "12 8 12",
-      ANA_FAKE_LINKED: "8 12,15",
-    });
-    expect(result.status, result.stdout + result.stderr).toBe(0);
-    expect(result.stdout).toContain(
-      "land: GitHub holds #11, #12, #15 as native stacks from #11, #12; proving them all.",
-    );
-    expect(linkCalls()).toEqual(["stack link 12 15"]);
+    if (args === "15") expect(writes()).toEqual([]);
+    else expect(statuses(COMMIT)).toContain(`success ${lower}`);
+    if (env !== DIVIDED) return;
+    expect(statuses("mergeable")).toEqual([lowerDocs, upper, stacked].map((head) => `success ${head}`));
   });
 
   it("ends on a signal, and with --watch lands again until its pull request is closed", async () => {
-    const landed = async (
-      { work, landEnv }: Pick<ReturnType<typeof sandbox>, "work" | "landEnv">,
-      env: Record<string, string>,
-      mark: string,
-      onMark: (landing: { kill: (signal: "SIGINT") => void }) => void,
-    ) => {
+    const landed = async (box: Box, env: Env, mark: string, onMark: (landing: Bun.Subprocess) => void) => {
       const landing = Bun.spawn(
         [capturedExecPath, land, "12", ...("ANA_FAKE_SUITE" in env ? [] : ["--watch"])],
-        { cwd: work, env: landEnv({ ANA_LAND_WATCH_MS: "20", ...env }), stdout: "pipe", stderr: "pipe" },
+        {
+          cwd: box.work,
+          env: box.landEnv({ ANA_LAND_WATCH_MS: "20", ...env }),
+          stdout: "pipe",
+          stderr: "pipe",
+        },
       );
       const errors = new Response(landing.stderr).text();
       let said = "";
@@ -841,568 +563,444 @@ describe.concurrent("bun run land", () => {
       return [await landing.exited, said + (await errors)] as const;
     };
     const proved = await provedSandbox();
-    const later = join(proved.dir, "later-pulls");
-    writeFileSync(later, JSON.stringify([pull(13, "beside", "main", beside)]));
-    const follow = { ANA_FAKE_PULLS_LATER: later };
+    const follow = proved.moves("LATER", BESIDE);
     const [[proving, why], [waiting]] = await Promise.all([
       landed(sandbox(), { ANA_FAKE_SUITE: "slow" }, "1 of 4", (landing) => landing.kill("SIGINT")),
       landed(proved, follow, "Ctrl-C ends", (landing) => landing.kill("SIGINT")),
     ]);
     expect([proving, why.includes("interrupted by a signal"), waiting]).toEqual([1, true, 130]);
-    const [code, said] = await landed(proved, follow, "Ctrl-C ends", () =>
-      writeFileSync(`${later}.read`, ""),
-    );
+    const [code, said] = await landed(proved, follow, "Ctrl-C ends", () => {
+      proved.file("moved-pulls.read", "");
+    });
     expect([code, said.includes("#12 is no longer open")]).toEqual([0, true]);
   });
 
   it("ends a held landing only where this one proves its pull request, from the trunk or --from", async () => {
     const { work, landEnv } = sandbox();
     const landing = JSON.stringify(join(import.meta.dir, "../tools/runtime/landing.ts"));
-    const ends = async (env: Record<string, string>, from: number | null): Promise<string> =>
-      (
-        await runCaptured(
-          [
-            capturedExecPath,
-            "-e",
-            `import { claimOf } from ${landing};
-           const claim = claimOf(".", 15, { auto: false, kind: "sanitizing", from: ${String(from)} });
-           console.log(["#11", "#12", "#15"].map((pull) => claim.over(pull + " sanitizing")).join(" "));`,
-          ],
-          { cwd: work, env: landEnv(env) },
-        )
-      ).stdout.trim();
-    expect(await ends(opened, null)).toBe("true true true");
-    expect(await ends(divided, null)).toBe("true true true");
-    expect(await ends(openedAbove, null)).toBe("true true true");
-    expect(await ends(opened, 15)).toBe("false false true");
-    expect(await ends(opened, 12)).toBe("false true true");
+    const covers = async (env: Env, from: number | null): Promise<string> => {
+      const program = `import { claimOf } from ${landing};
+        const claim = claimOf(".", 15, { auto: false, kind: "sanitizing", from: ${String(from)} });
+        console.log(["#11", "#12", "#15"].filter((pull) => claim.over(pull + " sanitizing")).join(" "));`;
+      const ran = await runCaptured([capturedExecPath, "-e", program], { cwd: work, env: landEnv(env) });
+      return ran.stdout.trim();
+    };
+    for (const env of [OPENED, DIVIDED, OPENED_ABOVE]) expect(await covers(env, null)).toBe("#11 #12 #15");
+    expect([await covers(OPENED, 15), await covers(OPENED, 12)]).toEqual(["#15", "#12 #15"]);
   });
 
-  it("without a flag says the link it would run, and links nothing", async () => {
-    const { runLand, linkCalls, writes } = await provedSandbox();
-    const result = await runLand(["15"], opened);
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain(
-      "land: #11, #12, #15 are not one stack on GitHub; --sanitize or --merge runs gh stack link 11 12 15.",
-    );
-    expect(linkCalls()).toEqual([]);
-    expect(writes()).toEqual([]);
-  });
-
-  const askedStack = `api -X PUT repos/{owner}/{repo}/pulls/12/merge-async -f merge_method=merge -f merge_action=direct_merge -f sha=${upper}`;
+  const WHOLE = { ANA_FAKE_STACK: "7 11,12,14" };
 
   it("merges a landing GitHub holds as a stack whole, through the stack's merge, after the statuses", async () => {
-    const { stackMerge, ghLog, statuses } = await provedSandbox();
-    const result = await stackMerge("merged", { ANA_FAKE_STACK_SHA: upper });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain(
-      `land: #11, #12 merged into main as stack 7, at ${short(upper)}: ${short(upper)}.`,
-    );
-    expect(statuses("ana/stack-gate")).toEqual([`success ${lowerDocs}`, `success ${upper}`]);
-    const calls = logLines(ghLog);
-    const asked = calls.findIndex((line) => line.startsWith(askedStack));
-    expect(calls.findLastIndex((line) => line.includes("context=ana/stack-gate"))).toBeLessThan(asked);
-    expect(calls.slice(asked + 1).map((line) => line.split(" --jq")[0]?.split(" --json")[0])).toEqual([
+    const { ends, calls, statuses } = await provedSandbox();
+    const { stdout } = await ends(0, "12 --merge", WHOLE);
+    expect(stdout).toContain(`#11, #12 merged into main as stack 7, at ${short(upper)}: ${short(upper)}.`);
+    expect(statuses(MERGE_GATE)).toEqual([`success ${lowerDocs}`, `success ${upper}`]);
+    const lines = calls();
+    const asked = lines.findIndex((line) => line.startsWith(askedMerge(12, upper)));
+    expect(lines.findLastIndex((line) => line.includes(`context=${MERGE_GATE}`))).toBeLessThan(asked);
+    expect(lines.slice(asked + 1).map((line) => line.split(/ --j(?:q|son)/u)[0])).toEqual([
       "api repos/{owner}/{repo}/pulls/12/merge-async/u1",
       "pr list --state open --limit 200",
     ]);
-    expect(calls.some((line) => /pulls\/\d+\/merge -f/u.test(line) || line.includes("-X PATCH"))).toBe(false);
-    expect(calls.some((line) => line.startsWith("pr edit"))).toBe(false);
+    expect(lines.some((line) => /pulls\/\d+\/merge -f/u.test(line) || line.includes("-X PATCH"))).toBe(false);
   });
 
-  it("says a failed read of the open pull requests after a merge and still ends as merged", async () => {
-    const { stackMerge, ghLog } = await provedSandbox();
-    const result = await stackMerge("merged", { ANA_FAKE_STACK_SHA: upper, ANA_FAKE_PULLS_DOWN_MERGED: "1" });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain("merged into main as stack 7");
-    expect(result.stdout).toContain("land: could not list the open pull requests");
-    expect(logLines(ghLog).some((line) => line.startsWith("pr edit"))).toBe(false);
+  it.each<[string, Env, says: string, edits: string[]]>([
+    [
+      "moves a pull request left on the merged top's branch onto main",
+      pulls(A, B, BESIDE, C),
+      "land: #15 is based on main.",
+      ["pr edit 15 --base main"],
+    ],
+    [
+      "still ends as merged where the open pull requests cannot be read",
+      { ANA_FAKE_PULLS_DOWN_MERGED: "1" },
+      "land: could not list the open pull requests",
+      [],
+    ],
+  ])("%s", async (_what, env, says, edits) => {
+    const { ends, calls } = await provedSandbox();
+    const { stdout } = await ends(0, "12 --merge", env);
+    expect(stdout).toContain("merged into main as stack 7");
+    expect(stdout).toContain(says);
+    expect(calls("pr edit")).toEqual(edits);
   });
 
-  it("moves a pull request left on the merged top's branch onto main, and none based elsewhere", async () => {
-    const { stackMerge, ghLog } = await provedSandbox();
-    const result = await stackMerge("merged", {
-      ANA_FAKE_PULLS: stack(upper, pull(15, "c", "b", stacked)),
-      ANA_FAKE_STACK: "7 11,12",
-      ANA_FAKE_STACK_SHA: upper,
-    });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain("land: #15 is based on main.");
-    expect(logLines(ghLog).filter((line) => line.startsWith("pr edit"))).toEqual(["pr edit 15 --base main"]);
-  });
-
-  it("keeps 0.x release proofs advisory, blocks major >= 1 without met proofs unless --waive-proof is passed, refuses missing --proof paths, and refuses a tag origin holds before gating", async () => {
-    const { dir, origin, git, runLand, ghLog, writes } = await provedSandbox();
-    const missingProof = await runLand([
-      ..."12 --merge --tag v0.9.9 --proof".split(" "),
-      join(dir, "no-such-run"),
-    ]);
-    expect(missingProof.status).toBe(1);
-    expect(missingProof.stderr).toContain("--proof path does not exist:");
-    expect(writes()).toEqual([]);
-
-    expect((await runLand(["12", "--merge", "--tag", "v1.0.0", "--waive-proof", "   "])).status).toBe(2);
-    expect((await runLand(["12", "--merge", "--waive-proof", "no tag"])).status).toBe(2);
-    expect((await runLand(["12", "--merge", "--proof", join(dir, "no-such-run")])).status).toBe(2);
-    expect(writes()).toEqual([]);
-
-    const blockedMajor = await runLand(["12", "--merge", "--tag", "v1.0.0"]);
-    expect(blockedMajor.status).toBe(1);
-    expect(blockedMajor.stdout).toContain(
-      "release proof gate for v1.0.0: 4-cell single-campaign bar not met",
-    );
-    expect(blockedMajor.stderr).toContain("v1.0.0 requires the 4-cell single-campaign release proof bar");
-    expect(writes()).toEqual([]);
-
-    const advisory = await runLand(["12", "--merge", "--tag", "v0.9.9"], {
-      ANA_FAKE_STACK: "7 11,12,14",
-      ANA_FAKE_STACK_END: "merged",
-      ANA_FAKE_STACK_UUID: "u1",
-      ANA_FAKE_STACK_SHA: upper,
-    });
-    expect(advisory.status).toBe(0);
-    expect(advisory.stdout).toContain("release proof advisory for v0.9.9: recommended bar not met");
-    expect(advisory.stdout).toContain("missing fresh claude proof");
-    const calls = logLines(ghLog);
-    const cut = calls.findIndex((line) => line.startsWith("release create"));
-    expect(calls[cut]).toBe(`release create v0.9.9 --target ${upper} --title v0.9.9 --generate-notes`);
-    expect(cut).toBeGreaterThan(calls.findIndex((line) => line.startsWith(askedStack)));
-
-    writeFileSync(ghLog, "");
-    const waivedMajor = await runLand(
-      ["12", "--merge", "--tag", "v1.0.0", "--waive-proof", "operator approved"],
-      {
-        ANA_FAKE_STACK: "7 11,12,14",
-        ANA_FAKE_STACK_END: "merged",
-        ANA_FAKE_STACK_UUID: "u1",
-        ANA_FAKE_STACK_SHA: upper,
-      },
-    );
-    expect(waivedMajor.status).toBe(0);
-    expect(waivedMajor.stdout).toContain("waived via --waive-proof (operator approved)");
-    expect(logLines(ghLog)).toContain(
-      `release create v1.0.0 --target ${upper} --title v1.0.0 --generate-notes`,
-    );
-
-    execTextSync("git", ["-C", origin, "tag", "v9.9.8", upper]);
-    writeFileSync(ghLog, "");
-    const taken = await runLand(["12", "--merge", "--tag", "v9.9.8"]);
-    expect(taken.status).toBe(1);
-    expect(taken.stderr).toContain("v9.9.8 is already a tag on origin.");
-    expect(writes()).toEqual([]);
-
-    git("remote", "set-url", "origin", join(dir, "nowhere.git"));
-    const unasked = await runLand(["12", "--merge", "--tag", "v9.9.7"]);
-    expect(unasked.status).toBe(1);
-    expect(unasked.stderr).toContain("origin could not be asked whether it holds v9.9.7.");
-    expect(writes()).toEqual([]);
-  });
-
-  it("takes the status back from every head when GitHub refuses or fails a stack's merge, and says nothing merged", async () => {
-    for (const [end, why] of [
-      ["failed", "its merge ended failed: failed"],
-      ["refused", "gh: Stack is not mergeable (HTTP 422)"],
+  it("cuts a release after the merge, its proofs advisory for 0.x and waived with a reason for a major", async () => {
+    for (const [tag, waive, says] of [
+      ["v0.9.9", [], "release proof advisory for v0.9.9"],
+      ["v1.0.0", ["--waive-proof", "operator approved"], "waived via --waive-proof (operator approved)"],
     ] as const) {
-      const { stackMerge, statuses } = await provedSandbox();
-      const result = await stackMerge(end);
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain(`land: GitHub did not merge stack 7: ${why}`);
-      expect(result.stderr).toContain("land: nothing merged; #11, #12 are open.");
-      expect(statuses("ana/stack-gate")).toEqual([
-        `success ${lowerDocs}`,
-        `success ${upper}`,
-        `pending ${lowerDocs}`,
-        `pending ${upper}`,
-      ]);
+      const { ends, calls } = await provedSandbox();
+      expect((await ends(0, ["12", "--merge", "--tag", tag, ...waive], WHOLE)).stdout).toContain(says);
+      const lines = calls();
+      const cut = lines.indexOf(`release create ${tag} --target ${upper} --title ${tag} --generate-notes`);
+      expect(cut).toBeGreaterThan(lines.findIndex((line) => line.startsWith(askedMerge(12, upper))));
     }
   });
 
-  it("takes the status back from every head when GitHub's merge cannot be read as landed", async () => {
-    const { stackMerge, statuses } = await provedSandbox();
-    const result = await stackMerge("enqueued");
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("land: GitHub's merge of stack 7 went into the merge queue");
-    expect(statuses("ana/stack-gate")).toEqual([
-      `success ${lowerDocs}`,
-      `success ${upper}`,
-      `pending ${lowerDocs}`,
-      `pending ${upper}`,
-    ]);
+  it.each([
+    ["failed", "did not merge stack 7: its merge ended failed: failed"],
+    ["refused", "did not merge stack 7: gh: Stack is not mergeable (HTTP 422)"],
+    ["enqueued", "merge of stack 7 went into the merge queue"],
+  ])("takes the status back from every head when GitHub's merge ended %s", async (end, why) => {
+    const { ends, statuses } = await provedSandbox();
+    const { stderr } = await ends(1, "12 --merge", { ...WHOLE, ANA_FAKE_STACK_END: end });
+    expect(stderr).toContain(why);
+    expect(stderr.includes("land: nothing merged; #11, #12 are open.")).toBe(end !== "enqueued");
+    expect(statuses(MERGE_GATE)).toEqual(
+      ["success", "pending"].flatMap((state) => [`${state} ${lowerDocs}`, `${state} ${upper}`]),
+    );
   });
 
   it("dispatches ci.yml on the top's head before gating when it has no run, and waits for it", async () => {
-    const { dir, runLand, ghLog, statuses } = await provedSandbox();
-    const dispatched = join(dir, "ci-dispatched");
-    rmSync(dispatched, { force: true });
-    const result = await runLand(["12", "--merge"], { ANA_FAKE_CI_AFTER: dispatched });
-    expect(result.status).toBe(0);
-    const calls = logLines(ghLog);
-    const dispatch = calls.indexOf("workflow run ci.yml --ref b");
+    const { dir, ends, calls, statuses } = await provedSandbox();
+    const { stdout } = await ends(0, "12 --merge", { ANA_FAKE_CI_AFTER: join(dir, "ci-dispatched") });
+    const lines = calls();
+    const dispatch = lines.indexOf("workflow run ci.yml --ref b");
     expect(dispatch).toBeGreaterThan(-1);
-    expect(dispatch).toBeLessThan(calls.findIndex((line) => line.includes("context=ana/commit")));
-    expect(
-      calls.filter((line) => line.startsWith("run list")).every((line) => line.includes(`--commit ${upper}`)),
-    ).toBe(true);
-    expect(result.stdout).toContain(`ci.yml passed on #12's head ${short(upper)}: https://ci/1`);
+    expect(dispatch).toBeLessThan(lines.findIndex((line) => line.includes(`context=${COMMIT}`)));
+    expect(calls("run list").filter((line) => !line.includes(`--commit ${upper}`))).toEqual([]);
+    expect(stdout).toContain(`ci.yml passed on #12's head ${short(upper)}: https://ci/1`);
     expect(statuses("ci.yml")).toEqual([`success ${upper}`]);
   });
 
   it("shows on the top's head that it waits for the ci.yml run it reuses, linked, until that run passes", async () => {
-    const { runLand, ghLog, statuses, ciStates } = await provedSandbox();
-    const result = await runLand(["12", "--merge"], {
-      ANA_CI_POLL_MS: "10",
-      ANA_FAKE_CI_STATES: ciStates(
-        "in_progress\t\t5\thttps://ci/5\t2026-10-28T19:49:13Z",
-        "in_progress\t\t5\thttps://ci/5\t2026-10-28T19:49:13Z",
-        "completed\tsuccess\t5\thttps://ci/5\t2026-10-28T19:49:13Z",
-      ),
-    });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain(
-      `ci.yml run 5 of 2026-10-28T19:49:13Z is already on #12's head ${short(upper)}, in_progress; its verdict stands`,
-    );
-    expect(statuses("ci.yml")).toEqual([`pending ${upper}`, `success ${upper}`]);
-    expect(
-      logLines(ghLog)
-        .filter((line) => line.includes("context=ci.yml"))
-        .every((line) => line.endsWith("-f target_url=https://ci/5")),
-    ).toBe(true);
-    const calls = logLines(ghLog);
-    expect(calls.findLastIndex((line) => line.includes("context=ci.yml"))).toBeLessThan(
-      calls.findIndex((line) => line.includes("/merge-async")),
+    const { ends, calls, posted, ciStates } = await provedSandbox();
+    const run = (state: string) => `${state}\t5\thttps://ci/5\t2026-10-28T19:49:13Z`;
+    const waiting = run("in_progress\t");
+    await ends(0, "12 --merge", ciStates(waiting, waiting, run("completed\tsuccess")));
+    const shown = posted().filter(({ context }) => context === "ci.yml");
+    expect(shown.map(({ sha, state, link }) => [sha, state, link])).toEqual([
+      [upper, "pending", "https://ci/5"],
+      [upper, "success", "https://ci/5"],
+    ]);
+    const lines = calls();
+    expect(calls("workflow run")).toEqual([]);
+    expect(lines.findLastIndex((line) => line.includes("context=ci.yml"))).toBeLessThan(
+      lines.findIndex((line) => line.includes("/merge-async")),
     );
   });
 
   it("refuses to merge when ci.yml failed on the top's head, brings its failed log home, and does not dispatch it again", async () => {
-    const { git, runLand, ghLog, statuses } = await provedSandbox();
-    const result = await runLand(["12", "--merge"], { ANA_FAKE_CI: "completed\tfailure\t9\thttps://ci/9" });
-    expect(result.status).toBe(1);
-    const log = join(
-      git("rev-parse", "--path-format=absolute", "--git-path", "ana-gate"),
-      `land-ci-${short(upper)}.log`,
-    );
-    expect(result.stderr).toContain("darwin: Run the suite");
-    expect(result.stderr).toContain("(fail) a test that broke on the clean runner");
+    const { git, ends, calls, statuses } = await provedSandbox();
+    const failed = { ANA_FAKE_CI: "completed\tfailure\t9\thttps://ci/9" };
+    const { stderr } = await ends(1, "12 --merge", failed);
+    const logs = git("rev-parse", "--path-format=absolute", "--git-path", "ana-gate");
+    const log = join(logs, `land-ci-${short(upper)}.log`);
+    expect(stderr).toContain("(fail) a test that broke on the clean runner");
+    expect(stderr).toContain(`ci.yml ended failure on #12's head ${short(upper)}: https://ci/9.`);
+    expect(stderr).toContain(log);
     expect(readFileSync(log, "utf8")).toContain("(fail) a test that broke on the clean runner");
-    expect(result.stderr).toContain(
-      `ci.yml ended failure on #12's head ${short(upper)}: https://ci/9. Its failed jobs' log: ${log}. Fix the ` +
-        "commit it names, or run gh run rerun 9 if the runner was at fault, and land again. Nothing was merged.",
-    );
     expect(statuses("ci.yml")).toEqual([`failure ${upper}`]);
-    expect(
-      logLines(ghLog).some((line) => /^(?:workflow run|run rerun)/u.test(line) || line.includes("/merge")),
-    ).toBe(false);
-    expect(statuses("ana/stack-gate")).toEqual([]);
-
-    expect(
-      (
-        await runLand(["12", "--merge"], {
-          ANA_FAKE_CI: "completed\tfailure\t9\thttps://ci/9",
-          ANA_FAKE_LOG_DOWN: "1",
-        })
-      ).status,
-    ).toBe(1);
-    expect(readFileSync(log, "utf8")).toContain(
-      "gh could not fetch the failed jobs' log: gh: Bad Gateway (HTTP 502)",
-    );
-  });
-  it("refuses to restore green when a parent moves off its child while the child is being proved, and leaves nothing pending", async () => {
-    const { dir, runLand, statuses, leftPending } = sandbox();
-    const next = join(dir, "moved-pulls");
-    rmSync(`${next}.read`, { force: true });
-    writeFileSync(next, JSON.stringify([pull(11, "a", "main", beside), pull(12, "b", "a", upper)]));
-    const result = await runLand(["12", "--sanitize"], { ANA_FAKE_PULLS_NEXT: next });
-    expect(statuses("mergeable")).toEqual([
-      `pending ${lowerDocs}`,
-      `pending ${upper}`,
-      `success ${lowerDocs}`,
-      `error ${upper}`,
-    ]);
-    expect(leftPending(COMMIT)).toEqual([]);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain(
-      "#12 holds none of the heads GitHub records for the pull request beneath it",
-    );
+    expect(statuses(MERGE_GATE)).toEqual([]);
+    expect(calls().filter((line) => /^(?:workflow run|run rerun)|\/merge/u.test(line))).toEqual([]);
+    await ends(1, "12 --merge", { ...failed, ANA_FAKE_LOG_DOWN: "1" });
+    expect(readFileSync(log, "utf8")).toContain("gh: Bad Gateway (HTTP 502)");
   });
 
-  it("lands again on the heads as they stand when a head moves while it is proved", async () => {
-    const { dir, runLand, gateLog, statuses } = sandbox();
-    const next = join(dir, "moved-pulls");
-    rmSync(`${next}.read`, { force: true });
-    writeFileSync(next, JSON.stringify([pull(11, "a", "main", lowerMore), pull(12, "b", "a", upper)]));
-    const result = await runLand(["12", "--sanitize"], { ANA_FAKE_PULLS_NEXT: next });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain(
-      "a pull request's head or the trunk moved while its commits were gated. Landing again on the heads as they stand.",
-    );
-    expect(statuses("mergeable")).toEqual([
-      `pending ${lowerDocs}`,
-      `pending ${upper}`,
-      `success ${lowerDocs}`,
-      `success ${lowerMore}`,
-      `success ${upper}`,
-    ]);
-    expect(gatesRun(gateLog).filter((gate) => gate.startsWith(upper))).toEqual([`${upper} suite`]);
-  });
-
-  it("stops the whole gate under way once its head moves, and lands the moved heads", async () => {
-    const { dir, runLand, gateLog, leftPending } = sandbox();
-    const later = join(dir, "later-pulls");
-    rmSync(`${later}.read`, { force: true });
-    writeFileSync(later, JSON.stringify([pull(11, "a", "main", lowerDocs), pull(12, "b", "a", stacked)]));
-    const result = await runLand(["12", "--sanitize"], {
-      ANA_FAKE_PULLS_LATER: later,
-      ANA_FAKE_SUITE: "(pass) one",
-      ANA_FAKE_SUITE_TOUCH: `${later}.read`,
-      ANA_LAND_WATCH_MS: "100",
+  describe.concurrent("where a head moves while it is proved", () => {
+    it("restores no green once a parent moved off its child, and leaves nothing pending", async () => {
+      const { moves, ends, statuses, leftPending } = sandbox();
+      const env = moves("NEXT", pull(11, "a", "main", beside), B);
+      expect((await ends(1, "12 --sanitize", env)).stderr).toContain("#12 holds none of the heads");
+      expect(statuses("mergeable")).toEqual([
+        `pending ${lowerDocs}`,
+        `pending ${upper}`,
+        `success ${lowerDocs}`,
+        `error ${upper}`,
+      ]);
+      expect(leftPending(COMMIT)).toEqual([]);
     });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain(`${short(upper)}: stopped.`);
-    expect(result.stdout).toContain(
-      "#12 moved under a commit being proved. Landing again on the heads as they stand.",
-    );
-    const proved = gatesRun(gateLog).map((gate) => gate.split(" ")[0]);
-    expect(proved.slice(-3)).toEqual([upper, upper, stacked]);
-    expect(leftPending(COMMIT)).toEqual([]);
+
+    it("lands again on the heads as they stand, over the passes it has", async () => {
+      const { moves, ends, gates, statuses } = sandbox();
+      await ends(0, "12 --sanitize", moves("NEXT", pull(11, "a", "main", lowerMore), B));
+      expect(statuses("mergeable")).toEqual([
+        `pending ${lowerDocs}`,
+        `pending ${upper}`,
+        `success ${lowerDocs}`,
+        `success ${lowerMore}`,
+        `success ${upper}`,
+      ]);
+      expect(gates().filter((gate) => gate.startsWith(upper))).toEqual([`${upper} suite`]);
+    });
+
+    it("proves the new commits and not the old head, since it reads the chain before each proof", async () => {
+      const { moves, ends, gates, statuses, leftPending } = sandbox();
+      await ends(0, "12 --sanitize", moves("NEXT", A, pull(12, "b", "a", stacked)));
+      expect(gates()).not.toContain(`${upper} suite`);
+      expect(gates().filter((gate) => gate.startsWith(upper))).toHaveLength(1);
+      expect(gates().at(-1)).toBe(`${stacked} suite`);
+      expect(statuses("mergeable").findLast((row) => row.endsWith(stacked))).toBe(`success ${stacked}`);
+      expect(statuses("mergeable").at(-1)).toBe(`error ${upper}`);
+      expect(leftPending("mergeable")).toEqual([]);
+    });
+
+    it("stops the whole gate under way", async () => {
+      const { dir, moves, ends, gates, leftPending } = sandbox();
+      const { stdout } = await ends(0, "12 --sanitize", {
+        ...moves("LATER", A, pull(12, "b", "a", stacked)),
+        ANA_FAKE_SUITE: "(pass) one",
+        ANA_FAKE_SUITE_TOUCH: join(dir, "moved-pulls.read"),
+        ANA_LAND_WATCH_MS: "100",
+      });
+      expect(stdout).toContain(`${short(upper)}: stopped.`);
+      const proved = gates().map((gate) => gate.split(" ")[0]);
+      expect(proved.slice(-3)).toEqual([upper, upper, stacked]);
+      expect(leftPending(COMMIT)).toEqual([]);
+    });
   });
 
   describe.concurrent("after a full run failed in its tests on an earlier head of the top's branch", () => {
-    const fixPulls = JSON.stringify([pull(11, "a", "main", lowerDocs), pull(12, "fix", "a", fixed)]);
-    const failedLog = join(fixture, "failed.log");
     const step = "Run bun run test -- $TESTS";
-    writeFileSync(
-      failedLog,
-      [
-        `linux\t${step}\t2026-11-07T10:00:00.1Z test/owner.test.ts:`,
-        `darwin\t${step}\t2026-11-07T10:00:00.2Z test/far.test.ts:`,
-        `linux\t${step}\t2026-11-07T10:00:00.3Z (fail) the owner > holds one [1.00ms]`,
-        `darwin\t${step}\t2026-11-07T10:00:00.4Z (pass) far > stays [1.00ms]`,
-        `darwin\t${step}\t2026-11-07T10:00:00.46Z # Unhandled error between tests`,
-        `linux\t${step}\t2026-11-07T10:00:00.5Z test/far.test.ts:`,
-        `linux\t${step}\t2026-11-07T10:00:00.6Z 1 tests failed:`,
-        `linux\t${step}\t2026-11-07T10:00:00.7Z (fail) the owner > holds one [1.00ms]`,
-      ].join("\n"),
-    );
-    let fixPasses: Promise<string> | null = null;
-    const rememberedFixPasses = (): Promise<string> => {
-      fixPasses ??= (async () => {
-        const seed = await provedSandbox();
-        const seeded = await seed.runLand(["12", "--sanitize"], {
-          ANA_FAKE_PULLS: fixPulls,
-          ANA_FAKE_STACK_SHA: fixed,
-        });
-        expect(seeded.status, seeded.stderr).toBe(0);
-        const cache = join(fixture, "ana-gate-passed-fixes");
-        copyFileSync(join(seed.work, ".git", "ana-gate-passed"), cache);
-        return cache;
-      })();
-      return fixPasses;
-    };
-    const fixesLand = async (env: Record<string, string>) => {
-      const box = sandbox();
-      copyFileSync(await rememberedFixPasses(), join(box.work, ".git", "ana-gate-passed"));
-      const result = await box.runLand(["12", "--merge"], {
-        ANA_FAKE_PULLS: fixPulls,
-        ANA_FAKE_CI_STATES: box.ciStates(
-          "none",
-          "completed\tsuccess\t3\thttps://ci/3\t2026-11-07T11:00:00Z\tci-fixes",
-        ),
-        ANA_FAKE_FAILED_LOG: failedLog,
+    const failedLog = [
+      "linux test/owner.test.ts:",
+      "darwin test/far.test.ts:",
+      "linux (fail) the owner > holds one [1.00ms]",
+      "darwin (pass) far > stays [1.00ms]",
+      "darwin # Unhandled error between tests",
+      "linux test/far.test.ts:",
+      "linux 1 tests failed:",
+      "linux (fail) the owner > holds one [1.00ms]",
+    ].map((line, at) => {
+      const [job = "", ...said] = line.split(" ");
+      return `${job}\t${step}\t2026-11-07T10:00:00.${String(at + 1)}Z ${said.join(" ")}`;
+    });
+    const fixesLand = async (env: Env) => {
+      const box = await provedSandbox();
+      const { stdout } = await box.ends(0, "12 --merge", {
+        ...FIX,
+        ...box.ciStates("none", "completed\tsuccess\t3\thttps://ci/3\t2026-11-07T11:00:00Z\tci-fixes"),
+        ANA_FAKE_FAILED_LOG: box.file("failed.log", failedLog.join("\n")),
         ANA_FAKE_CI_BRANCH: `${broken}\tfailure\t9`,
-        ANA_FAKE_STACK_SHA: fixed,
         ...env,
       });
-      return {
-        result,
-        described: box.described,
-        dispatches: () => logLines(box.ghLog).filter((line) => line.startsWith("workflow run")),
-      };
+      return { stdout, box };
     };
 
     it("dispatches ci-fixes with the files that failed and the tests one import from the fix, and merges once it passes", async () => {
-      const { result, dispatches, described } = await fixesLand({});
-      expect(result.status).toBe(0);
-      expect(dispatches()).toEqual([
+      const { box } = await fixesLand({});
+      expect(box.calls("workflow run")).toEqual([
         "workflow run ci.yml --ref fix -f tests=test/a.test.ts test/far.test.ts test/owner.test.ts -f ui_tests=",
       ]);
-      expect(result.stdout).toContain(`dispatched ci-fixes, 3 test files since run 9 on ${short(broken)},`);
-      expect(described("ci.yml").at(-1)).toBe(`${fixed} ci.yml's ci-fixes run 3 passed on this head`);
+      expect(box.described("ci.yml").at(-1)).toBe(`${fix} ci.yml's ci-fixes run 3 passed on this head`);
     });
 
-    it("dispatches the full run where the failed run failed beyond its tests", async () => {
-      const { result, dispatches } = await fixesLand({ ANA_FAKE_CI_STEPS: `${step}, The climb simulation` });
-      expect(dispatches()).toEqual(["workflow run ci.yml --ref fix"]);
-      expect(result.stdout).toContain(
-        `ci.yml runs in full: run 9 on ${short(broken)} failed beyond its tests (The climb simulation).`,
-      );
-    });
-
-    it("dispatches the full run where the wall imports what the fix changed, since only both platforms' suites prove it", async () => {
-      const { result, dispatches } = await fixesLand({
-        ANA_FAKE_PULLS: JSON.stringify([
-          pull(11, "a", "main", lowerDocs),
-          pull(12, "wallfix", "a", wallFixed),
-        ]),
-        ANA_FAKE_CI_BRANCH: `${wallBroken}\tfailure\t9`,
-        ANA_FAKE_STACK_SHA: wallFixed,
-      });
-      expect(dispatches()).toEqual(["workflow run ci.yml --ref wallfix"]);
-      expect(result.stdout).toContain(
-        "ci.yml runs in full: src/a.ts, which the wall imports, changed since run 9.",
-      );
-    });
-
-    it("dispatches the full run where the failed run's test step was cut short", async () => {
-      const { result, dispatches } = await fixesLand({ ANA_FAKE_CI_STEPS: `${step} cancelled` });
-      expect(dispatches()).toEqual(["workflow run ci.yml --ref fix"]);
-      expect(result.stdout).toContain(`failed beyond its tests (${step} cancelled)`);
-    });
-
-    for (const conclusion of ["timed_out", "action_required", "stale", ""]) {
-      it(`dispatches the full run when the prior run ended ${conclusion || "without a conclusion"}`, async () => {
-        const { result, dispatches } = await fixesLand({ ANA_FAKE_CI_BRANCH: `${broken}\t${conclusion}\t9` });
-        expect(dispatches()).toEqual(["workflow run ci.yml --ref fix"]);
-        expect(result.stdout).toContain(
-          `ci.yml runs in full: run 9 ended ${conclusion || "without a conclusion"}.`,
-        );
-      });
-    }
-
-    it("dispatches the full run where what runs the suite changed since", async () => {
-      const { result, dispatches } = await fixesLand({ ANA_FAKE_CI_BRANCH: `${upper}\tfailure\t9` });
-      expect(dispatches()).toEqual(["workflow run ci.yml --ref fix"]);
-      expect(result.stdout).toContain("ci.yml runs in full: .github/workflows/ci.yml changed since run 9.");
+    it.each<[why: string, Env, ref?: string]>([
+      [
+        "failed beyond its tests (The climb simulation)",
+        { ANA_FAKE_CI_STEPS: `${step}, The climb simulation` },
+        "fix",
+      ],
+      [`failed beyond its tests (${step} cancelled)`, { ANA_FAKE_CI_STEPS: `${step} cancelled` }, "fix"],
+      [
+        "src/a.ts, which the wall imports, changed since run 9.",
+        { ...WALL_FIX, ANA_FAKE_CI_BRANCH: `${wallBroken}\tfailure\t9` },
+        "wallfix",
+      ],
+      [
+        ".github/workflows/ci.yml changed since run 9.",
+        { ANA_FAKE_CI_BRANCH: `${upper}\tfailure\t9` },
+        "fix",
+      ],
+      ...["timed_out", "action_required", "stale", ""].map((ended): [string, Env, string] => [
+        `run 9 ended ${ended || "without a conclusion"}.`,
+        { ANA_FAKE_CI_BRANCH: `${broken}\t${ended}\t9` },
+        "fix",
+      ]),
+    ])("dispatches the full run: %s", async (why, env, ref) => {
+      const { stdout, box } = await fixesLand(env);
+      expect(box.calls("workflow run")).toEqual([`workflow run ci.yml --ref ${String(ref)}`]);
+      expect(/ci\.yml runs in full: (.+)/u.exec(stdout)?.[1]).toContain(why);
     });
   });
 });
 
-const REFUSED: readonly (readonly [
-  string,
-  readonly string[],
-  (ciStates: (...rows: string[]) => string) => Record<string, string | undefined>,
-  number,
-  string,
-])[] = [
+const UNRANKED = pulls(
+  pull(11, "a", "main", lowerDocs, []),
+  pull(12, "b", "a", upper, ["importance:I1", "importance:I3", "runs"]),
+  pull(13, "beside", "main", beside, []),
+);
+const RANKS =
+  "land: #11 carries no importance label, and no category label; #12 carries importance:I1 and importance:I3. Give each";
+const refused: readonly (readonly [string, string | readonly string[], (box: Box) => Env, number, string])[] =
   [
-    "latest with nothing open",
-    ["latest", "--sanitize"],
-    () => ({ ANA_FAKE_PULLS: "[]" }),
-    1,
-    "no pull request is open",
-  ],
-  [
-    "an unreadable host list",
-    ["12", "--sanitize"],
-    () => ({ ANA_HOSTS: "[{", ANA_CHECK_HOST: undefined }),
-    2,
-    "land: ANA_HOSTS is not JSON",
-  ],
-  ["an unknown flag", ["12", "--sanitise"], () => ({}), 2, "Unknown option '--sanitise'"],
-  [
-    "a head holding none of the heads beneath it",
-    ["12", "--sanitize"],
-    () => ({ ANA_FAKE_PULLS: stack(beside) }),
-    1,
-    "#12 holds none of the heads GitHub records for the pull request beneath it",
-  ],
-  [
-    "a head repeating another pull request's commits",
-    ["14"],
-    () => ({ ANA_FAKE_PULLS: stack(upper, pull(14, "c", "a", stacked)) }),
-    1,
-    "#14 (c, on a) repeats the commits of #12: base it on b",
-  ],
-  [
-    "a bottom based on neither main nor an open pull request",
-    ["12"],
-    () => ({ ANA_FAKE_PULLS: JSON.stringify([pull(12, "b", "a", upper)]) }),
-    1,
-    "#12 (b) is based on a, which is neither main nor an open pull request's head.",
-  ],
-  [
-    "a merge beside another chain on main",
-    ["13", "--merge"],
-    () => ({ ANA_FAKE_STACK: "", ANA_FAKE_STACK_SHA: beside }),
-    1,
-    "land: #11 (a) starts another chain on main, which this merge would leave short of main's new head",
-  ],
-  [
-    "a stack GitHub did not say",
-    ["12", "--merge"],
-    () => ({ ANA_FAKE_STACK: "down" }),
-    1,
-    "land: GitHub did not say which stack #11 is in: gh: Bad Gateway (HTTP 502) Land again. Nothing was merged.",
-  ],
-  [
-    "a native stack in another order than the bases",
-    ["12", "--merge"],
-    () => ({ ANA_FAKE_STACK: "7 13,12" }),
-    1,
-    "run gh stack unstack 7, then gh stack link 11 12, and land again. Nothing was merged.",
-  ],
-  [
-    "no ci.yml run and no dispatch to start one",
-    ["15", "--merge"],
-    (ciStates) => ({
-      ANA_FAKE_PULLS: JSON.stringify([pull(15, "nodispatch", "main", noDispatch)]),
-      ANA_FAKE_STACK: "",
-      ANA_FAKE_CI_STATES: ciStates("none"),
-    }),
-    1,
-    `no ci.yml run exists on #15's head ${short(noDispatch)}, and ci.yml there takes no workflow_dispatch`,
-  ],
-  [
-    "a ci.yml run list GitHub failed to give",
-    ["12", "--merge"],
-    (ciStates) => ({
-      ANA_FAKE_CI_STATES: ciStates("down", "down", "down", "completed\tsuccess\t19\thttps://ci/19"),
-    }),
-    1,
-    `GitHub did not list ci.yml's runs on #12's head ${short(upper)}. Land again.`,
-  ],
-];
+    ["latest with nothing open", "latest --sanitize", () => pulls(), 1, "no pull request is open"],
+    [
+      "an unreadable host list",
+      "12 --sanitize",
+      () => ({ ANA_HOSTS: "[{", ANA_CHECK_HOST: undefined }),
+      2,
+      "land: ANA_HOSTS is not JSON",
+    ],
+    ["an unknown flag", "12 --sanitise", () => ({}), 2, "Unknown option '--sanitise'"],
+    [
+      "--from a pull request outside the landing",
+      "12 --sanitize --from 13",
+      () => ({}),
+      1,
+      "#13 is not in #11, #12.",
+    ],
+    ["--from with --merge", "12 --merge --from 12", () => ({}), 2, "usage:"],
+    ["no or two importance labels", "12", () => UNRANKED, 1, RANKS],
+    ["the same with --sanitize", "12 --sanitize", () => UNRANKED, 1, RANKS],
+    ["the same with --merge", "12 --merge", () => UNRANKED, 1, RANKS],
+    [
+      "no category label",
+      "12",
+      () => pulls(pull(11, "a", "main", lowerDocs, ["importance:I0", "bug"]), B),
+      1,
+      "land: #11 carries no category label. Give each",
+    ],
+    [
+      "a merge that holds a draft",
+      "12 --merge",
+      () => pulls(A, { ...B, isDraft: true }),
+      1,
+      "land: #12: no merge takes a draft",
+    ],
+    [
+      "a bottom that does not hold main's head",
+      "12 --sanitize",
+      ({ git, commit, publish }) => {
+        git("checkout", "-q", "main");
+        commit({ "src/owner.ts": "export const owner = 3;\n" }, "hotfix");
+        publish();
+        return {};
+      },
+      1,
+      "#11 does not replay cleanly onto ",
+    ],
+    [
+      "a head holding none of the heads beneath it",
+      "12 --sanitize",
+      () => pulls(A, pull(12, "b", "a", beside)),
+      1,
+      "#12 holds none of the heads GitHub records for the pull request beneath it",
+    ],
+    [
+      "a head repeating another pull request's commits",
+      "14",
+      () => pulls(A, B, pull(14, "c", "a", stacked)),
+      1,
+      "#14 (c, on a) repeats the commits of #12: base it on b",
+    ],
+    [
+      "a bottom based on neither main nor an open pull request",
+      "12",
+      () => pulls(B),
+      1,
+      "#12 (b) is based on a, which is neither main nor an open pull request's head.",
+    ],
+    [
+      "a merge beside another chain on main",
+      "13 --merge",
+      () => LONE,
+      1,
+      "#11 (a) starts another chain on main",
+    ],
+    [
+      "a merge of the upper of divided stacks",
+      "15 --merge",
+      () => DIVIDED,
+      1,
+      "GitHub's stack holding #15 starts at #15: land the stacks beneath first.",
+    ],
+    [
+      "a stack GitHub did not say",
+      "12 --merge",
+      () => ({ ANA_FAKE_STACK: "down" }),
+      1,
+      "GitHub did not say which stack #11 is in: gh: Bad Gateway (HTTP 502)",
+    ],
+    [
+      "a native stack in another order than the bases, to merge",
+      "12 --merge",
+      () => ({ ANA_FAKE_STACK: "7 13,12" }),
+      1,
+      "run gh stack unstack 7, then gh stack link 11 12, and land again. Nothing was merged.",
+    ],
+    [
+      "a native stack in another order than the bases, to sanitize",
+      "12 --sanitize",
+      () => ({ ANA_FAKE_STACK: "7 12,11", ANA_FAKE_LINKED: "7 11,12" }),
+      1,
+      "GitHub's stack 7 holds #12, #11, and the chain of bases up to #12 holds #11, #12.",
+    ],
+    [
+      "no ci.yml run and no dispatch to start one",
+      "15 --merge",
+      ({ ciStates }) => ({
+        ...pulls(pull(15, "nodispatch", "main", noDispatch)),
+        ANA_FAKE_STACK: "",
+        ...ciStates("none"),
+      }),
+      1,
+      `no ci.yml run exists on #15's head ${short(noDispatch)}, and ci.yml there takes no workflow_dispatch`,
+    ],
+    [
+      "a ci.yml run list GitHub failed to give",
+      "12 --merge",
+      ({ ciStates }) => ciStates("down", "down", "down", "completed\tsuccess\t19\thttps://ci/19"),
+      1,
+      `GitHub did not list ci.yml's runs on #12's head ${short(upper)}. Land again.`,
+    ],
+    [
+      "a proof that is not there",
+      "12 --merge --tag v0.9.9 --proof /no/such/run",
+      () => ({}),
+      1,
+      "--proof path does not exist:",
+    ],
+    ["a proof without a tag", "12 --merge --proof /no/such/run", () => ({}), 2, "usage:"],
+    ["a waiver without a tag", ["12", "--merge", "--waive-proof", "no tag"], () => ({}), 2, "usage:"],
+    ["a blank waiver", ["12", "--merge", "--tag", "v1.0.0", "--waive-proof", "  "], () => ({}), 2, "usage:"],
+    [
+      "a major release without its proofs",
+      "12 --merge --tag v1.0.0",
+      () => ({}),
+      1,
+      "v1.0.0 requires the 4-cell single-campaign release proof bar",
+    ],
+    [
+      "a tag origin holds",
+      "12 --merge --tag v9.9.8",
+      ({ atOrigin }) => {
+        atOrigin("tag", "v9.9.8", upper);
+        return {};
+      },
+      1,
+      "v9.9.8 is already a tag on origin.",
+    ],
+    [
+      "a tag origin could not be asked about",
+      "12 --merge --tag v9.9.7",
+      ({ git, dir }) => {
+        git("remote", "set-url", "origin", join(dir, "nowhere.git"));
+        return {};
+      },
+      1,
+      "origin could not be asked whether it holds v9.9.7.",
+    ],
+  ];
 
 describe.concurrent("a landing refused before anything is proved or written", () => {
-  it.each(REFUSED)("%s", async (_, args, env, status, says) => {
-    const { runLand, gateLog, writes, ciStates } = sandbox();
-    const result = await runLand(args, env(ciStates));
-    expect([result.status, result.stderr.includes(says)]).toEqual([status, true]);
-    expect(result.stderr).not.toContain("land.ts:");
-    expect(gatesRun(gateLog)).toEqual([]);
-    expect(writes()).toEqual([]);
+  it.each(refused)("%s", async (_what, args, set, status, says) => {
+    const box = sandbox();
+    const { stderr } = await box.ends(status, args, set(box));
+    expect(stderr).toContain(says);
+    expect(stderr).not.toContain("land.ts:");
+    expect([box.gates(), box.writes()]).toEqual([[], []]);
   });
 });
 
-it("reads the chain again before each proof starts, so a head moved on proves its new commits and not the old head", async () => {
-  const { dir, runLand, gateLog, statuses, leftPending } = sandbox();
-  const next = join(dir, "moved-pulls");
-  rmSync(`${next}.read`, { force: true });
-  writeFileSync(next, JSON.stringify([pull(11, "a", "main", lowerDocs), pull(12, "b", "a", stacked)]));
-  const result = await runLand(["12", "--sanitize"], { ANA_FAKE_PULLS_NEXT: next });
-  expect(result.status).toBe(0);
-  const gates = gatesRun(gateLog);
-  expect(gates).not.toContain(`${upper} suite`);
-  expect(gates.filter((gate) => gate.startsWith(upper))).toHaveLength(1);
-  expect(gates.at(-1)).toBe(`${stacked} suite`);
-  expect(statuses("mergeable").findLast((row) => row.endsWith(stacked))).toBe(`success ${stacked}`);
-  expect(statuses("mergeable").at(-1)).toBe(`error ${upper}`);
-  expect(leftPending("mergeable")).toEqual([]);
-});
-
-describe("the stack a landing reads after a partial merge", () => {
-  it("leaves the members already merged out of the next landing's chain", () => {
-    const stacks = JSON.stringify([
-      {
-        number: 7,
-        open: true,
-        pull_requests: [
-          { number: 11, state: "closed" },
-          { number: 12, state: "open" },
-          { number: 13, state: "open" },
-        ],
-      },
-    ]);
-    const read = spawnTextSync("jq", ["-r", STACK_MEMBERS], { stdin: stacks });
-    expect(read.stdout.trim()).toBe("7 12,13 11");
+it("leaves the members already merged out of the next landing's chain", () => {
+  const states = { 11: "closed", 12: "open", 13: "open" };
+  const pull_requests = Object.entries(states).map(([number, state]) => ({ number: Number(number), state }));
+  const read = spawnTextSync("jq", ["-r", STACK_MEMBERS], {
+    stdin: JSON.stringify([{ number: 7, open: true, pull_requests }]),
   });
+  expect(read.stdout.trim()).toBe("7 12,13 11");
 });

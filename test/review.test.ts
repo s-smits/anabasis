@@ -1092,6 +1092,7 @@ describe("adversarial draft audit", () => {
         verifyTask(TASK.taskId),
         badDefect(finding, finding.reason),
       ]);
+      append(revision.log, "campaign.opened", { budget: { dollars: 1, reserve: 2 } });
       const result = await reviewDraft(
         revision.reader,
         revision.draftCase({
@@ -1110,6 +1111,7 @@ describe("adversarial draft audit", () => {
       expect(result.verdict).toBe("defects");
       expect(result.findings).toEqual(findings);
       expect(persistedDraftDefects(read(revision.log), "d-2").latest).toEqual(result.findings);
+      expect(read(revision.log).filter(({ kind }) => kind === "referee.turn")).toHaveLength(3);
     }
   });
 
@@ -1511,6 +1513,13 @@ describe("adversarial draft audit", () => {
       const logged = read(open.log).find(({ kind }) => kind === "referee.draft")?.data;
       expect([logged?.pass, logged?.error]).toEqual([1, wantErr ?? null]);
     }
+  });
+
+  it("stops at the turn that used up the budget", async () => {
+    const { reader, log, draftCase } = setup([verifyTask("t-1"), verifyTask("t-1")]);
+    append(log, "campaign.opened", { budget: { dollars: 0, reserve: 1 } });
+    expect((await reviewDraft(reader, draftCase())).verdict).toBe("skipped");
+    expect(read(log).filter(({ kind }) => kind === "referee.turn")).toHaveLength(1);
   });
 
   it("drops a sound review whose session then failed", async () => {

@@ -2,7 +2,15 @@ import { describe, expect, it } from "bun:test";
 import type { JsonObject as PiJsonObject, JsonValue as PiJsonValue } from "@earendil-works/pi-ai";
 import { decodedJsonText, resolveJsonPath, resolveJsonPointer } from "../src/meta/json-runtime.ts";
 import { compareCodeUnits } from "../src/meta/digest.ts";
-import { asRecord, type JsonValue, memoByArray, typeName, unitScore } from "../src/meta/json-shape.ts";
+import {
+  asNumber,
+  asRecord,
+  type JsonValue,
+  memoByArray,
+  recordOf,
+  typeName,
+  unitScore,
+} from "../src/meta/json-shape.ts";
 
 interface SdkToolUseBlock {
   input: unknown;
@@ -61,6 +69,7 @@ describe("the JSON shape this repository names and the one pi names", () => {
   it("forgives a unit score its rounding alone, orders by code unit, and folds a list anew once it grew", () => {
     const scores = [-1e-9, 0.5, 1 + 1e-9, -1e-6, 1.1, Number.NaN, Number.POSITIVE_INFINITY];
     expect(scores.map(unitScore)).toEqual([0, 0.5, 1, null, null, null, null]);
+    expect([recordOf({}, asNumber), recordOf({ a: 1 }, asNumber)]).toEqual([null, { a: 1 }]);
     expect([compareCodeUnits("a", "b"), compareCodeUnits("b", "a"), compareCodeUnits("a", "a")]).toEqual([
       -1, 1, 0,
     ]);

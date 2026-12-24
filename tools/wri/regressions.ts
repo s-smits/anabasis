@@ -22,6 +22,7 @@ import {
   type SolverTier,
   type StoreSnapshot,
 } from "../runs/bench-store.ts";
+import { findJudgeDetailsIn } from "../runs/bench-contract.ts";
 import { indexOf } from "./folds.ts";
 import type { DomainReadiness } from "./trajectory.ts";
 
@@ -197,8 +198,8 @@ function rubricMissesFor(store: string, arm: string, task: string) {
   const [group = "", name = "", extra] = task.split("/");
   if (extra !== undefined || name === "") return [];
   const dir = join(store, "dataset", group, name, "eval_result", `eval_${arm}__${group}__${name}`);
-  const file = existsSync(dir) ? readdirSync(dir).find((e) => e.endsWith("_judge.json")) : undefined;
-  const rubrics = file === undefined ? null : parseJsonSafe(readFileSync(join(dir, file), "utf8"))?.rubrics;
+  const file = findJudgeDetailsIn(dir);
+  const rubrics = file === null ? null : parseJsonSafe(readFileSync(file, "utf8"))?.rubrics;
   return asArray(rubrics).flatMap((entry, pos) => {
     const item = asRecord(entry);
     const res = asRecord(item?.result);

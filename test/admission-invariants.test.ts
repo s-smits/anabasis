@@ -8,9 +8,11 @@ import {
   judgePairCost,
   refusals,
   Refused,
+  sessionInterrupted,
   stopRule,
   supplyOf,
 } from "../src/campaign/admission.ts";
+import { assertContinuable } from "../src/campaign/opening.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import { ended, solvesIn } from "../src/kernel/solves.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
@@ -66,6 +68,30 @@ const stoppedLog = (extra: readonly LogEvent[] = []): LogEvent[] => [
 ];
 
 const WANTED = { target: 6, solves: 1, level: 0.1, builds: false, cap: { dollars: 20, reserve: 1 } } as const;
+
+it("registers a scripted comparison once, also when it is resumed", () => {
+  let registered = 0;
+  const admit = (log: string) => {
+    const own = () => {
+      registered += 1;
+    };
+    admitComparison(log, { id: "g-1", wanted: WANTED, seats: "scripted", own });
+    return registered;
+  };
+  expect(admit(writeLog("scripted", [frozen()]))).toBe(1);
+  expect(admit(writeLog("resumed", [frozen(), ev(COMP_STARTED, { session: "g-1" })]))).toBe(1);
+});
+
+it("continues no campaign that compared harnesses on reused tasks", () => {
+  const openedWith = (more: JsonObject) => () => assertContinuable([ev("campaign.opened", more)]);
+  expect(openedWith({})).toThrow("reused tasks");
+  expect(openedWith({ freshIncumbent: true })).not.toThrow();
+});
+
+it("reads a session that broke off as interrupted only where it left no task", () => {
+  const broke = (held: string[]) => sessionInterrupted(ev("exam.finished", { ended: "crashed", held }));
+  expect([broke([]), broke(["v-1"])]).toEqual([true, false]);
+});
 
 it("estimates cost per completed Judge pair including failed attempts in either order", () => {
   const bill = (billed: number, judge: number | null) => ev("referee.pair", { billed, judge });

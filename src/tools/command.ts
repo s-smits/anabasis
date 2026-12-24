@@ -10,7 +10,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -36,10 +35,8 @@ import { keyIfDefined } from "../meta/json-shape.ts";
 
 export function linkInput(link: string, target: string | null): void {
   const prior = lstatSync(link, { throwIfNoEntry: false });
-  if (prior?.isSymbolicLink() === true) {
-    if (readlinkSync(link) === target) return;
-    rmSync(link);
-  } else if (prior !== undefined) renameSync(link, `${link}.local-${crypto.randomUUID()}`);
+  if (prior?.isSymbolicLink() === true) rmSync(link);
+  else if (prior !== undefined) renameSync(link, `${link}.local-${crypto.randomUUID()}`);
   if (target !== null) symlinkSync(target, link);
 }
 
@@ -171,7 +168,7 @@ export async function sandboxBase(
   SANDBOX_PROBES.set(base.policyHash, tested);
   const probeError = await tested;
   if (probeError !== null) {
-    if (SANDBOX_PROBES.get(base.policyHash) === tested) SANDBOX_PROBES.delete(base.policyHash);
+    SANDBOX_PROBES.delete(base.policyHash);
     throw new Error(`the sandbox does not hold on this host, so ${who} is not started:\n${probeError}`);
   }
   return base;
@@ -208,7 +205,7 @@ export async function inExamSandbox<T>(
     for (const { name, path } of pinned) {
       const runs = join(tree, "bin", name);
       await Bun.write(runs, `#!/bin/sh\nexec ${shellQuote(path)} "$@"\n`);
-      chmodSync(runs, 0o755);
+      chmodSync(runs, 0o700);
     }
     const shell: CommandSandbox = { base, dirs, toolTree: pinned.length === 0 ? null : tree, limits };
     return await run({ shell, pinned });
@@ -229,7 +226,7 @@ export async function probeSandbox(
     if (!existsSync(manifest)) {
       folder = mkdtempSync(join(resolve(repoRoot), ".ana-sandbox-probe-"));
       canary = join(folder, "canary.txt");
-      writeFileSync(canary, `${SANDBOX_PROBE_MARK}\n`, { mode: 0o600 });
+      writeFileSync(canary, `${SANDBOX_PROBE_MARK}\n`);
     }
     const theirs = sibling === undefined ? null : join(resolve(sibling), "package.json");
     const reads = [{ name: "repository canary", path: canary }];
@@ -256,7 +253,7 @@ export async function probeSandbox(
   } catch (error) {
     return `the sandbox probe did not run: ${errorMessage(error)}`;
   } finally {
-    if (folder !== null) rmSync(folder, { recursive: true, force: true });
+    if (folder !== null) rmSync(folder, { recursive: true });
     rmSync(join(sandbox.dirs.staged, "probe"), { force: true });
   }
 }
@@ -364,12 +361,7 @@ export async function runSandboxed(
       },
       options.signal === undefined ? BACKGROUND_CONTEXT : withAbortSignal(options.signal, BACKGROUND_CONTEXT),
     );
-    if (!result.ok) {
-      if (result.error.code === "timeout") {
-        throw new Error(`timeout:${String(seconds)}`, { cause: result.error });
-      }
-      throw result.error;
-    }
+    if (!result.ok) throw result.error;
     return { exitCode: result.value.exitCode };
   } finally {
     running.delete(own);

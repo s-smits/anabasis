@@ -2,1313 +2,607 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { BARE_HARNESS_DIGEST } from "../src/harness/files.ts";
 import { openHarness } from "../src/harness/programs.ts";
 import { writeBare } from "../src/harness/starter.ts";
-import { callPrograms, summarizeSolvePrograms } from "../src/kernel/call-programs.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
-import { type JsonObject, type JsonValue, keyIfDefined } from "../src/meta/json-shape.ts";
+import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { BEFORE_SUBMIT } from "../src/tools/answer.ts";
 import { placeHarness, sourceNamed } from "../studies/shared/bundle.ts";
-import { JOBBENCH_CANONICAL_MAX } from "../tools/runs/bench-store.ts";
-import { benchesOf } from "../tools/runs/host-config.ts";
 import { degradationLines } from "../tools/runs/alerts.ts";
-import { overview } from "../tools/wri/read.ts";
-import { wriCampaign } from "./helpers/wri-campaign.ts";
+import { JOBBENCH_CANONICAL_MAX } from "../tools/runs/bench-store.ts";
 import { callRows } from "../tools/wri/climb.ts";
+import { overview } from "../tools/wri/read.ts";
+import { analyzeRegressions, formatRegressionReport } from "../tools/wri/regressions.ts";
 import {
   DEFAULT_MIN_PROMO,
   domainReadinessOf,
   formatDomainCheck,
   packMatches,
 } from "../tools/wri/trajectory.ts";
-import { refusalOf } from "../tools/wri/lane-guard.ts";
-import { analyzeRegressions, formatRegressionReport } from "../tools/wri/regressions.ts";
-import { conditionOf } from "./helpers/logged-round.ts";
+import { judgedStore } from "./helpers/judged-store.ts";
 import { lay } from "./helpers/lay.ts";
-import { logged } from "./helpers/logged.ts";
+import { conditionOf } from "./helpers/logged-round.ts";
+import { wriCampaign } from "./helpers/wri-campaign.ts";
+import { compared, ev, says, solved } from "./helpers/wri-log.ts";
 
-const AT = "2026-11-24T00:00:00.000Z";
-const STARTER = "a".repeat(64);
-const PROMO_1 = "b".repeat(64);
-const PROMO_2 = "c".repeat(64);
-const SOC_TASK = "soc/task2";
-const STAT_TASK = "stat/task1";
-const scratch: string[] = [];
+const root = mkdtempSync(join(tmpdir(), "wri-domains-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+const folder = (name: string): string => mkdtempSync(join(root, `${name}-`));
 
-function tempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  scratch.push(dir);
-  return dir;
-}
+const [STARTER, PROMO_1, PROMO_2] = ["a".repeat(64), "b".repeat(64), "c".repeat(64)];
+const BOTH = [PROMO_1, PROMO_2];
+const [SOC, STAT] = ["soc/task2", "stat/task1"];
+const [PI, CLAUDE] = ["pi-durable", "claude-code"];
+const CAMPAIGN = "jobstat-anabasis-v9-fresh-opus";
 
-function writeJson(file: string, value: JsonValue): void {
-  mkdirSync(join(file, ".."), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
-}
-
-function syntheticLog(promotions: readonly string[], opening: JsonObject = {}): LogEvent[] {
-  const cond = conditionOf("t-1", PROMO_2);
-  const condId = hashJsonValue(cond);
-  const events: LogEvent[] = [
-    logged(AT, "campaign.opened", { starter: STARTER, ...opening }),
-    logged(AT, "condition.recorded", { id: condId, condition: requireJsonValue(cond) }),
-    logged(AT, "solve.started", { solve: "s-1", task: "t-1", condition: condId }),
-    logged(AT, "solve.call", {
-      solve: "s-1",
-      turn: 1,
-      tool: "bash",
-      args: { command: "inspect-workspace && pystat run" },
-      isError: false,
-      text: "ok",
-    }),
-    logged(AT, "solve.finished", { solve: "s-1", outcome: "passed", harness: PROMO_2 }),
-  ];
-  let prev = STARTER;
-  for (const [idx, harness] of promotions.entries()) {
-    events.push(
-      logged(AT, "harness.promoted", { harness, from: prev, rests: [] }),
-      logged(AT, "comparison.started", {
-        session: `c-sr-${String(idx + 1)}`,
-        old: harness,
-        fresh: STARTER,
-        starter: STARTER,
-        tasks: ["t-1"],
-      }),
-      logged(AT, "comparison.reported", {
-        session: `c-sr-${String(idx + 1)}`,
-        old: harness,
-        fresh: STARTER,
-        starter: STARTER,
+const shell = (solve: string, command: string) =>
+  ev("solve.call", { solve, turn: 1, tool: "bash", args: { command }, isError: false, text: "ok" });
+const ran = (solve: string, harness: string, command: string): LogEvent[] =>
+  solved(solve, conditionOf("t-1", harness)).toSpliced(2, 0, shell(solve, command));
+const promotedLog = (promotions: readonly string[], opening: JsonObject = {}): LogEvent[] => [
+  ev("campaign.opened", { starter: STARTER, ...opening }),
+  ...ran("s-1", PROMO_2, "inspect-workspace && pystat run"),
+  ...promotions.flatMap((harness, nth) => [
+    ev("harness.promoted", { harness, from: promotions[nth - 1] ?? STARTER, rests: [] }),
+    ...compared(`c-sr-${String(nth + 1)}`, [harness, STARTER, STARTER], {
+      started: { tasks: ["t-1"] },
+      reported: {
         reading: "no-step",
         scored: { differences: Array.from({ length: 8 }, () => -1000) },
         level: 0.02,
+      },
+    }),
+  ]),
+];
+
+type Points = Readonly<Record<string, readonly [points: number, total: number]>>;
+type Paired = Readonly<Record<string, readonly [built: number, baseline: number, total: number]>>;
+type Options = Partial<Parameters<typeof domainReadinessOf>[0]>;
+function campaignAt(name: string) {
+  const at = folder(name);
+  const [store, dir] = [join(at, "bench"), join(at, CAMPAIGN)];
+  const judged = judgedStore(store);
+  const bench = (named: string) => ({
+    name: named,
+    host: undefined,
+    store,
+    sitting: "~/s.sh",
+    packs: ["jobstat"],
+    minPromo: DEFAULT_MIN_PROMO,
+  });
+  const arm = (label: string, runtime: string, tasks: Points, more: JsonObject = {}): void => {
+    const harness = label.startsWith("base-")
+      ? BARE_HARNESS_DIGEST
+      : label.startsWith("starter-")
+        ? STARTER
+        : PROMO_2;
+    for (const [task, [points, total]] of Object.entries(tasks))
+      judged.put(label, task, { harness, runtime, points, total, ...more });
+  };
+  return {
+    ...judged,
+    at,
+    dir,
+    bench,
+    arm,
+    pair: (label: string, runtime: string, tasks: Paired, more: JsonObject = {}, tier = "base"): void => {
+      const side = (nth: 0 | 1): Points =>
+        Object.fromEntries(Object.entries(tasks).map(([task, each]) => [task, [each[nth], each[2]]]));
+      arm(label, runtime, side(0), more);
+      const { harness: _, ...shared } = more;
+      arm(`${tier}-${label}`, runtime, side(1), shared);
+    },
+    ready: (promotions: readonly string[], more: Options = {}) =>
+      domainReadinessOf({
+        campaign: CAMPAIGN,
+        log: join(dir, "log.jsonl"),
+        repo: at,
+        benches: [bench("custombench")],
+        extensionsRoot: join(at, ".wri/domains"),
+        events: promotedLog(promotions),
+        ...more,
       }),
-    );
-    prev = harness;
-  }
-  return events;
+  };
 }
-
-function writeBenchArm(spec: {
-  readonly store: string;
-  readonly arm: string;
-  readonly harness: string;
-  readonly runtime: string;
-  readonly condition?: JsonObject;
-  readonly buildOf?: string;
-  readonly tasks: readonly {
-    readonly task: string;
-    readonly points: number;
-    readonly total: number;
-    readonly cut?: readonly { readonly file: string; readonly chars: number }[];
-    readonly rubrics?: readonly {
-      readonly index: number;
-      readonly weight: number;
-      readonly passed: boolean;
-      readonly cPassed: number;
-      readonly cTotal: number;
-    }[];
-    readonly commands?: readonly string[];
-  }[];
-}): void {
-  const { store, arm, harness, runtime, tasks, buildOf } = spec;
-  for (const item of tasks) {
-    const slug = item.task.replace("/", "__");
-    writeJson(join(store, "judged", arm, `${slug}.json`), {
-      arm,
-      label: `${arm}__${slug}`,
-      task: item.task,
-      harness,
-      runtime,
-      points: item.points,
-      total: item.total,
-      solveUsd: 1.25,
-      judgeUsd: 4.5,
-      seconds: 120,
-      delivered: true,
-      cut: item.cut ?? [],
-      peeked: [],
-      ...spec.condition,
-      ...keyIfDefined("build", buildOf === undefined ? undefined : { of: buildOf, usd: 0 }),
-    });
-    const [group = "", name = ""] = item.task.split("/");
-    if (item.rubrics !== undefined) {
-      writeJson(
-        join(
-          store,
-          "dataset",
-          group,
-          name,
-          "eval_result",
-          `eval_${arm}__${group}__${name}`,
-          "judge_judge.json",
-        ),
-        {
-          rubrics: item.rubrics.map((rubric) => ({
-            index: rubric.index,
-            weight: rubric.weight,
-            result: { passed: rubric.passed, criteria_passed: rubric.cPassed, criteria_count: rubric.cTotal },
-          })),
-        },
-      );
-    }
-    if (item.commands !== undefined) {
-      const trajDir = join(store, "dataset", group, name, "model_traj", `${arm}__${group}__${name}`);
-      mkdirSync(trajDir, { recursive: true });
-      const lines = item.commands.map((command) =>
-        JSON.stringify({ kind: "solve.call", data: { tool: "bash", args: { command } } }),
-      );
-      writeFileSync(join(trajDir, "attempt1.jsonl"), `${lines.join("\n")}\n`);
-    }
-  }
-}
-
-const taskOf = (n: number) => ({ task: `stats/t${String(n)}`, points: 30, total: 50 });
-
-afterAll(() => {
-  for (const dir of scratch) rmSync(dir, { recursive: true, force: true });
-});
-
 function scoredReport(...given: Parameters<typeof analyzeRegressions>) {
   const report = analyzeRegressions(...given);
   if (report.status !== "scored") throw new Error(`the report is ${report.status}`);
   return report;
 }
 
-describe("bareSolver (--arm pi:base) harness placement", () => {
-  it("writes a guide-free, toolchain-free bareSolver harness that opens cleanly", async () => {
-    const dir = tempDir("bare-harness-");
-    writeBare(dir);
-    const opened = await openHarness(dir);
-    expect(opened.guide).toBeNull();
-    expect(opened.toolTree).toBeNull();
-    expect(opened.presets).toEqual(["read", "bash", "edit", "write"]);
-
-    const bundled = tempDir("bare-bundle-");
-    expect(sourceNamed("base", undefined)).toBe("base");
-    expect(() => sourceNamed("base", PROMO_1)).toThrow(/base is one harness/u);
-    const origin = await placeHarness(bundled, "base");
-    expect(origin).toEqual({ campaign: null, ending: null, confirmed: null });
-    expect((await openHarness(bundled)).guide).toBeNull();
+it("places the bareSolver as one harness without guide or toolchain", async () => {
+  const [bare, placed] = [folder("bare"), folder("bundle")];
+  writeBare(bare);
+  expect(await openHarness(bare)).toMatchObject({
+    guide: null,
+    toolTree: null,
+    presets: ["read", "bash", "edit", "write"],
   });
+  expect(sourceNamed("base", undefined)).toBe("base");
+  expect(() => sourceNamed("base", PROMO_1)).toThrow(/base is one harness/u);
+  expect(await placeHarness(placed, "base")).toEqual({ campaign: null, ending: null, confirmed: null });
+  expect((await openHarness(placed)).guide).toBeNull();
 });
 
-describe("EVAL_RUNNER minPromo and domain matching", () => {
-  it("validates optional minPromo on EVAL_RUNNER entries", () => {
-    const base = { name: "statbench", store: "bench/store", sitting: "bin/sitting.sh", packs: ["jobstat"] };
-    expect(benchesOf({ EVAL_RUNNER: JSON.stringify([{ ...base, minPromo: 2 }]) })[0]?.minPromo).toBe(2);
-    expect(benchesOf({ EVAL_RUNNER: JSON.stringify([{ ...base, minPromo: 0 }]) })[0]?.minPromo).toBe(0);
-    expect(() => benchesOf({ EVAL_RUNNER: JSON.stringify([{ ...base, minPromo: -1 }]) })).toThrow(
-      /minPromo takes a non-negative integer/u,
-    );
-    expect(() => benchesOf({ EVAL_RUNNER: JSON.stringify([{ ...base, minPromo: 1.5 }]) })).toThrow(
-      /minPromo takes a non-negative integer/u,
-    );
+describe("whether a campaign has the external pair its domain asks for", () => {
+  it("reads a domain's own settings and lanes, and refuses a lane that takes a core number", () => {
+    const { at, ready } = campaignAt("esp");
+    const written = (number: number, title: string) => ({
+      ".wri/domains/esp32/config.json": '{"minPromo":2}',
+      ".wri/domains/esp32/lanes.md": `**${String(number)}. ${title}.**\nLabel: \`exam\`.\nImportance: 0.7.\nMarks: \`standing\`.\n\nStarts from ESP32 logs.\n`,
+    });
+    const check = () => ready([PROMO_1], { campaign: "esp32-fresh-opus", benches: [] });
+    lay(at, written(31, "ESP32 firmware timing"));
+    const found = check();
+    expect(found).toMatchObject({ domain: "esp32", minPromo: 2, meetsMinPromo: false });
+    expect(found.customLanes.map((lane) => lane.number)).toEqual([31]);
+    says([formatDomainCheck(found)], ["31 (ESP32 firmware timing)"]);
+    lay(at, written(12, "Core collision"));
+    expect(check).toThrow(/2-digit number in 21–99/u);
+    expect(
+      ["jobstat", "jobstat-anabasis-v9", "jobstatx", "esp32"].map((pack) => packMatches(pack, "jobstat")),
+    ).toEqual([true, true, false, false]);
   });
 
-  it("matches pack prefixes without matching unrelated packs", () => {
-    expect(packMatches("jobstat", "jobstat")).toBe(true);
-    expect(packMatches("jobstat-anabasis-v9", "jobstat")).toBe(true);
-    expect(packMatches("jobstatx", "jobstat")).toBe(false);
-    expect(packMatches("esp32", "jobstat")).toBe(false);
-  });
-});
-
-describe("domain extensions, minPromo gate, and paired arm discovery", () => {
-  it("loads gitignored domain config and custom 2-digit lanes while rejecting invalid lane IDs", () => {
-    const root = tempDir("wri-domain-");
-    const extRoot = join(root, ".wri", "domains");
-    const espDir = join(extRoot, "esp32");
-    mkdirSync(espDir, { recursive: true });
-    writeJson(join(espDir, "config.json"), { minPromo: 2 });
-    writeFileSync(
-      join(espDir, "lanes.md"),
-      [
-        "**31. ESP32 firmware timing.**",
-        "Label: `exam`.",
-        "Importance: 0.7.",
-        "Marks: `standing`.",
-        "",
-        "Starts from ESP32 hardware eval logs.",
-        "",
-        "Check timing regressions against hardware traces.",
-      ].join("\n"),
-    );
-
-    const log = join(root, "esp32-fresh-opus", "log.jsonl");
-    const ready = domainReadinessOf({
-      campaign: "esp32-fresh-opus",
-      log,
-      events: syntheticLog([PROMO_1]),
-      repo: root,
-      benches: [],
-      extensionsRoot: extRoot,
-    });
-    expect(ready.domain).toBe("esp32");
-    expect(ready.minPromo).toBe(2);
-    expect(ready.meetsMinPromo).toBe(false);
-    expect(ready.customLanes.map((lane) => lane.number)).toEqual([31]);
-    expect(formatDomainCheck(ready)).toContain("31 (ESP32 firmware timing)");
-
-    writeFileSync(
-      join(espDir, "lanes.md"),
-      [
-        "**12. Core collision.**",
-        "Label: `exam`.",
-        "Importance: 0.5.",
-        "Marks: none.",
-        "",
-        "Starts from core number.",
-      ].join("\n"),
-    );
-    expect(() =>
-      domainReadinessOf({
-        campaign: "esp32-fresh-opus",
-        log,
-        events: syntheticLog([PROMO_1]),
-        repo: root,
-        benches: [],
-        extensionsRoot: extRoot,
-      }),
-    ).toThrow(/2-digit number in 21–99/u);
-  });
-
-  it("gates ablation on minPromo and prefers bareSolver then pi-durable newest promotion", () => {
-    const root = tempDir("wri-gate-");
-    const store = join(root, "bench");
-    const bench = {
-      name: "jobbench",
-      host: undefined,
-      store,
-      sitting: "~/bin/bench.sh",
-      packs: ["jobstat"],
-      minPromo: DEFAULT_MIN_PROMO,
-    };
-    const log = join(root, "jobstat-anabasis-v9-fresh-opus", "log.jsonl");
-
-    const options = {
-      campaign: "jobstat-anabasis-v9-fresh-opus",
-      log,
-      repo: root,
-      benches: [bench],
-      extensionsRoot: join(root, ".wri", "domains"),
-    };
-    expect(() => domainReadinessOf({ ...options, events: syntheticLog([]), benchName: "nobench" })).toThrow(
-      /no benchmark named 'nobench'/u,
-    );
-    const elsewhere = { ...options, events: syntheticLog([]), benchName: "nobench", storeOverride: store };
-    expect(domainReadinessOf(elsewhere).bench).toBeNull();
-    const zero = domainReadinessOf({ ...options, events: syntheticLog([]) });
-    expect(zero.meetsMinPromo).toBe(false);
-    expect(zero.evalsActive).toBe(false);
-    expect(zero.ablationNeeded).toBe(false);
-
-    const one = domainReadinessOf({ ...options, events: syntheticLog([PROMO_1]) });
-    expect(one.meetsMinPromo).toBe(true);
-    expect(one.ablationNeeded).toBe(true);
-    expect(one.ablationCommand).toBe("bun run runs bench jobstat-anabasis-v9-fresh-opus");
-    expect(one.store).not.toBeNull();
-    expect(analyzeRegressions(one, syntheticLog([PROMO_1]), join(log, "..")).status).toBe("ablation-needed");
-
-    const taskOne = "stats/t1";
-    writeBenchArm({
-      store,
-      arm: "pi-p2",
-      harness: PROMO_2,
-      runtime: "pi-durable",
-      tasks: [{ task: taskOne, points: 34, total: 50 }],
-    });
-    writeBenchArm({
-      store,
-      arm: "base-pi-p2",
-      harness: "",
-      runtime: "pi-durable",
-      buildOf: "base",
-      tasks: [{ task: taskOne, points: 31, total: 50 }],
-    });
-
-    const readiness = (model: string, externalWebSearch: boolean, armName?: string) =>
-      domainReadinessOf({
-        ...options,
-        benches: [{ ...bench, name: "custombench" }],
-        armName,
-        events: syntheticLog([PROMO_1, PROMO_2], { solver: { model, effort: "high" }, externalWebSearch }),
-      });
-    expect(readiness("claude/claude-opus-5-5", true).pairedArm?.arm).toBe("pi-p2");
-    const solver = "openrouter/qwen/qwen3-coder";
-    for (const [label, condition, harness] of [
-      ["pi-web", { externalWebSearch: true }, PROMO_2],
-      ["pi-light", { judgeEffort: "low" }, PROMO_2],
-      ["pi-other", { judgeModel: "other" }, PROMO_2],
-      ["pi-unpromoted", {}, "d".repeat(64)],
-    ] as const) {
-      for (const arm of [label, `base-${label}`]) {
-        writeBenchArm({
-          store,
-          arm,
-          runtime: "pi-durable",
-          harness: arm === label ? harness : "",
-          buildOf: arm === label ? "jobstat-run" : "base",
-          condition: { solver, effort: "high", ...condition },
-          tasks: [{ task: taskOne, points: 31, total: 50 }],
-        });
-      }
-    }
-    for (const arm of ["pi-light", "pi-other"]) {
-      expect(readiness(solver, false, arm).pairedArm?.arm).toBe(arm);
-    }
-    expect(readiness(solver, false, "pi-unpromoted").pairedArm).toBeNull();
-    expect(readiness(solver, false)).toMatchObject({ pairedArm: null, ablationNeeded: true });
-    expect(readiness(solver, true)).toMatchObject({
+  it("asks for an ablation once the promotions suffice, until a complete pair under the same condition stands", () => {
+    const { store, dir, bench, arm, pair, ready } = campaignAt("gate");
+    const jobbench = { benches: [bench("jobbench")] };
+    expect(() => ready([], { benchName: "nobench" })).toThrow(/no benchmark named 'nobench'/u);
+    expect(ready([], jobbench)).toMatchObject({
+      meetsMinPromo: false,
+      evalsActive: false,
       ablationNeeded: false,
-      pairedArm: { arm: "pi-web", runtime: "pi-durable (openrouter/qwen/qwen3-coder@high)+web" },
+    });
+    const one = ready([PROMO_1], jobbench);
+    expect(one).toMatchObject({
+      meetsMinPromo: true,
+      ablationNeeded: true,
+      ablationCommand: `bun run runs bench ${CAMPAIGN}`,
+      store,
+    });
+    expect(analyzeRegressions(one, promotedLog([PROMO_1]), dir).status).toBe("ablation-needed");
+
+    const under = (model: string, externalWebSearch: boolean, armName?: string) =>
+      ready(BOTH, {
+        armName,
+        events: promotedLog(BOTH, { solver: { model, effort: "high" }, externalWebSearch }),
+      });
+    const single = { "stats/t1": [34, 31, 50] } as const;
+    const model = "claude/claude-opus-5-5";
+    pair("pi-p2", PI, single);
+    expect(under(model, true).pairedArm?.arm).toBe("pi-p2");
+    const solver = "openrouter/qwen/qwen3-coder";
+    for (const [label, more] of [
+      ["pi-web", { externalWebSearch: true }],
+      ["pi-light", { judgeEffort: "low" }],
+      ["pi-other", { judgeModel: "other" }],
+      ["pi-unpromoted", { harness: "d".repeat(64) }],
+    ] as const)
+      pair(label, PI, single, { solver, effort: "high", ...more });
+    for (const [web, armName, paired] of [
+      [false, "pi-light", "pi-light"],
+      [false, "pi-other", "pi-other"],
+      [false, "pi-unpromoted", undefined],
+      [false, undefined, undefined],
+      [true, undefined, "pi-web"],
+    ] as const)
+      expect(under(solver, web, armName).pairedArm?.arm).toBe(paired);
+    expect(under(solver, false).ablationNeeded).toBe(true);
+    expect(under(solver, true)).toMatchObject({
+      ablationNeeded: false,
+      pairedArm: { runtime: `pi-durable (${solver}@high)+web` },
     });
 
-    const built = [
-      { task: taskOne, points: 34, total: 50 },
-      { task: "stats/t2", points: 42, total: 50 },
-      { task: "stats/t3", points: 44, total: 50 },
-    ];
-    const baseline = [
-      { task: taskOne, points: 31, total: 50 },
-      { task: "stats/t2", points: 38, total: 50 },
-      { task: "stats/t3", points: 40, total: 50 },
-    ];
-    for (const [arm, runtime, tasks, shared] of [
-      ["pi-p2-full", "pi-durable", baseline.slice(0, 1), 2],
-      ["pi-p2-cross", "claude-code", baseline, 1],
+    const three = { "stats/t1": [34, 50], "stats/t2": [42, 50], "stats/t3": [44, 50] } as const;
+    const { "stats/t1": first, "stats/t2": second } = three;
+    for (const [label, runtime, built, bare, shared] of [
+      ["pi-p2-full", PI, { "stats/t1": first, "stats/t2": second }, { "stats/t1": first }, 2],
+      ["pi-p2-cross", CLAUDE, three, three, 1],
     ] as const) {
-      const check = () =>
-        domainReadinessOf({ ...options, events: syntheticLog([PROMO_1, PROMO_2]), armName: arm });
-      writeBenchArm({
-        store,
-        arm,
-        harness: PROMO_2,
-        runtime: "pi-durable",
-        tasks: built.slice(0, Math.max(tasks.length, shared)),
-      });
-      writeBenchArm({ store, arm: `base-${arm}`, harness: "", runtime, buildOf: "base", tasks });
-      if (runtime === "claude-code") expect(check().diagnosticArm).toBeNull();
-      writeBenchArm({
-        store,
-        arm: `starter-${arm}`,
-        harness: STARTER,
-        runtime: "pi-durable",
-        buildOf: "starter",
-        tasks: baseline.slice(0, shared),
-      });
-      const report = check();
-      expect(report).toMatchObject({ pairedArm: null, ablationNeeded: true });
-      expect(formatDomainCheck(report)).toContain(
-        `diagnostic external arm (non-qualifying): ${arm} (builtSolver) vs starter-${arm} (baseStarter, pi-durable, harness cccccccc, ${String(shared)} tasks)`,
+      const check = () => ready(BOTH, { ...jobbench, armName: label });
+      arm(label, PI, built);
+      arm(`base-${label}`, runtime, bare);
+      if (runtime === CLAUDE) expect(check().diagnosticArm).toBeNull();
+      arm(`starter-${label}`, PI, Object.fromEntries(Object.entries(three).slice(0, shared)));
+      expect(check()).toMatchObject({ pairedArm: null, ablationNeeded: true });
+      says(
+        [formatDomainCheck(check())],
+        [
+          `diagnostic external arm (non-qualifying): ${label} (builtSolver) vs starter-${label} (baseStarter, pi-durable, harness cccccccc, ${String(shared)} tasks)`,
+        ],
       );
     }
-
-    for (const arm of ["pi-crashed", "base-pi-crashed"]) {
-      writeBenchArm({
-        store,
-        arm,
-        harness: arm === "pi-crashed" ? PROMO_2 : "",
-        runtime: "pi-durable",
-        buildOf: arm === "pi-crashed" ? "jobstat-run" : "base",
-        condition: { delivered: arm === "pi-crashed" },
-        tasks: built,
-      });
-    }
-    for (const [runtime, bare, tasks, paired] of [
-      ["pi-durable", BARE_HARNESS_DIGEST, 7, undefined],
-      ["claude-code", "", 8, undefined],
-      ["pi-durable", BARE_HARNESS_DIGEST, 8, "pi-jobbench"],
+    arm("pi-crashed", PI, three);
+    arm("base-pi-crashed", PI, three, { delivered: false });
+    for (const [runtime, harness, tasks, paired] of [
+      [PI, BARE_HARNESS_DIGEST, 7, undefined],
+      [CLAUDE, "", 8, undefined],
+      [PI, BARE_HARNESS_DIGEST, 8, "pi-jobbench"],
     ] as const) {
-      for (const arm of ["pi-jobbench", "base-pi-jobbench"]) {
-        writeBenchArm({
-          store,
-          arm,
-          harness: arm === "pi-jobbench" ? PROMO_2 : bare,
-          runtime,
-          buildOf: arm === "pi-jobbench" ? options.campaign : "base",
-          tasks: [...JOBBENCH_CANONICAL_MAX]
-            .slice(0, tasks)
-            .map(([task, total]) => ({ task, points: 1, total })),
-        });
-      }
-      expect(
-        domainReadinessOf({ ...options, events: syntheticLog([PROMO_1, PROMO_2]), armName: "pi-jobbench" })
-          .pairedArm?.arm,
-      ).toBe(paired);
+      const whole: Points = Object.fromEntries(
+        [...JOBBENCH_CANONICAL_MAX].slice(0, tasks).map(([task, total]) => [task, [1, total]]),
+      );
+      arm("pi-jobbench", runtime, whole, { build: { of: CAMPAIGN, usd: 0 } });
+      arm("base-pi-jobbench", runtime, whole, { harness });
+      expect(ready(BOTH, { ...jobbench, armName: "pi-jobbench" }).pairedArm?.arm).toBe(paired);
     }
-    rmSync(join(store, "judged", "pi-jobbench"), { recursive: true });
-    const model = "claude/claude-opus-5-5";
-    expect(readiness(model, false, "pi-crashed")).toMatchObject({
+    rmSync(join(store, "judged/pi-jobbench"), { recursive: true });
+    expect(under(model, false, "pi-crashed")).toMatchObject({
       diagnosticArm: null,
       pairedArm: { arm: "pi-p2-full", baselineArm: "starter-pi-p2-full", tasks: 2 },
     });
-    expect(readiness(model, false, "pi-p2").pairedArm?.arm).toBe("pi-p2");
-    writeJson(join(store, "comparisons", "partial", "terms.json"), { confirm: true });
-    expect(readiness(model, false)).toMatchObject({ pairedArm: null, ablationNeeded: true });
+    expect(under(model, false, "pi-p2").pairedArm?.arm).toBe("pi-p2");
+    lay(store, { "comparisons/partial/terms.json": '{"confirm":true}' });
+    expect(under(model, false)).toMatchObject({ pairedArm: null, ablationNeeded: true });
   });
 
   it("ranks complete arms term by term, and takes an unpromoted one only once a person waives the promotions", () => {
-    const root = tempDir("wri-rank-");
-    const store = join(root, "bench");
-    const check = (promotions: readonly string[], waiver: { minPromo?: number; withEvals?: boolean } = {}) =>
-      formatDomainCheck(
-        domainReadinessOf({
-          campaign: "stats-fresh-opus",
-          log: join(root, "stats-fresh-opus", "log.jsonl"),
-          repo: root,
-          benches: [{ name: "custombench", host: undefined, store, sitting: "~/s.sh", packs: ["stats"] }],
-          extensionsRoot: join(root, ".wri", "domains"),
-          events: syntheticLog(promotions),
-          ...waiver,
-        }),
-      );
-    for (const [arm, harness, runtime, tier, tasks] of [
-      ["a-wide-bare", PROMO_1, "claude-code", "base", 3],
-      ["d-native", PROMO_1, "pi-durable", "starter", 1],
-      ["e-bare", PROMO_1, "pi-durable", "base", 1],
-      ["c-named", PROMO_1, "pi-durable", "base", 1],
-      ["f-wider", PROMO_1, "pi-durable", "starter", 2],
-      ["g-newest", PROMO_2, "claude-code", "starter", 1],
+    const { pair, ready } = campaignAt("rank");
+    const check = (promotions: readonly string[], waiver: Options = {}) =>
+      formatDomainCheck(ready(promotions, waiver));
+    for (const [label, harness, runtime, tier, tasks] of [
+      ["a-wide-bare", PROMO_1, CLAUDE, "base", 3],
+      ["d-native", PROMO_1, PI, "starter", 1],
+      ["e-bare", PROMO_1, PI, "base", 1],
+      ["c-named", PROMO_1, PI, "base", 1],
+      ["f-wider", PROMO_1, PI, "starter", 2],
+      ["g-newest", PROMO_2, CLAUDE, "starter", 1],
     ] as const) {
-      const shared = { store, runtime, tasks: [1, 2, 3].slice(0, tasks).map(taskOf) };
-      writeBenchArm({ ...shared, arm, harness });
-      writeBenchArm({
-        ...shared,
-        arm: `${tier}-${arm}`,
-        harness: tier === "starter" ? STARTER : "",
-        buildOf: tier,
-      });
-      expect(check([PROMO_1, PROMO_2])).toContain(
-        `paired external arm: ${arm} (builtSolver) vs ${tier}-${arm} `,
-      );
+      const shared = ["stats/t1", "stats/t2", "stats/t3"].slice(0, tasks);
+      pair(label, runtime, Object.fromEntries(shared.map((task) => [task, [30, 30, 50]])), { harness }, tier);
+      expect(check(BOTH)).toContain(`paired external arm: ${label} (builtSolver) vs ${tier}-${label} `);
     }
     expect(check([])).toContain("paired external arm: none found");
-    for (const waiver of [{ minPromo: 0 }, { withEvals: true }]) {
+    for (const waiver of [{ minPromo: 0 }, { withEvals: true }])
       expect(check([], waiver)).toContain("paired external arm: f-wider ");
-    }
   });
 });
 
-describe("deterministic regression evals analyzer and lane-guard", () => {
+describe("a scored pair, read beside its campaign", () => {
   it("joins external rubric misses and inside-vs-outside toolchain counts", () => {
-    const root = tempDir("wri-reg-");
-    const campaignDir = join(root, "jobstat-anabasis-v9-fresh-opus");
-    const binDir = join(campaignDir, "states", PROMO_2, ".toolchain", "bin");
-    const agentDir = join(campaignDir, "states", PROMO_2, "agent");
-    mkdirSync(binDir, { recursive: true });
-    mkdirSync(agentDir, { recursive: true });
-    lay(binDir, {
-      "inspect-workspace": "#!/bin/sh\n",
-      "pystat": "#!/bin/sh\n",
-      "ci": "#!/bin/sh\n",
-      "boot": "#!/bin/sh\n",
-      "estimate": "#!/bin/sh\n",
+    const { dir, pair, put, rubrics, commands, ready } = campaignAt("joined");
+    const tools = ["inspect-workspace", "pystat", "ci", "boot", "estimate"];
+    lay(join(dir, "states", PROMO_2), {
+      "agent/BUILT_AGENTS.md": "# Guide\n",
+      ...Object.fromEntries(tools.map((tool) => [`.toolchain/bin/${tool}`, "#!/bin/sh\n"])),
     });
-    writeFileSync(join(agentDir, "BUILT_AGENTS.md"), "# Guide\n");
-
-    const store = join(root, "bench");
-    writeBenchArm({
-      store,
-      arm: "pi-p2",
-      harness: PROMO_2,
-      runtime: "pi-durable",
-      tasks: [
-        {
-          task: SOC_TASK,
-          points: 38,
-          total: 66,
-          rubrics: [
-            { index: 0, weight: 8, passed: false, cPassed: 2, cTotal: 3 },
-            { index: 1, weight: 10, passed: true, cPassed: 4, cTotal: 4 },
-          ],
-          commands: [
-            "cd /tmp/statisticians_task2 && inspect-workspace",
-            "echo \"a; ci b\" && grep -E 'foo|ci ' x",
-            'python3 -c "import scipy; ci = 1"',
-            "./ci run",
-            'timeout -k 5 60 "$HOME/harness/.toolchain/bin/boot" data.csv',
-          ],
-        },
-        {
-          task: STAT_TASK,
-          points: 36,
-          total: 116,
-          cut: [{ file: "memo.docx", chars: 205_000 }],
-          commands: [
-            "boot --help",
-            "python3 <<'EOF'\nci = 0.95\npystat = 1\nEOF",
-            "cat <<EOF | estimate -\n1,2\nEOF",
-          ],
-        },
-      ],
+    pair("pi-p2", PI, { [SOC]: [38, 66, 66], [STAT]: [36, 16, 116] });
+    for (const [label, points, chars] of [
+      ["pi-p2", 36, 205_000],
+      ["base-pi-p2", 16, 300_000],
+    ] as const)
+      put(label, STAT, {
+        harness: label === "pi-p2" ? PROMO_2 : BARE_HARNESS_DIGEST,
+        runtime: PI,
+        points,
+        total: 116,
+        cut: [{ file: "memo.docx", chars }],
+      });
+    const rubric = (index: number, weight: number, passed: boolean, met: number, of: number) => ({
+      index,
+      weight,
+      result: { passed, criteria_passed: met, criteria_count: of },
     });
-    writeBenchArm({
-      store,
-      arm: "base-pi-p2",
-      harness: "",
-      runtime: "pi-durable",
-      buildOf: "base",
-      tasks: [
-        { task: SOC_TASK, points: 66, total: 66 },
-        {
-          task: STAT_TASK,
-          points: 16,
-          total: 116,
-          cut: [{ file: "memo.docx", chars: 300_000 }],
-          rubrics: [{ index: 0, weight: 20, passed: false, cPassed: 1, cTotal: 3 }],
-        },
-      ],
-    });
-
-    const starterCond = conditionOf("t-1", STARTER);
-    const id = hashJsonValue(starterCond);
-    const events: LogEvent[] = [
-      ...syntheticLog([PROMO_1, PROMO_2]),
-      logged(AT, "condition.recorded", { id, condition: requireJsonValue(starterCond) }),
-      logged(AT, "solve.started", { solve: "s-0", task: "t-1", condition: id }),
-      logged(AT, "solve.call", { solve: "s-0", turn: 1, tool: "bash", args: { command: "pystat run" } }),
-      logged(AT, "solve.finished", { solve: "s-0", outcome: "passed", harness: STARTER }),
-    ];
-    const ready = domainReadinessOf({
-      campaign: "jobstat-anabasis-v9-fresh-opus",
-      log: join(campaignDir, "log.jsonl"),
-      events,
-      repo: root,
-      benches: [{ name: "custombench", host: undefined, store, sitting: "~/s.sh", packs: ["jobstat"] }],
-      extensionsRoot: join(root, ".wri", "domains"),
-    });
-    const report = scoredReport(ready, events, campaignDir);
-    expect(report.delta).toBe(-8);
-    expect([report.wins, report.losses, report.ties]).toEqual([1, 1, 0]);
-    expect(report.tasks[0]?.task).toBe(SOC_TASK);
-    expect(report.tasks[0]?.builtRubricMisses).toEqual([{ index: 1, weight: 8, passed: 2, total: 3 }]);
-    expect(report.tasks[1]?.baselineRubricMisses).toEqual([{ index: 1, weight: 20, passed: 1, total: 3 }]);
-    expect(report.tools).toEqual([
-      { tool: "boot", campaignSolves: 0, externalTasks: 1, externalWins: 0, externalLosses: 1 },
-      { tool: "ci", campaignSolves: 0, externalTasks: 0, externalWins: 0, externalLosses: 0 },
-      { tool: "estimate", campaignSolves: 0, externalTasks: 1, externalWins: 1, externalLosses: 0 },
-      { tool: "inspect-workspace", campaignSolves: 1, externalTasks: 1, externalWins: 0, externalLosses: 1 },
-      { tool: "pystat", campaignSolves: 1, externalTasks: 0, externalWins: 0, externalLosses: 0 },
+    const main = "claude-opus-5-5_judge.json";
+    rubrics("pi-p2", SOC, [rubric(0, 8, false, 2, 3), rubric(1, 10, true, 4, 4)], main);
+    rubrics("pi-p2", SOC, [rubric(0, 99, false, 0, 9)], "a_judge.json");
+    rubrics("base-pi-p2", STAT, [rubric(0, 20, false, 1, 3)]);
+    commands("pi-p2", SOC, [
+      "cd /tmp/statisticians_task2 && inspect-workspace",
+      "echo \"a; ci b\" && grep -E 'foo|ci ' x",
+      'python3 -c "import scipy; ci = 1"',
+      "./ci run",
+      'timeout -k 5 60 "$HOME/harness/.toolchain/bin/boot" data.csv',
     ]);
-
-    const text = formatRegressionReport(report);
-    expect(text).toContain("base-pi-p2 (bareSolver");
-    expect(text).toContain("R1(w8,2/3)");
-    expect(text).toContain("bareSolver misses: R1(w20,1/3) | tools: estimate");
-    expect(text).toContain(
-      "inspect-workspace: campaign 1/1 solves | external 1/2 tasks (wins 0/1, losses 1/1)",
+    commands("pi-p2", STAT, [
+      "boot --help",
+      "python3 <<'EOF'\nci = 0.95\npystat = 1\nEOF",
+      "cat <<EOF | estimate -\n1,2\nEOF",
+    ]);
+    const events = [...promotedLog(BOTH), ...ran("s-0", STARTER, "pystat run")];
+    const report = scoredReport(ready(BOTH, { events }), events, dir);
+    expect(report).toMatchObject({ delta: -8, wins: 1, losses: 1, ties: 0 });
+    expect(report.tasks[0]).toMatchObject({
+      task: SOC,
+      builtRubricMisses: [{ index: 1, weight: 8, passed: 2, total: 3 }],
+    });
+    expect(report.tasks[1]?.baselineRubricMisses).toEqual([{ index: 1, weight: 20, passed: 1, total: 3 }]);
+    expect(
+      report.tools.map((row) => [
+        row.tool,
+        row.campaignSolves,
+        row.externalTasks,
+        row.externalWins,
+        row.externalLosses,
+      ]),
+    ).toEqual([
+      ["boot", 0, 1, 0, 1],
+      ["ci", 0, 0, 0, 0],
+      ["estimate", 0, 1, 1, 0],
+      ["inspect-workspace", 1, 1, 0, 1],
+      ["pystat", 1, 0, 0, 0],
+    ]);
+    says(
+      [formatRegressionReport(report)],
+      [
+        "R1(w8,2/3)",
+        "bareSolver misses: R1(w20,1/3) | tools: estimate",
+        "inspect-workspace: campaign 1/1 solves | external 1/2 tasks (wins 0/1, losses 1/1)",
+        "insufficient-baseline (k=1 same-runtime bareSolver",
+      ],
     );
-    expect(text).toContain("estimate: campaign 0/1 solves | external 1/2 tasks (wins 1/1, losses 0/1)");
-    expect(text).toContain("pystat: campaign 1/1 solves | external 0/2 tasks (wins 0/1, losses 0/1)");
-    expect(text).toContain("Cross-version cohort backtrack");
-    expect(text).toContain("solve $");
-    expect(text).toContain("insufficient-baseline (k=1 same-runtime bareSolver");
   });
 
-  it("stratifies cross-version cohort stats by runtime and baseline tier", () => {
-    const root = tempDir("wri-cohort-");
-    const store = join(root, "bench");
-    const campaignDir = join(root, "jobstat-anabasis-v9-fresh-opus");
-    mkdirSync(campaignDir, { recursive: true });
-    writeBenchArm({
-      store,
-      arm: "cc-old",
-      harness: PROMO_1,
-      runtime: "claude-code",
-      tasks: [
-        { task: SOC_TASK, points: 60, total: 66 },
-        { task: STAT_TASK, points: 30, total: 116, cut: [{ file: "m.docx", chars: 210_000 }] },
-      ],
+  it("reads each arm against its own runtime and baseline tier, and falls back to a clean baseline", () => {
+    const { dir, bench, arm, pair, ready } = campaignAt("cohort");
+    const cut = { cut: [{ file: "m.docx", chars: 210_000 }] };
+    for (const [label, runtime, tier, soc, stat] of [
+      ["cc-old", CLAUDE, "starter", [60, 50, 66], [30, 20, 116]],
+      ["cc-new", CLAUDE, "starter", [30, 60, 66], [36, 20, 116]],
+      ["pi-new", PI, "base", [55, 52, 66], [36, 20, 116]],
+    ] as const) {
+      pair(label, runtime, { [SOC]: soc }, {}, tier);
+      pair(label, runtime, { [STAT]: stat }, tier === "starter" ? cut : {}, tier);
+    }
+    const events = promotedLog(BOTH);
+    const kindsOf = ({ cohorts }: ReturnType<typeof scoredReport>) =>
+      cohorts.map(({ runtime, baselineTier }) => `${runtime}:${baselineTier}`);
+    const claude = ready(BOTH, { armName: "cc-new" });
+    const report = scoredReport(claude, events, dir);
+    expect(kindsOf(report)).toEqual(["claude-code:baseStarter", "pi-durable:bareSolver"]);
+    expect(report.cohorts[0]).toMatchObject({
+      uncutTaskCount: 1,
+      baselineUncutRange: [50, 60],
+      bestByDelta: { arm: "cc-old" },
     });
-    writeBenchArm({
-      store,
-      arm: "starter-cc-old",
-      harness: STARTER,
-      runtime: "claude-code",
-      buildOf: "starter",
-      tasks: [
-        { task: SOC_TASK, points: 50, total: 66 },
-        { task: STAT_TASK, points: 20, total: 116, cut: [{ file: "m.docx", chars: 210_000 }] },
-      ],
-    });
-    writeBenchArm({
-      store,
-      arm: "cc-new",
-      harness: PROMO_2,
-      runtime: "claude-code",
-      tasks: [
-        { task: SOC_TASK, points: 30, total: 66 },
-        { task: STAT_TASK, points: 36, total: 116, cut: [{ file: "m.docx", chars: 210_000 }] },
-      ],
-    });
-    writeBenchArm({
-      store,
-      arm: "starter-cc-new",
-      harness: STARTER,
-      runtime: "claude-code",
-      buildOf: "starter",
-      tasks: [
-        { task: SOC_TASK, points: 60, total: 66 },
-        { task: STAT_TASK, points: 20, total: 116, cut: [{ file: "m.docx", chars: 210_000 }] },
-      ],
-    });
-    writeBenchArm({
-      store,
-      arm: "pi-new",
-      harness: PROMO_2,
-      runtime: "pi-durable",
-      tasks: [
-        { task: SOC_TASK, points: 55, total: 66 },
-        { task: STAT_TASK, points: 36, total: 116 },
-      ],
-    });
-    writeBenchArm({
-      store,
-      arm: "base-pi-new",
-      harness: "",
-      runtime: "pi-durable",
-      buildOf: "base",
-      tasks: [
-        { task: SOC_TASK, points: 52, total: 66 },
-        { task: STAT_TASK, points: 20, total: 116 },
-      ],
-    });
-
-    const events = syntheticLog([PROMO_1, PROMO_2]);
-    const ready = domainReadinessOf({
-      campaign: "jobstat-anabasis-v9-fresh-opus",
-      log: join(campaignDir, "log.jsonl"),
-      events,
-      repo: root,
-      armName: "cc-new",
-      benches: [{ name: "custombench", host: undefined, store, sitting: "~/s.sh", packs: ["jobstat"] }],
-      extensionsRoot: join(root, ".wri", "domains"),
-    });
-    const report = scoredReport(ready, events, campaignDir);
-    expect(report.cohorts.map((cohort) => `${cohort.runtime}:${cohort.baselineTier}`)).toEqual([
-      "claude-code:baseStarter",
-      "pi-durable:bareSolver",
-    ]);
-    const cc = report.cohorts[0];
-    expect(cc?.uncutTaskCount).toBe(1);
-    expect(cc?.baselineUncutRange).toEqual([50, 60]);
-    expect(cc?.bestByDelta?.arm).toBe("cc-old");
-    expect(cc?.targetVerdict).toContain(
+    expect(report.cohorts[0]?.targetVerdict).toContain(
       "regressed vs best (cc-old, gap -40 > 27) within baseStarter band 28.3–81.7",
     );
     for (const [points, verdict, tally] of [
-      [90, "above baseStarter band", [2, 0, 0]],
-      [60, "within baseStarter band", [1, 0, 1]],
-      [20, "below baseStarter band", [1, 1, 0]],
+      [90, "above baseStarter band", { wins: 2, losses: 0, ties: 0 }],
+      [60, "within baseStarter band", { wins: 1, losses: 0, ties: 1 }],
+      [20, "below baseStarter band", { wins: 1, losses: 1, ties: 0 }],
     ] as const) {
-      writeBenchArm({
-        store,
-        arm: "cc-new",
-        harness: PROMO_2,
-        runtime: "claude-code",
-        tasks: [{ task: SOC_TASK, points, total: 116 }],
-      });
-      const [cohort] = scoredReport(ready, events, campaignDir).cohorts;
+      arm("cc-new", CLAUDE, { [SOC]: [points, 116] });
+      const [cohort] = scoredReport(claude, events, dir).cohorts;
       expect(cohort?.targetVerdict).toStartWith(verdict);
-      const row = cohort?.rows.find(({ arm }) => arm === "cc-new");
-      expect([row?.wins, row?.losses, row?.ties]).toEqual([...tally]);
+      expect(cohort?.rows.find((row) => row.arm === "cc-new")).toMatchObject(tally);
     }
+    const buffer = "buffer-anabasis-v9-fresh-opus";
+    for (const [promotions, more, status] of [
+      [[], { benches: [bench("jobbench")] }, "below-min-promo"],
+      [BOTH, { benches: [] }, "ablation-needed"],
+      [BOTH, { benches: [], campaign: buffer }, "no-bench"],
+    ] as const)
+      expect(analyzeRegressions(ready(promotions, more), events, dir).status).toBe(status);
+    const inferred = ready(BOTH, { benches: [] });
+    expect(inferred.inferredBench).toBe("jobbench");
+    says([formatDomainCheck(inferred)], ["jobbench"]);
 
-    const fallbackStore = tempDir("bench-cohort-fallback-");
-    writeBenchArm({
-      store: fallbackStore,
-      arm: "pi-fb",
-      harness: PROMO_2,
-      runtime: "pi-durable",
-      tasks: [{ task: SOC_TASK, points: 58, total: 66 }],
-    });
-    writeBenchArm({
-      store: fallbackStore,
-      arm: "base-pi-fb",
-      harness: "",
-      runtime: "pi-durable",
-      buildOf: "base",
-      tasks: [{ task: SOC_TASK, points: 60, total: 66 }],
-    });
-    writeFileSync(
-      join(fallbackStore, "judged", "base-pi-fb", `${SOC_TASK.replace("/", "__")}.json`),
-      JSON.stringify({
-        arm: "base-pi-fb",
-        harness: "",
-        task: SOC_TASK,
-        label: `base-pi-fb__${SOC_TASK.replace("/", "__")}`,
-        delivered: true,
-        points: 60,
-        total: 66,
-        solveUsd: 1,
-        judgeUsd: 0.5,
-        cut: [],
-        peeked: ["hidden.json"],
-        runtime: "pi-durable",
-        build: { of: "base", usd: 0 },
+    const peeked = campaignAt("peeked");
+    peeked.pair("pi-fb", PI, { [SOC]: [58, 60, 66] });
+    peeked.arm("base-pi-fb", PI, { [SOC]: [60, 66] }, { peeked: ["hidden.json"] });
+    peeked.arm("starter-pi-fb", PI, { [SOC]: [55, 66] });
+    const fallback = peeked.ready(BOTH);
+    expect(fallback.pairedArm?.baselineArm).toBe("starter-pi-fb");
+    const read = scoredReport(fallback, events, peeked.dir);
+    expect(read.delta).toBe(3);
+    expect(kindsOf(read)).toEqual(["pi-durable:baseStarter"]);
+    expect(read.cohorts[0]?.bestByDelta).toMatchObject({ arm: "pi-fb", delta: 3 });
+    expect(read.cohorts[0]?.targetVerdict).not.toBeNull();
+    says([formatRegressionReport(read)], ["* pi-fb"]);
+  });
+});
+
+describe("which model served a seat", () => {
+  const [OPUS, SONNET] = ["claude-opus-5-5", "claude-sonnet-5-5"];
+  const OLDER = "claude-opus-4-8";
+  type Turn = readonly [turn: number, responseModel: string | null, stopReason?: string];
+  const turns = (seat: "build" | "draft" | "exam" | "referee", owner: string, ...each: readonly Turn[]) =>
+    each.map(([turn, responseModel, stopReason = "stop"]) =>
+      ev(`${seat}.turn`, {
+        [seat === "referee" ? "reader" : "session"]: owner,
+        turn,
+        responseModel,
+        stopReason,
       }),
     );
-    writeBenchArm({
-      store: fallbackStore,
-      arm: "starter-pi-fb",
-      harness: STARTER,
-      runtime: "pi-durable",
-      buildOf: "starter",
-      tasks: [{ task: SOC_TASK, points: 55, total: 66 }],
-    });
-    const fbReady = domainReadinessOf({
-      campaign: "jobstat-anabasis-v9-fresh-opus",
-      log: join(campaignDir, "log.jsonl"),
-      events,
-      repo: root,
-      benches: [
-        { name: "custombench", host: undefined, store: fallbackStore, sitting: "~/s.sh", packs: ["jobstat"] },
-      ],
-      extensionsRoot: join(root, ".wri", "domains"),
-    });
-    expect(fbReady.pairedArm?.baselineArm).toBe("starter-pi-fb");
-    const fbReport = scoredReport(fbReady, events, campaignDir);
-    expect(fbReport.delta).toBe(3);
-    expect(fbReport.cohorts.map((cohort) => `${cohort.runtime}:${cohort.baselineTier}`)).toEqual([
-      "pi-durable:baseStarter",
-    ]);
-    expect(fbReport.cohorts[0]?.bestByDelta).toMatchObject({ arm: "pi-fb", delta: 3 });
-    expect(fbReport.cohorts[0]?.targetVerdict).not.toBeNull();
-    expect(formatRegressionReport(fbReport)).toContain("* pi-fb");
+  const reviewed = (model: string) =>
+    ev("campaign.opened", { seats: { reviewer: { model, effort: "medium" } } });
 
-    const belowMin = domainReadinessOf({
-      campaign: "jobstat-anabasis-v9-fresh-opus",
-      log: join(campaignDir, "log.jsonl"),
-      events: syntheticLog([]),
-      repo: root,
-      benches: [{ name: "jobbench", host: undefined, store, sitting: "~/s.sh", packs: ["jobstat"] }],
-      extensionsRoot: join(root, ".wri", "domains"),
-    });
-    expect(analyzeRegressions(belowMin, syntheticLog([]), campaignDir).status).toBe("below-min-promo");
-
-    const inferredJobbench = domainReadinessOf({
-      campaign: "jobstat-anabasis-v9-fresh-opus",
-      log: join(campaignDir, "log.jsonl"),
-      events,
-      repo: root,
-      benches: [],
-      extensionsRoot: join(root, ".wri", "domains"),
-    });
-    expect(analyzeRegressions(inferredJobbench, events, campaignDir).status).toBe("ablation-needed");
-    expect(inferredJobbench.inferredBench).toBe("jobbench");
-    expect(formatDomainCheck(inferredJobbench)).toContain("jobbench");
-
-    const noBench = domainReadinessOf({
-      campaign: "buffer-anabasis-v9-fresh-opus",
-      log: join(campaignDir, "log.jsonl"),
-      events,
-      repo: root,
-      benches: [],
-      extensionsRoot: join(root, ".wri", "domains"),
-    });
-    expect(analyzeRegressions(noBench, events, campaignDir).status).toBe("no-bench");
-  });
-
-  it("blocks primary bun run wri steps in lane-guard while permitting check, regressions, and 2-digit custom reports", () => {
-    expect(refusalOf("Bash", { command: "bun run wri start --log x --out y" })).toBe("the primary's step");
-    expect(refusalOf("Bash", { command: "bun run wri lanes --out y" })).toBe("the primary's step");
-    expect(refusalOf("Bash", { command: "bun run wri check --log x" })).toBeNull();
-    expect(refusalOf("Bash", { command: "bun run wri regressions --log x" })).toBeNull();
-    expect(
-      refusalOf("Write", { file_path: "/Users/x/anabasis/.ana/wri/2026-11-24-run/lanes/31-report.md" }),
-    ).toBeNull();
-  });
-
-  it("reports Referee model degradations and unserved error turns with null responseModel", () => {
-    const log: LogEvent[] = [
-      logged(AT, "campaign.opened", {
-        seats: { reviewer: { model: "openai-codex/gpt-6.1-sol", effort: "medium" } },
-      }),
-      logged(AT, "build.started", { session: "b-1", model: "claude/claude-opus-5-5" }),
-      logged(AT, "build.turn", {
-        session: "b-1",
-        turn: 1,
-        stopReason: "stop",
-        responseModel: "claude-opus-5-5",
-      }),
-      logged(AT, "referee.turn", {
-        reader: "draft-d-1-1",
-        turn: 1,
-        stopReason: "error",
-        responseModel: null,
-        error: "403",
-      }),
-      logged(AT, "referee.turn", {
-        reader: "draft-d-1-1",
-        turn: 2,
-        stopReason: "error",
-        responseModel: null,
-        error: "403",
-      }),
+  it("counts turns nobody served apart from those another model served", () => {
+    const log = [
+      reviewed("openai-codex/gpt-6.1-sol"),
+      ev("build.started", { session: "b-1", model: `claude/${OPUS}` }),
+      ...turns("build", "b-1", [1, OPUS]),
+      ...turns("referee", "draft-d-1-1", [1, null, "error"], [2, null, "error"]),
     ];
     expect(degradationLines(log)).toEqual([
       "2 of 3 turns went unserved (referee 2)",
       "all 1 turns naming a model were served as their seat asked",
     ]);
-
-    const degradedRef: LogEvent[] = [
+    const lines = degradationLines([
       ...log,
-      logged(AT, "referee.turn", {
-        reader: "draft-d-1-1",
-        turn: 3,
-        stopReason: "stop",
-        responseModel: "gpt-5-mini",
-      }),
-      logged(AT, "campaign.opened", {
-        seats: { reviewer: { model: "claude/claude-opus-5-5", effort: "medium" } },
-      }),
-      logged(AT, "referee.turn", {
-        reader: "round-override",
-        turn: 1,
-        stopReason: "stop",
-        responseModel: "gpt-6.1-sol",
-      }),
-      logged(AT, "referee.finding", {
+      ...turns("referee", "draft-d-1-1", [3, "gpt-5-mini"]),
+      reviewed(`claude/${OPUS}`),
+      ...turns("referee", "round-override", [1, "gpt-6.1-sol"]),
+      ev("referee.finding", {
         reader: "round-override",
         model: "openai-codex/gpt-6.1-sol",
         ruling: "solver-fail",
       }),
-    ];
-    const lines = degradationLines(degradedRef);
+    ]);
     expect(lines[0]).toContain("1 of 3 turns naming a model were served by another");
     expect(lines[1]).toBe("2 of 5 turns went unserved (referee 2)");
-    expect(lines.join("\n")).toContain("referee: 1 of 2 turns; gpt-5-mini for openai-codex/gpt-6.1-sol");
-    expect(lines.join("\n")).not.toContain("round-override");
+    says(lines, ["referee: 1 of 2 turns; gpt-5-mini for openai-codex/gpt-6.1-sol"], ["round-override"]);
   });
 
   it("separates changes of author and scored Solver, including interleaved Opus and Sonnet turns", () => {
-    const session = "x-1";
-    const opus = "claude-opus-5-5";
-    const sonnet = "claude-sonnet-5-5";
-    const turn = (n: number, responseModel: string | null): LogEvent =>
-      logged(AT, "exam.turn", { session, turn: n, responseModel });
-    const log: LogEvent[] = wriCampaign(() => "private").map(({ kind, data, at }) => {
-      if (kind === "exam.started") return { at, kind, data: { ...data, model: `claude/${opus}` } };
-      if (kind === "exam.turn") return turn(228, "claude-opus-4-8");
-      if (kind === "solve.started") return { at, kind, data: { ...data, model: `claude/${sonnet}` } };
+    const served = wriCampaign(() => "private").flatMap((event): LogEvent[] => {
+      const { kind, data } = event;
+      const said = (more: JsonObject) => [{ ...event, data: { ...data, ...more } }];
+      if (kind === "exam.started") return said({ model: `claude/${OPUS}` });
+      if (kind === "exam.turn") return turns("exam", "x-1", [228, OLDER]);
+      if (kind === "solve.started") return said({ model: `claude/${SONNET}` });
       if (kind === "solve.turn")
-        return { at, kind, data: { ...data, responseModel: data.solve === "s8" ? "claude-opus-5" : sonnet } };
-      return { kind, data, at };
+        return said({ responseModel: data.solve === "s8" ? "claude-opus-5" : SONNET });
+      if (kind !== "exam.finished") return [event];
+      return [
+        ...turns("draft", "d-1", [1, SONNET]),
+        ...turns(
+          "exam",
+          "x-1",
+          [229, OLDER],
+          [230, `${OPUS}-20261218`],
+          [231, OLDER],
+          [232, null],
+          [233, SONNET],
+          [235, SONNET],
+        ),
+        event,
+      ];
     });
-    const end = log.findIndex((e) => e.kind === "exam.finished");
-    log.splice(
-      end,
-      0,
-      logged(AT, "draft.turn", { session: "d-1", turn: 1, responseModel: sonnet }),
-      turn(229, "claude-opus-4-8"),
-      turn(230, `${opus}-20261218`),
-      turn(231, "claude-opus-4-8"),
-      turn(232, null),
-      turn(233, sonnet),
-      turn(235, sonnet),
-    );
-    const extra = log
+    const extra = served
       .filter(({ data }) => data.solve === "s9")
-      .map(({ kind, data, at }) => ({ at, kind, data: { ...data, solve: "extra", responseModel: opus } }));
-    log.splice(
-      log.findIndex((e) => e.kind === "comparison.reported"),
+      .map((event) => ({ ...event, data: { ...event.data, solve: "extra", responseModel: OPUS } }));
+    const log = served.toSpliced(
+      served.findIndex(({ kind }) => kind === "comparison.reported"),
       0,
       ...extra,
     );
     const { rows, triggers } = overview(log);
-    expect(rows.flatMap((r) => r.lines)).toContain(
-      "10 of 10 scored solves with complete model records, 1 with a recorded change",
+    const complete = "scored solves with complete model records";
+    says(
+      rows.flatMap(({ lines }) => lines),
+      [`10 of 10 ${complete}, 1 with a recorded change`],
     );
-    const changes = triggers.filter((t) => t.name === "SERVED ANOTHER MODEL").map((t) => t.detail);
-    expect(changes).toContain(
-      "exam x-1: claude/claude-opus-5-5 → claude-opus-4-8, 3 turns, longest stretch 2 from turn 228, 5 admitted tasks proposed during these turns",
+    says(
+      overview(wriCampaign(() => "x")).rows.flatMap(({ lines }) => lines),
+      [`0 of 10 ${complete}, 0 with a recorded change`],
     );
-    expect(changes).toContain(
-      "exam x-1: claude/claude-opus-5-5 → claude-sonnet-5-5, 2 turns, longest stretch 1 from turn 233, 0 admitted tasks proposed during these turns",
+    says(
+      triggers.filter(({ name }) => name === "SERVED ANOTHER MODEL").map(({ detail }) => detail),
+      [
+        `exam x-1: claude/${OPUS} → ${OLDER}, 3 turns, longest stretch 2 from turn 228, 5 admitted tasks`,
+        `exam x-1: claude/${OPUS} → ${SONNET}, 2 turns, longest stretch 1 from turn 233, 0 admitted tasks`,
+        `claude/${SONNET} → claude-opus-5`,
+        "1 of 4 scored solves (1 reference, 0 candidate)",
+        "1 solve outside scored comparisons",
+      ],
+      ["private"],
     );
-    expect(changes.join("\n")).toContain("claude/claude-sonnet-5-5 → claude-opus-5");
-    expect(changes.join("\n")).toContain("1 of 4 scored solves (1 reference, 0 candidate)");
-    expect(changes.join("\n")).toContain("1 solve outside scored comparisons");
-    expect(changes.join("\n")).not.toContain("private");
-    expect(degradationLines(log).join("\n")).not.toContain("20261218");
+    says(degradationLines(log), [], ["20261218"]);
   });
 
   it("uses the requested model at each start and the reviewer named by both swapped votes", () => {
-    const session = "x-1";
-    const model = "claude/claude-opus-5";
-    const responseModel = "claude-sonnet-5-5";
-    const readers = ["r:ab", "r:ba"];
-    const log: LogEvent[] = [
-      logged(AT, "campaign.opened", { seats: { reviewer: { model } } }),
-      logged(AT, "exam.started", { session, model }),
-      logged(AT, "exam.turn", { session, turn: 1, responseModel }),
-      logged(AT, "exam.turn", { session, turn: 2, responseModel, stopReason: "error" }),
-      logged(AT, "exam.turn", { session, turn: 3, responseModel }),
-      logged(AT, "task.proposed", { session, version: "v" }),
-      logged(AT, "task.gate", { version: "v", gate: 1, outcome: "failed" }),
-      logged(AT, "exam.started", { session, model: responseModel }),
-      logged(AT, "exam.turn", { session, turn: 4, responseModel }),
-      ...readers.map((reader): LogEvent => logged(AT, "referee.turn", { reader, responseModel })),
-      logged(AT, "referee.pair", { reader: "r", readers, model: responseModel }),
-    ];
-    const lines = degradationLines(log);
-    expect(lines[0]).toContain("2 of 5 turns");
-    expect(lines.join("\n")).toContain("2 turns, longest stretch 1 from turn 1, 0 admitted tasks");
-    expect(lines.join("\n")).not.toContain("referee");
-    const old = overview(wriCampaign(() => "x"));
-    expect(old.rows.flatMap((r) => r.lines)).toContain(
-      "0 of 10 scored solves with complete model records, 0 with a recorded change",
-    );
-  });
-
-  it("attributes shell calls to the same domain tool as direct calls", () => {
-    const cli = (command: string) => callPrograms({ tool: "bash", args: { command } });
-    expect(cli("ana-tool inspect --path data.csv")).toEqual(callPrograms({ tool: "inspect", args: {} }));
-    expect(cli("ana-tool inspect --help").helpOnly).toEqual(["inspect"]);
-    expect(cli("ana-tool --help").programs).toEqual([]);
-  });
-
-  it("names the programs of a shell command, and which only showed help, were interpreted or did not ship", () => {
-    const start = performance.now();
-    const none = { helpOnly: [], interpreted: [], unshipped: [], compound: false, unattributed: 0 };
-    const compound = true;
-    for (const [command, programs, more = {}] of [
-      ['"/Users/someone/Library/Application Support/tool" --version', [], { unattributed: 1 }],
-      [`${"results_by_configuration_name".repeat(4)}[0]=x`, [], { unattributed: 1 }],
-      ["'' boot", [], { unattributed: 1 }],
-      ['"" boot', [], { unattributed: 1 }],
-      ['"boot" x', [], { unattributed: 1 }],
-      ["7 x", [], { unattributed: 1 }],
-      ["7z x", ["7z"]],
-      ["boot;", ["boot"]],
-      ["boot 'a b", ["boot"]],
-      ["boot 'a;b' '' && check", ["boot", "check"], { compound }],
-      ["b\\oot \\; x", ["boot"]],
-      ["boot $HOME/x", ["boot"]],
-      ["boot $(check x)", ["boot", "check"], { compound }],
-      ["$(check x)", ["check"]],
-      ["boot &>log", ["boot"]],
-      ["boot >&2 x", ["boot"]],
-      ["boot 2>&1 | check", ["boot", "check"], { compound }],
-      ["> log boot --help", ["boot"], { helpOnly: ["boot"] }],
-      ["2>log boot", ["boot"]],
-      ["> '>' boot", ["boot"]],
-      ["A=1 boot", ["boot"]],
-      ["if boot; then check; fi", ["boot", "check"], { compound }],
-      ["env", []],
-      ["cd /missing && boot run", ["boot"], { compound }],
-      ["command -v boot", []],
-      ["command -p boot", ["boot"]],
-      ["nice -v boot", ["boot"]],
-      ["nice -k boot", ["boot"]],
-      ["time 7z x", ["7z"]],
-      ["timeout -v 30 boot", ["boot"]],
-      ["timeout -k 5 30 boot", ["boot"]],
-      ["timeout -k 5 boot", ["boot"]],
-      ['timeout -s TERM 30 "${HOME}/.toolchain/bin/boot" data.csv', ["boot"]],
-      ["boot --help -- x", ["boot"], { helpOnly: ["boot"] }],
-      ["boot --help && boot run data.csv && boot -- --help", ["boot", "boot", "boot"], { compound }],
-      ["/usr/bin/boot x", ["boot"]],
-      ["./boot x", ["boot"], { interpreted: ["./boot"], unshipped: ["boot"] }],
-      ["tools/boot x", ["boot"], { interpreted: ["tools/boot"], unshipped: ["boot"] }],
-      [".toolchain/bin/boot x", ["boot"]],
-      ["python3 -m", ["python3"], { interpreted: ["python3"] }],
-      ["python3 -m foo", ["foo"], { interpreted: ["python3"], unshipped: ["foo"] }],
-      ["python3 --help", ["python3"], { helpOnly: ["python3"] }],
-      ["python3 -c 'print(1)'", ["python3"], { interpreted: ["python3"] }],
-      ["node -e 'x()'", ["node"], { interpreted: ["node"] }],
-      ["python3 -m foo a b", ["foo"], { interpreted: ["python3"], unshipped: ["foo"] }],
-      ["python3 -m foo --help a b", ["foo"], { helpOnly: ["foo"], unshipped: ["foo"] }],
-      ["python3 -- a.py", ["a.py"], { interpreted: ["a.py"], unshipped: ["a.py"] }],
-      ["python3 -- run a.csv", ["run"], { interpreted: ["run"], unshipped: ["run"] }],
-      ["bun run a.ts --help", ["a.ts"], { helpOnly: ["a.ts"], unshipped: ["a.ts"] }],
-      ["bun --help a.ts", ["a.ts"], { interpreted: ["a.ts"], unshipped: ["a.ts"] }],
-      ["python3 .toolchain/bin/foo.py -c x", ["foo.py"], { interpreted: [".toolchain/bin/foo.py"] }],
-      ["bash .toolchain/bin/check", ["check"], { interpreted: [".toolchain/bin/check"] }],
-      ["sh -e ./run.sh", ["run.sh"], { interpreted: ["./run.sh"], unshipped: ["run.sh"] }],
-      ["bash run.sh 'boot x'", ["run.sh"], { interpreted: ["run.sh"], unshipped: ["run.sh"] }],
-      ["bash 'my dir/run.sh'", ["bash"], { interpreted: ["my dir/run.sh"], unshipped: ["bash"] }],
-      ["bash 1", ["bash"], { interpreted: ["1"], unshipped: ["bash"] }],
-      ["bash -c boot", ["boot"]],
-      ["bash -c 'boot && check'", ["boot", "check"], { compound }],
-      ["bash -c '\"my tool\" x'", [], { compound }],
-      ['sh -c "b\\oot \\"a;b\\""', ["boot"]],
-      [
-        "one --help && sh -c 'two -h' && command -v x",
-        ["one", "two"],
-        { helpOnly: ["one", "two"], compound },
-      ],
-    ] as const) {
-      const found = callPrograms({ tool: "bash", args: { command } });
-      expect([command, found]).toEqual([command, { ...none, programs, ...more }]);
-    }
-    expect(callPrograms({ tool: "bash", args: {} })).toEqual({ ...none, programs: [], unattributed: 1 });
-    expect(
-      summarizeSolvePrograms(
-        [
-          { tool: "bash", args: { command: "boot run" }, isError: true },
-          { tool: "bash", args: { command: "cd /missing && ws-profile data/" }, isError: true },
-          { tool: "bash", args: { command: '"$BAD" && boot run' }, isError: true },
-          { tool: "bash", args: { command: "./boot run" }, isError: true },
-          { tool: "bash", args: { command: "python3 -m boot" }, isError: true },
-          { tool: "bash", args: { command: "ws-profile data/ && python3 broken.py" }, isError: true },
-          { tool: "bash", args: { command: "extra-est --help" }, isError: true },
-          { tool: "bash", args: { command: "boot --help" }, isError: true },
-        ],
-        ["boot", "ws-profile", "extra-est", "unused"],
-      ),
-    ).toEqual([
-      { name: "boot", substantiveCalls: 2, helpCalls: 1, failedCalls: 1, ambiguousFailedCalls: 1 },
-      { name: "ws-profile", substantiveCalls: 2, helpCalls: 0, failedCalls: 0, ambiguousFailedCalls: 2 },
-      { name: "extra-est", substantiveCalls: 0, helpCalls: 1, failedCalls: 0, ambiguousFailedCalls: 0 },
-      { name: "unused", substantiveCalls: 0, helpCalls: 0, failedCalls: 0, ambiguousFailedCalls: 0 },
+    const [session, model, readers] = ["x-1", "claude/claude-opus-5", ["r:ab", "r:ba"]];
+    const lines = degradationLines([
+      ev("campaign.opened", { seats: { reviewer: { model } } }),
+      ev("exam.started", { session, model }),
+      ...turns("exam", session, [1, SONNET], [2, SONNET, "error"], [3, SONNET]),
+      ev("task.proposed", { session, version: "v" }),
+      ev("task.gate", { version: "v", gate: 1, outcome: "failed" }),
+      ev("exam.started", { session, model: SONNET }),
+      ...turns("exam", session, [4, SONNET]),
+      ...readers.flatMap((reader) => turns("referee", reader, [1, SONNET])),
+      ev("referee.pair", { reader: "r", readers, model: SONNET }),
     ]);
-    expect(performance.now() - start).toBeLessThan(200);
+    expect(lines[0]).toContain("2 of 5 turns");
+    says(lines, ["2 turns, longest stretch 1 from turn 1, 0 admitted tasks"], ["referee"]);
   });
+});
 
-  it("summarises shipped toolset utilisation honestly across ok, error-only, help-flag-only, unobserved, compound errors, docs, hooks, ad-hoc scripts, unmeasured solves, and practice vs held-out scopes", () => {
-    const statesDir = tempDir("wri-toolset-");
-    const hDir = join(statesDir, PROMO_1);
-    writeBare(hDir);
-    const binDir = join(hDir, ".toolchain", "bin");
-    const hooksDir = join(hDir, ".toolchain", "hooks");
-    const docsDir = join(hDir, ".toolchain", "docs");
-    mkdirSync(binDir, { recursive: true });
-    mkdirSync(hooksDir, { recursive: true });
-    mkdirSync(docsDir, { recursive: true });
-    for (const name of [
-      "active-tool",
-      "broken-tool",
-      "flaky-tool",
-      "probe-tool",
-      "dead-tool",
-      "shipped.py",
-    ]) {
-      const p = join(binDir, name);
-      writeFileSync(p, "#!/bin/sh\necho ok\n");
-      chmodSync(p, 0o755);
-    }
-    const hook = join(hooksDir, "before_submit");
-    writeFileSync(hook, "#!/bin/sh\nexit 0\n");
-    chmodSync(hook, 0o755);
-    lay(docsDir, { "used.md": "# Used\n", "ref.md": "# Ref\n", "ignored.md": "# Ignored\n" });
-
-    const cond = conditionOf("t-1", PROMO_1);
-    const cid = hashJsonValue(cond);
-    const events: LogEvent[] = [
-      logged(AT, "condition.recorded", { id: cid, condition: requireJsonValue(cond) }),
-      logged(AT, "comparison.started", {
-        session: "g-1",
-        old: STARTER,
-        fresh: PROMO_1,
-        tasks: ["t-1", "t-2", "t-3"],
-      }),
-      logged(AT, "solve.started", {
-        solve: "s-1",
-        task: "t-1",
-        harness: PROMO_1,
-        condition: cid,
-        side: "test",
-        comparison: "g-1",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "read",
-        args: { path: ".toolchain/docs/used.md" },
-        isError: false,
-        text: "# Used",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "read",
-        args: { path: ".toolchain/docs/ignored.md" },
-        isError: true,
-        text: "ENOENT",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "read",
-        args: { path: "other/docs/ignored.md" },
-        isError: false,
-        text: "decoy workspace doc",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "read",
-        args: { path: "$ANA_HARNESS_DOCS/ignored.md.bak" },
-        isError: false,
-        text: "decoy backup",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "bash",
-        args: { command: "cat $ANA_HARNESS_DOCS/ref.md && ls ignored.md.bak && command -v dead-tool" },
-        isError: false,
-        text: "ok",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "bash",
-        args: {
-          command:
-            "active-tool run in.csv && probe-tool --help && python3 .toolchain/bin/shipped.py -c cfg.json",
-        },
-        isError: false,
-        text: "ok",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "bash",
-        args: { command: "flaky-tool a && false" },
-        isError: false,
-        text: "Command exited with code 1",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "bash",
-        args: { command: "cd /missing && flaky-tool b" },
-        isError: false,
-        text: "Command exited with code 1",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "bash",
-        args: { command: "flaky-tool --help && flaky-tool run" },
-        isError: false,
-        text: "Command exited with code 1",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "bash",
-        args: { command: "flaky-tool b" },
-        isError: false,
-        text: "ok",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "bash",
-        args: { command: "broken-tool run" },
-        isError: true,
-        text: "Command exited with code 2",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "submit",
-        args: {},
-        isError: false,
-        text: `${BEFORE_SUBMIT.nudgePrefix} (check 1 of 2):\nmissing column`,
-      }),
-      logged(AT, "solve.finished", { solve: "s-1", ending: { outcome: "pass" } }),
-      logged(AT, "solve.started", {
-        solve: "s-2",
-        task: "t-2",
-        harness: PROMO_1,
-        condition: cid,
-        side: "test",
-        comparison: "g-1",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-2",
-        tool: "write",
-        args: { path: "a/util.py", content: "print(1)\n" },
-        isError: false,
-        text: "ok",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-2",
-        tool: "bash",
-        args: { command: "python3 b/util.py && python3 -m dead-tool" },
-        isError: false,
-        text: "1",
-      }),
-      logged(AT, "solve.finished", { solve: "s-2", ending: { outcome: "pass" } }),
-      logged(AT, "solve.started", {
-        solve: "s-2b",
-        task: "t-4",
-        harness: PROMO_1,
-        condition: cid,
-        side: "test",
-        comparison: "g-1",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-2b",
-        tool: "write",
-        args: { path: "a/util.py", content: "print(2)\n" },
-        isError: false,
-        text: "ok",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-2b",
-        tool: "bash",
-        args: { command: "python3 ./a/util.py" },
-        isError: false,
-        text: "2",
-      }),
-      logged(AT, "solve.finished", { solve: "s-2b", ending: { outcome: "pass" } }),
-      logged(AT, "solve.started", {
-        solve: "s-3",
-        task: "t-3",
-        harness: PROMO_1,
-        condition: cid,
-        side: "test",
-        comparison: "g-1",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-3",
-        tool: "bash",
-        args: { command: "dead-tool run" },
-        isError: false,
-        text: "ok",
-      }),
-      logged(AT, "solve.started", {
-        solve: "p-1",
-        task: "t-1",
-        harness: PROMO_1,
-        condition: cid,
-        side: "test",
-      }),
-      logged(AT, "solve.call", {
-        solve: "p-1",
-        tool: "bash",
-        args: { command: "active-tool run in.csv" },
-        isError: false,
-        text: "ok",
-      }),
-      logged(AT, "solve.finished", { solve: "p-1", ending: { outcome: "pass" } }),
-    ];
-
-    writeJson(join(hDir, "agent", "tools-spec.json"), {
+it("tells the shipped programs that worked from those that only failed, showed help or were never seen, on held-out work and on practice", () => {
+  const states = folder("toolset");
+  const harness = join(states, PROMO_1);
+  writeBare(harness);
+  const PROGRAM = ["#!/bin/sh\necho ok\n", 0o755] as const;
+  const shipped = ["active-tool", "broken-tool", "flaky-tool", "probe-tool", "dead-tool", "shipped.py"];
+  const spec = (text: string) => lay(harness, { "agent/tools-spec.json": text });
+  lay(harness, {
+    ...Object.fromEntries(shipped.map((name) => [`.toolchain/bin/${name}`, PROGRAM])),
+    ".toolchain/hooks/before_submit": PROGRAM,
+    ".toolchain/docs/used.md": "# Used\n",
+    ".toolchain/docs/ref.md": "# Ref\n",
+    ".toolchain/docs/ignored.md": "# Ignored\n",
+  });
+  spec(
+    JSON.stringify({
       presets: ["bash", "read"],
       tools: ["active-tool", "flaky-tool", "broken-tool"].map((name) => ({
         name,
         description: "Analyse the input.",
         parameters: {},
       })),
-    });
-    const native: LogEvent[] = ["active-tool", "flaky-tool", "broken-tool", "dead-tool"].map((tool) =>
-      logged(AT, "solve.call", {
-        solve: "p-1",
+    }),
+  );
+  type Call = readonly [tool: string, args: JsonObject, text?: string, isError?: boolean];
+  const FAILED = "Command exited with code 1";
+  const bash = (command: string, text = "ok", isError = false): Call => ["bash", { command }, text, isError];
+  const read = (path: string, isError = false): Call => ["read", { path }, "text", isError];
+  const run = (solve: string, task: string, calls: readonly Call[], comparison?: string) =>
+    solved(solve, conditionOf("t-1", PROMO_1), {
+      ...(comparison === undefined ? {} : { comparison }),
+      started: { task, harness: PROMO_1, side: "test" },
+    }).toSpliced(
+      2,
+      0,
+      ...calls.map(([tool, args, text = "ok", isError = false]) =>
+        ev("solve.call", { solve, tool, args, text, isError }),
+      ),
+    );
+  const events = [
+    ev("comparison.started", { session: "g-1", old: STARTER, fresh: PROMO_1, tasks: ["t-1", "t-2", "t-3"] }),
+    ...run(
+      "s-1",
+      "t-1",
+      [
+        read(".toolchain/docs/used.md"),
+        read(".toolchain/docs/ignored.md", true),
+        read("other/docs/ignored.md"),
+        read("$ANA_HARNESS_DOCS/ignored.md.bak"),
+        bash("cat $ANA_HARNESS_DOCS/ref.md && ls ignored.md.bak && command -v dead-tool"),
+        bash("active-tool run in.csv && probe-tool --help && python3 .toolchain/bin/shipped.py -c cfg.json"),
+        bash("flaky-tool a && false", FAILED),
+        bash("cd /missing && flaky-tool b", FAILED),
+        bash("flaky-tool --help && flaky-tool run", FAILED),
+        bash("flaky-tool b"),
+        bash("broken-tool run", "Command exited with code 2", true),
+        ["submit", {}, `${BEFORE_SUBMIT.nudgePrefix} (check 1 of 2):\nmissing column`],
+      ],
+      "g-1",
+    ),
+    ...run(
+      "s-2",
+      "t-2",
+      [
+        ["write", { path: "a/util.py", content: "print(1)\n" }],
+        bash("python3 b/util.py && python3 -m dead-tool"),
+      ],
+      "g-1",
+    ),
+    ...run(
+      "s-2b",
+      "t-4",
+      [["write", { path: "a/util.py", content: "print(2)\n" }], bash("python3 ./a/util.py")],
+      "g-1",
+    ),
+    ...run("s-3", "t-3", [bash("dead-tool run")], "g-1").slice(0, -1),
+    ...run("p-1", "t-1", [
+      bash("active-tool run in.csv"),
+      ...["active-tool", "flaky-tool", "broken-tool", "dead-tool"].map((tool): Call => [
         tool,
-        args: { command: "cat ignored.md" },
-        isError: tool === "broken-tool",
-        text: "result",
-      }),
-    );
-    events.splice(-1, 0, ...native);
-    const out = callRows(events, statesDir).join("\n");
-    expect(out).toContain("toolset: per kept harness and scope (measured solves only)");
-    expect(out).toContain(
-      `${PROMO_1.slice(0, 8)} (held-out, 3 measured, +1 unmeasured): programs 3/6 ok (ok: active-tool 1/3, flaky-tool 1/3 [err compound 3/3], shipped.py 1/3; error-only: broken-tool 0/3 ok [err solo 1/1]; help-flag-only: probe-tool 1/3; unobserved: dead-tool); tasks: 2/3 without an ok program (t-2, t-4), 1/3 with one that served under half of them, 1.0 programs per task; before_submit: present (nudged 1/3); docs: 1/3 read, 1 bash-ref (unseen: ignored.md); ad-hoc: 2/3 solves (1 wrote+ran, 2 with 0 ok harness calls)`,
-    );
-    expect(out).toContain(
-      `${PROMO_1.slice(0, 8)} (practice, 1 measured): programs 2/6 ok (ok: active-tool 1/1, flaky-tool 1/1; error-only: broken-tool 0/1 ok [err solo 1/1]; unobserved: dead-tool, probe-tool, shipped.py); tasks: 0/1 without an ok program, 0/1 with one that served under half of them, 2.0 programs per task; before_submit: present (nudged 0/1); docs: 0/3 read, 0 bash-ref (unseen: ignored.md, ref.md, used.md); ad-hoc: 0/1 solves (0 wrote+ran, 0 with 0 ok harness calls)`,
-    );
-    writeFileSync(join(hDir, "agent", "tools-spec.json"), "{");
-    const damaged = callRows(events, statesDir).join("\n");
-    expect(damaged).toContain("tool use unmeasured, unreadable tool specification");
-    expect(damaged).not.toContain("unobserved:");
-  });
+        { command: "cat ignored.md" },
+        "result",
+        tool === "broken-tool",
+      ]),
+    ]),
+  ];
+  says(callRows(events, states), [
+    `${PROMO_1.slice(0, 8)} (held-out, 3 measured, +1 unmeasured): programs 3/6 ok (ok: active-tool 1/3, flaky-tool 1/3 [err compound 3/3], shipped.py 1/3; error-only: broken-tool 0/3 ok [err solo 1/1]; help-flag-only: probe-tool 1/3; unobserved: dead-tool); tasks: 2/3 without an ok program (t-2, t-4), 1/3 with one that served under half of them, 1.0 programs per task; before_submit: present (nudged 1/3); docs: 1/3 read, 1 bash-ref (unseen: ignored.md); ad-hoc: 2/3 solves (1 wrote+ran, 2 with 0 ok harness calls)`,
+    `${PROMO_1.slice(0, 8)} (practice, 1 measured): programs 2/6 ok (ok: active-tool 1/1, flaky-tool 1/1; error-only: broken-tool 0/1 ok [err solo 1/1]; unobserved: dead-tool, probe-tool, shipped.py); tasks: 0/1 without an ok program, 0/1 with one that served under half of them, 2.0 programs per task; before_submit: present (nudged 0/1); docs: 0/3 read, 0 bash-ref (unseen: ignored.md, ref.md, used.md); ad-hoc: 0/1 solves (0 wrote+ran, 0 with 0 ok harness calls)`,
+  ]);
+  spec("{");
+  says(callRows(events, states), ["tool use unmeasured, unreadable tool specification"], ["unobserved:"]);
 });

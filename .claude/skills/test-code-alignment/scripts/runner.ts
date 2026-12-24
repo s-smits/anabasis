@@ -111,7 +111,7 @@ export function cleanCopy(tree: string, commit: string, copy: string): void {
   }
 }
 
-export function verdictOf(exitCode: number | null, stderr: string, files = 1): boolean | null {
+export function verdictOf(exitCode: number | null, stderr: string, files = 1, named = 0): boolean | null {
   if (exitCode === null) return null;
   const tail = stderr.replaceAll("\r\n", "\n").trimEnd();
   const counts = BUN_TAIL_COUNTS.exec(tail);
@@ -123,8 +123,9 @@ export function verdictOf(exitCode: number | null, stderr: string, files = 1): b
   if (pass === undefined || fail === undefined || ran === undefined || seen === undefined) return null;
   if (ran === 0 || seen === 0 || errors !== 0) return null;
   if (exitCode !== 0) return fail > 0 && pass + skipped + fail <= ran ? true : null;
-  if (files > 1 && (skipped > 0 || pass < files)) return null;
-  return pass > 0 && fail === 0 && pass + skipped === ran && seen >= files ? false : null;
+  // SAFETY: a name that changes from run to run finds no test, and a test that did not run passed nothing.
+  if (ran < named || (files > 1 && (skipped > 0 || pass < files))) return null;
+  return fail === 0 && pass + skipped === ran && seen >= files ? false : null;
 }
 
 // SAFETY: only an orphan that names this disposable copy or its scratch is ended, so nothing of the operator's.
@@ -147,6 +148,7 @@ export async function runTests(
     readonly ms: number;
     readonly spareMs: number;
     readonly only?: string | undefined;
+    readonly named?: number | undefined;
     readonly signal?: AbortSignal | undefined;
   },
 ) {
@@ -172,7 +174,8 @@ export async function runTests(
     });
     const ended = boxed ? boxVerdict(ran.exitCode, kills, memoryKills()) : undefined;
     const cut = ended === undefined && ran.exitCode === null && performance.now() - began >= timeout;
-    const said = ended === undefined ? verdictOf(ran.exitCode, ran.stderr, tests.length) : ended;
+    const said =
+      ended === undefined ? verdictOf(ran.exitCode, ran.stderr, tests.length, limits.named) : ended;
     return { said, cut, stderr: ran.stderr };
   } finally {
     endOrphansOf(folders);

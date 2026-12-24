@@ -18,6 +18,8 @@ bun $S/reach.ts <tree> [path]... [--diff <base>]
 
 ## The loop
 
+Run `reach.ts` first. A function it calls `open` is entered by no test, so no fault in it can be noticed ([references/reach.md](references/reach.md)).
+
 1. **Sweep** the changed lines (`--diff <base>`) or whole files, in the background. Edit freely meanwhile: a sweep works on the code as it stood when it began.
 2. **Read** `status`. It groups what is open by function and says where to simplify first.
 3. **Doubt the miss** before you act on it. Say why no test can see this fault. Then try the ways out in this order.
@@ -59,7 +61,7 @@ An answer in the ledger is the exception. It is for one fault that is proved to 
 
 ## Replacing tests
 
-Sweep the owner before you touch its tests, replace them, and sweep again. `lost` then lists what only the old tests noticed. Each needs a check in the new test or a reason why it does not matter ([commit-r](../commit-r/SKILL.md), Suite Consolidation).
+Run `reach.ts --json` and sweep the owner before you touch its tests, replace them, and do both again. A function that is no longer `entered` lost its last test. `lost` then lists what only the old tests noticed. Each needs a check in the new test or a reason why it does not matter ([commit-r](../commit-r/SKILL.md), Suite Consolidation).
 
 ## Before a release
 

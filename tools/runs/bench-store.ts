@@ -545,10 +545,7 @@ export function armFaults(
   return faults;
 }
 
-export function pairInstrumentFaults(
-  built: readonly BenchRecord[],
-  baseline: readonly BenchRecord[],
-): string[] {
+function pairInstrumentFaults(built: readonly BenchRecord[], baseline: readonly BenchRecord[]): string[] {
   const baseByTask = new Map(baseline.map((r) => [r.task, r]));
   return built.flatMap((b) => {
     const a = baseByTask.get(b.task);

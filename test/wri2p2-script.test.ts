@@ -5,11 +5,13 @@ import { promptOpeningOf, type Run } from "#tools/runs/registry.ts";
 import { progressOf as rowOf, triggerOf } from "#tools/runs/summary.ts";
 import { idsOf, openForecasts, outcomesOf } from "#tools/wri/findings.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { capturedExecPath, capturedSpawn } from "../src/meta/process.ts";
+import { capturedExecPath } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
+import { runCaptured } from "../src/meta/subprocess.ts";
+import { lay } from "./helpers/lay.ts";
 
 const folders: string[] = [];
 const live = { name: "r", host: "here", live: true };
@@ -39,6 +41,12 @@ const reported = (hours: number, wins: number, losses: number, ties: number, rea
     reading,
     scored: { wins, losses, ties },
   });
+const PAUSED = event(2, "campaign.word", {
+  word: "pause",
+  why: "--ablation (4 comparisons, 0 promotions)",
+  after: "ablation",
+});
+const ENDED = event(4, "campaign.ended", { ending: "stop" });
 const promotedEvents = (count: number) => [
   opening(),
   ...Array.from({ length: count }, (_, idx) =>
@@ -71,16 +79,8 @@ describe("the trigger across promotions 0..5 and non-promotion bounds", () => {
     expect(triggerOf(rowOf(live, twoNoStep, now))).toBe("2 comparisons with 0 promotions");
     const settledAndReverted = [
       opening(),
-      event(1, "comparison.reported", {
-        session: "g-1",
-        reading: "no-step",
-        scored: { wins: 2, losses: 1, ties: 5 },
-      }),
-      event(2, "comparison.reported", {
-        session: "g-1",
-        reading: "no-step",
-        scored: { wins: 2, losses: 1, ties: 5 },
-      }),
+      reported(1, 2, 1, 5),
+      { ...reported(1, 2, 1, 5), at: at(2) },
       event(2, "harness.promoted", { harness: "1".repeat(8) }),
       event(3, "harness.reverted", { harness: "0".repeat(8), from: "1".repeat(8) }),
     ];
@@ -89,18 +89,14 @@ describe("the trigger across promotions 0..5 and non-promotion bounds", () => {
     const pausedLog = [
       opening(),
       event(1, "build.started", { session: "b-1" }),
-      event(2, "campaign.word", {
-        word: "pause",
-        why: "--ablation (4 comparisons, 0 promotions)",
-        after: "ablation",
-      }),
+      PAUSED,
       event(3, "build.finished", { session: "b-1", ended: "stopped" }),
     ];
     const pausedRow = rowOf(live, pausedLog, now);
     expect(pausedRow.ablationPaused).toBe(true);
     expect(triggerOf(pausedRow)).toBe("ablation pause");
 
-    const endedAfterPause = [...pausedLog, event(4, "campaign.ended", { ending: "stop" })];
+    const endedAfterPause = [...pausedLog, ENDED];
     expect(rowOf({ ...live, live: false }, endedAfterPause, now).ablationPaused).toBe(false);
     expect(triggerOf(rowOf({ ...live, live: false }, endedAfterPause, now))).toBeNull();
     const draftedAfterPause = [...pausedLog, event(4, "draft.started", { session: "d-2" })];
@@ -310,206 +306,169 @@ describe("prediction forms", () => {
   });
 });
 
-const UNTIL = join(import.meta.dir, "../.claude/skills/run-improvement-campaign/scripts/until.ts");
-
-describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
-  it("surfaces every promotion 1..4 as a decision point and 5 as investigation due without re-firing", () => {
+describe("a run's pulse", () => {
+  const looking = (name: string) => {
     const root = scratch();
-    const log = join(root, "camp", "log.jsonl");
-    const run: Run = { name: "camp", path: log, tree: root, end: "comparison.reported" };
-    const life = { writing: true, kept: false };
+    const run: Run = { name, path: join(root, name, "log.jsonl"), tree: root, end: "comparison.reported" };
+    return {
+      states: join(root, name, "states"),
+      look: (events: readonly LogEvent[], hours: number, seen?: Parameters<typeof pulse>[3]) =>
+        pulse(run, events, { writing: true, kept: false }, seen, { now: OPENED + hours * HOUR }),
+    };
+  };
 
-    const e0 = [opening()];
-    const l0 = pulse(run, e0, life, undefined, { now: OPENED + HOUR });
-    expect(l0.seen.due).toBe(false);
-
-    const e1 = promotedEvents(1);
-    const l1 = pulse(run, e1, life, l0.seen, { now: OPENED + 2 * HOUR });
-    expect(l1.said.join("\n")).toContain("⚠ decision point, 1 promotion:");
-    expect(l1.seen.due).toBe("1 promotion");
-
-    const l1Repeat = pulse(run, e1, life, l1.seen, { now: OPENED + 3 * HOUR });
-    expect(l1Repeat.said.join("\n")).not.toContain("decision point");
-
-    const e4 = promotedEvents(4);
-    const l4 = pulse(run, e4, life, l1Repeat.seen, { now: OPENED + 4 * HOUR });
-    expect(l4.said.join("\n")).toContain("⚠ decision point, 4 promotions:");
-
-    const e5 = promotedEvents(5);
-    const l5 = pulse(run, e5, life, l4.seen, { now: OPENED + 5 * HOUR });
-    expect(l5.said.join("\n")).toContain("⚠ investigation due, 5 promotions:");
-
-    const eReverted = [...e1, event(2, "harness.reverted", { harness: "0".repeat(8), from: "1".repeat(8) })];
-    expect(pulse(run, eReverted, life, undefined, { now: OPENED + 6 * HOUR }).status).not.toContain(
-      "1 promoted",
-    );
+  it("says each promotion once, the first four as a decision point and the fifth as an investigation due", () => {
+    const { look } = looking("camp");
+    let { seen } = look([opening()], 1);
+    expect(seen.due).toBe(false);
+    for (const [count, due, said] of [
+      [1, "1 promotion", "⚠ decision point, 1 promotion:"],
+      [1, "1 promotion", null],
+      [4, "4 promotions", "⚠ decision point, 4 promotions:"],
+      [5, "5 promotions", "⚠ investigation due, 5 promotions:"],
+    ] as const) {
+      const now = look(promotedEvents(count), 2, seen);
+      const lines = now.said.join("\n");
+      if (said === null) expect(lines).not.toContain("decision point");
+      else expect(lines).toContain(said);
+      expect(now.seen.due).toBe(due);
+      ({ seen } = now);
+    }
+    const taken = event(2, "harness.reverted", { harness: "0".repeat(8), from: "1".repeat(8) });
+    expect(look([...promotedEvents(1), taken], 6).status).not.toContain("1 promoted");
   });
 
-  it("reports exact stage, concurrent sessions, comparison progress, armed pauses, troubles, and harness footprint", () => {
-    const root = scratch();
-    const runDir = join(root, "camp-stage");
-    const log = join(runDir, "log.jsonl");
-    const digest = "abcdef0123456789";
-    mkdirSync(join(runDir, "states", digest, ".toolchain", "bin"), { recursive: true });
-    mkdirSync(join(runDir, "states", digest, ".toolchain", "hooks"), { recursive: true });
-    mkdirSync(join(runDir, "states", digest, ".toolchain", "docs"), { recursive: true });
-    writeFileSync(join(runDir, "states", digest, ".toolchain", "bin", "calc"), "#!/bin/sh\necho ok\n", {
-      mode: 0o755,
+  const digest = "abcdef0123456789";
+  const drafting = [
+    opening(),
+    event(0.1, "draft.started", { session: "d-1", model: "claude/opus" }),
+    event(0.2, "draft.turn", { session: "d-1" }),
+    event(0.3, "draft.turn", { session: "d-1" }),
+  ];
+  const solveOf = (hours: number, solve: string, comparison: string, ending?: JsonObject) => [
+    event(hours, "solve.started", { solve, comparison, task: `t-${solve}`, condition: "c0" }),
+    ...(ending === undefined ? [] : [event(hours + 0.01, "solve.finished", { solve, ending })]),
+  ];
+  const building = [
+    ...drafting,
+    event(0.4, "draft.finished", { session: "d-1", ended: "stands", seconds: 60, billed: 0.5 }),
+    event(0.5, "build.started", { session: "b-1", model: "claude/opus" }),
+    event(0.6, "build.turn", { session: "b-1" }),
+    event(0.7, "exam.started", { session: "x-1", model: "claude/opus" }),
+    event(0.8, "exam.turn", { session: "x-1" }),
+    event(0.9, "build.turn", { session: "b-1" }),
+  ];
+  const comparing = [
+    ...building,
+    event(1, "exam.finished", { session: "x-1", proposed: 2, held: ["t1"], refused: ["t2"] }),
+    event(1.1, "comparison.started", {
+      session: "g-1",
+      old: "starter",
+      fresh: digest,
+      starter: "starter",
+      tasks: ["t1", "t2"],
+      solves: 1,
+      level: 0.02,
+    }),
+    ...solveOf(1.2, "s-1", "g-1", { outcome: "pass", kind: "valid" }),
+    ...solveOf(1.4, "s-2", "g-1", { outcome: "non-result", kind: "provider", reason: "529" }),
+  ];
+  const armed = (hours: number) =>
+    event(hours, "campaign.word", { word: "pause", after: "reported", base: 0 });
+  const report = (hours: number, wins: number, losses: number, ties: number, more: JsonObject = {}) =>
+    event(hours, "comparison.reported", {
+      session: "g-1",
+      reading: "no-step",
+      scored: { wins, losses, ties },
+      ...more,
     });
-    writeFileSync(
-      join(runDir, "states", digest, ".toolchain", "hooks", "before_submit"),
-      "#!/bin/sh\nexit 0\n",
-      { mode: 0o755 },
+  const resumed = [
+    ...comparing,
+    armed(1.6),
+    report(1.8, 1, 0, 1),
+    report(1.85, 1, 0, 1, { settled: { labelled: 1, defects: 0 } }),
+    event(1.9, "build.turn", { session: "b-1" }),
+  ];
+
+  it("names the stage each session is in, and how far its solves are", () => {
+    const { look } = looking("camp-stage");
+    const calibrating = [
+      ...drafting,
+      ...solveOf(0.32, "cal-1", "d-1", { outcome: "pass" }),
+      ...solveOf(0.34, "cal-2", "d-1"),
+    ];
+    const waited = event(1.7, "campaign.waited", { for: "provider", ms: 3.3 * HOUR, build: "b-1" });
+    for (const [events, status] of [
+      [drafting, "camp-stage  draft d-1 turn 2"],
+      [calibrating, "draft d-1 turn 2 (calibrating 1) · cal 1 pass, 1 running"],
+      [building, "camp-stage  build b-1 turn 2 + exam x-1 turn 1"],
+      [comparing, "camp-stage  compare g-1 1/4"],
+      [[...comparing, armed(1.6), waited], "camp-stage  waiting for provider until 2026-11-04T05:00Z"],
+      [resumed, "camp-stage  build b-1 turn 3"],
+      [resumed, "1 compared"],
+    ] as const)
+      expect(look(events, 2).status).toContain(status);
+    const full =
+      "The draft does not stand. 1 fault:\n- [headroom] Unaided baseStarter already matched or saturated accept controls on 2/3 calibrated draft tasks";
+    const audited = look(
+      [
+        ...calibrating,
+        event(0.35, "solve.finished", { solve: "cal-2", ending: { outcome: "pass" } }),
+        event(0.36, "draft.call", { session: "d-1", tool: "draft_exam", text: full }),
+        event(0.37, "referee.turn", { reader: "draft-d-1-1", turn: 1 }),
+      ],
+      1,
+      look(calibrating, 1).seen,
     );
-    writeFileSync(join(runDir, "states", digest, ".toolchain", "docs", "guide.md"), "# guide\n");
-    const run: Run = { name: "camp-stage", path: log, tree: root, end: "comparison.reported" };
-    const liveLife = { writing: true, kept: false };
+    expect(audited.status).toContain("draft d-1 turn 2 (auditing) · cal 2 pass");
+    expect(audited.said).toContain("⚠ draft d-1 headroom blocked (2/3 saturated)");
+  });
 
-    const draftEvents = [
-      opening(),
-      event(0.1, "draft.started", { session: "d-1", model: "claude/opus" }),
-      event(0.2, "draft.turn", { session: "d-1" }),
-      event(0.3, "draft.turn", { session: "d-1" }),
-    ];
-    expect(pulse(run, draftEvents, liveLife, undefined, { now: OPENED + HOUR }).status).toContain(
-      "camp-stage  draft d-1 turn 2",
-    );
-
-    const calibratingEvents = [
-      ...draftEvents,
-      event(0.32, "solve.started", { solve: "cal-1", comparison: "d-1", task: "ex-1", condition: "c0" }),
-      event(0.33, "solve.finished", { solve: "cal-1", ending: { outcome: "pass" } }),
-      event(0.34, "solve.started", { solve: "cal-2", comparison: "d-1", task: "ex-2", condition: "c0" }),
-    ];
-    const calLook = pulse(run, calibratingEvents, liveLife, undefined, { now: OPENED + HOUR });
-    expect(calLook.status).toContain("draft d-1 turn 2 (calibrating 1) · cal 1 pass, 1 running");
-
-    const auditingEvents = [
-      ...calibratingEvents,
-      event(0.35, "solve.finished", { solve: "cal-2", ending: { outcome: "pass" } }),
-      event(0.36, "draft.call", {
-        session: "d-1",
-        tool: "draft_exam",
-        text: "The draft does not stand. 1 fault:\n- [headroom] Unaided baseStarter already matched or saturated accept controls on 2/3 calibrated draft tasks",
-      }),
-      event(0.37, "referee.turn", { reader: "draft-d-1-1", turn: 1 }),
-    ];
-    const auditLook = pulse(run, auditingEvents, liveLife, calLook.seen, { now: OPENED + HOUR });
-    expect(auditLook.status).toContain("draft d-1 turn 2 (auditing) · cal 2 pass");
-    expect(auditLook.said).toContain("⚠ draft d-1 headroom blocked (2/3 saturated)");
-
-    const buildAndExam = [
-      ...draftEvents,
-      event(0.4, "draft.finished", { session: "d-1", ended: "stands", seconds: 60, billed: 0.5 }),
-      event(0.5, "build.started", { session: "b-1", model: "claude/opus" }),
-      event(0.6, "build.turn", { session: "b-1" }),
-      event(0.7, "exam.started", { session: "x-1", model: "claude/opus" }),
-      event(0.8, "exam.turn", { session: "x-1" }),
-      event(0.9, "build.turn", { session: "b-1" }),
-    ];
-    expect(pulse(run, buildAndExam, liveLife, undefined, { now: OPENED + HOUR }).status).toContain(
-      "camp-stage  build b-1 turn 2 + exam x-1 turn 1",
-    );
-
-    const afterExamAndCompare = [
-      ...buildAndExam,
-      event(1, "exam.finished", { session: "x-1", proposed: 2, held: ["t1"], refused: ["t2"] }),
-      event(1.1, "comparison.started", {
-        session: "g-1",
-        old: "starter",
-        fresh: digest,
-        starter: "starter",
-        tasks: ["t1", "t2"],
-        solves: 1,
-        level: 0.02,
-      }),
-      event(1.2, "solve.started", { solve: "s-1", comparison: "g-1", task: "t1", condition: "c1" }),
-      event(1.3, "solve.finished", { solve: "s-1", ending: { outcome: "pass", kind: "valid" } }),
-      event(1.4, "solve.started", { solve: "s-2", comparison: "g-1", task: "t1", condition: "c2" }),
-      event(1.5, "solve.finished", {
-        solve: "s-2",
-        ending: { outcome: "non-result", kind: "provider", reason: "529" },
-      }),
-      event(1.6, "campaign.word", { word: "pause", after: "reported", base: 0 }),
-    ];
-    const beforePause = afterExamAndCompare.slice(0, -1);
-    const prevLook = pulse(run, beforePause, liveLife, undefined, { now: OPENED + 2 * HOUR });
-    expect(prevLook.status).toContain("camp-stage  compare g-1 1/4");
-    expect(prevLook.status).not.toContain("pause armed");
-
-    const duringCompare = pulse(run, afterExamAndCompare, liveLife, prevLook.seen, {
-      now: OPENED + 2 * HOUR,
-    });
-    expect(duringCompare.status).toContain("camp-stage  compare g-1 1/4");
-    expect(duringCompare.status).toContain("pause armed (reported)");
-    expect(duringCompare.said).toContain("· pause armed (reported)");
-
-    const nextPauseEvents = [
-      ...beforePause,
+  it("shows a pause while it is armed, and drops one that ran out or was kept", () => {
+    const { look } = looking("camp-pause");
+    const next = [
+      ...comparing,
       event(1.55, "campaign.setting", { minutes: 8, turns: 60 }),
       event(1.6, "campaign.word", { word: "pause", why: "runs pause --after next" }),
     ];
-    const nextPauseActive = pulse(run, nextPauseEvents, liveLife, prevLook.seen, {
-      now: OPENED + 1.65 * HOUR,
+    let { status, seen } = look(comparing, 2);
+    expect(status).not.toContain("pause armed");
+    const during = look([...comparing, armed(1.6)], 2, seen);
+    for (const [events, hours, after] of [
+      [[...comparing, armed(1.6)], 2, "reported"],
+      [next, 1.65, "next"],
+    ] as const) {
+      const shown = look(events, hours, seen);
+      expect(shown.status).toContain(`pause armed (${after})`);
+      expect(shown.said).toContain(`· pause armed (${after})`);
+    }
+    ({ seen } = look(next, 1.65, seen));
+    for (const [events, hours] of [
+      [next, 1.9],
+      [[...next, armed(1.95), report(2, 1, 0, 1)], 2.01],
+      [resumed, 2],
+    ] as const) {
+      ({ status, seen } = look(events, hours, seen));
+      expect(status).not.toContain("pause armed");
+      expect(seen.pause).toBeUndefined();
+    }
+    const won = [...comparing, armed(1.6), report(1.8, 8, 1, 11, { reading: "step" })];
+    expect(look(won, 2, during.seen).said.join("\n")).toContain("◆ reported step 8-1-11");
+  });
+
+  it("says each trouble and each new harness since the last look", () => {
+    const { look, states } = looking("camp-trouble");
+    const program = (text: string) => [`#!/bin/sh\n${text}\n`, 0o755] as const;
+    const broken = "deadbeef12345678";
+    lay(states, {
+      [`${digest}/.toolchain/bin/calc`]: program("echo ok"),
+      [`${digest}/.toolchain/hooks/before_submit`]: program("exit 0"),
+      [`${digest}/.toolchain/docs/guide.md`]: "# guide\n",
+      [`${broken}/.toolchain/bin`]: "not-a-directory\n",
     });
-    expect(nextPauseActive.status).toContain("pause armed (next)");
-    expect(nextPauseActive.said).toContain("· pause armed (next)");
-    const nextPauseExpired = pulse(run, nextPauseEvents, liveLife, nextPauseActive.seen, {
-      now: OPENED + 1.9 * HOUR,
-    });
-    expect(nextPauseExpired.status).not.toContain("pause armed");
-    expect(nextPauseExpired.seen.pause).toBeUndefined();
-
-    const laterReportedPause = [
-      ...nextPauseEvents,
-      event(1.95, "campaign.word", { word: "pause", after: "reported", base: 0 }),
-      event(2, "comparison.reported", {
-        session: "g-1",
-        reading: "no-step",
-        scored: { wins: 1, losses: 0, ties: 1 },
-      }),
-    ];
-    const afterLaterReport = pulse(run, laterReportedPause, liveLife, nextPauseExpired.seen, {
-      now: OPENED + 2.01 * HOUR,
-    });
-    expect(afterLaterReport.status).not.toContain("pause armed");
-    expect(afterLaterReport.seen.pause).toBeUndefined();
-
-    const waitingEvents = [
-      ...afterExamAndCompare,
-      event(1.7, "campaign.waited", { for: "provider", ms: 3.3 * HOUR, build: "b-1" }),
-    ];
-    expect(pulse(run, waitingEvents, liveLife, undefined, { now: OPENED + 2 * HOUR }).status).toContain(
-      "camp-stage  waiting for provider until 2026-11-04T05:00Z",
-    );
-
-    const resumedBuild = [
-      ...afterExamAndCompare,
-      event(1.8, "comparison.reported", {
-        session: "g-1",
-        reading: "no-step",
-        scored: { wins: 1, losses: 0, ties: 1 },
-      }),
-      event(1.85, "comparison.reported", {
-        session: "g-1",
-        reading: "no-step",
-        settled: { labelled: 1, defects: 0 },
-        scored: { wins: 1, losses: 0, ties: 1 },
-      }),
-      event(1.9, "build.turn", { session: "b-1" }),
-    ];
-    const afterReport = pulse(run, resumedBuild, liveLife, undefined, { now: OPENED + 2 * HOUR });
-    expect(afterReport.status).toContain("camp-stage  build b-1 turn 3");
-    expect(afterReport.status).toContain("1 compared");
-    expect(afterReport.status).not.toContain("2 compared");
-    expect(afterReport.status).not.toContain("pause armed (reported)");
-
-    const badDigest = "deadbeef12345678";
-    mkdirSync(join(runDir, "states", badDigest, ".toolchain"), { recursive: true });
-    writeFileSync(join(runDir, "states", badDigest, ".toolchain", "bin"), "not-a-directory\n");
-
-    const troubleEvents = [
-      ...resumedBuild,
+    const built = { ended: "finished", changed: true };
+    const troubles = [
+      ...resumed,
       event(2, "build.compacted", { session: "b-1" }),
       event(2.1, "exam.compacted", { session: "x-1", error: "prompt too long" }),
       event(2.2, "referee.finding", { task: "t1", ruling: "check-defect", reason: "bad assert" }),
@@ -523,178 +482,100 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
       }),
       event(2.45, "referee.draft.refused", { session: "d-2", reason: "timeout" }),
       event(2.46, "harness.reverted", { harness: "starter", from: digest }),
-      event(2.5, "task.gate", { version: "v1", outcome: "refused" }),
-      event(2.6, "task.gate", { version: "v2", outcome: "refused" }),
-      event(2.7, "task.gate", { version: "v3", outcome: "refused" }),
-      event(2.75, "build.finished", { session: "b-0", ended: "finished", changed: true, harness: badDigest }),
+      ...["v1", "v2", "v3"].map((version) => event(2.5, "task.gate", { version, outcome: "refused" })),
+      event(2.75, "build.finished", { ...built, session: "b-0", harness: broken }),
       event(2.8, "build.finished", {
+        ...built,
         session: "b-1",
-        ended: "finished",
-        changed: true,
         harness: digest,
         environmentNotes: ["uv cache missing"],
       }),
     ];
-    const troublePulse = pulse(run, troubleEvents, liveLife, afterReport.seen, { now: OPENED + 3 * HOUR });
-    const joined = troublePulse.said.join("\n");
-    expect(joined).toContain("⚠ compacted: build ×1, exam ×1");
-    expect(joined).toContain("⚠ environment note (build: uv cache missing)");
-    expect(joined).toContain("⚠ 3 tasks refused at gate");
-    expect(joined).toContain("⚠ Referee ruled check-defect on t1: bad assert");
-    expect(joined).toContain("· Referee on t2: wrong output");
-    expect(joined).toContain("⚠ Referee audited draft d-1 (defects): broken check");
-    expect(joined).toContain("⚠ Referee refused on t3: missing probe");
-    expect(joined).toContain("⚠ Referee draft audit refused on d-1: missing evidence");
-    expect(joined).toContain("⚠ Referee draft audit refused on d-2: timeout");
-    expect(joined).toContain("⚠ harness reverted to starter (from abcdef01)");
-    expect(joined).toContain("◆ harness abcdef01 footprint: 1 program, before_submit, 1 doc");
-    expect(joined).not.toContain("deadbeef");
+    const { said } = look(troubles, 3, look(resumed, 2).seen);
+    const lines = said.join("\n");
+    for (const line of [
+      "⚠ compacted: build ×1, exam ×1",
+      "⚠ environment note (build: uv cache missing)",
+      "⚠ 3 tasks refused at gate",
+      "⚠ Referee ruled check-defect on t1: bad assert",
+      "· Referee on t2: wrong output",
+      "⚠ Referee audited draft d-1 (defects): broken check",
+      "⚠ Referee refused on t3: missing probe",
+      "⚠ Referee draft audit refused on d-1: missing evidence",
+      "⚠ Referee draft audit refused on d-2: timeout",
+      "⚠ harness reverted to starter (from abcdef01)",
+      "◆ harness abcdef01 footprint: 1 program, before_submit, 1 doc",
+    ])
+      expect(lines).toContain(line);
+    expect(lines).not.toContain("deadbeef");
+  });
+});
 
-    const reportedWithTally = pulse(
-      run,
-      [
-        ...afterExamAndCompare,
-        event(1.8, "comparison.reported", {
-          session: "g-1",
-          reading: "step",
-          scored: { wins: 8, losses: 1, ties: 11 },
-        }),
-      ],
-      liveLife,
-      duringCompare.seen,
-      { now: OPENED + 2 * HOUR },
+describe("a wait for a run's next event", () => {
+  const UNTIL = join(import.meta.dir, "../.claude/skills/run-improvement-campaign/scripts/until.ts");
+  const until = async (name: string, events: readonly LogEvent[], ...flags: readonly string[]) => {
+    const folder = join(scratch(), name);
+    lay(folder, { "log.jsonl": events.map((each) => `${JSON.stringify(each)}\n`).join("") });
+    return await runCaptured([capturedExecPath, UNTIL, join(folder, "log.jsonl"), "--at", ...flags]);
+  };
+
+  it("wakes on a log without a new event, and leaves one that still moves to the hour limit", async () => {
+    const ago = (minutes: number, kind: LogEvent["kind"], data: JsonObject = {}): LogEvent => ({
+      at: new Date(Date.now() - minutes * 60_000).toISOString(),
+      kind,
+      data,
+    });
+    const waited = (minutes: number) => ago(70, "campaign.waited", { for: "provider", ms: minutes * 60_000 });
+    const silent = "reached 45 minutes without a new event";
+    const moving = "reached 1 raw hours with no bound reached";
+    await Promise.all(
+      (
+        [
+          ["silent", 50, [], silent],
+          ["paused", 50, [ago(0, "campaign.word", { word: "pause", why: "asked" })], silent],
+          ["moving", 40, [], moving],
+          ["limited", 80, [waited(180)], moving],
+          ["freed", 80, [waited(68)], moving],
+        ] as const
+      ).map(async ([name, last, more, said]) => {
+        const events = [ago(120, "campaign.opened"), ago(last, "build.started", { session: "b-1" }), ...more];
+        const flags = ["comparison.reported:1", "--quiet", "45", "--hours", "1"];
+        const { exitCode, stdout } = await until(name, events, ...flags);
+        expect([name, exitCode]).toEqual([name, 0]);
+        expect(stdout).toContain(said);
+      }),
     );
-    expect(reportedWithTally.said.join("\n")).toContain("◆ reported step 8-1-11");
   });
 
-  it("until.ts --quiet wakes on a log without a new event, and leaves one that still moves to the hour limit", async () => {
-    const dir = join(scratch(), "silent-run");
-    mkdirSync(dir, { recursive: true });
-    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-    const waited = async (file: string, lastMinutesAgo: number, ...more: JsonObject[]) => {
-      const log = join(dir, file);
-      const rows = [
-        { at: ago(120), kind: "campaign.opened", data: {} },
-        { at: ago(lastMinutesAgo), kind: "build.started", data: { session: "b-1" } },
-        ...more,
-      ];
-      writeFileSync(log, `${rows.map((each) => JSON.stringify(each)).join("\n")}\n`);
-      const flags = ["--at", "comparison.reported:1", "--quiet", "45", "--hours", "1"];
-      const ran = capturedSpawn([capturedExecPath, UNTIL, log, ...flags], { stdout: "pipe", stderr: "pipe" });
-      const out = await new Response(ran.stdout).text();
-      expect(await ran.exited).toBe(0);
-      return out;
-    };
-    const now = new Date().toISOString();
-    const limit = { for: "provider", ms: 180 * 60_000 };
-    const just = { for: "provider", ms: 68 * 60_000 };
-    const [silent, moving, paused, limited, freed] = await Promise.all([
-      waited("silent.jsonl", 50),
-      waited("moving.jsonl", 40),
-      waited("paused.jsonl", 50, { at: now, kind: "campaign.word", data: { word: "pause", why: "asked" } }),
-      waited("limited.jsonl", 80, { at: ago(70), kind: "campaign.waited", data: limit }),
-      waited("freed.jsonl", 80, { at: ago(70), kind: "campaign.waited", data: just }),
-    ]);
-    expect(silent).toContain("reached 45 minutes without a new event");
-    expect(paused).toContain("reached 45 minutes without a new event");
-    expect(moving).toContain("reached 1 raw hours with no bound reached");
-    expect(limited).toContain("reached 1 raw hours with no bound reached");
-    expect(freed).toContain("reached 1 raw hours with no bound reached");
-  });
-
-  it("until.ts --at harness.promoted:next wakes immediately when count already exceeds start + 1 on explicit count and rejects invalid targets", async () => {
-    const root = scratch();
-    const dir = join(root, "demo-run");
-    mkdirSync(dir, { recursive: true });
-    const log = join(dir, "log.jsonl");
-    writeFileSync(
-      log,
-      `${promotedEvents(2)
-        .map((each) => JSON.stringify(each))
-        .join("\n")}\n`,
+  it("wakes at the count it was given, or before it at an ending or an ablation pause that still stands", async () => {
+    const started = event(1, "build.started", { session: "b-1" });
+    const stopped = event(3, "build.finished", { session: "b-1", ended: "stopped" });
+    const ended = "reached an ending before any bound";
+    await Promise.all(
+      (
+        [
+          [
+            "2",
+            promotedEvents(2),
+            "demo-run reached 2 harness.promoted; 2 harness.promoted (2 promoted in 0 compared, 3 events)",
+            "settle the forecasts it can settle, then continue or pause.",
+          ],
+          ["next", [...promotedEvents(1), ENDED], `${ended}; 1 harness.promoted`, ""],
+          [
+            "next",
+            [opening(), started, PAUSED, stopped],
+            "reached an ablation pause before any bound; 0 harness.promoted",
+            "settle its forecasts",
+          ],
+          ["next", [opening(), PAUSED, opening(3), ENDED], `${ended}; 0 harness.promoted`, ""],
+        ] as const
+      ).map(async ([count, events, reached, then]) => {
+        const { exitCode, stdout } = await until("demo-run", events, `harness.promoted:${count}`);
+        expect(exitCode).toBe(0);
+        expect(stdout).toContain(reached);
+        expect(stdout).toContain(then);
+      }),
     );
-    const hit = capturedSpawn([capturedExecPath, UNTIL, log, "--at", "harness.promoted:2"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const out = await new Response(hit.stdout).text();
-    expect(await hit.exited).toBe(0);
-    expect(out).toContain(
-      "demo-run reached 2 harness.promoted; 2 harness.promoted (2 promoted in 0 compared, 3 events)",
-    );
-    expect(out).toContain(
-      "Read the comparison and settle the forecasts it can settle, then continue or pause.",
-    );
-
-    const endedLog = join(dir, "ended.jsonl");
-    writeFileSync(
-      endedLog,
-      `${[...promotedEvents(1), event(2, "campaign.ended", { ending: "stop" })]
-        .map((each) => JSON.stringify(each))
-        .join("\n")}\n`,
-    );
-    const nextHit = capturedSpawn([capturedExecPath, UNTIL, endedLog, "--at", "harness.promoted:next"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const nextOut = await new Response(nextHit.stdout).text();
-    expect(await nextHit.exited).toBe(0);
-    expect(nextOut).toContain("reached an ending before any bound; 1 harness.promoted");
-
-    const ablatedLog = join(dir, "ablated.jsonl");
-    writeFileSync(
-      ablatedLog,
-      `${[
-        ...promotedEvents(0),
-        event(1, "build.started", { session: "b-1" }),
-        event(2, "campaign.word", {
-          word: "pause",
-          why: "--ablation (4 comparisons, 0 promotions)",
-          after: "ablation",
-        }),
-        event(3, "build.finished", { session: "b-1", ended: "stopped" }),
-      ]
-        .map((each) => JSON.stringify(each))
-        .join("\n")}\n`,
-    );
-    const ablatedHit = capturedSpawn([capturedExecPath, UNTIL, ablatedLog, "--at", "harness.promoted:next"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const ablatedOut = await new Response(ablatedHit.stdout).text();
-    expect(await ablatedHit.exited).toBe(0);
-    expect(ablatedOut).toContain("reached an ablation pause before any bound; 0 harness.promoted");
-    expect(ablatedOut).toContain("settle its forecasts");
-
-    const resumedLog = join(dir, "resumed.jsonl");
-    writeFileSync(
-      resumedLog,
-      `${[
-        ...promotedEvents(0),
-        event(1, "campaign.word", {
-          word: "pause",
-          why: "--ablation (4 comparisons, 0 promotions)",
-          after: "ablation",
-        }),
-        event(2, "campaign.opened", {}),
-        event(3, "campaign.ended", { ending: "stop" }),
-      ]
-        .map((each) => JSON.stringify(each))
-        .join("\n")}\n`,
-    );
-    const resumedHit = capturedSpawn([capturedExecPath, UNTIL, resumedLog, "--at", "harness.promoted:next"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const resumedOut = await new Response(resumedHit.stdout).text();
-    expect(await resumedHit.exited).toBe(0);
-    expect(resumedOut).toContain("reached an ending before any bound; 0 harness.promoted");
-    expect(resumedOut).not.toContain("ablation pause");
-
-    const bad = capturedSpawn([capturedExecPath, UNTIL, log, "--at", "harness.promoted:zero"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expect(await bad.exited).not.toBe(0);
+    expect((await until("demo-run", promotedEvents(2), "harness.promoted:zero")).exitCode).not.toBe(0);
   });
 });

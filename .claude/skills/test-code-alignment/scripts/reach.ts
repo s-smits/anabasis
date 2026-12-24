@@ -23,7 +23,7 @@ import {
   walkFiles,
 } from "./scope.ts";
 
-type Bucket = "entered" | "answered" | "unentered" | "listed";
+type Bucket = "entered" | "answered" | "open" | "allowed";
 interface Row {
   readonly path: string;
   readonly name: string;
@@ -51,16 +51,18 @@ function readLedger(root: string): ReadonlyMap<string, Row> {
 }
 
 const countsOf = (found: readonly { readonly bucket: Bucket }[]) => {
-  const counts = { entered: 0, answered: 0, unentered: 0, listed: 0 };
+  const counts = { entered: 0, answered: 0, open: 0, allowed: 0 };
   for (const { bucket } of found) counts[bucket] += 1;
   return counts;
 };
 
-function said(counts: ReturnType<typeof countsOf>): string {
-  const all = counts.entered + counts.unentered + counts.listed;
-  const share = all === 0 ? "unmeasured" : `${((counts.entered / all) * 100).toFixed(1)}%`;
-  const listed = counts.listed === 0 ? "" : `, listed=${String(counts.listed)}`;
-  return `${String(counts.entered)}/${String(all)} (${share}) (answered=${String(counts.answered)}, unentered=${String(counts.unentered)}${listed})`;
+function said({ entered, ...rest }: ReturnType<typeof countsOf>): string {
+  const all = entered + rest.answered + rest.open + rest.allowed;
+  const others = Object.entries(rest).flatMap(([bucket, count]) =>
+    count === 0 ? [] : [`, ${String(count)} ${bucket}`],
+  );
+  const share = all === 0 ? "" : ` (${((entered / all) * 100).toFixed(1)}%)`;
+  return `${String(entered)} of ${String(all)}${share}${others.join("")}`;
 }
 
 function tell(
@@ -68,7 +70,11 @@ function tell(
   rows: { readonly stale: readonly Row[]; readonly redundant: readonly Row[] },
   json: boolean,
 ): number {
-  const unentered = found.filter(({ bucket }) => bucket === "unentered").map(({ fn }) => fn);
+  const inBucket = (wanted: Bucket) =>
+    found
+      .filter(({ bucket }) => bucket === wanted)
+      .map(({ fn: { file, declLine: line, name } }) => ({ file, line, name }));
+  const [open, allowed] = [inBucket("open"), inBucket("allowed")];
   const areaOf = ({ fn }: { readonly fn: NamedFunction }) =>
     dirname(fn.file)
       .split("/")
@@ -76,27 +82,28 @@ function tell(
       .join("/");
   const areas = [...Map.groupBy(found, areaOf)]
     .map(([area, own]) => [area, countsOf(own)] as const)
-    .toSorted(([a, x], [b, y]) => y.unentered - x.unentered || compareCodeUnits(a, b));
+    .toSorted(([a, x], [b, y]) => y.open - x.open || compareCodeUnits(a, b));
+  const settle = open.length + rows.stale.length + rows.redundant.length;
   if (json) {
-    const at = ({ file, declLine: line, name }: NamedFunction) => ({ file, line, name });
+    const totals = { functions: found.length, ...countsOf(found) };
     console.log(
-      capturedJsonStringify({
-        totals: { functions: found.length, ...countsOf(found) },
-        compartments: Object.fromEntries(areas),
-        unentered: unentered.map(at),
-        ...rows,
-      }),
+      capturedJsonStringify({ totals, components: Object.fromEntries(areas), open, allowed, ...rows }),
     );
-  } else {
-    console.log(`functions a test enters: ${said(countsOf(found))}`);
-    for (const [area, counts] of areas) console.log(`  ${area}: ${said(counts)}`);
-    if (unentered.length > 0) console.log("\nno test enters:");
-    for (const [file, own] of byFrequency(unentered, (fn) => fn.file))
-      console.log(`  ${file}: ${own.map(({ name, declLine }) => `${name}:${String(declLine)}`).join(", ")}`);
-    for (const [what, own] of Object.entries(rows))
-      for (const { path, name } of own) console.log(`${what} answered-reach row: ${path}  ${name}`);
+    return Number(settle > 0);
   }
-  return Number(unentered.length + rows.stale.length + rows.redundant.length > 0);
+  console.log(`functions a test enters: ${said(countsOf(found))}`);
+  for (const [area, counts] of areas) console.log(`  ${area}: ${said(counts)}`);
+  if (open.length > 0)
+    console.log("\nopen: delete it, repair the fixture that stops short of it, or widen a test");
+  for (const [file, own] of byFrequency(open, (fn) => fn.file))
+    console.log(`  ${file}: ${own.map(({ name, line }) => `${name}:${String(line)}`).join(", ")}`);
+  for (const [why, own] of [
+    ["its function is gone", rows.stale],
+    ["its function needs none", rows.redundant],
+  ] as const)
+    for (const { path, name } of own) console.log(`remove this answer, ${why}: ${path}  ${name}`);
+  console.log(settle === 0 ? "\nnothing to settle" : `\n${String(settle)} to settle`);
+  return Number(settle > 0);
 }
 
 function functionReach(
@@ -127,9 +134,9 @@ function functionReach(
     const answer = ledger.get(keyOf(fn.file, fn.name));
     const met = marks.entered(fn.file, fn.name);
     if (!met && (isStrict(fn.file) || !metIn.has(fn.file)))
-      return { fn, bucket: answer === undefined ? "unentered" : "answered" };
+      return { fn, bucket: answer === undefined ? "open" : "answered" };
     if (answer !== undefined) redundant.push(answer);
-    return { fn, bucket: met ? "entered" : "listed" };
+    return { fn, bucket: met ? "entered" : "allowed" };
   });
   const live = new Set([...known.values()].flat().map(({ file, name }) => keyOf(file, name)));
   const stale = [...ledger.values()].filter(({ path, name }) => {
@@ -183,8 +190,8 @@ function testReach(tree: string, marks: MarkBook | null, json: boolean): number 
   else {
     for (const [label, paths] of Object.entries(report))
       for (const path of paths) console.log(`${label}\t${path}`);
-    for (const { suite, functions, unique } of coverage)
-      console.log(`${suite}\tenters ${String(functions)} functions, ${String(unique)} alone`);
+    for (const { suite, functions, alone } of coverage)
+      console.log(`${suite}\tenters ${String(functions)} functions, ${String(alone.length)} alone`);
   }
   return Number(report.disconnected.length + report.helpers.length > 0);
 }

@@ -4,10 +4,7 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { keyIfDefined } from "../meta/json-shape.ts";
 import { homedir } from "../meta/os.ts";
 import { basename, dirname, isAbsolute, join, resolve } from "../meta/path.ts";
-import { activeDeveloperBinDirs } from "../meta/darwin.ts";
-import { decodeOutput, runSync } from "../meta/subprocess.ts";
-
-const darwinAnswers = new Map<string, string | undefined>();
+import { activeDeveloperBinDirs, darwinAnswer } from "../meta/darwin.ts";
 
 export const TOOLCHAIN_HOME_ROOTS =
   ".bun .cargo/bin .cargo/git .cargo/registry .deno .espressif .local/bin .local/lib .local/share/uv .nvm .platformio .pyenv .rustup Library/Arduino15 go".split(
@@ -39,16 +36,6 @@ export function darwinToolchainInstallRoots(): string[] {
 
 export const toolchainBins = (root: string): string[] =>
   basename(root) === "bin" ? [root] : [join(root, "bin"), join(root, "shims")];
-
-function darwinAnswer(...command: string[]): string | undefined {
-  const asked = command.join(" ");
-  if (!darwinAnswers.has(asked)) {
-    const probe = runSync(command);
-    const found = probe.exitCode === 0 ? decodeOutput(probe.stdout).trim() : "";
-    darwinAnswers.set(asked, found === "" ? undefined : found);
-  }
-  return darwinAnswers.get(asked);
-}
 
 export function userTempRules(): { roots: string[]; shared: string[]; rules: string[] } {
   const confRoots = (name: string) => {

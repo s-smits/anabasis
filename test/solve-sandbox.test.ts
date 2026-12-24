@@ -37,6 +37,7 @@ import {
   type SolveIsolationPolicy,
   solveIsolationPolicy,
 } from "../src/sandbox/isolation.ts";
+import { withEnv } from "./helpers/env.ts";
 import { toolchainTemp } from "./helpers/toolchain-temp.ts";
 import { CLOSED } from "./helpers/wall.ts";
 import { lay } from "./helpers/lay.ts";
@@ -371,6 +372,8 @@ exit 1
         ),
         run('sleep 0.25 && printf "slot-3:%s\\n" "$(basename "$HOME")"'),
       ]);
+      const host = await withEnv({ ANA_HOST_ONLY: "seen" }, async () => run('echo "${ANA_HOST_ONLY-unset}"'));
+      expect(host.trim()).toBe("unset");
       expect(outputs.map((text) => text.trim())).toEqual([
         "slot-0:home",
         "local-ok:home",
@@ -393,8 +396,15 @@ describe("the wall's probe", () => {
       expect(await probeSandbox(wall, repoRoot, bare)).toBeNull();
       const exposed = mkdtempSync(join(wall.dirs.temp, "exposed-repo-"));
       expect(await probeSandbox(wall, exposed)).toContain("repository canary: read");
+      writeFileSync(join(exposed, "package.json"), "{}");
+      expect(await probeSandbox(wall, repoRoot, exposed)).toContain("other worktree's package.json: read");
       rmSync(exposed, { recursive: true, force: true });
       const base = await sandboxBase(wall.dirs, { repoRoot, otherTrees: [sibling, bare] }, "a test");
+      await expect(sandboxBase(wall.dirs, { repoRoot: join(bare, "absent") }, "a test")).rejects.toThrow(
+        "does not hold on this host, so a test is not started",
+      );
+      const slow = runSandboxed(wall, "sleep 9", { timeout: 1, onData: () => undefined });
+      await expect(slow).rejects.toThrow(/^timeout:1$/u);
       expect(base.policyHash).toBe(wall.base.policyHash);
       expect(readdirSync(sibling)).toEqual(["package.json"]);
       expect(readdirSync(bare)).toEqual([]);

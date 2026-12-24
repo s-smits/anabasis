@@ -46,7 +46,7 @@ import {
 } from "./receipt.ts";
 import { keepers, logEvents, processes, type Run, runNamed, writers } from "./registry.ts";
 
-export type Turn = "watch" | "move" | "continue" | "done";
+type Turn = "watch" | "move" | "continue" | "done";
 
 type LaunchRef = {
   readonly at: string | null;
@@ -155,34 +155,26 @@ function claudeWaitUntil({ events, flags, launched, now, waitMs }: TurnContext):
   return waits.length === 0 ? null : Math.max(...waits);
 }
 
+function settledTurn(state: Exclude<RunState, { kind: "waiting" }>): Turn {
+  if (state.kind === "ended") return state.ending === GOES_ON ? "continue" : "done";
+  if (state.kind === "stopped" && state.pause !== undefined) return "done";
+  return state.kind === "kept" || state.kind === "stopped" ? "continue" : "watch";
+}
+
 function keeperTurnOf(
   state: RunState,
   ctx: TurnContext,
 ): { readonly turn: Turn; readonly moveUntil: number | null } {
   const builder = eventsOf(ctx.events, ["build.started", "build.finished"]).at(-1)?.event;
-  if (state.kind !== "waiting" || state.draining === true) {
-    const turn = turnOf(state, ctx.now, ctx.waitMs);
+  if (state.kind !== "waiting") {
+    const turn = settledTurn(state);
     return {
       turn: builder !== undefined && builder.data.durable !== true && turn === "continue" ? "done" : turn,
       moveUntil: null,
     };
   }
-  if (builder !== undefined) {
-    return { turn: "watch", moveUntil: null };
-  }
-  const moveUntil = claudeWaitUntil(ctx);
-  return moveUntil === null ? { turn: "watch", moveUntil: null } : { turn: "move", moveUntil };
-}
-
-export function turnOf(state: RunState, now: number, waitMs: number): Turn {
-  if (state.kind === "waiting") {
-    return state.draining !== true && state.wait.for === "provider" && state.wait.until - now > waitMs
-      ? "move"
-      : "watch";
-  }
-  if (state.kind === "ended") return state.ending === GOES_ON ? "continue" : "done";
-  if (state.kind === "stopped" && state.pause !== undefined) return "done";
-  return state.kind === "kept" || state.kind === "stopped" ? "continue" : "watch";
+  const moveUntil = state.draining === true || builder !== undefined ? null : claudeWaitUntil(ctx);
+  return { turn: moveUntil === null ? "watch" : "move", moveUntil };
 }
 
 export async function nextLogin(

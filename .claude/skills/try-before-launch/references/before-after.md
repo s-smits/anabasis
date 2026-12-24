@@ -27,7 +27,7 @@ Write down the intended effect, the strongest objection and the side effects you
 
 Run these on macOS and Linux (`ANA_CHECK_HOST=<linux-runner> ANA_RUNNER_SPARE_HELD=1 bun run test -- <files>`) after touching `src/kernel/{check-child,verify,extract}.ts`, `src/tools/answer.ts`, `src/audit/` or `src/examiner/`.
 
-- **Checks in Python** (`test/plain-workspace-and-hooks.test.ts`, `test/verify.test.ts`): stray `print` output and a patched `json.dumps` cannot forge a verdict. NumPy and Pandas values serialise. A killed, slow or missing external tool gives a non-result, never a failed answer.
+- **Checks in Python** (`test/plain-workspace-and-hooks.test.ts`, `test/verify-languages.test.ts`): stray `print` output and a patched `json.dumps` cannot forge a verdict. NumPy and Pandas values serialise. A killed, slow or missing external tool gives a non-result, never a failed answer.
 - **Workspaces and hooks** (`test/plain-workspace-and-hooks.test.ts`, `test/review.test.ts`): submitting files needs no `answer.json`. Deleted files, links and size limits are tracked. A hook that cannot run is ignored during a solve and reported by `check_harness`. Audits running at once do not share folders.
 - **Judge and scoring** (`test/judge.test.ts`, `test/judge-rubric.test.ts`, `test/round.test.ts`, `promotion-tuner/scripts/simulate-scoring.ts`): swapping the order cancels a preference for one position. No preference on the first call ends the pair. Mixed exams call the Judge only when the code scores tie. False steps stay at or below the level.
 

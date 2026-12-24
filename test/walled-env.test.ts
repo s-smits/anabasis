@@ -7,6 +7,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -34,6 +35,7 @@ async function withSeat(run: (env: ExecutionEnv, wall: CommandSandbox, canary: s
   let env: ExecutionEnv | undefined;
   try {
     const base = await sandboxBase(dirs, { repoRoot }, "the environment test");
+    expect(readdirSync(repoRoot).toSorted()).toEqual(["canary.txt", "secret-dir"]);
     const wall: CommandSandbox = {
       base,
       dirs,

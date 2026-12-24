@@ -22,6 +22,9 @@ import {
 } from "../src/campaign/comparison.ts";
 import type { PassLabel, Ruling } from "../src/audit/agreement.ts";
 import { climbReportData } from "../src/campaign/climb.ts";
+import { campaignOf } from "../src/campaign/summary.ts";
+import { nextAction } from "../src/campaign/scheduler.ts";
+import { formatComparisonHistory } from "../src/builder/prompt.ts";
 import { reportLine } from "../tools/runs/summary.ts";
 import {
   checkpoint,
@@ -40,11 +43,11 @@ import {
   sessionOnce,
 } from "../src/builder/session.ts";
 import type { Bench } from "../src/builder/tools.ts";
-import { draw, informative, pairArms } from "../src/kernel/compare.ts";
+import { draw, informative, pairArms, SCREEN_TASKS } from "../src/kernel/compare.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import { Refused, stopRule } from "../src/campaign/admission.ts";
-import { lastReports, latestBuilt, pairsReported, poolOf, spent } from "../src/kernel/reports.ts";
+import { lastReports, latestBuilt, pairsReported, poolOf, publicDraw, spent } from "../src/kernel/reports.ts";
 import type { Ending } from "../src/kernel/solve.ts";
 import { taskSets, taskStates } from "../src/kernel/task.ts";
 import {
@@ -2289,5 +2292,139 @@ describe("a judged comparison", () => {
     const settledScreen = settleReading(screenJudge.log, "g-screen-judge", new Map());
     expect([settledScreen.reading, settledScreen.noise?.judging]).toEqual([NO_STEP, "omitted"]);
     expect(settledScreen.settled).not.toBe("unsettled");
+  });
+});
+
+describe("a comparison screened after its first tasks", () => {
+  const twelve = Array.from({ length: SCREEN_TASKS + 2 }, (_, i) => `t-${String(i + 1)}`);
+  const screened = async (
+    id: string,
+    table: Table,
+    more: Partial<CheckpointRequest> = {},
+    begin: (s: Awaited<ReturnType<typeof setup>>) => void = () => undefined,
+  ) => {
+    const s = await setup([], table);
+    admitTasks(s.log, twelve);
+    begin(s);
+    const audited: string[] = [];
+    const rule = referee(s.log, more.defects === 0 ? { "t-1": "check-defect" } : {});
+    const terms = { tasks: twelve, solves: 1, level: 0.02, screen: SCREEN_TASKS, ...more };
+    const auditor = async (solve: string, version: string) => {
+      audited.push(version);
+      return await rule(solve, version);
+    };
+    const { reading, noise } = await checkpoint(s.paired(id, { auditor, ...terms }));
+    const tried = new Set(s.asked.map(({ version }) => version)).size;
+    return { s, reading, noise, audited, tried };
+  };
+  const labelled = (log: string, label: Ruling) =>
+    read(log).flatMap(({ kind, data }) =>
+      kind === "verdict" && data.kind === "fail" && isString(data.solve)
+        ? [[data.solve, label] as const]
+        : [],
+    );
+  const settledOn = (log: string, id: string) =>
+    settleReading(log, id, new Map(labelled(log, "solver-fail").slice(0, 1)));
+
+  it("stops where the candidate is losing, with its A/A, its pairs and its settlement on those tasks", async () => {
+    const table: Table = (version, side) => (version !== "t-1" && side !== "fresh" ? PASS : REJECTED);
+    const lost = await screened("g-lost", table, { solves: 2 });
+    expect([lost.reading, lost.tried, lost.s.asked.length]).toEqual([
+      NO_STEP,
+      SCREEN_TASKS,
+      SCREEN_TASKS * 4,
+    ]);
+    expect(lost.noise).not.toBeNull();
+    expect(lost.audited).toContain("t-1");
+    const events = read(lost.s.log);
+    expect(events.at(-1)?.data.screened).toBe(true);
+    expect(lastReports(events).flatMap((one) => pairsReported(events, one))).toHaveLength(SCREEN_TASKS);
+    expect(formatComparisonHistory(campaignOf(events).steps).join("\n")).toContain("screened early");
+    expect(settledOn(lost.s.log, "g-lost")).toMatchObject({ versions: { length: SCREEN_TASKS }, short: [] });
+  });
+
+  it("solves every task where the candidate is ahead, and settles on all of them", async () => {
+    const table: Table = (version, side, nth) =>
+      side === "fresh" && (version !== "t-2" || nth === 0) ? PASS : REJECTED;
+    const won = await screened("g-won", table, { solves: 2 });
+    expect(won.reading).toBe("step");
+    expect(won.audited).toContain("t-2");
+    expect(settledOn(won.s.log, "g-won").versions).toHaveLength(twelve.length);
+  });
+
+  const losesTwo: Table = (version, side) =>
+    side === "old" || (version !== "t-1" && version !== "t-2") ? PASS : REJECTED;
+  const losesAll: Table = (_version, side) => (side === "old" ? PASS : REJECTED);
+  const even: Table = (version, side) => (version === (side === "old" ? "t-2" : "t-1") ? REJECTED : PASS);
+
+  it("goes on when wins and losses balance, when no screen applies, and once a later task has begun", async () => {
+    const resumed = "g-resumed";
+    for (const [id, table, more, tried] of [
+      ["g-two", losesTwo, {}, SCREEN_TASKS],
+      ["g-even", even, {}, twelve.length],
+      ["g-whole", losesAll, { screen: twelve.length, test: "sign" }, twelve.length],
+      ["g-none", losesAll, { screen: 0 }, twelve.length],
+    ] as const) {
+      const ran = await screened(id, table, more);
+      expect([id, ran.tried]).toEqual([id, tried]);
+      const screenedEarly = tried === SCREEN_TASKS ? true : undefined;
+      expect(read(ran.s.log).at(-1)?.data.screened).toBe(screenedEarly);
+      expect(fixedIn(read(ran.s.log), id)?.test).toBe("test" in more ? more.test : undefined);
+    }
+    const solves: Promise<Practised>[] = [];
+    const later = await screened(resumed, losesTwo, {}, ({ log, old, solve }) => {
+      const [first = ""] = publicDraw(read(log), twelve.slice(SCREEN_TASKS), resumed);
+      solves.push(solve(first, old, resumed));
+    });
+    expect([(await Promise.all(solves)).length, later.tried]).toEqual([1, twelve.length]);
+  });
+
+  it("reads nothing where the cap or the check defects end the first tasks", async () => {
+    const cap = { dollars: BILLED, reserve: BILLED };
+    expect((await screened("g-cap", () => PASS, { cap })).reading).toBe(NOT_SCORED);
+    expect((await screened("g-defects", () => REJECTED, { defects: 0 })).reading).toBe("check-defects");
+  });
+
+  it("promotes nothing when labels on the losses turn a screened stop into a winning score", async () => {
+    const fourteen = Array.from({ length: SCREEN_TASKS + 4 }, (_, i) => `k-${String(i + 1)}`);
+    const losses = new Set(["k-6", "k-7", "k-8", "k-9"]);
+    const s = await setup([], (version, side, nth) =>
+      side === "fresh" && losses.has(version) && nth === 0
+        ? REJECTED
+        : { ending: PASS, objective: side === "fresh" && !losses.has(version) ? 0.51 : 0.5 },
+    );
+    append(s.log, "campaign.opened", { starter: s.old, patience: 6 });
+    append(s.log, "checker.read", { contract: "c", checks: "k", faults: [] });
+    admitTasks(s.log, fourteen);
+    const request = s.paired("g-labelled", {
+      tasks: fourteen,
+      starter: { dir: s.parent, digest: s.old },
+      level: 0.05,
+      defects: 4,
+      screen: SCREEN_TASKS,
+      objective: { direction: "higher", scale: "unit" },
+      auditor: referee(s.log),
+    });
+    expect((await checkpoint(request)).reading).toBe(NO_STEP);
+    const steps = campaignOf(read(s.log)).steps;
+    expect(steps.find((one) => one.step === "comparison")?.tasks).toBe(SCREEN_TASKS);
+    const settled = settleReading(s.log, request.id, new Map(labelled(s.log, "check-defect")));
+    expect(settled.reading).toBe(NOT_SCORED);
+    expect(settled.scored?.p).toBeLessThanOrEqual(0.05);
+    expect(swapped(read(s.log), request.id)?.swapped).toBe(NOT_SCORED);
+    expect(stopRule(read(s.log)).sinceStep).toBe(0);
+    const harness = request.fresh.digest;
+    append(s.log, "build.finished", { session: "b-1", harness, changed: true, ended: "finished" });
+    const plan = {
+      patience: 6,
+      unprepared: false,
+      practice: null,
+      wanted: { target: 12, solves: 2, level: 0.05 },
+      prompted: false,
+      admits: [],
+      left: null,
+      promotions: null,
+    };
+    expect(nextAction(read(s.log), plan).move).not.toBe("promote");
   });
 });

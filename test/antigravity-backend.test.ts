@@ -1,73 +1,74 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Type } from "typebox";
 import { antigravityAuthStatus, stageAntigravityHome } from "../src/agent/backends/antigravity-auth.ts";
 import type { AntigravityOptions } from "../src/agent/backends/antigravity.ts";
 import { claudeExecutable } from "../src/agent/backends/claude.ts";
-import { resetOf } from "../src/kernel/solve.ts";
 import { backends } from "../src/agent/backends/models.ts";
-import { runAgent } from "../src/agent/session.ts";
-import { directCodingTools, installToolCli } from "../src/tools/answer.ts";
+import type { AgentSpec } from "../src/agent/session.ts";
 import { fromHome } from "../src/examiner/shell.ts";
 import { read } from "../src/kernel/log.ts";
+import { resetOf } from "../src/kernel/solve.ts";
 import { traceOf } from "../src/kernel/trace.ts";
 import {
-  asRecord,
-  asString,
-  isString,
-  type JsonObject,
-  keyIfDefined,
-  textOf,
-} from "../src/meta/json-shape.ts";
-import {
-  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
-  writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
+import { asRecord, type JsonObject, keyIfDefined, textOf } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
 import { hasText } from "../src/meta/text.ts";
-import { leftAlive, waitFor } from "./helpers/processes.ts";
+import { directCodingTools, installToolCli } from "../src/tools/answer.ts";
+import { withEnv } from "./helpers/env.ts";
 import { lay } from "./helpers/lay.ts";
+import { leftAlive, waitFor } from "./helpers/processes.ts";
+import { runSeat } from "./helpers/seat-run.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-agy-test-"));
-const CLAUDE_TOKENS = [
-  ...new Set([
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "CLAUDE_CODE_OAUTH_TOKEN1",
-    ...Object.keys(runtimeProcess.env).filter((name) => /^CLAUDE_CODE_OAUTH_TOKEN\d+$/u.test(name)),
-  ]),
-];
-const LOGINS = [...CLAUDE_TOKENS, "ANTHROPIC_API_KEY", "CODEX_AUTH_TOKEN_JSON", "TAVILY_API_KEY"];
+const folder = () => mkdtempSync(join(root, "work-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
-});
+const PRELUDE = `import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const usage = process.argv[2] === "usage";
+if (!usage) writeFileSync(import.meta.path + ".args", JSON.stringify(process.argv.slice(2)));
+const config = () => JSON.parse(readFileSync(".agents/mcp_config.json", "utf8")).mcpServers;
+const post = (method, params, authorization = config().anabasis.headers.Authorization) =>
+  fetch(config().anabasis.serverUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+const asked = async (...sent) => (await (await post(...sent)).json()).result;
+const call = (name, args = {}) => asked("tools/call", { name, arguments: args });
+const tell = (event, body) => console.log(JSON.stringify({ event, [event]: body }));
+const done = (response, usage) => tell("result", { status: "SUCCESS", response, usage });
+const fails = (error, usage) => tell("result", { status: "ERROR", error, usage });
+const record = (value) => writeFileSync(import.meta.path + ".json", JSON.stringify(value));
+let input;
+const heard = async () => {
+  input ??= createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+  const line = await input.next();
+  return line.done ? "" : JSON.parse(line.value).message.content;
+};
+`;
 
-function makeFakeAgy(name: string, body: string): string {
-  const script = join(root, `${name}.ts`);
-  const wrapper = join(root, `${name}.sh`);
-  writeFileSync(script, body);
-  writeFileSync(
-    wrapper,
-    `#!/bin/sh\n[ "$1" = usage ] || printf '%s\\n' "$@" > "${script}.args"\nexec "${capturedExecPath}" "${script}" "$@"\n`,
-  );
-  chmodSync(wrapper, 0o755);
-  return wrapper;
-}
-
-function permissionsOf(name: string) {
-  const args = readFileSync(join(root, `${name}.ts.args`), "utf8").split("\n");
-  return asRecord(JSON.parse(args[args.indexOf("--settings") + 1] ?? "{}"))?.permissions;
+let programs = 0;
+function agy(body: string): string {
+  const name = `agy-${String((programs += 1))}`;
+  lay(root, {
+    [`${name}.ts`]: PRELUDE + body,
+    [name]: [`#!/bin/sh\nexec "${capturedExecPath}" "${join(root, name)}.ts" "$@"\n`, 0o755],
+  });
+  return join(root, name);
 }
 
 function neonOf(antigravity: AntigravityOptions) {
@@ -80,72 +81,102 @@ function neonOf(antigravity: AntigravityOptions) {
   return { models: () => models, model, raw: models };
 }
 
-const DOT =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+async function seat(
+  body: string,
+  spec: Partial<AgentSpec> = {},
+  options: Omit<AntigravityOptions, "executable"> = {},
+) {
+  const executable = agy(body);
+  const cwd = spec.cwd ?? folder();
+  const turns: AssistantMessage[] = [];
+  const run = await runSeat({ ...neonOf({ executable, ...options }), id: "seat", turns, ...spec, cwd });
+  const args = () => parseJsonAs<string[]>(readFileSync(`${executable}.ts.args`, "utf8"));
+  return {
+    ...run,
+    turns,
+    cwd,
+    args,
+    settings: () => asRecord(JSON.parse(args()[args().indexOf("--settings") + 1] ?? "{}")),
+    recorded: () => readFileSync(`${executable}.ts.json`, "utf8"),
+    said: turns.map(({ content: [first] }) => (first?.type === "text" ? first.text : "")),
+    staged: existsSync(join(cwd, ".agents")),
+  };
+}
 
-const MCP_HELPER = `import { readFileSync } from "node:fs";
-import { join } from "node:path";
-const mcpCfg = JSON.parse(readFileSync(join(process.cwd(), ".agents", "mcp_config.json"), "utf8"));
-const bridge = mcpCfg.mcpServers.anabasis;
-const mcpCall = (id, name, args = {}) => fetch(bridge.serverUrl, {
-  method: "POST",
-  headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: bridge.headers.Authorization },
-  body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } }),
-});`;
+const OK = { output: [{ type: "text" as const, text: "ok" }] };
+const quick = (name: string, execute: ToolRegistration["execute"] = async () => OK): ToolRegistration => ({
+  name,
+  description: name,
+  parameters: Type.Object({}),
+  execute,
+});
+const submitting = (cwd: string, execute: ToolRegistration["execute"]) =>
+  fromHome(cwd, {
+    name: "submit",
+    description: "Submit answer",
+    parameters: Type.Object({ answer: Type.String() }),
+    execute,
+  });
+
+const told = (...updates: readonly JsonObject[]) =>
+  updates.map((update) => `tell("step_update", ${JSON.stringify(update)});\n`).join("");
+const says = (step_index: number, state: string, text_delta: string, usage?: JsonObject) => ({
+  step_index,
+  step_type: "agent_response",
+  state,
+  text_delta,
+  ...keyIfDefined("usage", usage),
+});
+const uses = (step_index: number, state: string, tool_info: JsonObject) => ({
+  step_index,
+  step_type: "tool",
+  state,
+  tool_info,
+});
+const READY = `console.log(JSON.stringify({ status: "SUCCESS", command: { data: { groups: [] } } }));`;
+const denied = (...names: readonly string[]) => names.map((name) => `${name}(*)`);
 
 describe("the Antigravity CLI backend", () => {
   it("refuses raw stream/streamSimple calls so agy never acts as a raw model proxy", async () => {
-    const readyCli = makeFakeAgy(
-      "proxy-ready",
-      `console.log(JSON.stringify({ status: "SUCCESS", command: { data: { groups: [] } } }));`,
-    );
-    const { raw, model } = neonOf({ executable: readyCli });
-    for (const res of [
-      await raw.stream(model, { messages: [] }).result(),
-      await raw.streamSimple(model, { messages: [] }).result(),
-    ]) {
-      expect(res.stopReason).toBe("error");
-      expect(res.errorMessage).toContain("never as a raw model proxy");
+    const { raw, model } = neonOf({ executable: agy(READY) });
+    for (const stream of [raw.stream(model, { messages: [] }), raw.streamSimple(model, { messages: [] })]) {
+      const { stopReason, errorMessage } = await stream.result();
+      expect(stopReason).toBe("error");
+      expect(errorMessage).toContain("never as a raw model proxy");
     }
   });
 
-  it("classifies agy usage --json auth states across ready, unauthenticated, invalid, and missing", async () => {
-    const readyCli = makeFakeAgy(
-      "auth-ready",
-      `if (Object.keys(process.env).some((name) => ${JSON.stringify(LOGINS)}.includes(name))) process.exit(9); console.log(JSON.stringify({ status: "SUCCESS", command: { data: { groups: [] } } }));`,
+  it("classifies agy usage --json auth states, and shows the program no other login", async () => {
+    const names = Object.keys(runtimeProcess.env).filter((name) =>
+      name.startsWith("CLAUDE_CODE_OAUTH_TOKEN"),
     );
-    const unauthCli = makeFakeAgy(
-      "auth-unauth",
-      `console.error("Authentication required: please sign in"); process.exit(1);`,
+    const logins = Object.fromEntries(
+      [
+        ...names,
+        ..."CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN1 ANTHROPIC_API_KEY".split(" "),
+        ..."CODEX_AUTH_TOKEN_JSON TAVILY_API_KEY".split(" "),
+      ].map((name) => [name, "probe-secret"]),
     );
-    const invalidCli = makeFakeAgy("auth-invalid", `console.log("not-json"); process.exit(2);`);
-    const before = LOGINS.map((name) => [name, runtimeProcess.env[name]] as const);
-    for (const name of LOGINS) runtimeProcess.env[name] = "probe-secret";
-    try {
-      expect(antigravityAuthStatus(readyCli)).toBe("ready");
-    } finally {
-      for (const [name, value] of before) {
-        if (value === undefined) Reflect.deleteProperty(runtimeProcess.env, name);
-        else runtimeProcess.env[name] = value;
-      }
-    }
-    expect(antigravityAuthStatus(unauthCli)).toBe("unauthenticated");
-    expect(antigravityAuthStatus(invalidCli)).toBe("invalid");
-    expect(antigravityAuthStatus(join(root, "does-not-exist"))).toBe("missing");
-    expect(antigravityAuthStatus(null)).toBe("missing");
-    for (const [name, body] of [
-      ["auth-odd", `console.error("model not found"); process.exit(2);`],
-      ["auth-failed", `console.log(JSON.stringify({ status: "ERROR" }));`],
-      ["auth-late", `console.log(JSON.stringify({ status: "SUCCESS" })); process.exit(3);`],
-    ] as const)
-      expect(antigravityAuthStatus(makeFakeAgy(name, body))).toBe("invalid");
-
-    expect((await neonOf({ executable: readyCli }).raw.getAuth("antigravity"))?.source).toBe("agy");
-    expect(await neonOf({ executable: unauthCli }).raw.getAuth("antigravity")).toBeUndefined();
+    const ready = agy(`if (Object.values(process.env).includes("probe-secret")) process.exit(9);\n${READY}`);
+    const signedOut = agy(`console.error("Authentication required: please sign in"); process.exit(1);`);
+    expect(await withEnv(logins, () => antigravityAuthStatus(ready))).toBe("ready");
+    expect(
+      [
+        signedOut,
+        agy(`console.log("not-json"); process.exit(2);`),
+        agy(`console.error("model not found"); process.exit(2);`),
+        agy(`console.log(JSON.stringify({ status: "ERROR" }));`),
+        agy(`${READY} process.exit(3);`),
+        join(root, "does-not-exist"),
+        null,
+      ].map((executable) => antigravityAuthStatus(executable)),
+    ).toEqual(["unauthenticated", "invalid", "invalid", "invalid", "invalid", "missing", "missing"]);
+    expect((await neonOf({ executable: ready }).raw.getAuth("antigravity"))?.source).toBe("agy");
+    expect(await neonOf({ executable: signedOut }).raw.getAuth("antigravity")).toBeUndefined();
   });
 
   it("lends a seat's home the login folders there are", () => {
-    const real = mkdtempSync(join(root, "home-"));
+    const real = folder();
     const kept = [".gemini/antigravity-cli", ".local/share/keyrings"];
     for (const each of kept) mkdirSync(join(real, each), { recursive: true });
     const home = stageAntigravityHome(real);
@@ -153,450 +184,250 @@ describe("the Antigravity CLI backend", () => {
     expect(linked.map((each) => each?.isSymbolicLink())).toEqual([true, true, undefined]);
     rmSync(home, { recursive: true });
   });
+});
+
+describe("the bridge between agy and a seat's tools", () => {
+  const MCP = JSON.stringify({ mcpServers: { existing: { serverUrl: "http://127.0.0.1:9" } } });
+  const DOT =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const probe = `const { anabasis: bridge, existing } = config();
+const facts = {
+  existing: existing?.serverUrl,
+  eager: bridge.eager,
+  stranger: (await post("tools/list", {}, "")).status,
+  get: (await fetch(bridge.serverUrl, { headers: { accept: "text/event-stream", ...bridge.headers } })).status,
+  listed: (await asked("tools/list", {})).tools.map(({ name }) => name),
+  invalid: await call("submit"),
+  valid: await call("submit", { answer: { from_file: "ans.txt" } }),
+  image: await call("read", { path: "dot.png" }),
+  agentMd: readFileSync(".agents/agents/anabasis-seat/agent.md", "utf8"),
+  home: process.env.HOME,
+  build: process.env.ANA_TOOLCHAIN_BUILD ?? null,
+  path: (process.env.PATH ?? "").split(":").slice(0, 2),
+  bashEnv: process.env.BASH_ENV,
+  viaCli: Bun.which("ana-tool") && Bun.spawnSync(["ana-tool", "echo_args", "--n", "42"]).stdout.toString(),
+};
+const first = await heard();
+tell("init", { model: "gemini-4-neon-xhigh" });
+${told(
+  uses(1, "ACTIVE", { name: "run_command", parameters: { command: "ls" } }),
+  uses(1, "DONE", { name: "run_command", parameters: { command: "ls" }, output: "ok" }),
+  uses(2, "DONE", { name: "mcp_anabasis_submit", parameters: { answer: "42" }, output: "dup" }),
+  says(3, "ACTIVE", "Step "),
+  says(3, "DONE", "one", {
+    input_tokens: 1000,
+    output_tokens: 200,
+    cache_read_tokens: 500,
+    thinking_tokens: 80,
+  }),
+)}
+done("Step one", { input_tokens: 1200, output_tokens: 250, cache_read_tokens: 500, thinking_tokens: 100 });
+const second = await heard();
+done("Step two", { input_tokens: 1500, output_tokens: 300, cache_read_tokens: 700, thinking_tokens: 100 });
+record({ ...facts, prompts: [first, second] });`;
+  interface Facts {
+    readonly home: string;
+    readonly agentMd: string;
+    readonly image: JsonObject;
+  }
 
   it.each([false, true])("shares one tool tree (overlay %s)", async (overlay) => {
-    const workDir = mkdtempSync(join(root, "work-"));
-    const toolTree = mkdtempSync(join(root, "tools-"));
-    lay(toolTree, { "bin": null, "env.sh": "export TOOL_ENV=1\n" });
-    const staging = mkdtempSync(join(root, "staging-"));
-    const programs = [
-      { name: "echo_args", description: "Show arguments.", parameters: Type.Object({ n: Type.Integer() }) },
-    ];
-    const cli = installToolCli(staging, programs);
-    writeFileSync(join(toolTree, "bin", "echo_args"), '#!/bin/sh\nprintf "%s" "$1"\n', { mode: 0o755 });
-    const logPath = join(workDir, "log.jsonl");
-    const recordPath = join(root, "captured-run.json");
-    lay(workDir, { ".agents": null, "ans.txt": "42" });
-    const existingMcp = JSON.stringify({ mcpServers: { existing: { serverUrl: "http://127.0.0.1:9" } } });
-    writeFileSync(join(workDir, ".agents", "mcp_config.json"), existingMcp);
-    const toolBuild = mkdtempSync(join(root, "build-"));
-
-    const fakeAgy = makeFakeAgy(
-      "seat-full",
-      `
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-const args = process.argv.slice(2);
-const cwd = process.cwd();
-const agentMd = readFileSync(join(cwd, ".agents", "agents", "anabasis-seat", "agent.md"), "utf8");
-const mcpCfg = JSON.parse(readFileSync(join(cwd, ".agents", "mcp_config.json"), "utf8"));
-const bridge = mcpCfg.mcpServers.anabasis;
-
-async function mcpPost(body: unknown, auth?: string) {
-  return await fetch(bridge.serverUrl, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-      ...(auth === undefined ? {} : { authorization: auth }),
-    },
-    body: JSON.stringify(body),
-  });
-}
-
-const unauthStatus = (await mcpPost({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} })).status;
-const getStatus = (
-  await fetch(bridge.serverUrl, {
-    method: "GET",
-    headers: { accept: "text/event-stream", authorization: bridge.headers.Authorization },
-  })
-).status;
-const listed = await (
-  await mcpPost({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, bridge.headers.Authorization)
-).json();
-const invalidCall = await (
-  await mcpPost(
-    { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "submit", arguments: {} } },
-    bridge.headers.Authorization,
-  )
-).json();
-const validCall = await (
-  await mcpPost(
-    {
-      jsonrpc: "2.0",
-      id: 4,
-      method: "tools/call",
-      params: { name: "submit", arguments: { answer: { from_file: "ans.txt" } } },
-    },
-    bridge.headers.Authorization,
-  )
-).json();
-const imageCall = await (
-  await mcpPost(
-    { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "read", arguments: { path: "dot.png" } } },
-    bridge.headers.Authorization,
-  )
-).json();
-
-const lines: string[] = [];
-const reader = Bun.stdin.stream().getReader();
-const decoder = new TextDecoder();
-let buf = "";
-async function readLine() {
-  for (;;) {
-    const nl = buf.indexOf("\\n");
-    if (nl !== -1) {
-      const out = buf.slice(0, nl);
-      buf = buf.slice(nl + 1);
-      return out;
-    }
-    const { done, value } = await reader.read();
-    if (done) return null;
-    buf += decoder.decode(value, { stream: true });
-  }
-}
-
-const first = JSON.parse((await readLine()) ?? "{}");
-lines.push(first.message?.content ?? "");
-console.log(JSON.stringify({ event: "init", init: { model: "gemini-4-neon-xhigh" } }));
-console.log(
-  JSON.stringify({
-    event: "step_update",
-    step_update: {
-      step_index: 1,
-      step_type: "tool",
-      state: "ACTIVE",
-      tool_info: { name: "run_command", parameters: { command: "ls" } },
-    },
-  }),
-);
-console.log(
-  JSON.stringify({
-    event: "step_update",
-    step_update: {
-      step_index: 1,
-      step_type: "tool",
-      state: "DONE",
-      tool_info: { name: "run_command", parameters: { command: "ls" }, output: "ok" },
-    },
-  }),
-);
-console.log(
-  JSON.stringify({
-    event: "step_update",
-    step_update: {
-      step_index: 2,
-      step_type: "tool",
-      state: "DONE",
-      tool_info: { name: "mcp_anabasis_submit", parameters: { answer: "42" }, output: "dup" },
-    },
-  }),
-);
-console.log(
-  JSON.stringify({
-    event: "step_update",
-    step_update: { step_index: 3, step_type: "agent_response", state: "ACTIVE", text_delta: "Step " },
-  }),
-);
-console.log(
-  JSON.stringify({
-    event: "step_update",
-    step_update: {
-      step_index: 3,
-      step_type: "agent_response",
-      state: "DONE",
-      text_delta: "one",
-      usage: { input_tokens: 1000, output_tokens: 200, cache_read_tokens: 500, thinking_tokens: 80 },
-    },
-  }),
-);
-console.log(
-  JSON.stringify({
-    event: "result",
-    result: {
-      status: "SUCCESS",
-      response: "Step one",
-      usage: { input_tokens: 1200, output_tokens: 250, cache_read_tokens: 500, thinking_tokens: 100 },
-    },
-  }),
-);
-
-const second = JSON.parse((await readLine()) ?? "{}");
-lines.push(second.message?.content ?? "");
-console.log(
-  JSON.stringify({
-    event: "result",
-    result: {
-      status: "SUCCESS",
-      response: "Step two",
-      usage: { input_tokens: 1500, output_tokens: 300, cache_read_tokens: 700, thinking_tokens: 100 },
-    },
-  }),
-);
-
-writeFileSync(
-  ${JSON.stringify(recordPath)},
-  JSON.stringify({
-    args,
-    home: process.env.HOME ?? "",
-    build: process.env.ANA_TOOLCHAIN_BUILD ?? null,
-    eager: bridge.eager,
-    path: process.env.PATH ?? "",
-    viaCli: args.includes(${JSON.stringify(cli)}) ? Bun.spawnSync(["ana-tool", "echo_args", "--n", "42"]).stdout.toString() : null,
-    bashEnv: process.env.BASH_ENV ?? "",
-    agentMd,
-    existingKept: mcpCfg.mcpServers.existing?.serverUrl ?? null,
-    unauthStatus,
-    getStatus,
-    listed: listed.result?.tools?.map((t: { name: string }) => t.name) ?? [],
-    invalidError: invalidCall.result?.isError ?? false,
-    validResult: validCall.result ?? null,
-    image: imageCall.result ?? null,
-    prompts: lines,
-  }),
-);
-`,
-    );
-
-    let submitted: string | null = null;
-    let continued = false;
-    const turns: AssistantMessage[] = [];
-    const toolEvents: string[] = [];
-    const run = await runAgent({
-      ...neonOf({ executable: fakeAgy }),
-      id: "seat-1",
+    const [cwd, toolTree, staging, toolBuild] = [folder(), folder(), folder(), folder()];
+    lay(toolTree, {
+      "env.sh": "export TOOL_ENV=1\n",
+      "bin/echo_args": ['#!/bin/sh\nprintf "%s" "$1"\n', 0o755],
+    });
+    lay(cwd, { "ans.txt": "42", ".agents/mcp_config.json": MCP });
+    const parameters = Type.Object({ n: Type.Integer() });
+    const own = [{ name: "echo_args", description: "Show arguments.", parameters }];
+    const cli = installToolCli(staging, own);
+    const log = join(cwd, "log.jsonl");
+    const submitted: unknown[] = [];
+    const prompts = ["Second prompt"];
+    const events: string[] = [];
+    const sat = await seat(probe, {
       effort: "xhigh",
       system: "Solve the task carefully.",
       opening: "First prompt",
-      cwd: workDir,
+      cwd,
       toolTree: overlay ? { target: toolTree, lower: "frozen", upper: "private", work: "work" } : toolTree,
       toolCliStaging: staging,
       ...keyIfDefined("toolBuild", overlay ? undefined : toolBuild),
-      trace: { log: logPath, of: "solve" },
-      turns,
-      next: async () => {
-        if (continued) return null;
-        continued = true;
-        return "Second prompt";
-      },
-      onTool: (phase, _callId, tool) => {
-        toolEvents.push(`${phase}:${tool}`);
+      trace: { log, of: "solve" },
+      next: async () => prompts.shift() ?? null,
+      onTool: (phase, _callId, name) => {
+        events.push(`${phase}:${name}`);
       },
       tools: [
-        ...directCodingTools(overlay ? ["read", "bash"] : ["read", "bash", "edit"], undefined, programs),
-        fromHome(workDir, {
-          name: "submit",
-          description: "Submit answer",
-          parameters: Type.Object({ answer: Type.String() }),
-          execute: async (input, api) => {
-            submitted = asString(asRecord(input)?.answer) ?? "";
-            api.output("accepted:");
-            api.output(new TextEncoder().encode(submitted));
-            api.diagnostic({ severity: "info", message: "kept" });
-            return {
-              output: [
-                { type: "image", data: "AA==", mimeType: "image/png" },
-                { type: "text", text: `${api.retainedOutput().text}\r\n` },
-              ],
-            };
-          },
+        ...directCodingTools(overlay ? ["read", "bash"] : ["read", "bash", "edit"], undefined, own),
+        submitting(cwd, async (given, api) => {
+          submitted.push(given);
+          api.output("accepted:");
+          api.output(new TextEncoder().encode("42"));
+          api.diagnostic({ severity: "info", message: "kept" });
+          expect(api.retainedOutput().truncated).toBe(false);
+          return {
+            output: [
+              { type: "image", data: "AA==", mimeType: "image/png" },
+              { type: "text", text: `${api.retainedOutput().text}\r\n` },
+              { type: "text", text: "a line below" },
+            ],
+          };
         }),
       ],
-      stops: [],
     });
-
-    expect(run.cut).toBe(false);
-    expect(run.crash).toBeNull();
-    expect(submitted === "42").toBe(true);
-    expect(turns).toHaveLength(2);
-    expect(turns[0]?.responseModel).toBe("gemini-4-neon");
-    expect(turns.map(({ usage: { cost: _, ...usage } }) => Object.values(usage))).toEqual([
+    expect([sat.cut, sat.crash, submitted]).toEqual([false, null, [{ answer: "42" }]]);
+    expect(sat.turns.map(({ usage: { cost: _, ...usage } }) => Object.values(usage))).toEqual([
       [1200, 250, 500, 0, 1950, 100],
       [300, 50, 200, 0, 550, 0],
     ]);
-    expect(run.spent.tokens).toMatchObject({ input: 1500, output: 300, cacheRead: 700 });
-    expect(run.spent.billed).toBeGreaterThan(0);
+    expect(sat.turns[0]?.responseModel).toBe("gemini-4-neon");
+    expect(sat.spent.tokens).toMatchObject({ input: 1500, output: 300, cacheRead: 700 });
+    expect(sat.spent.billed).toBeGreaterThan(0);
 
-    const captured = asRecord(JSON.parse(readFileSync(recordPath, "utf8")));
-    const args = Array.isArray(captured?.args) ? captured.args.filter(isString) : [];
-    expect(args).toContain("--sandbox");
-    expect(args).toContain("gemini-4-neon-xhigh");
-    expect(args.includes("--add-dir")).toBe(!overlay);
-    expect(args.includes(toolTree)).toBe(!overlay);
-    const settingsIdx = args.indexOf("--settings");
-    const settings = asRecord(JSON.parse(args[settingsIdx + 1] ?? "{}"));
-    expect(settings).toMatchObject({
+    const args = sat.args();
+    for (const arg of ["--sandbox", "gemini-4-neon-xhigh"]) expect(args).toContain(arg);
+    expect(args).not.toContain(staging);
+    expect(["--add-dir", toolTree, cli, toolBuild].map((arg) => args.includes(arg))).toEqual(
+      Array.from({ length: 4 }, () => !overlay),
+    );
+    expect(sat.settings()).toMatchObject({
       toolPermission: "proceed-in-sandbox",
       enableTerminalSandbox: true,
       allowNonWorkspaceAccess: false,
       disableSlashCommands: true,
+      permissions: {
+        allow: ["mcp(anabasis/*)"],
+        deny: overlay ? denied("command", "write_file", "read_file") : [],
+      },
     });
-    expect(settings?.agentMode).toBe(overlay ? undefined : "accept-edits");
-    expect(settings?.permissions).toEqual({
-      allow: ["mcp(anabasis/*)"],
-      deny: overlay ? ["command(*)", "write_file(*)", "read_file(*)"] : [],
-    });
-    expect(captured?.eager).toBe(true);
-    const isolatedHome = asString(captured?.home) ?? "";
-    expect(isolatedHome).toContain("ana-agy-home-");
-    expect(existsSync(isolatedHome)).toBe(false);
-    expect(args.includes(cli)).toBe(!overlay);
-    expect(args).not.toContain(staging);
-    expect([captured?.build, args.includes(toolBuild)]).toEqual(overlay ? [null, false] : [toolBuild, true]);
-    if (overlay) expect(captured?.viaCli).toBeNull();
-    else {
-      expect((asString(captured?.path) ?? "").split(":").slice(0, 2)).toEqual([cli, join(toolTree, "bin")]);
-      expect(captured?.viaCli).toBe('{"n": 42}');
-      expect(captured?.bashEnv).toBe(join(toolTree, "env.sh"));
-    }
-    expect(captured?.agentMd).not.toContain("echo_args");
-    expect(captured?.agentMd).toContain("Solve the task carefully.");
-    expect(captured?.existingKept).toBe("http://127.0.0.1:9");
-    expect(captured?.unauthStatus).toBe(401);
-    expect(captured?.getStatus).toBe(405);
-    expect(captured?.listed).toEqual(
-      overlay ? ["read", "bash", "echo_args", "submit"] : ["echo_args", "submit"],
-    );
-    expect(captured?.invalidError).toBe(true);
-    const validResult = asRecord(captured?.validResult);
-    expect(validResult?.isError).toBe(false);
-    expect(validResult?.content).toMatchObject([
-      { type: "image" },
-      { text: "accepted:42\r\n" },
-      { text: "<harness>\n[info] kept\n</harness>" },
-    ]);
-    expect(captured?.prompts).toEqual(["First prompt", "Second prompt"]);
+    expect(sat.settings()?.agentMode).toBe(overlay ? undefined : "accept-edits");
 
-    expect(toolEvents.filter((event) => event === "end:submit")).toHaveLength(2);
-    expect(toolEvents).toContain("start:run_command");
-    expect(toolEvents).toContain("end:run_command");
-    const trace = traceOf(read(logPath), "solve", "seat-1");
+    const facts = parseJsonAs<Facts>(sat.recorded());
+    expect(facts).toMatchObject({
+      existing: "http://127.0.0.1:9",
+      eager: true,
+      stranger: 401,
+      get: 405,
+      listed: overlay ? ["read", "bash", "echo_args", "submit"] : ["echo_args", "submit"],
+      invalid: { isError: true },
+      valid: {
+        isError: false,
+        content: [
+          { type: "image" },
+          { text: "accepted:42\r\n\na line below" },
+          { text: "<harness>\n[info] kept\n</harness>" },
+        ],
+      },
+      prompts: ["First prompt", "Second prompt"],
+      ...(overlay
+        ? { build: null, viaCli: null }
+        : {
+            build: toolBuild,
+            viaCli: '{"n": 42}',
+            path: [cli, join(toolTree, "bin")],
+            bashEnv: join(toolTree, "env.sh"),
+          }),
+    });
+    expect(facts.home).toContain("ana-agy-home-");
+    expect(existsSync(facts.home)).toBe(false);
+    expect(facts.agentMd).not.toContain("echo_args");
+    expect(facts.agentMd).toContain("Solve the task carefully.");
+
+    expect(events.filter((event) => event === "end:submit")).toHaveLength(2);
+    for (const event of ["start:run_command", "end:run_command"]) expect(events).toContain(event);
+    const trace = traceOf(read(log), "solve", "seat");
     expect(trace.turns).toHaveLength(2);
     expect(trace.calls.map(({ tool }) => tool).filter((tool) => tool !== "read")).toEqual([
       "submit",
       "submit",
       "run_command",
     ]);
+    expect(existsSync(join(cwd, ".agents", "agents"))).toBe(false);
+    expect(readFileSync(join(cwd, ".agents", "mcp_config.json"), "utf8")).toBe(MCP);
+  });
 
-    expect(existsSync(join(workDir, ".agents", "agents"))).toBe(false);
-    expect(readFileSync(join(workDir, ".agents", "mcp_config.json"), "utf8")).toBe(existingMcp);
-
-    writeFileSync(join(workDir, "dot.png"), Buffer.from(DOT, "base64"));
-    await runAgent({
-      ...neonOf({ executable: fakeAgy, webSearch: false }),
-      id: "seat-no-web",
-      effort: "minimal",
-      system: "Audit.",
-      opening: "First prompt",
-      cwd: workDir,
-      env: new NodeExecutionEnv({ cwd: workDir, shellPath: "/bin/sh" }),
-      turns: [],
-      tools: [
-        ...directCodingTools(["read", "bash", "write"]),
-        fromHome(workDir, {
-          name: "submit",
-          description: "Submit answer",
-          parameters: Type.Object({ answer: Type.String() }),
-          execute: async () => ({ output: [{ type: "text", text: "ok" }] }),
-        }),
-      ],
-      stops: [],
-    });
-    const audit = asRecord(JSON.parse(readFileSync(recordPath, "utf8")));
-    expect(audit?.listed).toEqual(["read", "bash", "write", "submit"]);
-    expect(asRecord(audit?.image)?.content).toMatchObject([{ type: "image", data: DOT }, { type: "text" }]);
-    const noWebArgs = audit?.args;
-    const noWebList = Array.isArray(noWebArgs) ? noWebArgs.filter(isString) : [];
-    expect(noWebList).not.toContain(cli);
-    expect(noWebList).toContain("gemini-4-neon-low");
-    expect(asRecord(permissionsOf("seat-full"))?.deny).toEqual(
-      ["command", "write_file", "read_file", "read_url", "execute_url", "download_url"].map((n) => `${n}(*)`),
+  it("closes the web to a seat without it, and shows a picture it reads", async () => {
+    const cwd = folder();
+    lay(cwd, { "dot.png": Buffer.from(DOT, "base64"), "ans.txt": "42" });
+    const env = new NodeExecutionEnv({ cwd, shellPath: "/bin/sh" });
+    const tools = [...directCodingTools(["read", "bash", "write"]), submitting(cwd, async () => OK)];
+    const sat = await seat(probe, { cwd, env, tools, effort: "minimal" }, { webSearch: false });
+    const { image, ...facts } = parseJsonAs<Facts>(sat.recorded());
+    expect(facts).toMatchObject({ listed: ["read", "bash", "write", "submit"], viaCli: null });
+    expect(image.content).toMatchObject([{ type: "image", data: DOT }, { type: "text" }]);
+    expect(sat.args()).toContain("gemini-4-neon-low");
+    expect(asRecord(sat.settings()?.permissions)?.deny).toEqual(
+      denied("command", "write_file", "read_file", "read_url", "execute_url", "download_url"),
     );
   });
 
-  it("preserves result.usage when a terminating domain tool flips over() before the result frame", async () => {
-    const workDir = mkdtempSync(join(root, "work-over-"));
-    const fakeAgy = makeFakeAgy(
-      "seat-over",
-      `${MCP_HELPER}
-await mcpCall(1, "submit", { answer: "done" });
-console.log(JSON.stringify({ event: "step_update", step_update: { step_index: 1, step_type: "agent_response", state: "DONE", text_delta: "Submitted." } }));
-console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "Submitted.", usage: { input_tokens: 400, output_tokens: 60, cache_read_tokens: 100, thinking_tokens: 9 } } }));`,
+  it("shows what a command printed when it fails or prints too much, as Pi does", async () => {
+    const cwd = folder();
+    const sat = await seat(
+      `const answers = [];
+for (const command of ["echo seen; exit 3", "echo late; sleep 5", "seq 1 30000"]) {
+  const { isError, content } = await call("bash", { command, timeout: 1 });
+  answers.push([isError, content.map(({ text }) => text).join("|")]);
+}
+record(answers);
+done("done");`,
+      { cwd, env: new NodeExecutionEnv({ cwd }), tools: directCodingTools(["bash"]) },
     );
-    let done = false;
-    const turns: AssistantMessage[] = [];
-    const run = await runAgent({
-      ...neonOf({ executable: fakeAgy }),
-      id: "seat-over",
-      effort: "medium",
-      system: "Submit once.",
-      opening: "Go",
-      cwd: workDir,
-      turns,
-      over: () => done,
-      next: async () => "Should never be sent",
-      tools: [
-        {
-          name: "submit",
-          description: "Submit answer",
-          parameters: Type.Object({ answer: Type.String() }),
-          execute: async () => {
-            done = true;
-            return { output: [{ type: "text", text: "ok" }] };
-          },
-        },
-      ],
-      stops: [],
+    expect(sat.crash).toBeNull();
+    const [failed, late, long] = parseJsonAs<[boolean, string][]>(sat.recorded());
+    expect(failed).toEqual([true, "seen\n|<harness>\n[error] Command exited with code 3\n</harness>"]);
+    expect(late).toEqual([true, "late\n|<harness>\n[error] Command timed out after 1 seconds\n</harness>"]);
+    expect(long?.[0]).toBe(false);
+    expect(long?.[1]).toContain("\n30000\n|<harness>\n[info] Full output: ");
+    expect(long?.[1]).toContain("[warn] Output truncated to its end: 28");
+    expect(long?.[1].length).toBeLessThan(52_000);
+  });
+
+  it("answers one tool call at a time", async () => {
+    let [inFlight, most, completed] = [0, 0, 0];
+    const slow = quick("slow", async () => {
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await Bun.sleep(25);
+      inFlight -= 1;
+      completed += 1;
+      return OK;
     });
-    expect([run.cut, run.crash, turns.length, existsSync(join(workDir, ".agents"))]).toEqual([
-      false,
-      null,
-      1,
-      false,
-    ]);
-    expect(run.spent.tokens).toMatchObject({ input: 400, output: 60, cacheRead: 100 });
-    expect([turns[0]?.usage.reasoning, permissionsOf("seat-over")]).toEqual([
-      9,
-      { allow: ["mcp(anabasis/*)"], deny: ["command(*)", "write_file(*)", "read_file(*)"] },
-    ]);
+    const sat = await seat(`await Promise.all([call("slow"), call("slow")]);\ndone("done");`, {
+      tools: [slow],
+    });
+    expect([sat.crash, completed, most]).toEqual([null, 2, 1]);
   });
+});
 
-  const quick = (name: string, act: () => Promise<void>) => ({
-    name,
-    description: name,
-    parameters: Type.Object({}),
-    execute: async () => {
-      await act();
-      return { output: [{ type: "text" as const, text: "ok" }] };
-    },
-  });
-
+describe("the turns of an agy seat", () => {
   it("logs a nudge as heard while the program reads, and as refused once the seat has ended", async () => {
     const log = join(root, "nudged.jsonl");
-    const executable = makeFakeAgy(
-      "seat-nudged",
-      `${MCP_HELPER}
-import { closeSync, openSync } from "node:fs";
-import { createInterface } from "node:readline";
-const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
-await lines.next();
-await mcpCall(1, "work");
-const { message } = JSON.parse((await lines.next()).value);
+    let send = async (_said: string) => {};
+    const sending = (words: string) => async () => {
+      await send(words);
+      return OK;
+    };
+    const sat = await seat(
+      `await heard();
+await call("work");
+const nudge = await heard();
 closeSync(0);
 openSync("/dev/null", "r");
-await mcpCall(2, "deaf");
-console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: message.content } }));
+await call("deaf");
+done(nudge);
 process.exit();`,
-    );
-    let send = async (_said: string) => {};
-    const turns: AssistantMessage[] = [];
-    const run = await runAgent({
-      ...neonOf({ executable }),
-      id: "seat-nudged",
-      effort: "medium",
-      system: "Work.",
-      opening: "Go",
-      cwd: mkdtempSync(join(root, "work-nudged-")),
-      turns,
-      trace: { log, of: "build" },
-      steer: (given) => {
-        send = given;
+      {
+        trace: { log, of: "build" },
+        steer: (given) => {
+          send = given;
+        },
+        tools: [quick("work", sending("Look here")), quick("deaf", sending("No reader"))],
       },
-      tools: [quick("work", async () => send("Look here")), quick("deaf", async () => send("No reader"))],
-      stops: [],
-    });
+    );
     await send("Too late");
-    expect([run.crash, turns.at(-1)?.content]).toEqual([null, [{ type: "text", text: "Look here" }]]);
+    expect([sat.crash, sat.said.at(-1)]).toEqual([null, "Look here"]);
     expect(
       read(log).flatMap(({ data }) => (data.tool === "steer" ? [[data.text, data.isError]] : [])),
     ).toEqual([
@@ -606,94 +437,53 @@ process.exit();`,
     ]);
   });
 
-  const told = (update: JsonObject) => JSON.stringify({ event: "step_update", step_update: update });
-  const steps = (name: string, updates: readonly JsonObject[], first = "") =>
-    makeFakeAgy(
-      name,
-      `${first}
-process.stdout.write(${JSON.stringify([...updates.map(told), JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "late" } })].join("\n"))});`,
-    );
-  const says = (step_index: number, state: string, text_delta: string, usage?: JsonObject) => ({
-    step_index,
-    step_type: "agent_response",
-    state,
-    text_delta,
-    ...keyIfDefined("usage", usage),
-  });
-  const uses = (step_index: number, state: string, tool_info: JsonObject) => ({
-    step_index,
-    step_type: "tool",
-    state,
-    tool_info,
-  });
-
   it("records each native step once, and leaves its own tools to the bridge", async () => {
-    const cwd = mkdtempSync(join(root, "work-steps-"));
-    const log = join(cwd, "log.jsonl");
+    const log = join(root, "steps.jsonl");
     const viaBridge = (name: string, parameters: JsonObject = {}) => uses(9, "DONE", { name, parameters });
-    const executable = steps(
-      "seat-steps",
-      [
-        uses(1, "ACTIVE", { name: "run_command" }),
-        uses(1, "ACTIVE", { name: "run_command" }),
-        uses(2, "DONE", { name: "view_file", error: { code: 5 } }),
-        uses(1, "DONE", { name: "run_command", parameters: { command: "ls" }, error: { message: "denied" } }),
-        viaBridge("mcp_anabasis_note"),
-        viaBridge("mcp__anabasis__note"),
-        viaBridge("call_mcp_tool", { ServerName: "anabasis" }),
-        viaBridge("call_mcp_tool", { ServerName: "other" }),
-        viaBridge("anabasis", { ServerName: "anabasis" }),
-        { step_index: 3, step_type: "tool", state: "DONE", tool_name: "older" },
-        { step_index: 4, step_type: "thinking", state: "DONE", text_delta: "hidden" },
-        says(5, "ACTIVE", "one "),
-        says(5, "DONE", "answer"),
-        says(6, "DONE", "", { input_tokens: 7 }),
-      ],
-      `${MCP_HELPER}
-for (const [id, name] of ["note", "quiet", "refuse", "broken", "absent"].entries()) {
-  const { result } = await (await mcpCall(id, name)).json();
-  if (result.isError !== id > 1) process.exit(id + 10);
-}`,
-    );
-    const noting = (name: string, execute: ToolRegistration["execute"]) => ({
-      name,
-      description: name,
-      parameters: Type.Object({}),
-      execute,
-    });
-    const turns: AssistantMessage[] = [];
     const events: string[] = [];
-    const run = await runAgent({
-      ...neonOf({ executable }),
-      id: "seat-steps",
-      effort: "medium",
-      system: "Work.",
-      opening: "Go",
-      cwd,
-      turns,
-      trace: { log, of: "solve" },
-      onTool: (...event) => {
-        events.push(event.join(" "));
+    const sat = await seat(
+      `for (const name of ["note", "quiet", "refuse", "broken", "absent"])
+  if ((await call(name)).isError !== !["note", "quiet"].includes(name)) process.exit(9);
+${told(
+  uses(1, "ACTIVE", { name: "run_command" }),
+  uses(1, "ACTIVE", { name: "run_command" }),
+  uses(2, "DONE", { name: "view_file", error: { code: 5 } }),
+  uses(1, "DONE", { name: "run_command", parameters: { command: "ls" }, error: { message: "denied" } }),
+  viaBridge("mcp_anabasis_note"),
+  viaBridge("mcp__anabasis__note"),
+  viaBridge("call_mcp_tool", { ServerName: "anabasis" }),
+  viaBridge("call_mcp_tool", { ServerName: "other" }),
+  viaBridge("anabasis", { ServerName: "anabasis" }),
+  { step_index: 3, step_type: "tool", state: "DONE", tool_name: "older" },
+  { step_index: 4, step_type: "thinking", state: "DONE", text_delta: "hidden" },
+  says(5, "ACTIVE", "one "),
+  says(5, "DONE", "answer"),
+  says(6, "DONE", "", { input_tokens: 7 }),
+)}done("late");`,
+      {
+        trace: { log, of: "solve" },
+        onTool: (...event) => {
+          events.push(event.join(" "));
+        },
+        tools: [
+          quick("note", async () => ({
+            output: [{ type: "text", text: "kept" }],
+            diagnostics: [{ severity: "info", message: "once" }],
+          })),
+          quick("quiet", async (_input, api) => {
+            api.output("streamed");
+            api.diagnostic({ severity: "info", message: "aside" });
+            return {};
+          }),
+          quick("refuse", async () => ({ output: [{ type: "text", text: "no" }], isError: true })),
+          quick("broken", async () => {
+            throw new Error("gone");
+          }),
+        ],
       },
-      tools: [
-        noting("note", async () => ({
-          output: [{ type: "text", text: "kept" }],
-          diagnostics: [{ severity: "info", message: "once" }],
-        })),
-        noting("quiet", async (_input, api) => {
-          api.output("streamed");
-          api.diagnostic({ severity: "info", message: "aside" });
-          return {};
-        }),
-        noting("refuse", async () => ({ output: [{ type: "text", text: "no" }], isError: true })),
-        noting("broken", async () => {
-          throw new Error("gone");
-        }),
-      ],
-      stops: [],
-    });
-    expect(run.crash).toBeNull();
-    expect(turns.map(({ content, usage }) => [content, usage.input])).toEqual([
+    );
+    expect(sat.crash).toBeNull();
+    expect(sat.turns.map(({ content, usage }) => [content, usage.input])).toEqual([
       [[{ type: "text", text: "one answer" }], 0],
       [[], 7],
     ]);
@@ -721,6 +511,41 @@ for (const [id, name] of ["note", "quiet", "refuse", "broken", "absent"].entries
     );
   });
 
+  it("keeps the usage of the result, and starts no native tool, once a tool of ours ends the work", async () => {
+    let over = false;
+    const events: string[] = [];
+    const spec: Partial<AgentSpec> = {
+      over: () => over,
+      next: async () => "Should never be sent",
+      onTool: (phase, _id, name) => {
+        events.push(`${phase} ${name}`);
+      },
+      tools: [
+        quick("submit", async () => {
+          over = true;
+          return OK;
+        }),
+      ],
+    };
+    const sat = await seat(
+      `await call("submit");
+${told(says(1, "DONE", "Submitted."))}
+done("Submitted.", { input_tokens: 400, output_tokens: 60, cache_read_tokens: 100, thinking_tokens: 9 });`,
+      spec,
+    );
+    expect([sat.cut, sat.crash, sat.said, sat.staged]).toEqual([false, null, ["Submitted."], false]);
+    expect(sat.spent.tokens).toMatchObject({ input: 400, output: 60, cacheRead: 100 });
+    expect([sat.turns[0]?.usage.reasoning, sat.settings()?.permissions]).toEqual([
+      9,
+      { allow: ["mcp(anabasis/*)"], deny: denied("command", "write_file", "read_file") },
+    ]);
+
+    [over, events.length] = [false, 0];
+    const late = told(uses(1, "ACTIVE", { name: "run_command" }), says(2, "DONE", "more"));
+    const ended = await seat(`await call("submit");\n${late}done("late");`, spec);
+    expect([ended.crash, events, ended.said]).toEqual([null, ["start submit", "end submit"], []]);
+  });
+
   it.each([
     { most: 1, abort: false, expected: [1, 1] },
     { most: 1, abort: true, expected: [1, 0] },
@@ -728,17 +553,8 @@ for (const [id, name] of ["note", "quiet", "refuse", "broken", "absent"].entries
     { most: undefined, abort: false, expected: [2, 1] },
   ])("ends at the last turn it may take, and rests first unless it was stopped: %j", async (given) => {
     const stop = new AbortController();
-    const turns: AssistantMessage[] = [];
     let rests = 0;
-    await runAgent({
-      ...neonOf({ executable: steps("seat-most", [says(1, "DONE", "one"), says(2, "DONE", "two")]) }),
-      id: "seat-most",
-      effort: "medium",
-      system: "Work.",
-      opening: "Go",
-      cwd: mkdtempSync(join(root, "work-most-")),
-      turns,
-      tools: [],
+    const { turns } = await seat(`${told(says(1, "DONE", "one"), says(2, "DONE", "two"))}done("late");`, {
       ...keyIfDefined("most", given.most),
       onTurn: () => {
         if (given.abort) stop.abort();
@@ -752,44 +568,40 @@ for (const [id, name] of ["note", "quiet", "refuse", "broken", "absent"].entries
     expect([turns.length, rests]).toEqual([...given.expected]);
   });
 
-  it("starts no native tool once its work is over", async () => {
-    const events: string[] = [];
-    let over = false;
-    const turns: AssistantMessage[] = [];
-    const run = await runAgent({
-      ...neonOf({
-        executable: steps(
-          "seat-ended",
-          [uses(1, "ACTIVE", { name: "run_command" }), says(2, "DONE", "more")],
-          `${MCP_HELPER}\nawait mcpCall(1, "submit");`,
-        ),
-      }),
-      id: "seat-ended",
-      effort: "medium",
-      system: "Work.",
-      opening: "Go",
-      cwd: mkdtempSync(join(root, "work-ended-")),
-      turns,
-      over: () => over,
-      onTool: (phase, _id, name) => {
-        events.push(`${phase} ${name}`);
-      },
-      tools: [
-        {
-          name: "submit",
-          description: "Submit",
-          parameters: Type.Object({}),
-          execute: async () => {
-            over = true;
-            return { output: [{ type: "text", text: "ok" }] };
-          },
+  it.each([false, true])("sends the words of a rest before it asks for more (finish %s)", async (finish) => {
+    let [finished, rests, asked] = [false, 0, 0];
+    const sat = await seat(
+      `for (const turn of [1, 2]) {
+  const said = await heard();
+  if (turn === 1 && ${String(finish)}) await call("finish");
+  done(turn + ":" + said);
+}`,
+      {
+        opening: "ask-1",
+        over: () => finished,
+        afterTools: async () => {
+          rests += 1;
+          finished &&= rests > 1;
+          return rests === 1 ? "ask-2" : null;
         },
-      ],
-      stops: [],
-    });
-    expect([run.crash, events, turns.length]).toEqual([null, ["start submit", "end submit"], 0]);
+        next: async () => {
+          asked += 1;
+          return null;
+        },
+        tools: [
+          quick("finish", async () => {
+            finished = true;
+            return OK;
+          }),
+        ],
+      },
+    );
+    expect([sat.cut, sat.crash, sat.staged, rests, asked]).toEqual([false, null, false, 2, 1]);
+    expect(sat.said).toEqual(["1:ask-1", "2:ask-2"]);
   });
+});
 
+describe("the limits and stops of an agy seat", () => {
   it.each([
     ["Quota limit exceeded", "2026-12-17T15:04:53.000Z"],
     ["Quota limit exceeded (limit reached|1797552000)", "2026-12-18T00:00:00.000Z"],
@@ -797,40 +609,43 @@ for (const [id, name] of ["note", "quiet", "refuse", "broken", "absent"].entries
   ])(
     "adds the reset time from agy usage --json to %s alone, asks no more and leaves no folder",
     async (error, reset) => {
-      const workDir = mkdtempSync(join(root, "work-limit-"));
-      const resetIso = "2026-12-17T15:04:53Z";
-      const fakeAgy = makeFakeAgy(
-        "seat-limit",
-        `if (process.argv[2] === "usage") {
+      const later = { reset_time: "2027-01-01T00:00:00Z" };
+      const spent = (reset_time: string) => ({ remaining_fraction: 0, reset_time });
+      const buckets = [
+        null,
+        later,
+        { ...later, remaining_fraction: 0.5 },
+        spent("2026-12-17T11:00:00Z"),
+        { id: "gemini-4-neon", ...spent("2026-12-17T15:04:53Z") },
+        spent("soon"),
+      ];
+      const groups = [
+        { name: "Gemini 4", buckets },
+        { name: "Claude", buckets: [spent(later.reset_time)] },
+      ];
+      let asked = 0;
+      const sat = await seat(
+        `if (usage) {
   if (process.env.SEAT_LOGIN !== "kept") process.exit(1);
-  console.log(JSON.stringify({ status: "SUCCESS", command: { data: { groups: [{ name: "Gemini 4", buckets: [null, { reset_time: "2027-01-01T00:00:00Z" }, { remaining_fraction: 0.5, reset_time: "2027-01-01T00:00:00Z" }, { remaining_fraction: 0, reset_time: "2026-12-17T11:00:00Z" }, { id: "gemini-4-neon", remaining_fraction: 0, reset_time: "${resetIso}" }, { remaining_fraction: 0, reset_time: "soon" }] }, { name: "Claude", buckets: [{ remaining_fraction: 0, reset_time: "2027-01-01T00:00:00Z" }] }] } } }));
+  console.log(${JSON.stringify(JSON.stringify({ status: "SUCCESS", command: { data: { groups } } }))});
   process.exit(0);
 }
-const { existsSync, rmSync } = require("node:fs");
-if (existsSync(${JSON.stringify(join(workDir, ".agents", "mcp_config.json"))})) process.exit(7);
-rmSync(${JSON.stringify(join(workDir, ".agents"))}, { recursive: true });
-console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: ${JSON.stringify(error)} } }));`,
-      );
-      let asked = 0;
-      const run = await runAgent({
-        ...neonOf({ executable: fakeAgy, env: { SEAT_LOGIN: "kept" } }),
-        id: "seat-limit",
-        effort: "medium",
-        system: "Audit.",
-        opening: "Go",
-        cwd: workDir,
-        turns: [],
-        tools: [quick("read", async () => {})],
-        next: async () => {
-          asked += 1;
-          return null;
+if (existsSync(".agents/mcp_config.json")) process.exit(7);
+rmSync(".agents", { recursive: true });
+fails(${JSON.stringify(error)});`,
+        {
+          tools: [quick("read")],
+          next: async () => {
+            asked += 1;
+            return null;
+          },
         },
-        stops: [],
-      });
-      expect([run.cut, asked, existsSync(join(workDir, ".agents"))]).toEqual([false, 0, false]);
-      expect(run.crash).toContain(error);
-      expect(resetOf(run.crash ?? "", new Date("2026-12-17T10:00:00Z"))?.toISOString()).toBe(reset);
-      expect(permissionsOf("seat-limit")).toEqual({ deny: ["command(*)", "write_file(*)"] });
+        { env: { SEAT_LOGIN: "kept" } },
+      );
+      expect([sat.cut, asked, sat.staged]).toEqual([false, 0, false]);
+      expect(sat.crash).toContain(error);
+      expect(resetOf(sat.crash ?? "", new Date("2026-12-17T10:00:00Z"))?.toISOString()).toBe(reset);
+      expect(sat.settings()?.permissions).toEqual({ deny: denied("command", "write_file") });
     },
   );
 
@@ -841,274 +656,48 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
     { input: 1, most: 2, reply: true, waits: 1 },
     { input: 1, most: 2, reply: false, waits: 1 },
   ])("handles quota in the same CLI process with %j", async ({ input, most, reply, waits }) => {
-    const executable = makeFakeAgy(
-      "seat-wait",
-      `import { createInterface } from "node:readline";
-let seen = 0;
-for await (const line of createInterface({ input: process.stdin })) {
-  seen += 1;
-  if (seen === 2 && !${String(reply)}) process.exit(0);
-  const result = seen === 1
-    ? { status: "ERROR", error: "Quota limit exceeded (limit reached|9999999999)", usage: { input_tokens: ${String(input)} } }
-    : { status: "SUCCESS", response: String(seen) + ":" + JSON.parse(line).message.content };
-  console.log(JSON.stringify({ event: "result", result }));
-  if (seen === 2) break;
-}`,
-    );
-    const turns: AssistantMessage[] = [];
     let waited = 0;
-    const run = await runAgent({
-      ...neonOf({ executable }),
-      id: "seat-wait",
-      effort: "medium",
-      system: "Build.",
-      opening: "Begin.",
-      cwd: mkdtempSync(join(root, "work-wait-")),
-      turns,
-      tools: [],
-      stops: [],
-      most,
-      waitForProvider: async () => ++waited === 1,
-    });
+    const sat = await seat(
+      `await heard();
+fails("Quota limit exceeded (limit reached|9999999999)", { input_tokens: ${String(input)} });
+const said = await heard();
+if (!${String(reply)}) process.exit(0);
+done("2:" + said);`,
+      { most, waitForProvider: async () => ++waited === 1 },
+    );
     expect(waited).toBe(waits);
-    expect(turns.map((turn) => turn.usage.input)).toEqual([
+    expect(sat.turns.map((turn) => turn.usage.input)).toEqual([
       ...(input > 0 ? [input] : []),
       ...(reply ? [0] : []),
     ]);
-    if (reply) {
-      expect(run.crash).toBeNull();
-      expect(turns.at(-1)?.content).toEqual([{ type: "text", text: "2:Continue." }]);
-    } else expect(run.crash).toContain(input === 1 ? "Quota limit exceeded" : "before a result");
-  });
-
-  it("shows what a command printed when it fails or prints too much, as Pi does", async () => {
-    const workDir = mkdtempSync(join(root, "work-"));
-    const recordPath = join(workDir, "answers.json");
-    const commands = ["echo seen; exit 3", "echo late; sleep 5", "seq 1 30000"];
-    const fakeAgy = makeFakeAgy(
-      "seat-output",
-      `${MCP_HELPER}
-import { writeFileSync } from "node:fs";
-const answers = [];
-for (const [id, command] of ${JSON.stringify(commands)}.entries())
-{
-  const { result } = await (await mcpCall(id, "bash", { command, timeout: 1 })).json();
-  answers.push({ isError: result.isError, text: result.content.map(({ text }) => text).join("|") });
-}
-writeFileSync(${JSON.stringify(recordPath)}, JSON.stringify(answers));
-console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "done" } }));`,
-    );
-    const run = await runAgent({
-      ...neonOf({ executable: fakeAgy }),
-      id: "seat-output",
-      effort: "high",
-      system: "s",
-      opening: "go",
-      cwd: workDir,
-      env: new NodeExecutionEnv({ cwd: workDir }),
-      turns: [],
-      tools: directCodingTools(["bash"]),
-      stops: [],
-    });
-    expect(run.crash).toBeNull();
-    const answers = parseJsonAs<{ isError: boolean; text: string }[]>(readFileSync(recordPath, "utf8"));
-    expect(answers.map(({ isError }) => isError)).toEqual([true, true, false]);
-    const [failed = "", late = "", long = ""] = answers.map(({ text }) => text);
-    expect(failed).toBe("seen\n|<harness>\n[error] Command exited with code 3\n</harness>");
-    expect(late).toBe("late\n|<harness>\n[error] Command timed out after 1 seconds\n</harness>");
-    expect(long).toContain("\n30000\n|<harness>\n[info] Full output: ");
-    expect(long).toContain("[warn] Output truncated to its end: 28");
-    expect(long.length).toBeLessThan(52_000);
+    if (reply) expect([sat.crash, sat.said.at(-1)]).toEqual([null, "2:Continue."]);
+    else expect(sat.crash).toContain(input === 1 ? "Quota limit exceeded" : "before a result");
   });
 
   it("stops cleanly and reaps the child process when aborted", async () => {
-    const workDir = mkdtempSync(join(root, "work-abort-"));
-    const pidFile = join(root, "child.pid");
-    const fakeAgy = makeFakeAgy(
-      "seat-hang",
-      `import { writeFileSync } from "node:fs";
-const child = Bun.spawn(["sleep", "60"]);
-writeFileSync(${JSON.stringify(pidFile)}, [process.pid, child.pid].join(" "));
-console.log(JSON.stringify({ event: "init", init: { model: "gemini-4-neon-medium" } }));
-setInterval(() => {}, 60_000);
-`,
-    );
+    const pids = join(root, "child.pid");
     const stop = new AbortController();
-    const pending = runAgent({
-      ...neonOf({ executable: fakeAgy }),
-      id: "seat-abort",
-      effort: "medium",
-      system: "Wait.",
-      opening: "Go",
-      cwd: workDir,
-      turns: [],
-      tools: [],
-      stops: [stop.signal],
-    });
-    await waitFor(() => existsSync(pidFile));
+    const pending = seat(
+      `const child = Bun.spawn(["sleep", "60"]);
+writeFileSync(${JSON.stringify(pids)}, [process.pid, child.pid].join(" "));
+tell("init", { model: "gemini-4-neon-medium" });
+setInterval(() => {}, 60_000);`,
+      { stops: [stop.signal] },
+    );
+    await waitFor(() => existsSync(pids) && readFileSync(pids, "utf8") !== "");
     stop.abort();
-    const run = await pending;
-    expect([run.cut, run.thrown, existsSync(join(workDir, ".agents"))]).toEqual([true, null, false]);
-    expect(await leftAlive(readFileSync(pidFile, "utf8").split(" ").map(Number))).toEqual([]);
+    const { cut, thrown, staged } = await pending;
+    expect([cut, thrown, staged]).toEqual([true, null, false]);
+    expect(await leftAlive(readFileSync(pids, "utf8").split(" ").map(Number))).toEqual([]);
   });
 
-  it("delivers an afterTools wake prompt before falling back to next", async () => {
-    const workDir = mkdtempSync(join(root, "work-after-tools-"));
-    const fakeAgy = makeFakeAgy(
-      "seat-after-tools",
-      `import { createInterface } from "node:readline";
-console.log(JSON.stringify({ event: "init", init: { model: "gemini-4-neon-medium" } }));
-let seen = 0;
-for await (const line of createInterface({ input: process.stdin })) {
-  seen += 1;
-  console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "seen:" + String(seen) + ":" + JSON.parse(line).message.content } }));
-  if (seen >= 2) break;
-}`,
-    );
-    const turns: AssistantMessage[] = [];
-    let [woken, nextCalls] = [false, 0];
-    const run = await runAgent({
-      ...neonOf({ executable: fakeAgy }),
-      id: "seat-after-tools",
-      effort: "medium",
-      system: "Rest and wake.",
-      opening: "ask-1",
-      cwd: workDir,
-      turns,
-      tools: [],
-      stops: [],
-      afterTools: async () => {
-        if (woken) return null;
-        woken = true;
-        return "ask-2";
-      },
-      next: async () => {
-        nextCalls += 1;
-        return null;
-      },
-    });
-    expect([run.cut, run.crash, nextCalls, existsSync(join(workDir, ".agents"))]).toEqual([
-      false,
-      null,
-      1,
-      false,
-    ]);
-    expect(turns.map((turn) => (turn.content[0]?.type === "text" ? turn.content[0].text : ""))).toEqual([
-      "seen:1:ask-1",
-      "seen:2:ask-2",
-    ]);
-  });
-
-  it("runs afterTools before stopped() when a finish tool sets over() before the result frame", async () => {
-    const workDir = mkdtempSync(join(root, "work-finish-after-tools-"));
-    const fakeAgy = makeFakeAgy(
-      "seat-finish-after",
-      `import { createInterface } from "node:readline";
-${MCP_HELPER}
-console.log(JSON.stringify({ event: "init", init: { model: "gemini-4-neon-medium" } }));
-let turn = 0;
-for await (const line of createInterface({ input: process.stdin })) {
-  turn += 1;
-  if (turn === 1) await mcpCall(1, "finish");
-  console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "turn-" + String(turn) + ":" + JSON.parse(line).message.content } }));
-  if (turn >= 2) break;
-}`,
-    );
-    let [finished, afterToolsRuns] = [false, 0];
-    const turns: AssistantMessage[] = [];
-    const run = await runAgent({
-      ...neonOf({ executable: fakeAgy }),
-      id: "seat-finish-after",
-      effort: "medium",
-      system: "Rest after finish.",
-      opening: "round-1",
-      cwd: workDir,
-      turns,
-      over: () => finished,
-      afterTools: async () => {
-        afterToolsRuns += 1;
-        finished = afterToolsRuns > 1;
-        return afterToolsRuns === 1 ? "round-2" : null;
-      },
-      tools: [
-        {
-          name: "finish",
-          description: "Finish the pass",
-          parameters: Type.Object({}),
-          execute: async () => {
-            finished = true;
-            return { output: [{ type: "text", text: "finished" }] };
-          },
-        },
-      ],
-      stops: [],
-    });
-    expect([run.cut, run.crash, afterToolsRuns]).toEqual([false, null, 2]);
-    expect(turns.map((turn) => (turn.content[0]?.type === "text" ? turn.content[0].text : ""))).toEqual([
-      "turn-1:round-1",
-      "turn-2:round-2",
-    ]);
-  });
-
-  it("does not spawn agy if shutdown aborts during before(), and serializes concurrent MCP tool calls", async () => {
-    const workDir = join(root, "abort-before-work");
-    const spawnedMarker = join(root, "abort-before-spawned.txt");
-    mkdirSync(workDir, { recursive: true });
-    const fakeAbortAgy = makeFakeAgy(
-      "abort-before",
-      `import { writeFileSync } from "node:fs";
-writeFileSync(${JSON.stringify(spawnedMarker)}, "spawned");
-console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "unexpected" } }));`,
-    );
+  it("does not start agy when a stop comes before it", async () => {
     const stop = new AbortController();
-    const abortedRun = await runAgent({
-      ...neonOf({ executable: fakeAbortAgy }),
-      id: "seat-abort-before",
-      effort: "medium",
-      system: "Stop cleanly.",
-      opening: "hi",
-      cwd: workDir,
-      turns: [],
-      tools: [],
+    const marker = join(root, "started");
+    const sat = await seat(`writeFileSync(${JSON.stringify(marker)}, "");\ndone("unexpected");`, {
       before: async () => stop.abort(),
       stops: [stop.signal],
     });
-    expect([abortedRun.cut, existsSync(spawnedMarker)]).toEqual([true, false]);
-
-    const parallelWork = join(root, "serial-mcp-work");
-    mkdirSync(parallelWork, { recursive: true });
-    const fakeParallelAgy = makeFakeAgy(
-      "serial-mcp",
-      `${MCP_HELPER}
-await Promise.all([mcpCall(1, "slow"), mcpCall(2, "slow")]);
-console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "done" } }));`,
-    );
-    let [inFlight, maxInFlight, completed] = [0, 0, 0];
-    const serialRun = await runAgent({
-      ...neonOf({ executable: fakeParallelAgy }),
-      id: "seat-serial-mcp",
-      effort: "medium",
-      system: "Run slow tool.",
-      opening: "go",
-      cwd: parallelWork,
-      turns: [],
-      tools: [
-        {
-          name: "slow",
-          description: "Slow tool",
-          parameters: Type.Object({}),
-          execute: async () => {
-            inFlight += 1;
-            maxInFlight = Math.max(maxInFlight, inFlight);
-            await Bun.sleep(25);
-            inFlight -= 1;
-            completed += 1;
-            return { output: [{ type: "text", text: "ok" }] };
-          },
-        },
-      ],
-      stops: [],
-    });
-    expect([serialRun.crash, completed, maxInFlight]).toEqual([null, 2, 1]);
+    expect([sat.cut, existsSync(marker)]).toEqual([true, false]);
   });
 });

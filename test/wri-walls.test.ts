@@ -1,6 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
-import type { JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { BEFORE_SUBMIT } from "../src/tools/answer.ts";
@@ -12,8 +11,9 @@ import { overview } from "../tools/wri/read.ts";
 import { domainReadinessOf } from "../tools/wri/trajectory.ts";
 import { analyzeRegressions, formatRegressionReport } from "../tools/wri/regressions.ts";
 import { wriCampaign } from "./helpers/wri-campaign.ts";
+import { judgedStore } from "./helpers/judged-store.ts";
 import { lay } from "./helpers/lay.ts";
-import { logged } from "./helpers/logged.ts";
+import { compared } from "./helpers/wri-log.ts";
 
 type Secret = (tag: string) => string;
 const PUBLIC = /^ {2}public: .*$/gmu;
@@ -136,65 +136,27 @@ describe("the no-quote wall", () => {
   });
 
   it("renders scored external benchmark regression joins byte for byte alike without leaking log secrets", () => {
-    const store = join(base, "bench-wall");
-    const put = (file: string, value: JsonValue) => {
-      mkdirSync(join(file, ".."), { recursive: true });
-      writeFileSync(file, `${JSON.stringify(value)}\n`);
-    };
-    put(join(store, "judged", "pi-hd", "soc__t1.json"), {
-      arm: "pi-hd",
-      task: "soc/t1",
-      label: "pi-hd__soc__t1",
-      harness: "hd",
-      runtime: "pi-durable",
-      points: 20,
-      total: 50,
-      cut: [],
-      build: { of: "buffer-a", usd: 0 },
-    });
-    put(join(store, "judged", "base-pi-hd", "soc__t1.json"), {
-      arm: "base-pi-hd",
-      task: "soc/t1",
-      label: "base-pi-hd__soc__t1",
-      harness: "",
-      runtime: "pi-durable",
-      points: 45,
-      total: 50,
-      cut: [],
-      build: { of: "base", usd: 0 },
-    });
-    put(join(store, "trees", "pi-hd", "export.json"), { harness: "hd", mode: "pi", campaign: "buffer-a" });
-    put(join(store, "trees", "pi-hd.build.json"), { of: "buffer-a", usd: 0 });
-    put(join(store, "trees", "base-pi-hd", "export.json"), { harness: "", mode: "pi", campaign: null });
-    put(join(store, "trees", "base-pi-hd.build.json"), { of: "base", usd: 0 });
-    put(join(store, "dataset", "soc", "t1", "eval_result", "eval_pi-hd__soc__t1", "judge_judge.json"), {
-      rubrics: [{ index: 0, weight: 10, result: { passed: false, criteria_passed: 1, criteria_count: 3 } }],
-    });
-    const trajDir = join(store, "dataset", "soc", "t1", "model_traj", "pi-hd__soc__t1");
-    lay(trajDir, {
-      "attempt1.jsonl": `${JSON.stringify({ kind: "solve.call", data: { tool: "bash", args: { command: "helper-tool run" } } })}\n`,
-    });
+    const { store, put, rubrics, commands } = judgedStore(join(base, "bench-wall"));
+    const [arm, task, runtime] = ["pi-hd", "soc/t1", "pi-durable"];
+    put(arm, task, { harness: "hd", runtime, points: 20, total: 50 });
+    put(`base-${arm}`, task, { runtime, points: 45, total: 50 });
+    rubrics(arm, task, [
+      { index: 0, weight: 10, result: { passed: false, criteria_passed: 1, criteria_count: 3 } },
+    ]);
+    commands(arm, task, ["helper-tool run"]);
     const campDir = join(base, "camp-wall");
     lay(campDir, { "states/hd/.toolchain/bin/helper-tool": "#!/bin/sh\n" });
 
     const [first, second] = SECRETS.map((secret) => {
       const events = [
         ...wriCampaign(secret),
-        logged("2026-01-01T00:05:00Z", "comparison.started" as const, {
-          session: "c-starter",
-          old: "hd",
-          fresh: "hbase",
-          starter: "hbase",
-          tasks: ["t1"],
-        }),
-        logged("2026-01-01T00:06:00Z", "comparison.reported" as const, {
-          session: "c-starter",
-          old: "hd",
-          fresh: "hbase",
-          starter: "hbase",
-          reading: "no-step",
-          scored: { differences: Array.from({ length: 8 }, () => -1000) },
-          level: 0.02,
+        ...compared("c-starter", ["hd", "hbase", "hbase"], {
+          started: { tasks: ["t1"] },
+          reported: {
+            reading: "no-step",
+            scored: { differences: Array.from({ length: 8 }, () => -1000) },
+            level: 0.02,
+          },
         }),
       ];
       const ready = domainReadinessOf({
@@ -202,8 +164,7 @@ describe("the no-quote wall", () => {
         log: join(campDir, "log.jsonl"),
         events,
         repo: REPO,
-        benches: [],
-        storeOverride: store,
+        benches: [{ name: "wall", host: undefined, store, sitting: "~/s.sh", packs: ["buffer"] }],
         extensionsRoot: join(base, "no-ext"),
       });
       const report = analyzeRegressions(ready, events, campDir);

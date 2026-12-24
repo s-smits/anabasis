@@ -168,16 +168,16 @@ describe("a seat's root", () => {
   );
 
   it.each([
-    ["everything in it", {}, [2.5, 101.5, 102.5, 103.5, 104.5, 106.5, 110.5, 111.5, 112.5, 120.5, 130.5]],
+    ["everything in it", {}, [1.5, 101.5, 102.5, 103.5, 104.5, 106.5, 110.5, 111.5, 112.5, 120.5, 130.5]],
     [
       "a command's group too",
       { group: 120.5 },
-      [2.5, 101.5, 102.5, 103.5, 104.5, 106.5, 110.5, 111.5, 112.5, 120.5, 121.5, 130.5],
+      [1.5, 101.5, 102.5, 103.5, 104.5, 106.5, 110.5, 111.5, 112.5, 120.5, 121.5, 130.5],
     ],
     [
       "none that this process started for itself",
       { group: 120.5, spareOwn: true },
-      [2.5, 101.5, 102.5, 103.5, 104.5, 106.5, 112.5, 120.5, 121.5, 130.5],
+      [1.5, 101.5, 102.5, 103.5, 104.5, 106.5, 112.5, 120.5, 121.5, 130.5],
     ],
   ])("ends %s, and looks again until two listings in a row are empty", (_, options, expected) => {
     const { parent, root } = unclaimed();
@@ -193,7 +193,7 @@ describe("a seat's root", () => {
     const first = [
       row(1, 0, real),
       row(self, 1, real),
-      row(2.5, 1, real),
+      row(1.5, 1, real),
       row(103.5, 102.5, null),
       row(102.5, 101.5, null),
       row(101.5, 1, join(real, "home")),

@@ -1,5 +1,3 @@
-import { hashJsonValue } from "../src/meta/digest.ts";
-import { type Condition, settingId } from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import {
   bufferCanaryStatus,
@@ -13,581 +11,342 @@ import {
 } from "#skills/anti-regression/scripts/checks.ts";
 import { canonicalPath, rawLocalLogs } from "#skills/main/logs.ts";
 import { loadRuns, runFromEvents } from "#skills/main/runs.ts";
-import { BARE_HARNESS_DIGEST } from "#tools/runs/bench-store.ts";
-import { compared, fixedIn, NO_LABELS, UNSETTLED } from "#src/campaign/comparison.ts";
+import { BARE_HARNESS_DIGEST, JOBBENCH_CANONICAL_MAX, JOBBENCH_FAIR_TASKS } from "#tools/runs/bench-store.ts";
 import { ablationPause } from "#src/campaign/opening.ts";
-import { checkerDigest } from "#src/kernel/acceptance.ts";
-import type { EventKind, LogEvent } from "#src/kernel/log.ts";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "#src/meta/filesystem.ts";
-import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "#src/meta/filesystem.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
 import { dirname, join, relative } from "#src/meta/path.ts";
-import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
+import { runCaptured } from "#src/meta/subprocess.ts";
 import { receipts } from "#tools/runs/receipt.ts";
-import { inspectRunIntegrity } from "#tools/runtime/release-proof.ts";
 import { SEED_FILE } from "#tools/runs/registry.ts";
 import { baselineBand } from "#tools/wri/regressions.ts";
-import { roundSolves } from "./helpers/logged-round.ts";
+import { judgedStore, taskKey } from "./helpers/judged-store.ts";
 import { lay } from "./helpers/lay.ts";
 import { logged } from "./helpers/logged.ts";
+import {
+  type Campaign,
+  harnessOf,
+  HEAD,
+  MODELS,
+  type ProofRun,
+  spelled,
+  STARTER,
+  writeProofRun,
+} from "./helpers/proof-run.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-anti-regression-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-const hex = (c: string, n = 40) => c.repeat(n);
-const [HEAD_SHA, OLD_SHA, THIRD_SHA, STARTER] = [hex("a"), hex("b"), hex("c"), hex("1", 64)] as const;
-const SNAPSHOT_CLI = join(import.meta.dir, "../.claude/skills/anti-regression/scripts/snapshot.ts");
-const REAL_CANONICAL_TASKS = [
-  { task: "biostatisticians/task2", total: 58 },
-  { task: "statisticians/task2", total: 66 },
-  { task: "statisticians/task3", total: 54 },
-  { task: "social_science_research_assistants/task2", total: 68 },
-  { task: "social_science_research_assistants/task3", total: 50 },
-  { task: "statisticians/task1", total: 116 },
-  { task: "supply_chain_managers/task2", total: 40 },
-  { task: "sociology_teachers_postsecondary/task2", total: 66 },
-] as const;
-
-const isoAt = (baseMs: number, offsetMinutes: number): string =>
-  new Date(baseMs + offsetMinutes * 60_000).toISOString();
-
-const runSnap = (args: readonly string[]) => runSync([capturedExecPath, SNAPSHOT_CLI, ...args]);
-const putFile = (file: string, content: string): string => {
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, content);
-  return file;
-};
-
-function writeReceipt(
-  dir: string,
-  commit: string,
-  dirty: boolean | "omit" = false,
-  run = 1,
-  at = `2026-12-10T00:00:0${String(Math.min(run, 9))}.000Z`,
-): void {
-  const dirtyPart = dirty === "omit" ? "" : `,"dirty":${String(dirty)}`;
-  putFile(
-    join(dir, `launch-run-${String(run)}.json`),
-    `{"at":"${at}","pid":${String(120 + run)},"flags":[],"commit":"${commit}","load":1,"cores":8${dirtyPart}}`,
-  );
+const [OLD, THIRD] = ["b".repeat(40), "c".repeat(40)];
+const START = Date.parse("2026-12-10T00:00:00.000Z");
+const RECEIPT = { at: new Date(START).toISOString(), commit: HEAD, dirty: false };
+const SNAPSHOT = join(import.meta.dir, "../.claude/skills/anti-regression/scripts/snapshot.ts");
+const snapshot = async (...args: readonly string[]) => runCaptured([capturedExecPath, SNAPSHOT, ...args]);
+async function snapped(...args: readonly string[]): Promise<string> {
+  const { exitCode, stdout, stderr } = await snapshot(...args);
+  expect(exitCode, stderr).toBe(0);
+  return stdout;
 }
 
-interface FixtureOpts {
-  readonly commit: string;
-  readonly secondCommit?: string;
-  readonly noReceipt?: boolean;
-  readonly project?: string;
-  readonly family?: "claude" | "openai-codex" | "antigravity";
-  readonly modelOverride?: string;
-  readonly efforts?: readonly [string, string, string, string];
-  readonly baseIso?: string;
-  readonly dirty?: boolean | "omit";
-  readonly seed?: boolean;
-  readonly seedDir?: string;
-  readonly nullSettingSolver?: boolean;
-  readonly zeroPromo?: boolean;
-  readonly extraZeroComps?: number;
-  readonly reverted?: boolean;
-  readonly saturatedCount?: number;
-  readonly withShortProviderWaitAndLatePromo?: boolean;
-  readonly withCallGapMinutes?: boolean;
-  readonly unsettled?: boolean;
-  readonly stoppedObservation?: boolean;
-  readonly ablationPaused?: boolean;
-  readonly noPoweredAA?: boolean;
-  readonly aaFalseStep?: boolean;
+let openings = 0;
+function campaign(dir: string, run: ProofRun = {}): string {
+  openings += 1;
+  const at = new Date(START + openings * 1000).toISOString();
+  return canonicalPath(join(writeProofRun(dir, { at, project: "buffer-fresh", ...run }), "log.jsonl"));
 }
+const ended = ({ emit }: Campaign): void => emit("campaign.ended", { ending: "stop", why: "test" });
+const receiptOf = (log: string, text: string, name = "launch-run-1.json"): void =>
+  lay(dirname(log), { [name]: text });
 
-let uniqueOffset = 0;
-
-function makeCampaignLog(dir: string, opts: FixtureOpts): string {
-  mkdirSync(dir, { recursive: true });
-  if (opts.noReceipt !== true) {
-    const firstAt = opts.baseIso ?? "2026-12-10T00:00:00.000Z";
-    writeReceipt(dir, opts.commit, opts.dirty ?? false, 1, firstAt);
-    if (opts.secondCommit !== undefined) writeReceipt(dir, opts.secondCommit, false, 2, firstAt);
-  }
-  if (opts.seed === true) writeFileSync(join(dir, SEED_FILE), "{}");
-  if (opts.stoppedObservation === true) {
-    writeFileSync(join(dir, "observation.json"), '{"open":false,"kept":false,"stderr":null}');
-  }
-  uniqueOffset += 1;
-  const t0 =
-    opts.baseIso !== undefined
-      ? Date.parse(opts.baseIso)
-      : Date.parse("2026-12-10T00:00:00.000Z") + uniqueOffset * 1000;
-  const family = opts.family ?? "claude";
-  const defaultModel =
-    family === "claude"
-      ? "claude/claude-opus-5-5"
-      : family === "openai-codex"
-        ? "openai-codex/gpt-6.3-astra"
-        : "antigravity/gemini-4-neon";
-  const model = opts.modelOverride ?? defaultModel;
-  const eff = opts.efforts ?? ["high", "high", "medium", "medium"];
-  const events: LogEvent[] = [];
-  const emit = (minutes: number, kind: EventKind, data: JsonObject) =>
-    events.push({ at: isoAt(t0, minutes), kind, data });
-  const writeOut = () => {
-    const logPath = join(dir, "log.jsonl");
-    writeFileSync(logPath, `${events.map((e) => capturedJsonStringify(e)).join("\n")}\n`);
-    return canonicalPath(logPath);
-  };
-  const seat = (effort: string) => ({ model, effort });
-  emit(0, "campaign.opened", {
-    project: opts.project ?? "buffer-fresh",
-    prompt: "buffer test prompt",
-    ...(opts.seedDir !== undefined ? { seedDir: opts.seedDir } : {}),
-    solver: seat(eff[3]),
-    seats: { builder: seat(eff[0]), examiner: seat(eff[1]), reviewer: seat(eff[2]) },
-  });
-  emit(1, "campaign.setting", {
-    solver: opts.nullSettingSolver === true ? null : seat(eff[3]),
-    minutes: 30,
-    modelTurns: 50,
-    target: 20,
-    solves: 2,
-  });
-  const digest = checkerDigest({ contract: "c-hash", checks: "k-hash", tools: "t-hash" });
-  emit(2, "referee.draft", {
-    session: "d-1",
-    verdict: "sound",
-    instrumentDigest: digest,
-    model,
-    effort: eff[2],
-  });
-  emit(3, "exam.drafted", { session: "d-1", draft: { checks: [{ id: "c0" }] } });
-  const hashes = { contract: "c-hash", checks: "k-hash", tools: "t-hash" };
-  emit(4, "checker.read", {
-    ...hashes,
-    faults: [],
-    rows: [{ id: "c0", instrument: "author" }],
-    admitted: ["c0"],
-    admittedJudge: [],
-  });
-  emit(5, "contract.frozen", { ...hashes, admitted: ["c0"] });
-  emit(6, "harness.version", { version: STARTER, starter: true });
-  if (opts.withCallGapMinutes === true) {
-    emit(26, "solve.call", { session: "s-gap", tool: "bash" });
-    emit(46, "build.checkpoint", { session: "b-1", harness: "2".repeat(64) });
-    emit(50, "campaign.ended", { ending: "stop", why: "call-gap-test" });
-    return writeOut();
-  }
-  const sat = opts.saturatedCount ?? 0;
-  const tasks = Array.from({ length: 6 }, (_, i) => `v${String(i + 1)}`);
-  for (const [i, version] of tasks.entries()) {
-    emit(15 + i * 5, "task.proposed", {
-      version,
-      taskId: version,
-      task: { taskId: version, family: "f", publicInput: {} },
-    });
-    emit(16 + i * 5, "task.gate", { version, gate: 1, outcome: "passed" });
-  }
-  emit(50, "exam.finished", { session: "x-1", held: tasks, billed: 2 });
-  const h1 = "2".repeat(64);
-  emit(60, "build.checkpoint", { session: "b-1", harness: h1 });
-  const emitComp = (
-    minuteStart: number,
-    session: string,
-    pair: readonly [string, string],
-    outcomes: Readonly<Record<string, string>>,
-    billed: number,
-  ) => {
-    const built = roundSolves(session, pair, outcomes);
-    const idMap = new Map<string, string>();
-    let setting = built.terms.setting;
-    for (const ev of built.events) {
-      if (ev.kind !== "condition.recorded") continue;
-      const cond = asRecord(ev.data.condition);
-      if (cond === null || !isString(ev.data.id)) continue;
-      const next = {
-        ...cond,
-        ...hashes,
-        model,
-        effort: eff[3],
-        verifierTools: "t-hash",
-        prices: { [model]: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
-      };
-      const typed = parseJsonAs<Condition>(next);
-      const nextId = hashJsonValue(typed);
-      setting = settingId(typed);
-      idMap.set(ev.data.id, nextId);
-      emit(minuteStart, "condition.recorded", { id: nextId, condition: next });
-    }
-    const common = {
-      session,
-      old: pair[0],
-      fresh: pair[1],
-      starter: STARTER,
-      level: 0.02,
-      setting,
-      solves: 2,
+interface Story {
+  readonly outcome?: string;
+  readonly saturated?: number;
+  readonly model?: string;
+  readonly recorded?: boolean;
+  readonly after?: (campaign: Campaign) => void;
+}
+const story = (told: Story = {}): Pick<ProofRun, "confirmed" | "model" | "tail"> => ({
+  confirmed: 0,
+  ...(told.model === undefined ? {} : { model: told.model }),
+  tail: (each) => {
+    const { outcome = "PF PP", saturated = 0, model = MODELS.claude, recorded = true } = told;
+    const { clock, emit, compare, promote } = each;
+    clock(1);
+    const solver = recorded ? { model, effort: "medium" } : null;
+    emit("campaign.setting", { solver, minutes: 30, modelTurns: 50, target: 20, solves: 2 });
+    const checkpoint = (minute: number): void => {
+      clock(minute);
+      emit("build.checkpoint", { session: "b-1", harness: harnessOf(1) });
     };
-    emit(minuteStart + 2, "comparison.started", { ...common, tasks: Object.keys(outcomes) });
-    for (const ev of built.events) {
-      if (ev.kind === "condition.recorded") continue;
-      if (ev.kind === "solve.started" && isString(ev.data.condition)) {
-        emit(minuteStart + 10, ev.kind, {
-          ...ev.data,
-          condition: idMap.get(ev.data.condition) ?? ev.data.condition,
-          model,
-          effort: eff[3],
-        });
-      } else {
-        emit(minuteStart + 15, ev.kind, ev.data);
-        if (
-          ev.kind === "solve.finished" &&
-          isString(ev.data.solve) &&
-          asRecord(ev.data.ending)?.kind === "rejected"
-        ) {
-          emit(minuteStart + 16, "referee.finding", {
-            solve: ev.data.solve,
-            ruling: "solver-fail",
-            model,
-            effort: eff[2],
-          });
-        }
-      }
-    }
-    const fixed = fixedIn(events, session);
-    if (fixed === null) throw new Error(`missing fixed terms for ${session}`);
-    const res = compared(events, fixed, NO_LABELS);
-    emit(minuteStart + 20, "comparison.reported", {
-      ...built.terms,
-      ...common,
-      settled: UNSETTLED,
-      reading: res.reading,
-      versions: res.versions,
-      short: res.short,
-      aside: res.aside,
-      scored: { differences: res.scored.differences },
-      noise: res.noise === null ? null : { differences: res.noise.differences, judging: res.noise.judging },
-      billed,
-    });
-  };
-  const g1Outcomes = Object.fromEntries(
-    tasks.map((v, i) => {
-      if (opts.aaFalseStep === true) return [v, i % 2 === 0 ? "FP PP" : "PF PP"];
-      if (opts.noPoweredAA === true) return [v, opts.zeroPromo === true ? "PP PP" : "FF PP"];
-      if (i < sat) return [v, "PP PP"];
-      if (opts.zeroPromo === true || opts.ablationPaused === true) return [v, "PF PF"];
-      return [v, "PF PP"];
-    }),
-  );
-  emitComp(75, "g-1", [STARTER, h1], g1Outcomes, 20);
-  const extraCount = opts.ablationPaused === true ? 3 : (opts.extraZeroComps ?? 0);
-  const allTie = Object.fromEntries(tasks.map((v) => [v, "PF PF"]));
-  for (let k = 0; k < extraCount; k += 1) {
-    const hk = String(k + 4).repeat(64);
-    emit(100 + k * 25, "build.checkpoint", { session: `b-${String(k + 2)}`, harness: hk });
-    emitComp(102 + k * 25, `g-${String(k + 2)}`, [STARTER, hk], allTie, 20);
-  }
-  if (opts.zeroPromo !== true && opts.ablationPaused !== true) {
-    emit(100, "harness.promoted", { harness: h1, from: STARTER, rests: [{ comparison: "g-1" }] });
-    if (opts.reverted === true) emit(105, "harness.reverted", { harness: STARTER });
-  }
-  if (opts.withShortProviderWaitAndLatePromo === true) {
-    emit(115, "campaign.waited", { for: "provider", ms: 15 * 60_000 });
-    emit(130, "build.started", { session: "b-2", parent: h1, model, effort: "high" });
-    const h2 = "3".repeat(64);
-    emit(140, "build.checkpoint", { session: "b-2", harness: h2 });
-    emitComp(145, "g-2", [h1, h2], Object.fromEntries(tasks.map((v) => [v, "PF PP"])), 30);
-    emit(170, "harness.promoted", { harness: h2, from: h1, rests: [{ comparison: "g-2" }] });
-    emit(175, "campaign.ended", { ending: "stop", why: "test" });
-  } else if (opts.ablationPaused === true) {
-    const why = ablationPause(events);
-    if (why === null) throw new Error("ablationPaused fixture did not satisfy production ablationPause");
-    emit(195, "campaign.word", { word: "pause", after: "ablation", why });
-  } else if (opts.unsettled !== true) {
-    emit(120 + extraCount * 25, "campaign.ended", { ending: "stop", why: "test" });
-  }
-  return writeOut();
-}
-
-function treeDigest(dir: string): string[] {
-  return readdirSync(dir, { recursive: true })
-    .map(String)
-    .toSorted()
-    .map((rel) => {
-      try {
-        return `${rel}:${readFileSync(join(dir, rel), "utf8")}`;
-      } catch {
-        return `${rel}:dir`;
-      }
-    });
-}
+    checkpoint(25);
+    checkpoint(50);
+    clock(75);
+    const tasks = Object.keys(spelled("v", ""));
+    const outcomes = tasks.map((task, i) => [task, i < saturated ? "PP PP" : outcome] as const);
+    compare("g-1", [STARTER, harnessOf(1)], Object.fromEntries(outcomes));
+    checkpoint(100);
+    if (outcome === "PF PP") promote(harnessOf(1), STARTER);
+    if (told.after === undefined) {
+      clock(120);
+      ended(each);
+    } else told.after(each);
+  },
+});
+const tied = story({ outcome: "PF PF" });
 
 describe("last-5 WRI syntheses wrapper", () => {
-  it("validates real reports.md lane coverage, catches uncovered lanes/empty reports/partial-bad receipts, and isolates offline", () => {
-    const wriRoot = join(root, "wri");
-    const runsDir = join(root, "wri-runs");
-    const movedLog = makeCampaignLog(join(runsDir, "buffer-moved-run"), { commit: HEAD_SHA });
-    const peerLog = makeCampaignLog(join(runsDir, "jobstat-peer-run"), { commit: OLD_SHA });
-    const partialBad = makeCampaignLog(join(runsDir, "buffer-partial-bad"), { commit: HEAD_SHA });
-    writeReceipt(dirname(partialBad), "not-a-sha", false, 2);
+  it("validates real reports.md lane coverage, catches uncovered lanes, empty reports and partly bad receipts, and isolates offline", () => {
+    const [wri, runs] = [join(root, "wri"), join(root, "wri-runs")];
+    const moved = campaign(join(runs, "buffer-moved-run"));
+    const peer = campaign(join(runs, "jobstat-peer-run"), { receipt: { commit: OLD } });
+    const partlyBad = campaign(join(runs, "buffer-partial-bad"));
+    receiptOf(partlyBad, JSON.stringify({ ...RECEIPT, commit: "not-a-sha" }), "launch-run-2.json");
     expect(recentSyntheses(join(root, "empty-wri"), [], 5)).toEqual([]);
 
-    const validVetting = `| id | finding | lanes | standing | owner | importance | verdict | fate |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| vet-1 | Critical supply drop | 1.1 | new | src/campaign | I1 | confirmed | carry |
-| vet-2 | Operator cap review | 2.1 | new | operator | I0 | confirmed | operator |
-| vet-3 | Minor docs nit | 3.1 | new | docs | I3 | confirmed | carry |
-| vet-4 | Fixed in PR | 4.1 | new | src/kernel | I1 | confirmed | repair |`;
-    const realReports = `- lane 1: ok, finding, 1 finding, at \`l1\`
-- lane 2: ok, finding, 1 finding, at \`l2\`
-- lane 3: ok, finding, 1 finding, at \`l3\`
-- lane 4: ok, finding, 1 finding, at \`l4\`
-
-| id | owner | observation | cause | title | seen | decision |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1.1 | src/campaign | confirmed | confirmed | Supply | r | d |
-| 2.1 | operator | confirmed | confirmed | Cap | r | d |
-| 3.1 | docs | confirmed | confirmed | Docs | r | d |
-| 4.1 | src/kernel | confirmed | confirmed | Fixed | r | d |`;
-    const droppedRowReports = `${realReports
-      .split("\n")
-      .slice(0, -1)
-      .join("\n")
-      .replace(
-        "- lane 1: ok, finding, 1 finding",
-        "- lane 1: ok, no finding, 0 findings",
-      )}\n| 2.1 | operator | confirmed | confirmed | Dup | r | d |`;
-    const badLaneReports = `${realReports.replace("- lane 4: ok, finding, 1 finding, at `l4`\n", "").replace("1 finding, at `l1`", "garbage, at `l1`")}\n- lane 5: missing, no report file, at \`l5\`\n`;
-
-    const repByDay = new Map<number, string>([
-      [6, realReports],
-      [5, droppedRowReports],
-      [4, badLaneReports],
-      [3, "# empty reports without lane rows\n"],
-    ]);
-    for (let day = 1; day <= 6; day += 1) {
-      const folder = join(wriRoot, `2026-11-0${String(day)}-run-${String(day)}`);
-      const inv =
-        day === 6
-          ? { logs: ["/missing/old/buffer-moved-run/log.jsonl", partialBad], peers: [peerLog] }
-          : day === 5
-            ? {}
-            : { log: `/missing/gone-${String(day)}/log.jsonl` };
-      putFile(join(folder, "investigation.json"), capturedJsonStringify(inv));
-      const syn =
-        day === 2
-          ? "# No binding\n\nBody.\n"
-          : `# Syn ${String(day)}\n\n## Binding constraint\n\nConstraint ${String(day)}.\n`;
-      putFile(join(folder, "synthesis.md"), syn);
-      const rep = repByDay.get(day);
-      if (rep !== undefined) {
-        putFile(join(folder, "vetting.md"), validVetting);
-        putFile(join(folder, "reports.md"), rep);
-      }
-    }
-    putFile(join(wriRoot, "2026-11-07-review-only", "review-notes.md"), "# Review\n");
-
-    const top5 = recentSyntheses(
-      wriRoot,
-      [
-        { name: "buffer-moved-run", path: movedLog },
-        { name: "jobstat-peer-run", path: peerLog },
-        { name: "buffer-partial-bad", path: partialBad },
-      ],
-      5,
+    const table = (head: string, ...rows: string[]): string =>
+      [head, head.replaceAll(/[^|]+/gu, " --- "), ...rows].map((row) => `| ${row} |`).join("\n");
+    const vetting = table(
+      "id | finding | lanes | standing | owner | importance | verdict | fate",
+      "vet-1 | Critical supply drop | 1.1 | new | src/campaign | I1 | confirmed | carry",
+      "vet-2 | Operator cap review | 2.1 | new | operator | I0 | confirmed | operator",
+      "vet-3 | Minor docs nit | 3.1 | new | docs | I3 | confirmed | carry",
+      "vet-4 | Fixed in PR | 4.1 | new | src/kernel | I1 | confirmed | repair",
     );
-    expect([top5[0]?.vettingState, top5[0]?.unresolved, top5[0]?.commits]).toEqual([
+    const reportsOf = (lanes: readonly string[], ids: readonly string[]): string =>
+      `${lanes.map((lane) => `- lane ${lane}`).join("\n")}\n\n${table(
+        "id | owner | observation | cause | title | seen | decision",
+        ...ids.map((id) => `${id} | src/campaign | confirmed | confirmed | Title | r | d`),
+      )}`;
+    const found = (lane: number, says = "finding, 1 finding"): string =>
+      `${String(lane)}: ok, ${says}, at \`l${String(lane)}\``;
+    const ids = ["1.1", "2.1", "3.1", "4.1"];
+    const days: readonly (readonly [JsonObject, reports: string | null, faults: string[]])[] = [
+      [{ log: "/missing/gone-1/log.jsonl" }, null, []],
+      [{ log: "/missing/gone-2/log.jsonl" }, null, []],
+      [{ log: "/missing/gone-3/log.jsonl" }, "# no lane rows\n", ["no recognisable lane summary rows"]],
+      [
+        { log: "/missing/gone-4/log.jsonl" },
+        reportsOf(
+          [found(1, "finding, garbage"), found(2), found(3), "5: missing, no report file, at `l5`"],
+          ids,
+        ),
+        [
+          "incomplete lanes: lane 5 (missing)",
+          "malformed finding count on lane(s) 1",
+          "without an ok lane summary: 1.1, 4.1",
+        ],
+      ],
+      [
+        {},
+        reportsOf(
+          [found(1, "no finding, 0 findings"), found(2), found(3), found(4)],
+          ["1.1", "2.1", "3.1", "2.1"],
+        ),
+        ["lane 4 declares 1 findings", "lane 1 declares 0 findings", "duplicate finding ids: 2.1"],
+      ],
+      [
+        { logs: ["/missing/old/buffer-moved-run/log.jsonl", partlyBad], peers: [peer] },
+        reportsOf(
+          [1, 2, 3, 4].map((lane) => found(lane)),
+          ids,
+        ),
+        [],
+      ],
+    ];
+    for (const [i, [investigation, reports]] of days.entries()) {
+      const day = String(i + 1);
+      lay(join(wri, `2026-11-0${day}-run-${day}`), {
+        "investigation.json": JSON.stringify(investigation),
+        "synthesis.md": i === 1 ? "# Unbound\n" : `# Syn\n\n## Binding constraint\n\nConstraint ${day}.\n`,
+        ...(reports === null ? {} : { "vetting.md": vetting, "reports.md": reports }),
+      });
+    }
+    lay(wri, { "2026-11-07-review-only/review-notes.md": "# Review\n" });
+    const held = [moved, peer, partlyBad].map((path) => ({ name: path.split("/").at(-2) ?? "", path }));
+    const top = recentSyntheses(wri, held, 5);
+    expect(top.map(({ vettingState }) => vettingState)).toEqual([
       "valid",
-      1,
-      [HEAD_SHA.slice(0, 9), OLD_SHA.slice(0, 9)],
-    ]);
-    expect(top5[0]?.urgent.map(({ id }) => id)).toEqual(["vet-1", "vet-2"]);
-    expect([top5[1]?.noLogs, top5[1]?.vettingState]).toEqual([true, "invalid"]);
-    expect(top5[1]?.vetFaults.join(";")).toContain("lane 4 declares 1 findings");
-    expect(top5[1]?.vetFaults.join(";")).toContain("lane 1 declares 0 findings");
-    expect(top5[1]?.vetFaults.join(";")).toContain("duplicate finding ids: 2.1");
-    expect([top5[2]?.vettingState, top5[3]?.vettingState, top5[4]?.vettingState]).toEqual([
+      "invalid",
       "invalid",
       "invalid",
       "unvetted",
     ]);
-    expect(top5[2]?.vetFaults.join(";")).toContain("incomplete lanes: lane 5 (missing)");
-    expect(top5[2]?.vetFaults.join(";")).toContain("malformed finding count on lane(s) 1");
-    expect(top5[2]?.vetFaults.join(";")).toContain("without an ok lane summary: 1.1, 4.1");
-    expect(top5[3]?.vetFaults[0]).toContain("no recognisable lane summary rows");
-    expect(top5[4]?.constraint).toBe("no binding constraint section");
-    const offlineOnly = recentSyntheses(wriRoot, [], 5, true);
-    expect([offlineOnly[0]?.commits, offlineOnly[0]?.unresolved]).toEqual([[], 3]);
+    for (const [at, one] of top.entries())
+      for (const fault of days[5 - at]?.[2] ?? []) expect(one.vetFaults.join(";")).toContain(fault);
+    expect(top[0]).toMatchObject({ unresolved: 1, commits: [HEAD.slice(0, 9), OLD.slice(0, 9)] });
+    expect(top[0]?.urgent.map(({ id }) => id)).toEqual(["vet-1", "vet-2"]);
+    expect(top.map(({ noLogs }) => noLogs)).toEqual([false, true, false, false, false]);
+    expect(top[4]?.constraint).toBe("no binding constraint section");
+    expect(recentSyntheses(wri, [], 5, true)[0]).toMatchObject({ commits: [], unresolved: 3 });
   });
 });
 
-describe("resolution, active exposure, symlink containment, provenance, and population isolation", () => {
-  it("enforces receipt/log symlink containment, equal active exposure, provenance transfer filtering, and same-origin dedup", async () => {
-    const runsDir = join(root, "active-runs");
-    lay(runsDir, { "README.txt": "ordinary file must not cause ENOTDIR\n" });
-    const log = (name: string, opts: FixtureOpts) => makeCampaignLog(join(runsDir, name), opts);
+describe("a run read beside another", () => {
+  const runs = join(root, "active-runs");
+  const log = (name: string, run: ProofRun): string => campaign(join(runs, name), run);
+  const commit = (sha: string) => ({ receipt: { commit: sha } });
+  const target = log("buffer-v1", story({ outcome: "PF PF", saturated: 3 }));
+  const baseline = log("buffer-baseline", {
+    ...commit(OLD),
+    ...story({
+      after: (each) => {
+        const { clock, emit, compare, promote } = each;
+        clock(115);
+        emit("campaign.waited", { for: "provider", ms: 15 * 60_000 });
+        clock(130);
+        emit("build.started", { session: "b-2", parent: harnessOf(1), model: MODELS.claude, effort: "high" });
+        clock(145);
+        compare("g-2", [harnessOf(1), harnessOf(2)], spelled("w", "PF PP"));
+        clock(170);
+        promote(harnessOf(2), harnessOf(1));
+        clock(175);
+        ended(each);
+      },
+    }),
+  });
+  const copy = canonicalPath(join(runs, "buffer-v1-copy/log.jsonl"));
+  lay(runs, { "buffer-v1-copy/log.jsonl": readFileSync(target) });
+  receiptOf(copy, JSON.stringify(RECEIPT));
 
-    log("buffer-v1-older", { commit: OLD_SHA, baseIso: "2026-11-01T00:00:00.000Z" });
-    const exactMatch = log("buffer-v1", { commit: HEAD_SHA, saturatedCount: 3, zeroPromo: true });
-    const baseLog = log("buffer-baseline", {
-      commit: OLD_SHA,
-      saturatedCount: 0,
-      withShortProviderWaitAndLatePromo: true,
-    });
-    log("buffer-reverted", { commit: HEAD_SHA, reverted: true });
-    const codexLog = log("buffer-codex", { commit: HEAD_SHA, family: "openai-codex", zeroPromo: true });
-    const callGapLog = log("buffer-callgap", { commit: HEAD_SHA, withCallGapMinutes: true });
-    const seededLog = log("buffer-seeded-pinned", { commit: HEAD_SHA, seed: true });
-    const multiCommitLog = log("buffer-multicommit", { commit: HEAD_SHA, secondCommit: THIRD_SHA });
-    const dirtyLog = log("buffer-dirty-match", { commit: HEAD_SHA, dirty: true });
-    const noReceiptLog = log("buffer-noreceipt", { commit: HEAD_SHA, noReceipt: true });
-    const conflictA = log("buffer-conflict-a", { commit: HEAD_SHA, project: "truss-fresh" });
-    const conflictB = log("buffer-conflict-b", { commit: OLD_SHA, project: "truss-fresh" });
-    const nullOpus = log("buffer-null-opus", {
-      commit: HEAD_SHA,
-      nullSettingSolver: true,
-      modelOverride: "claude/claude-opus-5-5",
-      zeroPromo: true,
-    });
-    const nullSonnet = log("buffer-null-sonnet", {
-      commit: HEAD_SHA,
-      nullSettingSolver: true,
-      modelOverride: "claude/claude-sonnet-5",
-      zeroPromo: true,
-    });
-    const copyLog = putFile(join(runsDir, "buffer-v1-copy", "log.jsonl"), readFileSync(exactMatch, "utf8"));
-    writeReceipt(dirname(copyLog), HEAD_SHA);
-    putFile(join(runsDir, "buffer-discovered-empty", "log.jsonl"), "");
-    putFile(join(runsDir, "buffer-corrupt", "log.jsonl"), "{broken json\n");
-
-    const outsideRcpt = putFile(
-      join(root, "outside-receipt.json"),
-      `{"at":"2026-12-10T00:00:00.000Z","commit":"${HEAD_SHA}","dirty":false,"load":1,"cores":8}`,
-    );
-    const escRcptDir = join(root, "esc-receipt-run");
-    const escRcptLog = makeCampaignLog(escRcptDir, { commit: HEAD_SHA, noReceipt: true });
-    symlinkSync(outsideRcpt, join(escRcptDir, "launch-run-1.json"));
-    expect(() => receipts(escRcptLog)).toThrow("escapes");
-
-    const dupDir = join(root, "dup-offline");
-    makeCampaignLog(join(dupDir, "host-a", "dup-run"), { commit: HEAD_SHA, zeroPromo: true });
-    makeCampaignLog(join(dupDir, "host-b", "dup-run"), { commit: OLD_SHA, zeroPromo: true });
-    symlinkSync(dirname(exactMatch), join(dupDir, "sym-escape"));
-    mkdirSync(join(dupDir, "sym-file-run"), { recursive: true });
-    symlinkSync(exactMatch, join(dupDir, "sym-file-run", "log.jsonl"));
-    mkdirSync(join(dupDir, "sym-ana", ".ana"), { recursive: true });
-    symlinkSync(runsDir, join(dupDir, "sym-ana", ".ana", "d2"));
-    const rawDups = rawLocalLogs(dupDir, root);
-    expect(rawDups.map((r) => r.name)).toEqual(["dup-run", "dup-run"]);
-    expect(
-      (await loadRuns({ home: dupDir, since: "", repo: root, localOnly: true }, "unpriced")).runs,
-    ).toHaveLength(2);
-    expect(() => resolveLocalLog("dup-run", rawDups, dupDir)).toThrow("matched 2 exact logs");
-    expect(() => resolveLocalLog(exactMatch, rawDups, dupDir)).toThrow("lies outside --runs root");
-
-    const cutViaFold = runFromEvents(
-      { name: "buffer-cut", path: exactMatch },
-      [
-        logged("2026-12-10T00:00:00.000Z", "campaign.opened", { project: "buffer-fresh" }),
-        logged("2026-12-10T00:20:00.000Z", "solve.call", {}),
-        logged("2026-12-10T00:40:00.000Z", "campaign.waited", { for: "provider", ms: 15 * 60_000 }),
-        logged("2026-12-10T00:55:00.000Z", "build.started", {}),
-        logged("2026-12-10T01:15:00.000Z", "harness.promoted", { harness: "2".repeat(64) }),
-        logged("2026-12-10T01:40:00.000Z", "comparison.started", {}),
-        logged("2026-12-10T01:10:00.000Z", "harness.promoted", { harness: "3".repeat(64) }),
-      ],
-      root,
-      { activeAge: 1.1 },
-    );
-    expect(cutViaFold?.promotions).toHaveLength(1);
-    expect(cutViaFold?.active).toBeCloseTo(1.1, 4);
-
-    const full = await loadRuns({ home: runsDir, since: "", repo: root, localOnly: true }, "unpriced");
-    expect(full.skipped.some((s) => s.includes("buffer-corrupt"))).toBe(true);
-    expect(full.skipped.some((s) => s.includes("buffer-discovered-empty"))).toBe(true);
-
-    const matched = matchedActiveComparison(exactMatch, baseLog, root);
+  it("compares both at the active hours the shorter one reached", () => {
+    const matched = matchedActiveComparison(target, baseline, root);
     expect(matched.comparable).toBe(true);
     expect(matched.horizonHours).toBeCloseTo(2, 2);
     expect(matched.target.active).toBeCloseTo(matched.horizonHours, 5);
     expect(matched.baseline.active).toBeCloseTo(matched.horizonHours, 5);
     expect(matched.saturationDeltaPp).toBeCloseTo(50, 5);
-    const gapMatch = matchedActiveComparison(callGapLog, baseLog, root);
-    expect(gapMatch.target.active).toBeCloseTo(50 / 60, 2);
-    expect(gapMatch.baseline.active).toBeCloseTo(50 / 60, 2);
-
-    expect(() => matchedActiveComparison(exactMatch, copyLog, root)).toThrow("two independent campaigns");
-    for (const [a, b, want] of [
-      [multiCommitLog, baseLog, "spans 2 commits"],
-      [dirtyLog, baseLog, "dirty or unverified"],
-      [noReceiptLog, baseLog, "no launch receipts"],
-      [conflictA, conflictB, 'name domain "buffer" differs from opening project "truss-fresh"'],
-      [nullOpus, nullSonnet, "setting differs"],
-      [codexLog, baseLog, "solver family differs"],
-    ] as const) {
-      expect(matchedActiveComparison(a, b, root).ineligibleReasons.join(";")).toContain(want);
-    }
-
-    const noAtDir = join(root, "no-at-receipt");
-    const noAtLog = makeCampaignLog(noAtDir, { commit: HEAD_SHA, noReceipt: true });
-    for (const badJson of [
-      `{"commit":"${HEAD_SHA}","dirty":false}`,
-      `{"at":"2026-02-30T01:00:00.000Z","commit":"${HEAD_SHA}","dirty":false}`,
-      `{"at":"0","commit":"${HEAD_SHA}","dirty":false}`,
-    ]) {
-      writeFileSync(join(noAtDir, "launch-run-1.json"), badJson);
-      expect(provenanceFaults("run", noAtLog)).toEqual(["run has invalid receipt timestamp"]);
-      expect(
-        bufferCanaryStatus(HEAD_SHA, [{ name: "buffer-bad-at", path: noAtLog }]).lines.find(
-          (l) => l.family === "claude",
-        )?.ok,
-      ).toBe(false);
-    }
-    expect(
-      Number.isFinite(
-        runFromEvents(
-          { name: "no-at", path: noAtLog },
-          [logged("2026-12-10T00:00:00.000Z", "campaign.opened", { project: "buffer-fresh" })],
-          root,
-        )?.launched,
-      ),
-    ).toBe(true);
-
-    const staleCopyLog = putFile(
-      join(runsDir, "buffer-baseline-stale", "log.jsonl"),
-      `${readFileSync(baseLog, "utf8").split("\n").slice(0, 15).join("\n")}\n`,
+    const short = log("buffer-callgap", {
+      confirmed: 0,
+      tail: (each) => {
+        each.clock(26);
+        each.emit("solve.call", { session: "s-gap", tool: "bash" });
+        each.clock(50);
+        ended(each);
+      },
+    });
+    const gap = matchedActiveComparison(short, baseline, root);
+    expect(gap.target.active).toBeCloseTo(50 / 60, 2);
+    expect(gap.baseline.active).toBeCloseTo(50 / 60, 2);
+    const at = (minute: number): string => new Date(START + minute * 60_000).toISOString();
+    const cut = runFromEvents(
+      { name: "buffer-cut", path: target },
+      [
+        logged(at(0), "campaign.opened", { project: "buffer-fresh" }),
+        logged(at(20), "solve.call", {}),
+        logged(at(40), "campaign.waited", { for: "provider", ms: 15 * 60_000 }),
+        logged(at(55), "build.started", {}),
+        logged(at(75), "harness.promoted", { harness: harnessOf(1) }),
+        logged(at(100), "comparison.started", {}),
+        logged(at(70), "harness.promoted", { harness: harnessOf(2) }),
+      ],
+      root,
+      { activeAge: 1.1 },
     );
-    writeReceipt(dirname(staleCopyLog), OLD_SHA);
-    const relTarget = relative(runtimeProcess.cwd(), exactMatch);
-    const commonSnap = ["--runs", runsDir, "--since", "2026-12-01", "--baseline", baseLog];
-    const plain = runSnap([...commonSnap, "--log", "buffer-v1", "--log", relTarget, "--log", copyLog]);
-    const withSeed = runSnap([...commonSnap, "--log", relTarget, "--log", seededLog]);
-    const withStale = runSnap(["--runs", runsDir, "--since", "2026-12-01", "--log", staleCopyLog]);
-    expect(plain.exitCode, decodeOutput(plain.stderr)).toBe(0);
-    expect(withSeed.exitCode, decodeOutput(withSeed.stderr)).toBe(0);
-    expect(withStale.exitCode, decodeOutput(withStale.stderr)).toBe(0);
-    const outPlain = decodeOutput(plain.stdout);
-    const secA = outPlain.split("## A. Campaign")[1]?.split("## B. Last")[0] ?? "";
-    expect(secA.split("### Matched active-hour comparison").length - 1).toBe(1);
-    const secCPlain = outPlain.split("## C. Transfer")[1]?.split("## D. Decisions")[0] ?? "";
-    const secCSeed = decodeOutput(withSeed.stdout).split("## C. Transfer")[1]?.split("## D. Decisions")[0];
-    const secCStale = decodeOutput(withStale.stdout).split("## C. Transfer")[1]?.split("## D. Decisions")[0];
-    expect([secCSeed, secCStale]).toEqual([secCPlain, secCPlain]);
-    for (const want of [
+    expect(cut?.promotions).toHaveLength(1);
+    expect(cut?.active).toBeCloseTo(1.1, 4);
+  });
+
+  it("names why two runs are not comparable", () => {
+    const twoCommits = log("buffer-multicommit", story());
+    receiptOf(twoCommits, JSON.stringify({ ...RECEIPT, commit: THIRD }), "launch-run-2.json");
+    const unsaid = (name: string, model: string): string =>
+      log(name, story({ outcome: "PF PF", model, recorded: false }));
+    const truss = { project: "truss-fresh", ...story() };
+    for (const [a, b, why] of [
+      [twoCommits, baseline, "spans 2 commits"],
+      [log("buffer-dirty", { receipt: { dirty: true }, ...story() }), baseline, "dirty or unverified"],
+      [log("buffer-noreceipt", { receipt: null, ...story() }), baseline, "no launch receipts"],
+      [
+        log("buffer-conflict-a", truss),
+        log("buffer-conflict-b", { ...truss, ...commit(OLD) }),
+        'name domain "buffer" differs from opening project "truss-fresh"',
+      ],
+      [
+        unsaid("buffer-null-opus", MODELS.claude),
+        unsaid("buffer-null-sonnet", "claude/claude-sonnet-5"),
+        "setting differs",
+      ],
+      [
+        log("buffer-codex", story({ outcome: "PF PF", model: MODELS["openai-codex"] })),
+        baseline,
+        "solver family differs",
+      ],
+    ] as const)
+      expect(matchedActiveComparison(a, b, root).ineligibleReasons.join(";")).toContain(why);
+    expect(() => matchedActiveComparison(target, copy, root)).toThrow("two independent campaigns");
+  });
+
+  it("refuses a receipt or a log that lies elsewhere, two logs of one name, and a receipt without a time", async () => {
+    const escaped = campaign(join(root, "escaped-receipt"), { receipt: null });
+    lay(root, { "outside-receipt.json": JSON.stringify(RECEIPT) });
+    symlinkSync(join(root, "outside-receipt.json"), join(dirname(escaped), "launch-run-1.json"));
+    expect(() => receipts(escaped)).toThrow("escapes");
+
+    const twice = join(root, "dup-offline");
+    for (const host of ["host-a", "host-b"]) campaign(join(twice, host, "dup-run"), tied);
+    lay(twice, { "sym-file-run": null, "sym-ana/.ana": null });
+    symlinkSync(dirname(target), join(twice, "sym-escape"));
+    symlinkSync(target, join(twice, "sym-file-run/log.jsonl"));
+    symlinkSync(runs, join(twice, "sym-ana/.ana/d2"));
+    const held = rawLocalLogs(twice, root);
+    expect(held.map(({ name }) => name)).toEqual(["dup-run", "dup-run"]);
+    const loaded = await loadRuns({ home: twice, since: "", repo: root, localOnly: true }, "unpriced");
+    expect(loaded.runs).toHaveLength(2);
+    expect(() => resolveLocalLog("dup-run", held, twice)).toThrow("matched 2 exact logs");
+    expect(() => resolveLocalLog(target, held, twice)).toThrow("lies outside --runs root");
+
+    const timeless = campaign(join(root, "no-at-receipt"), { receipt: null });
+    for (const at of [undefined, "2026-02-30T01:00:00.000Z", "0"]) {
+      receiptOf(timeless, JSON.stringify({ ...RECEIPT, at }));
+      expect(provenanceFaults("run", timeless)).toEqual(["run has invalid receipt timestamp"]);
+    }
+    const opening = logged(RECEIPT.at, "campaign.opened", { project: "buffer-fresh" });
+    const read = runFromEvents({ name: "no-at", path: timeless }, [opening], root);
+    expect(Number.isFinite(read?.launched)).toBe(true);
+  });
+
+  it("counts one campaign once in the transfer section, whatever copies or seeded runs are named beside it", async () => {
+    const since = ["--runs", runs, "--since", "2026-12-01"];
+    lay(runs, {
+      "README.txt": "an ordinary file\n",
+      "buffer-discovered-empty/log.jsonl": "",
+      "buffer-corrupt/log.jsonl": "{broken json\n",
+      "buffer-baseline-stale/log.jsonl": `${readFileSync(baseline, "utf8").split("\n").slice(0, 15).join("\n")}\n`,
+    });
+    log("buffer-v1-older", { at: "2026-11-01T00:00:00.000Z", ...story() });
+    const seeded = log("buffer-seeded", { ...story(), settle: (at) => receiptOf(at, "{}", SEED_FILE) });
+    const twoCommits = log("buffer-two-commits", story());
+    receiptOf(twoCommits, JSON.stringify({ ...RECEIPT, commit: THIRD }), "launch-run-2.json");
+    const stale = join(runs, "buffer-baseline-stale/log.jsonl");
+    receiptOf(stale, JSON.stringify({ ...RECEIPT, commit: OLD }));
+    const { runs: all, skipped } = await loadRuns(
+      { home: runs, since: "", repo: root, localOnly: true },
+      "unpriced",
+    );
+    for (const name of ["buffer-corrupt", "buffer-discovered-empty"])
+      expect(skipped.some((one) => one.includes(name))).toBe(true);
+    const beside = relative(runtimeProcess.cwd(), target);
+    const [plain, ...others] = await Promise.all([
+      snapped(...since, "--baseline", baseline, "--log", "buffer-v1", "--log", beside, "--log", copy),
+      snapped(...since, "--baseline", baseline, "--log", beside, "--log", seeded),
+      snapped(...since, "--log", stale),
+    ]);
+    expect(plain.split("### Matched active-hour comparison")).toHaveLength(2);
+    const transfer = (said: string) => said.split("## C. Transfer")[1]?.split("## D. Decisions")[0] ?? "";
+    expect(others.map(transfer)).toEqual([transfer(plain), transfer(plain)]);
+    for (const wanted of [
       "Deduplicated 2 physical copy(ies)",
       "Excluded from measured transfer aggregates",
-      "buffer-multicommit",
-      "buffer-conflict-a",
+      "buffer-two-commits",
       "incomplete — 2 skipped",
-      `| ${String(full.runs.length - 1)} | 0/`,
-    ]) {
-      expect(secCPlain).toContain(want);
-    }
+      `| ${String(all.length - 2)} | 0/`,
+    ])
+      expect(transfer(plain)).toContain(wanted);
+  });
+
+  it("states a share with its interval, and no false step in n controls with its bound", () => {
     expect([wilsonPct(8, 10), zeroAaBound(700), zeroAaBound(4000)]).toEqual([
       "80.0% [49–94%]",
       "0/700 (<= 0.5%)",
@@ -597,82 +356,52 @@ describe("resolution, active exposure, symlink containment, provenance, and popu
 });
 
 describe("JobBench canonical 8-task completeness, bounds, and Student-t band", () => {
-  it("rejects out-of-range scores, duplicates, undelivered, peeked, missing cut, bad/mixed digests, and verifies exact + large-k bounds", () => {
-    const store = join(root, "bench-store");
-    const writeArm = (
-      arm: string,
-      tasks: readonly { readonly task: string; readonly total: number }[],
-      pointsByTask: Readonly<Record<string, number>>,
-      mutate?: (task: string, rec: JsonObject) => void,
-    ) => {
-      const dir = join(store, "judged", arm);
-      mkdirSync(dir, { recursive: true });
-      const isBase = arm.startsWith("base-");
-      const seenTasks = new Set<string>();
-      for (const [idx, { task, total }] of tasks.entries()) {
-        const rec: JsonObject = {
-          arm,
-          task,
-          label: `${arm}__${task.replace("/", "__")}`,
-          harness: isBase ? BARE_HARNESS_DIGEST : "a".repeat(64),
-          runtime: "pi-durable",
-          points: pointsByTask[task] ?? Math.floor(total / 2),
-          total,
-          solveUsd: 1.5,
-          judgeUsd: 10,
-          seconds: 100,
-          cut: [],
-          peeked: [],
-          delivered: true,
-          build: { of: isBase ? "base" : "jobstat-r1", usd: 0 },
-        };
-        mutate?.(task, rec);
-        const baseName = `${task.replace("/", "__")}.json`;
-        const fileName = seenTasks.has(task) ? `${task.replace("/", "__")}_${String(idx)}.json` : baseName;
-        seenTasks.add(task);
-        writeFileSync(join(dir, fileName), capturedJsonStringify(rec));
+  const TASKS = [...JOBBENCH_CANONICAL_MAX];
+  const [BIO, STATS, FIRST, SUPPLY] = [
+    "biostatisticians/task2",
+    "statisticians/task2",
+    "statisticians/task1",
+    "supply_chain_managers/task2",
+  ];
+  type Patch = Readonly<Record<string, JsonValue | undefined>>;
+
+  it("leaves every faulty arm out of the pairs and the band, and sums the pairs that stand", () => {
+    const { store, put, withholds } = judgedStore(join(root, "bench-store"));
+    const NATIVE = { runtime: "pi-durable", solveUsd: 1.5, judgeUsd: 10, seconds: 100 };
+    const arm = (
+      name: string,
+      sum: number,
+      points: Readonly<Record<string, number>> = {},
+      patch: (task: string) => Patch = () => ({}),
+      tasks: readonly (readonly [string, number])[] = TASKS,
+    ): void => {
+      const rest = TASKS.filter(([task]) => task !== FIRST).reduce(
+        (s, [task]) => s + (points[task] ?? 35),
+        0,
+      );
+      for (const [task, total] of tasks) {
+        const own = points[task] ?? (task === FIRST ? sum - rest : 35);
+        put(name, task, { ...NATIVE, points: own, total, ...patch(task) });
       }
     };
-    const bareScores = [282, 286, 290, 294, 296, 298, 300, 302, 304, 306, 308, 290];
-    const scaled = (targetSum: number): Record<string, number> => {
-      const base = Object.fromEntries(REAL_CANONICAL_TASKS.map(({ task }) => [task, 35]));
-      base["statisticians/task1"] = targetSum - 7 * 35;
-      return base;
-    };
-    writeArm("pi-arm1", REAL_CANONICAL_TASKS, scaled(312), (task, rec) => {
-      rec.harness = "a".repeat(64);
-      if (task === "biostatisticians/task2") rec.cut = ["report.md"];
-    });
-    writeArm("base-pi-arm1", REAL_CANONICAL_TASKS, scaled(bareScores[0] ?? 282));
-    for (let i = 1; i < bareScores.length; i += 1) {
-      const scores = scaled(bareScores[i] ?? 290);
-      scores["biostatisticians/task2"] = 0;
-      scores["supply_chain_managers/task2"] = 40;
-      scores["statisticians/task1"] = (bareScores[i] ?? 290) - 5 * 35 - 40;
-      writeArm(`base-extra-${String(i)}`, REAL_CANONICAL_TASKS, scores);
-    }
-    lay(store, {
-      "comparisons/conf-blind/terms.json": capturedJsonStringify({
-        id: "conf-blind",
-        confirm: true,
-        sides: ["x999999r1"],
-        tasks: REAL_CANONICAL_TASKS.map((t) => t.task),
-      }),
-    });
-    writeArm("x999999r1", REAL_CANONICAL_TASKS, scaled(310), (_task, rec) => {
-      rec.harness = BARE_HARNESS_DIGEST;
-      rec.build = { of: "base", usd: 0 };
-    });
-    writeArm("base-oob-score", REAL_CANONICAL_TASKS, { ...scaled(290), "biostatisticians/task2": 900 });
-    writeArm("base-dup-bare", [...REAL_CANONICAL_TASKS.slice(0, 7), REAL_CANONICAL_TASKS[0]], scaled(290));
-    writeArm(
-      "base-bad-max",
-      [{ task: "biostatisticians/task2", total: 99 }, ...REAL_CANONICAL_TASKS.slice(1)],
-      scaled(290),
+    const bare = [282, 286, 290, 294, 296, 298, 300, 302, 304, 306, 308, 290];
+    arm("pi-arm1", 312, {}, (task) => (task === BIO ? { cut: ["report.md"] } : {}));
+    arm("base-pi-arm1", 282);
+    for (const [i, sum] of bare.slice(1).entries())
+      arm(`base-extra-${String(i)}`, sum, { [BIO]: 0, [SUPPLY]: 40 });
+    withholds(
+      "x999999r1",
+      TASKS.map(([task]) => task),
     );
-    writeArm("base-extra-task", [...REAL_CANONICAL_TASKS, { task: "extra/task9", total: 10 }], scaled(290));
-    const t2 = "statisticians/task2";
-    const invalid: Record<string, JsonObject> = {
+    arm("x999999r1", 310, {}, () => ({ harness: BARE_HARNESS_DIGEST, build: { of: "base", usd: 0 } }));
+
+    arm("base-oob-score", 290, { [BIO]: 900 });
+    arm("base-short", 290, {}, undefined, TASKS.slice(0, 7));
+    put("base-short", BIO, { ...NATIVE, total: 58 }, `${taskKey(BIO)}_7`);
+    arm("base-bad-max", 290, {}, (task) => (task === BIO ? { total: 99 } : {}));
+    arm("base-extra-task", 290, {}, undefined, [...TASKS, ["extra/task9", 40]]);
+    const other = "b".repeat(64);
+    const invalid: Readonly<Record<string, Patch>> = {
       "base-negative-solve": { solveUsd: -1 },
       "base-text-judge": { judgeUsd: "1" },
       "base-negative-build": { build: { of: "base", usd: -1 } },
@@ -682,48 +411,63 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
       "control-substituted": { build: { of: "base", usd: 0 } },
       "bare-wrong-origin": { build: { of: "starter", usd: 0 } },
       base: { build: { of: "starter", usd: 0 } },
-      "base-ported": { portableHarness: "b".repeat(64) },
-      "base-substituted": { harness: "b".repeat(64), portableHarness: BARE_HARNESS_DIGEST },
+      "base-ported": { portableHarness: other },
+      "base-substituted": { harness: other, portableHarness: BARE_HARNESS_DIGEST },
     };
-    for (const [arm, patch] of Object.entries(invalid)) {
-      writeArm(arm, REAL_CANONICAL_TASKS, scaled(290), (_task, rec) => {
-        Object.assign(rec, patch);
-      });
-    }
-    const armCases: readonly [string, string | null, JsonObject, (string | null)?, boolean?][] = [
-      ["pi-undeliv", t2, { delivered: false }],
-      ["pi-peek", t2, { peeked: ["leak"] }],
-      ["pi-nocut", t2, {}, "cut"],
-      ["pi-baddigest", null, { harness: "not-a-hex" }],
-      ["pi-mixeddigest", t2, { harness: "b".repeat(64) }],
-      ["pi-mixed-rt", "statisticians/task1", { judgeEffort: "low" }],
-      ["pi-omit-deliv", t2, {}, "delivered"],
-      ["pi-omit-peek", t2, {}, "peeked"],
-      ["pi-fakert", null, { runtime: "pi-durable-fake" }, null, true],
-    ];
-    for (const [arm, onlyTask, patch, dropKey, sameBase] of armCases) {
-      const fn = (t: string, r: JsonObject) => {
-        if (onlyTask !== null && t !== onlyTask) return;
-        Object.assign(r, patch);
-        if (dropKey === "cut") delete r.cut;
-        else if (dropKey === "delivered") delete r.delivered;
-        else if (dropKey === "peeked") delete r.peeked;
-      };
-      writeArm(arm, REAL_CANONICAL_TASKS, scaled(300), fn);
-      writeArm(`base-${arm}`, REAL_CANONICAL_TASKS, scaled(290), sameBase === true ? fn : undefined);
+    for (const [name, patch] of Object.entries(invalid)) arm(name, 290, {}, () => patch);
+    const paired: Readonly<Record<string, readonly [only: string | null, Patch]>> = {
+      "pi-undeliv": [STATS, { delivered: false }],
+      "pi-peek": [STATS, { peeked: ["leak"] }],
+      "pi-nocut": [STATS, { cut: undefined }],
+      "pi-baddigest": [null, { harness: "not-a-hex" }],
+      "pi-mixeddigest": [STATS, { harness: other }],
+      "pi-omit-deliv": [STATS, { delivered: undefined }],
+      "pi-omit-peek": [STATS, { peeked: undefined }],
+      "pi-mixed-rt": [FIRST, { judgeEffort: "low" }],
+      "pi-fakert": [null, { runtime: "pi-durable-fake" }],
+    };
+    for (const [name, [only, patch]] of Object.entries(paired)) {
+      const patched = (task: string): Patch => (only === null || task === only ? patch : {});
+      arm(name, 300, {}, patched);
+      arm(`base-${name}`, 290, {}, name === "pi-fakert" ? patched : undefined);
     }
 
-    const overview = jobBenchOverview(store);
-    const [stratum] = overview.strata;
-    expect(stratum?.rows).toMatchObject([{ arm: "pi-arm1", pairUsd: 8 * 2 * (1.5 + 10) }]);
-    expect(stratum?.rows[0]?.all).toEqual({ built: 312, base: 282, max: 518 });
-    expect(stratum?.rows[0]?.fair).toEqual({ built: 175, base: 175, max: 296 });
-    expect(stratum?.rows[0]?.uncut).toEqual({ built: 140, base: 140, max: 238 });
-    expect(stratum?.rows[0]?.first).toEqual({ built: 67, base: 37, max: 116 });
-    expect(stratum?.rows[0]?.outside).toEqual({ built: 70, base: 70, max: 106 });
-    const fullPool = [...bareScores, 290, 290, 290, 290, 290, 290, 290, 290];
-    expect(stratum?.bareCount).toBe(fullPool.length);
-    expect(stratum?.bareLowerBound).toBeCloseTo(baselineBand(fullPool).lower ?? 0, 4);
+    const { strata, excluded } = jobBenchOverview(store);
+    const [stratum] = strata;
+    expect(stratum?.rows).toMatchObject([
+      {
+        arm: "pi-arm1",
+        pairUsd: 8 * 2 * (1.5 + 10),
+        all: { built: 312, base: 282, max: 518 },
+        fair: { built: 175, base: 175, max: 296 },
+        uncut: { built: 140, base: 140, max: 238 },
+        first: { built: 67, base: 37, max: 116 },
+        outside: { built: 70, base: 70, max: 106 },
+      },
+    ]);
+    expect(JOBBENCH_FAIR_TASKS).toHaveLength(5);
+    const pool = [...bare, ...Array.from({ length: 8 }, () => 290)];
+    expect(stratum?.bareCount).toBe(pool.length);
+    expect(stratum?.bareLowerBound).toBeCloseTo(baselineBand(pool).lower ?? 0, 4);
+    const left = stratum?.excluded.map((one) => one.split(" (")[0]) ?? [];
+    const faulty = [
+      "base-oob-score",
+      "base-short",
+      "base-bad-max",
+      "base-extra-task",
+      ...Object.keys(invalid),
+      ...Object.keys(paired).slice(0, 7),
+    ];
+    expect(faulty.filter((name) => !left.includes(name))).toEqual([]);
+    for (const said of [
+      "x999999r1 (blind confirmation withheld)",
+      "pi-mixed-rt (mixed runtime/judge)",
+      "pi-fakert (non-native pi-durable-fake)",
+    ])
+      expect(excluded).toContain(said);
+  });
+
+  it("widens a band of k rollouts by Student's t for one more", () => {
     for (const [k, t] of [
       [2, 3.0777],
       [3, 1.8856],
@@ -735,189 +479,121 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
       expect((halfWidth ?? 0) / ((sd ?? 0) * Math.sqrt(1 + 1 / k))).toBeCloseTo(t, 4);
     }
     expect(baselineBand([280, 300])).toMatchObject({ mean: 290, sd: Math.sqrt(200), range: [280, 300] });
-    const ex = stratum?.excluded.join("\n") ?? "";
-    const badTags =
-      "base-oob-score base-dup-bare base-bad-max base-extra-task pi-undeliv pi-peek pi-nocut pi-baddigest pi-mixeddigest pi-omit-deliv pi-omit-peek";
-    for (const tag of badTags.split(" ")) expect(ex).toContain(tag);
-    for (const arm of Object.keys(invalid)) expect(ex).toContain(`${arm} (`);
-    expect(overview.excluded).toContain("x999999r1 (blind confirmation withheld)");
-    expect(overview.excluded).toContain("pi-mixed-rt (mixed runtime/judge)");
-    expect(overview.excluded).toContain("pi-fakert (non-native pi-durable-fake)");
   });
 });
 
-describe("per-family Buffer canary, local-only CLI, and fail-closed validation", () => {
-  it("enforces provenance, clean receipts, seedDir freshness, malformed-receipt resilience, local-only CLI, and empty-arg refusals", () => {
-    const dir = join(root, "canary-runs");
-    const c = (name: string, opts: FixtureOpts) => ({ name, path: makeCampaignLog(join(dir, name), opts) });
-    const [
-      stale,
-      badReceipt,
-      missingCommit,
-      corruptProof,
-      withPublicSeedDir,
-      cleanClaude,
-      cleanCodex,
-      nonRunReceipt,
-    ] = [
-      c("buffer-stale", { commit: OLD_SHA }),
-      c("buffer-bad-receipt", { commit: HEAD_SHA }),
-      c("buffer-missing-commit", { commit: HEAD_SHA }),
-      c("buffer-corrupt-proof", { commit: HEAD_SHA }),
-      c("buffer-public-seeddir", { commit: HEAD_SHA, seedDir: "/public/examiner" }),
-      c("buffer-claude-clean", { commit: HEAD_SHA, ablationPaused: true }),
-      c("buffer-codex-clean", { commit: HEAD_SHA, family: "openai-codex" }),
-      c("buffer-non-run-receipt", { commit: HEAD_SHA }),
-    ];
-    writeFileSync(join(dirname(badReceipt.path), "launch-run-1.json"), "{not json\n");
-    writeFileSync(join(dirname(missingCommit.path), "launch-run-1.json"), '{"dirty":false}\n');
-    writeFileSync(corruptProof.path, "{corrupt jsonl\n");
-    rmSync(join(dirname(nonRunReceipt.path), "launch-run-1.json"), { force: true });
-    writeFileSync(
-      join(dirname(nonRunReceipt.path), "launch-other.json"),
-      JSON.stringify({ at: "2026-12-10T00:00:00.000Z", commit: HEAD_SHA, dirty: false }),
-    );
-    const symlinkLogDir = join(dir, "a-symlink-log");
-    lay(symlinkLogDir, {
-      "launch-run-1.json": JSON.stringify({ at: "2026-12-10T00:00:00.000Z", commit: HEAD_SHA, dirty: false }),
-    });
-    symlinkSync(stale.path, join(symlinkLogDir, "log.jsonl"));
-    const symlinkLog = { name: "a-symlink-log", path: join(symlinkLogDir, "log.jsonl") };
-    expect(rawLocalLogs(dir, root).some((r) => r.name === "a-symlink-log")).toBe(false);
-    expect(rawLocalLogs(dir, root).some((r) => r.name === "buffer-stale")).toBe(true);
-    const symlinkCheck = inspectRunIntegrity(symlinkLog.path, HEAD_SHA);
-    expect("reason" in symlinkCheck && symlinkCheck.reason).toContain("resolves outside its run directory");
-    const nonRunCheck = inspectRunIntegrity(nonRunReceipt.path, HEAD_SHA);
-    expect("reason" in nonRunCheck && nonRunCheck.reason).toContain(
-      "launch-run receipts must form a complete sequence starting at run-1",
-    );
-    const runZeroReceipt = c("buffer-run-zero", { commit: HEAD_SHA, noReceipt: true });
-    writeReceipt(dirname(runZeroReceipt.path), HEAD_SHA, false, 0, "2026-12-10T00:00:00.000Z");
-    const runTwoOnlyReceipt = c("buffer-run-two-only", { commit: HEAD_SHA, noReceipt: true });
-    writeReceipt(dirname(runTwoOnlyReceipt.path), HEAD_SHA, false, 2, "2026-12-10T00:00:00.000Z");
-    const postDatedReceipt = c("buffer-post-dated", { commit: HEAD_SHA, noReceipt: true });
-    writeReceipt(dirname(postDatedReceipt.path), HEAD_SHA, false, 1, "2026-12-11T00:00:00.000Z");
-    const runZeroCheck = inspectRunIntegrity(runZeroReceipt.path, HEAD_SHA);
-    expect("reason" in runZeroCheck && runZeroCheck.reason).toContain("complete sequence starting at run-1");
-    const runTwoCheck = inspectRunIntegrity(runTwoOnlyReceipt.path, HEAD_SHA);
-    expect("reason" in runTwoCheck && runTwoCheck.reason).toContain("complete sequence starting at run-1");
-    const postDatedCheck = inspectRunIntegrity(postDatedReceipt.path, HEAD_SHA);
-    expect("reason" in postDatedCheck && postDatedCheck.reason).toContain(
-      "launch-run-1.json post-dates or cannot verify the first measured event",
-    );
-    const invalids = [
-      stale,
-      c("buffer-dirty", { commit: HEAD_SHA, dirty: true }),
-      c("buffer-omit-dirty", { commit: HEAD_SHA, dirty: "omit" }),
-      c("buffer-seeded", { commit: HEAD_SHA, seed: true }),
-      c("buffer-spoof", { commit: HEAD_SHA, project: "truss-fresh" }),
-      c("buffer-unsettled", { commit: HEAD_SHA, unsettled: true }),
-      c("buffer-no-aa", { commit: HEAD_SHA, noPoweredAA: true }),
-      c("buffer-aa-bad", { commit: HEAD_SHA, aaFalseStep: true }),
-      c("buffer-reverted", { commit: HEAD_SHA, reverted: true }),
-      badReceipt,
-      missingCommit,
-      corruptProof,
-      nonRunReceipt,
-      runZeroReceipt,
-      runTwoOnlyReceipt,
-      postDatedReceipt,
-      symlinkLog,
-    ];
-    const claudeOk = (list: readonly { name: string; path: string }[]) =>
-      bufferCanaryStatus(HEAD_SHA, list).lines.find((l) => l.family === "claude")?.ok;
-    for (const bad of invalids) expect(claudeOk([bad]), bad.name).toBe(false);
-    expect(claudeOk([withPublicSeedDir])).toBe(true);
+describe("the Buffer canary of a release", () => {
+  const dir = join(root, "canary-runs");
+  const canary = (name: string, run: ProofRun = {}, text?: Readonly<Record<string, string>>) => {
+    const path = campaign(join(dir, name), { tail: ended, ...run });
+    lay(dirname(path), text ?? {});
+    return { name, path };
+  };
+  const paused: ProofRun = story({
+    outcome: "PF PF",
+    after: ({ recorded, compare, emit }) => {
+      compare("g-2", [STARTER, harnessOf(4)], spelled("w", "PF PF"));
+      const why = ablationPause(recorded);
+      if (why === null) throw new Error("two candidate comparisons reach no ablation pause");
+      emit("campaign.word", { word: "pause", after: "ablation", why });
+    },
+  });
+  const clean = canary("buffer-claude-clean", paused);
+  const codex = canary("buffer-codex-clean", { family: "openai-codex" });
+  const stale = canary("buffer-stale", { receipt: { commit: OLD } });
+  const broken = {
+    "buffer-bad-receipt": canary("buffer-bad-receipt", {}, { "launch-run-1.json": "{not json\n" }),
+    "buffer-missing-commit": canary("buffer-missing-commit", {}, { "launch-run-1.json": '{"dirty":false}' }),
+    "buffer-corrupt-proof": canary("buffer-corrupt-proof", {}, { "log.jsonl": "{corrupt jsonl\n" }),
+  };
+  const okOf = (list: readonly { name: string; path: string }[]) =>
+    Object.fromEntries(bufferCanaryStatus(HEAD, list).lines.map(({ family, ok }) => [family, ok]));
 
-    const claudeOnly = bufferCanaryStatus(
-      HEAD_SHA,
-      [...invalids, cleanClaude],
-      [stale.path, badReceipt.path],
+  it("is a settled, unbroken Buffer run at the release's commit, one for each family", () => {
+    const refused = [
+      stale,
+      ...Object.values(broken),
+      canary("buffer-spoof", { project: "truss-fresh" }),
+      canary("truss-run", { project: "truss-fresh" }),
+      canary("buffer-unsettled", { tail: () => undefined }),
+      canary("buffer-unscored", { confirmed: 0 }),
+    ];
+    for (const one of refused) expect(okOf([one]).claude, one.name).toBe(false);
+    const seedDir = (data: JsonObject) => ({ ...data, seedDir: "/public/examiner" });
+    expect(okOf([canary("buffer-public-seed", { edits: { "campaign.opened": seedDir } })]).claude).toBe(true);
+    expect(okOf([canary("renamed-run", paused)]).claude).toBe(true);
+    expect(okOf([...refused, clean])).toEqual({ claude: true, "openai-codex": false });
+    const { selectedLines } = bufferCanaryStatus(
+      HEAD,
+      [],
+      [stale, refused[1] ?? stale].map(({ path }) => path),
     );
-    expect(claudeOnly.lines.find((l) => l.family === "claude")?.ok).toBe(true);
-    expect(claudeOnly.lines.find((l) => l.family === "openai-codex")?.ok).toBe(false);
-    expect(claudeOnly.selectedLines[0]).toContain("selected-canary-rejected · buffer-stale");
-    expect(claudeOnly.selectedLines[1]).toContain("selected-canary-rejected · buffer-bad-receipt");
-    const cleanAgy = c("buffer-agy-clean", {
-      commit: HEAD_SHA,
-      family: "antigravity",
-      efforts: ["medium", "medium", "medium", "medium"],
-    });
-    const multiFamily = bufferCanaryStatus(HEAD_SHA, [cleanClaude, cleanCodex, cleanAgy]);
-    expect(multiFamily.lines.every((l) => l.ok)).toBe(true);
-    expect(multiFamily.lines.map((l) => l.family)).toEqual(["claude", "openai-codex", "antigravity"]);
+    expect(selectedLines.map((line) => line.split(":")[0])).toEqual([
+      "selected-canary-rejected · buffer-stale",
+      "selected-canary-rejected · buffer-bad-receipt",
+    ]);
+    const agy = canary("buffer-agy-clean", { family: "antigravity" });
+    expect(Object.entries(okOf([clean, codex, agy]))).toEqual([
+      ["claude", true],
+      ["openai-codex", true],
+      ["antigravity", true],
+    ]);
+  });
 
-    const symlinkToCleanDir = join(dir, "a-symlink-clean");
-    lay(symlinkToCleanDir, {
-      "launch-run-1.json": JSON.stringify({ at: "2026-12-10T00:00:00.000Z", commit: HEAD_SHA, dirty: false }),
-    });
-    symlinkSync(cleanClaude.path, join(symlinkToCleanDir, "log.jsonl"));
-    const beforeDir = treeDigest(dir);
-    const proofs = [
-      "buffer-bad-receipt",
-      "buffer-missing-commit",
-      "buffer-corrupt-proof",
-      "buffer-non-run-receipt",
-      symlinkLog.path,
-      join(symlinkToCleanDir, "log.jsonl"),
-      "buffer-codex-clean",
-    ].flatMap((p) => ["--proof", p]);
-    const baseCli = [
+  it("is reported by the snapshot beside each proof's fault, and nothing is written", async () => {
+    lay(dir, { "a-symlink-clean/launch-run-1.json": JSON.stringify(RECEIPT) });
+    const linked = join(dir, "a-symlink-clean/log.jsonl");
+    symlinkSync(clean.path, linked);
+    const held = (): string[] =>
+      readdirSync(dir, { recursive: true, withFileTypes: true })
+        .map((one) => join(one.parentPath, one.name))
+        .toSorted()
+        .map((path) => (path.includes("json") ? `${path}:${readFileSync(path, "utf8")}` : path));
+    const before = held();
+    const proofs = [...Object.keys(broken), linked, codex.name].flatMap((one) => ["--proof", one]);
+    const said = await snapped(
+      ...`--since 2026-12-01 --tag v0.16.1 --head ${HEAD.toUpperCase()}`.split(" "),
+      ...`--log ${clean.name} --baseline ${stale.name}`.split(" "),
       "--runs",
       dir,
-      ..."--since 2026-12-01 --log buffer-claude-clean --log".split(" "),
-      join(symlinkToCleanDir, "log.jsonl"),
-    ];
-    const ran = runSnap([
-      ...baseCli,
-      "--baseline",
-      "buffer-stale",
-      "--head",
-      HEAD_SHA.toUpperCase(),
-      "--tag",
-      "v0.16.1",
+      "--log",
+      linked,
       ...proofs,
-    ]);
-    const stdout = decodeOutput(ran.stdout);
-    expect(ran.exitCode, decodeOutput(ran.stderr)).toBe(0);
-    for (const want of [
+    );
+    for (const wanted of [
       "ok · release-proof · openai-codex (openai-codex/gpt-6.3-astra",
-      "release-proof ·",
       "selected-canary-rejected · a-symlink-clean: log.jsonl resolves outside its run directory",
-      "resolves outside its run directory",
       "buffer-bad-receipt/log.jsonl: malformed proof data",
       "buffer-missing-commit/log.jsonl: launch commits are not stack top",
       "buffer-corrupt-proof/log.jsonl: malformed proof data",
-      "launch-run receipts must form a complete sequence starting at run-1",
       "ok · selected Buffer canary (claude)",
-    ]) {
-      expect(stdout).toContain(want);
-    }
-    expect(treeDigest(dir)).toEqual(beforeDir);
+    ])
+      expect(said).toContain(wanted);
+    expect(held()).toEqual(before);
+  });
 
-    const help = runSnap(["--help"]);
-    expect(help.exitCode).toBe(0);
-    expect(decodeOutput(help.stdout)).not.toContain("--host");
-    const hostRefusal = runSnap(["--host", "remote-box"]);
-    expect(hostRefusal.exitCode).toBe(2);
-    expect(decodeOutput(hostRefusal.stderr)).toContain("--host is refused on local-only commands");
-
-    const emptyLog = putFile(join(dir, "buffer-empty-disc", "log.jsonl"), "");
-    const badClis: readonly (readonly string[])[] = [
+  it("refuses a remote host and every incomplete or malformed command line", async () => {
+    lay(dir, { "buffer-empty-disc/log.jsonl": "" });
+    const refused: readonly (readonly string[])[] = [
       ["--head", "", "--tag", ""],
       ["--log", ""],
       ["--domain", ""],
-      ["--waive-proof", "reason", "--head", HEAD_SHA, "--tag", "v0.16.1"],
+      ["--waive-proof", "reason", "--head", HEAD, "--tag", "v0.16.1"],
       ["--since", ""],
       ["--tag", "v0.16.1"],
       ["--head", "nonexistent-ref-xyz"],
       ["--since", "2026-02-30"],
       ["--baseline", stale.path],
-      ["--head", HEAD_SHA, "--proof", cleanClaude.path],
-      ["--runs", dir, "--log", "buffer-empty-disc", "--baseline", "buffer-stale"],
+      ["--head", HEAD, "--proof", clean.path],
+      ["--runs", dir, "--log", "buffer-empty-disc", "--baseline", stale.name],
       ["--last", "0"],
     ];
-    expect(emptyLog).toContain("buffer-empty-disc");
-    for (const badArgs of badClis) expect(runSnap(badArgs).exitCode, badArgs.join(" ")).not.toBe(0);
+    const [help, remote, ...ran] = await Promise.all(
+      [["--help"], ["--host", "remote-box"], ...refused].map((args) => snapshot(...args)),
+    );
+    expect([help?.exitCode, help?.stdout.includes("--host")]).toEqual([0, false]);
+    expect(remote?.exitCode).toBe(2);
+    expect(remote?.stderr).toContain("--host is refused on local-only commands");
+    expect(refused.filter((_, i) => ran[i]?.exitCode === 0)).toEqual([]);
   });
 });

@@ -21,7 +21,7 @@ import {
   JOBBENCH_OUTSIDE_PAIR,
   JOBBENCH_TASKS,
   pairedArmsOf,
-  pairInstrumentFaults,
+  pairFaults,
   readJudgedStoreSnapshot,
   type StoreSnapshot,
   uniformRuntime,
@@ -389,19 +389,8 @@ export function jobBenchOverview(store: string) {
       const clean: typeof stratum = [];
       const excluded: string[] = [];
       for (const p of stratum) {
-        const ownBuilt = byArm.get(p.arm) ?? [];
-        const ownBase = byArm.get(p.baselineArm) ?? [];
         const faults = [
-          ...armFaults(store, p.arm, ownBuilt, snap, {
-            role: "built",
-            canonicalTotals: JOBBENCH_CANONICAL_MAX,
-          }),
-          ...armFaults(store, p.baselineArm, ownBase, snap, {
-            role: "baseline",
-            canonicalTotals: JOBBENCH_CANONICAL_MAX,
-            leadHarness: p.harness,
-          }),
-          ...pairInstrumentFaults(p.built, p.baseline),
+          ...pairFaults(store, p, snap, { canonicalTotals: JOBBENCH_CANONICAL_MAX }),
           ...(p.droppedBaselineTasks.length > 0 ? [`${String(p.droppedBaselineTasks.length)} dropped`] : []),
         ];
         if (faults.length > 0) excluded.push(`${p.arm} (${faults.join(", ")})`);

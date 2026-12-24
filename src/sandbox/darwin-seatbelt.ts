@@ -5,7 +5,7 @@ import { join } from "../meta/path.ts";
 import { type SandboxSupport, SCRATCH_ROOTS, surroundingSandbox } from "./policy.ts";
 import { ancestorDirectories, canonicalForms, userTempRules } from "./toolchain.ts";
 
-export const DARWIN_SEATBELT_ID = "darwin-seatbelt/v1" as const;
+const DARWIN_SEATBELT_ID = "darwin-seatbelt/v1" as const;
 const DARWIN_SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 
 export interface DarwinSeatbeltRuntime {

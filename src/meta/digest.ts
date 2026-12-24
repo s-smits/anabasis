@@ -105,11 +105,10 @@ function isPlainJson(root: unknown, omitUndefined: boolean): root is JsonValue {
     try {
       if (isArray(value)) {
         if (proto !== Array.prototype || Reflect.ownKeys(value).length !== value.length + 1) return false;
-        for (let i = 0; i < value.length; i += 1) {
-          const desc = Object.getOwnPropertyDescriptor(value, i);
-          if (desc?.enumerable !== true || !("value" in desc) || !walk(desc.value)) return false;
-        }
-        return true;
+        return [...value.keys()].every((at) => {
+          const desc = Object.getOwnPropertyDescriptor(value, at);
+          return desc?.enumerable === true && "value" in desc && walk(desc.value);
+        });
       }
       if (proto !== Object.prototype && proto !== null) return false;
       for (const key of Reflect.ownKeys(value)) {

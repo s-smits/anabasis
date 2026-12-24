@@ -26,6 +26,7 @@ import {
   scoresIn,
   SCREEN_TASKS,
   signFlipP,
+  signTestP,
   SIZE,
   sizeLines,
   spreadApart,
@@ -1140,4 +1141,20 @@ describe("the protocol's measured constants", () => {
     expect(isSignificant(vetoedAa, DEFAULT_LEVEL, "sign")).toBe(true);
     expect(isStepResult(vetoedAa, DEFAULT_LEVEL, "sign", true)).toBe(false);
   });
+});
+
+it("gives the sign test the share of all sign patterns with no more losses", () => {
+  for (let tasks = 0; tasks <= 8; tasks += 1) {
+    const losses = Array.from(
+      { length: 2 ** tasks },
+      (_, bits) => bits.toString(2).replaceAll("0", "").length,
+    );
+    for (let lost = 0; lost <= tasks; lost += 1) {
+      const scores = Array.from({ length: tasks }, (_, at) => (at < lost ? -1 : 100 * (at + 1)));
+      const p = losses.filter((count) => count <= lost).length / losses.length;
+      expect(signTestP([...scores, 0])).toBeCloseTo(p, 12);
+      expect(testOf(scores, "sign").p).toBeCloseTo(p, 12);
+      for (const level of LEVELS) expect(isSignificant(scores, level, "sign")).toBe(p <= level);
+    }
+  }
 });

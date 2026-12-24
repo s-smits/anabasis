@@ -26,6 +26,7 @@ interface Kept extends Marks {
 export interface Candidate {
   readonly test: string;
   readonly only?: string;
+  readonly named?: number;
 }
 
 const SLOW_MS = 10_000;
@@ -227,13 +228,13 @@ export async function markTests(
   return failed.join(", ");
 }
 
-const onlyThese = (names: readonly string[], parts: Parts): string | undefined => {
+const onlyThese = (names: readonly string[], parts: Parts) => {
   const named = parts.flatMap((part) => names[part] ?? []);
-  if (parts.length === 0 || named.length < parts.length) return undefined;
+  if (parts.length === 0 || named.length < parts.length) return {};
   const exact = named.map((name) =>
     name.replaceAll(/[$()*+.?[\\\]^{|}]/gu, String.raw`\$&`).replaceAll(" > ", "(?: >)? "),
   );
-  return `^(?:${exact.join("|")})$`;
+  return { only: `^(?:${exact.join("|")})$`, named: named.length };
 };
 
 export function openMarks(tree: string, home: string, asked: readonly string[], versions: Versions) {
@@ -329,8 +330,7 @@ export function openMarks(tree: string, home: string, asked: readonly string[], 
         ].filter((each) => each !== undefined);
         if (parts.length === 0) return [];
         const whole = row.skips === true || parts.some((each) => each.length === 0);
-        const only = whole ? undefined : onlyThese(row.names, parts.flat());
-        return [only === undefined ? { test } : { test, only }];
+        return [{ test, ...(whole ? {} : onlyThese(row.names, parts.flat())) }];
       });
       // SAFETY: code that runs while a file loads, and a function no mark names, may still run in any test that reaches the file.
       if (near.length === 0 || fn === MODULE) return reached.map((test) => ({ test }));
@@ -344,10 +344,10 @@ export function openMarks(tree: string, home: string, asked: readonly string[], 
       testsIn(file, fn).length > 0 || !namesOf(file).has(fn.replace(TWIN, "")),
     coverageOf: (suite: string) => {
       const row = kept.get(suite);
-      const entered = Object.entries(row?.enters ?? {}).flatMap(([file, own]) =>
-        Object.keys(own).map((fn) => testsIn(file, fn).length),
-      );
-      return { suite, functions: entered.length, unique: entered.filter((by) => by === 1).length };
+      const enters = Object.entries(row?.enters ?? {});
+      const met = enters.flatMap(([file, own]) => Object.keys(own).map((name) => ({ file, name })));
+      const alone = met.filter(({ file, name }) => testsIn(file, name).length === 1);
+      return { suite, functions: met.length, alone };
     },
   };
 }

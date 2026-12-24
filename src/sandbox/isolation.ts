@@ -7,7 +7,6 @@ import {
   posixContainsPath,
   readdirSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
@@ -24,7 +23,6 @@ import {
   type ToolOverlay,
 } from "./linux-bwrap.ts";
 import {
-  DARWIN_SEATBELT_ID,
   darwinCommandProfile,
   type DarwinSeatbeltRuntime,
   darwinSeatbeltSupport,
@@ -53,6 +51,7 @@ function osIsolationSupport(runtime: OsIsolationRuntime = {}): SandboxSupport {
 }
 
 export const HOST_SOLVE_ISOLATION_PROFILE_ID = "harness-host-solve-isolated";
+const SOLVES_PER_HOST = 4;
 
 export interface SolveIsolationPolicy {
   profileId: typeof HOST_SOLVE_ISOLATION_PROFILE_ID;
@@ -92,16 +91,14 @@ export function solveIsolationPolicy(input: {
   );
   const network = input.network ?? true;
   const identity = {
-    profileId: HOST_SOLVE_ISOLATION_PROFILE_ID,
     mechanism: { path: support.mechanismPath, sha256: support.mechanismDigest },
-    default: support.mechanismId === DARWIN_SEATBELT_ID ? "deny" : "allow",
     deniedReads: reads,
-    deniedWrites: reads,
     allowedReads,
+    network,
   };
   return {
     profileId: HOST_SOLVE_ISOLATION_PROFILE_ID,
-    policyHash: sha256(capturedJsonStringify(network ? identity : { ...identity, network })),
+    policyHash: sha256(capturedJsonStringify(identity)),
     deniedReadRoots: reads,
     allowedReadRoots: allowedReads,
     mechanismPath: support.mechanismPath,
@@ -226,7 +223,7 @@ function commandIsolationEnvironment(
     NUMEXPR_NUM_THREADS: "1",
     BLIS_NUM_THREADS: "1",
     RAYON_NUM_THREADS: "1",
-    ANA_SOLVE_CPUS: String(Math.max(1, Math.floor(availableParallelism() / 4))),
+    ANA_SOLVE_CPUS: String(Math.max(1, Math.floor(availableParallelism() / SOLVES_PER_HOST))),
     ...keyIfNotNull("ANA_TOOLCHAIN", dirs.toolTree),
     ...keyIfNotNull("ANA_TOOLCHAIN_BUILD", dirs.toolBuildWrite ?? dirs.toolBuild),
     ...keyIfDefined("ANA_HARNESS_DOCS", dirs.toolTree === null ? undefined : join(dirs.toolTree, "docs")),
@@ -318,7 +315,6 @@ export function isolatedArgv(
     ];
     return [policy.mechanismPath, ...bwrapCommandArgs({ ...policy, remounts }), ...argv];
   }
-  rmSync(profileFile, { force: true });
-  writeFileSync(profileFile, `${policy.profile}\n`, { mode: 0o400 });
+  writeFileSync(profileFile, `${policy.profile}\n`);
   return [policy.mechanismPath, "-f", profileFile, ...argv];
 }

@@ -251,11 +251,14 @@ describe("the lane guard", () => {
     ]) {
       expect(bash(refused)).toBe("a write to the primary's files");
     }
-    for (const step of ["bun tools/wri/wri.ts index", "bun tools/wri/wri.ts record --out /a"]) {
+    for (const step of ["index", "record --out /a", "start --log x --out y", "lanes --out y"].flatMap(
+      (verb) => [`bun tools/wri/wri.ts ${verb}`, `bun run wri ${verb}`],
+    )) {
       expect(bash(step)).toBe("the primary's step");
     }
     expect(bash("bun tools/wri/wri.ts climb --log /a/.ana/d2/r/log.jsonl")).toBeNull();
     expect(bash("bun tools/wri/collect.ts open r1")).toBeNull();
+    for (const read of ["check", "regressions"]) expect(bash(`bun run wri ${read} --log x`)).toBeNull();
     expect(bash(`bun tools/wri/wri.ts report --out ${WRI} --lanes 7`)).toBeNull();
   });
 

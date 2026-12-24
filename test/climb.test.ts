@@ -564,180 +564,152 @@ describe("a campaign against its bars", () => {
     );
   });
 
-  it("reads the starter against itself on the halves of its own solves and falls back to it in honesty only when the reference A/A is unpowered on a non-judged starter read", () => {
-    const starterLine = (events: readonly LogEvent[]) => barLines([opened, ...events])[2];
-    let solves = 0;
-    const solved = (
-      session: string,
-      task: string,
-      harness: string,
-      valid: readonly boolean[],
-      objectives?: readonly number[],
-    ) => {
-      const ran = condition(task, harness);
-      const id = hashJsonValue(ran);
+  describe("the starter against itself, on the halves of its own solves", () => {
+    const SIX = ["v1", "v2", "v3", "v4", "v5", "v6"];
+    const ZERO = [0, 0, 0, 0, 0, 0];
+    const MIXED = [1, -1, 1, -1, 1, -1];
+    interface Drawn {
+      readonly starter: (place: number) => readonly boolean[];
+      readonly objectives?: (place: number) => readonly number[];
+      readonly noise?: readonly number[];
+      readonly judged?: boolean;
+      readonly each?: number;
+      readonly fresh?: string;
+    }
+    const mirrored =
+      <T>(one: readonly T[], other: readonly T[]) =>
+      (place: number) =>
+        place % 2 === 0 ? one : other;
+    const drifts = () => [true, false];
+    const alike = () => [true, true];
+    const apart = mirrored([true, false], [false, true]);
+
+    function drawn({ starter, objectives, noise, judged = false, each = 2, fresh = "S" }: Drawn) {
+      let solves = 0;
+      const solved = (
+        task: string,
+        harness: string,
+        valid: readonly boolean[],
+        measured?: readonly number[],
+      ) => {
+        const ran = condition(task, harness);
+        const id = hashJsonValue(ran);
+        return [
+          event("condition.recorded", { id, condition: requireJsonValue(ran) }),
+          ...valid.flatMap((passed, at) => {
+            solves += 1;
+            const solve = `s-${String(solves)}`;
+            const ending = passed ? { outcome: "pass" } : { outcome: "fail", kind: "no-answer" };
+            return [
+              event("solve.started", { solve, condition: id, comparison: "g-2" }),
+              event("solve.finished", { solve, ending }),
+              ...(passed && measured !== undefined
+                ? [event("verdict", { solve, kind: "pass", objective: measured[at] ?? 0 })]
+                : []),
+            ];
+          }),
+        ];
+      };
+      const judge = { weights: { code: 0.5, judge: 0.5, step: 0.5 } };
+      const terms = { session: "g-2", old: "h1", fresh, starter: "S", ...keysIf(judged, () => ({ judge })) };
       return [
-        event("condition.recorded", { id, condition: requireJsonValue(ran) }),
-        ...valid.flatMap((each, at) => {
-          solves += 1;
-          const solve = `s-${String(solves)}`;
-          const ending = each ? { outcome: "pass" } : { outcome: "fail", kind: "no-answer" };
-          return [
-            event("solve.started", { solve, condition: id, comparison: session }),
-            event("solve.finished", { solve, ending }),
-            ...(each && objectives !== undefined
-              ? [event("verdict", { solve, kind: "pass", objective: objectives[at] ?? 0 })]
-              : []),
-          ];
+        opened,
+        reported("g-1", "S", "h1"),
+        promotedTo("h1", "S"),
+        ...SIX.flatMap(heldOut),
+        event("comparison.started", terms),
+        ...SIX.flatMap((task, place) => [
+          ...solved(task, "h1", Array<boolean>(each).fill(true)),
+          ...solved(task, fresh, starter(place), objectives?.(place)),
+        ]),
+        event(REPORTED, {
+          ...reported("g-2", "h1", fresh, noise).data,
+          solves: each,
+          setting: SETTING,
+          versions: SIX,
+          scored: { differences: ZERO },
+          ...keysIf(objectives !== undefined, () => ({ objective: { direction: "lower" } })),
         }),
       ];
-    };
-    const TASKS6 = ["v1", "v2", "v3", "v4", "v5", "v6"];
-    const compared = (
-      session: string,
-      old: string,
-      fresh: string,
-      each: number,
-      extra: {
-        readonly starter: (place: number) => readonly boolean[];
-        readonly starterObjectives?: (place: number) => readonly number[];
-        readonly noise?: readonly number[];
-        readonly judged?: boolean;
-      },
-    ) => [
-      event("comparison.started", {
-        session,
-        old,
-        fresh,
-        starter: "S",
-        ...keysIf(extra.judged === true, () => ({
-          judge: { weights: { code: 0.5, judge: 0.5, step: 0.5 } },
-        })),
-      }),
-      ...TASKS6.flatMap((task, place) => [
-        ...solved(
-          session,
-          task,
-          old,
-          Array.from({ length: each }, () => true),
-        ),
-        ...solved(session, task, fresh, extra.starter(place), extra.starterObjectives?.(place)),
-      ]),
-      event(REPORTED, {
-        ...reported(session, old, fresh, extra.noise).data,
-        solves: each,
-        setting: SETTING,
-        versions: TASKS6,
-        scored: { differences: TASKS6.map(() => 0) },
-        ...keysIf(extra.starterObjectives !== undefined, () => ({ objective: { direction: "lower" } })),
-      }),
-    ];
-    const promoted = [reported("g-1", "S", "h1"), promotedTo("h1", "S"), ...TASKS6.flatMap(heldOut)];
-    const [drifts, alike, once] = [() => [true, false], () => [true, true], () => [true]];
-    const apart = (place: number) => (place % 2 === 0 ? [true, false] : [false, true]);
-    expect(starterLine([...promoted, ...compared("g-2", "h1", "S", 2, { starter: apart })])).toBe(
-      "- Baseline A/A control: 1 split-arm starter comparison, 1 powered A/A control: 0 one-sided (95% bound 95%), 1 two-sided false positives, 0 tied every task. Used by honesty where the reference A/A is unpowered; observational otherwise.",
-    );
-    expect(starterLine([...promoted, ...compared("g-2", "h1", "S", 2, { starter: drifts })])).toContain(
-      "1 powered A/A control: 0 one-sided (95% bound 95%), 0 two-sided false positives, 0 tied every task.",
-    );
-    expect(starterLine([...promoted, ...compared("g-2", "h1", "S", 2, { starter: alike })])).toContain(
-      "1 split-arm starter comparison, 0 powered A/A controls: 0 one-sided (95% bound 100%), 0 two-sided false positives, 1 tied every task.",
-    );
-    const allZero = [0, 0, 0, 0, 0, 0];
-    const tiedRefLog = [
-      opened,
-      ...promoted,
-      ...compared("g-2", "h1", "S", 2, { starter: drifts, noise: allZero }),
-    ];
-    expect(epochsOf(tiedRefLog)[0]?.falsePromotion).toMatchObject({
-      controls: 1,
-      errors: 0,
-      tied: 0,
-      byMeasure: { validity: { controls: 1, errors: 0 }, objective: { controls: 0, errors: 0 } },
+    }
+
+    it("is one A/A control in its own line, where the starter has two halves and no judge read them", () => {
+      const none = "no split-arm starter comparison recorded yet. Observational only.";
+      for (const [given, said] of [
+        [
+          { starter: apart },
+          "1 split-arm starter comparison, 1 powered A/A control: 0 one-sided (95% bound 95%), 1 two-sided false positives, 0 tied every task. Used by honesty where the reference A/A is unpowered; observational otherwise.",
+        ],
+        [
+          { starter: drifts },
+          "1 powered A/A control: 0 one-sided (95% bound 95%), 0 two-sided false positives, 0 tied every task.",
+        ],
+        [
+          { starter: alike },
+          "1 split-arm starter comparison, 0 powered A/A controls: 0 one-sided (95% bound 100%), 0 two-sided false positives, 1 tied every task.",
+        ],
+        [
+          { starter: drifts, noise: ZERO, judged: true },
+          "1 judged starter comparison excluded (no starter split-arm judge votes). Observational only.",
+        ],
+        [{ starter: () => [true], each: 1 }, none],
+        [{ starter: drifts, fresh: "h2" }, none],
+      ] as const satisfies readonly (readonly [Drawn, string])[])
+        expect(barLines(drawn(given))[2]).toContain(said);
+      expect(epochsOf(drawn({ starter: drifts }))[1]?.starter_tally).toEqual({ wins: 0, losses: 0, ties: 6 });
     });
-    expect(barLines(tiedRefLog)[1]).toContain(
-      "1 powered A/A control: 0 one-sided (95% bound 95%), 0 two-sided false positives (1 starter split-arm fallback where reference was unpowered).",
-    );
-    const poweredRefLog = [
-      opened,
-      ...promoted,
-      ...compared("g-2", "h1", "S", 2, { starter: apart, noise: [1, -1, 1, -1, 1, -1] }),
-    ];
-    const { bySession } = climbReportData(poweredRefLog).splits;
-    expect([...bySession.values()].map(({ vetoed }) => vetoed)).toEqual([false]);
-    expect(epochsOf(poweredRefLog)[0]?.falsePromotion).toMatchObject({
-      controls: 1,
-      errors: 0,
-      either: 0,
-      byMeasure: { validity: { controls: 0, errors: 0 }, objective: { controls: 1, errors: 0 } },
+
+    it("stands in for a reference control without power, by what flipped, and never for a judged one", () => {
+      const quarter = mirrored([0.2, 0.8], [0.8, 0.2]);
+      const four = mirrored([true, false, true, false], [false, true, false, true]);
+      for (const [given, counts, validity, objective] of [
+        [{ starter: drifts, noise: ZERO }, { controls: 1, tied: 0 }, 1, 0],
+        [{ starter: apart, noise: MIXED }, { controls: 1, either: 0 }, 0, 1],
+        [{ starter: drifts, noise: ZERO, judged: true }, { controls: 0, tied: 1 }, 0, 0],
+        [{ starter: four, noise: ZERO, each: 4 }, { controls: 0 }, 0, 0],
+        [{ starter: () => [true, false, true, true], noise: ZERO, each: 4 }, { controls: 1 }, 1, 0],
+        [{ starter: alike, objectives: quarter, noise: ZERO }, { controls: 1 }, 0, 1],
+      ] as const satisfies readonly (readonly [Drawn, JsonObject, number, number])[]) {
+        const [epoch] = epochsOf(drawn(given));
+        expect(epoch?.falsePromotion).toMatchObject({
+          errors: 0,
+          ...counts,
+          byMeasure: {
+            validity: { controls: validity, errors: 0 },
+            objective: { controls: objective, errors: 0 },
+          },
+        });
+      }
+      expect(barLines(drawn({ starter: drifts, noise: ZERO }))[1]).toContain(
+        "1 powered A/A control: 0 one-sided (95% bound 95%), 0 two-sided false positives (1 starter split-arm fallback where reference was unpowered).",
+      );
+      const { bySession } = climbReportData(drawn({ starter: apart, noise: MIXED })).splits;
+      expect([...bySession.values()].map(({ vetoed }) => vetoed)).toEqual([false]);
     });
-    const judgedTiedLog = [
-      opened,
-      ...promoted,
-      ...compared("g-2", "h1", "S", 2, { starter: drifts, noise: allZero, judged: true }),
-    ];
-    expect(epochsOf(judgedTiedLog)[0]?.falsePromotion).toMatchObject({ controls: 0, tied: 1 });
-    expect(barLines(judgedTiedLog)[2]).toBe(
-      "- Baseline A/A control: 1 judged starter comparison excluded (no starter split-arm judge votes). Observational only.",
-    );
-    const fourMirrored = (place: number) =>
-      place % 2 === 0 ? [true, false, true, false] : [false, true, false, true];
-    const fourLog = [
-      opened,
-      ...promoted,
-      ...compared("g-2", "h1", "S", 4, { starter: fourMirrored, noise: allZero }),
-    ];
-    expect(epochsOf(fourLog)[0]?.falsePromotion.byMeasure).toEqual({
-      validity: { controls: 0, errors: 0 },
-      objective: { controls: 0, errors: 0 },
+
+    it("tells in how many comparisons no rollout differed, in validity and in score", () => {
+      const every = (...measures: [number, number]) =>
+        objectiveLog(
+          0.05,
+          "tied",
+          Object.fromEntries([0, 1, 2, 3, 4, 5].map((nth) => [`t${String(nth)}`, measures])),
+        );
+      for (const [log, valid, objective] of [
+        [drawn({ starter: alike }), 1, 1],
+        [drawn({ starter: drifts }), 0, 0],
+        [objectiveLog(0.05), 1, 0],
+        [every(1, 1), 1, 1],
+        [every(1, 1 + 1e-9), 1, 1],
+        [every(1, 0.98), 1, 0],
+      ] as const) {
+        const line = barLines(log)[3] ?? "";
+        expect(line).toStartWith(`- Rollout consistency: in ${String(valid)} comparison`);
+        expect(line).toContain(`and in ${String(objective)} uniform objective scores as well`);
+      }
+      expect(barLines(drawn({ starter: alike }))[3]).toEndWith(
+        "in 1 uniform objective scores as well (g-2, zero split-arm variance on either arm). Observational only.",
+      );
     });
-    const fourFlips = [
-      opened,
-      ...promoted,
-      ...compared("g-2", "h1", "S", 4, { starter: () => [true, false, true, true], noise: allZero }),
-    ];
-    expect(epochsOf(fourFlips)[0]?.falsePromotion.byMeasure).toEqual({
-      validity: { controls: 1, errors: 0 },
-      objective: { controls: 0, errors: 0 },
-    });
-    const none = "- Baseline A/A control: no split-arm starter comparison recorded yet. Observational only.";
-    expect(starterLine([...promoted, ...compared("g-2", "h1", "S", 1, { starter: once })])).toBe(none);
-    expect(starterLine([...promoted, ...compared("g-2", "h1", "h2", 2, { starter: drifts })])).toBe(none);
-    const log = [opened, ...promoted, ...compared("g-2", "h1", "S", 2, { starter: drifts })];
-    expect(epochsOf(log)[1]?.starter_tally).toEqual({ wins: 0, losses: 0, ties: 6 });
-    const repeats = (events: readonly LogEvent[]) => barLines([opened, ...events])[3];
-    expect(repeats([...promoted, ...compared("g-2", "h1", "S", 2, { starter: alike })])).toBe(
-      "- Rollout consistency: in 1 comparison both arms had uniform validity across all rollouts per task, and in 1 uniform objective scores as well (g-2, zero split-arm variance on either arm). Observational only.",
-    );
-    expect(repeats([...promoted, ...compared("g-2", "h1", "S", 2, { starter: drifts })])).toBe(
-      "- Rollout consistency: in 0 comparisons both arms had uniform validity across all rollouts per task, and in 0 uniform objective scores as well. Observational only.",
-    );
-    expect(barLines(objectiveLog(0.05))[3]).toBe(
-      "- Rollout consistency: in 1 comparison both arms had uniform validity across all rollouts per task, and in 0 uniform objective scores as well. Observational only.",
-    );
-    const objStarterLog = [
-      opened,
-      ...promoted,
-      ...compared("g-2", "h1", "S", 2, {
-        starter: alike,
-        starterObjectives: (place) => (place % 2 === 0 ? [0.2, 0.8] : [0.8, 0.2]),
-        noise: allZero,
-      }),
-    ];
-    expect(epochsOf(objStarterLog)[0]?.falsePromotion.byMeasure).toEqual({
-      validity: { controls: 0, errors: 0 },
-      objective: { controls: 1, errors: 0 },
-    });
-    const every = (measures: readonly [number, number]) =>
-      Object.fromEntries(["t0", "t1", "t2", "t3", "t4", "t5"].map((task) => [task, measures]));
-    const measured = (measures: readonly [number, number]) =>
-      /and in (\d+) uniform objective scores/u.exec(
-        barLines(objectiveLog(0.05, "tied", every(measures)))[3] ?? "",
-      )?.[1];
-    expect(measured([1, 1])).toBe("1");
-    expect(measured([1, 1 + 1e-9])).toBe("1");
-    expect(measured([1, 0.98])).toBe("0");
   });
 
   it("reverts an unconfirmed second promotion to the confirmed ancestor without a repeat starter read, counts it against patience, and ignores not-scored starter reads", () => {
@@ -841,141 +813,109 @@ describe("a campaign against its bars", () => {
     ]);
   });
 
-  it("preserves family caps and aligns judged caps", () => {
-    const pre = Array.from({ length: 4 }, (_, i) => `pre-${String(i)}`);
-    const fresh = Array.from({ length: 20 }, (_, i) => `fresh-${String(i)}`);
-    const promotedBase: LogEvent[] = [
+  describe("a comparison's draw and its cap", () => {
+    const named = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, at) => `${prefix}-${String(at)}`);
+    const compared = (session: string, old: string, fresh: string, tasks: string[], more: JsonObject) => [
+      event("comparison.started", { session, old, fresh, starter: "S", tasks }),
+      event(REPORTED, { session, old, fresh, starter: "S", level: 0.02, versions: tasks, ...more }),
+    ];
+    const pre = named("pre", 4);
+    const climbed = [
       event("campaign.opened", { patience: 2 }),
       event("checker.read", { contract: "c", checks: "k", faults: [] }),
       event("contract.frozen", { contract: "c", checks: "k" }),
       ...pre.flatMap(heldOut),
-      event("comparison.started", { session: "g-1", old: "S", fresh: "h1", starter: "S", tasks: pre }),
-      event(REPORTED, {
-        session: "g-1",
-        old: "S",
-        fresh: "h1",
-        starter: "S",
-        level: 0.02,
-        reading: "step",
-        versions: pre,
-        scored: { differences: [1, 1, 1, 1] },
-      }),
+      ...compared("g-1", "S", "h1", pre, { reading: "step", scored: { differences: [1, 1, 1, 1] } }),
       promotedTo("h1", "S"),
-      ...fresh.flatMap(heldOut),
     ];
-    const familyTask = (version: string, family: string): LogEvent[] => [
-      event("task.proposed", { version, family }),
-      event("task.gate", { version, outcome: "passed", gate: 1 }),
-    ];
-    const famB = Array.from({ length: 8 }, (_, i) => `b-${String(i)}`);
-    const famC = Array.from({ length: 7 }, (_, i) => `c-${String(i)}`);
-    const famA = Array.from({ length: 15 }, (_, i) => `a-${String(i)}`);
-    const familyLog: LogEvent[] = [
-      ...promotedBase.slice(0, promotedBase.findIndex(({ kind }) => kind === "harness.promoted") + 1),
-      ...famB.flatMap((v) => familyTask(v, "B")),
-      ...famC.flatMap((v) => familyTask(v, "C")),
-      event("comparison.started", {
-        session: "g-ns",
-        old: "h1",
-        fresh: "S",
-        starter: "S",
-        tasks: [...famB, ...famC],
-      }),
-      event(REPORTED, {
-        session: "g-ns",
-        old: "h1",
-        fresh: "S",
-        starter: "S",
-        level: 0.02,
-        reading: "not-scored",
-        versions: [...famB, ...famC],
-      }),
-      ...famA.flatMap((v) => familyTask(v, "A")),
-    ];
-    const famDrawn = scoredSet(familyLog, 15, "c").tasks;
-    expect(famDrawn).toHaveLength(15);
-    const counts = new Map<string, number>();
-    for (const v of famDrawn) {
-      const fam = v.split("-")[0] ?? v;
-      counts.set(fam, (counts.get(fam) ?? 0) + 1);
-    }
-    expect(Math.max(...counts.values())).toBeLessThanOrEqual(6);
-
-    const billedSolve: LogEvent[] = [
+    const unjudged = [
+      ...climbed,
+      ...named("fresh", 20).flatMap(heldOut),
       event("solve.started", { solve: "s-1", task: "pre-0", harness: "S", condition: "cond-1" }),
       event("solve.finished", { solve: "s-1", ending: { outcome: "pass" }, billed: 1 }),
     ];
-    const planAt = (dollars: number): Plan => ({
+    const item = { id: "j1", kind: "judge", weight: 1, criteria: "c" };
+    const objective = { quantity: "q", direction: "higher", items: [item] };
+    const judged = [...unjudged, event("exam.drafted", { session: "d-1", draft: { objective } })];
+    const planAt = (dollars: number, more: Partial<Plan["wanted"]> = {}): Plan => ({
       patience: 2,
       unprepared: false,
       practice: null,
-      wanted: { target: 20, level: 0.02, solves: 2 },
+      wanted: { target: 20, level: 0.02, solves: 2, ...more },
       prompted: false,
       admits: [],
       left: { dollars, reserve: 1 },
       promotions: null,
     });
-    const unjudgedLog = [...promotedBase, ...billedSolve];
-    expect(campaignState(unjudgedLog, planAt(80)).refused.has("cap-short")).toBe(false);
-    expect(campaignState(unjudgedLog, planAt(79)).refused.has("cap-short")).toBe(true);
-    const rebuilt = event("build.checkpoint", { session: "b-9", harness: "h9" });
-    const reference = campaignState(unjudgedLog, planAt(80)).reference;
-    const against = (old: string | null, challenger: string) => {
-      const sides = { session: ["g", old, challenger].join("-"), old, fresh: challenger };
-      return [
-        event("comparison.started", { ...sides, starter: "S" }),
-        event("comparison.reported", { ...sides, reading: "no-step" }),
+
+    it("takes no family past its share, also where an unscored comparison held the others", () => {
+      const inFamily = (version: string) => [
+        event("task.proposed", { version, family: version.slice(0, 1) }),
+        event("task.gate", { version, outcome: "passed", gate: 1 }),
       ];
-    };
-    const readOf = (...compared: LogEvent[][]) =>
-      campaignState([...unjudgedLog, rebuilt, ...compared.flat()], planAt(80)).read?.fresh;
-    expect(readOf(against("older", "h9"), against(reference, "h8"))).toBeUndefined();
-    expect(readOf(against(reference, "h9"), against(reference, "h8"))).toBe("h9");
-    const drawUnjudged = drawLines(
-      [
-        event("campaign.opened", { freshIncumbent: true, patience: 2, budget: { dollars: 81, reserve: 1 } }),
-        ...unjudgedLog.slice(1),
-      ],
-      { target: 20, level: 0.02 },
-    ).join("\n");
-    expect(drawUnjudged).toContain("next comparison at target 20: 20 frontier tasks");
-    expect(drawUnjudged).toContain("no refusal");
-    const judgedLog: LogEvent[] = [
-      ...unjudgedLog,
-      event("exam.drafted", {
-        session: "d-1",
-        draft: {
-          objective: {
-            quantity: "q",
-            direction: "higher",
-            items: [{ id: "j1", kind: "judge", weight: 1, criteria: "c" }],
-          },
-        },
-      }),
-    ];
-    expect(planOf(judgedLog, { unprepared: false, level: 0.02 }).wanted.judged).toBe(true);
-    const drawJudged = drawLines(
-      [
-        event("campaign.opened", { freshIncumbent: true, patience: 2, budget: { dollars: 81, reserve: 1 } }),
-        ...judgedLog.slice(1),
-      ],
-      { target: 20, level: 0.02 },
-    ).join("\n");
-    expect(drawJudged).toContain("next comparison at target 20: 20 frontier tasks");
-    expect(drawJudged).toContain("refused cap-short");
-    expect(campaignState(judgedLog, planAt(80)).refused.has("cap-short")).toBe(true);
-    expect(campaignState(judgedLog, planAt(125)).refused.has("cap-short")).toBe(false);
-    expect(
-      campaignState(unjudgedLog, {
-        ...planAt(80),
-        wanted: { ...planAt(80).wanted, judged: true },
-      }).refused.has("cap-short"),
-    ).toBe(true);
-    expect(
-      campaignState(unjudgedLog, {
-        ...planAt(125),
-        wanted: { ...planAt(125).wanted, judged: true },
-      }).refused.has("cap-short"),
-    ).toBe(false);
+      const others = [...named("b", 8), ...named("c", 7)];
+      const log = [
+        ...climbed,
+        ...others.flatMap(inFamily),
+        ...compared("g-ns", "h1", "S", others, { reading: "not-scored" }),
+        ...named("a", 15).flatMap(inFamily),
+      ];
+      const { tasks } = scoredSet(log, 15, "c");
+      expect(tasks).toHaveLength(15);
+      const families = Map.groupBy(tasks, (version) => version.slice(0, 1));
+      expect(Math.max(...[...families.values()].map((own) => own.length))).toBeLessThanOrEqual(6);
+    });
+
+    it("is refused where the cap falls short of its solves, and of its readings too under a judge", () => {
+      expect(planOf(judged, { unprepared: false, level: 0.02 }).wanted.judged).toBe(true);
+      for (const [log, plan, short] of [
+        [unjudged, planAt(80), false],
+        [unjudged, planAt(79), true],
+        [judged, planAt(80), true],
+        [judged, planAt(125), false],
+        [unjudged, planAt(80, { judged: true }), true],
+        [unjudged, planAt(125, { judged: true }), false],
+      ] as const)
+        expect(campaignState(log, plan).refused.has("cap-short")).toBe(short);
+      const budget = { dollars: 81, reserve: 1 };
+      for (const [log, said] of [
+        [unjudged, "no refusal"],
+        [judged, "refused cap-short"],
+      ] as const) {
+        const drafted = [
+          event("campaign.opened", { freshIncumbent: true, patience: 2, budget }),
+          ...log.slice(1),
+        ];
+        const lines = drawLines(drafted, { target: 20, level: 0.02 }).join("\n");
+        expect(lines).toContain("next comparison at target 20: 20 frontier tasks");
+        expect(lines).toContain(said);
+      }
+    });
+
+    it("reads the newest harness against the reference, past a comparison against an older one", () => {
+      const rebuilt = [...unjudged, event("build.checkpoint", { session: "b-9", harness: "h9" })];
+      const { reference } = campaignState(unjudged, planAt(80));
+      const readOf = (...sides: (readonly [string | null, string])[]) =>
+        campaignState(
+          [
+            ...rebuilt,
+            ...sides.flatMap(([old, fresh]) => {
+              const terms = { session: ["g", old, fresh].join("-"), old, fresh };
+              return [
+                event("comparison.started", { ...terms, starter: "S" }),
+                event(REPORTED, { ...terms, reading: "no-step" }),
+              ];
+            }),
+          ],
+          planAt(80),
+        ).read?.fresh;
+      expect(readOf(["older", "h9"], [reference, "h8"])).toBeUndefined();
+      expect(readOf([reference, "h9"], [reference, "h8"])).toBe("h9");
+      const again = [...unjudged, ...compared("g-2", "h1", "h2", pre, { reading: "step" })];
+      const since = (log: readonly LogEvent[]) =>
+        campaignState(log, planAt(80)).sinceReference.map(({ id }) => id);
+      expect([since(again), since([...again, promotedTo("h2", "h1")])]).toEqual([["g-2"], []]);
+    });
   });
 });

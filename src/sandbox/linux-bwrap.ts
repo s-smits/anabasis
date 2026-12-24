@@ -74,7 +74,7 @@ export function nodeRuntimeReadRoots(): string[] {
   const home = homedir();
   for (const exe of candidates) {
     const prefix = [dirname(dirname(exe)), dirname(exe), exe].find((dir) => dir !== home) ?? exe;
-    if (prefix !== "" && !underSystemRoot(prefix) && existsSync(prefix)) roots.add(prefix);
+    if (!underSystemRoot(prefix) && existsSync(prefix)) roots.add(prefix);
   }
   return [...roots].toSorted();
 }

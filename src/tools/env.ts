@@ -36,6 +36,7 @@ interface Snapshot {
 }
 
 const MAX_BYTES = 16 * 1024 * 1024;
+const FILE_SECONDS = 30;
 const FRAME = { maxBytes: 2 * MAX_BYTES, overflow: "A worker frame exceeds the transport bound" };
 const EXEC_GRACE_SECONDS = 10;
 const NO_RESULT = "The worker ended without a result";
@@ -245,7 +246,7 @@ class SandboxedEnv implements ExecutionEnv {
       if (this.worker?.ended() !== false) this.worker = startFileWorker(this.sandbox, this.script);
       const encoded = content === undefined ? undefined : Buffer.from(content).toString("base64");
       const payload = { op, args, cwd: this.cwd, max: MAX_BYTES, ...keyIfDefined("content", encoded) };
-      const seconds = Math.max(30, this.sandbox.limits.shellDefaultSeconds);
+      const seconds = Math.max(FILE_SECONDS, this.sandbox.limits.shellDefaultSeconds);
       try {
         const line = await this.worker.ask(`${capturedJsonStringify(payload)}\n`, {
           ms: seconds * 1000,

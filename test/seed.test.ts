@@ -179,12 +179,11 @@ describe("deduped examiner-home snapshots", () => {
     writeFileSync(join(home, "NOTES.md"), "x-1 notes\n");
     writeFileSync(join(home, "gen.py"), "print('x-1')\n");
     snapshotHome(home, store, "x-1");
-    snapshotHome(home, store, "x-crash-0");
+    snapshotHome(home, store, "x-crash");
 
     rmSync(join(home, "gen.py"));
     writeFileSync(join(home, "NOTES.md"), "x-2 notes\n");
     snapshotHome(home, store, "x-2");
-    snapshotHome(home, store, "x-crash");
 
     const objects = readdirSync(join(store, "objects"));
     expect(objects.length).toBe(7);
@@ -199,10 +198,8 @@ describe("deduped examiner-home snapshots", () => {
         row("build.started", { session: "b-mem" }),
         row("exam.started", { session: "x-1" }),
         row("exam.finished", { session: "x-1", ended: "supplied" }),
-        row("exam.started", { session: "x-crash-0" }),
-        row("exam.finished", { session: "x-crash-0", ended: "crashed", running: 0 }),
         row("exam.started", { session: "x-crash" }),
-        row("exam.finished", { session: "x-crash", ended: "crashed", running: 1 }),
+        row("exam.finished", { session: "x-crash", ended: "crashed" }),
         row("exam.started", { session: "x-2" }),
         row("exam.finished", { session: "x-2", ended: "supplied" }),
         row("exam.started", { session: "x-3" }),

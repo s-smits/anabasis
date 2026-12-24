@@ -25,18 +25,14 @@ import {
 import { indexOf } from "./folds.ts";
 import type { DomainReadiness } from "./trajectory.ts";
 
-const T_ONE_SIDED_90 = [
-  3.0777, 1.8856, 1.6377, 1.5332, 1.4759, 1.4398, 1.4149, 1.3968, 1.383, 1.3722, 1.3634, 1.3562, 1.3502,
-  1.345, 1.3406, 1.3368, 1.3334, 1.3304, 1.3277, 1.3253, 1.3232, 1.3212, 1.3195, 1.3178, 1.3163, 1.315,
-  1.3137, 1.3125, 1.3114, 1.3104,
-];
-const Z_90 = 1.2815515655446004;
+const T_STEPS = 2000;
 
 function oneSidedT90(k: number): number {
-  const df = k - 1;
-  const exact = T_ONE_SIDED_90[df - 1];
-  if (exact !== undefined) return exact;
-  return Z_90 + (Z_90 ** 3 + Z_90) / (4 * df) + (5 * Z_90 ** 5 + 16 * Z_90 ** 3 + 3 * Z_90) / (96 * df * df);
+  const angle = (step: number) => ((step / T_STEPS) * Math.PI) / 2;
+  const weights = Array.from({ length: T_STEPS }, (_, step) => Math.cos(angle(step + 0.5)) ** (k - 2));
+  let left = 0.8 * weights.reduce((sum, weight) => sum + weight, 0);
+  const at = weights.findIndex((weight) => (left -= weight) <= 0);
+  return Math.sqrt(k - 1) * Math.tan(angle(at + 1 + left / (weights[at] ?? 1)));
 }
 
 export function baselineBand(values: readonly number[]) {
@@ -76,6 +72,21 @@ export function tallyPaired(built: readonly BenchRecord[], base: readonly BenchR
     else ties += 1;
   }
   return { wins, losses, ties };
+}
+
+function armTotals(built: readonly BenchRecord[], baseline: readonly BenchRecord[]) {
+  const [builtTotal, baselineTotal] = [sumBy(built, "points"), sumBy(baseline, "points")];
+  return {
+    builtTotal,
+    baselineTotal,
+    maxTotal: sumBy(built, "total"),
+    delta: builtTotal - baselineTotal,
+    builtCriteria: formatCriteria(built.map((r) => r.criteria)),
+    baselineCriteria: formatCriteria(baseline.map((r) => r.criteria)),
+    builtSolveUsd: sumBy(built, "solveUsd"),
+    baselineSolveUsd: sumBy(baseline, "solveUsd"),
+    ...tallyPaired(built, baseline),
+  };
 }
 
 type VerdictRow = { readonly arm: string; readonly uncutBuilt: number; readonly uncutDelta: number };
@@ -125,7 +136,6 @@ function buildRuntimeCohort(options: {
   );
   const canonicalTotals = isJobBench ? JOBBENCH_CANONICAL_MAX : undefined;
   const rows = pairs.map((p) => {
-    const [builtTotal, baselineTotal] = [sumBy(p.built, "points"), sumBy(p.baseline, "points")];
     const [uB, uBase] = [p.built.filter((r) => fair.has(r.task)), p.baseline.filter((r) => fair.has(r.task))];
     const [uncutBuilt, uncutBaseline] = [sumBy(uB, "points"), sumBy(uBase, "points")];
     return {
@@ -141,15 +151,7 @@ function buildRuntimeCohort(options: {
           : []),
         ...pairFaults(store, p, snap, { canonicalTotals }),
       ],
-      builtTotal,
-      baselineTotal,
-      maxTotal: sumBy(p.built, "total"),
-      delta: builtTotal - baselineTotal,
-      builtCriteria: formatCriteria(p.built.map((r) => r.criteria)),
-      baselineCriteria: formatCriteria(p.baseline.map((r) => r.criteria)),
-      builtSolveUsd: sumBy(p.built, "solveUsd"),
-      baselineSolveUsd: sumBy(p.baseline, "solveUsd"),
-      ...tallyPaired(p.built, p.baseline),
+      ...armTotals(p.built, p.baseline),
       uncutBuilt,
       uncutBaseline,
       uncutMax: sumBy(uB, "total"),
@@ -227,30 +229,6 @@ function commandsInLine(line: string): string[] {
     return isString(input?.command) ? [input.command] : [];
   });
 }
-
-const EMPTY_LIST: readonly never[] = [];
-const EMPTY_SCORED = {
-  builtTotal: 0,
-  baselineTotal: 0,
-  maxTotal: 0,
-  delta: 0,
-  builtCriteria: UNKNOWN,
-  baselineCriteria: UNKNOWN,
-  droppedBaselineTasks: EMPTY_LIST,
-  wins: 0,
-  losses: 0,
-  ties: 0,
-  builtSolveUsd: 0,
-  builtJudgeUsd: 0,
-  baselineSolveUsd: 0,
-  baselineJudgeUsd: 0,
-  guideBytes: null,
-  internalStarterSummary: "n/a",
-  tasks: EMPTY_LIST,
-  tools: EMPTY_LIST,
-  campaignSolveCount: 0,
-  externalTrajCount: 0,
-};
 
 function externalTools(store: string, arm: string, tasks: readonly string[], toolNames: readonly string[]) {
   const counts = new Map<string, number>();
@@ -338,11 +316,9 @@ export function analyzeRegressions(
   campaignDir = dirname(readiness.log),
 ) {
   const cohorts = cohortsFor(readiness);
-  if (!readiness.evalsActive)
-    return { ...EMPTY_SCORED, readiness, cohorts, status: "below-min-promo" as const };
+  if (!readiness.evalsActive) return { readiness, cohorts, status: "below-min-promo" as const };
   if (readiness.qualifiedPair === null || readiness.store === null)
     return {
-      ...EMPTY_SCORED,
       readiness,
       cohorts,
       status: readiness.ablationNeeded ? ("ablation-needed" as const) : ("no-bench" as const),
@@ -389,7 +365,6 @@ export function analyzeRegressions(
       ];
     })
     .toSorted((a, b) => a.delta - b.delta || a.task.localeCompare(b.task));
-  const [builtTotal, baselineTotal] = [sumBy(pair.built, "points"), sumBy(pair.baseline, "points")];
   const { epochs, reads } = climbReportData(events);
   const sr = reads.find((e) => e.reference === harness);
   const internalStarterSummary =
@@ -401,17 +376,9 @@ export function analyzeRegressions(
   return {
     readiness,
     status: "scored" as const,
-    builtTotal,
-    baselineTotal,
-    maxTotal: sumBy(pair.built, "total"),
-    delta: builtTotal - baselineTotal,
-    builtCriteria: formatCriteria(pair.built.map((r) => r.criteria)),
-    baselineCriteria: formatCriteria(pair.baseline.map((r) => r.criteria)),
+    ...armTotals(pair.built, pair.baseline),
     droppedBaselineTasks: pair.droppedBaselineTasks,
-    ...tallyPaired(pair.built, pair.baseline),
-    builtSolveUsd: sumBy(pair.built, "solveUsd"),
     builtJudgeUsd: sumBy(pair.built, "judgeUsd"),
-    baselineSolveUsd: sumBy(pair.baseline, "solveUsd"),
     baselineJudgeUsd: sumBy(pair.baseline, "judgeUsd"),
     guideBytes,
     internalStarterSummary,

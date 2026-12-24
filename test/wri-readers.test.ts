@@ -1330,9 +1330,6 @@ describe("current-system WRI triggers and blind packet rendering", () => {
 
     const fired = overview(gamingLog).triggers;
     const byName = (name: keyof typeof TRIGGERS) => fired.filter((trigger) => trigger.name === name);
-    expect(byName("DRAFT RULE DROP")[0]).toMatchObject({ lane: TRIGGERS["DRAFT RULE DROP"] });
-    expect(byName("DRAFT RULE DROP")[0]?.detail).toContain("checks [3->1]");
-    expect(byName("DRAFT RULE DROP")[0]?.detail).toContain("rules [2->1]");
     expect(byName("PRACTICE HILL-CLIMBING")[0]).toMatchObject({ lane: TRIGGERS["PRACTICE HILL-CLIMBING"] });
     expect(byName("PRACTICE HILL-CLIMBING")[0]?.detail).toContain("max 6/task");
     expect(byName("PRACTICE HILL-CLIMBING")[0]?.detail).toContain("2 untried compared candidates");
@@ -1924,6 +1921,60 @@ describe("the findings ledger", () => {
     expect(unconfirmed?.detail).toStartWith("2 of 2 promotions:");
     expect(unconfirmed?.detail).toContain("h-first0 in epoch 2, closed");
     expect(unconfirmed?.detail).toContain("h-second in epoch 4, open");
+  });
+
+  it("names each tie, and whether a side repeated its measure and its answer", () => {
+    const cases: [string, string, (number | null)[], string, string[]][] = [
+      ["none valid", "FF FF", [], "aaaa", ["-/-", "both-invalid"]],
+      ["one each", "PF PF", [0.5, null, 0.5, null], "aaaa", ["-/-", "cancelling"]],
+      ["a win", "FF PP", [null, null, 0.5, 0.5], "abcc", ["-/exact", "-"]],
+      ["unmeasured", "PP PP", [], "aabb", ["-/-", "both-valid"]],
+      ["half measured", "PP PP", [0.5, null, 0.5, 0.5], "abcd", ["-/exact", "both-valid"]],
+      ["the same", "PP PP", [0.5, 0.5, 0.5, 0.5], "aaaa", ["exact/exact", "exact-repeat"]],
+      ["near", "PP PP", [0.5, 0.504, 0.504, 0.5], "abaa", ["within/within", "within-room"]],
+      ["swapped", "PP PP", [0.5, 0.6, 0.6, 0.5], "abab", ["apart/apart", "cancelling"]],
+    ];
+    const tasks = cases.map(([task]) => task);
+    const [old, fresh] = ["a".repeat(64), "b".repeat(64)];
+    const round = roundSolves(
+      "g-t",
+      [old, fresh],
+      Object.fromEntries(cases.map(([task, sides]) => [task, sides])),
+    );
+    const measures = cases.flatMap((each) => [0, 1, 2, 3].map((at) => each[2][at]));
+    const answers = cases.map((each) => each[3]).join("");
+    const judged = round.events
+      .filter(({ kind }) => kind === SOLVE_FINISHED)
+      .map(({ data }, at) =>
+        ev("verdict", { ...data, kind: "pass", objective: measures[at] ?? null, answer: answers.charAt(at) }),
+      );
+    const arms = { session: "g-t", old, fresh, starter: old };
+    const log = [
+      ...tasks.flatMap((task) => taskEvs(task)),
+      ev(COMPARISON_STARTED, { ...arms, tasks }),
+      ...round.events,
+      ...judged,
+      ev(COMPARISON_REPORTED, {
+        ...arms,
+        reading: "no-step",
+        objective: { direction: "higher", scale: "unit" },
+        scored: { wins: 1, losses: 0, ties: 7, p: 0.5 },
+        frontier: { differences: [0, 0, 1000, 0, 0, 0, 0, 0], of: tasks },
+        ...round.terms,
+      }),
+    ];
+    const tableOf = (some: readonly LogEvent[]) =>
+      pairRows(some)
+        .map((line) => line.split("\t"))
+        .filter((cells) => cells.length > 5);
+    const [head = [], ...table] = tableOf(log);
+    const open = tableOf(log.slice(0, -1));
+    expect(open).toHaveLength(1 + cases.length);
+    expect(new Set([...open, ...table].map((cells) => cells.length))).toEqual(new Set([head.length]));
+    expect(table.map((cells) => [cells[head.indexOf("repeat")], cells[head.indexOf("tie")]])).toEqual(
+      cases.map((each) => each[4]),
+    );
+    expect(scoreRows(log).join("\n")).toContain("identical answer new 4/6, ref 2/5, across 1/5");
   });
 
   it("summarises judged pair counts, swap disagreements, extract coverage, and spend per comparison in pairRows", () => {

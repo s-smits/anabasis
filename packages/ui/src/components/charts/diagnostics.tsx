@@ -29,7 +29,6 @@ import {
   signalRows,
   signedPercentText,
   spendRoles,
-  symmetricTicks,
   tallyText,
   time,
 } from "../../views/campaign-data.ts";
@@ -68,6 +67,12 @@ function openRow(
   if (index == null || index === "") return;
   const row = rows[Number(index)];
   if (row !== undefined) onOpen(row.move);
+}
+
+interface ComparisonProps {
+  readonly bars: readonly ComparisonBar[];
+  readonly names: Readonly<Record<string, string>>;
+  readonly onOpen: (move: number) => void;
 }
 
 type SignalMode = "net" | "measure";
@@ -191,33 +196,54 @@ function ComparisonFrame({
   );
 }
 
-export const SignalChart = memo(function SignalChart({
-  bars,
-  names,
-  onOpen,
-}: {
-  bars: readonly ComparisonBar[];
-  names: Readonly<Record<string, string>>;
-  onOpen: (move: number) => void;
-}) {
+function SignalBody({ row }: { row: SignalRow }) {
+  return (
+    <>
+      <span className="ana-num">
+        Net {row.net > 0 ? "+" : ""}
+        {row.net} ({tallyText(row.bar.tally)}, {pText(row.bar.p)})
+      </span>
+      {row.bar.noise === null || row.noiseBand === null ? null : (
+        <span className="ana-num">
+          Ref A/A {tallyText(row.bar.noise.tally)} (±{row.noiseBand[1]} untied, {pText(row.bar.noise.p)})
+        </span>
+      )}
+      {row.bar.carried === null ? null : (
+        <small className="ana-num">
+          Won: {carriedText(row.bar.carried.won)} · Lost: {carriedText(row.bar.carried.lost)}
+        </small>
+      )}
+      {row.bar.detectable === null ? null : (
+        <small className="ana-num">80% power detects {Math.round(row.bar.detectable * 100)}% win share</small>
+      )}
+    </>
+  );
+}
+
+const MEASURE_BARS = (["won", "lost"] as const).flatMap((side) =>
+  CARRIERS.map((measure) => (
+    <Bar
+      key={`${side}-${measure}`}
+      dataKey={({ bar }: SignalRow) => {
+        const tasks = bar.carried?.[side][measure] ?? 0;
+        return side === "won" ? tasks : 0 - tasks;
+      }}
+      name={`${side === "won" ? "Won" : "Lost"} on ${measure}`}
+      stackId="measure"
+      fill={side === "won" ? ACCENT : BAD}
+      fillOpacity={STRENGTH[measure]}
+      maxBarSize={28}
+      isAnimationActive={false}
+      className="ana-comparisons-bar"
+    />
+  )),
+);
+
+export const SignalChart = memo(function SignalChart({ bars, names, onOpen }: ComparisonProps) {
   const [mode, setMode] = useState<SignalMode>("net");
   const rows = useMemo(() => signalRows(bars), [bars]);
   const hasCarried = rows.some((row) => row.bar.carried !== null);
   const hasNoise = rows.some((row) => row.noiseBand !== null);
-  const ticks = useMemo(() => {
-    const maxAbs = Math.max(
-      1,
-      ...rows.map((row) =>
-        mode === "net"
-          ? Math.max(Math.abs(row.net), row.noiseUntied ?? 0)
-          : Math.max(
-              row.wonValidity + row.wonCode + row.wonJudge,
-              Math.abs(row.lostValidity + row.lostCode + row.lostJudge),
-            ),
-      ),
-    );
-    return symmetricTicks(maxAbs);
-  }, [rows, mode]);
   return (
     <ComparisonFrame
       title="Signal vs A/A noise"
@@ -258,14 +284,13 @@ export const SignalChart = memo(function SignalChart({
     >
       <YAxis
         allowDecimals={false}
-        domain={[ticks[0] ?? -2, ticks.at(-1) ?? 2]}
-        ticks={ticks}
+        domain={["auto", "auto"]}
         tickFormatter={(value: number) => (value > 0 ? `+${String(value)}` : String(value))}
         tickLine={false}
         axisLine={false}
         width={40}
       />
-      <ReferenceLine y={0} stroke={BORDER} strokeWidth={1.5} />
+      <ReferenceLine y={0} stroke={BORDER} strokeWidth={1.5} ifOverflow="extendDomain" />
       <ChartTooltip
         cursor={{ fill: "var(--ana-border-soft)" }}
         isAnimationActive={false}
@@ -273,30 +298,7 @@ export const SignalChart = memo(function SignalChart({
           <ComparisonTooltip<SignalRow>
             names={names}
             tag={(row) => (row.step ? ", significant" : row.quiet ? ", control" : "")}
-            body={(row) => (
-              <>
-                <span className="ana-num">
-                  Net {row.net > 0 ? "+" : ""}
-                  {row.net} ({tallyText(row.bar.tally)}, {pText(row.bar.p)})
-                </span>
-                {row.bar.noise === null || row.noiseUntied === null ? null : (
-                  <span className="ana-num">
-                    Ref A/A {tallyText(row.bar.noise.tally)} (±{row.noiseUntied} untied,{" "}
-                    {pText(row.bar.noise.p)})
-                  </span>
-                )}
-                {row.bar.carried === null ? null : (
-                  <small className="ana-num">
-                    Won: {carriedText(row.bar.carried.won)} · Lost: {carriedText(row.bar.carried.lost)}
-                  </small>
-                )}
-                {row.bar.detectable === null ? null : (
-                  <small className="ana-num">
-                    80% power detects {Math.round(row.bar.detectable * 100)}% win share
-                  </small>
-                )}
-              </>
-            )}
+            body={(row) => <SignalBody row={row} />}
           />
         }
       />
@@ -332,48 +334,13 @@ export const SignalChart = memo(function SignalChart({
           ) : null}
         </>
       ) : (
-        <>
-          {CARRIERS.map((measure) => (
-            <Bar
-              key={`won-${measure}`}
-              dataKey={`won${measure[0]?.toUpperCase() ?? ""}${measure.slice(1)}`}
-              name={`Won on ${measure}`}
-              stackId="measure"
-              fill={ACCENT}
-              fillOpacity={STRENGTH[measure]}
-              maxBarSize={28}
-              isAnimationActive={false}
-              className="ana-comparisons-bar"
-            />
-          ))}
-          {CARRIERS.map((measure) => (
-            <Bar
-              key={`lost-${measure}`}
-              dataKey={`lost${measure[0]?.toUpperCase() ?? ""}${measure.slice(1)}`}
-              name={`Lost on ${measure}`}
-              stackId="measure"
-              fill={BAD}
-              fillOpacity={STRENGTH[measure]}
-              maxBarSize={28}
-              isAnimationActive={false}
-              className="ana-comparisons-bar"
-            />
-          ))}
-        </>
+        MEASURE_BARS
       )}
     </ComparisonFrame>
   );
 });
 
-export const HeadroomChart = memo(function HeadroomChart({
-  bars,
-  names,
-  onOpen,
-}: {
-  bars: readonly ComparisonBar[];
-  names: Readonly<Record<string, string>>;
-  onOpen: (move: number) => void;
-}) {
+export const HeadroomChart = memo(function HeadroomChart({ bars, names, onOpen }: ComparisonProps) {
   const rows = useMemo(() => headroomRows(bars), [bars]);
   const hasHeadroom = rows.some((row) => row.headroomPct !== null);
   const latest = rows.findLast((row) => !row.quiet) ?? rows.at(-1);
@@ -382,7 +349,7 @@ export const HeadroomChart = memo(function HeadroomChart({
       title="Validity & headroom"
       qualifier="Valid solve rate by arm and tasks still leaving reference headroom"
       action={
-        latest?.saturated === true ? (
+        latest?.headroomPct === 0 ? (
           <span className="ana-diag-callout is-warn ana-num">Latest 0% headroom</span>
         ) : latest?.headroomPct == null ? null : (
           <span className="ana-diag-callout ana-num">Latest {latest.headroomPct}% headroom</span>
@@ -429,7 +396,7 @@ export const HeadroomChart = memo(function HeadroomChart({
                   <span className="ana-num">
                     Reference headroom: {row.headroomPct === null ? "—" : `${String(row.headroomPct)}%`} (
                     {row.bar.informative.old}/{row.scored} tasks)
-                    {row.saturated ? " · saturated" : ""}
+                    {row.headroomPct === 0 ? " · saturated" : ""}
                   </span>
                 )}
               </>
@@ -468,22 +435,14 @@ export const HeadroomChart = memo(function HeadroomChart({
   );
 });
 
-export const EfficiencyChart = memo(function EfficiencyChart({
-  bars,
-  names,
-  onOpen,
-}: {
-  bars: readonly ComparisonBar[];
-  names: Readonly<Record<string, string>>;
-  onOpen: (move: number) => void;
-}) {
+export const EfficiencyChart = memo(function EfficiencyChart({ bars, names, onOpen }: ComparisonProps) {
   const rows = useMemo(() => efficiencyRows(bars), [bars]);
-  const hasCost = rows.some((row) => row.oldCost !== null || row.freshCost !== null);
-  const hasTurns = rows.some((row) => row.oldTurns !== null || row.freshTurns !== null);
+  const hasCost = rows.some(({ cost }) => cost.old !== null || cost.fresh !== null);
+  const hasTurns = rows.some(({ turns }) => turns.old !== null || turns.fresh !== null);
   const [chosen, setChosen] = useState<EfficiencyMode>("cost");
   const mode: EfficiencyMode = chosen === "cost" && !hasCost && hasTurns ? "turns" : chosen;
   const latest = rows.findLast((row) => !row.quiet) ?? rows.at(-1);
-  const delta = mode === "cost" ? (latest?.costDeltaPct ?? null) : (latest?.turnsDeltaPct ?? null);
+  const delta = latest?.[mode].delta ?? null;
   return (
     <ComparisonFrame
       title="Solve efficiency"
@@ -534,16 +493,16 @@ export const EfficiencyChart = memo(function EfficiencyChart({
             names={names}
             body={(row) => (
               <>
-                {row.oldCost === null && row.freshCost === null ? null : (
+                {row.cost.old === null && row.cost.fresh === null ? null : (
                   <span className="ana-num">
-                    Cost/solve: ref {money(row.oldCost)} → cand {money(row.freshCost)}
-                    {row.costDeltaPct === null ? "" : ` (${signedPercentText(row.costDeltaPct)})`}
+                    Cost/solve: ref {money(row.cost.old)} → cand {money(row.cost.fresh)}
+                    {row.cost.delta === null ? "" : ` (${signedPercentText(row.cost.delta)})`}
                   </span>
                 )}
-                {row.oldTurns === null && row.freshTurns === null ? null : (
+                {row.turns.old === null && row.turns.fresh === null ? null : (
                   <span className="ana-num">
-                    Median turns: ref {row.oldTurns ?? "—"} → cand {row.freshTurns ?? "—"}
-                    {row.turnsDeltaPct === null ? "" : ` (${signedPercentText(row.turnsDeltaPct)})`}
+                    Median turns: ref {row.turns.old ?? "—"} → cand {row.turns.fresh ?? "—"}
+                    {row.turns.delta === null ? "" : ` (${signedPercentText(row.turns.delta)})`}
                   </span>
                 )}
               </>
@@ -552,7 +511,7 @@ export const EfficiencyChart = memo(function EfficiencyChart({
         }
       />
       <Bar
-        dataKey={mode === "cost" ? "oldCost" : "oldTurns"}
+        dataKey={`${mode}.old`}
         name="Reference"
         fill={REF_BAR}
         maxBarSize={20}
@@ -560,7 +519,7 @@ export const EfficiencyChart = memo(function EfficiencyChart({
         className="ana-comparisons-bar"
       />
       <Bar
-        dataKey={mode === "cost" ? "freshCost" : "freshTurns"}
+        dataKey={`${mode}.fresh`}
         name="Candidate harness"
         maxBarSize={20}
         isAnimationActive={false}
@@ -626,7 +585,7 @@ export const SpendChart = memo(function SpendChart({
   onOpen: (move: number) => void;
 }) {
   const roles = useMemo(() => spendRoles(spendByRole), [spendByRole]);
-  const marks = useMemo(() => promotionSpendMarks(spend, promotions, names), [spend, promotions, names]);
+  const marks = useMemo(() => promotionSpendMarks(promotions, names), [promotions, names]);
   const openAt = (index: number | string | null | undefined) => {
     if (index == null || index === "") return;
     const point = spend[Number(index)];

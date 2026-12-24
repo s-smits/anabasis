@@ -13,7 +13,7 @@ import {
 import { hostname, tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
-import { decodeOutput, held, hold, release, runSync } from "../src/meta/subprocess.ts";
+import { decodeOutput, held, hold, holderOf, release, runSync } from "../src/meta/subprocess.ts";
 
 const scratches: string[] = [];
 const scratch = (): string => {
@@ -185,21 +185,29 @@ describe("holder", () => {
         `const at = Number(readFileSync(${JSON.stringify(go)}, "utf8"));`,
         "while (Date.now() < at);",
         `console.log(hold(${JSON.stringify(file)}));`,
-        "await Bun.sleep(500);",
+        "await Bun.sleep(30_000);",
       ].join("\n"),
     );
     const takers = Array.from({ length: 8 }, () =>
       capturedSpawn([capturedExecPath, taker], { stdout: "pipe" }),
     );
-    const until = performance.now() + 20_000;
-    while (readdirSync(folder).filter((name) => name.startsWith("ready-")).length < 8) {
-      if (performance.now() > until) throw new Error("the takers never all started");
-      await Bun.sleep(10);
+    try {
+      const until = performance.now() + 20_000;
+      while (readdirSync(folder).filter((name) => name.startsWith("ready-")).length < 8) {
+        if (performance.now() > until) throw new Error("the takers never all started");
+        await Bun.sleep(10);
+      }
+      writeFileSync(`${go}.part`, String(Date.now() + 50));
+      renameSync(`${go}.part`, go);
+      const said = await Promise.all(
+        takers.map(async (one) =>
+          decodeOutput((await one.stdout.getReader().read()).value ?? new Uint8Array()).trim(),
+        ),
+      );
+      expect(said.toSorted()).toEqual([...Array.from({ length: 7 }, () => "false"), "true"]);
+      expect(holderOf(file)?.pid).toBe(takers[said.indexOf("true")]?.pid);
+    } finally {
+      for (const one of takers) one.kill();
     }
-    writeFileSync(`${go}.part`, String(Date.now() + 50));
-    renameSync(`${go}.part`, go);
-    const said = await Promise.all(takers.map(async (one) => (await new Response(one.stdout).text()).trim()));
-    expect(said.filter((one) => one === "true")).toHaveLength(1);
-    expect(said.filter((one) => one === "false")).toHaveLength(7);
   }, 30_000);
 });

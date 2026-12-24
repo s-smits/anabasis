@@ -84,7 +84,6 @@ const LANE_TRIGGERS = [
       "CHECKER NOT FROZEN",
       "FROZEN DESPITE FAULTS",
       "READ AT ANOTHER VERSION",
-      "TASKS CARRIED",
       "DELIVERABLES CAPTURED",
       "NO DELIVERABLES CAPTURED",
       "VERIFIER TOOL PROVENANCE",
@@ -104,7 +103,6 @@ const LANE_TRIGGERS = [
       "SET ASIDE BY SIDE",
       "SETTLED BY HAND",
       "REVIEW FAULTS",
-      "EARNED WITHOUT A PROBE",
       "RULINGS REFUSED",
       "SCORED SET MOVED",
       "FAILS ON ONE CHECK",
@@ -114,7 +112,6 @@ const LANE_TRIGGERS = [
   [
     3,
     [
-      "DRAFT RULE DROP",
       "PRACTICE HILL-CLIMBING",
       "SPECIFICATION GAMING LEAD",
       "NOTHING SCORED",
@@ -177,7 +174,6 @@ const LANE_TRIGGERS = [
       "NON-RESULTS",
       "MISSES WITHOUT A VERDICT",
       "SOLVE NEVER FINISHED",
-      "TOOL MISSING",
       "HIGH TOOL ERROR RATE",
       "ENDED AND WENT ON",
       "OPERATOR WORDS",
@@ -472,7 +468,6 @@ export function instrumentTriggers(log: Index): Trigger[] {
   const passes = log.solves.filter((s) => s.outcome === "pass").length;
   const trees = new Set([...log.conditions.values()].map((c) => c.verifierTools)).size;
   const faults = strings(reading?.faults);
-  const lost = faults.filter((f) => f.includes("not on the verifier's tool path")).length;
   const checks = rows.filter((r) => r.id !== OBJECTIVE.id && r.instrument !== JUDGE);
   const uncaught = checks.filter((r) => count(r.named) === 0 || count(r.caught) < count(r.named));
   const refused = refusals(log);
@@ -487,7 +482,6 @@ export function instrumentTriggers(log: Index): Trigger[] {
     Object.keys(byCheck).length > 1 &&
     top[1] > refused.length / 2 &&
     (next?.[1] ?? 0) < top[1];
-  const carried = log.of("task.proposed").filter((d) => isString(d.carried)).length;
   const neverRefused = checks.map((r) => text(r.id)).filter((id) => byCheck[id] === undefined);
   return emit([
     [
@@ -497,7 +491,6 @@ export function instrumentTriggers(log: Index): Trigger[] {
     ],
     [passes > 0, "PASSES UNREAD", `${String(passes)} passes; no reviewer reads a pass`],
     [trees > 1, "VERIFIER TOOLS MOVED", `${String(trees)} tool trees decided verdicts in one log`],
-    [lost > 0, "TOOL MISSING", plural(lost, "check tool")],
     [
       neverRefused.length > 0 && passes > 0,
       "REFUSALS BY CHECK",
@@ -541,7 +534,6 @@ export function instrumentTriggers(log: Index): Trigger[] {
       "READ AT ANOTHER VERSION",
       "the last reading is of another check program than the frozen one",
     ],
-    [carried > 0, "TASKS CARRIED", `${plural(carried, "task")} came from another checker's campaign`],
   ]);
 }
 

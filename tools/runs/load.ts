@@ -1,7 +1,7 @@
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { availableParallelism, loadavg, systemType } from "#src/meta/os.ts";
 import { capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { killProcessGroup } from "#src/meta/subprocess.ts";
+import { killProcessGroup, runSync } from "#src/meta/subprocess.ts";
 import { type Host, hostsOf, Misused, ownName, REMOTE_HOSTS, shellOn } from "./host-config.ts";
 
 interface Sample {
@@ -25,13 +25,15 @@ const [SILENT_MS, RETRY_MS, TICK_MS, BAR] = [20_000, 3000, 200, 40];
 const ESC = "\u001B";
 const [RESET, DIM, BOLD, GREEN, YELLOW, RED] = [0, 2, 1, 32, 33, 31].map((c) => `${ESC}[${String(c)}m`);
 const LOAD_ROWS = ["cpu now ", "load 1m ", "load 5m ", "load 15m"] as const;
+const CAMPAIGN = "[h]arness-builder.ts .*--name";
 const ONCE = String.raw`
+running=$(pgrep -f '${CAMPAIGN}' | wc -l)
 if [ -r /proc/loadavg ]; then
   read -r a b c _ < /proc/loadavg
-  printf '%s\n%s %s %s\n0\n%s\n---\n' "$(nproc)" "$a" "$b" "$c" "$(uname -s)"
+  printf '%s\n%s %s %s\n%s\n%s\n---\n' "$(nproc)" "$a" "$b" "$c" "$running" "$(uname -s)"
 else
   sc=$(command -v sysctl || echo /usr/sbin/sysctl)
-  printf '%s\n%s\n0\n%s\n---\n' "$("$sc" -n hw.ncpu 2>/dev/null || true)" "$("$sc" -n vm.loadavg 2>/dev/null | tr -d '{}' || true)" "$(uname -s)"
+  printf '%s\n%s\n%s\n%s\n---\n' "$("$sc" -n hw.ncpu 2>/dev/null || true)" "$("$sc" -n vm.loadavg 2>/dev/null | tr -d '{}' || true)" "$running" "$(uname -s)"
 fi
 `;
 const liveScript = (seconds: number): string =>
@@ -84,6 +86,8 @@ function blockSample([cores, loads = "", , system = ""]: readonly string[]): Sam
   return sampleOf(Number(cores), loads.trim().split(/\s+/u).map(Number), system);
 }
 
+const counted = (sample: Sample | null, campaigns: number) => sample && { ...sample, campaigns };
+
 function batteryOf(power: string): Battery | null {
   const percent = /(\d+)%/u.exec(power)?.[1];
   return percent === undefined ? null : { percent: Number(percent), powered: power.includes("AC Power") };
@@ -134,12 +138,19 @@ async function follow(argv: readonly string[], waitMs: number, take: (block: str
   }
 }
 
-async function sampleOne(host: Host | undefined, waitMs: number): Promise<Sample | null> {
+async function sampleOne(host: Host | undefined, waitMs: number) {
   if (waitMs <= 0) return null;
-  if (host === undefined) return sampleOf(availableParallelism(), loadavg(), systemType());
-  let found: Sample | null = null;
+  if (host === undefined) {
+    const { stdout } = runSync(["/usr/bin/pgrep", "-f", CAMPAIGN]);
+    return counted(
+      sampleOf(availableParallelism(), loadavg(), systemType()),
+      stdout.filter((byte) => byte === 10).length,
+    );
+  }
+  let found: ReturnType<typeof counted> = null;
   await follow(shellOn(host, ONCE), waitMs, (block) => {
-    found = blockSample(block.trim().split("\n"));
+    const lines = block.trim().split("\n");
+    found = counted(blockSample(lines), Number(lines[2]));
     return found === null ? "skip" : "done";
   });
   return found;
@@ -159,7 +170,17 @@ export async function minuteLoads(hosts: readonly (Host | undefined)[], waitMs: 
   const rows = await sampleHosts(hosts, waitMs);
   const order = rows
     .flatMap(({ label, host, sample }) =>
-      sample === null ? [] : [{ label, host, share: sample.loads[0] / sample.cores, system: sample.system }],
+      sample === null
+        ? []
+        : [
+            {
+              label,
+              host,
+              share: sample.loads[0] / sample.cores,
+              system: sample.system,
+              campaigns: sample.campaigns,
+            },
+          ],
     )
     .toSorted((a, b) => a.share - b.share);
   return { order, silent: rows.flatMap(({ label, sample }) => (sample === null ? [label] : [])) };

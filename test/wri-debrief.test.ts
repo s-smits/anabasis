@@ -387,7 +387,7 @@ describe("WRI agent self-debrief", () => {
     const out = join(root, "wri-full");
     const started = runSync([capturedExecPath, "tools/wri/wri.ts", "start", "--log", log, "--out", out]);
     expect(started.exitCode).toBe(0);
-    expect(debriefsSummaryOf(out)).toContain("No agent self-debriefs recorded");
+    expect(debriefsSummaryOf(out)).toBe("No agent was asked. Name that as a gap.");
 
     const first = await debrief(
       [

@@ -174,7 +174,7 @@ function MovesList({ reading, onOpen }: { reading: CampaignReading; onOpen: (ind
             data-row={move.index}
             onClick={() => onOpen(move.index)}
           >
-            {moveTitle(move.id, move.step)}
+            {moveTitle(move.id)}
           </button>
           <small
             className="ana-cell-note"
@@ -242,7 +242,7 @@ function MovesList({ reading, onOpen }: { reading: CampaignReading; onOpen: (ind
         columns={columns}
         rowKey={(move) => String(move.index)}
         search={(move) =>
-          `${moveTitle(move.id, move.step)} ${move.id} ${kindOf(move, reading)} ${handedOver(move, reading)}`
+          `${moveTitle(move.id)} ${move.id} ${kindOf(move, reading)} ${handedOver(move, reading)}`
         }
         placeholder="Search timeline by id, kind, or harness"
         between={(move, previous) => between(previous?.index ?? -1, move.index)}
@@ -541,7 +541,7 @@ function ComparisonDetailView({
         navigation={navigation}
         back={{ move: null }}
         backLabel="Back to timeline"
-        title={moveTitle(move.id, move.step)}
+        title={moveTitle(move.id)}
         kind={`${kindOf(move, reading)} · ${move.id}`}
         badges={<Badge tone={standing.tone}>{standing.label}</Badge>}
       >
@@ -638,7 +638,7 @@ function SessionDetailView({
         navigation={navigation}
         back={{ move: null }}
         backLabel="Back to timeline"
-        title={moveTitle(move.id, move.step)}
+        title={moveTitle(move.id)}
         kind={`${KINDS[move.step]} · ${move.id}`}
         badges={<Badge tone={standing.tone}>{standing.label}</Badge>}
       >
@@ -714,7 +714,7 @@ export function MovesPane({ reading, navigation }: PaneProps): React.JSX.Element
   );
   const inner = useDrill(shown === 2 ? solve : null);
   const entry = reading.moves.find((each) => each.index === move);
-  const named = entry === undefined ? "the entry" : moveTitle(entry.id, entry.step);
+  const named = entry === undefined ? "the entry" : moveTitle(entry.id);
   const busy = arrived ? undefined : true;
   return (
     <Section title="Timeline">

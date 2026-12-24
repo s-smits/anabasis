@@ -5,6 +5,7 @@ import {
   getFacetedRowModel,
   getFilteredRowModel,
   getSortedRowModel,
+  type Header,
   type SortingState,
   useReactTable,
 } from "@tanstack/react-table";
@@ -61,33 +62,90 @@ export function choiceCounts<Row>(rows: readonly Row[], choice: (row: Row) => st
   return counts;
 }
 
-export function Table<Row>({
-  label,
-  rows,
-  columns,
-  rowKey,
-  search,
-  placeholder,
-  between,
-  after,
-  selected,
-  sorted = [],
+function HeadCell<Row>({
+  header,
+  column,
 }: {
-  label: string;
+  header: Header<Row, unknown>;
+  column: Column<Row> | undefined;
+}) {
+  const way = header.column.getIsSorted();
+  return (
+    <th
+      className={column?.numeric === true ? "ana-num" : undefined}
+      aria-sort={way === false ? undefined : way === "asc" ? "ascending" : "descending"}
+    >
+      {header.column.getCanSort() ? (
+        <button type="button" className="ana-sort" onClick={header.column.getToggleSortingHandler()}>
+          {column?.head}
+          <SortMark sorted={way} />
+        </button>
+      ) : (
+        column?.head
+      )}
+    </th>
+  );
+}
+
+function ChoiceFilter<Row>({
+  column,
+  rows,
+  facet,
+  ticked,
+  onChange,
+}: {
+  column: Column<Row>;
   rows: readonly Row[];
-  columns: readonly Column<Row>[];
-  rowKey: (row: Row) => string;
-  search?: (row: Row) => string;
-  placeholder?: string;
-  between?: (row: Row, previous: Row | undefined) => ReactNode;
-  after?: ReactNode;
-  selected?: (row: Row) => boolean;
-  sorted?: SortingState;
-}): React.JSX.Element {
+  facet: readonly Row[];
+  ticked: readonly string[];
+  onChange: (next: readonly string[]) => void;
+}) {
+  const choice = column.choice ?? String;
+  const counts = choiceCounts(facet, choice);
+  const name = column.chooser ?? column.head;
+  return (
+    <Choose
+      label={name}
+      chosen={ticked}
+      values={[...new Set(rows.map(choice))].filter((each) => ticked.includes(each) || counts.has(each))}
+      every={{ label: `Every ${name.toLowerCase()}`, detail: String(facet.length) }}
+      format={(each) => column.words?.(each) ?? each}
+      detail={(each) => String(counts.get(each) ?? 0)}
+      onChange={onChange}
+    />
+  );
+}
+
+function Cells<Row>({ row, columns }: { row: Row; columns: readonly Column<Row>[] }) {
+  return columns.map((column) => (
+    <td
+      key={column.id}
+      className={
+        [column.numeric === true ? "ana-num" : "", column.className ?? ""].join(" ").trim() || undefined
+      }
+    >
+      {column.cell(row)}
+    </td>
+  ));
+}
+
+interface TableProps<Row> {
+  readonly label: string;
+  readonly rows: readonly Row[];
+  readonly columns: readonly Column<Row>[];
+  readonly rowKey: (row: Row) => string;
+  readonly search?: (row: Row) => string;
+  readonly placeholder?: string;
+  readonly between?: (row: Row, previous: Row | undefined) => ReactNode;
+  readonly after?: ReactNode;
+  readonly selected?: (row: Row) => boolean;
+  readonly sorted?: SortingState;
+}
+
+function useRows<Row>({ label, rows, columns, rowKey, search, sorted = [] }: TableProps<Row>) {
   const [sorting, setSorting] = useKept<SortingState>(`${label}.sort`, sorted);
   const [chosen, setChosen] = useKept<ColumnFiltersState>(`${label}.chosen`, []);
   const [query, setQuery] = useKept(`${label}.search`, "");
-  const [shown, setShown] = useKept(`${label}.shown`, ROWS);
   const defs = useMemo(
     () =>
       columns.map((column): ColumnDef<Row> => ({
@@ -114,6 +172,13 @@ export function Table<Row>({
     getFacetedRowModel: getFacetedRowModel(),
     getSortedRowModel: getSortedRowModel(),
   });
+  return { table, sorting, chosen, setChosen, query, setQuery };
+}
+
+export function Table<Row>(props: TableProps<Row>): React.JSX.Element {
+  const { label, rows, columns, rowKey, search, placeholder, between, after, selected } = props;
+  const { table, sorting, chosen, setChosen, query, setQuery } = useRows(props);
+  const [shown, setShown] = useKept(`${label}.shown`, ROWS);
   const narrowed = query.trim() !== "" || chosen.length > 0;
   const recorded = !narrowed && sorting.length === 0;
   const visible = table.getRowModel().rows;
@@ -130,31 +195,18 @@ export function Table<Row>({
         {search === undefined ? null : (
           <Search value={query} onChange={setQuery} placeholder={placeholder ?? `Search ${label}`} />
         )}
-        {choices.map((column) => {
-          const choice = column.choice ?? String;
-          const ticked = choiceOf(column.id);
-          const facet = (table.getColumn(column.id)?.getFacetedRowModel().rows ?? []).map(
-            ({ original }) => original,
-          );
-          const counts = choiceCounts(facet, choice);
-          const name = column.chooser ?? column.head;
-          return (
-            <Choose
-              key={column.id}
-              label={name}
-              chosen={ticked}
-              values={[...new Set(rows.map(choice))].filter(
-                (each) => ticked.includes(each) || counts.has(each),
-              )}
-              every={{ label: `Every ${name.toLowerCase()}`, detail: String(facet.length) }}
-              format={(each) => column.words?.(each) ?? each}
-              detail={(each) => String(counts.get(each) ?? 0)}
-              onChange={(next) =>
-                table.getColumn(column.id)?.setFilterValue(next.length === 0 ? undefined : next)
-              }
-            />
-          );
-        })}
+        {choices.map((column) => (
+          <ChoiceFilter
+            key={column.id}
+            column={column}
+            rows={rows}
+            facet={(table.getColumn(column.id)?.getFacetedRowModel().rows ?? []).map((row) => row.original)}
+            ticked={choiceOf(column.id)}
+            onChange={(next) =>
+              table.getColumn(column.id)?.setFilterValue(next.length === 0 ? undefined : next)
+            }
+          />
+        ))}
         <span className="ana-filter-count" role="status">
           {narrowed ? `${String(visible.length)} of ${String(rows.length)}` : String(rows.length)} {label}
         </span>
@@ -176,30 +228,9 @@ export function Table<Row>({
           <table className="ana-table">
             <thead>
               <tr>
-                {table.getHeaderGroups()[0]?.headers.map((header) => {
-                  const column = columns[header.index];
-                  const way = header.column.getIsSorted();
-                  return (
-                    <th
-                      key={header.id}
-                      className={column?.numeric === true ? "ana-num" : undefined}
-                      aria-sort={way === false ? undefined : way === "asc" ? "ascending" : "descending"}
-                    >
-                      {header.column.getCanSort() ? (
-                        <button
-                          type="button"
-                          className="ana-sort"
-                          onClick={header.column.getToggleSortingHandler()}
-                        >
-                          {column?.head}
-                          <SortMark sorted={way} />
-                        </button>
-                      ) : (
-                        column?.head
-                      )}
-                    </th>
-                  );
-                })}
+                {table.getHeaderGroups()[0]?.headers.map((header) => (
+                  <HeadCell key={header.id} header={header} column={columns[header.index]} />
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -207,18 +238,7 @@ export function Table<Row>({
                 <Fragment key={rowKey(original)}>
                   {recorded ? between?.(original, index === 0 ? undefined : rows[index - 1]) : null}
                   <tr className={selected?.(original) === true ? "is-selected" : undefined}>
-                    {columns.map((column) => (
-                      <td
-                        key={column.id}
-                        className={
-                          [column.numeric === true ? "ana-num" : "", column.className ?? ""]
-                            .join(" ")
-                            .trim() || undefined
-                        }
-                      >
-                        {column.cell(original)}
-                      </td>
-                    ))}
+                    <Cells row={original} columns={columns} />
                   </tr>
                 </Fragment>
               ))}

@@ -11,6 +11,7 @@ import {
   rmSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
+import { gitText } from "../src/meta/git.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { dirname, join, resolve } from "../src/meta/path.ts";
@@ -309,6 +310,7 @@ describe("tree findings and CLI boundaries", () => {
 
     const fixture = mkdtempSync(join(tmpdir(), "ana-tree-findings-"));
     try {
+      gitText(fixture, "init", "-q");
       const put = (rel: string, content: string) => {
         mkdirSync(dirname(join(fixture, rel)), { recursive: true });
         writeFileSync(join(fixture, rel), content);

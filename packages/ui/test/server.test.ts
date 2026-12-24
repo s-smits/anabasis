@@ -91,6 +91,13 @@ describe("the router", () => {
     ]) {
       expect(error).toContain(fact);
     }
-    expect((await get(pathOf("move", { key: fixture.key, move: "1" }))).status).toBe(404);
+    for (const path of [
+      pathOf("move", { key: fixture.key, move: "1" }),
+      pathOf("move", { key: fixture.key, move: "none" }),
+      pathOf("solve", { key: fixture.key, id: "none" }),
+      pathOf("task", { key: fixture.key, id: "none" }),
+    ]) {
+      expect((await get(path)).status, path).toBe(404);
+    }
   });
 });

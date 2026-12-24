@@ -1,18 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { keyIfDefined } from "#src/meta/json-shape.ts";
-import {
-  type ComparisonBar,
-  type Outcomes,
-  type Promotion,
-  shortHash,
-  type SpendPoint,
-} from "../src/models.ts";
+import { type ComparisonBar, type Outcomes, type Promotion, shortHash } from "../src/models.ts";
 import { changedRoute, PANES, type Route, type RouteChange, routeOf, searchOf } from "../src/route.ts";
 import {
   bytes,
   carriedText,
   comparisonSlots,
-  countTicks,
   digestText,
   duration,
   efficiencyRows,
@@ -32,7 +25,6 @@ import {
   spendRoles,
   standing,
   STARTER_NAME,
-  symmetricTicks,
   tallyText,
   time,
 } from "../src/views/campaign-data.ts";
@@ -173,10 +165,12 @@ describe("a formatted value", () => {
       [seconds(7200), "2 h"],
       [bytes(999), "999 B"],
       [bytes(1000), "1.0 kB"],
+      [bytes(1_000_000), "1.0 MB"],
       [bytes(2_500_000), "2.5 MB"],
       [percent(null), "not recorded"],
       [percent(0), "0.0%"],
       [percent(0.004), "0.4%"],
+      [percent(0.0994), "9.9%"],
       [percent(0.1), "10%"],
       [percent(0.456), "46%"],
       [duration("2026-11-01T00:00:00Z", null), "no end"],
@@ -271,18 +265,6 @@ describe("what the Campaign pane reads off its comparisons", () => {
     expect(Object.keys(NONE).toSorted()).toEqual(OUTCOMES.map(({ outcome }): string => outcome).toSorted());
   });
 
-  test("ticks a count axis from nought at one even step to at or above its top, in two to six ticks", () => {
-    for (let top = 0; top <= 1000; top += 1) {
-      const ticks = countTicks(top);
-      const step = ticks[1] ?? 0;
-      expect(ticks[0]).toBe(0);
-      expect(ticks.every((tick, at) => tick === at * step)).toBe(true);
-      expect(ticks.at(-1) ?? 0).toBeGreaterThanOrEqual(Math.max(top, 1));
-      expect(ticks.length).toBeGreaterThanOrEqual(2);
-      expect(ticks.length).toBeLessThanOrEqual(6);
-    }
-  });
-
   test("names tallies, tests, carried measures, left-out tasks and harnesses in their one spelling", () => {
     const rows: [string, string][] = [
       [tallyText(null), "no tally"],
@@ -340,6 +322,7 @@ describe("what the Campaign pane reads off its comparisons", () => {
       move: 55,
       tally: { wins: 4, losses: 1, ties: 10 },
       reading: "no-step",
+      valid: { old: { valid: 27, solves: 30 }, fresh: { valid: 0, solves: 0 } },
       noise: { tally: { wins: 5, losses: 5, ties: 5 }, p: 0.62, scores: [], flips: 0 },
     };
     const noNoiseBar: ComparisonBar = {
@@ -361,17 +344,14 @@ describe("what the Campaign pane reads off its comparisons", () => {
     expect(signals[0]).toMatchObject({
       key: "g-1",
       net: 12,
-      noiseUntied: 7,
+
       noiseBand: [-7, 7],
       step: true,
       quiet: false,
-      wonValidity: 2,
-      wonCode: 10,
-      lostCode: 0,
     });
-    expect(signals[1]).toMatchObject({ key: "g-2", net: 0, noiseUntied: 0, noiseBand: [0, 0], quiet: true });
-    expect(signals[2]).toMatchObject({ key: "g-3", net: 3, noiseUntied: 10, noiseBand: [-10, 10] });
-    expect(signals[3]).toMatchObject({ key: "g-4", net: 3, noiseUntied: null, noiseBand: null });
+    expect(signals[1]).toMatchObject({ key: "g-2", net: 0, noiseBand: [0, 0], quiet: true });
+    expect(signals[2]).toMatchObject({ key: "g-3", net: 3, noiseBand: [-10, 10] });
+    expect(signals[3]).toMatchObject({ key: "g-4", net: 3, noiseBand: null });
     const omittedNoise = signalRows([
       {
         ...balancedNoiseBar,
@@ -379,26 +359,19 @@ describe("what the Campaign pane reads off its comparisons", () => {
         noise: balancedNoiseBar.noise === null ? null : { ...balancedNoiseBar.noise, judging: "omitted" },
       },
     ]);
-    expect(omittedNoise[0]).toMatchObject({ key: "g-omitted", noiseUntied: null, noiseBand: null });
+    expect(omittedNoise[0]).toMatchObject({ key: "g-omitted", noiseBand: null });
 
-    for (let max = 0; max <= 50; max += 1) {
-      const ticks = symmetricTicks(max);
-      expect(ticks).toHaveLength(5);
-      expect(ticks[2]).toBe(0);
-      expect(ticks[0]).toBe(-(ticks[4] ?? 0));
-      expect(ticks[4] ?? 0).toBeGreaterThanOrEqual(Math.max(1, max));
-    }
-
-    const headrooms = headroomRows([stepBar, saturatedBar]);
+    const headrooms = headroomRows([bar("open", "s1", 10, null), stepBar, saturatedBar, balancedNoiseBar]);
     expect(headrooms).toMatchObject([
-      { key: "g-1", oldPct: 80, freshPct: 100, headroomPct: 80, saturated: false },
-      { key: "g-2", oldPct: 100, freshPct: 100, headroomPct: 0, saturated: true },
+      { key: "g-1", scored: 15, oldPct: 80, freshPct: 100, headroomPct: 80 },
+      { key: "g-2", scored: 15, oldPct: 100, freshPct: 100, headroomPct: 0 },
+      { key: "g-3", scored: 15, oldPct: 90, freshPct: null, headroomPct: null },
     ]);
 
     const efficiencies = efficiencyRows([bar("empty", "s1", 5, null), stepBar, saturatedBar]);
     expect(efficiencies).toMatchObject([
-      { key: "g-1", oldCost: 0.5, freshCost: 0.15, costDeltaPct: -70, turnsDeltaPct: -58 },
-      { key: "g-2", oldCost: 0.15, freshCost: 0.45, costDeltaPct: 200, turnsDeltaPct: 120 },
+      { key: "g-1", cost: { old: 0.5, fresh: 0.15, delta: -70 }, turns: { delta: -58 } },
+      { key: "g-2", cost: { old: 0.15, fresh: 0.45, delta: 200 }, turns: { delta: 120 } },
     ]);
     expect([
       signedPercentText(-70),
@@ -409,31 +382,22 @@ describe("what the Campaign pane reads off its comparisons", () => {
 
     expect(
       spendRoles([
-        { role: "solver", dollars: 55 },
+        { role: "solver", dollars: 54.5 },
+        { role: "helper", dollars: 0.5 },
         { role: "examiner", dollars: 30 },
         { role: "builder", dollars: 10 },
         { role: "diagnoser", dollars: 5 },
         { role: "referee", dollars: 0 },
       ]),
     ).toEqual([
-      { role: "solver", label: "Solves", dollars: 55, pct: 55 },
+      { role: "solver", label: "Solves", dollars: 54.5, pct: 55 },
+      { role: "helper", label: "helper", dollars: 0.5, pct: 1 },
       { role: "examiner", label: "Examiner", dollars: 30, pct: 30 },
       { role: "builder", label: "Builder", dollars: 10, pct: 10 },
       { role: "diagnoser", label: "Diagnoser", dollars: 5, pct: 5 },
     ]);
     expect(spendRoles([])).toEqual([]);
 
-    const spend: SpendPoint[] = [
-      { at: "2026-12-07T00:00:00Z", move: "x-1", moveIndex: 2, step: "examiner", billed: 5, cumulative: 5 },
-      {
-        at: "2026-12-07T01:00:00Z",
-        move: "g-1",
-        moveIndex: 10,
-        step: "comparison",
-        billed: 20,
-        cumulative: 25,
-      },
-    ];
     const promos: Promotion[] = [
       {
         harness: "h-b",
@@ -458,7 +422,8 @@ describe("what the Campaign pane reads off its comparisons", () => {
         afterComparison: "g-1",
       },
     ];
-    expect(promotionSpendMarks(spend, promos, { "h-b": "B", "h-c": "C" })).toEqual([
+    const unread = promos.map((promo) => ({ ...promo, afterComparison: null }));
+    expect(promotionSpendMarks([...unread, ...promos], { "h-b": "B", "h-c": "C" })).toEqual([
       { move: "g-1", label: "B, C", toStarter: true },
     ]);
   });
@@ -504,14 +469,11 @@ describe("what the Campaign pane reads off its comparisons", () => {
       "custom",
     ]);
     expect([
-      moveTitle("g-1", "comparison"),
-      moveTitle("r-1", "comparison"),
-      moveTitle("c-1", "comparison"),
-      moveTitle("b-1", "comparison"),
-      moveTitle("x-4", "examiner"),
-      moveTitle("d-2", "examiner"),
-      moveTitle("b-3", "builder"),
-      moveTitle("custom", "comparison"),
-    ]).toEqual(["Compare 1", "Repeat 1", "Control 1", "b-1", "Exam 4", "Draft 2", "Build 3", "custom"]);
+      moveTitle("g-1"),
+      moveTitle("x-4"),
+      moveTitle("d-2"),
+      moveTitle("b-3"),
+      moveTitle("custom"),
+    ]).toEqual(["Compare 1", "Exam 4", "Draft 2", "Build 3", "custom"]);
   });
 });

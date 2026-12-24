@@ -41,7 +41,7 @@ import {
   section,
   standingLines,
 } from "./findings.ts";
-import { INVESTIGATION, investigationIndex, LAUNCH, OVERVIEW, REPORTS, SHARED } from "./index.ts";
+import { debriefed, INVESTIGATION, investigationIndex, LAUNCH, OVERVIEW, REPORTS, SHARED } from "./index.ts";
 import {
   blankSections,
   type Campaign,
@@ -509,6 +509,7 @@ async function synthesis(): Promise<number> {
   );
   const gaps = reports.filter(({ state }) => state !== "ok").map(({ lane }) => lane);
   if (gaps.length > 0) console.log(`rendered over gaps: lane ${gaps.join(", ")}`);
+  if (!debriefed(inv.out)) console.log("rendered without a debrief of the agents");
   console.log(`One line to hand the session: Read \`${path}\` and do exactly what it says.`);
   return 0;
 }

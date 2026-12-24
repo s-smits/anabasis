@@ -294,9 +294,46 @@ async function openSolverRuntime(
   });
   return {
     built,
-    commandSandbox,
+    sandbox: commandSandbox,
     capabilities: harnessCapabilities(request.harness, harness, built.buildDir),
   };
+}
+
+async function solverTools(
+  request: SolveRequest,
+  harness: Harness,
+  seat: {
+    readonly desk: ReturnType<typeof openDesk>;
+    readonly sandbox: CommandSandbox;
+    readonly env: ExecutionEnv;
+    readonly clock: SolveClock;
+    readonly turns: readonly AssistantMessage[];
+    readonly searchTools: readonly AgentTool[];
+  },
+): Promise<AgentTool[]> {
+  const { desk, sandbox, env, clock, turns, searchTools } = seat;
+  const { modelTurns } = request.limits;
+  const workspace = isWorkspaceContract(request.contract);
+  const digests = seededDigests(request.task.publicInput, request.resources, workspace);
+  return await Promise.resolve()
+    .then(() => [
+      ...codingTools(sandbox, selectedCodingTools(harness.presets), harness.tools),
+      ...searchTools,
+      submitTool(
+        desk,
+        request.contract,
+        digests,
+        beforeSubmitRunner(sandbox, env, workspace ? digests : undefined),
+        {
+          remainingTurns: () => (modelTurns === undefined ? undefined : modelTurns - turns.length),
+          remainingWallSeconds: () => {
+            const elapsed = usedSeconds(clock);
+            return elapsed === null ? undefined : clock.seconds - elapsed;
+          },
+        },
+      ),
+    ])
+    .catch(rethrowAs(BrokenHarness));
 }
 
 async function executeSolve(
@@ -315,12 +352,10 @@ async function executeSolve(
   let release: (() => Promise<void>) | null = null;
   let homeBytes: number | null;
   let released: Promise<void> = Promise.resolve();
-  let [crash, broken, buildMoved, digest]: [string | null, string | null, string | null, string | null] = [
-    null,
-    null,
-    null,
-    null,
-  ];
+  let digest: string | null = null;
+  let crash: string | null = null;
+  let broken: string | null = null;
+  let buildMoved: string | null = null;
   let [network, prompts]: [NetworkReach | undefined, number] = [undefined, 0];
   try {
     release = await claimRoot(dirs.root);
@@ -333,38 +368,13 @@ async function executeSolve(
     const clock: SolveClock = { started: null, seconds: limits.wallSeconds };
     const harness = await openHarness(request.harness).catch(rethrowAs(BrokenHarness));
     digest = harness.digest;
-    const { built, commandSandbox, capabilities } = await openSolverRuntime(
-      request,
-      harness,
-      base,
-      dirs,
-      clock,
-    );
+    const { built, sandbox, capabilities } = await openSolverRuntime(request, harness, base, dirs, clock);
     const workspace = isWorkspaceContract(request.contract);
-    const digests = seededDigests(request.task.publicInput, request.resources, workspace);
-    const liveEnv = sandboxedEnv(commandSandbox);
+    const liveEnv = sandboxedEnv(sandbox);
     env = liveEnv;
-    const defined = await Promise.resolve()
-      .then(() => [
-        ...codingTools(commandSandbox, selectedCodingTools(harness.presets), harness.tools),
-        ...searchTools,
-        submitTool(
-          desk,
-          request.contract,
-          digests,
-          beforeSubmitRunner(commandSandbox, liveEnv, workspace ? digests : undefined),
-          {
-            remainingTurns: () =>
-              limits.modelTurns === undefined ? undefined : limits.modelTurns - turns.length,
-            remainingWallSeconds: () => {
-              const elapsed = usedSeconds(clock);
-              return elapsed === null ? undefined : clock.seconds - elapsed;
-            },
-          },
-        ),
-      ])
-      .catch(rethrowAs(BrokenHarness));
-    network = await networkReach(commandSandbox, keyIfDefined("comparison", request.comparison));
+    const seat = { desk, sandbox, env: liveEnv, clock, turns, searchTools };
+    const defined = await solverTools(request, harness, seat);
+    network = await networkReach(sandbox, keyIfDefined("comparison", request.comparison));
     const prompt = systemPrompt({
       home: dirs.home,
       guide: harness.guide,
@@ -391,7 +401,7 @@ async function executeSolve(
       opening: firstTurn(request.task, request.resources, workspace),
       tools: defined.map((tool) => timed(tool, used)),
       env,
-      toolTree: commandSandbox.dirs.overlay ?? commandSandbox.toolTree,
+      toolTree: sandbox.dirs.overlay ?? sandbox.toolTree,
       toolCliStaging: capabilities.toolCli === true ? dirs.staged : undefined,
       toolBuild: built.buildDir,
       trace: { log: request.log, of: "solve" },

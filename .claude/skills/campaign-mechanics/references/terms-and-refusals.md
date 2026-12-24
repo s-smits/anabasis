@@ -10,7 +10,7 @@ Expands `AGENTS.md` §6 (recorded terms, practice release, refusals, defaults). 
 New Examiner campaigns record `freshIncumbent` at opening. The Examiner chooses practice via
 `update_taskset`. Naming one held task releases its whole family permanently. Only public inputs
 become practice. The Builder can inspect its own practice solves. Held-out traces remain private.
-An open comparison locks the task set. The 30-task reminder is advisory.
+An open comparison locks the task set.
 
 Older openings and static packs retain the host selection in `practiceDue` and `releaseOrder`.
 

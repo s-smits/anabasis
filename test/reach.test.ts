@@ -22,6 +22,8 @@ describe("deterministic function reachability (reach.ts)", () => {
 
   it("separates disconnected blocks and helpers from tooling, spawned children and shared lines", () => {
     const tree = join(root, "reverse");
+    mkdirSync(tree, { recursive: true });
+    gitText(tree, "init", "-q");
     const put = (path: string, source: string) => {
       mkdirSync(join(tree, dirname(path)), { recursive: true });
       writeFileSync(join(tree, path), source);

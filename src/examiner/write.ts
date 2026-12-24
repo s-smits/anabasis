@@ -705,6 +705,18 @@ function tryTool(desk: Desk): AgentTool {
   );
 }
 
+const startedOn = (asked: Terms, pinned: ExaminerRuntime["pinned"] = []) => ({
+  limits: {
+    wallSeconds: asked.limits.wallSeconds,
+    turns: asked.limits.turns,
+    proposals: asked.limits.puts,
+    tasks: asked.wanted,
+  },
+  checks: asked.checks.map(({ id }) => id),
+  examples: asked.tasks.map(({ taskId }) => taskId),
+  engines: pinned.map(({ name, sha256: digest }) => ({ name, sha256: digest })),
+});
+
 export function writing(
   request: Terms,
   runtime: Pick<ExaminerRuntime, "pinned"> | undefined,
@@ -785,18 +797,7 @@ export function writing(
           },
         }),
     get started() {
-      const asked = desk.request;
-      return {
-        limits: {
-          wallSeconds: asked.limits.wallSeconds,
-          turns: asked.limits.turns,
-          proposals: asked.limits.puts,
-          tasks: asked.wanted,
-        },
-        checks: asked.checks.map(({ id }) => id),
-        examples: asked.tasks.map(({ taskId }) => taskId),
-        engines: (runtime?.pinned ?? []).map(({ name, sha256: digest }) => ({ name, sha256: digest })),
-      };
+      return startedOn(desk.request, runtime?.pinned);
     },
     tools: [updateTaskset(desk), ...(request.verify === null ? [] : [tryTool(desk)])],
     enters: "Nothing in your home enters the exam: a task enters it through update_taskset alone",

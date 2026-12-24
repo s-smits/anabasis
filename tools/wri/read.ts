@@ -37,7 +37,6 @@ import {
   TEST,
   text,
   type Trigger,
-  unprobedEarned,
 } from "./folds.ts";
 import { safeguardTriggers } from "./climb.ts";
 import { componentTriggers } from "./components.ts";
@@ -457,7 +456,6 @@ function reviewTriggers(log: Index): Trigger[] {
     (sum, d) => sum + items(d.reviewFaults).length,
     0,
   );
-  const unprobed = [...log.rulings.values()].filter(unprobedEarned).length;
   return [
     ...emit([
       [moved > 0, "REPLAY MOVED THE VERDICT", plural(moved, "ruling")],
@@ -503,10 +501,7 @@ function reviewTriggers(log: Index): Trigger[] {
         ),
       ];
     }),
-    ...emit([
-      [faults > 0, "REVIEW FAULTS", plural(faults, "reviewer failure")],
-      [unprobed > 0, "EARNED WITHOUT A PROBE", share(unprobed, log.rulings.size)],
-    ]),
+    ...emit([[faults > 0, "REVIEW FAULTS", plural(faults, "reviewer failure")]]),
   ];
 }
 

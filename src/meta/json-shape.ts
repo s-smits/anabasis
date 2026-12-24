@@ -52,8 +52,8 @@ export function isFunction(value: unknown): value is Callable {
 }
 
 export function unitScore(value: number): number | null {
-  const held = Math.min(1, Math.max(0, value));
-  return Math.abs(held - value) <= UNIT_SCORE_EPS ? held : null;
+  if (!Number.isFinite(value) || value < -UNIT_SCORE_EPS || value > 1 + UNIT_SCORE_EPS) return null;
+  return Math.min(1, Math.max(0, value));
 }
 
 export function deepFreeze(root: unknown): void {

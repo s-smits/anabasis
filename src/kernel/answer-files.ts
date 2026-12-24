@@ -121,6 +121,7 @@ export function capturedBuffers(
     return filed(path, buf);
   });
   checkCaptureBounds(files.length, total);
+  if (!safePaths(files.map((file) => file.path))) throw new Error("invalid answer file path");
   return files;
 }
 

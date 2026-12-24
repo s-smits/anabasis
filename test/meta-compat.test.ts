@@ -27,9 +27,9 @@ import {
   runtimeProcess,
 } from "../src/meta/process.ts";
 import { dirname, join, sep } from "../src/meta/path.ts";
-import { hashJsonValue, requireJsonValue, sameJsonValue, sha256 } from "../src/meta/digest.ts";
+import { hashJsonValue, requireJsonValue, sameJsonValue, sha256, sha256OfFile } from "../src/meta/digest.ts";
 import { isObject, type JsonValue, keyIfDefined, keyIfNotNull, keysIf } from "../src/meta/json-shape.ts";
-import { hasText, textOr } from "../src/meta/text.ts";
+import { byFrequency, hasText, textOr } from "../src/meta/text.ts";
 import {
   createLineReader,
   interruptAndReapProcessGroup,
@@ -101,6 +101,19 @@ describe("isObject", () => {
 });
 
 describe("stable JSON identity", () => {
+  it("reads a file again while it is being rewritten within one tick of the clock", () => {
+    const file = join(tmpdir(), `ana-racy-${crypto.randomUUID()}`);
+    for (let at = 100; at < 400; at += 1) {
+      writeFileSync(file, String(at));
+      expect(sha256OfFile(file)).toBe(sha256(String(at)));
+    }
+    rmSync(file);
+  });
+
+  it("puts the largest group first, and equal ones by name", () => {
+    expect(byFrequency("cbbaccd".split(""), String).map(([key]) => key)).toEqual(["c", "b", "a", "d"]);
+  });
+
   it("ignores object insertion order while retaining array order", () => {
     const left = { z: { beta: 2, alpha: 1 }, a: ["first", "second"] };
     const right = { a: ["first", "second"], z: { alpha: 1, beta: 2 } };

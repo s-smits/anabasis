@@ -20,7 +20,10 @@ import {
   testOf,
   wholePoints,
 } from "#src/kernel/compare.ts";
-import { callPrograms } from "#src/kernel/call-programs.ts";
+import { programUsageLine } from "#src/builder/store.ts";
+import { installedHooks, installedPrograms } from "#src/harness/programs.ts";
+import { BEFORE_SUBMIT_NUDGE_PREFIX } from "#src/kernel/answer-files.ts";
+import { callPrograms, summarizeSolvePrograms } from "#src/kernel/call-programs.ts";
 import { familiesOf } from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { billedAll, billedBetween, billedFor, costLine, spendOf } from "#src/kernel/meter.ts";
@@ -38,7 +41,10 @@ import {
   printed,
   pushTo,
 } from "#src/meta/text.ts";
+import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
+import { join } from "#src/meta/path.ts";
+import { hookText } from "#src/tools/hooks.ts";
 import {
   AT_A_LIMIT,
   count,
@@ -54,7 +60,6 @@ import {
   type Trigger,
   unpricedCompactions,
 } from "./folds.ts";
-import { toolsetCollector } from "./names.ts";
 import {
   epochsOf,
   formatPValue,
@@ -571,7 +576,68 @@ const CALL_SIDE_RANK = new Map(
   ["practice", "candidate", "reference", "control", "examiner", "other"].map((s, i) => [s, i]),
 );
 
-export function callRows(events: readonly LogEvent[], statesDir?: string): string[] {
+const COMPARED: ReadonlySet<string> = new Set(["candidate", "reference", "control"]);
+
+function taskCoverage(
+  done: readonly Solve[],
+  programs: readonly string[],
+  callsIn: (solve: Solve) => readonly Call[],
+): string {
+  const byTask = Map.groupBy(done, ({ task, version }) => (task === "" ? short(version) : task));
+  const served = [...byTask].map(([task, solves]) => {
+    const used = summarizeSolvePrograms(solves.flatMap(callsIn), programs);
+    const ok = used.filter((row) => row.substantiveCalls > row.failedCalls + row.ambiguousFailedCalls);
+    return { task, ok: ok.map(({ name }) => name) };
+  });
+  const narrow = (prog: string) => served.filter(({ ok }) => ok.includes(prog)).length * 2 < served.length;
+  const none = served.filter(({ ok }) => ok.length === 0).map(({ task }) => task);
+  const special = served.filter(({ ok }) => ok.some(narrow)).length;
+  const total = String(served.length);
+  return `tasks: ${String(none.length)}/${total} without an ok program${none.length > 0 ? ` (${none.join(", ")})` : ""}, ${String(special)}/${total} with one that served under half of them, ${(mean(served.map(({ ok }) => ok.length)) ?? 0).toFixed(1)} programs per task.`;
+}
+
+function toolsetRows(index: Index, sideOf: (solve: Solve) => string, statesDir: string): string[] {
+  const calls = Map.groupBy(
+    callsOf(index.traces, "solve").map((c) => ({ ...c, isError: c.isError || NONZERO.test(c.text) })),
+    ({ id }) => id,
+  );
+  const callsIn = ({ id }: Solve) => calls.get(id) ?? [];
+  const ends = new Map(index.of("solve.finished").map((data) => [data.solve, data]));
+  const rows = [...Map.groupBy(index.solves, ({ harness }) => harness)].flatMap(([harness, solves]) => {
+    const tree = join(statesDir, harness, TOOL_TREE_DIR);
+    const programs = installedPrograms(tree);
+    if (programs.length + installedHooks(tree).length === 0) return [];
+    const scopes = Map.groupBy(solves, (s) => (COMPARED.has(sideOf(s)) ? "held-out" : sideOf(s)));
+    return ["held-out", "practice"].flatMap((scope) => {
+      const all = scopes.get(scope) ?? [];
+      if (all.length === 0) return [];
+      const done = all.filter(measured);
+      const tries = done.map(callsIn);
+      const solvesWith = (is: (call: Call) => boolean) =>
+        `${String(tries.filter((own) => own.some(is)).length)}/${String(done.length)}`;
+      const paused = solvesWith(
+        ({ tool, text: reply }) => tool === "submit" && reply.startsWith(BEFORE_SUBMIT_NUDGE_PREFIX),
+      );
+      const parts = [
+        programUsageLine(tries, programs, "programs run"),
+        programs.length > 0 && taskCoverage(done, programs, callsIn),
+        hookText(done.map(({ id }) => ends.get(id))) || `Submits paused: ${paused}.`,
+        `Solves with a script of their own: ${solvesWith((c) => callPrograms(c).unshipped.length > 0)}.`,
+      ];
+      return [
+        `  ${harness.slice(0, 8)} (${scope}, ${String(done.length)} of ${plural(all.length, "solve")} measured): ${done.length === 0 ? "none to read" : parts.filter(Boolean).join(" ")}`,
+      ];
+    });
+  });
+  return rows.length === 0
+    ? []
+    : [
+        "toolset: per kept harness and scope, over measured solves: the solves that ran each shipped program with its failed calls, the tasks served by a call that did not fail, the hooks, and the solves that ran a script of their own",
+        ...rows,
+      ];
+}
+
+export function callRows(events: readonly LogEvent[], statesDir: string): string[] {
   const index = indexOf(events);
   const exams = new Set(
     eventsOf(events, "exam.started").flatMap(({ event: { data } }) =>
@@ -589,7 +655,6 @@ export function callRows(events: readonly LogEvent[], statesDir?: string): strin
   const endOf = (s: Solve) =>
     s.outcome === "pass" ? "pass" : ["fail", "flagged"].includes(s.outcome ?? "") ? "fail" : "non-result";
   const harnesses = [...new Set(index.solves.map(({ harness }) => harness))];
-  const toolset = toolsetCollector(harnesses, statesDir);
   const rows = new Map<string, { solves: Set<Solve>; calls: number; erred: number; nonzero: number }>();
   let [unattributed, bash] = [0, 0];
   for (const c of index.traces) {
@@ -598,7 +663,6 @@ export function callRows(events: readonly LogEvent[], statesDir?: string): strin
     if (s === undefined) continue;
     const ran = callPrograms(c);
     const nonzero = NONZERO.test(c.text);
-    toolset?.observe(c, s, ran, nonzero);
     unattributed += ran.unattributed;
     bash += c.tool === "bash" ? 1 : 0;
     for (const prog of new Set(ran.programs)) {
@@ -644,6 +708,6 @@ export function callRows(events: readonly LogEvent[], statesDir?: string): strin
     "harness\tside\tsolves\tprogram\tcalling\tcalls\terred\tnonzero\tpass/fail/non-result",
     ...(lines.length === 0 ? ["no solve call on record passes the filters"] : lines),
     `${String(unattributed)} shell segments in ${String(bash)} bash calls named no program the text shows (a variable or a quoted word), counted under none`,
-    ...(toolset?.rows(index, sideOf) ?? []),
+    ...toolsetRows(index, sideOf, statesDir),
   ];
 }

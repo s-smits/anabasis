@@ -4,8 +4,10 @@ import { draftOf } from "#src/campaign/opening.ts";
 import {
   BARE_HARNESS_DIGEST,
   formatKeys,
+  GENERIC_KEY_RE,
   isBinPath,
   isLibraryPath,
+  MIN_KEY_LEN,
   portableGuide,
   PROGRAMS_OF,
   readHarnessFiles,
@@ -13,7 +15,7 @@ import {
 } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/programs.ts";
 import { placeOf } from "#src/harness/setup.ts";
-import { writeBare, writeStarter } from "#src/harness/starter.ts";
+import { writeStarter } from "#src/harness/starter.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { endingOf, latestBuilt, promoted } from "#src/kernel/reports.ts";
 import {
@@ -154,7 +156,7 @@ export function sourceNamed(from: string, harness: string | undefined): "base" |
 
 export async function placeHarness(dir: string, source: "base" | "starter" | Source): Promise<Origin> {
   if (source === "base" || source === "starter") {
-    (source === "base" ? writeBare : writeStarter)(dir);
+    writeStarter(dir);
     return { campaign: null, ending: null, confirmed: null };
   }
   const asked = source.harness ?? PROMOTED;
@@ -283,9 +285,6 @@ export async function ownPython(
 }
 
 const GUIDE_PATH = `${AGENT_DIR}${GUIDE_FILE}`;
-const MIN_KEY_LEN = 4;
-const GENERIC_KEY_RE =
-  /^(?:files?|paths?|outputs?|results?|items?|data|values?|text|name|status|answer|answers|entries|records?|summary|report|deliverables?|notes?)$/iu;
 const IMPORT_REF_RE =
   /(?:(?:^|['";\n])\s*(?:from\s+([\w]+)(?:\.|\s+import\b)|import\s+([\w.,\s]+?)(?=[;#\n'"]|$))|\s-m\s+([\w]+)\b|(?:require\s*\(|from\s+)['"][^'"\n]*(?:^|\/)([\w-]+)(?:\.[a-z]+)?['"])/gu;
 

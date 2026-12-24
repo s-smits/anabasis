@@ -3314,14 +3314,6 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         }
         return ran;
       },
-      contract: {
-        ...CONTRACT,
-        answerFormat: {
-          type: "object",
-          properties: { answer: { type: "number" }, cohortSummary: { type: "string" } },
-          required: ["answer"],
-        },
-      },
     });
     const [practisedCheck, checked, emptied, bare] = s
       .of(BUILD_CALL)
@@ -3340,10 +3332,9 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       "Practice tasks that ran each program, in any revision: once 1/1, run 1/1 (1 failed call, 1 multi-cmd failed call). Help-only: hello 1/1. No direct call observed: bad-import 0/1,",
       "Startup check (clean PYTHONPATH): bin/bad-import: ModuleNotFoundError: No module named 'no_such_dep_xyz'; bin/bad-interp:",
       "bin/offline-fetch: error: No solution found when resolving --with dependencies; bin/silent-126: exit 126; bin/silent-127: exit 127.",
-      "Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (bin/late, lib/helper.py): exported harnesses run without this exam's schema.",
       "Practice and comparisons refuse unvendored package fetchers (bin/offline-fetch):",
       "Practice and comparisons refuse unknown parameter keys in agent/tools-spec.json (run.mode: choices): use type, description, optional, or enum.",
-      "Advisory (non-blocking): guide names campaign rule ids (R1) and answer keys (cohortSummary); keep BUILT_AGENTS.md portable to unseen domain tasks.",
+      "Advisory (non-blocking): guide names campaign rule ids (R1); keep BUILT_AGENTS.md portable to unseen domain tasks.",
       "Tree faults: 1 host-specific shebang, 2 non-executable files in bin/, 1 broken link.",
     ]) {
       expect(checked).toContain(needle);
@@ -3364,7 +3355,6 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       "Guide: 1 line (11 B).",
       "Opening overhead: ~3 tokens/turn (guide + tool schemas).",
       "Advisory (non-blocking): guide names campaign rule ids (R1); keep BUILT_AGENTS.md portable to unseen domain tasks.",
-      "Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (lib/one.py): exported harnesses run without this exam's schema.",
     ]);
     expect(told(bare)).toEqual(["The harness opens.", "Programs: none.", "Guide: none."]);
   }, 120_000);
@@ -3506,7 +3496,7 @@ describe("harness file checks and practice task mentions", () => {
         keptLines: 2,
         keptHostRefs: 0,
         keptFormatKeys: 0,
-        keptRuleIds: 0,
+        keptRuleIdNames: [],
         hostPaths: 0,
         hostShebangs: 0,
         plainBins: 0,
@@ -3580,8 +3570,6 @@ describe("harness file checks and practice task mentions", () => {
         keptHostRefs: 1,
         keptHostRefNames: ["public/task.json"],
         keptFormatKeys: 2,
-        keptFormatKeyNames: ["MISSING_COHORT", "estimateValue"],
-        keptRuleIds: 1,
         keptRuleIdNames: ["R-1"],
         hostPaths: 2,
         hostShebangs: 1,

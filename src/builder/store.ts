@@ -41,7 +41,6 @@ import { asError, errorMessage } from "../meta/process.ts";
 import { hasText, nonblankLines, plural, pushTo, shortList } from "../meta/text.ts";
 import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
 import {
-  formatKeys,
   isLibraryPath,
   namedTaskIds,
   readHarnessFiles,
@@ -490,7 +489,7 @@ function checkSummary(
   const programs = installedPrograms(harness.toolTree, checked.toolBuild);
   const docs = installedDocs(harness.toolTree).map(({ name }) => name);
   const ruleIds = [...new Set(bench.request.contract.rules.map(({ id }) => id).filter((id) => id !== ""))];
-  const info = readHarnessFiles(dir, [...new Set(formatKeys(bench.request.contract.answerFormat))], ruleIds);
+  const info = readHarnessFiles(dir, [], ruleIds);
   const libraries = info.written
     .filter(({ path }) => isLibraryPath(path))
     .map(({ path }) => path)
@@ -498,10 +497,6 @@ function checkSummary(
   const envScript = toolTreeEnv(harness.toolTree) !== undefined;
   const events = readCompact(bench.request.log, TRACE_KINDS);
   const portability = portabilityIssues(dir, info, harness.tools).map(({ summary }) => summary);
-  const guideCoupling = [
-    info.keptRuleIdNames.length > 0 && `rule ids (${info.keptRuleIdNames.join(", ")})`,
-    info.keptFormatKeyNames.length > 0 && `answer keys (${info.keptFormatKeyNames.join(", ")})`,
-  ].filter(isString);
   const faults = [
     info.hostShebangs > 0 && plural(info.hostShebangs, "host-specific shebang"),
     info.plainBins > 0 && `${plural(info.plainBins, "non-executable file")} in bin/`,
@@ -538,10 +533,8 @@ function checkSummary(
     formatForeignFiles(harness.toolTree),
     listed("Tree faults", faults),
     ...portability,
-    guideCoupling.length > 0 &&
-      `Advisory (non-blocking): guide names campaign ${guideCoupling.join(" and ")}; keep BUILT_AGENTS.md portable to unseen domain tasks.`,
-    info.coupledBins.length > 0 &&
-      `Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (${info.coupledBins.join(", ")}): exported harnesses run without this exam's schema.`,
+    info.keptRuleIdNames.length > 0 &&
+      `Advisory (non-blocking): guide names campaign rule ids (${info.keptRuleIdNames.join(", ")}); keep BUILT_AGENTS.md portable to unseen domain tasks.`,
     listed("Names a practice task id", mentions, "; "),
     `Digest: ${harness.digest.slice(0, 8)} (${exactSummary}).`,
   ]

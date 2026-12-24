@@ -209,6 +209,14 @@ export function stepsOf(plan: Plan): Step[] {
     verifyTree,
     on(`dry run of ${label}`, `${reference} --dry-run`),
     on(`dry run of ${baselineLabel}`, `${bare} --dry-run`),
+    ...(plan.tasks ?? [])
+      .slice(0, 1)
+      .map((task) =>
+        on(
+          `have the Solver try every tool of ${label} on ${runner?.name ?? "this machine"}`,
+          `${reference.replace(taskEnv, `ANA_TASKS=${quoted(task)} `)} --exercise --yes`,
+        ),
+      ),
     on(
       `roll ${label}, then ${baselineLabel}, on login ${login}`,
       `nohup sh -c ${quoted(`${reference} --yes && ${bare} --yes`)} >> ${rolled} 2>&1 < /dev/null & echo "rolling in process $!, which writes ${rolled}; the sitting's status names the arm"`,

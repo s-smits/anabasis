@@ -131,7 +131,7 @@ export async function serve(
   const copyOf = (at: number) => join(side, `copy-${String(at)}`);
   if (batch.mark.length > 0) {
     const { files, slow } = batch;
-    const given = { files, workers: batch.workers * 2, signal, slow: new Set(slow) };
+    const given = { files, workers: batch.workers, signal, slow: new Set(slow) };
     const failed = await markTests(tree, batch.commit, copyOf(0), batch.mark, {
       ...given,
       say: (marks) => say({ marks }),

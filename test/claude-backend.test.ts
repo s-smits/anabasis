@@ -23,7 +23,7 @@ import {
   SWEEP_COMPACT_WINDOW,
 } from "../src/agent/backends/claude.ts";
 import { CLAUDE_PROJECT_DIR, stageResume, transcriptTurns } from "../src/agent/backends/claude-transcript.ts";
-import { sendMessage } from "../src/tools/answer.ts";
+import { tool as hostTool, sendMessage } from "../src/tools/answer.ts";
 import { runAgent } from "../src/agent/session.ts";
 import { read } from "../src/kernel/log.ts";
 import type { Spent } from "../src/kernel/meter.ts";
@@ -1270,9 +1270,9 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
     }
   });
 
-  it("records paired, errored, oversized, unfinished-on-error, quiet-timeout, and parallel native WebSearch calls", async () => {
+  it("records paired, errored, oversized, unfinished-on-error, quiet-timeout, and parallel calls that Claude Code answers itself, a host call with unreadable input among them", async () => {
     const searchTurn = (
-      calls: readonly { readonly id: string; readonly query: string }[],
+      calls: readonly { readonly id: string; readonly query: string; readonly unread?: boolean }[],
       results: readonly {
         readonly id: string;
         readonly content: string | readonly { readonly type: "text"; readonly text: string }[];
@@ -1281,13 +1281,22 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
       }[],
     ) =>
       [
-        ...calls.flatMap(({ id, query }) => [
+        ...calls.flatMap(({ id, query, unread }) => [
           JSON.stringify({
             type: "assistant",
             parent_tool_use_id: null,
             message: {
               model: "claude-haiku-4-5-20251001",
-              content: [{ type: "tool_use", id, name: "WebSearch", input: { query } }],
+              content: [
+                unread === true
+                  ? {
+                      type: "tool_use",
+                      id,
+                      name: "mcp__custom-tools__read",
+                      input: { __unparsedToolInput: query },
+                    }
+                  : { type: "tool_use", id, name: "WebSearch", input: { query } },
+              ],
               usage: {
                 input_tokens: 4,
                 cache_creation_input_tokens: 0,
@@ -1334,12 +1343,14 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
         { id: "ws-err", query: "broken query" },
         { id: "ws-det", query: "USDA ERS county codes" },
         { id: "ws-big", query: "large result" },
+        { id: "cut", query: '{"path": "a', unread: true },
       ],
       [
         { id: "ws-ok", content: "ICH E9 section 5.7 consistency" },
         { id: "ws-err", content: [{ type: "text", text: "rate limited" }], isError: true },
         { id: "ws-det", content: "detached placeholder", detached: true },
         { id: "ws-big", content: huge },
+        { id: "cut", content: "invalid JSON", isError: true },
       ],
     );
     const began = performance.now();
@@ -1352,7 +1363,14 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
         effort: "medium",
         system: "A solver.",
         opening: "Start.",
-        tools: [],
+        tools: [
+          hostTool({
+            ...READ_TOOL,
+            execute: async () => {
+              throw new Error("a call with unreadable input reached the host");
+            },
+          }),
+        ],
         turns: [],
         stops: [],
         trace: { log, of: "solve", as: () => "s-web" },
@@ -1364,7 +1382,8 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
 
     const events = read(log);
     const calls = callsOf(tracesIn(events), "solve");
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(5);
+    expect(calls.at(-1)).toMatchObject({ callId: "cut", tool: "read", isError: true, text: "invalid JSON" });
     expect(calls.slice(0, 3).map((c) => [c.callId, c.turn, c.tool, c.args, c.isError, c.text])).toEqual([
       [
         "ws-ok",

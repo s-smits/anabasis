@@ -17,7 +17,7 @@ import { HOUR_MS } from "#src/meta/text.ts";
 import { within } from "#tools/runtime/gate.ts";
 import * as ts from "typescript5";
 import { type Fault, faultsOf, scriptKindOf } from "./faults.ts";
-import { remembered } from "./scope.ts";
+import { pathGraph, remembered } from "./scope.ts";
 import { TYPES } from "./types.ts";
 
 export interface Fact {
@@ -29,8 +29,8 @@ export interface Fact {
   readonly stuck?: string | undefined;
 }
 interface Known {
-  readonly caught: Map<string, string>;
-  readonly passed: Map<string, string>;
+  readonly caught: Map<string, Set<string>>;
+  readonly passed: Map<string, Set<string>>;
   stuck: string | undefined;
 }
 interface Yield {
@@ -54,21 +54,26 @@ const isTestSide = (file: string) => /(?:^|\/)test\//u.test(file);
 
 function blocksOf(text: string, test: string) {
   const tree = ts.createSourceFile(test, text, ts.ScriptTarget.Latest, true, scriptKindOf(test));
-  const blocks: { title: string; start: number; end: number }[] = [];
-  const visit = (node: ts.Node): void => {
-    const called = ts.isCallExpression(node) && /^(?:it|test)\b/u.test(node.expression.getText(tree));
-    const title = called ? node.arguments[0] : undefined;
-    if (title !== undefined && ts.isStringLiteralLike(title)) {
-      blocks.push({ title: title.text, start: node.getStart(tree), end: node.getEnd() });
-    } else ts.forEachChild(node, visit);
+  const blocks: { title: string; inside: string; start: number; end: number }[] = [];
+  const visit = (node: ts.Node, inside: string): void => {
+    const called = ts.isCallExpression(node) ? node.expression.getText(tree) : "";
+    const title = ts.isCallExpression(node) ? node.arguments[0] : undefined;
+    if (title !== undefined && ts.isStringLiteralLike(title) && /^(?:it|test)\b/u.test(called)) {
+      blocks.push({ title: title.text, inside, start: node.getStart(tree), end: node.getEnd() });
+    } else {
+      const group = called.startsWith("describe")
+        ? `${inside}${called} ${title?.getText(tree) ?? ""}\n`
+        : inside;
+      ts.forEachChild(node, (child) => visit(child, group));
+    }
   };
-  visit(tree);
+  visit(tree, "");
   const rest = blocks
     .toReversed()
     .reduce((left, one) => left.slice(0, one.start) + left.slice(one.end), text);
   return {
     rest: rest.replaceAll(/[\s;]+/gu, " "),
-    blocks: blocks.map(({ title, start, end }) => ({ title, text: text.slice(start, end) })),
+    blocks: blocks.map(({ title, inside, start, end }) => ({ title, text: inside + text.slice(start, end) })),
   };
 }
 
@@ -79,9 +84,10 @@ export function versionsOf(tree: string) {
   const hashOf = remembered((file) => short(textOf(file)));
   const hashesOf = (files: Iterable<string>) =>
     [...files].toSorted(compareCodeUnits).map((file) => [file, hashOf(file)]);
+  const graph = pathGraph(tree);
   const reachedFrom = remembered((file) => [...within(tree, file, Number.POSITIVE_INFINITY)]);
   const helpersOf = (test: string) =>
-    hashesOf(reachedFrom(test).filter((file) => file !== test && isTestSide(file)));
+    hashesOf([...graph.leadsTo(test)].filter((file) => file !== test && isTestSide(file)));
   const blocksIn = remembered((test) => blocksOf(textOf(test), test));
   const checked = remembered((file) =>
     short(hashesOf(new Set([...within(tree, file, 1), file, "tsconfig.json"]))),
@@ -94,6 +100,7 @@ export function versionsOf(tree: string) {
     return short([rest, own, helpersOf(path)]);
   });
   return {
+    graph,
     hashOf,
     // SAFETY: a catch is bound to the one test that failed and to what lies outside every test, so a test added beside it asks for no new run.
     namedIn: (test: string, name: string | undefined): string => {
@@ -112,7 +119,7 @@ export function openNotebook(folder: string, msOf: (test: string) => number) {
   mkdirSync(folder, { recursive: true });
   const path = join(folder, "facts.jsonl");
   const [known, yields] = [new Map<string, Known>(), new Map<string, Yield>()];
-  let [offset, tail] = [0, ""];
+  let offset = 0;
   const keyOf = ({ id, code }: Pick<Fact, "id" | "code">) => `${id} ${code}`;
   const yieldOf = (...key: readonly string[]) => yields.get(key.join("\0")) ?? NONE;
   const count = ({ id, fn }: Fact, test: string, catches: number) => {
@@ -122,32 +129,34 @@ export function openNotebook(folder: string, msOf: (test: string) => number) {
       yields.set(key.join("\0"), { runs: runs + 1, catches: before + catches });
     }
   };
+  const note = (seen: Map<string, Set<string>>, test: string, version: string) =>
+    seen.set(test, (seen.get(test) ?? new Set()).add(version));
   const learn = (fact: Fact) => {
     const each = known.get(keyOf(fact)) ?? { caught: new Map(), passed: new Map(), stuck: undefined };
     known.set(keyOf(fact), each);
     if (fact.caught !== undefined) {
-      each.caught.set(...fact.caught);
+      note(each.caught, ...fact.caught);
       count(fact, fileOf(fact.caught[0]), 1);
     }
     for (const [test, version] of Object.entries(fact.passed ?? {})) {
-      each.passed.set(test, version);
+      note(each.passed, test, version);
       count(fact, test, 0);
     }
     each.stuck = fact.stuck;
   };
   const refresh = () => {
     const size = existsSync(path) ? statSync(path).size : 0;
-    if (size === offset) return;
+    if (size <= offset) return;
     const [fd, bytes] = [openSync(path, "r"), Buffer.alloc(size - offset)];
     try {
       readSync(fd, bytes, 0, bytes.length, offset);
     } finally {
       closeSync(fd);
     }
-    offset = size;
-    const lines = (tail + bytes.toString("utf8")).split("\n");
-    tail = lines.pop() ?? "";
-    for (const line of lines) if (line.startsWith("{") && line.endsWith("}")) learn(parseJsonAs<Fact>(line));
+    const whole = bytes.subarray(0, bytes.lastIndexOf("\n") + 1);
+    offset += whole.length;
+    for (const line of whole.toString("utf8").split("\n"))
+      if (line.startsWith("{") && line.endsWith("}")) learn(parseJsonAs<Fact>(line));
   };
   refresh();
   return {
@@ -155,7 +164,11 @@ export function openNotebook(folder: string, msOf: (test: string) => number) {
     add: (facts: readonly Fact[]) => {
       if (facts.length === 0) return;
       const at = new Date().toISOString();
-      appendFileSync(path, facts.map((fact) => `${capturedJsonStringify({ at, ...fact })}\n`).join(""));
+      // SAFETY: a writer cut off mid-line leaves no line end, and what follows must not join its half.
+      appendFileSync(
+        path,
+        `\n${facts.map((fact) => `${capturedJsonStringify({ at, ...fact })}\n`).join("")}`,
+      );
       refresh();
     },
     of: (fault: Pick<Fault, "id" | "code">): Known => known.get(keyOf(fault)) ?? UNKNOWN,

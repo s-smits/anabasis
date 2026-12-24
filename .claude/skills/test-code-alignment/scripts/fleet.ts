@@ -69,7 +69,7 @@ async function placesFor(root: string, exclude: ReadonlySet<string>): Promise<Pl
         });
         const [said, cores] = stdout.trim().split("\n");
         const is = hostKindOf(said);
-        if (is !== undefined) return [{ name, host, workers: atOnce(Number(cores)), is }];
+        if (is !== undefined) return [{ name, host, workers: atOnce(Number(cores) || 1), is }];
         console.error(`${name} sits out: ${stderr.trim().split("\n")[0] ?? "no answer"}`);
         return [];
       }),
@@ -195,6 +195,7 @@ export interface Round {
 
 export async function drain<T>(
   { places, halted, send }: Round,
+  among: ReadonlySet<Place>,
   given: {
     readonly wanted: (place: Place) => readonly T[];
     readonly batch: (
@@ -206,7 +207,7 @@ export async function drain<T>(
   },
 ): Promise<void> {
   await Promise.all(
-    [...places].map(async (place) => {
+    [...among].map(async (place) => {
       while (!halted() && places.has(place)) {
         const free = () => given.wanted(place).filter((one) => !given.busy.has(one));
         if (free().length === 0) {
@@ -234,7 +235,7 @@ export async function drain<T>(
 }
 
 // SAFETY: one test can enter other functions on another system, so the marks come from Macs wherever one takes part.
-const markers = (places: ReadonlySet<Place>) => {
+export const markers = (places: ReadonlySet<Place>): Set<Place> => {
   const macs = [...places].filter(({ is }) => is === "mac");
   return new Set(macs.length > 0 ? macs : places);
 };
@@ -247,6 +248,7 @@ export const batchFor = ({ commit }: Round, { workers }: Place): Batch => ({
   sound: [],
   faults: [],
   mark: [],
+  files: [],
   slow: [],
 });
 
@@ -260,10 +262,9 @@ export async function markStale(
   const stale = new Set(marks.stale(files, exact).filter((test) => (tries.get(test) ?? 0) < MARK_TRIES));
   if (stale.size === 0) return false;
   console.error(`${String(stale.size)} tests run once to see which functions they enter`);
-  const places = markers(round.places);
-  await drain<string>(
-    { ...round, places },
-    {
+  while (stale.size > 0 && round.places.size > 0 && !round.halted()) {
+    const places = markers(round.places);
+    await drain<string>(round, places, {
       busy: new Set(),
       wanted: () => [...stale],
       batch: (place, wanted) => {
@@ -280,16 +281,17 @@ export async function markStale(
           if (tries.get(test) === MARK_TRIES) stale.delete(test);
         }
         const slow = taken.filter(marks.slow);
-        return { taken, asked: { ...batchFor(round, place), mark: taken, slow } };
+        return { taken, asked: { ...batchFor(round, place), mark: taken, files: marks.files, slow } };
       },
       say: (_, said) => {
         if (!("marks" in said)) return;
         stale.delete(said.marks.test);
         marks.learn(said.marks);
       },
-    },
-  );
-  for (const test of stale) if ((tries.get(test) ?? 0) >= MARK_TRIES) stale.delete(test);
+    });
+  }
+  // SAFETY: a test that gave no marks twice may enter anything it reaches, so its old marks no longer speak for it.
+  for (const test of marks.stale(files, exact)) if (tries.get(test) === MARK_TRIES) marks.forget(test);
   return true;
 }
 

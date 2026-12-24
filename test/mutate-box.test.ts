@@ -129,26 +129,31 @@ it("leaves a command alone outside a box", () => {
   expect(shutIn(["bun", "x.ts"], ["/a"], false)).toEqual(["bun", "x.ts"]);
 });
 
-it.skipIf(systemType() !== "Linux")("shuts a run in: it ends and deletes nothing beside it", async () => {
-  const own = join(home, "own");
-  const beside = join(home, "beside");
-  for (const dir of [own, beside]) mkdirSync(dir);
-  writeFileSync(join(beside, "kept"), "kept");
-  const bystander = Bun.spawn(["sleep", "60"]);
-  const run = (script: string) =>
-    Bun.spawnSync([...shutIn(["/bin/sh", "-c", script], [own], true)], { stdout: "pipe", stderr: "pipe" });
-  try {
-    expect(run(`echo mine >"${own}/made"`).exitCode).toBe(0);
-    expect(readFileSync(join(own, "made"), "utf8")).toBe("mine\n");
-    run(`rm -rf "${beside}"; kill -9 ${String(bystander.pid)}`);
-    expect(run("[ -w /var/tmp ]").exitCode).toBe(1);
-    const left = join(homedir(), `.ana-box-test-${String(process.pid)}`);
-    expect(run(`echo gone >"${left}" && cat "${left}"`).stdout.toString()).toBe("gone\n");
-    expect(existsSync(left)).toBe(false);
-    expect(await Promise.race([bystander.exited, Bun.sleep(200).then(() => "alive")])).toBe("alive");
-    expect(readFileSync(join(beside, "kept"), "utf8")).toBe("kept");
-    expect(run("ps -e | wc -l").stdout.toString().trim()).toMatch(/^[1-5]$/u);
-  } finally {
-    bystander.kill("SIGKILL");
-  }
-});
+const FIRST = "/proc/1/comm";
+const nested = existsSync(FIRST) && readFileSync(FIRST, "utf8").trim() === "bwrap";
+it.skipIf(systemType() !== "Linux" || nested)(
+  "shuts a run in: it ends and deletes nothing beside it",
+  async () => {
+    const own = join(home, "own");
+    const beside = join(home, "beside");
+    for (const dir of [own, beside]) mkdirSync(dir);
+    writeFileSync(join(beside, "kept"), "kept");
+    const bystander = Bun.spawn(["sleep", "60"]);
+    const run = (script: string) =>
+      Bun.spawnSync([...shutIn(["/bin/sh", "-c", script], [own], true)], { stdout: "pipe", stderr: "pipe" });
+    try {
+      expect(run(`echo mine >"${own}/made"`).exitCode).toBe(0);
+      expect(readFileSync(join(own, "made"), "utf8")).toBe("mine\n");
+      run(`rm -rf "${beside}"; kill -9 ${String(bystander.pid)}`);
+      expect(run("[ -w /var/tmp ]").exitCode).toBe(1);
+      const left = join(homedir(), `.ana-box-test-${String(process.pid)}`);
+      expect(run(`echo gone >"${left}" && cat "${left}"`).stdout.toString()).toBe("gone\n");
+      expect(existsSync(left)).toBe(false);
+      expect(await Promise.race([bystander.exited, Bun.sleep(200).then(() => "alive")])).toBe("alive");
+      expect(readFileSync(join(beside, "kept"), "utf8")).toBe("kept");
+      expect(run("ps -e | wc -l").stdout.toString().trim()).toMatch(/^[1-5]$/u);
+    } finally {
+      bystander.kill("SIGKILL");
+    }
+  },
+);

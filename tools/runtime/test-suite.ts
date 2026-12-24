@@ -41,7 +41,7 @@ const positive = (name: string, text: string): number => {
   return Number(text);
 };
 const IDLE_WALL_SECONDS = positive("ANA_TEST_IDLE_SECONDS", Bun.env.ANA_TEST_IDLE_SECONDS ?? "180");
-const NOT_FOR_TESTS = new Set([
+export const NOT_FOR_TESTS: ReadonlySet<string> = new Set([
   "CLAUDECODE",
   "AGENT",
   "REPL_ID",

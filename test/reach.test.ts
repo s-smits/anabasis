@@ -6,6 +6,7 @@ import { tmpdir } from "#src/meta/os.ts";
 import { join } from "#src/meta/path.ts";
 import { capturedExecPath } from "#src/meta/process.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
+import { pathGraph } from "../.claude/skills/test-code-alignment/scripts/scope.ts";
 import { lay } from "./helpers/lay.ts";
 
 const REACH = join(import.meta.dir, "../.claude/skills/test-code-alignment/scripts/reach.ts");
@@ -67,9 +68,10 @@ describe("which functions a test enters", () => {
       "src/child.ts": "export function childMain() { return 7; }\nchildMain();\n",
       "tools/lenient.ts": "export const used = () => 1;\nexport const beside = () => 2;\n",
       "tools/cold.ts": "export const cold = () => 1;\n",
-      "test/a.test.ts": `${PRELUDE}import { Box, blockArrow, hit, plainArrow } from "../src/shapes.ts";
+      "beside/extra.ts": "export const extra = () => 0;\n",
+      "test/a.test.ts": `${PRELUDE}import { Box, blockArrow, hit, plainArrow } from "../src/shapes.ts"; import { extra } from "../beside/extra.ts";
 import { start } from "../src/starter.ts"; import { used } from "../tools/lenient.ts";
-it("enters", () => { const b = new Box(); b.val = 1; expect(hit() + blockArrow([1]) + plainArrow(1) + b.val + used()).toBe(9); expect(start()).toBe(0); });
+it("enters", () => { const b = new Box(); b.val = 1; expect(hit() + blockArrow([1]) + plainArrow(1) + b.val + used() + extra()).toBe(9); expect(start()).toBe(0); });
 `,
     });
     const link = join(root, "link");
@@ -96,7 +98,7 @@ it("enters", () => { const b = new Box(); b.val = 1; expect(hit() + blockArrow([
       stale: [],
       redundant: [],
     });
-    expect((await reach(tree, "src/child.ts")).exitCode).toBe(0);
+    expect((await reach(tree, "src/child.ts", "beside/extra.ts")).exitCode).toBe(0);
 
     lay(
       tree,
@@ -123,10 +125,14 @@ it("enters", () => { const b = new Box(); b.val = 1; expect(hit() + blockArrow([
 
     lay(tree, answers());
     const base = save(tree);
-    lay(tree, { "src/fresh.ts": "export const untracked = () => 1;\n" });
+    lay(tree, {
+      "src/fresh.ts": "export const untracked = () => 1;\n",
+      "tools/lenient.ts":
+        "export const used = () => 1;\nexport const beside = () => 2;\nexport const third = () => 3;\n",
+    });
     const changed = await reach(tree, "--diff", base, "--json");
     expect(capturedJsonParse(changed.stdout)).toMatchObject({
-      totals: { functions: 1 },
+      totals: { functions: 2, unentered: 1, listed: 1 },
       unentered: [{ file: "src/fresh.ts", name: "untracked", line: 1 }],
     });
     for (const wrong of [["--diff", "nowhere"], ["src/none.ts"], ["--reverse", "src"], ["../outside"]])
@@ -134,10 +140,11 @@ it("enters", () => { const b = new Box(); b.val = 1; expect(hit() + blockArrow([
 
     lay(tree, {
       "test/red.test.ts": `${PRELUDE}import "../src/shapes.ts"; it("fails", () => expect(1).toBe(2));\n`,
+      "test/crash.test.ts": `${PRELUDE}import "../src/shapes.ts"; it("ends", () => process.exit(1));\n`,
     });
     const red = await reach(tree);
     expect(red.exitCode).toBe(1);
-    expect(red.stderr).toContain("test/red.test.ts");
+    expect(red.stderr).toContain("they fail: test/crash.test.ts, test/red.test.ts");
 
     for (const config of [
       { roots: ["../escape"] },
@@ -155,6 +162,11 @@ it("enters", () => { const b = new Box(); b.val = 1; expect(hit() + blockArrow([
 });
 
 describe("which tests reach something", () => {
+  it("follows a program named in two steps from a folder", () => {
+    const { leadsTo } = pathGraph(join(import.meta.dir, ".."));
+    expect(leadsTo("test/mutate.test.ts")).toContain(".claude/skills/test-code-alignment/scripts/mutate.ts");
+  });
+
   it("separates disconnected blocks and helpers from tooling, started programs and shared functions", async () => {
     const shared = `${PRELUDE}import { value as sharedValue } from "./helpers/shared.ts";\nconst run=()=>sharedValue;\nit("live",()=>expect(run()).toBe(42));\n`;
     const tree = repository("tests", {

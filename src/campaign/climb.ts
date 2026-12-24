@@ -111,9 +111,9 @@ export interface StarterRead {
 
 const levelOf = ({ data }: ComparisonReport) => numberOf(data.level);
 
-const TASK_EPOCH_KINDS: readonly EventKind[] = [...REFERENCE_KINDS, "task.gate"];
 const EPOCH_SLICE_KINDS: readonly EventKind[] = [
-  ...TASK_EPOCH_KINDS,
+  ...REFERENCE_KINDS,
+  "task.gate",
   "build.started",
   "build.checkpoint",
   "build.turn",
@@ -138,16 +138,16 @@ const makeSlice = (index: number, harness: string, reverted = false) => {
 
 export function epochSlices(
   events: readonly LogEvent[],
-  reports: readonly ComparisonReport[] | null = [],
+  reports: readonly ComparisonReport[],
   upTo = events.length,
 ) {
-  const reportAt = new Map((reports ?? []).map((report) => [report.index, report]));
+  const reportAt = new Map(reports.map((report) => [report.index, report]));
   let current = makeSlice(0, "starter");
   const slices = [current];
   for (const {
     index: at,
     event: { kind, data },
-  } of eventsOf(events, reports === null ? TASK_EPOCH_KINDS : EPOCH_SLICE_KINDS, upTo)) {
+  } of eventsOf(events, EPOCH_SLICE_KINDS, upTo)) {
     if (isReferenceChange(kind) && isString(data.harness)) {
       current = makeSlice(at, data.harness, kind === "harness.reverted");
       slices.push(current);
@@ -162,9 +162,6 @@ export function epochSlices(
   }
   return slices;
 }
-
-export const tasksByEpoch = (events: readonly LogEvent[]): string[][] =>
-  epochSlices(events, null).map(({ tasks }) => tasks);
 
 export function starterIn(events: readonly LogEvent[], upTo = events.length): string | null {
   return asString(eventsOf(events, "comparison.started", upTo)[0]?.event.data.starter);

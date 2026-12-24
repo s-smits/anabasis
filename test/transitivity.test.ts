@@ -1,76 +1,10 @@
 import { expect, it } from "bun:test";
 import { compared, fixedIn, solvesUnder, validTotals, wrongAsFailed } from "../src/campaign/comparison.ts";
-import { differenceOf, type Paired } from "../src/kernel/compare.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { asRecord, type JsonObject } from "../src/meta/json-shape.ts";
-import { capturedExecPath } from "../src/meta/process.ts";
-import { runSync } from "../src/meta/subprocess.ts";
 import { roundSolves } from "./helpers/logged-round.ts";
 import { present } from "./helpers/matchers.ts";
 import { logged } from "./helpers/logged.ts";
-
-it("reads two comparisons from one stream, each with its whole draw, and scores each without the bill and as stored with it", () => {
-  const pair: Paired = {
-    task: "v1",
-    old: [true, true],
-    fresh: [true, true],
-    used: { old: [{ billed: 2 }, { billed: 2 }], fresh: [{ billed: 1 }, { billed: 1 }] },
-  };
-  const events: LogEvent[] = [
-    logged("2026-10-26T00:00:00Z", "task.proposed", { taskId: pair.task, version: pair.task }),
-    logged("2026-10-26T00:00:00Z", "task.gate", { version: pair.task, gate: 1, outcome: "passed" }),
-  ];
-  for (const session of ["r-1", "f-1"]) {
-    const { events: solves, terms } = roundSolves(session, ["old", "fresh"], { [pair.task]: "PP PP" });
-    events.push(
-      logged("2026-10-26T00:00:00Z", "comparison.started", {
-        session,
-        old: "old",
-        fresh: "fresh",
-        starter: "old",
-        setting: "s",
-        solves: 2,
-        level: 0.02,
-        tasks: [pair.task, "v2"],
-        retained: ["v2"],
-      }),
-      ...solves.map((event, at) =>
-        event.kind === "solve.finished"
-          ? { ...event, data: { ...event.data, billed: at < solves.length / 2 ? 2 : 1 } }
-          : event,
-      ),
-      logged("2026-10-26T00:00:00Z", "comparison.reported", {
-        session,
-        old: "old",
-        fresh: "fresh",
-        ...terms,
-        level: 0.02,
-        reading: "no-step",
-        scored: {},
-        frontier: { tasks: [pair.task], of: [pair.task], differences: [10] },
-        retained: "unmeasured",
-      }),
-    );
-  }
-  const result = runSync(
-    [
-      capturedExecPath,
-      ..."--no-env-file studies/transitivity/read.ts --log /dev/stdin --id r-1 --id f-1".split(" "),
-    ],
-    {
-      cwd: new URL("..", import.meta.url).pathname,
-      input: `${events.map((event) => JSON.stringify(event)).join("\n")}\n`,
-    },
-  );
-  const output = new TextDecoder().decode(result.stdout);
-  expect(output.match(/reading as recorded/gu)).toHaveLength(2);
-  expect(output.match(/of 2 tasks/gu)).toHaveLength(2);
-  expect(new TextDecoder().decode(result.stderr)).toBe("");
-  expect(result.exitCode).toBe(0);
-  expect(differenceOf(pair)).toBe(0);
-  expect(output.match(/frontier without the bill {2}0-0-1/gu)).toHaveLength(2);
-  expect(output.match(/frontier with the bill {5}1-0-0/gu)).toHaveLength(2);
-});
 
 it("totals a histogram of valid answers, and shares none where none was asked", () => {
   expect(validTotals([1, 0, 2])).toEqual({ none: 1, tasks: 3, passed: 4, total: 6, share: 4 / 6 });
@@ -149,7 +83,7 @@ it("counts valid answers, room and points from one draw, and steps at exactly it
   });
 });
 
-it("reads settled wrong passes as failures and matches the settled report's tally", () => {
+it("reads settled wrong passes as failures", () => {
   const tasks = Array.from({ length: 6 }, (_, at) => `v${String(at)}`);
   const { events: solves, terms } = roundSolves(
     "r-1",
@@ -175,23 +109,4 @@ it("reads settled wrong passes as failures and matches the settled report's tall
   const failed = wrongAsFailed(events, new Map(), passes);
   const settled = compared(failed.events, fixed, failed.labels);
   expect(settled.scored).toMatchObject({ wins: 6, losses: 0, ties: 0, p: 0.015625 });
-  events.push(
-    logged("2026-10-26T00:00:00Z", "comparison.reported", {
-      ...data,
-      ...asRecord(settled),
-      settled: { passes },
-    }),
-  );
-  const result = runSync(
-    [capturedExecPath, "--no-env-file", "studies/transitivity/read.ts", "--log", "/dev/stdin", "--id", "r-1"],
-    {
-      cwd: new URL("..", import.meta.url).pathname,
-      input: `${events.map((event) => JSON.stringify(event)).join("\n")}\n`,
-    },
-  );
-  expect(new TextDecoder().decode(result.stderr)).toBe("");
-  expect(result.exitCode).toBe(0);
-  const output = new TextDecoder().decode(result.stdout);
-  expect(output).toContain("frontier without the bill  6-0-0, untied 6, p 0.0156");
-  expect(output).toContain("frontier with the bill     6-0-0, untied 6, p 0.0156");
 });

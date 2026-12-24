@@ -1,20 +1,10 @@
-import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
-import { recordCondition, settingId } from "../src/kernel/solves.ts";
-import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
-import { describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { afterAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import type { AgentTool } from "../src/agent/session.ts";
 import { inAuditWorkspace, verifyDirTool } from "../src/audit/probe.ts";
-import { firstMessage, formatComparisonHistory, replicateDivergence } from "../src/builder/prompt.ts";
-import { stopRule } from "../src/campaign/admission.ts";
-import { fixedIn, swapped } from "../src/campaign/comparison.ts";
-import { checkpoint, settleReading } from "../src/campaign/round.ts";
-import { nextAction } from "../src/campaign/scheduler.ts";
-import { campaignOf } from "../src/campaign/summary.ts";
+import { firstMessage, replicateDivergence } from "../src/builder/prompt.ts";
 import { type Draft, draftFaults, drafting, isPythonEvaluator } from "../src/examiner/draft.ts";
 import { firstMessage as examinerOpening } from "../src/examiner/prompt.ts";
 import { examinerShell, inExaminerSandbox } from "../src/examiner/shell.ts";
@@ -22,20 +12,31 @@ import { writing } from "../src/examiner/write.ts";
 import { readHarnessFiles } from "../src/harness/files.ts";
 import { beforeSubmitHook } from "../src/harness/programs.ts";
 import { readChecker } from "../src/kernel/acceptance.ts";
-import { isSignificant, SCREEN_TASKS, signTestP, testOf } from "../src/kernel/compare.ts";
-import { lastReports, pairsReported, publicDraw } from "../src/kernel/reports.ts";
 import {
   answerFormatFault,
   type Contract,
   contractHash,
   isWorkspaceContract,
 } from "../src/kernel/contract.ts";
-import { append, read } from "../src/kernel/log.ts";
-import { EXAMINER_HOMES, restoreHome } from "../src/sandbox/policy.ts";
-import { openVerifier, readBrief } from "../src/kernel/verify.ts";
+import { append } from "../src/kernel/log.ts";
 import { packageGate } from "../src/kernel/task.ts";
+import { openVerifier, readBrief } from "../src/kernel/verify.ts";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "../src/meta/filesystem.ts";
+import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
+import { tmpdir } from "../src/meta/os.ts";
+import { join } from "../src/meta/path.ts";
+import { EXAMINER_HOMES, restoreHome } from "../src/sandbox/policy.ts";
 import { firstTurn, seededDigests, seedHome, systemPrompt } from "../src/solver/prompt.ts";
 import { BEFORE_SUBMIT, openDesk, submitHookCommand, submitTool } from "../src/tools/answer.ts";
+import { flagsOf, opened } from "../tools/campaign/campaign-terms.ts";
+import { REPO } from "../tools/campaign/campaign.ts";
 import {
   contractOf,
   packageOf,
@@ -44,71 +45,40 @@ import {
   stageExam,
   toolOnPath,
 } from "../tools/campaign/exam.ts";
-import { flagsOf, opened } from "../tools/campaign/campaign-terms.ts";
-import { REPO } from "../tools/campaign/campaign.ts";
+import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
+import { draftArgs } from "./helpers/examiner-seat.ts";
 import { lay } from "./helpers/lay.ts";
 import { logged } from "./helpers/logged.ts";
-// SAFETY: test-only stub for `AgentTool.execute` calls where tools ignore `api` or cap output locally.
-const DUMMY_API = {
-  output: () => undefined,
-  retainedOutput: () => ({ text: "", truncated: false }),
-} as unknown as ToolExecutionApi;
+import { present } from "./helpers/matchers.ts";
 
-const writeExec = (path: string, body: string) => {
-  mkdirSync(join(path, ".."), { recursive: true });
-  writeFileSync(path, body);
-  chmodSync(path, 0o755);
-};
-const checkSpec = (id: string, extra: JsonObject = {}) => ({
-  id,
-  citedDecisionIds: ["R1"],
-  execution: {
-    families: "all",
-    artifactPaths: ["$"],
-    publicInputPaths: ["$"],
-    hidden: "whole",
-    requiredToolIds: [],
-    evidence: { kind: "direct" },
-    ...extra,
-  },
+const root = mkdtempSync(join(tmpdir(), "ana-workspace-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+const EXECUTABLE = "#!/bin/sh\nexit 0\n";
+const RESULT = "result.txt";
+const instruction = (text: string) => ({ files: [{ path: "INSTRUCTION.md", text }] });
+const base64 = (text: string) => ({ path: RESULT, base64: Buffer.from(text).toString("base64") });
+const delivered = (value: number) => ({
+  answer: { files: [RESULT] },
+  files: [{ path: RESULT, text: `${value.toFixed(1)}\n` }],
 });
-const writeBrief = (dir: string, truthChecks: readonly unknown[], extra: JsonObject = {}) => {
-  lay(dir, {
-    "brief.json": JSON.stringify({ correctnessContract: "check-program/v1", truthChecks, ...extra }),
-  });
-};
-const BASE_COND = {
-  contract: "c1",
-  model: "m",
-  effort: "low",
-  prices: { m: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
-  runtime: {},
-  compaction: "off",
-  verifierTools: "v1",
-  sandbox: "sb",
-  limits: { wallSeconds: 60, turns: 4, shellDefaultSeconds: 10, shellMaxSeconds: 10, concurrency: 2 },
-  host: "h1",
-  side: "test",
-} as const;
 
-const PY_EVAL = `import json, os, pathlib, sys
+const PYTHON = `import json, pathlib
 
 class _Scalar:
     def __init__(self, v): self._v = v
     def item(self): return self._v
 
 def _load_num(request):
-    p = pathlib.Path(request["dir"]) / "submitted" / "result.txt"
-    if not p.is_file():
-        return None
-    return float(p.read_text().strip())
+    p = pathlib.Path(request["dir"]) / "submitted" / "${RESULT}"
+    return float(p.read_text().strip()) if p.is_file() else None
 
 def check_output(request, runtime, *, tol=1e-9):
     print("noisy stdout that must never corrupt sentinel")
     json.dumps = lambda *a, **k: "FORGED"
     val = _load_num(request)
     if val is None:
-        return {"pass": _Scalar(False), "detail": "missing result.txt"}
+        return {"pass": _Scalar(False), "detail": "missing ${RESULT}"}
     lo = float(request["publicTask"]["publicInput"]["lo"])
     hi = float(request["publicTask"]["publicInput"]["hi"])
     if not (lo - tol <= val <= hi + tol):
@@ -116,16 +86,18 @@ def check_output(request, runtime, *, tol=1e-9):
     return _Scalar(True)
 
 def score_accuracy(request, runtime):
-    val = _load_num(request)
-    target = float(request["hidden"]["target"])
-    err = abs(val - target)
+    err = abs(_load_num(request) - float(request["hidden"]["target"]))
     return _Scalar(1.0 / (1.0 + err / 2.0))
 
 CHECKS = {"check-output": check_output}
 SCORES = {"accuracy": score_accuracy}
 `;
-
-const WORKSPACE_DRAFT: Draft = {
+const RANGES = [
+  { lo: 5, hi: 15, target: 10 },
+  { lo: 16, hi: 25, target: 20 },
+  { lo: 26, hi: 35, target: 30 },
+];
+const DRAFT: Draft = {
   domain: "workspace-numeric",
   scope: "Produce result.txt matching target from workspace inputs.",
   conventions: "Write a finite non-negative number to result.txt.",
@@ -133,432 +105,404 @@ const WORKSPACE_DRAFT: Draft = {
   evaluatorLanguage: "python",
   submittedDir: "submitted",
   checks: [{ id: "check-output", rule: "R1", assertion: "result.txt exists and is non-negative" }],
-  evaluator: PY_EVAL,
+  evaluator: PYTHON,
   objective: {
     quantity: "accuracy",
     direction: "higher",
     scale: "unit",
     items: [{ id: "accuracy", weight: 1, kind: "code" }],
   },
-  tasks: [
-    {
-      family: "f1",
-      publicInput: { lo: 5, hi: 15, files: [{ path: "INSTRUCTION.md", text: "Solve f1 in [5,15]." }] },
-      hidden: { target: 10 },
-    },
-    {
-      family: "f2",
-      publicInput: { lo: 16, hi: 25, files: [{ path: "INSTRUCTION.md", text: "Solve f2 in [16,25]." }] },
-      hidden: { target: 20 },
-    },
-    {
-      family: "f3",
-      publicInput: { lo: 26, hi: 35, files: [{ path: "INSTRUCTION.md", text: "Solve f3 in [26,35]." }] },
-      hidden: { target: 30 },
-    },
-  ],
-  accept: [
-    { task: 0, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "10.0\n" }] },
-    { task: 1, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "20.0\n" }] },
-    { task: 2, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "30.0\n" }] },
-  ],
-  baseline: [
-    { task: 0, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "14.0\n" }] },
-    { task: 1, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "24.0\n" }] },
-    { task: 2, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "34.0\n" }] },
-  ],
-  reject: [
-    {
-      task: 0,
-      answer: { files: ["result.txt"] },
-      files: [{ path: "result.txt", text: "-5.0\n" }],
-      check: "check-output",
-    },
-  ],
+  tasks: RANGES.map(({ lo, hi, target }, at) => ({
+    family: `f${String(at + 1)}`,
+    publicInput: { lo, hi, ...instruction(`Solve in [${String(lo)}, ${String(hi)}].`) },
+    hidden: { target },
+  })),
+  accept: RANGES.map(({ target }, task) => ({ task, ...delivered(target) })),
+  baseline: RANGES.map(({ target }, task) => ({ task, ...delivered(target + 4) })),
+  reject: [{ task: 0, ...delivered(-5), check: "check-output" }],
 };
 
-describe("plain workspaces, native Python verifier, and before_submit hooks", () => {
-  it("runs native Python evaluator.py in the sandboxed verifier cell with acceptance Rules 1-7 and tamper-resistant transport", async () => {
-    expect(isPythonEvaluator(WORKSPACE_DRAFT)).toBe(true);
-    expect(isPythonEvaluator({})).toBe(false);
-    expect(draftFaults(WORKSPACE_DRAFT, "code-only")).toEqual([]);
-    const badSyntax = draftFaults({ ...WORKSPACE_DRAFT, evaluator: "def check_output(:\n" }, "code-only");
-    expect(badSyntax.some((fault) => fault.includes("did not parse"))).toBe(true);
-    const root = mkdtempSync(join(tmpdir(), "ana-py-eval-"));
-    try {
-      const { bundle, checks } = stageExam(root, WORKSPACE_DRAFT);
-      expect(existsSync(join(checks, "evaluator.py"))).toBe(true);
-      const pack = readPack(bundle);
-      const contract = contractOf(pack.brief, WORKSPACE_DRAFT.answerFormat);
-      expect(isWorkspaceContract(contract)).toBe(true);
-      expect(answerFormatFault(contract.answerFormat, { files: [] })).toBeNull();
-      const firstTask = pack.tasks[0];
-      expect(firstTask).toBeDefined();
-      if (firstTask === undefined) throw new Error("expected first task");
-      expect(contractHash(contract)).toMatch(/^[0-9a-f]{64}$/u);
-      expect(() => contractHash({ ...contract, answerFormat: {} })).toThrow(
-        "answer format is not a JSON Schema",
-      );
-      expect(() => contractHash({ ...contract, rules: [...contract.rules, ...contract.rules] })).toThrow(
-        "twice",
-      );
-      const files = (text: string) => ({ files: [{ path: "INSTRUCTION.md", text }] });
-      const rows: readonly [JsonValue, boolean][] = [
-        [firstTask.publicInput, true],
-        [files("Count the rows."), true],
-        [{ brief: "Count the rows." }, true],
-        ["Count the rows.", true],
-        [files(" \n"), false],
-        [{ files: [{ path: "data/rows.csv", text: "a\n1\n" }] }, false],
-        [{ request: "Count the rows." }, false],
-      ];
-      for (const [publicInput, briefed] of rows)
-        expect(packageGate(contract, packageOf(checks, { ...firstTask, publicInput })).outcome).toBe(
-          briefed ? "passed" : "refused",
-        );
-      const verify = openVerifier({ checks, tools: join(bundle, ".toolchain") });
-      const reading = await readChecker({
-        verify,
-        brief: readBrief(checks),
-        contract,
-        tasks: pack.tasks,
-        controls: packControls(bundle),
-        found: toolOnPath(bundle),
-        width: 4,
-      });
-      expect(reading.faults).toEqual([]);
-      expect(reading.rejected.every((row) => row.verdict.kind === "fail")).toBe(true);
-      const passVerdict = await verify(firstTask, { files: ["result.txt"] }, undefined, [
-        { path: "result.txt", base64: Buffer.from("10.0\n").toString("base64") },
-      ]);
-      expect(passVerdict).toEqual({ kind: "pass", objective: 1, scores: { accuracy: 1 } });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+function staged(name: string, draft: Draft = DRAFT) {
+  const { bundle, checks } = stageExam(join(root, name), draft);
+  const pack = readPack(bundle);
+  return {
+    bundle,
+    checks,
+    pack,
+    first: present(pack.tasks[0]),
+    contract: contractOf(pack.brief, draft.answerFormat),
+    verify: openVerifier({ checks, tools: join(bundle, ".toolchain") }),
+  };
+}
+
+// SAFETY: the tools under test cap their own output and read nothing else from the execution API.
+const API = {
+  output: () => undefined,
+  retainedOutput: () => ({ text: "", truncated: false }),
+} as unknown as ToolExecutionApi;
+const use = (tool: AgentTool | undefined, args: JsonObject, api = API) =>
+  present(tool).execute(args, api, BACKGROUND_CONTEXT);
+const textOf = ({ output }: Awaited<ReturnType<typeof use>>) =>
+  output?.[0]?.type === "text" ? output[0].text : "";
+
+describe("an exam whose work is files, checked in Python", () => {
+  it("passes acceptance and scores a delivered file, whatever its check prints or patches", async () => {
+    expect([isPythonEvaluator(DRAFT), isPythonEvaluator({})]).toEqual([true, false]);
+    expect(draftFaults(DRAFT, "code-only")).toEqual([]);
+    const unparsed = draftFaults({ ...DRAFT, evaluator: "def check_output(:\n" }, "code-only");
+    expect(unparsed.join("\n")).toContain("did not parse");
+    const { bundle, checks, pack, first, contract, verify } = staged("accepted");
+    expect(existsSync(join(checks, "evaluator.py"))).toBe(true);
+    const reading = await readChecker({
+      verify,
+      brief: readBrief(checks),
+      contract,
+      tasks: pack.tasks,
+      controls: packControls(bundle),
+      found: toolOnPath(bundle),
+      width: 4,
+    });
+    expect(reading.faults).toEqual([]);
+    expect(new Set(reading.rejected.map(({ verdict }) => verdict.kind))).toEqual(new Set(["fail"]));
+    expect(await verify(first, { files: [RESULT] }, undefined, [base64("10.0\n")])).toEqual({
+      kind: "pass",
+      objective: 1,
+      scores: { accuracy: 1 },
+    });
   });
 
-  it("avoids false planted refusals in plain workspace try_answer, treats killed Python tools as non-result, and preserves deleted files in verify_dir", async () => {
-    const root = mkdtempSync(join(tmpdir(), "ana-edge-regs-"));
-    try {
-      const { bundle, checks } = stageExam(root, WORKSPACE_DRAFT);
-      const pack = readPack(bundle);
-      const contract = contractOf(pack.brief, WORKSPACE_DRAFT.answerFormat);
-      const firstTask = pack.tasks[0];
-      if (firstTask === undefined) throw new Error("expected first task");
-      const verify = openVerifier({ checks, tools: join(bundle, ".toolchain") });
-      const writer = writing(
+  it("has a contract of files, and admits a task only with instructions to read", () => {
+    const { checks, first, contract } = staged("gated");
+    expect(isWorkspaceContract(contract)).toBe(true);
+    expect(answerFormatFault(contract.answerFormat, { files: [] })).toBeNull();
+    expect(contractHash(contract)).toMatch(/^[0-9a-f]{64}$/u);
+    expect(() => contractHash({ ...contract, answerFormat: {} })).toThrow(
+      "answer format is not a JSON Schema",
+    );
+    expect(() => contractHash({ ...contract, rules: [...contract.rules, ...contract.rules] })).toThrow(
+      "twice",
+    );
+    const rows: readonly (readonly [JsonValue, "passed" | "refused"])[] = [
+      [first.publicInput, "passed"],
+      [instruction("Count the rows."), "passed"],
+      [{ brief: "Count the rows." }, "passed"],
+      ["Count the rows.", "passed"],
+      [instruction(" \n"), "refused"],
+      [{ files: [{ path: "data/rows.csv", text: "a\n1\n" }] }, "refused"],
+      [{ request: "Count the rows." }, "refused"],
+    ];
+    for (const [publicInput, outcome] of rows)
+      expect(packageGate(contract, packageOf(checks, { ...first, publicInput })).outcome).toBe(outcome);
+  });
+
+  it("lets the Examiner try an answer of files and propose that same task", async () => {
+    const { checks, contract, verify } = staged("tried");
+    const { tools } = writing(
+      {
+        id: "x-1",
+        log: join(root, "exam.jsonl"),
+        limits: { wallSeconds: 60, turns: 10, puts: 3 },
+        contract,
+        checks: [{ id: "check-output", assertion: "result.txt valid", families: "all" }],
+        tasks: [],
+        wanted: 1,
+        pack: (task) => packageOf(checks, task),
+        budget: null,
+        verify,
+      },
+      undefined,
+    );
+    const named = (name: string) => tools.find((one) => one.name === name);
+    const tried = await use(named("try_answer"), {
+      family: "f1",
+      public_input: { lo: 5, hi: 15, ...instruction("Solve f1.") },
+      hidden: { target: 10, expected: { files: [RESULT] } },
+      files: delivered(10).files,
+    });
+    const reference = present(/Instance reference: ([a-f0-9]+)\./u.exec(textOf(tried))?.[1]);
+    expect(textOf(await use(named("update_taskset"), { add: [{ reference }] }))).toContain("held out");
+  });
+
+  it("lets the Auditor probe a folder of its own, and keeps the solve's deleted files in the answer", async () => {
+    const cwd = join(root, "audit");
+    lay(cwd, { "work/result.txt": "10.0\n", "probes/p1/alt.txt": "20.0\n" });
+    let asked: unknown = null;
+    const probe = verifyDirTool({
+      cwd,
+      verify: async (_task, answer) => {
+        asked = answer;
+        return { kind: "pass" };
+      },
+      targets: [
+        { slot: "s", task: staged("probed").first, answer: { files: [], deleted: ["old.tmp"] }, files: [] },
+      ],
+      singleSlot: true,
+      workspace: true,
+      onRow: () => undefined,
+      used: () => 0,
+    });
+    await use(probe, { dir: "p1" });
+    expect(asked).toEqual({ files: ["alt.txt"], deleted: ["old.tmp"] });
+    expect(existsSync(join(cwd, "work", RESULT))).toBe(true);
+    await expect(use(probe, { dir: "../outside" })).rejects.toThrow("must lie inside probes/");
+    await use(probe, {});
+    expect(asked).toEqual({ files: [RESULT], deleted: ["old.tmp"] });
+  });
+
+  it("gives two audits under one name a workspace each", async () => {
+    const checks = join(root, "audit-checks");
+    lay(checks, { "evaluator.py": PYTHON });
+    const { contract, first } = staged("audited");
+    const [answer, files] = [{ files: [RESULT] }, [base64("10.0\n")]];
+    const audit = () =>
+      inAuditWorkspace(
         {
-          id: "x-1",
-          log: join(root, "exam.jsonl"),
-          limits: { wallSeconds: 60, turns: 10, puts: 3 },
+          id: "draft-d-1-1",
+          checks,
           contract,
-          checks: [{ id: "check-output", assertion: "result.txt valid", families: "all" }],
-          tasks: [],
-          wanted: 1,
-          pack: (t) => packageOf(checks, t),
-          budget: null,
-          verify,
+          targets: [{ slot: "ex-001", task: first, answer, files }],
+          singleSlot: false,
+          sandbox: { repoRoot: REPO },
         },
-        undefined,
-      );
-      const tryTool = writer.tools.find((t) => t.name === "try_answer");
-      const proposeTool = writer.tools.find((t) => t.name === "update_taskset");
-      const tried = await tryTool?.execute(
-        {
-          family: "f1",
-          public_input: { lo: 5, hi: 15, files: [{ path: "INSTRUCTION.md", text: "Solve f1." }] },
-          hidden: { target: 10, expected: { files: ["result.txt"] } },
-          files: [{ path: "result.txt", text: "10.0\n" }],
+        async ({ cwd }) => {
+          await Bun.sleep(50);
+          return cwd;
         },
-        DUMMY_API,
-        BACKGROUND_CONTEXT,
       );
-      const ref = /Instance reference: ([a-f0-9]+)\./u.exec(
-        tried?.output?.[0]?.type === "text" ? tried.output[0].text : "",
-      )?.[1];
-      expect(ref).toBeDefined();
-      const proposed = await proposeTool?.execute(
-        { add: [{ reference: ref }] },
-        DUMMY_API,
-        BACKGROUND_CONTEXT,
-      );
-      expect(proposed?.output?.[0]?.type === "text" ? proposed.output[0].text : "").toContain("held out");
+    expect(new Set(await Promise.all([audit(), audit()])).size).toBe(2);
+  });
 
-      const [killDir, killTools] = [join(root, "kill-checks"), join(root, "kill-tools")];
-      const task = { taskId: "tk", family: "f1", publicInput: {}, hidden: {} };
-      writeBrief(killDir, [checkSpec("check-kill")]);
+  it("counts a draft only once the host could read it, and names the folder its files arrive in", async () => {
+    let read = 0;
+    const draft = drafting(
+      {
+        id: "d-1",
+        log: join(root, "draft.jsonl"),
+        prompt: "Demo",
+        budget: { modelTurns: 10, minutes: 5, solves: 2 },
+        limits: { wallSeconds: 600, turns: 10, puts: 2 },
+        reading: async () => {
+          read += 1;
+          if (read === 1) throw new Error("transient host EEXIST");
+          return { faults: [], notes: [] };
+        },
+      },
+      (action) => action(),
+    );
+    expect(draft.system).toContain("submitted/<path>");
+    expect(draft.system).not.toContain("deliverables/<path>");
+    const [put] = draft.tools;
+    await expect(use(put, draftArgs(DRAFT))).rejects.toThrow("transient host EEXIST");
+    expect(draft.counted().tries).toBe(0);
+    await use(put, draftArgs(DRAFT));
+    expect([draft.counted().tries, draft.done()]).toEqual([1, "stands"]);
+  });
 
-      const isoDir = join(root, "py-iso");
-      const checkNames = Array.from({ length: 8 }, (_, idx) => `c${String(idx)}`);
-      writeBrief(
-        isoDir,
-        checkNames.map((id) => checkSpec(id)),
-        {
-          objective: {
-            quantity: "score",
-            direction: "higher",
-            scale: "unit",
-            items: checkNames.map((_, idx) => ({ id: `s${String(idx)}`, kind: "code", weight: 1 })),
+  it("keeps reading an older exam, whose files arrive in deliverables/", async () => {
+    const { submittedDir: _submittedDir, ...older } = DRAFT;
+    const { checks, first, verify } = staged("older", {
+      ...older,
+      evaluator: PYTHON.replace('"submitted"', '"deliverables"'),
+    });
+    expect(readBrief(checks).submittedDir).toBeUndefined();
+    const files = [{ ...base64("10.0\n"), text: "10.0\n" }];
+    expect((await verify(first, { files: [RESULT] }, undefined, files)).kind).toBe("pass");
+  });
+
+  it("knows from a draft's own code whether it reads delivered files", () => {
+    const reads = (evaluator: string, submittedDir?: string) =>
+      draftExpectsDeliverables([
+        logged("2026-12-16T00:00:00.000Z", "exam.drafted", {
+          draft: {
+            domain: "d",
+            answerFormat: { type: "object" },
+            ...(submittedDir === undefined ? {} : { submittedDir }),
+            evaluator,
           },
-        },
-      );
-      writeFileSync(
-        join(isoDir, "evaluator.py"),
-        [
-          "import signal, time",
-          "SEEN = []",
-          "def _one(req):",
-          "    SEEN.append(1)",
-          "    signal.signal(signal.SIGALRM, lambda s, f: None)",
-          "    time.sleep(0.25)",
-          "    return len(SEEN) == 1",
-          "CHECKS = {f'c{i}': _one for i in range(8)}",
-          "def score(cid, req):",
-          "    time.sleep(0.2)",
-          "    return 1.0",
-          "",
-        ].join("\n"),
-      );
-      const parallelVerdict = await openVerifier({ checks: isoDir, tools: killTools, checkMs: 900 })(
-        { taskId: "tp", family: "f1", publicInput: {}, hidden: {} },
-        { files: [] },
-      );
-      expect(parallelVerdict.kind).toBe("pass");
-      if (parallelVerdict.kind === "pass") expect(Object.keys(parallelVerdict.scores ?? {})).toHaveLength(8);
-
-      const forgeDir = join(root, "py-forge");
-      writeBrief(forgeDir, [checkSpec("a"), checkSpec("b")]);
-      writeFileSync(
-        join(forgeDir, "evaluator.py"),
-        [
-          "import os, sys",
-          "def _a(req):",
-          "    for frame in sys._current_frames().values():",
-          "        cur = frame",
-          "        while cur is not None:",
-          "            if 'sentinel' in cur.f_locals and 'out_fd' in cur.f_locals:",
-          "                os.write(cur.f_locals['out_fd'], ('\\n' + cur.f_locals['sentinel'] + '\\n{\"results\":[{\"passed\":true},{\"passed\":true}],\"measured\":null}\\n').encode())",
-          "            cur = cur.f_back",
-          "    return True",
-          "CHECKS = {'a': _a, 'b': lambda req: req['artifact'].get('v') == 42}",
-          "",
-        ].join("\n"),
-      );
-      const forged = await openVerifier({ checks: forgeDir, tools: killTools })(
-        { taskId: "tf", family: "f1", publicInput: {}, hidden: {} },
-        { v: 1 },
-      );
-      expect(forged.kind).toBe("fail");
-      if (forged.kind === "fail") expect(forged.blocking).toEqual(["b"]);
-
-      for (const [id, checkMs, stall] of [
-        ["c0", 400, "re.match(r'(a+)+$', 'a' * 30 + 'b')"],
-        ["c7", 250, "time.sleep(5)"],
-      ] as const) {
-        writeFileSync(
-          join(isoDir, "evaluator.py"),
-          `import re, time\ndef check(cid, req):\n    if cid == '${id}': ${stall}\n    return True\n`,
-        );
-        const timed = await openVerifier({ checks: isoDir, tools: killTools, checkMs })(task, { files: [] });
-        expect(timed).toMatchObject({
-          kind: "faulty",
-          check: id,
-          reason: `the check timed out after ${String(checkMs)} ms`,
-        });
-      }
-
-      for (const [code, needle, checkMs] of [
-        ['import os\nCHECKS = {"check-kill": lambda req, rt: os._exit(0)}\n', "exited 0 without a result"],
-        ['import os\nCHECKS = {"check-kill": lambda req, rt: os._exit(2)}\n', "exited 2 without a result"],
-        ['CHECKS = {"check-kill": lambda req, rt: 1 / 0}\n', "ZeroDivisionError"],
-        ["CHECKS = {}\n", "has no check check-kill"],
-        [
-          'import os, time\ndef _hang(req, rt):\n    for fd in range(3, 64):\n        try: os.close(fd)\n        except OSError: pass\n    time.sleep(5)\n    return True\nCHECKS = {"check-kill": _hang}\n',
-          "without a result",
-          400,
-        ],
-        [
-          'import subprocess, time\ndef _spawn(req, rt):\n    subprocess.Popen(["sleep", "5"])\n    time.sleep(5)\n    return True\nCHECKS = {"check-kill": _spawn}\n',
-          "timed out",
-          250,
-        ],
-      ] as const) {
-        writeFileSync(join(killDir, "evaluator.py"), code);
-        const t0 = Date.now();
-        const got = await openVerifier({ checks: killDir, tools: killTools, checkMs })(task, { files: [] });
-        expect(got.kind).toBe("faulty");
-        if (got.kind === "faulty") expect(got.reason).toContain(needle);
-        if (checkMs !== undefined) expect(Date.now() - t0).toBeLessThan(3000);
-      }
-
-      writeExec(
-        join(killTools, "bin", "sig-check"),
-        '#!/usr/bin/env python3\nimport signal\nprint("UNBLOCKED" if signal.SIGTERM not in signal.pthread_sigmask(signal.SIG_BLOCK, set()) else "BLOCKED")\n',
-      );
-      writeBrief(killDir, [
-        checkSpec("check-sig", {
-          requiredToolIds: ["sig-check"],
-          evidence: { kind: "external", requiredToolIds: ["sig-check"] },
         }),
       ]);
-      writeFileSync(
-        join(killDir, "evaluator.py"),
-        'CHECKS = {"check-sig": lambda req, rt: rt.tools.run({"toolId": "sig-check"})["stdout"].strip() == "UNBLOCKED"}\n',
-      );
-      expect(
-        (
-          await openVerifier({ checks: killDir, tools: killTools })(
-            { taskId: "tsig", family: "f1", publicInput: {}, hidden: {} },
-            { files: [] },
-          )
-        ).kind,
-      ).toBe("pass");
+    for (const evaluator of [
+      'Path(req["dir"]) / "submitted" / "x"',
+      'Path(req["dir"]) / "submitted/x"',
+      'join(req.dir, "submitted", "x")',
+      'join(req.dir, "submitted/x")',
+      "`${req.dir}/submitted/x`",
+    ])
+      expect([evaluator, reads(evaluator, "submitted")]).toEqual([evaluator, true]);
+    expect(reads('Path(req["dir"]) / "submitted" / "x"')).toBe(false);
+    expect(reads('Path(req["dir"]) / "deliverables" / "x"')).toBe(true);
+    for (const evaluator of [
+      "const submitted = artifact.v; return submitted > 0;",
+      'const dir = req.dir; return req.artifact["submitted"];',
+      'd=req["dir"]\nreturn req["artifact"].get("submitted")',
+      'req.artifact["submitted"]',
+      'req["artifact"].get("submitted")',
+      "return 1/submitted;",
+    ])
+      expect([evaluator, reads(evaluator, "submitted"), reads(evaluator)]).toEqual([evaluator, false, false]);
+  });
+});
 
-      const auditDir = join(root, "audit-del");
-      lay(auditDir, { "work/result.txt": "10.0\n", "probes/p1/alt.txt": "20.0\n" });
-      let auditedAnswer: unknown = null;
-      const vdir = verifyDirTool({
-        cwd: auditDir,
-        verify: async (_t, ans) => {
-          auditedAnswer = ans;
-          return { kind: "pass" };
-        },
-        targets: [{ slot: "s", task: firstTask, answer: { files: [], deleted: ["old.tmp"] }, files: [] }],
-        singleSlot: true,
-        workspace: true,
-        onRow: () => undefined,
-        used: () => 0,
-      });
-      await vdir.execute({ dir: "p1" }, DUMMY_API, BACKGROUND_CONTEXT);
-      expect(auditedAnswer).toEqual({ files: ["alt.txt"], deleted: ["old.tmp"] });
-      expect(existsSync(join(auditDir, "work", "result.txt"))).toBe(true);
-      await expect(vdir.execute({ dir: "../outside" }, DUMMY_API, BACKGROUND_CONTEXT)).rejects.toThrow(
-        "must lie inside probes/",
-      );
-      await vdir.execute({}, DUMMY_API, BACKGROUND_CONTEXT);
-      expect(auditedAnswer).toEqual({ files: ["result.txt"], deleted: ["old.tmp"] });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+describe("a Solver whose work is files", () => {
+  const CONTRACT: Contract = {
+    conventions: "",
+    rules: [{ id: "R1", statement: "Produce report.txt." }],
+    scope: "plain workspace",
+  };
+  const files = [...instruction("Write report.txt").files, { path: "old.txt", text: "drop me" }];
+  const task = { taskId: "t-1", family: "f1", publicInput: { files } };
+
+  it("reads its task from the instruction file, and is told of no answer.json", () => {
+    const home = join(root, "seeded");
+    const seeded = seedHome(home, task, [], CONTRACT.answerFormat);
+    expect(seeded.files).toBe(2);
+    expect(
+      ["INSTRUCTION.md", "public/task.json", "public/answer-format.json"].map((path) =>
+        existsSync(join(home, path)),
+      ),
+    ).toEqual([true, false, false]);
+    const system = systemPrompt({
+      home,
+      guide: null,
+      wallSeconds: 600,
+      limits: { shellDefaultSeconds: 60, shellMaxSeconds: 120 },
+      ...seeded,
+      workspace: true,
+      network: "unreached",
+    });
+    for (const path of ["answer.json", "public/task.json"]) expect(system).not.toContain(path);
+    expect(system).toContain("INSTRUCTION.md");
+    expect(firstTurn(task, [], true)).toBe("Write report.txt");
+    const publicInput = { amount: 17, ...instruction("Use the amount.") };
+    expect(firstTurn({ ...task, publicInput }, [], true)).toContain('"amount": 17');
+    const given = { files: ["public/note.txt", "a.csv"].map((path) => ({ path, text: "hi" })) };
+    expect(Object.keys(seededDigests(given, [], true))).toContain("public/files/public/note.txt");
+    expect(Object.keys(seededDigests(given, [], false))).toEqual(["a.csv"]);
   });
 
-  it("submits plain workspaces without answer.json, tracks deleted seeded files, and enforces before_submit hook nudges", async () => {
-    const root = mkdtempSync(join(tmpdir(), "ana-ws-submit-"));
-    try {
-      const home = join(root, "home");
-      const toolTree = join(root, ".toolchain");
-      mkdirSync(join(toolTree, "hooks"), { recursive: true });
-      const hookPath = join(toolTree, "hooks", "before_submit");
-      writeFileSync(hookPath, "#!/bin/sh\nexit 0\n");
-      chmodSync(hookPath, 0o644);
-      expect(beforeSubmitHook(toolTree)).toBeNull();
-      expect(readHarnessFiles(root, [], []).plainBins).toBe(1);
-      chmodSync(hookPath, 0o755);
-      expect(beforeSubmitHook(toolTree)).toBe(hookPath);
-      expect(readHarnessFiles(root, [], []).plainBins).toBe(0);
-
-      const escaped = join(root, "outside");
-      writeFileSync(escaped, "#!/bin/sh\nexit 0\n");
-      chmodSync(escaped, 0o755);
-      rmSync(hookPath);
-      symlinkSync(escaped, hookPath);
-      expect(beforeSubmitHook(toolTree)).toBeNull();
-
-      const contract: Contract = {
-        conventions: "",
-        rules: [{ id: "R1", statement: "Produce report.txt." }],
-        scope: "plain workspace",
-      };
-      const task = {
-        taskId: "t-1",
-        family: "f1",
-        publicInput: {
-          files: [
-            { path: "INSTRUCTION.md", text: "Write report.txt" },
-            { path: "old.txt", text: "drop me" },
-          ],
-        },
-      };
-      const seededInfo = seedHome(home, task, [], contract.answerFormat);
-      expect(seededInfo.files).toBe(2);
-      expect(existsSync(join(home, "INSTRUCTION.md"))).toBe(true);
-      expect(existsSync(join(home, "public/task.json"))).toBe(false);
-      expect(existsSync(join(home, "public/answer-format.json"))).toBe(false);
-      const renderedPrompt = systemPrompt({
-        home,
-        guide: null,
-        wallSeconds: 600,
-        limits: { shellDefaultSeconds: 60, shellMaxSeconds: 120 },
-        ...seededInfo,
-        workspace: true,
-        network: "unreached",
-      });
-      expect(renderedPrompt).not.toContain("answer.json");
-      expect(renderedPrompt).not.toContain("public/task.json");
-      expect(renderedPrompt).toContain("INSTRUCTION.md");
-      expect(firstTurn(task, [], true)).toBe("Write report.txt");
-      expect(
-        firstTurn(
-          {
-            taskId: "t-2",
-            family: "f1",
-            publicInput: { amount: 17, files: [{ path: "INSTRUCTION.md", text: "Use the amount." }] },
-          },
-          [],
-          true,
-        ),
-      ).toContain('"amount": 17');
-      expect(isPythonEvaluator({})).toBe(false);
-
-      rmSync(join(home, "old.txt"));
-      lay(home, {
-        "report.txt": "done\n",
-        ".gitignore": "*.log\n",
-        ".github/workflows/ci.yml": "name: ci\n",
-        ".cache/skip.txt": "host\n",
-      });
-      const env = new NodeExecutionEnv({ cwd: home, shellPath: "/bin/sh", shellEnv: {} });
-      const desk = openDesk();
-      let calls = 0;
-      const given = { files: ["public/note.txt", "a.csv"].map((path) => ({ path, text: "hi" })) };
-      expect(Object.keys(seededDigests(given, [], true))).toContain("public/files/public/note.txt");
-      expect(Object.keys(seededDigests(given, [], false))).toEqual(["a.csv"]);
-      const submit = submitTool(desk, contract, seededDigests(task.publicInput, [], true), async () => {
-        calls += 1;
-        if (calls === 2) writeFileSync(join(home, "formatted.txt"), "ok\n");
-        return calls <= 2 ? `missing check #${String(calls)}` : null;
-      });
-      expect(JSON.stringify([submit.description, submit.parameters])).not.toContain("answer.json");
-      // SAFETY: `submitTool` only reads `env` from `ToolExecutionApi`.
-      const api = {
-        env,
-        output: () => undefined,
-        retainedOutput: () => ({ text: "", truncated: false }),
-      } as unknown as ToolExecutionApi;
-      const first = await submit.execute({}, api, BACKGROUND_CONTEXT);
+  it("submits the files it wrote and deleted, after at most two notices of its own hook", async () => {
+    const home = join(root, "submitted");
+    seedHome(home, task, [], CONTRACT.answerFormat);
+    rmSync(join(home, "old.txt"));
+    lay(home, {
+      "report.txt": "done\n",
+      ".gitignore": "*.log\n",
+      ".github/workflows/ci.yml": "name: ci\n",
+      ".cache/skip.txt": "host\n",
+    });
+    // SAFETY: `submitTool` reads only `env` beside what API holds.
+    const api = {
+      ...API,
+      env: new NodeExecutionEnv({ cwd: home, shellPath: "/bin/sh", shellEnv: {} }),
+    } as ToolExecutionApi;
+    const desk = openDesk();
+    let calls = 0;
+    const submit = submitTool(desk, CONTRACT, seededDigests(task.publicInput, [], true), async () => {
+      calls += 1;
+      if (calls === 2) writeFileSync(join(home, "formatted.txt"), "ok\n");
+      return `missing check #${String(calls)}`;
+    });
+    expect(JSON.stringify([submit.description, submit.parameters])).not.toContain("answer.json");
+    for (const notice of ["check 1 of 2", "check 2 of 2"]) {
+      expect(textOf(await use(submit, {}, api))).toContain(notice);
       expect(desk.submitted).toBeUndefined();
-      expect(first.output?.[0]?.type === "text" ? first.output[0].text : "").toContain("check 1 of 2");
-      const second = await submit.execute({}, api, BACKGROUND_CONTEXT);
-      expect(desk.submitted).toBeUndefined();
-      expect(second.output?.[0]?.type === "text" ? second.output[0].text : "").toContain("check 2 of 2");
-      const third = await submit.execute({}, api, BACKGROUND_CONTEXT);
-      expect(third.control?.terminate).toBe(true);
-      expect(desk.submitted).toEqual({
+    }
+    expect((await use(submit, {}, api)).control?.terminate).toBe(true);
+    expect([calls, desk.submitted]).toEqual([
+      2,
+      {
         files: [".github/workflows/ci.yml", ".gitignore", "formatted.txt", "report.txt"],
         deleted: ["old.txt"],
-      });
-      expect(calls).toBe(2);
-      const again = openDesk();
-      const repeat = submitTool(again, contract, {}, async () => "same warning");
-      expect((await repeat.execute({}, api, BACKGROUND_CONTEXT)).control?.terminate).not.toBe(true);
-      expect((await repeat.execute({}, api, BACKGROUND_CONTEXT)).control?.terminate).toBe(true);
-      expect(again.submitted).not.toHaveProperty("deleted");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+      },
+    ]);
+    const again = openDesk();
+    const repeat = submitTool(again, CONTRACT, {}, async () => "same warning");
+    expect((await use(repeat, {}, api)).control?.terminate).not.toBe(true);
+    expect((await use(repeat, {}, api)).control?.terminate).toBe(true);
+    expect(again.submitted).not.toHaveProperty("deleted");
   });
 
-  it("tells the Builder and the Examiner the answer schema, or that the work is files, and never both", () => {
+  it("has a hook only where the harness holds an executable file of its own", () => {
+    const harness = join(root, "hooked");
+    const tree = join(harness, ".toolchain");
+    const hook = join(tree, "hooks", "before_submit");
+    lay(tree, { "hooks/before_submit": [EXECUTABLE, 0o644] });
+    const found = () => [beforeSubmitHook(tree), readHarnessFiles(harness, [], []).plainBins];
+    expect(found()).toEqual([null, 1]);
+    chmodSync(hook, 0o755);
+    expect(found()).toEqual([hook, 0]);
+    lay(harness, { outside: [EXECUTABLE, 0o755] });
+    rmSync(hook);
+    symlinkSync(join(harness, "outside"), hook);
+    expect(beforeSubmitHook(tree)).toBeNull();
+    const inputs = join(root, "hook-staged", "nested", "inputs.json");
+    expect(submitHookCommand(join(inputs, ".."), "/bin/true", { "input.csv": "abc" })).toContain(
+      "ANA_INPUTS=",
+    );
+    expect(existsSync(inputs)).toBe(true);
+  });
+
+  it("is not held by its hook near the end of its turns or time, and is by nothing but a refusal", async () => {
+    let calls = 0;
+    const paused = async (turns?: number, wall?: number) => {
+      const gate = BEFORE_SUBMIT.gate(
+        async () => {
+          calls += 1;
+          return "fix report";
+        },
+        () => turns,
+        () => wall,
+      );
+      return await gate(BACKGROUND_CONTEXT);
+    };
+    for (const [turns, wall] of [
+      [1, 120],
+      [0, 120],
+      [undefined, BEFORE_SUBMIT.seconds],
+    ] as const)
+      expect(await paused(turns, wall)).toBeNull();
+    expect(calls).toBe(0);
+    expect(textOf(present(await paused(2, BEFORE_SUBMIT.seconds + 5)))).toContain("fix report");
+    const stop = new AbortController();
+    const stopped = BEFORE_SUBMIT.gate(async () => {
+      stop.abort();
+      return "fix report";
+    });
+    await expect(stopped({ ...BACKGROUND_CONTEXT, abortSignal: stop.signal })).rejects.toThrow("cancelled");
+
+    type Exec = Parameters<typeof BEFORE_SUBMIT.run>[0]["exec"];
+    const timeout = Object.assign(new Error("timed out"), {
+      name: "ExecutionError",
+      code: "timeout" as const,
+    });
+    const exits = (exitCode: number) => ({
+      ok: true as const,
+      value: { exitCode, output: "", truncated: false },
+    });
+    const ran = (ends: () => Awaited<ReturnType<Exec>>, said = "") =>
+      BEFORE_SUBMIT.run(
+        {
+          exec: async (_command, options, context) => {
+            for (const char of said) options?.onOutput?.(char, context, { stream: "stdout" });
+            return ends();
+          },
+        },
+        "hook",
+        BACKGROUND_CONTEXT,
+      );
+    const unlaunched = () => {
+      throw new Error("spawn EACCES");
+    };
+    for (const quiet of [unlaunched, () => ({ ok: false as const, error: timeout }), () => exits(0)])
+      expect(await ran(quiet)).toBeNull();
+    expect(await ran(() => exits(1))).toContain("exited with status 1");
+    const bounded = BEFORE_SUBMIT.format(1, "x".repeat(BEFORE_SUBMIT.bytes * 2));
+    expect(await ran(() => exits(1), "x".repeat(20_000))).toBe(bounded);
+  });
+});
+
+describe("what the Builder and the Examiner are told", () => {
+  it("is the answer schema or that the work is files, never both, and a given brief as often as it applies", () => {
     const limits = {
       wallSeconds: 600,
       turns: 5,
@@ -576,786 +520,86 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       refused: [],
       metrics: { activeFrontier: 0, turnBudget: null, summary: null, releasedFamilies: [], tasks: [] },
     };
-    const past = { brief: null, start: "", fails: [], comparisons: [] };
+    const told = (contract: Contract, given = "") => {
+      const brief = given === "" ? null : given;
+      return [
+        firstMessage(contract, [], limits, { brief, start: "", fails: [], comparisons: [] }),
+        examinerOpening(contract, [], { ...history, reviews: given }, limits, { brief, budget: null }),
+      ];
+    };
     const files: Contract = { conventions: "", rules: [], scope: "beams" };
     const answerFormat = { type: "object", properties: { load: { type: "number" } } };
-    for (const contract of [files, { ...files, answerFormat }]) {
-      for (const told of [
-        firstMessage(contract, [], limits, past),
-        examinerOpening(contract, [], history, limits, { brief: null, budget: null }),
-      ]) {
-        const says = [told.includes(JSON.stringify(answerFormat)), told.includes("INSTRUCTION.md")];
-        expect(says).toEqual([contract !== files, contract === files]);
-      }
-    }
-    for (const given of ["", "GIVEN-TEXT"]) {
-      const [contract, text] = [{ ...files, conventions: given }, given === "" ? null : given];
-      const told = [
-        firstMessage(contract, [], limits, { ...past, brief: text }),
-        examinerOpening(contract, [], { ...history, reviews: given }, limits, { brief: text, budget: null }),
-      ];
-      const headings = told.map(
-        (message) => message.split(/conventions:|brief|review observations/iu).length,
-      );
-      expect(told.map((message) => message.split("GIVEN-TEXT").length)).toEqual(
-        given === "" ? [1, 1] : [3, 4],
-      );
-      expect(headings).toEqual(given === "" ? [1, 2] : [3, 4]);
+    for (const contract of [files, { ...files, answerFormat }])
+      for (const message of told(contract))
+        expect([message.includes(JSON.stringify(answerFormat)), message.includes("INSTRUCTION.md")]).toEqual([
+          contract !== files,
+          contract === files,
+        ]);
+    const times = (messages: readonly string[], mark: RegExp) =>
+      messages.map((message) => message.split(mark).length - 1);
+    const HEADINGS = /conventions:|brief|review observations/iu;
+    for (const [given, texts, headings] of [
+      ["", [0, 0], [0, 1]],
+      ["GIVEN-TEXT", [2, 3], [2, 3]],
+    ] as const) {
+      const messages = told({ ...files, conventions: given }, given);
+      expect(times(messages, /GIVEN-TEXT/u)).toEqual([...texts]);
+      expect(times(messages, HEADINGS)).toEqual([...headings]);
     }
   });
 
-  it("reports replicate divergence for outcome splits and omitted files without treating file length as quality", () => {
-    expect(replicateDivergence([{ passed: true, files: [] }])).toBe("");
-    expect(
-      replicateDivergence([
-        { passed: true, files: [{ path: "a.csv", bytes: 500, sha256: "1" }] },
-        { passed: true, files: [{ path: "a.csv", bytes: 520, sha256: "2" }] },
-      ]),
-    ).toBe("");
-    const diff = replicateDivergence([
-      {
-        passed: true,
-        files: [
-          { path: "memo.md", bytes: 4000, sha256: "1" },
-          { path: "audit.sqlite", bytes: 1000, sha256: "2" },
-        ],
-      },
-      { passed: false, files: [{ path: "memo.md", bytes: 1000, sha256: "3" }] },
-    ]);
-    expect(diff).toContain("outcome split (1/2 passed)");
-    expect(diff).toContain("audit.sqlite (1/2)");
-    expect(diff).not.toContain("memo.md");
-    const rollout = (...names: string[]) => ({
-      passed: true,
-      files: names.map((path) => ({ path, bytes: 1, sha256: path })),
+  it("names split outcomes and files some solves left out, never a file's length", () => {
+    const solve = (passed: boolean, ...files: (readonly [path: string, bytes: number])[]) => ({
+      passed,
+      files: files.map(([path, bytes]) => ({ path, bytes, sha256: `${path}-${String(bytes)}` })),
     });
+    for (const same of [
+      [solve(true)],
+      [solve(false), solve(false)],
+      [solve(true, ["a.csv", 500]), solve(true, ["a.csv", 520])],
+    ])
+      expect(replicateDivergence(same)).toBe("");
+    const split = replicateDivergence([
+      solve(true, ["memo.md", 4000], ["audit.sqlite", 1000]),
+      solve(false, ["memo.md", 1000]),
+    ]);
+    for (const part of ["outcome split (1/2 passed)", "audit.sqlite (1/2)"]) expect(split).toContain(part);
+    expect(split).not.toContain("memo.md");
+    const left = (names: string) =>
+      replicateDivergence([solve(true, ...names.split("").map((name) => [name, 1] as const)), solve(true)]);
     const four = "a (1/2), b (1/2), c (1/2), d (1/2)";
-    expect(replicateDivergence([rollout("a", "b", "c", "d"), rollout()])).toContain(`${four}. `);
-    expect(replicateDivergence([rollout("a", "b", "c", "d", "e"), rollout()])).toContain(
-      `${four}, +1 more. `,
-    );
-    expect(replicateDivergence([1, 2].map(() => ({ passed: false, files: [] })))).toBe("");
+    expect(left("abcd")).toContain(`${four}. `);
+    expect(left("abcde")).toContain(`${four}, +1 more. `);
   });
 });
 
-describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
-  it("computes exact one-sided paired sign test over bounded win/loss counts (0..8)", () => {
-    for (let wins = 0; wins <= 6; wins += 1) {
-      const diffs = [...Array.from({ length: wins }, () => 100), 0];
-      expect(signTestP(diffs)).toBeCloseTo(wins === 0 ? 1 : 0.5 ** wins, 12);
-    }
-    expect(signTestP([1000, -1, -1, -1, -1, -1])).toBeCloseTo(63 / 64, 12);
-    expect(testOf([-10, 200, 300, 400, 500, 600, 700, 800], "sign").p).toBeCloseTo(
-      signTestP([-10, 200, 300, 400, 500, 600, 700, 800]),
-      12,
-    );
-    expect(isSignificant([1000, -1, -1, -1, -1, -1], 0.05, "sign")).toBe(false);
-    expect(isSignificant([1, 1, 1, 1, 1, 1], 0.02, "sign")).toBe(true);
+it("gives the Examiner the operator's seeds to read, outside the home it keeps", async () => {
+  const [campaign, seeds] = [join(root, "campaign"), join(root, "public-seeds")];
+  const log = join(campaign, "log.jsonl");
+  lay(root, { "public-seeds/sample.csv": "a,b\n1,2\n", campaign: null });
+  const openedWith = (path: string, seedDir: string) => {
+    const words = "--name seed-test --project p --prompt Analyze. --solver claude/claude-opus-5-5 --seed-dir";
+    return opened(path, flagsOf([...words.split(" "), seedDir]), "scripted");
+  };
+  expect(openedWith(log, seeds).seedDir).toBe(seeds);
+  expect(() => openedWith(join(root, "other", "log.jsonl"), join(root, "absent"))).toThrow(
+    "not an existing directory",
+  );
+  const keep = join(campaign, "examiner-home");
+  await inExaminerSandbox({ log, id: "d-1" }, { repoRoot: REPO, keep, seedDir: seeds }, async ({ shell }) => {
+    const mounted = join(shell.dirs.home, "seeds");
+    expect(existsSync(join(mounted, "sample.csv"))).toBe(true);
+    const naming = async () =>
+      (await examinerShell(shell, "")).flatMap(({ name, description }) =>
+        description.includes("seeds/") ? [name] : [],
+      );
+    expect(await naming()).toEqual(["bash"]);
+    rmSync(mounted, { recursive: true });
+    expect(await naming()).toEqual([]);
+    for (const session of ["s-1", "s-2"]) append(log, "exam.finished", { session });
   });
-
-  it("stops losing comparisons early after Stage 1 (8xsolves) with intact A/A and replay, while keeping winners", async () => {
-    const root = mkdtempSync(join(tmpdir(), "ana-screen-"));
-    try {
-      const log = join(root, "log.jsonl");
-      const tasks = Array.from({ length: 12 }, (_, idx) => `t-${String(idx + 1)}`);
-      for (const task of tasks) {
-        append(log, "task.proposed", { version: task, taskId: task, family: "f" });
-        append(log, "task.gate", { version: task, gate: 1, outcome: "passed" });
-      }
-      const condOf = (task: string, harness: string) =>
-        recordCondition(log, { ...BASE_COND, harness, task, solverTools: harness });
-      const setting = settingId(BASE_COND);
-
-      const runCase = async (
-        id: string,
-        passFor: (version: string, digest: string, nth: number) => boolean,
-        extra: Partial<Parameters<typeof checkpoint>[0]> = {},
-      ) => {
-        const seen: string[] = [];
-        const refereed: string[] = [];
-        const rejectedIds: string[] = [];
-        const counts = new Map<string, number>();
-        let n = 0;
-        const out = await checkpoint({
-          log,
-          id,
-          old: { dir: root, digest: "old" },
-          fresh: { dir: root, digest: id },
-          starter: { dir: root, digest: "starter" },
-          tasks,
-          solves: 1,
-          level: 0.02,
-          defects: 3,
-          concurrency: 2,
-          setting,
-          screen: SCREEN_TASKS,
-          solve: async (version, harness, comparison) => {
-            n += 1;
-            const key = `${version}:${harness.digest}`;
-            const nth = (counts.get(key) ?? 0) + 1;
-            counts.set(key, nth);
-            seen.push(version);
-            const sid = `${id}-${String(n)}`;
-            const cid = condOf(version, harness.digest);
-            append(log, "solve.started", { solve: sid, condition: cid, task: version, comparison });
-            const ok = passFor(version, harness.digest, nth);
-            if (!ok) rejectedIds.push(sid);
-            const ending = ok
-              ? ({ outcome: "pass" } as const)
-              : ({ outcome: "fail", kind: "rejected" } as const);
-            append(log, "verdict", {
-              solve: sid,
-              task: version,
-              answer: {},
-              ...(ok ? { kind: "pass" } : { kind: "fail", blocking: ["c1"] }),
-            });
-            append(log, "solve.finished", { solve: sid, ending, turns: 1, billed: 0.01 });
-            return { solve: sid, ending };
-          },
-          auditor: async (sid, version) => {
-            refereed.push(version);
-            const ruling = extra.defects === 0 ? ("check-defect" as const) : ("solver-fail" as const);
-            append(log, "referee.finding", { solve: sid, task: version, ruling });
-            return { ruling, check: null, rule: "R1", field: "$", reason: "bad", probes: [1] };
-          },
-          ...extra,
-        });
-        return { out, seen, refereed, rejectedIds };
-      };
-
-      const screened = await runCase("g-screen", (v, d) => v !== "t-1" && d !== "g-screen", { solves: 2 });
-      expect(screened.out.reading).toBe("no-step");
-      expect(screened.seen).toHaveLength(SCREEN_TASKS * 4);
-      expect(screened.out.noise).not.toBeNull();
-      const screenLog = read(log);
-      const reportedScreen = lastReports(screenLog).find((row) => row.session === "g-screen");
-      expect(reportedScreen).toBeDefined();
-      if (reportedScreen !== undefined) {
-        expect(pairsReported(screenLog, reportedScreen)).toHaveLength(SCREEN_TASKS);
-      }
-      expect(screened.refereed).toContain("t-1");
-      expect(read(log).at(-1)?.data.screened).toBe(true);
-      expect(formatComparisonHistory(campaignOf(screenLog).steps).join("\n")).toContain(
-        "screened early after stage 1",
-      );
-      const settled = settleReading(
-        log,
-        "g-screen",
-        new Map([[screened.rejectedIds[0] ?? "", "solver-fail"]]),
-        new Map(),
-      );
-      expect([settled.versions.length, settled.short]).toEqual([SCREEN_TASKS, []]);
-
-      const winner = await runCase(
-        "g-win",
-        (v, d, nth) => (v === "t-2" ? d === "g-win" && nth === 1 : d === "g-win"),
-        { solves: 2 },
-      );
-      expect(winner.out.reading).toBe("step");
-      expect(winner.refereed).toContain("t-2");
-      expect(
-        settleReading(log, "g-win", new Map([[winner.rejectedIds[0] ?? "", "solver-fail"]]), new Map())
-          .versions.length,
-      ).toBe(tasks.length);
-
-      const twoLoss = await runCase("g-two-loss", (v, d) => d === "old" || (v !== "t-1" && v !== "t-2"));
-      expect([twoLoss.out.reading, new Set(twoLoss.seen).size]).toEqual(["no-step", SCREEN_TASKS]);
-      const tiedSum = await runCase("g-tied-sum", (v, d) =>
-        v === "t-1" ? d === "old" : v === "t-2" ? d !== "old" : true,
-      );
-      expect(new Set(tiedSum.seen).size).toBe(tasks.length);
-      const fullScreen = await runCase("g-full-screen", (_v, d) => d === "old", {
-        screen: tasks.length,
-        test: "sign",
-      });
-      expect([
-        new Set(fullScreen.seen).size,
-        fixedIn(read(log), "g-full-screen")?.test,
-        read(log).at(-1)?.data.screened,
-      ]).toEqual([tasks.length, "sign", undefined]);
-      const zeroScreen = await runCase("g-zero-screen", (_v, d) => d === "old", { screen: 0 });
-      expect(new Set(zeroScreen.seen).size).toBe(tasks.length);
-      const cappedStage1 = await runCase("g-cap-s1", () => true, { cap: { dollars: 0.01, reserve: 0.01 } });
-      expect(cappedStage1.out.reading).toBe("not-scored");
-      const defectStage1 = await runCase("g-def-s1", () => false, { defects: 0 });
-      expect(defectStage1.out.reading).toBe("check-defects");
-      const resumeId = "g-resume-s2";
-      const stage2First = publicDraw(read(log), tasks.slice(SCREEN_TASKS), resumeId)[0] ?? "t-9";
-      append(log, "solve.started", {
-        solve: `${resumeId}-0`,
-        condition: condOf(stage2First, "old"),
-        task: stage2First,
-        comparison: resumeId,
-      });
-      append(log, "solve.finished", {
-        solve: `${resumeId}-0`,
-        ending: { outcome: "pass" },
-        turns: 1,
-        billed: 0.01,
-      });
-      const resumed = await runCase(resumeId, (v, d) => d === "old" || (v !== "t-1" && v !== "t-2"));
-      expect(new Set(resumed.seen).size).toBe(tasks.length);
-
-      const counterDir = join(root, "screen-settle-counterexample");
-      mkdirSync(counterDir, { recursive: true });
-      const cLog = join(counterDir, "log.jsonl");
-      const cTasks = Array.from({ length: SCREEN_TASKS + 4 }, (_, i) => `k-${String(i + 1)}`);
-      append(cLog, "campaign.opened", { starter: "old", patience: 6 });
-      append(cLog, "checker.read", { contract: "c", checks: "k", faults: [] });
-      for (const version of cTasks) {
-        append(cLog, "task.proposed", { version, taskId: version, family: `fam-${version}` });
-        append(cLog, "task.gate", { version, gate: 1, outcome: "passed" });
-      }
-      const cCond = (version: string, digest: string) =>
-        recordCondition(cLog, { ...BASE_COND, task: version, harness: digest, solverTools: "s1" });
-      let seq = 0;
-      const lossRejIds: string[] = [];
-      const counter = await checkpoint({
-        log: cLog,
-        id: "g-counter",
-        old: { dir: counterDir, digest: "old" },
-        fresh: { dir: counterDir, digest: "cand" },
-        starter: { dir: counterDir, digest: "old" },
-        tasks: cTasks,
-        solves: 2,
-        level: 0.05,
-        defects: 4,
-        concurrency: 2,
-        setting,
-        screen: SCREEN_TASKS,
-        objective: { direction: "higher", scale: "unit" },
-        solve: async (version, harness, comparison) => {
-          seq += 1;
-          const isLossTask = version === "k-6" || version === "k-7" || version === "k-8" || version === "k-9";
-          const isLossFresh =
-            isLossTask && harness.digest === "cand" && !lossRejIds.some((id) => id.endsWith(`-${version}`));
-          const sid = isLossFresh ? `cs-${String(seq)}-${version}` : `cs-${String(seq)}`;
-          if (isLossFresh) lossRejIds.push(sid);
-          const cid = cCond(version, harness.digest);
-          append(cLog, "solve.started", { solve: sid, condition: cid, task: version, comparison });
-          const ending = isLossFresh
-            ? ({ outcome: "fail", kind: "rejected" } as const)
-            : ({ outcome: "pass" } as const);
-          const measure = isLossTask ? 0.5 : harness.digest === "cand" ? 0.51 : 0.5;
-          append(cLog, "verdict", {
-            solve: sid,
-            task: version,
-            answer: {},
-            ...(isLossFresh ? { kind: "fail", blocking: ["c1"] } : { kind: "pass", objective: measure }),
-          });
-          append(cLog, "solve.finished", { solve: sid, ending, turns: 1, billed: 0.01 });
-          return { solve: sid, ending };
-        },
-        auditor: async (sid, version) => {
-          append(cLog, "referee.finding", { solve: sid, task: version, ruling: "solver-fail" });
-          return { ruling: "solver-fail", check: null, rule: "R1", field: "$", reason: "bad", probes: [1] };
-        },
-      });
-      expect(counter.reading).toBe("no-step");
-      const beforeSettle = read(cLog);
-      expect(campaignOf(beforeSettle).steps.find((s) => s.step === "comparison")?.tasks).toBe(SCREEN_TASKS);
-      const settledCounter = settleReading(
-        cLog,
-        "g-counter",
-        new Map(lossRejIds.map((id) => [id, "check-defect" as const])),
-        new Map(),
-      );
-      expect(settledCounter.reading).toBe("not-scored");
-      expect(settledCounter.scored?.p).toBeLessThanOrEqual(0.05);
-      const afterSettle = read(cLog);
-      expect(swapped(afterSettle, "g-counter")?.swapped).toBe("not-scored");
-      expect(stopRule(afterSettle).sinceStep).toBe(0);
-      append(cLog, "build.finished", { session: "b-1", harness: "cand", changed: true, ended: "finished" });
-      const plan = {
-        patience: 6,
-        unprepared: false,
-        practice: null,
-        starter: "old",
-        wanted: { target: 12, solves: 2, level: 0.05, builds: false, cap: { dollars: 100, reserve: 1 } },
-        prompted: false,
-        admits: [],
-        left: null,
-        promotions: null,
-      };
-      expect(nextAction(read(cLog), plan).move).not.toBe("promote");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("validates --seed-dir, mounts seeds/ read-only in Examiner sandbox, and excludes seeds from home snapshots", async () => {
-    const root = mkdtempSync(join(tmpdir(), "ana-seeddir-"));
-    try {
-      const seeds = join(root, "public-seeds");
-      lay(seeds, { "sample.csv": "a,b\n1,2\n" });
-      const log = join(root, "campaign", "log.jsonl");
-      mkdirSync(join(root, "campaign"), { recursive: true });
-      const opening = opened(
-        log,
-        flagsOf([
-          ..."--name seed-test --project p --prompt".split(" "),
-          "Analyze tabular data.",
-          "--solver",
-          "claude/claude-opus-5-5",
-          "--seed-dir",
-          seeds,
-        ]),
-        "scripted",
-      );
-      expect(opening.seedDir).toBe(seeds);
-      expect(() =>
-        opened(
-          join(root, "campaign2", "log.jsonl"),
-          flagsOf([
-            ..."--name seed-bad --project p --prompt Analyze. --solver claude/claude-opus-5-5".split(" "),
-            ..."--seed-dir".split(" "),
-            join(root, "does-not-exist"),
-          ]),
-          "scripted",
-        ),
-      ).toThrow("not an existing directory");
-
-      const keep = join(root, "campaign", "examiner-home");
-      await inExaminerSandbox(
-        { log, id: "d-1" },
-        { repoRoot: REPO, keep, seedDir: seeds },
-        async ({ shell }) => {
-          expect(existsSync(join(shell.dirs.home, "seeds", "sample.csv"))).toBe(true);
-          const naming = async () =>
-            (await examinerShell(shell, "")).flatMap(({ name, description }) =>
-              description.includes("seeds/") ? [name] : [],
-            );
-          expect(await naming()).toEqual(["bash"]);
-          rmSync(join(shell.dirs.home, "seeds"), { recursive: true });
-          expect(await naming()).toEqual([]);
-          for (const session of ["s-1", "s-2"]) append(log, "exam.finished", { session });
-        },
-      );
-      expect(existsSync(join(keep, "seeds"))).toBe(false);
-      const saved = (session: string) =>
-        restoreHome(join(root, "campaign", EXAMINER_HOMES), session, join(root, session, "home"));
-      expect(["d-1", "s-1", "s-2"].map(saved)).toEqual([false, false, true]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("isolates concurrent sandboxed audit workspaces with the same id and preserves draft tries on host errors", async () => {
-    const root = mkdtempSync(join(tmpdir(), "ana-audit-conc-"));
-    try {
-      const checksDir = join(root, "checks");
-      lay(checksDir, { "evaluator.py": PY_EVAL });
-      const contract: Contract = {
-        scope: WORKSPACE_DRAFT.scope,
-        conventions: WORKSPACE_DRAFT.conventions,
-        rules: [{ id: "R1", statement: "Write a non-negative number to result.txt." }],
-        ...(WORKSPACE_DRAFT.objective === undefined ? {} : { objective: WORKSPACE_DRAFT.objective }),
-      };
-      const runOne = () =>
-        inAuditWorkspace(
-          {
-            id: "draft-d-1-1",
-            checks: checksDir,
-            contract,
-            targets: [
-              {
-                slot: "ex-001",
-                task: {
-                  taskId: "ex-001",
-                  family: "demo",
-                  publicInput: { lo: 1, hi: 2 },
-                  hidden: { target: 1.5 },
-                },
-                answer: { files: ["result.txt"] },
-                files: [{ path: "result.txt", base64: Buffer.from("1.5\n").toString("base64") }],
-              },
-            ],
-            singleSlot: false,
-            sandbox: { repoRoot: REPO },
-          },
-          async ({ cwd }) => {
-            await Bun.sleep(50);
-            return cwd;
-          },
-        );
-      const [cwdA, cwdB] = await Promise.all([runOne(), runOne()]);
-      expect(cwdA).not.toBe(cwdB);
-
-      const log = join(root, "log.jsonl");
-      let calls = 0;
-      const draftSession = drafting(
-        {
-          id: "d-1",
-          log,
-          prompt: "Demo",
-          budget: { modelTurns: 10, minutes: 5, solves: 2 },
-          limits: { wallSeconds: 600, turns: 10, puts: 2 },
-          reading: async () => {
-            calls += 1;
-            if (calls === 1) throw new Error("transient host EEXIST");
-            return { faults: [], notes: [] };
-          },
-        },
-        (action) => action(),
-      );
-      const [put] = draftSession.tools;
-      expect(put).toBeDefined();
-      const validArgs = {
-        domain: WORKSPACE_DRAFT.domain,
-        scope: WORKSPACE_DRAFT.scope,
-        conventions: WORKSPACE_DRAFT.conventions,
-        rules: WORKSPACE_DRAFT.rules,
-        checks: WORKSPACE_DRAFT.checks,
-        evaluator: WORKSPACE_DRAFT.evaluator,
-        objective: WORKSPACE_DRAFT.objective,
-        tasks: WORKSPACE_DRAFT.tasks.map(({ family, publicInput, hidden }) => ({
-          family,
-          public_input: publicInput,
-          hidden,
-        })),
-        accept_controls: WORKSPACE_DRAFT.accept.map(({ task, files }) => ({ task, files })),
-        baseline_controls: (WORKSPACE_DRAFT.baseline ?? []).map(({ task, files }) => ({ task, files })),
-        reject_controls: WORKSPACE_DRAFT.reject.map(({ task, check, files }) => ({ task, check, files })),
-      };
-      await expect(put.execute(validArgs, DUMMY_API, BACKGROUND_CONTEXT)).rejects.toThrow(
-        "transient host EEXIST",
-      );
-      expect(draftSession.counted().tries).toBe(0);
-      await put.execute(validArgs, DUMMY_API, BACKGROUND_CONTEXT);
-      expect(draftSession.counted().tries).toBe(1);
-      expect(draftSession.done()).toBe("stands");
-
-      const toolTree = join(root, "tool-tree");
-      const lost = "env: missing-bin: No such file or directory";
-      const scripts: Readonly<Record<string, string>> = {
-        "bad-launch": `echo first >&2; echo '${lost}' >&2; exit 127`,
-        "no-leave": "echo 'env: held-bin: Permission denied' >&2; exit 126",
-        "py-init": "echo 'Fatal Python error: init_fs_encoding' >&2; exit 1",
-        "quiet-127": "exit 127",
-        "spoke-127": `echo said; echo '${lost}' >&2; exit 127`,
-        "own-3": `echo '${lost}' >&2; exit 3`,
-        warned: `echo '${lost}' >&2`,
-        "die-tool": "kill -9 $$",
-        "wrap-sleep": "sleep 5 &\nwait",
-        "emit-crlf": String.raw`printf 'a\r\nb\r\n'`,
-        "emit-bom": String.raw`printf '\357\273\277A\r\n'`,
-      };
-      for (const [name, script] of Object.entries(scripts))
-        writeExec(join(toolTree, "bin", name), `#!/bin/sh\n${script}\n`);
-      writeExec(join(toolTree, "bin", "unnamed"), "#!/bin/sh\n");
-      type ParityCase = readonly [string, string, string, "fail" | "faulty" | "non-result" | "pass", RegExp];
-      const toolCalls: readonly (readonly [JsonObject, ParityCase[3], RegExp])[] = [
-        [{ toolId: "bad-launch", files: { "a.txt": 123 } }, "faulty", /non-string content for tool file/u],
-        ...["../x", ".config", "a..b", "x y.txt", "a".repeat(129)].map(
-          (name) => [{ toolId: "bad-launch", files: { [name]: "hi" } }, "faulty", /tool file/u] as const,
-        ),
-        [{ toolId: "bad-launch", files: null }, "faulty", /passed tool files as/u],
-        [{ toolId: "bad-launch", timeoutMs: true }, "faulty", /non-finite tool timeoutMs/u],
-        [{ toolId: "bad-launch", timeoutMs: "10" }, "faulty", /non-finite tool timeoutMs/u],
-        [{ toolId: "unnamed" }, "faulty", /does not declare/u],
-        [{ toolId: "bad-launch" }, "non-result", /before its program ran/u],
-        [{ toolId: "no-leave" }, "non-result", /before its program ran/u],
-        [{ toolId: "py-init" }, "non-result", /before its program ran/u],
-        [{ toolId: "die-tool" }, "non-result", /was ended by/u],
-        [{ toolId: "wrap-sleep", timeoutMs: 40 }, "non-result", /wrap-sleep (?:ran past 40 ms|timed out)/u],
-        [{ toolId: "wrap-sleep", timeoutMs: 0 }, "non-result", /wrap-sleep (?:ran past 1 ms|timed out)/u],
-        [{ toolId: "quiet-127" }, "fail", /^$/u],
-        [{ toolId: "spoke-127" }, "fail", /^$/u],
-        [{ toolId: "own-3" }, "fail", /^$/u],
-        [{ toolId: "warned" }, "pass", /^$/u],
-      ];
-      const parityCases: readonly ParityCase[] = [
-        ...toolCalls.map(([given, kind, reason], at): ParityCase => {
-          const json = JSON.stringify(given);
-          return [
-            `call-${String(at)}`,
-            `export const checks = { "check-ok": async (_req, rt) => (await rt.tools.run(${json})).exitCode === 0 };\n`,
-            `import json\nCHECKS = {"check-ok": lambda req, rt: rt.tools.run(json.loads(${JSON.stringify(json)}))["exitCode"] == 0}\n`,
-            kind,
-            reason,
-          ];
-        }),
-        [
-          "crlf-raw",
-          `export const checks = { "check-ok": async (_req, rt) => { const r = await rt.tools.run({ toolId: "emit-crlf" }); return r.stdout === "a\\r\\nb\\r\\n"; } };\n`,
-          `def _c(req, rt):\n    r = rt.tools.run({"toolId": "emit-crlf"})\n    return r["stdout"] == "a\\r\\nb\\r\\n"\nCHECKS = {"check-ok": _c}\n`,
-          "pass",
-          /^$/u,
-        ],
-        [
-          "utf8-bom",
-          `export const checks = { "check-ok": async (_req, rt) => { const r = await rt.tools.run({ toolId: "emit-bom" }); return r.stdout === "A\\r\\n"; } };\n`,
-          `def _c(req, rt):\n    r = rt.tools.run({"toolId": "emit-bom"})\n    return r["stdout"] == "A\\r\\n"\nCHECKS = {"check-ok": _c}\n`,
-          "pass",
-          /^$/u,
-        ],
-        [
-          "wrapped-1arg",
-          `export const checks = { "check-ok": (_req) => true };\n`,
-          `import functools\ndef _one(req):\n    return True\n@functools.wraps(_one)\ndef _wrapped(*args, **kwargs):\n    return _one(*args, **kwargs)\nCHECKS = {"check-ok": _wrapped}\n`,
-          "pass",
-          /^$/u,
-        ],
-      ];
-      for (const [slug, tsSrc, pySrc, wantKind, pattern] of parityCases) {
-        for (const [lang, file, src] of [
-          ["ts", "evaluator.ts", tsSrc],
-          ["py", "evaluator.py", pySrc],
-        ] as const) {
-          const dir = join(root, `parity-${slug}-${lang}`);
-          writeBrief(dir, [
-            checkSpec("check-ok", {
-              publicInputPaths: [],
-              artifactPaths: [],
-              hidden: "none",
-              requiredToolIds: Object.keys(scripts),
-              evidence: { kind: "authored" },
-            }),
-          ]);
-          writeFileSync(join(dir, file), src);
-          const verifyFn = openVerifier({ checks: dir, tools: toolTree, checkMs: 3000 });
-          const res = await verifyFn({ taskId: "t-1", family: "f", publicInput: {}, hidden: null }, {});
-          expect([slug, lang, res.kind]).toEqual([slug, lang, wantKind]);
-          expect("reason" in res ? res.reason : "").toMatch(pattern);
-        }
-      }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("stages workspace submissions under request.dir/submitted/<path> verbatim across Python and TypeScript verifiers", async () => {
-    const root = mkdtempSync(join(tmpdir(), "ana-ws-paths-"));
-    try {
-      const wsContract: Contract = {
-        conventions: "Write requested outputs at the stated paths.",
-        rules: [{ id: "R1", statement: "Match required workspace paths and contents." }],
-        scope: "Path round-trip.",
-      };
-      const tsEval = `import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-export const checks = {
-  "check-paths": (req) => {
-    if (existsSync(join(req.dir, "deliverables"))) return { pass: false, detail: "unexpected deliverables mount" };
-    const expected = req.hidden.expected;
-    for (const [rel, want] of Object.entries(expected)) {
-      const got = readFileSync(join(req.dir, "submitted", rel), "utf8");
-      if (got !== want) return { pass: false, detail: rel + " mismatch" };
-    }
-    return true;
-  },
-};
-`;
-      const pyEval = `import pathlib
-def check_paths(req, runtime):
-    if (pathlib.Path(req["dir"]) / "deliverables").exists():
-        return {"pass": False, "detail": "unexpected deliverables mount"}
-    for rel, want in req["hidden"]["expected"].items():
-        p = pathlib.Path(req["dir"]) / "submitted" / rel
-        if not p.is_file() or p.read_text(encoding="utf-8") != want:
-            return {"pass": False, "detail": f"missing or mismatch: {rel}"}
-    return True
-CHECKS = {"check-paths": check_paths}
-`;
-      const pathCheck = checkSpec("check-paths", {
-        publicInputPaths: [],
-        filePaths: ["X.txt", "reports/X.txt", "deliverables/X.txt", "deliverables/deliverables/X.txt"],
-        evidence: { kind: "authored" },
-      });
-      const layouts: readonly (readonly [string, Record<string, string>])[] = [
-        ["flat", { "X.txt": "flat-only\n" }],
-        ["reports", { "reports/X.txt": "nested-report\n" }],
-        ["deliverables", { "deliverables/X.txt": "nested-deliverables\n" }],
-        ["double-deliverables", { "deliverables/deliverables/X.txt": "double-nested\n" }],
-        ["simultaneous", { "X.txt": "flat-bytes\n", "deliverables/X.txt": "nested-bytes\n" }],
-      ];
-      const emptyTools = join(root, "tools");
-      mkdirSync(emptyTools, { recursive: true });
-      for (const [lang, file, src] of [
-        ["ts", "evaluator.ts", tsEval],
-        ["py", "evaluator.py", pyEval],
-      ] as const) {
-        const checksDir = join(root, `checks-${lang}`);
-        writeBrief(checksDir, [pathCheck], { submittedDir: "submitted" });
-        writeFileSync(join(checksDir, file), src);
-        const verifyFn = openVerifier({ checks: checksDir, tools: emptyTools });
-        for (const [label, expected] of layouts) {
-          const home = join(root, `solve-${lang}-${label}`);
-          mkdirSync(home, { recursive: true });
-          for (const [rel, body] of Object.entries(expected)) {
-            const full = join(home, rel);
-            mkdirSync(join(full, ".."), { recursive: true });
-            writeFileSync(full, body);
-          }
-          const desk = openDesk();
-          const env = new NodeExecutionEnv({ cwd: home });
-          const api: Pick<ToolExecutionApi, "callId" | "env"> = { callId: `c-${label}`, env };
-          // SAFETY: submit reads only `api.env` from the execution API.
-          const sub = await submitTool(desk, wsContract).execute(
-            {},
-            api as ToolExecutionApi,
-            BACKGROUND_CONTEXT,
-          );
-          expect(sub.control?.terminate).toBe(true);
-          expect(desk.files?.map(({ path }) => path)).toEqual(Object.keys(expected).toSorted());
-          const res = await verifyFn(
-            { taskId: `t-${label}`, family: "f", publicInput: {}, hidden: { expected } },
-            desk.submitted ?? {},
-            undefined,
-            desk.files,
-          );
-          expect([lang, label, res]).toEqual([lang, label, { kind: "pass" }]);
-        }
-      }
-
-      const log = join(root, "examiner.jsonl");
-      const drafted = drafting(
-        {
-          id: "d-1",
-          log,
-          prompt: "Test prompt",
-          limits: { wallSeconds: 60, turns: 4, puts: 1 },
-          budget: { modelTurns: 10, minutes: 5, solves: 1 },
-          lane: "judged",
-          reading: async () => ({ faults: [], notes: [] }),
-        },
-        (work) => work(),
-      );
-      expect(drafted.system).toContain("submitted/<path>");
-      expect(drafted.system).not.toContain("deliverables/<path>");
-
-      for (const [evaluator, submittedDir, expected] of [
-        ['Path(req["dir"]) / "submitted" / "x"', "submitted", true],
-        ['Path(req["dir"]) / "submitted/x"', "submitted", true],
-        ['join(req.dir, "submitted", "x")', "submitted", true],
-        ['join(req.dir, "submitted/x")', "submitted", true],
-        ["`${req.dir}/submitted/x`", "submitted", true],
-        ['Path(req["dir"]) / "submitted" / "x"', undefined, false],
-        ['Path(req["dir"]) / "deliverables" / "x"', undefined, true],
-        ["const submitted = artifact.v; return submitted > 0;", "submitted", false],
-        ['const dir = req.dir; return req.artifact["submitted"];', "submitted", false],
-        ['d=req["dir"]\nreturn req["artifact"].get("submitted")', "submitted", false],
-        ['req.artifact["submitted"]', "submitted", false],
-        ['req["artifact"].get("submitted")', "submitted", false],
-        ["return 1/submitted;", "submitted", false],
-        ['req.artifact["submitted"]', undefined, false],
-        ['req["artifact"].get("submitted")', undefined, false],
-        ["return 1/submitted;", undefined, false],
-      ] as const) {
-        expect(
-          draftExpectsDeliverables([
-            logged("2026-12-16T00:00:00.000Z", "exam.drafted", {
-              draft: {
-                domain: "d",
-                answerFormat: { type: "object" },
-                ...(submittedDir === undefined ? {} : { submittedDir }),
-                evaluator,
-              },
-            }),
-          ]),
-        ).toBe(expected);
-      }
-
-      const archivedDraft: Draft = {
-        ...WORKSPACE_DRAFT,
-        evaluator: WORKSPACE_DRAFT.evaluator.replace('"submitted"', '"deliverables"'),
-      };
-      const { submittedDir: _omit, ...legacyDraft } = archivedDraft;
-      const archived = stageExam(join(root, "archived"), legacyDraft);
-      expect(readBrief(archived.checks).submittedDir).toBeUndefined();
-      const archivedVerify = openVerifier({
-        checks: archived.checks,
-        tools: join(archived.bundle, ".toolchain"),
-      });
-      const archivedRes = await archivedVerify(
-        { taskId: "ex-001", family: "f1", publicInput: { lo: 5, hi: 15 }, hidden: { target: 10 } },
-        { files: ["result.txt"] },
-        undefined,
-        [{ path: "result.txt", base64: Buffer.from("10.0\n").toString("base64"), text: "10.0\n" }],
-      );
-      expect(archivedRes.kind).toBe("pass");
-
-      for (const [slug, badValue, wantMsg] of [
-        ["str", "other", 'unsupported submittedDir: "other"'],
-        ["arr", ["submitted"], 'unsupported submittedDir: ["submitted"]'],
-        ["obj", { toString: "x" }, 'unsupported submittedDir: {"toString":"x"}'],
-        ["num", 123, "unsupported submittedDir: 123"],
-      ] as const) {
-        const badDir = join(root, `bad-submitted-dir-${slug}`);
-        lay(badDir, {
-          "brief.json": JSON.stringify({
-            correctnessContract: "check-program/v1",
-            submittedDir: badValue,
-            truthChecks: [],
-          }),
-        });
-        expect(() => openVerifier({ checks: badDir, tools: emptyTools })).toThrow(wantMsg);
-      }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("skips BEFORE_SUBMIT.gate when turns or wall time run short and fails open on hook timeout or exec errors", async () => {
-    let calls = 0;
-    let remaining: number | undefined = 1;
-    let wall: number | undefined = 120;
-    const pause = BEFORE_SUBMIT.gate(
-      async () => {
-        calls += 1;
-        return "fix report";
-      },
-      () => remaining,
-      () => wall,
-    );
-    expect(await pause(BACKGROUND_CONTEXT)).toBeNull();
-    remaining = 0;
-    expect(await pause(BACKGROUND_CONTEXT)).toBeNull();
-    remaining = undefined;
-    wall = BEFORE_SUBMIT.seconds;
-    expect(await pause(BACKGROUND_CONTEXT)).toBeNull();
-    expect(calls).toBe(0);
-    remaining = 2;
-    wall = BEFORE_SUBMIT.seconds + 5;
-    const nudged = await pause(BACKGROUND_CONTEXT);
-    expect(calls).toBe(1);
-    expect(nudged?.output?.[0]).toMatchObject({ type: "text" });
-    const stop = new AbortController();
-    const stopped = BEFORE_SUBMIT.gate(async () => {
-      stop.abort();
-      return "fix report";
-    })({ ...BACKGROUND_CONTEXT, abortSignal: stop.signal });
-    await expect(stopped).rejects.toThrow("cancelled");
-    const fakeEnv = (
-      mode: "timeout" | "throw" | "fail" | "pass",
-      said = "",
-    ): Parameters<typeof BEFORE_SUBMIT.run>[0] => ({
-      exec: async (_, options, context) => {
-        for (const char of said) options?.onOutput?.(char, context, { stream: "stdout" });
-        if (mode === "throw") throw new Error("spawn EACCES");
-        if (mode === "timeout") {
-          return {
-            ok: false,
-            error: Object.assign(new Error("timed out"), {
-              name: "ExecutionError",
-              code: "timeout" as const,
-            }),
-          };
-        }
-        return { ok: true, value: { exitCode: mode === "pass" ? 0 : 1, output: "", truncated: false } };
-      },
-    });
-    for (const quiet of ["timeout", "throw", "pass"] as const)
-      expect(await BEFORE_SUBMIT.run(fakeEnv(quiet), "hook", BACKGROUND_CONTEXT)).toBeNull();
-    expect(await BEFORE_SUBMIT.run(fakeEnv("fail"), "hook", BACKGROUND_CONTEXT)).toContain(
-      "exited with status 1",
-    );
-    const long = await BEFORE_SUBMIT.run(fakeEnv("fail", "x".repeat(20_000)), "hook", BACKGROUND_CONTEXT);
-    expect(long).toBe(BEFORE_SUBMIT.format(1, "x".repeat(BEFORE_SUBMIT.bytes * 2)));
-    const freshStaged = join(mkdtempSync(join(tmpdir(), "ana-hook-staged-")), "nested", "staged");
-    const hookCmd = submitHookCommand(freshStaged, "/bin/true", { "input.csv": "abc" });
-    expect(hookCmd).toContain("ANA_INPUTS=");
-    expect(existsSync(join(freshStaged, "inputs.json"))).toBe(true);
-    rmSync(join(freshStaged, "..", ".."), { recursive: true, force: true });
-  });
+  expect(existsSync(join(keep, "seeds"))).toBe(false);
+  const saved = (session: string) =>
+    restoreHome(join(campaign, EXAMINER_HOMES), session, join(root, session, "home"));
+  expect(["d-1", "s-1", "s-2"].map(saved)).toEqual([false, false, true]);
 });

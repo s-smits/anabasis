@@ -47,6 +47,9 @@ function answer(line: string): void {
   const message = JSON.parse(line) as Sent;
   record({ stdin: message });
   if (message.type === "control_request") {
+    const interrupted = join(home, "interrupted.jsonl");
+    if (message.request?.subtype === "interrupt" && existsSync(interrupted))
+      process.stdout.write(readFileSync(interrupted, "utf8"));
     const answered =
       message.request?.subtype === "get_usage" ? usage() : { subtype: "success", response: {} };
     if (answered === null) return;

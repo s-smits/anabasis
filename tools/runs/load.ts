@@ -10,8 +10,13 @@ interface Sample {
   readonly loads: readonly [number, number, number];
   readonly system: string;
 }
+interface Battery {
+  readonly percent: number;
+  readonly powered: boolean;
+}
 interface Reading extends Sample {
   readonly busy: number;
+  readonly battery: Battery | null;
 }
 type LiveState = Reading | "connecting" | "unreachable";
 type Verdict = "skip" | "more" | "done";
@@ -39,13 +44,15 @@ if [ -r /proc/stat ]; then
   while :; do
     snap; dt=$((T-pT)); di=$((I-pI)); pT=$T; pI=$I; [ "$dt" -gt 0 ] || dt=1
     read -r a b c _ < /proc/loadavg
-    printf '%s\n%s %s %s\n%s\n%s\n---\n' "$n" "$a" "$b" "$c" "$((100*di/dt))" "$s"
+    cap=$(cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -n 1); from=AC
+    if grep -qs Discharging /sys/class/power_supply/BAT*/status; then from=Battery; fi
+    printf '%s\n%s %s %s\n%s\n%s\n%s Power %s%%\n---\n' "$n" "$a" "$b" "$c" "$((100*di/dt))" "$s" "$from" "$cap"
     sleep @I@
   done
 else
   sc=$(command -v sysctl || echo /usr/sbin/sysctl); io=$(command -v iostat || echo /usr/sbin/iostat)
   n=$("$sc" -n hw.ncpu); s=$(uname -s)
-  emit='$1 ~ /^[0-9]+$/ && ++k > 1 { print n; print $4 " " $5 " " $6; print $3; print s; print "---"; fflush() }'
+  emit='$1 ~ /^[0-9]+$/ && ++k > 1 { print n; print $4 " " $5 " " $6; print $3; print s; fflush(); system("/usr/bin/pmset -g batt"); print "---"; fflush() }'
   "$io" -n0 -w 1 -c 2 | awk -v n="$n" -v s="$s" "$emit"
   "$io" -n0 -w @W@ | awk -v n="$n" -v s="$s" "$emit"
 fi
@@ -78,6 +85,11 @@ function blockSample([cores, loads = "", , system = ""]: readonly string[]): Sam
   return sampleOf(Number(cores), loads.trim().split(/\s+/u).map(Number), system);
 }
 
+function batteryOf(power: string): Battery | null {
+  const percent = /(\d+)%/u.exec(power)?.[1];
+  return percent === undefined ? null : { percent: Number(percent), powered: power.includes("AC Power") };
+}
+
 export function readingOf(block: string): Reading | null {
   const lines = block.trim().split("\n");
   const sample = blockSample(lines);
@@ -85,7 +97,11 @@ export function readingOf(block: string): Reading | null {
   const idle = idleText.trim() === "" ? Number.NaN : Number(idleText);
   return sample === null || !Number.isFinite(idle)
     ? null
-    : { ...sample, busy: Math.max(0, Math.min(100, 100 - idle)) };
+    : {
+        ...sample,
+        busy: Math.max(0, Math.min(100, 100 - idle)),
+        battery: batteryOf(lines.slice(4).join(" ")),
+      };
 }
 
 async function follow(argv: readonly string[], waitMs: number, take: (block: string) => Verdict) {
@@ -158,15 +174,17 @@ function bar(value: number, most: number): string {
 }
 
 function hostLines(label: string, state: LiveState): string[] {
-  const head = `${BOLD}${label.padEnd(20)}${RESET}`;
   if (state === "connecting" || state === "unreachable") {
+    const head = `${BOLD}${label.padEnd(20)}${RESET}`;
     return [
       `${head} ${state === "unreachable" ? `${RED}UNREACHABLE${RESET}` : `${DIM}connecting…${RESET}`}`,
       ...LOAD_ROWS.map((row) => `  ${DIM}${row} ${"·".repeat(BAR)}     –${RESET}`),
     ];
   }
+  const charge = state.battery === null ? "" : ` ${String(state.battery.percent)}%`;
+  const named = `${BOLD}${label}${RESET}${state.battery?.powered === true ? GREEN : RED}${charge}${RESET}`;
   return [
-    `${head} ${DIM}${String(state.cores)} cores${RESET}`,
+    `${named}${" ".repeat(Math.max(0, 20 - label.length - charge.length))} ${DIM}${String(state.cores)} cores${RESET}`,
     `  ${DIM}${LOAD_ROWS[0]}${RESET} ${bar(state.busy, 100)}`,
     ...state.loads.map(
       (load, at) =>
@@ -175,15 +193,38 @@ function hostLines(label: string, state: LiveState): string[] {
   ];
 }
 
+const SCENE = [
+  "     ★     🇬🇧 Merry Christmas      ★          ▄█▄                  ★",
+  "    ▲●▲    🇳🇱 Vrolijk kerstfeest  ▲●▲        (•‿•)       ★        ▲●▲",
+  "   ●▲▲▲●   🇳🇴 God jul            ●▲▲▲●       ( : )      ▲●▲      ●▲▲▲●",
+  "  ▲▲●▲●▲▲  🇮🇸 Gleðileg jól      ▲▲●▲●▲▲     (  :  )    ●▲▲▲●    ▲▲●▲●▲▲",
+];
+const festive = (now: Date): string[] => {
+  const second = Math.floor(now.getTime() / 1000) % 34;
+  const paintOf = (part: string, x: number, y: number): string => {
+    if (part === " ") return (7 * x + 11 * (y + 34 - second)) % 17 === 0 ? `${RESET}·` : part;
+    if (part === "●") return `${(x + second) % 2 === 0 ? RED : YELLOW}${part}`;
+    return `${part === "★" ? YELLOW : part === "▲" ? GREEN : /\p{L}/u.test(part) ? RED : RESET}${part}`;
+  };
+  return now.getMonth() === 11
+    ? SCENE.map(
+        (row, y) =>
+          row.padEnd(72).replaceAll(/\p{RI}{2}|./gu, (part, x: number) => paintOf(part, x, y)) + RESET,
+      )
+    : [];
+};
+
 export const frameOf = (
   rows: readonly { readonly label: string; readonly state: LiveState }[],
   seconds: number,
   now = new Date(),
 ): string[] => [
   `${BOLD}ana load watch${RESET}  ${DIM}${now.toTimeString().slice(0, 8)}  (refresh ${String(seconds)}s, ctrl-c quits)${RESET}`,
+  ...festive(now),
   ...rows.flatMap(({ label, state }) => ["", ...hostLines(label, state)]),
   "",
   `${DIM}cpu: % busy now; load: the load average against the cores, capped at 100%; +N waiting: the queue beyond them${RESET}`,
+  `${DIM}beside the name: battery charge, green on power, red on battery${RESET}`,
 ];
 
 function paint(lines: readonly string[], before: readonly string[]): void {

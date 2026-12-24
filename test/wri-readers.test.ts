@@ -988,6 +988,14 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       ],
       [[b1Start, pauseReported0, g1Rep, b1Stop], false],
       [
+        [
+          ev("campaign.word", { word: "pause", after: "pre-solves", base: 0, why: "read the next round" }),
+          ev("campaign.move", { move: "compare", session: "g-1" }),
+          ev(COMPARISON_STARTED, { session: "g-2", tasks: [] }),
+        ],
+        false,
+      ],
+      [
         [b1Start, ev("campaign.word", { word: "pause", after: "reported", base: 1, why: "later" }), b1Stop],
         true,
       ],

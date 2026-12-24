@@ -95,6 +95,29 @@ describe("an operator's word", () => {
     expect(paused(reached, 0, START + 10_000 + PAUSE_STOP_WINDOW_MS, minutes)).toBe(false);
   });
 
+  it("reaches pre-solves when a new comparison is named, never on other moves or a comparison already solving", () => {
+    const move = (named: string, session: string, ms: number) =>
+      event("campaign.move", { move: named, session }, ms);
+    const armed = [
+      event("campaign.opened", {}, 0),
+      move("compare", "g-1", 1000),
+      event("comparison.started", { session: "g-1", starter: "s" }, 1000),
+      word({ word: PAUSE, why: "runs pause --after pre-solves", after: "pre-solves", base: 1 }, 2000),
+      move("compare", "g-1", 3000),
+      event("comparison.reported", { session: "g-1", old: "s", fresh: "h", reading: "no-step" }, 4000),
+      move("examine", "x-2", 5000),
+      event("exam.finished", { session: "x-2" }, 6000),
+    ];
+    expect(boundedPause(armed, 0)).toBe(false);
+    const reached = [...armed, move("compare", "g-2", 7000)];
+    expect(reachedPausesSince(reached, 0)).toMatchObject([
+      { bounded: true, reached: START + 7000, reachedIndex: armed.length },
+    ]);
+    const solving = [...reached, event("comparison.started", { session: "g-2", starter: "s" }, 8000)];
+    expect(boundedPause(solving, 0)).toBe(true);
+    expect(boundedPause(solving, reached.length)).toBe(false);
+  });
+
   it("holds across unpromoted steps, latches pre-promotion arming onto the promotion, and keeps reached pauses intact across self-stop teardown", () => {
     const minutes = 30 * 60;
     const preArmed = [

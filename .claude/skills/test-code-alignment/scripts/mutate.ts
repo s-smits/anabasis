@@ -1,673 +1,254 @@
-#!/usr/bin/env bun
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import {
-  appendFileSync,
-  containsPath,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "#src/meta/filesystem.ts";
-import { gitMaybe } from "#src/meta/git.ts";
-import { hold, release } from "#src/meta/subprocess.ts";
-import { parseJsonAs } from "#src/meta/json-runtime.ts";
-import { isString, keyIfDefined, keysIf } from "#src/meta/json-shape.ts";
-import { availableParallelism, cpus, tmpdir } from "#src/meta/os.ts";
-import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
-import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import { barredFrom, boxOnly, hostKind } from "./box.ts";
-import { type EnteredMap, onlyThese, testsOf, withoutPassersBy } from "./entered.ts";
-import { collectMutantTasks, mutantIds } from "./faults.ts";
-import {
-  type FleetJob,
-  isCompleteResult,
-  type LocalBatchOutcome,
-  mutantsAtOnce,
-  runFleetMutants,
-  UNMUTATED_FAILURE,
-} from "./fleet.ts";
-import { report } from "./report.ts";
-import {
-  type BatchStdinPayload,
-  type Health,
-  type HealthStore,
-  healthStore,
-  mutationScratch,
-  prepareClones,
-  readBatchStdin,
-  resetOwnedClone,
-  runBunTest,
-  runOrderedSuites,
-  type SuiteGroup,
-} from "./local-runner.ts";
-import { suiteSelector, suitesOf } from "./reach.ts";
-import {
-  changedLines,
-  learn,
-  linesOf,
-  normRel,
-  orderSuitesForMutant,
-  type Result,
-  resultsOf,
-  timingsOf,
-  verdictOf,
-  type Yields,
-} from "./shared.ts";
+import { runCommand } from "#skills/main/cli.ts";
+import { existsSync } from "#src/meta/filesystem.ts";
+import { gitText } from "#src/meta/git.ts";
+import { join, resolve } from "#src/meta/path.ts";
+import { barredFrom, boxOnly } from "./box.ts";
+import { type Fault, faultsOf } from "./faults.ts";
+import { batchFor, drain, markStale, onFrozenTree, type Place, type Round } from "./fleet.ts";
+import { type Candidate, openMarks } from "./marks.ts";
+import { answeredIn, type Fact, folderOf, openNotebook, versionsOf } from "./notebook.ts";
+import { cleanCopy } from "./runner.ts";
+import { changedLines, filesInScope } from "./scope.ts";
+import type { Answer } from "./serve.ts";
 import { refusedByTypes, TYPES } from "./types.ts";
 
-export interface Job extends FleetJob {
-  readonly ids?: ReadonlySet<string>;
-}
-interface Settings {
-  readonly fleet?: boolean | undefined;
-  readonly exclude?: ReadonlySet<string> | undefined;
-  readonly jobs?: number | undefined;
-  readonly local?: number | undefined;
-  readonly stopAtKill: boolean;
-  readonly seconds: number;
-  readonly deadline: number;
-  readonly clones: string;
-  readonly temporaryClones?: boolean;
-  readonly healthCache?: string | undefined;
-  readonly timings?: Readonly<Record<string, number>> | undefined;
-  readonly reuseCommit?: string | undefined;
-  readonly stream?: boolean | undefined;
-  readonly signal?: AbortSignal | undefined;
-  readonly seen?: readonly Result[];
-  readonly yields?: Yields;
-}
-interface LocalContext {
-  readonly realRoot: string;
-  readonly clones: readonly string[];
-  readonly maxConcurrency: number;
-  readonly originals: Map<string, string>;
-  readonly yields: Yields;
-  readonly times: ReadonlyMap<string, number>;
-  readonly health: HealthStore;
-}
-
-const [SEED_SUITES, WAVE_SUITES] = [2, 6];
-const [QUICK_TRIES, QUICK_MS] = [SEED_SUITES + WAVE_SUITES, 5000];
-const TURN_MS = 5 * 60_000;
-
-const stopped = ({ deadline, signal }: Settings): boolean =>
-  Date.now() >= deadline || signal?.aborted === true;
-
-function safeNorm(root: string, file: string, realRoot: string): string {
-  const norm = normRel(root, file, realRoot);
-  if (norm.startsWith("..") || !containsPath(resolve(realRoot, norm), realRoot)) {
-    throw new Error(`mutant file escapes worktree: ${file}`);
-  }
-  return norm;
-}
-
-function createLocalContext(
-  root: string,
-  realRoot: string,
-  allTasks: ReturnType<typeof collectMutantTasks<Job>>,
-  workers: number,
-  settings: Settings & { readonly yields: Yields },
-): LocalContext {
-  const allSuites = new Map<string, readonly string[]>();
-  for (const job of new Set(allTasks.map((task) => task.job))) {
-    for (const [name, paths] of Object.entries(job.suites)) {
-      const existing = allSuites.get(name);
-      if (existing !== undefined && existing.join("\0") !== paths.join("\0")) {
-        throw new Error(`conflicting suite definition for "${name}"`);
-      }
-      if (existing === undefined) allSuites.set(name, paths);
-    }
-  }
-  const clones = prepareClones(
-    root,
-    settings.clones,
-    Math.min(allTasks.length, workers),
-    settings.reuseCommit,
-  );
-  return {
-    realRoot,
-    clones,
-    maxConcurrency: clones.length > 1 ? 2 : 4,
-    originals: new Map(),
-    yields: settings.yields,
-    times: new Map(
-      [...allSuites].flatMap(([name, paths]) => {
-        const each = paths.flatMap((path) => settings.timings?.[path] ?? []);
-        return each.length === paths.length ? [[name, each.reduce((sum, ms) => sum + ms, 0)] as const] : [];
-      }),
-    ),
-    health: healthStore(settings.reuseCommit, settings.healthCache),
-  };
-}
-
-function restoreCloneTarget(
-  clone: string,
-  realClone: string,
-  targetPath: string,
-  original: string,
-  file: string,
-): void {
-  let safe: boolean;
-  try {
-    safe =
-      lstatSync(clone, { throwIfNoEntry: false })?.isDirectory() === true &&
-      realpathSync(clone) === realClone &&
-      containsPath(realpathSync(dirname(targetPath)), realClone);
-  } catch {
-    safe = false;
-  }
-  if (!safe) {
-    if (lstatSync(clone, { throwIfNoEntry: false }) !== undefined) {
-      renameSync(clone, `${clone}.broken-${crypto.randomUUID().slice(0, 8)}`);
-    }
-    throw new Error(`clone topology changed during mutation: ${file}`);
-  }
-  const targetSt = lstatSync(targetPath, { throwIfNoEntry: false });
-  if (targetSt !== undefined && !targetSt.isFile()) rmSync(targetPath, { recursive: true, force: true });
-  writeFileSync(targetPath, original);
-  if (existsSync(join(clone, ".git"))) resetOwnedClone(clone);
-}
-
-function quickest(
-  ordered: SuiteGroup,
-  { times, yields }: Pick<LocalContext, "times" | "yields">,
-  { file, fn }: Pick<Result, "file" | "fn">,
-) {
-  const msOf = (name: string) => times.get(name) ?? 0;
-  const own = basename(file, ".ts");
-  const fast = ordered.filter(
-    ([name]) =>
-      msOf(name) <= QUICK_MS ||
-      basename(name) === own ||
-      (yields.get(`${file}\0${fn ?? ""}\0${name}`)?.kills ?? 0) > 0,
-  );
-  return fast.length > 0 ? fast : ordered.toSorted(([a], [b]) => msOf(a) - msOf(b)).slice(0, 1);
-}
-
-async function runMutantOnClone(req: {
-  readonly clone: string;
-  readonly ctx: LocalContext;
-  readonly job: Job;
-  readonly norm: string;
-  readonly mutant: ReturnType<typeof collectMutantTasks<Job>>[number]["mutant"];
-  readonly original: string;
-  readonly settings: Settings;
-}) {
-  const { clone, ctx, job, norm, mutant, original, settings } = req;
-  const who = testsOf(job.entered, mutant.fn);
-  const all = Object.entries(job.suites);
-  const entries = all.flatMap(([name, paths]): SuiteGroup => {
-    if (who === undefined) return [[name, paths]];
-    const met = who.some((by) => paths.includes(by.split("#")[0] ?? by));
-    return met ? [[name, paths, onlyThese(who, paths, job.names)]] : [];
-  });
-  const targetPath = join(clone, norm);
-  const realClone = realpathSync(clone);
-  const writeSafe = (content: string) => {
-    if (!existsSync(targetPath) || !containsPath(realpathSync(targetPath), realClone))
-      throw new Error(`mutant target escapes clone: ${mutant.file}`);
-    writeFileSync(targetPath, content);
-  };
-  const mutated = original.slice(0, mutant.start) + mutant.text + original.slice(mutant.end);
-  const killed: Record<string, boolean | null> = Object.fromEntries(all.map(([name]) => [name, false]));
-  for (const [name] of entries) killed[name] = null;
-  const limits = {
-    maxConcurrency: ctx.maxConcurrency,
-    seconds: settings.seconds,
-    deadline: settings.deadline,
-    signal: settings.signal,
-  };
-  const note = (name: string, paths: readonly string[], health: Health, said = "") => {
-    const why = /^\(fail\) .*/mu.exec(said)?.[0] ?? "";
-    if (ctx.health.of(paths) === undefined && health !== "passes")
-      console.error(`suite "${name}" ${UNMUTATED_FAILURE} (${health}); here skips it ${why}`.trim());
-    ctx.health.set(paths, health);
-  };
-  for (const [name, paths] of entries)
-    if (ctx.health.of(paths) === undefined && !paths.every((path) => existsSync(join(clone, path))))
-      note(name, paths, "no verdict");
-  const passesUnmutated = async ([name, paths, only]: SuiteGroup[number]) => {
-    const part = only === undefined ? paths : [...paths, only];
-    if (ctx.health.of(part) === undefined && !stopped(settings)) {
-      restoreCloneTarget(clone, realClone, targetPath, original, mutant.file);
-      const run = () => runBunTest(clone, [[name, paths, only]], limits);
-      const first = await run();
-      const { said, stderr } = first.said === null && !stopped(settings) ? await run() : first;
-      if (stopped(settings)) return false;
-      const health = said === null ? "no verdict" : said ? "failed" : "passes";
-      if (only === undefined) note(name, paths, health, stderr);
-      else ctx.health.set(part, health);
-      writeSafe(mutated);
-    }
-    return ctx.health.of(part) === "passes";
-  };
-  const ordered = orderSuitesForMutant({
-    entries: entries.filter(([, paths]) => (ctx.health.of(paths) ?? "passes") === "passes"),
-    times: ctx.times,
-    yields: ctx.yields,
-    file: mutant.file,
-    fn: mutant.fn,
-    stopAtKill: settings.stopAtKill,
-  });
-  writeSafe(mutated);
-  try {
-    const hitDeadline = await runOrderedSuites({
-      ...limits,
-      clone,
-      ordered: job.tries === undefined ? ordered : quickest(ordered, ctx, mutant).slice(0, job.tries),
-      killed,
-      times: ctx.times,
-      stopAtKill: settings.stopAtKill,
-      soloHead: SEED_SUITES,
-      waveSize: WAVE_SUITES,
-      passesUnmutated,
-    });
-    const sick = entries.map(([, paths]) => ctx.health.of(paths) ?? "passes");
-    const unfit =
-      entries.length > 0 && !sick.includes("passes") ? `${entries[0]?.[0] ?? ""}:${sick[0] ?? ""}` : null;
-    return { killed, hitDeadline, unfit };
-  } finally {
-    restoreCloneTarget(clone, realClone, targetPath, original, mutant.file);
-  }
-}
-
-async function isHalfIdle(): Promise<boolean> {
-  const lead = () =>
-    cpus()
-      .flatMap(({ times: { idle, ...busy } }) => [idle, ...Object.values(busy).map((spent) => -spent)])
-      .reduce((sum, each) => sum + each, 0);
-  const before = lead();
-  await Bun.sleep(1000);
-  return lead() > before;
-}
-
-async function runLocalBatch(req: {
-  readonly root: string;
-  readonly ctx: LocalContext;
-  readonly batch: ReturnType<typeof collectMutantTasks<Job>>;
-  readonly settings: Settings;
-  readonly isolateBaselineFail: boolean;
-  readonly recordResult: (job: Job, result: Result) => void;
-}): Promise<LocalBatchOutcome> {
-  const { root, ctx, batch, settings, isolateBaselineFail, recordResult } = req;
-  const timedOutOutcome = (): LocalBatchOutcome => ({
-    completed: new Set(),
-    baselineFailed: new Set(),
-    timedOut: true,
-  });
-  if (stopped(settings)) return timedOutOutcome();
-  const began = Date.now();
-  const [baselineFailed, reported] = [new Set<string>(), new Set<string>()];
-  const completed = new Set<string>();
-  let [cursor, timedOut] = [0, false];
-  const settled = await Promise.allSettled(
-    ctx.clones.map(async (clone, nth) => {
-      const waits = nth >= ctx.clones.length / 2;
-      for (;;) {
-        if (stopped(settings)) {
-          timedOut = true;
-          return;
-        }
-        if (settings.stream === true && completed.size > 0 && Date.now() - began >= TURN_MS) return;
-        if (waits && cursor < batch.length && !(await isHalfIdle())) continue;
-        const item = batch[cursor];
-        cursor += 1;
-        if (item === undefined) return;
-        const { mutant, job } = item;
-        if (baselineFailed.has(job.file)) continue;
-        const norm = safeNorm(root, mutant.file, ctx.realRoot);
-        const original = ctx.originals.get(norm) ?? readFileSync(join(ctx.realRoot, norm), "utf8");
-        ctx.originals.set(norm, original);
-        const { killed, hitDeadline, unfit } = await runMutantOnClone({
-          clone,
-          ctx,
-          job,
-          norm,
-          mutant,
-          original,
-          settings,
-        });
-        if (hitDeadline || stopped(settings)) {
-          timedOut = true;
-          return;
-        }
-        if (baselineFailed.has(job.file)) continue;
-        if (unfit !== null && !reported.has(job.file)) {
-          if (!isolateBaselineFail) throw new Error(`suite ${UNMUTATED_FAILURE}: ${unfit}`);
-          baselineFailed.add(job.file);
-          if (settings.stream === true) console.log(`@BASELINE_FAIL ${job.file}\t${unfit}`);
-          continue;
-        }
-        reported.add(job.file);
-        recordResult(job, {
-          id: mutant.id,
-          file: mutant.file,
-          line: mutant.line,
-          label: mutant.label,
-          fn: mutant.fn,
-          killed,
-        });
-        completed.add(mutant.id);
-      }
-    }),
-  );
-  const failed = settled.find((one): one is PromiseRejectedResult => one.status === "rejected");
-  if (failed !== undefined) throw failed.reason;
-  return { completed, baselineFailed, timedOut };
-}
-
-type Tasks = ReturnType<typeof collectMutantTasks<Job>>;
-
-function stillOpen(selected: Tasks, prior: ReadonlyMap<string, Map<string, Result>>, stopAtKill: boolean) {
-  return selected.filter(({ job, mutant }) => {
-    const row = prior.get(job.out)?.get(mutant.id);
-    if (row === undefined) return true;
-    if (row.killed[TYPES] === true) return false;
-    if (job.tries !== undefined || (stopAtKill && verdictOf(row) === "killed")) return false;
-    return (
-      verdictOf(row) === "unread" ||
-      (!stopAtKill && Object.values(row.killed).includes(null)) ||
-      !isCompleteResult(row, Object.keys(job.suites), stopAtKill)
-    );
-  });
-}
-
-async function allowedByTypes(root: string, open: Tasks, record: (job: Job, result: Result) => void) {
-  if (!existsSync(join(root, "tsconfig.json"))) return open;
-  const scratch = await mutationScratch("types");
-  try {
-    const [copy = ""] = prepareClones(root, join(scratch.path, "types"), 1);
-    const refused = refusedByTypes(
-      copy,
-      open.map(({ mutant }) => mutant),
-    );
-    return open.filter(({ job, mutant: { id, file, line, label, fn } }) => {
-      if (!refused.has(id)) return true;
-      record(job, { id, file, line, label, fn, killed: { [TYPES]: true } });
-      return false;
-    });
-  } finally {
-    await scratch.release();
-  }
-}
-
-export async function runMutants(root: string, given: readonly Job[], settings: Settings) {
-  const realRoot = realpathSync(root);
-  const prior = new Map<string, Map<string, Result>>();
-  for (const { out } of given) {
-    if (out !== "" && !prior.has(out)) prior.set(out, new Map(resultsOf(out).map((row) => [row.id, row])));
-  }
-  const rows = [...(settings.seen ?? []), ...[...prior.values()].flatMap((each) => [...each.values()])];
-  const earlier = [...new Map(rows.map((row) => [row.id, row])).values()];
-  const timings = settings.timings ?? Object.fromEntries(timingsOf(root));
-  const jobs = withoutPassersBy(given, earlier, timings);
-  const selected = collectMutantTasks(root, jobs);
-  const open = stillOpen(selected, prior, settings.stopAtKill);
-  const held = selected.length - open.length;
-  if (open.length === 0) {
-    if (settings.stream === true) console.log("@DONE 0 0");
-    return { read: 0, held, unrun: 0 };
-  }
-  const yields: Yields = new Map(settings.yields);
-  for (const row of earlier) learn(yields, row);
-  const recordResult = (job: Job, result: Result) => {
-    learn(yields, result);
-    const line = JSON.stringify(result);
-    if (settings.stream === true) console.log(`@RESULT ${line}`);
-    else appendFileSync(job.out, `${line}\n`);
-  };
-  const cloneLock = `${settings.clones}.ana-mutate.lock`;
-  const lockSt = lstatSync(cloneLock, { throwIfNoEntry: false });
-  if (lockSt !== undefined && !lockSt.isSymbolicLink()) {
-    throw new Error(`refusing non-lock path: ${cloneLock}`);
-  }
-  mkdirSync(dirname(cloneLock), { recursive: true });
-  if (!hold(cloneLock, "mutate")) {
-    throw new Error(`clone prefix is held by another mutation run: ${settings.clones}`);
-  }
-  let scratch: Awaited<ReturnType<typeof mutationScratch>> | undefined;
-  try {
-    const guarded = boxOnly(
-      realRoot,
-      jobs.map(({ file }) => file),
-    );
-    const tasks = settings.stream === true ? open : await allowedByTypes(root, open, recordResult);
-    const refused = open.length - tasks.length;
-    const openLocal = async (workers: number): Promise<LocalContext> => {
-      if (settings.temporaryClones === true) scratch ??= await mutationScratch("workers");
-      const clones = scratch === undefined ? settings.clones : join(scratch.path, "worker");
-      return createLocalContext(root, realRoot, tasks, workers, { ...settings, clones, yields, timings });
-    };
-    const defaultLocal = mutantsAtOnce(availableParallelism());
-    if (tasks.length === 0) return { read: refused, held, unrun: 0 };
-    if (settings.fleet === true) {
-      const localWorkers = settings.local ?? settings.jobs ?? defaultLocal;
-      if (localWorkers < 0) throw new Error("--local must be non-negative");
-      let localCtx: LocalContext | null = null;
-      const stop = new AbortController();
-      const onStop = () => stop.abort();
-      for (const name of ["SIGINT", "SIGTERM"] as const) runtimeProcess.on(name, onStop);
-      const taskById = new Map(tasks.map((task) => [task.mutant.id, task] as const));
-      const fleet = await runFleetMutants({
-        root,
-        tasks,
-        localWorkers,
-        guarded,
-        stopAtKill: settings.stopAtKill,
-        seconds: settings.seconds,
-        deadline: settings.deadline,
-        exclude: settings.exclude,
-        yields,
-        timings,
-        signal: stop.signal,
-        recordResult,
-        runLocal: async (batch) => {
-          localCtx ??= await openLocal(localWorkers);
-          const fullBatch = batch.flatMap(({ mutant }) => {
-            const hit = taskById.get(mutant.id);
-            return hit === undefined ? [] : [hit];
-          });
-          return runLocalBatch({
-            root,
-            ctx: localCtx,
-            batch: fullBatch,
-            settings: { ...settings, signal: stop.signal },
-            isolateBaselineFail: true,
-            recordResult,
-          });
-        },
-      }).finally(() => {
-        for (const name of ["SIGINT", "SIGTERM"] as const) runtimeProcess.off(name, onStop);
-      });
-      return { read: refused + fleet.read, held, unrun: fleet.unrun };
-    }
-    const requested = settings.local ?? settings.jobs ?? defaultLocal;
-    if (requested <= 0) throw new Error("no local workers available (--local must be positive)");
-    const barred = new Set(
-      tasks.flatMap(({ job: { file } }) => {
-        const why = barredFrom(hostKind(), file, guarded);
-        return why === null ? [] : [`${file}: ${why}`];
-      }),
-    );
-    if (barred.size > 0) throw new Error([...barred].join("\n"));
-    const outcome = await runLocalBatch({
-      root,
-      ctx: await openLocal(requested),
-      batch: tasks,
-      settings,
-      isolateBaselineFail: settings.stream === true,
-      recordResult,
-    });
-    const unrun = Math.max(0, tasks.length - outcome.completed.size);
-    if (settings.stream === true) console.log(`@DONE ${String(outcome.completed.size)} ${String(unrun)}`);
-    return { read: refused + outcome.completed.size, held, unrun };
-  } finally {
-    release(cloneLock);
-    await scratch?.release();
-  }
-}
+type State = "caught" | "answered" | "missed" | "lost" | "waiting";
+type Book = ReturnType<typeof openBook>;
 
 const USAGE = [
-  "usage: mutate.ts list <worktree> <file>... [--ids] [--diff <base>]",
-  "       mutate.ts run <worktree> <file>... --out <jsonl> --suites <auto|quick|test.ts,...|json> [--diff <base>] [--fleet] [--exclude <host>]... [--jobs N] [--local N] [--only <ids>] [--entered <json>] [--stop-at-kill] [--timeout s] [--until <time>] [--clones <prefix>]",
-  "       mutate.ts report <jsonl>... [--old <suite>] [--before <jsonl>] [--survivors | --clusters]",
+  "usage: mutate.ts sweep <tree> [path]... [--diff <base>] [--exclude <host>]... [--until <time>]",
+  "       mutate.ts status <tree> [path]... [--diff <base>]",
 ].join("\n");
+const [TRIES, TYPE_COPIES, SAY_MS] = [3, 2, 60_000];
+const [DENSE_FUNCTION, DENSE_FILE] = [5, 10];
 
-function selectionOf(root: string, source: string): (file: string) => Job["suites"] {
-  if (source === "auto" || source === "quick") return suiteSelector(root).suitesFor;
-  const paths = source.split(",").map((path) => path.trim());
-  const suites = paths.every((path) => path.endsWith(".test.ts"))
-    ? suitesOf(paths.map((path) => safeNorm(root, path, realpathSync(root))))
-    : parseJsonAs<Job["suites"]>(readFileSync(source, "utf8"));
-  return () => suites;
-}
+const placeOf = ({ file, fn }: Fault) => `${file}\0${fn}`;
 
-function askedJobs(
-  args: CommandArgs,
-  root: string,
-  files: readonly string[],
-  out: string,
-  changedIds: ((file: string) => ReadonlySet<string>) | null,
-): Job[] {
-  const source = args.required("suites");
-  const suitesFor = selectionOf(root, source);
-  const tries = source === "quick" ? QUICK_TRIES : undefined;
-  const [only, map] = [args.value("only"), args.value("entered")];
-  const { commit, entered, names }: EnteredMap =
-    map === null ? { commit: null, entered: {} } : parseJsonAs<EnteredMap>(readFileSync(map, "utf8"));
-  if (map !== null && commit !== gitMaybe(root, "rev-parse", "HEAD"))
-    return args.die(`--entered was made on commit ${String(commit)}, so it misses the tests written since`);
-  if (only !== null && !existsSync(only)) return args.die(`--only file does not exist: ${only}`);
-  const ids = only === null ? undefined : new Set(linesOf(only).map((id) => id.replace(/^(?:\.\/)+/u, "")));
-  return files.flatMap((file) => {
-    const selected = changedIds === null ? ids : changedIds(file);
-    if (selected?.size === 0 || mutantIds(root, file).size === 0) return [];
-    const suites = suitesFor(file);
-    if (Object.keys(suites).length === 0) return args.die(`no suites for ${file}`);
-    return [
-      {
-        file,
-        out,
-        suites,
-        ...keyIfDefined("tries", tries),
-        names,
-        ...keyIfDefined("entered", entered[file]),
-        ...keyIfDefined("ids", selected),
-      },
-    ];
+function openBook(tree: string, home: string, paths: readonly string[], diff: string | null) {
+  const lines = diff === null ? null : changedLines(tree, diff);
+  const files = filesInScope(tree, paths);
+  const faults = files.flatMap((file) => {
+    if (lines !== null && !lines.has(file)) return [];
+    const changed = lines?.get(file);
+    return faultsOf(tree, file).filter(({ line }) => changed === undefined || changed.has(line));
   });
+  const versions = versionsOf(tree);
+  const marks = openMarks(tree, home, files, versions);
+  const notebook = openNotebook(folderOf(home), marks.msOf);
+  const answered = answeredIn(tree);
+  const typed = existsSync(join(tree, "tsconfig.json"));
+  const same = ([test, version]: readonly [string, string], { file }: Fault) =>
+    versions.of(test, file) === version;
+  const isCaught = (fault: Fault) => [...notebook.of(fault).caught].some((one) => same(one, fault));
+  const left = (fault: Fault): Candidate[] => {
+    const { passed } = notebook.of(fault);
+    const near = marks.candidates(fault.file, fault.fn);
+    const useful = near.filter(({ test }) => !notebook.isPasserBy(fault.file, test));
+    return (useful.length > 0 ? useful : near).filter(
+      ({ test }) => passed.get(test) !== versions.of(test, fault.file),
+    );
+  };
+  const untyped = (fault: Fault) =>
+    typed && notebook.of(fault).passed.get(TYPES) !== versions.of(TYPES, fault.file);
+  const stateOf = (fault: Fault): State => {
+    if (isCaught(fault)) return "caught";
+    if (answered.has(fault.id)) return "answered";
+    if (untyped(fault) || left(fault).length > 0) return "waiting";
+    return notebook.of(fault).caught.size > 0 ? "lost" : "missed";
+  };
+  return { tree, faults, versions, marks, notebook, answered, isCaught, left, untyped, stateOf };
 }
 
-async function runCli(args: CommandArgs): Promise<number | undefined> {
-  const [sub = "", first = "", ...rest] = args.positionals;
-  const diff = args.value("diff");
-  if (sub !== "list" && args.flag("ids")) return args.die("--ids requires list");
-  if (diff !== null && (sub === "report" || args.flag("batch-stdin") || args.value("only") !== null))
-    return args.die("--diff needs list or run without --only");
-  if (sub === "report") return report(args, [first, ...rest]);
-  const batchStdin = args.flag("batch-stdin");
-  if (!batchStdin && rest.length === 0) return args.die(USAGE);
-  const changed = diff === null ? null : changedLines(first, diff);
-  const selection = (file: string) =>
-    changed !== null && !changed.has(file) ? new Set<string>() : mutantIds(first, file, changed?.get(file));
-  const real = realpathSync(first);
-  const files = [...new Set(rest.map((file) => safeNorm(first, file, real)))];
-  if (sub === "list") {
-    for (const file of files) {
-      const ids = selection(file);
-      if (args.flag("ids")) {
-        for (const id of ids) console.log(id);
-      } else console.log(`${file}\t${String(ids.size)}`);
+function tell(book: Book): number {
+  const states = book.faults.map((fault) => ({ fault, state: book.stateOf(fault) }));
+  const open = states.filter(({ state }) => state !== "caught" && state !== "answered");
+  const inFile = Map.groupBy(open, ({ fault }) => fault.file);
+  for (const [key, all] of Map.groupBy(open, ({ fault }) => placeOf(fault))) {
+    const [file = "", fn = ""] = key.split("\0");
+    const unnoticed = all.filter(({ state }) => state !== "waiting").length;
+    const dense =
+      unnoticed >= DENSE_FUNCTION || (unnoticed > 0 && (inFile.get(file)?.length ?? 0) >= DENSE_FILE);
+    const unentered = unnoticed === 0 || book.marks.entered(file, fn) ? "" : ", which no test enters";
+    console.log(`\n${file} ${fn}${unentered}${dense ? ": simplify this before adding a test" : ""}`);
+    for (const { fault, state } of all) {
+      const { caught, stuck } = book.notebook.of(fault);
+      const why =
+        state === "lost"
+          ? ` (${[...caught.keys()][0] ?? ""} noticed it before)`
+          : stuck === undefined
+            ? ""
+            : ` (${stuck})`;
+      console.log(`  ${String(fault.line)}  ${state}  [${fault.label}]  ${fault.source.slice(0, 110)}${why}`);
     }
-    return;
   }
-  if (sub !== "run") return args.die(USAGE);
-  const [fleet, stream] = [args.flag("fleet"), args.flag("stream")];
-  const exclude = new Set(args.list("exclude").flatMap((item) => item.split(",").filter(Boolean)));
-  const deadline = args.time("until") ?? Number.POSITIVE_INFINITY;
-  const [jobs, local, seconds] = [
-    args.int("jobs") ?? undefined,
-    args.int("local") ?? undefined,
-    args.int("timeout") ?? 300,
-  ];
-  if (jobs !== undefined && jobs <= 0) args.die(`--jobs must be positive: ${String(jobs)}`);
-  if (local !== undefined && (fleet ? local < 0 : local <= 0)) {
-    args.die(`--local must be ${fleet ? "non-negative" : "positive"}: ${String(local)}`);
-  }
-  if (seconds <= 0) args.die(`--timeout must be positive: ${String(seconds)}`);
-  let runJobs: Job[];
-  let reuseCommit: string | undefined;
-  let clonesPrefix: string;
-  const healthCache = args.value("health-cache");
-  let signal: AbortSignal | undefined;
-  let yields: Yields | undefined;
-  let timings: BatchStdinPayload["timings"];
-  let stopWatch = () => {};
-  if (batchStdin) {
-    const read = await readBatchStdin();
-    const batch = read.payload;
-    signal = read.signal;
-    yields = new Map(batch.yields);
-    timings = batch.timings;
-    stopWatch = read.stopWatch;
-    reuseCommit = isString(batch.commit) && batch.commit !== "" ? batch.commit : undefined;
-    if (reuseCommit !== undefined && gitMaybe(first, "rev-parse", "HEAD") !== reuseCommit) {
-      stopWatch();
-      return args.die(`batch commit mismatch: expected ${reuseCommit}`);
-    }
-    clonesPrefix = resolve(
-      args.value("clones") ?? join(tmpdir(), `ana-mutate-batch-${String(Bun.nanoseconds())}`),
-    );
-    runJobs = batch.jobs.map((j) => ({
-      file: safeNorm(first, j.file, real),
-      out: "",
-      suites: j.suites,
-      names: batch.names,
-      ...keyIfDefined("entered", j.entered),
-      ...keyIfDefined("tries", j.tries),
-      ...keysIf(j.ids !== undefined, () => ({ ids: new Set(j.ids) })),
-    }));
-  } else {
-    const out = args.required("out");
-    clonesPrefix = args.value("clones") ?? out;
-    runJobs = askedJobs(args, first, files, out, changed === null ? null : selection);
-  }
-  let ran: Awaited<ReturnType<typeof runMutants>>;
-  try {
-    ran = await runMutants(first, runJobs, {
-      fleet,
-      ...keysIf(exclude.size > 0, () => ({ exclude })),
-      jobs,
-      local,
-      stopAtKill: args.flag("stop-at-kill"),
-      seconds,
-      deadline,
-      clones: clonesPrefix,
-      temporaryClones: runtimeProcess.platform === "linux" && args.value("clones") === null,
-      healthCache: healthCache === null ? undefined : resolve(healthCache),
-      timings,
-      reuseCommit,
-      stream,
-      signal,
-      ...keyIfDefined("yields", yields),
-    });
-  } catch (error) {
-    return args.die(errorMessage(error));
-  } finally {
-    stopWatch();
-  }
-  if (signal?.aborted === true) return 1;
-  if (stream) return 0;
-  console.log(`${String(ran.read)} mutants run, ${String(ran.held)} held before`);
-  if (ran.unrun > 0) {
-    const why =
-      Date.now() >= deadline ? ` at ${new Date(deadline).toISOString()}` : ", since no worker gave a verdict";
-    args.die(`${String(ran.unrun)} mutants left unrun${why}; run again`);
-  }
+  const count = (wanted: State) => states.filter(({ state }) => state === wanted).length;
+  for (const { id } of book.faults.filter((one) => book.answered.has(one.id) && book.isCaught(one)))
+    console.log(`\n${id} has an answer, but a test catches it now: remove the row`);
+  console.log(
+    `\n${String(states.length)} faults: ${(["caught", "answered", "missed", "lost", "waiting"] as const).map((state) => `${String(count(state))} ${state}`).join(", ")}`,
+  );
+  return open.length;
+}
+
+async function checkTypes(book: Book, { side, commit }: Round): Promise<void> {
+  const open = book.faults.filter((fault) => book.stateOf(fault) === "waiting" && book.untyped(fault));
+  if (open.length === 0) return;
+  const copies = Array.from({ length: TYPE_COPIES }, (_, at) => join(side, `types-${String(at)}`));
+  for (const copy of copies) cleanCopy(book.tree, commit, copy);
+  const refused = await refusedByTypes(copies, open);
+  book.notebook.add(
+    open.map(({ id, code, fn, file }): Fact => {
+      const version = book.versions.of(TYPES, file);
+      return {
+        id,
+        code,
+        fn,
+        ...(refused.has(id) ? { caught: [TYPES, version] } : { passed: { [TYPES]: version } }),
+      };
+    }),
+  );
+  console.error(`the types refuse ${String(refused.size)} of ${String(open.length)} open faults`);
+}
+
+const keyOf = ({ test, only }: Candidate) => (only === undefined ? test : `${test} -t ${only}`);
+
+function testsAt(book: Book, places: ReadonlySet<Place>, guarded: ReadonlySet<string>) {
+  const [tries, unfit] = [new Map<string, number>(), new Map<string, string>()];
+  const isUnfit = (place: Place, key: string) => unfit.has(`${place.name}\0${key}`);
+  const mayRun = ({ is }: Place, { file }: Fault) => barredFrom(is, file, guarded) === null;
+  return {
+    mayRun,
+    leftAt: (place: Place, fault: Fault): Candidate[] =>
+      book
+        .left(fault)
+        .filter(({ test }) => !isUnfit(place, test) && (tries.get(`${fault.id}\0${test}`) ?? 0) < TRIES)
+        .map((one) => (isUnfit(place, keyOf(one)) ? { test: one.test } : one)),
+    noteUnread: (place: Place, { id }: Fault, [test, why]: readonly [string, string]) => {
+      const tried = (tries.get(`${id}\0${test}`) ?? 0) + 1;
+      tries.set(`${id}\0${test}`, tried);
+      if (tried === TRIES) console.error(`${id}: no verdict from ${test} on ${place.name}: ${why}`);
+    },
+    noteUnfit: (place: Place, key: string, why: string) => {
+      unfit.set(`${place.name}\0${key}`, why);
+      if (!key.includes(" -t "))
+        console.error(`${place.name} leaves out ${key}, which fails on sound code: ${why}`);
+    },
+    reasonFor: (fault: Fault): string => {
+      const able = [...places].filter((place) => mayRun(place, fault));
+      if (able.length === 0) return barredFrom("bare", fault.file, guarded) ?? "no host takes part";
+      const [test = ""] = book.left(fault).map((one) => one.test);
+      const why = able.flatMap((place) => unfit.get(`${place.name}\0${test}`) ?? [])[0];
+      return why === undefined ? `no verdict from ${test}` : `${test} fails on sound code: ${why}`;
+    },
+  };
+}
+
+function nthInFunction(faults: readonly Fault[]): ReadonlyMap<string, number> {
+  const seen = new Map<string, number>();
+  return new Map(
+    faults.map((fault) => {
+      const nth = seen.get(placeOf(fault)) ?? 0;
+      seen.set(placeOf(fault), nth + 1);
+      return [fault.id, nth] as const;
+    }),
+  );
+}
+
+function faultRound(round: Round, book: Book) {
+  const { notebook, versions, marks } = book;
+  const guarded = boxOnly(book.tree, [...new Set(book.faults.map(({ file }) => file))]);
+  const { mayRun, leftAt, noteUnread, noteUnfit, reasonFor } = testsAt(book, round.places, guarded);
+  const [sound, nth] = [new Map<string, Set<string>>(), nthInFunction(book.faults)];
+  const byId = new Map(book.faults.map((fault) => [fault.id, fault]));
+  const isScarce = (place: Place, { file }: Fault) =>
+    place.is === "box" ? guarded.has(file) : barredFrom("box", file, guarded) !== null;
+  const record = (place: Place, { id, passed, caught, by, unread }: Answer) => {
+    const fault = byId.get(id);
+    if (fault === undefined) return;
+    if (unread !== undefined) noteUnread(place, fault, unread);
+    if (caught === undefined && passed.length === 0) return;
+    const named = caught === undefined ? undefined : versions.namedIn(caught, by);
+    notebook.add([
+      {
+        id,
+        code: fault.code,
+        fn: fault.fn,
+        caught: named === undefined ? undefined : [named, versions.of(named, fault.file)],
+        passed: Object.fromEntries(passed.map((test) => [test, versions.of(test, fault.file)])),
+      },
+    ]);
+  };
+  let told = Date.now();
+  const open = () => book.faults.filter((fault) => !book.isCaught(fault) && !book.answered.has(fault.id));
+  return {
+    run: () =>
+      drain<Fault>(round, {
+        busy: new Set(),
+        wanted: (place) => {
+          notebook.refresh();
+          if (Date.now() - told > SAY_MS) {
+            told = Date.now();
+            console.error(
+              `${new Date().toISOString().slice(11, 16)}Z  ${String(open().length)} faults uncaught`,
+            );
+          }
+          return open().filter((fault) => mayRun(place, fault) && leftAt(place, fault).length > 0);
+        },
+        batch: (place, wanted) => {
+          const workers = [...round.places].reduce((sum, each) => sum + each.workers, 0);
+          const share = Math.ceil((wanted.length * place.workers) / (workers * 2));
+          const first = wanted.toSorted(
+            (a, b) =>
+              Number(isScarce(place, b)) - Number(isScarce(place, a)) ||
+              (nth.get(a.id) ?? 0) - (nth.get(b.id) ?? 0),
+          );
+          const taken = first.slice(0, Math.max(place.workers, Math.min(place.workers * 24, share)));
+          const faults = taken.map((fault) => {
+            const { id, file, start, end, text } = fault;
+            const tests = notebook.likeliest(fault, leftAt(place, fault));
+            return {
+              id,
+              file,
+              start,
+              end,
+              text,
+              tests: tests.map((one) => ({ ...one, ms: marks.msOf(one.test) })),
+            };
+          });
+          const own = { faults, sound: [...(sound.get(place.name) ?? [])] };
+          return { taken, asked: { ...batchFor(round, place), ...own } };
+        },
+        say: (place, said) => {
+          if ("answer" in said) record(place, said.answer);
+          else if ("sound" in said)
+            sound.set(place.name, (sound.get(place.name) ?? new Set()).add(said.sound));
+          else if ("unfit" in said) noteUnfit(place, said.unfit, said.why);
+        },
+      }),
+    explain: () =>
+      notebook.add(
+        open()
+          .filter((fault) => book.left(fault).length > 0)
+          .map((fault) => ({ id: fault.id, code: fault.code, fn: fault.fn, stuck: reasonFor(fault) })),
+      ),
+  };
+}
+
+async function sweep(round: Round, home: string, paths: readonly string[], base: string | null) {
+  const from = base === null ? null : gitText(home, "rev-parse", "--verify", `${base}^{commit}`);
+  const book = openBook(round.tree, home, paths, from);
+  const filesOf = (...states: readonly State[]) =>
+    new Set(book.faults.filter((fault) => states.includes(book.stateOf(fault))).map(({ file }) => file));
+  await Promise.all([checkTypes(book, round), markStale(round, book.marks, filesOf("waiting"), false)]);
+  const faults = faultRound(round, book);
+  do await faults.run();
+  while (
+    !round.halted() &&
+    round.places.size > 0 &&
+    (await markStale(round, book.marks, filesOf("waiting", "missed", "lost"), true))
+  );
+  if (!round.halted()) faults.explain();
+  return tell(book);
 }
 
 if (import.meta.main) {
@@ -675,31 +256,19 @@ if (import.meta.main) {
     {
       name: "mutate",
       usage: USAGE,
-      options: {
-        ids: "flag",
-        diff: "text",
-        out: "text",
-        suites: "text",
-        fleet: "flag",
-        exclude: "list",
-        jobs: "int",
-        local: "int",
-        only: "text",
-        entered: "text",
-        "stop-at-kill": "flag",
-        timeout: "int",
-        until: "time",
-        clones: "text",
-        "health-cache": "text",
-        "batch-stdin": "flag",
-        stream: "flag",
-        old: "text",
-        survivors: "flag",
-        clusters: "flag",
-        before: "text",
-      },
+      options: { diff: "text", exclude: "list", until: "time" },
       positionals: [2, Number.POSITIVE_INFINITY],
     },
-    runCli,
+    async (args) => {
+      const [verb = "", tree = "", ...paths] = args.positionals;
+      const home = gitText(resolve(tree), "rev-parse", "--show-toplevel");
+      const base = args.value("diff");
+      if (verb === "sweep") {
+        const given = { exclude: args.list("exclude"), until: args.time("until") };
+        return Number((await onFrozenTree(home, given, (round) => sweep(round, home, paths, base))) > 0);
+      }
+      if (verb !== "status") return args.die(USAGE, 2);
+      return Number(tell(openBook(home, home, paths, base)) > 0);
+    },
   );
 }

@@ -25,7 +25,7 @@ const HANDS_ON = /^(?:src\/meta|tools\/run(?:s|time)|\.claude\/skills\/test-code
 const isMacOnly = (file: string): boolean => basename(file).startsWith("darwin");
 
 const BOX_ONLY =
-  "it ends processes, deletes folders or hands such code its input, so its mutants run only in a box; add --fleet to use one that takes part";
+  "it ends processes, deletes folders or hands such code its input, so its faults run only in a box, and none takes part";
 
 const HOST_KINDS = ["box", "mac", "bare"] as const;
 export type HostKind = (typeof HOST_KINDS)[number];

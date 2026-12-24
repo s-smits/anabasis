@@ -1,11 +1,4 @@
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from "../../meta/filesystem.ts";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "../../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../../meta/json-runtime.ts";
 import { asRecord, asString, isRecord, isString, type JsonObject } from "../../meta/json-shape.ts";
 import { join } from "../../meta/path.ts";
@@ -38,6 +31,7 @@ interface TranscriptTurn {
 }
 
 export interface ParsedTranscript {
+  readonly assistantUuid: string | null;
   readonly sessionId: string | null;
   readonly lines: readonly string[];
   readonly turns: readonly TranscriptTurn[];
@@ -95,6 +89,7 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
   const compactions: number[] = [];
   let current: TurnAcc | null = null;
   let messageId: string | null = null;
+  let assistantUuid: string | null = null;
   for (const [lineIndex, [, entry]] of rows.entries()) {
     if (entry.subtype === "compact_boundary") {
       compactions.push(turns.length);
@@ -116,6 +111,7 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
         };
         turns.push(current);
       }
+      assistantUuid = entry.uuid;
       messageId = id;
       current.end = entry.uuid;
       current.endLine = lineIndex;
@@ -144,6 +140,7 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
   }
   return {
     sessionId,
+    assistantUuid,
     lines: rows.map(([line]) => line),
     compactions,
     turns: turns.map((turn, index) => ({
@@ -228,12 +225,29 @@ export function stageResume(
   return stage(configDir, sessionId, [...lines, reply]);
 }
 
-export function saveTranscript(configDir: string, persist: ClaudePersist, sessionId: string): void {
+export function saveTranscript(
+  configDir: string,
+  persist: ClaudePersist,
+  sessionId: string,
+  uuid: string,
+  pending: readonly string[],
+): boolean {
   const source = join(configDir, "projects", CLAUDE_PROJECT_DIR, `${sessionId}.jsonl`);
-  if (!isSafePathSegment(persist.seat) || !isSafePathSegment(sessionId) || !existsSync(source)) return;
+  if (!isSafePathSegment(persist.seat) || !isSafePathSegment(sessionId) || !existsSync(source)) return false;
+  const snapshot = readFileSync(source, "utf8");
+  if (!snapshot.includes(uuid)) return false;
+  const parsed = transcriptTurns(snapshot);
+  const open = parsed.turns.at(-1)?.open;
+  if (
+    parsed.assistantUuid !== uuid ||
+    open?.length !== pending.length ||
+    !pending.every((id) => open.includes(id))
+  )
+    return false;
   mkdirSync(persist.dir, { recursive: true });
   const target = join(persist.dir, `${persist.seat}.jsonl`);
   const temp = `${target}.${String(runtimeProcess.pid)}.tmp`;
-  copyFileSync(source, temp);
+  writeFileSync(temp, snapshot);
   renameSync(temp, target);
+  return true;
 }

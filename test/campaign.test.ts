@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it, setDefaultTimeout, spyOn } from "bun:te
 import { hold, release } from "../src/meta/holder.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { DEFAULT_LEVEL } from "../src/kernel/compare.ts";
-import { latestBuilt, promoted } from "../src/kernel/reports.ts";
+import { latestBuilt, promoted, publicDraw } from "../src/kernel/reports.ts";
 import { sizeLines } from "../src/kernel/size.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { GUIDE_FILE, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
@@ -667,9 +667,9 @@ describe("the judged comparison's reserve", () => {
     }
   });
 
-  it("preregisters 15-task poweredFloor prefix with aligned cap on wholly-fresh unjudged starter reads and keeps 20 on candidates", async () => {
-    const twenty = fixtureTasks(20).map((task, i) => ({ ...task, family: `fam-${String(i % 5)}` }));
-    layOutPack(folderOf(STARTER_DRAW), twenty, 0);
+  it("keeps the starter prefix and draws the candidate screen across the full selected set", async () => {
+    const pool = fixtureTasks(28).map((task, i) => ({ ...task, family: `fam-${String(i % 5)}` }));
+    layOutPack(folderOf(STARTER_DRAW), pool, 0);
     const campaign = await openCampaign({ name: STARTER_DRAW });
     const baseStarter = await starter(campaign);
     const makeHarness = async (note: string) => {
@@ -701,11 +701,13 @@ describe("the judged comparison's reserve", () => {
       billed: 1,
     });
     append(campaign.log, "harness.promoted", { harness: h1.digest, from: baseStarter.digest });
-    for (const task of twenty) {
+    const admit = (task: (typeof pool)[number]) => {
       const version = taskVersion(campaign.pack(task));
       append(campaign.log, "task.proposed", { version, family: task.family, taskId: task.taskId });
       append(campaign.log, "task.gate", { version, outcome: "passed", gate: 1 });
-    }
+      return version;
+    };
+    for (const task of pool.slice(0, 20)) admit(task);
     const expectedStarter = scoredSet(read(campaign.log), 15, publicContractHash(campaign.contract)).tasks;
     expect(expectedStarter).toHaveLength(15);
     let solveSeq = 0;
@@ -795,6 +797,10 @@ describe("the judged comparison's reserve", () => {
       )?.data;
       expect(manualStart?.screen).toBeUndefined();
 
+      const added = pool.slice(20).map(admit);
+      const trace = read(campaign.log);
+      const selected = scoredSet(trace, 20, publicContractHash(campaign.contract)).tasks;
+      expect(new Set(selected.slice(0, SCREEN_TASKS))).toEqual(new Set(added));
       const candReport = await runCheckpoint({
         campaign,
         setting,
@@ -811,7 +817,11 @@ describe("the judged comparison's reserve", () => {
       const candStart = read(campaign.log).find(
         ({ kind, data }) => kind === "comparison.started" && data.session === "g-cand",
       )?.data;
-      expect(candStart?.tasks).toHaveLength(20);
+      const draw = publicDraw(trace, selected, "g-cand");
+      expect(candStart?.tasks).toEqual(draw);
+      const freshCount = draw.slice(0, SCREEN_TASKS).filter((task) => added.includes(task)).length;
+      expect(freshCount).toBeGreaterThan(0);
+      expect(freshCount).toBeLessThan(SCREEN_TASKS);
       expect(candStart?.screen).toBe(SCREEN_TASKS);
 
       append(campaign.log, "harness.promoted", { harness: h2.digest, from: h1.digest });

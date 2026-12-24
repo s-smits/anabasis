@@ -23,7 +23,7 @@ import {
 import { codeObjective, type Contract, hasJudge, publicContractHash } from "#src/kernel/contract.ts";
 import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
-import { type Cap, capHolds, referenceOf } from "#src/kernel/reports.ts";
+import { type Cap, capHolds, publicDraw, referenceOf } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { readBrief } from "#src/kernel/verify.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
@@ -245,7 +245,7 @@ export async function runCheckpoint(input: {
     old,
     fresh: candidate,
     starter: starterKept,
-    tasks,
+    tasks: screen === undefined ? tasks : publicDraw(trace, tasks, id),
     solves: setting.solves,
     level: input.level,
     objective: objectiveNamed(campaign),

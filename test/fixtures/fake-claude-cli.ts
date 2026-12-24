@@ -54,6 +54,13 @@ function answer(line: string): void {
     process.stdout.write(`${JSON.stringify({ type: "control_response", response })}\n`);
   } else if (message.type === "user" && message.priority !== "next") {
     process.stdout.write(readFileSync(join(home, "replay.jsonl"), "utf8"));
+    const delayed = join(home, "delayed.jsonl");
+    if (existsSync(delayed)) {
+      const row = readFileSync(delayed, "utf8");
+      const project = join(home, "claude-config", "projects", "seat");
+      mkdirSync(project, { recursive: true });
+      setTimeout(() => appendFileSync(join(project, "11111111-2222-3333-4444-555555555555.jsonl"), row), 40);
+    }
   }
 }
 

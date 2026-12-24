@@ -259,12 +259,17 @@ export function stageResume(
   return stage(configDir, sessionId, [...lines, reply]);
 }
 
+export interface OpenCalls {
+  readonly host: readonly string[];
+  readonly native: readonly string[];
+}
+
 export function saveTranscript(
   configDir: string,
   persist: ClaudePersist,
   sessionId: string,
   uuid: string,
-  pending: readonly string[],
+  { host, native }: OpenCalls,
 ): string | null {
   if (!isSafePathSegment(persist.seat) || !isSafePathSegment(sessionId)) return "unsafe transcript path";
   const source = join(configDir, "projects", CLAUDE_PROJECT_DIR, `${sessionId}.jsonl`);
@@ -272,12 +277,11 @@ export function saveTranscript(
   const snapshot = readFileSync(source, "utf8");
   if (!snapshot.includes(uuid)) return `assistant uuid ${uuid} not yet on disk`;
   const parsed = transcriptTurns(snapshot);
-  const last = parsed.turns.at(-1);
-  const open = last ? hostCalls(last) : [];
+  const open = parsed.turns.at(-1)?.open.filter((id) => !native.includes(id)) ?? [];
   if (parsed.assistantUuid !== uuid)
     return `assistant uuid mismatch (disk ${parsed.assistantUuid ?? "none"} vs ${uuid})`;
-  if (open.length !== pending.length || !pending.every((id) => open.includes(id)))
-    return `open tools mismatch (disk [${open.join(",")}] vs expected [${pending.join(",")}])`;
+  if (open.length !== host.length || !host.every((id) => open.includes(id)))
+    return `open tools mismatch (disk [${open.join(",")}] vs expected [${host.join(",")}])`;
   mkdirSync(persist.dir, { recursive: true });
   const target = join(persist.dir, `${persist.seat}.jsonl`);
   const temp = `${target}.${String(runtimeProcess.pid)}.tmp`;

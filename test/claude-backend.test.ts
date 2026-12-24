@@ -1455,46 +1455,52 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
       },
     ]);
 
-    const mixedTurnOne = [
-      JSON.stringify({
-        type: "assistant",
-        parent_tool_use_id: null,
-        message: {
-          model: "claude-haiku-4-5-20251001",
-          content: [
-            { type: "tool_use", id: "ws-par", name: "WebSearch", input: { query: "parallel search" } },
-            { type: "tool_use", id: "mcp-par", name: "mcp__custom-tools__read", input: { path: "a.txt" } },
-          ],
-          usage: { input_tokens: 4, output_tokens: 6 },
-        },
-      }),
-      JSON.stringify({
-        type: "stream_event",
-        event: {
-          type: "message_delta",
-          delta: { stop_reason: "tool_use" },
-          usage: { input_tokens: 4, output_tokens: 6 },
-        },
-      }),
-      JSON.stringify({ type: "stream_event", event: { type: "message_stop" } }),
-    ].join("\n");
-    const mixed = sandbox({ compaction: "off" }, "claude", TEXT, () => `${mixedTurnOne}\n`);
-    try {
-      const t1 = await mixed.turn([OPENING]);
-      expect(t1.stopReason).toBe("toolUse");
-      expect(t1.diagnostics).toHaveLength(1);
-      expect(t1.diagnostics?.[0]?.type).toBe(CLAUDE_NATIVE_TOOL);
-      expect(t1.diagnostics?.[0]?.details).toEqual({
-        toolCallId: "ws-par",
-        tool: "WebSearch",
-        args: { query: "parallel search" },
-        isError: false,
-        unfinished: true,
-        text: "no result before the turn ended",
-        ms: null,
-      });
-    } finally {
-      mixed.shutdown.abort();
+    const mixedTurn = (name: string) =>
+      [
+        JSON.stringify({
+          type: "assistant",
+          parent_tool_use_id: null,
+          message: {
+            model: "claude-haiku-4-5-20251001",
+            content: [
+              { type: "tool_use", id: "ws-par", name, input: { query: "parallel search" } },
+              { type: "tool_use", id: "mcp-par", name: "mcp__custom-tools__read", input: { path: "a.txt" } },
+            ],
+            usage: { input_tokens: 4, output_tokens: 6 },
+          },
+        }),
+        JSON.stringify({
+          type: "stream_event",
+          event: {
+            type: "message_delta",
+            delta: { stop_reason: "tool_use" },
+            usage: { input_tokens: 4, output_tokens: 6 },
+          },
+        }),
+        JSON.stringify({ type: "stream_event", event: { type: "message_stop" } }),
+      ].join("\n");
+    for (const tool of ["WebSearch", "bash", "mcp__custom-tools__no_such_tool"]) {
+      const mixed = sandbox({ compaction: "off" }, "claude", TEXT, () => `${mixedTurn(tool)}\n`);
+      try {
+        const t1 = await mixed.turn([OPENING]);
+        expect(t1.stopReason).toBe("toolUse");
+        expect(t1.content.flatMap((block) => (block.type === "toolCall" ? [block.id] : []))).toEqual([
+          "mcp-par",
+        ]);
+        expect(t1.diagnostics).toHaveLength(1);
+        expect(t1.diagnostics?.[0]?.type).toBe(CLAUDE_NATIVE_TOOL);
+        expect(t1.diagnostics?.[0]?.details).toEqual({
+          toolCallId: "ws-par",
+          tool,
+          args: { query: "parallel search" },
+          isError: false,
+          unfinished: true,
+          text: "no result before the turn ended",
+          ms: null,
+        });
+      } finally {
+        mixed.shutdown.abort();
+      }
     }
   });
 
@@ -1649,7 +1655,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
         message: {
           id: "msg_tool",
           model: haiku.id,
-          content: [{ type: "tool_use", id: "tu_delayed", name: "mcp__custom-tools__bash", input: {} }],
+          content: [{ type: "tool_use", id: "tu_delayed", name: "mcp__custom-tools__read", input: {} }],
           usage: { input_tokens: 4, output_tokens: 2 },
         },
       }),
@@ -1682,7 +1688,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
           message: {
             id: "msg_tool",
             model: haiku.id,
-            content: [{ type: "tool_use", id: "tu_delayed", name: "mcp__custom-tools__bash", input: {} }],
+            content: [{ type: "tool_use", id: "tu_delayed", name: "mcp__custom-tools__read", input: {} }],
           },
         })}\n`,
       );
@@ -1738,7 +1744,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
           id: "msg_tool",
           model: haiku.id,
           content: [
-            { type: "tool_use", id: "tu_delayed", name: "mcp__custom-tools__bash", input: {} },
+            { type: "tool_use", id: "tu_delayed", name: "mcp__custom-tools__read", input: {} },
             { type: "tool_use", id: "tu_extra", name: "mcp__custom-tools__read", input: {} },
           ],
         },

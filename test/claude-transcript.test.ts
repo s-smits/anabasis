@@ -130,7 +130,9 @@ describe.concurrent("Claude transcript forks and saves", () => {
       ["x-none", "22222222-2222-3333-4444-555555555555", false, "transcript file not created"],
     ];
     for (const [seat, session, saved, fault] of cases) {
-      expect(saveTranscript(config, { dir: out, seat }, session, "a3-open", ["tu_orphan"])).toBe(fault);
+      expect(
+        saveTranscript(config, { dir: out, seat }, session, "a3-open", { host: ["tu_orphan"], native: [] }),
+      ).toBe(fault);
       expect(existsSync(join(out, `${seat}.jsonl`))).toBe(saved);
     }
     expect(readFileSync(join(out, "x-1.jsonl"), "utf8")).toBe(transcript);
@@ -164,7 +166,9 @@ describe.concurrent("Claude transcript forks and saves", () => {
           );
         const original = `${rows.join("\n")}\n`;
         writeFileSync(file, original);
-        expect(saveTranscript(dir, snapshot, sid, "mixed", ["host"])).toBeNull();
+        expect(
+          saveTranscript(dir, snapshot, sid, "mixed", { host: ["host"], native: ["search"] }),
+        ).toBeNull();
         expect(() => stageResume(dir, snapshot, [])).toThrow("Missing results");
         const result = { type: "tool_result", tool_use_id: "host", content: "committed" };
         stageResume(dir, snapshot, [result]);
@@ -187,14 +191,18 @@ describe.concurrent("Claude transcript forks and saves", () => {
     writeFileSync(saved, "previous");
     writeFileSync(join(project, `${sid}.jsonl`), transcript);
     for (const ids of [["other"], ["tu_orphan", "other"]]) {
-      expect(saveTranscript(config, persist, sid, "a3-open", ids)).toContain("open tools mismatch");
+      expect(saveTranscript(config, persist, sid, "a3-open", { host: ids, native: [] })).toContain(
+        "open tools mismatch",
+      );
       expect(readFileSync(saved, "utf8")).toBe("previous");
     }
-    expect(saveTranscript(config, persist, sid, "missing-uuid", ["tu_orphan"])).toContain("not yet on disk");
-    expect(saveTranscript(config, persist, sid, "a2-text", ["tu_orphan"])).toContain(
+    expect(
+      saveTranscript(config, persist, sid, "missing-uuid", { host: ["tu_orphan"], native: [] }),
+    ).toContain("not yet on disk");
+    expect(saveTranscript(config, persist, sid, "a2-text", { host: ["tu_orphan"], native: [] })).toContain(
       "assistant uuid mismatch",
     );
-    expect(saveTranscript(config, persist, sid, "a3-open", ["tu_orphan"])).toBeNull();
+    expect(saveTranscript(config, persist, sid, "a3-open", { host: ["tu_orphan"], native: [] })).toBeNull();
     expect(() => stageResume(config, persist, [{ tool_use_id: "other" }])).toThrow("disagree");
     expect(() => stageResume(config, persist, [])).toThrow("Missing results");
   });

@@ -734,6 +734,10 @@ describe.concurrent("a Builder session", () => {
     expect(opening).toContain(JSON.stringify(s.request.contract.answerFormat));
     expect(opening).toContain("public/resources/");
     expect(opening).not.toContain(note);
+    const turns = s
+      .of(BUILD_CALL)
+      .map(({ text: told }) => /\[Session: turn (\d+) of/u.exec(textOf(told))?.[1]);
+    expect(turns.slice(0, 2)).toEqual(["1", "2"]);
   });
 
   it("shows objective measures, author best and current reference practice records in openings and after a promotion", async () => {

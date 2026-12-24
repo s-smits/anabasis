@@ -172,7 +172,10 @@ describe.concurrent("fleet workflows", () => {
     const commands = remoteFresh();
     expect(commands).toHaveLength(2);
     expect(commands[1]).toContain(DOMAINS.jobstat.pack);
-    for (const line of commands) for (const option of options) expect(line).toContain(option);
+    for (const line of commands) {
+      for (const option of options) expect(line).toContain(option);
+      expect(line.split("ablation")).toHaveLength(2);
+    }
     const failed = await made.runAsync(command, {
       ...env,
       FAKE_FLEET: JSON.stringify({ [made.host.ssh]: { freshExit: 7 } }),

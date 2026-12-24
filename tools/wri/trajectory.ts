@@ -240,13 +240,7 @@ export function domainReadinessOf(options: ReadinessOptions) {
         ? "jobbench"
         : undefined;
   const minPromo =
-    options.minPromo ??
-    mergedConfig.minPromo ??
-    (bench !== null
-      ? benchMinPromo(bench)
-      : inferredBench === "jobbench"
-        ? benchMinPromo({ name: "jobbench" })
-        : DEFAULT_MIN_PROMO);
+    options.minPromo ?? mergedConfig.minPromo ?? (bench === null ? DEFAULT_MIN_PROMO : benchMinPromo(bench));
   const eligibility = benchEligibilityOf(events, minPromo);
   const promotedDigests = [...eligibility.retained];
   const promotions = promotedDigests.length;

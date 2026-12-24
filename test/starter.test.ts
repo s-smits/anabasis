@@ -166,13 +166,15 @@ describe("the Starter and its worked harness", () => {
         const imported = await execute(shell, {
           command: `cd public && python3 - <<'PY'
 import json
-from rota import assess
+from rota import assess, plan
 from pathlib import Path
 load = lambda name: json.loads(Path("..", name).read_text())
-print(sum(hours for hours, cap in assess(load("rota.json"), load("limits.json")).values()))
+limits = load("limits.json")
+print(sum(hours for hours, cap in assess(load("rota.json"), limits).values()))
+print(plan(limits, lambda shift: shift["id"]) == plan(limits, lambda shift: 0))
 PY`,
         });
-        expect(said(imported).trim()).toBe("14");
+        expect(said(imported).trim()).toBe("14\nTrue");
         writeFileSync(join(dirs.home, "public", "unrelated.json"), "{");
         writeFileSync(
           join(dirs.home, "gap.json"),

@@ -71,11 +71,12 @@ it("reads a mutant as caught only while no memory ran out", () => {
   const three = memoryKills(events);
   expect([
     boxVerdict(137, two, two),
+    boxVerdict(129, two, two),
     boxVerdict(1, two, two),
     boxVerdict(137, two, three),
     boxVerdict(1, two, three),
     boxVerdict(137, none, none),
-  ]).toEqual([true, undefined, null, null, null]);
+  ]).toEqual([true, true, undefined, null, null, null]);
 });
 
 it("ends what a test started apart and left behind, and nothing that merely names its copy", async () => {

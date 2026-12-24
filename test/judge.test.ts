@@ -325,7 +325,7 @@ describe("the pairwise judge", () => {
     expect(
       mixed.sent.every(
         (shown) =>
-          shown.includes("Automated checks cover part of this task.") &&
+          shown.includes("Weigh the focus in the context of the whole task.") &&
           shown.includes("UNASKED_POINT") &&
           shown.includes("Domain focus: Supports the decision with reconciled sources.") &&
           shown.includes("Include every reconciliation table.") &&

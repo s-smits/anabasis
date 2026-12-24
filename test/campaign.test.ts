@@ -779,15 +779,18 @@ describe("the judged comparison's reserve", () => {
       [3, 3],
       [4, 6],
     ] as const) {
-      for (const held of [6, 12, 30]) {
+      for (const [held, priced] of [
+        [6, 15],
+        [12, 15],
+        [30, 20],
+      ] as const) {
         const supply = { held, awaiting: 0, released: 0, faults: 0, frozen: true, billed: 1 };
-        const scored = Math.min(12, held);
-        const solvesPrice = 2 * scored * solves;
-        const judging = pairsPerTask * JUDGE_PAIR_PRIOR_DOLLARS * scored;
+        const solvesPrice = 2 * priced * solves;
+        const judging = pairsPerTask * JUDGE_PAIR_PRIOR_DOLLARS * priced;
         const short = (judged: boolean, dollars: number) =>
           refusals(
             { ...supply, stop: stopRule([]) },
-            { target: 12, level: 0.25, solves, judged, cap: { dollars, reserve: 1 } },
+            { target: 20, level: 0.25, solves, judged, cap: { dollars, reserve: 1 } },
           ).some(({ code }) => code === "cap-short");
         expect([short(false, solvesPrice), short(true, solvesPrice)]).toEqual([false, true]);
         expect([short(true, solvesPrice + judging), short(true, solvesPrice + judging - 0.01)]).toEqual([

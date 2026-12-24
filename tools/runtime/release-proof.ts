@@ -11,7 +11,6 @@ import {
 } from "#src/campaign/comparison.ts";
 import { type Opening, openingOf } from "#src/campaign/opening.ts";
 import { unaudited } from "#src/campaign/scheduler.ts";
-import { admittedExtensions } from "#src/examiner/draft.ts";
 import { checkerDigest, frozenChecker, unadmitted } from "#src/kernel/acceptance.ts";
 import { CALL_KINDS, eventsOf, LOG_FILE, type LogEvent, readLog } from "#src/kernel/log.ts";
 import { freshIncumbent, lastReports } from "#src/kernel/reports.ts";
@@ -112,9 +111,7 @@ function examFault(events: readonly LogEvent[]): string | null {
   if (unsound !== null) return unsound;
   const [before, kept] = [events.slice(0, at), asArray(admitted)];
   const bad = [...unadmitted(before, kept, "author"), ...unadmitted(before, kept, "judge")];
-  return bad.length > 0
-    ? `unadmitted instrument(s): ${bad.join(", ")}`
-    : admittedExtensions(events, checker, at).fault;
+  return bad.length > 0 ? `unadmitted instrument(s): ${bad.join(", ")}` : null;
 }
 
 function reread(events: readonly LogEvent[]): readonly LogEvent[] {

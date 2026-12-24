@@ -40,7 +40,7 @@ const PLAN: Plan = {
   patience: 2,
   unprepared: false,
   practice: 2,
-  wanted: { target: 5, level: 0.1, solves: 2 },
+  wanted: { target: 5, level: 0.1, solves: 2, judged: false },
   prompted: false,
   admits: [],
   left: null,

@@ -11,7 +11,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { inAuditWorkspace, verifyDirTool } from "../src/audit/probe.ts";
 import { firstMessage, formatComparisonHistory, replicateDivergence } from "../src/builder/prompt.ts";
 import { stopRule } from "../src/campaign/admission.ts";
-import { fixedIn, swapped } from "../src/campaign/comparison.ts";
+import { swapped } from "../src/campaign/comparison.ts";
 import { checkpoint, settleReading } from "../src/campaign/round.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
@@ -763,15 +763,11 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         v === "t-1" ? d === "old" : v === "t-2" ? d !== "old" : true,
       );
       expect(new Set(tiedSum.seen).size).toBe(tasks.length);
-      const fullScreen = await runCase("g-full-screen", (_v, d) => d === "old", {
-        screen: tasks.length,
-        test: "sign",
-      });
-      expect([
-        new Set(fullScreen.seen).size,
-        fixedIn(read(log), "g-full-screen")?.test,
-        read(log).at(-1)?.data.screened,
-      ]).toEqual([tasks.length, "sign", undefined]);
+      const fullScreen = await runCase("g-full-screen", (_v, d) => d === "old", { screen: tasks.length });
+      expect([new Set(fullScreen.seen).size, read(log).at(-1)?.data.screened]).toEqual([
+        tasks.length,
+        undefined,
+      ]);
       const zeroScreen = await runCase("g-zero-screen", (_v, d) => d === "old", { screen: 0 });
       expect(new Set(zeroScreen.seen).size).toBe(tasks.length);
       const cappedStage1 = await runCase("g-cap-s1", () => true, { cap: { dollars: 0.01, reserve: 0.01 } });
@@ -870,7 +866,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         unprepared: false,
         practice: null,
         starter: "old",
-        wanted: { target: 12, solves: 2, level: 0.05, builds: false, cap: { dollars: 100, reserve: 1 } },
+        wanted: { target: 12, solves: 2, level: 0.05, judged: false, cap: { dollars: 100, reserve: 1 } },
         prompted: false,
         admits: [],
         left: null,

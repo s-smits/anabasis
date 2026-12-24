@@ -79,7 +79,7 @@ it("totals a histogram of valid answers, and shares none where none was asked", 
   expect(validTotals([])).toEqual({ none: 0, tasks: 0, passed: 0, total: 0, share: null });
 });
 
-it("counts valid answers, room, points and overlap from one draw, and steps at exactly its level", () => {
+it("counts valid answers, room and points from one draw, and steps at exactly its level", () => {
   const at = "2026-10-26T00:00:00Z";
   const proposed = (...tasks: string[]): LogEvent[] =>
     tasks.flatMap((version): LogEvent[] => [
@@ -120,20 +120,15 @@ it("counts valid answers, room, points and overlap from one draw, and steps at e
     points: { validity: 6000, objective: 0 },
     carried: { validity: [6, 0] },
     families: { a: { frontier: { wins: 3 } }, b: { frontier: { wins: 3 } } },
-    overlap: null,
   });
   const second = [...first, ...proposed("c1"), ...draw("g-2", { a1: "PF FF", b1: "PP PF", c1: "PP PP" })];
-  const screened = logged(at, "comparison.reported", { session: "g-1", screened: true, tasks: 1 });
-  expect(read([...second, screened], "g-2").overlap).toEqual({ with: "g-1", tasks: ["a1"] });
   expect(read(second, "g-2")).toMatchObject({
     reading: "no-step",
     valid: { old: [0, 1, 2], fresh: [1, 1, 1], informative: { old: 1, fresh: 1 } },
     carried: { validity: [0, 2] },
-    overlap: { with: "g-1", tasks: ["a1", "b1"] },
   });
   expect(read([...second, ...draw("g-3", { c1: "FF PP", b2: "FF PP" })], "g-3")).toMatchObject({
     valid: { informative: { old: 1, fresh: 0 } },
-    overlap: { with: "g-2", tasks: ["c1"] },
   });
   const unclear = [...second, ...draw("g-3", { c1: "F PP", b1: "PF PP" }, {}, [], "unclear")];
   expect(read(unclear, "g-3")).toMatchObject({ valid: { informative: { old: 0, fresh: 0 } } });

@@ -395,30 +395,19 @@ export function endingWith(each: AgentTool, line: (id: string) => string | Promi
   };
 }
 
-export function sendMessage<const Target extends string>(options: {
-  readonly recipients: readonly [Target, ...Target[]];
-  readonly description: string;
-  readonly deliver: (to: Target, message: string) => void | Promise<void>;
-}): AgentTool {
-  const { recipients, deliver } = options;
-  return tool({
+export const sendMessage = (to: string, description: string, deliver: (message: string) => void): AgentTool =>
+  tool({
     name: "send_message",
-    description: options.description,
+    description,
     parameters: Type.Object({
-      to: Type.Optional(
-        Type.Union(
-          recipients.map((name) => Type.Literal(name)),
-          { default: recipients[0] },
-        ),
-      ),
+      to: Type.Optional(Type.Union([Type.Literal(to)], { default: to })),
       message: Type.String({ pattern: "\\S" }),
     }),
-    execute: async ({ to = recipients[0], message }) => {
-      await deliver(to, message.trim());
+    execute: async ({ message }) => {
+      deliver(message.trim());
       return text("Message submitted.");
     },
   });
-}
 
 const TAVILY_URL = "https://api.tavily.com/search";
 const SEARCH_TIMEOUT_MS = 20_000;

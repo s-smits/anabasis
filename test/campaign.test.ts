@@ -1,4 +1,4 @@
-import { recordCondition, settingId } from "../src/kernel/solves.ts";
+import { settingId } from "../src/kernel/solves.ts";
 import { afterAll, beforeEach, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 import { hold, release } from "../src/meta/subprocess.ts";
 import { append, eventsOf, read } from "../src/kernel/log.ts";
@@ -27,7 +27,7 @@ import { errorMessage, runtimeProcess } from "../src/meta/process.ts";
 import { dirname, join, resolve } from "../src/meta/path.ts";
 import { isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { openHarness } from "../src/harness/programs.ts";
-import { JUDGING_PRIOR_DOLLARS, refusals, Refused, stopRule } from "../src/campaign/admission.ts";
+import { JUDGING_PRIOR_DOLLARS, refusals, stopRule } from "../src/campaign/admission.ts";
 import {
   codeOf,
   FOLLOWED,
@@ -53,7 +53,6 @@ import {
 import { contractHash } from "../src/kernel/contract.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { condition as testCondition } from "./helpers/examiner-seat.ts";
-import { conditionOf } from "./helpers/logged-round.ts";
 import { sessionCommand } from "../tools/campaign/session.ts";
 import { lay } from "./helpers/lay.ts";
 
@@ -68,11 +67,10 @@ const STARTER_DRAW = `${NAME}-starter-draw`;
 const FRESH_INC = `${NAME}-fresh-inc`;
 const PROVEN = `${NAME}-proven`;
 const UNPROVEN = `${NAME}-unproven`;
-const UNRECORDED = `${NAME}-unrecorded`;
 const TASKS = fixtureTasks(7);
 const PACK = ["--name", NAME];
 const folderOf = (name: string) => join(REPO, ".ana", "d2", name);
-for (const name of [FRESH, UNRECORDED]) layOutPack(folderOf(name), TASKS, 1);
+layOutPack(folderOf(FRESH), TASKS, 1);
 
 setDefaultTimeout(60_000);
 
@@ -100,7 +98,7 @@ const rehearsal =
 
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
-  for (const name of [NAME, FRESH, STARTER_DRAW, FRESH_INC, PROVEN, UNPROVEN, UNRECORDED]) {
+  for (const name of [NAME, FRESH, STARTER_DRAW, FRESH_INC, PROVEN, UNPROVEN]) {
     rmSync(folderOf(name), { recursive: true, force: true });
   }
 });
@@ -726,26 +724,6 @@ describe("a campaign", () => {
     expect(read(campaign.log).some(({ data }) => data.session === "z-4")).toBe(false);
   });
 
-  it("refuses a paid command's first record of another setting as it opens the campaign, and no rehearsal's", async () => {
-    const campaign = await openCampaign({ ...ARGS, name: UNRECORDED });
-    const condition = recordCondition(campaign.log, conditionOf("v-1", "h-1", { modelTurns: 15 }));
-    append(campaign.log, "solve.started", { solve: "s-1", condition });
-    const before = read(campaign.log).length;
-    const flags = ["--name", UNRECORDED, "--cap", "100", "--reviewer", SERVED];
-    const refusal = await sessionCommand([...flags, "--session", "u-1", "--builder", SERVED]).catch(
-      (error: unknown) => (error instanceof Refused ? "the admission's" : errorMessage(error)),
-    );
-    expect(refusal).toContain("records no setting yet, and this command names another");
-    expect(refusal).toContain("--solve-model-turns 15");
-    await expect(checkpointCommand(["--id", "u-2", ...flags])).rejects.toThrow("records no setting yet");
-    expect(read(campaign.log)).toHaveLength(before);
-    await expect(
-      sessionCommand(
-        [...flags, "--session", "u-1"],
-        rehearsal(() => undefined),
-      ),
-    ).rejects.toThrow("name --builder");
-  });
   it("logs a held-out task feasible where its accepted answer passes today's checks, and no other", async () => {
     const preparedUnder = async (name: string, check: string) => {
       layOutDraft(folderOf(name), {
@@ -782,7 +760,14 @@ describe("the judged comparison's reserve", () => {
         [12, 15],
         [30, 20],
       ] as const) {
-        const supply = { held, awaiting: 0, released: 0, faults: 0, frozen: true, billed: 1 };
+        const supply = {
+          held,
+          released: 0,
+          faults: 0,
+          frozen: true,
+          billed: 1,
+          markCost: JUDGING_PRIOR_DOLLARS,
+        };
         const solvesPrice = 2 * priced * solves;
         const judging = 2 * solves * JUDGING_PRIOR_DOLLARS * priced;
         const short = (judged: boolean, dollars: number) =>

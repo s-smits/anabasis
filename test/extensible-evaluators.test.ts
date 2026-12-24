@@ -1,16 +1,15 @@
 import { afterEach, expect, it } from "bun:test";
-import { admittedExtensions, checkerFields, draftContentDigest } from "../src/examiner/draft.ts";
+import { checkerFields } from "../src/examiner/draft.ts";
 import { writing } from "../src/examiner/write.ts";
-import { checkerDigest, liveChecker } from "../src/kernel/acceptance.ts";
-import { textFiles } from "../src/kernel/answer-files.ts";
+import { liveChecker } from "../src/kernel/acceptance.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { proposalsOf } from "../src/kernel/solves.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import type { Task, Verifier } from "../src/kernel/verify.ts";
 import { EVALUATOR_PY_FILE } from "../src/meta/bundle-layout.ts";
-import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
-import { type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
+import { requireJsonValue } from "../src/meta/digest.ts";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { publicView } from "../src/solver/prompt.ts";
@@ -121,26 +120,10 @@ function fixture() {
 function admitLater(log: string, values: readonly number[]): Task {
   const later = { ...draft, ...checkerFields(extension) };
   const staged = stageExam(dirname(log), later);
-  const { brief, tasks } = readPack(staged.bundle, staged.checks);
+  const { brief } = readPack(staged.bundle, staged.checks);
   const contract = contractOf(brief, later.answerFormat);
   const checker = liveChecker(contract, { checks: staged.checks, tools: join(staged.bundle, ".toolchain") });
-  const session = `checker-${hashJsonValue(extension)}`;
-  const instrumentDigest = checkerDigest(checker);
-  const accept = later.accept.map(({ task, answer, files }) => ({
-    taskId: present(tasks[task]).taskId,
-    answer,
-    refusedBy: null,
-    ...keyIfDefined("files", files && textFiles(files)),
-  }));
-  append(log, "referee.draft", {
-    session,
-    verdict: "sound",
-    findings: [],
-    probeRows: [{ id: 1 }],
-    instrumentDigest,
-    draftDigest: draftContentDigest(instrumentDigest, tasks, accept),
-  });
-  append(log, "checker.admitted", { session, digest: checker.checks, source: requireJsonValue(extension) });
+  append(log, "checker.admitted", { digest: checker.checks, source: requireJsonValue(extension) });
   const written = values.map((n, i): Task => {
     const { family, public_input, hidden } = sample(n);
     return { taskId: `x-1-00${String(i + 1)}`, family, publicInput: public_input, hidden };
@@ -220,67 +203,17 @@ it("applies canonical family release and decoded text/base64 input identity", as
   expect(taskSets(read(log)).held).toHaveLength(0);
 });
 
-it("unifies admission authority across admittedExtensions and reopen, rejecting tampered bytes, altered controls, and tasks preceding admission", async () => {
+it("refuses a task of an earlier log whose scoring program is unknown or changed", () => {
   const { log, reopen } = fixture();
   const task = admitLater(log, [15]);
   const route = reopen();
   const history = read(log);
-  const frozenAt = history.findLastIndex((e) => e.kind === "contract.frozen");
-  const frozen = route.checker;
-  expect(admittedExtensions(history, frozen, frozenAt).fault).toBeNull();
-  for (const [patch, approved] of [
-    [{ probeRows: [null] }, true],
-    [{ probeRows: [] }, false],
-    [{ probeRows: null }, false],
-    [{ error: "The audit broke off." }, false],
-    [{ verdict: "defects" }, false],
-  ] as const) {
-    const audited = history.map((e) =>
-      e.kind === "referee.draft" ? { ...e, data: { ...e.data, ...patch } } : e,
-    );
-    expect([patch, admittedExtensions(audited, frozen, frozenAt).fault === null]).toEqual([patch, approved]);
-  }
-  expect(
-    admittedExtensions(
-      history.filter((e) => e.kind !== "referee.draft"),
-      frozen,
-      frozenAt,
-    ).fault,
-  ).toContain("Unapproved");
-  expect(
-    admittedExtensions(
-      history.filter((e) => e.kind !== "checker.admitted"),
-      frozen,
-      frozenAt,
-    ).fault,
-  ).toContain("unadmitted task checker");
-  const alteredDigest = history.map((e) =>
-    e.kind === "referee.draft" ? { ...e, data: { ...e.data, draftDigest: "0".repeat(64) } } : e,
-  );
-  expect(admittedExtensions(alteredDigest, frozen, frozenAt).fault).toContain("Unapproved");
-  expect(() => reopen(alteredDigest)).toThrow("Unapproved");
-  const validAudit = present(history.find((e) => e.kind === "referee.draft"));
-  const rescuedLate = [...alteredDigest, validAudit];
-  expect(admittedExtensions(rescuedLate, frozen, frozenAt).fault).toContain("Unapproved");
-  expect(() => reopen(rescuedLate)).toThrow("Unapproved");
-  const admitIdx = history.findIndex((e) => e.kind === "checker.admitted");
-  expect(admittedExtensions(history, frozen, admitIdx).fault).toBe("invalid checker admission");
-  const propIdx = history.findIndex((e) => e.kind === "task.proposed");
-  const reordered = [...history];
-  const [propEv] = reordered.splice(propIdx, 1);
-  reordered.splice(admitIdx, 0, present(propEv));
-  expect(admittedExtensions(reordered, frozen, frozenAt).fault).toContain("unadmitted task checker");
-  expect(() => reopen(reordered)).toThrow("unadmitted task checker");
-  expect(() =>
-    reopen(
-      history.map((e) => (e.kind === "task.proposed" ? { ...e, data: { ...e.data, checker: null } } : e)),
-    ),
-  ).toThrow("version");
-  const controlsFile = join(dirname(route.pack(task).checks), "bundle", "correctness-model", "controls.json");
-  const origControls = readFileSync(controlsFile, "utf8");
-  writeFileSync(controlsFile, origControls.replace('"4"', '"4.0"'));
-  expect(() => reopen()).toThrow("Unapproved");
-  writeFileSync(controlsFile, origControls);
+  const admitted = (patch: JsonObject) =>
+    history.map((e) => (e.kind === "checker.admitted" ? { ...e, data: { ...e.data, ...patch } } : e));
+  const unknown = reopen(history.filter((e) => e.kind !== "checker.admitted"));
+  expect(() => unknown.pack(task)).toThrow("Unknown");
+  expect(() => unknown.packages()).toThrow("Unknown");
+  expect(() => reopen(admitted({ digest: "0".repeat(64) }))).toThrow("changed");
   const file = join(route.pack(task).checks, EVALUATOR_PY_FILE);
   writeFileSync(file, `${extension.evaluator} `);
   expect(() => route.pack(task)).toThrow("changed");

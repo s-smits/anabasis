@@ -24,7 +24,6 @@ import { codeObjective, hasJudge, publicContractHash } from "#src/kernel/contrac
 import { eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import { type Cap, capHolds, pendingDecision, referenceOf } from "#src/kernel/reports.ts";
-import { solverLast } from "#src/kernel/solves.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
 import { asRecord, keyIfDefined, numberOf, textOf } from "#src/meta/json-shape.ts";
 import { hasText, median, percent, plural } from "#src/meta/text.ts";
@@ -32,7 +31,6 @@ import {
   type AskedSetting,
   campaignLog,
   commandSeconds,
-  firstRecord,
   keepSetting,
   type Kept,
   modelNamed,
@@ -177,19 +175,7 @@ export async function campaignFor(
   const events = readCompact(campaignLog(pack.name), TRACE_KINDS);
   assertContinuable(events);
   const setting = settingAsked(values, recordedSetting(events));
-  const campaign = await openCampaign({ ...pack, ...setting.named });
-  if (seats === "paid") {
-    const unrecorded = firstRecord(
-      setting,
-      {
-        solver: { model: priceKey(campaign.test.model), effort: campaign.test.effort },
-        limits: setting.named.limits,
-      },
-      solverLast(readCompact(campaign.log, TRACE_KINDS)),
-    );
-    if (unrecorded !== undefined) throw new Error(unrecorded);
-  }
-  return { cap, setting, campaign, reviewer };
+  return { cap, setting, campaign: await openCampaign({ ...pack, ...setting.named }), reviewer };
 }
 
 function refuseUnpaired(
@@ -278,7 +264,6 @@ export async function runCheckpoint(input: {
     tasks,
     solves: setting.solves,
     level: input.level,
-    ...keyIfDefined("test", fixed?.test),
     objective:
       briefObj === undefined
         ? undefined
@@ -311,7 +296,6 @@ export async function runCheckpoint(input: {
       target: setting.target,
       solves: setting.solves,
       level: input.level,
-      builds: false,
       cap: cap ?? null,
       judged: request.judge !== undefined,
     },

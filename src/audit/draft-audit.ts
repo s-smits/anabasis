@@ -498,7 +498,7 @@ function stageScoring(home: string, log: string, exam: StagedExam, solves: reado
       const verdict = under.task === version ? verdicts.get(id) : undefined;
       return verdict === undefined ? [] : [{ ...verdict, marked: marked.get(id) }];
     });
-    if (taskId === null || task?.checker !== undefined || tries.length === 0) return [];
+    if (taskId === null || tries.length === 0) return [];
     return [{ taskId, tries, hidden: task === null ? (opening.get(taskId) ?? null) : task.hidden }];
   });
   showPlainWork(home, log, { tasks });
@@ -669,13 +669,13 @@ async function criticise(input: PracticeReview, to: Recipient): Promise<void> {
     const kept = (name: string, digest: string) => ({ name, dir: join(dirname(log), "states", digest) });
     const harnesses = to === "examiner" ? [] : [kept("reference", input.old), kept("candidate", input.fresh)];
     const exam = to === "examiner" ? stagedExamOf(log) : null;
-    const send = sendMessage({
-      recipients: [to],
-      description: `Send the ${to === "builder" ? "Builder" : "Examiner"} a finding. You can send several.`,
-      deliver: (_, message) => {
+    const send = sendMessage(
+      to,
+      `Send the ${to === "builder" ? "Builder" : "Examiner"} a finding. You can send several.`,
+      (message) => {
         messages.push(message);
       },
-    });
+    );
     return await inRoleWorkspace(
       {
         id: `practice-auditor-${crypto.randomUUID()}`,

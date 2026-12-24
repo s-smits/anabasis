@@ -1,4 +1,4 @@
-import { isScreenLosing, type JudgeWeights, type ObjectiveRule, type StepTest } from "../kernel/compare.ts";
+import { isScreenLosing, type JudgeWeights, type ObjectiveRule } from "../kernel/compare.ts";
 import { auditErrorOf, familiesOf, passed, ranUnder, rejected, solvesIn } from "../kernel/solves.ts";
 import { append, CALL_KINDS, eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { type Cap, capHolds, poolOf, publicDraw } from "../kernel/reports.ts";
@@ -76,7 +76,6 @@ export interface CheckpointRequest {
     ((solve: string, version: string, kill: AbortSignal) => Promise<AuditFinding>) | undefined;
   readonly judge?: Judging | undefined;
   readonly screen?: number | undefined;
-  readonly test?: StepTest | undefined;
   readonly kill?: AbortSignal | undefined;
 }
 
@@ -448,7 +447,6 @@ function begin(request: CheckpointRequest): ComparisonSpec {
     cap: request.cap === undefined ? null : { ...request.cap },
     ...keyIfDefined("prediction", request.prediction),
     ...keyIfDefined("screen", request.screen),
-    ...keyIfDefined("test", request.test),
     ...keyIfDefined("objective", request.objective === undefined ? undefined : { ...request.objective }),
     ...keyIfDefined(
       "judge",
@@ -624,6 +622,7 @@ export function settleReading(
     fresh: report.fresh,
     starter: report.starter,
     ...found,
+    overlap: report.overlap,
     disputed: [...new Set([...report.disputed, ...disputed])],
     capped: report.capped,
     settled: {

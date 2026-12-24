@@ -46,7 +46,7 @@ import {
 } from "../kernel/compare.ts";
 import { codeObjective, hasJudge, type Objective } from "../kernel/contract.ts";
 import { eventsOf, type LogEvent } from "../kernel/log.ts";
-import { lastReports, poolOf } from "../kernel/reports.ts";
+import { poolOf } from "../kernel/reports.ts";
 import { taskSets, taskStates } from "../kernel/task.ts";
 import { objectiveOf } from "../kernel/verify.ts";
 import {
@@ -554,7 +554,7 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
         return [family, { frontier: { wins, losses, ties } }] as const;
       }),
     ),
-    overlap: overlapOf(all, fixed),
+    overlap: null,
     valid: validOf(all, fixed, { coverage, pairs, scorable }),
     billed: { old: billedMean("old"), fresh: billedMean("fresh") },
     noise,
@@ -576,25 +576,6 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
           carried: { validity: carriedBy("validity"), code: carriedBy("code"), judge: carriedBy("judge") },
         }),
   };
-}
-
-export function overlapOf(events: readonly LogEvent[], fixed: ComparisonSpec) {
-  const starts = eventsOf(events, STARTED);
-  const began = starts.find(({ event }) => event.data.session === fixed.id)?.index ?? -1;
-  const before = starts.findLast(
-    ({ index, event: { data } }) =>
-      index < began &&
-      data.old === fixed.old &&
-      (data.fresh === fixed.starter) === (fixed.fresh === fixed.starter),
-  )?.event;
-  if (before === undefined || !isString(before.data.session)) return null;
-  const drawnThen = new Set(
-    executedTasks(
-      before.data,
-      lastReports(events).find(({ session }) => session === before.data.session)?.data,
-    ),
-  );
-  return { with: before.data.session, tasks: fixed.tasks.filter((task) => drawnThen.has(task)) };
 }
 
 export const wrongAsFailed = (

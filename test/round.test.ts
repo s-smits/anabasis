@@ -14,7 +14,6 @@ import {
   judgeWeightsFor,
   judgingLeft,
   NO_LABELS,
-  overlapOf,
   passesIn,
   predicted,
   swapped,
@@ -782,6 +781,8 @@ describe("a round", () => {
     const asked = toLabel(read(s.log), "b-1");
     expect(asked.aside).toHaveLength(8);
     expect(asked.others).toEqual([]);
+    const overlap = { with: "g-0", tasks: HELD.slice(0, 1) };
+    append(s.log, COMPARISON_REPORTED, { ...s.of(COMPARISON_REPORTED)[0], overlap });
     const settled = settleReading(
       s.log,
       "b-1",
@@ -790,6 +791,7 @@ describe("a round", () => {
     expect(settled).toMatchObject({
       scored: { wins: 4, losses: 0 },
       counted: null,
+      overlap,
       versions: HELD,
       aside: [],
       reading: "step",
@@ -1611,39 +1613,6 @@ describe("a standalone comparison", () => {
     expect(s.asked.filter(({ side }) => side === "old")).toHaveLength(8);
     expect(s.asked.filter(({ side }) => side === "starter")).toHaveLength(8);
     expect((await checkpoint(s.compare("g3", { solves: 1 }))).noise).toBeNull();
-  });
-
-  it("names the attempt before it under the same reference, whatever its candidate, and never one of another kind or reference", () => {
-    const tasks = Array.from({ length: 8 }, (_, nth) => `t${String(nth)}`);
-    const events: LogEvent[] = [];
-    const began = (id: string, old: string, fresh: string, drawn: readonly string[]) => {
-      events.push({
-        at: "2026-11-15T00:00:00.000Z",
-        kind: "comparison.started",
-        data: {
-          session: id,
-          old,
-          fresh,
-          starter: "s0",
-          setting: "x",
-          solves: 2,
-          level: 0.02,
-          tasks: [...drawn],
-        },
-      });
-      const fixed = fixedIn(events, id);
-      return fixed === null ? undefined : overlapOf(events, fixed);
-    };
-    expect(began("g-1", "s0", "h1", tasks)).toBeNull();
-    expect(began("g-2", "s0", "h2", [...tasks.slice(1), "t9"])).toEqual({
-      with: "g-1",
-      tasks: tasks.slice(1),
-    });
-    expect(began("g-3", "s0", "h2", tasks)).toEqual({ with: "g-2", tasks: tasks.slice(1) });
-    expect(began("g-4", "h2", "s0", tasks)).toBeNull();
-    expect(began("g-5", "h2", "h3", tasks)).toBeNull();
-    expect(began("g-6", "h2", "h4", ["t0"])).toEqual({ with: "g-5", tasks: ["t0"] });
-    expect(began("g-7", "h2", "s0", ["t0", "t1"])).toEqual({ with: "g-4", tasks: ["t0", "t1"] });
   });
 
   it("stops at its dollar cap, reads not scored and is finished, whatever lanes it runs in", async () => {

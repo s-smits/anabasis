@@ -54,6 +54,8 @@ import {
   saveTranscript,
   stageFork,
   stageResume,
+  TOOL_PREFIX,
+  TOOL_SERVER,
   usageOf,
 } from "./claude-transcript.ts";
 
@@ -79,8 +81,6 @@ const ACCOUNTS = new Map([
 ]);
 const API = "claude-agent-sdk";
 
-const SERVER = "custom-tools";
-const TOOL_PREFIX = `mcp__${SERVER}__`;
 const MAX_MCP_TOOL_NAME = 64 - TOOL_PREFIX.length;
 const CLI_TOOLS = ["WebSearch"];
 const INTERRUPT_MS = 1000;
@@ -387,7 +387,9 @@ function open(
       systemPrompt: own,
       tools: claude.webSearch === false ? [] : CLI_TOOLS,
       skills: [],
-      ...keysIf(tools.length > 0, () => ({ mcpServers: { [SERVER]: createToolServer(SERVER, tools) } })),
+      ...keysIf(tools.length > 0, () => ({
+        mcpServers: { [TOOL_SERVER]: createToolServer(TOOL_SERVER, tools) },
+      })),
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
       strictMcpConfig: true,

@@ -16,49 +16,42 @@ Hacky implementations, upstream private-API mirrors, and compatibility workaroun
 - **Issue:** Hardcoding private upstream limits means Anabasis's spill threshold silently drifts if `pi-durable` changes its truncation bounds.
 - **Suggested fix:** Export truncation limits from `@earendil-works/pi-durable` or verify parity in `test/walled-env-conformance.test.ts`.
 
-## 3. Fix 1-hour cache-write billing inside `vendor/pi-claude-bridge` instead of patching in `src/agent/backends/claude.ts`
-
-- **Location:** `src/agent/backends/claude.ts` (`take`, former comment lines 634–635)
-- **Former excuse:** *"`pi-claude-bridge` 0.9.1's `updateUsage` leaves pi's hour-long share of the cache writes unset, so pi would bill Claude Code's writes, all of them an hour long, at the five-minute price."*
-- **Issue:** Usage accounting is split between `vendor/pi-claude-bridge` and a post-hoc patch in `claude.ts`.
-- **Suggested fix:** Patch `updateUsage` in `vendor/pi-claude-bridge` (documenting the local edit per `AGENTS.md` §11) or upstream the fix, then delete the override in `claude.ts`.
-
-## 4. Replace assumptions about minified Claude CLI internals in `src/agent/backends/claude.ts`
+## 3. Replace assumptions about minified Claude CLI internals in `src/agent/backends/claude.ts`
 
 - **Location:** `src/agent/backends/claude.ts` (`WINDOW_BOUNDS`, `BARE_WINDOW`, `claudeExecutable`, `claudeEnv`; former comments lines 189–193, 218–222, 247–252, 462–465)
-- **Former excuse:** Relied on minified symbol names (`gXe`, `ggt`, `fq`, `XA`, `SV`, `Uf`, `rht`, `hAe`, `UEr`, `x4n`) inspected in bundled CLI `0.3.285` (already stale against installed `@anthropic-ai/claude-agent-sdk` `0.3.332`).
+- **Former excuse:** Relied on minified symbol names (`gXe`, `ggt`, `fq`, `XA`, `SV`, `Uf`, `rht`, `hAe`, `UEr`, `x4n`) inspected in bundled CLI `0.3.285`.
 - **Issue:** Undocumented CLI env-var clamping and binary-resolution internals can silently change on SDK bumps.
-- **Suggested fix:** Add a model-free contract check verifying `claudeExecutable()` resolution and `DISABLE_AUTO_COMPACT` / window-clamping behaviour against the installed SDK version, and move to public SDK options wherever available.
+- **Suggested fix:** `test/claude-code.test.ts` starts the installed program without a model. Let it also cover `DISABLE_AUTO_COMPACT` and window clamping, and move to public SDK options wherever available.
 
-## 5. Centralise provider stringified-JSON tool-argument coercion at the backend boundary
+## 4. Centralise provider stringified-JSON tool-argument coercion at the backend boundary
 
 - **Location:** `src/examiner/shell.ts` (`fromHome`, former comment lines 186–187) and `src/meta/json-runtime.ts` (`decodedJsonText`, former comment lines 32–34)
 - **Former excuse:** Providers occasionally send stringified JSON (`"null"`, `"{ \"from_file\": ... }"`) for structured tool arguments, patched locally with regex and recursive re-parsing inside Examiner tools.
 - **Issue:** Any non-Examiner seat tool receiving stringified JSON arguments from the same provider remains unprotected while Examiner duplicates decoding logic.
 - **Suggested fix:** Normalise stringified JSON tool arguments once at the agent backend boundary (`src/agent/`) before tool dispatch, and remove seat-specific workarounds.
 
-## 6. Pin Bun `maxBuffer` exit-code race and `signalCode` coercion in tests
+## 5. Pin Bun `maxBuffer` exit-code race and `signalCode` coercion in tests
 
 - **Location:** `src/meta/subprocess.ts` (`runSync`, former comments lines 162–167, 173)
 - **Former excuse:** Works around a Bun `maxBuffer` race (child exits 0 with truncated output before kill lands) and numeric-vs-string `signalCode`.
 - **Issue:** Without a dedicated regression test exercising the truncated-output boundary, future refactors could remove the length-based `cappedAt` check and silently accept truncated command output.
 - **Suggested fix:** Ensure a deterministic test in `test/` exercises `cappedAt` when a child hits `maxBuffer` and exits cleanly, and remove the `String(result.signalCode)` coercion once Bun types `signalCode` uniformly.
 
-## 7. Protect projected check inputs against in-process mutation in `src/kernel/verify.ts`
+## 6. Protect projected check inputs against in-process mutation in `src/kernel/verify.ts`
 
 - **Location:** `src/kernel/verify.ts` (`projectPaths`, former comment lines 34–35)
 - **Former excuse:** *"omitting `structuredClone` because `runCell` serialises projections synchronously to child stdin."*
 - **Issue:** `checkEvaluationRequest` is exported and returns shallow references to subtrees of the caller's task/answer objects; any non-serialising caller or test mutating the returned request mutates the caller's original task object.
 - **Suggested fix:** Return deep-cloned or deeply frozen projections in `projectPaths` (or restrict `checkEvaluationRequest` to internal cell serialisation).
 
-## 8. Re-evaluate TypeScript `lib` augmentations and `keyed` cast under TypeScript 7
+## 7. Re-evaluate TypeScript `lib` augmentations and `keyed` cast under TypeScript 7
 
 - **Location:** `src/meta/process.ts` (`ObjectConstructor.create`), `src/meta/json-shape.ts` (`ArrayConstructor.isArray`, `keyed`)
 - **Former excuse:** Global interface merges and a local `as Key<K, V>` assertion exist solely to patch `lib.es5.d.ts` `any` returns and computed-key widening.
 - **Issue:** Ambient global type augmentations affect every file in the compilation unit and can hide upstream stdlib changes.
 - **Suggested fix:** Verify under `typescript@7` whether any augmentation is now redundant and narrow or remove it if standard library types suffice.
 
-## 9. Retire dual `runtime` passing on `request` in `src/kernel/check-child.ts`
+## 8. Retire dual `runtime` passing on `request` in `src/kernel/check-child.ts`
 
 - **Location:** `src/kernel/check-child.ts` (`runTarget`, former comment lines 205–206)
 - **Former excuse:** *"As in v1, the port rides on the request too, so a check that destructures it from there reaches the same tools as one that takes it as the second argument."*

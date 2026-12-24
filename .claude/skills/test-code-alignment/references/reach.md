@@ -43,7 +43,7 @@ A row in `answered-reach.tsv` is `path`, `name`, `kind`, `reason`:
 | `live-only` | Only against a real provider, network or terminal (`AGENTS.md` §10) | What it talks to |
 | `os-only` | On another operating system | The test that checks it there |
 
-A row whose function is gone or is entered by a test must be removed. Dead code and a pure function never get a row.
+A function has at most one row. Remove the row once its function is gone or a test enters it. Dead code and a pure function never get one.
 
 ## Before you remove a test
 

@@ -126,7 +126,7 @@ const RUBRIC_ITEM_JUDGE = Type.Object(
     id: Type.String({ pattern: "^[a-z][a-z0-9-]*$" }),
     kind: Type.Literal("judge"),
     criterion: nonEmpty(
-      "Name a difference that matters to the intended user and the evidence that makes it credible across task families.",
+      "Name what the recipient must be able to decide, do or rely on across task families. Asking for checks, uncertainty or traceability as such rewards show.",
     ),
   },
   { additionalProperties: false },
@@ -213,7 +213,7 @@ const draftParameters = (lane: RubricLane) => {
 type DraftArgs = Static<ReturnType<typeof draftParameters>>;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
-const LANE_CHOICE = `By default, score the computed work and let a Judge decide where the scores do not separate two harnesses. Pair weighted \`code\` items with one unweighted \`judge\` item naming the evidence and its consequence.
+const LANE_CHOICE = `By default, score the computed work and let a Judge decide where the scores do not separate two harnesses. Pair weighted \`code\` items with one unweighted \`judge\` item.
 - Use the Judge without a scoring function only where a misleading conclusion or figure should outweigh a numerical lead.
 - Score by code alone only when the computed result is all the recipient needs. Numerical ties then stand.`;
 const LANE_CODE =

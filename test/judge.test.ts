@@ -129,10 +129,7 @@ const bookOf = (said: string) =>
     },
   ]).toString("base64");
 const bytesOf = (text: string) => Buffer.byteLength(text.replaceAll(/\\(?:n|")/gu, "."));
-const allSame = (better: "A" | "B" | "neither", reason = "r") => ({
-  holistic: better,
-  holistic_reason: reason,
-});
+const allSame = (better: "A" | "B" | "neither", reason = "r") => ({ winner: better, comparison: reason });
 const onSubstance: Said = (shown) => allSame(answerA(shown).includes(STRONG) ? "A" : "B");
 
 describe("the pairwise judge", () => {
@@ -296,6 +293,7 @@ describe("the pairwise judge", () => {
       comparison: "g-mixed-focus",
       task: {
         ...TASK,
+        hidden: { table: "9".repeat(20_000), unasked: ["UNASKED_POINT"] },
         publicInput: {
           files: [
             { path: "data.csv", text: "a,b\n1,2\n", unit: "kg" },
@@ -321,7 +319,6 @@ describe("the pairwise judge", () => {
           ],
         },
       },
-      prompt: "Deliver an executive reconciliation memo.",
       first: "s-files",
       second: "s-weak",
     });
@@ -329,8 +326,8 @@ describe("the pairwise judge", () => {
       mixed.sent.every(
         (shown) =>
           shown.includes("Automated checks cover part of this task.") &&
+          shown.includes("UNASKED_POINT") &&
           shown.includes("Domain focus: Supports the decision with reconciled sources.") &&
-          shown.includes("Deliver an executive reconciliation memo.") &&
           shown.includes("Include every reconciliation table.") &&
           !shown.includes("INLINE_SHORT_NOTE") &&
           shown.includes("- short.md — case/") &&
@@ -422,7 +419,7 @@ describe("the pairwise judge", () => {
       }
       sawChart.push(true);
       return fauxAssistantMessage(
-        fauxToolCall("record_vote", { holistic: side, holistic_reason: "checked sheet summary and chart" }),
+        fauxToolCall("record_vote", { winner: side, comparison: "checked sheet summary and chart" }),
         { stopReason: "toolUse" },
       );
     };
@@ -577,7 +574,7 @@ describe("the pairwise judge", () => {
       }
       sawImage.push(hasImageBlock);
       return fauxAssistantMessage(
-        fauxToolCall("record_vote", { holistic: answer, holistic_reason: "visual check" }),
+        fauxToolCall("record_vote", { winner: answer, comparison: "visual check" }),
         { stopReason: "toolUse" },
       );
     };
@@ -677,7 +674,7 @@ describe("the pairwise judge", () => {
               "test -f case/reference/hidden.json && echo REF_PRESENT || echo REF_ABSENT",
               'cat case/task/spec.json | grep -q "t-1" && echo TASK_OK || echo TASK_MISSING',
               'cat case/A-answer.json case/B-answer.json | grep -q "obsolete.csv" && echo DELETED_OK || echo DELETED_MISSING',
-              'python3 -c \'import os, socket; print("MTIME=" + str(int(os.stat("case/A/report.md").st_mtime)) + ":" + str(int(os.stat("case/A-answer.json").st_mtime))); s = socket.socket(); s.settimeout(1); exec("try:\\n s.connect((\\"1.1.1.1\\", 443)); print(\\"NET_ALLOWED\\")\\nexcept OSError:\\n print(\\"NET_DENIED\\")")\'',
+              'python3 -c \'import os, socket, time; at = [os.stat("case/" + p).st_mtime_ns for p in ("A", "B", "A/report.md", "B/report.md", "A-answer.json", "B-answer.json")]; print("MTIME=" + str(len(set(at))) + ":" + str(time.time() - at[0] / 1e9 < 86400)); s = socket.socket(); s.settimeout(1); exec("try:\\n s.connect((\\"1.1.1.1\\", 443)); print(\\"NET_ALLOWED\\")\\nexcept OSError:\\n print(\\"NET_DENIED\\")")\'',
               "cat case/A/report.md case/B/report.md",
             ].join("; "),
           }),
@@ -692,7 +689,7 @@ describe("the pairwise judge", () => {
       }
       probeOutputs.push(JSON.stringify(context.messages.filter((m) => m.role === "toolResult")));
       return fauxAssistantMessage(
-        fauxToolCall("record_vote", { holistic: answer, holistic_reason: "verified in sandbox" }),
+        fauxToolCall("record_vote", { winner: answer, comparison: "verified in sandbox" }),
         { stopReason: "toolUse" },
       );
     };
@@ -747,7 +744,7 @@ describe("the pairwise judge", () => {
       expect(out).not.toContain("REF_ABSENT");
       expect(out).toContain("TASK_OK");
       expect(out).toContain("DELETED_OK");
-      expect(out).toContain("MTIME=0:0");
+      expect(out).toContain("MTIME=1:True");
       expect(out).toContain("NET_DENIED");
       expect(out).not.toContain("NET_ALLOWED");
       expect(out).not.toMatch(/PWD=[^\n]*:(?:ab|ba)\b/u);

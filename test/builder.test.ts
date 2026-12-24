@@ -725,20 +725,27 @@ describe.concurrent("a Builder session", () => {
   it("writes opening.md without notes written later in the session", async () => {
     const note = "A table of factors did not help.";
     const s = await setup([
-      call(WRITE_FILE, { path: "notes.md", content: `${note}\n` }),
+      fauxAssistantMessage(
+        [
+          fauxToolCall(WRITE_FILE, { path: "notes.md", content: `${note}\n` }),
+          fauxToolCall(READ_FILE, { path: "notes.md" }),
+        ],
+        toolUse,
+      ),
       call(READ_FILE, { path: "opening.md" }),
       finish,
     ]);
     await session({ ...s.request, campaign: () => ({ hook: () => "", tools: [] }) }, s, s.walled);
-    const opening = s.of(BUILD_CALL).find(({ tool: name }) => name === READ_FILE)?.text;
+    const opening = s.of(BUILD_CALL)[2]?.text;
     expect(opening).toContain("Public rules of the domain:");
     expect(opening).toContain(JSON.stringify(s.request.contract.answerFormat));
     expect(opening).toContain("public/resources/");
     expect(opening).not.toContain(note);
     const turns = s
       .of(BUILD_CALL)
-      .map(({ text: told }) => /\[Session: turn (\d+) of/u.exec(textOf(told))?.[1]);
-    expect(turns.slice(0, 2)).toEqual(["1", "2"]);
+      .slice(0, 3)
+      .flatMap(({ text: told }) => /\[Session: turn (\d+) of/u.exec(textOf(told))?.[1] ?? []);
+    expect(turns).toEqual(["1", "2"]);
   });
 
   it("shows objective measures, author best and current reference practice records in openings and after a promotion", async () => {
@@ -2683,6 +2690,7 @@ describe.concurrent("what crosses to the Builder", () => {
       "1 won, 0 lost, 1 tied (inconclusive: ahead, short of the step bar). Validity differed on 1 of the 2 tasks. Valid solves: candidate 2/2 vs reference 1/2. 1 of 2 drawn tasks also appeared in g-0.",
     );
     expect(one).toContain("You have not called finish");
+    expect(one).toContain(`This session so far: 7 of ${String(LIMITS.turns)} turns`);
     expect(one).toContain("shared/practice/t-1.json");
     expect(one).toContain(", the objective against the author's answer: ");
     expect(one).toContain("Paired vs reference: ");

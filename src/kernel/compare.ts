@@ -256,11 +256,7 @@ export function minDetectableWinRate(
   return lo / 100;
 }
 
-export function minUnanimousTasks(level: number): number {
-  let sweep = 1;
-  while (0.5 ** sweep > level) sweep += 1;
-  return sweep;
-}
+export const minUnanimousTasks = (level: number): number => Math.max(1, Math.ceil(-Math.log2(level)));
 
 export const testedSet = <S extends { readonly falseRate?: unknown }, F>(
   whole: S | null,

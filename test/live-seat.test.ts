@@ -33,6 +33,8 @@ import { join, resolve } from "../src/meta/path.ts";
 import { execTextSync, spawnTextSync } from "./helpers/bun-spawn-sync.ts";
 import { fixtureDraft, fixtureTasks, layOutDraft } from "./helpers/fixture-pack.ts";
 import { packageOf, readPack, stageExam } from "../tools/campaign/exam.ts";
+import { lay } from "./helpers/lay.ts";
+import { logged } from "./helpers/logged.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const tmp = mkdtempSync(join(tmpdir(), "ana-live-seat-"));
@@ -41,36 +43,36 @@ afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 describe("live-seat draft visibility", () => {
   it("reads draft sessions, tool calls, audits, freeze events, and live news", () => {
     const events: LogEvent[] = [
-      { at: "2026-11-26T00:00:00.000Z", kind: "draft.started", data: { session: "d-1" } },
-      {
-        at: "2026-11-26T00:01:00.000Z",
-        kind: "draft.call",
-        data: { session: "d-1", tool: "draft_exam", args: { target: "jobstat" }, isError: false, text: "" },
-      },
-      {
-        at: "2026-11-26T00:01:30.000Z",
-        kind: "solve.started",
-        data: { solve: "draft-s-1", comparison: "d-1" },
-      },
-      { at: "2026-11-26T00:01:45.000Z", kind: "solve.finished", data: { solve: "draft-s-1" } },
-      {
-        at: "2026-11-26T00:02:00.000Z",
-        kind: "referee.draft",
-        data: { session: "d-1", pass: 1, verdict: "defects", billed: 0.5 },
-      },
-      { at: "2026-11-26T00:02:30.000Z", kind: "referee.draft.refused", data: { session: "d-1" } },
-      {
-        at: "2026-11-26T00:03:00.000Z",
-        kind: "referee.draft",
-        data: { session: "d-1", pass: 2, verdict: "sound", billed: 0.4 },
-      },
-      { at: "2026-11-26T00:03:30.000Z", kind: "exam.drafted", data: { session: "d-1" } },
-      {
-        at: "2026-11-26T00:04:00.000Z",
-        kind: "draft.finished",
-        data: { session: "d-1", ended: "finished", billed: 1.1 },
-      },
-      { at: "2026-11-26T00:04:30.000Z", kind: "contract.frozen", data: { contract: "c-1" } },
+      logged("2026-11-26T00:00:00.000Z", "draft.started", { session: "d-1" }),
+      logged("2026-11-26T00:01:00.000Z", "draft.call", {
+        session: "d-1",
+        tool: "draft_exam",
+        args: { target: "jobstat" },
+        isError: false,
+        text: "",
+      }),
+      logged("2026-11-26T00:01:30.000Z", "solve.started", { solve: "draft-s-1", comparison: "d-1" }),
+      logged("2026-11-26T00:01:45.000Z", "solve.finished", { solve: "draft-s-1" }),
+      logged("2026-11-26T00:02:00.000Z", "referee.draft", {
+        session: "d-1",
+        pass: 1,
+        verdict: "defects",
+        billed: 0.5,
+      }),
+      logged("2026-11-26T00:02:30.000Z", "referee.draft.refused", { session: "d-1" }),
+      logged("2026-11-26T00:03:00.000Z", "referee.draft", {
+        session: "d-1",
+        pass: 2,
+        verdict: "sound",
+        billed: 0.4,
+      }),
+      logged("2026-11-26T00:03:30.000Z", "exam.drafted", { session: "d-1" }),
+      logged("2026-11-26T00:04:00.000Z", "draft.finished", {
+        session: "d-1",
+        ended: "finished",
+        billed: 1.1,
+      }),
+      logged("2026-11-26T00:04:30.000Z", "contract.frozen", { contract: "c-1" }),
     ];
     const reading = readingOf(events, 0, ["jobstat"]);
     expect(reading.sessions).toEqual(["d-1"]);
@@ -99,16 +101,12 @@ describe("live-seat draft visibility", () => {
     ]);
 
     const writingOnly: LogEvent[] = [
-      { at: "2026-11-26T00:00:00.000Z", kind: "exam.started", data: { session: "x-1" } },
-      {
-        at: "2026-11-26T00:00:30.000Z",
-        kind: "solve.started",
-        data: { solve: "gate-s-1", comparison: "x-1" },
-      },
-      { at: "2026-11-26T00:00:40.000Z", kind: "solve.started", data: { solve: "legacy-gate-1" } },
-      { at: "2026-11-26T00:00:45.000Z", kind: "solve.finished", data: { solve: "gate-s-1" } },
-      { at: "2026-11-26T00:00:50.000Z", kind: "solve.finished", data: { solve: "legacy-gate-1" } },
-      { at: "2026-11-26T00:01:00.000Z", kind: "exam.finished", data: { session: "x-1", ended: "finished" } },
+      logged("2026-11-26T00:00:00.000Z", "exam.started", { session: "x-1" }),
+      logged("2026-11-26T00:00:30.000Z", "solve.started", { solve: "gate-s-1", comparison: "x-1" }),
+      logged("2026-11-26T00:00:40.000Z", "solve.started", { solve: "legacy-gate-1" }),
+      logged("2026-11-26T00:00:45.000Z", "solve.finished", { solve: "gate-s-1" }),
+      logged("2026-11-26T00:00:50.000Z", "solve.finished", { solve: "legacy-gate-1" }),
+      logged("2026-11-26T00:01:00.000Z", "exam.finished", { session: "x-1", ended: "finished" }),
     ];
     const writingReading = readingOf(writingOnly, 0, []);
     expect(writingReading.practice).toEqual({ started: 0, finished: 0 });
@@ -118,20 +116,16 @@ describe("live-seat draft visibility", () => {
     expect(told(writingReading).some((line) => line.startsWith("comparisons "))).toBe(false);
 
     const compEvents: LogEvent[] = [
-      { at: "2026-11-26T00:00:00.000Z", kind: "comparison.started", data: { session: "g-5" } },
-      { at: "2026-11-26T00:01:00.000Z", kind: "solve.started", data: { solve: "s-1", comparison: "g-5" } },
-      { at: "2026-11-26T00:02:00.000Z", kind: "solve.started", data: { solve: "s-2", comparison: "g-5" } },
-      { at: "2026-11-26T00:03:00.000Z", kind: "solve.finished", data: { solve: "s-1", billed: 0.7 } },
-      {
-        at: "2026-11-26T00:04:00.000Z",
-        kind: "referee.finding",
-        data: { solve: "s-1", ruling: "check-defect", billed: 0.3 },
-      },
-      {
-        at: "2026-11-26T00:05:00.000Z",
-        kind: "comparison.reported",
-        data: { session: "g-5", reading: "no-step" },
-      },
+      logged("2026-11-26T00:00:00.000Z", "comparison.started", { session: "g-5" }),
+      logged("2026-11-26T00:01:00.000Z", "solve.started", { solve: "s-1", comparison: "g-5" }),
+      logged("2026-11-26T00:02:00.000Z", "solve.started", { solve: "s-2", comparison: "g-5" }),
+      logged("2026-11-26T00:03:00.000Z", "solve.finished", { solve: "s-1", billed: 0.7 }),
+      logged("2026-11-26T00:04:00.000Z", "referee.finding", {
+        solve: "s-1",
+        ruling: "check-defect",
+        billed: 0.3,
+      }),
+      logged("2026-11-26T00:05:00.000Z", "comparison.reported", { session: "g-5", reading: "no-step" }),
     ];
     const compReading = readingOf(compEvents, 0, []);
     expect(compReading.comparisons).toEqual(["g-5"]);
@@ -144,27 +138,25 @@ describe("live-seat draft visibility", () => {
     expect(newsOf(compEvents, 0)).toEqual(["ruling check-defect on s-1", "g-5 reported no-step"]);
 
     const buildEvents: LogEvent[] = [
-      { at: "2026-11-26T00:00:00.000Z", kind: "build.started", data: { session: "b-1" } },
-      {
-        at: "2026-11-26T00:01:00.000Z",
-        kind: "build.call",
-        data: { session: "b-1", tool: "check_harness", args: { focus: "env" }, isError: false, text: "" },
-      },
-      { at: "2026-11-26T00:02:00.000Z", kind: "solve.started", data: { solve: "prac-1" } },
-      { at: "2026-11-26T00:03:00.000Z", kind: "solve.finished", data: { solve: "prac-1", billed: 0.4 } },
-      {
-        at: "2026-11-26T00:04:00.000Z",
-        kind: "build.checkpoint",
-        data: { session: "b-1", harness: "abcdef123456" },
-      },
-      { at: "2026-11-26T00:05:00.000Z", kind: "harness.promoted", data: { harness: "abcdef123456" } },
-      { at: "2026-11-26T00:06:00.000Z", kind: "harness.reverted", data: { harness: "26cefa2d9999" } },
-      {
-        at: "2026-11-26T00:07:00.000Z",
-        kind: "build.finished",
-        data: { session: "b-1", ended: "finished", billed: 0.6 },
-      },
-      { at: "2026-11-26T00:08:00.000Z", kind: "campaign.ended", data: { ending: "finished" } },
+      logged("2026-11-26T00:00:00.000Z", "build.started", { session: "b-1" }),
+      logged("2026-11-26T00:01:00.000Z", "build.call", {
+        session: "b-1",
+        tool: "check_harness",
+        args: { focus: "env" },
+        isError: false,
+        text: "",
+      }),
+      logged("2026-11-26T00:02:00.000Z", "solve.started", { solve: "prac-1" }),
+      logged("2026-11-26T00:03:00.000Z", "solve.finished", { solve: "prac-1", billed: 0.4 }),
+      logged("2026-11-26T00:04:00.000Z", "build.checkpoint", { session: "b-1", harness: "abcdef123456" }),
+      logged("2026-11-26T00:05:00.000Z", "harness.promoted", { harness: "abcdef123456" }),
+      logged("2026-11-26T00:06:00.000Z", "harness.reverted", { harness: "26cefa2d9999" }),
+      logged("2026-11-26T00:07:00.000Z", "build.finished", {
+        session: "b-1",
+        ended: "finished",
+        billed: 0.6,
+      }),
+      logged("2026-11-26T00:08:00.000Z", "campaign.ended", { ending: "finished" }),
     ];
     const buildReading = readingOf(buildEvents, 0, ["env"]);
     expect(buildReading.sessions).toEqual(["b-1"]);
@@ -196,8 +188,7 @@ describe("live-seat draft visibility", () => {
       symlinkSync(join(ROOT, entry), join(tree, entry));
     }
     const seed = join(tree, ".ana", "d2", "sim-draft-prompt");
-    mkdirSync(seed, { recursive: true });
-    writeFileSync(join(seed, "seed.json"), JSON.stringify({ from: "src", events: 1 }));
+    lay(seed, { "seed.json": JSON.stringify({ from: "src", events: 1 }) });
     const log = join(seed, "log.jsonl");
     append(log, "campaign.opened", {
       project: "p",
@@ -215,16 +206,8 @@ describe("live-seat draft visibility", () => {
       "prompt",
       "--tree",
       tree,
-      "--name",
-      "sim-draft-prompt",
-      "--model",
-      "gpt-6.2-sol",
-      "--effort",
-      "high",
-      "--",
-      "tools/eval/draft.ts",
-      "--session",
-      "d-1",
+      ..."--name sim-draft-prompt --model gpt-6.2-sol --effort high -- tools/eval/draft.ts".split(" "),
+      ..."--session d-1".split(" "),
     ]);
     expect(out).toContain("=== SYSTEM");
     expect(out).toContain('"const": "code"');
@@ -243,18 +226,8 @@ describe("live-seat draft visibility", () => {
       "sim-draft-prompt",
       "--out",
       seat,
-      "--cap",
-      "1",
-      "--minutes",
-      "1",
-      "--model",
-      "gpt-6.2-sol",
-      "--effort",
-      "high",
-      "--",
-      "tools/eval/draft.ts",
-      "--examiner",
-      "openai-codex/gpt-6.2-sol",
+      ..."--cap 1 --minutes 1 --model gpt-6.2-sol --effort high -- tools/eval/draft.ts".split(" "),
+      ..."--examiner openai-codex/gpt-6.2-sol".split(" "),
     ]);
     expect(refused.stderr).toContain("do not repeat seat flags");
     expect(existsSync(`${seat}.stopped`)).toBe(false);
@@ -268,14 +241,8 @@ describe("live-seat draft visibility", () => {
     const seats = (model: string | null, effort: string | null, command: readonly string[]) =>
       prepareSeatCommand({ model, effort, command, die }).slice(command.length);
     expect(seats("gpt-6.2-sol", "high", ["tools/eval/draft.ts", "--session", "d-1"])).toEqual([
-      "--examiner",
-      "openai-codex/gpt-6.2-sol",
-      "--examiner-effort",
-      "high",
-      "--reviewer",
-      "openai-codex/gpt-6.2-sol",
-      "--reviewer-effort",
-      "high",
+      ..."--examiner openai-codex/gpt-6.2-sol --examiner-effort high".split(" "),
+      ..."--reviewer openai-codex/gpt-6.2-sol --reviewer-effort high".split(" "),
     ]);
     expect(seats("gpt", null, ["tools/eval/examine.ts", "--session", "x-1"])).toEqual([
       "--examiner",
@@ -302,14 +269,8 @@ describe("live-seat draft visibility", () => {
       "medium",
     ]);
     expect(seats("gpt-6.2-sol", "high", ["tools/campaign/session.ts", "--session", "b-1"])).toEqual([
-      "--builder",
-      "openai-codex/gpt-6.2-sol",
-      "--builder-effort",
-      "high",
-      "--reviewer",
-      "openai-codex/gpt-6.2-sol",
-      "--reviewer-effort",
-      "high",
+      ..."--builder openai-codex/gpt-6.2-sol --builder-effort high".split(" "),
+      ..."--reviewer openai-codex/gpt-6.2-sol --reviewer-effort high".split(" "),
     ]);
     expect(seats("gpt-6.2-sol", "high", ["tools/campaign/checkpoint.ts", "--id", "g-1"])).toEqual([
       "--reviewer",
@@ -318,22 +279,10 @@ describe("live-seat draft visibility", () => {
       "high",
     ]);
     expect(seats("gpt-6.2-sol", "high", ["tools/campaign/harness-builder.ts"])).toEqual([
-      "--builder",
-      "openai-codex/gpt-6.2-sol",
-      "--builder-effort",
-      "high",
-      "--examiner",
-      "openai-codex/gpt-6.2-sol",
-      "--examiner-effort",
-      "high",
-      "--reviewer",
-      "openai-codex/gpt-6.2-sol",
-      "--reviewer-effort",
-      "high",
-      "--solver",
-      "openai-codex/gpt-6.2-sol",
-      "--solver-effort",
-      "high",
+      ..."--builder openai-codex/gpt-6.2-sol --builder-effort high".split(" "),
+      ..."--examiner openai-codex/gpt-6.2-sol --examiner-effort high".split(" "),
+      ..."--reviewer openai-codex/gpt-6.2-sol --reviewer-effort high".split(" "),
+      ..."--solver openai-codex/gpt-6.2-sol --solver-effort high".split(" "),
     ]);
     expect(() => seats("gpt-6.2-sol", "high", ["tools/other.ts"])).toThrow("seat harness-builder.ts");
     for (const [model, env, auth, refused] of [
@@ -354,17 +303,16 @@ describe("live-seat draft visibility", () => {
     const codexCamp = join(tmp, "camp-codex");
     mkdirSync(codexCamp, { recursive: true });
     const codexEvents: LogEvent[] = [
-      {
-        at: "2026-12-09T00:00:00Z",
-        kind: "draft.started",
-        data: { session: "d-1", model: "openai-codex/gpt-6.2-sol" },
-      },
-      { at: "2026-12-09T00:01:00Z", kind: "draft.turn", data: { session: "d-1", turn: 1 } },
-      {
-        at: "2026-12-09T00:01:30Z",
-        kind: "draft.call",
-        data: { session: "d-1", turn: 1, tool: "bash", isError: true, text: "err", ms: 40_000 },
-      },
+      logged("2026-12-09T00:00:00Z", "draft.started", { session: "d-1", model: "openai-codex/gpt-6.2-sol" }),
+      logged("2026-12-09T00:01:00Z", "draft.turn", { session: "d-1", turn: 1 }),
+      logged("2026-12-09T00:01:30Z", "draft.call", {
+        session: "d-1",
+        turn: 1,
+        tool: "bash",
+        isError: true,
+        text: "err",
+        ms: 40_000,
+      }),
     ];
     const codexCatalog = forkCatalog(codexCamp, codexEvents, "all");
     expect(codexCatalog.sessions).toEqual([]);
@@ -408,69 +356,53 @@ describe("live-seat draft visibility", () => {
       ].join("\n")}\n`,
     );
     const events: LogEvent[] = [
-      { at: "2026-12-08T00:00:00Z", kind: "exam.started", data: { session: "x-1", parent: "aaaa11112222" } },
-      {
-        at: "2026-12-08T00:01:00Z",
-        kind: "exam.turn",
-        data: { session: "x-1", turn: 1, usage: { cost: { total: 0.1 } } },
-      },
-      {
-        at: "2026-12-08T00:01:05Z",
-        kind: "exam.call",
-        data: {
-          session: "x-1",
-          turn: 1,
-          toolCallId: "tu_1",
-          tool: "check_harness",
-          isError: false,
-          text: "ok",
-          ms: 200,
-        },
-      },
-      {
-        at: "2026-12-08T00:02:00Z",
-        kind: "exam.turn",
-        data: { session: "x-1", turn: 2, usage: { cost: { total: 0.2 } } },
-      },
-      {
-        at: "2026-12-08T00:02:45Z",
-        kind: "exam.call",
-        data: {
-          session: "x-1",
-          turn: 2,
-          toolCallId: "tu_2",
-          tool: "bash",
-          isError: true,
-          text: "FileNotFoundError: x",
-          ms: 45_000,
-        },
-      },
-      {
-        at: "2026-12-08T00:03:00Z",
-        kind: "campaign.move",
-        data: { session: "x-1", harness: "bbbb33334444" },
-      },
-      {
-        at: "2026-12-08T00:04:00Z",
-        kind: "exam.turn",
-        data: { session: "x-1", turn: 3, usage: { cost: { total: 0.15 } } },
-      },
-      {
-        at: "2026-12-08T00:05:00Z",
-        kind: "exam.call",
-        data: {
-          session: "x-1",
-          turn: 3,
-          toolCallId: "tu_3",
-          tool: "compare",
-          isError: false,
-          text: "no-step",
-          ms: 600_000,
-        },
-      },
-      { at: "2026-12-08T00:06:00Z", kind: "exam.finished", data: { session: "x-1", ended: "finished" } },
+      logged("2026-12-08T00:00:00Z", "exam.started", { session: "x-1", parent: "aaaa11112222" }),
+      logged("2026-12-08T00:01:00Z", "exam.turn", {
+        session: "x-1",
+        turn: 1,
+        usage: { cost: { total: 0.1 } },
+      }),
+      logged("2026-12-08T00:01:05Z", "exam.call", {
+        session: "x-1",
+        turn: 1,
+        toolCallId: "tu_1",
+        tool: "check_harness",
+        isError: false,
+        text: "ok",
+        ms: 200,
+      }),
+      logged("2026-12-08T00:02:00Z", "exam.turn", {
+        session: "x-1",
+        turn: 2,
+        usage: { cost: { total: 0.2 } },
+      }),
+      logged("2026-12-08T00:02:45Z", "exam.call", {
+        session: "x-1",
+        turn: 2,
+        toolCallId: "tu_2",
+        tool: "bash",
+        isError: true,
+        text: "FileNotFoundError: x",
+        ms: 45_000,
+      }),
+      logged("2026-12-08T00:03:00Z", "campaign.move", { session: "x-1", harness: "bbbb33334444" }),
+      logged("2026-12-08T00:04:00Z", "exam.turn", {
+        session: "x-1",
+        turn: 3,
+        usage: { cost: { total: 0.15 } },
+      }),
+      logged("2026-12-08T00:05:00Z", "exam.call", {
+        session: "x-1",
+        turn: 3,
+        toolCallId: "tu_3",
+        tool: "compare",
+        isError: false,
+        text: "no-step",
+        ms: 600_000,
+      }),
+      logged("2026-12-08T00:06:00Z", "exam.finished", { session: "x-1", ended: "finished" }),
     ];
-    const builder: LogEvent[] = [{ at: "", kind: "build.started", data: { session: "b-1" } }];
+    const builder: LogEvent[] = [logged("", "build.started", { session: "b-1" })];
     expect(forkCatalog(camp, builder).boundarySessions).toEqual([]);
     expect(() => resolveCutEvent(camp, builder, "b-1", 1)).toThrow("was not found");
     const catalog = forkCatalog(camp, events);
@@ -512,81 +444,48 @@ describe("live-seat draft visibility", () => {
       throw new Error(msg);
     };
     const hhmmEvents: LogEvent[] = [
-      {
-        at: "2026-12-11T00:00:00Z",
-        kind: "campaign.setting",
-        data: { solver: { model: "openai-codex/gpt-6.2-sol", effort: "medium" } },
-      },
-      {
-        at: "2026-12-11T00:01:00Z",
-        kind: "draft.started",
-        data: { session: "d-1", model: "openai-codex/gpt-6.2-sol" },
-      },
-      { at: "2026-12-11T00:01:10Z", kind: "draft.turn", data: { session: "d-1", turn: 1 } },
-      {
-        at: "2026-12-11T00:01:20Z",
-        kind: "draft.call",
-        data: {
-          session: "d-1",
-          turn: 1,
-          tool: "draft_exam",
-          args: { evaluator_language: "python", checks: [{ id: "c1" }] },
-          isError: false,
-          text: "The draft does not stand. 1 fault:\n- rule R1 has 0 checks\n[Turn 1 of 80]",
-        },
-      },
-      {
-        at: "2026-12-11T00:02:00Z",
-        kind: "referee.call",
-        data: { reader: "draft-d-1-1", turn: 1, tool: "verify_dir", isError: false, text: "probe 1 ok" },
-      },
-      {
-        at: "2026-12-11T00:02:30Z",
-        kind: "referee.draft",
-        data: { session: "d-1", pass: 1, verdict: "sound" },
-      },
-      {
-        at: "2026-12-11T00:02:45Z",
-        kind: "exam.drafted",
-        data: { session: "d-1", draft: { evaluatorLanguage: "python", checks: [{ id: "c1" }] } },
-      },
-      { at: "2026-12-11T00:03:00Z", kind: "contract.frozen", data: { contract: "c-1" } },
-      {
-        at: "2026-12-11T00:04:00Z",
-        kind: "build.started",
-        data: { session: "b-1", model: "openai-codex/gpt-6.2-sol" },
-      },
-      { at: "2026-12-11T00:04:10Z", kind: "build.turn", data: { session: "b-1", turn: 1 } },
-      {
-        at: "2026-12-11T00:04:15Z",
-        kind: "build.call",
-        data: {
-          session: "b-1",
-          turn: 1,
-          tool: "check_harness",
-          isError: false,
-          text: "The harness opens.\nHooks: before_submit.\n[Session: turn 1]",
-        },
-      },
-      { at: "2026-12-11T00:04:20Z", kind: "solve.started", data: { solve: "p-1" } },
-      {
-        at: "2026-12-11T00:04:30Z",
-        kind: "solve.finished",
-        data: { solve: "p-1", ending: { outcome: "pass" } },
-      },
-      {
-        at: "2026-12-11T00:04:40Z",
-        kind: "harness.version",
-        data: { session: "b-1", version: "deadbeef12345678" },
-      },
-      { at: "2026-12-11T00:04:50Z", kind: "build.finished", data: { session: "b-1", ended: "finished" } },
-      { at: "2026-12-11T00:05:00Z", kind: "comparison.started", data: { session: "g-1" } },
-      { at: "2026-12-11T00:05:10Z", kind: "solve.started", data: { solve: "c-1", comparison: "g-1" } },
-      {
-        at: "2026-12-11T00:05:20Z",
-        kind: "solve.finished",
-        data: { solve: "c-1", ending: { outcome: "fail" } },
-      },
+      logged("2026-12-11T00:00:00Z", "campaign.setting", {
+        solver: { model: "openai-codex/gpt-6.2-sol", effort: "medium" },
+      }),
+      logged("2026-12-11T00:01:00Z", "draft.started", { session: "d-1", model: "openai-codex/gpt-6.2-sol" }),
+      logged("2026-12-11T00:01:10Z", "draft.turn", { session: "d-1", turn: 1 }),
+      logged("2026-12-11T00:01:20Z", "draft.call", {
+        session: "d-1",
+        turn: 1,
+        tool: "draft_exam",
+        args: { evaluator_language: "python", checks: [{ id: "c1" }] },
+        isError: false,
+        text: "The draft does not stand. 1 fault:\n- rule R1 has 0 checks\n[Turn 1 of 80]",
+      }),
+      logged("2026-12-11T00:02:00Z", "referee.call", {
+        reader: "draft-d-1-1",
+        turn: 1,
+        tool: "verify_dir",
+        isError: false,
+        text: "probe 1 ok",
+      }),
+      logged("2026-12-11T00:02:30Z", "referee.draft", { session: "d-1", pass: 1, verdict: "sound" }),
+      logged("2026-12-11T00:02:45Z", "exam.drafted", {
+        session: "d-1",
+        draft: { evaluatorLanguage: "python", checks: [{ id: "c1" }] },
+      }),
+      logged("2026-12-11T00:03:00Z", "contract.frozen", { contract: "c-1" }),
+      logged("2026-12-11T00:04:00Z", "build.started", { session: "b-1", model: "openai-codex/gpt-6.2-sol" }),
+      logged("2026-12-11T00:04:10Z", "build.turn", { session: "b-1", turn: 1 }),
+      logged("2026-12-11T00:04:15Z", "build.call", {
+        session: "b-1",
+        turn: 1,
+        tool: "check_harness",
+        isError: false,
+        text: "The harness opens.\nHooks: before_submit.\n[Session: turn 1]",
+      }),
+      logged("2026-12-11T00:04:20Z", "solve.started", { solve: "p-1" }),
+      logged("2026-12-11T00:04:30Z", "solve.finished", { solve: "p-1", ending: { outcome: "pass" } }),
+      logged("2026-12-11T00:04:40Z", "harness.version", { session: "b-1", version: "deadbeef12345678" }),
+      logged("2026-12-11T00:04:50Z", "build.finished", { session: "b-1", ended: "finished" }),
+      logged("2026-12-11T00:05:00Z", "comparison.started", { session: "g-1" }),
+      logged("2026-12-11T00:05:10Z", "solve.started", { solve: "c-1", comparison: "g-1" }),
+      logged("2026-12-11T00:05:20Z", "solve.finished", { solve: "c-1", ending: { outcome: "fail" } }),
     ];
 
     expect(lockedSolverOf(hhmmEvents)).toEqual({ model: "openai-codex/gpt-6.2-sol", effort: "medium" });
@@ -620,26 +519,13 @@ describe("live-seat draft visibility", () => {
         die,
       }),
     ).toEqual([
-      "tools/campaign/session.ts",
-      "--session",
-      "b-1",
-      "--cap",
-      "10",
-      "--builder",
-      "openai-codex/gpt-6.2-sol",
-      "--builder-effort",
-      "high",
-      "--reviewer",
-      "openai-codex/gpt-6.2-sol",
-      "--reviewer-effort",
-      "high",
+      ..."tools/campaign/session.ts --session b-1 --cap 10 --builder openai-codex/gpt-6.2-sol".split(" "),
+      ..."--builder-effort high --reviewer openai-codex/gpt-6.2-sol --reviewer-effort high".split(" "),
     ]);
     const legacyAstraSeed: LogEvent[] = [
-      {
-        at: "2026-12-09T09:59:00Z",
-        kind: "campaign.setting",
-        data: { solver: { model: "openai-codex/gpt-6.2-astra", effort: "medium" } },
-      },
+      logged("2026-12-09T09:59:00Z", "campaign.setting", {
+        solver: { model: "openai-codex/gpt-6.2-astra", effort: "medium" },
+      }),
     ];
     expect(
       prepareSeatCommand({
@@ -651,23 +537,10 @@ describe("live-seat draft visibility", () => {
         die,
       }),
     ).toEqual([
-      "tools/campaign/harness-builder.ts",
-      "--builder",
-      "openai-codex/gpt-6.2-astra",
-      "--builder-effort",
-      "high",
-      "--examiner",
-      "openai-codex/gpt-6.2-astra",
-      "--examiner-effort",
-      "high",
-      "--reviewer",
-      "openai-codex/gpt-6.2-astra",
-      "--reviewer-effort",
-      "medium",
-      "--solver",
-      "openai-codex/gpt-6.2-astra",
-      "--solver-effort",
-      "medium",
+      ..."tools/campaign/harness-builder.ts --builder openai-codex/gpt-6.2-astra".split(" "),
+      ..."--builder-effort high --examiner openai-codex/gpt-6.2-astra --examiner-effort high".split(" "),
+      ..."--reviewer openai-codex/gpt-6.2-astra --reviewer-effort medium".split(" "),
+      ..."--solver openai-codex/gpt-6.2-astra --solver-effort medium".split(" "),
     ]);
     expect(
       prepareSeatCommand({
@@ -679,23 +552,10 @@ describe("live-seat draft visibility", () => {
         die,
       }),
     ).toEqual([
-      "tools/campaign/harness-builder.ts",
-      "--builder",
-      "openai-codex/gpt-6.2-astra",
-      "--builder-effort",
-      "high",
-      "--examiner",
-      "openai-codex/gpt-6.2-astra",
-      "--examiner-effort",
-      "high",
-      "--reviewer",
-      "openai-codex/gpt-6.2-astra",
-      "--reviewer-effort",
-      "high",
-      "--solver",
-      "openai-codex/gpt-6.2-astra",
-      "--solver-effort",
-      "high",
+      ..."tools/campaign/harness-builder.ts --builder openai-codex/gpt-6.2-astra".split(" "),
+      ..."--builder-effort high --examiner openai-codex/gpt-6.2-astra --examiner-effort high".split(" "),
+      ..."--reviewer openai-codex/gpt-6.2-astra --reviewer-effort high".split(" "),
+      ..."--solver openai-codex/gpt-6.2-astra --solver-effort high".split(" "),
     ]);
     expect(
       prepareSeatCommand({
@@ -756,11 +616,12 @@ describe("live-seat draft visibility", () => {
     const sampleSeeds = join(tmp, "sample-seeds");
     mkdirSync(join(draftSeed, "examiner-home", "node_modules", "pkg"), { recursive: true });
     mkdirSync(sampleSeeds, { recursive: true });
-    writeFileSync(join(draftSeed, "examiner-home", "notes.md"), "draft notes\n");
-    writeFileSync(join(draftSeed, "examiner-home", ".env"), "SECRET=1\n");
-    writeFileSync(join(draftSeed, "examiner-home", "node_modules", "pkg", "index.js"), "x\n");
-    writeFileSync(join(sampleSeeds, "case-a.csv"), "a,b\n1,2\n");
-    writeFileSync(join(sampleSeeds, ".env.local"), "SECRET=2\n");
+    lay(draftSeed, {
+      "examiner-home/notes.md": "draft notes\n",
+      "examiner-home/.env": "SECRET=1\n",
+      "examiner-home/node_modules/pkg/index.js": "x\n",
+    });
+    lay(sampleSeeds, { "case-a.csv": "a,b\n1,2\n", ".env.local": "SECRET=2\n" });
     writeFileSync(join(draftSeed, "seed.json"), JSON.stringify({ from: "src", events: 1 }));
     const draftLog = join(draftSeed, "log.jsonl");
     append(draftLog, "campaign.opened", {
@@ -780,16 +641,8 @@ describe("live-seat draft visibility", () => {
       "actor",
       "--tree",
       tree,
-      "--name",
-      "sim-actor-draft",
-      "--model",
-      "gpt-6.2-sol",
-      "--effort",
-      "high",
-      "--",
-      "tools/eval/draft.ts",
-      "--session",
-      "d-1",
+      ..."--name sim-actor-draft --model gpt-6.2-sol --effort high -- tools/eval/draft.ts".split(" "),
+      ..."--session d-1".split(" "),
     ]);
     expect(draftPacket).toContain("=== ACTOR SIMULATION BRIEF");
     expect(draftPacket).toContain("=== HOME SNAPSHOT");
@@ -860,16 +713,8 @@ describe("live-seat draft visibility", () => {
       "actor",
       "--tree",
       tree,
-      "--name",
-      "sim-actor-build",
-      "--model",
-      "gpt-6.2-sol",
-      "--effort",
-      "high",
-      "--",
-      "tools/eval/examine.ts",
-      "--session",
-      "x-2",
+      ..."--name sim-actor-build --model gpt-6.2-sol --effort high -- tools/eval/examine.ts".split(" "),
+      ..."--session x-2".split(" "),
     ]);
     expect(examPacket).toContain("=== HOME SNAPSHOT");
     expect(examPacket).toContain("metrics.json");
@@ -887,18 +732,8 @@ describe("live-seat draft visibility", () => {
       "actor",
       "--tree",
       tree,
-      "--name",
-      "sim-actor-build",
-      "--",
-      "tools/campaign/session.ts",
-      "--session",
-      "b-1",
-      "--practice-solves",
-      "7",
-      "--cap",
-      "10",
-      "--reserve",
-      "3",
+      ..."--name sim-actor-build -- tools/campaign/session.ts --session b-1".split(" "),
+      ..."--practice-solves 7 --cap 10 --reserve 3".split(" "),
     ]);
     expect(buildPacket).toContain("This session has 3 practice solves");
     expect(buildPacket).toContain("3 practice solves left");
@@ -921,18 +756,8 @@ describe("live-seat draft visibility", () => {
       "actor",
       "--tree",
       tree,
-      "--name",
-      "sim-actor-build",
-      "--",
-      "tools/campaign/harness-builder.ts",
-      "--project",
-      "p",
-      "--budget",
-      "60",
-      "--reserve",
-      "3",
-      "--moves",
-      "1",
+      ..."--name sim-actor-build -- tools/campaign/harness-builder.ts --project p --budget 60".split(" "),
+      ..."--reserve 3 --moves 1".split(" "),
     ]);
     expect(campaignPacket).toContain("This session has up to 3 practice solves");
     expect(campaignPacket).toContain("$10.00 campaign budget left");
@@ -1230,11 +1055,7 @@ describe("live-seat draft visibility", () => {
       "sim-debrief-cli",
       "--out",
       join(tmp, "bad-start"),
-      "--cap",
-      "1",
-      "--minutes",
-      "1",
-      "--target",
+      ..."--cap 1 --minutes 1 --target".split(" "),
       "wrong flag",
       "--",
       "tools/eval/draft.ts",

@@ -29,6 +29,21 @@ const SWAPS: Readonly<Record<string, string>> = {
   "-": "+",
   "??": "&&",
 };
+const WAITS_AND_SIZES_FROM = 1000;
+const MAC_ONLY = "src/meta/darwin.ts";
+const isSentence = (n: ts.Node): boolean =>
+  ts.isParenthesizedExpression(n)
+    ? isSentence(n.expression)
+    : ts.isConditionalExpression(n)
+      ? isSentence(n.whenTrue) && isSentence(n.whenFalse)
+      : /\p{L}\S*\s+\S*\p{L}/u.test(
+          ts.isTemplateExpression(n)
+            ? [n.head, ...n.templateSpans.map(({ literal }) => literal)].map(({ text }) => text).join("0")
+            : ts.isStringLiteralLike(n)
+              ? n.text
+              : "",
+        );
+
 const inert = (n: ts.Node) =>
   ts.isTypeNode(n) ||
   ts.isImportDeclaration(n) ||
@@ -61,7 +76,9 @@ const holdsValue = (node: ts.Node) =>
   ts.isAsExpression(node) ||
   ts.isSatisfiesExpression(node) ||
   ts.isPrefixUnaryExpression(node) ||
-  ts.isBinaryExpression(node);
+  ts.isBinaryExpression(node) ||
+  ts.isCallExpression(node) ||
+  ts.isNewExpression(node);
 
 function isSetting(node: ts.NumericLiteral): boolean {
   let at: ts.Node = node;
@@ -69,10 +86,19 @@ function isSetting(node: ts.NumericLiteral): boolean {
   return ts.isVariableDeclaration(at) && ts.isSourceFile(at.parent.parent.parent);
 }
 
-const isFormLimit = ({ parent }: ts.NumericLiteral): boolean =>
-  ts.isPropertyAssignment(parent) &&
-  ts.isCallExpression(parent.parent.parent) &&
-  /^Type\.\w+$/u.test(parent.parent.parent.expression.getText());
+const readsClock = (node: ts.Node): boolean =>
+  (ts.isCallExpression(node) &&
+    node.arguments.length === 0 &&
+    /(?:\.now|^ownSeconds)$/u.test(node.expression.getText())) ||
+  node.getChildren().some(readsClock);
+const movesEdge = (op: string, to: string) => op === `${to}=` || to === `${op}=`;
+
+const isForm = (node: ts.Node, { parent } = node): boolean =>
+  ts.isCallExpression(parent)
+    ? /stringify$/iu.test(parent.expression.getText()) && parent.arguments[0] !== node
+    : ts.isPropertyAssignment(parent) &&
+      ts.isCallExpression(parent.parent.parent) &&
+      (parent.name.getText() === "flush" || /^Type\.\w+$/u.test(parent.parent.parent.expression.getText()));
 
 function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, string][] {
   const at = (n: ts.Node) => n.getStart(tree);
@@ -80,7 +106,7 @@ function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, str
   if (ts.isBinaryExpression(node)) {
     const op = text(node.operatorToken);
     const to = SWAPS[op];
-    return to === undefined
+    return to === undefined || (movesEdge(op, to) && readsClock(node))
       ? []
       : [[at(node.operatorToken), node.operatorToken.getEnd(), to, `${op} -> ${to}`]];
   }
@@ -88,22 +114,19 @@ function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, str
     return [[at(node), at(node.operand), "", "drop !"]];
   }
   if (node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword) {
+    if (isForm(node)) return [];
     const to = String(node.kind !== ts.SyntaxKind.TrueKeyword);
     return [[at(node), node.getEnd(), to, `${text(node)} -> ${to}`]];
   }
-  if (
-    ts.isNumericLiteral(node) &&
-    !standsForNone(node) &&
-    !isSetting(node) &&
-    !isFormLimit(node) &&
-    Number.isFinite(Number(node.text.replaceAll("_", "")))
-  ) {
-    const value = Number(node.text.replaceAll("_", ""));
+  if (ts.isNumericLiteral(node) && !standsForNone(node) && !isSetting(node) && !isForm(node)) {
+    const value = Number(node.text);
+    if (value >= WAITS_AND_SIZES_FROM) return [];
     const to = String(value < 10 ? value + 1 : 2 * value);
     return [[at(node), node.getEnd(), `(${to})`, `${node.text} -> ${to}`]];
   }
   if (ts.isIfStatement(node)) return [[at(node), node.getEnd(), ";", "delete if"]];
   if (ts.isConditionalExpression(node)) {
+    if (isSentence(node)) return [];
     return [
       [
         at(node),
@@ -135,6 +158,7 @@ function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, str
 }
 
 export function mutantsOf(root: string, file: string): Mutant[] {
+  if (file === MAC_ONLY) return [];
   const source = readFileSync(join(root, file), "utf8");
   const lines = source.split("\n");
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindOf(file));

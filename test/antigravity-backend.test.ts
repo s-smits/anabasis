@@ -3,7 +3,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
-import { antigravityAuthStatus } from "../src/agent/backends/antigravity-auth.ts";
+import { antigravityAuthStatus, stageAntigravityHome } from "../src/agent/backends/antigravity-auth.ts";
 import type { AntigravityOptions } from "../src/agent/backends/antigravity.ts";
 import { claudeExecutable } from "../src/agent/backends/claude.ts";
 import { resetOf } from "../src/kernel/solve.ts";
@@ -24,6 +24,7 @@ import {
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -33,7 +34,9 @@ import {
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
-import { waitFor } from "./helpers/processes.ts";
+import { hasText } from "../src/meta/text.ts";
+import { leftAlive, waitFor } from "./helpers/processes.ts";
+import { lay } from "./helpers/lay.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-agy-test-"));
 const CLAUDE_TOKENS = [
@@ -53,9 +56,17 @@ function makeFakeAgy(name: string, body: string): string {
   const script = join(root, `${name}.ts`);
   const wrapper = join(root, `${name}.sh`);
   writeFileSync(script, body);
-  writeFileSync(wrapper, `#!/bin/sh\nexec "${capturedExecPath}" "${script}" "$@"\n`);
+  writeFileSync(
+    wrapper,
+    `#!/bin/sh\n[ "$1" = usage ] || printf '%s\\n' "$@" > "${script}.args"\nexec "${capturedExecPath}" "${script}" "$@"\n`,
+  );
   chmodSync(wrapper, 0o755);
   return wrapper;
+}
+
+function permissionsOf(name: string) {
+  const args = readFileSync(join(root, `${name}.ts.args`), "utf8").split("\n");
+  return asRecord(JSON.parse(args[args.indexOf("--settings") + 1] ?? "{}"))?.permissions;
 }
 
 function neonOf(antigravity: AntigravityOptions) {
@@ -132,11 +143,20 @@ describe("the Antigravity CLI backend", () => {
     expect(await neonOf({ executable: unauthCli }).raw.getAuth("antigravity")).toBeUndefined();
   });
 
+  it("lends a seat's home the login folders there are", () => {
+    const real = mkdtempSync(join(root, "home-"));
+    const kept = [".gemini/antigravity-cli", ".local/share/keyrings"];
+    for (const each of kept) mkdirSync(join(real, each), { recursive: true });
+    const home = stageAntigravityHome(real);
+    const linked = [...kept, "Library"].map((each) => lstatSync(join(home, each), { throwIfNoEntry: false }));
+    expect(linked.map((each) => each?.isSymbolicLink())).toEqual([true, true, undefined]);
+    rmSync(home, { recursive: true });
+  });
+
   it.each([false, true])("shares one tool tree (overlay %s)", async (overlay) => {
     const workDir = mkdtempSync(join(root, "work-"));
     const toolTree = mkdtempSync(join(root, "tools-"));
-    mkdirSync(join(toolTree, "bin"), { recursive: true });
-    writeFileSync(join(toolTree, "env.sh"), "export TOOL_ENV=1\n");
+    lay(toolTree, { "bin": null, "env.sh": "export TOOL_ENV=1\n" });
     const staging = mkdtempSync(join(root, "staging-"));
     const programs = [
       { name: "echo_args", description: "Show arguments.", parameters: Type.Object({ n: Type.Integer() }) },
@@ -145,10 +165,10 @@ describe("the Antigravity CLI backend", () => {
     writeFileSync(join(toolTree, "bin", "echo_args"), '#!/bin/sh\nprintf "%s" "$1"\n', { mode: 0o755 });
     const logPath = join(workDir, "log.jsonl");
     const recordPath = join(root, "captured-run.json");
-    mkdirSync(join(workDir, ".agents"), { recursive: true });
-    writeFileSync(join(workDir, "ans.txt"), "42");
+    lay(workDir, { ".agents": null, "ans.txt": "42" });
     const existingMcp = JSON.stringify({ mcpServers: { existing: { serverUrl: "http://127.0.0.1:9" } } });
     writeFileSync(join(workDir, ".agents", "mcp_config.json"), existingMcp);
+    const toolBuild = mkdtempSync(join(root, "build-"));
 
     const fakeAgy = makeFakeAgy(
       "seat-full",
@@ -308,6 +328,8 @@ writeFileSync(
   JSON.stringify({
     args,
     home: process.env.HOME ?? "",
+    build: process.env.ANA_TOOLCHAIN_BUILD ?? null,
+    eager: bridge.eager,
     path: process.env.PATH ?? "",
     viaCli: args.includes(${JSON.stringify(cli)}) ? Bun.spawnSync(["ana-tool", "echo_args", "--n", "42"]).stdout.toString() : null,
     bashEnv: process.env.BASH_ENV ?? "",
@@ -338,6 +360,7 @@ writeFileSync(
       cwd: workDir,
       toolTree: overlay ? { target: toolTree, lower: "frozen", upper: "private", work: "work" } : toolTree,
       toolCliStaging: staging,
+      ...keyIfDefined("toolBuild", overlay ? undefined : toolBuild),
       trace: { log: logPath, of: "solve" },
       turns,
       next: async () => {
@@ -349,7 +372,7 @@ writeFileSync(
         toolEvents.push(`${phase}:${tool}`);
       },
       tools: [
-        ...directCodingTools(["read", "bash"], undefined, programs),
+        ...directCodingTools(overlay ? ["read", "bash"] : ["read", "bash", "edit"], undefined, programs),
         fromHome(workDir, {
           name: "submit",
           description: "Submit answer",
@@ -376,8 +399,10 @@ writeFileSync(
     expect(submitted === "42").toBe(true);
     expect(turns).toHaveLength(2);
     expect(turns[0]?.responseModel).toBe("gemini-4-neon");
-    expect(turns[0]?.usage).toMatchObject({ input: 1200, output: 250, cacheRead: 500, reasoning: 100 });
-    expect(turns[1]?.usage).toMatchObject({ input: 300, output: 50, cacheRead: 200 });
+    expect(turns.map(({ usage: { cost: _, ...usage } }) => Object.values(usage))).toEqual([
+      [1200, 250, 500, 0, 1950, 100],
+      [300, 50, 200, 0, 550, 0],
+    ]);
     expect(run.spent.tokens).toMatchObject({ input: 1500, output: 300, cacheRead: 700 });
     expect(run.spent.billed).toBeGreaterThan(0);
 
@@ -389,23 +414,26 @@ writeFileSync(
     expect(args.includes(toolTree)).toBe(!overlay);
     const settingsIdx = args.indexOf("--settings");
     const settings = asRecord(JSON.parse(args[settingsIdx + 1] ?? "{}"));
-    const permissions = asRecord(settings?.permissions);
-    expect(settings?.toolPermission).toBe("proceed-in-sandbox");
-    expect(settings?.allowNonWorkspaceAccess).toBe(false);
-    expect(permissions?.allow).toEqual(["mcp(anabasis/*)"]);
-    expect(permissions?.deny).toContain("write_file(*)");
-    expect(permissions?.deny).not.toContain("read_url(*)");
-    expect(permissions?.deny).not.toContain("download_url(*)");
+    expect(settings).toMatchObject({
+      toolPermission: "proceed-in-sandbox",
+      enableTerminalSandbox: true,
+      allowNonWorkspaceAccess: false,
+      disableSlashCommands: true,
+    });
+    expect(settings?.agentMode).toBe(overlay ? undefined : "accept-edits");
+    expect(settings?.permissions).toEqual({
+      allow: ["mcp(anabasis/*)"],
+      deny: overlay ? ["command(*)", "write_file(*)", "read_file(*)"] : [],
+    });
+    expect(captured?.eager).toBe(true);
     const isolatedHome = asString(captured?.home) ?? "";
     expect(isolatedHome).toContain("ana-agy-home-");
     expect(existsSync(isolatedHome)).toBe(false);
     expect(args.includes(cli)).toBe(!overlay);
     expect(args).not.toContain(staging);
-    if (overlay) {
-      expect(permissions?.deny).toContain("command(*)");
-      expect(permissions?.deny).toContain("read_file(*)");
-      expect(captured?.viaCli).toBeNull();
-    } else {
+    expect([captured?.build, args.includes(toolBuild)]).toEqual(overlay ? [null, false] : [toolBuild, true]);
+    if (overlay) expect(captured?.viaCli).toBeNull();
+    else {
       expect((asString(captured?.path) ?? "").split(":").slice(0, 2)).toEqual([cli, join(toolTree, "bin")]);
       expect(captured?.viaCli).toBe('{"n": 42}');
       expect(captured?.bashEnv).toBe(join(toolTree, "env.sh"));
@@ -442,7 +470,7 @@ writeFileSync(
     await runAgent({
       ...neonOf({ executable: fakeAgy, webSearch: false }),
       id: "seat-no-web",
-      effort: "medium",
+      effort: "minimal",
       system: "Audit.",
       opening: "First prompt",
       cwd: workDir,
@@ -464,15 +492,11 @@ writeFileSync(
     expect(asRecord(audit?.image)?.content).toMatchObject([{ type: "image", data: DOT }, { type: "text" }]);
     const noWebArgs = audit?.args;
     const noWebList = Array.isArray(noWebArgs) ? noWebArgs.filter(isString) : [];
-    const noWebSettings = asRecord(JSON.parse(noWebList[noWebList.indexOf("--settings") + 1] ?? "{}"));
-    const noWebDeny = asRecord(noWebSettings?.permissions)?.deny;
     expect(noWebList).not.toContain(cli);
-    expect(noWebDeny).toContain("command(*)");
-    expect(noWebDeny).toContain("write_file(*)");
-    expect(noWebDeny).toContain("read_file(*)");
-    expect(noWebDeny).toContain("read_url(*)");
-    expect(noWebDeny).toContain("execute_url(*)");
-    expect(noWebDeny).toContain("download_url(*)");
+    expect(noWebList).toContain("gemini-4-neon-low");
+    expect(asRecord(permissionsOf("seat-full"))?.deny).toEqual(
+      ["command", "write_file", "read_file", "read_url", "execute_url", "download_url"].map((n) => `${n}(*)`),
+    );
   });
 
   it("preserves result.usage when a terminating domain tool flips over() before the result frame", async () => {
@@ -482,7 +506,7 @@ writeFileSync(
       `${MCP_HELPER}
 await mcpCall(1, "submit", { answer: "done" });
 console.log(JSON.stringify({ event: "step_update", step_update: { step_index: 1, step_type: "agent_response", state: "DONE", text_delta: "Submitted." } }));
-console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "Submitted.", usage: { input_tokens: 400, output_tokens: 60, cache_read_tokens: 100 } } }));`,
+console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "Submitted.", usage: { input_tokens: 400, output_tokens: 60, cache_read_tokens: 100, thinking_tokens: 9 } } }));`,
     );
     let done = false;
     const turns: AssistantMessage[] = [];
@@ -516,6 +540,65 @@ console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", respo
       false,
     ]);
     expect(run.spent.tokens).toMatchObject({ input: 400, output: 60, cacheRead: 100 });
+    expect([turns[0]?.usage.reasoning, permissionsOf("seat-over")]).toEqual([
+      9,
+      { allow: ["mcp(anabasis/*)"], deny: ["command(*)", "write_file(*)", "read_file(*)"] },
+    ]);
+  });
+
+  const quick = (name: string, act: () => Promise<void>) => ({
+    name,
+    description: name,
+    parameters: Type.Object({}),
+    execute: async () => {
+      await act();
+      return { output: [{ type: "text" as const, text: "ok" }] };
+    },
+  });
+
+  it("logs a nudge as heard while the program reads, and as refused once the seat has ended", async () => {
+    const log = join(root, "nudged.jsonl");
+    const executable = makeFakeAgy(
+      "seat-nudged",
+      `${MCP_HELPER}
+import { closeSync, openSync } from "node:fs";
+import { createInterface } from "node:readline";
+const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+await lines.next();
+await mcpCall(1, "work");
+const { message } = JSON.parse((await lines.next()).value);
+closeSync(0);
+openSync("/dev/null", "r");
+await mcpCall(2, "deaf");
+console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: message.content } }));
+process.exit();`,
+    );
+    let send = async (_said: string) => {};
+    const turns: AssistantMessage[] = [];
+    const run = await runAgent({
+      ...neonOf({ executable }),
+      id: "seat-nudged",
+      effort: "medium",
+      system: "Work.",
+      opening: "Go",
+      cwd: mkdtempSync(join(root, "work-nudged-")),
+      turns,
+      trace: { log, of: "build" },
+      steer: (given) => {
+        send = given;
+      },
+      tools: [quick("work", async () => send("Look here")), quick("deaf", async () => send("No reader"))],
+      stops: [],
+    });
+    await send("Too late");
+    expect([run.crash, turns.at(-1)?.content]).toEqual([null, [{ type: "text", text: "Look here" }]]);
+    expect(
+      read(log).flatMap(({ data }) => (data.tool === "steer" ? [[data.text, data.isError]] : [])),
+    ).toEqual([
+      ["Look here", false],
+      ["No reader", true],
+      ["Too late", true],
+    ]);
   });
 
   const told = (update: JsonObject) => JSON.stringify({ event: "step_update", step_update: update });
@@ -523,7 +606,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", respo
     makeFakeAgy(
       name,
       `${first}
-console.log(${JSON.stringify([...updates.map(told), JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "late" } })].join("\n"))});`,
+process.stdout.write(${JSON.stringify([...updates.map(told), JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "late" } })].join("\n"))});`,
     );
   const says = (step_index: number, state: string, text_delta: string, usage?: JsonObject) => ({
     step_index,
@@ -548,8 +631,8 @@ console.log(${JSON.stringify([...updates.map(told), JSON.stringify({ event: "res
       [
         uses(1, "ACTIVE", { name: "run_command" }),
         uses(1, "ACTIVE", { name: "run_command" }),
-        uses(1, "DONE", { name: "run_command", parameters: { command: "ls" }, error: { message: "denied" } }),
         uses(2, "DONE", { name: "view_file", error: { code: 5 } }),
+        uses(1, "DONE", { name: "run_command", parameters: { command: "ls" }, error: { message: "denied" } }),
         viaBridge("mcp_anabasis_note"),
         viaBridge("mcp__anabasis__note"),
         viaBridge("call_mcp_tool", { ServerName: "anabasis" }),
@@ -615,16 +698,21 @@ for (const [id, name] of ["note", "quiet", "refuse", "broken", "absent"].entries
       ["quiet", {}, false, "streamed\naside"],
       ["refuse", {}, true, "no"],
       ["broken", {}, true, "gone"],
-      ["run_command", { command: "ls" }, true, "denied"],
       ["view_file", {}, true, '{"code":5}'],
+      ["run_command", { command: "ls" }, true, "denied"],
       ["call_mcp_tool", { ServerName: "other" }, false, ""],
       ["anabasis", { ServerName: "anabasis" }, false, ""],
       ["older", {}, false, ""],
     ]);
+    const paired = calls.flatMap(({ toolCallId, tool }) =>
+      ["start", "end"].map((phase) => [phase, textOf(toolCallId), textOf(tool)].join(" ")),
+    );
+    const began = paired.indexOf("start agy-step-1 run_command");
     expect(events).toEqual(
-      calls.flatMap(({ toolCallId, tool }) =>
-        ["start", "end"].map((phase) => [phase, textOf(toolCallId), textOf(tool)].join(" ")),
-      ),
+      paired
+        .with(began, "")
+        .toSpliced(began - 2, 0, paired[began] ?? "")
+        .filter(hasText),
     );
   });
 
@@ -697,42 +785,56 @@ for (const [id, name] of ["note", "quiet", "refuse", "broken", "absent"].entries
     expect([run.crash, events, turns.length]).toEqual([null, ["start submit", "end submit"], 0]);
   });
 
-  it("annotates quota/rate errors with the reset timestamp from agy usage --json and removes fresh .agents dir", async () => {
-    const workDir = mkdtempSync(join(root, "work-limit-"));
-    const resetIso = "2026-12-17T15:04:53Z";
-    const fakeAgy = makeFakeAgy(
-      "seat-limit",
-      `if (process.argv[2] === "usage") {
+  it.each([
+    ["Quota limit exceeded", "2026-12-17T15:04:53.000Z"],
+    ["Quota limit exceeded (limit reached|1797552000)", "2026-12-18T00:00:00.000Z"],
+    ["The model broke", undefined],
+  ])(
+    "adds the reset time from agy usage --json to %s alone, asks no more and leaves no folder",
+    async (error, reset) => {
+      const workDir = mkdtempSync(join(root, "work-limit-"));
+      const resetIso = "2026-12-17T15:04:53Z";
+      const fakeAgy = makeFakeAgy(
+        "seat-limit",
+        `if (process.argv[2] === "usage") {
   if (process.env.SEAT_LOGIN !== "kept") process.exit(1);
   console.log(JSON.stringify({ status: "SUCCESS", command: { data: { groups: [{ name: "Gemini 4", buckets: [null, { reset_time: "2027-01-01T00:00:00Z" }, { remaining_fraction: 0.5, reset_time: "2027-01-01T00:00:00Z" }, { remaining_fraction: 0, reset_time: "2026-12-17T11:00:00Z" }, { id: "gemini-4-neon", remaining_fraction: 0, reset_time: "${resetIso}" }, { remaining_fraction: 0, reset_time: "soon" }] }, { name: "Claude", buckets: [{ remaining_fraction: 0, reset_time: "2027-01-01T00:00:00Z" }] }] } } }));
   process.exit(0);
 }
-console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: "Quota limit exceeded" } }));`,
-    );
-    const run = await runAgent({
-      ...neonOf({ executable: fakeAgy, env: { SEAT_LOGIN: "kept" } }),
-      id: "seat-limit",
-      effort: "medium",
-      system: "Audit.",
-      opening: "Go",
-      cwd: workDir,
-      turns: [],
-      tools: [],
-      stops: [],
-    });
-    expect(run.cut).toBe(false);
-    expect(run.crash).toContain("Quota limit exceeded");
-    expect(resetOf(run.crash ?? "", new Date("2026-12-17T10:00:00Z"))?.toISOString()).toBe(
-      "2026-12-17T15:04:53.000Z",
-    );
-    expect(existsSync(join(workDir, ".agents"))).toBe(false);
-  });
+const { existsSync, rmSync } = require("node:fs");
+if (existsSync(${JSON.stringify(join(workDir, ".agents", "mcp_config.json"))})) process.exit(7);
+rmSync(${JSON.stringify(join(workDir, ".agents"))}, { recursive: true });
+console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: ${JSON.stringify(error)} } }));`,
+      );
+      let asked = 0;
+      const run = await runAgent({
+        ...neonOf({ executable: fakeAgy, env: { SEAT_LOGIN: "kept" } }),
+        id: "seat-limit",
+        effort: "medium",
+        system: "Audit.",
+        opening: "Go",
+        cwd: workDir,
+        turns: [],
+        tools: [quick("read", async () => {})],
+        next: async () => {
+          asked += 1;
+          return null;
+        },
+        stops: [],
+      });
+      expect([run.cut, asked, existsSync(join(workDir, ".agents"))]).toEqual([false, 0, false]);
+      expect(run.crash).toContain(error);
+      expect(resetOf(run.crash ?? "", new Date("2026-12-17T10:00:00Z"))?.toISOString()).toBe(reset);
+      expect(permissionsOf("seat-limit")).toEqual({ deny: ["command(*)", "write_file(*)"] });
+    },
+  );
 
   it.each([
     { input: 0, most: 1, reply: true, waits: 1 },
     { input: 0, most: 1, reply: false, waits: 1 },
     { input: 1, most: 1, reply: false, waits: 0 },
     { input: 1, most: 2, reply: true, waits: 1 },
+    { input: 1, most: 2, reply: false, waits: 1 },
   ])("handles quota in the same CLI process with %j", async ({ input, most, reply, waits }) => {
     const executable = makeFakeAgy(
       "seat-wait",
@@ -771,7 +873,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (reply) {
       expect(run.crash).toBeNull();
       expect(turns.at(-1)?.content).toEqual([{ type: "text", text: "2:Continue." }]);
-    } else expect(run.crash).toContain(waits === 0 ? "Quota limit exceeded" : "before a result");
+    } else expect(run.crash).toContain(input === 1 ? "Quota limit exceeded" : "before a result");
   });
 
   it("stops cleanly and reaps the child process when aborted", async () => {
@@ -780,7 +882,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     const fakeAgy = makeFakeAgy(
       "seat-hang",
       `import { writeFileSync } from "node:fs";
-writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+const child = Bun.spawn(["sleep", "60"]);
+writeFileSync(${JSON.stringify(pidFile)}, [process.pid, child.pid].join(" "));
 console.log(JSON.stringify({ event: "init", init: { model: "gemini-4-neon-medium" } }));
 setInterval(() => {}, 60_000);
 `,
@@ -800,8 +903,8 @@ setInterval(() => {}, 60_000);
     await waitFor(() => existsSync(pidFile));
     stop.abort();
     const run = await pending;
-    expect([run.cut, run.crash, existsSync(join(workDir, ".agents"))]).toEqual([true, null, false]);
-    expect(() => process.kill(Number(readFileSync(pidFile, "utf8").trim()), 0)).toThrow();
+    expect([run.cut, run.thrown, existsSync(join(workDir, ".agents"))]).toEqual([true, null, false]);
+    expect(await leftAlive(readFileSync(pidFile, "utf8").split(" ").map(Number))).toEqual([]);
   });
 
   it("delivers an afterTools wake prompt before falling back to next", async () => {

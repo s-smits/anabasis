@@ -44,8 +44,10 @@ import {
 import { tool as seatTool, text as toolText } from "../src/tools/answer.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
 import { openHarness } from "../src/harness/programs.ts";
+import { practised } from "../src/builder/session.ts";
 import { materializeToolchain } from "../src/harness/setup.ts";
 import { writeStarter } from "../src/harness/starter.ts";
+import { lay } from "./helpers/lay.ts";
 
 const FIXTURE = new URL("./fixtures/harness-min", import.meta.url).pathname;
 const CANARY = "hidden-canary-7f3a";
@@ -67,18 +69,18 @@ const scratches: string[] = [];
 
 function linkLauncher(harness: string, names: string[]): void {
   const tree = join(harness, ".toolchain");
-  mkdirSync(join(tree, "lib"), { recursive: true });
-  mkdirSync(join(tree, "bin"), { recursive: true });
-  writeFileSync(
-    join(tree, "lib/dispatch"),
-    `#!/usr/bin/env python3
+  lay(tree, {
+    "bin": null,
+    "lib/dispatch": [
+      `#!/usr/bin/env python3
 from pathlib import Path
 import sys
 print(Path(sys.argv[0]).name, sys.argv[1])
 Path("answer.json").write_text('{"answer":"42"}')
 `,
-    { mode: 0o755 },
-  );
+      0o755,
+    ],
+  });
   for (const name of names) symlinkSync("../lib/dispatch", join(tree, "bin", name));
 }
 
@@ -91,7 +93,7 @@ const RUN: SolveRun = {
   submitted: undefined,
   flagged: undefined,
   wallEnded: false,
-  silentSeconds: 0,
+  silentSeconds: null,
   turnsEnded: false,
   moved: false,
   homeBytes: 0,
@@ -176,7 +178,7 @@ const searchHome = fauxAssistantMessage(
 );
 
 function virtualClock() {
-  let now = 0;
+  let now = 7;
   const armed = new Set<{ readonly at: number; readonly fall: () => void }>();
   const clock: DeadlineClock = {
     now: () => now,
@@ -200,6 +202,14 @@ function virtualClock() {
 
 const virtual = virtualClock();
 
+const quick = seatTool({
+  name: "quick",
+  description: "Answer at once.",
+  parameters: Type.Object({}),
+  execute: async () => toolText("done"),
+});
+const glance = fauxAssistantMessage(fauxToolCall("quick", {}), toolUse);
+
 async function atWall(responses: FauxResponseStep[], tools: AgentTool[] = []) {
   const deadline = startDeadline(30 * 60, virtual.clock);
   try {
@@ -219,7 +229,7 @@ async function atWall(responses: FauxResponseStep[], tools: AgentTool[] = []) {
       effort: request.effort,
       system: "A solver.",
       opening: "Begin.",
-      tools: tools.map((entry) => timed(entry, used)),
+      tools: [quick, ...tools].map((entry) => timed(entry, used)),
       trace: { log: request.log, of: "solve" },
       turns,
       stops: [deadline.signal],
@@ -250,7 +260,10 @@ describe.concurrent("a solve's wall activity", () => {
         return toolText("finished");
       },
     });
-    const result = await atWall([fauxAssistantMessage(fauxToolCall("working", {}), toolUse)], [working]);
+    const result = await atWall(
+      [glance, fauxAssistantMessage(fauxToolCall("working", {}), toolUse)],
+      [working],
+    );
     expect(result.ending).toEqual({ outcome: "fail", kind: "wall-ended" });
   });
 
@@ -283,6 +296,7 @@ describe.concurrent("a solve's wall activity", () => {
 
   it("reads a model producing no completed turn through the whole silence as the provider's non-result", async () => {
     const result = await atWall([
+      glance,
       () => {
         virtual.advance(30 * 60_000);
         return providerStop("", "aborted at the wall");
@@ -291,13 +305,13 @@ describe.concurrent("a solve's wall activity", () => {
     expect(result.ending).toMatchObject({ outcome: "non-result", kind: "provider" });
     expect("reason" in result.ending && /\d+/u.exec(result.ending.reason)?.[0]).toBe("30");
     const turns = result.events.filter(({ kind }) => kind === "solve.turn");
-    expect(turns.map(({ data }) => data.stopReason)).toEqual(["error"]);
+    expect(turns.map(({ data }) => data.stopReason)).toEqual(["toolUse", "error"]);
   });
 });
 
 function splitClock() {
   const timers: { readonly ms: number; readonly fall: () => void; lowered: boolean }[] = [];
-  const at = { now: 0 };
+  const at = { now: 7 };
   const clock: DeadlineClock = {
     now: () => at.now,
     after: (ms, fall) => {
@@ -315,18 +329,18 @@ describe("a solve's deadline across a host's sleep", () => {
   it("is armed again for the rest when its timer fires before the solve's own clock reaches it, falls once that clock has, and lowers the timer armed last", () => {
     const { clock, timers, at } = splitClock();
     const deadline = startDeadline(30 * 60, clock);
-    at.now = 18 * 60_000;
+    at.now += 18 * 60_000;
     timers[0]?.fall();
     expect(deadline.signal.aborted).toBe(false);
     expect(timers.map(({ ms }) => ms)).toEqual([30 * 60_000, 12 * 60_000]);
-    at.now = 30 * 60_000;
+    at.now += 12 * 60_000;
     timers[1]?.fall();
     expect(deadline.signal.aborted).toBe(true);
     expect(timers).toHaveLength(2);
 
     const second = splitClock();
     const stopped = startDeadline(60, second.clock);
-    second.at.now = 20_000;
+    second.at.now += 20_000;
     second.timers[0]?.fall();
     stopped.stop();
     expect(second.timers.map(({ ms, lowered: off }) => [ms, off])).toEqual([
@@ -371,7 +385,6 @@ describe.concurrent("a solve's ending precedence", () => {
         { wallEnded: true, silentSeconds: SILENT_SECONDS - 1 },
         { outcome: "fail", kind: "wall-ended" },
       ],
-      [{ silentSeconds: SILENT_SECONDS }, { outcome: "fail", kind: "no-answer" }],
       [
         { turnsEnded: true, turns: [done] },
         { outcome: "fail", kind: "turns-ended" },
@@ -437,9 +450,8 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     const checks = join(s.scratch, "checks");
     mkdirSync(checks);
     mkdirSync(join(s.scratch, "tools"));
-    writeFileSync(
-      join(checks, "brief.json"),
-      JSON.stringify({
+    lay(checks, {
+      "brief.json": JSON.stringify({
         correctnessContract: "check-program/v1",
         truthChecks: [
           {
@@ -455,11 +467,8 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
           },
         ],
       }),
-    );
-    writeFileSync(
-      join(checks, "evaluator.ts"),
-      `export const checks = { report: req => req.artifact.answer === "42" && (req.files.length === 0 || req.files[0].text === "good") };`,
-    );
+      "evaluator.ts": `export const checks = { report: req => req.artifact.answer === "42" && (req.files.length === 0 || req.files[0].text === "good") };`,
+    });
     const verify = openVerifier({ checks, tools: join(s.scratch, "tools") });
     expect(await verify(s.request.task, { answer: "42" })).toEqual({ kind: "pass" });
     expect(await solve({ ...s.request, verify })).toEqual({ outcome: "fail", kind: "rejected" });
@@ -658,13 +667,17 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
     expect(seconds).toBeLessThanOrEqual((checking - start) / 1000);
   });
 
+  it("is refused as practice under a condition that names another harness, or none", async () => {
+    const { request } = setup(answer.slice(-2));
+    await expect(practised(request)).rejects.toThrow("under a condition that names none");
+  });
+
   it("accepts a complete answer on the last turn when the optional hook times out", async () => {
     const { request, events } = setup(answer.slice(-2), {
       limits: { ...LIMITS, modelTurns: 2, shellMaxSeconds: 1, shellDefaultSeconds: 1 },
     });
     const hooks = join(request.harness, ".toolchain/hooks");
-    mkdirSync(hooks, { recursive: true });
-    writeFileSync(join(hooks, "before_submit"), "#!/bin/sh\nsleep 10\nexit 1\n", { mode: 0o755 });
+    lay(hooks, { "before_submit": ["#!/bin/sh\nsleep 10\nexit 1\n", 0o755] });
     const ending = await solve(request, noWait);
     const calls = events().filter(({ kind }) => kind === "solve.call");
     expect(calls.at(-1)?.data.text).toContain("Submitted.");
@@ -695,10 +708,9 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
       },
     );
     const hooks = join(request.harness, ".toolchain/hooks");
-    mkdirSync(hooks, { recursive: true });
-    writeFileSync(
-      join(hooks, "before_submit"),
-      `#!/usr/bin/env python3
+    lay(hooks, {
+      "before_submit": [
+        `#!/usr/bin/env python3
 from pathlib import Path
 import hashlib, json, os
 manifest = Path(os.environ["ANA_INPUTS"])
@@ -715,8 +727,9 @@ if Path("a b.txt").read_text() == "damaged":
     print("damaged output")
     raise SystemExit(1)
 `,
-      { mode: 0o755 },
-    );
+        0o755,
+      ],
+    });
     expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
     const submits = events().filter(({ kind, data }) => kind === "solve.call" && data.tool === "submit");
     expect(submits).toHaveLength(2);
@@ -1214,7 +1227,8 @@ if Path("a b.txt").read_text() == "damaged":
         outcome: "fail",
         kind: "broken-harness",
       });
-      expect(declares.finished().map(({ data }) => data.harness)).toEqual([null]);
+      const first = `${declares.request.id}-1`;
+      expect(declares.finished()[0]?.data).toMatchObject({ solve: first, harness: null, prompts: 0 });
       const selects = setup([]);
       spec(selects.request, '{ "presets": ["bash", "browse"], "tools": [] }');
       expect(await solve(selects.request, noWait)).toMatchObject({ outcome: "fail", kind: "broken-harness" });
@@ -1276,10 +1290,7 @@ if Path("a b.txt").read_text() == "damaged":
           { limits: { ...LIMITS, ...last } },
         );
         const hooks = join(ending.request.harness, ".toolchain", "hooks");
-        mkdirSync(hooks, { recursive: true });
-        writeFileSync(join(hooks, "before_submit"), "#!/bin/sh\necho always-refuse\nexit 1\n", {
-          mode: 0o755,
-        });
+        lay(hooks, { "before_submit": ["#!/bin/sh\necho always-refuse\nexit 1\n", 0o755] });
         expect(await solve(ending.request, noWait)).toEqual({ outcome: "pass" });
       }
 
@@ -1293,12 +1304,7 @@ if Path("a b.txt").read_text() == "damaged":
         ],
         { limits: { ...LIMITS, shellDefaultSeconds: 1, shellMaxSeconds: 1, modelTurns: 4 } },
       );
-      mkdirSync(join(timedOut.request.harness, ".toolchain", "hooks"), { recursive: true });
-      writeFileSync(
-        join(timedOut.request.harness, ".toolchain", "hooks", "before_submit"),
-        "#!/bin/sh\nsleep 5\n",
-        { mode: 0o755 },
-      );
+      lay(timedOut.request.harness, { ".toolchain/hooks/before_submit": ["#!/bin/sh\nsleep 5\n", 0o755] });
       expect(await solve(timedOut.request, noWait)).toEqual({ outcome: "pass" });
       const timedSubmits = timedOut
         .events()

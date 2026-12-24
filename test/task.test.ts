@@ -18,6 +18,8 @@ import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { containing, matching, present } from "./helpers/matchers.ts";
+import { lay } from "./helpers/lay.ts";
+import { logged } from "./helpers/logged.ts";
 
 const CONTRACT: Contract = {
   answerFormat: {
@@ -56,11 +58,10 @@ function program(families: string[] | "all", cited: string[] | undefined): strin
       evidence: { kind: "authored" },
     },
   };
-  writeFileSync(
-    join(dir, "brief.json"),
-    JSON.stringify({ correctnessContract: "check-program/v1", truthChecks: [check] }),
-  );
-  writeFileSync(join(dir, "evaluator.ts"), "export const checks = {};");
+  lay(dir, {
+    "brief.json": JSON.stringify({ correctnessContract: "check-program/v1", truthChecks: [check] }),
+    "evaluator.ts": "export const checks = {};",
+  });
   return dir;
 }
 
@@ -82,8 +83,7 @@ describe("the shape check", () => {
   it("changes task identity when a nested checker file changes", () => {
     const versions = ["one", "one", "two"].map((content) => {
       const dir = program(["beams"], ["span-rule"]);
-      mkdirSync(join(dir, "reference"));
-      writeFileSync(join(dir, "reference", "model.ts"), content);
+      lay(dir, { "reference/model.ts": content });
       return taskVersion(pkg({ checks: dir }));
     });
     expect(versions[0]).toBe(versions[1]);
@@ -229,17 +229,10 @@ describe("the shape check", () => {
 
 describe("the task states", () => {
   const at = "2026-10-09T00:00:00.000Z";
-  const proposedAs = (version: string): LogEvent => ({ at, kind: "task.proposed", data: { version } });
-  const admissionAs = (version: string, number: number, outcome = "passed"): LogEvent => ({
-    at,
-    kind: "task.gate",
-    data: { version, gate: number, outcome },
-  });
-  const stateAs = (version: string, to: string): LogEvent => ({
-    at,
-    kind: "task.state",
-    data: { version, state: to },
-  });
+  const proposedAs = (version: string): LogEvent => logged(at, "task.proposed", { version });
+  const admissionAs = (version: string, number: number, outcome = "passed"): LogEvent =>
+    logged(at, "task.gate", { version, gate: number, outcome });
+  const stateAs = (version: string, to: string): LogEvent => logged(at, "task.state", { version, state: to });
   const held = [proposedAs("v1"), admissionAs("v1", 1)];
 
   it("holds a task out once it passes task admission, and no sooner", () => {
@@ -269,9 +262,9 @@ describe("the task states", () => {
     for (const [events, fact] of [
       [[stateAs("v1", "held")], /v1.*not proposed/u],
       [[proposedAs("v1"), proposedAs("v1")], /v1.*twice/u],
-      [[{ at, kind: "task.state", data: { state: "held" } }], /task.state.*version/u],
-      [[{ at, kind: "task.state", data: { state: "held", versions: [] } }], /task.state.*versions/u],
-      [[{ at, kind: "task.state", data: { state: "held", versions: ["v1", 2] } }], /task.state.*versions/u],
+      [[logged(at, "task.state", { state: "held" })], /task.state.*version/u],
+      [[logged(at, "task.state", { state: "held", versions: [] })], /task.state.*versions/u],
+      [[logged(at, "task.state", { state: "held", versions: ["v1", 2] })], /task.state.*versions/u],
       [[...held, admissionAs("v1", 1)], /v1.*gate twice/u],
       [[proposedAs("v1"), stateAs("v1", "released")], /held.*released.*gate/u],
       [

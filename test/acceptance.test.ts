@@ -37,6 +37,7 @@ import {
 } from "../src/meta/json-shape.ts";
 import { sameJsonValue } from "../src/meta/digest.ts";
 import { matching } from "./helpers/matchers.ts";
+import { logged as eventAt } from "./helpers/logged.ts";
 
 const BRIEF: Brief = {
   correctnessContract: "check-program/v1",
@@ -303,34 +304,29 @@ describe("control tallies, faults, and instruments", () => {
     expect(authoredFaults(none, new Set(["span"]))).toEqual([matching(/mass.*--admit mass/u)]);
     expect(authoredFaults(none, new Set(["mass", "span"]))).toEqual([]);
 
-    const logged = (admitted: string[]): LogEvent => ({
-      at: "2026-10-12T00:00:00.000Z",
-      kind: "checker.read",
-      data: { rows: none.map(({ id, instrument }) => ({ id, instrument })), admitted },
-    });
+    const logged = (admitted: string[]): LogEvent =>
+      eventAt("2026-10-12T00:00:00.000Z", "checker.read", {
+        rows: none.map(({ id, instrument }) => ({ id, instrument })),
+        admitted,
+      });
     expect(unadmitted([logged(["span"])])).toEqual(["mass"]);
     expect(unadmitted([logged(["span"]), logged(["mass", "span"])])).toEqual([]);
     expect(unadmitted([logged(["span"])], [])).toEqual(["mass", "span"]);
     expect(unadmitted([logged(["span"])], [], "judge")).toEqual([]);
     expect(
       unadmitted(
-        [
-          {
-            at: "2026-10-12T00:00:00.000Z",
-            kind: "checker.read",
-            data: { rows: [{ id: "j", instrument: JUDGE }] },
-          },
-        ],
+        [eventAt("2026-10-12T00:00:00.000Z", "checker.read", { rows: [{ id: "j", instrument: JUDGE }] })],
         [],
         "judge",
       ),
     ).toEqual(["j"]);
 
-    const froze = (contract: string, checks: string, tools?: string): LogEvent => ({
-      at: "2026-10-08T00:00:00.000Z",
-      kind: "contract.frozen",
-      data: { contract, checks, ...keyIfDefined("tools", tools) },
-    });
+    const froze = (contract: string, checks: string, tools?: string): LogEvent =>
+      eventAt("2026-10-08T00:00:00.000Z", "contract.frozen", {
+        contract,
+        checks,
+        ...keyIfDefined("tools", tools),
+      });
     const own = { contract: "c-1", checks: "p-1" };
     const equipped = { ...own, tools: "t-1" };
     expect(departure([froze("c-1", "p-1", "t-1")], own)).toBeNull();
@@ -421,14 +417,10 @@ describe("control tallies, faults, and instruments", () => {
       if (availability === "draft") {
         expect(
           unadmitted([
-            {
-              at: "2026-10-12T00:00:00.000Z",
-              kind: "checker.read",
-              data: {
-                rows: res.checks.map(({ id, instrument }) => ({ id, instrument })),
-                admitted: ["mass", "span"],
-              },
-            },
+            eventAt("2026-10-12T00:00:00.000Z", "checker.read", {
+              rows: res.checks.map(({ id, instrument }) => ({ id, instrument })),
+              admitted: ["mass", "span"],
+            }),
           ]),
         ).toEqual(["objective"]);
       }

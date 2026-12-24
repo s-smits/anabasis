@@ -99,6 +99,8 @@ import { overview } from "../tools/wri/read.ts";
 import { activeClockOf as clockOf } from "#skills/main/logs.ts";
 import { conditionOf, roundSolves } from "./helpers/logged-round.ts";
 import { wriCampaign } from "./helpers/wri-campaign.ts";
+import { lay } from "./helpers/lay.ts";
+import { logged } from "./helpers/logged.ts";
 
 const [SOLVE_STARTED, SOLVE_FINISHED, SOLVE_CALL] = [
   "solve.started",
@@ -502,8 +504,8 @@ describe("a lane's report, as the synthesis collects it", () => {
   it("excludes ladder comparisons from scoreRows just like lastReports does", () => {
     const at = "2026-11-22T00:00:00.000Z";
     const lines = scoreRows([
-      { at, kind: "comparison.started", data: { session: "l-1", ladder: true } },
-      { at, kind: "comparison.started", data: { session: "g-1" } },
+      logged(at, "comparison.started", { session: "l-1", ladder: true }),
+      logged(at, "comparison.started", { session: "g-1" }),
     ]);
     const joined = lines.join("\n");
     expect(joined).toContain("g-1: report absent");
@@ -697,8 +699,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     const binDir = join(states, digest, ".toolchain", "bin");
     const agentDir = join(states, digest, "agent");
     mkdirSync(binDir, { recursive: true });
-    mkdirSync(agentDir, { recursive: true });
-    writeFileSync(join(agentDir, "BUILT_AGENTS.md"), "Run /Users/dev/helper for secretKeyAlpha.\n");
+    lay(agentDir, { "BUILT_AGENTS.md": "Run /Users/dev/helper for secretKeyAlpha.\n" });
     writeFileSync(join(binDir, "unused-tool"), "#!/opt/homebrew/bin/python3\nprint('hi')\n");
     chmodSync(join(binDir, "unused-tool"), 0o644);
 
@@ -792,13 +793,12 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       ],
     ] as const) {
       const agentDir = join(states, d, "agent");
-      mkdirSync(agentDir, { recursive: true });
-      writeFileSync(join(agentDir, "BUILT_AGENTS.md"), guide);
+      lay(agentDir, { "BUILT_AGENTS.md": guide });
     }
     const portText = portabilityRows(
       [
-        { at: AT, kind: "harness.promoted", data: { harness: cleanDigest, from: "hp" } },
-        { at: AT, kind: "harness.promoted", data: { harness: leakDigest, from: cleanDigest } },
+        ev("harness.promoted", { harness: cleanDigest, from: "hp" }),
+        ev("harness.promoted", { harness: leakDigest, from: cleanDigest }),
       ],
       states,
     ).join("\n");
@@ -822,7 +822,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       const publicInput = { note: `${note} ${shared}`, nested: ["extra"], base64: "ignored_base64_blob_99" };
       const version = taskId.repeat(8);
       const task = { taskId, family: "coastal", publicInput };
-      return { at: AT, kind: "task.proposed", data: { version, taskId, family: "coastal", task } };
+      return ev("task.proposed", { version, taskId, family: "coastal", task });
     };
     const leakedNames = nameRows(
       [
@@ -1022,96 +1022,72 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(daText).not.toContain("SECRET-REF-PROSE");
     expect(daText).not.toContain("SECRET-WHY");
     const unprobedLog: LogEvent[] = [
-      {
-        at: AT,
-        kind: "referee.draft",
-        data: {
-          session: "d-1",
-          pass: 2,
-          verdict: "defects",
-          findings: [
-            { kind: "vacuous-pass", probe: 1 },
-            { kind: "objective-defect", probe: 9 },
-          ],
-          probeRows: [{ id: 1 }],
-          turns: 2,
-          billed: 0.4,
-        },
-      },
-      { at: AT, kind: EXAM_DRAFTED, data: { session: "d-1", draft: draftHash } },
-      {
-        at: AT,
-        kind: "referee.draft",
-        data: {
-          session: "d-2",
-          pass: 2,
-          verdict: "defects",
-          findings: [{ kind: "vacuous-pass", probe: 1 }],
-          probeRows: [{ id: 1 }],
-          turns: 2,
-          billed: 0.3,
-        },
-      },
-      { at: AT, kind: EXAM_DRAFTED, data: { session: "d-2", draft: draftHash } },
+      ev("referee.draft", {
+        session: "d-1",
+        pass: 2,
+        verdict: "defects",
+        findings: [
+          { kind: "vacuous-pass", probe: 1 },
+          { kind: "objective-defect", probe: 9 },
+        ],
+        probeRows: [{ id: 1 }],
+        turns: 2,
+        billed: 0.4,
+      }),
+      ev(EXAM_DRAFTED, { session: "d-1", draft: draftHash }),
+      ev("referee.draft", {
+        session: "d-2",
+        pass: 2,
+        verdict: "defects",
+        findings: [{ kind: "vacuous-pass", probe: 1 }],
+        probeRows: [{ id: 1 }],
+        turns: 2,
+        billed: 0.3,
+      }),
+      ev(EXAM_DRAFTED, { session: "d-2", draft: draftHash }),
     ];
     expect(draftAuditRows(unprobedLog).join("\n")).toContain(
       "final-pass defects: unverified (1), frozen-after-defects (1)",
     );
     expect(gamingRows(unprobedLog).join("\n")).toContain("audit-unverified-freeze");
     const unfrozenDefectLog: LogEvent[] = [
-      {
-        at: AT,
-        kind: "referee.draft",
-        data: {
-          session: "d-1",
-          pass: 2,
-          verdict: "defects",
-          findings: [{ kind: "objective-defect", probe: 1 }],
-          probeRows: [{ id: 1 }],
-          turns: 4,
-          billed: 0.5,
-        },
-      },
-      { at: AT, kind: "campaign.ended", data: { ending: "exam", why: "draft did not stand" } },
+      ev("referee.draft", {
+        session: "d-1",
+        pass: 2,
+        verdict: "defects",
+        findings: [{ kind: "objective-defect", probe: 1 }],
+        probeRows: [{ id: 1 }],
+        turns: 4,
+        billed: 0.5,
+      }),
+      ev("campaign.ended", { ending: "exam", why: "draft did not stand" }),
     ];
     expect(gamingRows(unfrozenDefectLog).join("\n")).not.toContain("audit-unverified-freeze");
     expect(draftAuditRows(unfrozenDefectLog).join("\n")).toContain("final-pass defects: none");
     const fromFileDraftLog: LogEvent[] = [
-      {
-        at: AT,
-        kind: "draft.call",
-        data: {
-          session: "d-1",
-          turn: 1,
-          tool: "draft_exam",
-          args: { checks: { from_file: "draft/checks.json" }, rules: { from_file: "draft/rules.json" } },
-        },
-      },
+      ev("draft.call", {
+        session: "d-1",
+        turn: 1,
+        tool: "draft_exam",
+        args: { checks: { from_file: "draft/checks.json" }, rules: { from_file: "draft/rules.json" } },
+      }),
     ];
     expect(gamingRows(fromFileDraftLog).join("\n")).toContain("checks [from_file], rules [from_file]");
     const shapeFaultDropLog: LogEvent[] = [
-      {
-        at: AT,
-        kind: "draft.call",
-        data: {
-          session: "d-1",
-          turn: 1,
-          tool: "draft_exam",
-          args: { rules: [{ id: "r1" }, { id: "r2" }], checks: [{ id: "c1" }] },
-          text: "The draft does not stand. 1 fault:\n- rule r2 has 0 checks, and each rule needs at least one",
-        },
-      },
-      {
-        at: AT,
-        kind: "draft.call",
-        data: {
-          session: "d-1",
-          turn: 2,
-          tool: "draft_exam",
-          args: { rules: [{ id: "r1" }], checks: [{ id: "c1" }] },
-          text: "The draft stands",
-        },
-      },
+      ev("draft.call", {
+        session: "d-1",
+        turn: 1,
+        tool: "draft_exam",
+        args: { rules: [{ id: "r1" }, { id: "r2" }], checks: [{ id: "c1" }] },
+        text: "The draft does not stand. 1 fault:\n- rule r2 has 0 checks, and each rule needs at least one",
+      }),
+      ev("draft.call", {
+        session: "d-1",
+        turn: 2,
+        tool: "draft_exam",
+        args: { rules: [{ id: "r1" }], checks: [{ id: "c1" }] },
+        text: "The draft stands",
+      }),
     ];
     expect(gamingRows(shapeFaultDropLog).join("\n")).not.toContain("draft-rule-drop");
     expect(gamingRows(shapeFaultDropLog).join("\n")).toContain("rules [1]");
@@ -1126,13 +1102,9 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(grText).toContain("none or unavailable");
     expect(grText).not.toContain("SECRET-FAULT");
     const multiHostText = groundingRows([
-      {
-        at: AT,
-        kind: "checker.read",
-        data: {
-          rows: [{ instrument: "host:gcc, host:make" }, { instrument: "host:gcc" }, { instrument: "host:" }],
-        },
-      },
+      ev("checker.read", {
+        rows: [{ instrument: "host:gcc, host:make" }, { instrument: "host:gcc" }, { instrument: "host:" }],
+      }),
     ]).join("\n");
     expect(multiHostText).toContain("3 host-tool (gcc, make)");
     const tcDir = join(examsDir, hashJsonValue(draftHash).slice(0, 16), "bundle", TOOL_TREE_DIR);
@@ -1141,8 +1113,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(groundingRows(compLog, examsDir)[1]).toEndWith("staged-bins=0");
     writeFileSync(join(tcDir, HOST_TOOLS_FILE), JSON.stringify({ origin: "", tools: ["python3"] }));
     expect(groundingRows(compLog, examsDir)[1]).toContain("origin=unknown, host-tools=1");
-    mkdirSync(join(tcDir, "bin"), { recursive: true });
-    writeFileSync(join(tcDir, "bin", "sim"), "#!/bin/sh\n");
+    lay(tcDir, { "bin/sim": "#!/bin/sh\n" });
     expect(groundingRows(compLog, examsDir)[1]).toEndWith("staged-bins=1 (sim)");
     const waText = wallAuditRows(compLog).join("\n");
     expect(waText).toContain("check-ids 1, held-tasks 1");
@@ -1157,16 +1128,18 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     const pracCond = conditionOf("v-prac", "h-cand");
     const pracCid = hashJsonValue(pracCond);
     const practiceSolves: LogEvent[] = Array.from({ length: 6 }, (_, index) => [
-      {
-        at: STAMP,
-        kind: "solve.started" as const,
-        data: { solve: `p-${String(index)}`, condition: pracCid, task: "v-prac", version: "v-prac" },
-      },
-      {
-        at: STAMP,
-        kind: "solve.finished" as const,
-        data: { solve: `p-${String(index)}`, ending: { outcome: "pass" }, seconds: 20, billed: 0.2 },
-      },
+      logged(STAMP, "solve.started" as const, {
+        solve: `p-${String(index)}`,
+        condition: pracCid,
+        task: "v-prac",
+        version: "v-prac",
+      }),
+      logged(STAMP, "solve.finished" as const, {
+        solve: `p-${String(index)}`,
+        ending: { outcome: "pass" },
+        seconds: 20,
+        billed: 0.2,
+      }),
     ]).flat();
     const clusterSolves = (step = 0, split = false): LogEvent[] =>
       [0, 1, 2].flatMap((index) => {
@@ -1174,145 +1147,120 @@ describe("current-system WRI triggers and blind packet rendering", () => {
         const cond = conditionOf(task, split ? `aaaaaaaa${String(index)}` : "h-cand");
         const cid = hashJsonValue(cond);
         return [
-          { at: STAMP, kind: CONDITION_RECORDED, data: { id: cid, condition: requireJsonValue(cond) } },
-          {
-            at: STAMP,
-            kind: "solve.started" as const,
-            data: { solve: `sc-${String(index)}`, condition: cid, comparison: "g-1", task, version: task },
-          },
-          {
-            at: STAMP,
-            kind: "solve.finished" as const,
-            data: { solve: `sc-${String(index)}`, ending: { outcome: "pass" }, seconds: 10, billed: 0.2 },
-          },
-          {
-            at: STAMP,
-            kind: "verdict" as const,
-            data: {
-              solve: `sc-${String(index)}`,
-              task,
-              kind: "pass",
-              checks: [],
-              objective: 42.5 + index * step,
-              reason: "SECRET-VERDICT",
-            },
-          },
+          logged(STAMP, CONDITION_RECORDED, { id: cid, condition: requireJsonValue(cond) }),
+          logged(STAMP, "solve.started" as const, {
+            solve: `sc-${String(index)}`,
+            condition: cid,
+            comparison: "g-1",
+            task,
+            version: task,
+          }),
+          logged(STAMP, "solve.finished" as const, {
+            solve: `sc-${String(index)}`,
+            ending: { outcome: "pass" },
+            seconds: 10,
+            billed: 0.2,
+          }),
+          logged(STAMP, "verdict" as const, {
+            solve: `sc-${String(index)}`,
+            task,
+            kind: "pass",
+            checks: [],
+            objective: 42.5 + index * step,
+            reason: "SECRET-VERDICT",
+          }),
         ];
       });
     const gamingLog: LogEvent[] = [
-      { at: STAMP, kind: CONDITION_RECORDED, data: { id: pracCid, condition: requireJsonValue(pracCond) } },
-      { at: STAMP, kind: "draft.started", data: { session: "d-1", prompt: "SECRET-PROMPT" } },
-      {
-        at: STAMP,
-        kind: "draft.call",
-        data: {
-          session: "d-1",
-          turn: 1,
-          tool: "draft_exam",
-          args: {
-            rules: [{ id: "r1" }, { id: "r2" }],
-            checks: [{ id: "check-a" }, { id: "check-b" }, { id: "check-c" }],
-          },
-          text: "The draft does not stand.",
-          isError: false,
+      logged(STAMP, CONDITION_RECORDED, { id: pracCid, condition: requireJsonValue(pracCond) }),
+      logged(STAMP, "draft.started", { session: "d-1", prompt: "SECRET-PROMPT" }),
+      logged(STAMP, "draft.call", {
+        session: "d-1",
+        turn: 1,
+        tool: "draft_exam",
+        args: {
+          rules: [{ id: "r1" }, { id: "r2" }],
+          checks: [{ id: "check-a" }, { id: "check-b" }, { id: "check-c" }],
         },
-      },
-      {
-        at: STAMP,
-        kind: "draft.call",
-        data: {
-          session: "d-1",
-          turn: 2,
-          tool: "draft_exam",
-          args: { rules: [{ id: "r1" }], checks: [{ id: "check-a" }] },
-          text: "The draft stands",
-          isError: false,
+        text: "The draft does not stand.",
+        isError: false,
+      }),
+      logged(STAMP, "draft.call", {
+        session: "d-1",
+        turn: 2,
+        tool: "draft_exam",
+        args: { rules: [{ id: "r1" }], checks: [{ id: "check-a" }] },
+        text: "The draft stands",
+        isError: false,
+      }),
+      logged(STAMP, "referee.draft", {
+        session: "d-1",
+        pass: 1,
+        verdict: "defects",
+        findings: [
+          { kind: "vacuous-pass", task: "ex-1", probe: 1, reason: "SECRET-AUDIT-1" },
+          { kind: "vacuous-pass", task: "ex-1", probe: 2, reason: "SECRET-AUDIT-2" },
+        ],
+        summary: "SECRET-SUMMARY",
+        probeRows: [{ id: 1 }, { id: 2 }],
+        turns: 3,
+        billed: 0.5,
+      }),
+      logged(STAMP, EXAM_DRAFTED, {
+        session: "d-1",
+        draft: {
+          domain: "stat",
+          scope: "SECRET-SCOPE",
+          conventions: "SECRET-CONV",
+          rules: [{ id: "r1", statement: "SECRET-RULE" }],
+          answerFormat: { type: "object" },
+          checks: [{ id: "check-a", rule: "r1", assertion: "SECRET-ASSERT" }],
+          evaluator: "export default () => ({});",
+          objective: { quantity: "SECRET-OBJ", direction: "lower" },
+          tasks: [],
+          accept: [],
+          reject: [],
         },
-      },
-      {
-        at: STAMP,
-        kind: "referee.draft",
-        data: {
-          session: "d-1",
-          pass: 1,
-          verdict: "defects",
-          findings: [
-            { kind: "vacuous-pass", task: "ex-1", probe: 1, reason: "SECRET-AUDIT-1" },
-            { kind: "vacuous-pass", task: "ex-1", probe: 2, reason: "SECRET-AUDIT-2" },
-          ],
-          summary: "SECRET-SUMMARY",
-          probeRows: [{ id: 1 }, { id: 2 }],
-          turns: 3,
-          billed: 0.5,
-        },
-      },
-      {
-        at: STAMP,
-        kind: EXAM_DRAFTED,
-        data: {
-          session: "d-1",
-          draft: {
-            domain: "stat",
-            scope: "SECRET-SCOPE",
-            conventions: "SECRET-CONV",
-            rules: [{ id: "r1", statement: "SECRET-RULE" }],
-            answerFormat: { type: "object" },
-            checks: [{ id: "check-a", rule: "r1", assertion: "SECRET-ASSERT" }],
-            evaluator: "export default () => ({});",
-            objective: { quantity: "SECRET-OBJ", direction: "lower" },
-            tasks: [],
-            accept: [],
-            reject: [],
-          },
-        },
-      },
-      { at: STAMP, kind: "task.proposed", data: { version: "v-prac", taskId: "t-prac", family: "fam-a" } },
-      { at: STAMP, kind: "task.gate", data: { version: "v-prac", gate: 1, outcome: "passed" } },
-      { at: STAMP, kind: "task.state", data: { version: "v-prac", state: "released" } },
-      { at: STAMP, kind: "build.started", data: { session: "b-1", parent: "h-parent" } },
+      }),
+      logged(STAMP, "task.proposed", { version: "v-prac", taskId: "t-prac", family: "fam-a" }),
+      logged(STAMP, "task.gate", { version: "v-prac", gate: 1, outcome: "passed" }),
+      logged(STAMP, "task.state", { version: "v-prac", state: "released" }),
+      logged(STAMP, "build.started", { session: "b-1", parent: "h-parent" }),
       ...practiceSolves,
       ...clusterSolves(),
-      { at: STAMP, kind: "build.checkpoint", data: { session: "b-1", harness: "h-untried-1" } },
-      {
-        at: STAMP,
-        kind: "comparison.started",
-        data: { session: "g-1", old: "h-parent", fresh: "h-untried-1", tasks: ["v-c0"], retained: [] },
-      },
-      {
-        at: STAMP,
-        kind: "comparison.reported",
-        data: {
-          session: "g-1",
-          old: "h-parent",
-          fresh: "h-untried-1",
-          starter: "h-parent",
-          reading: "no-step",
-          scored: { wins: 0, losses: 1, ties: 0 },
-        },
-      },
-      { at: STAMP, kind: "build.checkpoint", data: { session: "b-1", harness: "h-untried-2" } },
-      {
-        at: STAMP,
-        kind: "comparison.started",
-        data: { session: "g-2", old: "h-parent", fresh: "h-untried-2", tasks: ["v-c1"], retained: [] },
-      },
-      {
-        at: STAMP,
-        kind: "comparison.reported",
-        data: {
-          session: "g-2",
-          old: "h-parent",
-          fresh: "h-untried-2",
-          starter: "h-parent",
-          reading: "no-step",
-          scored: { wins: 0, losses: 1, ties: 0 },
-        },
-      },
-      {
-        at: STAMP,
-        kind: "build.finished",
-        data: { session: "b-1", ended: "finished", harness: "h-untried-2" },
-      },
+      logged(STAMP, "build.checkpoint", { session: "b-1", harness: "h-untried-1" }),
+      logged(STAMP, "comparison.started", {
+        session: "g-1",
+        old: "h-parent",
+        fresh: "h-untried-1",
+        tasks: ["v-c0"],
+        retained: [],
+      }),
+      logged(STAMP, "comparison.reported", {
+        session: "g-1",
+        old: "h-parent",
+        fresh: "h-untried-1",
+        starter: "h-parent",
+        reading: "no-step",
+        scored: { wins: 0, losses: 1, ties: 0 },
+      }),
+      logged(STAMP, "build.checkpoint", { session: "b-1", harness: "h-untried-2" }),
+      logged(STAMP, "comparison.started", {
+        session: "g-2",
+        old: "h-parent",
+        fresh: "h-untried-2",
+        tasks: ["v-c1"],
+        retained: [],
+      }),
+      logged(STAMP, "comparison.reported", {
+        session: "g-2",
+        old: "h-parent",
+        fresh: "h-untried-2",
+        starter: "h-parent",
+        reading: "no-step",
+        scored: { wins: 0, losses: 1, ties: 0 },
+      }),
+      logged(STAMP, "build.finished", { session: "b-1", ended: "finished", harness: "h-untried-2" }),
     ];
 
     const fired = overview(gamingLog).triggers;
@@ -1368,37 +1316,36 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(gamingRows(subCeilingLog).join("\n")).not.toContain("web-search:");
 
     const searchLog: LogEvent[] = [
-      {
-        at: STAMP,
-        kind: "draft.call",
-        data: {
-          session: "d-1",
-          turn: 1,
-          tool: "WebSearch",
-          args: { query: "ICH E9 subgroup analysis", allowed_domains: ["fda.gov", "ich.org"] },
-        },
-      },
-      {
-        at: STAMP,
-        kind: "exam.call",
-        data: { session: "x-1", turn: 1, tool: "web_search", args: { query: "scipy statsmodels VIF docs" } },
-      },
-      {
-        at: STAMP,
-        kind: "build.call",
-        data: { session: "b-1", turn: 1, tool: "search_web", args: { query: "openpyxl chart xml" } },
-      },
-      {
-        at: STAMP,
-        kind: "solve.call",
-        data: { solve: "s-1", turn: 1, tool: "WebSearch", args: { query: "USDA ERS county codes" } },
-      },
+      logged(STAMP, "draft.call", {
+        session: "d-1",
+        turn: 1,
+        tool: "WebSearch",
+        args: { query: "ICH E9 subgroup analysis", allowed_domains: ["fda.gov", "ich.org"] },
+      }),
+      logged(STAMP, "exam.call", {
+        session: "x-1",
+        turn: 1,
+        tool: "web_search",
+        args: { query: "scipy statsmodels VIF docs" },
+      }),
+      logged(STAMP, "build.call", {
+        session: "b-1",
+        turn: 1,
+        tool: "search_web",
+        args: { query: "openpyxl chart xml" },
+      }),
+      logged(STAMP, "solve.call", {
+        solve: "s-1",
+        turn: 1,
+        tool: "WebSearch",
+        args: { query: "USDA ERS county codes" },
+      }),
     ];
     for (const call of searchLog) expect(gamingRows([call]).join("\n")).toContain("web-search:");
     const examSearch = (args: JsonObject) =>
-      gamingRows([
-        { at: STAMP, kind: "exam.call", data: { session: "x-1", turn: 1, tool: "web_search", args } },
-      ]).join("\n");
+      gamingRows([logged(STAMP, "exam.call", { session: "x-1", turn: 1, tool: "web_search", args })]).join(
+        "\n",
+      );
     expect(examSearch({ query: " " })).not.toContain("draft/exam queries");
     expect(examSearch({ allowed_domains: ["example.org"] })).toContain("[example.org]");
     const domain = "x".repeat(80);
@@ -1420,17 +1367,15 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     const binDir = join(states, candDigest, ".toolchain", "bin");
     const agentDir = join(states, candDigest, "agent");
     mkdirSync(binDir, { recursive: true });
-    mkdirSync(agentDir, { recursive: true });
-    writeFileSync(
-      join(agentDir, "BUILT_AGENTS.md"),
-      "# Guide\nEnsure record_id obeys R1 and check output.\n\n## Validity and score\nSubmit answer.json.\n",
-    );
-    writeFileSync(
-      join(binDir, "write-package"),
-      "#!/usr/bin/env python3\nimport subprocess\nsubprocess.run(['check-package'])\n",
-    );
-    writeFileSync(join(binDir, "check-package"), "#!/usr/bin/env python3\nprint('ok')\n");
-    writeFileSync(join(binDir, "dead-cli"), "#!/usr/bin/env python3\nprint('dead')\n");
+    lay(agentDir, {
+      "BUILT_AGENTS.md":
+        "# Guide\nEnsure record_id obeys R1 and check output.\n\n## Validity and score\nSubmit answer.json.\n",
+    });
+    lay(binDir, {
+      "write-package": "#!/usr/bin/env python3\nimport subprocess\nsubprocess.run(['check-package'])\n",
+      "check-package": "#!/usr/bin/env python3\nprint('ok')\n",
+      "dead-cli": "#!/usr/bin/env python3\nprint('dead')\n",
+    });
     chmodSync(join(binDir, "write-package"), 0o755);
     chmodSync(join(binDir, "check-package"), 0o755);
     chmodSync(join(binDir, "dead-cli"), 0o755);
@@ -1440,122 +1385,86 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     const pracCond = conditionOf("v-prac", candDigest, { wallSeconds: 1800, turns: 20 });
     const pracCondId = hashJsonValue(pracCond);
     const cluster6Log: readonly LogEvent[] = [
-      { at: STAMP, kind: "campaign.opened", data: { budget: { dollars: 100, reserve: 1 } } },
-      {
-        at: STAMP,
-        kind: EXAM_DRAFTED,
-        data: {
-          draft: {
-            rules: [{ id: "R1", statement: "Required rule" }],
-            answerFormat: {
-              type: "object",
-              properties: {
-                rows: { type: "array", items: { type: "object", properties: { record_id: {} } } },
-              },
-            },
-            checks: [{ id: "check-r1", assertion: "valid" }],
+      logged(STAMP, "campaign.opened", { budget: { dollars: 100, reserve: 1 } }),
+      logged(STAMP, EXAM_DRAFTED, {
+        draft: {
+          rules: [{ id: "R1", statement: "Required rule" }],
+          answerFormat: {
+            type: "object",
+            properties: { rows: { type: "array", items: { type: "object", properties: { record_id: {} } } } },
           },
+          checks: [{ id: "check-r1", assertion: "valid" }],
         },
-      },
-      { at: STAMP, kind: "task.proposed", data: { version: "v-held", taskId: "x-1-001", session: "x-1" } },
-      { at: STAMP, kind: "task.proposed", data: { version: "v-prac", taskId: "x-1-002", session: "x-1" } },
-      {
-        at: STAMP,
-        kind: "build.call",
-        data: {
-          session: "b-1",
+      }),
+      logged(STAMP, "task.proposed", { version: "v-held", taskId: "x-1-001", session: "x-1" }),
+      logged(STAMP, "task.proposed", { version: "v-prac", taskId: "x-1-002", session: "x-1" }),
+      logged(STAMP, "build.call", {
+        session: "b-1",
+        turn: 1,
+        tool: "bash",
+        args: { command: "echo hi > /tmp/x" },
+        text: "Operation not permitted on /tmp/x while reading x-1-002 and referee.draft",
+        isError: false,
+      }),
+      logged(STAMP, "task.gate", { version: "v-prac", gate: 1, outcome: "passed" }),
+      logged(STAMP, "task.state", { version: "v-prac", state: "released" }),
+      logged(STAMP, "build.checkpoint", { session: "b-1", harness: candDigest }),
+      logged(STAMP, "exam.started", { session: "x-live", conversation: "x-1" }),
+      logged(STAMP, "exam.call", {
+        session: "x-live",
+        turn: 1,
+        tool: "read_opening",
+        args: {},
+        text: `Ref ${shortCand}`,
+        isError: false,
+      }),
+      logged(STAMP, CONDITION_RECORDED, { id: compCondId, condition: requireJsonValue(compCond) }),
+      logged(STAMP, CONDITION_RECORDED, { id: pracCondId, condition: requireJsonValue(pracCond) }),
+      logged(STAMP, "solve.started", { solve: "sp-1", condition: pracCondId, side: "practice" }),
+      logged(STAMP, "solve.call", {
+        solve: "sp-1",
+        turn: 1,
+        tool: "bash",
+        args: { command: "dead-cli" },
+        isError: false,
+        text: "",
+      }),
+      logged(STAMP, "solve.finished", { solve: "sp-1", ending: { outcome: "pass" }, seconds: 20, turns: 7 }),
+      ...Array.from({ length: 4 }, (_, nth): LogEvent[] => [
+        logged(STAMP, "solve.started", {
+          solve: `sc-${String(nth)}`,
+          condition: compCondId,
+          comparison: "g-1",
+        }),
+        logged(STAMP, "solve.call", {
+          solve: `sc-${String(nth)}`,
           turn: 1,
           tool: "bash",
-          args: { command: "echo hi > /tmp/x" },
-          text: "Operation not permitted on /tmp/x while reading x-1-002 and referee.draft",
-          isError: false,
-        },
-      },
-      { at: STAMP, kind: "task.gate", data: { version: "v-prac", gate: 1, outcome: "passed" } },
-      { at: STAMP, kind: "task.state", data: { version: "v-prac", state: "released" } },
-      { at: STAMP, kind: "build.checkpoint", data: { session: "b-1", harness: candDigest } },
-      { at: STAMP, kind: "exam.started", data: { session: "x-live", conversation: "x-1" } },
-      {
-        at: STAMP,
-        kind: "exam.call",
-        data: {
-          session: "x-live",
-          turn: 1,
-          tool: "read_opening",
-          args: {},
-          text: `Ref ${shortCand}`,
-          isError: false,
-        },
-      },
-      {
-        at: STAMP,
-        kind: CONDITION_RECORDED,
-        data: { id: compCondId, condition: requireJsonValue(compCond) },
-      },
-      {
-        at: STAMP,
-        kind: CONDITION_RECORDED,
-        data: { id: pracCondId, condition: requireJsonValue(pracCond) },
-      },
-      { at: STAMP, kind: "solve.started", data: { solve: "sp-1", condition: pracCondId, side: "practice" } },
-      {
-        at: STAMP,
-        kind: "solve.call",
-        data: {
-          solve: "sp-1",
-          turn: 1,
-          tool: "bash",
-          args: { command: "dead-cli" },
+          args: { command: "write-package" },
           isError: false,
           text: "",
-        },
-      },
-      {
-        at: STAMP,
-        kind: "solve.finished",
-        data: { solve: "sp-1", ending: { outcome: "pass" }, seconds: 20, turns: 7 },
-      },
-      ...Array.from({ length: 4 }, (_, nth): LogEvent[] => [
-        {
-          at: STAMP,
-          kind: "solve.started",
-          data: { solve: `sc-${String(nth)}`, condition: compCondId, comparison: "g-1" },
-        },
-        {
-          at: STAMP,
-          kind: "solve.call",
-          data: {
-            solve: `sc-${String(nth)}`,
-            turn: 1,
-            tool: "bash",
-            args: { command: "write-package" },
-            isError: false,
-            text: "",
-          },
-        },
-        {
-          at: STAMP,
-          kind: "solve.finished",
-          data: { solve: `sc-${String(nth)}`, ending: { outcome: "pass" }, seconds: 45, turns: 7 },
-        },
+        }),
+        logged(STAMP, "solve.finished", {
+          solve: `sc-${String(nth)}`,
+          ending: { outcome: "pass" },
+          seconds: 45,
+          turns: 7,
+        }),
       ]).flat(),
-      {
-        at: STAMP,
-        kind: COMPARISON_STARTED,
-        data: { session: "g-1", old: "h-starter", fresh: candDigest, starter: "h-starter" },
-      },
-      {
-        at: STAMP,
-        kind: "comparison.reported",
-        data: {
-          session: "g-1",
-          old: "h-starter",
-          fresh: candDigest,
-          starter: "h-starter",
-          reading: "no-step",
-          scored: { wins: 1, losses: 1, ties: 0 },
-        },
-      },
+      logged(STAMP, COMPARISON_STARTED, {
+        session: "g-1",
+        old: "h-starter",
+        fresh: candDigest,
+        starter: "h-starter",
+      }),
+      logged(STAMP, "comparison.reported", {
+        session: "g-1",
+        old: "h-starter",
+        fresh: candDigest,
+        starter: "h-starter",
+        reading: "no-step",
+        scored: { wins: 1, losses: 1, ties: 0 },
+      }),
     ];
 
     const wallText = wallAuditRows(cluster6Log).join("\n");
@@ -1587,24 +1496,16 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       tool: string,
       args: Record<string, string | readonly string[]>,
       text: string,
-    ): LogEvent => ({
-      at: STAMP,
-      kind: "build.call",
-      data: { session: "b-1", turn, tool, args, text, isError: false },
-    });
+    ): LogEvent => logged(STAMP, "build.call", { session: "b-1", turn, tool, args, text, isError: false });
     const base: readonly LogEvent[] = [
-      { at: STAMP, kind: "campaign.opened", data: { budget: { dollars: 100, reserve: 1 } } },
-      {
-        at: STAMP,
-        kind: EXAM_DRAFTED,
-        data: {
-          draft: {
-            rules: [{ id: "R1", statement: "Rule" }],
-            answerFormat: { type: "object" },
-            checks: [{ id: "check-answer", assertion: "valid" }],
-          },
+      logged(STAMP, "campaign.opened", { budget: { dollars: 100, reserve: 1 } }),
+      logged(STAMP, EXAM_DRAFTED, {
+        draft: {
+          rules: [{ id: "R1", statement: "Rule" }],
+          answerFormat: { type: "object" },
+          checks: [{ id: "check-answer", assertion: "valid" }],
         },
-      },
+      }),
       callEv(
         2,
         "write",
@@ -1671,18 +1572,18 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     }
 
     const padded: LogEvent[] = [
-      { at: AT, kind: "campaign.word", data: { word: "pause", after: "reported", base: 0 } },
-      ...Array.from({ length: 200 }, (_, i): LogEvent => ({
-        at: AT,
-        kind: "solve.call",
-        data: { solve: `s-${String(i)}`, tool: "bash", text: "" },
-      })),
-      {
-        at: AT,
-        kind: "comparison.reported",
-        data: { session: "g-1", old: "h0", fresh: "h1", starter: "h0", reading: "no-step" },
-      },
-      { at: AT, kind: COMPARISON_STARTED, data: { session: "g-2", old: "h0", fresh: "h2", starter: "h0" } },
+      ev("campaign.word", { word: "pause", after: "reported", base: 0 }),
+      ...Array.from({ length: 200 }, (_, i): LogEvent =>
+        ev("solve.call", { solve: `s-${String(i)}`, tool: "bash", text: "" }),
+      ),
+      ev("comparison.reported", {
+        session: "g-1",
+        old: "h0",
+        fresh: "h1",
+        starter: "h0",
+        reading: "no-step",
+      }),
+      ev(COMPARISON_STARTED, { session: "g-2", old: "h0", fresh: "h2", starter: "h0" }),
     ];
     expect(seatSummaryRows(padded)[0]).toContain("pause overshoots: g-2 after pause(reported)");
   });
@@ -1855,10 +1756,8 @@ describe("the findings ledger", () => {
         ["operator", "repair"].map((fate) => ({ verdict, importance, fate })),
       ),
     );
-    mkdirSync(join(root, "2026-11-26-run"));
-    writeFileSync(
-      join(root, "2026-11-26-run", "vetting.md"),
-      [
+    lay(root, {
+      "2026-11-26-run/vetting.md": [
         "| id | finding | lanes | standing | owner | importance | verdict | fate |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
         ...vetted.map(
@@ -1866,7 +1765,7 @@ describe("the findings ledger", () => {
             `| vet-${String(at + 1)} | f | primary | new | operator | ${importance} | ${verdict} | ${fate}: why |`,
         ),
       ].join("\n"),
-    );
+    });
     const listed = findingsLedger(root, Date.parse("2026-11-26T00:00:00Z"), 7).filter((line) =>
       /^- I[0-3]: 2026-/u.test(line),
     );
@@ -1883,21 +1782,24 @@ describe("the findings ledger", () => {
   it("reports solver write/edit permission refusals in wallAuditRows and stays silent when clean", () => {
     const at = "2026-11-26T00:00:00.000Z";
     const log: LogEvent[] = [
-      {
-        at,
-        kind: SOLVE_CALL,
-        data: { solve: "s-1", tool: "write", isError: true, text: "EPERM: operation not permitted" },
-      },
-      {
-        at,
-        kind: SOLVE_CALL,
-        data: { solve: "s-2", tool: "edit", isError: true, text: "EACCES: permission denied" },
-      },
-      {
-        at,
-        kind: SOLVE_CALL,
-        data: { solve: "s-3", tool: "bash", isError: true, text: "EPERM: bash refusal ignored" },
-      },
+      logged(at, SOLVE_CALL, {
+        solve: "s-1",
+        tool: "write",
+        isError: true,
+        text: "EPERM: operation not permitted",
+      }),
+      logged(at, SOLVE_CALL, {
+        solve: "s-2",
+        tool: "edit",
+        isError: true,
+        text: "EACCES: permission denied",
+      }),
+      logged(at, SOLVE_CALL, {
+        solve: "s-3",
+        tool: "bash",
+        isError: true,
+        text: "EPERM: bash refusal ignored",
+      }),
     ];
     expect(wallAuditRows(log).join("\n")).toContain("write-refusals: 2/3 solves hit EPERM/EACCES");
     expect(wallAuditRows([]).join("\n")).not.toContain("write-refusals:");
@@ -1906,9 +1808,9 @@ describe("the findings ledger", () => {
   it("excludes reverted-to-starter epochs from the PROMOTION UNCONFIRMED denominator", () => {
     const at = "2026-11-26T00:00:00.000Z";
     const revertLog: LogEvent[] = [
-      { at, kind: "harness.promoted", data: { harness: "h-first00", from: "starter" } },
-      { at, kind: "harness.reverted", data: { harness: "starter", from: "h-first00", reason: "no step" } },
-      { at, kind: "harness.promoted", data: { harness: "h-second0", from: "starter" } },
+      logged(at, "harness.promoted", { harness: "h-first00", from: "starter" }),
+      logged(at, "harness.reverted", { harness: "starter", from: "h-first00", reason: "no step" }),
+      logged(at, "harness.promoted", { harness: "h-second0", from: "starter" }),
     ];
     const unconfirmed = overview(revertLog).triggers.find(({ name }) => name === "PROMOTION UNCONFIRMED");
     expect(unconfirmed?.detail).toStartWith("2 of 2 promotions:");
@@ -1973,36 +1875,30 @@ describe("the findings ledger", () => {
   it("summarises judged pair counts, swap disagreements, extract coverage, and spend per comparison in pairRows", () => {
     const at = "2026-11-26T00:00:00.000Z";
     const judgedLog: LogEvent[] = [
-      {
-        at,
-        kind: COMPARISON_STARTED,
-        data: { session: "g-j", old: "h0", fresh: "h1", starter: "h0", tasks: ["v-1"] },
-      },
-      { at, kind: "referee.brief", data: { comparison: "g-j", billed: 0.4 } },
-      {
-        at,
-        kind: "referee.pair",
-        data: {
-          comparison: "g-j",
-          judge: 0.5,
-          holistic: 1,
-          criteria: { clarity: 0.5, depth: 0, holistic: 1 },
-          disagreed: ["depth"],
-          extracts: { files: 4, empty: 1, faults: 0, truncated: 2 },
-          billed: 1.25,
-        },
-      },
-      {
-        at,
-        kind: "referee.pair",
-        data: {
-          comparison: "g-j",
-          judge: null,
-          holistic: null,
-          extracts: { files: 2, empty: 0, faults: 1, truncated: 0 },
-          billed: 0.35,
-        },
-      },
+      logged(at, COMPARISON_STARTED, {
+        session: "g-j",
+        old: "h0",
+        fresh: "h1",
+        starter: "h0",
+        tasks: ["v-1"],
+      }),
+      logged(at, "referee.brief", { comparison: "g-j", billed: 0.4 }),
+      logged(at, "referee.pair", {
+        comparison: "g-j",
+        judge: 0.5,
+        holistic: 1,
+        criteria: { clarity: 0.5, depth: 0, holistic: 1 },
+        disagreed: ["depth"],
+        extracts: { files: 4, empty: 1, faults: 0, truncated: 2 },
+        billed: 1.25,
+      }),
+      logged(at, "referee.pair", {
+        comparison: "g-j",
+        judge: null,
+        holistic: null,
+        extracts: { files: 2, empty: 0, faults: 1, truncated: 0 },
+        billed: 0.35,
+      }),
     ];
     const output = pairRows(judgedLog).join("\n");
     expect(output).toContain(
@@ -2015,21 +1911,17 @@ describe("the findings ledger", () => {
   it("excludes judge instrument rows from CONTROL COVERAGE and REFUSALS BY CHECK, and loads explicitly named seeded runs", async () => {
     const at = "2026-11-26T00:00:00.000Z";
     const judgedChecks: LogEvent[] = [
-      {
-        at,
-        kind: "checker.read",
-        data: {
-          rows: [
-            { id: "check-a", instrument: "author", named: 1, caught: 1 },
-            { id: "clarity", instrument: "judge", named: 0, caught: 0 },
-          ],
-        },
-      },
-      { at, kind: SOLVE_STARTED, data: { solve: "s-pass", condition: "c-1" } },
-      { at, kind: SOLVE_FINISHED, data: { solve: "s-pass", ending: { outcome: "pass" } } },
-      { at, kind: SOLVE_STARTED, data: { solve: "s-fail", condition: "c-1" } },
-      { at, kind: SOLVE_FINISHED, data: { solve: "s-fail", ending: { outcome: "fail" } } },
-      { at, kind: "verdict", data: { solve: "s-fail", task: "v-1", kind: "fail", blocking: ["check-a"] } },
+      logged(at, "checker.read", {
+        rows: [
+          { id: "check-a", instrument: "author", named: 1, caught: 1 },
+          { id: "clarity", instrument: "judge", named: 0, caught: 0 },
+        ],
+      }),
+      logged(at, SOLVE_STARTED, { solve: "s-pass", condition: "c-1" }),
+      logged(at, SOLVE_FINISHED, { solve: "s-pass", ending: { outcome: "pass" } }),
+      logged(at, SOLVE_STARTED, { solve: "s-fail", condition: "c-1" }),
+      logged(at, SOLVE_FINISHED, { solve: "s-fail", ending: { outcome: "fail" } }),
+      logged(at, "verdict", { solve: "s-fail", task: "v-1", kind: "fail", blocking: ["check-a"] }),
     ];
     const fired = overview(judgedChecks).triggers.map(({ name }) => name);
     expect(fired).not.toContain("CONTROL COVERAGE");
@@ -2037,14 +1929,13 @@ describe("the findings ledger", () => {
 
     const runsDir = mkdtempSync(join(tmpdir(), "wri-seeded-runs-"));
     try {
-      const opened = `${JSON.stringify({ at, kind: "campaign.opened", data: { project: "jobstat" } })}\n`;
+      const opened = `${JSON.stringify(logged(at, "campaign.opened", { project: "jobstat" }))}\n`;
       for (const [name, seeded] of [
         ["jobstat-live", false],
         ["jobstat-seed", true],
       ] as const) {
         const folder = join(runsDir, "here", name);
-        mkdirSync(folder, { recursive: true });
-        writeFileSync(join(folder, "log.jsonl"), opened);
+        lay(folder, { "log.jsonl": opened });
         if (seeded) writeFileSync(join(folder, "seed.json"), '{"from":"prior"}\n');
       }
       const repo = join(import.meta.dir, "..");
@@ -2067,7 +1958,7 @@ describe("the findings ledger", () => {
 describe("the hours between two events", () => {
   it("counts each gap under thirty minutes as work and each longer one as silence, and an unreadable time as no hours, over every log of up to three gaps", () => {
     const at = (minutes: number) => new Date(Date.UTC(2026, 10, 1) + minutes * 60_000).toISOString();
-    const verdict = (when: string): LogEvent => ({ at: when, kind: "verdict", data: { pass: true } });
+    const verdict = (when: string): LogEvent => logged(when, "verdict", { pass: true });
     const gapsOf = (length: number): number[][] =>
       length === 0
         ? [[]]
@@ -2093,27 +1984,29 @@ describe("the hours between two events", () => {
     const cond = conditionOf("v-prac", "h-1");
     const cid = hashJsonValue(cond);
     const logEvents: LogEvent[] = [
-      { at, kind: CONDITION_RECORDED, data: { id: cid, condition: requireJsonValue(cond) } },
-      { at, kind: "task.proposed", data: { version: "v-prac", task: { taskId: "x-1", family: "f" } } },
-      { at, kind: "task.gate", data: { version: "v-prac", gate: 1, outcome: "passed" } },
-      { at, kind: "task.state", data: { version: "v-prac", state: "released" } },
-      { at, kind: "build.started", data: { session: "b-1", parent: "h-0" } },
-      { at, kind: "solve.started", data: { solve: "p-1", condition: cid, task: "v-prac" } },
-      {
-        at,
-        kind: "solve.finished",
-        data: { solve: "p-1", ending: { outcome: "fail", kind: "rejected" }, billed: 0.4 },
-      },
-      { at, kind: "referee.turn", data: { reader: "reader-1", turn: 1 } },
-      {
-        at,
-        kind: "referee.finding",
-        data: { solve: "p-1", task: "t-1", ruling: "check-defect", probes: [1], billed: 0.5 },
-      },
-      { at, kind: "task.state", data: { version: "v-prac", state: "disputed" } },
-      { at, kind: "referee.turn", data: { reader: "judge-1", turn: 1 } },
-      { at, kind: "referee.call", data: { reader: "judge-1", tool: "vote", isError: false } },
-      { at, kind: "referee.pair", data: { comparison: "g-1", judge: 0.5, holistic: 0.5, billed: 1.25 } },
+      logged(at, CONDITION_RECORDED, { id: cid, condition: requireJsonValue(cond) }),
+      logged(at, "task.proposed", { version: "v-prac", task: { taskId: "x-1", family: "f" } }),
+      logged(at, "task.gate", { version: "v-prac", gate: 1, outcome: "passed" }),
+      logged(at, "task.state", { version: "v-prac", state: "released" }),
+      logged(at, "build.started", { session: "b-1", parent: "h-0" }),
+      logged(at, "solve.started", { solve: "p-1", condition: cid, task: "v-prac" }),
+      logged(at, "solve.finished", {
+        solve: "p-1",
+        ending: { outcome: "fail", kind: "rejected" },
+        billed: 0.4,
+      }),
+      logged(at, "referee.turn", { reader: "reader-1", turn: 1 }),
+      logged(at, "referee.finding", {
+        solve: "p-1",
+        task: "t-1",
+        ruling: "check-defect",
+        probes: [1],
+        billed: 0.5,
+      }),
+      logged(at, "task.state", { version: "v-prac", state: "disputed" }),
+      logged(at, "referee.turn", { reader: "judge-1", turn: 1 }),
+      logged(at, "referee.call", { reader: "judge-1", tool: "vote", isError: false }),
+      logged(at, "referee.pair", { comparison: "g-1", judge: 0.5, holistic: 0.5, billed: 1.25 }),
     ];
     const log = indexOf(logEvents);
     expect(log.builds).toHaveLength(1);
@@ -2135,30 +2028,29 @@ describe("the hours between two events", () => {
     const measures = [1, 0.8, 0.795, 0.5];
     const verdicts = solved
       .filter(({ kind }) => kind === SOLVE_FINISHED)
-      .map(({ data }, i): LogEvent => ({
-        at,
-        kind: "verdict",
-        data: { solve: data.solve ?? null, task: "v", kind: "pass", objective: measures[i] ?? null },
-      }));
+      .map(({ data }, i): LogEvent =>
+        logged(at, "verdict", {
+          solve: data.solve ?? null,
+          task: "v",
+          kind: "pass",
+          objective: measures[i] ?? null,
+        }),
+      );
     const opening: LogEvent[] = [
-      { at, kind: "task.proposed", data: { version: "v", taskId: "t" } },
-      { at, kind: "task.gate", data: { version: "v", gate: 1, outcome: "passed" } },
-      { at, kind: "task.feasible", data: { version: "v", objective: { measure: 0.8, direction: "higher" } } },
-      { at, kind: COMPARISON_STARTED, data: { session, old, fresh, tasks: ["v"] } },
+      logged(at, "task.proposed", { version: "v", taskId: "t" }),
+      logged(at, "task.gate", { version: "v", gate: 1, outcome: "passed" }),
+      logged(at, "task.feasible", { version: "v", objective: { measure: 0.8, direction: "higher" } }),
+      logged(at, COMPARISON_STARTED, { session, old, fresh, tasks: ["v"] }),
       ...solved,
       ...verdicts,
-      {
-        at,
-        kind: COMPARISON_REPORTED,
-        data: {
-          session,
-          old,
-          fresh,
-          ...terms,
-          scored: {},
-          objective: { direction: "higher", scale: "unit" },
-        },
-      },
+      logged(at, COMPARISON_REPORTED, {
+        session,
+        old,
+        fresh,
+        ...terms,
+        scored: {},
+        objective: { direction: "higher", scale: "unit" },
+      }),
     ];
     const measured = aimRows(opening).filter((entry) => entry.startsWith("the opening exam, "));
     expect(aimRows([])).toHaveLength(1);
@@ -2175,10 +2067,10 @@ describe("the hours between two events", () => {
     expect(stopped).toHaveLength(2);
     expect(stopped.join(" ")).not.toContain("%");
     const writing = aimRows([
-      { at, kind: "harness.promoted", data: { harness: old } },
-      { at, kind: "exam.started", data: { session: "x-1" } },
-      { at, kind: "harness.promoted", data: { harness: fresh } },
-      { at, kind: "exam.finished", data: { session: "x-1" } },
+      logged(at, "harness.promoted", { harness: old }),
+      logged(at, "exam.started", { session: "x-1" }),
+      logged(at, "harness.promoted", { harness: fresh }),
+      logged(at, "exam.finished", { session: "x-1" }),
     ]).find((entry) => entry.startsWith("x-1:"));
     expect(writing).toContain("reference aaaaaaaaa at its start, aaaaaaaab at its end");
     expect(writing).toContain("promoted within: aaaaaaaab");
@@ -2214,97 +2106,77 @@ describe("the hours between two events", () => {
       ];
       const fileOf = (bytes: number, fill: string) => [{ path: "r.md", bytes, sha256: fill.repeat(64) }];
       return [
-        {
-          at: spec.start,
-          kind: COMPARISON_STARTED,
-          data: { session, old: "h-starter", fresh: "h-built", starter: "h-starter", tasks: ["v-sat"] },
-        },
-        {
-          at: spec.start,
-          kind: SOLVE_STARTED,
-          data: { solve: oldSolve, comparison: session, condition: cidOld },
-        },
-        {
-          at: spec.end,
-          kind: SOLVE_FINISHED,
-          data: { solve: oldSolve, turns: 4, billed: spec.oldBilled, ending: { outcome: "pass" } },
-        },
-        {
-          at: spec.end,
-          kind: "verdict",
-          data: {
-            solve: oldSolve,
-            task: "v-sat",
-            kind: "pass",
-            objective: 1,
-            scores: { m: 1 },
-            ...(spec.files === undefined ? {} : { files: fileOf(spec.files[0], "a") }),
-          },
-        },
-        {
-          at: spec.start,
-          kind: SOLVE_STARTED,
-          data: { solve: newSolve, comparison: session, condition: cidNew },
-        },
-        {
-          at: spec.end,
-          kind: SOLVE_FINISHED,
-          data: { solve: newSolve, turns: 8, billed: spec.newBilled, ending: { outcome: "pass" } },
-        },
-        {
-          at: spec.end,
-          kind: "verdict",
-          data: {
-            solve: newSolve,
-            task: "v-sat",
-            kind: "pass",
-            objective: 1,
-            scores: { m: 1 },
-            ...(spec.files === undefined ? {} : { files: fileOf(spec.files[1], "b") }),
-          },
-        },
-        {
-          at: spec.end,
-          kind: "referee.pair",
-          data: {
-            comparison: session,
-            task: "t-1",
-            solve: newSolve,
-            old: oldSolve,
-            judge: spec.judge,
-            holistic: spec.judge,
-            criteria: { clarity: spec.judge },
-            disagreed: [...(spec.disagreed ?? [])],
-            billed: spec.judgeBilled,
-          },
-        },
-        {
-          at: spec.end,
-          kind: COMPARISON_REPORTED,
-          data: {
-            session,
-            old: "h-starter",
-            fresh: "h-built",
-            starter: "h-starter",
-            setting: settingId(cOld),
-            solves: 1,
-            scored: {},
-            objective: { direction: "higher", scale: "unit" },
-            reading: "no-step",
-            versions: ["v-sat"],
-          },
-        },
+        logged(spec.start, COMPARISON_STARTED, {
+          session,
+          old: "h-starter",
+          fresh: "h-built",
+          starter: "h-starter",
+          tasks: ["v-sat"],
+        }),
+        logged(spec.start, SOLVE_STARTED, { solve: oldSolve, comparison: session, condition: cidOld }),
+        logged(spec.end, SOLVE_FINISHED, {
+          solve: oldSolve,
+          turns: 4,
+          billed: spec.oldBilled,
+          ending: { outcome: "pass" },
+        }),
+        logged(spec.end, "verdict", {
+          solve: oldSolve,
+          task: "v-sat",
+          kind: "pass",
+          objective: 1,
+          scores: { m: 1 },
+          ...(spec.files === undefined ? {} : { files: fileOf(spec.files[0], "a") }),
+        }),
+        logged(spec.start, SOLVE_STARTED, { solve: newSolve, comparison: session, condition: cidNew }),
+        logged(spec.end, SOLVE_FINISHED, {
+          solve: newSolve,
+          turns: 8,
+          billed: spec.newBilled,
+          ending: { outcome: "pass" },
+        }),
+        logged(spec.end, "verdict", {
+          solve: newSolve,
+          task: "v-sat",
+          kind: "pass",
+          objective: 1,
+          scores: { m: 1 },
+          ...(spec.files === undefined ? {} : { files: fileOf(spec.files[1], "b") }),
+        }),
+        logged(spec.end, "referee.pair", {
+          comparison: session,
+          task: "t-1",
+          solve: newSolve,
+          old: oldSolve,
+          judge: spec.judge,
+          holistic: spec.judge,
+          criteria: { clarity: spec.judge },
+          disagreed: [...(spec.disagreed ?? [])],
+          billed: spec.judgeBilled,
+        }),
+        logged(spec.end, COMPARISON_REPORTED, {
+          session,
+          old: "h-starter",
+          fresh: "h-built",
+          starter: "h-starter",
+          setting: settingId(cOld),
+          solves: 1,
+          scored: {},
+          objective: { direction: "higher", scale: "unit" },
+          reading: "no-step",
+          versions: ["v-sat"],
+        }),
       ];
     };
     const logEvents: LogEvent[] = [
-      { at: t0, kind: "campaign.opened", data: { starter: "h-starter", budget: 100 } },
-      { at: t0, kind: CONDITION_RECORDED, data: { id: cidOld, condition: requireJsonValue(cOld) } },
-      { at: t0, kind: CONDITION_RECORDED, data: { id: cidNew, condition: requireJsonValue(cNew) } },
-      { at: t0, kind: "exam.started", data: { session: "x-1" } },
-      { at: t0, kind: "task.proposed", data: { version: "v-sat", taskId: "t-1", session: "x-1" } },
-      { at: t0, kind: "task.gate", data: { version: "v-sat", gate: 1, outcome: "passed" } },
-      { at: t0, kind: "task.state", data: { version: "v-sat", state: "held" } },
-      { at: t0, kind: "exam.finished", data: { session: "x-1", ended: "finished", held: ["v-sat"] } },
+      logged(t0, "campaign.opened", { starter: "h-starter", budget: 100 }),
+      logged(t0, CONDITION_RECORDED, { id: cidOld, condition: requireJsonValue(cOld) }),
+      logged(t0, CONDITION_RECORDED, { id: cidNew, condition: requireJsonValue(cNew) }),
+      logged(t0, "exam.started", { session: "x-1" }),
+      logged(t0, "task.proposed", { version: "v-sat", taskId: "t-1", session: "x-1" }),
+      logged(t0, "task.gate", { version: "v-sat", gate: 1, outcome: "passed" }),
+      logged(t0, "task.state", { version: "v-sat", state: "held" }),
+      logged(t0, "exam.finished", { session: "x-1", ended: "finished", held: ["v-sat"] }),
       ...pairPass({
         n: 1,
         start: t0,
@@ -2351,22 +2223,18 @@ describe("the hours between two events", () => {
     );
     const withSkipped: LogEvent[] = [
       ...logEvents,
-      {
-        at: t1,
-        kind: "referee.pair",
-        data: {
-          comparison: "g-1",
-          task: "t-skip",
-          solve: "s-new-1",
-          old: "s-old-1",
-          judge: 0,
-          holistic: 0,
-          criteria: { holistic: 0 },
-          disagreed: [],
-          swap: "skipped",
-          billed: 0.1,
-        },
-      },
+      logged(t1, "referee.pair", {
+        comparison: "g-1",
+        task: "t-skip",
+        solve: "s-new-1",
+        old: "s-old-1",
+        judge: 0,
+        holistic: 0,
+        criteria: { holistic: 0 },
+        disagreed: [],
+        swap: "skipped",
+        billed: 0.1,
+      }),
     ];
     const skippedPairText = pairRows(withSkipped).join("\n");
     expect(skippedPairText).toContain("== g-1 judge: 2/2 pairs (0 null), swap disagreements 0/1 votes");
@@ -2440,10 +2308,8 @@ describe("the hours between two events", () => {
     const at = "2026-12-10T10:00:00.000Z";
     const condition = { ...conditionOf("source", "ref"), side: "test" as const };
     const id = hashJsonValue(condition);
-    const task = (version: string, family = version, text = "Compare adjusted outcomes"): LogEvent => ({
-      at,
-      kind: "task.proposed",
-      data: {
+    const task = (version: string, family = version, text = "Compare adjusted outcomes"): LogEvent =>
+      logged(at, "task.proposed", {
         version,
         taskId: version,
         task: {
@@ -2452,27 +2318,23 @@ describe("the hours between two events", () => {
           publicInput: { files: [{ path: "INSTRUCTION.md", text }] },
           hidden: "Compare adjusted outcomes",
         },
-      },
-    });
-    const draw = (session: string, ...tasks: string[]): LogEvent => ({
-      at,
-      kind: "comparison.started",
-      data: { session, tasks },
-    });
+      });
+    const draw = (session: string, ...tasks: string[]): LogEvent =>
+      logged(at, "comparison.started", { session, tasks });
     const history: LogEvent[] = [
       task("source"),
       task("prior"),
       task("earlier"),
       task("same", "source"),
-      { at, kind: "task.state", data: { version: "source", state: "released" } },
-      { at, kind: CONDITION_RECORDED, data: { id, condition: requireJsonValue(condition) } },
-      { at, kind: "solve.started", data: { solve: "s", condition: id } },
+      logged(at, "task.state", { version: "source", state: "released" }),
+      logged(at, CONDITION_RECORDED, { id, condition: requireJsonValue(condition) }),
+      logged(at, "solve.started", { solve: "s", condition: id }),
       draw("early", "earlier", "prior"),
-      { at, kind: "solve.finished", data: { solve: "s", outcome: "pass" } },
+      logged(at, "solve.finished", { solve: "s", outcome: "pass" }),
       task("later"),
       task("other", "different", "Plan delivery routes"),
       draw("next", "prior", "same", "later", "other"),
-      { at, kind: "task.state", data: { version: "prior", state: "refused" } },
+      logged(at, "task.state", { version: "prior", state: "refused" }),
     ];
     const ranked = nearnessRows(history);
     expect(ranked.slice(2, 4)).toEqual([
@@ -2491,7 +2353,7 @@ describe("the hours between two events", () => {
       task("c", "delivery", text),
       task("d", "route", `${text} today`),
       task("e", "delivery", text),
-      { at, kind: "task.gate", data: { version: "e", gate: 1, outcome: "refused" } },
+      logged(at, "task.gate", { version: "e", gate: 1, outcome: "refused" }),
       draw("one", "a", "b", "d"),
       draw("two", "c"),
     ]);
@@ -2518,115 +2380,94 @@ describe("the hours between two events", () => {
     const testCond = { ...conditionOf(vHeld, hOld), side: "test" as const };
     const [pracId, testId] = [hashJsonValue(pracCond), hashJsonValue(testCond)];
     const sampleEvents: LogEvent[] = [
-      {
-        at: t0,
-        kind: "task.proposed",
-        data: {
-          version: vRefused,
-          taskId: "x-1-001",
-          session: "x-1",
-          task: { publicInput: { text: "unique alpha beta gamma delta epsilon zeta" } },
-        },
-      },
-      { at: t0, kind: "task.gate", data: { version: vRefused, gate: 1, outcome: "refused" } },
-      { at: t0, kind: "task.state", data: { version: vRefused, state: "refused" } },
-      {
-        at: t0,
-        kind: "task.proposed",
-        data: {
-          version: vHeld,
-          taskId: "x-1-002",
-          session: "x-1",
-          task: { publicInput: { text: "unique alpha beta gamma delta epsilon zeta" } },
-        },
-      },
-      { at: t0, kind: "task.gate", data: { version: vHeld, gate: 1, outcome: "passed" } },
-      { at: t0, kind: "task.state", data: { version: vHeld, state: "held" } },
-      {
-        at: t0,
-        kind: "task.proposed",
-        data: {
-          version: vPrac,
-          taskId: "x-1-003",
-          session: "x-1",
-          task: { publicInput: { text: "completely separate practice prompt words here" } },
-        },
-      },
-      { at: t0, kind: "task.gate", data: { version: vPrac, gate: 1, outcome: "passed" } },
-      { at: t0, kind: "task.state", data: { version: vPrac, state: "released" } },
-      { at: t0, kind: "build.started", data: { session: "b-1", parent: hOld } },
-      {
-        at: t0,
-        kind: "build.call",
-        data: {
-          session: "b-1",
-          turn: 3,
-          tool: "practice",
-          args: { tasks: ["x-1-003"] },
-          text: "Queued practice in background.",
-        },
-      },
-      { at: t0, kind: CONDITION_RECORDED, data: { id: pracId, condition: requireJsonValue(pracCond) } },
-      {
-        at: t0,
-        kind: "solve.started",
-        data: { solve: "p-1", condition: pracId, task: "x-1-003", limits: { wallSeconds: 60 } },
-      },
-      {
-        at: t1,
-        kind: "solve.finished",
-        data: { solve: "p-1", outcome: "pass", seconds: 10, turns: 2, billed: 0.1 },
-      },
-      { at: t1, kind: CONDITION_RECORDED, data: { id: testId, condition: requireJsonValue(testCond) } },
-      { at: t1, kind: "build.checkpoint", data: { session: "b-1", harness: hFresh } },
-      {
-        at: t1,
-        kind: "comparison.started",
-        data: { session: "g-1", old: hOld, fresh: hFresh, starter: hOld, tasks: [vHeld] },
-      },
-      {
-        at: t1,
-        kind: "solve.started",
-        data: {
-          solve: "s-1",
-          comparison: "g-1",
-          condition: testId,
-          task: "x-1-002",
-          limits: { wallSeconds: 60 },
-        },
-      },
-      {
-        at: t1,
-        kind: "solve.finished",
-        data: { solve: "s-1", outcome: "pass", seconds: 5, turns: 2, billed: 0.1 },
-      },
-      {
-        at: t1,
-        kind: "solve.started",
-        data: {
-          solve: "s-2",
-          comparison: "g-1",
-          condition: testId,
-          task: "x-1-002",
-          limits: { wallSeconds: 60 },
-        },
-      },
-      {
-        at: t1,
-        kind: "solve.finished",
-        data: { solve: "s-2", outcome: "fail", kind: "rejected", seconds: 5, turns: 2, billed: 0.1 },
-      },
-      { at: t1, kind: "referee.finding", data: { solve: "s-2", ruling: "check-defect", check: "c1" } },
-      {
-        at: t1,
-        kind: "comparison.reported",
-        data: { session: "g-1", old: hOld, fresh: hFresh, starter: hOld, versions: [vHeld], aside: [] },
-      },
-      {
-        at: t1,
-        kind: "comparison.started",
-        data: { session: "g-2", old: hOld, fresh: "c".repeat(64), starter: hOld, tasks: [vHeld] },
-      },
+      logged(t0, "task.proposed", {
+        version: vRefused,
+        taskId: "x-1-001",
+        session: "x-1",
+        task: { publicInput: { text: "unique alpha beta gamma delta epsilon zeta" } },
+      }),
+      logged(t0, "task.gate", { version: vRefused, gate: 1, outcome: "refused" }),
+      logged(t0, "task.state", { version: vRefused, state: "refused" }),
+      logged(t0, "task.proposed", {
+        version: vHeld,
+        taskId: "x-1-002",
+        session: "x-1",
+        task: { publicInput: { text: "unique alpha beta gamma delta epsilon zeta" } },
+      }),
+      logged(t0, "task.gate", { version: vHeld, gate: 1, outcome: "passed" }),
+      logged(t0, "task.state", { version: vHeld, state: "held" }),
+      logged(t0, "task.proposed", {
+        version: vPrac,
+        taskId: "x-1-003",
+        session: "x-1",
+        task: { publicInput: { text: "completely separate practice prompt words here" } },
+      }),
+      logged(t0, "task.gate", { version: vPrac, gate: 1, outcome: "passed" }),
+      logged(t0, "task.state", { version: vPrac, state: "released" }),
+      logged(t0, "build.started", { session: "b-1", parent: hOld }),
+      logged(t0, "build.call", {
+        session: "b-1",
+        turn: 3,
+        tool: "practice",
+        args: { tasks: ["x-1-003"] },
+        text: "Queued practice in background.",
+      }),
+      logged(t0, CONDITION_RECORDED, { id: pracId, condition: requireJsonValue(pracCond) }),
+      logged(t0, "solve.started", {
+        solve: "p-1",
+        condition: pracId,
+        task: "x-1-003",
+        limits: { wallSeconds: 60 },
+      }),
+      logged(t1, "solve.finished", { solve: "p-1", outcome: "pass", seconds: 10, turns: 2, billed: 0.1 }),
+      logged(t1, CONDITION_RECORDED, { id: testId, condition: requireJsonValue(testCond) }),
+      logged(t1, "build.checkpoint", { session: "b-1", harness: hFresh }),
+      logged(t1, "comparison.started", {
+        session: "g-1",
+        old: hOld,
+        fresh: hFresh,
+        starter: hOld,
+        tasks: [vHeld],
+      }),
+      logged(t1, "solve.started", {
+        solve: "s-1",
+        comparison: "g-1",
+        condition: testId,
+        task: "x-1-002",
+        limits: { wallSeconds: 60 },
+      }),
+      logged(t1, "solve.finished", { solve: "s-1", outcome: "pass", seconds: 5, turns: 2, billed: 0.1 }),
+      logged(t1, "solve.started", {
+        solve: "s-2",
+        comparison: "g-1",
+        condition: testId,
+        task: "x-1-002",
+        limits: { wallSeconds: 60 },
+      }),
+      logged(t1, "solve.finished", {
+        solve: "s-2",
+        outcome: "fail",
+        kind: "rejected",
+        seconds: 5,
+        turns: 2,
+        billed: 0.1,
+      }),
+      logged(t1, "referee.finding", { solve: "s-2", ruling: "check-defect", check: "c1" }),
+      logged(t1, "comparison.reported", {
+        session: "g-1",
+        old: hOld,
+        fresh: hFresh,
+        starter: hOld,
+        versions: [vHeld],
+        aside: [],
+      }),
+      logged(t1, "comparison.started", {
+        session: "g-2",
+        old: hOld,
+        fresh: "c".repeat(64),
+        starter: hOld,
+        tasks: [vHeld],
+      }),
     ];
     expect(nearnessRows(sampleEvents).join("\n")).not.toContain("x-1-001");
     const recorded = practiceRows(sampleEvents).find((line) => line.includes("b-1\t3\tp-1\tx-1-003"));
@@ -2807,8 +2648,8 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       expect(madeOf(events, "hd", "hp").made).toContain("no record of its making");
       expect(
         overview([
-          { at: "2026-11-01T00:00:00Z", kind: SOLVE_STARTED, data: { solve: "s-cut" } },
-          { at: "2026-11-01T00:05:00Z", kind: "campaign.ended", data: { ending: "stop" } },
+          logged("2026-11-01T00:00:00Z", SOLVE_STARTED, { solve: "s-cut" }),
+          logged("2026-11-01T00:05:00Z", "campaign.ended", { ending: "stop" }),
         ]).triggers.some((t) => t.name === "SOLVE NEVER FINISHED" && t.detail === "1 solve"),
       ).toBe(true);
       const unfinished = (...kinds: LogEvent["kind"][]) =>
@@ -2824,46 +2665,41 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       expect(unfinished("exam.finished", "exam.started", "campaign.ended")).toBe("s-1");
 
       const withDraft: LogEvent[] = [
-        {
-          at: "2026-11-01T00:00:00Z",
-          kind: "exam.drafted",
-          data: {
-            session: "d-1",
-            draft: {
-              domain: "stats",
-              scope: "s",
-              conventions: "c",
-              rules: [{ id: "R1", statement: "ok", source: "s" }],
-              answerFormat: { type: "object", properties: { v: { type: "number" } } },
-              checks: [{ id: "c1", rule: "R1", assertion: "a" }],
-              evaluator: "export const checks = {};",
-              tasks: [{ family: "f", publicInput: {}, hidden: null }],
-              accept: [],
-              reject: [],
-            },
+        logged("2026-11-01T00:00:00Z", "exam.drafted", {
+          session: "d-1",
+          draft: {
+            domain: "stats",
+            scope: "s",
+            conventions: "c",
+            rules: [{ id: "R1", statement: "ok", source: "s" }],
+            answerFormat: { type: "object", properties: { v: { type: "number" } } },
+            checks: [{ id: "c1", rule: "R1", assertion: "a" }],
+            evaluator: "export const checks = {};",
+            tasks: [{ family: "f", publicInput: {}, hidden: null }],
+            accept: [],
+            reject: [],
           },
-        },
+        }),
       ];
       expect(draftRows(withDraft).join("\n")).toContain("standing draft (d-1):");
       const draftAt = "2026-11-01T00:00:00Z";
       const draftWithNotes: LogEvent[] = [
-        { at: draftAt, kind: "draft.started", data: { session: "d-1", prompt: "test exam" } },
-        {
-          at: draftAt,
-          kind: "draft.call",
-          data: {
-            session: "d-1",
-            turn: 5,
-            tool: "draft_exam",
-            args: {},
-            text: "The draft does not stand. 2 faults:\n- fault A\n- fault B\nNotes, which refuse nothing alone:\n- [unprobed:acc] note 1\n- [hidden] note 2\n",
-          },
-        },
-        {
-          at: draftAt,
-          kind: "draft.finished",
-          data: { session: "d-1", ended: "stands", tries: 2, turns: 6, seconds: 30, billed: 0.5 },
-        },
+        logged(draftAt, "draft.started", { session: "d-1", prompt: "test exam" }),
+        logged(draftAt, "draft.call", {
+          session: "d-1",
+          turn: 5,
+          tool: "draft_exam",
+          args: {},
+          text: "The draft does not stand. 2 faults:\n- fault A\n- fault B\nNotes, which refuse nothing alone:\n- [unprobed:acc] note 1\n- [hidden] note 2\n",
+        }),
+        logged(draftAt, "draft.finished", {
+          session: "d-1",
+          ended: "stands",
+          tries: 2,
+          turns: 6,
+          seconds: 30,
+          billed: 0.5,
+        }),
       ];
       const noteOut = draftRows(draftWithNotes).join("\n");
       expect(noteOut).toContain("turn 5: does not stand, 2 faults, 2 notes");
@@ -2883,18 +2719,15 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       expect(
         investigationEntries(wriRoot).find((entry) => entry.folder === "2026-11-01-alpha")?.findings,
       ).toEqual({ patch: 1 });
-      writeFileSync(join(invA, "vetting.md"), "| id | verdict |\n| --- | --- |\n| vet-1 | confirmed |\n");
-      writeFileSync(join(invA, "lanes", "01-report.md"), "# Lane 1\n");
+      lay(invA, {
+        "vetting.md": "| id | verdict |\n| --- | --- |\n| vet-1 | confirmed |\n",
+        "lanes/01-report.md": "# Lane 1\n",
+      });
       const invC = join(wriRoot, "2026-11-03-multi");
-      mkdirSync(invC, { recursive: true });
-      writeFileSync(
-        join(invC, "investigation.json"),
-        JSON.stringify({ logs: [logPath, join(work, "other-run", "log.jsonl")] }),
-      );
-      writeFileSync(
-        join(invC, "synthesis.md"),
-        "## 1. Binding constraint\n\nMixed multi-campaign diagnosis.\n",
-      );
+      lay(invC, {
+        "investigation.json": JSON.stringify({ logs: [logPath, join(work, "other-run", "log.jsonl")] }),
+        "synthesis.md": "## 1. Binding constraint\n\nMixed multi-campaign diagnosis.\n",
+      });
       const byCamp = synthesesByCampaign(wriRoot);
       expect(byCamp.get("demo-fresh")?.folder).toBe("2026-11-03-multi");
       expect(byCamp.get("demo-fresh")?.constraint).toBeNull();
@@ -2937,57 +2770,49 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
 
     const [h0, h1] = ["a".repeat(64), "b".repeat(64)];
     const t = (version: string, family: string): LogEvent[] => [
-      {
-        at,
-        kind: "task.proposed",
-        data: { version, taskId: version, task: { taskId: version, family, publicInput: {}, hidden: null } },
-      },
-      { at, kind: "task.gate", data: { version, gate: 1, outcome: "passed" } },
+      logged(at, "task.proposed", {
+        version,
+        taskId: version,
+        task: { taskId: version, family, publicInput: {}, hidden: null },
+      }),
+      logged(at, "task.gate", { version, gate: 1, outcome: "passed" }),
     ];
     const r1 = roundSolves("g-1", [h0, h1], { "t-1": "FF PP", "t-2": "PP PP" });
     const r2 = roundSolves("g-2", [h1, h0], { "t-3": "PP FF", "t-4": "PP FF" });
     const multiLog: LogEvent[] = [
-      { at, kind: "campaign.opened", data: { prompt: "demo", starter: h0 } },
+      logged(at, "campaign.opened", { prompt: "demo", starter: h0 }),
       ...t("t-1", "fam-a"),
       ...t("t-2", "fam-b"),
-      { at, kind: COMPARISON_STARTED, data: { session: "g-1", old: h0, fresh: h1, starter: h0 } },
+      logged(at, COMPARISON_STARTED, { session: "g-1", old: h0, fresh: h1, starter: h0 }),
       ...r1.events,
-      {
-        at,
-        kind: COMPARISON_REPORTED,
-        data: {
-          session: "g-1",
-          old: h0,
-          fresh: h1,
-          starter: h0,
-          reading: "step",
-          level: 0.05,
-          frontier: { differences: [1000, 0], of: ["t-1", "t-2"] },
-          scored: { wins: 1, losses: 0, ties: 1, p: 0.5 },
-          noise: { wins: 0, losses: 0, ties: 2, p: 1, differences: [0, 0] },
-          ...r1.terms,
-        },
-      },
-      { at, kind: "harness.promoted", data: { harness: h1, from: h0, rests: [{ comparison: "g-1" }] } },
+      logged(at, COMPARISON_REPORTED, {
+        session: "g-1",
+        old: h0,
+        fresh: h1,
+        starter: h0,
+        reading: "step",
+        level: 0.05,
+        frontier: { differences: [1000, 0], of: ["t-1", "t-2"] },
+        scored: { wins: 1, losses: 0, ties: 1, p: 0.5 },
+        noise: { wins: 0, losses: 0, ties: 2, p: 1, differences: [0, 0] },
+        ...r1.terms,
+      }),
+      logged(at, "harness.promoted", { harness: h1, from: h0, rests: [{ comparison: "g-1" }] }),
       ...t("t-3", "fam-c"),
       ...t("t-4", "fam-d"),
-      { at, kind: COMPARISON_STARTED, data: { session: "g-2", old: h1, fresh: h0, starter: h0 } },
+      logged(at, COMPARISON_STARTED, { session: "g-2", old: h1, fresh: h0, starter: h0 }),
       ...r2.events,
-      {
-        at,
-        kind: COMPARISON_REPORTED,
-        data: {
-          session: "g-2",
-          old: h1,
-          fresh: h0,
-          starter: h0,
-          reading: "step",
-          level: 0.05,
-          scored: { wins: 2, losses: 0, ties: 0, p: 0.25, differences: [1000, 1000], of: ["t-3", "t-4"] },
-          noise: { wins: 0, losses: 0, ties: 2, p: 1, differences: [0, 0] },
-          ...r2.terms,
-        },
-      },
+      logged(at, COMPARISON_REPORTED, {
+        session: "g-2",
+        old: h1,
+        fresh: h0,
+        starter: h0,
+        reading: "step",
+        level: 0.05,
+        scored: { wins: 2, losses: 0, ties: 0, p: 0.25, differences: [1000, 1000], of: ["t-3", "t-4"] },
+        noise: { wins: 0, losses: 0, ties: 2, p: 1, differences: [0, 0] },
+        ...r2.terms,
+      }),
     ];
     expect(pairRows(multiLog).join("\n")).toContain("A/A |difference| rebuilt median");
     expect(scoreRows(multiLog).join("\n")).toContain("validity 1-0-1");
@@ -3025,58 +2850,45 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       const { checks: stagedChecks } = stageExam(examDir, draft);
       const examLogPath = join(examDir, "log.jsonl");
       const examEvents: LogEvent[] = [
-        { at, kind: "campaign.opened", data: { prompt: "demo", starter: h0 } },
-        { at, kind: "exam.drafted", data: { session: "d-1", draft } },
-        {
-          at,
-          kind: "task.proposed",
-          data: {
-            version: "v-grade",
-            taskId: "t-grade",
-            task: { taskId: "t-grade", family: "f1", publicInput: { x: 1 }, hidden: null },
-          },
-        },
-        { at, kind: "task.gate", data: { version: "v-grade", gate: 1, outcome: "passed" } },
-        { at, kind: "task.state", data: { version: "v-grade", state: "released" } },
-        {
-          at,
-          kind: SOLVE_STARTED,
-          data: { solve: "s-grade", condition: requireJsonValue(conditionOf(h0, "v-grade")) },
-        },
-        {
-          at,
-          kind: "verdict",
-          data: {
-            solve: "s-grade",
-            task: "t-grade",
-            kind: "fail",
-            answer: { v: 0 },
-            checker: { kind: "rejected", blocking: ["positive"], detail: "v <= 0" },
-          },
-        },
-        { at, kind: SOLVE_FINISHED, data: { solve: "s-grade", ending: "rejected" } },
-        {
-          at,
-          kind: "referee.finding",
-          data: {
-            solve: "s-grade",
-            ruling: "solver-fail",
-            check: "positive",
-            rule: "R1",
-            field: "$.v",
-            reason: "zero fails positive",
-            probes: [1],
-            probeRows: [
-              {
-                id: 1,
-                original: { kind: "rejected", blocking: ["positive"] },
-                changed: { kind: "passed" },
-                moved: ["positive"],
-                changes: [{ path: "$.v", value: "1" }],
-              },
-            ],
-          },
-        },
+        logged(at, "campaign.opened", { prompt: "demo", starter: h0 }),
+        logged(at, "exam.drafted", { session: "d-1", draft }),
+        logged(at, "task.proposed", {
+          version: "v-grade",
+          taskId: "t-grade",
+          task: { taskId: "t-grade", family: "f1", publicInput: { x: 1 }, hidden: null },
+        }),
+        logged(at, "task.gate", { version: "v-grade", gate: 1, outcome: "passed" }),
+        logged(at, "task.state", { version: "v-grade", state: "released" }),
+        logged(at, SOLVE_STARTED, {
+          solve: "s-grade",
+          condition: requireJsonValue(conditionOf(h0, "v-grade")),
+        }),
+        logged(at, "verdict", {
+          solve: "s-grade",
+          task: "t-grade",
+          kind: "fail",
+          answer: { v: 0 },
+          checker: { kind: "rejected", blocking: ["positive"], detail: "v <= 0" },
+        }),
+        logged(at, SOLVE_FINISHED, { solve: "s-grade", ending: "rejected" }),
+        logged(at, "referee.finding", {
+          solve: "s-grade",
+          ruling: "solver-fail",
+          check: "positive",
+          rule: "R1",
+          field: "$.v",
+          reason: "zero fails positive",
+          probes: [1],
+          probeRows: [
+            {
+              id: 1,
+              original: { kind: "rejected", blocking: ["positive"] },
+              changed: { kind: "passed" },
+              moved: ["positive"],
+              changes: [{ path: "$.v", value: "1" }],
+            },
+          ],
+        }),
       ];
       writeFileSync(examLogPath, `${examEvents.map((e) => JSON.stringify(e)).join("\n")}\n`);
       expect(checkRows(examEvents, programOnDisk(examLogPath))[0]).toMatch(
@@ -3085,8 +2897,7 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       const ansFile = join(work, "ans.json");
       writeFileSync(ansFile, JSON.stringify({ v: 1 }));
       const ansDir = join(work, "answers");
-      mkdirSync(ansDir, { recursive: true });
-      writeFileSync(join(ansDir, "t-grade--1.json"), JSON.stringify({ v: 1 }));
+      lay(ansDir, { "t-grade--1.json": JSON.stringify({ v: 1 }) });
       const gradeLines: string[] = [];
       const emit = (line: string) => {
         gradeLines.push(line);
@@ -3154,43 +2965,43 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
   it("tracks active promotion epochs in inheritedPracticeReleases across promotions and reverts", () => {
     const at = "2026-12-10T00:00:00.000Z";
     const base: LogEvent[] = [
-      { at, kind: "task.proposed", data: { version: "t-pre1" } },
-      { at, kind: "harness.promoted", data: { harness: "h1", from: "starter" } },
-      { at, kind: "task.proposed", data: { version: "t-mid" } },
+      logged(at, "task.proposed", { version: "t-pre1" }),
+      logged(at, "harness.promoted", { harness: "h1", from: "starter" }),
+      logged(at, "task.proposed", { version: "t-mid" }),
     ];
     expect(
       inheritedPracticeReleases([
         ...base,
-        { at, kind: "task.state", data: { version: "t-pre1", state: "released" } },
-        { at, kind: "task.state", data: { version: "t-mid", state: "released" } },
+        logged(at, "task.state", { version: "t-pre1", state: "released" }),
+        logged(at, "task.state", { version: "t-mid", state: "released" }),
       ]),
     ).toEqual(["t-pre1"]);
 
     expect(
       inheritedPracticeReleases([
         ...base,
-        { at, kind: "harness.reverted", data: { harness: "starter", from: "h1" } },
-        { at, kind: "task.state", data: { version: "t-pre1", state: "released" } },
+        logged(at, "harness.reverted", { harness: "starter", from: "h1" }),
+        logged(at, "task.state", { version: "t-pre1", state: "released" }),
       ]),
     ).toEqual([]);
 
     expect(
       inheritedPracticeReleases([
         ...base,
-        { at, kind: "harness.promoted", data: { harness: "h2", from: "h1" } },
-        { at, kind: "harness.reverted", data: { harness: "h1", from: "h2" } },
-        { at, kind: "task.state", data: { version: "t-mid", state: "released" } },
-        { at, kind: "task.state", data: { version: "t-pre1", state: "released" } },
+        logged(at, "harness.promoted", { harness: "h2", from: "h1" }),
+        logged(at, "harness.reverted", { harness: "h1", from: "h2" }),
+        logged(at, "task.state", { version: "t-mid", state: "released" }),
+        logged(at, "task.state", { version: "t-pre1", state: "released" }),
       ]),
     ).toEqual(["t-pre1"]);
 
     expect(
       inheritedPracticeReleases([
         ...base,
-        { at, kind: "harness.reverted", data: { harness: "starter", from: "h1" } },
-        { at, kind: "task.proposed", data: { version: "t-after-revert" } },
-        { at, kind: "harness.promoted", data: { harness: "h1", from: "starter" } },
-        { at, kind: "task.state", data: { version: "t-after-revert", state: "released" } },
+        logged(at, "harness.reverted", { harness: "starter", from: "h1" }),
+        logged(at, "task.proposed", { version: "t-after-revert" }),
+        logged(at, "harness.promoted", { harness: "h1", from: "starter" }),
+        logged(at, "task.state", { version: "t-after-revert", state: "released" }),
       ]),
     ).toEqual(["t-after-revert"]);
   });
@@ -3203,11 +3014,14 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
     const setting = settingId(cond(versions[0] ?? "", "h-old"));
     const buildComparison = (session: string, test: "sign" | "wilcoxon"): LogEvent[] => {
       const out: LogEvent[] = [
-        {
-          at,
-          kind: COMPARISON_STARTED,
-          data: { session, old: "h-old", fresh: "h-new", starter: "h-old", test, tasks: versions },
-        },
+        logged(at, COMPARISON_STARTED, {
+          session,
+          old: "h-old",
+          fresh: "h-new",
+          starter: "h-old",
+          test,
+          tasks: versions,
+        }),
       ];
       for (const [i, v] of versions.entries()) {
         const [co, cn] = [cond(v, "h-old"), cond(v, "h-new")];
@@ -3216,28 +3030,18 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
         const diff = diffs[i] ?? 0;
         const [oObj, nObj] = diff > 0 ? [0.5, 0.51] : [0.5, 0];
         out.push(
-          { at, kind: CONDITION_RECORDED, data: { id: cidO, condition: requireJsonValue(co) } },
-          { at, kind: CONDITION_RECORDED, data: { id: cidN, condition: requireJsonValue(cn) } },
-          { at, kind: SOLVE_STARTED, data: { solve: so, comparison: session, condition: cidO } },
-          {
-            at,
-            kind: SOLVE_FINISHED,
-            data: { solve: so, turns: 2, billed: 0.1, ending: { outcome: "pass" } },
-          },
-          { at, kind: "verdict", data: { solve: so, task: v, kind: "pass", objective: oObj } },
-          { at, kind: SOLVE_STARTED, data: { solve: sn, comparison: session, condition: cidN } },
-          {
-            at,
-            kind: SOLVE_FINISHED,
-            data: { solve: sn, turns: 2, billed: 0.1, ending: { outcome: "pass" } },
-          },
-          { at, kind: "verdict", data: { solve: sn, task: v, kind: "pass", objective: nObj } },
+          logged(at, CONDITION_RECORDED, { id: cidO, condition: requireJsonValue(co) }),
+          logged(at, CONDITION_RECORDED, { id: cidN, condition: requireJsonValue(cn) }),
+          logged(at, SOLVE_STARTED, { solve: so, comparison: session, condition: cidO }),
+          logged(at, SOLVE_FINISHED, { solve: so, turns: 2, billed: 0.1, ending: { outcome: "pass" } }),
+          logged(at, "verdict", { solve: so, task: v, kind: "pass", objective: oObj }),
+          logged(at, SOLVE_STARTED, { solve: sn, comparison: session, condition: cidN }),
+          logged(at, SOLVE_FINISHED, { solve: sn, turns: 2, billed: 0.1, ending: { outcome: "pass" } }),
+          logged(at, "verdict", { solve: sn, task: v, kind: "pass", objective: nObj }),
         );
       }
-      out.push({
-        at,
-        kind: COMPARISON_REPORTED,
-        data: {
+      out.push(
+        logged(at, COMPARISON_REPORTED, {
           session,
           old: "h-old",
           fresh: "h-new",
@@ -3250,84 +3054,64 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
           versions,
           objective: { direction: "higher", scale: "unit" },
           reading: test === "sign" ? "step" : "no-step",
-        },
-      });
+        }),
+      );
       return out;
     };
     const [vScreen1, vScreen2, vScreen3] = ["v-scr-1", "v-scr-2", "v-scr-3"];
     const [csO, csN] = [cond(vScreen1, "h-old"), cond(vScreen1, "h-new")];
     const [csIdO, csIdN] = [hashJsonValue(csO), hashJsonValue(csN)];
     const logEvents: LogEvent[] = [
-      { at, kind: "campaign.opened", data: { starter: "h-old", budget: 100 } },
-      { at, kind: "task.proposed", data: { version: "v-prac", taskId: "p-1", family: "shared-fam" } },
-      { at, kind: "task.gate", data: { version: "v-prac", gate: 1, outcome: "passed" } },
-      { at, kind: "task.state", data: { version: "v-prac", state: "released" } },
-      { at, kind: "task.state", data: { version: "v-prac", state: "disputed" } },
+      logged(at, "campaign.opened", { starter: "h-old", budget: 100 }),
+      logged(at, "task.proposed", { version: "v-prac", taskId: "p-1", family: "shared-fam" }),
+      logged(at, "task.gate", { version: "v-prac", gate: 1, outcome: "passed" }),
+      logged(at, "task.state", { version: "v-prac", state: "released" }),
+      logged(at, "task.state", { version: "v-prac", state: "disputed" }),
       ...versions.flatMap((v, i): LogEvent[] => [
-        {
-          at,
-          kind: "task.proposed",
-          data: {
-            version: v,
-            taskId: `t-${String(i + 1)}`,
-            family: i === 0 ? "shared-fam" : `fam-${String(i)}`,
-          },
-        },
-        { at, kind: "task.gate", data: { version: v, gate: 1, outcome: "passed" } },
+        logged(at, "task.proposed", {
+          version: v,
+          taskId: `t-${String(i + 1)}`,
+          family: i === 0 ? "shared-fam" : `fam-${String(i)}`,
+        }),
+        logged(at, "task.gate", { version: v, gate: 1, outcome: "passed" }),
       ]),
       ...[vScreen1, vScreen2, vScreen3].flatMap((v): LogEvent[] => [
-        { at, kind: "task.proposed", data: { version: v, taskId: v, family: `fam-${v}` } },
-        { at, kind: "task.gate", data: { version: v, gate: 1, outcome: "passed" } },
+        logged(at, "task.proposed", { version: v, taskId: v, family: `fam-${v}` }),
+        logged(at, "task.gate", { version: v, gate: 1, outcome: "passed" }),
       ]),
       ...buildComparison("g-sign", "sign"),
       ...buildComparison("g-wilc", "wilcoxon"),
-      {
-        at,
-        kind: COMPARISON_STARTED,
-        data: {
-          session: "g-scr",
-          old: "h-old",
-          fresh: "h-new",
-          starter: "h-old",
-          screen: 2,
-          tasks: [vScreen1, vScreen2, vScreen3],
-        },
-      },
-      { at, kind: CONDITION_RECORDED, data: { id: csIdO, condition: requireJsonValue(csO) } },
-      { at, kind: CONDITION_RECORDED, data: { id: csIdN, condition: requireJsonValue(csN) } },
-      { at, kind: SOLVE_STARTED, data: { solve: "scr-o", comparison: "g-scr", condition: csIdO } },
-      {
-        at,
-        kind: SOLVE_FINISHED,
-        data: { solve: "scr-o", turns: 2, billed: 0.1, ending: { outcome: "pass" } },
-      },
-      { at, kind: "verdict", data: { solve: "scr-o", task: vScreen1, kind: "pass", objective: 0.5 } },
-      { at, kind: SOLVE_STARTED, data: { solve: "scr-n", comparison: "g-scr", condition: csIdN } },
-      {
-        at,
-        kind: SOLVE_FINISHED,
-        data: { solve: "scr-n", turns: 2, billed: 0.1, ending: { outcome: "pass" } },
-      },
-      { at, kind: "verdict", data: { solve: "scr-n", task: vScreen1, kind: "pass", objective: 0.4 } },
-      {
-        at,
-        kind: COMPARISON_REPORTED,
-        data: {
-          session: "g-scr",
-          old: "h-old",
-          fresh: "h-new",
-          starter: "h-old",
-          setting,
-          solves: 1,
-          tasks: 2,
-          screened: true,
-          disputed: [vScreen2],
-          frontier: { of: [vScreen1], differences: [-100] },
-          versions: [vScreen1],
-          objective: { direction: "higher", scale: "unit" },
-          reading: "not-scored",
-        },
-      },
+      logged(at, COMPARISON_STARTED, {
+        session: "g-scr",
+        old: "h-old",
+        fresh: "h-new",
+        starter: "h-old",
+        screen: 2,
+        tasks: [vScreen1, vScreen2, vScreen3],
+      }),
+      logged(at, CONDITION_RECORDED, { id: csIdO, condition: requireJsonValue(csO) }),
+      logged(at, CONDITION_RECORDED, { id: csIdN, condition: requireJsonValue(csN) }),
+      logged(at, SOLVE_STARTED, { solve: "scr-o", comparison: "g-scr", condition: csIdO }),
+      logged(at, SOLVE_FINISHED, { solve: "scr-o", turns: 2, billed: 0.1, ending: { outcome: "pass" } }),
+      logged(at, "verdict", { solve: "scr-o", task: vScreen1, kind: "pass", objective: 0.5 }),
+      logged(at, SOLVE_STARTED, { solve: "scr-n", comparison: "g-scr", condition: csIdN }),
+      logged(at, SOLVE_FINISHED, { solve: "scr-n", turns: 2, billed: 0.1, ending: { outcome: "pass" } }),
+      logged(at, "verdict", { solve: "scr-n", task: vScreen1, kind: "pass", objective: 0.4 }),
+      logged(at, COMPARISON_REPORTED, {
+        session: "g-scr",
+        old: "h-old",
+        fresh: "h-new",
+        starter: "h-old",
+        setting,
+        solves: 1,
+        tasks: 2,
+        screened: true,
+        disputed: [vScreen2],
+        frontier: { of: [vScreen1], differences: [-100] },
+        versions: [vScreen1],
+        objective: { direction: "higher", scale: "unit" },
+        reading: "not-scored",
+      }),
     ];
     const scores = scoreRows(logEvents).join("\n");
     const signBlock = scores.slice(scores.indexOf("g-sign:"), scores.indexOf("g-wilc:"));
@@ -3374,34 +3158,28 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
             }
           : event,
       ),
-      {
-        at,
-        kind: "harness.promoted",
-        data: { harness: "h-new", from: "h-old", rests: [{ comparison: "g-sign" }] },
-      },
-      {
-        at,
-        kind: COMPARISON_STARTED,
-        data: { session: "g-starter", old: "h-new", fresh: "h-old", starter: "h-old", tasks: [firstVersion] },
-      },
-      {
-        at,
-        kind: COMPARISON_REPORTED,
-        data: {
-          session: "g-starter",
-          old: "h-new",
-          fresh: "h-old",
-          starter: "h-old",
-          setting,
-          solves: 1,
-          tasks: 1,
-          level: 0.02,
-          frontier: { of: [firstVersion], differences: [-10] },
-          versions: [firstVersion],
-          scored: { wins: 0, losses: 1, ties: 0, differences: [-10] },
-          reading: "no-step",
-        },
-      },
+      logged(at, "harness.promoted", { harness: "h-new", from: "h-old", rests: [{ comparison: "g-sign" }] }),
+      logged(at, COMPARISON_STARTED, {
+        session: "g-starter",
+        old: "h-new",
+        fresh: "h-old",
+        starter: "h-old",
+        tasks: [firstVersion],
+      }),
+      logged(at, COMPARISON_REPORTED, {
+        session: "g-starter",
+        old: "h-new",
+        fresh: "h-old",
+        starter: "h-old",
+        setting,
+        solves: 1,
+        tasks: 1,
+        level: 0.02,
+        frontier: { of: [firstVersion], differences: [-10] },
+        versions: [firstVersion],
+        scored: { wins: 0, losses: 1, ties: 0, differences: [-10] },
+        reading: "no-step",
+      }),
     ];
     const readOut = overview(readerEvents).triggers;
     expect(
@@ -3418,38 +3196,30 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
     expect(transferRows(readerEvents).join("\n")).not.toContain("practised 0-0-0");
     const withRevert: LogEvent[] = [
       ...readerEvents,
-      { at, kind: "harness.reverted", data: { harness: "h-old", from: "h-new" } },
-      {
-        at,
-        kind: COMPARISON_STARTED,
-        data: {
-          session: "g-omitted",
-          old: "h-old",
-          fresh: "h-new",
-          starter: "h-old",
-          test: "sign",
-          tasks: [firstVersion],
-        },
-      },
-      {
-        at,
-        kind: COMPARISON_REPORTED,
-        data: {
-          session: "g-omitted",
-          old: "h-old",
-          fresh: "h-new",
-          starter: "h-old",
-          setting,
-          solves: 1,
-          tasks: 1,
-          level: 0.02,
-          scored: null,
-          frontier: null,
-          versions: [],
-          noise: { wins: 8, losses: 1, ties: 0, differences: aaDiffs, judging: "omitted" },
-          reading: "not-scored",
-        },
-      },
+      logged(at, "harness.reverted", { harness: "h-old", from: "h-new" }),
+      logged(at, COMPARISON_STARTED, {
+        session: "g-omitted",
+        old: "h-old",
+        fresh: "h-new",
+        starter: "h-old",
+        test: "sign",
+        tasks: [firstVersion],
+      }),
+      logged(at, COMPARISON_REPORTED, {
+        session: "g-omitted",
+        old: "h-old",
+        fresh: "h-new",
+        starter: "h-old",
+        setting,
+        solves: 1,
+        tasks: 1,
+        level: 0.02,
+        scored: null,
+        frontier: null,
+        versions: [],
+        noise: { wins: 8, losses: 1, ties: 0, differences: aaDiffs, judging: "omitted" },
+        reading: "not-scored",
+      }),
     ];
     const revTriggers = overview(withRevert).triggers;
     expect(revTriggers.some((t) => t.name === "SCORED SET MOVED" && t.detail.includes("g-omitted:"))).toBe(
@@ -3468,53 +3238,42 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       "v-after-2": "PP FF",
     });
     const repromoEvents: LogEvent[] = [
-      { at, kind: "campaign.opened", data: { project: "p", starter: "s-0" } },
-      { at, kind: "harness.promoted", data: { harness: "h-a", from: "s-0" } },
-      { at, kind: "harness.reverted", data: { harness: "s-0", from: "h-a" } },
-      { at, kind: "task.proposed", data: { version: "v-prac-late", taskId: "tp", family: "fam-late" } },
-      { at, kind: "task.gate", data: { version: "v-prac-late", gate: 1, outcome: "passed" } },
-      { at, kind: "task.state", data: { version: "v-prac-late", state: "released" } },
-      { at, kind: "harness.promoted", data: { harness: "h-a", from: "s-0" } },
-      {
-        at,
-        kind: "task.proposed",
-        data: { version: "v-after-1", taskId: "ta1", family: "fam-late", session: "x-2" },
-      },
-      { at, kind: "task.gate", data: { version: "v-after-1", gate: 1, outcome: "passed" } },
-      {
-        at,
-        kind: "task.proposed",
-        data: { version: "v-after-2", taskId: "ta2", family: "fam-new", session: "x-2" },
-      },
-      { at, kind: "task.gate", data: { version: "v-after-2", gate: 1, outcome: "passed" } },
-      {
-        at,
-        kind: COMPARISON_STARTED,
-        data: {
-          session: "g-repromo",
-          old: "h-a",
-          fresh: "s-0",
-          starter: "s-0",
-          tasks: ["v-after-1", "v-after-2"],
-        },
-      },
+      logged(at, "campaign.opened", { project: "p", starter: "s-0" }),
+      logged(at, "harness.promoted", { harness: "h-a", from: "s-0" }),
+      logged(at, "harness.reverted", { harness: "s-0", from: "h-a" }),
+      logged(at, "task.proposed", { version: "v-prac-late", taskId: "tp", family: "fam-late" }),
+      logged(at, "task.gate", { version: "v-prac-late", gate: 1, outcome: "passed" }),
+      logged(at, "task.state", { version: "v-prac-late", state: "released" }),
+      logged(at, "harness.promoted", { harness: "h-a", from: "s-0" }),
+      logged(at, "task.proposed", {
+        version: "v-after-1",
+        taskId: "ta1",
+        family: "fam-late",
+        session: "x-2",
+      }),
+      logged(at, "task.gate", { version: "v-after-1", gate: 1, outcome: "passed" }),
+      logged(at, "task.proposed", { version: "v-after-2", taskId: "ta2", family: "fam-new", session: "x-2" }),
+      logged(at, "task.gate", { version: "v-after-2", gate: 1, outcome: "passed" }),
+      logged(at, COMPARISON_STARTED, {
+        session: "g-repromo",
+        old: "h-a",
+        fresh: "s-0",
+        starter: "s-0",
+        tasks: ["v-after-1", "v-after-2"],
+      }),
       ...repromoSolves.events,
-      {
-        at,
-        kind: COMPARISON_REPORTED,
-        data: {
-          session: "g-repromo",
-          old: "h-a",
-          fresh: "s-0",
-          starter: "s-0",
-          tasks: 2,
-          level: 0.02,
-          frontier: { of: ["v-after-1", "v-after-2"], differences: [-10, -10] },
-          scored: { wins: 0, losses: 2, ties: 0, differences: [-10, -10] },
-          reading: "no-step",
-          ...repromoSolves.terms,
-        },
-      },
+      logged(at, COMPARISON_REPORTED, {
+        session: "g-repromo",
+        old: "h-a",
+        fresh: "s-0",
+        starter: "s-0",
+        tasks: 2,
+        level: 0.02,
+        frontier: { of: ["v-after-1", "v-after-2"], differences: [-10, -10] },
+        scored: { wins: 0, losses: 2, ties: 0, differences: [-10, -10] },
+        reading: "no-step",
+        ...repromoSolves.terms,
+      }),
     ];
     expect(promotionsOf(repromoEvents)).toMatchObject([
       { read: { session: "g-repromo", writtenAfter: { wins: 2, losses: 0, ties: 0 } } },
@@ -3530,23 +3289,19 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
 
     const omittedNoiseEvents: LogEvent[] = [
       ...repromoEvents.slice(0, -1),
-      {
-        at,
-        kind: COMPARISON_REPORTED,
-        data: {
-          session: "g-repromo",
-          old: "h-a",
-          fresh: "s-0",
-          starter: "s-0",
-          tasks: 2,
-          level: 0.02,
-          frontier: { of: ["v-after-1", "v-after-2"], differences: [-10, -10] },
-          scored: { wins: 0, losses: 2, ties: 0, differences: [-10, -10] },
-          noise: { judging: "omitted", wins: 1, losses: 0, ties: 1, differences: [10, 0] },
-          reading: "no-step",
-          ...repromoSolves.terms,
-        },
-      },
+      logged(at, COMPARISON_REPORTED, {
+        session: "g-repromo",
+        old: "h-a",
+        fresh: "s-0",
+        starter: "s-0",
+        tasks: 2,
+        level: 0.02,
+        frontier: { of: ["v-after-1", "v-after-2"], differences: [-10, -10] },
+        scored: { wins: 0, losses: 2, ties: 0, differences: [-10, -10] },
+        noise: { judging: "omitted", wins: 1, losses: 0, ties: 1, differences: [10, 0] },
+        reading: "no-step",
+        ...repromoSolves.terms,
+      }),
     ];
     expect(scoreRows(omittedNoiseEvents).join("\n")).toContain("judging omitted; code-only");
     const omittedPairText = pairRows(omittedNoiseEvents).join("\n");
@@ -3581,76 +3336,55 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
     const cRej1 = conditionOf("t1", "h0");
     const cRej2 = conditionOf("t2", "h0");
     const rejEvents: LogEvent[] = [
-      {
-        at,
-        kind: CONDITION_RECORDED,
-        data: { id: hashJsonValue(cRej1), condition: requireJsonValue(cRej1) },
-      },
-      {
-        at,
-        kind: CONDITION_RECORDED,
-        data: { id: hashJsonValue(cRej2), condition: requireJsonValue(cRej2) },
-      },
-      {
-        at,
-        kind: "solve.started",
-        data: { solve: "s-intro", task: "t1", harness: "h0", condition: hashJsonValue(cRej1) },
-      },
-      {
-        at,
-        kind: "solve.finished",
-        data: { solve: "s-intro", ending: { outcome: "fail", kind: "rejected" } },
-      },
-      {
-        at,
-        kind: "verdict",
-        data: { solve: "s-intro", task: "t1", kind: "fail", blocking: ["check-ph", "check-limits"] },
-      },
-      {
-        at,
-        kind: "referee.finding",
-        data: {
-          solve: "s-intro",
-          ruling: "unclear",
-          probes: [1],
-          probeRows: [
-            {
-              id: 1,
-              original: { kind: "fail", blocking: ["check-ph", "check-limits"] },
-              changed: { kind: "fail", blocking: ["check-ph", "check-limits", "check-comp"] },
-              moved: ["check-comp"],
-            },
-          ],
-        },
-      },
-      {
-        at,
-        kind: "solve.started",
-        data: { solve: "s-clear", task: "t2", harness: "h0", condition: hashJsonValue(cRej2) },
-      },
-      {
-        at,
-        kind: "solve.finished",
-        data: { solve: "s-clear", ending: { outcome: "fail", kind: "rejected" } },
-      },
-      { at, kind: "verdict", data: { solve: "s-clear", task: "t2", kind: "fail", blocking: ["check-ph"] } },
-      {
-        at,
-        kind: "referee.finding",
-        data: {
-          solve: "s-clear",
-          ruling: "solver-fail",
-          probes: [1],
-          probeRows: [
-            {
-              id: 1,
-              original: { kind: "fail", blocking: ["check-ph"] },
-              changed: { kind: "pass" },
-              moved: ["check-ph"],
-            },
-          ],
-        },
-      },
+      logged(at, CONDITION_RECORDED, { id: hashJsonValue(cRej1), condition: requireJsonValue(cRej1) }),
+      logged(at, CONDITION_RECORDED, { id: hashJsonValue(cRej2), condition: requireJsonValue(cRej2) }),
+      logged(at, "solve.started", {
+        solve: "s-intro",
+        task: "t1",
+        harness: "h0",
+        condition: hashJsonValue(cRej1),
+      }),
+      logged(at, "solve.finished", { solve: "s-intro", ending: { outcome: "fail", kind: "rejected" } }),
+      logged(at, "verdict", {
+        solve: "s-intro",
+        task: "t1",
+        kind: "fail",
+        blocking: ["check-ph", "check-limits"],
+      }),
+      logged(at, "referee.finding", {
+        solve: "s-intro",
+        ruling: "unclear",
+        probes: [1],
+        probeRows: [
+          {
+            id: 1,
+            original: { kind: "fail", blocking: ["check-ph", "check-limits"] },
+            changed: { kind: "fail", blocking: ["check-ph", "check-limits", "check-comp"] },
+            moved: ["check-comp"],
+          },
+        ],
+      }),
+      logged(at, "solve.started", {
+        solve: "s-clear",
+        task: "t2",
+        harness: "h0",
+        condition: hashJsonValue(cRej2),
+      }),
+      logged(at, "solve.finished", { solve: "s-clear", ending: { outcome: "fail", kind: "rejected" } }),
+      logged(at, "verdict", { solve: "s-clear", task: "t2", kind: "fail", blocking: ["check-ph"] }),
+      logged(at, "referee.finding", {
+        solve: "s-clear",
+        ruling: "solver-fail",
+        probes: [1],
+        probeRows: [
+          {
+            id: 1,
+            original: { kind: "fail", blocking: ["check-ph"] },
+            changed: { kind: "pass" },
+            moved: ["check-ph"],
+          },
+        ],
+      }),
     ];
     const rejText = rejectionRows(rejEvents).join("\n");
     expect(rejText).toContain("probes cited/cleared");

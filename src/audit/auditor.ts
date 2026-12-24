@@ -198,7 +198,6 @@ function exactReplicateRuling(
         });
   };
   const wanted = digestOf(solve);
-  if (wanted === solve) return null;
   const sameReplicate = (prior: string) => {
     const m = ran.get(prior);
     return prior !== solve &&

@@ -18,12 +18,10 @@ import {
 } from "../kernel/solve.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
 import { clockText } from "../meta/text.ts";
-import { lstatSync } from "../meta/filesystem.ts";
 import { asRecord, asStrings, type JsonValue, keyIfDefined, numberOf } from "../meta/json-shape.ts";
 import { availableParallelism, loadavg } from "../meta/os.ts";
 import { errorMessage } from "../meta/process.ts";
 import { join } from "../meta/path.ts";
-import { CLAUDE_RESPONSE_MODELS } from "../agent/backends/claude.ts";
 import { type AgentRun, type AgentTool, runAgent } from "../agent/session.ts";
 import { shellQuote } from "../sandbox/isolation.ts";
 import {
@@ -46,9 +44,9 @@ import {
   solverSandbox,
   usedSeconds,
 } from "../tools/command.ts";
-import { beforeSubmitHook, type Harness, harnessCapabilities, openHarness } from "../harness/programs.ts";
+import { type Harness, harnessCapabilities, openHarness } from "../harness/programs.ts";
 import { materializeToolchain } from "../harness/setup.ts";
-import { pathsUnder, sha256OfFile, treeStamp } from "../meta/digest.ts";
+import { sha256OfFile, statEntries, treeStamp } from "../meta/digest.ts";
 import { firstTurn, NUDGE, seededDigests, seedHome, systemPrompt } from "./prompt.ts";
 
 export interface SolveRequest {
@@ -88,7 +86,7 @@ export interface SolveRun {
   readonly files?: readonly AnswerFile[];
   readonly flagged: string | undefined;
   readonly wallEnded: boolean;
-  readonly silentSeconds: number;
+  readonly silentSeconds: number | null;
   readonly turnsEnded: boolean;
   readonly moved: boolean;
   readonly movedReason?: string | undefined;
@@ -105,7 +103,7 @@ export async function waiting(
   if (kill?.aborted === true) return;
   const stopped = Promise.withResolvers<void>();
   const abort = () => stopped.resolve();
-  kill?.addEventListener("abort", abort, { once: true });
+  kill?.addEventListener("abort", abort);
   const timer = wait === undefined ? setTimeout(abort, ms) : undefined;
   try {
     await Promise.race([wait?.(ms) ?? stopped.promise, stopped.promise]);
@@ -115,6 +113,7 @@ export async function waiting(
   }
 }
 
+const RESET_SLACK_MS = 60_000;
 const BARE_LIMIT_WAITS = [5 * 60_000, 10 * 60_000, 20 * 60_000] as const;
 
 const isEstimatedWait = ({ kind, data }: LogEvent): boolean =>
@@ -151,11 +150,12 @@ export async function waitOut(
   const stopped = () => kill?.aborted === true;
   const reset = resetOf(text, now);
   const bare = reset === null && isBareProviderLimit(text);
-  const bareAttempt = bare ? consecutiveBareWaits(log) : 0;
+  const bareAttempt = consecutiveBareWaits(log);
   const bareMs = bare ? BARE_LIMIT_WAITS[bareAttempt] : undefined;
   const until = bareMs === undefined ? reset : new Date(now.getTime() + bareMs);
-  const ms = bareMs ?? (until === null ? 0 : until.getTime() - now.getTime() + 60_000);
-  if (until === null || ms <= 0 || stopped()) return false;
+  if (until === null) return false;
+  const ms = bareMs ?? until.getTime() - now.getTime() + RESET_SLACK_MS;
+  if (until.getTime() + RESET_SLACK_MS <= now.getTime() || stopped()) return false;
   console.log(
     bareMs === undefined
       ? `the provider's limit resets at ${until.toISOString()}: the campaign waits for it, then goes on`
@@ -227,9 +227,7 @@ async function attemptSolve(
       ...new Set(
         run.turns.flatMap((turn) => [
           ...asStrings([turn.responseModel]),
-          ...(turn.diagnostics ?? []).flatMap((d) =>
-            d.type === CLAUDE_RESPONSE_MODELS ? asStrings(asRecord(d.details)?.models) : [],
-          ),
+          ...(turn.diagnostics ?? []).flatMap(({ details }) => asStrings(asRecord(details)?.models)),
         ]),
       ),
     ],
@@ -309,16 +307,10 @@ async function solverTools(
     .then(() => [
       ...codingTools(sandbox, selectedCodingTools(harness.presets), harness.tools),
       ...searchTools,
-      submitTool(
-        desk,
-        request.contract,
-        digests,
-        beforeSubmitRunner(sandbox, env, workspace ? digests : undefined),
-        {
-          remainingTurns: () => (modelTurns === undefined ? undefined : modelTurns - turns.length),
-          remainingWallSeconds: () => clock.seconds - usedSeconds(clock),
-        },
-      ),
+      submitTool(desk, request.contract, digests, beforeSubmitRunner(sandbox, env), {
+        remainingTurns: () => (modelTurns === undefined ? undefined : modelTurns - turns.length),
+        remainingWallSeconds: () => clock.seconds - usedSeconds(clock),
+      }),
     ])
     .catch(rethrowAs(BrokenHarness));
 }
@@ -389,7 +381,7 @@ async function executeSolve(
       tools: defined.map((tool) => timed(tool, used)),
       env,
       toolTree: sandbox.dirs.overlay ?? sandbox.toolTree,
-      toolCliStaging: capabilities.toolCli === true ? dirs.staged : undefined,
+      toolCliStaging: dirs.staged,
       toolBuild: built.buildDir,
       trace: { log: request.log, of: "solve" },
       turns,
@@ -398,8 +390,7 @@ async function executeSolve(
       onTool: timer.onTool,
       over: () => desk.submitted !== undefined || desk.flagged !== undefined,
       next: async () => {
-        if (desk.submitted !== undefined || desk.flagged !== undefined || prompts >= limits.turns)
-          return null;
+        if (prompts >= limits.turns) return null;
         prompts += 1;
         return NUDGE;
       },
@@ -427,8 +418,8 @@ async function executeSolve(
     submitted: desk.submitted,
     ...keyIfDefined("files", desk.files),
     flagged: desk.flagged,
-    wallEnded: deadline?.signal.aborted ?? false,
-    silentSeconds: deadline?.silentSeconds ?? 0,
+    wallEnded: deadline?.signal.aborted === true,
+    silentSeconds: deadline?.silentSeconds ?? null,
     turnsEnded: limits.modelTurns !== undefined && turns.length >= limits.modelTurns,
     moved: treeStamp(request.harness) !== before || buildMoved !== null,
     ...keyIfDefined("movedReason", buildMoved ?? undefined),
@@ -448,21 +439,18 @@ const PROCESS_CLOCK: DeadlineClock = {
 
 export function startDeadline(seconds: number, clock: DeadlineClock = PROCESS_CLOCK) {
   const controller = new AbortController();
-  const startedAt = clock.now();
-  let [lastActivity, running, silentSeconds] = [startedAt, 0, 0];
+  const due = clock.now() + seconds * 1000;
+  let [lastActivity, running] = [clock.now(), 0];
+  let silentSeconds: number | null = null;
   let cancel: (() => void) | null = null;
-  const arm = (ms: number) => {
-    cancel = clock.after(ms, () => {
-      const left = seconds * 1000 - (clock.now() - startedAt);
-      if (left > 0) {
-        arm(left);
-        return;
-      }
-      if (running === 0) silentSeconds = (clock.now() - lastActivity) / 1000;
+  const arm = () => {
+    cancel = clock.after(due - clock.now(), () => {
+      if (clock.now() < due) return arm();
+      if (running <= 0) silentSeconds = (clock.now() - lastActivity) / 1000;
       controller.abort();
     });
   };
-  arm(seconds * 1000);
+  arm();
   return {
     signal: controller.signal,
     onTurn: () => {
@@ -505,20 +493,15 @@ export function timed(
   };
 }
 
+const bytesOf = (entries: ReturnType<typeof statEntries>): number =>
+  entries.reduce((total, { stat }) => total + stat.size, 0);
+
 export function initialFiles(home: string): Record<string, string> | undefined {
   try {
-    const found = new Bun.Glob("**").scanSync({ cwd: home, dot: true, onlyFiles: false });
-    const paths = Iterator.from(found).filter((path) => !/^\.git(?:\/|$)/u.test(path));
-    const entries = [...paths.take(DELIVERABLES.count + 1)].map((path) => {
-      const full = join(home, path);
-      return { path, full, stat: lstatSync(full) };
-    });
-    const files = entries.filter(({ stat }) => !stat.isDirectory());
-    let bytes = 0;
-    for (const { stat } of files) bytes += stat.size;
-    return entries.length <= DELIVERABLES.count &&
-      bytes <= DELIVERABLES.bytes &&
-      files.every(({ stat }) => stat.isFile())
+    const files = statEntries(home).filter(
+      ({ path, stat }) => !stat.isDirectory() && !/^\.git(?:\/|$)/u.test(path),
+    );
+    return bytesOf(files) <= DELIVERABLES.bytes && files.every(({ stat }) => stat.isFile())
       ? Object.fromEntries(files.map(({ path, full }) => [path, sha256OfFile(full)]))
       : undefined;
   } catch {
@@ -531,22 +514,16 @@ const LIVE_HOOK = 'h="$ANA_TOOLCHAIN/hooks/before_submit";[ -f "$h" ]&&[ -x "$h"
 export function beforeSubmitRunner(
   sandbox: CommandSandbox,
   env: ExecutionEnv,
-  seeded?: Readonly<Record<string, string>>,
 ): ((context: Context) => Promise<string | null>) | undefined {
   if (sandbox.toolTree === null) return undefined;
-  const inputs = seeded ?? initialFiles(sandbox.dirs.home);
+  const inputs = initialFiles(sandbox.dirs.home);
   const command =
     inputs === undefined
       ? LIVE_HOOK
       : `${submitHookCommand(sandbox.dirs.staged, "true", inputs).replace(/ 'true'$/u, "")} /bin/sh -c ${shellQuote(LIVE_HOOK)}`;
   return async (context) => {
-    const { overlay } = sandbox.dirs;
-    const present =
-      overlay === undefined
-        ? beforeSubmitHook(sandbox.toolTree) !== null
-        : beforeSubmitHook(overlay.lower) !== null ||
-          lstatSync(join(overlay.upper, "hooks", "before_submit"), { throwIfNoEntry: false }) !== undefined;
-    return present ? await BEFORE_SUBMIT.run(env, command, context) : null;
+    const hook = await env.exists("$ANA_TOOLCHAIN/hooks/before_submit", context);
+    return hook.ok && hook.value ? BEFORE_SUBMIT.run(env, command, context) : null;
   };
 }
 
@@ -599,7 +576,7 @@ export async function judge(request: SolveRequest, id: string, run: SolveRun): P
 
 function bytesUnder(dir: string): number | null {
   try {
-    return pathsUnder(dir).reduce((total, path) => total + lstatSync(join(dir, path)).size, 0);
+    return bytesOf(statEntries(dir));
   } catch {
     return null;
   }

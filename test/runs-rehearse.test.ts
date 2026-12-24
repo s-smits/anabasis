@@ -24,6 +24,7 @@ import { sweep } from "./helpers/examiner-seat.ts";
 import { seed, seedCampaign, snapshotCampaign } from "../tools/runs/manage.ts";
 import { draftCommand } from "../tools/eval/draft.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
+import { lay } from "./helpers/lay.ts";
 
 const FIXTURE = new URL("./fixtures/harness-min", import.meta.url).pathname;
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-rehearse-")));
@@ -46,8 +47,7 @@ afterAll(() => {
 
 function campaignAt(name: string, lines: readonly string[], tail = ""): string {
   const folder = join(root, name);
-  mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, LOG_FILE), `${lines.join("\n")}${lines.length > 0 ? "\n" : ""}${tail}`);
+  lay(folder, { [LOG_FILE]: `${lines.join("\n")}${lines.length > 0 ? "\n" : ""}${tail}` });
   return folder;
 }
 
@@ -137,11 +137,7 @@ describe("simulation CLI seams", () => {
           [
             "--name",
             name,
-            "--session",
-            "d-1",
-            "--examiner",
-            "claude/claude-opus-5-5",
-            "--reviewer",
+            ..."--session d-1 --examiner claude/claude-opus-5-5 --reviewer".split(" "),
             reviewer,
             "--reviewer-effort",
             "low",

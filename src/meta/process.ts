@@ -44,11 +44,6 @@ export async function raceTimed<T>(
     readonly onTimeout: string | (() => Error);
   },
 ): Promise<T> {
-  if (wait.signal?.aborted === true) {
-    work.catch(() => undefined);
-    throw new Error(wait.onAbort);
-  }
-  if (wait.signal === null && wait.ms === null) return await work;
   const guard = Promise.withResolvers<never>();
   const abort = () => guard.reject(new Error(wait.onAbort));
   const timer =
@@ -58,9 +53,10 @@ export async function raceTimed<T>(
           const { onTimeout } = wait;
           guard.reject(isString(onTimeout) ? new Error(onTimeout) : onTimeout());
         }, wait.ms);
-  wait.signal?.addEventListener("abort", abort, { once: true });
+  wait.signal?.addEventListener("abort", abort);
+  if (wait.signal?.aborted === true) abort();
   try {
-    return await Promise.race([work, guard.promise]);
+    return await Promise.race([guard.promise, work]);
   } finally {
     clearTimeout(timer);
     wait.signal?.removeEventListener("abort", abort);

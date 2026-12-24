@@ -28,6 +28,7 @@ import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/pro
 import { join } from "../src/meta/path.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { tasksOf } from "../studies/harness2/score-table.ts";
+import { lay } from "./helpers/lay.ts";
 
 const SECRET = "a rubric sentence no ledger may hold";
 const ALL = ["a/task1", "a/task2", "b/task1", "b/task2", "c/task1", "d/task1", "d/task2"];
@@ -299,11 +300,7 @@ describe("the terms", () => {
       sealedOut,
       "--jb",
       sealedOut,
-      "--id",
-      "exec-1",
-      "--solver",
-      "claude/claude-haiku-5-5",
-      "--dry-run",
+      ..."--id exec-1 --solver claude/claude-haiku-5-5 --dry-run".split(" "),
     ]);
     expect(badSolver.exitCode).not.toBe(0);
     expect(decodeOutput(badSolver.stderr)).toContain(
@@ -436,8 +433,7 @@ describe("judging again", () => {
     json({ rubrics: [{ rubric: "zero" }, { rubric: "one" }, { rubric: "two" }] }),
   );
   const deliverable = join(out, "dataset", task, "model_output", "built__g__task1");
-  mkdirSync(deliverable, { recursive: true });
-  writeFileSync(join(deliverable, "report.md"), "the report");
+  lay(deliverable, { "report.md": "the report" });
   grade(out, "built", task, [
     [10, 10],
     [6, 0],
@@ -497,9 +493,7 @@ describe("judging again", () => {
 
 describe("a derived tree", () => {
   const from = join(root, "tree");
-  mkdirSync(join(from, "scripts"), { recursive: true });
-  writeFileSync(join(from, "CLAUDE.md"), "the built guide");
-  writeFileSync(join(from, "scripts", "tool"), "a program");
+  lay(from, { "CLAUDE.md": "the built guide", "scripts/tool": "a program" });
   const guide = join(root, "starter-guide.md");
   writeFileSync(guide, "the starter's guide");
 
@@ -521,8 +515,7 @@ describe("a derived tree", () => {
 
   it("derives native pi exported trees by replacing harness/agent/BUILT_AGENTS.md", () => {
     const piFrom = join(root, "pi-tree");
-    mkdirSync(join(piFrom, "harness", "agent"), { recursive: true });
-    writeFileSync(join(piFrom, "harness", "agent", "BUILT_AGENTS.md"), "# Built pi guide\n");
+    lay(piFrom, { "harness/agent/BUILT_AGENTS.md": "# Built pi guide\n" });
     const piInto = join(root, "pi-derived");
     deriveTree(piFrom, guide, piInto);
     expect(readFileSync(join(piInto, "harness", "agent", "BUILT_AGENTS.md"), "utf8")).toBe(
@@ -561,20 +554,12 @@ describe("a comparison run through the scorer, on stand-ins", () => {
         writeFileSync(join(piJb, "dataset", "main", prof, t, "RUBRICS.json"), json({ rubrics: [] }));
       }
     }
-    mkdirSync(join(piJb, "eval"), { recursive: true });
-    mkdirSync(join(piJb, ".venv", "bin"), { recursive: true });
-    writeFileSync(join(piJb, "eval", "judge.py"), "# stand-in\n");
-    writeFileSync(join(piJb, ".venv", "bin", "python"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    lay(piJb, { "eval/judge.py": "# stand-in\n", ".venv/bin/python": ["#!/bin/sh\nexit 0\n", 0o755] });
     const exported = runSync(
       [
         capturedExecPath,
         SCORE,
-        "tree",
-        "--arm",
-        "pi:starter",
-        "--name",
-        "cand",
-        "--out",
+        ..."tree --arm pi:starter --name cand --out".split(" "),
         piOut,
         "--for",
         `${runtimeProcess.platform}-${runtimeProcess.arch}`,
@@ -593,14 +578,7 @@ describe("a comparison run through the scorer, on stand-ins", () => {
       piJb,
       "--arm",
       `pi:tree:${candTree}`,
-      "--confirm",
-      "--count",
-      "6",
-      "--min-gain",
-      "5",
-      "--salt",
-      "s4lt",
-      "--predict",
+      ..."--confirm --count 6 --min-gain 5 --salt s4lt --predict".split(" "),
       "starter matches base",
       "--burned",
       "",
@@ -631,14 +609,7 @@ describe("a comparison run through the scorer, on stand-ins", () => {
       piJb,
       "--arm",
       `pi:tree:${candTree}`,
-      "--confirm",
-      "--count",
-      "6",
-      "--min-gain",
-      "5",
-      "--salt",
-      "s4lt2",
-      "--predict",
+      ..."--confirm --count 6 --min-gain 5 --salt s4lt2 --predict".split(" "),
       "insufficient unsealed professions",
       "--burned",
       "",
@@ -657,11 +628,7 @@ describe("a comparison run through the scorer, on stand-ins", () => {
         "score",
         "--arm",
         `pi:tree:${derivedTree}`,
-        "--name",
-        "pi-derived-check",
-        "--tasks",
-        "prof1/task1",
-        "--out",
+        ..."--name pi-derived-check --tasks prof1/task1 --out".split(" "),
         piOut,
         "--jb",
         piJb,

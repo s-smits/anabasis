@@ -17,6 +17,7 @@ import { join } from "../src/meta/path.ts";
 import { unknownToolSpecKeys } from "../src/harness/files.ts";
 import { openHarness } from "../src/harness/programs.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
+import { lay } from "./helpers/lay.ts";
 
 const scratchRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-harness-open-")));
 const GUIDE = "Use the checker.\n";
@@ -120,13 +121,15 @@ describe("opening a harness", () => {
     await expect(openHarness(capDir)).rejects.toThrow("agent/tools-spec.json");
     writeHarness(dir, { spec: { presets: [], tools: [{ ...tool, description: "Check hours." }] } });
     expect((await openHarness(dir)).digest).not.toBe(original.digest);
-    for (const parameters of [
-      { start_date: "integer", startDate: "string" },
-      { startDate: "string", start_date: "integer" },
-    ]) {
+    for (const [parameters, required] of [
+      [{ start_date: "integer", startDate: "string" }, ["startDate", "start_date"]],
+      [{ startDate: "string", start_date: "integer" }, ["startDate", "start_date"]],
+      [{ startDate: "string" }, ["startDate"]],
+    ] as const) {
       writeHarness(dir, { spec: { presets: ["bash"], tools: [{ ...tool, parameters }] } });
       expect((await openHarness(dir)).tools[0]?.parameters).toMatchObject({
-        required: ["startDate", "start_date"],
+        required,
+        additionalProperties: false,
       });
     }
     for (const parameters of [{}, { rota: { type: "string", description: "Path", optional: true } }]) {
@@ -177,8 +180,7 @@ describe("opening a harness", () => {
     mkdirSync(dir);
     await expect(openHarness(dir)).rejects.toThrow();
     const bin = join(dir, ".toolchain", "bin");
-    mkdirSync(bin, { recursive: true });
-    writeFileSync(join(bin, "tool"), "#!/bin/sh\necho one\n");
+    lay(bin, { "tool": "#!/bin/sh\necho one\n" });
     symlinkSync("..", join(bin, "loop"));
     const treeOnly = await openHarness(dir);
     expect(treeOnly).toMatchObject({ guide: null, toolTree: join(dir, ".toolchain") });
@@ -205,9 +207,7 @@ describe("opening a harness", () => {
   it("leaves the bytecode caches a run of its Python programs writes out of its digest, and a sourceless .pyc in", async () => {
     const dir = written("bytecode");
     const lib = join(dir, ".toolchain", "lib");
-    mkdirSync(join(lib, "deeper"), { recursive: true });
-    writeFileSync(join(lib, "method.py"), "print(1)\n");
-    writeFileSync(join(lib, "deeper", "other.py"), "print(2)\n");
+    lay(lib, { "method.py": "print(1)\n", "deeper/other.py": "print(2)\n" });
     const clean = (await openHarness(dir)).digest;
     for (const [at, name] of [
       [lib, "method.cpython-310.pyc"],

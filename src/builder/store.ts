@@ -18,7 +18,7 @@ import {
 } from "../meta/bundle-layout.ts";
 import {
   containsPath,
-  cpSync,
+  copyTree,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -59,10 +59,10 @@ import { pathsUnder, treeStamp } from "../meta/digest.ts";
 import {
   bashSyntaxFault,
   formatForeignFiles,
+  hasSetup,
   materializeToolchain,
   setupFault,
   solverToolsIdentity,
-  toolTreeSetup,
 } from "../harness/setup.ts";
 import { writeStarter } from "../harness/starter.ts";
 import { installToolCli, selectedCodingTools, text, tool } from "../tools/answer.ts";
@@ -101,23 +101,19 @@ function treeOverLimit(tree: string): boolean {
 }
 
 export function copyHarness(state: string, into: string, trees?: string): void {
-  const copy = { recursive: true, verbatimSymlinks: true } as const;
   const own = resolve(state, TOOL_TREE_DIR);
   const examDirectory = basename(CORRECTNESS_MODEL_DIR);
   const tree = parentToolTree(state);
-  cpSync(state, into, {
-    ...copy,
-    filter: (each) => resolve(each) !== own && basename(each) !== examDirectory,
-  });
+  copyTree(state, into, (each) => resolve(each) !== own && basename(each) !== examDirectory);
   if (tree === null) return;
   if (trees === undefined || !treeOverLimit(tree)) {
-    cpSync(tree, join(into, TOOL_TREE_DIR), copy);
+    copyTree(tree, join(into, TOOL_TREE_DIR));
     return;
   }
   mkdirSync(trees, { recursive: true });
   const shared = join(trees, basename(tree));
   if (!existsSync(shared)) {
-    cpSync(tree, `${shared}.part`, copy);
+    copyTree(tree, `${shared}.part`);
     renameSync(`${shared}.part`, shared);
   }
   symlinkSync(relative(into, shared), join(into, TOOL_TREE_DIR));
@@ -155,10 +151,10 @@ export function writeProgramsControl(into: string, state: string, digest: string
   }
   writeStarter(into);
   const tools = asRecord(toolSpec(state))?.tools;
-  if (Array.isArray(tools) && tools.length > 0) {
+  if (Array.isArray(tools)) {
     writeFileSync(join(into, TOOLS_SPEC_FILE), capturedJsonStringify({ presets: CODING_TOOLS, tools }));
   }
-  cpSync(tree, join(into, TOOL_TREE_DIR), { recursive: true, verbatimSymlinks: true });
+  copyTree(tree, join(into, TOOL_TREE_DIR));
 }
 
 export function refuseNamingHome(dir: string, home: string, under: string): void {
@@ -172,8 +168,7 @@ export function refuseNamingHome(dir: string, home: string, under: string): void
       path === TOOL_TREE_ENV ||
       path === TOOL_TREE_SETUP ||
       ((stat.mode & 0o111) !== 0 && readHeadSync(full, 2).toString() === "#!");
-    if (!checked) return false;
-    const bytes = readFileSync(full);
+    const bytes = checked ? readFileSync(full) : "";
     return forms.some((form) => bytes.includes(form));
   });
   if (named.length > 0) {
@@ -206,20 +201,19 @@ function keptTree(bench: Freezing): string | null {
   if (bench.tree !== null) dropUnlinked(bench.request.states, bench.tree.dir);
   const dir = realpathSync(mkdtempSync(join(bench.request.states, "tree-")));
   try {
-    cpSync(real, dir, { recursive: true, verbatimSymlinks: true });
+    copyTree(real, dir);
     refuseNamingHome(dir, bench.home, HOME_TOOL_TREE);
     const envFile = join(dir, TOOL_TREE_ENV);
     const envStat = lstatSync(envFile, { throwIfNoEntry: false });
     if (envStat !== undefined) {
-      if (envStat.isSymbolicLink() || !envStat.isFile())
-        throw new Error(`${join(HOME_TOOL_TREE, TOOL_TREE_ENV)} must be a regular file`);
+      if (!envStat.isFile()) throw new Error(`${join(HOME_TOOL_TREE, TOOL_TREE_ENV)} must be a regular file`);
       const syntax = bashSyntaxFault(envFile);
       if (syntax !== null) throw new Error(`${join(HOME_TOOL_TREE, TOOL_TREE_ENV)}: ${syntax}`);
     }
     const setupIssue = setupFault(dir);
     if (setupIssue !== null) throw new Error(`${HOME_TOOL_TREE}/${setupIssue}`);
   } catch (error) {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true });
     throw error;
   }
   bench.tree = { stamp, dir };
@@ -231,34 +225,38 @@ export function stagedState(source: string, states: string, tree: string | null,
   const dir = realpathSync(mkdtempSync(join(states, prefix)));
   try {
     const own = resolve(source, TOOL_TREE_DIR);
-    cpSync(source, dir, { recursive: true, verbatimSymlinks: true, filter: (each) => resolve(each) !== own });
-    if (!lstatSync(dir).isDirectory()) throw new Error("harness/ is not a directory");
+    copyTree(source, dir, (each) => resolve(each) !== own);
     if (tree !== null) symlinkSync(join("..", basename(tree)), join(dir, TOOL_TREE_DIR));
     return dir;
   } catch (error) {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true });
     throw error;
   }
 }
 
-async function frozen<T>(bench: Freezing, use: (kept: HarnessSnapshot) => T | Promise<T>): Promise<T> {
+async function openedCopy(bench: Freezing): Promise<HarnessSnapshot> {
   const { states } = bench.request;
   mkdirSync(states, { recursive: true });
   let dir: string | null = null;
-  let opened = false;
   try {
     dir = stagedState(join(bench.home, "harness"), states, keptTree(bench), "freezing-");
     refuseNamingHome(dir, bench.home, "harness");
     const harness = await openHarness(dir);
     selectedCodingTools(harness.presets);
-    opened = true;
-    return await use({ dir, harness });
+    return { dir, harness };
   } catch (error) {
-    if (opened) throw error;
+    if (dir !== null) rmSync(dir, { recursive: true });
     const why = errorMessage(error).replaceAll(dir ?? realpathSync(states), "harness");
     throw new Error(`the harness does not open: ${why}`, { cause: error });
+  }
+}
+
+async function frozen<T>(bench: Freezing, use: (kept: HarnessSnapshot) => T | Promise<T>): Promise<T> {
+  const kept = await openedCopy(bench);
+  try {
+    return await use(kept);
   } finally {
-    if (dir !== null) rmSync(dir, { recursive: true, force: true });
+    rmSync(kept.dir, { recursive: true, force: true });
   }
 }
 
@@ -321,7 +319,6 @@ export async function resolveSolverTools(
   readonly toolBuild: { readonly dir: string; readonly outputDigest: string } | undefined;
 }> {
   const toolTree = join(harness.dir, TOOL_TREE_DIR);
-  if (toolTreeSetup(toolTree) === null) return { solverTools: harness.digest, toolBuild: undefined };
   const built = await materializeToolchain(toolTree, options);
   return {
     solverTools: solverToolsIdentity(harness.digest, built),
@@ -333,7 +330,7 @@ export async function resolveSolverTools(
 }
 
 const buildToolchain = (bench: Freezing, toolTree: string | null, signal?: AbortSignal) =>
-  toolTree !== null && toolTreeSetup(toolTree) !== null && bench.request.repoRoot !== undefined
+  hasSetup(toolTree) && bench.request.repoRoot !== undefined
     ? materializeToolchain(toolTree, {
         repoRoot: bench.request.repoRoot,
         otherTrees: bench.request.otherTrees,
@@ -347,11 +344,7 @@ export async function snapshot(bench: Freezing, signal?: AbortSignal): Promise<H
     refuseNonPortable(dir, harness.tools);
     await buildToolchain(bench, harness.toolTree, signal);
     const kept = join(dirname(dir), harness.digest);
-    try {
-      renameSync(dir, kept);
-    } catch (error) {
-      if (!existsSync(kept)) throw error;
-    }
+    if (!existsSync(kept)) renameSync(dir, kept);
     return {
       dir: kept,
       harness: { ...harness, toolTree: harness.toolTree === null ? null : join(kept, TOOL_TREE_DIR) },
@@ -376,20 +369,18 @@ interface Checkable extends Freezing {
 export function lastPractice(events: readonly LogEvent[], id: string) {
   const owners = ownersOf(events);
   const runs = practiceRan(events).filter((solve) => owners.get(solve.id)?.by === id);
-  const referenceAt = referenceAtStart(events, events.length - 1, id);
+  const referenceAt = referenceAtStart(events, events.length, id);
   const last = runs.findLast(({ started, finished, under }) => {
     if (finished === null) return false;
     const reference = referenceAt(started);
     return isString(reference) && under.harness !== reference;
   });
   const digest = last?.under.harness ?? null;
-  const kept =
-    last !== undefined &&
-    eventsOf(events, "build.checkpoint").some(
-      ({ index, event: { data } }) =>
-        (!isString(data.session) || data.session === id) &&
-        (index >= last.started || data.harness === digest),
+  const keptSince = (from?: number) =>
+    eventsOf(events.slice(from), "build.checkpoint").flatMap(({ event: { data } }) =>
+      data.session === id ? [data.harness] : [],
     );
+  const kept = keptSince(last?.started).length > 0 || keptSince().includes(digest);
   return { runs, digest, kept };
 }
 
@@ -406,13 +397,11 @@ export async function practisedSnapshot(
 export function readSolveCalls(log: string, solves: Iterable<string>) {
   const wanted = new Set(solves);
   const found = new Map<string, Call[]>();
-  if (wanted.size === 0) return found;
   eachEvent(
     log,
     (event, index) => {
-      if (!isString(event.data.solve) || !wanted.has(event.data.solve)) return;
       const call = traced(event, index);
-      if (call?.part === "call") pushTo(found, call.id, call);
+      if (call?.part === "call" && wanted.has(call.id)) pushTo(found, call.id, call);
     },
     (kind) => kind !== "solve.call",
   );
@@ -464,34 +453,22 @@ export function comparisonProgramUsageMap(
   states: string,
   log: string,
 ): Map<string, string> {
-  const targets = steps.flatMap(({ id, fresh }) => {
-    const tree = join(states, fresh, TOOL_TREE_DIR);
-    if (!existsSync(tree)) return [];
-    const programs = installedPrograms(tree);
-    return programs.length === 0 ? [] : [{ id, fresh, programs }];
-  });
-  if (targets.length === 0) return new Map();
-  const wantedByStep = new Map(targets.map(({ id, fresh }) => [id, fresh] as const));
-  const solvesByStep = new Map<string, string[]>();
-  const allSolves: string[] = [];
-  for (const solve of ranUnder(events, solvesIn(events))) {
-    const step = solve.start.comparison;
-    if (
-      isString(step) &&
-      wantedByStep.get(step) === solve.under.harness &&
-      solve.end !== null &&
-      solve.under.side === "test" &&
-      passed(solve) !== null
-    ) {
-      pushTo(solvesByStep, step, solve.id);
-      allSolves.push(solve.id);
-    }
-  }
-  const calls = readSolveCalls(log, allSolves);
+  const ran = ranUnder(events, solvesIn(events)).filter(
+    (solve) => solve.under.side === "test" && passed(solve) !== null,
+  );
+  const runs = steps.map(({ id, fresh }) => ({
+    id,
+    programs: installedPrograms(join(states, fresh, TOOL_TREE_DIR)),
+    solves: ran
+      .filter(({ start, under }) => start.comparison === id && under.harness === fresh)
+      .map((solve) => solve.id),
+  }));
+  const calls = readSolveCalls(
+    log,
+    runs.flatMap(({ solves }) => solves),
+  );
   return new Map(
-    targets.flatMap(({ id, programs }) => {
-      const solves = solvesByStep.get(id) ?? [];
-      if (solves.length === 0) return [];
+    runs.flatMap(({ id, programs, solves }) => {
       const usage = programUsageLine(calls, solves, programs, "Programs run");
       return usage === null ? [] : [[id, usage] as const];
     }),
@@ -586,15 +563,11 @@ export function exactPracticeSummary(
     if (candidate === undefined) continue;
     tasks += 1;
     solves += candidate.solves.length;
-    if (
-      compare &&
-      candidate.solves.length >= 2 &&
-      faulty?.has(task) !== true &&
-      (byHarness.get(referenceDigest)?.solves.length ?? 0) >= 2
-    )
-      replicated += 1;
+    const reference = compare ? byHarness.get(referenceDigest) : undefined;
+    const repeated = [candidate, reference].every((side) => side !== undefined && side.solves.length >= 2);
+    if (repeated && faulty?.has(task) !== true) replicated += 1;
   }
-  if (solves + excluded === 0) return "0 practice solves on these exact bytes";
+  if (solves === 0 && excluded === 0) return "0 practice solves on these exact bytes";
   const parts = [
     `${plural(solves, "practice solve")} across ${plural(tasks, "task")}`,
     ...(compare ? [`${plural(replicated, "replicated pair")} vs reference`] : []),
@@ -605,7 +578,8 @@ export function exactPracticeSummary(
 
 const BIN_SMOKE_ERR_RE =
   /(?:ModuleNotFoundError|ImportError|SyntaxError|syntax error|Cannot find (?:module|package)|command not found|bad interpreter|No solution found|Failed to (?:fetch|download))/u;
-const [BIN_SMOKE_CAP, BIN_SMOKE_TIMEOUT] = [12, 5];
+const [BIN_SMOKE_CAP, BIN_SMOKE_TIMEOUT, BINS_AT_ONCE, ENV_CHECK_SECONDS] = [12, 5, 3, 15];
+const CANNOT_START: ReadonlySet<number | null> = new Set([126, 127]);
 
 async function checkBinSmoke(
   sandbox: CommandSandbox,
@@ -630,7 +604,7 @@ async function checkBinSmoke(
       }));
   };
   const targets = [...binsIn(toolTree, "", tools), ...binsIn(build, "build/", [])].slice(0, BIN_SMOKE_CAP);
-  const issues = await pooled(targets, 3, async (target): Promise<string | null> => {
+  const issues = await pooled(targets, BINS_AT_ONCE, async (target): Promise<string | null> => {
     try {
       const cmd = `w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$w"' EXIT && mkdir "$w/cache" "$w/home" && (cd "$w/home" && env ${build === null ? "-u PYTHONPATH " : ""}UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$w/cache" ${shellQuote(target.path)} ${target.arg}) </dev/null >/dev/null`;
       const { exitCode, output } = await captureSandboxed(sandbox, cmd, {
@@ -640,10 +614,10 @@ async function checkBinSmoke(
       });
       if (exitCode === 0) return null;
       const lines = output.split("\n").map((each) => each.trim());
-      const line = lines.find((each) => BIN_SMOKE_ERR_RE.test(each));
-      if (line !== undefined) return `${target.label}: ${line.slice(0, 140)}`;
-      if (exitCode !== 126 && exitCode !== 127) return null;
-      return `${target.label}: ${(lines.findLast(Boolean) ?? `exit ${String(exitCode)}`).slice(0, 140)}`;
+      const line =
+        lines.find((each) => BIN_SMOKE_ERR_RE.test(each)) ??
+        (CANNOT_START.has(exitCode) ? (lines.findLast(Boolean) ?? `exit ${String(exitCode)}`) : null);
+      return line === null ? null : `${target.label}: ${line.slice(0, 140)}`;
     } catch (error) {
       const said = errorMessage(error).replace(/^timeout:(\d+)$/u, `timed out after $1s on ${target.arg}`);
       return `${target.label}: ${said.slice(0, 140)}`;
@@ -665,7 +639,7 @@ async function checkEnvScript(
     ({ output } = await captureSandboxed(
       sandbox,
       `source ${shellQuote(sandbox.toolBuild != null ? envFile : label)}; printf '\\n${ENV_CHECK_MARKER}%d\\n' "$?"`,
-      { timeout: 15, envScript: false, signal },
+      { timeout: ENV_CHECK_SECONDS, envScript: false, signal },
     ));
   } catch (error) {
     return `${label} failed while sourced: ${errorMessage(error)}.`;

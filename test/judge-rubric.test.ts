@@ -30,10 +30,12 @@ import {
   type Paired,
   pointsOf,
   TIE_BREAK_STEP,
+  validTied,
 } from "../src/kernel/compare.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { priceKey } from "../src/kernel/meter.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
+import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { judgePair } from "../src/audit/judge.ts";
@@ -123,6 +125,7 @@ describe("the unified rubric", () => {
         expect(needsTieBreak(pair)).toBe(tied);
         expect(decidedBy(pair)).toBe(tied ? "judge" : "code");
         expect(needsTieBreak({ ...pair, fresh: [false] })).toBe(false);
+        expect(validTied({ ...pair, old: [false], fresh: [false] })).toBe(false);
       }
     }
   });
@@ -147,11 +150,26 @@ describe("the unified rubric", () => {
     // SAFETY: tests invalid draft JSON where `kind` is an unknown string outside the RubricItem union.
     const odd = ["vote"].map((kind) => ({ id: "j", weight: 1, kind }) as RubricItem);
     expect(rubricFaults(unit(odd))).toEqual(["objective.items.j is of kind code or judge"]);
+    const unnamed = parseJsonAs<RubricItem>({ id: null, kind: "judge", criterion: LINE });
+    expect(rubricFaults(unit([unnamed]))).toHaveLength(1);
+    expect(rubricFaults({ quantity: "mass", direction: "lower", items: [judge("j")] })).toEqual([
+      'objective.items requires direction "higher"',
+      'objective.items requires scale "unit"',
+    ]);
   });
 
-  it("refuses a reserved id and more judged items than a contract holds", () => {
-    expect(rubricFaults(unit([judge("holistic")]))).toHaveLength(1);
-    expect(rubricFaults(unit([judge("objective")]))).toHaveLength(1);
+  it("refuses a reserved or repeated id, a check's id, a weight that weighs nothing and more judged items than a contract holds", () => {
+    for (const items of [
+      [judge("holistic")],
+      [judge("objective")],
+      [code("a"), code("a")],
+      [code("check")],
+      [parseJsonAs<RubricItem>({ id: "a" })],
+      [{ id: "a", weight: 0 }],
+      [{ id: "a", weight: Number.POSITIVE_INFINITY }],
+      [{ ...judge("j"), weight: 0 }],
+    ])
+      expect(rubricFaults(unit(items), ["check"])).toHaveLength(1);
     expect(
       rubricFaults(unit(Array.from({ length: CRITERION.perContract + 1 }, (_, i) => judge(`j${String(i)}`)))),
     ).toEqual([`objective.items holds at most ${String(CRITERION.perContract)} judged items`]);

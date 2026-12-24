@@ -358,32 +358,22 @@ export function callText(calls: readonly Call[], number: number): string {
 }
 
 export function unfinished(events: readonly LogEvent[], upTo = events.length, minStart = 0): Unfinished[] {
-  const last = Math.min(upTo, events.length - 1);
-  if (last < minStart) return [];
-  let from = last + 1;
+  let from = upTo;
   const active = TRACE_ROLES.flatMap((of) => {
     const id = SESSION_ID_FIELD[of];
     const ended = new Set<JsonValue | undefined>(
-      eventsOf(events, ROLE_ENDS[of]).flatMap(({ index, event }) =>
-        index < minStart || index > last
-          ? []
-          : of === "referee"
-            ? [event.data[id], ...readerIds(event.data)]
-            : [event.data[id]],
+      eventsOf(events, ROLE_ENDS[of], upTo).flatMap(({ event }) =>
+        of === "referee" ? [event.data[id], ...readerIds(event.data)] : [event.data[id]],
       ),
     );
-    const first = eventsOf(events, startsOf(of)).find(
-      ({ index, event }) => index >= minStart && index <= last && !ended.has(event.data[id]),
-    );
+    const first = eventsOf(events, startsOf(of), upTo)
+      .filter(({ index }) => index >= minStart)
+      .find(({ event }) => !ended.has(event.data[id]));
     if (first === undefined) return [];
     from = Math.min(from, first.index);
     return [{ of, id, ended, open: new Map<JsonValue | undefined, Unfinished>() }];
   });
-  if (active.length === 0) return [];
-  for (let index = from; index <= last; index += 1) {
-    const event = events[index];
-    if (event === undefined) continue;
-    const { at, kind, data } = event;
+  for (const { at, kind, data } of events.slice(from, upTo + 1)) {
     const info = TRACE_KINDS.get(kind);
     for (const { of, id, ended, open } of active) {
       const which = data[id];
@@ -392,7 +382,7 @@ export function unfinished(events: readonly LogEvent[], upTo = events.length, mi
       const found = open.get(which);
       if (found === undefined) continue;
       found.last = at;
-      if (info === undefined || info[0] !== of || info[1] === "call") continue;
+      if (info?.[0] !== of) continue;
       if (info[1] === "turn") {
         found.turns += 1;
         found.dollars += costOf(data.usage) ?? 0;

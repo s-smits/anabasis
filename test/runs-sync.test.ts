@@ -9,7 +9,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
 import { join } from "../src/meta/path.ts";
-import { pinnedPythonDir } from "../src/sandbox/policy.ts";
+import { pinnedPythonDir } from "../src/sandbox/toolchain.ts";
 import type { Host } from "../tools/runs/host-config.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 

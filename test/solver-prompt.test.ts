@@ -35,6 +35,7 @@ const caps = (
   envScript: false,
   docs: [],
   hook: false,
+  hasBuild: false,
   ...over,
 });
 
@@ -64,6 +65,8 @@ describe("the solver's system prompt", () => {
       expect(prompt).toContain(fact);
     }
     expect(prompt).toMatch(/4 files.*public\/resources\//u);
+    expect(systemPrompt({ ...TOLD, resources: 1 })).toContain("1 file under public/resources/");
+    expect(systemPrompt({ ...TOLD, resources: 0 })).not.toContain("public/resources/");
     expect(prompt).toContain(`<cwd>\n${HOME}\n</cwd>`);
     expect(prompt).toContain("$TMPDIR");
     expect(prompt).toContain("Commands have network access");
@@ -104,6 +107,19 @@ describe("the solver's system prompt", () => {
     expect(libOnly).toContain("- `lib/anastat/`: `survey.py`");
     expect(libOnly).toContain("- `R/`: `fit.R`");
     expect(libOnly).not.toContain("## CLI programs");
+    expect(libOnly).not.toContain("$ANA_TOOLCHAIN_BUILD");
+    expect(systemPrompt({ ...TOLD, capabilities: caps({ hasBuild: true }) })).toContain(
+      "$ANA_TOOLCHAIN_BUILD",
+    );
+    for (const [folders, rest] of [
+      [8, 0],
+      [9, 1],
+    ] as const) {
+      const libraries = Array.from({ length: folders }, (_, i) => `lib${String(i)}/fit.R`);
+      const listed = systemPrompt({ ...TOLD, capabilities: caps({ libraries }) });
+      expect(listed.split("`fit.R`")).toHaveLength(9);
+      expect(/and (\d+) more/u.exec(listed)?.[1]).toBe(rest === 0 ? undefined : String(rest));
+    }
 
     const hookOnly = systemPrompt({ ...TOLD, capabilities: caps({ hook: true }) });
     expect(hookOnly).toContain("## Pre-submit verification hook");

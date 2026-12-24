@@ -54,20 +54,25 @@ A fault nobody notices is a lead. It means one of three things, and the order ma
 
 An answer goes into `answered-survivors.tsv` (`path`, `label`, `source`, `kind`, `reason`) and must match exactly one fault. `equivalent` needs a proof over every input that can occur. `presentation` and `unit-only` come after showing that deletion is worse. Prune a row once its line changes.
 
-## When to stop
+## When it is done
 
-Mutation testing pays most at the start. Ask it for the decisions of the core: scoring, the walls, the log, the schedule, the budget and the checks. Texts, reports and tools get simpler code at most.
+Every fault in the files you chose ends in one of three ways. None is left open.
 
-- **Set the end before the start:** the files, the hours and the hosts. A sweep over all of `src/` is not a goal.
-- **Stop a file** when what is left changes only a text, a limit or a speed. Leave those misses unanswered. The 10% and zero unread hold for the files you chose.
-- **Stop the sweep** once two owners in a row gave no defect and no code to delete.
+1. **Caught** by a test that passes on the healthy code, or by the type checker.
+2. **Gone**, because the code became simpler and the place no longer exists.
+3. **Not planted any more**, because its kind says nothing. Change `faults.ts`, with a count of what that kind caught and missed over all of `src/`. A kind goes only when its misses stand far above the rest: in `src/` 5% of the faults were missed, and a third of those in numbers from 1000 up. A comparison with the running clock keeps its edge too: no test lands on the exact millisecond, and none of the nine in `src/` was caught.
+
+An answer in the ledger is the exception, for a single fault that is proved to change nothing.
+
+- **Unread is no end state.** Find out why there is no verdict: a test that was left out, a time limit, or a test that fails here without the fault. Repair that, then run it again.
+- **A slow test holds up every pass.** When a few tests take most of the hours, make those faster before running on.
 - **Count test lines on every commit.** When tests have grown by more than the code shrank, the next step is a deletion.
 
 ## Reading a result
 
-- **killed:** a test that passes on the healthy code failed.
+- **killed:** a test that passes on the healthy code failed, or `bun check` refuses the fault.
 - **survived:** every test tried still passed.
-- **unread:** no verdict, from a hang, a broken connection or a test that also fails without the fault.
+- **unread:** no verdict, from a broken connection or a test that also fails without the fault. A test that hangs twice on a fault and passes without it has caught it.
 
 A fault is named by its function, its text, its line and its operator (`<file>:<name>:<label>`). Identical faults in one function also carry their place and number (`-1of2`), so all of them get new names when one is added or removed. Swapping two of them, or replacing one by another, keeps the names and so moves their results: run those again. The name survives edits elsewhere in the file, so an older list still works with `--only` and an older result can still be reported. Such a verdict is about the code as it was then: rerun it when the function or its helpers changed. A miss whose name matches nothing is reported as stale.
 

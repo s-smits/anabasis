@@ -2,7 +2,7 @@ import { osIsolationSupport } from "./helpers/wall.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { append, read } from "../src/kernel/log.ts";
 import { taskSets } from "../src/kernel/task.ts";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { isString, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
@@ -289,27 +289,53 @@ it("runs the checks still queued when the last one in flight times out", () => {
   try {
     for (const name of ["input", "answer", "hidden"]) writeFileSync(join(dir, `${name}.json`), "{}");
     mkdirSync(join(dir, "running"));
-    writeFileSync(
-      join(dir, "evaluator.py"),
-      "import time\ndef check(cid, req):\n    if cid == 'c0': time.sleep(30)\n    return True\n",
-    );
-    const cell = {
-      program: join(dir, "evaluator.py"),
-      running: join(dir, "running"),
-      tools: {},
-      toolCeilingMs: 5000,
-      checkMs: 1000,
-      width: 1,
-      sentinel: "SENTINEL",
-      checks: Array.from({ length: 4 }, (_, i) => ({ checkId: `c${String(i)}`, dir, tools: [] })),
-    };
-    const ran = Bun.spawnSync(["python3", "-B", join(REPO, "src/kernel/check-child.py")], {
-      stdin: Buffer.from(JSON.stringify(cell)),
-    });
-    const told: unknown = JSON.parse(ran.stdout.toString().split("SENTINEL\n")[1] ?? "null");
+    const mark = join(dir, "mark");
+    writeFileSync(mark, `#!/bin/sh\ntouch '${dir}/late'\n`, { mode: 0o755 });
     const passed = { passed: true };
     const timedOut = { faulty: "the check timed out after 1000 ms" };
-    expect(told).toEqual({ results: [timedOut, passed, passed, passed], measured: null });
+    for (const [child, file, program] of [
+      [
+        ["python3", "-B", join(REPO, "src/kernel/check-child.py")],
+        "evaluator.py",
+        "import time\ndef check(cid, req):\n    if cid == 'c0': time.sleep(30)\n    return True\n",
+      ],
+      [
+        [capturedExecPath, join(REPO, "src/kernel/check-child.ts")],
+        "evaluator.mjs",
+        `const c0 = async (_req, rt) => { await Bun.sleep(1200); await rt.tools.run({ toolId: "mark" }); };
+export const checks = { c0, c1: () => true, c2: () => true, c3: () => Bun.sleep(600).then(() => true) };
+`,
+      ],
+    ] as const) {
+      writeFileSync(join(dir, file), program);
+      const cell = {
+        program: join(dir, file),
+        running: join(dir, "running"),
+        tools: { mark },
+        toolCeilingMs: 5000,
+        checkMs: 1000,
+        width: 1,
+        sentinel: "SENTINEL",
+        files: [],
+        checks: Array.from({ length: 4 }, (_, i) => ({
+          checkId: `c${String(i)}`,
+          dir,
+          tools: ["mark"],
+          fileIndices: null,
+          inputs: {
+            input: join(dir, "input.json"),
+            answer: join(dir, "answer.json"),
+            hidden: join(dir, "hidden.json"),
+          },
+        })),
+        objective: null,
+        rubricItems: [],
+      };
+      const ran = Bun.spawnSync([...child], { cwd: dir, stdin: Buffer.from(JSON.stringify(cell)) });
+      const told: unknown = JSON.parse(ran.stdout.toString().split("SENTINEL\n")[1] ?? "null");
+      expect([file, told]).toEqual([file, { results: [timedOut, passed, passed, passed], measured: null }]);
+      expect(existsSync(join(dir, "late"))).toBe(false);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -38,7 +38,7 @@ import { updateUsage } from "../../../vendor/pi-claude-bridge/usage.ts";
 import { sameServedModel, TRACE_TEXT_BYTES } from "../../kernel/trace.ts";
 import { boundText } from "../../meta/text.ts";
 import { sha256 } from "../../meta/digest.ts";
-import { existsSync, mkdirSync } from "../../meta/filesystem.ts";
+import { mkdirSync } from "../../meta/filesystem.ts";
 import { asRecord, isString, type JsonObject, keyIfDefined, keysIf } from "../../meta/json-shape.ts";
 import { dirname, join } from "../../meta/path.ts";
 import { errorMessage, runtimeProcess, warn } from "../../meta/process.ts";
@@ -85,6 +85,7 @@ const MAX_MCP_TOOL_NAME = 64 - TOOL_PREFIX.length;
 const CLI_TOOLS = ["WebSearch"];
 const INTERRUPT_MS = 1000;
 const USAGE_MS = 5000;
+const LOOK_AGAIN_MS = 50;
 const QUIET_MS = 30 * 60_000;
 const INTERRUPTED = "the Claude Code request was interrupted";
 const UNFINISHED_NATIVE = "no result before the turn ended";
@@ -170,9 +171,7 @@ export const servedByClaude = (provider: string): boolean => ACCOUNTS.has(provid
 export function claudeExecutable(): string {
   const sdk = dirname(Bun.resolveSync("@anthropic-ai/claude-agent-sdk", import.meta.dir));
   const platform = `@anthropic-ai/claude-agent-sdk-${runtimeProcess.platform}-${runtimeProcess.arch}`;
-  const cli = join(dirname(Bun.resolveSync(`${platform}/package.json`, sdk)), "claude");
-  if (!existsSync(cli)) throw new Error(`${platform} ships no Claude Code binary at ${cli}`);
-  return cli;
+  return Bun.resolveSync(`${platform}/claude`, sdk);
 }
 
 export function claudeProvider(options: ClaudeOptions, id: string = CLAUDE_PROVIDER): Provider {
@@ -332,7 +331,7 @@ function open(
   const early: Session["early"] = new Map();
   const resolved = new Map<string, string>();
   const wire = (name: string) =>
-    name.length <= MAX_MCP_TOOL_NAME
+    name.slice(0, MAX_MCP_TOOL_NAME) === name
       ? name
       : `${name.slice(0, MAX_MCP_TOOL_NAME - 9)}_${sha256(name).slice(0, 8)}`;
   const tools = getCurrentTools(context.messages).map((tool) => {
@@ -510,7 +509,7 @@ async function saveTurn({ session, last, turn, signal }: TurnReader): Promise<vo
       if (fault === null) return;
       if (stop.aborted) throw new Error(INTERRUPTED);
       if (performance.now() > deadline) throw new Error(`Claude did not persist the last turn (${fault})`);
-      await Bun.sleep(50);
+      await Bun.sleep(LOOK_AGAIN_MS);
     }
   } catch (error) {
     if (pending.length > 0) throw error;

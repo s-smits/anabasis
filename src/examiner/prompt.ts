@@ -41,9 +41,9 @@ function ranking(objective?: Objective): string {
     : `${rule} Ties stand.`;
 }
 
-export function systemPrompt(objective?: Objective, workspace = false): string {
+export function systemPrompt(objective?: Objective, workspace?: boolean): string {
   return [
-    `You are the Examiner. Write held-out tasks under the public rules${workspace ? "" : ", answer format,"} and checks. ${TASK}`,
+    `You are the Examiner. Write held-out tasks under the public rules${workspace === true ? "" : ", answer format,"} and checks. ${TASK}`,
     `## Home & Scoring
 - Solvers run in a shell within the solve budget. You never see Builder harnesses; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, turns, item means and \`referenceTrace\`), \`tasks/<id>.json\` and \`reviews.json\`.
 - Both arms solve afresh. Validity comes first. ${ranking(objective)} Check defects set tasks aside.`,

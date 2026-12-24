@@ -13,8 +13,9 @@ import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
-import { pinnedPythonDir } from "../src/sandbox/policy.ts";
+import { pinnedPythonDir } from "../src/sandbox/toolchain.ts";
 import { toolchainTemp } from "./helpers/toolchain-temp.ts";
+import { lay } from "./helpers/lay.ts";
 
 const REPO = realpathSync(join(import.meta.dir, ".."));
 const made: string[] = [];
@@ -43,7 +44,7 @@ function inSeat(home: string, commands: readonly string[]): string[] {
 }
 
 function wallPath(home: string, cwd = REPO): string[] {
-  const script = `import { toolchainPathDirs } from "${join(REPO, "src/sandbox/policy.ts")}";
+  const script = `import { toolchainPathDirs } from "${join(REPO, "src/sandbox/toolchain.ts")}";
 console.log(JSON.stringify(toolchainPathDirs()));`;
   const { stdout } = runSync([capturedExecPath, "-e", script], {
     cwd,
@@ -101,8 +102,7 @@ console.log(JSON.stringify("unsupported" in policy ? policy.unsupported : policy
     const home = temp("ana-pinned-home");
     const pin = pinnedPythonDir(home);
     const bin = join(dirname(pin), "versions", "stand-in", "bin");
-    mkdirSync(bin, { recursive: true });
-    writeFileSync(join(bin, "python3"), "#!/bin/sh\necho pinned stand-in\n");
+    lay(bin, { "python3": "#!/bin/sh\necho pinned stand-in\n" });
     chmodSync(join(bin, "python3"), 0o755);
     symlinkSync("versions/stand-in/bin", pin);
     writeFileSync(join(home, "held-back"), "the operator's own\n");

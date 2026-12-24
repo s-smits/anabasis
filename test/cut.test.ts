@@ -17,6 +17,8 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { EXAMINER_HOMES, snapshotHome } from "../src/sandbox/policy.ts";
 import { spawnTextSync } from "./helpers/bun-spawn-sync.ts";
+import { lay } from "./helpers/lay.ts";
+import { logged } from "./helpers/logged.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const tmp = mkdtempSync(join(tmpdir(), "ana-cut-test-"));
@@ -51,16 +53,20 @@ function campaign(name: string, steps: readonly Step[], unanswered: readonly num
   );
   const at = "2026-12-21T00:00:00.000Z";
   const events: LogEvent[] = [
-    { at, kind: "exam.started", data: { session: "x-1" } },
+    logged(at, "exam.started", { session: "x-1" }),
     ...steps.flatMap(([tool, args, text = "", isError = false], i): LogEvent[] => [
-      { at, kind: "exam.turn", data: { session: "x-1", turn: i + 1 } },
-      {
-        at,
-        kind: "exam.call",
-        data: { session: "x-1", turn: i + 1, toolCallId: `t${String(i)}`, tool, args, text, isError },
-      },
+      logged(at, "exam.turn", { session: "x-1", turn: i + 1 }),
+      logged(at, "exam.call", {
+        session: "x-1",
+        turn: i + 1,
+        toolCallId: `t${String(i)}`,
+        tool,
+        args,
+        text,
+        isError,
+      }),
     ]),
-    { at, kind: "exam.finished", data: { session: "x-1", ended: "finished" } },
+    logged(at, "exam.finished", { session: "x-1", ended: "finished" }),
   ];
   writeFileSync(join(source, "log.jsonl"), `${events.map((e) => JSON.stringify(e)).join("\n")}\n`);
   return { source, events: read(join(source, "log.jsonl")) };
@@ -115,8 +121,7 @@ describe("cutting a session right before a moment", () => {
   it("gives the resumed seat the files it had at that turn", async () => {
     const { source, events } = campaign("homes", STEPS);
     const ended = join(tmp, "ended");
-    mkdirSync(ended);
-    writeFileSync(join(ended, "kept.txt"), "saved at the end\n");
+    lay(ended, { "kept.txt": "saved at the end\n" });
     snapshotHome(ended, join(source, EXAMINER_HOMES), "x-1");
     const at = async (name: string, atTurn: number) => {
       const target = join(tmp, "seeds", `sim-${name}`);
@@ -164,7 +169,7 @@ describe("cutting a session right before a moment", () => {
       "T2 worked in x-1 and fails now",
     );
     const unsaved: LogEvent[] = [
-      { at: "", kind: "draft.finished", data: { session: "d-1", ended: "stands" } },
+      logged("", "draft.finished", { session: "d-1", ended: "stands" }),
       ...events,
     ];
     await expect(

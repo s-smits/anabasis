@@ -1,6 +1,11 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { handleStreamLine, takeFleetBatch } from "../.claude/skills/test-code-alignment/scripts/fleet.ts";
+import {
+  handleStreamLine,
+  isCompleteResult,
+  takeFleetBatch,
+} from "../.claude/skills/test-code-alignment/scripts/fleet.ts";
 import { suiteSelector } from "../.claude/skills/test-code-alignment/scripts/reach.ts";
+import { withoutPassersBy } from "../.claude/skills/test-code-alignment/scripts/entered.ts";
 import { mutantsOf } from "../.claude/skills/test-code-alignment/scripts/faults.ts";
 import { clustersOf } from "../.claude/skills/test-code-alignment/scripts/report.ts";
 import { parseBunVerdict } from "../.claude/skills/test-code-alignment/scripts/local-runner.ts";
@@ -8,7 +13,9 @@ import {
   indexSuites,
   LEDGER,
   productionSpawners,
+  resultsOf,
 } from "../.claude/skills/test-code-alignment/scripts/shared.ts";
+import { TYPES } from "../.claude/skills/test-code-alignment/scripts/types.ts";
 import {
   existsSync,
   lstatSync,
@@ -28,6 +35,7 @@ import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { snapshotTree } from "../tools/runs/host-config.ts";
 import { localPipe, rowsOf, runReach, runScript, scratchRoot, SCRIPT } from "./helpers/mutation.ts";
+import { lay } from "./helpers/lay.ts";
 
 const idOf = (tree: string, file: string, label: string): string =>
   mutantsOf(tree, file).find((mutant) => mutant.label === label)?.id ?? `no ${label} in ${file}`;
@@ -46,23 +54,48 @@ describe("the mutation oracle", () => {
     expect([read.exitCode, read.stderr.toString()]).toEqual([0, ""]);
   });
 
+  it("counts a fault the type checker refuses as caught, without running a test on it", () => {
+    const tree = join(root, "typed");
+    mkdirSync(tree);
+    const compilerOptions = {
+      strict: true,
+      noUnusedLocals: true,
+      noEmit: true,
+      types: [],
+      module: "preserve",
+    };
+    lay(tree, {
+      "tsconfig.json": JSON.stringify({ compilerOptions, include: ["a.ts", "b.ts"] }),
+      "a.ts":
+        "export function size(text: string | null) {\n  if (text === null) return 0;\n  return text.length;\n}\n",
+      "b.ts": 'import { size } from "./a.ts";\nexport const both = (): number => size("a") + size("b");\n',
+      "a.test.ts": 'import { expect, it } from "bun:test";\nit("tries nothing", () => expect(1).toBe(1));\n',
+    });
+    const out = join(root, "typed.jsonl");
+    const run = runScript("run", tree, "a.ts", "b.ts", "--out", out, "--suites", "a.test.ts", "--jobs", "1");
+    expect([run.exitCode, run.stderr.toString()]).toEqual([0, ""]);
+    expect(Object.fromEntries(rowsOf(out).map(({ label, killed }) => [label, killed]))).toEqual({
+      "delete if": { [TYPES]: true },
+      "=== -> !==": { [TYPES]: true },
+      "0 -> 1": { a: false },
+      "+ -> -": { a: false },
+    });
+    expect(resultsOf(out).every((row) => isCompleteResult(row, ["a"]))).toBe(true);
+  });
+
   it("records bailed kills, solo and comparative reports, survivor IDs, and answers above a tenth of the earlier pass's survivors", () => {
     const tree = join(root, "tree");
-    mkdirSync(tree);
-    writeFileSync(
-      join(tree, "a.ts"),
-      'export const above = (x: number) => {\n  console.log(x > 9);\n  return x > 1;\n};\nexport const label = (x: number) => (x > 5 ? "big" : "small");\n',
-    );
-    writeFileSync(
-      join(tree, "a.test.ts"),
-      [
+    lay(tree, {
+      "a.ts":
+        'export const above = (x: number) => {\n  console.log(x > 9);\n  return x > 1;\n};\nexport const label = (x: number) => (x > 5 ? "big" : "small");\n',
+      "a.test.ts": [
         'import { expect, it } from "bun:test";',
         'import { above } from "./a.ts";',
         'it("is not above at its bound", () => expect(above(1)).toBe(false));',
         'it("is above past it", () => expect(above(2)).toBe(true));',
         'it("is not above below it", () => expect(above(0)).toBe(false));',
       ].join("\n"),
-    );
+    });
     const suites = join(root, "suites.json");
     writeFileSync(suites, JSON.stringify({ t: ["a.test.ts"] }));
     const out = join(root, "out.jsonl");
@@ -200,11 +233,11 @@ describe("the mutation oracle", () => {
         join(tree, "test", `${name}.test.ts`),
         `import { expect, it } from "bun:test";\nimport { cap } from "../src/a.ts";\nit("caps", () => ${body});\n`,
       );
-    for (const folder of ["src", "test"]) mkdirSync(join(tree, folder), { recursive: true });
-    writeFileSync(
-      join(tree, "src/a.ts"),
-      "export const cap = (x: number) => {\n  if (x === 7) return 7;\n  return x > 9 ? 0 : x;\n};\n",
-    );
+    lay(tree, {
+      "test": null,
+      "src/a.ts":
+        "export const cap = (x: number) => {\n  if (x === 7) return 7;\n  return x > 9 ? 0 : x;\n};\n",
+    });
     testOf("weak", "expect(cap(12)).toBe(0)");
     testOf("strong", "expect([7, 8, 9, 10].map(cap)).toEqual([7, 8, 9, 0])");
     const out = join(root, "one-first.jsonl");
@@ -252,6 +285,74 @@ describe("the mutation oracle", () => {
     expect(rowsOf(out)).toHaveLength(tried.length);
   }, 60_000);
 
+  it("runs of a slow file only the tests that enter the function, and all of it where those fail alone", () => {
+    const tree = join(root, "by-test");
+    const at = (name: string) => join(root, `by-test-${name}`);
+    const [ran, map, out] = [at("ran"), at("map.json"), at("out.jsonl")];
+    lay(tree, {
+      "src/a.ts":
+        "export const up = (x: number) => x + 5;\nexport const down = (x: number) => x - 5;\nexport const ready = () => 5 + 5;\n",
+      "test/a.test.ts": `import { appendFileSync } from "node:fs";
+import { beforeAll, describe, expect, it } from "bun:test";
+import { down, ready, up } from "../src/a.ts";
+let last = 0;
+const note = (name: string) => appendFileSync(${JSON.stringify(ran)}, name + "\\n");
+describe("goes (a|b) & 'up'", () => {
+  beforeAll(() => { last = ready() - 10; });
+  it.each([1])("from %d", (x) => { note("up"); last += up(x); expect(up(x)).toBe(6); });
+});
+it.skip("is left out", () => {});
+it("goes down", () => { note("down"); expect(down(last)).toBe(1); });
+it("adds nothing", () => { note("nothing"); expect(last).toBe(6); });
+`,
+      "test/.test-timings.json": JSON.stringify({ version: 1, files: { "test/a.test.ts": 10_001 } }),
+      ".gitignore": "test/.test-timings.json\n",
+    });
+    const git = (...args: readonly string[]) =>
+      gitText(tree, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args);
+    for (const args of [
+      ["init", "-q"],
+      ["add", "-A"],
+      ["commit", "-q", "--no-verify", "-m", "a"],
+    ])
+      git(...args);
+    runReach(tree, "src/a.ts", "--suites", "test/a.test.ts", "--save-entered", map);
+    const { entered, names } = asRecord(capturedJsonParse(readFileSync(map, "utf8"))) ?? {};
+    const file = "test/a.test.ts";
+    expect([entered, names]).toEqual([
+      { "src/a.ts": { up: [`${file}#0`], down: [`${file}#1`], ready: [file] } },
+      { [file]: ["goes (a|b) & 'up' > from 1", "goes down", "adds nothing"] },
+    ]);
+    writeFileSync(ran, "");
+    const args = ["run", tree, "src/a.ts", "--out", out, "--suites", file, "--entered", map, "--local", "1"];
+    expect(runScript(...args).exitCode).toBe(0);
+    expect(rowsOf(out).map(({ killed }) => killed)).toEqual(Array.from({ length: 7 }, () => ({ a: true })));
+    const order = [
+      "up up up",
+      "down down up down up down nothing",
+      "down up down",
+      "up down up down up down",
+    ];
+    expect(readFileSync(ran, "utf8").trim().replaceAll("\n", " ")).toBe(order.join(" "));
+  }, 60_000);
+
+  it("leaves out a test that costs over an hour per catch, save where it caught or nothing nearer enters", () => {
+    const [near, far] = ["test/near.test.ts", "test/far.test.ts"];
+    const suites = { near: [near], far: [far] };
+    const [whole, cut] = [
+      { f: [near, `${far}#1`], g: [far] },
+      { f: [near], g: [far] },
+    ];
+    const jobs = ["a.ts", "b.ts"].map((file) => ({ file, suites, entered: whole }));
+    const row = (caught: boolean) => ({ file: "a.ts", fn: "f", killed: { near: false, far: caught } });
+    const keptBy = (hours: number, ...caught: boolean[]) =>
+      withoutPassersBy(jobs, caught.map(row), { [far]: hours * 3_600_000 }).map(({ entered }) => entered);
+    expect(keptBy(1, false)).toEqual([whole, whole]);
+    expect(keptBy(1, false, false)).toEqual([cut, cut]);
+    expect(keptBy(1, true, false)).toEqual([whole, cut]);
+    expect(keptBy(1, true, true)).toEqual([whole, whole]);
+  });
+
   it("keeps a fault's name through edits elsewhere, and never gives it to another fault", () => {
     const tree = join(root, "names");
     mkdirSync(tree);
@@ -274,6 +375,13 @@ describe("the mutation oracle", () => {
       "=== -> !==",
       "1 -> 2",
     ]);
+    expect(
+      namesOf(
+        "const f = Buffer.alloc(1 << 20);",
+        "const g = [String(3), () => 2];",
+        'const h = (n: number) => [n > 4 ? "Four left." : "None left.", n > 5 ? "a" : "b"];',
+      ).map(labelOf),
+    ).toEqual(["2 -> 3", "> -> >=", "4 -> 5", "swap ?:", "> -> >=", "5 -> 6"]);
     const [above, other, two] = ["    return x > 1;", "    return x > 2;", "    if (x > 1) x += 1;"];
     const [a, b] = namesOf(...run("A", above), ...run("B", above)).filter((id) => id.includes("> -> >="));
     expect(namesOf("", "const n = 4;", ...run("A", above))).toContain(a ?? "");
@@ -283,6 +391,15 @@ describe("the mutation oracle", () => {
     const twice = namesOf(...run("A", two, two));
     expect(new Set(twice).size).toBe(2 * once.length);
     expect(twice.filter((id) => once.includes(id))).toEqual([]);
+    const wait = (ms: number) => namesOf(...run("A", `    return x + ${String(ms)};`)).length;
+    expect([wait(999), wait(1000)]).toEqual([2, 1]);
+    expect(namesOf("const f = (x: number) => x > 1 || Date.now() - x >= 9;").map(labelOf)).toEqual([
+      "|| -> &&",
+      "> -> >=",
+      "1 -> 2",
+      "- -> +",
+      "9 -> 10",
+    ]);
     const held = (name: string) => [`const ${name} = once((x: number) => {`, above, "});"];
     const [, second] = namesOf(...held("f"), ...held("g")).filter((id) => id.includes("> -> >="));
     expect(namesOf(...held("g"))).toContain(second ?? "");
@@ -331,16 +448,12 @@ describe("the mutation oracle", () => {
 
   it("tries first, under --stop-at-kill, the suite that has killed on the file, leaving one that never has unread", () => {
     const tree = join(root, "order-tree");
-    mkdirSync(tree);
-    writeFileSync(join(tree, "a.ts"), "export const above = (x: number) => x > 1 && x < 9;\n");
-    writeFileSync(
-      join(tree, "blind.test.ts"),
-      'import { expect, it } from "bun:test";\nit("passes", () => expect(1).toBe(1));\n',
-    );
-    writeFileSync(
-      join(tree, "pins.test.ts"),
-      'import { expect, it } from "bun:test";\nimport { above } from "./a.ts";\nit("pins", () => expect([1, 2, 8, 9].map(above)).toEqual([false, true, true, false]));\n',
-    );
+    lay(tree, {
+      "a.ts": "export const above = (x: number) => x > 1 && x < 9;\n",
+      "blind.test.ts": 'import { expect, it } from "bun:test";\nit("passes", () => expect(1).toBe(1));\n',
+      "pins.test.ts":
+        'import { expect, it } from "bun:test";\nimport { above } from "./a.ts";\nit("pins", () => expect([1, 2, 8, 9].map(above)).toEqual([false, true, true, false]));\n',
+    });
     const suites = join(root, "order-suites.json");
     writeFileSync(suites, JSON.stringify({ blind: ["blind.test.ts"], pins: ["pins.test.ts"] }));
     const out = join(root, "order.jsonl");
@@ -365,8 +478,7 @@ describe("the mutation oracle", () => {
 
   it("batches tail suites under --stop-at-kill, attributes the batched killer, and strips ambient fleet env locally", () => {
     const tree = join(root, "batch-tree");
-    mkdirSync(tree);
-    writeFileSync(join(tree, "m.ts"), "export const pick = (x: number) => (x > 1 ? 10 : 20);\n");
+    lay(tree, { "m.ts": "export const pick = (x: number) => (x > 1 ? 10 : 20);\n" });
     const suiteFile = (name: string, body: string) => {
       writeFileSync(
         join(tree, `${name}.test.ts`),
@@ -439,15 +551,13 @@ describe("the mutation oracle", () => {
     expect(untested.map((said) => said.includes("no suites for"))).toEqual([true, false]);
   }, 60_000);
 
-  it("records a mutant that hangs past --timeout as unread, never as a kill, and ends what its test started", () => {
+  it("counts a mutant as caught once a test hangs on it twice and ends without it, and ends what that test started", () => {
     const tree = join(root, "hang-tree");
     const [starts, marker] = [join(root, "hang-starts"), join(root, "hang-kid")];
-    mkdirSync(tree);
-    writeFileSync(join(tree, "c.ts"), "export const done = (x: number) => x > 1;\n");
-    writeFileSync(
-      join(tree, "c.test.ts"),
-      `import { appendFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nimport { done } from "./c.ts";\nit("ends", () => {\n  Bun.spawn([process.execPath, "-e", "await Bun.sleep(300000)", ${JSON.stringify(marker)}], { stdio: ["ignore", "ignore", "ignore"] });\n  appendFileSync(${JSON.stringify(starts)}, "started\\n");\n  while (!done(2)) {}\n  expect(done(2)).toBe(true);\n});\n`,
-    );
+    lay(tree, {
+      "c.ts": "export const done = (x: number) => x > 1;\n",
+      "c.test.ts": `import { appendFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nimport { done } from "./c.ts";\nit("ends", () => {\n  Bun.spawn([process.execPath, "-e", "await Bun.sleep(300000)", ${JSON.stringify(marker)}], { stdio: ["ignore", "ignore", "ignore"] });\n  appendFileSync(${JSON.stringify(starts)}, "started\\n");\n  while (!done(2)) {}\n  expect(done(2)).toBe(true);\n});\n`,
+    });
     const suites = join(root, "hang-suites.json");
     writeFileSync(suites, JSON.stringify({ old: ["c.test.ts"], new: ["c.test.ts"] }));
     const out = join(root, "hang-out.jsonl");
@@ -469,18 +579,19 @@ describe("the mutation oracle", () => {
     const verdicts = Object.fromEntries(rows.map(({ label, killed }) => [label, killed]));
     expect(verdicts).toStrictEqual({
       "> -> >=": { old: false, new: false },
-      "1 -> 2": { old: null, new: null },
+      "1 -> 2": { old: true, new: true },
     });
     expect(runScript("report", out, "--old", "old").stdout.toString().trim()).toBe(
-      "file  ON  O-  -N  --  unread\nc.ts  0  0  0  1  1",
+      "file  ON  O-  -N  --  unread\nc.ts  1  0  0  1  0",
     );
-    expect(runScript("report", out, "--old", "old", "--survivors").stdout.toString().trim()).toBe(
+    expect(runScript("report", out, "--survivors").stdout.toString().trim()).toBe(
       rows
-        .filter(({ label }) => label === "1 -> 2")
+        .filter(({ label }) => label === "> -> >=")
         .map(({ id }) => id)
         .join("\n"),
     );
-    expect(readFileSync(starts, "utf8").trim().split("\n").length).toBeGreaterThan(2);
+    const [survived, hung, sound] = [2, 4, 1];
+    expect(readFileSync(starts, "utf8").trim().split("\n")).toHaveLength(survived + hung + sound);
     const control = Bun.spawn([capturedExecPath, "-e", "await Bun.sleep(300000)", marker], {
       stdio: ["ignore", "ignore", "ignore"],
     });
@@ -492,13 +603,12 @@ describe("the mutation oracle", () => {
 
   it("refuses to run mutants when a suite fails or gives no verdict unmutated", () => {
     const tree = join(root, "bad-tree");
-    mkdirSync(tree);
-    writeFileSync(join(tree, "b.ts"), "export const ok = (x: number) => x > 0;\n");
-    writeFileSync(
-      join(tree, "failing.test.ts"),
-      'import { expect, it } from "bun:test";\nit("fails unmutated", () => expect(1).toBe(2));\n',
-    );
-    writeFileSync(join(tree, "broken.test.ts"), 'import { missing } from "./nope.ts";\nvoid missing;\n');
+    lay(tree, {
+      "b.ts": "export const ok = (x: number) => x > 0;\n",
+      "failing.test.ts":
+        'import { expect, it } from "bun:test";\nit("fails unmutated", () => expect(1).toBe(2));\n',
+      "broken.test.ts": 'import { missing } from "./nope.ts";\nvoid missing;\n',
+    });
     for (const [kind, testFile, expected] of [
       ["failing", "failing.test.ts", "failed"],
       ["broken", "broken.test.ts", "failed"],
@@ -516,23 +626,16 @@ describe("the mutation oracle", () => {
 
   it("reads a suite failing unmutated as null beside one that passes, runs a suite starting processes on lines it never runs in-process, reports false/null rows unread, and warns of stale --only IDs", () => {
     const tree = join(root, "skip-tree");
-    mkdirSync(tree);
-    writeFileSync(
-      join(tree, "m.ts"),
-      "export const direct = (x: number) => x > 1;\nexport function unused(x: number) {\n  return x < 0;\n}\n",
-    );
-    writeFileSync(
-      join(tree, "spawned.test.ts"),
-      'import { expect, it } from "bun:test";\nimport "./m.ts";\nconst child = \'const { unused } = await import("./m.ts"); process.exit(unused(0) ? 1 : 0);\';\nit("child", () => expect(Bun.spawnSync([process.execPath, "-e", child]).exitCode).toBe(0));\n',
-    );
-    writeFileSync(
-      join(tree, "pass.test.ts"),
-      'import { expect, it } from "bun:test";\nimport { direct } from "./m.ts";\nit("bounds", () => expect([direct(1), direct(2)]).toEqual([false, true]));\n',
-    );
-    writeFileSync(
-      join(tree, "fail.test.ts"),
-      'import { expect, it } from "bun:test";\nit("fails unmutated", () => expect(1).toBe(2));\n',
-    );
+    lay(tree, {
+      "m.ts":
+        "export const direct = (x: number) => x > 1;\nexport function unused(x: number) {\n  return x < 0;\n}\n",
+      "spawned.test.ts":
+        'import { expect, it } from "bun:test";\nimport "./m.ts";\nconst child = \'const { unused } = await import("./m.ts"); process.exit(unused(0) ? 1 : 0);\';\nit("child", () => expect(Bun.spawnSync([process.execPath, "-e", child]).exitCode).toBe(0));\n',
+      "pass.test.ts":
+        'import { expect, it } from "bun:test";\nimport { direct } from "./m.ts";\nit("bounds", () => expect([direct(1), direct(2)]).toEqual([false, true]));\n',
+      "fail.test.ts":
+        'import { expect, it } from "bun:test";\nit("fails unmutated", () => expect(1).toBe(2));\n',
+    });
     const suites = join(root, "skip-suites.json");
     writeFileSync(
       suites,
@@ -602,12 +705,11 @@ describe("the mutation oracle", () => {
   it("tries every suite once, also one that only reads the file, names a missing one, and leaves completed jobs alone", () => {
     const tree = join(root, "once-tree");
     const runsLog = join(root, "once-runs.txt");
-    mkdirSync(tree);
-    writeFileSync(
-      join(tree, "a.ts"),
-      "export const used = (x: number) => x > 1;\nexport function dead(x: number) {\n  return x < 0;\n}\n",
-    );
-    writeFileSync(join(tree, "done.ts"), "export const kept = (x: number) => x > 0;\n");
+    lay(tree, {
+      "a.ts":
+        "export const used = (x: number) => x > 1;\nexport function dead(x: number) {\n  return x < 0;\n}\n",
+      "done.ts": "export const kept = (x: number) => x > 0;\n",
+    });
     const suitesMap: Record<string, string[]> = {};
     for (const name of ["i1", "i2", "i3", "i4"]) {
       writeFileSync(
@@ -694,12 +796,10 @@ describe("the mutation oracle", () => {
   it("runs a spawning suite unmutated only once a mutant fails in it, and trusts no suite that fails by itself", () => {
     const tree = join(root, "lazy-tree");
     const ran = join(root, "lazy-ran.txt");
-    mkdirSync(tree);
-    writeFileSync(join(tree, "a.ts"), "export const over = (x: number) => x > 1;\n");
-    writeFileSync(
-      join(tree, "child.ts"),
-      'import { over } from "./a.ts";\nconsole.log([over(0), over(1), over(2)].join());\n',
-    );
+    lay(tree, {
+      "a.ts": "export const over = (x: number) => x > 1;\n",
+      "child.ts": 'import { over } from "./a.ts";\nconsole.log([over(0), over(1), over(2)].join());\n',
+    });
     const spawning = (name: string, wants: string) =>
       writeFileSync(
         join(tree, `${name}.test.ts`),
@@ -757,25 +857,19 @@ describe("the mutation oracle", () => {
 
   it("leaves a constant's own value and the limits of an input form alone, snapshots dirty trees cleanly, detects spawner gates, and honours AbortSignal and --until", async () => {
     const tree = join(root, "fnonly-tree");
-    mkdirSync(tree);
-    writeFileSync(
-      join(tree, "m.ts"),
-      `${[
+    lay(tree, {
+      "m.ts": `${[
         "const CAP = 5;",
         "export const PUBLIC_TAG = [1, { most: 2 * 3 }] as const;",
         "export function above(x: number) { return x > CAP; }",
         "export function unused(x: number) { return x < 0; }",
         "export const form = (Type: { Integer(limits: object): object }) => Type.Integer({ minimum: 1 });",
       ].join("\n")}\n`,
-    );
-    writeFileSync(
-      join(tree, "order.test.ts"),
-      'import { expect, it } from "bun:test";\nimport { above } from "./m.ts";\nit("uses above", () => { expect(above(6)).toBe(true); expect(above(5)).toBe(false); });\n',
-    );
-    writeFileSync(
-      join(tree, "tag.test.ts"),
-      'import { expect, it } from "bun:test";\nimport { PUBLIC_TAG } from "./m.ts";\nit("reads public tag", () => expect(PUBLIC_TAG[0]).toBe(1));\n',
-    );
+      "order.test.ts":
+        'import { expect, it } from "bun:test";\nimport { above } from "./m.ts";\nit("uses above", () => { expect(above(6)).toBe(true); expect(above(5)).toBe(false); });\n',
+      "tag.test.ts":
+        'import { expect, it } from "bun:test";\nimport { PUBLIC_TAG } from "./m.ts";\nit("reads public tag", () => expect(PUBLIC_TAG[0]).toBe(1));\n',
+    });
     const suites = join(root, "fnonly-suites.json");
     writeFileSync(suites, JSON.stringify({ order: ["order.test.ts"], tag: ["tag.test.ts"] }));
     const out = join(root, "fnonly.jsonl");
@@ -786,23 +880,17 @@ describe("the mutation oracle", () => {
     expect(byLine.get(4)).toStrictEqual({ order: false, tag: false });
 
     const cloneSrc = join(root, "clone-src");
-    mkdirSync(join(cloneSrc, "packages/ui/node_modules/pkg"), { recursive: true });
-    mkdirSync(join(cloneSrc, "docs/progress"), { recursive: true });
-    mkdirSync(join(cloneSrc, "sub"), { recursive: true });
-    writeFileSync(
-      join(cloneSrc, ".gitignore"),
-      "packages/ui/node_modules/\n/docs/progress/\n!.env\n!.env.local\n",
-    );
-    writeFileSync(join(cloneSrc, "packages/ui/keep.ts"), "export const kept = (x: number) => x > 1;\n");
-    writeFileSync(
-      join(cloneSrc, "packages/ui/keep.test.ts"),
-      'import { expect, it } from "bun:test";\nimport { kept } from "./keep.ts";\nit("checks", () => expect([kept(1), kept(2)]).toEqual([false, true]));\n',
-    );
-    writeFileSync(join(cloneSrc, "packages/ui/node_modules/pkg/index.js"), "module.exports = 1;\n");
-    writeFileSync(join(cloneSrc, "docs/progress/draft.md"), "ignored\n");
-    writeFileSync(join(cloneSrc, ".env"), "SECRET=1\n");
-    writeFileSync(join(cloneSrc, ".env.local"), "SECRET=2\n");
-    writeFileSync(join(cloneSrc, "sub/.env"), "SECRET=3\n");
+    lay(cloneSrc, {
+      ".gitignore": "packages/ui/node_modules/\n/docs/progress/\n!.env\n!.env.local\n",
+      "packages/ui/keep.ts": "export const kept = (x: number) => x > 1;\n",
+      "packages/ui/keep.test.ts":
+        'import { expect, it } from "bun:test";\nimport { kept } from "./keep.ts";\nit("checks", () => expect([kept(1), kept(2)]).toEqual([false, true]));\n',
+      "packages/ui/node_modules/pkg/index.js": "module.exports = 1;\n",
+      "docs/progress/draft.md": "ignored\n",
+      ".env": "SECRET=1\n",
+      ".env.local": "SECRET=2\n",
+      "sub/.env": "SECRET=3\n",
+    });
     gitText(cloneSrc, "init", "-q");
     const initSnap = snapshotTree(cloneSrc, "init snapshot");
     const initFiles = gitText(cloneSrc, "ls-tree", "-r", "--name-only", initSnap).split("\n");
@@ -879,24 +967,18 @@ describe("the mutation oracle", () => {
     expect(rowsOf(untilOut).map(({ killed }) => killed.t)).toEqual([true, true]);
 
     const spawnerTree = join(root, "spawner-route-tree");
-    mkdirSync(join(spawnerTree, "src"), { recursive: true });
-    mkdirSync(join(spawnerTree, "test"), { recursive: true });
-    writeFileSync(join(spawnerTree, "src", "child.ts"), "export const ok = (x: number) => x > 0;\n");
-    writeFileSync(
-      join(spawnerTree, "src", "host.ts"),
-      'export const run = () => Bun.spawn(["bun", "child.ts"]);\n',
-    );
-    writeFileSync(
-      join(spawnerTree, "test", "host.test.ts"),
-      'import { expect, it } from "bun:test";\nimport { run } from "../src/host.ts";\nit("runs", () => expect(typeof run).toBe("function"));\n',
-    );
+    lay(spawnerTree, {
+      "src/child.ts": "export const ok = (x: number) => x > 0;\n",
+      "src/host.ts": 'export const run = () => Bun.spawn(["bun", "child.ts"]);\n',
+      "test/host.test.ts":
+        'import { expect, it } from "bun:test";\nimport { run } from "../src/host.ts";\nit("runs", () => expect(typeof run).toBe("function"));\n',
+    });
     expect(indexSuites(spawnerTree).orderedFor("src/child.ts")).toStrictEqual(["test/host.test.ts"]);
-    mkdirSync(join(spawnerTree, ".githooks"));
-    writeFileSync(join(spawnerTree, ".githooks", "pre-push"), 'exec bun "$(dirname "$0")/../src/child.ts"\n');
-    writeFileSync(
-      join(spawnerTree, "test", "hook.test.ts"),
-      'import { join } from "node:path";\nconst hook = join(import.meta.dir, "..", ".githooks", "pre-push");\nBun.spawnSync(["sh", hook]);\n',
-    );
+    lay(spawnerTree, {
+      ".githooks/pre-push": 'exec bun "$(dirname "$0")/../src/child.ts"\n',
+      "test/hook.test.ts":
+        'import { join } from "node:path";\nconst hook = join(import.meta.dir, "..", ".githooks", "pre-push");\nBun.spawnSync(["sh", hook]);\n',
+    });
     expect(indexSuites(spawnerTree).byFile("src/child.ts").spawned).toStrictEqual(["test/hook.test.ts"]);
     expect(indexSuites(spawnerTree).orderedFor("src/child.ts").toSorted()).toStrictEqual([
       "test/hook.test.ts",
@@ -905,11 +987,11 @@ describe("the mutation oracle", () => {
     expect([...productionSpawners(spawnerTree, ["src/child.ts", "src/host.ts"])]).toStrictEqual([
       ["src/child.ts", ["src/host.ts"]],
     ]);
-    writeFileSync(join(spawnerTree, "src", "tool.ts"), 'import { ok } from "./child.ts";\nok(1);\n');
-    writeFileSync(
-      join(spawnerTree, "test", "tool.test.ts"),
-      'import { join } from "node:path";\nconst copied = { "src/tool.ts": "" };\nBun.spawnSync(["bun", ...Object.keys(copied).map((path) => join("copy", path))]);\n',
-    );
+    lay(spawnerTree, {
+      "src/tool.ts": 'import { ok } from "./child.ts";\nok(1);\n',
+      "test/tool.test.ts":
+        'import { join } from "node:path";\nconst copied = { "src/tool.ts": "" };\nBun.spawnSync(["bun", ...Object.keys(copied).map((path) => join("copy", path))]);\n',
+    });
     expect(
       suiteSelector(spawnerTree, ["src/child.ts", "src/tool.ts"]).suitesFor("src/child.ts"),
     ).toHaveProperty("tool");
@@ -927,20 +1009,15 @@ describe("the mutation oracle", () => {
     expect(gitTextInEnv(cloneSrc, { ...Bun.env }, "rev-parse", "--is-inside-work-tree")).toBe("true");
 
     const errTree = join(root, "false-kill-tree");
-    mkdirSync(errTree);
-    writeFileSync(join(errTree, "x.ts"), "export const flag = (n: number) => n > 1;\n");
-    writeFileSync(
-      join(errTree, "crash.test.ts"),
-      'import { expect, it } from "bun:test";\nimport { flag } from "./x.ts";\nit("passes then crashes on mutant", () => { expect(true).toBe(true); if (!flag(2)) process.exit(2); });\n',
-    );
-    writeFileSync(
-      join(errTree, "exitcode.test.ts"),
-      'import { expect, it } from "bun:test";\nimport { flag } from "./x.ts";\nit("prints pass then exits non-zero", () => { expect(true).toBe(true); if (!flag(2)) process.exitCode = 1; });\n',
-    );
-    writeFileSync(
-      join(errTree, "reads.test.ts"),
-      'import { readFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nit("static import unexecuted at baseline", async () => { if (Number("0") > 1) await import("./x.ts"); expect(readFileSync("./x.ts", "utf8")).toContain("n > 1"); });\n',
-    );
+    lay(errTree, {
+      "x.ts": "export const flag = (n: number) => n > 1;\n",
+      "crash.test.ts":
+        'import { expect, it } from "bun:test";\nimport { flag } from "./x.ts";\nit("passes then crashes on mutant", () => { expect(true).toBe(true); if (!flag(2)) process.exit(2); });\n',
+      "exitcode.test.ts":
+        'import { expect, it } from "bun:test";\nimport { flag } from "./x.ts";\nit("prints pass then exits non-zero", () => { expect(true).toBe(true); if (!flag(2)) process.exitCode = 1; });\n',
+      "reads.test.ts":
+        'import { readFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nit("static import unexecuted at baseline", async () => { if (Number("0") > 1) await import("./x.ts"); expect(readFileSync("./x.ts", "utf8")).toContain("n > 1"); });\n',
+    });
     const errSuites = join(root, "err-suites.json");
     writeFileSync(
       errSuites,
@@ -988,18 +1065,16 @@ describe("the mutation oracle", () => {
     expect(missing.stderr.toString()).toContain("does not exist");
 
     const safeTree = join(root, "safety-tree");
-    mkdirSync(safeTree);
-    writeFileSync(join(safeTree, "m.ts"), "export function above(x: number) { return x > 1; }\n");
-    writeFileSync(
-      join(safeTree, "m.test.ts"),
-      'import { expect, it } from "bun:test";\nimport { above } from "./m.ts";\nit("above", () => expect([above(1), above(2)]).toEqual([false, true]));\n',
-    );
+    lay(safeTree, {
+      "m.ts": "export function above(x: number) { return x > 1; }\n",
+      "m.test.ts":
+        'import { expect, it } from "bun:test";\nimport { above } from "./m.ts";\nit("above", () => expect([above(1), above(2)]).toEqual([false, true]));\n',
+    });
     const safeSuites = join(root, "safety-suites.json");
     writeFileSync(safeSuites, JSON.stringify({ m: ["m.test.ts"] }));
     const unownedPrefix = join(root, "unowned");
     const unownedDir = `${unownedPrefix}.clone-0`;
-    mkdirSync(unownedDir, { recursive: true });
-    writeFileSync(join(unownedDir, "keep.txt"), "precious");
+    lay(unownedDir, { "keep.txt": "precious" });
     const unownedRun = runScript(
       "run",
       safeTree,
@@ -1044,20 +1119,15 @@ describe("the mutation oracle", () => {
     expect(readFileSync(outsideTarget, "utf8")).toBe("export const secret = (x: number) => x > 1;\n");
 
     const verdictTree = join(root, "verdict-tree");
-    mkdirSync(verdictTree);
-    writeFileSync(join(verdictTree, "v.ts"), "export const flag = (x: number) => x > 1;\n");
-    writeFileSync(
-      join(verdictTree, "noisy-pass.test.ts"),
-      'import { expect, it } from "bun:test";\nimport { flag } from "./v.ts";\nit("logs fake fail then passes", () => { console.error("\\n 1 fail\\n"); expect(flag(2)).toBe(true); });\n',
-    );
-    writeFileSync(
-      join(verdictTree, "contradict.test.ts"),
-      'import { expect, it } from "bun:test";\nimport { flag } from "./v.ts";\nit("exits non-zero despite 0 fail", () => { if (!flag(2)) { console.error("\\n 1 fail\\n 1 pass\\n 0 fail\\nRan 1 test across 1 file. [1.00ms]"); process.exit(1); } expect(true).toBe(true); });\n',
-    );
-    writeFileSync(
-      join(verdictTree, "error-only.test.ts"),
-      'import { expect, it } from "bun:test";\nimport { flag } from "./v.ts";\nit("errors only with 0 tests ran", () => { if (!flag(2)) { console.error("\\n 0 pass\\n 0 fail\\n 1 error\\nRan 0 tests across 1 file. [1.00ms]"); process.exit(1); } expect(true).toBe(true); });\n',
-    );
+    lay(verdictTree, {
+      "v.ts": "export const flag = (x: number) => x > 1;\n",
+      "noisy-pass.test.ts":
+        'import { expect, it } from "bun:test";\nimport { flag } from "./v.ts";\nit("logs fake fail then passes", () => { console.error("\\n 1 fail\\n"); expect(flag(2)).toBe(true); });\n',
+      "contradict.test.ts":
+        'import { expect, it } from "bun:test";\nimport { flag } from "./v.ts";\nit("exits non-zero despite 0 fail", () => { if (!flag(2)) { console.error("\\n 1 fail\\n 1 pass\\n 0 fail\\nRan 1 test across 1 file. [1.00ms]"); process.exit(1); } expect(true).toBe(true); });\n',
+      "error-only.test.ts":
+        'import { expect, it } from "bun:test";\nimport { flag } from "./v.ts";\nit("errors only with 0 tests ran", () => { if (!flag(2)) { console.error("\\n 0 pass\\n 0 fail\\n 1 error\\nRan 0 tests across 1 file. [1.00ms]"); process.exit(1); } expect(true).toBe(true); });\n',
+    });
     const verdictSuites = join(root, "verdict-suites.json");
     writeFileSync(
       verdictSuites,
@@ -1106,9 +1176,7 @@ describe("the mutation oracle", () => {
     ]).toStrictEqual([false, null, null, null, null, null, null, true, true, null, null, false, null, false]);
 
     const realTarget = join(root, "sym-target");
-    mkdirSync(realTarget, { recursive: true });
-    writeFileSync(join(realTarget, ".ana-mutate-clone"), "ana-mutate-clone:fresh\n");
-    writeFileSync(join(realTarget, "keep.txt"), "intact");
+    lay(realTarget, { ".ana-mutate-clone": "ana-mutate-clone:fresh\n", "keep.txt": "intact" });
     const symPrefix = join(root, "sym-clone");
     symlinkSync(realTarget, `${symPrefix}.clone-0`);
     const symRun = runScript(
@@ -1131,8 +1199,10 @@ describe("the mutation oracle", () => {
     const parentRepo = join(root, "parent-repo");
     mkdirSync(join(parentRepo, "sub.clone-0"), { recursive: true });
     gitText(parentRepo, "init", "-q");
-    writeFileSync(join(parentRepo, "sub.clone-0", ".ana-mutate-clone"), "ana-mutate-clone:fresh\n");
-    writeFileSync(join(parentRepo, "sub.clone-0", "keep.txt"), "owned-by-parent");
+    lay(parentRepo, {
+      "sub.clone-0/.ana-mutate-clone": "ana-mutate-clone:fresh\n",
+      "sub.clone-0/keep.txt": "owned-by-parent",
+    });
     const subRun = runScript(
       "run",
       safeTree,
@@ -1200,16 +1270,12 @@ describe("the mutation oracle", () => {
     const batchTree = join(root, "fleet-batch-tree");
     mkdirSync(batchTree, { recursive: true });
     const baseRuns = join(root, "fleet-baseline-runs.txt");
-    writeFileSync(join(batchTree, "good.ts"), "export const ok = (x: number) => x > 1;\n");
-    writeFileSync(join(batchTree, "bad.ts"), "export const nope = (x: number) => x > 0;\n");
-    writeFileSync(
-      join(batchTree, "good.test.ts"),
-      `import { appendFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nimport { ok } from "./good.ts";\nit("ok", () => { appendFileSync(${JSON.stringify(baseRuns)}, "hit\\n"); expect([ok(1), ok(2)]).toEqual([false, true]); });\n`,
-    );
-    writeFileSync(
-      join(batchTree, "bad.test.ts"),
-      'import { expect, it } from "bun:test";\nit("fails", () => expect(1).toBe(2));\n',
-    );
+    lay(batchTree, {
+      "good.ts": "export const ok = (x: number) => x > 1;\n",
+      "bad.ts": "export const nope = (x: number) => x > 0;\n",
+      "good.test.ts": `import { appendFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nimport { ok } from "./good.ts";\nit("ok", () => { appendFileSync(${JSON.stringify(baseRuns)}, "hit\\n"); expect([ok(1), ok(2)]).toEqual([false, true]); });\n`,
+      "bad.test.ts": 'import { expect, it } from "bun:test";\nit("fails", () => expect(1).toBe(2));\n',
+    });
     for (const name of ["a", "b", "c"])
       writeFileSync(
         join(batchTree, `${name}.test.ts`),
@@ -1235,12 +1301,7 @@ describe("the mutation oracle", () => {
           SCRIPT,
           "run",
           batchTree,
-          "--batch-stdin",
-          "--stream",
-          "--stop-at-kill",
-          "--local",
-          "1",
-          "--clones",
+          ..."--batch-stdin --stream --stop-at-kill --local 1 --clones".split(" "),
           clonesPrefix,
           "--health-cache",
           cacheFile,
@@ -1482,11 +1543,7 @@ describe("the mutation oracle", () => {
         fleetOut,
         "--suites",
         fleetSuites,
-        "--fleet",
-        "--local",
-        "1",
-        "--exclude",
-        "excluded-box",
+        ..."--fleet --local 1 --exclude excluded-box".split(" "),
       ],
       {
         env: {
@@ -1524,9 +1581,9 @@ describe("the mutation oracle", () => {
     symlinkSync(capturedExecPath, join(hostBun, "bun"));
     const manifest = { name: "toy", packageManager: `bun@${Bun.version}` };
     writeFileSync(join(batchTree, "package.json"), JSON.stringify(manifest));
-    writeFileSync(
-      join(fakeBin, "ssh"),
-      `#!/bin/sh
+    lay(fakeBin, {
+      "ssh": [
+        `#!/bin/sh
 for last; do :; done
 HOME='${fakeHome}'; export HOME; cd "$HOME"
 printf '%s\\n' "$last" >> asked.txt
@@ -1537,9 +1594,10 @@ mute*--batch-stdin*) exit 255 ;;
 *) exec sh -c "$said" ;;
 esac
 `,
-      { mode: 0o755 },
-    );
-    writeFileSync(join(fakeBin, "getconf"), "#!/bin/sh\necho 8\n", { mode: 0o755 });
+        0o755,
+      ],
+      "getconf": ["#!/bin/sh\necho 8\n", 0o755],
+    });
     const [dropped, mute] = [
       [dropOut, ""],
       [join(root, "mute.jsonl"), "mute"],

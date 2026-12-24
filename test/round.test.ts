@@ -1727,6 +1727,11 @@ describe("a session with no comparison after it", () => {
     expect(report).toMatchObject({ reading: "step", fresh: kept.digest, old: s.old });
     expect(s.of(COMPARISON_STARTED)).toHaveLength(1);
     expect(stopRule(read(s.log))).toMatchObject({ sinceStep: 0, stop: false });
+    await expect(sessionOnce({ ...build, parent: kept.dir }, builder)).rejects.toThrow(
+      "started from another harness",
+    );
+    writeFileSync(join(kept.dir, "agent", "BUILT_AGENTS.md"), "Changed since.\n");
+    await expect(sessionOnce(build, builder)).rejects.toThrow("is not the harness session b-1 froze");
   });
 
   it("starts no practice solve its dollar cap holds no reserve for, and says so as a count", async () => {

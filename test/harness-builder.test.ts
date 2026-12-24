@@ -46,6 +46,7 @@ import {
 } from "./helpers/fixture-pack.ts";
 import { answered, HANDED, handed, pythonCheck } from "./helpers/examiner-seat.ts";
 import { anyOf, arrayWith, containing, objectWith } from "./helpers/matchers.ts";
+import { lay } from "./helpers/lay.ts";
 
 const REPO = resolve(import.meta.dir, "..");
 const FIXTURE = join(REPO, "test", "fixtures", "harness-min");
@@ -270,11 +271,7 @@ describe("the campaign's executing Bun and opening guards", () => {
       await expect(
         harnessBuilder([
           ...paid,
-          "--solver",
-          "openrouter/deepseek/deepseek-v4.1-flash-1017",
-          "--target",
-          "8",
-          "--dry-run",
+          ..."--solver openrouter/deepseek/deepseek-v4.1-flash-1017 --target 8 --dry-run".split(" "),
         ]),
       ).rejects.toThrow("its provider holds no credential");
     } finally {
@@ -328,14 +325,7 @@ describe("the campaign's executing Bun and opening guards", () => {
     const name = `${STEM}-cut`;
     const flags = [
       ...seeded(name, SMALL),
-      "--patience",
-      "1",
-      "--target",
-      "5",
-      "--level",
-      "0.125",
-      "--practice",
-      "2",
+      ..."--patience 1 --target 5 --level 0.125 --practice 2".split(" "),
     ];
     const solves = answering([], GRADED_SMALL);
     const seats: Seats = {
@@ -497,8 +487,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     const handover = await closeCommand([...pack, "--to", to]);
     expect((await closeCommand([...pack, "--to", to])).harness).toBe(handover.harness);
     const other = join(root, "other");
-    mkdirSync(other);
-    writeFileSync(join(other, "notes.txt"), "");
+    lay(other, { "notes.txt": "" });
     await expect(closeCommand([...pack, "--to", other])).rejects.toThrow(
       "holds something besides a handover",
     );
@@ -561,8 +550,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     const name = `${STEM}-prompt`;
     names.push(name);
     const folder = join(REPO, ".ana", "d2", name);
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, "seed.json"), `${JSON.stringify({ from: null, events: 0 })}\n`);
+    lay(folder, { "seed.json": `${JSON.stringify({ from: null, events: 0 })}\n` });
     const prompt = "Multiplying a base by six, as a fixture.";
     const solver = ["--solver", "claude/claude-opus-5-5"];
     const flags = [
@@ -571,18 +559,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
       "--project",
       PROJECT,
       ...solver,
-      "--practice",
-      "2",
-      "--solve-minutes",
-      "8",
-      "--target",
-      "5",
-      "--level",
-      "0.125",
-      "--solves",
-      "3",
-      "--patience",
-      "2",
+      ..."--practice 2 --solve-minutes 8 --target 5 --level 0.125 --solves 3 --patience 2".split(" "),
     ];
     const { exam, examples } = draftedOf(SMALL);
     const wrong = { ...exam, reject_controls: [{ task: 0, ...handed("12"), check: "check-product" }] };
@@ -680,18 +657,9 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
       const sameFamily = [
         "--project",
         PROJECT,
-        "--solver",
-        "claude/claude-opus-5-5",
-        "--reviewer",
-        "claude/claude-opus-5-5",
-        "--prompt",
+        ..."--solver claude/claude-opus-5-5 --reviewer claude/claude-opus-5-5 --prompt".split(" "),
         "Multiplying a base by six, as a fixture.",
-        "--practice",
-        "2",
-        "--target",
-        "5",
-        "--level",
-        "0.125",
+        ..."--practice 2 --target 5 --level 0.125".split(" "),
       ];
       const unknownReviewer = [...sameFamily, "--reviewer", "openrouter/auto"];
       const crossFamily = [...sameFamily, "--reviewer", "openai-codex/gpt-6.1-sol"];
@@ -988,14 +956,7 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
       harnessBuilder(
         [
           ...seeded(`${STEM}-hb-noop`, SMALL),
-          "--practice",
-          "2",
-          "--target",
-          "5",
-          "--level",
-          "0.125",
-          "--moves",
-          "2",
+          ..."--practice 2 --target 5 --level 0.125 --moves 2".split(" "),
         ],
         { seated, prepare: async () => 0 },
       ),
@@ -1090,18 +1051,9 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
       name,
       "--project",
       PROJECT,
-      "--solver",
-      "claude/claude-opus-5-5",
-      "--reviewer",
-      "claude/claude-opus-5-5",
-      "--prompt",
+      ..."--solver claude/claude-opus-5-5 --reviewer claude/claude-opus-5-5 --prompt".split(" "),
       "Multiplying a base by six, as a fixture.",
-      "--practice",
-      "2",
-      "--target",
-      "5",
-      "--level",
-      "0.125",
+      ..."--practice 2 --target 5 --level 0.125".split(" "),
     ];
     await expect(
       harnessBuilder([...baseFlags, "--moves", "1"], {

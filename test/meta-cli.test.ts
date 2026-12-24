@@ -27,6 +27,7 @@ import { homedir, tmpdir } from "#src/meta/os.ts";
 import { capturedExecPath } from "#src/meta/process.ts";
 import { join } from "#src/meta/path.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
+import { logged } from "./helpers/logged.ts";
 
 describe("parseCliArgs", () => {
   test("reads values, repeated values, flags and positionals", () => {
@@ -57,17 +58,7 @@ describe("parseCliArgs", () => {
 
 describe("hostRoute", () => {
   test("takes --host out before any --, and writes this home's paths as ~/", () => {
-    const argv = [
-      "pairs",
-      "--host",
-      "far",
-      "/h/me/a,/h/me/b",
-      "--tree=/h/me/t",
-      "/h/mend",
-      "--",
-      "--host",
-      "x",
-    ];
+    const argv = "pairs --host far /h/me/a,/h/me/b --tree=/h/me/t /h/mend -- --host x".split(" ");
     expect(hostRoute(argv, "/h/me")).toEqual({
       host: "far",
       args: ["pairs", "~/a,~/b", "--tree=~/t", "/h/mend", "--", "--host", "x"],
@@ -205,14 +196,14 @@ describe("shared skill library formatting and folds", () => {
     const at = (minutes: number) =>
       new Date(Date.parse("2026-11-27T00:00:00Z") + minutes * MINUTE_MS).toISOString();
     const events: LogEvent[] = [
-      { at: at(0), kind: "build.started", data: { session: "b-1" } },
-      { at: at(2), kind: "comparison.started", data: { session: "g-1" } },
-      { at: at(4), kind: "solve.started", data: { cores: 4, load: [8] } },
-      { at: at(6), kind: "campaign.waited", data: { for: "provider", ms: 10 * MINUTE_MS } },
-      { at: at(10), kind: "campaign.ended", data: {} },
-      { at: at(12), kind: "build.started", data: { session: "b-2" } },
-      { at: at(16), kind: "comparison.reported", data: { session: "g-1" } },
-      { at: at(18), kind: "build.finished", data: { session: "b-2" } },
+      logged(at(0), "build.started", { session: "b-1" }),
+      logged(at(2), "comparison.started", { session: "g-1" }),
+      logged(at(4), "solve.started", { cores: 4, load: [8] }),
+      logged(at(6), "campaign.waited", { for: "provider", ms: 10 * MINUTE_MS }),
+      logged(at(10), "campaign.ended", {}),
+      logged(at(12), "build.started", { session: "b-2" }),
+      logged(at(16), "comparison.reported", { session: "g-1" }),
+      logged(at(18), "build.finished", { session: "b-2" }),
     ];
     const spans = spansOf(events);
     expect(

@@ -25,6 +25,8 @@ import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
+import { lay } from "./helpers/lay.ts";
+import { logged } from "./helpers/logged.ts";
 
 const DAY_MS = 86_400_000;
 
@@ -282,59 +284,42 @@ const LOSS_DIFFS = [600, 600, 600, 600, 600, 600];
 
 function writeLog(dir: string, name: string, events: readonly LogEvent[]): void {
   const folder = join(dir, name);
-  mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, "log.jsonl"), `${events.map((event) => JSON.stringify(event)).join("\n")}\n`);
+  lay(folder, { "log.jsonl": `${events.map((event) => JSON.stringify(event)).join("\n")}\n` });
 }
 
 function openingEvents(judged: boolean, reviewer: string | null = "openai/gpt-5.4"): LogEvent[] {
   return [
-    {
-      at: "2026-11-25T00:00:00.000Z",
-      kind: "campaign.opened",
-      data: {
-        judged,
-        solver: { model: "claude/claude-opus-5-5", effort: "medium" },
-        seats: {
-          builder: { model: "claude/claude-opus-5-5", effort: "medium" },
-          examiner: { model: "claude/claude-opus-5-5", effort: "medium" },
-          ...keyIfNotNull("reviewer", reviewer === null ? null : { model: reviewer, effort: "medium" }),
-        },
+    logged("2026-11-25T00:00:00.000Z", "campaign.opened", {
+      judged,
+      solver: { model: "claude/claude-opus-5-5", effort: "medium" },
+      seats: {
+        builder: { model: "claude/claude-opus-5-5", effort: "medium" },
+        examiner: { model: "claude/claude-opus-5-5", effort: "medium" },
+        ...keyIfNotNull("reviewer", reviewer === null ? null : { model: reviewer, effort: "medium" }),
       },
-    },
-    {
-      at: "2026-11-25T00:01:00.000Z",
-      kind: "campaign.setting",
-      data: {
-        solver: { model: "claude/claude-opus-5-5", effort: "medium" },
-        minutes: 30,
-        modelTurns: 20,
-        target: 24,
-        solves: 2,
-      },
-    },
+    }),
+    logged("2026-11-25T00:01:00.000Z", "campaign.setting", {
+      solver: { model: "claude/claude-opus-5-5", effort: "medium" },
+      minutes: 30,
+      modelTurns: 20,
+      target: 24,
+      solves: 2,
+    }),
   ];
 }
 
 function starterReport(at: string, session: string, reference: string, diffs: readonly number[]): LogEvent[] {
   return [
-    {
-      at,
-      kind: "comparison.started",
-      data: { session, old: reference, fresh: "starter", starter: "starter" },
-    },
-    {
-      at,
-      kind: "comparison.reported",
-      data: {
-        session,
-        old: reference,
-        fresh: "starter",
-        starter: "starter",
-        level: 0.02,
-        reading: "no-step",
-        scored: { differences: [...diffs], wins: 0, losses: diffs.length, ties: 0, p: 1 },
-      },
-    },
+    logged(at, "comparison.started", { session, old: reference, fresh: "starter", starter: "starter" }),
+    logged(at, "comparison.reported", {
+      session,
+      old: reference,
+      fresh: "starter",
+      starter: "starter",
+      level: 0.02,
+      reading: "no-step",
+      scored: { differences: [...diffs], wins: 0, losses: diffs.length, ties: 0, p: 1 },
+    }),
   ];
 }
 
@@ -342,24 +327,16 @@ it("matches reverted epochs accurately and separates judged runs in setting comp
   const runsDir = join(home, "reverted-and-judged");
   writeLog(runsDir, "buf-reverted", [
     ...openingEvents(false),
-    { at: "2026-11-25T00:10:00.000Z", kind: "harness.promoted", data: { from: "starter", harness: "h1" } },
+    logged("2026-11-25T00:10:00.000Z", "harness.promoted", { from: "starter", harness: "h1" }),
     ...starterReport("2026-11-25T00:20:00.000Z", "g-s1", "h1", WIN_DIFFS),
-    { at: "2026-11-25T00:30:00.000Z", kind: "harness.promoted", data: { from: "h1", harness: "h2" } },
-    { at: "2026-11-25T00:35:00.000Z", kind: "build.finished", data: { session: "b-old", billed: 50 } },
+    logged("2026-11-25T00:30:00.000Z", "harness.promoted", { from: "h1", harness: "h2" }),
+    logged("2026-11-25T00:35:00.000Z", "build.finished", { session: "b-old", billed: 50 }),
     ...starterReport("2026-11-25T00:40:00.000Z", "g-s2", "h2", LOSS_DIFFS),
-    { at: "2026-11-25T00:45:00.000Z", kind: "harness.reverted", data: { from: "h2", harness: "h1" } },
-    { at: "2026-11-25T00:48:00.000Z", kind: "build.finished", data: { session: "b-new", billed: 7 } },
-    {
-      at: "2026-11-25T00:50:00.000Z",
-      kind: "comparison.reported",
-      data: { session: "g-2", reading: "no-step" },
-    },
-    {
-      at: "2026-11-25T00:55:00.000Z",
-      kind: "comparison.reported",
-      data: { session: "g-3", reading: "step" },
-    },
-    { at: "2026-11-25T01:00:00.000Z", kind: "harness.promoted", data: { from: "h1", harness: "h3" } },
+    logged("2026-11-25T00:45:00.000Z", "harness.reverted", { from: "h2", harness: "h1" }),
+    logged("2026-11-25T00:48:00.000Z", "build.finished", { session: "b-new", billed: 7 }),
+    logged("2026-11-25T00:50:00.000Z", "comparison.reported", { session: "g-2", reading: "no-step" }),
+    logged("2026-11-25T00:55:00.000Z", "comparison.reported", { session: "g-3", reading: "step" }),
+    logged("2026-11-25T01:00:00.000Z", "harness.promoted", { from: "h1", harness: "h3" }),
     ...starterReport("2026-11-25T01:10:00.000Z", "g-s3", "h3", WIN_DIFFS),
   ]);
   const [bareOpened] = openingEvents(true, null);
@@ -402,37 +379,38 @@ it("tabulates kept harness inventories and marks runs without states/ missing vi
   const runsDir = join(home, "harness-table");
   const digest = "a".repeat(64);
   const keptDir = join(runsDir, "kept-run", "states", digest);
-  mkdirSync(join(keptDir, "agent"), { recursive: true });
-  mkdirSync(join(keptDir, ".toolchain", "bin"), { recursive: true });
-  mkdirSync(join(keptDir, ".toolchain", "lib"), { recursive: true });
-  mkdirSync(join(keptDir, ".toolchain", "docs"), { recursive: true });
-  writeFileSync(join(keptDir, "agent", "BUILT_AGENTS.md"), "# Guide\nUse stat-scan.\n");
+  lay(keptDir, {
+    ".toolchain/bin": null,
+    ".toolchain/lib": null,
+    ".toolchain/docs": null,
+    "agent/BUILT_AGENTS.md": "# Guide\nUse stat-scan.\n",
+  });
   const binPath = join(keptDir, ".toolchain", "bin", "stat-scan");
   writeFileSync(binPath, "#!/bin/sh\necho ok\n");
   chmodSync(binPath, 0o755);
-  writeFileSync(join(keptDir, ".toolchain", "lib", "core.py"), "def run():\n    return 1\n");
-  writeFileSync(join(keptDir, ".toolchain", "docs", "methods.md"), "# Methods\n");
+  lay(keptDir, {
+    ".toolchain/lib/core.py": "def run():\n    return 1\n",
+    ".toolchain/docs/methods.md": "# Methods\n",
+  });
   writeLog(runsDir, "kept-run", [
-    { at: "2026-11-26T00:00:00.000Z", kind: "campaign.opened", data: { mode: "fresh" } },
-    { at: "2026-11-26T00:05:00.000Z", kind: "build.checkpoint", data: { session: "b-1", harness: digest } },
-    {
-      at: "2026-11-26T00:08:00.000Z",
-      kind: "comparison.started",
-      data: { session: "g-1", old: "0".repeat(64), fresh: digest, starter: "0".repeat(64) },
-    },
-    {
-      at: "2026-11-26T00:10:00.000Z",
-      kind: "harness.promoted",
-      data: { harness: digest, from: "0".repeat(64) },
-    },
-    {
-      at: "2026-11-26T00:12:00.000Z",
-      kind: "comparison.started",
-      data: { session: "g-2", old: digest, fresh: "0".repeat(64), starter: "0".repeat(64) },
-    },
+    logged("2026-11-26T00:00:00.000Z", "campaign.opened", { mode: "fresh" }),
+    logged("2026-11-26T00:05:00.000Z", "build.checkpoint", { session: "b-1", harness: digest }),
+    logged("2026-11-26T00:08:00.000Z", "comparison.started", {
+      session: "g-1",
+      old: "0".repeat(64),
+      fresh: digest,
+      starter: "0".repeat(64),
+    }),
+    logged("2026-11-26T00:10:00.000Z", "harness.promoted", { harness: digest, from: "0".repeat(64) }),
+    logged("2026-11-26T00:12:00.000Z", "comparison.started", {
+      session: "g-2",
+      old: digest,
+      fresh: "0".repeat(64),
+      starter: "0".repeat(64),
+    }),
   ]);
   writeLog(runsDir, "remote-log-only", [
-    { at: "2026-11-26T00:00:00.000Z", kind: "campaign.opened", data: { mode: "fresh" } },
+    logged("2026-11-26T00:00:00.000Z", "campaign.opened", { mode: "fresh" }),
   ]);
   const script = join(REPO, ".claude/skills/promotion-tuner/scripts/table.ts");
   const out = runSync([

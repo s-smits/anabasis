@@ -90,10 +90,10 @@ export const isBinPath = (rel: string): boolean => BIN_DIRS.some((dir) => rel.st
 export const isLibraryPath = (rel: string): boolean =>
   rel.includes("/") && !NAMED_DIRS.some((dir) => rel.startsWith(dir));
 
-const isShellSource = (path: string, text: string, executable = false): boolean =>
+const isShellSource = (path: string, text: string, executable: boolean | undefined): boolean =>
   path.endsWith(".sh") ||
   SHELL_SHEBANG_RE.test(text) ||
-  (executable && (isBinPath(path) || path === "hooks/before_submit") && !text.startsWith("#!"));
+  (executable === true && (isBinPath(path) || path === "hooks/before_submit") && !text.startsWith("#!"));
 
 function segmentFetches(raw: string): boolean {
   const line = raw.trim().replace(SHELL_PREFIX_RE, "");

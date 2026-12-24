@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, writeSync } from "../meta/filesystem.ts";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "../meta/filesystem.ts";
 import {
   capturedJsonParse,
   capturedJsonStringify,
@@ -30,7 +30,7 @@ export interface CheckInput {
   readonly dir: string;
   readonly tools: readonly string[];
   readonly fileIndices: readonly number[] | null;
-  readonly shared: readonly [boolean, boolean, boolean];
+  readonly inputs: Readonly<Record<"input" | "answer" | "hidden", string>>;
 }
 export interface CellInput {
   readonly program: string;
@@ -39,12 +39,11 @@ export interface CellInput {
   readonly toolCeilingMs: number;
   readonly checkMs: number;
   readonly width: number;
-  readonly sharedDir: string;
-  readonly files: readonly AnswerFile[] | null;
+  readonly files: readonly AnswerFile[];
   readonly checks: readonly CheckInput[];
   readonly objective: CheckInput | null;
   readonly objectiveScale?: "unit";
-  readonly rubricItems: readonly RubricItem[] | null;
+  readonly rubricItems: readonly RubricItem[];
   readonly running: string;
 }
 type Undecided = { readonly nonResult: string } | { readonly faulty: string };
@@ -175,7 +174,7 @@ async function runTool(cell: CellInput, port: Port, call: ToolCall) {
   let timedOut = false;
   const timer =
     timeoutMs === null
-      ? null
+      ? undefined
       : setTimeout(() => {
           timedOut = true;
           killProcessGroupId(child.pid, "SIGKILL");
@@ -185,7 +184,7 @@ async function runTool(cell: CellInput, port: Port, call: ToolCall) {
     new Response(child.stderr).text(),
     child.exited,
   ]);
-  if (timer !== null) clearTimeout(timer);
+  clearTimeout(timer);
   await terminateAndReapProcessGroupId(child.pid);
   port.live.delete(child.pid);
   markRunning(port);
@@ -210,8 +209,7 @@ const targetName = (kind: RunKind, checkId: string): string =>
   kind === "objective" ? "the objective" : kind === "score" ? `score ${checkId}` : "the check";
 
 function requestOf(cell: CellInput, check: CheckInput, cache: Map<string, JsonValue>): EvaluationRequest {
-  const load = (shared: boolean, file: string) => {
-    const path = join(shared ? cell.sharedDir : check.dir, file);
+  const load = (path: string) => {
     let hit = cache.get(path);
     if (hit === undefined) {
       hit = capturedJsonParse(readFileSync(path, "utf8"));
@@ -220,13 +218,12 @@ function requestOf(cell: CellInput, check: CheckInput, cache: Map<string, JsonVa
     }
     return hit;
   };
-  const rawTask = asRecord(load(check.shared[0], "input.json"));
-  const allFiles = cell.files ?? [];
+  const rawTask = asRecord(load(check.inputs.input));
   const files =
     check.fileIndices === null
       ? undefined
       : Object.freeze(
-          check.fileIndices.flatMap((idx) => (allFiles[idx] === undefined ? [] : [allFiles[idx]])),
+          check.fileIndices.flatMap((idx) => (cell.files[idx] === undefined ? [] : [cell.files[idx]])),
         );
   return {
     publicTask: Object.freeze({
@@ -234,8 +231,8 @@ function requestOf(cell: CellInput, check: CheckInput, cache: Map<string, JsonVa
       family: textOf(rawTask?.family),
       publicInput: rawTask?.publicInput ?? null,
     }),
-    artifact: load(check.shared[1], "answer.json"),
-    hidden: load(check.shared[2], "hidden.json"),
+    artifact: load(check.inputs.answer),
+    hidden: load(check.inputs.hidden),
     ...keyIfDefined("files", files),
     dir: check.dir,
   };
@@ -289,14 +286,14 @@ async function runTarget(
   } finally {
     port.aborted = true;
     clearTimeout(timer);
-    rmSync(marker, { force: true });
     for (const pid of port.live) killProcessGroupId(pid, "SIGKILL");
+    rmSync(marker, { force: true });
   }
 }
 
 const cell = parseJsonAs<CellInput>(await Bun.stdin.text());
 lockJsonGlobals();
-if (cell.files !== null) deepFreeze(cell.files);
+deepFreeze(cell.files);
 const jsonCache = new Map<string, JsonValue>();
 const checkPairs = cell.checks.map((check) => [check, requestOf(cell, check, jsonCache)] as const);
 const objectiveRequest = cell.objective === null ? null : requestOf(cell, cell.objective, jsonCache);
@@ -313,10 +310,10 @@ const invoke = (check: CheckInput, kind: RunKind, request: EvaluationRequest) =>
 const results = (await pooled(checkPairs, cell.width, ([check, request]) =>
   invoke(check, "check", request),
 )) as CheckResult[];
-let measured: Measure | null = null;
+let measured: Measure | { readonly scores: Readonly<Record<string, number>> } | null = null;
 if (results.every((r) => "passed" in r && r.passed) && cell.objective !== null && objectiveRequest !== null) {
   const items = cell.rubricItems;
-  if (items !== null && items.length > 0) {
+  if (items.length > 0) {
     const { objective } = cell;
     const ran = await pooled(items, cell.width, async ({ id }) => {
       // SAFETY: `invoke` returns `Measure` when `kind` is `"score"`.
@@ -327,7 +324,6 @@ if (results.every((r) => "passed" in r && r.passed) && cell.objective !== null &
       "value" in outcome ? [[id, outcome.value] as const] : [],
     );
     measured = ran.find(({ outcome }) => !("value" in outcome))?.outcome ?? {
-      value: 0,
       scores: Object.fromEntries(scores),
     };
   } else {
@@ -336,9 +332,5 @@ if (results.every((r) => "passed" in r && r.passed) && cell.objective !== null &
   }
 }
 
-const written: CellResult = { results, measured };
-const payload = encodeUtf8(`\n${cell.sentinel}\n${capturedJsonStringify(written)}\n`);
-for (let offset = 0; offset < payload.length;) {
-  offset += writeSync(1, payload, offset, payload.length - offset);
-}
-exitProcess(0);
+writeFileSync(1, encodeUtf8(`\n${cell.sentinel}\n${capturedJsonStringify({ results, measured })}\n`));
+exitProcess();

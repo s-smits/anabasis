@@ -59,7 +59,7 @@ describe("whether a campaign may still write its log", () => {
   it("reads a run whose keeper waits between two starts as running, and another run's keeper as nothing", () => {
     const run = copy("wri-test-kept", null);
     const keeper = (name: string) => ({
-      pid: 2,
+      pid: 101.5,
       cwd: dir,
       args: ["bun", "/x/tools/runs/cli.ts", "keep", name, "--here"],
     });
@@ -567,7 +567,7 @@ describe("where a run stands, in one fold every reader shares", () => {
       JSON.stringify({ at: at(70), flags: [] }),
     );
     const keptProcess = [
-      { pid: 901, cwd: dir, args: ["bun", "tools/runs/cli.ts", "keep", traceFilteredRun.name, "--here"] },
+      { pid: 901.5, cwd: dir, args: ["bun", "tools/runs/cli.ts", "keep", traceFilteredRun.name, "--here"] },
     ];
     expect(runState(traceFilteredRun, read(traceFilteredRun.path), keptProcess, NOW)).toEqual({
       kind: "stopped",
@@ -604,7 +604,11 @@ describe("where a run stands, in one fold every reader shares", () => {
       JSON.stringify({ at: at(250), flags: [] }),
     );
     const expiredKeptProcess = [
-      { pid: 902, cwd: dir, args: ["bun", "tools/runs/cli.ts", "keep", expiredPauseTurnRun.name, "--here"] },
+      {
+        pid: 902.5,
+        cwd: dir,
+        args: ["bun", "tools/runs/cli.ts", "keep", expiredPauseTurnRun.name, "--here"],
+      },
     ];
     expect(runState(expiredPauseTurnRun, read(expiredPauseTurnRun.path), expiredKeptProcess, NOW)).toEqual({
       kind: "stopped",

@@ -10,6 +10,7 @@ import {
   HOST_TOOLS_FILE,
   openVerifier,
   pinnedEngines,
+  remembering,
   resolveVerifierTool,
   spelled,
   type Task,
@@ -34,6 +35,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { killProcessGroupId } from "../src/meta/subprocess.ts";
 import { hostScratch, releaseRoot } from "../src/sandbox/policy.ts";
+import { lay } from "./helpers/lay.ts";
 
 const MARK = `ana-verify-${crypto.randomUUID().slice(0, 8)}`;
 const LINGER = `linger-${MARK}`;
@@ -91,7 +93,11 @@ export const checks = {
   left: () => meet("mark-left", "mark-right"),
   right: () => meet("mark-right", "mark-left"),
   hangs: () => new Promise(() => {}),
-  lingers: async (req) => (await req.runtime.tools.run({ toolId: "${LINGER}" }), true),
+  lingers: async (req) => {
+    if (req.publicTask.publicInput.wipes) rmSync(join(process.env.TMPDIR, ".ana-running"), { recursive: true });
+    await req.runtime.tools.run({ toolId: "${LINGER}" });
+    return true;
+  },
   answers: () => true,
   fast: () => true,
   spins: () => { for (;;) {} },
@@ -188,7 +194,7 @@ const BRIEF = {
     check("right", "cell"),
     check("hangs", "hang"),
     check("answers", "hang"),
-    check("lingers", "linger", { tools: [LINGER] }),
+    check("lingers", "linger", { input: ["$.wipes"], tools: [LINGER] }),
     check("spins", "spin"),
     check("wipesAndSpins", "wipe"),
     check("spinsAfterFast", "spinRace"),
@@ -239,9 +245,11 @@ let brief: ReturnType<typeof openVerifier>;
 beforeAll(() => {
   mkdirSync(join(checks, "reference"), { recursive: true });
   mkdirSync(join(tools, "bin"), { recursive: true });
-  writeFileSync(join(checks, "brief.json"), JSON.stringify(BRIEF));
-  writeFileSync(join(checks, "evaluator.ts"), PROGRAM);
-  writeFileSync(join(checks, "reference", "model.ts"), "export const same = (a, b) => a === b;\n");
+  lay(checks, {
+    "brief.json": JSON.stringify(BRIEF),
+    "evaluator.ts": PROGRAM,
+    "reference/model.ts": "export const same = (a, b) => a === b;\n",
+  });
   writeFileSync(secret, "another answer");
   tool("double", "read n; echo $((n * 2))");
   tool("sleeper", "sleep 30");
@@ -346,8 +354,11 @@ describe.skipIf(!osIsolationSupport().ok)("a verdict's checks", () => {
   });
 
   it("leave no tool running once a check has run past its time", async () => {
-    expect(await within(brief(task("linger"), {}), 5000)).toMatchObject({ kind: "faulty", check: "lingers" });
-    await untilMarked(LINGER, false);
+    for (const wipes of [false, true]) {
+      const said = await within(brief(task("linger", { wipes }), {}), 5000);
+      expect(said).toEqual({ kind: "faulty", check: "lingers", reason: "the check timed out after 300 ms" });
+      await untilMarked(LINGER, false);
+    }
   });
 
   it("fault one that holds the cell's thread, and decide nothing when one ends the cell's process", async () => {
@@ -459,8 +470,7 @@ describe.skipIf(!osIsolationSupport().ok)("a cancel", () => {
 describe("a check program", () => {
   it("finds a tool in the tree first, then among the host programs its list names", () => {
     const own = join(root, "own-tools");
-    mkdirSync(join(own, "bin"), { recursive: true });
-    writeFileSync(join(own, "bin", "engine"), "#!/bin/sh\n", { mode: 0o755 });
+    lay(own, { "bin/engine": ["#!/bin/sh\n", 0o755] });
     const kinds = () =>
       ["engine", "sh", "env", "/bin/sh"].map((name) => resolveVerifierTool(own, name)?.kind);
     expect(kinds()).toEqual(["pack", undefined, undefined, undefined]);
@@ -563,15 +573,15 @@ describe("a check program", () => {
         },
       };
       const objective = { quantity: "value", direction: "min" };
-      writeFileSync(
-        join(fileChecks, "brief.json"),
-        JSON.stringify({ correctnessContract: "check-program/v1", truthChecks: [truth], objective }),
-      );
-      writeFileSync(
-        join(fileChecks, "evaluator.ts"),
-        `export const checks = { file: (req) => req.files.length === 1 && req.files[0].path === "report.txt" && req.files[0].text === "good" };
+      lay(fileChecks, {
+        "brief.json": JSON.stringify({
+          correctnessContract: "check-program/v1",
+          truthChecks: [truth],
+          objective,
+        }),
+        "evaluator.ts": `export const checks = { file: (req) => req.files.length === 1 && req.files[0].path === "report.txt" && req.files[0].text === "good" };
 export const objective = (req) => ("files" in req ? req.files.length : 42);`,
-      );
+      });
       const files = [
         { path: "report.txt", base64: "Z29vZA==", text: "good" },
         { path: "secret.txt", base64: "eA==", text: "x" },
@@ -601,8 +611,7 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
       objective: { quantity: "mass in kg", direction: "lower" },
       objectiveTools: ["double"],
     };
-    writeFileSync(join(dir, "brief.json"), JSON.stringify(measuredBrief));
-    writeFileSync(join(dir, "evaluator.ts"), MEASURED);
+    lay(dir, { "brief.json": JSON.stringify(measuredBrief), "evaluator.ts": MEASURED });
     measured = openVerifier({ checks: dir, tools });
   });
 
@@ -696,8 +705,7 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
     expect(ext?.external).toBe(true);
     expect(local?.external).toBe(false);
     const noTools = join(root, "no-tools");
-    mkdirSync(noTools);
-    writeFileSync(join(noTools, "brief.json"), JSON.stringify({ ...BRIEF, truthChecks: [] }));
+    lay(noTools, { "brief.json": JSON.stringify({ ...BRIEF, truthChecks: [] }) });
     const digest = (dir: string, program = join(root, "checks")) =>
       verifierToolsDigest({ checks: program, tools: dir });
     const linked = digest(linkTools);
@@ -884,10 +892,8 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
     });
 
     const cellDir = join(root, "verifier-cell");
-    mkdirSync(cellDir, { recursive: true });
-    writeFileSync(
-      join(cellDir, "brief.json"),
-      JSON.stringify({
+    lay(cellDir, {
+      "brief.json": JSON.stringify({
         correctnessContract: "check-program/v1",
         truthChecks: [
           {
@@ -937,10 +943,7 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
           },
         ],
       }),
-    );
-    writeFileSync(
-      join(cellDir, EVALUATOR_FILE),
-      `import { existsSync, readFileSync, writeFileSync } from "node:fs";
+      [EVALUATOR_FILE]: `import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 export const checks = {
   readsDir: (req) => {
@@ -961,7 +964,11 @@ export const checks = {
       !existsSync(join(req.dir, "workspace"))
     );
   },
-  pathOnly: (req) => !existsSync(join(req.dir, "workspace")),
+  pathOnly: (req) =>
+    !existsSync(join(req.dir, "workspace")) &&
+    ["Array", "JSON", "Object"]
+      .map((name) => Object.getOwnPropertyDescriptor(globalThis, name))
+      .every(({ writable, configurable }) => !writable && !configurable),
   detailCheck: (req) => {
     if (req.artifact.mode === "short") return { pass: false, detail: "sum 98 != 100" };
     if (req.artifact.mode === "long") return { pass: false, detail: "x".repeat(900) };
@@ -969,7 +976,7 @@ export const checks = {
   },
 };
 `,
-    );
+    });
     const verifyCell = openVerifier({ checks: cellDir, tools });
     const cellTask: Task = {
       taskId: "t-cell",
@@ -994,10 +1001,8 @@ export const checks = {
     }
 
     const hijackDir = join(root, "checks-hijack");
-    mkdirSync(hijackDir, { recursive: true });
-    writeFileSync(
-      join(hijackDir, "brief.json"),
-      JSON.stringify({
+    lay(hijackDir, {
+      "brief.json": JSON.stringify({
         correctnessContract: "check-program/v1",
         truthChecks: [
           {
@@ -1013,10 +1018,7 @@ export const checks = {
           },
         ],
       }),
-    );
-    writeFileSync(
-      join(hijackDir, EVALUATOR_FILE),
-      `export const checks = {
+      [EVALUATOR_FILE]: `export const checks = {
   forge: () => {
     const origFrom = Buffer.from;
     Buffer.from = (...args) => {
@@ -1028,7 +1030,7 @@ export const checks = {
   },
 };
 `,
-    );
+    });
     const verifyHijack = openVerifier({ checks: hijackDir, tools });
     expect(
       await verifyHijack({ taskId: "t-hijack", family: "cell", publicInput: {}, hidden: {} }, {}),
@@ -1045,10 +1047,8 @@ export const checks = {
     writeFileSync(toolBin, "#!/bin/sh\necho OK\n");
     chmodSync(toolBin, 0o755);
     const driftChecks = join(root, "drift-checks");
-    mkdirSync(driftChecks, { recursive: true });
-    writeFileSync(
-      join(driftChecks, "brief.json"),
-      JSON.stringify({
+    lay(driftChecks, {
+      "brief.json": JSON.stringify({
         correctnessContract: "check-program/v1",
         truthChecks: [
           {
@@ -1064,11 +1064,9 @@ export const checks = {
           },
         ],
       }),
-    );
-    writeFileSync(
-      join(driftChecks, EVALUATOR_FILE),
-      'export const checks = { "uses-tool": async (_r, rt) => (await rt.tools.run({ toolId: "probe-bin" })).stdout.trim() === "OK" };\n',
-    );
+      [EVALUATOR_FILE]:
+        'export const checks = { "uses-tool": async (_r, rt) => (await rt.tools.run({ toolId: "probe-bin" })).stdout.trim() === "OK" };\n',
+    });
     const helper = join(driftTools, "helper.txt");
     writeFileSync(helper, "v1\n");
     const verifyDrift = openVerifier({ checks: driftChecks, tools: driftTools });
@@ -1097,4 +1095,40 @@ export const checks = {
     );
     expect(unreadable.kind).toBe("non-result");
   });
+});
+
+it("answers the same question once in a process, and asks again after no pass or fail", async () => {
+  const question: Task = { taskId: "t-1", family: "f", publicInput: 1, hidden: null };
+  const said: VerifyResult[] = [
+    { kind: "non-result", reason: "wall" },
+    { kind: "faulty", check: "ok", reason: "late" },
+    { kind: "fail", blocking: ["ok"] },
+  ];
+  let asked = 0;
+  const checkerOf = (program: string) =>
+    remembering(
+      Object.assign(
+        () => {
+          asked += 1;
+          const verdict = said[asked - 1];
+          return asked === 4
+            ? Promise.reject(new Error("gone"))
+            : Promise.resolve<VerifyResult>(verdict ?? { kind: "pass" });
+        },
+        { identity: { checks: program, tools: "t" } },
+      ),
+    );
+  const checker = `once-${crypto.randomUUID()}`;
+  const [one, again] = [checkerOf(checker), checkerOf(checker)];
+  const kinds = [];
+  for (const ask of [one, again, one, again]) kinds.push((await ask(question, "a")).kind);
+  expect([kinds, asked]).toEqual([["non-result", "faulty", "fail", "fail"], 3]);
+  await expect(one(question, "b")).rejects.toThrow("gone");
+  const others = [
+    one(question, "b"),
+    one(question, "a", undefined, []),
+    one({ ...question, hidden: 1 }, "a"),
+    checkerOf("o")(question, "a"),
+  ];
+  expect([(await Promise.all(others)).map(({ kind }) => kind), asked]).toEqual([Array(4).fill("pass"), 8]);
 });

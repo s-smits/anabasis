@@ -19,8 +19,8 @@ import { isString, keyIfDefined, keysIf } from "#src/meta/json-shape.ts";
 import { availableParallelism, cpus, tmpdir } from "#src/meta/os.ts";
 import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import { boxOnly, inBox } from "./box.ts";
-import { type EnteredMap, testsOf } from "./entered.ts";
+import { barredFrom, boxOnly, hostKind } from "./box.ts";
+import { type EnteredMap, onlyThese, testsOf, withoutPassersBy } from "./entered.ts";
 import { collectMutantTasks, mutantIds } from "./faults.ts";
 import {
   type FleetJob,
@@ -42,6 +42,7 @@ import {
   resetOwnedClone,
   runBunTest,
   runOrderedSuites,
+  type SuiteGroup,
 } from "./local-runner.ts";
 import { suiteSelector, suitesOf } from "./reach.ts";
 import {
@@ -56,6 +57,7 @@ import {
   verdictOf,
   type Yields,
 } from "./shared.ts";
+import { refusedByTypes, TYPES } from "./types.ts";
 
 export interface Job extends FleetJob {
   readonly ids?: ReadonlySet<string>;
@@ -171,7 +173,7 @@ function restoreCloneTarget(
 }
 
 function quickest(
-  ordered: ReturnType<typeof orderSuitesForMutant>,
+  ordered: SuiteGroup,
   { times, yields }: Pick<LocalContext, "times" | "yields">,
   { file, fn }: Pick<Result, "file" | "fn">,
 ) {
@@ -198,7 +200,11 @@ async function runMutantOnClone(req: {
   const { clone, ctx, job, norm, mutant, original, settings } = req;
   const who = testsOf(job.entered, mutant.fn);
   const all = Object.entries(job.suites);
-  const entries = all.filter(([, paths]) => who === undefined || paths.some((path) => who.includes(path)));
+  const entries = all.flatMap(([name, paths]): SuiteGroup => {
+    if (who === undefined) return [[name, paths]];
+    const met = who.some((by) => paths.includes(by.split("#")[0] ?? by));
+    return met ? [[name, paths, onlyThese(who, paths, job.names)]] : [];
+  });
   const targetPath = join(clone, norm);
   const realClone = realpathSync(clone);
   const writeSafe = (content: string) => {
@@ -224,15 +230,20 @@ async function runMutantOnClone(req: {
   for (const [name, paths] of entries)
     if (ctx.health.of(paths) === undefined && !paths.every((path) => existsSync(join(clone, path))))
       note(name, paths, "no verdict");
-  const passesUnmutated = async ([name, paths]: readonly [string, readonly string[]]) => {
-    if (ctx.health.of(paths) === undefined && !stopped(settings)) {
+  const passesUnmutated = async ([name, paths, only]: SuiteGroup[number]) => {
+    const part = only === undefined ? paths : [...paths, only];
+    if (ctx.health.of(part) === undefined && !stopped(settings)) {
       restoreCloneTarget(clone, realClone, targetPath, original, mutant.file);
-      const { said, stderr } = await runBunTest(clone, [[name, paths]], limits);
+      const run = () => runBunTest(clone, [[name, paths, only]], limits);
+      const first = await run();
+      const { said, stderr } = first.said === null && !stopped(settings) ? await run() : first;
       if (stopped(settings)) return false;
-      note(name, paths, said === null ? "no verdict" : said ? "failed" : "passes", stderr);
+      const health = said === null ? "no verdict" : said ? "failed" : "passes";
+      if (only === undefined) note(name, paths, health, stderr);
+      else ctx.health.set(part, health);
       writeSafe(mutated);
     }
-    return ctx.health.of(paths) === "passes";
+    return ctx.health.of(part) === "passes";
   };
   const ordered = orderSuitesForMutant({
     entries: entries.filter(([, paths]) => (ctx.health.of(paths) ?? "passes") === "passes"),
@@ -349,41 +360,66 @@ async function runLocalBatch(req: {
   return { completed, baselineFailed, timedOut };
 }
 
-const BOX_ONLY =
-  "it ends processes, deletes folders or hands such code its input, so its mutants run only in a box; add --fleet to use one that takes part";
+type Tasks = ReturnType<typeof collectMutantTasks<Job>>;
 
-export async function runMutants(root: string, jobs: readonly Job[], settings: Settings) {
-  const realRoot = realpathSync(root);
-  const prior = new Map<string, Map<string, Result>>();
-  for (const { out } of jobs) {
-    if (out !== "" && !prior.has(out)) prior.set(out, new Map(resultsOf(out).map((row) => [row.id, row])));
-  }
-  const selected = collectMutantTasks(root, jobs);
-  const tasks = selected.filter(({ job, mutant }) => {
+function stillOpen(selected: Tasks, prior: ReadonlyMap<string, Map<string, Result>>, stopAtKill: boolean) {
+  return selected.filter(({ job, mutant }) => {
     const row = prior.get(job.out)?.get(mutant.id);
     if (row === undefined) return true;
-    if (job.tries !== undefined || (settings.stopAtKill && verdictOf(row) === "killed")) return false;
+    if (row.killed[TYPES] === true) return false;
+    if (job.tries !== undefined || (stopAtKill && verdictOf(row) === "killed")) return false;
     return (
       verdictOf(row) === "unread" ||
-      (!settings.stopAtKill && Object.values(row.killed).includes(null)) ||
-      !isCompleteResult(row, Object.keys(job.suites), settings.stopAtKill)
+      (!stopAtKill && Object.values(row.killed).includes(null)) ||
+      !isCompleteResult(row, Object.keys(job.suites), stopAtKill)
     );
   });
-  const held = selected.length - tasks.length;
-  if (tasks.length === 0) {
+}
+
+async function allowedByTypes(root: string, open: Tasks, record: (job: Job, result: Result) => void) {
+  if (!existsSync(join(root, "tsconfig.json"))) return open;
+  const scratch = await mutationScratch("types");
+  try {
+    const [copy = ""] = prepareClones(root, join(scratch.path, "types"), 1);
+    const refused = refusedByTypes(
+      copy,
+      open.map(({ mutant }) => mutant),
+    );
+    return open.filter(({ job, mutant: { id, file, line, label, fn } }) => {
+      if (!refused.has(id)) return true;
+      record(job, { id, file, line, label, fn, killed: { [TYPES]: true } });
+      return false;
+    });
+  } finally {
+    await scratch.release();
+  }
+}
+
+export async function runMutants(root: string, given: readonly Job[], settings: Settings) {
+  const realRoot = realpathSync(root);
+  const prior = new Map<string, Map<string, Result>>();
+  for (const { out } of given) {
+    if (out !== "" && !prior.has(out)) prior.set(out, new Map(resultsOf(out).map((row) => [row.id, row])));
+  }
+  const rows = [...(settings.seen ?? []), ...[...prior.values()].flatMap((each) => [...each.values()])];
+  const earlier = [...new Map(rows.map((row) => [row.id, row])).values()];
+  const timings = settings.timings ?? Object.fromEntries(timingsOf(root));
+  const jobs = withoutPassersBy(given, earlier, timings);
+  const selected = collectMutantTasks(root, jobs);
+  const open = stillOpen(selected, prior, settings.stopAtKill);
+  const held = selected.length - open.length;
+  if (open.length === 0) {
     if (settings.stream === true) console.log("@DONE 0 0");
     return { read: 0, held, unrun: 0 };
   }
   const yields: Yields = new Map(settings.yields);
-  for (const row of [...(settings.seen ?? []), ...[...prior.values()].flatMap((rows) => [...rows.values()])])
-    learn(yields, row);
+  for (const row of earlier) learn(yields, row);
   const recordResult = (job: Job, result: Result) => {
     learn(yields, result);
     const line = JSON.stringify(result);
     if (settings.stream === true) console.log(`@RESULT ${line}`);
     else appendFileSync(job.out, `${line}\n`);
   };
-  const timings = settings.timings ?? Object.fromEntries(timingsOf(root));
   const cloneLock = `${settings.clones}.ana-mutate.lock`;
   const lockSt = lstatSync(cloneLock, { throwIfNoEntry: false });
   if (lockSt !== undefined && !lockSt.isSymbolicLink()) {
@@ -394,17 +430,20 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     throw new Error(`clone prefix is held by another mutation run: ${settings.clones}`);
   }
   let scratch: Awaited<ReturnType<typeof mutationScratch>> | undefined;
-  const guarded = boxOnly(
-    realRoot,
-    jobs.map(({ file }) => file),
-  );
-  const openLocal = async (workers: number): Promise<LocalContext> => {
-    if (settings.temporaryClones === true) scratch ??= await mutationScratch("workers");
-    const clones = scratch === undefined ? settings.clones : join(scratch.path, "worker");
-    return createLocalContext(root, realRoot, tasks, workers, { ...settings, clones, yields, timings });
-  };
-  const defaultLocal = mutantsAtOnce(availableParallelism());
   try {
+    const guarded = boxOnly(
+      realRoot,
+      jobs.map(({ file }) => file),
+    );
+    const tasks = settings.stream === true ? open : await allowedByTypes(root, open, recordResult);
+    const refused = open.length - tasks.length;
+    const openLocal = async (workers: number): Promise<LocalContext> => {
+      if (settings.temporaryClones === true) scratch ??= await mutationScratch("workers");
+      const clones = scratch === undefined ? settings.clones : join(scratch.path, "worker");
+      return createLocalContext(root, realRoot, tasks, workers, { ...settings, clones, yields, timings });
+    };
+    const defaultLocal = mutantsAtOnce(availableParallelism());
+    if (tasks.length === 0) return { read: refused, held, unrun: 0 };
     if (settings.fleet === true) {
       const localWorkers = settings.local ?? settings.jobs ?? defaultLocal;
       if (localWorkers < 0) throw new Error("--local must be non-negative");
@@ -444,12 +483,17 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
       }).finally(() => {
         for (const name of ["SIGINT", "SIGTERM"] as const) runtimeProcess.off(name, onStop);
       });
-      return { read: fleet.read, held, unrun: fleet.unrun };
+      return { read: refused + fleet.read, held, unrun: fleet.unrun };
     }
     const requested = settings.local ?? settings.jobs ?? defaultLocal;
     if (requested <= 0) throw new Error("no local workers available (--local must be positive)");
-    const refused = new Set(tasks.map(({ job }) => job.file)).intersection(guarded);
-    if (refused.size > 0 && !inBox()) throw new Error(`${[...refused].join(", ")}: ${BOX_ONLY}`);
+    const barred = new Set(
+      tasks.flatMap(({ job: { file } }) => {
+        const why = barredFrom(hostKind(), file, guarded);
+        return why === null ? [] : [`${file}: ${why}`];
+      }),
+    );
+    if (barred.size > 0) throw new Error([...barred].join("\n"));
     const outcome = await runLocalBatch({
       root,
       ctx: await openLocal(requested),
@@ -460,7 +504,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     });
     const unrun = Math.max(0, tasks.length - outcome.completed.size);
     if (settings.stream === true) console.log(`@DONE ${String(outcome.completed.size)} ${String(unrun)}`);
-    return { read: outcome.completed.size, held, unrun };
+    return { read: refused + outcome.completed.size, held, unrun };
   } finally {
     release(cloneLock);
     await scratch?.release();
@@ -493,7 +537,7 @@ function askedJobs(
   const suitesFor = selectionOf(root, source);
   const tries = source === "quick" ? QUICK_TRIES : undefined;
   const [only, map] = [args.value("only"), args.value("entered")];
-  const { commit, entered } =
+  const { commit, entered, names }: EnteredMap =
     map === null ? { commit: null, entered: {} } : parseJsonAs<EnteredMap>(readFileSync(map, "utf8"));
   if (map !== null && commit !== gitMaybe(root, "rev-parse", "HEAD"))
     return args.die(`--entered was made on commit ${String(commit)}, so it misses the tests written since`);
@@ -510,6 +554,7 @@ function askedJobs(
         out,
         suites,
         ...keyIfDefined("tries", tries),
+        names,
         ...keyIfDefined("entered", entered[file]),
         ...keyIfDefined("ids", selected),
       },
@@ -581,6 +626,7 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
       file: safeNorm(first, j.file, real),
       out: "",
       suites: j.suites,
+      names: batch.names,
       ...keyIfDefined("entered", j.entered),
       ...keyIfDefined("tries", j.tries),
       ...keysIf(j.ids !== undefined, () => ({ ids: new Set(j.ids) })),

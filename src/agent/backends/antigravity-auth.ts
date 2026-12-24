@@ -1,11 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-} from "../../meta/filesystem.ts";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync } from "../../meta/filesystem.ts";
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
 import { asArray, asRecord, isNumber, isString, type JsonObject, textOf } from "../../meta/json-shape.ts";
 import { homedir, tmpdir } from "../../meta/os.ts";
@@ -48,12 +41,10 @@ export function codexCredential() {
   const file = codexAuthFile();
   if (inline === null) return parseCodexAuth(readFileSync(file, "utf8"), file).credential;
   const env = parseCodexAuth(inline, CODEX_AUTH_ENV);
-  if (env.account === null || !existsSync(file)) return env.credential;
   try {
     const disk = parseCodexAuth(readFileSync(file, "utf8"), file);
-    return disk.account === env.account && disk.credential.expires > env.credential.expires
-      ? disk.credential
-      : env.credential;
+    const same = disk.account !== null && disk.account === env.account;
+    return same && disk.credential.expires > env.credential.expires ? disk.credential : env.credential;
   } catch {
     return env.credential;
   }
@@ -71,6 +62,7 @@ export function codexAuthStatus(now = Date.now()): CodexAuthState {
 export const ANTIGRAVITY_PROVIDER = "antigravity";
 const CLI_ENV = "ANA_ANTIGRAVITY_CLI";
 const USAGE_TIMEOUT_MS = 10_000;
+const LOGIN_FOLDERS = [".gemini/antigravity-cli", "Library/Keychains", ".local/share/keyrings"];
 const LOGIN_VARIABLE = /_(?:KEY|OAUTH_TOKEN\d*|AUTH_TOKEN_JSON)$/u;
 
 export type AntigravityAuthState = "ready" | "unauthenticated" | "missing" | "invalid";
@@ -94,7 +86,6 @@ export function antigravityExecutable(override?: string | null): string | null {
 }
 
 export function parseJsonObject(text: string): JsonObject | null {
-  if (text === "") return null;
   try {
     return asRecord(capturedJsonParse(text));
   } catch {
@@ -165,24 +156,12 @@ export function antigravityDepletedResetUnix(
   return Number.isFinite(last) ? Math.ceil(last / 1000) : null;
 }
 
-export function stageAntigravityHome(): { readonly home: string; readonly cleanup: () => void } {
-  const realHome = homedir();
+export function stageAntigravityHome(realHome = homedir()) {
   const isolated = mkdtempSync(join(tmpdir(), "ana-agy-home-"));
   mkdirSync(join(isolated, ".gemini", "config"), { recursive: true });
-  const linkIfPresent = (...segments: readonly string[]) => {
-    const source = join(realHome, ...segments);
-    if (!existsSync(source)) return;
-    const target = join(isolated, ...segments);
-    mkdirSync(dirname(target), { recursive: true });
-    symlinkSync(source, target);
-  };
-  linkIfPresent(".gemini", "antigravity-cli");
-  if (runtimeProcess.platform === "darwin") linkIfPresent("Library", "Keychains");
-  if (runtimeProcess.platform === "linux") linkIfPresent(".local", "share", "keyrings");
-  return {
-    home: isolated,
-    cleanup: () => {
-      rmSync(isolated, { recursive: true, force: true });
-    },
-  };
+  for (const kept of LOGIN_FOLDERS.filter((each) => existsSync(join(realHome, each)))) {
+    mkdirSync(dirname(join(isolated, kept)), { recursive: true });
+    symlinkSync(join(realHome, kept), join(isolated, kept));
+  }
+  return isolated;
 }

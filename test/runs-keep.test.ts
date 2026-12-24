@@ -10,6 +10,8 @@ import { standingWaits, stateOf } from "../tools/runs/receipt.ts";
 import { billsLogin, fiveHourWith, type Reading } from "../tools/runs/logins.ts";
 import { WAIT_HOURS } from "../tools/runs/manage.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
+import { lay } from "./helpers/lay.ts";
+import { logged } from "./helpers/logged.ts";
 
 const NOW = Date.parse("2026-10-15T12:00:00.000Z");
 const HOUR = 3_600_000;
@@ -437,18 +439,20 @@ describe("a keeper's looks, scripted", () => {
 
     const drainingPause = scripted();
     drainingPause.state.events = [
-      { at: "2026-12-12T22:50:00Z", kind: "comparison.started", data: { comparison: "g-1" } },
-      {
-        at: "2026-12-12T23:00:00Z",
-        kind: "campaign.word",
-        data: { word: "pause", after: "compacted", base: 0, why: "runs pause" },
-      },
-      { at: "2026-12-12T23:05:00Z", kind: "solve.compacted", data: { solve: "s-1" } },
-      {
-        at: "2026-12-12T23:10:00Z",
-        kind: "campaign.waited",
-        data: { for: "provider", solve: "s-1", until: "2026-12-13T04:00:00Z", ms: 4 * HOUR + 50 * MINUTE },
-      },
+      logged("2026-12-12T22:50:00Z", "comparison.started", { comparison: "g-1" }),
+      logged("2026-12-12T23:00:00Z", "campaign.word", {
+        word: "pause",
+        after: "compacted",
+        base: 0,
+        why: "runs pause",
+      }),
+      logged("2026-12-12T23:05:00Z", "solve.compacted", { solve: "s-1" }),
+      logged("2026-12-12T23:10:00Z", "campaign.waited", {
+        for: "provider",
+        solve: "s-1",
+        until: "2026-12-13T04:00:00Z",
+        ms: 4 * HOUR + 50 * MINUTE,
+      }),
     ];
     const drainingState = stateOf(drainingPause.state.events, { writing: true, kept: true }, NOW);
     expect(drainingState).toEqual({
@@ -471,17 +475,12 @@ describe("a keeper's looks, scripted", () => {
     const trailedRefusal = scripted();
     trailedRefusal.state.open = false;
     trailedRefusal.state.events = [
-      {
-        at: "2026-12-13T00:00:00Z",
-        kind: "build.turn",
-        data: { session: "b-1", error: "authentication required" },
-      },
-      {
-        at: "2026-12-13T00:01:00Z",
-        kind: "campaign.ended",
-        data: { ending: "environment", why: "authentication required" },
-      },
-      { at: "2026-12-13T00:02:00Z", kind: "campaign.word", data: { word: "budget", dollars: 500 } },
+      logged("2026-12-13T00:00:00Z", "build.turn", { session: "b-1", error: "authentication required" }),
+      logged("2026-12-13T00:01:00Z", "campaign.ended", {
+        ending: "environment",
+        why: "authentication required",
+      }),
+      logged("2026-12-13T00:02:00Z", "campaign.word", { word: "budget", dollars: 500 }),
     ];
     expect(await trailedRefusal.look(NOW)).toBe(false);
     expect(trailedRefusal.state.acted).toEqual(["start 3"]);
@@ -670,21 +669,16 @@ describe("a keeper's looks, scripted", () => {
 
   it("retains pending move across a failed restart and non-stop control words instead of resurrecting an expired ordinary pause", async () => {
     const expiredPause = [
-      {
-        at: new Date(NOW - 5 * HOUR).toISOString(),
-        kind: "campaign.word" as const,
-        data: { word: "pause", why: "earlier" },
-      },
-      {
-        at: new Date(NOW - 5 * HOUR + 5 * 60_000).toISOString(),
-        kind: "campaign.waited" as const,
-        data: {
-          for: "provider",
-          until: new Date(NOW + 2 * HOUR).toISOString(),
-          ms: 7 * HOUR - 5 * MINUTE,
-          exam: "x-1",
-        },
-      },
+      logged(new Date(NOW - 5 * HOUR).toISOString(), "campaign.word" as const, {
+        word: "pause",
+        why: "earlier",
+      }),
+      logged(new Date(NOW - 5 * HOUR + 5 * 60_000).toISOString(), "campaign.waited" as const, {
+        for: "provider",
+        until: new Date(NOW + 2 * HOUR).toISOString(),
+        ms: 7 * HOUR - 5 * MINUTE,
+        exam: "x-1",
+      }),
     ];
     let alive = true;
     let launchAt = NOW - 6 * HOUR;
@@ -735,16 +729,8 @@ describe("a keeper's looks, scripted", () => {
     expect(alive).toBe(false);
     expect(started).toEqual([]);
     events.push(
-      {
-        at: new Date(NOW + 20_000).toISOString(),
-        kind: "campaign.word",
-        data: { word: "budget", dollars: 600 },
-      },
-      {
-        at: new Date(NOW + 30_000).toISOString(),
-        kind: "campaign.word",
-        data: { word: "tasks", why: "more" },
-      },
+      logged(new Date(NOW + 20_000).toISOString(), "campaign.word", { word: "budget", dollars: 600 }),
+      logged(new Date(NOW + 30_000).toISOString(), "campaign.word", { word: "tasks", why: "more" }),
     );
     expect(await look(NOW + 60_000)).toBe(false);
     expect(started).toEqual([]);
@@ -835,8 +821,7 @@ async function goOnLive(level: string) {
   fixtures.push(made.root);
   const folder = join(made.main, ".ana", "d2", "sample");
   mkdirSync(folder, { recursive: true });
-  mkdirSync(join(made.main, "tools", "campaign"), { recursive: true });
-  writeFileSync(join(made.main, "package.json"), '{ "name": "fixture" }\n');
+  lay(made.main, { "tools/campaign": null, "package.json": '{ "name": "fixture" }\n' });
   const log = join(folder, "log.jsonl");
   const terms = join(import.meta.dir, "..", "tools", "campaign", "campaign-terms.ts");
   writeFileSync(
@@ -905,8 +890,7 @@ describe.concurrent("going on with a live run after a pause", () => {
     fixtures.push(made.root);
     const folder = join(made.main, ".ana", "d2", "early");
     mkdirSync(folder, { recursive: true });
-    mkdirSync(join(made.main, "tools", "campaign"), { recursive: true });
-    writeFileSync(join(made.main, "package.json"), '{ "name": "fixture" }\n');
+    lay(made.main, { "tools/campaign": null, "package.json": '{ "name": "fixture" }\n' });
     const log = join(folder, "log.jsonl");
     writeFileSync(log, `${JSON.stringify(event("campaign.opened", { pack: "buffer" }))}\n`);
     for (const [pid, afterMove, code, got] of [

@@ -1,14 +1,20 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import {
+  assertContainedNoSymlink,
+  chmodSync,
   closeSync,
   containsPath,
   existsSync,
+  hasSymlinkInTree,
   lockExclusiveSync,
+  mkdirSync,
   mkdtempSync,
   openSync,
   posixContainsPath,
   readFileSync,
   rmSync,
+  statSync,
+  symlinkSync,
   withAsyncFileLock,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
@@ -20,17 +26,23 @@ import {
   processAnswers,
   runtimeProcess,
 } from "../src/meta/process.ts";
-import { join, sep } from "../src/meta/path.ts";
+import { dirname, join, sep } from "../src/meta/path.ts";
 import { hashJsonValue, requireJsonValue, sameJsonValue, sha256 } from "../src/meta/digest.ts";
 import { isObject, type JsonValue, keyIfDefined, keyIfNotNull, keysIf } from "../src/meta/json-shape.ts";
 import { hasText, textOr } from "../src/meta/text.ts";
 import {
+  createLineReader,
   interruptAndReapProcessGroup,
   killProcessGroup,
+  pooled,
+  processGroupExists,
+  raceTimed,
   runCaptured,
   runSync,
   runTextOrThrow,
   runTextSyncOrThrow,
+  sshOptions,
+  terminateAndReapProcessGroupId,
   zeroExitText,
 } from "../src/meta/subprocess.ts";
 import { leftAlive } from "./helpers/processes.ts";
@@ -62,6 +74,7 @@ describe("path containment", () => {
     expect(containsPath(`${root}${sep}nested`, root)).toBe(true);
     expect(containsPath(`${root}${sep}nested`, `${root}${sep}`)).toBe(true);
     expect(containsPath(`${root}-sibling`, root)).toBe(false);
+    expect(() => assertContainedNoSymlink(root, dirname(root))).toThrow("outside");
   });
 
   it("keeps POSIX profile paths separate from host or backslash spelling", () => {
@@ -231,6 +244,107 @@ describe("runCaptured", () => {
     expect(await runTextOrThrow(cmd(0))).toBe(runTextSyncOrThrow(cmd(0)));
     expect(() => runTextSyncOrThrow(cmd(3))).toThrow();
     await expect(runTextOrThrow(cmd(3))).rejects.toThrow();
+    for (const [argv, maxBuffer, told] of [
+      [cmd(3), undefined, "exited 3"],
+      [["/bin/sh", "-c", "kill -KILL $$"], undefined, "SIGKILL"],
+      [[join(scratch, "absent")], undefined, "not start"],
+      [cmd(0), 7, "7-byte"],
+    ] as const) {
+      expect(() => runTextSyncOrThrow(argv, { ...keyIfDefined("maxBuffer", maxBuffer) })).toThrow(told);
+    }
+    expect(runTextSyncOrThrow(cmd(0), { maxBuffer: 8 })).toBe("answer\n");
+    expect(runSync(["/bin/sh", "-c", "kill -KILL $$"])).toMatchObject({ exitCode: null, signal: "SIGKILL" });
+    expect(await runCaptured(cmd(0), { signal: AbortSignal.abort() })).toMatchObject({ signal: "ABORT" });
+    const halves = await runCaptured(["/bin/sh", "-c", String.raw`printf '\303'; sleep 0.1; printf '\251'`]);
+    expect(halves.stdout).toBe("é");
+  });
+
+  it("reads lines however their bytes arrive, and keeps an unended last line", async () => {
+    const wait = { ms: null, signal: null, onAbort: "aborted", onTimeout: "late" };
+    const bytes = new TextEncoder().encode("é1\n\nzwei\nrest");
+    for (let size = 1; size <= bytes.length; size++) {
+      const pieces = Array.from({ length: Math.ceil(bytes.length / size) }, (_, at) =>
+        bytes.slice(at * size, (at + 1) * size),
+      );
+      const arriving = new ReadableStream<Uint8Array>({
+        start: (into) => {
+          for (const piece of pieces) into.enqueue(piece);
+          into.close();
+        },
+      });
+      const reader = createLineReader(arriving, { maxBytes: bytes.length, overflow: "too long" });
+      const lines: (string | null)[] = [];
+      do lines.push(await reader.nextLine(wait));
+      while (lines.at(-1) !== null);
+      expect(lines).toEqual(["é1", "", "zwei", "rest", null]);
+    }
+    const never = raceTimed(new Promise(() => {}), { ...wait, ms: 20, signal: AbortSignal.abort() });
+    await expect(never).rejects.toThrow("aborted");
+    const reading = (text: string, maxBytes: number) =>
+      createLineReader(new Blob([text]).stream(), { maxBytes, overflow: "too long" });
+    expect(await reading("four", 4).nextLine(wait)).toBe("four");
+    await expect(reading("fives", 4).nextLine(wait)).rejects.toThrow("too long");
+    expect(await reading("four", 4).nextLine({ ...wait, signal: AbortSignal.abort() })).toBeNull();
+  });
+
+  it("runs as many at once as asked, at least one, and starts none after a failure", async () => {
+    for (const width of [2, 1, 0, -3, Number.NaN]) {
+      let [now, peak] = [0, 0];
+      const doubled = await pooled([1, 2, 3, 4], width, async (item) => {
+        peak = Math.max(peak, ++now);
+        await Bun.sleep(1);
+        now -= 1;
+        return item * 2;
+      });
+      expect([width, peak, doubled]).toEqual([width, width === 2 ? 2 : 1, [2, 4, 6, 8]]);
+    }
+    const started: number[] = [];
+    const failing = pooled([1, 2, 3], 1, (item) => {
+      started.push(item);
+      return Promise.reject(new Error("first"));
+    });
+    await expect(failing).rejects.toThrow("first");
+    expect(started).toEqual([1]);
+  });
+
+  it("shares a connection only through a private folder of its own, whose path a socket can hold", () => {
+    const before = Bun.env.ANA_TEST_TMPDIR;
+    const control = (folder: string) => {
+      Bun.env.ANA_TEST_TMPDIR = folder;
+      return sshOptions("host").find((option) => option.startsWith("ControlPath="));
+    };
+    try {
+      const short = mkdtempSync("/tmp/ana-ssh-");
+      const own = join(short, `ana-ssh-${String(runtimeProcess.getuid?.())}`);
+      const socket = control(short)?.slice("ControlPath=".length) ?? "";
+      expect(dirname(socket)).toBe(own);
+      expect(statSync(own).mode & 0o777).toBe(0o700);
+      const longest = 86 - socket.length;
+      for (const [length, shared] of [
+        [longest, true],
+        [longest + 1, false],
+      ] as const) {
+        const folder = join(short, "x".repeat(length - 1));
+        mkdirSync(folder);
+        expect([length, control(folder) !== "ControlPath=none"]).toEqual([length, shared]);
+      }
+      chmodSync(own, 0o755);
+      expect(() => control(short)).toThrow("private");
+      rmSync(own, { recursive: true });
+      mkdirSync(join(short, "real"), { mode: 0o700 });
+      symlinkSync("real", own);
+      expect([own, short, join(short, "real"), join(short, "none")].map(hasSymlinkInTree)).toEqual([
+        true,
+        true,
+        false,
+        false,
+      ]);
+      expect(() => control(short)).toThrow("private");
+      rmSync(short, { recursive: true });
+    } finally {
+      if (before === undefined) delete Bun.env.ANA_TEST_TMPDIR;
+      else Bun.env.ANA_TEST_TMPDIR = before;
+    }
   });
 
   it("returns soon after its child exits while a grandchild outside its group still holds both pipes", async () => {
@@ -402,5 +516,15 @@ describe("runCaptured's process group", () => {
     } finally {
       killProcessGroup(child2, "SIGKILL");
     }
+
+    const tidy = capturedSpawn(
+      ["/bin/sh", "-c", "trap 'exit 5' TERM; echo up; while :; do sleep 0.01; done"],
+      { ...quiet, stdout: "pipe", detached: true },
+    );
+    await tidy.stdout.getReader().read();
+    expect(processGroupExists(tidy.pid)).toBe(true);
+    expect(await terminateAndReapProcessGroupId(tidy.pid)).toBe(true);
+    expect(await tidy.exited).toBe(5);
+    expect([tidy.pid, 1, 0, -1, 1.5].map(processGroupExists)).toEqual([false, false, false, false, false]);
   });
 });

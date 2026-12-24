@@ -10,7 +10,7 @@ import {
 } from "../src/audit/draft-audit.ts";
 import { supplyOf } from "../src/campaign/admission.ts";
 import { judgeWeightsFor } from "../src/campaign/comparison.ts";
-import { draftOf } from "../src/campaign/opening.ts";
+import { DRAFT_NOTES_HEADING, draftOf } from "../src/campaign/opening.ts";
 import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
@@ -284,6 +284,10 @@ describe("draft shape and session gate", () => {
         "example 0 has no assignment",
       ],
       [{ ...SOUND, evaluator: "" }, "supply `evaluator` source"],
+      [{ ...SOUND, rules: [...SOUND.rules, ...SOUND.rules] }, "R1 is named twice"],
+      [{ ...SOUND, checks: [...SOUND.checks, ...SOUND.checks] }, "check-product is named twice"],
+      [{ ...SOUND, tasks: SOUND.tasks.slice(1) }, "example tasks, and at least"],
+      [{ ...SOUND, tasks: SOUND.tasks.map((task) => ({ ...task, hidden: null })) }, "needs `hidden`"],
       [{ ...SOUND, evaluatorLanguage: "typescript" }, "supply `evaluator` source in Python"],
       [{ ...SOUND, answerFormat: { type: "object" } }, "answered in plain files"],
       [{ ...PY_HIDDEN_DRAFT, evaluator: "def broken(:\n" }, "Python check program did not parse"],
@@ -299,6 +303,11 @@ describe("draft shape and session gate", () => {
       [{ ...MEASURED, objectiveTools: ["a/b"] }, "invalid verifier tool"],
       [{ ...SOUND, checks: SOUND.checks.map((c) => ({ ...c, rules: ["R99"] })) }, "holds no such rule"],
       [{ ...SOUND, accept: [...SOUND.accept, { task: 0, ...control("12") }] }, "2 accept controls"],
+      [{ ...SOUND, accept: SOUND.accept.slice(1) }, "example 0 has 0 accept controls"],
+      [{ ...SOUND, accept: SOUND.accept.slice(0, -1) }, "has 0 accept controls"],
+      [{ ...SOUND, accept: [...SOUND.accept, { task: 9, ...control("12") }] }, "names example 9"],
+      [{ ...SOUND, reject: SOUND.reject.slice(1) }, "has no reject control"],
+      [{ ...SOUND, checks: SOUND.checks.slice(1) }, "holds no such check"],
       [
         {
           ...SOUND,
@@ -330,22 +339,34 @@ describe("draft shape and session gate", () => {
     expect(draftFaults({ ...MEASURED, baseline: [{ task: 0, ...control("00012") }] })).toEqual([]);
   });
 
-  it("admits a single weighted code item and rejects an empty rubric on either lane", () => {
+  it("admits a single weighted code item and rejects an empty rubric on either lane", async () => {
     for (const lane of ["code-only", "judged"] as const) {
+      const extra = lane === "judged" ? ["one line"] : [];
       const prompt = "Rank every answer by the number of pages.";
       const mode = drafting(
-        { ...seat("draft", []).request, prompt, lane, reading: async () => ({ faults: [], notes: [] }) },
+        {
+          ...seat("draft", []).request,
+          prompt,
+          lane,
+          trial: () => extra,
+          previousFindings: () => extra,
+          reading: async () => ({ faults: ["unclear"], notes: extra }),
+        },
         async (act) => act(),
       );
+      expect(mode.opening.split("\n\n")).toHaveLength(4 + 2 * extra.length);
       expect(mode.opening).toContain(prompt);
       expect(mode.system).toContain("treat any grading formula in the brief as a proposal");
       expect(mode.system.includes("score the computed work and let a Judge decide")).toBe(lane === "judged");
       const put = toolOf(mode);
+      expect(/judge/iu.test(JSON.stringify(put.parameters))).toBe(lane === "judged");
       const check = (args: JsonObject): void => {
         validateToolArguments(put, { type: "toolCall", id: "draft", name: put.name, arguments: args });
       };
       const args = draftArgs(PY_HIDDEN_DRAFT);
       expect(() => check(args)).not.toThrow();
+      const reply = JSON.stringify(await invoke(put, "put", args));
+      expect(reply.includes(DRAFT_NOTES_HEADING)).toBe(extra.length > 0);
       const answered = [{ task: 0, answer: { mass: 12 } }];
       for (const kind of ["accept_controls", "baseline_controls", "reject_controls"])
         expect(() => check({ ...args, [kind]: answered })).toThrow("answer");
@@ -419,6 +440,7 @@ describe("draft shape and session gate", () => {
       const args = { ...draftArgs(SOUND), evaluator: { from_file: "evaluator.py" } };
       await invoke(toolOf(mode), "put", args);
       expect(draftOf(read(homeSeat.log))).toEqual(SOUND);
+      await expect(invoke(toolOf(mode), "again", args)).rejects.toThrow("No further draft");
       expect(
         toolOf(mode).prepareArguments?.({
           ...args,
@@ -443,6 +465,13 @@ describe("draft shape and session gate", () => {
       systemPrompt(OBJECTIVE).includes("of the larger measure"),
       systemPrompt(RUBRIC_OBJECTIVE).includes("on the [0, 1] scale"),
     ]).toEqual([true, true, true, true, true]);
+    const judged = { id: "clarity", kind: "judge" as const, criterion: "Explain each step." };
+    expect(
+      [RUBRIC_OBJECTIVE.items, [...RUBRIC_OBJECTIVE.items, judged], [judged]].map(
+        (items) =>
+          /The Judge (decides|compares)/u.exec(systemPrompt({ ...RUBRIC_OBJECTIVE, items }))?.[1] ?? null,
+      ),
+    ).toEqual([null, "decides", "compares"]);
 
     const walledSeat = seat("draft", [drafted(SOUND), finish]);
     const seenPaths: { home: string; cwd: string | undefined }[] = [];

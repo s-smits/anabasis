@@ -4,23 +4,12 @@ import { crashedRun } from "../src/campaign/admission.ts";
 import { affords, BudgetExhausted, flying } from "../src/campaign/opening.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import type { TaskPackage } from "../src/kernel/task.ts";
-import {
-  cloneDirectory,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "../src/meta/filesystem.ts";
+import { mkdtempSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import type { Kept } from "../tools/campaign/campaign.ts";
-import { waitOut } from "../src/solver/run.ts";
+import { waiting, waitOut } from "../src/solver/run.ts";
 import { gated, HOST, type Host, waitCrashed, waitPaused } from "../tools/campaign/campaign-terms.ts";
 import type { Campaign, Seats } from "../tools/campaign/round.ts";
 import { seat as examinerSeat, EXAMPLE, sweep } from "./helpers/examiner-seat.ts";
@@ -509,9 +498,18 @@ describe("the provider's named reset", () => {
     expect(await waitOut(logIn("stopped"), weekly, stopping, NOW, { kill: kill.signal })).toBe(false);
     const owners = [{ referee: "r1" }, { exam: "e1" }];
     for (const owner of owners) expect(await waitOut(log, weekly, host.sleep, NOW, owner)).toBe(true);
-    expect(await waitOut(log, "limit reached|1791811800", host.sleep, new Date("2026-10-12T14:00:00Z"))).toBe(
-      false,
-    );
+    for (const [at, waited] of [
+      ["2026-10-12T13:31:00.000Z", false],
+      ["2026-10-12T13:30:59.000Z", true],
+    ] as const) {
+      const passed = await waitOut(logIn(at), "limit reached|1791811800", async () => {}, new Date(at));
+      expect(passed).toBe(waited);
+    }
+    const slept: number[] = [];
+    const wait = (ms: number) => Promise.resolve(slept.push(ms)).then(() => undefined);
+    await waiting(60_000, AbortSignal.abort(), wait);
+    await waiting(60_000, new AbortController().signal, wait);
+    expect(slept).toEqual([60_000]);
     expect(await waitOut(log, new Error("exited 1"), host.sleep, NOW)).toBe(false);
     expect(await waitOut(log, null, host.sleep, NOW)).toBe(false);
     const minutes = 101 * 60_000 + 60_000;
@@ -533,6 +531,10 @@ describe("the provider's named reset", () => {
     }
     expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(false);
     expect(bareHost.slept).toEqual([5, 10, 20].map((each) => each * 60_000));
+    expect(waits(bareLog)[0]?.data).toMatchObject({
+      until: new Date(NOW.getTime() + 5 * 60_000).toISOString(),
+      estimated: true,
+    });
     const between: [EventKind, LogEvent["data"], number][] = [
       ["comparison.reported", { session: "g-1", reading: "not-scored" }, 5],
       ["campaign.ended", { ending: "environment", why: "limit" }, 5],
@@ -667,32 +669,6 @@ describe("the wait after a session the network failed", () => {
         true,
       );
       expect(slept).toEqual([expected, expected]);
-    }
-  });
-
-  it("clones directories via native clonefile and falls back to a copy that appears whole", () => {
-    const dir = mkdtempSync(join(tmpdir(), "ana-clone-dir-"));
-    try {
-      const source = join(dir, "src");
-      mkdirSync(join(source, "sub"), { recursive: true });
-      writeFileSync(join(source, "sub", "file.txt"), "payload\n");
-      symlinkSync("file.txt", join(source, "sub", "link.txt"));
-
-      const nativeDest = join(dir, "native-dest");
-      cloneDirectory(source, nativeDest);
-      expect(readFileSync(join(nativeDest, "sub", "file.txt"), "utf8")).toBe("payload\n");
-      expect(readlinkSync(join(nativeDest, "sub", "link.txt"))).toBe("file.txt");
-
-      const dest = join(dir, "later", "copied");
-      cloneDirectory(source, dest, () => false);
-      expect(readFileSync(join(dest, "sub", "file.txt"), "utf8")).toBe("payload\n");
-      expect(readlinkSync(join(dest, "sub", "link.txt"))).toBe("file.txt");
-      expect(() => cloneDirectory(source, dest)).toThrow("already exists");
-      expect(() => cloneDirectory(join(dir, "missing"), join(dir, "none"), () => false)).toThrow("ENOENT");
-      expect(existsSync(join(dir, "none"))).toBe(false);
-      expect(readdirSync(dir).filter((name) => name.startsWith(".clone-"))).toEqual([]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

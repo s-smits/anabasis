@@ -16,6 +16,7 @@ import {
   backends,
   CODEX_STREAM_TIMEOUT_MS,
   compactionMode,
+  compactionPolicy,
   retryPolicy,
 } from "../src/agent/backends/models.ts";
 import { runAgent } from "../src/agent/session.ts";
@@ -87,7 +88,22 @@ describe("the three backends", () => {
       cost: catalog.getModel("claude", "claude-opus-5-5")?.cost,
     });
     if (agyGemini === undefined || agyClaude === undefined) throw new Error("antigravity models missing");
-    expect(compactionMode(agyGemini, options)).toBe("antigravity");
+    expect([login_, agyGemini].map((model) => compactionMode(model, options))).toEqual([
+      "off",
+      "antigravity",
+    ]);
+    const windows = ["claude", "antigravity", "openrouter", "openrouter"].map((provider, at) => ({
+      provider,
+      contextWindow: at === 3 ? 400_000 : 45_000,
+    }));
+    expect(
+      windows.map(compactionPolicy).map((each) => [each.enabled, each.reserveTokens, each.backgroundTokens]),
+    ).toEqual([
+      [false, 16_384, 0],
+      [false, 16_384, 0],
+      [true, 16_384, 0],
+      [true, 116_384, 0],
+    ]);
     expect(antigravityVendor(agyGemini.id)).toBe("google");
     expect(antigravityVendor(agyClaude.id)).toBe("anthropic");
     expect(antigravityVendor("other-model")).toBeNull();
@@ -327,10 +343,7 @@ describe("the three backends", () => {
       ({ kind, data }) => kind === "solve.turn" && data.solve === "aborted-mid-retry",
     );
     expect(abortedTurns).toHaveLength(1);
-    expect(abortedTurns[0]?.data.turn).toBe(1);
-    expect(
-      Array.isArray(abortedTurns[0]?.data.retried) ? abortedTurns[0].data.retried.length : 0,
-    ).toBeGreaterThanOrEqual(1);
+    expect(abortedTurns[0]?.data).toMatchObject({ turn: 1, stopReason: "error" });
 
     const claudeSeen: (string | undefined)[] = [];
     const claudeStub = backends(options);
@@ -660,6 +673,10 @@ it("classifies Codex auth state without exposing tokens", () => {
       tokens: { access_token: jwt(1000, "acct-a"), refresh_token: "env-refresh" },
     });
     expect(codexCredential().refresh).toBe("disk-refresh");
+    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({
+      tokens: { access_token: jwt(2000, "acct-a"), refresh_token: "env-refresh" },
+    });
+    expect(codexCredential().refresh).toBe("env-refresh");
     Bun.env[CODEX_AUTH_ENV] = JSON.stringify({
       tokens: { access_token: jwt(1000, "acct-b"), refresh_token: "env-refresh" },
     });

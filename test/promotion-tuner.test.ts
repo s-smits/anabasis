@@ -12,6 +12,8 @@ import { join, resolve } from "../src/meta/path.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { execTextSync } from "./helpers/bun-spawn-sync.ts";
+import { lay } from "./helpers/lay.ts";
+import { logged } from "./helpers/logged.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const CHEAP: Paired[] = Array.from({ length: 6 }, (_, at) => ({
@@ -35,31 +37,26 @@ function replay(
   const frontier: JsonObject = { ...scored(pairs), of: pairs.map(({ task }) => task) };
   const events: LogEvent[] = [
     ...before,
-    {
-      at: "2026-10-26T00:00:00.000Z",
-      kind: "comparison.reported",
-      data: {
-        session: "g-1",
-        old: "reference",
-        fresh: "candidate",
-        setting: "s",
-        solves: 4,
-        versions: pairs.map(({ task }) => task),
-        frontier,
-        retained: "unmeasured",
-        scored: scored(pairs),
-        level: 0.02,
-        reading: "step",
-        points: { validity: 0, objective: 0, bill: 600 },
-      },
-    },
+    logged("2026-10-26T00:00:00.000Z", "comparison.reported", {
+      session: "g-1",
+      old: "reference",
+      fresh: "candidate",
+      setting: "s",
+      solves: 4,
+      versions: pairs.map(({ task }) => task),
+      frontier,
+      retained: "unmeasured",
+      scored: scored(pairs),
+      level: 0.02,
+      reading: "step",
+      points: { validity: 0, objective: 0, bill: 600 },
+    }),
     ...(promoted
       ? [
-          {
-            at: "2026-10-26T00:01:00.000Z",
-            kind: "harness.promoted" as const,
-            data: { from: "reference", harness: "candidate" },
-          },
+          logged("2026-10-26T00:01:00.000Z", "harness.promoted" as const, {
+            from: "reference",
+            harness: "candidate",
+          }),
         ]
       : []),
   ];
@@ -111,11 +108,13 @@ it("counts an A/A false step one-sided, as a promotion reads, over the A/As that
 it("reads a starter read's step as no promotion, though the new side won every task", async () => {
   const tree = await loadTree(ROOT);
   const won = CHEAP.map((pair) => ({ ...pair, old: [false, false] }));
-  const started = (starter: string): LogEvent => ({
-    at: "2026-10-25T23:59:00.000Z",
-    kind: "comparison.started",
-    data: { session: "g-1", old: "reference", fresh: "candidate", starter },
-  });
+  const started = (starter: string): LogEvent =>
+    logged("2026-10-25T23:59:00.000Z", "comparison.started", {
+      session: "g-1",
+      old: "reference",
+      fresh: "candidate",
+      starter,
+    });
   const added = (starter: string) => replay(tree, won, { before: [started(starter)], promoted: false }).added;
   expect([added("candidate"), added("elsewhere")]).toEqual([0, 1]);
 });
@@ -244,11 +243,10 @@ it("loads a pre-rename worktree exporting readsStep without isSignificant", asyn
     ]);
     expect(unavailable).toContain("A/A controls (release fold) unavailable on this tree");
 
-    mkdirSync(join(tree, "src", "campaign"), { recursive: true });
-    writeFileSync(
-      join(tree, "src", "campaign", "climb.ts"),
-      "export const climbReportData = () => ({ controls: [{ able: true, step: true, level: 2 }] });\n",
-    );
+    lay(tree, {
+      "src/campaign/climb.ts":
+        "export const climbReportData = () => ({ controls: [{ able: true, step: true, level: 2 }] });\n",
+    });
     const badTree = await loadTree(tree);
     expect(() => badTree.releaseControls?.([])).toThrow("malformed A/A control");
   } finally {
@@ -258,32 +256,26 @@ it("loads a pre-rename worktree exporting readsStep without isSignificant", asyn
 
 it("attributes judged pair, draft-audit, and unfinished referee turns without charging builder", async () => {
   const tree = await loadTree(ROOT);
-  const turn = (at: string, reader: string, total: number): LogEvent => ({
-    at,
-    kind: "referee.turn",
-    data: { reader, turn: 1, usage: { input: 0, output: 0, cost: { total } } },
-  });
+  const turn = (at: string, reader: string, total: number): LogEvent =>
+    logged(at, "referee.turn", { reader, turn: 1, usage: { input: 0, output: 0, cost: { total } } });
   const events: LogEvent[] = [
-    { at: "2026-11-26T00:00:00.000Z", kind: "draft.started", data: { session: "d-1" } },
+    logged("2026-11-26T00:00:00.000Z", "draft.started", { session: "d-1" }),
     turn("2026-11-26T00:02:00.000Z", "r-d", 3),
-    {
-      at: "2026-11-26T00:05:00.000Z",
-      kind: "referee.draft",
-      data: { session: "d-1", reader: "r-d", billed: 3 },
-    },
+    logged("2026-11-26T00:05:00.000Z", "referee.draft", { session: "d-1", reader: "r-d", billed: 3 }),
     turn("2026-11-26T00:05:30.000Z", "draft-d-1-2", 4),
-    { at: "2026-11-26T00:06:00.000Z", kind: "draft.finished", data: { session: "d-1", billed: 2 } },
-    { at: "2026-11-26T00:10:00.000Z", kind: "comparison.started", data: { session: "g-1" } },
+    logged("2026-11-26T00:06:00.000Z", "draft.finished", { session: "d-1", billed: 2 }),
+    logged("2026-11-26T00:10:00.000Z", "comparison.started", { session: "g-1" }),
     turn("2026-11-26T00:15:00.000Z", "j-1:report:ab", 12),
-    {
-      at: "2026-11-26T00:20:00.000Z",
-      kind: "referee.pair",
-      data: { comparison: "g-1", reader: "j-1", readers: ["j-1:report:ab"], billed: 12 },
-    },
+    logged("2026-11-26T00:20:00.000Z", "referee.pair", {
+      comparison: "g-1",
+      reader: "j-1",
+      readers: ["j-1:report:ab"],
+      billed: 12,
+    }),
     turn("2026-11-26T00:22:00.000Z", "judge-open:holistic:ab", 6),
     turn("2026-11-26T00:23:00.000Z", "reader-open", 1.5),
-    { at: "2026-11-26T00:25:00.000Z", kind: "comparison.reported", data: { session: "g-1" } },
-    { at: "2026-11-26T00:26:00.000Z", kind: "harness.promoted", data: { from: "a", harness: "b" } },
+    logged("2026-11-26T00:25:00.000Z", "comparison.reported", { session: "g-1" }),
+    logged("2026-11-26T00:26:00.000Z", "harness.promoted", { from: "a", harness: "b" }),
   ];
   const { lines } = epochLines(tree, events, [events.length - 1]);
   expect(lines.find((line) => line.includes("Examiner"))).toContain("$9.00");
@@ -322,11 +314,9 @@ it("scores judged unit-scale tasks through treeMechanism and reconciles via repl
   expect(mechanism.score(judgedTask)).toBeGreaterThan(0);
   const logsDir = mkdtempSync(join(tmpdir(), "ana-tuner-panel-"));
   try {
-    mkdirSync(join(logsDir, "empty-run"), { recursive: true });
-    writeFileSync(
-      join(logsDir, "empty-run", "log.jsonl"),
-      `${JSON.stringify({ at: "2026-11-25T00:00:00.000Z", kind: "campaign.opened", data: { judged: true } })}\n`,
-    );
+    lay(logsDir, {
+      "empty-run/log.jsonl": `${JSON.stringify(logged("2026-11-25T00:00:00.000Z", "campaign.opened", { judged: true }))}\n`,
+    });
     const out = execTextSync(process.execPath, [
       join(ROOT, ".claude/skills/promotion-tuner/scripts/replay.ts"),
       "--logs",
@@ -358,32 +348,29 @@ it("honours recorded test=sign and screened flags when replaying comparisons and
       objective: { direction: "higher" as const, scale: "unit" as const, old: [0.5, 0.5], fresh: [0.4, 0.4] },
     })),
   ];
-  const signStart: LogEvent = {
-    at: "2026-10-25T23:59:00.000Z",
-    kind: "comparison.started",
-    data: { session: "g-1", old: "reference", fresh: "candidate", test: "sign" },
-  };
+  const signStart: LogEvent = logged("2026-10-25T23:59:00.000Z", "comparison.started", {
+    session: "g-1",
+    old: "reference",
+    fresh: "candidate",
+    test: "sign",
+  });
   const baseEvents: LogEvent[] = [
     signStart,
-    {
-      at: "2026-10-26T00:00:00.000Z",
-      kind: "comparison.reported",
-      data: {
-        session: "g-1",
-        old: "reference",
-        fresh: "candidate",
-        setting: "s",
-        solves: 4,
-        versions: splitPairs.map(({ task }) => task),
-        frontier: { ...scored(splitPairs, "sign"), of: splitPairs.map(({ task }) => task) },
-        retained: "unmeasured",
-        scored: scored(splitPairs, "sign"),
-        level: 0.02,
-        reading: "no-step",
-        screened: true,
-        points: { validity: 6000, objective: -200 },
-      },
-    },
+    logged("2026-10-26T00:00:00.000Z", "comparison.reported", {
+      session: "g-1",
+      old: "reference",
+      fresh: "candidate",
+      setting: "s",
+      solves: 4,
+      versions: splitPairs.map(({ task }) => task),
+      frontier: { ...scored(splitPairs, "sign"), of: splitPairs.map(({ task }) => task) },
+      retained: "unmeasured",
+      scored: scored(splitPairs, "sign"),
+      level: 0.02,
+      reading: "no-step",
+      screened: true,
+      points: { validity: 6000, objective: -200 },
+    }),
   ];
   const signTotals = emptyTotals();
   const signLines = campaignLines(
@@ -405,60 +392,59 @@ it("counts both reference-only replay A/A and release-fold starter splits", asyn
   const versions = Array.from({ length: 6 }, (_, i) => `v${String(i)}`);
   const events: LogEvent[] = [
     ...versions.flatMap((version): LogEvent[] => [
-      { at, kind: "task.proposed", data: { version, family: `f-${version}` } },
-      { at, kind: "task.gate", data: { version, outcome: "passed", gate: 1 } },
+      logged(at, "task.proposed", { version, family: `f-${version}` }),
+      logged(at, "task.gate", { version, outcome: "passed", gate: 1 }),
     ]),
-    {
-      at,
-      kind: "comparison.started",
-      data: { session: "g-1", old: "promoted", fresh: "starter", starter: "starter", tasks: versions },
-    },
+    logged(at, "comparison.started", {
+      session: "g-1",
+      old: "promoted",
+      fresh: "starter",
+      starter: "starter",
+      tasks: versions,
+    }),
     ...versions.flatMap((version, idx): LogEvent[] =>
       ["promoted", "starter"].flatMap((harness): LogEvent[] => {
         const condObj = conditionOf(version, harness);
         const cond = hashJsonValue(condObj);
         return [
-          { at, kind: "condition.recorded", data: { id: cond, condition: requireJsonValue(condObj) } },
+          logged(at, "condition.recorded", { id: cond, condition: requireJsonValue(condObj) }),
           ...[0, 1].flatMap((rollout): LogEvent[] => {
             const solve = `s-${harness}-${String(idx)}-${String(rollout)}`;
             const valid = harness === "promoted" ? true : rollout === idx % 2;
             return [
-              {
-                at,
-                kind: "solve.started",
-                data: { solve, task: version, harness, condition: cond, comparison: "g-1" },
-              },
-              {
-                at,
-                kind: "solve.finished",
-                data: { solve, ending: valid ? { outcome: "pass" } : { outcome: "fail", kind: "no-answer" } },
-              },
-              { at, kind: "verdict", data: { solve, task: version, harness, valid } },
+              logged(at, "solve.started", {
+                solve,
+                task: version,
+                harness,
+                condition: cond,
+                comparison: "g-1",
+              }),
+              logged(at, "solve.finished", {
+                solve,
+                ending: valid ? { outcome: "pass" } : { outcome: "fail", kind: "no-answer" },
+              }),
+              logged(at, "verdict", { solve, task: version, harness, valid }),
             ];
           }),
         ];
       }),
     ),
-    {
-      at,
-      kind: "comparison.reported",
-      data: {
-        session: "g-1",
-        old: "promoted",
-        fresh: "starter",
-        starter: "starter",
-        setting: settingId(conditionOf("v0", "promoted")),
-        solves: 2,
-        versions,
-        frontier: { of: versions, differences: [0, 0, 0, 0, 0, 0] },
-        retained: "unmeasured",
-        scored: { differences: [0, 0, 0, 0, 0, 0], wins: 0, losses: 0, ties: 6, p: 1 },
-        noise: { differences: [0, 0, 0, 0, 0, 0], flips: 0 },
-        level: 0.02,
-        reading: "no-step",
-        points: { validity: 0, objective: 0 },
-      },
-    },
+    logged(at, "comparison.reported", {
+      session: "g-1",
+      old: "promoted",
+      fresh: "starter",
+      starter: "starter",
+      setting: settingId(conditionOf("v0", "promoted")),
+      solves: 2,
+      versions,
+      frontier: { of: versions, differences: [0, 0, 0, 0, 0, 0] },
+      retained: "unmeasured",
+      scored: { differences: [0, 0, 0, 0, 0, 0], wins: 0, losses: 0, ties: 6, p: 1 },
+      noise: { differences: [0, 0, 0, 0, 0, 0], flips: 0 },
+      level: 0.02,
+      reading: "no-step",
+      points: { validity: 0, objective: 0 },
+    }),
   ];
   const totals = emptyTotals();
   campaignLines({ ...tree, read: () => events }, { name: "starter-aa", path: "unused" }, totals);
@@ -504,29 +490,27 @@ it("enforces the sign-test material regression veto on judged comparisons and A/
   ];
   const judge = { weights: { code: 1, judge: 1 } };
   const vetoEvents: LogEvent[] = [
-    {
-      at: "2026-12-20T00:00:00.000Z",
-      kind: "comparison.started",
-      data: { session: "g-v", old: "ref", fresh: "cand", test: "sign", judge },
-    },
-    {
-      at: "2026-12-20T00:01:00.000Z",
-      kind: "comparison.reported",
-      data: {
-        session: "g-v",
-        old: "ref",
-        fresh: "cand",
-        setting: "s",
-        solves: 4,
-        versions: judgedPairs.map(({ task }) => task),
-        frontier: { ...scored(judgedPairs, "sign"), of: judgedPairs.map(({ task }) => task), vetoed: true },
-        retained: "unmeasured",
-        scored: { ...scored(judgedPairs, "sign"), vetoed: true },
-        level: 0.05,
-        reading: "no-step",
-        points: { validity: 0, objective: 400 },
-      },
-    },
+    logged("2026-12-20T00:00:00.000Z", "comparison.started", {
+      session: "g-v",
+      old: "ref",
+      fresh: "cand",
+      test: "sign",
+      judge,
+    }),
+    logged("2026-12-20T00:01:00.000Z", "comparison.reported", {
+      session: "g-v",
+      old: "ref",
+      fresh: "cand",
+      setting: "s",
+      solves: 4,
+      versions: judgedPairs.map(({ task }) => task),
+      frontier: { ...scored(judgedPairs, "sign"), of: judgedPairs.map(({ task }) => task), vetoed: true },
+      retained: "unmeasured",
+      scored: { ...scored(judgedPairs, "sign"), vetoed: true },
+      level: 0.05,
+      reading: "no-step",
+      points: { validity: 0, objective: 400 },
+    }),
   ];
   const vetoTotals = emptyTotals();
   campaignLines(

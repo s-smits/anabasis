@@ -15,7 +15,7 @@ describe("hostTool", () => {
     const fakeDir = mkdtempSync(join(tmpdir(), "ana-hosttool-fake-"));
     scratch.push(fakeDir);
     const fake = join(fakeDir, "git");
-    writeFileSync(fake, "#!/bin/sh\nexit 0\n");
+    writeFileSync(fake, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     const child = Bun.spawn({
       cmd: [
         runtimeProcess.execPath,

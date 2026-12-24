@@ -6,9 +6,10 @@ import { poweredFloor } from "../src/kernel/compare.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 
 const AT = "2026-11-26T00:00:00.000Z";
+const ev = (kind: EventKind, data: JsonObject): LogEvent => ({ at: AT, kind, data });
 const STARTER = "starter-h";
-const CHECKED: LogEvent = { at: AT, kind: "checker.read", data: { contract: "c", checks: "k", faults: [] } };
-const FROZEN: LogEvent = { at: AT, kind: "contract.frozen", data: { contract: "c", checks: "k" } };
+const CHECKED: LogEvent = ev("checker.read", { contract: "c", checks: "k", faults: [] });
+const FROZEN: LogEvent = ev("contract.frozen", { contract: "c", checks: "k" });
 const PLAN: Plan = {
   patience: 2,
   unprepared: false,
@@ -20,7 +21,6 @@ const PLAN: Plan = {
   promotions: null,
 };
 
-const ev = (kind: EventKind, data: JsonObject): LogEvent => ({ at: AT, kind, data });
 const examFin = (session: string, heldIds: readonly string[] = [], ended = "finished") =>
   ev("exam.finished", { session, ended, held: [...heldIds] });
 const promotedH1 = () => ev("harness.promoted", { harness: "h-1", from: STARTER, rests: [] });
@@ -466,8 +466,26 @@ describe("scheduler decision boundaries", () => {
     ];
     expect(supplyRun(gatedAfterCompare, PLAN)).toBe(0);
 
+    const powered = poweredFloor(PLAN.wanted.level, 40);
+    const undecided = [
+      ev("campaign.opened", { freshIncumbent: true }),
+      CHECKED,
+      FROZEN,
+      ev("build.checkpoint", { session: "b-1", harness: "h-1", incumbent: STARTER }),
+      ...manyHeld("t", powered),
+    ];
+    const large = { ...PLAN, practice: null, wanted: { ...PLAN.wanted, target: 40 } };
+    expect(nextAction(undecided, large)).toMatchObject({ move: "examine", code: "decision" });
+    const compares = { move: "compare", fresh: "h-1" };
+    expect(nextAction([...undecided, examFin("x-1")], large)).toMatchObject(compares);
+    const oneShort = [...undecided, ...manyHeld("u", 39 - powered)];
+    expect(nextAction(oneShort, large)).toMatchObject({ move: "examine", code: "decision" });
+    expect(nextAction([...oneShort, ...held("last")], large)).toMatchObject(compares);
+
     const emptyFirst = [...base, examFin("x-1"), examFin("x-2")];
     expect(supplyRun(emptyFirst, PLAN)).toBe(2);
+    const review = ev("campaign.move", { move: "examine", code: "practice", session: "x-1" });
+    expect(supplyRun([review, ...emptyFirst], PLAN)).toBe(1);
 
     const shortWithPatienceSpent = [
       CHECKED,
@@ -538,6 +556,11 @@ describe("scheduler decision boundaries", () => {
         practice: null,
       }),
     ).toMatchObject({ code: "tasks", move: "examine" });
+    const fresh = [ev("campaign.opened", { freshIncumbent: true }), CHECKED, FROZEN, ...manyHeld("t", 1)];
+    expect([PLAN, { ...PLAN, practice: null }].map((plan) => nextAction(fresh, plan).move)).toEqual([
+      "prepare",
+      "build",
+    ]);
     expect(tasksToAskFor([CHECKED, FROZEN, ...manyHeld("t", 5)], PLAN)).toBe(5);
     expect(
       tasksToAskFor(
@@ -686,6 +709,14 @@ describe("scheduler decision boundaries", () => {
       checkpoint("b-2", "h-2"),
     ];
     expect(nextAction(earlierStep, PLAN)).toMatchObject({ move: "promote", harness: "h-1" });
+    for (const [freshIncumbent, promotes] of [
+      [true, false],
+      [false, true],
+    ] as const) {
+      const cut = compared("g-1", STARTER, "h-1", "step", { valid: roomStep(), capped: true });
+      const { move } = nextAction([ev("campaign.opened", { freshIncumbent }), ...base, ...cut], PLAN);
+      expect(move === "promote").toBe(promotes);
+    }
 
     const freshSideNoRoom = [
       ...base,
@@ -826,6 +857,7 @@ describe("scheduler decision boundaries", () => {
       released("t-0"),
       ev("task.gate", { version: "c-0", gate: 1, outcome: "passed" }),
       ...manyHeld("c-x", 3),
+      ev("task.state", { version: "t-7", state: "refused" }),
       checkpoint("b-1", "h-1"),
       ...compared("g-1", STARTER, "h-1", "no-step"),
     ];

@@ -9,7 +9,6 @@ import {
   isString,
   type JsonObject,
   keyIfDefined,
-  keysIf,
 } from "../../meta/json-shape.ts";
 import { isSafePathSegment, join } from "../../meta/path.ts";
 import { runtimeProcess } from "../../meta/process.ts";
@@ -202,7 +201,6 @@ function forkPoint(
 }
 
 function unpinned(line: string): string {
-  if (!line.includes("prompt_snapshot") && !line.includes("\\u")) return line;
   const entry = parsedLines(line)[0]?.[1];
   const { systemPrompt: _pinned, ...attachment } = asRecord(entry?.attachment) ?? {};
   return attachment.type === "prompt_snapshot" ? capturedJsonStringify({ ...entry, attachment }) : line;
@@ -231,7 +229,6 @@ export function stageResume(
   persist: ClaudePersist,
   results: readonly { readonly tool_use_id: string | undefined }[],
 ): string {
-  if (!isSafePathSegment(persist.seat)) throw new Error("Invalid transcript name");
   const source = join(persist.dir, `${persist.seat}.jsonl`);
   const { sessionId, turns, lines } = transcriptTurns(readFileSync(source, "utf8"));
   const last = turns.at(-1);
@@ -287,14 +284,16 @@ export function saveTranscript(
   return null;
 }
 
-export const usageOf = (input = 0, output = 0, cacheRead = 0, reasoning = 0): Usage => ({
+const NO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+
+export const usageOf = (input = 0, output = 0, cacheRead = 0, reasoning = 0) => ({
   input,
   output,
   cacheRead,
   cacheWrite: 0,
   totalTokens: input + output + cacheRead,
-  ...keysIf(reasoning > 0, () => ({ reasoning })),
-  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  reasoning,
+  cost: { ...NO_COST },
 });
 
 const USAGE_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] as const;
@@ -303,8 +302,9 @@ const COST_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "total"] as c
 export function addUsage(into: Usage, usage: Usage): void {
   for (const field of USAGE_FIELDS) into[field] += usage[field];
   for (const field of COST_FIELDS) into.cost[field] += usage.cost[field];
-  if (usage.cacheWrite1h !== undefined) into.cacheWrite1h = (into.cacheWrite1h ?? 0) + usage.cacheWrite1h;
-  if (usage.reasoning !== undefined) into.reasoning = (into.reasoning ?? 0) + usage.reasoning;
+  for (const field of ["cacheWrite1h", "reasoning"] as const) {
+    if (usage[field] !== undefined) into[field] = (into[field] ?? 0) + usage[field];
+  }
 }
 
 export const emptyTurn = (model: Model<Api>, responseModel?: string): AssistantMessage => ({

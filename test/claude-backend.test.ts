@@ -45,6 +45,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
 import { claimed } from "../src/sandbox/policy.ts";
+import { lay } from "./helpers/lay.ts";
 
 interface Launch {
   argv: string[];
@@ -157,8 +158,7 @@ function sandbox(
   const id = `s-${String((seq += 1))}`;
   const home = mkdtempSync(join(root, `${id}-`));
   const [shutdown, signal] = [new AbortController(), new AbortController()];
-  writeFileSync(join(home, "launch.jsonl"), "");
-  writeFileSync(join(home, "usage.jsonl"), "");
+  lay(home, { "launch.jsonl": "", "usage.jsonl": "" });
   const replay = (name = TEXT, mutate: (text: string) => string = (text) => text) =>
     writeFileSync(join(home, "replay.jsonl"), mutate(readFileSync(join(FIXTURES, name), "utf8")));
   replay(replayName, edit);
@@ -295,11 +295,8 @@ describe.concurrent("Claude SDK 0.3.332 launch surface", () => {
         ]).toEqual([expModel, expEffort, expTools, "bypassPermissions"]);
         expect(flag(launch, "--thinking-display")).toBe(reasoning === undefined ? undefined : "summarized");
         for (const arg of [
-          "--allow-dangerously-skip-permissions",
-          "--strict-mcp-config",
-          "--include-partial-messages",
-          "--setting-sources=",
-          "--no-session-persistence",
+          ..."--allow-dangerously-skip-permissions --strict-mcp-config --include-partial-messages".split(" "),
+          ..."--setting-sources= --no-session-persistence".split(" "),
         ]) {
           expect(launch.argv).toContain(arg);
         }
@@ -942,6 +939,8 @@ describe.concurrent("Claude live spend via claudeSpendNow", () => {
       expect(sat.crash).toBeNull();
       const init = valid.launched().stdin.find((line) => asRecord(line.request)?.subtype === "initialize");
       expect(asRecord(init?.request)?.sdkMcpServers).toBeUndefined();
+      const asked = valid.launched().stdin.find((line) => asRecord(line.request)?.subtype === "get_usage");
+      expect(asRecord(asked?.request)).toMatchObject({ skip_behaviors: true });
       expect(spent?.billed).toBeCloseTo((haiku.cost.input * 41_000) / 1_000_000, 10);
       expect(await claudeSpendNow("no-such-session")).toBeNull();
     } finally {
@@ -1061,7 +1060,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
             is_error: false,
             session_id: sid,
             modelUsage: {},
-            total_cost_usd: 0,
+            total_cost_usd: 0.25,
           }),
           "",
         ].join("\n"),
@@ -1092,6 +1091,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
         over: () => delivered.includes(id),
       });
       expect(result.crash).toBeNull();
+      expect(result.spent.reportedCost).toBe(offset === 0 ? 0.25 : null);
       const saved = transcriptTurns(readFileSync(join(dir, `${seat}.jsonl`), "utf8"));
       expect(saved.turns.map((t) => t.open)).toEqual([
         ...Array.from({ length: offset }, () => []),

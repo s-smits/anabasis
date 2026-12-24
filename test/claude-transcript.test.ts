@@ -1,10 +1,12 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import {
+  addUsage,
   CLAUDE_PROJECT_DIR,
   saveTranscript,
   stageFork,
   stageResume,
   transcriptTurns,
+  usageOf,
 } from "../src/agent/backends/claude-transcript.ts";
 import {
   existsSync,
@@ -26,6 +28,7 @@ const row = (type: string, uuid: string, extra: JsonObject = {}) =>
   JSON.stringify({ type, uuid, sessionId: sid, ...extra });
 const assistant = (uuid: string, id: string, content: JsonObject[], extra: JsonObject = {}) =>
   row("assistant", uuid, { message: { id, model: "claude-opus-5-5", content }, ...extra });
+const uuidsIn = (text: string) => [...text.matchAll(/"uuid":"([^"]*)"/gu)].map(([, uuid]) => uuid ?? "");
 const done = (uuid: string, id: string) => assistant(uuid, id, [{ type: "text", text: "Done." }]);
 
 const transcript = `${[
@@ -97,22 +100,21 @@ describe.concurrent("Claude transcript forks and saves", () => {
           join(dir, "config", "projects", CLAUDE_PROJECT_DIR, `${sid}.jsonl`),
           "utf8",
         );
-        expect(staged).toContain(`"uuid":"${expected}"`);
+        expect(uuidsIn(staged)).toEqual(uuidsIn(raw).slice(0, uuidsIn(raw).indexOf(expected) + 1));
         expect(staged).not.toContain('"systemPrompt":"Old prompt."');
-        if (raw === compacted && atTurn === 2) {
-          expect(staged).not.toContain("compact_boundary");
-          expect(staged).not.toContain('"uuid":"a4"');
-        }
-        if (raw === compacted && atTurn === 4) {
-          expect(staged).toContain("compact_boundary");
-          expect(staged).toContain('"uuid":"a4"');
-        }
       } else expect(stage).toThrow(expected);
     }
     const parsed = transcriptTurns(compacted);
     expect(parsed.compactions).toEqual([3]);
     expect(parsed.turns[0]).toMatchObject({ turn: 1, thinking: "hmm", tools: ["bash"] });
     expect(parsed.turns[3]).toMatchObject({ turn: 4, endUuid: "a4" });
+  });
+
+  it("adds one turn's use to another's, and a long cache write only where one was told", () => {
+    const into = { ...usageOf(1, 2, 3, 4) };
+    addUsage(into, { ...usageOf(10, 20, 30, 40), cacheWrite1h: 5 });
+    addUsage(into, usageOf());
+    expect<object>(into).toEqual({ ...usageOf(11, 22, 33, 44), cacheWrite1h: 5 });
   });
 
   it("saves only the named session's transcript, under a safe seat name", () => {

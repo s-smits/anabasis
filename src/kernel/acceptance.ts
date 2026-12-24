@@ -50,6 +50,7 @@ import {
   formatFailureDetails,
   OBJECTIVE,
   objectiveOf,
+  remembering,
   requiredToolsOf,
   scoresOf,
   spelled,
@@ -188,6 +189,7 @@ function doNothingAnswer(
 
 const UNIT_HIGHER = { direction: "higher", scale: "unit" } as const;
 const SPECIALIST_CEILING = 0.8;
+const PROBES_AT_ONCE = 4;
 const SIDES = ["before", "after"] as const;
 type Side = (typeof SIDES)[number];
 const decoyDir = (side: Side, kind: "decoy" | "unrelated") =>
@@ -372,7 +374,7 @@ export async function probeWitnessFiles(input: {
       retry: null,
       notes: [],
     };
-  const probed = await pooled(singleFileOmissions(witness, true), 4, async (probe) => ({
+  const probed = await pooled(singleFileOmissions(witness, true), PROBES_AT_ONCE, async (probe) => ({
     probe,
     res: await verify(task, probe.answer ?? witness.answer, signal, probe.files),
   }));
@@ -389,11 +391,12 @@ export async function probeWitnessFiles(input: {
 
 async function runProbes(given: Read, accepted: readonly ControlAnswerRun[], unchanged: Unchanged) {
   const { tasks, width } = given;
+  const verify = remembering(given.verify);
   const runBatch = async <P extends BaseProbe>(probes: readonly P[]): Promise<Probed<P>[]> =>
     (
       await pooled(probes, width, async (probe) => ({
         ...probe,
-        verdict: await given.verify(probe.task, probe.answer ?? probe.run.answer, undefined, probe.files),
+        verdict: await verify(probe.task, probe.answer ?? probe.run.answer, undefined, probe.files),
       }))
     ).filter(({ verdict }) => verdict.kind !== "non-result");
   const others = (run: ControlAnswerRun) => tasks.filter((other) => other.taskId !== run.taskId);

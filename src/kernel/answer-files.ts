@@ -121,7 +121,6 @@ export function capturedBuffers(
     return filed(path, buf);
   });
   checkCaptureBounds(files.length, total);
-  if (!safePaths(files.map((file) => file.path))) throw new Error("invalid answer file path");
   return files;
 }
 
@@ -183,7 +182,6 @@ const storeOf = (log: string) => join(dirname(log), "states", DELIVERABLES.folde
 
 export function keepAnswerFiles(log: string, files: readonly AnswerFile[]): FileManifest[] {
   const store = storeOf(log);
-  if (files.length === 0) return [];
   mkdirSync(store, { recursive: true });
   return files.map((file) => {
     const bytes = Buffer.from(file.base64, "base64");
@@ -205,7 +203,7 @@ export function readAnswerFiles(log: string, manifest: readonly FileManifest[]):
     } catch (error) {
       throw new Error(`answer file ${file.path} is not in the campaign's store (${at})`, { cause: error });
     }
-    if (bytes.length !== file.bytes || sha256(bytes) !== file.sha256) {
+    if (sha256(bytes) !== file.sha256) {
       throw new Error(`answer file ${file.path} does not match its manifest`);
     }
     return filed(file.path, bytes);

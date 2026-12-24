@@ -69,6 +69,7 @@ import {
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
+import { backends } from "../src/agent/backends/models.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 import { containing, copies, matching, objectWith } from "./helpers/matchers.ts";
 // SAFETY: verify_dir reads only `context.abortSignal` and touches no execution API methods.
@@ -464,6 +465,19 @@ describe("verify_dir workspace probes", () => {
       expect(Buffer.byteLength(JSON.stringify(listed))).toBeLessThanOrEqual(64 * 4096);
       expect(asRecord(deck)?.unlisted).toBe(count - length);
       if (expectedShown !== null) expect(length).toBe(expectedShown);
+    }
+    const bare = Buffer.byteLength(JSON.stringify({ path: "0", text: "" })) + 1;
+    for (const [last, room] of [
+      [4096 - bare, 64],
+      [4097 - bare, 63],
+    ] as const) {
+      const entries = Array.from({ length: 64 }, (_none, at) => ({
+        path: String(at % 10),
+        text: "x".repeat(at === 63 ? last : 4096 - bare),
+      }));
+      expect(shownFiles("unread.jsonl", [], [{ path: "a.zip", base64: "", entries }])).toMatchObject([
+        { unlisted: 64 - room },
+      ]);
     }
     const one = [{ path: "a.xml", text: "<a/>" }];
     expect(
@@ -1280,6 +1294,7 @@ describe("adversarial draft audit", () => {
       expect(pass2.sent[1]).toContain(needle);
     }
     expect(verifiedInputLen).toBe(bigCsv.length);
+    for (const slot of ["t-1", "t-2"]) expect(pass2.sent.at(-1)).toContain(String.raw`"task ${slot}\n`);
 
     const toctou = setup([
       writeAnswer({ span: -1, members: [{ area: 3 }] }, "t-1"),
@@ -1482,7 +1497,7 @@ describe("adversarial draft audit", () => {
     );
     expect([skippedEmpty.verdict, emptyControls.calls()]).toEqual(["skipped", 0]);
     for (const [msgs, wantSummary, wantErr] of [
-      [copies(36, fauxAssistantMessage("No tool call.")), "draft audit recorded no verdict", undefined],
+      [copies(36, verifyTask("t-1")), "draft audit recorded no verdict", undefined],
       [
         [fauxAssistantMessage("", { stopReason: "error", errorMessage: "provider down" })],
         "draft audit skipped: provider down",
@@ -1493,9 +1508,42 @@ describe("adversarial draft audit", () => {
       const { pass: _none, ...unnumbered } = open.draftCase();
       const skipped = await reviewDraft(open.reader, unnumbered);
       expect([skipped.verdict, skipped.summary, skipped.error]).toEqual(["skipped", wantSummary, wantErr]);
+      expect(open.sent.findIndex((said) => said.includes("wrap up"))).toBe(wantErr === undefined ? 34 : -1);
       const logged = read(open.log).find(({ kind }) => kind === "referee.draft")?.data;
       expect([logged?.pass, logged?.error]).toEqual([1, wantErr ?? null]);
     }
+  });
+
+  it("drops a sound review whose session then failed", async () => {
+    const agy = join(scratch, "agy");
+    writeFileSync(
+      agy,
+      `#!${process.execPath}
+const { serverUrl, headers } = (await Bun.file(".agents/mcp_config.json").json()).mcpServers.anabasis;
+for (const params of [
+  { name: "write", arguments: { path: "work/t-1/answer.json", content: '{"span":15,"members":[{"area":3}]}' } },
+  { name: "verify_dir", arguments: { task: "t-1" } },
+  { name: "record_draft_review", arguments: { verdict: "sound", findings: [], summary: "read" } },
+])
+  await fetch(serverUrl, {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }),
+  }).then((said) => said.text());
+console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: "gone" } }));`,
+      { mode: 0o755 },
+    );
+    const models = backends({
+      claude: { executable: "claude", compaction: "off", home: scratch },
+      antigravity: { executable: agy },
+    });
+    const [model] = models.getModels("antigravity");
+    if (model === undefined) throw new Error("no Antigravity model");
+    const { draftCase } = setup([]);
+    const target = draftCase();
+    const { verdict, error } = await reviewDraft({ model, effort: "medium", models: () => models }, target);
+    expect([verdict, error]).toEqual(["skipped", "gone"]);
+    expect(refusedIn(target.log, "referee.draft.refused")).toEqual([]);
   });
 
   it("handles throwing checks, multi-item objective-defect gates, and sound verdicts on rubrics", async () => {
@@ -1695,6 +1743,7 @@ describe("adversarial draft audit", () => {
       badDefect({ kind: "coverage-defect", task: "t-999", reason: "unknown task" }, "bad2"),
       badDefect({ kind: "coverage-defect", item: "acc", reason: "code item" }, "bad3"),
       badDefect({ kind: "vacuous-pass", rule: "R1", reason: "missing probe" }, "bad4"),
+      writeAnswer({ span: 99, members: [{ area: 1 }] }, "t-1"),
       verifyTask("t-1"),
       reviewCall({
         verdict: "sound",

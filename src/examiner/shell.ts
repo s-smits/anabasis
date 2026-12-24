@@ -7,7 +7,7 @@ import type { Engine, Task } from "../kernel/verify.ts";
 import { eventsOf, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import {
   containsPath,
-  cpSync,
+  copyTree,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -19,7 +19,7 @@ import {
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import { isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
-import { dirname, isSafePathSegment, join, resolve } from "../meta/path.ts";
+import { dirname, join, resolve } from "../meta/path.ts";
 import { errorMessage, warn } from "../meta/process.ts";
 import { EXAMINER_HOMES, examinerDirs, snapshotHome } from "../sandbox/policy.ts";
 import {
@@ -36,6 +36,8 @@ import { installedPrograms } from "../harness/programs.ts";
 
 const FROM_FILE =
   'Any JSON value may be given as { "from_file": "<path>" } relative to your home (e.g. "text": { "from_file": "a.csv" } loads raw UTF-8 text including .json files, "base64": { "from_file": "a.xlsx" } loads raw bytes as base64, other .json files load as JSON, and other files load as UTF-8 text).';
+
+const EXAMINER_LIMITS = { shellDefaultSeconds: 300, shellMaxSeconds: 900 };
 
 export interface ExaminerSandbox extends ExaminerSandboxPolicy {
   readonly keep?: string | undefined;
@@ -89,11 +91,10 @@ export async function inExaminerSandbox<T>(
           readAllowRoots: [...(sandbox.readAllowRoots ?? []), ...readonlyLinks.map(([, target]) => target)],
         };
   return inExamSandbox(
-    { dirs, sandbox: policy, who: "an Examiner", limits: { shellDefaultSeconds: 300, shellMaxSeconds: 900 } },
+    { dirs, sandbox: policy, who: "an Examiner", limits: EXAMINER_LIMITS },
     async ({ shell, pinned }) => {
       const { home } = dirs;
-      const carry = { recursive: true, verbatimSymlinks: true } as const;
-      if (keep !== undefined && existsSync(keep)) cpSync(keep, home, carry);
+      if (keep !== undefined && existsSync(keep)) copyTree(keep, home);
       const linkReadonly = () => {
         for (const [name, target] of readonlyLinks) linkInput(join(home, name), target);
       };
@@ -102,7 +103,7 @@ export async function inExaminerSandbox<T>(
         if (keep === undefined) return;
         for (const [name] of readonlyLinks) linkInput(join(home, name), null);
         rmSync(keep, { recursive: true, force: true });
-        cpSync(home, keep, carry);
+        copyTree(home, keep);
         try {
           snapshotHome(home, join(dirname(keep), EXAMINER_HOMES), sessionId);
         } catch (error) {
@@ -212,7 +213,7 @@ export function syncExamHome(
     readonly metrics: ReturnType<typeof taskHistory>["metrics"];
     readonly reviews: ReturnType<typeof reviewsOf>;
     readonly opening: string;
-    readonly hostTasks: Set<string>;
+    readonly shown: readonly Task[];
   },
 ): void {
   if (home === undefined) return;
@@ -221,21 +222,13 @@ export function syncExamHome(
   replaceFile(join(home, "opening.md"), `${state.opening}\n`);
   const tasksDir = join(home, "tasks");
   const stat = lstatSync(tasksDir, { throwIfNoEntry: false });
-  if (stat && !stat.isDirectory()) rmSync(tasksDir, { force: true });
+  if (stat && !stat.isDirectory()) rmSync(tasksDir);
   mkdirSync(tasksDir, { recursive: true });
-  const current = new Set<string>();
+  for (const { taskId } of state.shown) rmSync(join(tasksDir, `${taskId}.json`), { force: true });
   for (const { taskId, family, publicInput, hidden, checker } of tasks) {
-    if (!isSafePathSegment(taskId)) continue;
-    const name = `${taskId}.json`;
-    current.add(name);
     replaceFile(
-      join(tasksDir, name),
+      join(tasksDir, `${taskId}.json`),
       `${capturedJsonStringify({ taskId, family, publicInput, hidden, checker }, null, 2)}\n`,
     );
   }
-  for (const name of state.hostTasks) {
-    if (!current.has(name)) rmSync(join(tasksDir, name), { force: true });
-  }
-  state.hostTasks.clear();
-  for (const name of current) state.hostTasks.add(name);
 }

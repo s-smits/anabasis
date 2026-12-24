@@ -12,7 +12,6 @@ import {
   type TextContent,
   type ThinkingLevel,
   type ThinkingLevelMap,
-  type Usage,
 } from "@earendil-works/pi-ai";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
@@ -28,8 +27,8 @@ import { CODING_TOOLS as CODING_TOOL_NAMES } from "../../meta/bundle-layout.ts";
 import {
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from "../../meta/filesystem.ts";
@@ -48,6 +47,7 @@ import { join } from "../../meta/path.ts";
 import { capturedSpawn, errorMessage } from "../../meta/process.ts";
 import { createLineReader, decodeOutput, terminateAndReapProcessGroupId } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
+import { removeWhole } from "../../sandbox/policy.ts";
 import { toolchainSearchDirs, toolCliDir, toolTreeEnv } from "../../sandbox/isolation.ts";
 import { addUsage, emptyTurn, finishAgentRun, usageOf } from "./claude-transcript.ts";
 import type { AgentRun, AgentSpec, traceSink } from "../session.ts";
@@ -109,11 +109,10 @@ interface StreamState {
   readonly executable: string;
   readonly over: () => boolean;
   readonly stopProcess: () => Promise<void>;
-  readonly endStdin: () => Promise<void>;
   readonly writePrompt: (content: string) => Promise<void>;
   readonly activeTools: Set<string>;
   readonly textByStep: Map<number, string>;
-  readonly recorded: Usage;
+  readonly recorded: ReturnType<typeof usageOf>;
   servedModel: string | undefined;
   turnRecorded: boolean;
 }
@@ -126,8 +125,7 @@ export function antigravityOptionsOf(models: Pick<Models, "getProvider">): Antig
 }
 
 function modelSlug(model: Pick<Model<Api>, "id" | "thinkingLevelMap">, effort: ThinkingLevel): string {
-  const level = model.thinkingLevelMap?.[effort] ?? (effort === "minimal" ? "low" : effort);
-  return `${model.id}-${level}`;
+  return `${model.id}-${model.thinkingLevelMap?.[effort] ?? effort}`;
 }
 
 function annotateLimitReset(
@@ -140,7 +138,7 @@ function annotateLimitReset(
   return resetUnix === null ? message : `${message} (limit reached|${String(resetUnix)})`;
 }
 
-function parseUsage(value: unknown): Usage | null {
+function parseUsage(value: unknown) {
   const r = asRecord(value);
   return r === null
     ? null
@@ -349,7 +347,7 @@ function stageWorkspace(
 ): () => void {
   mkdirSync(workDir, { recursive: true });
   const dirs = [".agents", ".agents/agents", `.agents/agents/${AGENT_NAME}`].map((d) => join(workDir, d));
-  const existed = dirs.map(existsSync);
+  const made = dirs.filter((dir) => !existsSync(dir));
   const [mcpDir = workDir, , agentDir = workDir] = dirs;
   const [agentFile, mcpFile] = [join(agentDir, "agent.md"), join(mcpDir, "mcp_config.json")];
   const priorMcp = existsSync(mcpFile) ? readFileSync(mcpFile, "utf8") : null;
@@ -368,13 +366,17 @@ function stageWorkspace(
   }
   return () => {
     rmSync(agentFile, { force: true });
-    if (mcp !== null) {
-      if (priorMcp === null) rmSync(mcpFile, { force: true });
-      else writeFileSync(mcpFile, priorMcp);
+    if (priorMcp === null) rmSync(mcpFile, { force: true });
+    else {
+      mkdirSync(mcpDir, { recursive: true });
+      writeFileSync(mcpFile, priorMcp);
     }
-    for (const [i, dir] of dirs.entries().toArray().toReversed()) {
-      if (existed[i] !== true && existsSync(dir) && readdirSync(dir).length === 0)
-        rmSync(dir, { recursive: true, force: true });
+    for (const dir of made.toReversed()) {
+      try {
+        rmdirSync(dir);
+      } catch {
+        // the seat removed it, or left files of its own in it
+      }
     }
   };
 }
@@ -402,10 +404,7 @@ function spawnAntigravity(
     disableSlashCommands: true,
     artifactReviewPolicy: "always-proceed",
     queuedMessages: "send-immediately",
-    permissions: {
-      ...keysIf(domainTools.length > 0, () => ({ allow: [`mcp(${SERVER}/*)`] })),
-      ...keysIf(deny.length > 0, () => ({ deny })),
-    },
+    permissions: { ...keysIf(domainTools.length > 0, () => ({ allow: [`mcp(${SERVER}/*)`] })), deny },
   });
   const env = antigravityEnv({ ...(isolatedHome === null ? {} : { HOME: isolatedHome }), ...options.env });
   const toolTree = asString(seat.toolTree);
@@ -423,7 +422,7 @@ function spawnAntigravity(
     if (toolBuild !== null) env.ANA_TOOLCHAIN_BUILD = toolBuild;
   }
   const bins = [...(cli === null ? [] : [cli]), ...toolchainSearchDirs(toolTree, toolBuild)];
-  if (bins.length > 0) env.PATH = [...bins, ...(hasText(env.PATH) ? [env.PATH] : [])].join(":");
+  env.PATH = [...bins, env.PATH].filter(hasText).join(":");
   const args = [
     executable,
     "--input-format",
@@ -529,16 +528,15 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
   let retry = false;
   const status = textOf(result.status, "ERROR");
   const total = parseUsage(result.usage);
-  const residual =
-    total === null
-      ? null
-      : usageOf(
-          Math.max(0, total.input - state.recorded.input),
-          Math.max(0, total.output - state.recorded.output),
-          Math.max(0, total.cacheRead - state.recorded.cacheRead),
-          Math.max(0, (total.reasoning ?? 0) - (state.recorded.reasoning ?? 0)),
-        );
-  const used = residual !== null && residual.totalTokens + (residual.reasoning ?? 0) > 0;
+  const unrecorded = (field: "input" | "output" | "cacheRead" | "reasoning") =>
+    total === null ? 0 : Math.max(0, total[field] - state.recorded[field]);
+  const residual = usageOf(
+    unrecorded("input"),
+    unrecorded("output"),
+    unrecorded("cacheRead"),
+    unrecorded("reasoning"),
+  );
+  const used = residual.totalTokens > 0;
   if (status !== "SUCCESS" || !state.turnRecorded) {
     const turn = emptyTurn(seat.model, state.servedModel);
     if (status === "SUCCESS") {
@@ -563,10 +561,6 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
       !stopped() &&
       (await seat.waitForProvider?.(turn.errorMessage ?? "")) === true;
     if (!used && !retry) recordTurn(state, turn);
-    if (!retry && status !== "SUCCESS") {
-      await state.endStdin();
-      return false;
-    }
   } else if (used) {
     const last = seat.turns.at(-1);
     if (last !== undefined) {
@@ -576,10 +570,13 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
     }
   }
   state.turnRecorded = false;
-  const wake = retry ? "Continue." : run.shutdown.aborted ? null : await seat.afterTools?.();
+  const lost = status !== "SUCCESS" && !retry;
+  if (lost || run.shutdown.aborted) {
+    return false;
+  }
+  const wake = retry ? "Continue." : await seat.afterTools?.();
   const nextPrompt = wake ?? (stopped() ? null : await seat.next?.());
   if (nextPrompt == null || stopped()) {
-    await state.endStdin();
     return false;
   }
   await seat.before?.();
@@ -589,7 +586,7 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
 
 async function readFrames(
   reader: ReturnType<typeof createLineReader>,
-  base: Pick<StreamState, "run" | "executable" | "over" | "stopProcess" | "endStdin" | "writePrompt">,
+  base: Pick<StreamState, "run" | "executable" | "over" | "stopProcess" | "writePrompt">,
   quietMs: number,
 ): Promise<boolean> {
   const state: StreamState = {
@@ -610,20 +607,19 @@ async function readFrames(
     if (line === null) return false;
     const frame = parseJsonObject(line.trim());
     if (frame === null) continue;
-    const event = asString(frame.event);
+    const event = textOf(frame.event);
+    const given = asRecord(frame[event]);
+    if (given === null) continue;
     if (event === "init") {
-      const raw = asString(asRecord(frame.init)?.model);
+      const raw = asString(given.model);
       if (hasText(raw)) {
         const stripped = raw.replace(/-(?:low|medium|high|xhigh|max)$/u, "");
         state.servedModel = stripped === state.run.seat.model.id ? state.run.seat.model.id : raw;
       }
-    } else if (event === "step_update") {
-      const update = asRecord(frame.step_update);
-      if (update !== null && !(await handleStepUpdate(state, update))) return true;
-    } else if (event === "result") {
-      const result = asRecord(frame.result);
-      if (result !== null && !(await handleResult(state, result))) return true;
+      continue;
     }
+    const handle = { step_update: handleStepUpdate, result: handleResult }[event];
+    if (handle !== undefined && !(await handle(state, given))) return true;
   }
 }
 
@@ -632,7 +628,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
   const executable = antigravityExecutable(run.options.executable);
   if (executable === null) {
     const thrown = "Antigravity CLI (`agy`) not found on PATH: install it or set ANA_ANTIGRAVITY_CLI";
-    return { cut: false, thrown, crash: thrown, spent: run.meter.spent(seat.turns, null) };
+    return finishAgentRun(run.stops, seat.turns, thrown, run.meter.spent(seat.turns, null));
   }
   const domainTools =
     isObject(seat.toolTree) || (seat.env !== undefined && seat.trace?.of !== "solve")
@@ -647,7 +643,9 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
   let proc: Bun.Subprocess<"pipe", "pipe", "pipe"> | undefined;
   let reader: ReturnType<typeof createLineReader> | undefined;
   let stopping: Promise<void> | undefined;
+  let listening = true;
   const endStdin = async () => {
+    listening = false;
     if (proc !== undefined) await Promise.resolve(proc.stdin.end()).catch(() => undefined);
   };
   const stopProcess = async () => {
@@ -663,7 +661,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
   const onShutdown = () => {
     stopProcess().catch(() => undefined);
   };
-  run.shutdown.addEventListener("abort", onShutdown, { once: true });
+  run.shutdown.addEventListener("abort", onShutdown);
 
   try {
     seat.spending?.(async () => run.meter.spent(seat.turns, null));
@@ -671,7 +669,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
     if (ready()) {
       await seat.before?.();
       if (ready()) {
-        proc = spawnAntigravity(executable, run, domainTools, isolated?.home ?? null);
+        proc = spawnAntigravity(executable, run, domainTools, isolated);
         const stderrPromise = new Response(proc.stderr)
           .text()
           .then((text) => text.trim())
@@ -679,7 +677,6 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
         reader = createLineReader(proc.stdout, {
           maxBytes: MAX_LINE_BYTES,
           overflow: "Antigravity CLI emitted an oversized frame",
-          flushTail: true,
         });
         const { stdin } = proc;
         const writePrompt = async (content: string) => {
@@ -687,29 +684,23 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
           await stdin.flush();
         };
         seat.steer?.(async (content) => {
-          let refused = run.shutdown.aborted;
-          if (!refused) {
-            try {
-              await writePrompt(content);
-            } catch {
-              refused = true;
-            }
-          }
-          run.sink?.steer(content, refused);
+          const heard = listening
+            ? writePrompt(content).then(
+                () => true,
+                () => false,
+              )
+            : false;
+          run.sink?.steer(content, !(await heard));
         });
         await writePrompt(seat.opening);
         const completed = await readFrames(
           reader,
-          { run, executable, over, stopProcess, endStdin, writePrompt },
+          { run, executable, over, stopProcess, writePrompt },
           run.options.quiet ?? QUIET_MS,
         );
+        await endStdin();
         const [code, stderr] = await Promise.all([proc.exited, stderrPromise]);
-        if (
-          (!completed || code !== 0) &&
-          !isCut(run.stops) &&
-          !over() &&
-          seat.turns.at(-1)?.stopReason !== "error"
-        ) {
+        if ((!completed || code !== 0) && !over() && seat.turns.at(-1)?.stopReason !== "error") {
           const exit = code === 0 ? "before a result" : String(code);
           const detail = `Antigravity CLI exited ${exit}${hasText(stderr) ? `: ${stderr}` : ""}`;
           thrown = annotateLimitReset(detail, run, executable);
@@ -717,16 +708,15 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
       }
     }
   } catch (error) {
-    if (!isCut(run.stops)) {
-      thrown ??= annotateLimitReset(errorMessage(error), run, executable);
-    }
+    thrown = annotateLimitReset(errorMessage(error), run, executable);
   } finally {
     run.shutdown.removeEventListener("abort", onShutdown);
     await stopProcess();
     await mcp?.close();
     unstage();
-    isolated?.cleanup();
+    if (isolated !== null) await removeWhole(isolated);
   }
 
+  if (isCut(run.stops)) thrown = null;
   return finishAgentRun(run.stops, seat.turns, thrown, run.meter.spent(seat.turns, null));
 }

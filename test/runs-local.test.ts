@@ -251,18 +251,8 @@ describe("runs local CLI exposure and behaviour", () => {
 
     const updated = await runCli(
       [
-        "local",
-        "config",
-        "--max-concurrency",
-        "6",
-        "--max-batch-size",
-        "2",
-        "--max-ring-inflight",
-        "6",
-        "--min-cum-prob",
-        "0.25",
-        "--no-lookup",
-        "--json",
+        ..."local config --max-concurrency 6 --max-batch-size 2 --max-ring-inflight 6".split(" "),
+        ..."--min-cum-prob 0.25 --no-lookup --json".split(" "),
       ],
       cfg,
     );
@@ -296,20 +286,8 @@ describe("runs local CLI exposure and behaviour", () => {
 
     const exec = await runCli(
       [
-        "local",
-        "restart",
-        "--max-concurrency",
-        "8",
-        "--max-batch-size",
-        "1",
-        "--max-ring-inflight",
-        "8",
-        "--default-min-cum-prob",
-        "0",
-        "--http-port",
-        "8126",
-        "--wait",
-        "--yes",
+        ..."local restart --max-concurrency 8 --max-batch-size 1 --max-ring-inflight 8".split(" "),
+        ..."--default-min-cum-prob 0 --http-port 8126 --wait --yes".split(" "),
       ],
       cfg,
     );
@@ -332,18 +310,8 @@ describe("runs local CLI exposure and behaviour", () => {
         "Say hello",
         "--system",
         "Be brief",
-        "--model",
-        "custom-id",
-        "--max-tokens",
-        "32",
-        "--temperature",
-        "0.2",
-        "--draft-k",
-        "4",
-        "--min-cum-prob",
-        "0.1",
-        "--no-lookup",
-        "--no-int8-h",
+        ..."--model custom-id --max-tokens 32 --temperature 0.2 --draft-k 4 --min-cum-prob 0.1".split(" "),
+        ..."--no-lookup --no-int8-h".split(" "),
       ],
       cfg,
     );
@@ -428,7 +396,7 @@ describe("runs local CLI exposure and behaviour", () => {
       const withLocal = backends({ claude });
       const model = withLocal.getModel("local", "inkling-2-mini");
       expect(model?.baseUrl).toBe(`${baseUrl}/v1`);
-      expect(model?.cost.input).toBe(0);
+      expect(model?.cost).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
       if (model !== undefined) expect(freezePrices([model])["local/inkling-2-mini"]?.input).toBe(0);
       expect(retryPolicy("local").enabled).toBe(true);
     } finally {

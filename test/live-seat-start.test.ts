@@ -12,6 +12,8 @@ import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { processGroupExists } from "../src/meta/subprocess.ts";
+import { lay } from "./helpers/lay.ts";
+import { logged } from "./helpers/logged.ts";
 
 const LIVE_SEAT = resolve(import.meta.dir, "../.claude/skills/try-before-launch/scripts/live-seat.ts");
 const tmp = mkdtempSync(join(tmpdir(), "ana-live-seat-start-"));
@@ -45,9 +47,11 @@ afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 function seated(act: string, name: string, past = 0) {
   const folder = join(tmp, ".ana", "d2", name);
   mkdirSync(folder, { recursive: true });
-  const event = { at: "2026-12-01T00:00:00.000Z", kind: "draft.started", data: { session: "d-0" } };
-  writeFileSync(join(folder, "log.jsonl"), `${JSON.stringify(event)}\n`.repeat(1 + past));
-  writeFileSync(join(folder, "seed.json"), JSON.stringify({ events: 1 }));
+  const event = logged("2026-12-01T00:00:00.000Z", "draft.started", { session: "d-0" });
+  lay(folder, {
+    "log.jsonl": `${JSON.stringify(event)}\n`.repeat(1 + past),
+    "seed.json": JSON.stringify({ events: 1 }),
+  });
   const out = join(tmp, name);
   const flags = `start --tree ${tmp} --name ${name} --out ${out} --cap 1 --minutes 5 --debrief unread`;
   const child = Bun.spawn([process.execPath, LIVE_SEAT, ...flags.split(" "), "--", "seat.ts", act], {

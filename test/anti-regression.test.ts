@@ -39,6 +39,8 @@ import { inspectRunIntegrity } from "#tools/runtime/release-proof.ts";
 import { SEED_FILE } from "#tools/runs/registry.ts";
 import { baselineBand } from "#tools/wri/regressions.ts";
 import { roundSolves } from "./helpers/logged-round.ts";
+import { lay } from "./helpers/lay.ts";
+import { logged } from "./helpers/logged.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-anti-regression-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -428,8 +430,7 @@ describe("last-5 WRI syntheses wrapper", () => {
 describe("resolution, active exposure, symlink containment, provenance, and population isolation", () => {
   it("enforces receipt/log symlink containment, equal active exposure, provenance transfer filtering, same-origin dedup, and offline breakers", async () => {
     const runsDir = join(root, "active-runs");
-    mkdirSync(runsDir, { recursive: true });
-    writeFileSync(join(runsDir, "README.txt"), "ordinary file must not cause ENOTDIR\n");
+    lay(runsDir, { "README.txt": "ordinary file must not cause ENOTDIR\n" });
     const log = (name: string, opts: FixtureOpts) => makeCampaignLog(join(runsDir, name), opts);
 
     log("buffer-v1-older", { commit: OLD_SHA, baseIso: "2026-11-01T00:00:00.000Z" });
@@ -493,17 +494,13 @@ describe("resolution, active exposure, symlink containment, provenance, and popu
     const cutViaFold = runFromEvents(
       { name: "buffer-cut", path: exactMatch },
       [
-        { at: "2026-12-10T00:00:00.000Z", kind: "campaign.opened", data: { project: "buffer-fresh" } },
-        { at: "2026-12-10T00:20:00.000Z", kind: "solve.call", data: {} },
-        {
-          at: "2026-12-10T00:40:00.000Z",
-          kind: "campaign.waited",
-          data: { for: "provider", ms: 15 * 60_000 },
-        },
-        { at: "2026-12-10T00:55:00.000Z", kind: "build.started", data: {} },
-        { at: "2026-12-10T01:15:00.000Z", kind: "harness.promoted", data: { harness: "2".repeat(64) } },
-        { at: "2026-12-10T01:40:00.000Z", kind: "comparison.started", data: {} },
-        { at: "2026-12-10T01:10:00.000Z", kind: "harness.promoted", data: { harness: "3".repeat(64) } },
+        logged("2026-12-10T00:00:00.000Z", "campaign.opened", { project: "buffer-fresh" }),
+        logged("2026-12-10T00:20:00.000Z", "solve.call", {}),
+        logged("2026-12-10T00:40:00.000Z", "campaign.waited", { for: "provider", ms: 15 * 60_000 }),
+        logged("2026-12-10T00:55:00.000Z", "build.started", {}),
+        logged("2026-12-10T01:15:00.000Z", "harness.promoted", { harness: "2".repeat(64) }),
+        logged("2026-12-10T01:40:00.000Z", "comparison.started", {}),
+        logged("2026-12-10T01:10:00.000Z", "harness.promoted", { harness: "3".repeat(64) }),
       ],
       root,
       { activeAge: 1.1 },
@@ -556,7 +553,7 @@ describe("resolution, active exposure, symlink containment, provenance, and popu
       Number.isFinite(
         runFromEvents(
           { name: "no-at", path: noAtLog },
-          [{ at: "2026-12-10T00:00:00.000Z", kind: "campaign.opened", data: { project: "buffer-fresh" } }],
+          [logged("2026-12-10T00:00:00.000Z", "campaign.opened", { project: "buffer-fresh" })],
           root,
         )?.launched,
       ),
@@ -730,16 +727,14 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
       scores["statisticians/task1"] = (bareScores[i] ?? 290) - 5 * 35 - 40;
       writeArm(`base-extra-${String(i)}`, REAL_CANONICAL_TASKS, scores);
     }
-    mkdirSync(join(store, "comparisons", "conf-blind"), { recursive: true });
-    writeFileSync(
-      join(store, "comparisons", "conf-blind", "terms.json"),
-      capturedJsonStringify({
+    lay(store, {
+      "comparisons/conf-blind/terms.json": capturedJsonStringify({
         id: "conf-blind",
         confirm: true,
         sides: ["x999999r1"],
         tasks: REAL_CANONICAL_TASKS.map((t) => t.task),
       }),
-    );
+    });
     writeArm("x999999r1", REAL_CANONICAL_TASKS, scaled(310), (_task, rec) => {
       rec.harness = BARE_HARNESS_DIGEST;
       rec.build = { of: "base", usd: 0 };
@@ -859,11 +854,9 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
       JSON.stringify({ at: "2026-12-10T00:00:00.000Z", commit: HEAD_SHA, dirty: false }),
     );
     const symlinkLogDir = join(dir, "a-symlink-log");
-    mkdirSync(symlinkLogDir, { recursive: true });
-    writeFileSync(
-      join(symlinkLogDir, "launch-run-1.json"),
-      JSON.stringify({ at: "2026-12-10T00:00:00.000Z", commit: HEAD_SHA, dirty: false }),
-    );
+    lay(symlinkLogDir, {
+      "launch-run-1.json": JSON.stringify({ at: "2026-12-10T00:00:00.000Z", commit: HEAD_SHA, dirty: false }),
+    });
     symlinkSync(stale.path, join(symlinkLogDir, "log.jsonl"));
     const symlinkLog = { name: "a-symlink-log", path: join(symlinkLogDir, "log.jsonl") };
     expect(rawLocalLogs(dir, root).some((r) => r.name === "a-symlink-log")).toBe(false);
@@ -931,11 +924,9 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
     expect(multiFamily.lines.map((l) => l.family)).toEqual(["claude", "openai-codex", "antigravity"]);
 
     const symlinkToCleanDir = join(dir, "a-symlink-clean");
-    mkdirSync(symlinkToCleanDir, { recursive: true });
-    writeFileSync(
-      join(symlinkToCleanDir, "launch-run-1.json"),
-      JSON.stringify({ at: "2026-12-10T00:00:00.000Z", commit: HEAD_SHA, dirty: false }),
-    );
+    lay(symlinkToCleanDir, {
+      "launch-run-1.json": JSON.stringify({ at: "2026-12-10T00:00:00.000Z", commit: HEAD_SHA, dirty: false }),
+    });
     symlinkSync(cleanClaude.path, join(symlinkToCleanDir, "log.jsonl"));
     const beforeDir = treeDigest(dir);
     const proofs = [
@@ -950,11 +941,7 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
     const baseCli = [
       "--runs",
       dir,
-      "--since",
-      "2026-12-01",
-      "--log",
-      "buffer-claude-clean",
-      "--log",
+      ..."--since 2026-12-01 --log buffer-claude-clean --log".split(" "),
       join(symlinkToCleanDir, "log.jsonl"),
     ];
     const ran = runSnap([

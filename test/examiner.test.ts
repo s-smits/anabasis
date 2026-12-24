@@ -33,7 +33,14 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
+import {
+  asArray,
+  asRecord,
+  isNumber,
+  isString,
+  type JsonObject,
+  type JsonValue,
+} from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import {
@@ -59,6 +66,7 @@ import {
   withFirstTurnCompaction,
 } from "./helpers/examiner-seat.ts";
 import { containing, present } from "./helpers/matchers.ts";
+import { lay } from "./helpers/lay.ts";
 
 const CALLED = "exam.call";
 const TASK_ADMISSION = "task.gate";
@@ -152,14 +160,21 @@ describe("a session of any mode", () => {
 
   it("ends at finish, or at its turns, its deadline, a kill, a failed turn or a spent budget, and its result and last event say which", async () => {
     for (const mode of MODES) {
-      const finished = seat(mode, [finish, finish]);
+      const environment_notes = ["No compiler."];
+      const finished = seat(mode, [call("finish", { note: NOTE, environment_notes }), finish]);
       const before = billedAll(read(finished.log));
       expect(await examine(finished.request)).toEqual({ ended: "finished", puts: 0, held: [], refused: [] });
       expect(finished.of(`${KIND[mode]}.started`)).toMatchObject([
         { session: finished.request.id, effort: "medium", limits: { wallSeconds: 600, turns: 12 } },
       ]);
       expect(finished.of(`${KIND[mode]}.finished`)).toMatchObject([
-        { session: finished.request.id, ended: "finished", note: NOTE, crash: null },
+        {
+          session: finished.request.id,
+          ended: "finished",
+          note: NOTE,
+          environmentNotes: environment_notes,
+          crash: null,
+        },
       ]);
       expect(billedAll(read(finished.log))).toBeGreaterThan(before);
       expect(finished.sent[0]).not.toContain('{"name":"bash"');
@@ -270,8 +285,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
   it("carries a relative link as it stands, into the home and out of it", async () => {
     const s = seat("write", []);
     const keep = join(dirname(s.log), "examiner-home");
-    mkdirSync(keep);
-    writeFileSync(join(keep, "python3.14"), "python\n");
+    lay(keep, { "python3.14": "python\n" });
     symlinkSync("python3.14", join(keep, "python"));
     const seen = await inExaminerSandbox(s.request, { ...WALL, keep }, async ({ shell }) => {
       symlinkSync("python3.14", join(shell.dirs.home, "python3"));
@@ -288,8 +302,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
   it("carries a session's home into the next, whole, a drafting session's too", async () => {
     const s = seat("write", [bash("rm kept.txt; echo half > half.txt"), finish, bash("ls"), finish]);
     const keep = join(dirname(s.log), "examiner-home");
-    mkdirSync(keep);
-    writeFileSync(join(keep, "kept.txt"), "kept\n");
+    lay(keep, { "kept.txt": "kept\n" });
     await examine(s.request, { ...WALL, keep });
     await examine({ ...s.request, id: "x-2" }, { ...WALL, keep });
     expect(s.of(CALLED).filter(({ tool }) => tool === "bash")[1]?.text).toBe(
@@ -306,6 +319,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
     const drafted = seat("draft", [bash("ls; echo gen > generate.py"), PUT.draft, finish]);
     await examine(drafted.request, { ...WALL, keep });
     expect(drafted.of("draft.call")[0]?.text).toBe("half.txt\nmetrics.json\nopening.md\nreviews.json\ntasks");
+    expect(drafted.sent[0]).toContain(JSON.stringify(readFileSync(join(keep, "opening.md"), "utf8").trim()));
     expect(readdirSync(keep).toSorted()).toEqual([
       "generate.py",
       "half.txt",
@@ -518,6 +532,7 @@ describe("a session that writes tasks", () => {
         undefined,
       );
       const tryFn = toolOf(scoredMode, "try_answer");
+      await invoke(tryFn, "earlier", { ...instance(7), answer: { answer: "best", unit: "kN" } });
       await invoke(tryFn, "specialist", { ...instance(7), answer: { answer: "best", unit: "N" } });
       await invoke(tryFn, "naive", { ...instance(7), answer: { answer: "worse", unit: "N" } });
       await invoke(toolOf(scoredMode, PROPOSE), "propose", { add: [instance(7)] });
@@ -534,6 +549,14 @@ describe("a session that writes tasks", () => {
     const mode = writing(s.request, undefined, { home });
     expect(readFileSync(join(home, "tasks", "e-1.json"), "utf8")).toContain('"seed": 5');
     expect(mode.opening).toContain("- e-1 (fixture); no valid answer on record");
+    const shown = (tasks: typeof s.request.tasks) => {
+      mode.ask({ ...s.request, tasks });
+      return readdirSync(join(home, "tasks")).toSorted();
+    };
+    writeFileSync(join(home, "tasks", "own.json"), "{}");
+    expect([shown([]), shown(s.request.tasks)]).toEqual([["own.json"], ["e-1.json", "own.json"]]);
+    rmSync(join(home, "tasks", "e-1.json"));
+    expect(shown([])).toEqual(["own.json"]);
     await examine(s.request);
     const opening = s.sent[0] ?? "";
     for (const said of [
@@ -597,8 +620,15 @@ describe("a session that writes tasks", () => {
       expect(examined.held).toHaveLength(2);
       expect(examined.ended).toBe(wanted === 1 ? "supplied" : "finished");
       expect(s.of("exam.turn")).toHaveLength(3);
+      expect(read(s.log).find(({ kind }) => kind === CALLED)?.data.text).toEndWith("; 3 proposals left.");
       expect(JSON.stringify(s.of(CALLED))).not.toMatch(/target met|target not yet met|replacement credit/iu);
     }
+    const full = seat("write", [propose(2, 3, 4, 5), finish]);
+    const { limits } = full.request;
+    expect(await examine({ ...full.request, wanted: 1, limits: { ...limits, turns: 1 } })).toMatchObject({
+      ended: "turns",
+    });
+    expect(full.of(CALLED)[0]?.text).toContain("Draft limit reached.");
   });
 
   it("runs the checks on an instance with an answer of its own, and keeps of a pass only that the instance has a valid answer", async () => {
@@ -771,12 +801,34 @@ describe("a session that writes tasks", () => {
 
   it("does not quarantine the public inputs of a discarded sibling", async () => {
     const s = seat("write", []);
-    const update = toolOf(writing(s.request, undefined, { home: dirname(s.log) }));
+    const limits = { ...s.request.limits, puts: 3 };
+    const update = toolOf(writing({ ...s.request, limits }, undefined, { home: dirname(s.log) }));
+    append(s.log, PROPOSED, { version: "v-host", taskId: "e-1", family: "example" });
+    append(s.log, TASK_ADMISSION, { version: "v-host", gate: 1, outcome: "passed" });
     await invoke(update, "first", { add: [instance(7), instance(8)] });
+    await invoke(update, "host", { practice: ["e-1"] });
     await invoke(update, "remove", { remove: ["x-1-001"] });
     await invoke(update, "release", { practice: ["x-1-002"] });
     await invoke(update, "fresh", { add: [{ ...instance(7), family: "another" }] });
+    const over = await invoke(update, "over", { add: [{ ...instance(9), family: "another" }] });
+    expect(JSON.stringify(over.output)).toContain("this session can propose no further task");
     expect(taskSets(read(s.log)).held).toHaveLength(1);
+  });
+
+  it("gives back the places of a batch that a comparison cuts short", async () => {
+    const s = seat("write", []);
+    let busy = true;
+    const cut: Verifier = async () => {
+      if (busy) return { kind: "non-result", reason: "busy" };
+      append(s.log, "comparison.started", { session: "g-1" });
+      return { kind: "pass" };
+    };
+    const mode = writing({ ...s.request, verify: cut }, undefined);
+    const add = [7, 8].map((base) => ({ ...instance(base), answer: GOOD }));
+    await invoke(toolOf(mode, PROPOSE), "busy", { add: add.slice(0, 1) });
+    busy = false;
+    await expect(invoke(toolOf(mode, PROPOSE), "cut", { add })).rejects.toThrow("registered comparison");
+    expect(mode.counted()).toEqual({ proposed: 1, held: [], refused: [] });
   });
 
   it("discards redundant siblings before family release and preserves existing tasks on refusal", async () => {
@@ -863,7 +915,10 @@ describe("a session that writes tasks", () => {
       ["x-1-002", "refused", null],
     ]);
     expect(examined.held).toEqual([s.versionOf("x-1-001", 2)]);
-    expect(s.of(TASK_ADMISSION)).toMatchObject([{ outcome: "passed" }, { outcome: "refused" }]);
+    expect(s.of(TASK_ADMISSION)).toMatchObject([
+      { gate: 1, outcome: "passed" },
+      { gate: 1, outcome: "refused" },
+    ]);
     expect(s.of(TASK_ADMISSION).filter((gate) => "reference" in gate || "proved" in gate)).toEqual([]);
     expect(solvesIn(read(s.log))).toEqual([]);
     expect(s.of(EXAM_FINISHED)[0]).not.toHaveProperty("hostSeconds");
@@ -929,13 +984,11 @@ describe("a session that writes tasks", () => {
     );
     present(brief.truthChecks[0]).execution.requiredToolIds = ["fixeng"];
     writeFileSync(join(pack, "checks", "brief.json"), JSON.stringify(brief));
-    mkdirSync(join(tools, "bin"), { recursive: true });
-    mkdirSync(join(tools, "share"), { recursive: true });
-    writeFileSync(join(tools, "share", "fixeng.dat"), "engine data\n");
-    writeFileSync(join(tools, "bin", "fixeng"), '#!/bin/sh\ncat "$(dirname "$0")/../share/fixeng.dat"\n', {
-      mode: 0o755,
+    lay(tools, {
+      "share/fixeng.dat": "engine data\n",
+      "bin/fixeng": ['#!/bin/sh\ncat "$(dirname "$0")/../share/fixeng.dat"\n', 0o755],
+      "bin/solver-x": ["#!/bin/sh\necho solved\n", 0o755],
     });
-    writeFileSync(join(tools, "bin", "solver-x"), "#!/bin/sh\necho solved\n", { mode: 0o755 });
     writeFileSync(join(pack, "hidden.json"), `{"secret": "${SOLVER}"}\n`);
     await examine(s.request, {
       ...WALL,
@@ -1067,8 +1120,8 @@ describe("a session that writes tasks", () => {
       expect([
         retried.includes(`${ws.request.id}-001: held out.`),
         wsMode.counted().proposed,
-        ws.of("task.feasible").length,
-      ]).toEqual([true, 2, 1]);
+        ws.of("task.feasible").map(({ files }) => asArray(files).map((file) => asRecord(file)?.path)),
+      ]).toEqual([true, 2, [["report.md"]]]);
     } finally {
       rmSync(wsHome, { recursive: true, force: true });
     }
@@ -1122,7 +1175,7 @@ describe("a session that writes tasks", () => {
       undefined,
     );
     const shortText = "short-ok";
-    const longText = "inline-planted-workspace-payload-".repeat(3);
+    const longText = "planted!".repeat(8);
     const wsReply = JSON.stringify(
       await invoke(toolOf(wsMode, PROPOSE), "ws-planted", {
         add: [
@@ -1151,10 +1204,14 @@ describe("a session that writes tasks", () => {
 describe("one Examiner conversation across the host's asks", () => {
   it("wakes the same conversation at the next ask, told only the readings since, and ends at the host's close", async () => {
     const s = seat("write", [propose(2), finish, propose(3), finish]);
-    const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 17 }];
+    const metered = billing(s.request.models(), 0.15);
+    const models = () => metered;
+    const asks: Ask[] = [{ ...s.request, models, id: "x-2", wanted: 17 }];
     const rested: string[] = [];
+    const began = performance.now();
     const examined = await examine({
       ...s.request,
+      models,
       wanted: 1,
       rest: async (ask) => {
         rested.push(ask.ended);
@@ -1173,7 +1230,12 @@ describe("one Examiner conversation across the host's asks", () => {
       ["x-1", "supplied", 2],
       ["x-2", "finished", 2],
     ]);
-    expect(s.of("exam.finished").map((ended) => "reportedCost" in ended)).toEqual([true, true]);
+    const took = (performance.now() - began) / 1000;
+    for (const { reportedCost, billed, seconds } of s.of("exam.finished")) {
+      expect(reportedCost).not.toBeUndefined();
+      expect(Number(billed)).toBeCloseTo(0.3, 1);
+      expect(Number(seconds)).toBeWithin(0, took);
+    }
     expect(s.of("exam.turn").map(({ session }) => session)).toEqual(["x-1", "x-1", "x-2", "x-2"]);
     expect(s.of(CALLED).map(({ session, tool }) => [session, tool])).toEqual([
       ["x-1", PROPOSE],
@@ -1236,6 +1298,7 @@ describe("one Examiner conversation across the host's asks", () => {
     );
     const served = s.of(CALLED).flatMap(({ tool, text }) => (tool === "bash" ? [text] : []));
     expect(served).toHaveLength(2);
+    expect(s.of("exam.finished").map(({ ended }) => ended)).toEqual(["supplied", "finished"]);
     const [first, second] = served.map((text) => (isString(text) ? text : ""));
     const promotion = "The reference harness was promoted on the step of comparison c-1";
     expect(first).toContain("12 turns");
@@ -1529,19 +1592,15 @@ describe("one Examiner conversation across the host's asks", () => {
       };
       const files = [{ path: "out/report.md", text: "x".repeat(60_000) }];
       const rawBin = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]);
-      writeFileSync(join(home, "task.json"), JSON.stringify(large));
-      writeFileSync(join(home, "files.json"), JSON.stringify(files));
-      writeFileSync(
-        join(home, "misshapen.json"),
-        JSON.stringify([{ name: "out/report.md", body: "y".repeat(60_000) }]),
-      );
-      writeFileSync(join(home, "chart.png"), rawBin);
-      writeFileSync(join(home, "data.csv"), "a,b\n1,2\n");
-      writeFileSync(join(home, "design.json"), '{"joints":[[0,0,0]]}');
-      writeFileSync(join(home, "literal.json"), '{"from_file":"loop.json"}');
-      writeFileSync(
-        join(home, "public.json"),
-        JSON.stringify({
+      lay(home, {
+        "task.json": JSON.stringify(large),
+        "files.json": JSON.stringify(files),
+        "misshapen.json": JSON.stringify([{ name: "out/report.md", body: "y".repeat(60_000) }]),
+        "chart.png": rawBin,
+        "data.csv": "a,b\n1,2\n",
+        "design.json": '{"joints":[[0,0,0]]}',
+        "literal.json": '{"from_file":"loop.json"}',
+        "public.json": JSON.stringify({
           files: [
             { path: "data.csv", text: { from_file: "data.csv" } },
             { path: "design.json", text: { from_file: "design.json" } },
@@ -1549,12 +1608,12 @@ describe("one Examiner conversation across the host's asks", () => {
             { path: "chart.png", base64: { from_file: "chart.png" } },
           ],
         }),
-      );
-      writeFileSync(join(home, "loop.json"), JSON.stringify({ from_file: "loop.json" }));
-      writeFileSync(join(home, "broken.json"), "{ not json");
-      mkdirSync(join(home, "folder.json"));
-      writeFileSync(join(home, "large.json"), `"${"x".repeat(DELIVERABLES.bytes)}"`);
-      writeFileSync(join(home, "dataset.json"), `"${"x".repeat(5_000_000)}"`);
+        "loop.json": JSON.stringify({ from_file: "loop.json" }),
+        "broken.json": "{ not json",
+        "folder.json": null,
+        "large.json": `"${"x".repeat(DELIVERABLES.bytes)}"`,
+        "dataset.json": `"${"x".repeat(5_000_000)}"`,
+      });
       writeFileSync(join(outside, "task.json"), JSON.stringify(large));
       symlinkSync(join(outside, "task.json"), join(home, "linked.json"));
 
@@ -1729,11 +1788,11 @@ describe("one Examiner conversation across the host's asks", () => {
     const sharedDir = realpathSync(mkdtempSync(join(tmpdir(), "ana-exam-pub-")));
     const keep = realpathSync(mkdtempSync(join(tmpdir(), "ana-exam-pub-keep-")));
     try {
-      mkdirSync(join(keep, "shared"));
-      writeFileSync(join(keep, "shared", "private.txt"), "draft notes");
-      mkdirSync(join(sharedDir, "practice"), { recursive: true });
-      writeFileSync(join(sharedDir, "contract.json"), '{"scope":"public-test"}\n');
-      writeFileSync(join(sharedDir, "practice", "t-1.json"), '{"taskId":"t-1"}\n');
+      lay(keep, { "shared/private.txt": "draft notes" });
+      lay(sharedDir, {
+        "contract.json": '{"scope":"public-test"}\n',
+        "practice/t-1.json": '{"taskId":"t-1"}\n',
+      });
       const s = seat("write", [
         bash(
           [

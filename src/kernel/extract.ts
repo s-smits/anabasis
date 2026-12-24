@@ -4,7 +4,7 @@ import { delimiter } from "../meta/path.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { zipMembers } from "../meta/filesystem.ts";
-import { toolchainPathDirs } from "../sandbox/policy.ts";
+import { toolchainPathDirs } from "../sandbox/toolchain.ts";
 import { type AnswerFile, DELIVERABLES, type FileManifest, readAnswerFiles } from "./answer-files.ts";
 import EXTRACT_PY from "./extract.py" with { type: "text" };
 
@@ -28,21 +28,12 @@ class HostExtractorError extends Error {}
 export const EXTRACT = { cellsPerSheet: 100_000, emptyRows: 500, pdfMs: 15_000, maxChars: 500_000 };
 const SQLITE_MAGIC = "SQLite format 3\0";
 const PY_MAX_BUFFER = 16 * 1024 * 1024;
-const cachedBins = new Map<string, string>();
 
-function toolBin(name: string): string {
-  const hit = cachedBins.get(name);
-  if (hit !== undefined) return hit;
-  const resolved = Bun.which(name, { PATH: toolchainPathDirs().join(delimiter) }) ?? name;
-  cachedBins.set(name, resolved);
-  return resolved;
-}
+const toolBin = (name: string): string =>
+  Bun.which(name, { PATH: toolchainPathDirs().join(delimiter) }) ?? name;
 
-const isZip = (bytes: Buffer): boolean =>
-  bytes.length >= 4 &&
-  bytes[0] === 0x50 &&
-  bytes[1] === 0x4b &&
-  (bytes[2] === 0x03 || bytes[2] === 0x05 || bytes[2] === 0x07);
+const ZIP_OPENINGS = new Set(["PK\u0003", "PK\u0005", "PK\u0007"]);
+const isZip = (bytes: Buffer): boolean => ZIP_OPENINGS.has(bytes.toString("latin1", 0, 3));
 
 const isSqlite = (bytes: Buffer): boolean => bytes.subarray(0, 16).toString("utf8") === SQLITE_MAGIC;
 
@@ -59,14 +50,16 @@ function runExtractor(
     timeout: limits.pdfMs,
     maxBuffer: PY_MAX_BUFFER,
   });
-  if (ran.exitCode === 0 && ran.cappedAt === null) return { stdout: decodeOutput(ran.stdout) };
-  if (ran.cappedAt !== null || ran.exitCode === null) {
-    const host =
-      ran.cappedAt !== null
-        ? `${tool} exceeded ${String(ran.cappedAt)} bytes of output`
-        : `${tool} ${ran.signal === null ? "is not installed on this host" : `timed out (${ran.signal})`}`;
-    return { fault: host, hostFault: host };
-  }
+  const host =
+    ran.cappedAt !== null
+      ? `exceeded ${String(ran.cappedAt)} bytes of output`
+      : ran.signal !== null
+        ? `timed out (${ran.signal})`
+        : ran.exitCode === null
+          ? "is not installed on this host"
+          : null;
+  if (host !== null) return { fault: `${tool} ${host}`, hostFault: `${tool} ${host}` };
+  if (ran.exitCode === 0) return { stdout: decodeOutput(ran.stdout) };
   return { fault: lastLine(decodeOutput(ran.stderr)) || `${tool} exited ${String(ran.exitCode)}` };
 }
 
@@ -135,6 +128,7 @@ const ZIP_FORMATS = [
   ],
 ] as const;
 
+const BASE64 = /^(?=.)(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u;
 const EXTRACTED = new WeakMap<AnswerFile, Extracted>();
 
 export function extract(file: AnswerFile, limits = EXTRACT): Extracted {
@@ -153,11 +147,10 @@ function computeExtract(file: AnswerFile, limits: typeof EXTRACT): Extracted {
   const base = { path, formulas: null, fault: null };
   const bytes = Buffer.from(file.base64, "base64");
   const lower = path.toLowerCase();
-  const zipLike = members.size > 0 || isZip(bytes);
   try {
-    const zipped = zipLike
-      ? ZIP_FORMATS.find(([ext, , has]) => lower.endsWith(`.${ext}`) || has(members))
-      : undefined;
+    const zipped = ZIP_FORMATS.find(
+      ([ext, , has]) => has(members) || (lower.endsWith(`.${ext}`) && isZip(bytes)),
+    );
     if (zipped !== undefined) return { ...base, kind: zipped[1], ...pyExtract(zipped[0], bytes, limits) };
     if (members.size > 0) {
       return {
@@ -214,14 +207,8 @@ function notebookImages(filePath: string, text: string): { readonly path: string
   return outputs.flatMap(({ i, j, data }) =>
     Object.entries(IMAGE_EXT).flatMap(([mime, ext]) => {
       const raw = joinedText(data?.[mime]).replaceAll(/\s+/gu, "");
-      return raw === "" || raw.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(raw)
-        ? []
-        : [
-            {
-              path: `${filePath}#cell-${String(i)}-out-${String(j)}.${ext}`,
-              bytes: Buffer.from(raw, "base64"),
-            },
-          ];
+      const path = `${filePath}#cell-${String(i)}-out-${String(j)}.${ext}`;
+      return BASE64.test(raw) ? [{ path, bytes: Buffer.from(raw, "base64") }] : [];
     }),
   );
 }
@@ -263,8 +250,7 @@ export const formatDeliveredFiles = (log: string, files: readonly FileManifest[]
   readAnswerFiles(log, files)
     .map((raw, at) => {
       const issues = deliverableAnomalies(raw);
-      const bytes = files[at]?.bytes ?? Buffer.from(raw.base64, "base64").length;
-      return `${raw.path} (${String(bytes)} B${issues.length === 0 ? "" : `; ${issues.join(", ")}`})`;
+      return `${raw.path} (${String(files[at]?.bytes)} B${issues.length === 0 ? "" : `; ${issues.join(", ")}`})`;
     })
     .join(", ");
 

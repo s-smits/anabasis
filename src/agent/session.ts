@@ -1,7 +1,6 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Api, AssistantMessage, Message, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
-import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import {
   type CommitPublication,
   CompactionTask,
@@ -11,7 +10,6 @@ import {
   Harness,
   hook,
   type HookApi,
-  LiveDoc,
   MemoryStorage,
   ProviderDoc,
   section,
@@ -39,7 +37,7 @@ import { append } from "../kernel/log.ts";
 import { durableSpend, sessionMeter, type Spent } from "../kernel/meter.ts";
 import { sessionIdField, TRACE_TEXT_BYTES, traceKind, type TraceRole } from "../kernel/trace.ts";
 import { boundText } from "../meta/text.ts";
-import { Cancellation, waitableProviderReason } from "../kernel/solve.ts";
+import { Cancellation } from "../kernel/solve.ts";
 import {
   asNumber,
   asRecord,
@@ -71,7 +69,7 @@ export interface AgentSpec {
   readonly opening: string;
   readonly tools: readonly AgentTool[];
   readonly env?: ExecutionEnv;
-  readonly toolTree?: string | ToolOverlay | null | undefined;
+  readonly toolTree?: string | ToolOverlay | null;
   readonly toolCliStaging?: string | undefined;
   readonly toolBuild?: string | null | undefined;
   readonly trace?: { readonly log: string; readonly of: TraceRole; readonly as?: () => string };
@@ -147,6 +145,9 @@ export function traceSink(
         isError: refused,
         text,
       });
+    },
+    compacted: (event: JsonObject) => {
+      append(log, traceKind(of, "compacted"), { ...named(), ...event });
     },
     compact: ({ diagnostics }: AssistantMessage) => {
       for (const { type, details } of diagnostics ?? []) {
@@ -250,7 +251,7 @@ export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
 async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor>): Promise<AgentRun> {
   const { meter, stops, done, shutdown, sink, agent } = session;
   const offset = spec.persistence?.offset;
-  const resumed = (offset ?? 0) > 0;
+  const resumed = offset !== undefined && offset !== 0;
   const halt = Promise.withResolvers<void>();
   let sendSteer: ((content: string) => Promise<void>) | undefined;
   const frame = sessionHooks(spec, halt.resolve, session, () => sendSteer);
@@ -258,7 +259,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
   let harness: Harness | undefined;
   let usage: UsageState | null = null;
   const wakeOnStop = () => halt.resolve();
-  shutdown.addEventListener("abort", wakeOnStop, { once: true });
+  shutdown.addEventListener("abort", wakeOnStop);
   try {
     const registry = createRegistry<AgentTool>();
     registry.install(
@@ -308,7 +309,6 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
           : (spec.cacheSessionId ?? spec.id);
       },
     });
-    if (resumed) await conversation.configure(agent, BACKGROUND_CONTEXT);
     sendSteer = async (content) => {
       let refused = false;
       try {
@@ -321,24 +321,25 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
     spec.steer?.(sendSteer);
     const opening = keysIf(offset === 0, () => ({ requestId: "opening" }));
     let request: SubmissionDraft = { type: "input", content: spec.opening, whenBusy: "steer", ...opening };
-    while (!shutdown.aborted && !(spec.persistence !== undefined && spec.over?.() === true)) {
+    while (!shutdown.aborted && frame.thrown === null && spec.over?.() !== true) {
       const input = await conversation.submit(request, BACKGROUND_CONTEXT);
       await Promise.race([conversation.waitForIdle(BACKGROUND_CONTEXT), halt.promise]);
       const status = await input.status(BACKGROUND_CONTEXT);
-      const last = frame.retrying ?? spec.turns.at(-1);
+      const last = frame.failed ?? spec.turns.at(-1);
       const waiting =
         status.status === "queued" || (status.status === "unanswered" && request.requestId === "opening");
-      if (waiting && last === undefined && frame.thrown === null) {
+      if (waiting && last === undefined) {
         request = { type: "continue" };
         continue;
       }
-      if (status.status !== "unanswered" || status.reason !== "model_error") break;
+      if (frame.thrown !== null || status.status !== "unanswered" || shutdown.aborted) break;
       const reason = last?.errorMessage ?? textOf(status.detail, "the model run failed");
-      if (shutdown.aborted || frame.thrown !== null || (await spec.waitForProvider?.(reason)) !== true) {
-        if (last?.stopReason !== "error") frame.fail(new Error(reason));
-        break;
+      if (spec.waitForProvider !== undefined && (await spec.waitForProvider(reason))) {
+        request = { type: "continue" };
+        continue;
       }
-      request = { type: "continue" };
+      if (last?.stopReason !== "error") frame.fail(new Error(reason));
+      break;
     }
     await conversation.abort(BACKGROUND_CONTEXT);
   } catch (error) {
@@ -349,7 +350,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
       usage = await harness.usage(BACKGROUND_CONTEXT).catch(() => null);
       await harness.close(BACKGROUND_CONTEXT).catch(frame.fail);
     }
-    frame.flushRetried();
+    frame.settle();
     shutdown.removeEventListener("abort", wakeOnStop);
   }
   const ledger = await claudeLedger(spec.id);
@@ -358,7 +359,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
     stops,
     spec.turns,
     frame.thrown,
-    meter.spent(spec.turns, resumed ? (total ?? ledger) : (ledger ?? total)),
+    meter.spent(spec.turns, resumed ? total : (ledger ?? total)),
   );
 }
 
@@ -368,7 +369,7 @@ async function fence(context: Context, halt: () => void): Promise<never> {
   if (signal === undefined) throw new Error("durable supplied no invocation signal");
   await new Promise<void>((resolve) => {
     if (signal.aborted) resolve();
-    else signal.addEventListener("abort", () => resolve(), { once: true });
+    else signal.addEventListener("abort", () => resolve());
   });
   throw new Error("the session round ended");
 }
@@ -380,13 +381,11 @@ function sessionHooks(
   steer: () => ((content: string) => Promise<void>) | undefined,
 ) {
   const tools = toolHooks(spec, sink);
-  const retry = retryPolicy(spec.model.provider);
-  const retried: string[] = [];
-  let lastRetried: AssistantMessage | null = null;
+  const failed: AssistantMessage[] = [];
   let thrown: string | null = null;
   const frame = {
-    get retrying() {
-      return lastRetried;
+    get failed() {
+      return failed.at(-1);
     },
     get thrown(): string | null {
       return thrown;
@@ -409,9 +408,11 @@ function sessionHooks(
   const recordTurn = (message: AssistantMessage) => {
     message.usage.cost = { ...message.usage.cost, total: meter.turn(message) };
     spec.turns.push(message);
-    sink?.turn(message, retried);
-    lastRetried = null;
-    retried.length = 0;
+    sink?.turn(
+      message,
+      failed.splice(0).map(({ errorMessage: said }) => said ?? "provider failure"),
+    );
+    spec.onTurn?.(message);
   };
   const before = async (
     _event: { readonly messages: readonly Message[] },
@@ -425,52 +426,36 @@ function sessionHooks(
   };
   const compactions = compactionTrace(({ spent, ...event }) => {
     spec.onCompact?.();
-    if (spec.trace === undefined) return;
-    append(spec.trace.log, traceKind(spec.trace.of, "compacted"), {
-      [sessionIdField(spec.trace.of)]: spec.trace.as?.() ?? spec.id,
-      ...event,
-      usages: meter.rows(spent),
-    });
+    sink?.compacted({ ...event, usages: meter.rows(spent) });
   });
   return Object.assign(frame, {
     compactions,
     before,
     committed: tools.committed,
-    flushRetried: () => {
-      if (lastRetried !== null && retried.length > 0) recordTurn(lastRetried);
+    settle: () => {
+      const last = failed.pop();
+      if (last !== undefined) recordTurn(last);
     },
     hooks: [
       hook(GenerationTask, {
         beforeRequest: before,
-        afterResponse: (message, api, context) =>
+        afterResponse: (message, _api, context) =>
           guarded(context, async () => {
             if (message.diagnostics?.some(({ type }) => type === CLAUDE_COMPACTED) === true) {
               sink?.compact(message);
               spec.onCompact?.();
             }
-            const attempt =
-              (await api.snapshot(LiveDoc, api.conversationId, context))?.generation?.attempt ?? 1;
-            if (
-              message.stopReason === "error" &&
-              !isContextOverflow(message) &&
-              ((isRetryableAssistantError(message) && retry.enabled && attempt <= retry.maxRetries) ||
-                (spec.waitForProvider !== undefined &&
-                  waitableProviderReason(message.errorMessage ?? "", new Date())))
-            ) {
-              lastRetried = message;
-              retried.push(message.errorMessage ?? "provider failure");
+            if (message.stopReason === "error" && !isContextOverflow(message)) {
+              failed.push(message);
               return;
             }
             tools.reset();
             recordTurn(message);
-            spec.onTurn?.(message);
-            if (message.stopReason === "error" && over()) await fence(context, halt);
           }),
         afterTools: async (_assistant, _results, _api, context) => {
           await guarded(context, async () => {
             const wake = await spec.afterTools?.();
             if (wake != null && !shutdown.aborted) await steer()?.(wake);
-            if (over()) await fence(context, halt);
           });
         },
         onYield: async (_message, _api, context) =>
@@ -527,20 +512,17 @@ const [LAST_SECONDS, LAST_SHARE] = [120, 5];
 
 export function sessionClock(began: number, seconds: number) {
   const deadline = new AbortController();
-  let aside = 0;
-  let since = 0;
+  let start = began;
+  let since = began;
   let depth = 0;
   let closed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const hostMilliseconds = () => aside + (depth === 0 ? 0 : performance.now() - since);
-  const ownSeconds = () => (performance.now() - began - hostMilliseconds()) / 1000;
+  const ownSeconds = () => ((depth === 0 ? performance.now() : since) - start) / 1000;
   const arm = () => {
     clearTimeout(timer);
-    if (closed || deadline.signal.aborted) return;
-    timer = setTimeout(
-      () => deadline.abort(new Cancellation("session-wall")),
-      Math.max(0, (seconds - ownSeconds()) * 1000),
-    );
+    if (closed) return;
+    if (ownSeconds() >= seconds) deadline.abort(new Cancellation("session-wall"));
+    else if (depth === 0) timer = setTimeout(arm, (seconds - ownSeconds()) * 1000);
   };
   arm();
   return {
@@ -550,18 +532,15 @@ export function sessionClock(began: number, seconds: number) {
     nearEnd: (turnsLeft: number) =>
       turnsLeft <= 2 || seconds - ownSeconds() <= Math.min(LAST_SECONDS, seconds / LAST_SHARE),
     within: async <T>(action: () => Promise<T>): Promise<T> => {
-      if (depth === 0) {
-        if (ownSeconds() >= seconds) deadline.abort(new Cancellation("session-wall"));
-        clearTimeout(timer);
-        since = performance.now();
-      }
+      if (depth === 0) since = performance.now();
       depth += 1;
+      arm();
       try {
         return await action();
       } finally {
         depth -= 1;
         if (depth === 0) {
-          aside += performance.now() - since;
+          start += performance.now() - since;
           arm();
         }
       }

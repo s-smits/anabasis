@@ -146,8 +146,10 @@ export async function practised(request: SolveRequest): Promise<Practised> {
   const last = endedSolves(solvesIn(events).filter(({ id }) => id.startsWith(`${request.id}-`))).at(-1);
   const named = conditionsOf(events).get(request.condition)?.harness;
   const opened = last?.end.harness;
-  if (named !== undefined && isString(opened) && opened !== named) {
-    throw new Error(`solve ${last?.id ?? ""} opened harness ${opened} under a condition that names ${named}`);
+  if (isString(opened) && opened !== named) {
+    throw new Error(
+      `solve ${last?.id ?? ""} opened harness ${opened} under a condition that names ${named ?? "none"}`,
+    );
   }
   return { solve: last?.id ?? request.id, ending };
 }
@@ -205,7 +207,7 @@ export function layPractice(
     }
     replaceFile(join(into, `${slug}.json`), `${json}\n`);
   }
-  for (const name of stale) rmSync(join(into, name), { recursive: true, force: true });
+  for (const name of stale) rmSync(join(into, name), { recursive: true });
   linkInput(join(home, "shared"), sharedDir);
 }
 
@@ -254,16 +256,18 @@ export async function session(
   const { store } = dirs;
   const before = readCompact(log, TRACE_KINDS);
   const prior = eventsOf(before, BUILD_STARTED)[0]?.event.data;
-  if (
-    prior !== undefined &&
-    (store === undefined ||
-      prior.durable !== true ||
-      prior.session !== request.id ||
-      prior.parent !== parent.digest ||
-      prior.model !== priceKey(model) ||
-      prior.effort !== request.effort ||
-      eventsOf(before, BUILD_FINISHED).length > 0)
-  ) {
+  const wanted = {
+    durable: true,
+    session: request.id,
+    parent: parent.digest,
+    model: priceKey(model),
+    effort: request.effort,
+  };
+  const continues =
+    store !== undefined &&
+    eventsOf(before, BUILD_FINISHED).length === 0 &&
+    Object.entries(wanted).every(([field, value]) => prior?.[field] === value);
+  if (prior !== undefined && !continues) {
     throw new Error("This campaign already opened its Builder conversation. The host cannot start another.");
   }
   const states = taskStates(before);
@@ -336,10 +340,10 @@ export function writeOpening(home: string, content: string): void {
   if (home !== "") replaceFile(join(home, "opening.md"), `${content}\n`);
 }
 
-export async function openingFor(bench: Bench, preview?: Used): Promise<string> {
+export async function openingFor(bench: Bench, preview?: Room): Promise<string> {
   const { request } = bench;
   const recorded = readCompact(request.log, CALL_KINDS);
-  const used = preview ?? usedAt(bench, 0, 0, recorded);
+  const room = preview ?? roomIn(bench, recorded);
   const campaign = campaignOf(recorded);
   const { practice, line: working } = await practiceFeedback(bench, recorded);
   const reference = bench.reference.harness.digest;
@@ -347,7 +351,7 @@ export async function openingFor(bench: Bench, preview?: Used): Promise<string> 
   const restored = change?.kind === "harness.reverted" ? "Restored reference" : "Reference";
   const comparisonUsage = comparisonProgramUsageMap(
     recorded,
-    campaign.steps.flatMap((step) => (step.step === "comparison" && step.tally !== null ? [step] : [])),
+    campaign.steps.flatMap((step) => (step.step === "comparison" ? [step] : [])),
     request.states,
     request.log,
   );
@@ -356,8 +360,8 @@ export async function openingFor(bench: Bench, preview?: Used): Promise<string> 
     listedPractice(recorded, bench.tasks, practice, request.contract),
     {
       ...request.limits,
-      practiceSolves: used.practiceLeft,
-      ...(used.dollarsLeft !== undefined ? { sharedBudget: true } : {}),
+      practiceSolves: room.practiceLeft,
+      ...(room.dollarsLeft !== undefined ? { sharedBudget: true } : {}),
       solver: request.solver,
       solve: request.solve,
     },
@@ -391,17 +395,11 @@ function builderTools(
   ];
 }
 
-function usedAt(
-  bench: Bench,
-  turns: number,
-  seconds: number,
-  events: readonly LogEvent[],
-  opening?: Opening,
-): Used {
+type Room = Omit<Used, "turns" | "seconds">;
+
+function roomIn(bench: Bench, events: readonly LogEvent[], opening?: Opening): Room {
   const remaining = bench.request.campaign === undefined ? null : budgetLeft(events, opening);
   return {
-    turns,
-    seconds,
     practiceLeft: practiceLeft(bench, events, remaining),
     ...keyIfDefined("dollarsLeft", remaining === null ? undefined : Math.max(0, remaining.dollars)),
     ...keyIfDefined("reserve", remaining === null ? undefined : remaining.reserve),
@@ -411,11 +409,11 @@ function usedAt(
 export async function building(request: BuildRequest, preview?: { opening: Opening; advice: string }) {
   const parent = await openHarness(request.parent);
   const dirs = sessionDirs(request.log, request.id);
-  const { bench, clock } = await makeBench(request, parent.digest, 0, dirs.staged);
+  const { bench, clock } = await makeBench(request, parent.digest, performance.now(), dirs.staged);
   clock.close();
   const campaign = request.campaign?.(bench);
-  const used = usedAt(bench, 0, 0, readCompact(request.log, CALL_KINDS), preview?.opening);
-  const first = await openingFor(bench, used);
+  const room = roomIn(bench, readCompact(request.log, CALL_KINDS), preview?.opening);
+  const first = await openingFor(bench, room);
   const sandbox: CommandSandbox = {
     base: {
       profileId: HOST_SOLVE_ISOLATION_PROFILE_ID,
@@ -442,7 +440,12 @@ export async function building(request: BuildRequest, preview?: { opening: Openi
     system: systemPrompt(bench.modePrompts, request.contract.objective),
     opening: joinSections(first, preview?.advice, campaign?.hook()),
     tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })),
-    nudge: continuation(used, request.limits, workingLine(null, ""), bench.modePrompts),
+    nudge: continuation(
+      { turns: 0, seconds: clock.seconds(), ...room },
+      request.limits,
+      workingLine(null, ""),
+      bench.modePrompts,
+    ),
     finish: bench.modePrompts.finish,
   };
 }
@@ -459,14 +462,12 @@ async function converse(
   const campaign = request.campaign?.(bench);
   const turns: AssistantMessage[] = [];
   const offset = persistence?.offset ?? 0;
-  const used = (moment: "during-tools" | "between-turns" = "between-turns"): Used =>
-    usedAt(
-      bench,
-      offset + turns.length - (moment === "during-tools" ? 1 : 0),
-      clock.seconds(),
-      request.cap === undefined && campaign === undefined ? [] : readCompact(log, CALL_KINDS),
-    );
-  let footerSent = false;
+  const used = (count = offset + turns.length): Used => ({
+    turns: count,
+    seconds: clock.seconds(),
+    ...roomIn(bench, readCompact(log, CALL_KINDS)),
+  });
+  let toldAt: number | undefined;
   let compacted = false;
   const refreshedOpening = async () => {
     compacted = false;
@@ -475,10 +476,10 @@ async function converse(
     return joinSections(COMPACTED_OPENING_CUE, refreshed);
   };
   const footer = async (name: string) => {
-    if (footerSent && name !== "compare") return "";
-    footerSent = true;
+    if (toldAt === turns.length && name !== "compare") return "";
+    toldAt = turns.length;
     return joinSections(
-      usedLine(used("during-tools"), limits),
+      usedLine(used(offset + Math.max(0, turns.length - 1)), limits),
       compacted ? await refreshedOpening() : undefined,
     );
   };
@@ -496,7 +497,7 @@ async function converse(
     }
     if (bench.halt.signal.aborted) throw new Error("The session has ended at a bound.");
   };
-  const started = bench.note === null ? ((await campaign?.start?.()) ?? "") : "";
+  const started = bench.note === null ? await campaign?.start?.() : undefined;
   const fullOpening = joinSections(await openingFor(bench), started, campaign?.hook());
   writeOpening(bench.home, fullOpening);
   const sat = await runAgent({
@@ -530,9 +531,6 @@ async function converse(
       const hook = campaign?.hook(true);
       const { line } = await practiceFeedback(bench, readCompact(log, TRACE_KINDS));
       return joinSections(continuation(used(), limits, line, bench.modePrompts), hook, ...waiting);
-    },
-    onTurn: () => {
-      footerSent = false;
     },
     onCompact: () => {
       compacted = true;
@@ -580,8 +578,7 @@ async function finishSession(
                 : "stopped";
   const leftOpen = (ended: Built["ended"]): Built | null => {
     if (!resumable || !["crashed", "killed", "stopped"].includes(ended)) return null;
-    if (bench.fatal !== null) throw bench.fatal;
-    if (crash !== null) throw new Error(crash);
+    if (crash !== null) throw bench.fatal ?? new Error(crash);
     return { harness: null, dir: null, changed: false, ended };
   };
   const open = leftOpen(ending());
@@ -637,12 +634,21 @@ async function finishSession(
   };
 }
 
-async function left(events: readonly LogEvent[], request: BuildRequest, parent: string) {
+interface Left {
+  readonly kept: { readonly dir: string; readonly digest: string } | null;
+  readonly broken: string | null;
+}
+
+async function left(
+  events: readonly LogEvent[],
+  request: BuildRequest,
+  parent: string,
+): Promise<Left | undefined> {
   const started = eventsOf(events, BUILD_STARTED).find(({ event }) => event.data.session === request.id)
     ?.event.data;
   const finished = eventsOf(events, BUILD_FINISHED).findLast(({ event }) => event.data.session === request.id)
     ?.event.data;
-  if (started === undefined) return;
+  if (started === undefined) return undefined;
   if (started.parent !== parent) {
     throw new Error(`session ${request.id} started from another harness than ${request.parent}`);
   }
@@ -660,7 +666,7 @@ async function left(events: readonly LogEvent[], request: BuildRequest, parent: 
 export async function sessionOnce(
   request: BuildRequest,
   builder?: (request: BuildRequest) => Promise<Built>,
-) {
+): Promise<Left> {
   const parent = (await openHarness(request.parent)).digest;
   const existing = await left(readCompact(request.log, TRACE_KINDS), request, parent);
   if (existing !== undefined) return existing;
@@ -678,10 +684,16 @@ export async function build(request: BuildRequest): Promise<Built> {
     const durable = request.campaign !== undefined && !servedByAntigravity(request.model.provider);
     const dirs = {
       ...scratch,
-      staged: request.campaign === undefined ? scratch.staged : join(root, "staged"),
-      ...(durable ? { root, home: join(root, "home"), store: join(dirname(request.log), "builder-pi") } : {}),
+      ...(durable
+        ? {
+            root,
+            home: join(root, "home"),
+            staged: join(root, "staged"),
+            store: join(dirname(request.log), "builder-pi"),
+          }
+        : {}),
     };
-    if (durable) endHolders(root);
+    endHolders(root);
     if (
       durable &&
       lstatSync(dirs.home, { throwIfNoEntry: false })?.isDirectory() !== true &&
@@ -707,7 +719,7 @@ export async function build(request: BuildRequest): Promise<Built> {
       await env.cleanup(BACKGROUND_CONTEXT).catch(() => undefined);
     }
   } finally {
-    if (request.campaign !== undefined) endHolders(root);
+    endHolders(root);
     await release();
   }
 }

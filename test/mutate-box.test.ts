@@ -12,6 +12,7 @@ import { capturedExecPath, capturedSpawn, processAnswers } from "../src/meta/pro
 import { join } from "../src/meta/path.ts";
 import { afterAll, expect, it } from "bun:test";
 import {
+  barredFrom,
   boxOnly,
   boxVerdict,
   inBox,
@@ -19,6 +20,7 @@ import {
   shutIn,
 } from "../.claude/skills/test-code-alignment/scripts/box.ts";
 import { runBunTest } from "../.claude/skills/test-code-alignment/scripts/local-runner.ts";
+import { lay } from "./helpers/lay.ts";
 
 const home = mkdtempSync(join(tmpdir(), "ana-box-"));
 afterAll(() => rmSync(home, { recursive: true, force: true }));
@@ -49,12 +51,24 @@ it("keeps to a box what ends processes, deletes folders or hands either a path o
   }
   for (const file of [
     "src/examiner/prompt.ts",
+    "src/sandbox/darwin-seatbelt.ts",
     "src/kernel/compare.ts",
     "src/campaign/climb.ts",
     "src/campaign/round.ts",
+    "src/solver/run.ts",
+    "src/agent/backends/claude-transcript.ts",
   ]) {
     expect([file, guarded(file)]).toEqual([file, false]);
   }
+  const runs = (host: Parameters<typeof barredFrom>[0]) =>
+    ["plain.ts", "ender.ts", "darwin-x.ts"].map(
+      (file) => barredFrom(host, file, new Set(["ender.ts"])) === null,
+    );
+  expect([runs("box"), runs("mac"), runs("bare")]).toEqual([
+    [true, true, false],
+    [true, false, true],
+    [true, false, false],
+  ]);
 });
 
 it.skipIf(inBox())("runs plain mutants without a box, and leaves guarded ones unrun", () => {
@@ -142,8 +156,7 @@ it("ends what a test started apart and left behind, and nothing that merely name
 
 it.skipIf(inBox())("refuses a server outside that no login fits, or that is listed twice", () => {
   const tree = join(home, "asked");
-  mkdirSync(tree);
-  writeFileSync(join(tree, "keep.ts"), "export const keep = (n: number) => n > 0;\n");
+  lay(tree, { "keep.ts": "export const keep = (n: number) => n > 0;\n" });
   writeFileSync(join(home, "none.json"), JSON.stringify({ keep: ["test/keep.test.ts"] }));
   writeFileSync(join(tree, "package.json"), JSON.stringify({ name: "anabasis" }));
   commit(tree);

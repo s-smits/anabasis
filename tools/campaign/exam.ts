@@ -1,6 +1,6 @@
 import { type SlotContent, writeSlot } from "#src/audit/probe.ts";
 import { examStaged, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
-import { proposalsOf, writtenTasks } from "#src/kernel/solves.ts";
+import { calibrationsOf, proposalsOf, writtenTasks } from "#src/kernel/solves.ts";
 import { canonicalFamily, requireBetweenDraws } from "#src/kernel/reports.ts";
 import { hashJsonValue, sha256 } from "#src/meta/digest.ts";
 import { refuseNamingHome } from "#src/builder/store.ts";
@@ -59,6 +59,7 @@ import {
   TOOL_TREE_DIR,
 } from "#src/meta/bundle-layout.ts";
 import {
+  copyTree,
   cpSync,
   existsSync,
   lstatSync,
@@ -198,7 +199,7 @@ function stageTools(bundle: string, draft: Draft, sourceHome?: string): void {
     }
     rmSync(toolchain, { recursive: true, force: true });
     if (homeStat !== undefined) {
-      cpSync(homeTools, toolchain, { recursive: true, verbatimSymlinks: true });
+      copyTree(homeTools, toolchain);
       refuseNamingHome(toolchain, sourceHome, TOOL_TREE_DIR);
     }
   }
@@ -413,7 +414,11 @@ export function plainAnswers(log: string) {
     hashJsonValue({ contract: publicContractHash(contract), publicInput });
   return {
     keep({ contract, tasks }: PublicExam, from: number, home?: string): string[] {
-      const { answers, lines } = referenceTrial(read(log, TRACE_KINDS), from);
+      const events = read(log, TRACE_KINDS);
+      const { answers, lines } = referenceTrial(
+        events,
+        calibrationsOf(events).filter(({ started }) => started >= from),
+      );
       for (const task of tasks)
         for (const { answer, files, valid, measure } of answers.filter(
           ({ taskId }) => taskId === task.taskId,

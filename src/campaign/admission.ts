@@ -435,6 +435,7 @@ export function campaignState(events: readonly LogEvent[], plan: Plan) {
     refused: new Set<string>(refusals(supply, { ...compareRequestOf(plan), judged }).map(({ code }) => code)),
     all,
     reports,
+    sinceReference: reports.filter(({ at }) => at > refAt),
     reference,
     starter,
     latest,

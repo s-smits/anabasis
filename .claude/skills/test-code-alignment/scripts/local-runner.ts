@@ -27,13 +27,13 @@ import { killProcessGroupId, runCaptured, runTextSyncOrThrow } from "#src/meta/s
 import { claimRoot, SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
 import { PER_TEST_WALL_MS, TEST_COMMAND } from "#tools/runtime/test-suite.ts";
 import { boxable, boxVerdict, inBox, memoryKills, shutIn } from "./box.ts";
-import type { Entered } from "./entered.ts";
+import type { Entered, TestNames } from "./entered.ts";
 import { cleanLocalTestEnv, UNMEASURED_MS } from "./shared.ts";
 
 const BUN_TAIL_BAIL =
   /(?:^|\n)Ran [1-9]\d* tests? across [1-9]\d* files?\. [^\n]+\nBailed out after [1-9]\d* failures?$/u;
 const BUN_TAIL_COUNTS =
-  /(?:^|\n) *(\d+) pass\n((?: *\d+ (?:skip|todo)\n)*) *(\d+) fail(?:\n *(\d+) errors?)?(?:\n *\d+ expect\(\) calls)?\nRan (\d+) tests? across (\d+) files?\. [^\n]+(?:\nBailed out after [1-9]\d* failures?)?$/u;
+  /(?:^|\n) *(\d+) pass\n((?: *\d+ (?:skip|todo)\n)*)(?: *\d+ filtered out\n)? *(\d+) fail(?:\n *(\d+) errors?)?(?:\n *\d+ expect\(\) calls)?\nRan (\d+) tests? across (\d+) files?\. [^\n]+(?:\nBailed out after [1-9]\d* failures?)?$/u;
 const BUN_ERROR_LINE = /(?:^|\n) *[1-9]\d* errors?(?:\n|$)/u;
 const exactPath = (p: string) => (/^\.{0,2}\//u.test(p) ? p : `./${p}`);
 
@@ -67,7 +67,7 @@ export function parseBunVerdict(
   return fail > 0 && pass + skipped + fail <= ran ? true : null;
 }
 
-type SuiteGroup = readonly (readonly [string, readonly string[]])[];
+export type SuiteGroup = readonly (readonly [string, readonly string[], (string | undefined)?])[];
 interface TestLimits {
   readonly maxConcurrency: number;
   readonly seconds: number;
@@ -107,11 +107,11 @@ export async function runBunTest(cwd: string, group: SuiteGroup, limits: TestLim
   const maxConcurrency = grouped ? Math.max(limits.maxConcurrency, 4) : limits.maxConcurrency;
   const remaining = Math.max(1, Math.ceil((limits.deadline - Date.now()) / 1000));
   const estimate = group.reduce((sum, [name]) => sum + (limits.times?.get(name) ?? UNMEASURED_MS), 0);
-  const seconds = Math.min(
+  const allowed = Math.min(
     limits.seconds,
-    remaining,
     limits.times === undefined ? Infinity : 30 + Math.ceil(estimate / 100),
   );
+  const seconds = Math.min(allowed, remaining);
   const runTmp = await mutationScratch("tmp");
   const folders = [cwd, runTmp.path].flatMap((path) => [resolve(path), realpathSync(path)]);
   const boxed = inBox() && boxable(cwd);
@@ -120,10 +120,12 @@ export async function runBunTest(cwd: string, group: SuiteGroup, limits: TestLim
       ...TEST_COMMAND,
       "--bail",
       `--max-concurrency=${String(maxConcurrency)}`,
-      `--timeout=${String(PER_TEST_WALL_MS)}`,
+      `--timeout=${String(Math.min(PER_TEST_WALL_MS, allowed * 600))}`,
+      ...group.flatMap((entry) => (entry[2] === undefined ? [] : ["-t", entry[2]])),
       ...paths.map(exactPath),
     ];
     const killsBefore = memoryKills();
+    const began = performance.now();
     const ran = await runCaptured(shutIn(argv, [cwd, runTmp.path], boxed), {
       cwd,
       env: cleanLocalTestEnv(runTmp.path),
@@ -131,9 +133,10 @@ export async function runBunTest(cwd: string, group: SuiteGroup, limits: TestLim
       ...keyIfDefined("signal", limits.signal),
     });
     const ended = boxed ? boxVerdict(ran.exitCode, killsBefore, memoryKills()) : undefined;
+    const cut = ended === undefined && ran.exitCode === null && performance.now() - began >= allowed * 1000;
     const said =
       ended === undefined ? parseBunVerdict(ran.exitCode, ran.stderr, paths.length, grouped) : ended;
-    return { said, stderr: ran.stderr };
+    return { said, stderr: ran.stderr, cut };
   } finally {
     endOrphansOf(folders);
     await runTmp.release();
@@ -152,12 +155,16 @@ export async function runOrderedSuites(
     readonly passesUnmutated: (entry: SuiteGroup[number]) => Promise<boolean>;
   },
 ): Promise<boolean> {
+  const verdictOf = async (entry: SuiteGroup[number]) => {
+    const once = await runBunTest(req.clone, [entry], req);
+    const { said, cut } = once.cut ? await runBunTest(req.clone, [entry], req) : once;
+    return cut || said === true ? (await req.passesUnmutated(entry)) || null : said;
+  };
   const runSolo = async (entries: SuiteGroup) => {
-    for (const entry of entries) {
+    for (const [name, paths, only] of entries) {
       if (Date.now() >= req.deadline) return "deadline" as const;
-      const [name] = entry;
-      const { said } = await runBunTest(req.clone, [entry], req);
-      const verdict = said === true && !(await req.passesUnmutated(entry)) ? null : said;
+      const part = only === undefined ? null : await verdictOf([name, paths, only]);
+      const verdict = part ?? (await verdictOf([name, paths]));
       if (req.signal?.aborted === true) return "deadline" as const;
       req.killed[name] = verdict;
       if (verdict === true && req.stopAtKill) return "killed" as const;
@@ -167,7 +174,8 @@ export async function runOrderedSuites(
   if (!req.stopAtKill || req.ordered.length <= 1) return (await runSolo(req.ordered)) === "deadline";
   const headStep = await runSolo(req.ordered.slice(0, req.soloHead));
   if (headStep !== "next") return headStep === "deadline";
-  const tail = req.ordered.slice(req.soloHead);
+  const rest = req.ordered.slice(req.soloHead);
+  const tail = rest.filter((entry) => entry[2] === undefined);
   for (let i = 0; i < tail.length; i += req.waveSize) {
     if (Date.now() >= req.deadline) return true;
     const chunk = tail.slice(i, i + req.waveSize);
@@ -187,7 +195,7 @@ export async function runOrderedSuites(
     const step = await runSolo(prioritized);
     if (step !== "next") return step === "deadline";
   }
-  return false;
+  return (await runSolo(rest.filter((entry) => entry[2] !== undefined))) === "deadline";
 }
 
 const CLONE_MARKER = ".ana-mutate-clone";
@@ -404,6 +412,7 @@ export interface BatchStdinPayload {
   readonly watchStdin?: boolean;
   readonly yields?: readonly (readonly [string, { readonly runs: number; readonly kills: number }])[];
   readonly timings?: Readonly<Record<string, number>>;
+  readonly names?: TestNames;
   readonly jobs: readonly {
     readonly file: string;
     readonly suites: Readonly<Record<string, readonly string[]>>;

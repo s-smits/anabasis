@@ -38,15 +38,12 @@ export const asStrings = (value: unknown): string[] => (Array.isArray(value) ? v
 export const asNumbers = (value: unknown): number[] => (Array.isArray(value) ? value.filter(isNumber) : []);
 
 export function memoByArray<E, T>(compute: (items: readonly E[]) => T): (items: readonly E[]) => T {
-  const cache = new WeakMap<
-    readonly E[],
-    { readonly length: number; readonly last: E | undefined; readonly value: T }
-  >();
+  const cache = new WeakMap<readonly E[], { readonly length: number; readonly value: T }>();
   return (items) => {
-    const [last, hit] = [items.at(-1), cache.get(items)];
-    if (hit?.length === items.length && hit.last === last) return hit.value;
+    const hit = cache.get(items);
+    if (hit?.length === items.length) return hit.value;
     const value = compute(items);
-    cache.set(items, { length: items.length, last, value });
+    cache.set(items, { length: items.length, value });
     return value;
   };
 }
@@ -55,18 +52,16 @@ export function isFunction(value: unknown): value is Callable {
 }
 
 export function unitScore(value: number): number | null {
-  if (!Number.isFinite(value) || value < -UNIT_SCORE_EPS || value > 1 + UNIT_SCORE_EPS) return null;
-  return Math.min(1, Math.max(0, value));
+  const held = Math.min(1, Math.max(0, value));
+  return Math.abs(held - value) <= UNIT_SCORE_EPS ? held : null;
 }
 
 export function deepFreeze(root: unknown): void {
-  const stack: unknown[] = [root];
-  while (stack.length > 0) {
-    const cur = stack.pop();
-    const node = Array.isArray(cur) ? cur : asRecord(cur);
-    if (node === null || Object.isFrozen(node)) continue;
+  const found = isObject(root) ? [root] : [];
+  for (const node of found) {
+    if (Object.isFrozen(node)) continue;
     Object.freeze(node);
-    for (const child of Object.values(node)) if (isObject(child)) stack.push(child);
+    for (const child of Object.values(node)) if (isObject(child)) found.push(child);
   }
 }
 
@@ -78,7 +73,6 @@ export function recordOf<T>(
   const record = asRecord(value);
   if (record === null) return null;
   const out: Record<string, T> = {};
-  let count = 0;
   for (const [key, entry] of Object.entries(record)) {
     const parsed = read(entry);
     if (parsed === null) {
@@ -86,9 +80,8 @@ export function recordOf<T>(
       continue;
     }
     out[key] = parsed;
-    count += 1;
   }
-  return count > 0 ? out : null;
+  return Object.keys(out).length > 0 ? out : null;
 }
 
 export function typeName(value: unknown): string {

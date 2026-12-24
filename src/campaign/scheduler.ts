@@ -361,11 +361,10 @@ function tasks(state: CampaignState): Move | ScheduledAction | null {
   }
   if (taskSets(events).held.length + supply.released === 0)
     return examine(state, "tasks", "no evaluation tasks exist yet");
-  const spare = state.fresh && all.length === 0 && (plan.practice ?? 0) > 0 && supply.held > 0;
+  const spare = state.fresh && all.length === 0 && Number(plan.practice) > 0 && supply.held > 0;
   if (
     spare ||
     (supply.released === 0 &&
-      supply.held >= 2 &&
       practiceDue(events, plan.practice, plan.wanted.level, plan.wanted.target) !== null)
   ) {
     return { move: "prepare", why: "initial practice tasks are still held: releasing them" };
@@ -413,48 +412,37 @@ function unfinished({ all }: CampaignState): Move | null {
       };
 }
 
-function readStep({ reports, reference, starter, fresh, refAt }: CampaignState, harness: string): boolean {
+function readStep({ sinceReference, reference, starter, fresh }: CampaignState, harness: string): boolean {
   return (
     harness !== reference &&
     harness !== starter &&
     reference !== null &&
-    reports.some(
-      ({ at, fresh: cand, old, report }) =>
-        at > refAt &&
+    sinceReference.some(
+      ({ fresh: cand, old, report }) =>
         cand === harness &&
         old === reference &&
         report.reading === "step" &&
-        report.screened !== true &&
         (!fresh || report.capped !== true),
     )
   );
 }
 
 function pendingPromotion(state: CampaignState): Move | null {
-  const { reports, waiting } = state;
-  if (waiting !== null && readStep(state, waiting)) {
-    return {
-      move: "promote",
-      harness: waiting,
-      why: `harness ${short(waiting)} cleared the promotion threshold`,
-    };
-  }
-  const pending = reports.findLast(({ fresh }) => readStep(state, fresh))?.fresh;
+  const pending = state.sinceReference.findLast(({ fresh }) => readStep(state, fresh))?.fresh;
   return pending === undefined
     ? null
     : {
         move: "promote",
         harness: pending,
-        why: `harness ${short(pending)} cleared the promotion threshold and has not been promoted yet; later candidate harnesses will be evaluated against it once promoted`,
+        why: `harness ${short(pending)} cleared the promotion threshold: later candidate harnesses will be evaluated against it`,
       };
 }
 
 function noRoom(state: CampaignState): Move | null {
-  const { reports, reference, fresh, refAt } = state;
+  const { reports, sinceReference, reference, fresh } = state;
   if (fresh) {
-    const scored = reports.filter(
-      ({ at, report }) =>
-        at > refAt && (report.reading === "step" || report.reading === "no-step") && report.screened !== true,
+    const scored = sinceReference.filter(
+      ({ report }) => (report.reading === "step" || report.reading === "no-step") && report.screened !== true,
     );
     const closed = scored.slice(scored.findLastIndex(({ report }) => headroomStatus(report) === "open") + 1);
     return closed.length >= state.plan.patience

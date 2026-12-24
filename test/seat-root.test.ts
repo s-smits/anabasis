@@ -13,10 +13,10 @@ import {
   symlinkSync,
   utimesSync,
 } from "../src/meta/filesystem.ts";
-import { tmpdir } from "../src/meta/os.ts";
+import { hostname, tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";
-import { processTable } from "../src/meta/subprocess.ts";
+import { processTable } from "../src/meta/darwin.ts";
 import {
   claimed,
   claimRoot,
@@ -168,12 +168,16 @@ describe("a seat's root", () => {
   );
 
   it.each([
-    ["everything in it", {}, [101, 102, 103, 104, 106, 110, 111, 112, 120, 130]],
-    ["a command's group too", { group: 120 }, [101, 102, 103, 104, 106, 110, 111, 112, 120, 121, 130]],
+    ["everything in it", {}, [2.5, 101.5, 102.5, 103.5, 104.5, 106.5, 110.5, 111.5, 112.5, 120.5, 130.5]],
+    [
+      "a command's group too",
+      { group: 120.5 },
+      [2.5, 101.5, 102.5, 103.5, 104.5, 106.5, 110.5, 111.5, 112.5, 120.5, 121.5, 130.5],
+    ],
     [
       "none that this process started for itself",
-      { group: 120, spareOwn: true },
-      [101, 102, 103, 104, 106, 112, 120, 121, 130],
+      { group: 120.5, spareOwn: true },
+      [2.5, 101.5, 102.5, 103.5, 104.5, 106.5, 112.5, 120.5, 121.5, 130.5],
     ],
   ])("ends %s, and looks again until two listings in a row are empty", (_, options, expected) => {
     const { parent, root } = unclaimed();
@@ -189,25 +193,26 @@ describe("a seat's root", () => {
     const first = [
       row(1, 0, real),
       row(self, 1, real),
-      row(103, 102, null),
-      row(102, 101, null),
-      row(101, 1, join(real, "home")),
-      row(104, 1, null, 104, join(real, "tool")),
-      row(105, 1, `${real}-beside`),
-      row(106, 1, real),
-      row(110, self, real),
-      row(111, 110, real),
-      row(112, self, null, 112, join(real, "tool")),
-      row(120, self, real, 0),
-      row(121, self, null, 120),
+      row(2.5, 1, real),
+      row(103.5, 102.5, null),
+      row(102.5, 101.5, null),
+      row(101.5, 1, join(real, "home")),
+      row(104.5, 1, null, 104.5, join(real, "tool")),
+      row(105.5, 1, `${real}-beside`),
+      row(106.5, 1, real),
+      row(110.5, self, real),
+      row(111.5, 110.5, real),
+      row(112.5, self, null, 112.5, join(real, "tool")),
+      row(120.5, self, real, 0),
+      row(121.5, self, null, 120.5),
     ];
-    const listings = [first, [], [row(130, 1, real)], [], []];
+    const listings = [first, [], [row(130.5, 1, real)], [], []];
     const ended: number[] = [];
     const end = (pid: number) => {
       ended.push(pid);
-      if (pid === 104) throw new Error("it is gone already");
+      if (pid === 104.5) throw new Error("it is gone already");
     };
-    endHolders(join(parent, "absent"), { group: 120, table: () => first, end });
+    endHolders(join(parent, "absent"), { group: 120.5, table: () => first, end });
     const quiet = [[], []];
     endHolders(root, { table: () => quiet.shift() ?? [], end });
     expect([ended, quiet.length]).toEqual([[], 1]);
@@ -292,7 +297,7 @@ describe("a seat's root", () => {
         await releaseRoot(root);
         await seat.exited;
         expect(seat.signalCode).toBe("SIGKILL");
-        expect(processTable().some((row) => row.pid === seatChildPid)).toBe(false);
+        await ready(() => !processTable().some((row) => row.pid === seatChildPid));
         expect(existsSync(root)).toBe(false);
       } finally {
         seat.kill("SIGKILL");
@@ -401,6 +406,8 @@ describe("what a seat left", () => {
       gone.kill("SIGKILL");
       await gone.exited;
       rmSync(home, { recursive: true });
+      rmSync(claimOf(root));
+      symlinkSync(`${String(process.pid)} ${hostname()} Thu Jan  1 00:00:00 1970`, claimOf(root));
       const late = script(
         `const [parent, root] = [${quoted(parent)}, ${quoted(root)}];`,
         "const { spawnSync } = Bun;",
@@ -409,7 +416,7 @@ describe("what a seat left", () => {
         "};",
         "Bun.spawnSync = (options) => {",
         "  const result = spawnSync(options);",
-        `  if (options.cmd.includes("${String(gone.pid)}") && !existsSync(${quoted(checked)})) {`,
+        `  if (options.cmd.includes("${String(process.pid)}") && !existsSync(${quoted(checked)})) {`,
         `    writeFileSync(${quoted(checked)}, "");`,
         `    wait(${quoted(tried)}, 10_000);`,
         `    wait(${quoted(home)}, ${String(patience)});`,

@@ -25,9 +25,10 @@ import {
   takeSlot,
   taskOn,
 } from "#tools/runtime/router/slot.ts";
-import { boxable, inBox } from "./box.ts";
-import type { Entered } from "./entered.ts";
+import { barredFrom, boxable, hostKind, type HostKind, hostKindOf } from "./box.ts";
+import type { Entered, TestNames } from "./entered.ts";
 import type { Result, Yields } from "./shared.ts";
+import { TYPES } from "./types.ts";
 
 type Timings = Readonly<Record<string, number>>;
 
@@ -36,6 +37,7 @@ export interface FleetJob {
   readonly out: string;
   readonly suites: Readonly<Record<string, readonly string[]>>;
   readonly entered?: Entered;
+  readonly names?: TestNames | undefined;
   readonly tries?: number;
 }
 
@@ -61,7 +63,7 @@ interface RemoteWorker {
   readonly name: string;
   readonly host: Host;
   readonly workers: number;
-  readonly boxed: boolean;
+  readonly is: HostKind;
 }
 
 interface LocalWorker {
@@ -72,7 +74,8 @@ interface LocalWorker {
 
 type Worker = LocalWorker | RemoteWorker;
 
-const isBoxed = (worker: Worker): boolean => (worker.kind === "local" ? inBox() : worker.boxed);
+const kindOf = (worker: Worker): HostKind => (worker.kind === "local" ? hostKind() : worker.is);
+const isBoxed = (worker: Worker): boolean => kindOf(worker) === "box";
 
 const ANSWER_MS = 25_000;
 const HERE = "here";
@@ -115,19 +118,20 @@ async function joinFleet(host: Host, benches: readonly Bench[]): Promise<RemoteW
       "ssh",
       ...sshOptions(host.ssh),
       host.ssh,
-      "if [ `uname` = Linux ] && command -v bwrap >/dev/null; then echo boxed; else echo bare; fi; getconf _NPROCESSORS_ONLN",
+      "if [ `uname` != Linux ]; then echo mac; elif command -v bwrap >/dev/null; then echo box; else echo bare; fi; getconf _NPROCESSORS_ONLN",
     ],
     { timeout: ANSWER_MS },
   );
   const [said, cores] = stdout.trim().split("\n");
-  if (exitCode !== 0 || (said !== "boxed" && said !== "bare")) return `no answer: ${firstLine(stderr)}`;
+  const is = hostKindOf(said);
+  if (exitCode !== 0 || is === undefined) return `no answer: ${firstLine(stderr)}`;
   return {
     kind: "remote",
     passedOn: new Set(),
     name: host.name,
     host,
     workers: mutantsAtOnce(Number(cores)),
-    boxed: said === "boxed",
+    is,
   };
 }
 
@@ -181,6 +185,7 @@ export function isCompleteResult(
   expectedSuites: readonly string[],
   stopAtKill = true,
 ): boolean {
+  if (result.killed[TYPES] === true) return true;
   const allowed = new Set(expectedSuites);
   const keys = Object.keys(result.killed);
   if (keys.length === 0 || keys.some((k) => !allowed.has(k))) return false;
@@ -284,6 +289,7 @@ function batchInput<J extends FleetJob>(
     watchStdin: true,
     timings,
     yields: [...yields].filter(([key, { kills }]) => kills > 0 && byFile.has(key.split("\0", 1)[0] ?? "")),
+    names: batch.find(({ job }) => job.names !== undefined)?.job.names,
     jobs: [...byFile.values()].map(({ job, mutants }) => ({
       file: job.file,
       suites: job.suites,
@@ -505,7 +511,11 @@ export async function runFleetMutants<J extends FleetJob>(
   const live = new Set<Worker>(workers);
   const boxedFiles = tasks.flatMap(({ job }) => (guarded.has(job.file) ? [job.file] : []));
   const ineligible = new Set(
-    workers.flatMap((w) => (isBoxed(w) ? [] : boxedFiles.map((file) => `${w.name}\0${file}`))),
+    workers.flatMap((w) =>
+      tasks.flatMap(({ job: { file } }) =>
+        barredFrom(kindOf(w), file, guarded) === null ? [] : [`${w.name}\0${file}`],
+      ),
+    ),
   );
   if (boxedFiles.length > 0 && !workers.some(isBoxed)) {
     console.error(

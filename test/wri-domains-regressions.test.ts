@@ -26,6 +26,8 @@ import {
 import { refusalOf } from "../tools/wri/lane-guard.ts";
 import { analyzeRegressions, formatRegressionReport } from "../tools/wri/regressions.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
+import { lay } from "./helpers/lay.ts";
+import { logged } from "./helpers/logged.ts";
 
 const AT = "2026-11-24T00:00:00.000Z";
 const STARTER = "a".repeat(64);
@@ -50,51 +52,39 @@ function syntheticLog(promotions: readonly string[], opening: JsonObject = {}): 
   const cond = conditionOf("t-1", PROMO_2);
   const condId = hashJsonValue(cond);
   const events: LogEvent[] = [
-    { at: AT, kind: "campaign.opened", data: { starter: STARTER, ...opening } },
-    { at: AT, kind: "condition.recorded", data: { id: condId, condition: requireJsonValue(cond) } },
-    { at: AT, kind: "solve.started", data: { solve: "s-1", task: "t-1", condition: condId } },
-    {
-      at: AT,
-      kind: "solve.call",
-      data: {
-        solve: "s-1",
-        turn: 1,
-        tool: "bash",
-        args: { command: "inspect-workspace && pystat run" },
-        isError: false,
-        text: "ok",
-      },
-    },
-    { at: AT, kind: "solve.finished", data: { solve: "s-1", outcome: "passed", harness: PROMO_2 } },
+    logged(AT, "campaign.opened", { starter: STARTER, ...opening }),
+    logged(AT, "condition.recorded", { id: condId, condition: requireJsonValue(cond) }),
+    logged(AT, "solve.started", { solve: "s-1", task: "t-1", condition: condId }),
+    logged(AT, "solve.call", {
+      solve: "s-1",
+      turn: 1,
+      tool: "bash",
+      args: { command: "inspect-workspace && pystat run" },
+      isError: false,
+      text: "ok",
+    }),
+    logged(AT, "solve.finished", { solve: "s-1", outcome: "passed", harness: PROMO_2 }),
   ];
   let prev = STARTER;
   for (const [idx, harness] of promotions.entries()) {
     events.push(
-      { at: AT, kind: "harness.promoted", data: { harness, from: prev, rests: [] } },
-      {
-        at: AT,
-        kind: "comparison.started",
-        data: {
-          session: `c-sr-${String(idx + 1)}`,
-          old: harness,
-          fresh: STARTER,
-          starter: STARTER,
-          tasks: ["t-1"],
-        },
-      },
-      {
-        at: AT,
-        kind: "comparison.reported",
-        data: {
-          session: `c-sr-${String(idx + 1)}`,
-          old: harness,
-          fresh: STARTER,
-          starter: STARTER,
-          reading: "no-step",
-          scored: { differences: Array.from({ length: 8 }, () => -1000) },
-          level: 0.02,
-        },
-      },
+      logged(AT, "harness.promoted", { harness, from: prev, rests: [] }),
+      logged(AT, "comparison.started", {
+        session: `c-sr-${String(idx + 1)}`,
+        old: harness,
+        fresh: STARTER,
+        starter: STARTER,
+        tasks: ["t-1"],
+      }),
+      logged(AT, "comparison.reported", {
+        session: `c-sr-${String(idx + 1)}`,
+        old: harness,
+        fresh: STARTER,
+        starter: STARTER,
+        reading: "no-step",
+        scored: { differences: Array.from({ length: 8 }, () => -1000) },
+        level: 0.02,
+      }),
     );
     prev = harness;
   }
@@ -510,11 +500,13 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     const agentDir = join(campaignDir, "states", PROMO_2, "agent");
     mkdirSync(binDir, { recursive: true });
     mkdirSync(agentDir, { recursive: true });
-    writeFileSync(join(binDir, "inspect-workspace"), "#!/bin/sh\n");
-    writeFileSync(join(binDir, "pystat"), "#!/bin/sh\n");
-    writeFileSync(join(binDir, "ci"), "#!/bin/sh\n");
-    writeFileSync(join(binDir, "boot"), "#!/bin/sh\n");
-    writeFileSync(join(binDir, "estimate"), "#!/bin/sh\n");
+    lay(binDir, {
+      "inspect-workspace": "#!/bin/sh\n",
+      "pystat": "#!/bin/sh\n",
+      "ci": "#!/bin/sh\n",
+      "boot": "#!/bin/sh\n",
+      "estimate": "#!/bin/sh\n",
+    });
     writeFileSync(join(agentDir, "BUILT_AGENTS.md"), "# Guide\n");
 
     const store = join(root, "bench");
@@ -575,14 +567,10 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     const id = hashJsonValue(starterCond);
     const events: LogEvent[] = [
       ...syntheticLog([PROMO_1, PROMO_2]),
-      { at: AT, kind: "condition.recorded", data: { id, condition: requireJsonValue(starterCond) } },
-      { at: AT, kind: "solve.started", data: { solve: "s-0", task: "t-1", condition: id } },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: { solve: "s-0", turn: 1, tool: "bash", args: { command: "pystat run" } },
-      },
-      { at: AT, kind: "solve.finished", data: { solve: "s-0", outcome: "passed", harness: STARTER } },
+      logged(AT, "condition.recorded", { id, condition: requireJsonValue(starterCond) }),
+      logged(AT, "solve.started", { solve: "s-0", task: "t-1", condition: id }),
+      logged(AT, "solve.call", { solve: "s-0", turn: 1, tool: "bash", args: { command: "pystat run" } }),
+      logged(AT, "solve.finished", { solve: "s-0", outcome: "passed", harness: STARTER }),
     ];
     const ready = domainReadinessOf({
       campaign: "jobstat-anabasis-v9-fresh-opus",
@@ -836,27 +824,30 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
 
   it("reports Referee model degradations and unserved error turns with null responseModel", () => {
     const log: LogEvent[] = [
-      {
-        at: AT,
-        kind: "campaign.opened",
-        data: { seats: { reviewer: { model: "openai-codex/gpt-6.1-sol", effort: "medium" } } },
-      },
-      { at: AT, kind: "build.started", data: { session: "b-1", model: "claude/claude-opus-5-5" } },
-      {
-        at: AT,
-        kind: "build.turn",
-        data: { session: "b-1", turn: 1, stopReason: "stop", responseModel: "claude-opus-5-5" },
-      },
-      {
-        at: AT,
-        kind: "referee.turn",
-        data: { reader: "draft-d-1-1", turn: 1, stopReason: "error", responseModel: null, error: "403" },
-      },
-      {
-        at: AT,
-        kind: "referee.turn",
-        data: { reader: "draft-d-1-1", turn: 2, stopReason: "error", responseModel: null, error: "403" },
-      },
+      logged(AT, "campaign.opened", {
+        seats: { reviewer: { model: "openai-codex/gpt-6.1-sol", effort: "medium" } },
+      }),
+      logged(AT, "build.started", { session: "b-1", model: "claude/claude-opus-5-5" }),
+      logged(AT, "build.turn", {
+        session: "b-1",
+        turn: 1,
+        stopReason: "stop",
+        responseModel: "claude-opus-5-5",
+      }),
+      logged(AT, "referee.turn", {
+        reader: "draft-d-1-1",
+        turn: 1,
+        stopReason: "error",
+        responseModel: null,
+        error: "403",
+      }),
+      logged(AT, "referee.turn", {
+        reader: "draft-d-1-1",
+        turn: 2,
+        stopReason: "error",
+        responseModel: null,
+        error: "403",
+      }),
     ];
     expect(degradationLines(log)).toEqual([
       "2 of 3 turns went unserved (referee 2)",
@@ -865,26 +856,26 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
 
     const degradedRef: LogEvent[] = [
       ...log,
-      {
-        at: AT,
-        kind: "referee.turn",
-        data: { reader: "draft-d-1-1", turn: 3, stopReason: "stop", responseModel: "gpt-5-mini" },
-      },
-      {
-        at: AT,
-        kind: "campaign.opened",
-        data: { seats: { reviewer: { model: "claude/claude-opus-5-5", effort: "medium" } } },
-      },
-      {
-        at: AT,
-        kind: "referee.turn",
-        data: { reader: "round-override", turn: 1, stopReason: "stop", responseModel: "gpt-6.1-sol" },
-      },
-      {
-        at: AT,
-        kind: "referee.finding",
-        data: { reader: "round-override", model: "openai-codex/gpt-6.1-sol", ruling: "solver-fail" },
-      },
+      logged(AT, "referee.turn", {
+        reader: "draft-d-1-1",
+        turn: 3,
+        stopReason: "stop",
+        responseModel: "gpt-5-mini",
+      }),
+      logged(AT, "campaign.opened", {
+        seats: { reviewer: { model: "claude/claude-opus-5-5", effort: "medium" } },
+      }),
+      logged(AT, "referee.turn", {
+        reader: "round-override",
+        turn: 1,
+        stopReason: "stop",
+        responseModel: "gpt-6.1-sol",
+      }),
+      logged(AT, "referee.finding", {
+        reader: "round-override",
+        model: "openai-codex/gpt-6.1-sol",
+        ruling: "solver-fail",
+      }),
     ];
     const lines = degradationLines(degradedRef);
     expect(lines[0]).toContain("1 of 3 turns naming a model were served by another");
@@ -897,11 +888,8 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     const session = "x-1";
     const opus = "claude-opus-5-5";
     const sonnet = "claude-sonnet-5-5";
-    const turn = (n: number, responseModel: string | null): LogEvent => ({
-      at: AT,
-      kind: "exam.turn",
-      data: { session, turn: n, responseModel },
-    });
+    const turn = (n: number, responseModel: string | null): LogEvent =>
+      logged(AT, "exam.turn", { session, turn: n, responseModel });
     const log: LogEvent[] = wriCampaign(() => "private").map(({ kind, data, at }) => {
       if (kind === "exam.started") return { at, kind, data: { ...data, model: `claude/${opus}` } };
       if (kind === "exam.turn") return turn(228, "claude-opus-4-8");
@@ -914,7 +902,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     log.splice(
       end,
       0,
-      { at: AT, kind: "draft.turn", data: { session: "d-1", turn: 1, responseModel: sonnet } },
+      logged(AT, "draft.turn", { session: "d-1", turn: 1, responseModel: sonnet }),
       turn(229, "claude-opus-4-8"),
       turn(230, `${opus}-20261218`),
       turn(231, "claude-opus-4-8"),
@@ -954,21 +942,17 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     const responseModel = "claude-sonnet-5-5";
     const readers = ["r:ab", "r:ba"];
     const log: LogEvent[] = [
-      { at: AT, kind: "campaign.opened", data: { seats: { reviewer: { model } } } },
-      { at: AT, kind: "exam.started", data: { session, model } },
-      { at: AT, kind: "exam.turn", data: { session, turn: 1, responseModel } },
-      { at: AT, kind: "exam.turn", data: { session, turn: 2, responseModel, stopReason: "error" } },
-      { at: AT, kind: "exam.turn", data: { session, turn: 3, responseModel } },
-      { at: AT, kind: "task.proposed", data: { session, version: "v" } },
-      { at: AT, kind: "task.gate", data: { version: "v", gate: 1, outcome: "failed" } },
-      { at: AT, kind: "exam.started", data: { session, model: responseModel } },
-      { at: AT, kind: "exam.turn", data: { session, turn: 4, responseModel } },
-      ...readers.map((reader): LogEvent => ({
-        at: AT,
-        kind: "referee.turn",
-        data: { reader, responseModel },
-      })),
-      { at: AT, kind: "referee.pair", data: { reader: "r", readers, model: responseModel } },
+      logged(AT, "campaign.opened", { seats: { reviewer: { model } } }),
+      logged(AT, "exam.started", { session, model }),
+      logged(AT, "exam.turn", { session, turn: 1, responseModel }),
+      logged(AT, "exam.turn", { session, turn: 2, responseModel, stopReason: "error" }),
+      logged(AT, "exam.turn", { session, turn: 3, responseModel }),
+      logged(AT, "task.proposed", { session, version: "v" }),
+      logged(AT, "task.gate", { version: "v", gate: 1, outcome: "failed" }),
+      logged(AT, "exam.started", { session, model: responseModel }),
+      logged(AT, "exam.turn", { session, turn: 4, responseModel }),
+      ...readers.map((reader): LogEvent => logged(AT, "referee.turn", { reader, responseModel })),
+      logged(AT, "referee.pair", { reader: "r", readers, model: responseModel }),
     ];
     const lines = degradationLines(log);
     expect(lines[0]).toContain("2 of 5 turns");
@@ -1110,265 +1094,190 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     const hook = join(hooksDir, "before_submit");
     writeFileSync(hook, "#!/bin/sh\nexit 0\n");
     chmodSync(hook, 0o755);
-    writeFileSync(join(docsDir, "used.md"), "# Used\n");
-    writeFileSync(join(docsDir, "ref.md"), "# Ref\n");
-    writeFileSync(join(docsDir, "ignored.md"), "# Ignored\n");
+    lay(docsDir, { "used.md": "# Used\n", "ref.md": "# Ref\n", "ignored.md": "# Ignored\n" });
 
     const cond = conditionOf("t-1", PROMO_1);
     const cid = hashJsonValue(cond);
     const events: LogEvent[] = [
-      { at: AT, kind: "condition.recorded", data: { id: cid, condition: requireJsonValue(cond) } },
-      {
-        at: AT,
-        kind: "comparison.started",
-        data: { session: "g-1", old: STARTER, fresh: PROMO_1, tasks: ["t-1", "t-2", "t-3"] },
-      },
-      {
-        at: AT,
-        kind: "solve.started",
-        data: {
-          solve: "s-1",
-          task: "t-1",
-          harness: PROMO_1,
-          condition: cid,
-          side: "test",
-          comparison: "g-1",
+      logged(AT, "condition.recorded", { id: cid, condition: requireJsonValue(cond) }),
+      logged(AT, "comparison.started", {
+        session: "g-1",
+        old: STARTER,
+        fresh: PROMO_1,
+        tasks: ["t-1", "t-2", "t-3"],
+      }),
+      logged(AT, "solve.started", {
+        solve: "s-1",
+        task: "t-1",
+        harness: PROMO_1,
+        condition: cid,
+        side: "test",
+        comparison: "g-1",
+      }),
+      logged(AT, "solve.call", {
+        solve: "s-1",
+        tool: "read",
+        args: { path: ".toolchain/docs/used.md" },
+        isError: false,
+        text: "# Used",
+      }),
+      logged(AT, "solve.call", {
+        solve: "s-1",
+        tool: "read",
+        args: { path: ".toolchain/docs/ignored.md" },
+        isError: true,
+        text: "ENOENT",
+      }),
+      logged(AT, "solve.call", {
+        solve: "s-1",
+        tool: "read",
+        args: { path: "other/docs/ignored.md" },
+        isError: false,
+        text: "decoy workspace doc",
+      }),
+      logged(AT, "solve.call", {
+        solve: "s-1",
+        tool: "read",
+        args: { path: "$ANA_HARNESS_DOCS/ignored.md.bak" },
+        isError: false,
+        text: "decoy backup",
+      }),
+      logged(AT, "solve.call", {
+        solve: "s-1",
+        tool: "bash",
+        args: { command: "cat $ANA_HARNESS_DOCS/ref.md && ls ignored.md.bak && command -v dead-tool" },
+        isError: false,
+        text: "ok",
+      }),
+      logged(AT, "solve.call", {
+        solve: "s-1",
+        tool: "bash",
+        args: {
+          command:
+            "active-tool run in.csv && probe-tool --help && python3 .toolchain/bin/shipped.py -c cfg.json",
         },
-      },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: {
-          solve: "s-1",
-          tool: "read",
-          args: { path: ".toolchain/docs/used.md" },
-          isError: false,
-          text: "# Used",
-        },
-      },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: {
-          solve: "s-1",
-          tool: "read",
-          args: { path: ".toolchain/docs/ignored.md" },
-          isError: true,
-          text: "ENOENT",
-        },
-      },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: {
-          solve: "s-1",
-          tool: "read",
-          args: { path: "other/docs/ignored.md" },
-          isError: false,
-          text: "decoy workspace doc",
-        },
-      },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: {
-          solve: "s-1",
-          tool: "read",
-          args: { path: "$ANA_HARNESS_DOCS/ignored.md.bak" },
-          isError: false,
-          text: "decoy backup",
-        },
-      },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: {
-          solve: "s-1",
-          tool: "bash",
-          args: { command: "cat $ANA_HARNESS_DOCS/ref.md && ls ignored.md.bak && command -v dead-tool" },
-          isError: false,
-          text: "ok",
-        },
-      },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: {
-          solve: "s-1",
-          tool: "bash",
-          args: {
-            command:
-              "active-tool run in.csv && probe-tool --help && python3 .toolchain/bin/shipped.py -c cfg.json",
-          },
-          isError: false,
-          text: "ok",
-        },
-      },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: {
-          solve: "s-1",
-          tool: "bash",
-          args: { command: "flaky-tool a && false" },
-          isError: false,
-          text: "Command exited with code 1",
-        },
-      },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: {
-          solve: "s-1",
-          tool: "bash",
-          args: { command: "cd /missing && flaky-tool b" },
-          isError: false,
-          text: "Command exited with code 1",
-        },
-      },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: {
-          solve: "s-1",
-          tool: "bash",
-          args: { command: "flaky-tool --help && flaky-tool run" },
-          isError: false,
-          text: "Command exited with code 1",
-        },
-      },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: { solve: "s-1", tool: "bash", args: { command: "flaky-tool b" }, isError: false, text: "ok" },
-      },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: {
-          solve: "s-1",
-          tool: "bash",
-          args: { command: "broken-tool run" },
-          isError: true,
-          text: "Command exited with code 2",
-        },
-      },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: {
-          solve: "s-1",
-          tool: "submit",
-          args: {},
-          isError: false,
-          text: `${BEFORE_SUBMIT.nudgePrefix} (check 1 of 2):\nmissing column`,
-        },
-      },
-      { at: AT, kind: "solve.finished", data: { solve: "s-1", ending: { outcome: "pass" } } },
-      {
-        at: AT,
-        kind: "solve.started",
-        data: {
-          solve: "s-2",
-          task: "t-2",
-          harness: PROMO_1,
-          condition: cid,
-          side: "test",
-          comparison: "g-1",
-        },
-      },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: {
-          solve: "s-2",
-          tool: "write",
-          args: { path: "a/util.py", content: "print(1)\n" },
-          isError: false,
-          text: "ok",
-        },
-      },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: {
-          solve: "s-2",
-          tool: "bash",
-          args: { command: "python3 b/util.py && python3 -m dead-tool" },
-          isError: false,
-          text: "1",
-        },
-      },
-      { at: AT, kind: "solve.finished", data: { solve: "s-2", ending: { outcome: "pass" } } },
-      {
-        at: AT,
-        kind: "solve.started",
-        data: {
-          solve: "s-2b",
-          task: "t-4",
-          harness: PROMO_1,
-          condition: cid,
-          side: "test",
-          comparison: "g-1",
-        },
-      },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: {
-          solve: "s-2b",
-          tool: "write",
-          args: { path: "a/util.py", content: "print(2)\n" },
-          isError: false,
-          text: "ok",
-        },
-      },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: {
-          solve: "s-2b",
-          tool: "bash",
-          args: { command: "python3 ./a/util.py" },
-          isError: false,
-          text: "2",
-        },
-      },
-      { at: AT, kind: "solve.finished", data: { solve: "s-2b", ending: { outcome: "pass" } } },
-      {
-        at: AT,
-        kind: "solve.started",
-        data: {
-          solve: "s-3",
-          task: "t-3",
-          harness: PROMO_1,
-          condition: cid,
-          side: "test",
-          comparison: "g-1",
-        },
-      },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: { solve: "s-3", tool: "bash", args: { command: "dead-tool run" }, isError: false, text: "ok" },
-      },
-      {
-        at: AT,
-        kind: "solve.started",
-        data: { solve: "p-1", task: "t-1", harness: PROMO_1, condition: cid, side: "test" },
-      },
-      {
-        at: AT,
-        kind: "solve.call",
-        data: {
-          solve: "p-1",
-          tool: "bash",
-          args: { command: "active-tool run in.csv" },
-          isError: false,
-          text: "ok",
-        },
-      },
-      { at: AT, kind: "solve.finished", data: { solve: "p-1", ending: { outcome: "pass" } } },
+        isError: false,
+        text: "ok",
+      }),
+      logged(AT, "solve.call", {
+        solve: "s-1",
+        tool: "bash",
+        args: { command: "flaky-tool a && false" },
+        isError: false,
+        text: "Command exited with code 1",
+      }),
+      logged(AT, "solve.call", {
+        solve: "s-1",
+        tool: "bash",
+        args: { command: "cd /missing && flaky-tool b" },
+        isError: false,
+        text: "Command exited with code 1",
+      }),
+      logged(AT, "solve.call", {
+        solve: "s-1",
+        tool: "bash",
+        args: { command: "flaky-tool --help && flaky-tool run" },
+        isError: false,
+        text: "Command exited with code 1",
+      }),
+      logged(AT, "solve.call", {
+        solve: "s-1",
+        tool: "bash",
+        args: { command: "flaky-tool b" },
+        isError: false,
+        text: "ok",
+      }),
+      logged(AT, "solve.call", {
+        solve: "s-1",
+        tool: "bash",
+        args: { command: "broken-tool run" },
+        isError: true,
+        text: "Command exited with code 2",
+      }),
+      logged(AT, "solve.call", {
+        solve: "s-1",
+        tool: "submit",
+        args: {},
+        isError: false,
+        text: `${BEFORE_SUBMIT.nudgePrefix} (check 1 of 2):\nmissing column`,
+      }),
+      logged(AT, "solve.finished", { solve: "s-1", ending: { outcome: "pass" } }),
+      logged(AT, "solve.started", {
+        solve: "s-2",
+        task: "t-2",
+        harness: PROMO_1,
+        condition: cid,
+        side: "test",
+        comparison: "g-1",
+      }),
+      logged(AT, "solve.call", {
+        solve: "s-2",
+        tool: "write",
+        args: { path: "a/util.py", content: "print(1)\n" },
+        isError: false,
+        text: "ok",
+      }),
+      logged(AT, "solve.call", {
+        solve: "s-2",
+        tool: "bash",
+        args: { command: "python3 b/util.py && python3 -m dead-tool" },
+        isError: false,
+        text: "1",
+      }),
+      logged(AT, "solve.finished", { solve: "s-2", ending: { outcome: "pass" } }),
+      logged(AT, "solve.started", {
+        solve: "s-2b",
+        task: "t-4",
+        harness: PROMO_1,
+        condition: cid,
+        side: "test",
+        comparison: "g-1",
+      }),
+      logged(AT, "solve.call", {
+        solve: "s-2b",
+        tool: "write",
+        args: { path: "a/util.py", content: "print(2)\n" },
+        isError: false,
+        text: "ok",
+      }),
+      logged(AT, "solve.call", {
+        solve: "s-2b",
+        tool: "bash",
+        args: { command: "python3 ./a/util.py" },
+        isError: false,
+        text: "2",
+      }),
+      logged(AT, "solve.finished", { solve: "s-2b", ending: { outcome: "pass" } }),
+      logged(AT, "solve.started", {
+        solve: "s-3",
+        task: "t-3",
+        harness: PROMO_1,
+        condition: cid,
+        side: "test",
+        comparison: "g-1",
+      }),
+      logged(AT, "solve.call", {
+        solve: "s-3",
+        tool: "bash",
+        args: { command: "dead-tool run" },
+        isError: false,
+        text: "ok",
+      }),
+      logged(AT, "solve.started", {
+        solve: "p-1",
+        task: "t-1",
+        harness: PROMO_1,
+        condition: cid,
+        side: "test",
+      }),
+      logged(AT, "solve.call", {
+        solve: "p-1",
+        tool: "bash",
+        args: { command: "active-tool run in.csv" },
+        isError: false,
+        text: "ok",
+      }),
+      logged(AT, "solve.finished", { solve: "p-1", ending: { outcome: "pass" } }),
     ];
 
     writeJson(join(hDir, "agent", "tools-spec.json"), {
@@ -1379,17 +1288,15 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
         parameters: {},
       })),
     });
-    const native: LogEvent[] = ["active-tool", "flaky-tool", "broken-tool", "dead-tool"].map((tool) => ({
-      at: AT,
-      kind: "solve.call",
-      data: {
+    const native: LogEvent[] = ["active-tool", "flaky-tool", "broken-tool", "dead-tool"].map((tool) =>
+      logged(AT, "solve.call", {
         solve: "p-1",
         tool,
         args: { command: "cat ignored.md" },
         isError: tool === "broken-tool",
         text: "result",
-      },
-    }));
+      }),
+    );
     events.splice(-1, 0, ...native);
     const out = callRows(events, statesDir).join("\n");
     expect(out).toContain("toolset: per kept harness and scope (measured solves only)");

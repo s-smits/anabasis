@@ -67,6 +67,7 @@ function session(name: string, options: { failure?: boolean } = {}) {
 describe("durable compaction", () => {
   it("summarises through durable, prices each summary on its event and bills it once with the turns", async () => {
     const s = session("summarised");
+    const began = performance.now();
     const sat = await runAgent(s.seat);
     expect(sat.crash).toBeNull();
     expect(s.summaries.length).toBeGreaterThan(0);
@@ -75,6 +76,7 @@ describe("durable compaction", () => {
     const compacted = events.filter(({ kind }) => kind === "solve.compacted");
     expect(compacted.length).toBe(s.summaries.length);
     expect(compacted[0]?.data).toMatchObject({ error: null });
+    expect(Number(compacted[0]?.data.seconds)).toBeLessThan((performance.now() - began) / 1000);
     const parts = tracesIn(events).filter((part) => part.part !== "call");
     const summaries = parts.filter((part) => part.part === "compacted");
     expect(summaries.every((part) => (part.billed ?? 0) > 0)).toBe(true);

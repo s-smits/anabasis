@@ -13,6 +13,7 @@ import {
   isTalliedComparison,
   type PracticeFail,
   type SideMean,
+  type TalliedReading,
   tokensWritten,
 } from "../campaign/summary.ts";
 import { INSTALLER_NOTE, type NetworkReach } from "../tools/command.ts";
@@ -176,16 +177,14 @@ export function firstMessage(
   ].join("\n\n");
 }
 
-const READINGS = new Map(
-  Object.entries({
-    step: "significant",
-    "no-step": "inconclusive",
-    regressed: "inconclusive: regressed on tasks from earlier comparisons",
-    narrow: "inconclusive: all wins and losses came from a single family",
-    "below-starter": "inconclusive: failed to beat the Starter Pack",
-    "starter-unread": "significant (not yet confirmed against the Starter Pack)",
-  }),
-);
+const READINGS: Readonly<Record<TalliedReading, string>> = {
+  step: "significant",
+  "no-step": "inconclusive",
+  regressed: "inconclusive: regressed on tasks from earlier comparisons",
+  narrow: "inconclusive: all wins and losses came from a single family",
+  "below-starter": "inconclusive: failed to beat the Starter Pack",
+  "starter-unread": "significant (not yet confirmed against the Starter Pack)",
+};
 
 export function formatPracticeFailures(
   fails: readonly PracticeFail[],
@@ -212,8 +211,7 @@ export function formatComparisonHistory(
 ): string[] {
   return steps.flatMap((step) => {
     if (!isTalliedComparison(step)) return [];
-    const baseReading = READINGS.get(step.reading);
-    if (baseReading === undefined) return [];
+    const baseReading = READINGS[step.reading];
     const { wins, losses, ties } = step.tally;
     const reading =
       step.reading === "no-step"
@@ -230,7 +228,7 @@ export function formatComparisonHistory(
       step.modelTurns === null
         ? ""
         : `, each solve held to ${plural(step.modelTurns, "turn")} of the solver's`;
-    const [fresh, old] = [validTotals(step.valid?.fresh ?? []), validTotals(step.valid?.old ?? [])];
+    const valid = step.valid && { fresh: validTotals(step.valid.fresh), old: validTotals(step.valid.old) };
     const decided = (["validity", "code", "judge"] as const).flatMap((by) => {
       const [w, l] = step.carried?.[by] ?? [0, 0];
       return w + l > 0 ? [`${by} +${String(w)}/-${String(l)}`] : [];
@@ -244,8 +242,8 @@ export function formatComparisonHistory(
         `- Candidate ${short(step.fresh)} against reference ${short(step.old)} over ${tasks}${held}: ${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied (${reading}${step.screened ? ", screened early after stage 1" : ""}).`,
         step.validity !== null &&
           `Validity differed on ${step.validity === 0 ? "none" : String(step.validity)} of the ${tasks}.`,
-        fresh.total > 0 &&
-          `Valid solves: candidate ${String(fresh.passed)}/${String(fresh.total)} vs reference ${String(old.passed)}/${String(old.total)}.`,
+        valid &&
+          `Valid solves: candidate ${String(valid.fresh.passed)}/${String(valid.fresh.total)} vs reference ${String(valid.old.passed)}/${String(valid.old.total)}.`,
         step.repeat !== null &&
           step.repeat.tasks > 0 &&
           `${String(step.repeat.tasks)} of ${String(step.tasks)} drawn tasks also appeared in ${step.repeat.with}.`,
@@ -253,7 +251,7 @@ export function formatComparisonHistory(
         fails.length > 0 && `Candidate fails: ${fails.join(", ")}.`,
         step.means !== null &&
           `Mean solve: ${meanSolve(step.means.fresh)} vs reference ${meanSolve(step.means.old)}.`,
-        usage !== undefined && usage,
+        usage,
       ]
         .filter(Boolean)
         .join(" "),
@@ -270,10 +268,10 @@ export function replicateDivergence(
     replicates.flatMap((row) => [...new Set(row.files.map((file) => file.path))]),
     (path) => path,
   );
-  const partial = [...byPath.keys()].toSorted(compareCodeUnits).flatMap((path) => {
-    const count = byPath.get(path)?.length ?? 0;
-    return count < total ? [`${path} (${String(count)}/${String(total)})`] : [];
-  });
+  const partial = [...byPath]
+    .filter(([, { length }]) => length < total)
+    .toSorted(([a], [b]) => compareCodeUnits(a, b))
+    .map(([path, { length }]) => `${path} (${String(length)}/${String(total)})`);
   const parts = [
     ...(passed > 0 && passed < total ? [`outcome split (${String(passed)}/${String(total)} passed)`] : []),
     ...(partial.length > 0 ? [`files omitted in some rollouts: ${shortList(partial, 4)}`] : []),

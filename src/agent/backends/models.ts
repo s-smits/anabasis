@@ -294,11 +294,9 @@ function openAiProvider(
 }
 
 function localProvider(): Provider<"openai-completions"> | undefined {
-  const raw = (runtimeProcess.env.ANA_LOCAL ?? "").trim();
-  if (raw === "") return undefined;
   let entry: JsonObject | null;
   try {
-    entry = asRecord(capturedJsonParse(raw));
+    entry = asRecord(capturedJsonParse(runtimeProcess.env.ANA_LOCAL ?? ""));
   } catch {
     return undefined;
   }
@@ -320,12 +318,7 @@ function localProvider(): Provider<"openai-completions"> | undefined {
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: 131_072,
         maxTokens: 8192,
-        compat: {
-          supportsDeveloperRole: false,
-          maxTokensField: "max_tokens",
-          supportsReasoningEffort: true,
-          supportsUsageInStreaming: true,
-        },
+        compat: { maxTokensField: "max_tokens" },
       },
     ],
   );
@@ -341,7 +334,7 @@ export function openrouter(): Provider<"anthropic-messages" | "openai-completion
   };
   const cap = <M extends { readonly id: string; readonly maxTokens?: number }>(model: M) => {
     const base = model.id === pinned?.id ? pinned : model;
-    return (base.maxTokens ?? 0) > 65_536 ? { ...base, maxTokens: 65_536 } : base;
+    return base.maxTokens === undefined ? base : { ...base, maxTokens: Math.min(base.maxTokens, 65_536) };
   };
   return {
     ...router,

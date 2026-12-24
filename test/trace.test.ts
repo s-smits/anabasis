@@ -9,6 +9,7 @@ import {
   cutSessions,
   failedCallPreviews,
   isHighToolErrorRate,
+  modelService,
   requestedModels,
   traceOf,
   tracesIn,
@@ -39,9 +40,10 @@ describe("a trace", () => {
       sink.afterTool({ type: "toolCall", id, name, arguments: {} }, { output: [], isError });
     }
     append(log, "draft.started", { session: "d-2" });
-    expect(cutSessions(read(log))).toMatchObject([
-      { of: "draft", session: "d-1", tries: 3 },
-      { of: "draft", session: "d-2", tries: 0 },
+    const timed = read(log).map((event, at) => ({ ...event, at: new Date(at * 1000).toISOString() }));
+    expect(cutSessions(timed)).toMatchObject([
+      { of: "draft", session: "d-1", tries: 3, seconds: 5 },
+      { of: "draft", session: "d-2", tries: 0, seconds: 0 },
     ]);
     append(log, "draft.finished", { session: "d-1", ended: "killed", tries: 3 });
     expect(cutSessions(read(log))).toMatchObject([{ session: "d-2", tries: 0 }]);
@@ -52,9 +54,9 @@ describe("a trace", () => {
     const sink = traceSink(log, "draft", "d-1", () => 1);
     append(log, "solve.started", { solve: "s-1", comparison: "d-1" });
     sink.afterTool({ type: "toolCall", id: "c-1", name: "draft_exam", arguments: {} }, { output: [] });
+    append(log, "solve.started", { solve: "s-3", comparison: "d-9" });
     expect(cutSessions(read(log))).toMatchObject([{ session: "d-1", tries: 1 }]);
     append(log, "solve.started", { solve: "s-2", comparison: "d-1" });
-    append(log, "solve.started", { solve: "s-3", comparison: "d-9" });
     expect(cutSessions(read(log))).toMatchObject([{ session: "d-1", tries: 2 }]);
   });
   it("ends a cut Examiner session with what its task admissions held out and refused", () => {
@@ -99,7 +101,7 @@ describe("a trace", () => {
     }
     append(log, "build.compacted", {
       session: "b-1",
-      usages: [{ cost: { total: 0.5 } }, { cost: { total: 0.25 } }],
+      usages: [{ cost: { total: 0.5 } }, { cost: { total: 0.25 } }, {}],
     });
     append(log, "solve.finished", { solve: "s-1", billed: 1 });
     const events = read(log);
@@ -164,6 +166,42 @@ describe("a trace", () => {
     expect(many).toHaveLength(4);
     expect(many[1]).toBe(`  #2 bash: a ${"x".repeat(238)}`);
   });
+  it("reads who served each turn from a position on, and no stretch of turns without a number", () => {
+    const log = join(home, "service.jsonl");
+    const responseModel = "other";
+    const model = "p/asked";
+    append(log, "solve.turn", { solve: "s-0", turn: 1, responseModel });
+    append(log, "solve.started", { solve: "s-1", model });
+    append(log, "solve.turn", { solve: "s-1", turn: 1, responseModel });
+    append(log, "solve.turn", { solve: "s-1", turn: 2 });
+    append(log, "exam.started", { session: "x-1", model });
+    append(log, "exam.turn", { session: "x-1", responseModel });
+    append(log, "exam.turn", { session: "x-1", turn: 7, responseModel });
+    append(log, "build.started", { session: "b-1", model });
+    append(log, "build.turn", { session: "b-1", turn: 1, responseModel });
+    append(log, "build.turn", { session: "b-1", responseModel });
+    const events = read(log);
+    const rowsFrom = (from?: number) =>
+      modelService(events, from).rows.map(({ id, turns, longest }) => [id, turns, longest]);
+    expect(rowsFrom()).toEqual([
+      ["s-1", 1, 1],
+      ["x-1", 2, 0],
+      ["b-1", 2, 0],
+    ]);
+    expect(rowsFrom(6)).toEqual([
+      ["x-1", 1, 1],
+      ["b-1", 2, 0],
+    ]);
+    const { solves, unknown } = modelService(events);
+    expect([[...solves], unknown]).toEqual([
+      [
+        ["s-0", false],
+        ["s-1", false],
+      ],
+      1,
+    ]);
+  });
+
   it("records only native calls with a tool name in a mixed diagnostic stream", () => {
     const log = join(home, "native.jsonl");
     const sink = traceSink(log, "solve", "s-1", () => 2);
@@ -199,6 +237,7 @@ describe("a trace", () => {
     expect(unpricedCompactions(read(log), tracesIn(read(log)))).toBe(1);
     append(log, "referee.finding", { reader: "r-1", session: "b-1", solve: "s-1", ruling: "solver-fail" });
     expect(unfinished(read(log))).toEqual([]);
+    expect(unfinished(read(log), 1)).toMatchObject([{ id: "r-1", turns: 1 }]);
     expect(unpricedCompactions(read(log), tracesIn(read(log)))).toBe(0);
     append(log, "solve.started", { solve: "s-1", model: "claude/opus" });
     append(log, "solve.started", { solve: "s-no-model" });

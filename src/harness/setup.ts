@@ -17,36 +17,28 @@ import {
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, keyIfDefined, textOf } from "../meta/json-shape.ts";
 import { homedir } from "../meta/os.ts";
-import { dirname, isAbsolute, join, normalize, resolve } from "../meta/path.ts";
+import { dirname, isAbsolute, join, resolve } from "../meta/path.ts";
 import { errorMessage, runtimeProcess } from "../meta/process.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { hasText, plural, shortList, textOr } from "../meta/text.ts";
 import { shellQuote } from "../sandbox/isolation.ts";
-import {
-  darwinToolchainInstallRoots,
-  hostScratch,
-  pinnedPythonDir,
-  releaseRoot,
-  solveDirsAt,
-} from "../sandbox/policy.ts";
+import { hostScratch, releaseRoot, solveDirsAt } from "../sandbox/policy.ts";
+import { darwinToolchainInstallRoots, pinnedPythonDir } from "../sandbox/toolchain.ts";
 import { runSandboxed, sandboxBase } from "../tools/command.ts";
 import { entriesContent, sourceTreeContent } from "./programs.ts";
 
-const [SETUP_CACHE_VERSION, READY_FILE, GEN_DIR_RE, DEFAULT_SETUP_TIMEOUT, OUTPUT_TAIL_BYTES] = [
+const [SETUP_CACHE_VERSION, READY_FILE, DEFAULT_SETUP_TIMEOUT, OUTPUT_TAIL_CHARS] = [
   1,
   ".ana-setup.json",
-  /^b-[0-9a-f]{12}$/u,
   180,
-  16_384,
+  2000,
 ] as const;
 
-let cachedPythonVersion: string | undefined;
+let cachedPythons: readonly string[] | undefined;
 
 interface ToolchainBuild {
   readonly buildDir: string | null;
   readonly outputDigest: string | null;
-  readonly cached: boolean;
-  readonly durationMs: number;
 }
 
 interface MaterializeOptions {
@@ -54,18 +46,13 @@ interface MaterializeOptions {
   readonly otherTrees?: readonly string[] | undefined;
   readonly packRoots?: readonly string[] | undefined;
   readonly readAllowRoots?: readonly string[] | undefined;
-  readonly network?: boolean | undefined;
   readonly timeoutSeconds?: number | undefined;
   readonly cacheRoot?: string | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 
-export function toolTreeSetup(toolTree: string | null): string | null {
-  if (toolTree === null) return null;
-  const candidate = join(toolTree, TOOL_TREE_SETUP);
-  const stat = lstatSync(candidate, { throwIfNoEntry: false });
-  return stat?.isFile() === true && (stat.mode & 0o111) !== 0 ? candidate : null;
-}
+export const hasSetup = (toolTree: string | null): toolTree is string =>
+  toolTree !== null && lstatSync(join(toolTree, TOOL_TREE_SETUP), { throwIfNoEntry: false }) !== undefined;
 
 export function setupFault(toolTree: string): string | null {
   const candidate = join(toolTree, TOOL_TREE_SETUP);
@@ -92,25 +79,19 @@ function toolchainBuildCacheRoot(): string {
   return hasText(envRoot) ? resolve(envRoot) : join(homedir(), ".cache", "anabasis", "toolchain");
 }
 
-function pythonVersion(exe: string): string {
-  const ran = runSync([exe, "--version"], { timeout: 5000 });
-  return ran.exitCode === 0 ? decodeOutput(ran.stdout).trim() : "";
-}
-const detectedPythonVersion = (): string =>
-  (cachedPythonVersion ??=
-    pythonVersion(join(pinnedPythonDir(homedir()), "python3")) || pythonVersion("python3") || "none");
+const pythonVersions = (): readonly string[] =>
+  (cachedPythons ??= [join(pinnedPythonDir(homedir()), "python3"), "python3"].map((exe) =>
+    decodeOutput(runSync([exe, "--version"], { timeout: 5000 }).stdout),
+  ));
 
-function toolchainCacheKey(toolTree: string) {
-  const treeDigest = hashJsonValue(sourceTreeContent(realpathSync(toolTree)));
-  const key = hashJsonValue({
+const toolchainCacheKey = (realTree: string) =>
+  hashJsonValue({
     setupVersion: SETUP_CACHE_VERSION,
     platform: runtimeProcess.platform,
     arch: runtimeProcess.arch,
-    python: detectedPythonVersion(),
-    treeDigest,
-  }).slice(0, 32);
-  return { key, treeDigest };
-}
+    pythons: pythonVersions(),
+    treeDigest: hashJsonValue(sourceTreeContent(realTree)),
+  });
 
 export const solverToolsIdentity = (
   harnessDigest: string,
@@ -136,13 +117,9 @@ const forbiddenSetupRoots = (
 function readReadyMarker(cacheDir: string, forbidden: readonly string[]): ToolchainBuild | null {
   try {
     const marker = asRecord(capturedJsonParse(readFileSync(join(cacheDir, READY_FILE), "utf8")));
-    const dir = textOf(marker?.dir);
-    if (!GEN_DIR_RE.test(dir)) return null;
-    const buildDir = join(cacheDir, dir);
+    const buildDir = join(cacheDir, textOf(marker?.dir));
     const outputDigest = verifyBuildTree(buildDir, forbidden);
-    return outputDigest === marker?.outputDigest
-      ? { buildDir, outputDigest, cached: true, durationMs: 0 }
-      : null;
+    return outputDigest === marker?.outputDigest ? { buildDir, outputDigest } : null;
   } catch {
     return null;
   }
@@ -169,8 +146,7 @@ function verifyBuildTree(buildDir: string, forbidden: readonly string[]): string
   const realRoot = realpathSync(buildDir);
   const entries = statEntries(realRoot);
   let allowed: readonly string[] | undefined;
-  for (const { path: rel, full, stat } of entries) {
-    if (!stat.isSymbolicLink()) continue;
+  for (const { path: rel, full } of entries) {
     let target: string;
     try {
       target = realpathSync(full);
@@ -190,24 +166,22 @@ function verifyBuildTree(buildDir: string, forbidden: readonly string[]): string
 async function runSetupBuild(
   realTree: string,
   cacheDir: string,
-  treeDigest: string,
   timeout: number,
   options: MaterializeOptions,
 ): Promise<ToolchainBuild> {
-  const started = performance.now();
-  const dirs = solveDirsAt(hostScratch("ana-setup-"));
   const genName = `b-${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
   const genDir = join(cacheDir, genName);
+  mkdirSync(genDir, { recursive: true, mode: 0o700 });
+  const dirs = solveDirsAt(hostScratch("ana-setup-"));
   let captured = "";
   try {
-    mkdirSync(genDir, { recursive: true, mode: 0o700 });
     const base = await sandboxBase(
       dirs,
       {
         repoRoot: options.repoRoot,
         otherTrees: options.otherTrees,
         packRoots: options.packRoots,
-        network: options.network ?? true,
+        network: true,
         readAllowRoots: [realTree, ...(options.readAllowRoots ?? [])],
       },
       "toolchain setup",
@@ -222,46 +196,36 @@ async function runSetupBuild(
         timeout,
         ...keyIfDefined("signal", options.signal),
         onData: (chunk) => {
-          captured = `${captured}${chunk.toString("utf8")}`.slice(-OUTPUT_TAIL_BYTES);
+          captured = `${captured}${chunk.toString("utf8")}`.slice(-OUTPUT_TAIL_CHARS);
         },
       },
     );
-    if (exitCode !== 0) {
-      const tail = captured.trim().split("\n").slice(-8).join("\n");
-      throw new Error(`toolchain setup exited ${String(exitCode)}${tail === "" ? "" : `:\n${tail}`}`);
-    }
-    if (hashJsonValue(sourceTreeContent(realTree)) !== treeDigest) {
-      throw new Error("toolchain setup mutated the source .toolchain directory");
-    }
+    if (exitCode !== 0) throw new Error(`toolchain setup exited ${String(exitCode)}\n${captured}`.trim());
     const forbidden = forbiddenSetupRoots(options, realTree, dirs.root);
     const outputDigest = verifyBuildTree(genDir, forbidden);
-    const durationMs = Math.round(performance.now() - started);
     const part = join(cacheDir, `${READY_FILE}.part-${String(runtimeProcess.pid)}`);
     writeFileSync(part, `${capturedJsonStringify({ dir: genName, outputDigest }, null, 2)}\n`);
     renameSync(part, join(cacheDir, READY_FILE));
-    return { buildDir: genDir, outputDigest, cached: false, durationMs };
+    return { buildDir: genDir, outputDigest };
   } catch (error) {
-    rmSync(genDir, { recursive: true, force: true });
+    rmSync(genDir, { recursive: true });
     throw new Error(`toolchain setup failed: ${errorMessage(error)}`, { cause: error });
   } finally {
     await releaseRoot(dirs.root);
   }
 }
 
-const EMPTY_BUILD: ToolchainBuild = { buildDir: null, outputDigest: null, cached: false, durationMs: 0 };
-
 export async function materializeToolchain(
   toolTree: string | null,
   options: MaterializeOptions,
 ): Promise<ToolchainBuild> {
-  if (toolTree === null) return EMPTY_BUILD;
+  if (!hasSetup(toolTree)) return { buildDir: null, outputDigest: null };
   const fault = setupFault(toolTree);
   if (fault !== null) throw new Error(fault);
-  if (toolTreeSetup(toolTree) === null) return EMPTY_BUILD;
   const realTree = realpathSync(toolTree);
   const cacheRoot = resolve(options.cacheRoot ?? toolchainBuildCacheRoot());
   mkdirSync(cacheRoot, { recursive: true, mode: 0o700 });
-  const { key, treeDigest } = toolchainCacheKey(realTree);
+  const key = toolchainCacheKey(realTree);
   const cacheDir = join(cacheRoot, key);
   const forbidden = forbiddenSetupRoots(options, realTree);
   const warm = readReadyMarker(cacheDir, forbidden);
@@ -270,8 +234,7 @@ export async function materializeToolchain(
   return await withAsyncFileLock(
     join(cacheRoot, `.lock-${key}`),
     async () =>
-      readReadyMarker(cacheDir, forbidden) ??
-      (await runSetupBuild(realTree, cacheDir, treeDigest, timeout, options)),
+      readReadyMarker(cacheDir, forbidden) ?? (await runSetupBuild(realTree, cacheDir, timeout, options)),
     { signal: options.signal, deadlineMs: Date.now() + timeout * 1000 },
   );
 }
@@ -297,6 +260,8 @@ const FAT_STRIDES = new Map([
   [0xca_fe_ba_be, 20],
   [0xca_fe_ba_bf, 32],
 ]);
+const PROGRAM_HEAD_BYTES = 8 + MAX_FAT_ARCHS * Math.max(...FAT_STRIDES.values());
+const BEFORE_COMMENT = /^(?:\\.?|'[^']*'?|"[^"]*"?|(?<!^|\s)#|[^\\'"#])*/u;
 const SHELL_SHEBANG_RE = /^#!\s*(?:\/usr\/bin\/env\s+(?:-\S+\s+)*)?(?:\/[^\s]*\/)?(?:ba|da|a)?sh\b/u;
 
 export type Place = Readonly<{
@@ -325,18 +290,15 @@ export function placeOf(named: string, name = named): Place {
 export function foreignTreeFiles(tree: string, place: Place = CONTAINER): { path: string; why: string }[] {
   if (!existsSync(tree)) return [];
   const foreign: { path: string; why: string }[] = [];
-  const hasSetup = lstatSync(join(tree, TOOL_TREE_SETUP), { throwIfNoEntry: false })?.isFile() === true;
+  const managed = hasSetup(tree);
   for (const path of pathsUnder(tree)) {
     const full = join(tree, path);
     const stat = lstatSync(full);
-    if (stat.isSymbolicLink()) {
-      const target = readlinkSync(full);
-      const to = normalize(join(dirname(path), target));
-      if (isAbsolute(target) || to === ".." || to.startsWith("../")) {
-        foreign.push({ path, why: `a link to ${target}, outside the tree` });
-      } else if (path === TOOL_TREE_ENV || path === TOOL_TREE_SETUP) {
-        foreign.push({ path, why: `${path} must be a regular file` });
-      }
+    const target = stat.isSymbolicLink() ? readlinkSync(full) : null;
+    if (target !== null && (isAbsolute(target) || !containsPath(join(tree, dirname(path), target), tree))) {
+      foreign.push({ path, why: `a link to ${target}, outside the tree` });
+    } else if (!stat.isFile() && [TOOL_TREE_ENV, TOOL_TREE_SETUP].includes(path)) {
+      foreign.push({ path, why: `${path} must be a regular file` });
     } else if (stat.isFile()) {
       let why: string | null;
       if (path === TOOL_TREE_ENV) why = foreignEnv(full, place);
@@ -349,42 +311,28 @@ export function foreignTreeFiles(tree: string, place: Place = CONTAINER): { path
         );
       else {
         const head = programHead(full);
-        why = (hasSetup ? compiledBinaryFault(head) : null) ?? foreignHead(head, place);
+        why = (managed ? compiledBinaryFault(head) : null) ?? foreignHead(head, place);
       }
       if (why !== null) foreign.push({ path, why });
-    } else if (path === TOOL_TREE_SETUP) {
-      foreign.push({ path, why: `${path} must be a regular executable file` });
     }
   }
   return foreign;
 }
 
-function stripShellComment(line: string): string {
-  let quote: "'" | '"' | null = null;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    if (quote === null && ch === "\\") i += 1;
-    else if (quote === null && (ch === "'" || ch === '"')) quote = ch;
-    else if (ch === quote) quote = null;
-    else if (quote === null && ch === "#" && (i === 0 || /\s/u.test(line[i - 1] ?? ""))) {
-      return line.slice(0, i);
-    }
-  }
-  return line;
-}
-
 export function bashSyntaxFault(file: string): string | null {
   const parsed = runSync(["/bin/bash", "-n", file], { timeout: 5000 });
-  if (parsed.exitCode === null || parsed.signal !== null) return "could not check bash syntax";
   if (parsed.exitCode === 0) return null;
-  const detail = textOr(decodeOutput(parsed.stderr).trim().split("\n").at(0), "syntax error");
+  const detail = textOr(decodeOutput(parsed.stderr).trim().split("\n").at(0), "bash gave no reason");
   return `a bash syntax error: ${detail}`;
 }
 
 function foreignEnv(full: string, place: Place): string | null {
   const syntax = bashSyntaxFault(full);
   if (syntax !== null || place.mac) return syntax;
-  const active = readFileSync(full, "utf8").split("\n").map(stripShellComment).join("\n");
+  const active = readFileSync(full, "utf8")
+    .split("\n")
+    .map((line) => BEFORE_COMMENT.exec(line)?.[0])
+    .join("\n");
   if (OS_GUARD.test(active)) return null;
   const guarded = [...active.matchAll(PATH_GUARD)].map((match) => (match[1] ?? "").replace(/\/+$/u, ""));
   const unguarded = [...active.matchAll(MACOS_HOST_ROOT)]
@@ -394,7 +342,7 @@ function foreignEnv(full: string, place: Place): string | null {
 }
 
 function programHead(full: string): Buffer {
-  const head = Buffer.alloc(8 + MAX_FAT_ARCHS * 32);
+  const head = Buffer.alloc(PROGRAM_HEAD_BYTES);
   readHeadSync(full, head.length).copy(head);
   return head;
 }

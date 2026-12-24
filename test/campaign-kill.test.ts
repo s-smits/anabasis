@@ -7,7 +7,6 @@ import {
   appendFileSync,
   cpSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -19,6 +18,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { PACK_TASKS } from "./helpers/killed-campaign.ts";
+import { lay } from "./helpers/lay.ts";
 
 interface Point {
   readonly kind: LogEvent["kind"];
@@ -70,8 +70,7 @@ function preparedFolder(): Promise<string> {
     const template = `${STEM}-tpl`;
     names.push(template);
     const folder = join(REPO, ".ana", "d2", template);
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, "seed.json"), `${JSON.stringify({ from: null, events: 0 })}\n`);
+    lay(folder, { "seed.json": `${JSON.stringify({ from: null, events: 0 })}\n` });
     const result = await once(template, 2, null);
     expect({ code: result.code, said: result.code === 0 ? "" : result.said.slice(-3000) }).toEqual({
       code: 0,
@@ -88,8 +87,7 @@ async function killedAt(point: Point, again: number, torn: boolean, waits = fals
   if (fromPrepared) {
     cpSync(await preparedFolder(), folder, { recursive: true });
   } else {
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, "seed.json"), `${JSON.stringify({ from: null, events: 0 })}\n`);
+    lay(folder, { "seed.json": `${JSON.stringify({ from: null, events: 0 })}\n` });
   }
   const hold = join(root, `${name}.hold`);
   if (waits) writeFileSync(hold, "");

@@ -12,7 +12,7 @@ import { sameServedModel } from "../kernel/trace.ts";
 import { boundText, hasText, plural } from "../meta/text.ts";
 import { type JsonObject, keyIfDefined } from "../meta/json-shape.ts";
 import { join } from "../meta/path.ts";
-import { ending, endingWith, ENVIRONMENT_NOTES, tavilySearchTools, text, tool } from "../tools/answer.ts";
+import { endingWith, ENVIRONMENT_NOTES, tavilySearchTools, text, tool } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
 import { drafting } from "./draft.ts";
 import { type ExaminerRuntime, type ExaminerSandbox, examinerShell, inExaminerSandbox } from "./shell.ts";
@@ -81,8 +81,10 @@ interface Mode {
 
 interface FinishReport {
   note: string | null;
-  environmentNotes?: readonly string[];
+  environmentNotes?: readonly string[] | undefined;
 }
+
+const NOTE_BYTES = 700;
 
 const ENDINGS = ["stands", "finished", "supplied", "killed", "wall", "crashed", "turns"] as const;
 function withinBudget(log: string, spent: AbortController): boolean {
@@ -106,18 +108,17 @@ function guardAsk(each: AgentTool, stopped: () => string | null): AgentTool {
 function finishTool(
   mode: Mode,
   finish: FinishReport,
-  queueRest: (ended: "finished" | "supplied") => boolean,
+  queueRest: (ended: "finished" | "supplied") => void,
 ): AgentTool {
   return tool({
     name: "finish",
     description: mode.finish,
     parameters: Type.Object({ note: Type.String({ minLength: 1 }), environment_notes: ENVIRONMENT_NOTES }),
     execute: async (args) => {
-      finish.note = boundText(args.note, 700).shown;
-      const notes = args.environment_notes;
-      if (notes !== undefined) finish.environmentNotes = notes;
-      const reason = mode.supplied?.() === true ? "supplied" : "finished";
-      return queueRest(reason) ? text("Finished.") : ending(text("Finished."));
+      finish.note = boundText(args.note, NOTE_BYTES).shown;
+      finish.environmentNotes = args.environment_notes;
+      queueRest(mode.supplied?.() === true ? "supplied" : "finished");
+      return text("Finished.");
     },
   });
 }
@@ -133,7 +134,7 @@ function openAsks(first: SessionBase, start: number) {
   const cancel = () => caller.abort(ask.current.kill?.reason);
   const watch = () => {
     const { kill } = ask.current;
-    kill?.addEventListener("abort", cancel, { once: true });
+    kill?.addEventListener("abort", cancel);
     if (kill?.aborted === true) cancel();
   };
   const leave = () => {
@@ -166,7 +167,7 @@ async function askedNext(
   const next = await Promise.race([
     rest(examined),
     new Promise<null>((resolve) => {
-      closed.addEventListener("abort", () => resolve(null), { once: true });
+      closed.addEventListener("abort", () => resolve(null));
     }),
   ]);
   return closed.aborted ? null : next;
@@ -184,7 +185,8 @@ function askCycle(given: {
   const { request, mode, asks, turns, finish, closing, keep } = given;
   const { log, rest } = request;
   const { ask: asking } = mode;
-  let [billed, reported]: [number, number | null] = [0, 0];
+  let billed = 0;
+  let reported: number | null = 0;
   let soFar: (() => Promise<Spent>) | undefined;
   let rested: Examined | null = null;
   let pending: "finished" | "supplied" | null = null;
@@ -216,7 +218,8 @@ function askCycle(given: {
       reportedCost: reportedShare(spent.reportedCost, reported),
       seconds: (performance.now() - clock.began) / 1000,
     });
-    [billed, reported] = [Math.max(billed, spent.billed), spent.reportedCost];
+    billed = Math.max(billed, spent.billed);
+    reported = spent.reportedCost;
     return { ended, ...mode.result() };
   };
   return {
@@ -234,10 +237,8 @@ function askCycle(given: {
     get pending() {
       return pending !== null;
     },
-    queue: (ended: "finished" | "supplied"): boolean => {
-      if (drifted || rest === undefined || asking === undefined) return false;
-      pending ??= ended;
-      return true;
+    queue: (ended: "finished" | "supplied") => {
+      if (!drifted && rest !== undefined && asking !== undefined) pending ??= ended;
     },
     refusal: (): string | null =>
       rested !== null
@@ -248,9 +249,9 @@ function askCycle(given: {
     rest: async (): Promise<string | null> => {
       const ended = pending;
       pending = null;
-      if (ended === null || rest === undefined || asking === undefined) return null;
+      if (ended === null || rest === undefined || asking === undefined || soFar === undefined) return null;
       asks.now.clock.close();
-      const { billed: total, reportedCost } = (await soFar?.()) ?? { billed: 0, reportedCost: null };
+      const { billed: total, reportedCost } = await soFar();
       const examined = close(ended, null, { billed: total, reportedCost });
       keep?.(asks.now.current.id);
       const next = await askedNext(rest, examined, closing);
@@ -273,10 +274,7 @@ function progressLine(mode: Mode, asks: ReturnType<typeof openAsks>, turns: numb
   const { now } = asks;
   const { limits } = now.current;
   const minutes = `${String(Math.floor(now.clock.seconds() / 60))} of ${plural(Math.round(limits.wallSeconds / 60), "minute")}`;
-  const putsLeft = plural(
-    Math.max(0, limits.puts - mode.result().puts),
-    mode.kind === "draft" ? "draft" : "proposal",
-  );
+  const putsLeft = plural(limits.puts - mode.result().puts, mode.kind === "draft" ? "draft" : "proposal");
   const opening = now.compacted
     ? `\n\n${COMPACTED_OPENING_CUE}\n\n${mode.compacted?.() ?? mode.opening}`
     : "";
@@ -350,9 +348,7 @@ async function examining(
       onTurn: (message) => {
         if (hasText(message.responseModel) && !sameServedModel(message.responseModel, model.id))
           cycle.drift();
-        lastCall = message.content
-          .flatMap((p) => (p.type === "toolCall" && tools.some(({ name }) => name === p.name) ? [p.id] : []))
-          .at(-1);
+        lastCall = message.content.flatMap((p) => (p.type === "toolCall" ? [p.id] : [])).at(-1);
       },
       onCompact: () => {
         asks.now.compacted = true;
@@ -421,15 +417,11 @@ export function conversing(start: Session<"write">): {
         slot.wake = resolve;
       });
     };
-    const own: NonNullable<typeof live> = {
-      slot,
-      conversed: start({ ...request, rest }, sandbox).finally(() => {
-        slot.wake = null;
-        if (live === own) live = null;
-      }),
-    };
-    live = own;
-    return await Promise.race([answered.promise, own.conversed]);
+    const conversed = start({ ...request, rest }, sandbox).finally(() => {
+      slot.wake = null;
+    });
+    live = { slot, conversed };
+    return await Promise.race([answered.promise, conversed]);
   };
   return {
     session,

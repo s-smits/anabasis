@@ -19,6 +19,7 @@ import { openHarness } from "../src/harness/programs.ts";
 import { EXAMPLE, writeStarter } from "../src/harness/starter.ts";
 import { diffOf } from "../tools/wri/trajectory.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
+import { lay } from "./helpers/lay.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-harness-delta-test-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -46,10 +47,10 @@ const grand = await keep((dir) => {
     guide: "Use the checker.\nRead the task twice.\n",
     programs: { ...EXAMPLE.programs, "plan-shifts": "#!/bin/sh\necho planned\n" },
   });
-  mkdirSync(join(dir, ".toolchain", "bin", "__pycache__"), { recursive: true });
-  writeFileSync(join(dir, ".toolchain", "bin", "__pycache__", "cache.pyc"), "bytes");
-  mkdirSync(join(dir, ".toolchain", "lib", "python", "site-packages", "pkg"), { recursive: true });
-  writeFileSync(join(dir, ".toolchain", "lib", "python", "site-packages", "pkg", "mod.py"), "x = 1\n");
+  lay(dir, {
+    ".toolchain/bin/__pycache__/cache.pyc": "bytes",
+    ".toolchain/lib/python/site-packages/pkg/mod.py": "x = 1\n",
+  });
 });
 
 append(log, "build.started", { session: "b-1", parent: starter });
@@ -121,6 +122,8 @@ describe("what an installer wrote, beside what the harness wrote", () => {
   put("kit/lib/parts/own.py", "def part(): pass\n");
   put("more/lib/python3_helpers/own.py", "def part(): pass\n");
   mkdirSync(join(tree, "kit", "lib", "python3.12"));
+  put("kit/full.txt", "x".repeat(256 * 1024));
+  put("kit/over.txt", "x".repeat(256 * 1024 + 1));
   put("bin/check-answer", "#!/bin/sh\necho checked\n");
   put("bin/open-task", "#!/bin/sh\necho opened\n");
   symlinkSync("check-answer", join(tree, "bin", "pack-answer"));
@@ -132,6 +135,7 @@ describe("what an installer wrote, beside what the harness wrote", () => {
       "bin/check-answer",
       "bin/open-task",
       "bin/pack-answer",
+      "kit/full.txt",
       "kit/lib/parts/own.py",
       "more/lib/python3_helpers/own.py",
       "pylib/statkit.py",

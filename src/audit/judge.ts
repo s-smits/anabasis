@@ -29,6 +29,8 @@ const [PAIRED, HOLISTIC, FIXED_MTIME] = ["referee.pair", "holistic", new Date(0)
 const [SECONDS, MIN_TURNS, MAX_TURNS, TURNS] = [300, 8, 16, 3];
 const [ANSWER_BYTES, INLINE_FILE_BYTES, PROMPT_BYTES] = [16_000, 4000, 4000];
 const [TASK_JSON_BYTES, FAMILY_BYTES, MAX_EMBEDDED_IMAGES] = [16_000, 200, 24];
+const SHELL_LIMITS = { shellDefaultSeconds: 30, shellMaxSeconds: 90 };
+const HEADING_ROOM = 32;
 const VOTE = { A: 1, B: -1, neither: 0 } as const;
 
 export interface PairRequest {
@@ -167,16 +169,14 @@ function buildWorkbookSummaries(
     books.map(({ whole }) => bytesOf(whole)),
     budget,
   );
-  const cut = books.filter(({ whole }) => bytesOf(whole) > share);
   const shown = books.map((book) => {
-    if (!cut.includes(book)) return book.whole;
     const room = share - bytesOf(book.whole) + bytesOf(book.sheets.join(""));
     const cap = fairCapLengths(book.sheets.map(bytesOf), room);
     const clip = (s: string) =>
-      bytesOf(s) <= cap ? s : `${boundText(s, Math.max(0, cap - 4)).text.trimEnd()}\n…`;
-    return room < 32 ? "" : book.heading + book.sheets.map(clip).join("\n\n");
+      boundText(s, cap).truncated ? `${boundText(s, Math.max(0, cap - 4)).text}\n…` : s;
+    return room < HEADING_ROOM ? "" : book.heading + book.sheets.map(clip).join("\n\n");
   });
-  return { text: shown.join(""), truncated: cut.length };
+  return { text: shown.join(""), truncated: books.filter(({ whole }) => !shown.includes(whole)).length };
 }
 
 function answerOf(
@@ -349,7 +349,7 @@ async function voted(
               network: false,
             },
       who: "a Pairwise Judge",
-      limits: { shellDefaultSeconds: 30, shellMaxSeconds: 90 },
+      limits: SHELL_LIMITS,
       directTools: ["read", "bash"],
       sandboxTools: ["read", "bash"],
       stage: ({ staged, home }) => stagePairCase(staged, home, given, pair),

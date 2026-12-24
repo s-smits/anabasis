@@ -155,13 +155,13 @@ export function waitableProviderReason(text: string, now: Date): boolean {
 
 export function unanswered(stopped: {
   readonly wallEnded: boolean;
-  readonly silentSeconds: number;
+  readonly silentSeconds: number | null;
   readonly turnsEnded: boolean;
   readonly last: LastTurn | undefined;
 }): Extract<Ending, { readonly kind: string }> {
-  const { last } = stopped;
-  if (stopped.wallEnded && stopped.silentSeconds >= SILENT_SECONDS) {
-    const minutes = String(Math.floor(stopped.silentSeconds / 60));
+  const { last, silentSeconds } = stopped;
+  if (silentSeconds !== null && silentSeconds >= SILENT_SECONDS) {
+    const minutes = String(Math.floor(silentSeconds / 60));
     return {
       outcome: "non-result",
       kind: "provider",

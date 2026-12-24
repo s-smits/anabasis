@@ -5,12 +5,13 @@ import { append, read } from "../src/kernel/log.ts";
 import { unfinished } from "../src/kernel/trace.ts";
 import type { Task, VerifyResult } from "../src/kernel/verify.ts";
 import { boundText } from "../src/meta/text.ts";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { asRecord, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { auditRejection } from "../src/audit/auditor.ts";
 import { containing } from "./helpers/matchers.ts";
+import { lay } from "./helpers/lay.ts";
 
 const TASK: Task = { taskId: "t-1", family: "span", publicInput: {}, hidden: {} };
 const CONTRACT: Contract = {
@@ -31,10 +32,8 @@ const PROBE = [
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 beforeAll(() => {
-  mkdirSync(checks);
-  writeFileSync(
-    join(checks, "brief.json"),
-    JSON.stringify({
+  lay(checks, {
+    "brief.json": JSON.stringify({
       correctnessContract: "check-program/v1",
       truthChecks: [
         {
@@ -50,7 +49,7 @@ beforeAll(() => {
         },
       ],
     }),
-  );
+  });
 });
 
 function ruling(reason: string, rest: JsonObject = {}) {

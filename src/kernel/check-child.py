@@ -117,9 +117,8 @@ def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared
         spec = importlib.util.spec_from_file_location("ana_evaluator", program)
         if spec is None or spec.loader is None: raise RuntimeError(f"could not load {program}")
         mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
-        d, sh = item["dir"], item.get("shared") or (False, False, False)
-        load = lambda i, k: shared[k] if sh[i] and k in shared else _read_json(os.path.join(d, f"{k}.json"))
-        req = {"publicTask": load(0, "input"), "artifact": load(1, "answer"), "hidden": load(2, "hidden"), "dir": d}
+        load = lambda k: shared[p] if (p := item["inputs"][k]) in shared else _read_json(p)
+        req = {"publicTask": load("input"), "artifact": load("answer"), "hidden": load("hidden"), "dir": item["dir"]}
         if item.get("fileIndices") is not None: req["files"] = [dict(all_files[i]) for i in item["fileIndices"] if 0 <= i < len(all_files)]
         if kind == "check": ok, val = dispatch(mod, ("CHECKS", "checks"), "check", req, f"the check program has no check {cid}")
         elif kind == "score": ok, val = dispatch(mod, ("SCORES", "scores"), "score", req, f"score {cid} is missing from the check program")
@@ -134,8 +133,9 @@ def _main():
     dn = os.open(os.devnull, os.O_RDONLY); os.dup2(dn, 0); os.close(dn)
     secret = [out_fd, cell.pop("sentinel")]; del out_fd
     prog, rdir, tmap, ceil_ms, check_ms = cell["program"], cell["running"], cell["tools"], float(cell["toolCeilingMs"]), int(cell["checkMs"])
-    width, scale, all_files, sh_dir, seq = max(1, int(cell.get("width", 4))), cell.get("objectiveScale"), cell.get("files") or [], cell.get("sharedDir", ""), 0
-    shared = {k: _read_json(os.path.join(sh_dir, f"{k}.json")) for k in ("input", "answer", "hidden") if sh_dir and os.path.exists(os.path.join(sh_dir, f"{k}.json"))}
+    width, scale, all_files, seq = max(1, int(cell.get("width", 4))), cell.get("objectiveScale"), cell["files"], 0
+    asked = [*cell["checks"], *filter(None, [cell["objective"]])]
+    shared = {p: _read_json(p) for p in {p for i in asked for p in i["inputs"].values() if os.path.dirname(p) != i["dir"]}}
 
     def sig_child(pid, sig):
         try: os.killpg(pid, sig)
@@ -244,10 +244,10 @@ def _main():
 
     results, measured = run_batch(cell["checks"], "check"), None
     if all(r.get("passed") is True for r in results) and cell.get("objective") is not None:
-        obj, items = cell["objective"], cell.get("rubricItems")
+        obj, items = cell["objective"], cell["rubricItems"]
         if items:
             ran = run_batch([{**obj, "checkId": it["id"]} for it in items], "score")
-            measured = next((o for o in ran if "value" not in o), None) or {"value": 0, "scores": {it["id"]: o["value"] for it, o in zip(items, ran)}}
+            measured = next((o for o in ran if "value" not in o), None) or {"scores": {it["id"]: o["value"] for it, o in zip(items, ran)}}
         else: measured = run_batch([obj], "objective")[0]
     _write_all(secret[0], ("\n" + secret[1] + "\n" + json.dumps({"results": results, "measured": measured}, allow_nan=False) + "\n").encode("utf-8"))
     os.close(secret[0]); os._exit(0)

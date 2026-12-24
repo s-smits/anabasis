@@ -15,8 +15,11 @@ import {
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
+import { runtimeProcess } from "../src/meta/process.ts";
+import { runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import { type CommandSandbox, sandboxBase, solverSandbox } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
+import { lay } from "./helpers/lay.ts";
 
 const context = BACKGROUND_CONTEXT;
 const SECRET = "repository-canary-must-stay-hidden";
@@ -51,6 +54,12 @@ function value<T>(result: Result<T, FileError>): T {
   if (!result.ok) throw result.error;
   return result.value;
 }
+
+const workersOf = ({ dirs }: CommandSandbox): number[] =>
+  runTextSyncOrThrow(["ps", "-axww", "-o", "pid=,args="])
+    .split("\n")
+    .filter((line) => line.includes(join(dirs.staged, "env-worker")))
+    .map((line) => Number.parseInt(line, 10));
 
 async function stopped(path: string): Promise<void> {
   const before = readFileSync(path, "utf8");
@@ -166,6 +175,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
 
   it("ends a command on abort and cancels a queued file operation before it starts", async () => {
     await withSeat(async (env, wall) => {
+      value(await env.writeFile("warm", "", context));
       const abort = new AbortController();
       const started = Promise.withResolvers<void>();
       const running = env.exec(
@@ -188,8 +198,8 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
     });
   });
 
-  it("reuses one walled worker across many file operations and recovers after an aborted operation", async () => {
-    await withSeat(async (env) => {
+  it("reuses one walled worker across many file operations and recovers after an aborted operation or a killed worker", async () => {
+    await withSeat(async (env, wall) => {
       for (let i = 0; i < 20; i++) {
         const name = `batch-${String(i)}.txt`;
         value(await env.writeFile(name, `payload-${String(i)}`, context));
@@ -204,8 +214,22 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       expect(refused.ok).toBe(false);
       if (!refused.ok) expect(refused.error.code).toBe("aborted");
       expect((await env.createTempDir("no", withAbortSignal(abort.signal, context))).ok).toBe(false);
-      value(await env.writeFile("after-abort.txt", "recovered", context));
-      expect(value(await env.readTextFile("after-abort.txt", context))).toBe("recovered");
+      value(await env.writeFile("after-abort.txt", "\uFEFFrecovered", context));
+      for (const pid of workersOf(wall)) runtimeProcess.kill(pid, "SIGKILL");
+      await Bun.sleep(100);
+      expect(value(await env.readTextFile("after-abort.txt", context))).toBe("\uFEFFrecovered");
+      let heard = 0;
+      const thrown = await env.exec(
+        "for i in 1 2 3 4 5; do echo $i; sleep 0.05; done",
+        {
+          onOutput: () => {
+            heard += 1;
+            throw new Error("not wanted");
+          },
+        },
+        context,
+      );
+      expect([heard, thrown.ok ? "" : thrown.error.code]).toEqual([1, "callback_error"]);
       const madeFifo = await env.exec(["mkfifo", "pipe"], undefined, context);
       expect(madeFifo.ok && madeFifo.value.exitCode === 0).toBe(true);
       expect((await env.openTextLineReader("pipe", context)).ok).toBe(false);
@@ -222,7 +246,9 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       expect((await env.remove("pair", { recursive: false }, context)).ok).toBe(false);
       value(await env.remove("pair", { recursive: true }, context));
       expect((await reader.next(1, context)).ok).toBe(false);
-      expect(value(await env.readTextFile("after-abort.txt", context))).toBe("recovered");
+      expect(value(await env.readTextFile("after-abort.txt", context))).toBe("\uFEFFrecovered");
+      await env.cleanup(context);
+      expect(workersOf(wall)).toEqual([]);
     });
   });
 
@@ -262,10 +288,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
   it("expands leading $ANA_TOOLCHAIN, $ANA_HARNESS_DOCS, $TMPDIR and $HOME in walled file ops while keeping tool trees read-only and traversal closed", async () => {
     await withSeat(async (bareEnv, wall, canary) => {
       const toolTree = join(dirname(canary), ".ana", "d2", "c", "states", "tree-abc");
-      mkdirSync(join(toolTree, "lib"), { recursive: true });
-      mkdirSync(join(toolTree, "docs"), { recursive: true });
-      writeFileSync(join(toolTree, "lib", "mod.py"), "LIB_OK\n");
-      writeFileSync(join(toolTree, "docs", "guide.md"), "DOC_OK\n");
+      lay(toolTree, { "lib/mod.py": "LIB_OK\n", "docs/guide.md": "DOC_OK\n" });
       expect((await bareEnv.readTextFile("$ANA_TOOLCHAIN/lib/mod.py", context)).ok).toBe(false);
 
       const env = sandboxedEnv({ ...wall, toolTree });
@@ -307,8 +330,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
   it("reuses one persistent overlay file worker across 30 file ops and drops it cleanly before exec", async () => {
     await withSeat(async (_bareEnv, wall, canary) => {
       const lowerTree = join(dirname(canary), ".ana", "d2", "c", "states", "tree-overlay");
-      mkdirSync(join(lowerTree, "lib"), { recursive: true });
-      writeFileSync(join(lowerTree, "lib", "base.py"), "BASE=1\n");
+      lay(lowerTree, { "lib/base.py": "BASE=1\n" });
       const solved = solverSandbox({
         base: wall.base,
         dirs: wall.dirs,

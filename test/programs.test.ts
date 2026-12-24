@@ -183,25 +183,47 @@ describe("the programs a harness installed", () => {
       guideLines: 2,
       guideBytes: 25,
       treeFiles: 8,
+      treeBytes: 175,
       linked: true,
     });
     expect(inv === null ? "" : formatHarnessInventory(inv)).toBe(
       "2 programs (2L: native-bin, stat-scan) · 2 lib (5L) · hook · 1 doc (25 B) · guide 2L (25 B)",
     );
-    expect([formatBytes(512), formatBytes(2048), formatBytes(2 * 1024 * 1024)]).toEqual([
+    expect(
+      inv === null ? "" : formatHarnessInventory({ ...inv, programs: ["one"], libFiles: 1, docs: [] }),
+    ).toBe("1 program (2L: one) · 1 lib (5L) · hook · guide 2L (25 B)");
+    expect([512, 1023, 1024, 2048, 1024 ** 2, 2 * 1024 ** 2].map(formatBytes)).toEqual([
       "512 B",
+      "1023 B",
+      "1.0 KB",
       "2.0 KB",
+      "1.0 MB",
       "2.0 MB",
     ]);
 
     program(join(host, "outside.md"), "secret\n", 0o644);
     mkdirSync(join(linkedState, "agent"), { recursive: true });
     symlinkSync(join(host, "outside.md"), join(linkedState, "agent", "BUILT_AGENTS.md"));
-    expect(harnessInventory(linkedState)).toMatchObject({ guideLines: null, guideBytes: 0, programs: [] });
+    const bare = harnessInventory(linkedState);
+    expect(bare).toEqual({
+      programs: [],
+      binLines: 0,
+      libFiles: 0,
+      libLines: 0,
+      hook: false,
+      docs: [],
+      docBytes: 0,
+      guideLines: null,
+      guideBytes: 0,
+      treeFiles: 0,
+      treeBytes: 0,
+      linked: false,
+    });
+    expect(bare === null ? "" : formatHarnessInventory(bare)).toBe("0 programs · guide none");
 
     writeFileSync(join(badTree, ".toolchain"), "not-a-dir");
     expect(harnessInventory(badTree)).toMatchObject({ programs: [], treeFiles: 0 });
-    expect(harnessInventory(join(host, "missing"))).toBeNull();
+    expect(["missing", "outside.md"].map((name) => harnessInventory(join(host, name)))).toEqual([null, null]);
 
     const statesDir = folder();
     const [older, newer, tied] = ["a".repeat(64), "b".repeat(64), "0".repeat(64)];
@@ -245,6 +267,7 @@ describe("the programs a harness installed", () => {
       envScript: true,
       docs: ["survey.md"],
       hook: true,
+      hasBuild: false,
     });
     const withTool = {
       name: "svy_est",
@@ -260,6 +283,17 @@ describe("the programs a harness installed", () => {
     expect(harnessCapabilities(state, { presets: [], tools: [withTool], toolTree: tree }).libraries).toEqual(
       [],
     );
+    const plain = join(folder(), ".toolchain");
+    mkdirSync(plain);
+    for (const [presets, tools, toolTree, editable, toolCli] of [
+      [["edit"], [], tree, false, false],
+      [["edit"], [withTool], plain, true, false],
+      [["write"], [withTool], plain, true, false],
+      [["read"], [withTool], plain, false, false],
+      [["bash"], [], plain, false, false],
+      [["bash"], [withTool], plain, true, true],
+    ] as const)
+      expect(harnessCapabilities(state, { presets, tools, toolTree })).toMatchObject({ editable, toolCli });
     for (const absent of [null, join(state, "missing")]) {
       expect(harnessCapabilities(state, { ...harness, toolTree: absent })).toEqual({
         programs: [],
@@ -267,6 +301,7 @@ describe("the programs a harness installed", () => {
         envScript: false,
         docs: [],
         hook: false,
+        hasBuild: false,
       });
     }
   });

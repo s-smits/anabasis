@@ -20,11 +20,12 @@ import { compareCodeUnits } from "#src/meta/digest.ts";
 import { within } from "#tools/runtime/gate.ts";
 import { isCompleteResult } from "./fleet.ts";
 import { clustersOf, removes } from "./report.ts";
-import { type EnteredFiles, runMarked } from "./entered.ts";
+import { type EnteredFiles, mapEntered } from "./entered.ts";
 import { type Job, runMutants } from "./mutate.ts";
 import { alignmentScope, suiteSelector } from "./reach.ts";
 import { mutantIds, mutantsOf } from "./faults.ts";
 import { answeredBy, LEDGER, type Result, resultsOf, verdictOf } from "./shared.ts";
+import { TYPES } from "./types.ts";
 
 const slug = (owner: string) => owner.replaceAll("/", "_").replace(/\.ts$/u, "");
 const stem = (owner: string, base: string | null) =>
@@ -79,11 +80,12 @@ const ENVIRONMENT = [
 ];
 
 function priorRuns(tree: string, state: string, head: string, plan: ReturnType<typeof planOf>) {
-  const sources = new Map<string, Set<string> | null>();
+  const sources = new Map<string, { readonly edited: Set<string>; readonly touched: Set<string> } | null>();
   const tests = new Set(plan.jobs.flatMap((job) => Object.values(job.suites).flat()));
   for (const commit of readdirSync(state).filter((name) => /^[0-9a-f]{40}$/u.test(name) && name !== head)) {
     const diff = gitMaybe(tree, "diff", "--no-renames", "--name-only", "-z", commit, head, "--");
     const changed = new Set(diff?.split("\0").filter(Boolean));
+    const edited = new Set(changed);
     if (diff === null || ENVIRONMENT.some((file) => changed.has(file))) {
       sources.set(join(state, commit), null);
       continue;
@@ -94,7 +96,7 @@ function priorRuns(tree: string, state: string, head: string, plan: ReturnType<t
     for (const file of changed) {
       for (const test of plan.suiteMap.get(file) ?? []) changed.add(test);
     }
-    sources.set(join(state, commit), changed);
+    sources.set(join(state, commit), { edited, touched: changed });
   }
   return sources;
 }
@@ -109,20 +111,26 @@ function carryForward(tree: string, sources: ReturnType<typeof priorRuns>, job: 
   );
   const name = slug(job.file);
   const seen: Result[] = [];
-  for (const [dir, changed] of sources) {
+  for (const [dir, change] of sources) {
     const rows = readdirSync(dir)
       .filter((f) => f === `${name}.jsonl` || (f.startsWith(`${name}.diff-`) && f.endsWith(".jsonl")))
       .flatMap((f) => resultsOf(join(dir, f)));
     seen.push(...rows);
-    if (changed === null || !reach.isDisjointFrom(changed)) continue;
-    const stale = Object.entries(job.suites).flatMap(([suite, paths]) =>
-      paths.some((path) => changed.has(path)) ? [suite] : [],
-    );
+    if (change === null) continue;
+    const moved = !reach.isDisjointFrom(change.touched);
+    const holds = (suite: string, caught: boolean | null) => {
+      if (suite === TYPES) return false;
+      const paths = job.suites[suite] ?? [];
+      if (caught === true) return !paths.some((path) => change.edited.has(path));
+      return !moved && !paths.some((path) => change.touched.has(path));
+    };
     for (const row of rows) {
       if (!job.ids.has(row.id) || have.has(row.id) || verdictOf(row) === "unread") continue;
       const kept = {
         ...row,
-        killed: { ...row.killed, ...Object.fromEntries(stale.map((key) => [key, null])) },
+        killed: Object.fromEntries(
+          Object.entries(row.killed).map(([suite, caught]) => [suite, holds(suite, caught) ? caught : null]),
+        ),
       };
       if (verdictOf(kept) === "unread" || !isCompleteResult(kept, suites, true)) continue;
       have.add(row.id);
@@ -271,12 +279,15 @@ async function withEntered(tree: string, jobs: ReturnType<typeof planOf>["jobs"]
   const suites = new Set(open.flatMap((job) => Object.values(job.suites).flat()));
   const files = open.map(({ file }) => file);
   const none: EnteredFiles = {};
-  const { entered, failed } = await runMarked(tree, files, [...suites], 1800).catch((error: unknown) => ({
-    entered: none,
-    failed: `every fault meets all its suites, as ${errorMessage(error)}`,
-  }));
+  const { entered, names, failed } = await mapEntered(tree, files, [...suites], 1800).catch(
+    (error: unknown) => ({
+      entered: none,
+      names: {},
+      failed: `every fault meets all its suites, as ${errorMessage(error)}`,
+    }),
+  );
   if (failed !== null) console.error(`nightly: ${failed}`);
-  return jobs.map((job) => ({ ...job, ...keyIfDefined("entered", entered[job.file]) }));
+  return jobs.map((job) => ({ ...job, names, ...keyIfDefined("entered", entered[job.file]) }));
 }
 
 async function nightly(args: CommandArgs, rawTree: string): Promise<number> {

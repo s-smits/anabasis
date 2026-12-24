@@ -4,7 +4,7 @@ import { decodeOutput, hostTool, runSync } from "#src/meta/subprocess.ts";
 import { homedir, tmpdir } from "#src/meta/os.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, join, normalize, relative } from "#src/meta/path.ts";
-import { pinnedPythonDir } from "#src/sandbox/policy.ts";
+import { pinnedPythonDir } from "#src/sandbox/toolchain.ts";
 import { AARCH64, foreignTreeFiles, type Place } from "#src/harness/setup.ts";
 
 export interface PythonFor {

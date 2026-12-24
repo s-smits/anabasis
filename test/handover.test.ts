@@ -134,6 +134,15 @@ describe("a campaign's reading", () => {
   it("holds each step's handover once, in the order the steps started", () => {
     const c = campaign();
     c.record("exam.started", { session: "x-1" });
+    for (const [version, outcome] of [
+      ["n1", "passed"],
+      ["n2", "refused"],
+      ["n3", "refused"],
+    ] as const) {
+      c.record("task.proposed", { version, session: "x-1" });
+      c.record("task.gate", { version, gate: 1, outcome });
+    }
+    expect(steps(c, "examiner")).toMatchObject([{ proposed: 3, held: 1, refused: 2 }]);
     c.record("exam.finished", {
       session: "x-1",
       ended: "finished",
@@ -189,7 +198,7 @@ describe("a campaign's reading", () => {
         unfinished: null,
         changed: true,
         practiceSolves: 2,
-        until: 21,
+        until: 27,
         fails: 1,
         billed: 7,
       },
@@ -235,7 +244,13 @@ describe("a led Builder's lifetime and bill", () => {
   it("reads a led Builder as live while an Examiner session and a comparison run inside it", () => {
     const c = campaign();
     c.record("campaign.opened", { led: true });
+    c.solved("p1", HA, "fail");
     c.began("b-1");
+    for (const harness of [STARTER, HA]) {
+      expect(steps(c, "builder")).toMatchObject([{ changed: false, unfinished: null }]);
+      c.record("build.checkpoint", { session: "b-1", harness });
+      expect(steps(c, "builder")).toMatchObject([{ harness }]);
+    }
     c.record("build.turn", { session: "b-1", turn: 1, usage: { cost: { total: 0.25 } } });
     c.solved("p1", HA, "fail");
     c.solved("p1", HA, "fail", undefined, 1);
@@ -245,11 +260,31 @@ describe("a led Builder's lifetime and bill", () => {
     c.record("comparison.started", { session: "g-1" });
     c.solved("s1", HA, "pass", "g-1");
     c.record("build.turn", { session: "b-1", turn: 2, usage: { cost: { total: 0.25 } } });
-    const live = { id: "b-1", ended: null, cut: false, turns: 2, practiceSolves: 1, billed: 3.5 };
+    const ran = { turns: 2, practiceSolves: 1, billed: 3.5, harness: HA, changed: true };
+    const live = { id: "b-1", ended: null, cut: false, ...ran };
     expect(steps(c, "builder")).toMatchObject([live]);
     expect(openSteps(campaignOf(c.events()).steps)).toContain("b-1");
+    expect(steps(c, "builder")).toMatchObject([{ last: c.events().at(-1)?.at }]);
     c.record("campaign.ended", { ending: "environment" });
     expect(steps(c, "builder")).toMatchObject([{ ...live, cut: true }]);
+    for (const [changed, unfinished] of [
+      [true, HB],
+      [false, null],
+    ] as const) {
+      c.record("build.started", { session: "b-2", parent: STARTER });
+      c.record("build.finished", { session: "b-2", ended: "crashed", harness: HB, changed });
+      expect(steps(c, "builder").at(-1)).toMatchObject({ harness: null, changed: false, unfinished });
+    }
+    c.record("exam.started", { session: "x-2" });
+    for (const [version, outcome] of [
+      ["n1", "passed"],
+      ["n2", "refused"],
+      ["n3", null],
+    ] as const) {
+      c.record("task.proposed", { version, session: "x-2" });
+      if (outcome !== null) c.record("task.gate", { version, gate: 1, outcome });
+    }
+    expect(steps(c, "examiner").at(-1)).toMatchObject({ ended: null, proposed: 3, held: 1, refused: 1 });
   });
 
   it("bills an open led Builder the readings of its own practice, and a comparison's to the comparison", () => {
@@ -314,12 +349,33 @@ describe("unfinished comparisons", () => {
   });
 });
 
+describe("a comparison's terms", () => {
+  it("are those recorded before it, its first solve's where none were, and never an older ladder's", () => {
+    const c = campaign();
+    c.record("comparison.started", { session: "l-1", ladder: true });
+    c.record("comparison.started", { session: "g-1", tasks: 4 });
+    const limits = { modelTurns: 40 };
+    c.record("solve.started", { solve: "s-1", condition: "c", comparison: "g-1", limits });
+    c.record("comparison.reported", { session: "g-1", tasks: 3 });
+    c.record("campaign.setting", { modelTurns: 30 });
+    c.record("comparison.started", { session: "g-2", tasks: 4 });
+    c.record("comparison.reported", { session: "g-2", tasks: 3, screened: true });
+    expect(steps(c, "comparison")).toMatchObject([
+      { id: "g-1", modelTurns: 40, tasks: 4 },
+      { id: "g-2", modelTurns: 30, tasks: 3 },
+    ]);
+  });
+});
+
 describe("how far a comparison's tasks are independent draws", () => {
   it("says the largest family's share and the attempt before it on the same tasks, naming no family", () => {
     const c = campaign();
     const families = (...sizes: number[]) =>
       Object.fromEntries(
-        sizes.map((ties, nth) => [`kin-${String(nth)}`, { frontier: { wins: 0, losses: 0, ties } }]),
+        sizes.map((size, nth) => [
+          `kin-${String(nth)}`,
+          { frontier: { wins: Number(size > 0), losses: Number(size > 1), ties: Math.max(0, size - 2) } },
+        ]),
       );
     c.compared("g-1", { old: STARTER, fresh: HA }, { ...tallied("no-step", 0, 4), families: families(3, 1) });
     c.compared("g-2", { old: STARTER, fresh: HB }, tallied("step", 4, 0));
@@ -328,7 +384,8 @@ describe("how far a comparison's tasks are independent draws", () => {
       { old: STARTER, fresh: HB },
       { ...tallied("no-step", 0, 4), families: families(1, 1, 1, 1) },
     );
-    c.compared("g-4", { old: HB, fresh: STARTER }, tallied("no-step", 0, 4));
+    c.compared("g-4", { old: HB, fresh: STARTER }, { ...tallied("no-step", 0, 4), families: families(0) });
+    expect(steps(c, "comparison").at(-1)).toMatchObject({ grain: { largest: 0, of: 0 } });
     const lines = viewLines("truss", campaignOf(c.events()), Date.now()).slice(2);
     expect(lines[0]).toContain("3 of 4 tallied frontier tasks in one family");
     expect(lines[0]).not.toContain("also drawn");
@@ -407,6 +464,7 @@ describe("the Builder's filter over that reading", () => {
       ["g-4", HA, "starter-unread", 4, 0, 0, /significant.*not yet confirmed.*Starter Pack/u],
       ["g-7", HA, "regressed", 4, 0, 0, /inconclusive.*regressed.*earlier comparisons/u],
       ["g-8", HA, "narrow", 4, 0, 0, /inconclusive.*single family/u],
+      ["g-10", HA, "no-step", 1, 1, 2, /\(inconclusive\)/u],
     ] as const;
     for (const [id, old, reading, wins, losses, ties] of readings) {
       c.compared(id, { old, fresh: HB }, tallied(reading, wins, ties, losses));
@@ -424,7 +482,7 @@ describe("the Builder's filter over that reading", () => {
       ]);
     }
     const told = formatComparisonHistory(handoverSteps);
-    expect(told).toHaveLength(6);
+    expect(told).toHaveLength(7);
     expect(told[0]).toMatch(/aaaaaaaa.*00000000.*4 tasks.*4 won.*0 lost.*0 tied.*significant/u);
     for (const [index, [, old, , wins, losses, ties, meaning]] of readings.entries()) {
       const line = told[index + 1];
@@ -511,7 +569,7 @@ describe("the Builder's filter over that reading", () => {
     });
     const [told] = formatComparisonHistory(campaignOf(c.events()).steps);
     expect(told).toContain("(inconclusive: behind).");
-    expect(told).not.toMatch(/Decided by|Candidate fails|also appeared/u);
+    expect(told).not.toMatch(/Valid solves|Decided by|Candidate fails|also appeared/u);
     expect(told).toContain(
       `Mean solve: $2.40 / 18.0 turns / 37.0s / 1800 tokens written vs reference $1.20 / 10.0 turns / ${expected} / 1000 tokens written.`,
     );

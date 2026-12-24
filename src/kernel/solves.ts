@@ -91,12 +91,11 @@ export function acceptedAnswers(
     rows.flatMap(({ logIndex, data }) => (data.answer === undefined ? [logIndex] : [])),
   );
   const recovered = new Map<number, JsonValue | undefined>();
-  if (missing.size > 0 && log !== undefined) {
+  if (log !== undefined) {
     eachEvent(
       log,
       (event, index) => {
-        if (missing.delete(index)) recovered.set(index, event.data.answer);
-        return missing.size > 0;
+        if (missing.has(index)) recovered.set(index, event.data.answer);
       },
       (kind) => kind !== "task.feasible" && kind !== "verdict",
     );
@@ -205,10 +204,10 @@ function computeSolves(events: readonly LogEvent[], upTo: number, comparison?: s
 
 const allSolves = memoByArray((events: readonly LogEvent[]) => computeSolves(events, events.length));
 
-export function solvesIn(events: readonly LogEvent[], upTo = events.length, comparison?: string): Solve[] {
-  return upTo >= events.length - 1 && comparison === undefined
+export function solvesIn(events: readonly LogEvent[], upTo?: number, comparison?: string): Solve[] {
+  return upTo === undefined && comparison === undefined
     ? allSolves(events).slice()
-    : computeSolves(events, upTo, comparison);
+    : computeSolves(events, upTo ?? events.length, comparison);
 }
 
 export function examinerSessions(
@@ -220,11 +219,7 @@ export function examinerSessions(
   );
 }
 
-export function countedSolves(
-  events: readonly LogEvent[],
-  upTo = events.length,
-  comparison?: string,
-): Solve[] {
+export function countedSolves(events: readonly LogEvent[], upTo?: number, comparison?: string): Solve[] {
   const sessions = examinerSessions(events, upTo);
   return solvesIn(events, upTo, comparison).filter(({ start }) => !sessions.has(start.comparison));
 }
@@ -234,8 +229,7 @@ export function ranUnder(
   solves = countedSolves(events),
   upTo = events.length,
 ): Ran[] {
-  if (solves.length === 0) return [];
-  const conditions = conditionsOf(events, new Set(solves.map(({ condition }) => condition)), upTo);
+  const conditions = conditionsOf(events, upTo);
   return solves.flatMap((solve) => {
     const under = conditions.get(solve.condition);
     const opened = solve.end?.harness;
@@ -247,7 +241,7 @@ export function calibrationsOf(events: readonly LogEvent[]): Ran[] {
   return ranUnder(events, solvesIn(events)).filter(({ under }) => under.side === "calibrate");
 }
 
-export function practiceRan(events: readonly LogEvent[], upTo = events.length): Ran[] {
+export function practiceRan(events: readonly LogEvent[], upTo?: number): Ran[] {
   const uncompared = countedSolves(events, upTo).filter(({ start }) => start.comparison === undefined);
   return ranUnder(events, uncompared, upTo).filter(({ under }) => under.side === "test");
 }
@@ -384,7 +378,6 @@ export function deliverablesSummary(events: readonly LogEvent[], solveIds?: Read
 
 const RECORDED: EventKind = "condition.recorded";
 const VERIFIED = new WeakMap<LogEvent, { readonly id: string; readonly condition: Condition }>();
-const SETTING_OF = new WeakMap<Setting, string>();
 
 export type Limits = {
   readonly wallSeconds: number;
@@ -423,8 +416,6 @@ function conditionId(condition: Condition): string {
 }
 
 export function settingId(setting: Setting): string {
-  const cached = SETTING_OF.get(setting);
-  if (cached !== undefined) return cached;
   const {
     contract,
     model,
@@ -439,7 +430,7 @@ export function settingId(setting: Setting): string {
     side,
     externalWebSearch,
   } = setting;
-  const id = hashJsonValue({
+  return hashJsonValue({
     contract,
     model,
     effort,
@@ -453,8 +444,6 @@ export function settingId(setting: Setting): string {
     side,
     ...keyIfDefined("externalWebSearch", externalWebSearch),
   });
-  SETTING_OF.set(setting, id);
-  return id;
 }
 
 export function recordCondition(log: string, condition: Condition): string {
@@ -470,14 +459,9 @@ export function lastHost(events: readonly LogEvent[]): string | undefined {
   return isString(host) ? host : undefined;
 }
 
-export function conditionsOf(
-  events: readonly LogEvent[],
-  ids: ReadonlySet<string> | null = null,
-  upTo = events.length,
-): Map<string, Condition> {
+export function conditionsOf(events: readonly LogEvent[], upTo = events.length): Map<string, Condition> {
   const conditions = new Map<string, Condition>();
   for (const { event } of eventsOf(events, RECORDED, upTo)) {
-    if (ids !== null && (!isString(event.data.id) || !ids.has(event.data.id))) continue;
     let verified = VERIFIED.get(event);
     if (verified === undefined) {
       const condition = parseJsonAs<Condition>(asRecord(event.data.condition) ?? {});

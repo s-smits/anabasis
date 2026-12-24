@@ -25,8 +25,8 @@ import {
   releaseOrder,
 } from "../src/kernel/reports.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
-import { mkdirSync, mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
-import { isString, type JsonObject, keyIfDefined, keysIf } from "../src/meta/json-shape.ts";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "../src/meta/filesystem.ts";
+import { isString, type JsonObject, keyIfDefined, keysIf, numberOf } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
@@ -160,26 +160,30 @@ function groups(campaigns: readonly Campaign[]) {
 
 async function reviewed(
   seed: readonly LogEvent[],
-  { dollars = 5, aborted = false, again = false, crash = false } = {},
+  { dollars = 2.5, aborted = false, again = false, crash = false, after = false } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "ana-practice-review-"));
   const [log, sharedDir] = [join(dir, "log.jsonl"), join(dir, "shared")];
-  for (const each of ["shared", "states/h1", "states/h2"]) mkdirSync(join(dir, each), { recursive: true });
+  for (const each of ["shared", "states/h1", "states/h2", "states/tree-1/bin"])
+    mkdirSync(join(dir, each), { recursive: true });
+  symlinkSync("../tree-1", join(dir, "states/h2/.toolchain"));
   append(log, "campaign.opened", { prompt: "Build a harness.", budget: { dollars, reserve: 1 } });
   for (const { kind, data } of seed) append(log, kind, data);
   const views: string[][] = [];
   const reviewer = scriptedModel(
     crash
       ? [{ error: "the provider is gone" }, { error: "the provider is gone" }]
-      : Array.from({ length: 10 }, () => ({
+      : Array.from({ length: 12 }, () => ({
           wait: async (ctx: TranscriptContext): Promise<readonly [string, JsonObject] | null> => {
             const [opening = "", ...results] = ctx.messages.flatMap(({ role, content }) =>
               role === "user" || role === "toolResult" ? [JSON.stringify(content)] : [],
             );
             const listed = [...opening.matchAll(/(s-\d+) · task/gu)].map(([, id]) => id ?? "");
-            if (results.length > 3) return null;
+            if (results.length > 4) return null;
             const solve = [listed.at(0), listed.at(-1), "s-9"][results.length];
             if (solve !== undefined) return ["read_trace", { solve }];
+            if (results.length === 3)
+              return ["bash", { command: "ls harnesses harnesses/candidate/.toolchain/" }];
             views.push([opening, ...results]);
             return ["send_message", { message: `Seen ${String(listed.length)}.` }];
           },
@@ -194,7 +198,7 @@ async function reviewed(
       tasks: [],
       sharedDir,
       contract: { objective: { quantity: "loss", direction: "lower" } },
-      place: "before",
+      place: after ? "after" : "before",
       last: "b-1",
       old: REFERENCE,
       fresh: OTHER,
@@ -224,13 +228,14 @@ describe("the Practice Auditor", () => {
     events.flatMap(({ kind, data }) => (kind === "referee.practice" ? [data] : []));
 
   it("reads released work, withholds compared results and shows the Examiner’s critic no built harness", async () => {
-    const { events, views } = await reviewed(seedOf({}), { again: true });
-    const notes = notesIn(events).map(({ reader, to, message, crash }) =>
-      JSON.stringify([reader, to, message, crash]),
-    );
+    const earlier = event("referee.practice", { reader: "earlier", to: "builder", message: "Check units." });
+    const { events, views } = await reviewed([...seedOf({}), earlier], { again: true });
+    const notes = notesIn(events)
+      .slice(1)
+      .map(({ reader, to, message, crash, cut }) => JSON.stringify([reader, to, message, crash, cut]));
     expect(notes.toSorted((a, b) => a.localeCompare(b))).toEqual([
-      '["practice-b-1-before-builder","builder","Seen 8.",null]',
-      '["practice-b-1-before-examiner","examiner","Seen 4.",null]',
+      '["practice-b-1-before-builder","builder","Seen 8.",null,false]',
+      '["practice-b-1-before-examiner","examiner","Seen 4.",null,false]',
     ]);
     const [forExaminer = [], forBuilder = []] = views;
     for (const [opening = "", ...calls] of views) {
@@ -246,7 +251,12 @@ describe("the Practice Auditor", () => {
     }
     expect(forExaminer.join("\n")).not.toContain("h2");
     expect(forBuilder[0]).toContain("candidate h2 · compared");
-    expect(practiceAdvice(events, "builder")).toBe("Seen 8.");
+    expect([forExaminer, forBuilder].map(([opening]) => opening?.includes("Check units."))).toEqual([
+      false,
+      true,
+    ]);
+    expect([forExaminer, forBuilder].map((view) => view[4]?.includes("nbin"))).toEqual([false, true]);
+    expect(practiceAdvice(events, "builder")).toBe("Check units.\n\nSeen 8.");
     expect(practiceAdvice([...events, event("build.turn", {})], "builder")).toBe("");
     const started = [...events, event("exam.started", { session: "x-1" })];
     expect(practiceAdvice(started, "examiner")).toBe("Seen 4.");
@@ -255,6 +265,30 @@ describe("the Practice Auditor", () => {
     const later = event("referee.practice", { to: "both", message: "Later." });
     const written = [...started, later, event("exam.turn", { session: "x-1" })];
     expect(practiceAdvice(written, "examiner")).toBe("Later.");
+  });
+
+  it("has only the Builder's critic read a comparison that is over", async () => {
+    solves = 0;
+    const [released, call] = [
+      event("task.state", { version: "p0", state: "released" }),
+      "solve.call",
+    ] as const;
+    const seed = [...heldOut("p0"), released, ...solved(undefined, "p0", REFERENCE, "P", [1])];
+    const used = [
+      event(call, { solve: "s-1", tool: "bash", isError: true }),
+      event(call, { solve: "s-1", tool: "read" }),
+    ];
+    const began = performance.now();
+    const { events, views } = await reviewed([...seed, ...used], { after: true });
+    const took = (performance.now() - began) / 1000;
+    expect(views).toHaveLength(1);
+    expect(views[0]?.[0]).toMatch(
+      /Comparison b-1 is over.*The Solver’s work:.*s-1 · task .* bash \(error\), read/u,
+    );
+    const [{ reader, billed, seconds, solves: seen } = {}, ...rest] = notesIn(events);
+    expect([reader, seen, rest]).toEqual(["practice-b-1-after-builder", 1, []]);
+    expect(numberOf(billed)).toBeWithin(1e-6, 0.5);
+    expect(numberOf(seconds)).toBeWithin(0, took);
   });
 
   it("reads the same bytes whichever harness won and whatever a compared solve scored", async () => {
@@ -348,17 +382,17 @@ describe("practice after a comparison", () => {
     expect(picked([...comparedOnce(room, others), promoted])).toEqual(["b1", "b2", "spare"]);
   });
 
-  it("never lets credit above the author's answer hide a loss", () => {
-    const authored = ["b1", "b2"].map((version) =>
-      event("task.feasible", { version, objective: { measure: 0.5, direction: "higher" } }),
-    );
-    const log = comparedOnce({ b1: [0.9, 0.1] });
-    const reported = log.length - 1;
-    expect(picked([...log.slice(0, reported), ...authored, ...log.slice(reported)])).toEqual([
-      "b1",
-      "b2",
-      "spare",
-    ]);
+  it("never lets credit above the author's answer hide a loss, and counts one of exactly the tie's width", () => {
+    const none = { b1: [0, 0], b2: [0, 0] };
+    for (const [measure, log] of [
+      [0.5, comparedOnce({ b1: [0.9, 0.1] })],
+      [0.01, comparedOnce(none, none)],
+    ] as const) {
+      const authored = ["b1", "b2"].map((version) =>
+        event("task.feasible", { version, objective: { measure, direction: "higher" } }),
+      );
+      expect(picked([...log.slice(0, -1), ...authored, ...log.slice(-1)])).toEqual(["b1", "b2", "spare"]);
+    }
   });
 
   it("releases every task written while no candidate waits", () => {

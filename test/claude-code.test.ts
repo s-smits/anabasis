@@ -111,12 +111,12 @@ function claudeCode(...turns: readonly (readonly string[])[]) {
 
 const hostCalls = (turn: AssistantMessage) =>
   turn.content.flatMap((block) => (block.type === "toolCall" ? [block] : []));
-const answers = (turn: AssistantMessage): Message[] =>
+const answers = (turn: AssistantMessage, told = (name: string) => `ran ${name}`): Message[] =>
   hostCalls(turn).map(({ id, name }) => ({
     role: "toolResult",
     toolCallId: id,
     toolName: name,
-    content: [{ type: "text", text: `ran ${name}` }],
+    content: [{ type: "text", text: told(name) }],
     isError: false,
     timestamp: 0,
   }));
@@ -171,6 +171,20 @@ describe.concurrent("the installed Claude Code against a local API", () => {
       expect(sent.split("Done.")).toHaveLength(2 - turns.recorded.length);
     } finally {
       next.end();
+      await box.stop();
+    }
+  });
+
+  it("hands the model a tool result far over our own limit in full", async () => {
+    const box = claudeCode(["read"]);
+    const seat = box.seat("first", "You are a solver.");
+    try {
+      const turn = await seat.turn([said("Go.")]);
+      const full = `${"x".repeat(400_000)} the end`;
+      await seat.turn([said("Go."), turn, ...answers(turn, () => full)]);
+      expect(box.results().toolu_1_0).toContain(full);
+    } finally {
+      seat.end();
       await box.stop();
     }
   });

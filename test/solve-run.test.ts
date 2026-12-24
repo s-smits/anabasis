@@ -374,6 +374,31 @@ describe.concurrent("a solve's ending precedence", () => {
     });
   });
 
+  it("counts no answer that another model wrote or helped to write, and takes a dated name for the same model", async () => {
+    const by = (responseModel: string, models: string[] = []) => ({
+      submitted: { answer: "42" },
+      turns: [
+        {
+          ...providerStop("done"),
+          responseModel,
+          diagnostics: [{ type: "served", timestamp: 0, details: { models } }],
+        },
+      ],
+    });
+    const own = judgement.request.model.id;
+    for (const turns of [by("older-model"), by(own, [own, "older-model"])])
+      expect(await attemptEnding(turns)).toEqual({
+        outcome: "non-result",
+        kind: "provider",
+        reason: `older-model answered in place of ${own}`,
+      });
+    expect(await attemptEnding(by(`${own}-20261101`, [own]))).toEqual({ outcome: "pass" });
+    const routed = { model: { ...judgement.request.model, provider: "openrouter" } };
+    expect(await attemptEnding(by("vendor/another-name"), routed)).toEqual({ outcome: "pass" });
+    const limited = { ...providerStop("", "limit reached|1791811800"), responseModel: "older-model" };
+    expect(await attemptEnding({ turns: [limited] })).toMatchObject({ reason: "limit reached|1791811800" });
+  });
+
   it("orders the wall, turn budget, context and provider endings when no answer is held", async () => {
     const overflow = providerStop("", "prompt is too long: 213462 tokens > 200000 maximum");
     const length = fauxAssistantMessage("", { stopReason: "length" });
@@ -1105,6 +1130,26 @@ if Path("a b.txt").read_text() == "damaged":
       expect(ending).toEqual({ outcome: "non-result", kind: "provider", reason: "WebSocket closed 1000" });
       expect(waits).toEqual([30_000, 60_000, 120_000]);
       expect(finished()).toHaveLength(4);
+    },
+    120_000,
+  );
+
+  it.concurrent(
+    "stops at the first turn of another model and solves again",
+    async () => {
+      const { request, finished } = setup([{ ...look, responseModel: "older-model" }, ...answer]);
+      expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
+      expect(finished().map(({ data }) => [data.ending, data.responseModels])).toEqual([
+        [
+          {
+            outcome: "non-result",
+            kind: "provider",
+            reason: `older-model answered in place of ${request.model.id}`,
+          },
+          ["older-model"],
+        ],
+        [{ outcome: "pass" }, []],
+      ]);
     },
     120_000,
   );

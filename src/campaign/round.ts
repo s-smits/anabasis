@@ -448,6 +448,7 @@ function begin(request: CheckpointRequest): ComparisonSpec {
     cap: request.cap === undefined ? null : { ...request.cap },
     ...keyIfDefined("prediction", request.prediction),
     ...keyIfDefined("screen", request.screen),
+    ...keyIfDefined("test", request.judge?.weights.marks === true ? "sign" : undefined),
     ...keyIfDefined("objective", request.objective === undefined ? undefined : { ...request.objective }),
     ...keyIfDefined(
       "judge",

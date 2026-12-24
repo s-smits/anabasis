@@ -4,7 +4,7 @@ import { manifestOf } from "#src/kernel/answer-files.ts";
 import {
   decidedBy,
   differenceOf,
-  isSignificant,
+  isStepResult,
   type ObjectiveRule,
   objectiveScoreDelta,
   type Paired,
@@ -671,7 +671,7 @@ function reportedScoreLines(
   const noiseOmitted = noiseRec?.judging === "omitted";
   const noted = asNumbers(noiseRec?.differences);
   const aaSummary = noiseOmitted ? "judging omitted; code-only" : formatTestSummary(data.noise, method);
-  const step = isSignificant(recorded, level, method);
+  const step = isStepResult(recorded, level, method, asRecord(data.scored)?.vetoed === true);
   const repeat = repeatLine(pairs, ctx.verdicts);
   const beatsAll = (p: Paired) =>
     p.fresh.every((fv, f) =>

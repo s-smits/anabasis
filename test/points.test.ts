@@ -1,5 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { decidedBy, differenceOf, MARKED, type Paired } from "../src/kernel/compare.ts";
+import {
+  decidedBy,
+  differenceOf,
+  hasMaterialRegression,
+  MARKED,
+  type Paired,
+} from "../src/kernel/compare.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { POINTS, pointsFault, rubricPoints, shareMet, withoutPoints } from "../src/kernel/points.ts";
 import { marksOf } from "../src/kernel/solves.ts";
@@ -96,7 +102,12 @@ describe("a marked pair", () => {
         const byCode = code !== null && Math.sign(code[1] - code[0]) === Math.sign(expected);
         expect(by).toBe(gain === 0 ? null : byCode ? "code" : "judge");
       }
+    const uneven = { ...pairOf(null, [0, 0]), old: [true, true], fresh: [true, true] };
+    const of = (old: number[], fresh: number[]) => ({ ...uneven, objective: { ...MARKED, old, fresh } });
+    const clear = [...Array<Paired>(18).fill(of([0.4, 0.6], [0.55, 0.85])), of([0.52, 0.52], [0.5, 0.5])];
+    expect(hasMaterialRegression([...clear, of([0.52, 0.52], [0.5, 0.5])])).toBe(false);
     const refused = pairOf([0.5, 1], [0.5, 1], [true, false]);
+    expect(hasMaterialRegression([refused, refused])).toBe(true);
     expect(differenceOf(refused)).toBeLessThan(0);
     expect(decidedBy(refused)).toBe("validity");
   });

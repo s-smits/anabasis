@@ -199,6 +199,9 @@ exit 1
       expect(initialFiles(home)).toEqual({ ...known, added: sha256(rest) });
       writeFileSync(added, Buffer.concat([rest, Buffer.alloc(1)]));
       expect(await beforeSubmitRunner(sandbox, env)?.(BACKGROUND_CONTEXT)).toBe("unknown");
+      rmSync(join(toolTree, "hooks"), { recursive: true });
+      lay(toolTree, { "env.sh": "exit 1\n" });
+      expect(await hook?.(BACKGROUND_CONTEXT)).toBeNull();
       expect(beforeSubmitRunner(wall, env)).toBeUndefined();
     });
   });

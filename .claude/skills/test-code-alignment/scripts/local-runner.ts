@@ -132,8 +132,8 @@ export async function runBunTest(cwd: string, group: SuiteGroup, limits: TestLim
       timeout: seconds * 1000,
       ...keyIfDefined("signal", limits.signal),
     });
-    const cut = ran.exitCode === null && performance.now() - began >= allowed * 1000;
     const ended = boxed ? boxVerdict(ran.exitCode, killsBefore, memoryKills()) : undefined;
+    const cut = ended === undefined && ran.exitCode === null && performance.now() - began >= allowed * 1000;
     const said =
       ended === undefined ? parseBunVerdict(ran.exitCode, ran.stderr, paths.length, grouped) : ended;
     return { said, stderr: ran.stderr, cut };

@@ -62,7 +62,7 @@ export function addedLines(repo: string, ...args: readonly string[]): Map<string
   const shown = gitOutput(repo, "-c", "core.quotePath=false", "diff", ...ADDED_LINES, ...args);
   for (const file of `\n${shown}`.split("\ndiff --git ").slice(1)) {
     const [head = "", ...hunks] = file.split("\n@@ ");
-    const [, plain, quoted] = /\n\+\+\+ (?:b\/([^\n]*?)\t?|("[^\n]*"))(?:\n|$)/u.exec(head) ?? [];
+    const [, plain, quoted] = /\n\+\+\+ (?:b\/([^\n]*?)|("[^\n]*"))\t?(?:\n|$)/u.exec(head) ?? [];
     const path = quoted === undefined ? plain : parseJsonAs<string>(quoted).slice(2);
     if (path === undefined) continue;
     const added = hunks.flatMap((hunk) => {

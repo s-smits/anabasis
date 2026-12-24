@@ -521,7 +521,10 @@ export function beforeSubmitRunner(
     inputs === undefined
       ? LIVE_HOOK
       : `${submitHookCommand(sandbox.dirs.staged, "true", inputs).replace(/ 'true'$/u, "")} /bin/sh -c ${shellQuote(LIVE_HOOK)}`;
-  return (context) => BEFORE_SUBMIT.run(env, command, context);
+  return async (context) => {
+    const hook = await env.exists("$ANA_TOOLCHAIN/hooks/before_submit", context);
+    return hook.ok && hook.value ? BEFORE_SUBMIT.run(env, command, context) : null;
+  };
 }
 
 const isAborted = (signal: AbortSignal | undefined): signal is AbortSignal => signal?.aborted === true;

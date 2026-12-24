@@ -1,6 +1,14 @@
 import type { TSchema } from "typebox";
 import { Compile } from "typebox/compile";
-import { asRecord, isNumber, isString, type JsonValue, keyIfDefined, textOf } from "../meta/json-shape.ts";
+import {
+  asArray,
+  asRecord,
+  isNumber,
+  isString,
+  type JsonValue,
+  keyIfDefined,
+  textOf,
+} from "../meta/json-shape.ts";
 import { hashJsonValue } from "../meta/digest.ts";
 import { errorMessage } from "../meta/process.ts";
 
@@ -49,6 +57,26 @@ export function codeObjective(objective: Objective | undefined): Objective | und
       ? { quantity: objective.quantity, direction: objective.direction }
       : undefined;
   return code.length === items.length ? objective : { ...objective, items: code };
+}
+
+export const POINTS = { least: 2, most: 6, shortest: 20, longest: 400 };
+
+export const judgePoints = (hidden: JsonValue): readonly string[] =>
+  asArray(asRecord(hidden)?.judge_points).filter(isString);
+
+export function pointsFault(objective: Objective | undefined, hidden: JsonValue): string | null {
+  if (!hasJudge(objective)) return null;
+  const given = asArray(asRecord(hidden)?.judge_points);
+  const sound =
+    given.length >= POINTS.least &&
+    given.length <= POINTS.most &&
+    given.every((point) => {
+      const length = isString(point) && !point.includes("\n") ? point.trim().length : 0;
+      return length >= POINTS.shortest && length <= POINTS.longest;
+    });
+  return sound
+    ? null
+    : `a judged task needs hidden.judge_points: ${String(POINTS.least)} to ${String(POINTS.most)} single-line strings of ${String(POINTS.shortest)} to ${String(POINTS.longest)} characters`;
 }
 
 function criterionFault(text: unknown): string | null {

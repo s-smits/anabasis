@@ -222,7 +222,10 @@ it("reviews only new practice within budget and keeps private reasoning out of h
         kind === "solve.finished" && data.solve === peer ? { ...data, responseModels: ["m1"] } : data,
       );
     await review();
-    append(log, "campaign.opened", { budget: { dollars: 5, reserve: 1 } });
+    append(log, "campaign.opened", {
+      prompt: "Build a harness for a printing shop.",
+      budget: { dollars: 5, reserve: 1 },
+    });
     await review(true);
     expect(findings()).toHaveLength(0);
     append(log, "task.feasible", { version: "p0", objective: { measure: 0.87543, direction: "lower" } });
@@ -236,6 +239,9 @@ it("reviews only new practice within budget and keeps private reasoning out of h
       crash: null,
     });
     expect(prompts[0]).toContain("75 seconds");
+    expect(prompts[0]).toContain("Build a harness for a printing shop.");
+    expect(prompts[0]).toContain("The Builder has this result on held-out tasks.");
+    expect(prompts[0]).toContain("keep it out of messages to the Examiner");
     expect(prompts[0]).toContain(`other revision h2 · passing reference ${peer} · pass`);
     expect(prompts[0]).not.toContain("compared candidate");
     expect(prompts[0]).toContain("12 to 25% worse");
@@ -392,7 +398,10 @@ describe("what practice tells the Builder", () => {
           taskId,
           family,
           publicInput: { prompt: `public task ${String(i)}` },
-          hidden: { secret: `hidden-${String(variant)}-${String(i)}` },
+          hidden: {
+            secret: `hidden-${String(variant)}-${String(i)}`,
+            judge_points: [`private point ${String(variant)}`],
+          },
           ruleIds: ["R1"],
           checks: `export const checks = { c: () => ({ pass: true, detail: "${String(variant)}" }) };`,
         };
@@ -650,7 +659,10 @@ describe("what practice tells the Builder", () => {
           taskId,
           family,
           publicInput: { idx: i },
-          hidden: { secret: `hidden-${String(variant)}-${String(i)}` },
+          hidden: {
+            secret: `hidden-${String(variant)}-${String(i)}`,
+            judge_points: [`private point ${String(variant)}`],
+          },
           ruleIds: ["R1"],
           checks: `export const checks = { c: () => ({ pass: true, detail: "${String(variant)}" }) };`,
         };

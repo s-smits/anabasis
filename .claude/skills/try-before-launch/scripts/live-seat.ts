@@ -32,7 +32,7 @@ import { basename, dirname, join } from "#src/meta/path.ts";
 import { processGroupExists } from "#src/meta/subprocess.ts";
 import { codeLine, loginEnv, release, seedCut, stopProcessTree } from "#tools/runs/manage.ts";
 import { seatFlagsOf } from "#tools/runs/receipt.ts";
-import { CAMPAIGNS, DRAFT, processes, SEED_FILE } from "#tools/runs/registry.ts";
+import { bunFault, CAMPAIGNS, DRAFT, processes, SEED_FILE } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { runCut } from "./cut.ts";
 import { runDebrief } from "./debrief.ts";
@@ -457,6 +457,8 @@ async function start(args: CommandArgs, command: readonly string[]): Promise<num
   }
   const closed = noteOf(out);
   if (closed !== "") args.die(`${out} was stopped (${closed}): its round is read; seat under another --out`);
+  const wrongBun = bunFault(tree);
+  if (wrongBun !== null) args.die(wrongBun);
   const log = seedLog(tree, name, args.die);
   const initialEvents = read(log);
   const fullCommand = prepareSeatCommand({

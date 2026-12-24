@@ -16,7 +16,16 @@ import { INTERRUPTED, lastReports, latestBuilt, pairsReported, promoted } from "
 import { ownedBy, ownersOf, traceKind } from "../kernel/trace.ts";
 import { billedAll, billedParts } from "../kernel/meter.ts";
 import { admissionsOf, taskSets } from "../kernel/task.ts";
-import { asNumber, asRecord, asString, isNumber, isString, numberOf, textOf } from "../meta/json-shape.ts";
+import {
+  asNumber,
+  asRecord,
+  asString,
+  isNumber,
+  isString,
+  type JsonObject,
+  numberOf,
+  textOf,
+} from "../meta/json-shape.ts";
 import { countBy, mean } from "../meta/text.ts";
 import { type Supply, supplyOf } from "./admission.ts";
 import type { Ruling } from "../audit/agreement.ts";
@@ -32,7 +41,9 @@ export interface SideMean {
   readonly seconds: number | null;
   readonly billed: number;
   readonly turns: number;
+  readonly written: number | null;
 }
+export const tokensWritten = (end: JsonObject): number | null => asNumber(asRecord(end.tokens)?.output);
 export type CampaignStep =
   ReturnType<typeof examStep> | ReturnType<typeof buildStep> | ReturnType<typeof compared>;
 export interface Campaign {
@@ -156,13 +167,22 @@ function sideMeanOf(solves: readonly Ran[], harness: string): SideMean | null {
     passed(solve) !== null &&
     isNumber(solve.end?.billed) &&
     isNumber(solve.end?.turns)
-      ? [{ billed: solve.end.billed, turns: solve.end.turns, seconds: solve.end.seconds }]
+      ? [
+          {
+            billed: solve.end.billed,
+            turns: solve.end.turns,
+            seconds: solve.end.seconds,
+            written: tokensWritten(solve.end),
+          },
+        ]
       : [],
   );
   if (rows.length === 0) return null;
   const seconds = rows.map((row) => row.seconds);
+  const written = rows.map((row) => row.written);
   return {
     seconds: seconds.every(isNumber) ? mean(seconds) : null,
+    written: written.every(isNumber) ? mean(written) : null,
     billed: rows.reduce((sum, { billed }) => sum + billed, 0) / rows.length,
     turns: rows.reduce((sum, { turns }) => sum + turns, 0) / rows.length,
   };

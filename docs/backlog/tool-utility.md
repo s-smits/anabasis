@@ -20,6 +20,18 @@ On the designated five external queries the Solver fitted regressions in all fiv
 
 Those five queries are development evidence. The Judge credited 123 of 135 component criteria. Ten of 11 failed rubric groups missed one criterion each, accounting for 80 of 86 points lost. Check whether each omission mattered to the recipient and was inferable from the public request. A hidden preference is weak evidence for changing the harness.
 
+## Evidence across domains
+
+For each archived comparison against the starter, the ratios below divide the harness's mean by the starter's over the same tasks. The table gives the median comparison for Opus.
+
+| Domain | Comparisons | Tokens written | Time | Cost | Opening request |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `buffer` | 37 | 0.13 | 0.06 | 0.32 | 1.2 |
+| `truss` | 8 | 0.59 | 0.94 | 0.65 | 1.3 |
+| `jobstat` | 31 | 1.03 | 1.01 | 1.29 | 2.5 |
+
+Where the harness runs a search the Solver would have to write, it replaces work. In `jobstat` the Solver keeps writing the analysis and mostly calls the input inspector and the deliverable checker. Some of those harnesses still won their comparisons, so tokens written measure replaced work and say nothing about quality. The ratios describe these harnesses and do not show why a tool was passed over.
+
 ## Five priorities
 
 1. **Test what the Examiner makes possible.** Keep the domain brief fixed initially. It already calls for usable files and independent checks, yet none of 1,019 saved solves across two campaigns contained a workbook, notebook or PNG. Test whether a changed source or population must propagate through two dependent results. Challenge the draft and a later family with a polished stale result and an equally sound alternative layout. Let the Examiner choose the format.

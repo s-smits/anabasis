@@ -230,6 +230,27 @@ describe.concurrent("a solve's walled commands", () => {
     }
   }, 60_000);
 
+  it("tell uv that no project lies above the home, and keep the rest of that folder closed", async () => {
+    const repoRoot = toolchainTemp("ana-command-uv-repo");
+    try {
+      await inSeat(repoRoot, async (wall) => {
+        writeFileSync(join(wall.dirs.root, "host-note"), "host-canary");
+        for (const path of [".venv", "pyproject.toml", "uv.toml"].flatMap((name) => [
+          `../${name}`,
+          `../../${name}`,
+        ])) {
+          expect((await run(wall, `ls -ld ${path}`)).output, path).toContain("No such file or directory");
+        }
+        const closed = await run(wall, "cat ../host-note; echo x > ../uv.toml");
+        expect(closed.exitCode).not.toBe(0);
+        if (runtimeProcess.platform === "darwin") expect(closed.output).not.toContain("host-canary");
+        expect(existsSync(join(wall.dirs.root, "uv.toml"))).toBe(false);
+      });
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true });
+    }
+  });
+
   it("refuse a command a signal to a process outside its wall, and let it signal its own", async () => {
     const repoRoot = toolchainTemp("ana-command-signal-repo");
     const outside = Bun.spawn(["sleep", "60"], { stdout: "ignore", stderr: "ignore" });

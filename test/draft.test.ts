@@ -61,6 +61,7 @@ import {
   finish,
   invoke,
   NOTE,
+  pointed,
   seat,
   SOUND,
   sweep,
@@ -234,7 +235,7 @@ describe("draft shape and session gate", () => {
 
   it("enforces schema, baseline, Python/TS export, lane, and unnamed-field invariants", () => {
     const mixedDraft: Draft = {
-      ...RUBRIC_DRAFT,
+      ...pointed(RUBRIC_DRAFT),
       objective: { ...RUBRIC_OBJECTIVE, items: [...RUBRIC_OBJECTIVE.items, judgeItem] },
     };
     const multiRule: Draft = {
@@ -260,6 +261,7 @@ describe("draft shape and session gate", () => {
     const [firstTask, ...restTasks] = SOUND.tasks;
     if (firstTask === undefined) throw new Error("missing first example task");
     const badCases: readonly [Draft, string, ("judged" | "code-only")?][] = [
+      [{ ...mixedDraft, tasks: RUBRIC_DRAFT.tasks }, "example 0: a judged task needs hidden.judge_points"],
       [{ ...SOUND, evaluator: "" }, "supply `evaluator` source"],
       [{ ...SOUND, evaluator: 'export const checks = { "check-product": => ;' }, "did not compile"],
       [{ ...PY_HIDDEN_DRAFT, evaluator: "def broken(:\n" }, "Python check program did not parse"],
@@ -322,7 +324,7 @@ describe("draft shape and session gate", () => {
       [mixedDraft, "first-party judging reviewer", "code-only"],
     ];
     const broken = draftFaults({
-      ...MEASURED,
+      ...pointed(MEASURED),
       evaluatorLanguage: "python",
       evaluator: "def objective(:",
       objective: { ...OBJECTIVE, items: [judgeItem], scalarTieBreak: true },
@@ -388,7 +390,7 @@ describe("draft shape and session gate", () => {
       );
       const put = toolOf(mode);
       const draft = {
-        ...(code.length === 0 ? SOUND : RUBRIC_DRAFT),
+        ...pointed(code.length === 0 ? SOUND : RUBRIC_DRAFT),
         objective: { ...RUBRIC_OBJECTIVE, items: [...code, judgeItem] },
       };
       const args = draftArgs(draft);
@@ -428,7 +430,12 @@ describe("draft shape and session gate", () => {
         );
         const measure = numerical ? { ...OBJECTIVE, scalarTieBreak: true as const } : RUBRIC_OBJECTIVE;
         const objective = { ...measure, items: [judgeItem] };
-        const proposal = { ...(numerical ? MEASURED : SOUND), evaluatorLanguage, evaluator, objective };
+        const proposal = {
+          ...pointed(numerical ? MEASURED : SOUND),
+          evaluatorLanguage,
+          evaluator,
+          objective,
+        };
         await invoke(toolOf(mode), "put", draftArgs(proposal));
         const frozen = draftOf(read(seatDraft.log))?.objective;
         expect(frozen).toStrictEqual(objective);
@@ -728,7 +735,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
 
     const judgedName = `${STEM}-judged-cal`;
     const judgedDraft: Draft = {
-      ...SOUND,
+      ...pointed(SOUND),
       objective: {
         quantity: "clarity",
         direction: "higher",

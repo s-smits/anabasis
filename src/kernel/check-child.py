@@ -212,7 +212,7 @@ def _main():
 
         try:
             launch()
-            while active or reaping:
+            while pending or active or reaping:
                 now = time.monotonic()
                 for entry in list(reaping):
                     slot, dl = entry; got, st = wait_nb(slot["pid"])

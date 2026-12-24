@@ -6,7 +6,7 @@ import {
   publicInputFiles,
   safePaths,
 } from "../kernel/answer-files.ts";
-import { codeObjective, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { codeObjective, type Contract, isWorkspaceContract, judgePoints } from "../kernel/contract.ts";
 import { answerImages, extract, fairCapLengths } from "../kernel/extract.ts";
 import { append, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, sumSpent } from "../kernel/meter.ts";
@@ -27,7 +27,7 @@ import { inRoleWorkspace } from "./probe.ts";
 
 const [PAIRED, HOLISTIC, FIXED_MTIME] = ["referee.pair", "holistic", new Date(0)] as const;
 const [SECONDS, MIN_TURNS, MAX_TURNS, TURNS] = [300, 8, 16, 3];
-const [ANSWER_BYTES, INLINE_FILE_BYTES, PROMPT_BYTES, CONVENTIONS_BYTES] = [16_000, 4000, 4000, 2000];
+const [ANSWER_BYTES, INLINE_FILE_BYTES, PROMPT_BYTES] = [16_000, 4000, 4000];
 const [TASK_JSON_BYTES, FAMILY_BYTES, MAX_EMBEDDED_IMAGES] = [16_000, 200, 24];
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const VOTE = new Map(Object.entries({ A: 1, B: -1, neither: 0 }));
@@ -107,7 +107,7 @@ function isSupportedImageBytes(bytes: Uint8Array): boolean {
   );
 }
 
-function focusOf(contract: Contract): string {
+function focusOf({ contract, task }: PairCase): string {
   const focus = (contract.objective?.items ?? [])
     .flatMap((i) => (i.kind === "judge" ? [i.criterion.trim()] : []))
     .filter(Boolean);
@@ -116,7 +116,18 @@ function focusOf(contract: Contract): string {
     codeObjective(contract.objective) === undefined
       ? "Weigh the focus in the context of the whole task."
       : "Automated checks cover part of this task. Judge the domain focus below, using numeric results only where they affect that judgement.";
-  return `${HOLISTIC_LINE}\n${scope}\nDomain focus: ${focus.join(" ")}`;
+  const points = judgePoints(task.hidden);
+  return [
+    HOLISTIC_LINE,
+    scope,
+    `Domain focus: ${focus.join(" ")}`,
+    ...(points.length === 0
+      ? []
+      : [
+          `The task's author expects these private points to separate answers:\n${points.map((point) => `  - ${point}`).join("\n")}`,
+          "Check them in both answers and against the inputs. A point counts only where the public task supports it, and a sound alternative keeps its credit. Other material differences count too. Vote on the work as a whole, not on a tally.",
+        ]),
+  ].join("\n");
 }
 
 const summarizePublicInput = (publicInput: JsonValue): JsonValue =>
@@ -136,7 +147,7 @@ function taskLines({ task, contract, prompt }: PairCase): string[] {
     ["Operator request:\n", prompt?.trim() ?? "", PROMPT_BYTES],
     ["Scope of the exam: ", contract.scope.trim(), PROMPT_BYTES],
     ["Rules:\n", contract.rules.map(({ id, statement }) => `- ${id}: ${statement}`).join("\n"), PROMPT_BYTES],
-    ["Conventions: ", contract.conventions.trim(), CONVENTIONS_BYTES],
+    ["Conventions: ", contract.conventions.trim(), PROMPT_BYTES],
   ];
   return [
     ...sections.flatMap(([head, body, bytes]) => (body === "" ? [] : [`${head}${clip(body, bytes)}`])),
@@ -453,7 +464,7 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
   const [id, lines, focus, fence] = [
     `judge-${crypto.randomUUID()}`,
     taskLines(given),
-    focusOf(given.contract),
+    focusOf(given),
     `=== ${crypto.randomUUID()} ===`,
   ];
   const readers: string[] = [];

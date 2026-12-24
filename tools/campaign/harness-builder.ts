@@ -26,9 +26,8 @@ import { endedData, endedOf, pendingDecision, poolOf } from "#src/kernel/reports
 import { solverLast } from "#src/kernel/solves.ts";
 import { cutSessions } from "#src/kernel/trace.ts";
 import { comparisonFloor, isUnderpoweredPool, sizeLines } from "#src/kernel/compare.ts";
-import { existsSync, mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
-import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, asStrings, type JsonObject, keyIfDefined } from "#src/meta/json-shape.ts";
+import { existsSync, mkdirSync } from "#src/meta/filesystem.ts";
+import { asString, asStrings, type JsonObject, keyIfDefined } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { asError, errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { tavilySearchTools } from "#src/tools/answer.ts";
@@ -44,7 +43,7 @@ import {
   nextRun,
   writeReceipt,
 } from "../runs/receipt.ts";
-import { standing } from "../runs/registry.ts";
+import { bunFault, standing } from "../runs/registry.ts";
 import {
   type AskedSetting,
   campaignLog,
@@ -403,12 +402,8 @@ function keepReceipt(log: string, args: readonly string[]): void {
 }
 
 function checkLaunch(given: Values, paid: "paid" | "scripted"): { name: string; most: number } {
-  const manifest = join(REPO, "package.json");
-  const record = asRecord(capturedJsonParse(readFileSync(manifest, "utf8")));
-  const pins = { packageManager: record?.packageManager, "engines.bun": asRecord(record?.engines)?.bun };
-  if (pins.packageManager !== `bun@${Bun.version}` || pins["engines.bun"] !== Bun.version) {
-    throw new Error(`${manifest}: ${capturedJsonStringify(pins)} must pin the executing Bun ${Bun.version}`);
-  }
+  const wrongBun = bunFault(REPO);
+  if (wrongBun !== null) throw new Error(wrongBun);
   const refusedTree = paid === "paid" ? treeFault(REPO) : null;
   if (refusedTree !== null) {
     if (given["dry-run"]) console.error(`a real run here is refused: ${refusedTree}`);

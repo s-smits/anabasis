@@ -692,7 +692,9 @@ describe.concurrent("a Builder session", () => {
       scored: { wins: 1, losses: 0, ties: 6, p: 0.5 },
       versions: ["v0", "v3"],
     });
+    append(s.request.log, "campaign.opened", { prompt: "Build a harness for a printing shop." });
     const { opening } = await building(s.request);
+    expect(opening).toContain("Build a harness for a printing shop.");
     expect(opening).toContain("Working revision unknown");
     expect(opening).not.toContain("The base is always odd.");
     expect(opening).toContain(
@@ -1508,6 +1510,7 @@ describe.concurrent("a Builder session", () => {
             ending: { outcome: "pass" },
             seconds: reference ? 60 : count * 10,
             turns: reference ? 8 : count + 1,
+            tokens: { output: reference ? 900 : count * 100 },
           });
           return { solve, ending: { outcome: "pass" } };
         },
@@ -1520,10 +1523,10 @@ describe.concurrent("a Builder session", () => {
       .flatMap((row) => (row.tool === "practice" && isString(row.text) ? [row.text] : []));
     expect(first).not.toContain("Passing solves");
     expect(second).toContain(
-      "Passing solves (candidate vs reference): 1 vs 1; mean turns 2.0 vs 8.0; mean seconds 10.0 vs 60.0.",
+      "Passing solves (candidate vs reference): 1 vs 1; mean turns 2.0 vs 8.0; mean seconds 10.0 vs 60.0; mean tokens written 100.0 vs 900.0.",
     );
     expect(third).toContain(
-      "Passing solves (candidate vs reference): 2 vs 1; mean turns 3.0 vs 8.0; mean seconds 20.0 vs 60.0.",
+      "Passing solves (candidate vs reference): 2 vs 1; mean turns 3.0 vs 8.0; mean seconds 20.0 vs 60.0; mean tokens written 200.0 vs 900.0.",
     );
     for (const result of [second, third]) {
       expect(result).toContain(

@@ -203,8 +203,8 @@ describe("a campaign's reading", () => {
         tally: { wins: 4, losses: 0, ties: 0 },
         valid: { old: [4, 0, 0], fresh: [0, 0, 4] },
         means: {
-          old: { billed: 1.5, turns: 14, seconds: 222.4 },
-          fresh: { billed: 1.5, turns: 14, seconds: 222.4 },
+          old: { billed: 1.5, turns: 14, seconds: 222.4, written: null },
+          fresh: { billed: 1.5, turns: 14, seconds: 222.4, written: null },
         },
         rulings: { "solver-fail": 1, "check-defect": 0, unclear: 0 },
         billed: 3.5,
@@ -485,6 +485,7 @@ describe("the Builder's filter over that reading", () => {
         solve,
         harness,
         ending: outcome === "pass" ? { outcome } : { outcome, kind: "rejected" },
+        tokens: { output: usage.turns * 100 },
         ...usage,
       });
     }
@@ -503,7 +504,7 @@ describe("the Builder's filter over that reading", () => {
     const [told] = formatComparisonHistory(campaignOf(c.events()).steps);
     expect(told).toContain("(inconclusive: behind).");
     expect(told).toContain(
-      `Mean solve: $2.40 / 18.0 turns / 37.0s vs reference $1.20 / 10.0 turns / ${expected}.`,
+      `Mean solve: $2.40 / 18.0 turns / 37.0s / 1800 tokens written vs reference $1.20 / 10.0 turns / ${expected} / 1000 tokens written.`,
     );
   });
 

@@ -37,9 +37,11 @@ import { conclusive, type DraftProbeRow, inRoleWorkspace, throwsIn } from "./pro
 import { servedByAntigravity } from "../agent/backends/antigravity-auth.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "../agent/session.ts";
 import type { PracticeTask } from "../builder/session.ts";
-import { solveCalls } from "../builder/store.ts";
+import { formatComparisonHistory } from "../builder/prompt.ts";
+import { comparisonProgramUsageMap, solveCalls } from "../builder/store.ts";
 import { againstOf, measuredText, usedText } from "../builder/tools.ts";
-import { affords, flying } from "../campaign/opening.ts";
+import { affords, flying, openingOf } from "../campaign/opening.ts";
+import { campaignOf } from "../campaign/summary.ts";
 import { short } from "../campaign/admission.ts";
 import { priceKey } from "../kernel/meter.ts";
 import { taskSets } from "../kernel/task.ts";
@@ -163,7 +165,7 @@ function systemPromptOf(
       ? canJudge
         ? "This exam has no Judge. If an essential judgement was lost in drafting, show how a misleading answer could earn full credit."
         : "This campaign has no Judge. Test verifiable consequences and put distinctions that require judgement alone in `summary`."
-      : `${code === undefined ? "The Judge ranks valid work" : "The Judge sees only code ties. Check whether a misleading answer could win by just enough to bypass the Judge"}. A code pass alone does not establish a defect in judged work. Could the wrong work still win under the full rule?`,
+      : `${code === undefined ? "The Judge ranks valid work" : "The Judge sees only code ties. Check whether a misleading answer could win by just enough to bypass the Judge"}. A code pass alone does not establish a defect in judged work. Could the wrong work still win under the full rule? Before you open a task file, list from the brief and inputs what its recipient must be able to rely on. Then compare your list with hidden.judge_points, which the Judge will read. Recompute the figures they quote and name any missing point in the summary.`,
     ...(revision
       ? ["Use `case/changes.diff` to retest the last findings. Check what the fix could break."]
       : []),
@@ -172,7 +174,7 @@ function systemPromptOf(
     "- `check-defect` — compliant work is refused or makes a check throw. Cite the check.",
     "- `vacuous-pass` — a serious breach of a required validity condition passes. Cite the broken public rule.",
     `- \`objective-defect\` — worse work passes and ties or beats the original overall (tolerance ${threshold}). Cite the affected item for a multi-item score.`,
-    `- \`coverage-defect\` — an essential part of the operator brief escapes evaluation, or a valid answer loses credit for a sound method the brief leaves open. For a checker extension, limit this finding to requirements the new work must meet under the frozen contract. Cite the task${judge ? " and optionally the judged item" : ""} . For lost credit, also cite the probe whose changed answer passes and scores lower.`,
+    `- \`coverage-defect\` — an essential part of the operator brief escapes evaluation, or a valid answer loses credit for a sound method the brief leaves open.${judge ? " This includes a judge point that the inputs contradict or the public task does not support." : ""} For a checker extension, limit this finding to requirements the new work must meet under the frozen contract. Cite the task${judge ? " and optionally the judged item" : ""} . For lost credit, also cite the probe whose changed answer passes and scores lower.`,
     `Call \`record_draft_review\` with \`sound\` or \`defects\`. Budget: ${String(turns)} turns, ${String(probes)} probes, ${String(seconds / 60)} min.`,
   ].join("\n");
 }
@@ -602,12 +604,26 @@ export async function auditPractice(input: PracticeReview): Promise<void> {
   const offset = durable && existsSync(dir) ? prior.reduce((sum, data) => sum + numberOf(data.turns), 0) : 0;
   const previous = asString(prior.findLast((data) => data.message !== undefined)?.message);
   const wallSeconds = reviewer.wallSeconds ?? 180;
+  const brief = openingOf(events)?.prompt ?? null;
+  const steps = campaignOf(events).steps.flatMap((step) =>
+    step.step === "comparison" && step.id === comparison.id ? [step] : [],
+  );
+  const result = formatComparisonHistory(
+    steps,
+    comparisonProgramUsageMap(events, steps, join(dirname(log), "states"), log),
+  );
   const opening = [
     prior.length === 0
       ? "Review these released practice attempts."
       : "Continue your audit. Revisit your earlier expectations. What changed, what held up and what did you miss?",
     `You have up to ${String(wallSeconds)} seconds. Focus on the most consequential gap.`,
     `Comparison ${comparison.id} used candidate ${short(comparison.fresh)} and reference ${short(comparison.old)}. Passing matches share the task and requested settings. If several models are reported, their effects may be mixed with the harness’s.`,
+    ...(result.length === 0
+      ? []
+      : [
+          `The Builder has this result on held-out tasks. Use it to decide where to look and keep it out of messages to the Examiner:\n${result.join("\n")}`,
+        ]),
+    ...(offset === 0 && brief !== null ? [`The operator's brief:\n${brief}`] : []),
     ...(offset === 0 && previous !== null ? [`Your last handover: ${previous}`] : []),
     ...practiceLines(input, available, solves),
   ].join("\n");

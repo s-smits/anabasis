@@ -9,6 +9,7 @@ import {
   type Api,
   type AssistantMessage,
   type AssistantMessageEventStream,
+  calculateCost,
   createAssistantMessageEventStream,
   createProvider,
   envApiKeyAuth,
@@ -24,17 +25,12 @@ import {
   type Usage,
 } from "@earendil-works/pi-ai";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
-import {
-  extractAllToolResults,
-  type McpResult,
-} from "../../../vendor/pi-claude-bridge/extract-tool-results.ts";
-import { createToolServer } from "../../../vendor/pi-claude-bridge/mcp-server.ts";
+import { createToolServer, type McpResult } from "../../../vendor/pi-claude-bridge/mcp-server.ts";
 import {
   makePromptStream,
   type PromptStream,
   userMessage,
 } from "../../../vendor/pi-claude-bridge/prompt-stream.ts";
-import { updateUsage } from "../../../vendor/pi-claude-bridge/usage.ts";
 import { sameServedModel, TRACE_TEXT_BYTES } from "../../kernel/trace.ts";
 import { boundText } from "../../meta/text.ts";
 import { sha256 } from "../../meta/digest.ts";
@@ -292,13 +288,19 @@ async function runTurn(req: TurnRequest): Promise<TurnEnd> {
   if (key === undefined) throw new Error("the Claude backend needs a sessionId: one per Claude Code query");
   if (options.signal?.aborted === true) throw new Error(`session ${key} was aborted before its turn`);
   if (claude.shutdown?.aborted === true) throw new Error(`session ${key} was shut down before its turn`);
-  const { results, stopIdx } = extractAllToolResults(context.messages.map((message) => ({ ...message })));
+  const stopIdx = context.messages.findLastIndex(({ role }) => role === "assistant");
+  const since = context.messages.slice(stopIdx + 1);
+  const results = since.flatMap((message): McpResult[] =>
+    message.role === "toolResult"
+      ? [{ ...message, content: message.content.filter((part) => part.type !== "text" || part.text !== "") }]
+      : [],
+  );
   let session = sessions.get(key);
   if (session?.reading === true) {
     throw new Error(`session ${key} already has a turn in flight: concurrent seats need distinct sessionIds`);
   }
   const restoring = session === undefined && stopIdx !== -1;
-  const steer = userContentOf(context.messages.slice(stopIdx + 1));
+  const steer = userContentOf(since);
   if (restoring && (claude.persist === undefined || claude.fork !== undefined))
     throw new Error(`no live Claude Code query in session ${key} holds this conversation`);
   if (steer === null && results.length === 0)
@@ -542,7 +544,7 @@ async function readMessages(reader: TurnReader, resumeAt: number | null): Promis
         });
       } else if (message.type === "stream_event" && message.event.type === "message_delta") {
         apiStop = message.event.delta.stop_reason;
-        updateUsage(turn, message.event.usage, model);
+        takeUsage(turn, message.event.usage, model);
       } else if (
         message.type === "stream_event" &&
         message.event.type === "message_stop" &&
@@ -653,9 +655,26 @@ function take(reader: TurnReader, message: SDKAssistantMessage): void {
       else turn.content.push({ type: "toolCall", id, name: registered, arguments: args });
     }
   }
-  const longWrite = message.message.usage.cache_creation?.ephemeral_1h_input_tokens;
-  if (longWrite !== undefined) turn.usage.cacheWrite1h = longWrite;
-  updateUsage(turn, message.message.usage, model);
+  takeUsage(turn, message.message.usage, model);
+}
+
+type Told<T> = { readonly [K in keyof T]?: T[K] | null };
+
+function takeUsage(
+  { usage }: AssistantMessage,
+  told: Told<SDKAssistantMessage["message"]["usage"]>,
+  model: Model<Api>,
+): void {
+  usage.input = told.input_tokens ?? usage.input;
+  usage.output = told.output_tokens ?? usage.output;
+  usage.cacheRead = told.cache_read_input_tokens ?? usage.cacheRead;
+  usage.cacheWrite = told.cache_creation_input_tokens ?? usage.cacheWrite;
+  const longWrite = told.cache_creation?.ephemeral_1h_input_tokens ?? usage.cacheWrite1h;
+  if (longWrite !== undefined) usage.cacheWrite1h = longWrite;
+  const reasoning = told.output_tokens_details?.thinking_tokens ?? usage.reasoning;
+  if (reasoning !== undefined) usage.reasoning = reasoning;
+  usage.totalTokens = usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
+  calculateCost(model, usage);
 }
 
 function close(key: string, session: Session): void {

@@ -1,6 +1,6 @@
 // Copied from pi-claude-bridge 0.9.1 at main (github.com/elidickinson/pi-claude-bridge, e870bc89, MIT, see
-// LICENSE): src/mcp-server.ts, verbatim. Only this file and its three siblings come over:
-// src/backends/claude.ts replaces index.ts, the extension around them.
+// LICENSE): src/mcp-server.ts, verbatim but for `McpResult`, declared here. Only this file and
+// prompt-stream.ts come over: src/agent/backends/claude.ts replaces the rest.
 // In-process MCP server that exposes pi tools to Claude Code.
 //
 // Pi declares tool parameters as TypeBox objects, which are already JSON
@@ -27,7 +27,13 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import type { McpResult } from "./extract-tool-results.js";
+import type { ToolResultMessage } from "@earendil-works/pi-ai";
+
+export interface McpResult {
+	content: ToolResultMessage["content"];
+	isError?: boolean;
+	toolCallId?: string;
+}
 
 // Claude Code stamps every tools/call with the id of the tool_use block it came
 // from. That is the only reliable way to pair a call with its result: call order

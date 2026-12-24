@@ -1750,7 +1750,7 @@ describe.concurrent("a Builder session", () => {
     expect(preview.tools.map(({ name }) => name)).toContain("practice");
     expect(preview.opening).toContain("t-1");
     expect(preview.nudge).toContain(
-      `, 0 of ${String(withAuthor.request.limits.wallSeconds / 60)} minutes active`,
+      `: 0 of ${String(LIMITS.turns)} turns, 0 of ${String(LIMITS.wallSeconds / 60)} minutes active`,
     );
     expect(preview.finish).not.toContain("compare");
 

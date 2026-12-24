@@ -249,7 +249,7 @@ type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 
-const LANE_CHOICE = `Imagine two valid answers with the same measurable results. Could an unsupported interpretation, misleading uncertainty or unusable recommendation make one materially worse? If so, include one \`judge\` item. Name the evidence that distinguishes them. If calculation settles every consequential difference, use computation alone.
+const LANE_CHOICE = `Imagine two valid answers with the same measurable results. Could an unsupported interpretation, misleading uncertainty or unusable recommendation make one materially worse? If so, include one \`judge\` item. Name the evidence that distinguishes them and why it matters to the recipient. If calculation settles every consequential difference, use computation alone.
 - When a material numerical lead should decide, use a scalar \`objective\` in its original units or define weighted \`code\` items. For a Judge on aggregate ties, add one \`judge\` item. Set \`scalarTieBreak: true\` only with a scalar. For example, equally accurate estimates may support very different advice.
 - When better judgement can outweigh a numerical lead, let the Judge rank valid work directly. Supply one \`judge\` item without a scoring function. Keep verifiable requirements in checks.`;
 const LANE_CODE =
@@ -272,7 +272,7 @@ const systemPromptOf = (lane: RubricLane): string =>
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
 - Prefer **Python** (\`evaluator_language: "python"\` -> \`evaluator.py\`) defining \`CHECKS\`/\`def check(check_id, request, runtime)\` (\`bool\` or \`{"pass": bool, "detail": str}\`) and \`SCORES\`/\`def score(item_id, request, runtime)\` in \`[0, 1]\` (or \`def objective(request, runtime)\` for scalar); TypeScript (\`checks\`, \`scores\` / \`objective\`) remains supported.
-- Use one interpreter for per-task \`hidden\` targets covering every computable stage. Vary paths, sheets, tables and key rows across families so swapped files fail. Require exact labels or closed sets only where they matter and are publicly specified. Credit equivalent work.
+- Use one interpreter for per-task \`hidden\` targets. Vary paths, sheets, tables and key rows across families so swapped files fail.
 - For numerical ranking, score binding decisions explicitly and scale continuous errors smoothly by consequence. Count an error once across dependent outputs.
 - Resolve deliverables at \`submitted/<path>\` inside read-only \`request["dir"]\` and install OSS engines or simulators into relocatable \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Each check runs independently (including on empty or missing-file workspaces) and must guard missing files to return \`{"pass": False, "detail": ...}\` cleanly rather than raising.`,
     `## Examples, Controls & Acceptance

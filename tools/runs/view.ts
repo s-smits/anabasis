@@ -8,6 +8,7 @@ import { compareRequestOf, type Plan } from "#src/campaign/state.ts";
 import { type Campaign, campaignOf, type CampaignStep, openSteps } from "#src/campaign/summary.ts";
 import { formatHarnessInventory, latestHarnessInventory } from "#src/harness/programs.ts";
 import { conditionsOf } from "#src/kernel/condition.ts";
+import { DEFAULT_LEVEL } from "#src/kernel/compare.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
 import { eachEvent, eventsOf, read as readEvents, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { EventKind, LogEvent } from "#src/kernel/log.ts";
@@ -27,7 +28,6 @@ import { isCampaign, Misused, processes } from "./registry.ts";
 import { readableAcross, readAcross } from "./snapshots.ts";
 import { dollars } from "./summary.ts";
 
-const DEFAULT_LEVEL = "0.02";
 const DEFAULT_PRACTICE = "6";
 const DELAY_FLAG_MS = 75 * MINUTE_MS;
 const VIEW_OPTIONS = {
@@ -113,7 +113,7 @@ export function viewLines(name: string, campaign: Campaign, now: number, called:
 
 function safeLevel(raw: string): number {
   const parsed = Number(raw);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : Number(DEFAULT_LEVEL);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_LEVEL;
 }
 
 export function planOn(events: readonly LogEvent[], values: ViewFlags = {}): Plan {
@@ -126,7 +126,7 @@ export function planOn(events: readonly LogEvent[], values: ViewFlags = {}): Pla
       unprepared:
         (opening?.prompt === null || opening?.prompt === undefined) &&
         eventsOf(events, "task.proposed").length === 0,
-      level: safeLevel(term("level", DEFAULT_LEVEL)),
+      level: safeLevel(term("level", String(DEFAULT_LEVEL))),
       target: values.target === undefined ? undefined : Number(values.target),
       pastStop: values["past-stop"],
       practice: Number(term("practice", DEFAULT_PRACTICE)),
@@ -194,7 +194,7 @@ export async function view(args: readonly string[]): Promise<void> {
 }
 
 function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number {
-  let [checkerRead, gates, level] = [false, 0, Number(DEFAULT_LEVEL)];
+  let [checkerRead, gates, level] = [false, 0, DEFAULT_LEVEL];
   let target: number = SIZE.tasks;
   for (let at = 0; at < end; at += 1) {
     const event = events[at];
@@ -203,7 +203,7 @@ function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number 
     if (kind === "checker.read") checkerRead = true;
     else if (kind === "task.gate" && data.outcome !== "refused") gates += 1;
     else if (kind === "campaign.opened") {
-      level = safeLevel(openingOf([event])?.terms.level ?? DEFAULT_LEVEL);
+      level = safeLevel(openingOf([event])?.terms.level ?? String(DEFAULT_LEVEL));
     } else if (kind === "campaign.setting" && isNumber(data.target) && data.target > 0) {
       target = data.target;
     }

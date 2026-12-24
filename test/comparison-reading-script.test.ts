@@ -156,14 +156,14 @@ describe("what the next comparison would score", () => {
   it("threads --test sign through size.ts and surfaces test=sign + screened in reading.ts", () => {
     const sizeScript = join(import.meta.dir, "..", ".claude/skills/comparison-reading/scripts/size.ts");
     const readingScript = join(import.meta.dir, "..", ".claude/skills/comparison-reading/scripts/reading.ts");
-    const scoresArg = "1000,1000,1000,1000,1000,1000,-100,-100";
+    const scoresArg = "2,2,2,2,2,2,-2,1,1,1,-1,-1,-1,0,0,0,0,0,0";
     const wilcoxon = runSync([capturedExecPath, sizeScript, "--scores", scoresArg]);
     const sign = runSync([capturedExecPath, sizeScript, "--test", "sign", "--scores", scoresArg]);
     expect([wilcoxon.exitCode, sign.exitCode]).toEqual([0, 0]);
     expect(decodeOutput(wilcoxon.stdout)).toContain("(wilcoxon):");
-    expect(decodeOutput(wilcoxon.stdout)).toContain("clears 0.02");
+    expect(decodeOutput(wilcoxon.stdout)).toContain("clears 0.05");
     expect(decodeOutput(sign.stdout)).toContain("(sign):");
-    expect(decodeOutput(sign.stdout)).toContain("does not clear 0.02");
+    expect(decodeOutput(sign.stdout)).toContain("does not clear 0.05");
 
     const dir = mkdtempSync(join(tmpdir(), "reading-sign-"));
     const diffs = [1000, 1000, 1000, 1000, 1000, 1000, -100, -100];

@@ -439,6 +439,9 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
         deleted: ["old.txt"],
       });
       expect(calls).toBe(2);
+      const repeat = submitTool(openDesk(), contract, {}, async () => "same warning");
+      expect((await repeat.execute({}, api, BACKGROUND_CONTEXT)).control?.terminate).not.toBe(true);
+      expect((await repeat.execute({}, api, BACKGROUND_CONTEXT)).control?.terminate).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

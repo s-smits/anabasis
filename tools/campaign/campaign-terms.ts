@@ -255,7 +255,10 @@ const FLAG_SPECS = {
   "solve-model-turns": [SETTING_OPTIONS["solve-model-turns"], "a solve's model turn limit (setting)"],
   target: [COMPARISON_OPTIONS.target, `frontier tasks a comparison scores (setting; ${String(SIZE.tasks)})`],
   solves: [SETTING_OPTIONS.solves, "rollouts per arm on each scored task (setting; 2)"],
-  level: [STR, "the step test's level: one reading at or under it promotes (0.02)"],
+  level: [
+    STR,
+    `one-sided p-value cutoff for a step (default ${COMPARISON_OPTIONS.level.default}, lower is stricter)`,
+  ],
   minutes: [STR, "a Builder conversation's deadline in minutes of its own time (1440)"],
   turns: [STR, "a Builder conversation's session turn limit (300)"],
   practice: [STR, "practice tasks released after each reading or promotion, at most half of what is held"],

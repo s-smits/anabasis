@@ -6,8 +6,10 @@ import { codeObjective, type Contract, isWorkspaceContract } from "../kernel/con
 import { answerImages } from "../kernel/extract.ts";
 import { append, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, sumSpent } from "../kernel/meter.ts";
+import { taskFiles } from "../kernel/task.ts";
 import type { Task } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
+import { INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
 import { sha256 } from "../meta/digest.ts";
 import {
   mkdirSync,
@@ -78,7 +80,7 @@ const PAIR_SYSTEM = [
 
 const HOLISTIC_LINE = [
   "Overall, which answer better serves the intended use? Apply the same standard to both. Check for factual or methodological errors, missing requirements and claims that go beyond the evidence. Allow different sound approaches.",
-  "What can the recipient reliably conclude, verify or do with one answer that they cannot with the other? A check can strengthen confidence in an unchanged conclusion when it addresses a plausible risk in the data or method. Give equal credit when both answers resolve the same concern equally well.",
+  "Compare the evidence behind the decision, even when it appears in different places or takes fewer words. Credit extra analysis when it resolves a plausible risk in the data or method, even if the decision stands. Give equal credit when both answers resolve the same concern equally well.",
   "Length, brevity, code volume and file counts have no value on their own. Choose A or B for a material advantage under the stated criterion. Choose neither if the answers are equally useful or the evidence shows no clear advantage.",
 ].join("\n");
 
@@ -89,7 +91,7 @@ const VOTE_PARAMETERS = Type.Object({
   holistic_reason: Type.String({
     minLength: 1,
     description:
-      "Cite evidence from both answers. Explain the most consequential difference and its practical effect, or why neither answer has a material advantage.",
+      "Cite evidence from both answers. Explain how the most consequential difference changes what the recipient can rely on or do, or why neither has an advantage.",
   }),
   holistic: CHOICE,
 });
@@ -202,8 +204,12 @@ function summarizePublicInput(publicInput: JsonValue): JsonValue {
 
 function taskLines({ task, contract, prompt }: JudgeCase): string[] {
   const clip = (value: string, bytes: number) => boundText(value, bytes).shown;
+  const brief = isWorkspaceContract(contract)
+    ? taskFiles(task.publicInput).get(INSTRUCTION_FILE)?.toString("utf8").trim()
+    : undefined;
   const rules = contract.rules.map(({ id, statement }) => `- ${id}: ${statement}`).join("\n");
   const sections: readonly [string, string, number][] = [
+    [`Public brief (case/task/files/${INSTRUCTION_FILE}):\n`, brief ?? "", TASK_JSON_BYTES],
     ["Operator request:\n", prompt?.trim() ?? "", PROMPT_BYTES],
     ["Scope of the exam: ", contract.scope.trim(), PROMPT_BYTES],
     ["Rules:\n", rules, PROMPT_BYTES],
@@ -513,7 +519,7 @@ async function voted(
           ...ws.tools,
           tool({
             name: "record_vote",
-            description: "Record your comparison and the evidence for it.",
+            description: "Provide both `holistic_reason` (evidence) and `holistic` (A, B or neither).",
             parameters: VOTE_PARAMETERS,
             execute: async (args) => {
               kept.push(args.holistic);

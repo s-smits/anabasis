@@ -57,7 +57,7 @@ These readers count most of it, so write no script for that:
 5. `bun run wri reader calls --log <log>`: the `toolset` lines at the end count the solves that used each tool. They need the harness's `states/` folder beside the log
 6. `bun run wri reader rejections --log <log>`, and for each refusal the answer itself
 
-No reader prints the Judge's reasons. Read `holistic_reason` in the log, and sort the clear votes before you look which side was which.
+No reader prints the Judge's reasons. Read `comparison` of each `record_vote` call in the log (`holistic_reason` in older logs), and sort the clear votes before you look which side was which.
 
 Name the strongest other explanation before you settle on a cause. Missing data belongs to the reader until you have checked the action itself.
 

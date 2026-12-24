@@ -371,7 +371,6 @@ export async function openCampaign(args: CampaignArgs) {
     conditionOf,
     setting,
     reviewers: (reader: AuditorConfig) => {
-      const prompt = openingOf(readCompact(written, TRACE_KINDS))?.prompt ?? undefined;
       const sandbox = (c: string) => ({ repoRoot: REPO, otherTrees: trees, engines: { checks: c, tools } });
       return {
         practiceReviewer: {
@@ -395,7 +394,7 @@ export async function openCampaign(args: CampaignArgs) {
         pair: (task: TaskPackage, asked: PairRequest, kill: AbortSignal) =>
           judgePair(
             { ...reader, kill },
-            { log: written, task, contract, prompt, sandbox: sandbox(task.checks), ...asked },
+            { log: written, task, contract, sandbox: sandbox(task.checks), ...asked },
           ),
       };
     },

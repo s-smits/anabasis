@@ -847,7 +847,7 @@ describe("a task the reference passed every attempt on", () => {
       const mode = writing(asked, undefined, { home });
       expect(laid()).toHaveLength(3);
       expect([memo("a/1/<files>"), memo("a/2/<files>")]).toEqual(["g-1 h1 0", "g-1 h1 1"]);
-      expect(laidText("a/scores.json")).toMatch(/"score": 0\.4[^]*"score": 0\.9/u);
+      expect(laidText("a/scores.json")).toMatch(/"valid": true,\s+"score": 0\.4[^]*"score": 0\.9/u);
 
       solved("g-2", "b", "h1", [0.7, 0.7]);
       solved("g-2", "b", "h-next", [1, 1]);

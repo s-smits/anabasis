@@ -215,19 +215,6 @@ export function antigravityProvider(options: AntigravityOptions = {}): Provider 
   return provider;
 }
 
-function boundParts(parts: ToolAnswer["content"], limits: OutputLimits) {
-  const texts = parts.filter((part) => part.type === "text");
-  const { text, droppedBytes, droppedLines } = boundOutput(texts.map((part) => part.text).join(""), limits);
-  const kept = limits.retain === "head" ? texts[0] : texts.at(-1);
-  const output =
-    droppedBytes === 0
-      ? parts
-      : parts.flatMap((part): ToolAnswer["content"] =>
-          part.type !== "text" ? [part] : part === kept ? [{ ...part, text }] : [],
-        );
-  return { output, droppedBytes, droppedLines };
-}
-
 async function executeDomainTool(
   { seat, sink, shutdown }: AntigravitySeatContext,
   tool: ToolRegistration,
@@ -283,11 +270,15 @@ async function executeDomainTool(
       diagnostics: [{ severity: "error", code: "tool_error", message: errorMessage(error) }],
     }));
     streamed.end();
-    const { text, ...dropped } = streamed.snapshot();
-    const { output, droppedBytes, droppedLines } =
+    const { text, droppedBytes, droppedLines } =
       result.output === undefined
-        ? { ...dropped, output: text === "" ? [] : [{ type: "text" as const, text }] }
-        : boundParts(result.output, limits);
+        ? streamed.snapshot()
+        : boundOutput(
+            result.output.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n"),
+            limits,
+          );
+    const output: ToolAnswer["content"] = (result.output ?? []).filter((part) => part.type !== "text");
+    if (text !== "") output.push({ type: "text", text });
     const diagnostics: ToolDiagnostic[] = [...reported, ...(result.diagnostics ?? [])];
     if (droppedBytes > 0)
       diagnostics.push({

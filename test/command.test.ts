@@ -1,4 +1,4 @@
-import { solveIsolationPolicy } from "../src/sandbox/isolation.ts";
+import { solveIsolationPolicy, toolTreeSearchDirs } from "../src/sandbox/isolation.ts";
 import { describe, expect, it } from "bun:test";
 import {
   existsSync,
@@ -573,6 +573,18 @@ describe.concurrent("a wall's network reach", () => {
     },
   );
 
+  it("finds a harness's programs up to five folders deep, and none that a package manager brought", () => {
+    const tree = mkdtempSync(join(tmpdir(), "ana-tool-tree-"));
+    try {
+      const found = ["bin", "a/shims", "a/b/c/d/bin"];
+      for (const dir of [...found, "a/b/c/d/e/bin", "node_modules/bin", "a/docs"])
+        mkdirSync(join(tree, dir), { recursive: true });
+      expect(toolTreeSearchDirs(tree)).toEqual(found.map((dir) => join(tree, dir)));
+    } finally {
+      rmSync(tree, { recursive: true, force: true });
+    }
+  });
+
   it("honours explicit short timeouts below shellDefaultSeconds without clamping upward", () => {
     const limits = { shellDefaultSeconds: 300, shellMaxSeconds: 900 };
     expect(heldSeconds(undefined, { limits })).toEqual({ asked: 300, seconds: 300, nearEnd: false });
@@ -580,5 +592,15 @@ describe.concurrent("a wall's network reach", () => {
     expect(heldSeconds(50, { limits })).toEqual({ asked: 50, seconds: 50, nearEnd: false });
     expect(heldSeconds(600, { limits })).toEqual({ asked: 600, seconds: 600, nearEnd: false });
     expect(heldSeconds(5000, { limits })).toEqual({ asked: 5000, seconds: 900, nearEnd: false });
+    for (const [seconds, started, now, held, nearEnd] of [
+      [800, 0, 440_000, 300, false],
+      [800, 0, 500_000, 240, true],
+      [800, 0, 739_000, 1, true],
+      [800, 0, 740_000, 300, false],
+      [342, null, 0, 300, false],
+    ] as const) {
+      const clock = { seconds, started };
+      expect(heldSeconds(undefined, { limits, clock }, now)).toEqual({ asked: 300, seconds: held, nearEnd });
+    }
   });
 });

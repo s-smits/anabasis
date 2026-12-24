@@ -548,6 +548,7 @@ describe.concurrent("Claude turn protocol and provider error mapping", () => {
         cacheWrite: 10_188,
         cacheWrite1h: 10_188,
         reasoning: 43,
+        totalTokens: 10_264,
       });
       const expected = calculateCost(haiku, { ...out.usage, cost: { ...EMPTY_COST } });
       for (const field of ["input", "output", "cacheRead", "cacheWrite", "total"] as const) {

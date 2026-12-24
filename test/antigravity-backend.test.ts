@@ -387,6 +387,7 @@ writeFileSync(
               output: [
                 { type: "image", data: "AA==", mimeType: "image/png" },
                 { type: "text", text: `${api.retainedOutput().text}\r\n` },
+                { type: "text", text: "a line below" },
               ],
             };
           },
@@ -452,7 +453,7 @@ writeFileSync(
     expect(validResult?.isError).toBe(false);
     expect(validResult?.content).toMatchObject([
       { type: "image" },
-      { text: "accepted:42\r\n" },
+      { text: "accepted:42\r\n\na line below" },
       { text: "<harness>\n[info] kept\n</harness>" },
     ]);
     expect(captured?.prompts).toEqual(["First prompt", "Second prompt"]);

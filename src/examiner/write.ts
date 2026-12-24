@@ -624,7 +624,7 @@ export function writing(
     });
     syncExamHome(home, tasks, { metrics: history.metrics, reviews, opening, shown });
     shown = tasks;
-    const plain = home !== undefined && isWorkspaceContract(asked.contract) ? plainWork(events) : null;
+    const plain = isWorkspaceContract(asked.contract) ? plainWork(events) : null;
     if (home !== undefined && plain !== null && plain.session !== plainShown) {
       showPlainWork(home, asked.log, plain);
       plainShown = plain.session;

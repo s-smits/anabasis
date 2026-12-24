@@ -171,7 +171,7 @@ export async function sandboxBase(
   SANDBOX_PROBES.set(base.policyHash, tested);
   const probeError = await tested;
   if (probeError !== null) {
-    if (SANDBOX_PROBES.get(base.policyHash) === tested) SANDBOX_PROBES.delete(base.policyHash);
+    SANDBOX_PROBES.delete(base.policyHash);
     throw new Error(`the sandbox does not hold on this host, so ${who} is not started:\n${probeError}`);
   }
   return base;

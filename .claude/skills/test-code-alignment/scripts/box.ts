@@ -14,7 +14,7 @@ const SHUT_IN = [
   "--tmp-overlay",
   homedir(),
 ];
-const KILLED_FROM_INSIDE = 137;
+const ENDED_BY_A_SIGNAL = 128;
 const ENDS_PROCESSES =
   /\bkill(?!ed\b)\w*\(|(?<!runtimeProcess\.)\b(?:p?pid|pgid)s?\b|stopProcessTree|\bSIG(?:KILL|TERM|INT|HUP)\b|\b(?:pkill|killall|bootout|launchctl)\b|\bkill -|\["kill"|endHolders|\w+AndReap\w+/u;
 const DELETES =
@@ -79,5 +79,5 @@ export function boxVerdict(
   after: string | undefined,
 ): true | null | undefined {
   if (before === undefined || before !== after) return null;
-  return exitCode === KILLED_FROM_INSIDE ? true : undefined;
+  return exitCode !== null && exitCode > ENDED_BY_A_SIGNAL ? true : undefined;
 }

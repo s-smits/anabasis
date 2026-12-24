@@ -226,7 +226,7 @@ export async function probeSandbox(
     if (!existsSync(manifest)) {
       folder = mkdtempSync(join(resolve(repoRoot), ".ana-sandbox-probe-"));
       canary = join(folder, "canary.txt");
-      writeFileSync(canary, `${SANDBOX_PROBE_MARK}\n`, { mode: 0o600 });
+      writeFileSync(canary, `${SANDBOX_PROBE_MARK}\n`);
     }
     const theirs = sibling === undefined ? null : join(resolve(sibling), "package.json");
     const reads = [{ name: "repository canary", path: canary }];
@@ -361,12 +361,7 @@ export async function runSandboxed(
       },
       options.signal === undefined ? BACKGROUND_CONTEXT : withAbortSignal(options.signal, BACKGROUND_CONTEXT),
     );
-    if (!result.ok) {
-      if (result.error.code === "timeout") {
-        throw new Error(`timeout:${String(seconds)}`, { cause: result.error });
-      }
-      throw result.error;
-    }
+    if (!result.ok) throw result.error;
     return { exitCode: result.value.exitCode };
   } finally {
     running.delete(own);

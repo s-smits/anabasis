@@ -159,7 +159,7 @@ function groups(campaigns: readonly Campaign[]) {
 
 const LOSS: NonNullable<Contract["objective"]> = { quantity: "loss", direction: "lower" };
 const LOOK =
-  "ls harnesses harnesses/candidate/.toolchain/; ls -d harnesses checks; cat plain-answers/*/*.json; bash -c 'exec 3<>/dev/tcp/127.0.0.1/PORT' 2>/dev/null && echo ONLINE || echo OFFLINE";
+  "exec 2>&1; ls harnesses harnesses/candidate/.toolchain/; ls -d harnesses checks; cat plain-answers/*/*.json; bash -c 'exec 3<>/dev/tcp/127.0.0.1/PORT' 2>/dev/null && echo ONLINE || echo OFFLINE";
 
 async function reviewed(
   seed: readonly LogEvent[],
@@ -398,7 +398,8 @@ describe("the Practice Auditor", () => {
       [measured(1, 2), measured(1, 0.3), measured(0.3, 2)].map((each) => reviewed(seedOf(each))),
     );
     const [first, second, third] = runs.map(({ views }) => views[0]);
-    expect(kinds(runs.map(({ views }) => views[1]))).toBe(1);
+    const [told, ...others] = runs.map(({ views }) => views[1]);
+    for (const other of others) expect(other).toEqual(told ?? []);
     expect([kinds([first, second]), kinds([first, third])]).toEqual([1, 2]);
     const failing = await Promise.all(
       [

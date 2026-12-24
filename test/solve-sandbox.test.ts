@@ -396,6 +396,8 @@ describe("the wall's probe", () => {
       expect(await probeSandbox(wall, repoRoot, bare)).toBeNull();
       const exposed = mkdtempSync(join(wall.dirs.temp, "exposed-repo-"));
       expect(await probeSandbox(wall, exposed)).toContain("repository canary: read");
+      writeFileSync(join(exposed, "package.json"), "{}");
+      expect(await probeSandbox(wall, repoRoot, exposed)).toContain("other worktree's package.json: read");
       rmSync(exposed, { recursive: true, force: true });
       const base = await sandboxBase(wall.dirs, { repoRoot, otherTrees: [sibling, bare] }, "a test");
       await expect(sandboxBase(wall.dirs, { repoRoot: join(bare, "absent") }, "a test")).rejects.toThrow(

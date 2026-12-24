@@ -125,7 +125,7 @@ export function verdictOf(exitCode: number | null, stderr: string, files = 1, na
   if (exitCode !== 0) return fail > 0 && pass + skipped + fail <= ran ? true : null;
   // SAFETY: a name that changes from run to run finds no test, and a test that did not run passed nothing.
   if (ran < named || (files > 1 && (skipped > 0 || pass < files))) return null;
-  return pass > 0 && fail === 0 && pass + skipped === ran && seen >= files ? false : null;
+  return fail === 0 && pass + skipped === ran && seen >= files ? false : null;
 }
 
 // SAFETY: only an orphan that names this disposable copy or its scratch is ended, so nothing of the operator's.

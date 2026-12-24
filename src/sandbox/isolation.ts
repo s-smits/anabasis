@@ -140,7 +140,7 @@ interface CommandDirectories {
 export function toolTreeSearchDirs(toolTree: string): string[] {
   const found: string[] = [join(toolTree, "bin")].filter(existsSync);
   const queue: { dir: string; depth: number }[] = [{ dir: toolTree, depth: 0 }];
-  for (let visited = 0; visited < TOOL_TREE_MAX_DIRS && visited < queue.length; visited += 1) {
+  for (let visited = 0; visited < TOOL_TREE_MAX_DIRS; visited += 1) {
     const next = queue[visited];
     if (next === undefined) break;
     const { dir, depth } = next;

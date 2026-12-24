@@ -28,6 +28,8 @@ describe("Darwin Seatbelt support", () => {
       true,
       false,
     ]);
+    const ownTree = join(dirs.root, ".toolchain");
+    expect(profileOf(false, ownTree)).toContain(`"${ownTree}"`);
     const states = join(realpathSync(root), "states");
     mkdirSync(join(states, "kept"), { recursive: true });
     const profile = profileOf(false, join(states, "kept"));

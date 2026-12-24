@@ -16,7 +16,7 @@ import {
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
-import { processGroupExists, runTextSyncOrThrow } from "../src/meta/subprocess.ts";
+import { runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import { type CommandSandbox, sandboxBase, solverSandbox } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { lay } from "./helpers/lay.ts";
@@ -218,7 +218,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       const abort = new AbortController();
       abort.abort();
       const working = workersOf(wall);
-      expect(processGroupExists(Math.min(...working))).toBe(true);
+      expect(() => runtimeProcess.kill(-Math.min(...working), 0)).not.toThrow();
       const refused = await env.readTextFile("batch-0.txt", withAbortSignal(abort.signal, context));
       expect(workersOf(wall)).toEqual(working);
       expect(refused.ok).toBe(false);

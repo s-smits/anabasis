@@ -1,30 +1,32 @@
-import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
-import { gitCaptured, gitMaybe, mainTree } from "#src/meta/git.ts";
+import { existsSync, mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
+import { gitMaybe } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, keyIfDefined, textOf } from "#src/meta/json-shape.ts";
-import { join } from "#src/meta/path.ts";
-import { homedir } from "#src/meta/os.ts";
-import { capturedExecPath, capturedSpawn, errorMessage, runtimeProcess } from "#src/meta/process.ts";
+import { asRecord, isNumber, isString, keyIfDefined } from "#src/meta/json-shape.ts";
+import { basename, join } from "#src/meta/path.ts";
+import { capturedSpawn, errorMessage } from "#src/meta/process.ts";
 import { killProcessGroup, runCaptured, sshOptions } from "#src/meta/subprocess.ts";
 import {
   type Bench,
   benchesForRoot,
-  type BoxEngine,
   checkHost,
   checkSlots,
-  configuredRuntime,
   type Host,
   hostsFor,
-  MUTATION_RUNS,
-  ownBox,
-  ownName,
-  quoted,
   remoteHostsFor,
-  shellPath,
   snapshotTree,
-  sshCommand,
 } from "#tools/runs/host-config.ts";
-import { boxable, boxBuild, boxEnd, boxImage, boxReady, boxRun } from "./box.ts";
+import {
+  armHolds,
+  busyCount,
+  prepareSlot,
+  queueOf,
+  Refusal,
+  releaseSlot,
+  type Slot,
+  takeSlot,
+  taskOn,
+} from "#tools/runtime/router/slot.ts";
+import { boxable, inBox, INSIDE } from "./box.ts";
 import type { Result, Yields } from "./shared.ts";
 
 export interface FleetJob {
@@ -49,22 +51,13 @@ export interface LocalBatchOutcome {
   readonly timedOut: boolean;
 }
 
-interface Box {
-  readonly engine: BoxEngine;
-  readonly image: string;
-}
-
 interface RemoteWorker {
   readonly kind: "remote";
   readonly passedOn: Set<string>;
   readonly name: string;
   readonly host: Host;
-  readonly system: string;
   readonly workers: number;
-  readonly dir: string;
-  readonly bun: string;
-  readonly commit: string;
-  readonly box: Box | null;
+  readonly boxed: boolean;
 }
 
 interface LocalWorker {
@@ -75,207 +68,62 @@ interface LocalWorker {
 
 type Worker = LocalWorker | RemoteWorker;
 
-const boxOf = (worker: Worker): Box | null => (worker.kind === "local" ? null : worker.box);
+const isBoxed = (worker: Worker): boolean => (worker.kind === "local" ? inBox() : worker.boxed);
 
-const MIN_FREE_KIB = 3 * 1024 * 1024;
-const SETUP_TIMEOUT_MS = 25_000;
-const READY_TIMEOUT_MS = 120_000;
-const BUILD_TIMEOUT_MS = 600_000;
-const REMOTE_PATH = "$PATH:$HOME/.bun/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin";
+const ANSWER_MS = 25_000;
 const HERE = "here";
-const SETUP_OK = "ANA_SETUP_OK";
-const READY_OK = "ANA_READY_OK";
 const RESULT_PREFIX = "@RESULT ";
 const BASELINE_FAIL_PREFIX = "@BASELINE_FAIL ";
 const UNMUTATED_FAILURE = "did not pass unmutated";
 const DONE_PREFIX = "@DONE";
 const DONE_LINE = /^@DONE (\d+) (\d+)$/u;
 
-const onHost = (host: Host, script: string) =>
-  host.name === HERE
-    ? ["/bin/bash", "--norc", "-c", script]
-    : ["ssh", ...sshOptions(host.ssh), host.ssh, `/bin/bash --norc -c ${quoted(script)}`];
+const NONE: ReadonlySet<string> = new Set();
 
-function thisMachine(root: string, checks: number): Host[] {
-  const box = checks === 0 ? undefined : ownBox(root);
-  if (box === undefined) return [];
-  return [{ name: HERE, ssh: HERE, tree: mainTree(root), bun: capturedExecPath, checks, box }];
-}
-
-const cleanupRemoteDir = (host: Host, relDir: string) =>
-  runCaptured(
-    onHost(
-      host,
-      `${host.box === undefined ? "" : `export PATH="${REMOTE_PATH}"; ${boxEnd(host.box, relDir)}; `}rm -rf "$HOME/${relDir}-side" "$HOME/${relDir}.probe" && rm -rf "$HOME/${relDir}"`,
-    ),
-    { timeout: 15_000 },
-  ).catch(() => undefined);
-
-function pinnedBun(root: string): string {
-  const pkgPath = join(root, "package.json");
-  if (!existsSync(pkgPath)) return "";
-  try {
-    const pkg = asRecord(capturedJsonParse(readFileSync(pkgPath, "utf8")));
-    const pm = textOf(pkg?.packageManager);
-    return /^bun@(?<ver>[^\s+]+)/u.exec(pm)?.groups?.ver ?? "";
-  } catch {
-    return "";
-  }
-}
-
-function setupScript(
-  host: Host,
-  relDir: string,
-  pin: string,
-  benches: readonly Bench[],
-  box: Box | null,
-): string {
-  const configured = configuredRuntime(host).bun;
-  const holdChecks = benches
-    .filter((bench) => (bench.host?.name ?? HERE) === host.name)
-    .map(
-      ({ sitting }) =>
-        `st="$(${shellPath(sitting)} status 2>/dev/null | head -n1 || true)"\nif [ "$st" != "idle" ]; then exit 75; fi`,
-    );
-  return [
-    "set -eu",
-    ...holdChecks,
-    ...(box === null ? [] : [`export PATH="${REMOTE_PATH}"`, boxReady(box.engine)]),
-    `d="$HOME/${relDir}"`,
-    'if [ -L "$d" ] || [ -e "$d" ]; then exit 73; fi',
-    'mkdir -p "$d" "$d-side"',
-    'probe="$d.probe"; rm -f "$probe"; printf \'#!/bin/sh\\n\' >"$probe"; chmod +x "$probe"',
-    '"$probe" & p=$!; (sleep 5; kill -9 "$p") >/dev/null 2>&1 & g=$!; disown "$g" 2>/dev/null || true',
-    'if ! wait "$p" 2>/dev/null; then kill -9 "$g" 2>/dev/null || true; rm -f "$probe"; exit 69; fi',
-    'kill -9 "$g" 2>/dev/null || true; rm -f "$probe"',
-    'git init -q "$d"',
-    ...(host.name === HERE
-      ? []
-      : [
-          `objects="$(git -C ${shellPath(host.tree)} rev-parse --path-format=absolute --git-path objects 2>/dev/null || true)"`,
-          'if [ -n "$objects" ]; then printf \'%s\\n\' "$objects" >"$d/.git/objects/info/alternates"; fi',
-        ]),
-    'free="$(df -Pk "$HOME" | awk \'NR == 2 { print $4 }\')"',
-    'bun_bin=""',
-    `if [ -n ${quoted(pin)} ] && [ -x "$HOME/.bun/releases/${pin}/bin/bun" ]; then bun_bin="$HOME/.bun/releases/${pin}/bin/bun"; fi`,
-    `if [ -z "$bun_bin" ]; then cand=${shellPath(configured)}; if [ -x "$cand" ]; then bun_bin="$cand"; else bun_bin="$(command -v bun 2>/dev/null || echo "$HOME/.bun/bin/bun")"; fi; fi`,
-    'sys="$(uname -s 2>/dev/null || true)"',
-    `printf '%s\\n%s\\n%s\\n${SETUP_OK}\\n' "$free" "$bun_bin" "$sys"`,
-  ].join("\n");
-}
-
-function checkoutScript(
-  host: Host,
-  relDir: string,
-  commit: string,
-  bun: string,
-  build: string | null,
-): string {
-  return [
-    "set -eu",
-    `export PATH="${REMOTE_PATH}"`,
-    `d="$HOME/${relDir}"`,
-    `tree=${shellPath(host.tree)}`,
-    `bun_bin=${quoted(bun)}`,
-    '[ ! -L "$d" ] && [ -d "$d/.git" ]',
-    'cd "$d"',
-    "git -c advice.detachedHead=false checkout -q --force --detach refs/mutate/base",
-    `[ "$(git rev-parse HEAD)" = ${quoted(commit)} ]`,
-    "git clean -ffdxq -e /node_modules -e /packages/ui/node_modules",
-    ...(build === null
-      ? [
-          'for sub in "." "packages/ui"; do',
-          '  pkg="$sub/package.json"; lock="$sub/bun.lock"; nm="$sub/node_modules"',
-          '  if [ -f "$pkg" ] && [ -f "$lock" ]; then',
-          '    if [ -d "$tree/$nm" ] && cmp -s "$pkg" "$tree/$pkg" && cmp -s "$lock" "$tree/$lock"; then',
-          '      rm -rf "$nm"; ln -s "$tree/$nm" "$nm"',
-          "    else",
-          '      rm -rf "$nm"; "$bun_bin" install --frozen-lockfile --cwd "$sub" >/dev/null',
-          "    fi",
-          "  fi",
-          "done",
-        ]
-      : [
-          "rm -rf node_modules packages/ui/node_modules",
-          "ln -s /opt/deps/node_modules node_modules",
-          "ln -s /opt/deps/packages/ui/node_modules packages/ui/node_modules",
-          build,
-        ]),
-    `printf '${READY_OK}\\n'`,
-  ].join("\n");
-}
+const manifestOf = (root: string): string => {
+  const path = join(root, "package.json");
+  return existsSync(path) ? readFileSync(path, "utf8") : "";
+};
 
 const firstLine = (text: string): string => text.trim().split("\n")[0] ?? "";
 
-const SETUP_FAULTS: Readonly<Record<number, string>> = {
-  69: "new programs do not start",
-  71: "the container engine asked for does not run there",
-  73: "its run folder exists already",
-  75: "a benchmark holds it",
-};
+const TURN_MS = 1500;
+const FAULT_LINES = 4;
+// SAFETY: a host whose input ends stops its tests and cleans its folder itself; a slot freed before that is given to a check that then shares the folder.
+const WIND_DOWN_MS = 10_000;
 
-const LEFT_UNTOUCHED: ReadonlySet<number | null> = new Set([71, 73, 75]);
-
-const setupFault = ({ exitCode, stderr }: { readonly exitCode: number | null; readonly stderr: string }) =>
-  SETUP_FAULTS[exitCode ?? -1] ?? `setup gave no answer: ${firstLine(stderr)}`;
-
-async function prepareRemote(req: {
-  readonly host: Host;
-  readonly root: string;
-  readonly commit: string;
-  readonly pin: string;
-  readonly benches: readonly Bench[];
-  readonly runTag: string;
-}): Promise<RemoteWorker | string> {
-  const { host, root, commit, pin, benches, runTag } = req;
-  const relDir = `${MUTATION_RUNS}/${runTag}`;
-  const box =
-    host.box !== undefined && boxable(root) ? { engine: host.box, image: boxImage(root, pin) } : null;
-  const abandon = async (why: string) => {
-    await cleanupRemoteDir(host, relDir);
-    return why;
-  };
-  const setup = await runCaptured(onHost(host, setupScript(host, relDir, pin, benches, box)), {
-    timeout: SETUP_TIMEOUT_MS,
-  });
-  const lines = setup.stdout.trim().split("\n");
-  if (LEFT_UNTOUCHED.has(setup.exitCode)) return setupFault(setup);
-  if (setup.exitCode !== 0 || lines.at(-1) !== SETUP_OK) return abandon(setupFault(setup));
-  const [freeText = "", bun = "", system = ""] = lines;
-  if (!/^\d+$/u.test(freeText) || Number(freeText) < MIN_FREE_KIB || bun === "") {
-    return abandon(bun === "" ? "no Bun" : `${(Number(freeText) / 1024 ** 2).toFixed(1)} GiB of disk free`);
+function takeFreeSlots({ host, workers }: RemoteWorker): Slot[] {
+  const { folder, count } = queueOf(host);
+  mkdirSync(folder, { recursive: true });
+  const slots: Slot[] = [];
+  while (slots.length < workers) {
+    const slot = takeSlot(folder, count);
+    if (slot === null) break;
+    if (count > 1 && busyCount(folder, count) === count) {
+      releaseSlot(slot);
+      break;
+    }
+    slots.push(slot);
   }
-  const push = await gitCaptured(
-    root,
-    [
-      "push",
-      "--quiet",
-      "--no-verify",
-      "--force",
-      host.name === HERE ? join(homedir(), relDir) : `${host.ssh}:${relDir}`,
-      `${commit}:refs/mutate/base`,
-    ],
-    { env: { ...runtimeProcess.env, GIT_SSH_COMMAND: sshCommand(host.ssh) }, timeout: READY_TIMEOUT_MS },
+  return slots;
+}
+
+async function joinFleet(host: Host, benches: readonly Bench[]): Promise<RemoteWorker | string> {
+  if (await armHolds(host, benches, "no mutant goes there", ANSWER_MS)) return "a benchmark holds it";
+  const { exitCode, stdout, stderr } = await runCaptured(
+    ["ssh", ...sshOptions(host.ssh), host.ssh, `if [ -e ${INSIDE} ]; then echo boxed; else echo bare; fi`],
+    { timeout: ANSWER_MS },
   );
-  if (push.exitCode !== 0) return abandon(`push failed: ${firstLine(push.stderr)}`);
-  const build = box === null ? null : boxBuild(box.engine, box.image, pin);
-  const ready = await runCaptured(onHost(host, checkoutScript(host, relDir, commit, bun, build)), {
-    timeout: build === null ? READY_TIMEOUT_MS : BUILD_TIMEOUT_MS,
-  });
-  if (ready.exitCode !== 0 || ready.stdout.trim().split("\n").at(-1) !== READY_OK) {
-    return abandon(`checkout failed: ${firstLine(ready.stderr)}`);
-  }
+  const said = stdout.trim();
+  if (exitCode !== 0 || (said !== "boxed" && said !== "bare")) return `no answer: ${firstLine(stderr)}`;
   return {
     kind: "remote",
     passedOn: new Set(),
     name: host.name,
     host,
-    system,
-    workers: checkSlots(host),
-    dir: relDir,
-    bun,
-    commit,
-    box,
+    // SAFETY: a batch can hold its slots for minutes, so on a host with two or more a run gives the last free one back.
+    workers: Math.max(1, checkSlots(host) - 1),
+    boxed: said === "boxed",
   };
 }
 
@@ -416,6 +264,8 @@ export function handleStreamLine<J extends FleetJob>(
 
 async function runRemoteBatch<J extends FleetJob>(req: {
   readonly worker: RemoteWorker;
+  readonly slots: readonly Slot[];
+  readonly tree: { readonly root: string; readonly pin: string; readonly commit: string };
   readonly batch: readonly FleetTask<J>[];
   readonly stopAtKill: boolean;
   readonly seconds: number;
@@ -424,7 +274,11 @@ async function runRemoteBatch<J extends FleetJob>(req: {
   readonly signal: AbortSignal;
   readonly recordResult: (job: J, result: Result) => void;
 }) {
-  const { worker, batch, stopAtKill, seconds, deadline, yields, signal, recordResult } = req;
+  const { worker, slots, tree, batch, stopAtKill, seconds, deadline, yields, signal, recordResult } = req;
+  const [slot] = slots;
+  if (slot === undefined) throw new Error(`${worker.name}: a batch without a slot`);
+  const dir = await prepareSlot(worker.host, slot, tree, () => tree.commit);
+  if (signal.aborted) return { completed: NONE, baselineFailed: NONE, ok: false };
   const byFile = new Map<
     string,
     { job: J; mutants: Map<string, { readonly line: number; readonly label: string }> }
@@ -435,7 +289,7 @@ async function runRemoteBatch<J extends FleetJob>(req: {
     byFile.set(job.file, entry);
   }
   const payload = `${capturedJsonStringify({
-    commit: worker.commit,
+    commit: tree.commit,
     watchStdin: true,
     yields: [...yields].filter(([key, { kills }]) => kills > 0 && byFile.has(key.split("\0", 1)[0] ?? "")),
     jobs: [...byFile.values()].map(({ job, mutants }) => ({
@@ -444,36 +298,29 @@ async function runRemoteBatch<J extends FleetJob>(req: {
       ids: [...mutants.keys()],
     })),
   })}\n`;
-  const flags = [
-    "run",
-    ".",
-    "--batch-stdin",
-    "--stream",
-    "--local",
-    String(worker.workers),
-    "--timeout",
-    String(seconds),
-    "--clones",
-    `"$HOME/${worker.dir}-side/clones"`,
-    "--baseline-cache",
-    `"$HOME/${worker.dir}-side/baselines.json"`,
-    ...(stopAtKill ? ["--stop-at-kill"] : []),
-    ...(Number.isFinite(deadline) ? ["--until", quoted(new Date(deadline).toISOString())] : []),
-  ];
-  const caffeinate = worker.system === "Darwin" ? "caffeinate -i " : "";
-  const mutate = `.claude/skills/test-code-alignment/scripts/mutate.ts ${flags.join(" ")}`;
-  const start =
-    worker.box === null
-      ? `exec ${caffeinate}${quoted(worker.bun)} ${mutate}`
-      : boxRun(worker.box.engine, worker.box.image, worker.dir, `bun ${mutate}`);
-  const cmd = `set -eu; export PATH="${REMOTE_PATH}"; cd "$HOME/${worker.dir}"\n${start}`;
-  const child = capturedSpawn(onHost(worker.host, cmd), {
+  const side = `../${basename(dir)}.mutate`;
+  const flags = `--batch-stdin --stream --local ${String(slots.length)} --timeout ${String(seconds)}`;
+  const words = [
+    `.claude/skills/test-code-alignment/scripts/mutate.ts run . ${flags}`.split(" "),
+    ["--clones", `${side}/clones`, "--baseline-cache", `${side}/baselines.json`],
+    stopAtKill ? ["--stop-at-kill"] : [],
+    Number.isFinite(deadline) ? ["--until", new Date(deadline).toISOString()] : [],
+  ].flat();
+  const wall = Number.isFinite(deadline)
+    ? Math.ceil(Math.max(1000, deadline - Date.now()) / 1000) + 60
+    : 86_400;
+  const { ssh } = worker.host;
+  const child = capturedSpawn(["ssh", ...sshOptions(ssh), ssh, taskOn(dir, tree.pin, wall, words)], {
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
     detached: true,
   });
-  const stopChild = () => killProcessGroup(child, "SIGKILL");
+  let windDown: ReturnType<typeof setTimeout> | undefined;
+  const stopChild = () => {
+    Promise.resolve(child.stdin.end()).catch(() => undefined);
+    windDown ??= setTimeout(() => killProcessGroup(child, "SIGKILL"), WIND_DOWN_MS);
+  };
   signal.addEventListener("abort", stopChild);
   const pending: { readonly job: J; readonly result: Result }[] = [];
   const completed = new Set<string>();
@@ -530,8 +377,8 @@ async function runRemoteBatch<J extends FleetJob>(req: {
       worker.passedOn.add(line);
       console.error(`${worker.name}: ${line}`);
     }
-    const fault = firstLine(rest.join("\n"));
-    if (!sawDone && fault !== "") console.error(`${worker.name}: ${fault}`);
+    const fault = rest.filter((line) => line.trim() !== "").slice(-FAULT_LINES);
+    if (!sawDone) for (const line of fault) console.error(`${worker.name}: ${line}`);
     if (streamState.protocolError === true || (sawDone && !countsOk)) {
       return { completed: new Set<string>(), baselineFailed: new Set<string>(), ok: false };
     }
@@ -540,6 +387,7 @@ async function runRemoteBatch<J extends FleetJob>(req: {
   } finally {
     signal.removeEventListener("abort", stopChild);
     if (timer !== null) clearTimeout(timer);
+    clearTimeout(windDown);
     await Promise.resolve(child.stdin.end()).catch(() => undefined);
     killProcessGroup(child, "SIGKILL");
   }
@@ -549,7 +397,6 @@ export async function runFleetMutants<J extends FleetJob>(req: {
   readonly root: string;
   readonly tasks: readonly FleetTask<J>[];
   readonly localWorkers: number;
-  readonly boxWorkers: number;
   readonly guarded: ReadonlySet<string>;
   readonly stopAtKill: boolean;
   readonly seconds: number;
@@ -564,7 +411,6 @@ export async function runFleetMutants<J extends FleetJob>(req: {
     root,
     tasks,
     localWorkers,
-    boxWorkers,
     guarded,
     stopAtKill,
     seconds,
@@ -576,48 +422,44 @@ export async function runFleetMutants<J extends FleetJob>(req: {
     recordResult,
   } = req;
   const workers: Worker[] = localWorkers > 0 ? [{ kind: "local", name: "here", workers: localWorkers }] : [];
-  const remotes: RemoteWorker[] = [];
   const peers =
     (checkHost()?.trim() ?? "") === HERE
       ? []
       : [...hostsFor(root), ...(boxable(root) ? remoteHostsFor(root) : [])];
   const candidates =
     Date.now() < deadline && gitMaybe(root, "rev-parse", "--git-dir") !== null
-      ? [...thisMachine(root, boxWorkers), ...peers].filter(
-          (host) => exclude?.has(host.name) !== true && exclude?.has(host.ssh) !== true,
-        )
+      ? peers.filter((host) => exclude?.has(host.name) !== true && exclude?.has(host.ssh) !== true)
       : [];
   if (candidates.length > 0) {
-    const commit = snapshotTree(root, "mutate snapshot");
-    const pin = pinnedBun(root);
     const benches = benchesForRoot(root);
-    const runTag = `${ownName()}-${String(runtimeProcess.pid)}-${crypto.randomUUID().slice(0, 8)}`;
-    const ready = await Promise.all(
-      candidates.map((host) => prepareRemote({ host, root, commit, pin, benches, runTag })),
-    );
+    const ready = await Promise.all(candidates.map((host) => joinFleet(host, benches)));
     for (const [at, remote] of ready.entries()) {
       if (isString(remote)) console.error(`${candidates[at]?.name ?? ""} sits out: ${remote}`);
-      else remotes.push(remote);
+      else workers.push(remote);
     }
-    workers.push(...remotes);
   }
   if (workers.length === 0) {
     throw new Error("no mutation workers available (all hosts unavailable or excluded)");
   }
   console.error(
-    `mutants run on ${workers.map((w) => `${w.name} (${String(w.workers)}${boxOf(w) === null ? "" : ` in ${boxOf(w)?.engine ?? ""}`})`).join(", ")} at once`,
+    `mutants run on ${workers.map((w) => `${w.name} (${String(w.workers)}${isBoxed(w) ? ", boxed" : ""})`).join(", ")} at once`,
   );
+  const tree = {
+    root,
+    pin: /"packageManager"\s*:\s*"bun@(?<pin>[^"+]+)/u.exec(manifestOf(root))?.groups?.pin ?? "",
+    commit: workers.some(({ kind }) => kind === "remote") ? snapshotTree(root, "mutate snapshot") : "",
+  };
   const expected = new Set(tasks.map((task) => task.mutant.id));
   const doneIds = new Set<string>();
   const queue = [...tasks];
   const live = new Set<Worker>(workers);
   const boxedFiles = tasks.flatMap(({ job }) => (guarded.has(job.file) ? [job.file] : []));
   const ineligible = new Set(
-    workers.flatMap((w) => (boxOf(w) === null ? boxedFiles.map((file) => `${w.name}\0${file}`) : [])),
+    workers.flatMap((w) => (isBoxed(w) ? [] : boxedFiles.map((file) => `${w.name}\0${file}`))),
   );
-  if (boxedFiles.length > 0 && workers.every((w) => boxOf(w) === null)) {
+  if (boxedFiles.length > 0 && !workers.some(isBoxed)) {
     console.error(
-      `${String(boxedFiles.length)} mutants stay unrun: they are near code that ends processes or deletes folders, and no box takes part`,
+      `${String(boxedFiles.length)} mutants stay unrun: they may run only in a box, and no box takes part`,
     );
   }
   const waiters: (() => void)[] = [];
@@ -625,68 +467,88 @@ export async function runFleetMutants<J extends FleetJob>(req: {
     while (waiters.length > 0) waiters.pop()?.();
   };
   let inFlight = 0;
-  try {
-    const settled = await Promise.allSettled(
-      workers.map(async (worker) => {
-        while (Date.now() < deadline && live.has(worker) && !signal.aborted) {
-          const totalW = [...live].reduce((sum, w) => sum + w.workers, 0);
-          const batch = takeFleetBatch(queue, worker, totalW, ineligible);
-          if (batch.length === 0) {
-            if (inFlight === 0) {
-              wake();
-              return;
-            }
-            await new Promise<void>((done) => {
-              waiters.push(done);
-            });
-            continue;
-          }
-          inFlight += 1;
-          let completed: ReadonlySet<string>;
-          let baselineFailed: ReadonlySet<string>;
-          let stopWorker = false;
-          try {
-            if (worker.kind === "local") {
-              const outcome = await runLocal(batch);
-              ({ completed, baselineFailed, timedOut: stopWorker } = outcome);
-              if (completed.size === 0 && baselineFailed.size === 0 && !stopWorker) {
-                live.delete(worker);
-                console.error(`${worker.name} made no progress on batch, so takes no more mutants`);
-              }
-            } else {
-              const outcome = await runRemoteBatch({
-                worker,
-                batch,
-                stopAtKill,
-                seconds,
-                deadline,
-                yields,
-                signal,
-                recordResult,
-              });
-              ({ completed, baselineFailed } = outcome);
-              if (!outcome.ok) {
-                live.delete(worker);
-                console.error(`${worker.name} gave no verdict, so takes no more mutants`);
-              }
-            }
-            for (const id of completed) if (expected.has(id)) doneIds.add(id);
-            for (const file of baselineFailed) ineligible.add(`${worker.name}\0${file}`);
-            const remaining = batch.filter((item) => !completed.has(item.mutant.id));
-            if (remaining.length > 0 && Date.now() < deadline) queue.unshift(...remaining);
-          } finally {
-            inFlight -= 1;
-            wake();
-          }
-          if (stopWorker) return;
+  const settled = await Promise.allSettled(
+    workers.map(async (worker) => {
+      while (Date.now() < deadline && live.has(worker) && !signal.aborted) {
+        const wanted =
+          worker.kind === "remote" && queue.some(({ job }) => !ineligible.has(`${worker.name}\0${job.file}`));
+        const slots = wanted ? takeFreeSlots(worker) : [];
+        if (wanted && slots.length === 0) {
+          await Bun.sleep(TURN_MS);
+          continue;
         }
-        wake();
-      }),
-    );
-    const failed = settled.find((one): one is PromiseRejectedResult => one.status === "rejected");
-    if (failed !== undefined) throw failed.reason;
-  } finally {
-    await Promise.allSettled(remotes.map((w) => cleanupRemoteDir(w.host, w.dir)));
-  }
+        const totalW = [...live].reduce((sum, w) => sum + w.workers, 0);
+        const takes = {
+          name: worker.name,
+          workers: worker.kind === "remote" ? slots.length : worker.workers,
+        };
+        const batch = takeFleetBatch(queue, takes, totalW, ineligible);
+        if (batch.length === 0) {
+          for (const slot of slots) releaseSlot(slot);
+          if (inFlight === 0) {
+            wake();
+            return;
+          }
+          await new Promise<void>((done) => {
+            waiters.push(done);
+          });
+          continue;
+        }
+        inFlight += 1;
+        let completed: ReadonlySet<string>;
+        let baselineFailed: ReadonlySet<string>;
+        let stopWorker = false;
+        try {
+          if (worker.kind === "local") {
+            const outcome = await runLocal(batch);
+            ({ completed, baselineFailed, timedOut: stopWorker } = outcome);
+            if (completed.size === 0 && baselineFailed.size === 0 && !stopWorker) {
+              live.delete(worker);
+              console.error(`${worker.name} made no progress on batch, so takes no more mutants`);
+            }
+          } else {
+            const outcome = await runRemoteBatch({
+              worker,
+              slots,
+              tree,
+              batch,
+              stopAtKill,
+              seconds,
+              deadline,
+              yields,
+              signal,
+              recordResult,
+            })
+              .catch((error: unknown) => {
+                if (!(error instanceof Refusal)) throw error;
+                console.error(`${worker.name}: ${error.message}`);
+                return { completed: NONE, baselineFailed: NONE, ok: false };
+              })
+              .finally(() => {
+                for (const slot of slots) releaseSlot(slot);
+              });
+            ({ completed, baselineFailed } = outcome);
+            if (!outcome.ok) {
+              live.delete(worker);
+              console.error(`${worker.name} gave no verdict, so takes no more mutants`);
+            }
+          }
+          for (const id of completed) if (expected.has(id)) doneIds.add(id);
+          for (const file of baselineFailed) ineligible.add(`${worker.name}\0${file}`);
+          const remaining = batch.filter((item) => !completed.has(item.mutant.id));
+          if (remaining.length > 0 && Date.now() < deadline) queue.unshift(...remaining);
+        } finally {
+          inFlight -= 1;
+          wake();
+        }
+        if (stopWorker) return;
+        // SAFETY: a check that waits for a slot looks every second, so it goes before the next batch.
+        if (worker.kind === "remote") await Bun.sleep(TURN_MS);
+      }
+      wake();
+    }),
+  );
+  const failed = settled.find((one): one is PromiseRejectedResult => one.status === "rejected");
+  if (failed !== undefined) throw failed.reason;
   return { read: doneIds.size, unrun: Math.max(0, expected.size - doneIds.size) };
 }

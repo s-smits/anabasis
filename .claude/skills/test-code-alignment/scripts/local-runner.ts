@@ -23,11 +23,11 @@ import { asRecord, isNumber, type JsonObject, keyIfDefined } from "#src/meta/jso
 import { tmpdir } from "#src/meta/os.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { dirname, isAbsolute, isPrivateEnvPath, join, resolve } from "#src/meta/path.ts";
-import { runCaptured } from "#src/meta/subprocess.ts";
+import { killProcessGroupId, runCaptured, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { claimRoot, SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
 import { PER_TEST_WALL_MS, TEST_COMMAND } from "#tools/runtime/test-suite.ts";
-import { alone, boxVerdict, inBox, memoryKills } from "./box.ts";
-import { cleanLocalTestEnv, type FileCoverage } from "./shared.ts";
+import { boxable, boxVerdict, inBox, memoryKills, shutIn } from "./box.ts";
+import { cleanLocalTestEnv, type FileCoverage, UNMEASURED_MS } from "./shared.ts";
 
 const BUN_TAIL_BAIL =
   /(?:^|\n)Ran [1-9]\d* tests? across [1-9]\d* files?\. [^\n]+\nBailed out after [1-9]\d* failures?$/u;
@@ -87,44 +87,63 @@ export async function mutationScratch(kind: string) {
   return { path, release: () => rm(path, { recursive: true, force: true }) };
 }
 
+// SAFETY: only an orphan that names this disposable copy or its scratch is ended, so nothing of the operator's.
+function endOrphansOf(folders: readonly string[]): void {
+  for (const line of runTextSyncOrThrow(["ps", "-axo", "pid=,ppid=,args="]).split("\n")) {
+    const pid = /^\s*(?<pid>\d+)\s+1\s/u.exec(line)?.groups?.pid;
+    if (
+      pid !== undefined &&
+      folders.some((path) => ["/", " "].some((next) => `${line} `.includes(path + next)))
+    ) {
+      killProcessGroupId(Number(pid), "SIGKILL");
+    }
+  }
+}
+
 export async function runBunTest(
   cwd: string,
   group: SuiteGroup,
   limits: TestLimits,
-  flags: readonly string[] = [],
+  coverage: string | null = null,
 ) {
   const grouped = group.length > 1;
   const paths = group.flatMap(([, files]) => files);
   const maxConcurrency = grouped ? Math.max(limits.maxConcurrency, 4) : limits.maxConcurrency;
   const remaining = Math.max(1, Math.ceil((limits.deadline - Date.now()) / 1000));
-  const estimate = group.reduce((sum, [name]) => sum + (limits.times?.get(name) ?? 0), 0);
+  const estimate = group.reduce((sum, [name]) => sum + (limits.times?.get(name) ?? UNMEASURED_MS), 0);
   const seconds = Math.min(
     limits.seconds,
     remaining,
     limits.times === undefined ? Infinity : 30 + Math.ceil(estimate / 100),
   );
   const runTmp = await mutationScratch("tmp");
+  const folders = [cwd, runTmp.path].flatMap((path) => [resolve(path), realpathSync(path)]);
+  const boxed = inBox() && boxable(cwd);
   try {
     const argv = [
       ...TEST_COMMAND,
       "--bail",
       `--max-concurrency=${String(maxConcurrency)}`,
       `--timeout=${String(PER_TEST_WALL_MS)}`,
-      ...flags,
+      ...(coverage === null ? [] : ["--coverage", "--coverage-reporter=lcov", `--coverage-dir=${coverage}`]),
       ...paths.map(exactPath),
     ];
     const killsBefore = memoryKills();
-    const ran = await runCaptured(alone(argv), {
-      cwd,
-      env: cleanLocalTestEnv(runTmp.path),
-      timeout: seconds * 1000,
-      ...keyIfDefined("signal", limits.signal),
-    });
-    const boxed = inBox() ? boxVerdict(ran.exitCode, killsBefore, memoryKills()) : undefined;
+    const ran = await runCaptured(
+      shutIn(argv, [cwd, runTmp.path, ...(coverage === null ? [] : [coverage])], boxed),
+      {
+        cwd,
+        env: cleanLocalTestEnv(runTmp.path),
+        timeout: seconds * 1000,
+        ...keyIfDefined("signal", limits.signal),
+      },
+    );
+    const ended = boxed ? boxVerdict(ran.exitCode, killsBefore, memoryKills()) : undefined;
     const said =
-      boxed === undefined ? parseBunVerdict(ran.exitCode, ran.stderr, paths.length, grouped) : boxed;
+      ended === undefined ? parseBunVerdict(ran.exitCode, ran.stderr, paths.length, grouped) : ended;
     return { said, stderr: ran.stderr };
   } finally {
+    endOrphansOf(folders);
     await runTmp.release();
   }
 }
@@ -138,6 +157,7 @@ export async function runOrderedSuites(
     readonly stopAtKill: boolean;
     readonly soloHead: number;
     readonly waveSize: number;
+    readonly passesUnmutated: (entry: SuiteGroup[number]) => Promise<boolean>;
   },
 ): Promise<boolean> {
   const runSolo = async (entries: SuiteGroup) => {
@@ -145,9 +165,10 @@ export async function runOrderedSuites(
       if (Date.now() >= req.deadline) return "deadline" as const;
       const [name] = entry;
       const { said } = await runBunTest(req.clone, [entry], req);
+      const verdict = said === true && !(await req.passesUnmutated(entry)) ? null : said;
       if (req.signal?.aborted === true) return "deadline" as const;
-      req.killed[name] = said;
-      if (said === true && req.stopAtKill) return "killed" as const;
+      req.killed[name] = verdict;
+      if (verdict === true && req.stopAtKill) return "killed" as const;
     }
     return "next" as const;
   };

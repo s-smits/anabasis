@@ -740,6 +740,8 @@ export function learn(yields: Yields, { file, fn, killed }: Pick<Result, "file" 
   }
 }
 
+export const UNMEASURED_MS = 20_000;
+
 export function orderSuitesForMutant(req: {
   readonly entries: readonly (readonly [string, readonly string[]])[];
   readonly times: ReadonlyMap<string, number | null>;
@@ -758,14 +760,11 @@ export function orderSuitesForMutant(req: {
   const oddsOf = (n: string) => {
     const fnY = yOf(`${file}\0${fn}\0${n}`);
     const y = fnY.kills > 0 ? fnY : yOf(`${file}\0${n}`);
-    return (y.kills + 0.1) / ((y.runs + 1) * Math.max(50, times.get(n) ?? 0));
+    return (y.kills + 0.1) / ((y.runs + 1) * Math.max(50, times.get(n) ?? UNMEASURED_MS));
   };
-  const baselined = entries
-    .filter(([n]) => times.has(n))
-    .toSorted(([a], [b]) =>
-      stopAtKill ? rankOf(a) - rankOf(b) || (rankOf(a) <= 1 ? oddsOf(b) - oddsOf(a) : 0) : 0,
-    );
-  return { baselined, rankOf };
+  return entries.toSorted(([a], [b]) =>
+    stopAtKill ? rankOf(a) - rankOf(b) || (rankOf(a) <= 1 ? oddsOf(b) - oddsOf(a) : 0) : 0,
+  );
 }
 
 export interface Result {

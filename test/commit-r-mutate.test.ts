@@ -19,7 +19,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { gitCaptured, gitText, gitTextInEnv } from "../src/meta/git.ts";
+import { gitText, gitTextInEnv } from "../src/meta/git.ts";
 import { hold, release, runCaptured } from "../src/meta/subprocess.ts";
 import { capturedJsonParse } from "../src/meta/json-runtime.ts";
 import { asRecord } from "../src/meta/json-shape.ts";
@@ -557,6 +557,65 @@ describe("the mutation oracle", () => {
     expect(rowsOf(liveOut)[0]?.killed).toStrictEqual({ lit: true });
   }, 60_000);
 
+  it("runs a spawning suite unmutated only once a mutant fails in it, and trusts no suite that fails by itself", () => {
+    const tree = join(root, "lazy-tree");
+    const ran = join(root, "lazy-ran.txt");
+    mkdirSync(tree);
+    writeFileSync(join(tree, "a.ts"), "export const over = (x: number) => x > 1;\n");
+    writeFileSync(
+      join(tree, "child.ts"),
+      'import { over } from "./a.ts";\nconsole.log([over(0), over(1), over(2)].join());\n',
+    );
+    const spawning = (name: string, wants: string) =>
+      writeFileSync(
+        join(tree, `${name}.test.ts`),
+        `import { appendFileSync, readFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nit("${name}", () => { const clean = readFileSync("./a.ts", "utf8").includes("x > 1"); appendFileSync(${JSON.stringify(ran)}, "${name} " + (clean ? "clean" : "mutated") + "\\n"); const said = Bun.spawnSync([process.execPath, "./child.ts"]).stdout.toString().trim(); expect(said).toMatch(${wants}); });\n`,
+      );
+    for (const name of ["first", "second"]) {
+      writeFileSync(
+        join(tree, `${name}.test.ts`),
+        'import { expect, it } from "bun:test";\nimport { over } from "./a.ts";\nit("loads", () => expect(over(9)).toBe(true));\n',
+      );
+    }
+    spawning("blind", "/true$/u");
+    spawning("broken", "/never/u");
+    spawning("sharp", "/^false,false,true$/u");
+    gitText(tree, "init", "-q");
+    gitText(tree, "add", ".");
+    gitText(tree, "-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "-m", "init");
+    const suites = Object.fromEntries(
+      ["first", "second", "blind", "broken", "sharp"].map((n) => [n, [`${n}.test.ts`]]),
+    );
+    const ids = mutantsOf(tree, "a.ts").flatMap(({ id, label }) => (label === "> -> >=" ? [id] : []));
+    const payload = { commit: gitText(tree, "rev-parse", "HEAD"), jobs: [{ file: "a.ts", suites, ids }] };
+    const cache = join(root, "lazy-baselines.json");
+    const flags = ["--batch-stdin", "--stream", "--stop-at-kill", "--local", "1", "--baseline-cache", cache];
+    const batch = () => {
+      const run = Bun.spawnSync(
+        [capturedExecPath, SCRIPT, "run", tree, ...flags, "--clones", join(root, "lazy-clones")],
+        { ...localPipe(), stdin: new TextEncoder().encode(JSON.stringify(payload)) },
+      );
+      expect(run.exitCode).toBe(0);
+      const line = run.stdout
+        .toString()
+        .split("\n")
+        .find((each) => each.startsWith("@RESULT "));
+      return capturedJsonParse(String(line).slice("@RESULT ".length));
+    };
+    const verdict = { killed: { first: false, second: false, blind: false, broken: null, sharp: true } };
+    expect(batch()).toMatchObject(verdict);
+    const runs = readFileSync(ran, "utf8").trim().split("\n");
+    const count = (line: string) => runs.filter((one) => one === line).length;
+    expect(["blind clean", "broken clean", "sharp clean"].map(count)).toEqual([0, 1, 1]);
+    const kept = readFileSync(cache, "utf8");
+    expect(["blind", "broken", "sharp"].map((name) => kept.includes(`${name}.test.ts`))).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    expect(batch()).toMatchObject({ killed: { broken: null, sharp: true } });
+  }, 60_000);
+
   it("gates fnOnly constants, snapshots dirty trees cleanly, detects spawner gates, and honours AbortSignal and --until", async () => {
     const tree = join(root, "fnonly-tree");
     mkdirSync(tree);
@@ -1020,7 +1079,7 @@ describe("the mutation oracle", () => {
     gitText(batchTree, "config", "user.name", "Test");
     gitText(batchTree, "add", ".");
     gitText(batchTree, "commit", "-q", "-m", "init");
-    const commit = (await gitCaptured(batchTree, ["rev-parse", "HEAD"])).stdout.trim();
+    const commit = gitText(batchTree, "rev-parse", "HEAD");
     expect(commit).toMatch(/^[0-9a-f]{40}$/u);
 
     const cacheFile = join(root, "fleet-baselines.json");
@@ -1299,12 +1358,15 @@ describe("the mutation oracle", () => {
       },
     );
     expect(failover.exitCode).toBe(0);
-    expect(failover.stderr.toString()).toContain("dead-box sits out: setup gave no answer");
+    expect(failover.stderr.toString()).toContain("dead-box sits out: no answer");
     expect(failover.stderr.toString()).not.toContain("excluded-box");
-    expect(failover.stderr.toString()).toContain("mutants run on here (1) at once");
+    expect(failover.stderr.toString()).toMatch(/mutants run on here \(1(?:, boxed)?\) at once/u);
     expect(rowsOf(fleetOut).every((r) => r.killed.good === true)).toBe(true);
 
     const [fakeBin, fakeHome] = [join(root, "drop-bin"), join(root, "drop-home")];
+    const ownHome = join(root, "drop-own-home");
+    const slotsHeld = join(ownHome, ".cache/ana-runner/held/drop.invalid");
+    mkdirSync(join(slotsHeld, "slot-4", String(process.pid)), { recursive: true });
     const dropOut = join(root, "drop.jsonl");
     writeFileSync(
       join(batchTree, "sour.test.ts"),
@@ -1313,12 +1375,17 @@ describe("the mutation oracle", () => {
     const dropSuites = join(root, "drop-suites.json");
     writeFileSync(dropSuites, JSON.stringify({ good: ["good.test.ts"], sour: ["sour.test.ts"] }));
     mkdirSync(fakeBin);
-    mkdirSync(fakeHome);
+    const hostBun = join(fakeHome, ".bun/releases", Bun.version, "bin");
+    mkdirSync(hostBun, { recursive: true });
+    symlinkSync(capturedExecPath, join(hostBun, "bun"));
+    const manifest = { name: "toy", packageManager: `bun@${Bun.version}` };
+    writeFileSync(join(batchTree, "package.json"), JSON.stringify(manifest));
     writeFileSync(
       join(fakeBin, "ssh"),
       `#!/bin/sh
 for last; do :; done
 HOME='${fakeHome}'; export HOME; cd "$HOME"
+printf '%s\\n' "$last" >> asked.txt
 said=$(printf '%s' "$last" | sed 's#[.]claude/skills/test-code-alignment/scripts/mutate.ts#${SCRIPT}#')
 case "$last" in
 *--batch-stdin*) sh -c "$said" | { IFS= read -r line; printf '%s\\n@RESULT {"id' "$line"; }; exit 255 ;;
@@ -1342,16 +1409,26 @@ esac
       {
         env: {
           ...Bun.env,
+          HOME: ownHome,
           PATH: `${fakeBin}:${Bun.env.PATH ?? ""}`,
           ANA_CHECK_HOST: "auto",
+          ANA_RUNNER_MIN_FREE_GB: "1",
           ANA_HOSTS: JSON.stringify([
-            { name: "drop-box", ssh: "drop.invalid", tree: "~/x", bun: capturedExecPath },
+            { name: "drop-box", ssh: "drop.invalid", tree: "~/x", bun: capturedExecPath, checks: 4 },
           ]),
         },
         stdout: "pipe",
         stderr: "pipe",
       },
     );
+    const batchesAsked = readFileSync(join(fakeHome, "asked.txt"), "utf8").match(/'--local' '\d+'/gu);
+    expect(batchesAsked).toEqual(["'--local' '2'"]);
+    expect([1, 2, 3, 4].map((n) => readdirSync(join(slotsHeld, `slot-${String(n)}`)))).toEqual([
+      [],
+      [],
+      [],
+      [String(process.pid)],
+    ]);
     expect(dropped.stderr.toString()).toContain("drop-box gave no verdict");
     expect(dropped.stderr.toString().match(/drop-box: baseline suite "sour" did not pass/gu)).toHaveLength(1);
     expect(rowsOf(dropOut).map((row) => row.killed)).toEqual([{ good: true, sour: null }]);

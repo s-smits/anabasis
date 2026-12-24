@@ -57,7 +57,7 @@ import {
   type SolveDirs,
   solveDirs,
 } from "#src/sandbox/policy.ts";
-import { rawLocalForRoot } from "./host-config.ts";
+import { Misused, rawLocalForRoot } from "./host-config.ts";
 import { type Env, keepsItself, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
 import {
   activePauseSince,
@@ -84,7 +84,6 @@ import {
   keepers,
   KEEPING,
   logEvents,
-  Misused,
   openComparisons,
   processes,
   publishedAt,

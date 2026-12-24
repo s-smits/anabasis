@@ -19,8 +19,7 @@ import { isString, keyIfDefined, keysIf } from "#src/meta/json-shape.ts";
 import { availableParallelism, tmpdir } from "#src/meta/os.ts";
 import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
-import { ownBox } from "#tools/runs/host-config.ts";
-import { boxable, boxOnly } from "./box.ts";
+import { boxOnly, inBox } from "./box.ts";
 import { isCompleteResult, type LocalBatchOutcome, runFleetMutants } from "./fleet.ts";
 import { report } from "./report.ts";
 import {
@@ -86,6 +85,8 @@ interface LocalContext {
   readonly yields: Yields;
   readonly baselines: BaselineStore;
   readonly inflight: Map<string, Promise<void>>;
+  // SAFETY: a suite in here was not run unmutated, so its failure counts only once that run passes.
+  readonly presumed: Set<string>;
 }
 
 const [SEED_SUITES, WAVE_SUITES] = [2, 6];
@@ -117,7 +118,6 @@ async function runBaselineGroup(
   const solo = group.length === 1;
   const coverage = withCov ? await mutationScratch("lcov") : null;
   const covDir = coverage?.path ?? null;
-  const flags = covDir === null ? [] : ["--coverage", "--coverage-reporter=lcov", `--coverage-dir=${covDir}`];
   const t0 = Date.now();
   try {
     const { said } = await runBunTest(
@@ -129,7 +129,7 @@ async function runBaselineGroup(
         deadline: settings.deadline,
         signal: settings.signal,
       },
-      flags,
+      covDir,
     );
     if (said === false) {
       const perSuite = Math.max(1, Math.ceil((Date.now() - t0) / group.length));
@@ -169,6 +169,7 @@ async function baselineWave(
   clone: string,
   wave: readonly (readonly [string, readonly string[]])[],
   settings: Settings,
+  spawned: "measured" | "presumed" = "measured",
 ): Promise<void> {
   const waiting: Promise<void>[] = [];
   const fresh: (readonly [string, readonly string[]])[] = [];
@@ -178,7 +179,9 @@ async function baselineWave(
     const active = ctx.inflight.get(name);
     if (active !== undefined) waiting.push(active);
     else if (!paths.every((p) => existsSync(join(clone, p)))) ctx.baselines.failed.set(name, "no verdict");
-    else fresh.push(entry);
+    else if (spawned === "presumed" && ctx.spawners.has(name)) {
+      ctx.presumed.add(name);
+    } else fresh.push(entry);
   }
   if (fresh.length > 0) {
     const nonSpawners = fresh.filter(([name]) => !ctx.spawners.has(name));
@@ -236,7 +239,7 @@ function suitePlanOf(
       killed[name] = null;
       continue;
     }
-    if (!ctx.baselines.times.has(name)) continue;
+    if (!ctx.baselines.times.has(name) && !ctx.presumed.has(name)) continue;
     const cov =
       !ctx.spawners.has(name) &&
       ctx.staticReach.get(name)?.has(norm) === true &&
@@ -314,6 +317,7 @@ function createLocalContext(
     yields: settings.yields,
     baselines: loadBaselineStore(settings.reuseCommit, settings.baselineCache, allSuites),
     inflight: new Map(),
+    presumed: new Set(),
   };
 }
 
@@ -391,6 +395,15 @@ async function runMutantOnClone(req: {
   const allEntries = Object.entries(job.suites);
   const killed: Record<string, boolean | null> = Object.fromEntries(allEntries.map(([name]) => [name, null]));
   const tested = new Set<string>();
+  const passesUnmutated = async (entry: readonly [string, readonly string[]]) => {
+    if (!ctx.baselines.times.has(entry[0])) {
+      writeSafe(original);
+      await baselineWave(ctx, clone, [entry], settings);
+      saveBaselineStore(ctx.baselines);
+      writeSafe(mutated);
+    }
+    return ctx.baselines.times.has(entry[0]);
+  };
   const runWave = async (entries: readonly (readonly [string, readonly string[]])[], soloHead: number) => {
     const runnable = suitePlanOf(entries, norm, mutant, ctx, killed);
     const ordered = orderSuitesForMutant({
@@ -400,7 +413,7 @@ async function runMutantOnClone(req: {
       file: mutant.file,
       fn: mutant.fn,
       stopAtKill: settings.stopAtKill,
-    }).baselined;
+    });
     if (ordered.length === 0) return false;
     return await runOrderedSuites({
       clone,
@@ -414,12 +427,13 @@ async function runMutantOnClone(req: {
       signal: settings.signal,
       soloHead,
       waveSize: WAVE_SUITES,
+      passesUnmutated,
     });
   };
   writeSafe(mutated);
   try {
     const initial = allEntries.filter(
-      ([name]) => ctx.baselines.times.has(name) || ctx.baselines.failed.has(name),
+      ([name]) => ctx.baselines.times.has(name) || ctx.baselines.failed.has(name) || ctx.presumed.has(name),
     );
     for (const [name] of initial) tested.add(name);
     if (await runWave(initial, SEED_SUITES)) return { killed, hitDeadline: true };
@@ -428,7 +442,7 @@ async function runMutantOnClone(req: {
       if (pending.length === 0) break;
       const wave = pending.slice(0, WAVE_SUITES);
       writeSafe(original);
-      await baselineWave(ctx, clone, wave, settings);
+      await baselineWave(ctx, clone, wave, settings, "presumed");
       saveBaselineStore(ctx.baselines);
       if (stopped(settings)) return { killed, hitDeadline: true };
       writeSafe(mutated);
@@ -513,7 +527,7 @@ async function runLocalBatch(req: {
 }
 
 const BOX_ONLY =
-  "near code that ends processes or deletes folders, so its mutants run only in a box; add --fleet, and ANA_BOX=docker or podman to use the engine running here";
+  "it ends processes, deletes folders or hands such code its input, so its mutants run only in a box; add --fleet to use one that takes part";
 
 export async function runMutants(root: string, jobs: readonly Job[], settings: Settings) {
   const realRoot = realpathSync(root);
@@ -555,8 +569,10 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     throw new Error(`clone prefix is held by another mutation run: ${settings.clones}`);
   }
   let scratch: Awaited<ReturnType<typeof mutationScratch>> | undefined;
-  const boxed = settings.fleet === true && boxable(realRoot) && ownBox(realRoot) !== undefined;
-  const guarded = boxOnly(realRoot);
+  const guarded = boxOnly(
+    realRoot,
+    jobs.map(({ file }) => file),
+  );
   const openLocal = async (workers: number): Promise<LocalContext> => {
     if (settings.temporaryClones === true) scratch ??= await mutationScratch("workers");
     const clones = scratch === undefined ? settings.clones : join(scratch.path, "worker");
@@ -565,9 +581,8 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
   const defaultLocal = Math.min(4, Math.max(1, Math.floor(availableParallelism() / 2)));
   try {
     if (settings.fleet === true) {
-      const asked = settings.local ?? settings.jobs ?? defaultLocal;
-      const localWorkers = boxed ? 0 : asked;
-      if (asked < 0) throw new Error("--local must be non-negative");
+      const localWorkers = settings.local ?? settings.jobs ?? defaultLocal;
+      if (localWorkers < 0) throw new Error("--local must be non-negative");
       let localCtx: LocalContext | null = null;
       const stop = new AbortController();
       const onStop = () => stop.abort();
@@ -577,7 +592,6 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
         root,
         tasks,
         localWorkers,
-        boxWorkers: boxed ? asked : 0,
         guarded,
         stopAtKill: settings.stopAtKill,
         seconds: settings.seconds,
@@ -609,7 +623,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     const requested = settings.local ?? settings.jobs ?? defaultLocal;
     if (requested <= 0) throw new Error("no local workers available (--local must be positive)");
     const refused = new Set(tasks.map(({ job }) => job.file)).intersection(guarded);
-    if (refused.size > 0) throw new Error(`${[...refused].join(", ")}: ${BOX_ONLY}`);
+    if (refused.size > 0 && !inBox()) throw new Error(`${[...refused].join(", ")}: ${BOX_ONLY}`);
     const outcome = await runLocalBatch({
       root,
       ctx: await openLocal(requested),
@@ -673,6 +687,7 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
   let runJobs: Job[];
   let reuseCommit: string | undefined;
   let clonesPrefix: string;
+  const baselineCache = args.value("baseline-cache");
   let signal: AbortSignal | undefined;
   let yields: Yields | undefined;
   let stopWatch = () => {};
@@ -687,7 +702,9 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
       stopWatch();
       return args.die(`batch commit mismatch: expected ${reuseCommit}`);
     }
-    clonesPrefix = args.value("clones") ?? join(tmpdir(), `ana-mutate-batch-${String(Bun.nanoseconds())}`);
+    clonesPrefix = resolve(
+      args.value("clones") ?? join(tmpdir(), `ana-mutate-batch-${String(Bun.nanoseconds())}`),
+    );
     runJobs = batch.jobs.map((j) => ({
       file: safeNorm(first, j.file, real),
       out: "",
@@ -724,7 +741,7 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
       deadline,
       clones: clonesPrefix,
       temporaryClones: runtimeProcess.platform === "linux" && args.value("clones") === null,
-      baselineCache: args.value("baseline-cache") ?? undefined,
+      baselineCache: baselineCache === null ? undefined : resolve(baselineCache),
       reuseCommit,
       stream,
       signal,

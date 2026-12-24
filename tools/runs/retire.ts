@@ -1,33 +1,15 @@
 import { DAY_MS } from "#src/meta/text.ts";
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-} from "#src/meta/filesystem.ts";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, mainTree, type Worktree as Tree, worktreeList } from "#src/meta/git.ts";
-import {
-  decodeOutput,
-  hold,
-  held as lockHeld,
-  recordIn,
-  runSync,
-  runTextSyncOrThrow,
-  release as unlock,
-} from "#src/meta/subprocess.ts";
-import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isRecord } from "#src/meta/json-shape.ts";
+import { decodeOutput, runSync, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { homedir } from "#src/meta/os.ts";
 import { errorMessage, parseArgs, runtimeProcess, warn } from "#src/meta/process.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { claimed, releaseLeft, SCRATCH_ROOTS, SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
-import { benchesOf, hostsOf, MUTATION_RUNS, RUNNER_SLOTS } from "./host-config.ts";
+import { benchesOf, hostsOf, Misused, RUNNER_SLOTS } from "./host-config.ts";
 import { release, unreleasedSandboxes } from "./manage.ts";
 import { stillRunning, unlaunchedSeed } from "./receipt.ts";
-import { archived, archiveOf, controllersOf, HERE, Misused, processes, runs } from "./registry.ts";
+import { archived, archiveOf, controllersOf, HERE, processes, runs } from "./registry.ts";
 import { syncRuns, takeRetired } from "./snapshots.ts";
 
 export interface Sweep {
@@ -232,7 +214,12 @@ export function trashIdleSlots(sweep: Sweep, home = homedir()): string[] {
     .filter((entry) => /-slot-\d+$/u.test(entry))
     .map((slot) => [slot, ...entries.filter((e) => e.startsWith(`${slot}.`))].map((e) => join(folder, e)))
     .filter(([slot = "", ...beside]) => {
-      const idle = daysSince(sweep, Math.max(...[slot, ...beside].map((p) => lstatSync(p).mtimeMs)));
+      const idle = daysSince(
+        sweep,
+        Math.max(
+          ...[slot, ...beside].map((p) => lstatSync(p, { throwIfNoEntry: false })?.mtimeMs ?? sweep.now),
+        ),
+      );
       if (idle < TREE_DAYS || seen.some((line) => line.includes(slot))) return false;
       say(sweep, `${slot}: no check for ${idle.toFixed(1)} days, to the Trash`);
       return true;
@@ -257,77 +244,6 @@ function trash(sweep: Sweep, doomed: string[]): string[] {
   return doomed;
 }
 
-const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false });
-
-function cleanCopy(path: string, clone: boolean): boolean {
-  if (stat(path)?.isDirectory() !== true || stat(join(path, ".git"))?.isDirectory() !== true) return false;
-  const ignored = clone ? [":!.ana-mutate-clone", ":!.ana/d2/test-*", ":!.ana/logins-closed.json"] : [];
-  const files = [".", ":!node_modules", ":!packages/ui/node_modules", ...ignored];
-  const refs = ["--all", "--reflog", "HEAD", ...(clone ? [] : ["--not", "HEAD"])];
-  const status = ["--no-optional-locks", "status", "--porcelain", "--ignored", "--untracked-files=all"];
-  return (
-    gitMaybe(path, ...status, "--", ...files) === "" &&
-    gitMaybe(path, "rev-list", "--count", ...refs) === (clone ? "1" : "0")
-  );
-}
-
-function mutationGroup(root: string, side: string, lock: string): boolean {
-  if (!cleanCopy(root, false)) return false;
-  const base = gitMaybe(root, "rev-parse", "--verify", "refs/mutate/base");
-  if (base === null || base !== gitMaybe(root, "rev-parse", "HEAD")) return false;
-  const tree = gitMaybe(root, "rev-parse", "HEAD^{tree}");
-  return (
-    tree !== null &&
-    readdirSync(side).every((name) => {
-      const path = join(side, name);
-      if (path === lock || name === "context") return true;
-      if (name === "baselines.json" && stat(path)?.isFile() === true) {
-        const cache = asRecord(capturedJsonParse(readFileSync(path, "utf8")));
-        return cache?.commit === base && isRecord(cache.suites);
-      }
-      const marker = join(path, ".ana-mutate-clone");
-      return (
-        /^clones\.clone-\d+$/u.test(name) &&
-        cleanCopy(path, true) &&
-        gitMaybe(path, "rev-parse", "HEAD^{tree}") === tree &&
-        stat(marker)?.isFile() === true &&
-        readFileSync(marker, "utf8").trim() === `ana-mutate-clone:${base}`
-      );
-    })
-  );
-}
-
-export function trashIdleMutations(sweep: Sweep, home = homedir()): string[] {
-  const folder = join(realpathSync(home), MUTATION_RUNS);
-  if (!existsSync(folder) || realpathSync(folder) !== folder) return [];
-  return readdirSync(folder)
-    .filter((entry) => /^[\w.-]+-\d+-[a-f0-9]{8}$/u.test(entry))
-    .flatMap((entry) => retireMutation(sweep, folder, entry));
-}
-
-function retireMutation(sweep: Sweep, folder: string, entry: string): string[] {
-  const root = join(folder, entry);
-  const side = `${root}-side`;
-  if (stat(side)?.isDirectory() !== true) return [];
-  const lock = join(side, "clones.ana-mutate.lock");
-  if (stat(lock) && !/ (?:mutate|retire)$/u.test(recordIn(lock))) return [];
-  if (stat(`${lock}.next`) || (sweep.yes ? !hold(lock, "retire") : lockHeld(lock))) return [];
-  try {
-    const inside = readdirSync(side).map((name) => join(side, name));
-    const paths = [root, ...inside.filter((path) => path !== lock)];
-    if (paths.some((path) => daysSince(sweep, lstatSync(path).mtimeMs) < TREE_DAYS)) return [];
-    if (!mutationGroup(root, side, lock) || users().some((line) => line.includes(root))) return [];
-    say(sweep, `${root}: idle mutation worker and its scratch files, to the Trash`);
-    const moved = trash(sweep, [side]);
-    return moved.length === 1 ? [...trash(sweep, [root]), ...moved] : moved;
-  } catch (error) {
-    warn(`${root}: ${errorMessage(error)}, kept`);
-    return [];
-  } finally {
-    if (sweep.yes) unlock(lock);
-  }
-}
-
 export async function retire(args: readonly string[]): Promise<void> {
   const { values } = parseArgs({
     args: [...args],
@@ -342,8 +258,7 @@ export async function retire(args: readonly string[]): Promise<void> {
   );
   const open = await releaseScratch(sweep, [...SCRATCH_ROOTS, SUITE_SCRATCH_ROOT]);
   const archivedRuns = await archiveIdle(sweep, open);
-  if (runtimeProcess.platform === "linux") trashIdleMutations(sweep);
-  else retireUnused(sweep, archivedRuns);
+  if (runtimeProcess.platform !== "linux") retireUnused(sweep, archivedRuns);
   trashIdleSlots(sweep);
   for (const host of hostsOf()) {
     try {

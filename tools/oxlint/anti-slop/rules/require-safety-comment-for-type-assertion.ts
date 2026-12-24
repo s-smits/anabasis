@@ -1,7 +1,7 @@
 // no fix
 import { defineRule, type ESTree } from "@oxlint/plugins";
 import { isTestFile } from "#tools/oxlint/ana/shared.ts";
-import { isSubstantiveSafetyComment, SAFETY_MARKER } from "#tools/oxlint/comment-ratchet.ts";
+import { isSubstantiveSafetyComment, SAFETY_MARKER } from "#tools/oxlint/comment-markers.ts";
 import type { RuleExample } from "#tools/oxlint/rule-examples.ts";
 import { isConstAssertion, matchingSafetyComments, type TypeAssertionNode } from "../shared.ts";
 

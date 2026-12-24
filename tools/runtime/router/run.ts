@@ -3,37 +3,52 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  readlinkSync,
-  renameSync,
   replaceFile,
-  rmSync,
   statSync,
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText } from "#src/meta/git.ts";
-import { hostTool, killProcessGroup, runCaptured, sshOptions } from "#src/meta/subprocess.ts";
+import { killProcessGroup, runCaptured, sshOptions } from "#src/meta/subprocess.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, type JsonValue } from "#src/meta/json-shape.ts";
-import { tmpdir } from "#src/meta/os.ts";
-import { capturedSpawn, errorCode, errorMessage, processAnswers, runtimeProcess } from "#src/meta/process.ts";
-import { dirname, join, resolve } from "#src/meta/path.ts";
+import { capturedSpawn, errorMessage, runtimeProcess } from "#src/meta/process.ts";
+import { join, resolve } from "#src/meta/path.ts";
 import {
   type Bench,
-  benchesOf,
+  benchesForRoot,
   checkHost,
-  checkSlots,
   type Host,
-  hostsOf,
+  hostsFor,
   NO_VERDICT,
   ownName,
   quoted,
-  REMOTE_HOSTS,
-  RUNNER_SLOTS,
-  shellPath,
+  remoteHostsFor,
   snapshotTree,
   spread,
-  sshCommand,
 } from "#tools/runs/host-config.ts";
 import { minuteLoads } from "#tools/runs/load.ts";
+import {
+  answer,
+  armHolds,
+  busyCount,
+  EXIT,
+  holdsSlotIn,
+  LOCKS,
+  type Place,
+  prepareSlot,
+  type Queue,
+  queueOf,
+  Refusal,
+  releaseSlot,
+  retried,
+  say,
+  setting,
+  type Slot,
+  slotCapacity,
+  slotFolder,
+  takeSlot,
+  TASK_SCRIPT,
+  taskOn,
+} from "./slot.ts";
 
 const TASKS = ["test", "typecheck", "lint", "secrets", "gate"];
 const LOCAL_IN_ALL = new Set(["secrets", "typecheck", "lint"]);
@@ -45,8 +60,6 @@ const FORWARDED = [
   "ANA_TEST_IDLE_SECONDS",
   "ANA_CLIMB",
 ];
-const EXIT = { usage: 2, unavailable: 69, noSlot: 75, interrupted: 130, noVerdict: 255 } as const;
-const TASK_SCRIPT = join(import.meta.dir, "task.sh");
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 const LINUX_TESTS = /platform\s*[!=]==\s*"linux"|osIsolationSupport\(/u;
 const BUN_TIMES = "test/.test-timings.json";
@@ -87,147 +100,78 @@ interface Job {
   readonly wall: number;
 }
 
-interface Slot {
-  readonly path: string;
-  readonly number: number;
-}
-
-type Place = Host | undefined;
-
-interface Queue {
-  readonly place: Place;
-  readonly folder: string;
-  readonly count: number;
-}
-
-class Refusal extends Error {
-  readonly code: number;
-  constructor(message: string, code: number) {
-    super(message);
-    this.code = code;
-  }
-}
-
-const heldByThisRunner = new Set<string>();
-const say = (line: string): void => console.error(`runner: ${line}`);
-const slotFolder = (place: Place): string => join(tmpdir(), "ana-runner", place?.ssh ?? "local");
-const slotCapacity = (place: Place): number => (place === undefined ? 1 : checkSlots(place));
-const queueOf = (place: Place): Queue => ({ place, folder: slotFolder(place), count: slotCapacity(place) });
-const LOCAL_STATIC: Queue = {
-  place: undefined,
-  folder: join(tmpdir(), "ana-runner", "local-static"),
-  count: 2,
-};
-
-const CALLER_ENV = (() => {
-  const file = runtimeProcess.env.ANA_RUNNER_HOST_FILE;
-  const read = file !== undefined && existsSync(file) ? readFileSync(file, "utf8") : "";
-  const added = new Set([
-    "ANA_RUNNER_HOST_FILE",
-    ...[...read.matchAll(/^([A-Z_][A-Z0-9_]*)=/gmu)].map(([, name]) => name),
-  ]);
-  return Object.fromEntries(Object.entries(runtimeProcess.env).filter(([name]) => !added.has(name)));
-})();
-
-function setting(name: string, fallback: number): number {
-  const text = runtimeProcess.env[name] ?? "";
-  if (text === "") return fallback;
-  if (!/^\d+$/u.test(text)) {
-    throw new Refusal(`${name} must be a non-negative integer, got '${text}'`, EXIT.usage);
-  }
-  return Number(text);
-}
+const LOCAL_STATIC: Queue = { place: undefined, folder: join(LOCKS, "local-static"), count: 2 };
 
 const ANY_HOST = new Set(["", "auto", "all"]);
+const LINUX = "linux";
+const COOL = 0.5;
 
-function listed(choice: string): { hosts: readonly Host[]; benches: readonly Bench[] } {
+interface Listed {
+  readonly hosts: readonly Host[];
+  readonly remote: readonly Host[];
+  readonly benches: readonly Bench[];
+}
+
+function listed(root: string, choice: string): Listed {
   try {
-    const remote = ANY_HOST.has(choice) ? [] : hostsOf(runtimeProcess.env[REMOTE_HOSTS] ?? "", REMOTE_HOSTS);
-    return { hosts: [...hostsOf(), ...remote], benches: benchesOf() };
+    const apart = choice === "" || choice === "auto";
+    return {
+      hosts: hostsFor(root),
+      remote: apart ? [] : remoteHostsFor(root),
+      benches: benchesForRoot(root),
+    };
   } catch (error) {
     if (choice === "") {
       say(`${errorMessage(error)}; runs here`);
-      return { hosts: [], benches: [] };
+      return { hosts: [], remote: [], benches: [] };
     }
     throw new Refusal(`${errorMessage(error)}; ANA_CHECK_HOST=here runs the task here`, EXIT.usage);
   }
 }
 
-async function armHolds(
-  { name, ssh }: Host,
-  benches: readonly Bench[],
-  then: string,
-  timeoutMs: number,
-): Promise<boolean> {
-  const asked = benches
-    .filter((bench) => bench.host?.name === name)
-    .map(async ({ sitting }) => {
-      const { exitCode, stdout } = await runCaptured(
-        ["ssh", ...sshOptions(ssh), ssh, `${shellPath(sitting)} status`],
-        { timeout: timeoutMs },
-      );
-      return exitCode !== 0 || stdout.split("\n")[0]?.trim() !== "idle";
-    });
-  const holds = (await Promise.all(asked)).some(Boolean);
-  if (holds) say(`a benchmark's arm holds ${name}: ${then}`);
-  return holds;
+async function linuxHosts(
+  order: Awaited<ReturnType<typeof minuteLoads>>["order"],
+  { remote, benches }: Listed,
+  waitMs: number,
+): Promise<Host[]> {
+  const found = order
+    .flatMap(({ host, share, system }) =>
+      host === undefined || system !== "Linux"
+        ? []
+        : [{ host, turn: remote.includes(host) ? 1 : share < COOL ? 0 : 2 }],
+    )
+    .toSorted((a, b) => a.turn - b.turn);
+  const held = await Promise.all(
+    found.map(({ host }) => armHolds(host, benches, "no Linux check goes there now", waitMs)),
+  );
+  return found.flatMap(({ host }, at) => (held[at] === true ? [] : [host]));
 }
-
-function slotOccupied(path: string, mode: "read" | "clean"): boolean {
-  const live = (holder: string): boolean =>
-    holder === String(runtimeProcess.pid)
-      ? heldByThisRunner.has(path)
-      : /^[1-9]\d*$/u.test(holder) && processAnswers(Number(holder));
-  let linkTarget: string | null = null;
-  try {
-    linkTarget = readlinkSync(path);
-  } catch {
-    // Not a symlink.
-  }
-  if (linkTarget !== null) {
-    if (live(linkTarget)) return true;
-    if (mode === "clean") rmSync(path, { force: true });
-    return false;
-  }
-  let held: string[] = [];
-  try {
-    held = readdirSync(path);
-  } catch (error) {
-    if (mode === "clean" && errorCode(error) === "ENOTDIR") rmSync(path, { force: true });
-  }
-  if (held.some(live)) return true;
-  if (mode === "clean") {
-    for (const dead of held) rmSync(join(path, dead), { recursive: true, force: true });
-  }
-  return false;
-}
-
-const busyCount = (folder: string, count: number): number =>
-  Array.from({ length: count }, (_, at) => join(folder, `slot-${String(at + 1)}`)).filter((path) =>
-    slotOccupied(path, "read"),
-  ).length;
 
 async function placesFor(
+  root: string,
   shards: boolean,
-): Promise<{ places: readonly Place[]; picked: boolean; linux: Host | null }> {
+): Promise<{ places: readonly Place[]; picked: boolean; linux: readonly Host[] }> {
   const choice = checkHost()?.trim() ?? "";
-  const here = { places: [undefined], picked: false, linux: null };
+  const here = { places: [undefined], picked: false, linux: [] };
   if (choice === "here") return here;
-  const { hosts, benches } = listed(choice);
+  const all = listed(root, choice);
+  const { hosts, remote, benches } = all;
   if (choice === "" && hosts.length === 0) return here;
   const waitMs = setting("ANA_RUNNER_PICK_WAIT", 5) * 1000;
+  if (choice === LINUX) {
+    const places = await linuxHosts((await minuteLoads([...hosts, ...remote], waitMs)).order, all, waitMs);
+    if (places.length > 0) return { places, picked: true, linux: [] };
+    throw new Refusal("no Linux host answers that no benchmark holds; no task started", EXIT.unavailable);
+  }
   if (ANY_HOST.has(choice)) {
     const started = performance.now();
     const benched = new Set(benches.flatMap((b) => (b.host === undefined ? [] : [b.host.name])));
     const { order: read, silent } = await minuteLoads(
-      [undefined, ...hosts.filter((host) => shards || !benched.has(host.name))],
+      [undefined, ...hosts.filter((host) => shards || !benched.has(host.name)), ...(shards ? remote : [])],
       waitMs,
     );
-    const linux = shards
-      ? read.find(({ host, share, system }) => host !== undefined && system === "Linux" && share < 0.5)?.host
-      : undefined;
     const ranked = read
-      .filter(({ host }) => host === undefined || !benched.has(host.name))
+      .filter(({ host }) => host === undefined || !(benched.has(host.name) || remote.includes(host)))
       .map(({ label, host, share }) => {
         const slots = slotCapacity(host);
         const busy = busyCount(slotFolder(host), slots);
@@ -244,19 +188,19 @@ async function placesFor(
         silent.length === 0 ? "" : `; no answer from ${silent.join(", ")}`
       } (read in ${took}s)`,
     );
-    const cool = choice === "all" ? ranked.filter(({ share }) => share < 0.5) : ranked;
+    const cool = choice === "all" ? ranked.filter(({ share }) => share < COOL) : ranked;
     const kept = cool.length === 0 ? ranked.slice(0, 1) : cool;
-    const spare =
-      linux === undefined ||
-      !benched.has(linux.name) ||
-      !(await armHolds(linux, benches, "its Linux test files run on no Linux host", waitMs));
+    const spare = read.filter(
+      ({ host, share }) => share < COOL || (host !== undefined && remote.includes(host)),
+    );
     return {
       places: kept.length === 0 ? [undefined] : kept.map(({ host }) => host),
       picked: true,
-      linux: linux !== undefined && spare ? linux : null,
+      linux: shards ? await linuxHosts(spare, all, waitMs) : [],
     };
   }
-  const host = hosts.find((each) => each.name === choice || each.ssh === choice);
+  const named = [...hosts, ...remote];
+  const host = named.find((each) => each.name === choice || each.ssh === choice);
   if (host !== undefined) {
     const spare = runtimeProcess.env.ANA_RUNNER_SPARE_HELD === "1";
     const held = await armHolds(
@@ -268,58 +212,38 @@ async function placesFor(
     if (held && spare) {
       throw new Refusal(`no task started on ${host.name}; an arm holds it`, EXIT.unavailable);
     }
-    return { places: [host], picked: false, linux: null };
+    return { places: [host], picked: false, linux: [] };
   }
-  const names = hosts.map((each) => each.name).join(", ");
+  const names = named.map((each) => each.name).join(", ");
   throw new Refusal(
-    `ANA_CHECK_HOST=${choice} names no host; write here, auto, all or one of: ${
+    `ANA_CHECK_HOST=${choice} names no host; write here, auto, all, linux or one of: ${
       names === "" ? "none, since ANA_HOSTS lists no host" : names
     }`,
     EXIT.usage,
   );
 }
 
-function takeSlot(folder: string, count: number): Slot | null {
-  const mine = String(runtimeProcess.pid);
-  const claim = join(folder, `claim-${mine}`);
-  for (let number = 1; number <= count; number++) {
-    const path = join(folder, `slot-${String(number)}`);
-    if (slotOccupied(path, "clean")) continue;
-    mkdirSync(join(claim, mine), { recursive: true });
-    try {
-      renameSync(claim, path);
-      heldByThisRunner.add(path);
-      return { path: join(path, mine), number };
-    } catch {
-      // Another task took it between the two steps.
-    }
-  }
-  rmSync(claim, { recursive: true, force: true });
-  return null;
-}
-
 async function slotAmong(
   queues: readonly Queue[],
   live?: ReadonlySet<Place>,
+  emptiestFirst = false,
 ): Promise<{ place: Place; slot: Slot }> {
   for (const { folder } of queues) mkdirSync(folder, { recursive: true });
   const limit = setting("ANA_RUNNER_QUEUE_WAIT", 2400);
   let waited = 0;
   for (;;) {
-    const ordered =
-      live === undefined
-        ? queues
-        : queues
-            .filter(({ place }) => live.has(place))
-            .toSorted(
-              (a, b) => busyCount(a.folder, a.count) / a.count - busyCount(b.folder, b.count) / b.count,
-            );
+    const open = live === undefined ? queues : queues.filter(({ place }) => live.has(place));
+    const ordered = emptiestFirst
+      ? open.toSorted(
+          (a, b) => busyCount(a.folder, a.count) / a.count - busyCount(b.folder, b.count) / b.count,
+        )
+      : open;
     if (ordered.length === 0) throw new Refusal("no host remains for this chunk", EXIT.noVerdict);
     for (const { place, folder, count } of ordered) {
       const slot = takeSlot(folder, count);
       if (slot !== null) return { place, slot };
     }
-    const ours = [...heldByThisRunner].some((path) => ordered.some(({ folder }) => dirname(path) === folder));
+    const ours = ordered.some(({ folder }) => holdsSlotIn(folder));
     if (!ours) {
       const named = ordered.map(({ place }) => place?.ssh ?? "local").join(" or ");
       if (waited >= limit) {
@@ -332,31 +256,8 @@ async function slotAmong(
   }
 }
 
-async function retried(what: string, step: () => Promise<string | null>): Promise<string | null> {
-  const pause = setting("ANA_RUNNER_RETRY_DELAY", 5);
-  for (let attempt = 1; ; attempt++) {
-    const result = await step();
-    if (result !== null || attempt === 3) return result;
-    say(`${what} failed; retry ${String(attempt)} of 2 in ${String(attempt * pause)}s`);
-    await Bun.sleep(attempt * pause * 1000);
-  }
-}
-
-async function answer(cmd: string[], env?: Record<string, string | undefined>): Promise<string | null> {
-  const result = await runCaptured(cmd, env === undefined ? {} : { env });
-  if (result.exitCode === 0) return result.stdout.trim();
-  if (result.stderr.trim() !== "") console.error(result.stderr.trimEnd());
-  return null;
-}
-
 async function attached(cmd: string[], release: () => void): Promise<number> {
-  const child = capturedSpawn(cmd, {
-    detached: true,
-    env: CALLER_ENV,
-    stdin: "ignore",
-    stdout: "inherit",
-    stderr: "inherit",
-  });
+  const child = capturedSpawn(cmd, { detached: true, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
   const handlers = (["SIGHUP", "SIGINT", "SIGTERM"] as const).map((signal) => {
     const onSignal = (): void => {
       killProcessGroup(child, signal);
@@ -373,17 +274,6 @@ async function attached(cmd: string[], release: () => void): Promise<number> {
   }
 }
 
-const setUp = (host: Host, dir: string): string => `set -eu
-d=${quoted(dir)}
-mkdir -p "$d"
-if [ "$(git -C "$d" rev-parse --git-dir 2>/dev/null || true)" != .git ]; then rm -rf "$d/.git"; git init -q "$d"; fi
-objects="$(git -C ${shellPath(host.tree)} rev-parse --path-format=absolute --git-path objects 2>/dev/null || true)"
-if [ -n "$objects" ]; then printf '%s\\n' "$objects" >"$d/.git/objects/info/alternates"; fi
-rm -f "$d.status"
-printf '%s' ${quoted(readFileSync(TASK_SCRIPT, "utf8"))} >"$d.task.sh"
-df -Pk "$HOME" | awk 'NR == 2 { print $4 }'
-git -C "$d" rev-parse -q --verify 'refs/runner/snapshot^{commit}' 2>/dev/null || true`;
-
 function carried(root: string): string[] {
   const strict = gitMaybe(root, "config", "--type=bool", "--get", "ana.lintStrict") === "true" ? "1" : "";
   return FORWARDED.flatMap((name) => {
@@ -395,67 +285,34 @@ function carried(root: string): string[] {
 
 async function onHost(
   host: Host,
-  slot: number,
+  slot: Slot,
   job: Job,
   release: () => void,
   commitOf: () => string,
 ): Promise<Ran> {
-  const { root, pin } = job;
-  if (pin === "") throw new Refusal(`${root} pins no Bun in package.json's packageManager`, EXIT.usage);
-  const dir = `${RUNNER_SLOTS}/${ownName()}-slot-${String(slot)}`;
-  const ssh = (...words: string[]): string[] => ["ssh", ...sshOptions(host.ssh), ...words];
-  const setup = await retried("the slot's set-up", () => answer(ssh(host.ssh, setUp(host, dir))));
-  if (setup === null) throw new Refusal(`${host.ssh} does not answer; no task started`, EXIT.unavailable);
-  const [free = "", have = ""] = setup.split("\n");
-  const least = setting("ANA_RUNNER_MIN_FREE_GB", 3);
-  if (!/^\d+$/u.test(free) || Number(free) < least * 1024 * 1024) {
-    throw new Refusal(
-      `${host.ssh} reads '${free}' KiB free, and a task needs ${String(least)} GiB; no task started`,
-      EXIT.unavailable,
-    );
-  }
-  const commit = commitOf();
-  if (have === commit) {
-    say(`reused ${root} on ${host.ssh}, slot ${String(slot)}, as ${commit.slice(0, 9)}`);
-  } else {
-    const sent = await retried("the push", () =>
-      answer(
-        [
-          hostTool("git"),
-          "-C",
-          root,
-          "push",
-          "--quiet",
-          "--no-verify",
-          "--force",
-          `${host.ssh}:${dir}`,
-          `${commit}:refs/runner/snapshot`,
-        ],
-        { ...runtimeProcess.env, GIT_SSH_COMMAND: sshCommand(host.ssh) },
-      ),
-    );
-    if (sent === null) {
-      throw new Refusal(`${host.ssh} did not take the tree; no task started`, EXIT.unavailable);
-    }
-    say(`sent ${root} to ${host.ssh}, slot ${String(slot)}, as ${commit.slice(0, 9)}`);
-  }
+  const { root, pin, wall } = job;
+  const dir = await prepareSlot(host, slot, { root, pin }, commitOf);
   const prefix = `${root}/`;
   const remoteTask = job.task.map((arg) =>
     arg === root ? "." : arg.startsWith(prefix) ? arg.slice(prefix.length) || "." : arg,
   );
   const words = [
     ...carried(root),
-    "/bin/bash --norc",
-    ...[`${dir}.task.sh`, "host", dir, pin, String(job.wall), ...remoteTask].map(quoted),
+    taskOn(dir, pin, wall, remoteTask),
     ...(runtimeProcess.stdout.isTTY ? [] : ["2>&1 | cat"]),
   ];
-  let status = await attached(ssh("-tt", host.ssh, words.join(" ")), release);
+  let status = await attached(["ssh", ...sshOptions(host.ssh), "-tt", host.ssh, words.join(" ")], release);
   let times = "";
   if (status !== EXIT.noVerdict) {
     const bunTimes = quoted(`${dir}/${BUN_TIMES}`);
     const rewritten = `! cmp -s ${bunTimes} ${quoted(`${dir}.times`)} && cat ${bunTimes}`;
     const left = await retried("reading the status", () =>
-      answer(ssh(host.ssh, `cat ${quoted(`${dir}.status`)} && { ${rewritten} || true; }`)),
+      answer([
+        "ssh",
+        ...sshOptions(host.ssh),
+        host.ssh,
+        `cat ${quoted(`${dir}.status`)} && { ${rewritten} || true; }`,
+      ]),
     );
     const [first = "", ...rest] = (left ?? "").split("\n");
     status = /^\d+$/u.test(first) ? Number(first) : EXIT.noVerdict;
@@ -468,10 +325,7 @@ async function onHost(
 }
 
 async function inSlot(host: Place, slot: Slot, job: Job, commitOf: () => string): Promise<Ran> {
-  const release = (): void => {
-    rmSync(slot.path, { recursive: true, force: true });
-    heldByThisRunner.delete(dirname(slot.path));
-  };
+  const release = (): void => releaseSlot(slot);
   try {
     if (host === undefined) {
       const { root, pin, wall, task } = job;
@@ -485,7 +339,7 @@ async function inSlot(host: Place, slot: Slot, job: Job, commitOf: () => string)
       const after = written();
       return { status, times: after === before ? "" : after };
     }
-    return await onHost(host, slot.number, job, release, commitOf);
+    return await onHost(host, slot, job, release, commitOf);
   } finally {
     release();
   }
@@ -561,7 +415,7 @@ function shardChunks(
 async function sharded(
   job: Job,
   places: readonly Place[],
-  linux: Host | null,
+  linux: readonly Host[],
   commitOf: () => string,
 ): Promise<number> {
   const [name = "test", ...named] = job.task;
@@ -580,17 +434,18 @@ async function sharded(
   );
   const slots = places.reduce((sum, host) => sum + slotCapacity(host), 0);
   const chunks = shardChunks(files, store, places, slots);
-  const onLinux =
-    linux === null
-      ? []
-      : files.filter((file) => {
-          const path = resolve(job.root, file);
-          return existsSync(path) && LINUX_TESTS.test(readFileSync(path, "utf8"));
-        });
+  const onLinux = files.filter((file) => {
+    const path = resolve(job.root, file);
+    return existsSync(path) && LINUX_TESTS.test(readFileSync(path, "utf8"));
+  });
+  const again =
+    linux.length === 0
+      ? `; no Linux host is free, so ${String(onLinux.length)} files with Linux tests ran on none`
+      : `, and ${String(onLinux.length)} again on ${linux.map((host) => host.name).join(" or ")}`;
   const where = places.map((host) => `${host?.name ?? ownName()} (${String(slotCapacity(host))})`).join(", ");
   say(
     `all: ${String(files.length)} test files in ${String(chunks.length)} chunks over ${where}${
-      linux === null || onLinux.length === 0 ? "" : `, and ${String(onLinux.length)} again on ${linux.name}`
+      onLinux.length === 0 ? "" : again
     }`,
   );
   const exits: number[] = [];
@@ -622,36 +477,41 @@ async function sharded(
     }
     return status;
   };
-  const live = new Set([...places, ...(linux === null ? [] : [linux])]);
+  const live = new Set<Place>([...places, ...linux]);
+  const readOnLinux = async (): Promise<boolean> => {
+    if (linux.length === 0 || onLinux.length === 0) return true;
+    try {
+      for (;;) {
+        const seat = await slotAmong(linux.map(queueOf), live);
+        if (!NO_VERDICT.has(await once(seat, onLinux))) return true;
+        live.delete(seat.place);
+      }
+    } catch (error) {
+      if (!(error instanceof Refusal) || !NO_VERDICT.has(error.code)) throw error;
+      say(error.message);
+    }
+    say(`all: ${String(onLinux.length)} files with Linux tests have no verdict from Linux`);
+    return false;
+  };
   const queues = places.map(queueOf);
-  const [{ unrun }] = await Promise.all([
+  const [linuxRead, { unrun }] = await Promise.all([
+    readOnLinux(),
     spread([{ slots }], chunks, {
       run: async (chunk) => {
         while (queues.some(({ place }) => live.has(place))) {
-          const seat = await slotAmong(queues, live);
+          const seat = await slotAmong(queues, live, true);
           if (!NO_VERDICT.has(await once(seat, chunk.files))) return "done";
           live.delete(seat.place);
         }
         return "elsewhere";
       },
     }),
-    linux === null || onLinux.length === 0
-      ? null
-      : (async () => {
-          try {
-            const seat = await slotAmong([queueOf(linux)], live);
-            if (NO_VERDICT.has(await once(seat, onLinux))) live.delete(linux);
-          } catch (error) {
-            if (!(error instanceof Refusal) || !NO_VERDICT.has(error.code)) throw error;
-            say(`${error.message}; the other chunks' verdicts stand`);
-          }
-        })(),
   ]);
   if (unrun.length > 0) {
     say(`all: ${String(unrun.length)} chunks found no place that gave a verdict`);
     return EXIT.noVerdict;
   }
-  return exits.find((status) => status !== 0) ?? 0;
+  return exits.find((status) => status !== 0) ?? (linuxRead ? 0 : EXIT.noVerdict);
 }
 
 const lacksOf = async (place: Place, needs: readonly Need[], timeoutMs: number): Promise<string[]> => {
@@ -679,7 +539,7 @@ async function ablePlaces(places: readonly Place[], task: readonly string[]): Pr
     say(`skipping ${named.join(", ")}`);
     return asked.filter(({ lacks }) => lacks.length === 0).map(({ place }) => place);
   }
-  if ((await lacksOf(undefined, needs, waitMs)).length > 0) return places;
+  if (checkHost()?.trim() === LINUX || (await lacksOf(undefined, needs, waitMs)).length > 0) return places;
   say(`no selected host has what the task needs: ${named.join(", ")}; running locally`);
   return [undefined];
 }
@@ -687,7 +547,7 @@ async function ablePlaces(places: readonly Place[], task: readonly string[]): Pr
 async function main(argv: readonly string[]): Promise<number> {
   const [root = "", pin = "", ...task] = argv;
   if (!TASKS.includes(task[0] ?? "")) {
-    throw new Refusal(`usage: run.js <tree> <bun pin> {${TASKS.join("|")}} [arguments...]`, EXIT.usage);
+    throw new Refusal(`usage: run.ts <tree> <bun pin> {${TASKS.join("|")}} [arguments...]`, EXIT.usage);
   }
   const job: Job = { root, pin, task, wall: setting("ANA_RUNNER_WALL", 3600) || 3600 };
   const all = checkHost()?.trim() === "all";
@@ -699,14 +559,14 @@ async function main(argv: readonly string[]): Promise<number> {
     );
   }
   if (all && LOCAL_IN_ALL.has(task[0] ?? "")) {
-    listed("all");
+    listed(root, "all");
     const { slot } = await slotAmong([LOCAL_STATIC]);
     return (await inSlot(undefined, slot, job, () => "")).status;
   }
   const isPath = (arg: string): boolean =>
     TEST_FILE.test(arg) || statSync(join(root, arg), { throwIfNoEntry: false })?.isDirectory() === true;
   const shards = all && task[0] === "test" && task.slice(1).every(isPath);
-  const { places: rawPlaces, picked, linux } = await placesFor(shards);
+  const { places: rawPlaces, picked, linux } = await placesFor(root, shards);
   const places = picked ? await ablePlaces(rawPlaces, task) : rawPlaces;
   let commit: string | null = null;
   const commitOf = (): string => (commit ??= snapshotTree(root, "runner snapshot"));

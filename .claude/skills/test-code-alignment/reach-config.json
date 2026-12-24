@@ -1,12 +1,6 @@
 {
   "roots": ["src", "tools", "packages/ui/src"],
-  "exclude": [
-    "packages/ui/src/**/*.tsx",
-    "packages/ui/src/live.ts",
-    "packages/ui/src/mount.ts",
-    "packages/ui/src/url-sync.ts",
-    "packages/ui/src/waited.ts"
-  ],
+  "exclude": ["packages/ui/src/**/*.tsx", "packages/ui/src/live.ts", "packages/ui/src/mount.ts"],
   "suites": [
     "test",
     "packages/ui/test/readings.test.ts",

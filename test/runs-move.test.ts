@@ -12,7 +12,7 @@ import { join } from "../src/meta/path.ts";
 import { move } from "../tools/runs/move.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 import { writeReceipt } from "../tools/runs/receipt.ts";
-import { Misused } from "../tools/runs/registry.ts";
+import { Misused } from "../tools/runs/host-config.ts";
 
 const roots: string[] = [];
 afterAll(() => {

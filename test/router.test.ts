@@ -12,7 +12,6 @@ import {
   unlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { gitMaybe } from "../src/meta/git.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
@@ -24,6 +23,7 @@ import { execTextSync, spawnTextSync } from "./helpers/bun-spawn-sync.ts";
 import { waitFor } from "./helpers/processes.ts";
 
 const ROUTER = join(import.meta.dir, "..", "tools", "runtime", "router");
+const ROUTER_ENTRY = `import ${JSON.stringify(join(ROUTER, "run.ts"))}; // hostsFor\n`;
 const realPs = Bun.which("ps") ?? "/bin/ps";
 const MACHINE = execTextSync("uname", ["-n"]).trim().split(".")[0] ?? "";
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-router-")));
@@ -74,7 +74,7 @@ exit "$status"
 `;
 
 const RECORDING_BUN = `#!/bin/bash
-case "$*" in *run.js*) exec ${capturedExecPath} "$@" ;; esac
+case "$*" in *router/run.ts*) exec ${capturedExecPath} "$@" ;; esac
 if [[ "\${1-}" == --version ]]; then echo 1.4.2; exit 0; fi
 if [[ "\${1-}" == install ]]; then exit 0; fi
 printf 'bun=%s\\tactive=%s\\tstrict=%s\\tworkers=%s\\tbail=%s\\tclimb=%s\\tpaths=%s\\thostLoad=%s\\thosts=%s\\targs=%s\\n' "$0" "\${ANA_RUNNER_ACTIVE-}" \\
@@ -203,11 +203,11 @@ tree(templateSource, {
   edited: "old",
   deleted: "old",
   "tools/runs/discover.ts": "tracked",
-  "tools/runtime/gate.ts": "the gate",
+  "tools/runtime/router/run.ts": ROUTER_ENTRY,
 });
 writeFileSync(join(templateSource, "edited"), "committed");
 commit(templateSource, "second");
-tree(plain, { "package.json": '{\n  "name": "anabasis"\n}\n', "tools/runtime/gate.ts": "the gate" });
+tree(plain, { "package.json": '{\n  "name": "anabasis"\n}\n', "tools/runtime/router/run.ts": ROUTER_ENTRY });
 execTextSync(capturedExecPath, [join(ROUTER, "install.ts")], {
   env: { ...baseEnv, HOME: templateHome, ANA_HOSTS: undefined },
 });
@@ -340,7 +340,7 @@ function makeCase(options: { readonly copySource?: boolean } = {}) {
   const hostHome = (host: string): string => join(homes, host);
   const slot = (host: string, k: number): string =>
     join(homes, host, ".cache/ana-runner", `${MACHINE}-slot-${String(k)}`);
-  const queueOf = (host: string): string => join(tmp, "ana-runner", host);
+  const queueOf = (host: string): string => join(home, ".cache/ana-runner/held", host);
   const connections = (): { host: string; how: string; socket: string; options: string[] }[] =>
     linesOf(log).map((line) => {
       const [host = "", how = "", socket = "", ...flags] = line.split(" ");
@@ -395,7 +395,7 @@ async function routedCase(args: readonly string[], cwd = templateSource) {
   const sb = makeCase();
   const result = await sb.run(args, { ANA_HOSTS: "[]" }, cwd);
   expect(result.status, result.stderr).toBe(0);
-  return { queued: existsSync(join(sb.tmp, "ana-runner", "local")), pinned: sb.pinned, ...lastCall(sb.home) };
+  return { queued: existsSync(sb.queueOf("local")), pinned: sb.pinned, ...lastCall(sb.home) };
 }
 
 describe.concurrent("the router on the command line", () => {
@@ -485,22 +485,11 @@ describe.concurrent("the router on the command line", () => {
       });
     const files = () => readdirSync(join(other, ".local", "bin")).toSorted();
     expect((await install()).status).toBe(0);
-    const installed = join(other, ".local", "share", "ana-runner");
-    expect(readFileSync(join(installed, "task.sh"), "utf8")).toBe(
-      readFileSync(join(ROUTER, "task.sh"), "utf8"),
-    );
-    expect(readdirSync(installed).toSorted()).toEqual(["INSTALLED", "run.js", "task.sh"]);
     expect(readFileSync(foreign, "utf8")).toBe(readFileSync(join(ROUTER, "bun"), "utf8"));
     const after = files();
     expect(after.filter((name) => name.startsWith("bun.before-router-"))).toHaveLength(1);
     expect((await install()).status).toBe(0);
     expect(files()).toEqual(after);
-    const receipt = join(installed, "INSTALLED");
-    writeFileSync(receipt, '{"commit":"oldcommit"}');
-    expect((await install()).status).toBe(0);
-    expect(files()).toEqual(after);
-    const named = /"commit":\s*"([^"]*)"/u.exec(readFileSync(receipt, "utf8"))?.[1] ?? "";
-    expect(named.startsWith(gitMaybe(ROUTER, "rev-parse", "HEAD") ?? "no head")).toBe(true);
   });
 });
 
@@ -517,7 +506,7 @@ describe.concurrent("which host runs a task", () => {
         const refused = await sb.run(["test"], { ANA_CHECK_HOST: choice });
         expect(refused.status, choice).toBe(2);
         expect(refused.stderr, choice).toContain(`ANA_CHECK_HOST=${choice} names no host`);
-        expect(refused.stderr, choice).toContain("here, auto, all or one of: m1, zbook");
+        expect(refused.stderr, choice).toContain("here, auto, all, linux or one of: m1, zbook");
         expect(sb.connections()).toEqual([]);
         expect(calls(sb.home)).toEqual([]);
       }),
@@ -590,7 +579,7 @@ describe.concurrent("which host runs a task", () => {
         expect(failed.stderr).toContain("all: 2 files on zbook exited 4");
         writeFileSync(join(sb.hostHome("fake-linux"), "fail"), "69");
         const unread = await sb.run(["test"], { ANA_CHECK_HOST: "all", EVAL_RUNNER });
-        expect(unread.status, unread.stderr).toBe(0);
+        expect(unread.status, unread.stderr).toBe(255);
         expect(unread.stderr).toContain("all: no verdict from zbook on 2 files");
       })(),
       (async () => {
@@ -616,9 +605,38 @@ describe.concurrent("which host runs a task", () => {
           ANA_RUNNER_QUEUE_WAIT: "0",
           EVAL_RUNNER,
         });
-        expect(busy.status).toBe(0);
+        expect(busy.status).toBe(255);
         expect(busy.stderr).toContain("waited 0s for a slot on fake-linux; no task started");
       })(),
+      (async () => {
+        const sb = setUp("idle", 0, "Linux");
+        sb.loaded("fake-peer", 4, 0, "Linux");
+        const env = { ANA_CHECK_HOST: "all", ANA_REMOTE_HOSTS: JSON.stringify([PEER]) };
+        const result = await sb.run(["test"], env);
+        expect(result.status, result.stderr).toBe(0);
+        expect(sb.ran("fake-peer"), result.stderr).toBe(false);
+        expect(new Set(linuxRan(sb)).isSupersetOf(new Set(WALLED))).toBe(true);
+        writeFileSync(join(sb.hostHome("fake-linux"), "old-git"), "");
+        const able = await sb.run(["test"], { ...env, ANA_CHECK_HOST: "linux" });
+        expect(able.status, able.stderr).toBe(0);
+        expect(able.stderr).toContain("skipping zbook (no git replay --ref)");
+        expect(sb.ran("fake-peer")).toBe(true);
+      })(),
+      ...["all", "linux"].map(async (choice) => {
+        const sb = setUp("idle", 2.4, "Linux");
+        sb.loaded("fake-peer", 4, 0, "Linux");
+        const env = { ANA_CHECK_HOST: choice, ANA_REMOTE_HOSTS: JSON.stringify([PEER]), EVAL_RUNNER };
+        const away = await sb.run(["test"], env);
+        expect(away.status, away.stderr).toBe(0);
+        expect([sb.ran("fake-peer"), linuxRan(sb)], choice).toEqual([true, []]);
+        for (const slot of ["slot-1", "slot-2"]) {
+          mkdirSync(join(sb.queueOf("fake-peer"), slot, String(runtimeProcess.pid)), { recursive: true });
+        }
+        const elsewhere = { TMPDIR: sb.home, ANA_TEST_TMPDIR: sb.home, ANA_RUNNER_QUEUE_WAIT: "0" };
+        const taken = await sb.run(["test"], { ...env, ...elsewhere });
+        expect(taken.status, taken.stderr).toBe(choice === "all" ? 255 : 0);
+        expect(calls(sb.hostHome("fake-linux")).length > 0, choice).toBe(choice === "linux");
+      }),
       ...[
         ["an arm holds the lock: pid 1", 0, "Linux"],
         ["idle", 2.4, "Linux"],
@@ -631,6 +649,29 @@ describe.concurrent("which host runs a task", () => {
         expect(linuxRan(sb)).toEqual([]);
       }),
     ]);
+  });
+
+  it("reads the lists from .env.runs, gives a task none of them, and sets them for a tree that cannot", async () => {
+    const sb = makeCase({ copySource: true });
+    writeFileSync(join(sb.source, ".env.runs"), `ANA_HOSTS='${HOSTS}'\nANA_LOGINS=1\n`);
+    const unset = { ANA_HOSTS: undefined };
+    const EVAL_RUNNER = JSON.stringify([
+      { name: "bench", host: "zbook", store: "store", sitting: "sitting.sh", packs: ["pack"] },
+    ]);
+    const away = await sb.run(["test"], { ...unset, EVAL_RUNNER, ANA_CHECK_HOST: "m1" });
+    expect(away.status, away.stderr).toBe(0);
+    expect(sb.ran("fake-mac")).toBe(true);
+    const none = await sb.run(["test"], { ANA_HOSTS: "", ANA_CHECK_HOST: "m1" });
+    expect(none.status, none.stderr).toBe(2);
+    const here = await sb.run(["run", "typecheck"], { ...unset, ANA_CHECK_HOST: "all" });
+    expect(here.status, here.stderr).toBe(0);
+    expect(calls(sb.home).filter(({ hosts }) => hosts !== "")).toEqual([]);
+    writeFileSync(
+      join(sb.source, "tools/runtime/router/run.ts"),
+      "console.log(process.env.ANA_HOSTS, process.env.ANA_RUNNER_HOST_FILE);",
+    );
+    const older = await sb.run(["test"], { ...unset, ANA_CHECK_HOST: "m1" });
+    expect(older.stdout.trim()).toBe(`${HOSTS} ${join(sb.source, ".env.runs")}`);
   });
 
   it("leaves benchmark hosts out of auto unconditionally while still guarding explicit naming and landing overrides", async () => {
@@ -1048,7 +1089,7 @@ describe.concurrent("which host runs a task", () => {
     const staticQueue = sb.queueOf("local-static");
     for (const slot of ["slot-1", "slot-2"]) {
       rmSync(join(staticQueue, slot), { recursive: true, force: true });
-      symlinkSync(String(runtimeProcess.pid), join(staticQueue, slot));
+      mkdirSync(join(staticQueue, slot, String(runtimeProcess.pid)), { recursive: true });
     }
     const full = await sb.run(["run", "lint"], { ANA_CHECK_HOST: "all", ANA_RUNNER_QUEUE_WAIT: "0" });
     expect(full.status).toBe(75);
@@ -1069,22 +1110,22 @@ describe.concurrent("which host runs a task", () => {
     sb.loaded("fake-linux", 4, 0);
     const localQueue = sb.queueOf("local");
     mkdirSync(localQueue, { recursive: true });
-    symlinkSync(String(runtimeProcess.pid), join(localQueue, "slot-1"));
+    mkdirSync(join(localQueue, "slot-1", String(runtimeProcess.pid)), { recursive: true });
     const result = await sb.run(["test"], { ANA_CHECK_HOST: "all", ANA_HOSTS: hosts });
     expect(result.status, result.stderr).toBe(0);
     expect(calls(sb.hostHome("fake-mac")).length).toBe(1);
     expect(calls(sb.hostHome("fake-linux")).length).toBe(1);
     const macQueue = sb.queueOf("fake-mac");
     mkdirSync(macQueue, { recursive: true });
-    symlinkSync(String(runtimeProcess.pid), join(macQueue, "slot-2"));
+    mkdirSync(join(macQueue, "slot-2", String(runtimeProcess.pid)), { recursive: true });
     const single = await sb.run(["test", "test/a.test.ts"], { ANA_CHECK_HOST: "all", ANA_HOSTS: hosts });
     expect(single.status, single.stderr).toBe(0);
     expect(calls(sb.hostHome("fake-mac")).length).toBe(1);
     expect(calls(sb.hostHome("fake-linux")).length).toBe(2);
-    rmSync(join(macQueue, "slot-2"));
+    rmSync(join(macQueue, "slot-2"), { recursive: true, force: true });
     const linuxQueue = sb.queueOf("fake-linux");
     mkdirSync(linuxQueue, { recursive: true });
-    symlinkSync(String(runtimeProcess.pid), join(linuxQueue, "slot-2"));
+    mkdirSync(join(linuxQueue, "slot-2", String(runtimeProcess.pid)), { recursive: true });
     const flipped = await sb.run(["test", "test/a.test.ts"], { ANA_CHECK_HOST: "all", ANA_HOSTS: hosts });
     expect(flipped.status, flipped.stderr).toBe(0);
     expect(calls(sb.hostHome("fake-mac")).length).toBe(2);
@@ -1101,7 +1142,7 @@ describe.concurrent("which host runs a task", () => {
     );
     const localQueue = sb.queueOf("local");
     mkdirSync(localQueue, { recursive: true });
-    symlinkSync(String(runtimeProcess.pid), join(localQueue, "slot-1"));
+    mkdirSync(join(localQueue, "slot-1", String(runtimeProcess.pid)), { recursive: true });
     const rows: readonly {
       readonly busy: readonly number[];
       readonly load: readonly number[];
@@ -1122,7 +1163,7 @@ describe.concurrent("which host runs a task", () => {
         rmSync(queue, { recursive: true, force: true });
         mkdirSync(queue, { recursive: true });
         for (let k = 1; k <= (busy[at] ?? 0); k++) {
-          symlinkSync(String(runtimeProcess.pid), join(queue, `slot-${String(k)}`));
+          mkdirSync(join(queue, `slot-${String(k)}`, String(runtimeProcess.pid)), { recursive: true });
         }
         sb.loaded(place, 4, 4 * (load[at] ?? 0));
       }
@@ -1145,30 +1186,14 @@ describe.concurrent("which host runs a task", () => {
     sb.loaded("fake-linux", 4, 8);
     const localQueue = sb.queueOf("local");
     mkdirSync(localQueue, { recursive: true });
-    symlinkSync(String(runtimeProcess.pid), join(localQueue, "slot-1"));
+    mkdirSync(join(localQueue, "slot-1", String(runtimeProcess.pid)), { recursive: true });
     const macQueue = sb.queueOf("fake-mac");
     mkdirSync(macQueue, { recursive: true });
-    symlinkSync(String(runtimeProcess.pid), join(macQueue, "slot-1"));
+    mkdirSync(join(macQueue, "slot-1", String(runtimeProcess.pid)), { recursive: true });
     const result = await sb.run(["run", "typecheck"], { ANA_CHECK_HOST: "auto", ANA_HOSTS: hosts });
     expect(result.status, result.stderr).toBe(0);
     expect(calls(sb.hostHome("fake-mac")).length).toBe(1);
     expect(calls(sb.hostHome("fake-linux")).length).toBe(0);
-  });
-
-  it("starts a task here without the host list the router read for it, and with one its caller set", async () => {
-    await Promise.all(
-      [true, false].map(async (read) => {
-        const sb = makeCase();
-        const file = join(sb.home, ".env.runs");
-        writeFileSync(file, `ANA_HOSTS=${HOSTS}\nANA_LOGINS=1\n`);
-        const result = await sb.run(["test"], {
-          ANA_CHECK_HOST: "here",
-          ANA_RUNNER_HOST_FILE: read ? file : undefined,
-        });
-        expect(result.status, result.stderr).toBe(0);
-        expect(lastCall(sb.home)?.hosts).toBe(read ? "" : HOSTS);
-      }),
-    );
   });
 
   it("refuses a setting that is no count, and a tree that pins no Bun, before any host is asked", async () => {
@@ -1430,16 +1455,16 @@ describe.concurrent("the slots", () => {
       expect(heldIn(queue)).toEqual([]);
       mkdirSync(join(queue, "slot-1", "99999999"), { recursive: true });
       rmSync(join(queue, "slot-2"), { recursive: true, force: true });
-      symlinkSync("99999999", join(queue, "slot-2"));
+      mkdirSync(join(queue, "slot-2", "99999999"), { recursive: true });
       const third = await slots.started("third", { ANA_CHECK_HOST: "m1", ANA_RUNNER_QUEUE_WAIT: "0" });
       const fourth = await slots.started("fourth", { ANA_CHECK_HOST: "m1", ANA_RUNNER_QUEUE_WAIT: "0" });
       expect(heldIn(queue).length).toBe(2);
       await slots.finish(third);
       await slots.finish(fourth);
       rmSync(join(queue, "slot-1"), { recursive: true, force: true });
-      symlinkSync(String(runtimeProcess.pid), join(queue, "slot-1"));
+      mkdirSync(join(queue, "slot-1", String(runtimeProcess.pid)), { recursive: true });
       rmSync(join(queue, "slot-2"), { recursive: true, force: true });
-      symlinkSync(String(runtimeProcess.pid), join(queue, "slot-2"));
+      mkdirSync(join(queue, "slot-2", String(runtimeProcess.pid)), { recursive: true });
       expect((await sb.run(["test"], { ANA_CHECK_HOST: "m1", ANA_RUNNER_QUEUE_WAIT: "0" })).status).toBe(75);
       rmSync(join(queue, "slot-1"), { recursive: true, force: true });
       rmSync(join(queue, "slot-2"), { recursive: true, force: true });

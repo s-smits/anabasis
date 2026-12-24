@@ -206,7 +206,7 @@ describe.concurrent("python", () => {
     ]);
     expect(dry.out).toContain("refused: 1 live: live-one");
     expect(yes.out).toContain("refused: 1 live: live-one");
-    expect(yes.code).toBe(1);
+    expect([yes.code, yes.out.includes("waits for a live campaign")]).toEqual([0, true]);
     expect([unread.code, unread.out.includes("could not be counted")]).toEqual([1, true]);
     expect(existsSync(pinnedPythonDir(made.peerHome))).toBe(false);
     const forced = await made.run(["--yes", "--force"], { env: pin, fleet });
@@ -265,7 +265,7 @@ describe.concurrent("the table of tools", () => {
     ]);
     expect(dry.out).toContain("refused: 1 live: live-one");
     expect(yes.out).toContain("refused: 1 live: live-one");
-    expect(yes.code).toBe(1);
+    expect(yes.code).toBe(0);
     expect(unread.code).toBe(1);
     expect(unread.out).toContain("could not be counted");
     expect(version(made.peerHome)).toContain("1.0.0");

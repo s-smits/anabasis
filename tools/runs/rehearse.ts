@@ -36,7 +36,8 @@ import { harnessBuilder } from "../campaign/harness-builder.ts";
 import type { Seated } from "../campaign/round.ts";
 import { sessionCommand } from "../campaign/session.ts";
 import { codeLine } from "./manage.ts";
-import { Misused, SEED_FILE } from "./registry.ts";
+import { SEED_FILE } from "./registry.ts";
+import { Misused } from "./host-config.ts";
 
 const ENDS = ["pass", "fail", "none"] as const;
 type End = (typeof ENDS)[number];

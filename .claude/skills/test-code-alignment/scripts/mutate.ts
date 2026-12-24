@@ -157,7 +157,7 @@ function faultRound(round: Round, book: Book) {
   const { notebook, versions, marks } = book;
   const guarded = boxOnly(book.tree, [...new Set(book.faults.map(({ file }) => file))]);
   const { mayRun, leftAt, noteUnread, noteUnfit, reasonFor } = testsAt(book, round.places, guarded);
-  const [sound, nth] = [new Map<string, Set<string>>(), nthInFunction(book.faults)];
+  const [sound, busy, nth] = [new Map<string, Set<string>>(), new Set<Fault>(), nthInFunction(book.faults)];
   const byId = new Map(book.faults.map((fault) => [fault.id, fault]));
   const isScarce = (place: Place, { file }: Fault) =>
     place.is === "box" ? guarded.has(file) : barredFrom("box", file, guarded) !== null;
@@ -182,7 +182,7 @@ function faultRound(round: Round, book: Book) {
   return {
     run: (places: ReadonlySet<Place>) =>
       drain<Fault>(round, places, {
-        busy: new Set(),
+        busy,
         wanted: (place) => {
           notebook.refresh();
           if (Date.now() - told > SAY_MS) {
@@ -239,11 +239,12 @@ async function sweep(round: Round, home: string, paths: readonly string[], base:
   const filesOf = (...states: readonly State[]) =>
     new Set(book.faults.filter((fault) => states.includes(book.stateOf(fault))).map(({ file }) => file));
   const [faults, marking] = [faultRound(round, book), markers(round.places)];
-  await Promise.all([
+  const others = new Set([...round.places].filter((place) => !marking.has(place)));
+  const ready = Promise.all([
     checkTypes(book, round),
     markStale(round, book.marks, filesOf("waiting"), false),
-    faults.run(new Set([...round.places].filter((place) => !marking.has(place)))),
   ]);
+  await Promise.all([faults.run(others), ready.then(() => faults.run(marking))]);
   do await faults.run(round.places);
   while (
     !round.halted() &&

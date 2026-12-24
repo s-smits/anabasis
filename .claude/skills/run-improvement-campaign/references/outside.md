@@ -22,6 +22,10 @@ A harness is built on one machine and read on another. Before the pair, `runs be
 - A fault the tool has on every machine belongs to the harness. Leave it and name it beside the score.
 - Running `runs bench` again after reading the report goes on as it stands.
 
+## When a task fails
+
+One failed task does not end the pair: the plain solver still gets its half, and only a deliberate stop holds it back. Work that was delivered but not marked is marked later from the kept files, without solving again. The judge's reader shares its Python with the solver, so add nothing to it between the two halves. Give the late marking a copy of its own and say so beside the score.
+
 ## The eight tasks
 
 Pass `--tasks` explicitly to `studies/harness2/score.ts`.

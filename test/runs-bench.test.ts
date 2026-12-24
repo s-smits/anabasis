@@ -180,8 +180,16 @@ describe("runs bench", () => {
     expect(steps[7]).toContain("you@bench");
     expect(steps[7]).toContain(`pi:${RUN}`);
     expect(steps[7]).toContain("pi:base");
-    expect(steps[7]).toContain("--yes && ");
-    expect(steps[7]).not.toContain("--yes; ");
+    const joined = steps[7]?.match(/--yes; (\[ .+? &&)/u)?.[1] ?? "false &&";
+    for (const [exit, goes] of [
+      [0, true],
+      [1, true],
+      [64, false],
+      [143, false],
+    ] as const) {
+      const ran = Bun.spawnSync(["sh", "-c", `sh -c 'exit ${String(exit)}'; ${joined} echo second`]);
+      expect(ran.stdout.toString()).toBe(goes ? "second\n" : "");
+    }
     expect([
       conditionOf({}),
       conditionOf({ runtime: "pi", solver: "opus", effort: "high" }),

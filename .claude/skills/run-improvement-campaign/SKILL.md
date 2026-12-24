@@ -14,6 +14,8 @@ description: "Improve Anabasis from one campaign to the next: forecast a run, la
 - Keep as many runs live as the operator allows, and let them differ as widely as they can: backend, domain or one part.
 - Have the next version built, reviewed, forecast and previewed **before** a run pauses. Read the newest comparison before you launch it, and check that it does not carry the fault that comparison showed.
 - Never change or stop a live run to repair it. The repair goes into the next run.
+- Keep one regular check beside the waits, every two hours, in the session that leads the runs. A wait sees one event. The check finds what no wait sees: a run without a wait, a silent log, an overdue step, something promised to the operator. It reads `ACTIVE.md`, `due` and `runs active`, gives no permission and stays silent when nothing changed.
+- `ACTIVE.md` names the check and what it looks for. After a compaction or a restart, list the timers first and set a missing one again. Replace the check when the phase changes. Delete it when no run is live and nothing is owed.
 
 ## 2. Forecast
 

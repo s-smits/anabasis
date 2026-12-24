@@ -219,7 +219,7 @@ export function stepsOf(plan: Plan): Step[] {
       ),
     on(
       `roll ${label}, then ${baselineLabel}, on login ${login}`,
-      `nohup sh -c ${quoted(`${reference} --yes && ${bare} --yes`)} >> ${rolled} 2>&1 < /dev/null & echo "rolling in process $!, which writes ${rolled}; the sitting's status names the arm"`,
+      `nohup sh -c ${quoted(`${reference} --yes; [ $? -le 1 ] && ${bare} --yes`)} >> ${rolled} 2>&1 < /dev/null & echo "rolling in process $!, which writes ${rolled}; the sitting's status names the arm"`,
     ),
   ];
 }

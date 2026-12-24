@@ -17,6 +17,7 @@ import { openVerifier, type VerifyResult } from "../src/kernel/verify.ts";
 import { manifestOf, readAnswerFiles } from "../src/kernel/answer-files.ts";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -27,9 +28,10 @@ import {
   utimesSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { asString, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
+import { solveDirs } from "../src/sandbox/policy.ts";
 import { join } from "../src/meta/path.ts";
 import { NUDGE } from "../src/solver/prompt.ts";
 import {
@@ -682,6 +684,7 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
     const calls = events().filter(({ kind }) => kind === "solve.call");
     expect(calls.at(-1)?.data.text).toContain("Submitted.");
     expect(ending).toEqual({ outcome: "pass" });
+    expect(existsSync(solveDirs(asString(calls.at(-1)?.data.solve) ?? "").root)).toBe(false);
   });
 
   it("gives a sandboxed hook immutable public hashes even for immediate, backdated edits", async () => {

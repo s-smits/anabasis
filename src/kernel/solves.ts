@@ -204,10 +204,10 @@ function computeSolves(events: readonly LogEvent[], upTo: number, comparison?: s
 
 const allSolves = memoByArray((events: readonly LogEvent[]) => computeSolves(events, events.length));
 
-export function solvesIn(events: readonly LogEvent[], upTo?: number, comparison?: string): Solve[] {
-  return upTo === undefined && comparison === undefined
+export function solvesIn(events: readonly LogEvent[], upTo = events.length, comparison?: string): Solve[] {
+  return upTo === events.length && comparison === undefined
     ? allSolves(events).slice()
-    : computeSolves(events, upTo ?? events.length, comparison);
+    : computeSolves(events, upTo, comparison);
 }
 
 export function examinerSessions(

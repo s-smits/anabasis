@@ -173,6 +173,13 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
     });
   }, 20_000);
 
+  it("ends a command that stops the program watching its time", async () => {
+    await withSeat(async (env) => {
+      const shell = await env.exec("kill -STOP $PPID; sleep 30", { timeout: 1 }, context);
+      expect(shell.ok ? "" : shell.error.code).toBe("timeout");
+    });
+  }, 20_000);
+
   it("ends a command on abort and cancels a queued file operation before it starts", async () => {
     await withSeat(async (env, wall) => {
       value(await env.writeFile("warm", "", context));
@@ -210,7 +217,10 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       expect((await env.readTextFile("does-not-exist", context)).ok).toBe(false);
       const abort = new AbortController();
       abort.abort();
+      const working = workersOf(wall);
+      expect(() => runtimeProcess.kill(-Math.min(...working), 0)).not.toThrow();
       const refused = await env.readTextFile("batch-0.txt", withAbortSignal(abort.signal, context));
+      expect(workersOf(wall)).toEqual(working);
       expect(refused.ok).toBe(false);
       if (!refused.ok) expect(refused.error.code).toBe("aborted");
       expect((await env.createTempDir("no", withAbortSignal(abort.signal, context))).ok).toBe(false);
@@ -220,7 +230,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       expect(value(await env.readTextFile("after-abort.txt", context))).toBe("\uFEFFrecovered");
       let heard = 0;
       const thrown = await env.exec(
-        "for i in 1 2 3 4 5; do echo $i; sleep 0.05; done",
+        "seq 1 300000",
         {
           onOutput: () => {
             heard += 1;

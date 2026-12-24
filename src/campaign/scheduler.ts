@@ -344,10 +344,7 @@ function decision(state: CampaignState): Move | null {
     move: "compare",
     fresh: pair.fresh,
     reference: pair.old,
-    why:
-      missing > 0
-        ? `decide promotion on ${plural(state.supply.held, "newly written task")} after Examiner stalled`
-        : "decide promotion on newly written tasks",
+    why: `decide promotion on ${plural(state.supply.held, "newly written task")}`,
   };
 }
 

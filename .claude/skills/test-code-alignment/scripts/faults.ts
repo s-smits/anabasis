@@ -1,11 +1,10 @@
 import { hashJsonValue } from "#src/meta/digest.ts";
-import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
+import { readFileSync } from "#src/meta/filesystem.ts";
 import { join } from "#src/meta/path.ts";
 import { countBy } from "#src/meta/text.ts";
 import * as ts from "typescript5";
-import { lineOf, MODULE, scopeWithin, scriptKindOf } from "./shared.ts";
 
-export interface Mutant {
+export interface Fault {
   readonly id: string;
   readonly file: string;
   readonly line: number;
@@ -14,8 +13,75 @@ export interface Mutant {
   readonly end: number;
   readonly text: string;
   readonly fn: string;
-  readonly fnOnly: boolean;
+  readonly code: string;
+  readonly source: string;
+  readonly sealed: boolean;
 }
+
+export interface NamedFunction {
+  readonly file: string;
+  readonly name: string;
+  readonly start: number;
+  readonly end: number;
+  readonly declLine: number;
+  readonly endLine: number;
+  readonly body: { readonly start: number; readonly end: number; readonly block: boolean };
+}
+
+export const scriptKindOf = (file: string) => (file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+export const lineOf = (tree: ts.SourceFile, pos: number) => tree.getLineAndCharacterOfPosition(pos).line + 1;
+
+export const MODULE = "<module>";
+
+export function scopeWithin(node: ts.Node, outer: string, tree: ts.SourceFile): string {
+  if (!ts.isFunctionLike(node) && !ts.isClassLike(node)) {
+    if (outer !== MODULE || !ts.isVariableDeclaration(node) || node.initializer === undefined) return outer;
+    const named = ts.isFunctionLike(node.initializer) || ts.isClassLike(node.initializer);
+    return named ? outer : node.name.getText(tree);
+  }
+  const { parent } = node;
+  const named = ts.isVariableDeclaration(parent) || ts.isPropertyDeclaration(parent) ? parent : node;
+  const name = ts.isConstructorDeclaration(node)
+    ? "constructor"
+    : ts.getNameOfDeclaration(named)?.getText(tree);
+  const kind = ts.isGetAccessor(node) ? "get " : ts.isSetAccessor(node) ? "set " : "";
+  if (name === undefined) return outer;
+  return `${outer === MODULE ? "" : `${outer}.`}${kind}${name}`;
+}
+
+export function functionsOf(root: string, file: string): NamedFunction[] {
+  const tree = ts.createSourceFile(
+    file,
+    readFileSync(join(root, file), "utf8"),
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKindOf(file),
+  );
+  const found: NamedFunction[] = [];
+  const visit = (node: ts.Node, outer: string): void => {
+    const scope = scopeWithin(node, outer, tree);
+    const body = ts.isFunctionLike(node) && "body" in node ? node.body : undefined;
+    if (scope !== outer && body !== undefined) {
+      const [start, end] = [node.getStart(tree), node.getEnd()];
+      found.push({
+        file,
+        name: scope,
+        start,
+        end,
+        declLine: lineOf(tree, start),
+        endLine: lineOf(tree, end),
+        body: { start: body.getStart(tree), end: body.getEnd(), block: ts.isBlock(body) },
+      });
+    }
+    ts.forEachChild(node, (child) => visit(child, scope));
+  };
+  visit(tree, MODULE);
+  const names = Map.groupBy(found, (fn) => fn.name);
+  return found.map((fn) =>
+    names.get(fn.name)?.length === 1 ? fn : { ...fn, name: `${fn.name}@${String(fn.start)}` },
+  );
+}
+
 const SWAPS: Readonly<Record<string, string>> = {
   "<": "<=",
   "<=": "<",
@@ -157,65 +223,52 @@ function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, str
   });
 }
 
-export function mutantsOf(root: string, file: string): Mutant[] {
+// SAFETY: a written return type keeps what a body does from changing any type outside it; a constructor and a parameter's default can still set one.
+const seals = (node: ts.Node, child: ts.Node): boolean =>
+  ts.isFunctionLike(node) &&
+  !ts.isConstructorDeclaration(node) &&
+  node.type !== undefined &&
+  "body" in node &&
+  child === node.body;
+
+const unitOf = (node: ts.Node, tree: ts.SourceFile, outer: ts.Node | undefined) =>
+  node.parent === tree || (outer !== undefined && outer === node.parent && ts.isClassLike(outer))
+    ? node
+    : outer;
+
+export function faultsOf(root: string, file: string): Fault[] {
   if (file === MAC_ONLY) return [];
-  const source = readFileSync(join(root, file), "utf8");
-  const lines = source.split("\n");
-  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindOf(file));
-  const found: Omit<Mutant, "id">[] = [];
-  const names: string[] = [];
-  const visit = (node: ts.Node, fn: string, fnOnly: boolean): void => {
+  const text = readFileSync(join(root, file), "utf8");
+  const lines = text.split("\n");
+  const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKindOf(file));
+  const [found, codes] = [new Array<Fault>(), new Map<ts.Node, string>()];
+  const codeOf = (unit: ts.Node) => {
+    const code = codes.get(unit) ?? hashJsonValue(unit.getText(tree)).slice(0, 10);
+    codes.set(unit, code);
+    return code;
+  };
+  const visit = (node: ts.Node, fn: string, outer: ts.Node | undefined, sealed: boolean): void => {
     if (inert(node)) return;
-    for (const [start, end, text, label] of edits(node, tree)) {
+    const unit = unitOf(node, tree, outer) ?? node;
+    for (const [start, end, put, label] of edits(node, tree)) {
       const line = lineOf(tree, start);
-      names.push(hashJsonValue([fn, lines[line - 1]?.trim() ?? "", node.getText(tree), label]).slice(0, 10));
-      found.push({ file, line, label, start, end, text, fn, fnOnly });
+      const source = lines[line - 1]?.trim() ?? "";
+      const id = hashJsonValue([fn, source, node.getText(tree), label]).slice(0, 10);
+      found.push({ id, file, line, label, start, end, text: put, fn, code: codeOf(unit), source, sealed });
     }
     const scope = scopeWithin(node, fn, tree);
     ts.forEachChild(node, (child) => {
-      const outside = !ts.isFunctionLike(node) || child === node.name;
-      visit(child, ts.isFunctionLike(node) && outside ? fn : scope, outside ? fnOnly : true);
+      const outside = ts.isFunctionLike(node) && child === node.name;
+      visit(child, outside ? fn : scope, unit, sealed || seals(node, child));
     });
   };
-  visit(tree, MODULE, false);
-  const [alike, seen] = [countBy(names, (name) => name), new Map<string, number>()];
-  return found.map((one, at) => {
-    const name = names[at] ?? "";
-    const place = (seen.get(name) ?? 0) + 1;
-    seen.set(name, place);
-    const many = alike[name] ?? 1;
+  ts.forEachChild(tree, (child) => visit(child, MODULE, undefined, false));
+  const [alike, seen] = [countBy(found, ({ id }) => id), new Map<string, number>()];
+  return found.map((one) => {
+    const place = (seen.get(one.id) ?? 0) + 1;
+    seen.set(one.id, place);
+    const many = alike[one.id] ?? 1;
     const twin = many === 1 ? "" : `-${String(place)}of${String(many)}`;
-    return { ...one, id: `${file}:${name}${twin}:${one.label}` };
+    return { ...one, id: `${file}:${one.id}${twin}:${one.label}` };
   });
-}
-
-export const mutantsById = (root: string, file: string): ReadonlyMap<string, Mutant> =>
-  new Map((existsSync(join(root, file)) ? mutantsOf(root, file) : []).map((one) => [one.id, one]));
-
-export function mutantIds(root: string, file: string, lines?: ReadonlySet<number>) {
-  return new Set(
-    mutantsOf(root, file)
-      .filter((m) => lines === undefined || lines.has(m.line))
-      .map((m) => m.id),
-  );
-}
-
-export function collectMutantTasks<
-  J extends { readonly file: string; readonly out: string; readonly ids?: ReadonlySet<string> },
->(root: string, jobs: readonly J[]) {
-  const tasks = jobs.flatMap((job) => {
-    const mutants = mutantsOf(root, job.file).filter(({ id }) => job.ids?.has(id) ?? true);
-    const wanted = [...(job.ids ?? [])].filter((id) => id.startsWith(`${job.file}:`));
-    const stale = wanted.length - mutants.length;
-    if (stale > 0) {
-      console.error(
-        `stale --only IDs in ${job.file}: ${String(stale)}/${String(wanted.length)} matched no current mutant (code moved since recorded)`,
-      );
-    }
-    return mutants.map((mutant) => ({ mutant, job }));
-  });
-  if (tasks.length === 0 && jobs.some(({ ids }) => ids !== undefined && ids.size > 0)) {
-    throw new Error("none of the IDs asked for is a mutant of these files, so nothing ran");
-  }
-  return tasks;
 }

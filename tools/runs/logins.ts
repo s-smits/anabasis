@@ -59,7 +59,7 @@ const NOTED = [
   ["seven_day_routines", "routines"],
 ] as const;
 const SUBS: Readonly<Record<"claude" | "codex" | "antigravity", Readonly<Record<string, string>>>> = {
-  claude: { max: "1", ultra: "2" },
+  claude: { max: "1", ultra: "3" },
   codex: { pro100: "2", pro200: "4" },
   antigravity: { pro: "1", ultra: "2" },
 };

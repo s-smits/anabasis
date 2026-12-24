@@ -286,8 +286,8 @@ async function runTarget(
   } finally {
     port.aborted = true;
     clearTimeout(timer);
-    rmSync(marker);
     for (const pid of port.live) killProcessGroupId(pid, "SIGKILL");
+    rmSync(marker, { force: true });
   }
 }
 

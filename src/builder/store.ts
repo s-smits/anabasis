@@ -578,7 +578,7 @@ export function exactPracticeSummary(
 
 const BIN_SMOKE_ERR_RE =
   /(?:ModuleNotFoundError|ImportError|SyntaxError|syntax error|Cannot find (?:module|package)|command not found|bad interpreter|No solution found|Failed to (?:fetch|download))/u;
-const [BIN_SMOKE_CAP, BIN_SMOKE_TIMEOUT] = [12, 5];
+const [BIN_SMOKE_CAP, BIN_SMOKE_TIMEOUT, BINS_AT_ONCE, ENV_CHECK_SECONDS] = [12, 5, 3, 15];
 const CANNOT_START: ReadonlySet<number | null> = new Set([126, 127]);
 
 async function checkBinSmoke(
@@ -604,7 +604,7 @@ async function checkBinSmoke(
       }));
   };
   const targets = [...binsIn(toolTree, "", tools), ...binsIn(build, "build/", [])].slice(0, BIN_SMOKE_CAP);
-  const issues = await pooled(targets, 3, async (target): Promise<string | null> => {
+  const issues = await pooled(targets, BINS_AT_ONCE, async (target): Promise<string | null> => {
     try {
       const cmd = `w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$w"' EXIT && mkdir "$w/cache" "$w/home" && (cd "$w/home" && env ${build === null ? "-u PYTHONPATH " : ""}UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$w/cache" ${shellQuote(target.path)} ${target.arg}) </dev/null >/dev/null`;
       const { exitCode, output } = await captureSandboxed(sandbox, cmd, {
@@ -639,7 +639,7 @@ async function checkEnvScript(
     ({ output } = await captureSandboxed(
       sandbox,
       `source ${shellQuote(sandbox.toolBuild != null ? envFile : label)}; printf '\\n${ENV_CHECK_MARKER}%d\\n' "$?"`,
-      { timeout: 15, envScript: false, signal },
+      { timeout: ENV_CHECK_SECONDS, envScript: false, signal },
     ));
   } catch (error) {
     return `${label} failed while sourced: ${errorMessage(error)}.`;

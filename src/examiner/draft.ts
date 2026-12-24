@@ -88,8 +88,6 @@ const nonEmpty = (description?: string) =>
 const nonBlank = (description?: string) =>
   Type.String({ pattern: "\\S", ...keyIfDefined("description", description) });
 const optStrs = (description: string) => Type.Optional(Type.Array(nonEmpty(), { description }));
-const uniqueOrUndef = (list?: readonly string[]) =>
-  list !== undefined && list.length > 0 ? [...new Set(list)] : undefined;
 const TEXT_FILE = Type.Object({ path: nonEmpty(), text: Type.String() });
 export const TEXT_FILES = Type.Optional(
   Type.Array(
@@ -394,16 +392,10 @@ function draftedFrom(args: DraftArgs): Draft {
     rules,
     evaluatorLanguage: "python",
     submittedDir: "submitted",
-    checks: args.checks.map(({ id, rule, rules: extra, assertion, tools: checkTools }) => ({
-      id,
-      rule,
-      ...keyIfDefined("rules", uniqueOrUndef(extra)),
-      assertion,
-      ...keyIfDefined("tools", uniqueOrUndef(checkTools)),
-    })),
+    checks: args.checks,
     ...checkerFields(args),
     ...keyIfDefined("objective", objective),
-    ...keyIfDefined("objectiveTools", uniqueOrUndef(tools)),
+    ...keyIfDefined("objectiveTools", tools),
   };
 }
 

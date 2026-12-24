@@ -112,7 +112,8 @@ const keep = (items: readonly Part[]): string[] => items.filter(isString);
 const fmt = (v: number): string => String(Number(Math.abs(v).toPrecision(4)));
 const ratio = (a: number, b: number): string => `${String(a)}/${String(b)}`;
 const pct = (a: number, b: number): string => `${String(Math.round((a / b) * 100))}%`;
-const clip = (v: JsonValue | undefined): string => boundText(textOf(v), 600).shown;
+const QUOTED_BYTES = 600;
+const clip = (v: JsonValue | undefined): string => boundText(textOf(v), QUOTED_BYTES).shown;
 const asc = (values: readonly number[]) => values.toSorted((a, b) => a - b);
 const named = (row: JsonObject, keys: readonly string[]): string[] =>
   keys.flatMap((k) => (isString(row[k]) ? [`${k}=${row[k]}`] : []));

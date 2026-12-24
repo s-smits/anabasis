@@ -64,6 +64,7 @@ export interface Desk {
 
 const ANSWER_MAX_BYTES = 1024 * 1024;
 const RESULT = { bytes: 50 * 1024 - 512, lines: 2000 - 2 };
+const KEPT = RESULT.lines - 2;
 const SKIP_DIRS = new Set(
   "node_modules __pycache__ venv .git .venv .cache .npm .bun .local .config .pi .codex .claude .tmp .pytest_cache .mypy_cache .ruff_cache".split(
     " ",
@@ -226,6 +227,7 @@ const BEFORE_SUBMIT_SECONDS = 30;
 export const BEFORE_SUBMIT = {
   seconds: BEFORE_SUBMIT_SECONDS,
   bytes: 4096,
+  held: 8192,
   nudgePrefix: BEFORE_SUBMIT_NUDGE_PREFIX,
   format: (exitCode: number | null, output: string): string | null => {
     if (exitCode === 0) return null;
@@ -240,7 +242,7 @@ export const BEFORE_SUBMIT = {
   ): Promise<string | null> => {
     let out = "";
     const onOutput = (chunk: string) => {
-      out = (out + chunk).slice(0, BEFORE_SUBMIT.bytes * 2);
+      out = (out + chunk).slice(0, BEFORE_SUBMIT.held);
     };
     const ran = await env.exec(command, { timeout, onOutput }, context).catch(() => null);
     return ran?.ok === true ? BEFORE_SUBMIT.format(ran.value.exitCode, out) : null;
@@ -396,9 +398,8 @@ export function text(value: string, details: JsonObject | null = null): ToolExec
 }
 
 async function capped(value: string, name: string, api: ToolExecutionApi, context: Context): Promise<string> {
-  const lines = RESULT.lines - 2;
-  const head = boundText(value, Math.floor((RESULT.bytes * 3) / 4), "head", Math.floor((lines * 3) / 4)).text;
-  const tail = boundText(value, Math.floor(RESULT.bytes / 4), "tail", Math.floor(lines / 4)).text;
+  const head = boundText(value, Math.floor((RESULT.bytes * 3) / 4), "head", Math.floor((KEPT * 3) / 4)).text;
+  const tail = boundText(value, Math.floor(RESULT.bytes / 4), "tail", Math.floor(KEPT / 4)).text;
   const file = await spill(value, name, api, context);
   return `${head}\n\n[Left out here: all but the first ${String(Buffer.byteLength(head))} and the last ${String(Buffer.byteLength(tail))} of ${plural(Buffer.byteLength(value), "byte")}.${file === undefined ? "" : ` The full file is at ${file}.`}]\n\n${tail}`;
 }

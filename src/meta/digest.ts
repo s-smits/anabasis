@@ -27,8 +27,8 @@ function fileHash(full: string, stat: NonNullable<ReturnType<typeof lstatSync>>)
   if (Math.abs(Date.now() - Number(stat.ctimeMs)) < RACY_MS) return hashFileRaw(full);
   const key = `${String(stat.dev)}:${String(stat.ino)}:${String(stat.size)}:${String(stat.mtimeMs)}:${String(stat.ctimeMs)}`;
   const digest = FILE_HASHES.get(key) ?? hashFileRaw(full);
-  if (FILE_HASHES.size >= FILE_HASH_CAP) FILE_HASHES.clear();
   FILE_HASHES.set(key, digest);
+  if (FILE_HASHES.size > FILE_HASH_CAP) FILE_HASHES.clear();
   return digest;
 }
 

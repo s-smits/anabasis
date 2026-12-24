@@ -93,7 +93,11 @@ export const checks = {
   left: () => meet("mark-left", "mark-right"),
   right: () => meet("mark-right", "mark-left"),
   hangs: () => new Promise(() => {}),
-  lingers: async (req) => (await req.runtime.tools.run({ toolId: "${LINGER}" }), true),
+  lingers: async (req) => {
+    if (req.publicTask.publicInput.wipes) rmSync(join(process.env.TMPDIR, ".ana-running"), { recursive: true });
+    await req.runtime.tools.run({ toolId: "${LINGER}" });
+    return true;
+  },
   answers: () => true,
   fast: () => true,
   spins: () => { for (;;) {} },
@@ -190,7 +194,7 @@ const BRIEF = {
     check("right", "cell"),
     check("hangs", "hang"),
     check("answers", "hang"),
-    check("lingers", "linger", { tools: [LINGER] }),
+    check("lingers", "linger", { input: ["$.wipes"], tools: [LINGER] }),
     check("spins", "spin"),
     check("wipesAndSpins", "wipe"),
     check("spinsAfterFast", "spinRace"),
@@ -350,8 +354,11 @@ describe.skipIf(!osIsolationSupport().ok)("a verdict's checks", () => {
   });
 
   it("leave no tool running once a check has run past its time", async () => {
-    expect(await within(brief(task("linger"), {}), 5000)).toMatchObject({ kind: "faulty", check: "lingers" });
-    await untilMarked(LINGER, false);
+    for (const wipes of [false, true]) {
+      const said = await within(brief(task("linger", { wipes }), {}), 5000);
+      expect(said).toMatchObject({ kind: "faulty", check: "lingers" });
+      await untilMarked(LINGER, false);
+    }
   });
 
   it("fault one that holds the cell's thread, and decide nothing when one ends the cell's process", async () => {

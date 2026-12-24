@@ -15,7 +15,7 @@ import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
 import { DIFFICULTY_SCALE } from "../src/examiner/difficulty.ts";
-import { FULL_CREDIT, systemPrompt, UNASKED } from "../src/examiner/prompt.ts";
+import { ASKED, FULL_CREDIT, POINTED, systemPrompt } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults, departure, frozenChecker } from "../src/kernel/acceptance.ts";
@@ -74,6 +74,7 @@ import {
 import { present } from "./helpers/matchers.ts";
 import { scriptedModel } from "./helpers/fixture-pack.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
+import { withPoints } from "./helpers/points.ts";
 
 const OBJECTIVE = { quantity: "mass in kg", direction: "lower" } as const;
 const SOLVER = "claude/claude-opus-5-5";
@@ -248,11 +249,13 @@ describe("draft shape and session gate", () => {
     const mixedDraft: Draft = {
       ...RUBRIC_DRAFT,
       objective: { ...RUBRIC_OBJECTIVE, items: [...RUBRIC_OBJECTIVE.items, judgeItem] },
+      tasks: withPoints(RUBRIC_DRAFT.tasks),
     };
     const judgedBy = (rest: string): Draft => ({
       ...SOUND,
       evaluator: `${SOUND.evaluator}${rest}`,
       objective: { ...RUBRIC_OBJECTIVE, items: [judgeItem] },
+      tasks: withPoints(SOUND.tasks),
     });
     const multiRule: Draft = {
       ...SOUND,
@@ -327,9 +330,11 @@ describe("draft shape and session gate", () => {
       [judgedBy("objective = lambda request, runtime: 1\n"), "rather than `def objective`"],
       [{ ...SOUND, objective: { ...OBJECTIVE, items: [judgeItem] } }, 'requires direction "higher"'],
       [mixedDraft, "first-party judging reviewer", "code-only"],
+      [{ ...mixedDraft, tasks: RUBRIC_DRAFT.tasks }, "example 0: `hidden.points` holds 0 points"],
     ];
     const broken = draftFaults({
       ...MEASURED,
+      tasks: withPoints(MEASURED.tasks),
       evaluator: "def objective(:",
       objective: { ...RUBRIC_OBJECTIVE, items: [judgeItem] },
     });
@@ -357,7 +362,7 @@ describe("draft shape and session gate", () => {
       expect(mode.opening.split("\n\n")).toHaveLength(4 + 2 * extra.length);
       expect(mode.opening).toContain(prompt);
       expect(mode.system).toContain("treat any grading formula in the brief as a proposal");
-      for (const text of ["score the computed work and let a Judge decide", UNASKED])
+      for (const text of ["score the computed work and let marked points carry judgement", ASKED, POINTED])
         expect(mode.system.includes(text)).toBe(lane === "judged");
       const put = toolOf(mode);
       expect(/judge/iu.test(JSON.stringify(put.parameters))).toBe(lane === "judged");
@@ -377,15 +382,17 @@ describe("draft shape and session gate", () => {
     }
   });
 
-  it("freezes weightless judgements, which settle ties only beside code items", async () => {
+  it("freezes weightless judgements, whose points carry half of the total beside code items and all of it alone", async () => {
     for (const code of [[], RUBRIC_OBJECTIVE.items]) {
       const s = seat("draft", []);
       const mode = drafting({ ...s.request, reading: async () => ({ faults: [], notes: [] }) }, async (act) =>
         act(),
       );
       const put = toolOf(mode);
+      const base = code.length === 0 ? SOUND : RUBRIC_DRAFT;
       const draft = {
-        ...(code.length === 0 ? SOUND : RUBRIC_DRAFT),
+        ...base,
+        tasks: withPoints(base.tasks),
         objective: { ...RUBRIC_OBJECTIVE, items: [...code, judgeItem] },
       };
       const args = draftArgs(draft);
@@ -396,10 +403,10 @@ describe("draft shape and session gate", () => {
       await invoke(put, "put", args);
       const frozen = present(draftOf(read(s.log))?.objective);
       expect(frozen).toStrictEqual(draft.objective);
-      const tied = code.length > 0;
-      expect(codeObjective(frozen)).toEqual(tied ? RUBRIC_OBJECTIVE : undefined);
-      expect(judgeWeightsFor(frozen)?.tieBreak === true).toBe(tied);
-      expect(objectiveLine(frozen).includes("where code does not decide")).toBe(tied);
+      const mixed = code.length > 0;
+      expect(codeObjective(frozen)).toEqual(mixed ? RUBRIC_OBJECTIVE : undefined);
+      expect(judgeWeightsFor(frozen)).toEqual({ code: mixed ? 1 : 0, judge: 1, marks: true });
+      expect(objectiveLine(frozen).includes("for half of the total")).toBe(mixed);
       expect(JSON.stringify(publicObjective(frozen))).not.toContain(judgeItem.criterion);
       expect(draftFaults(draft, "code-only").join(" ")).toContain("first-party judging reviewer");
     }
@@ -470,9 +477,9 @@ describe("draft shape and session gate", () => {
     expect(
       [RUBRIC_OBJECTIVE.items, [...RUBRIC_OBJECTIVE.items, judged], [judged]].map(
         (items) =>
-          /The Judge (decides|compares)/u.exec(systemPrompt({ ...RUBRIC_OBJECTIVE, items }))?.[1] ?? null,
+          /ranked by (its share|the mean)/u.exec(systemPrompt({ ...RUBRIC_OBJECTIVE, items }))?.[1] ?? null,
       ),
-    ).toEqual([null, "decides", "compares"]);
+    ).toEqual([null, "the mean", "its share"]);
 
     const walledSeat = seat("draft", [drafted(SOUND), finish]);
     const seenPaths: { home: string; cwd: string | undefined }[] = [];
@@ -676,6 +683,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     const judgedName = `${STEM}-judged-cal`;
     const judgedDraft: Draft = {
       ...SOUND,
+      tasks: withPoints(SOUND.tasks),
       objective: {
         quantity: "clarity",
         direction: "higher",
@@ -855,10 +863,8 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     opened(same, false, REVIEWER);
     const kept = starting(same, [SOUND], [answering("12"), answering("18"), answering("24")], 2);
     expect((await kept.run("d-1")).ended).toBe("stands");
-    expect([kept.audits, kept.tried]).toEqual([
-      [3],
-      ["12", "18", "24"].map((answer, at) => [`ex-00${String(at + 1)}`, answer]),
-    ]);
+    expect(kept.audits).toEqual([3]);
+    expect(kept.tried).toEqual(["12", "18", "24"].map((answer, at) => [`ex-00${String(at + 1)}`, answer]));
 
     const ruled = `${STEM}-trial-ruled`;
     opened(ruled, false, REVIEWER);

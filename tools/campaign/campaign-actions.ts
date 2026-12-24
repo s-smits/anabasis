@@ -1,3 +1,4 @@
+import { reviewWritten } from "#src/audit/batch.ts";
 import { auditPractice, practiceAdvice } from "#src/audit/draft-audit.ts";
 import { Type } from "typebox";
 import { formatComparisonHistory } from "#src/builder/prompt.ts";
@@ -48,7 +49,7 @@ import { errorMessage } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { waitOut } from "#src/solver/run.ts";
 import { endingWith, text, tool } from "#src/tools/answer.ts";
-import { builderHints, runExamine, unreleasedHintLeak } from "../eval/examine.ts";
+import { runExamine } from "../eval/examine.ts";
 import { type AskedSetting, PROMOTED, resolveCheckpoint } from "./campaign.ts";
 import {
   awaitsOperator,
@@ -91,7 +92,6 @@ export interface CampaignContext {
   examining?: { session: string; readonly done: Promise<void>; awaited?: boolean } | null;
   releasing?: Promise<void>;
   examiner?: ReturnType<typeof conversing>;
-  queuedHints?: string[];
 }
 
 const COMPARE_SKIP = new Set([...CALL_KINDS].filter((k) => k !== "solve.call"));
@@ -186,12 +186,6 @@ function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: S
   const { promise: onRecord, resolve } = Promise.withResolvers<void>();
   const examiner = c.examiner ?? conversing(c.seats.examine ?? examine);
   c.examiner = examiner;
-  c.queuedHints ??= [];
-  const hints = c.queuedHints;
-  hints.length = 0;
-  const messaging = builderHints(c.campaign, (message) => {
-    hints.push(message);
-  });
   const work = runExamine({
     campaign: c.campaign,
     setting: c.setting,
@@ -208,21 +202,10 @@ function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: S
           turning: () => {
             halted(c, b);
           },
-          messaging,
         },
         wall && { ...wall, sharedDir: b.sharedDir },
       ),
-  })
-    .then(async () => {
-      for (const message of hints.splice(0)) {
-        if (unreleasedHintLeak(c.campaign, message) === null)
-          await b.steer(`Examiner hint (optional):\n${message}`);
-      }
-      return refreshCampaign(c, b);
-    })
-    .finally(() => {
-      hints.length = 0;
-    });
+  }).then(() => refreshCampaign(c, b));
   return { session: id, work, onRecord, held: new Set(taskSets(passTurn.events).held) };
 }
 
@@ -346,13 +329,26 @@ async function freezePair(
   return notice;
 }
 
+async function attacked(c: CampaignContext, b: Bench): Promise<boolean> {
+  try {
+    return !spent(c, b) && (await reviewWritten(c.log, b.request.reviewTasks, b.kill));
+  } catch (error) {
+    failMove(c, b, "compare", error);
+    return false;
+  }
+}
+
 async function supplyPair(c: CampaignContext, b: Bench, signal: AbortSignal | undefined) {
   while (live(c, b, signal)) {
     const { turn, decided } = actionTurn(c);
     if (pendingDecision(turn.events) === null || boundedPause(turn.events, c.began)) return;
     if (decided.move !== "examine" && (decided.move !== "compare" || decided.id !== undefined)) return;
     if (c.examining == null) {
-      if (decided.move === "compare" || c.used + 1 >= c.maxMoves) return;
+      if (decided.move === "compare") {
+        if (await attacked(c, b)) continue;
+        return;
+      }
+      if (c.used + 1 >= c.maxMoves) return;
       if ((await startBackgroundExaminer(c, b, signal)) === null) return;
     }
     await examEnded(c, b);

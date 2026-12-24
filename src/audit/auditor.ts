@@ -473,7 +473,7 @@ export async function runWorkspaceAudit(given: {
   readonly probeBudget?: number;
   readonly onRow: (task: Task, row: ProbeRow) => void;
   readonly rows: unknown[];
-  readonly recordTool: AgentTool;
+  readonly own: (cwd: string) => readonly AgentTool[];
   readonly session: Omit<Parameters<typeof runAuditSession>[0], "id" | "tools" | "cwd" | "env" | "home">;
 }) {
   return inAuditWorkspace(given.workspace, (ws) =>
@@ -497,7 +497,7 @@ export async function runWorkspaceAudit(given: {
             onRow: given.onRow,
             used: () => given.rows.length,
           }),
-          given.recordTool,
+          ...given.own(ws.cwd),
         ].map((each) => endingWith(each, progress)),
       cwd: ws.cwd,
       env: ws.env,
@@ -558,7 +558,7 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
         rows.push(row);
       },
       rows,
-      recordTool: rulingTool({ readerId, fail, refusing, answered: verdict, rows, found }),
+      own: () => [rulingTool({ readerId, fail, refusing, answered: verdict, rows, found })],
       session: {
         reader,
         system: SYSTEM_PROMPT,

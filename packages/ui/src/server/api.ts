@@ -76,7 +76,14 @@ const SEAT_LABELS: Record<string, string | null> = {
   referee: null,
   solve: null,
 } satisfies Record<TraceRole, string | null>;
-const UNSAID = new Set(["verdict", "condition.recorded", "referee.finding", "referee.pair", "referee.brief"]);
+const UNSAID = new Set([
+  "verdict",
+  "condition.recorded",
+  "referee.finding",
+  "referee.pair",
+  "referee.marks",
+  "referee.brief",
+]);
 const STRIPPED = new Set(["task.proposed", "verdict", "task.feasible", "exam.drafted"]);
 const WAITS: Record<string, string> = {
   provider: "for the provider's limit to reset",
@@ -118,6 +125,14 @@ const checkerLine = (d: LogEvent["data"], kind: string) =>
 const FORMATTERS: Record<string, (d: LogEvent["data"], kind: string) => string> = {
   "referee.practice": (d) =>
     joined("Practice audit", when(asString(d.to), (to) => `To ${to}`) ?? "No handover", asString(d.crash)),
+  "referee.batch": (d) =>
+    joined(
+      "New tasks attacked",
+      when(many(d.reviewed), (n) => `${String(n)} stand`),
+      when(asNumber(d.repaired), (n) => `${String(n)} repaired`),
+      when(asNumber(d.returned), (n) => `${String(n)} returned`),
+    ),
+  "referee.repair": (d) => joined("Task repaired", asString(d.task)),
   "campaign.opened": (d) =>
     joined(
       "Campaign opened",

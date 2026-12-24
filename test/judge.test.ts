@@ -6,17 +6,18 @@ import {
   fauxToolCall,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import type { AuditorConfig } from "../src/audit/auditor.ts";
-import { judgePair } from "../src/audit/judge.ts";
+import { markAnswer } from "../src/audit/judge.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { unfinished } from "../src/kernel/trace.ts";
 import type { Task } from "../src/kernel/verify.ts";
 import { mkdtempSync, rmSync, storedZip } from "../src/meta/filesystem.ts";
-import { isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { errorMessage } from "../src/meta/process.ts";
+import { isString, type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
+import { sixPoints } from "./helpers/points.ts";
 
 const CANARY = "hidden-canary-j4";
 const PNG_1X1 =
@@ -57,7 +58,7 @@ const TASK: Task = {
   taskId: "t-1",
   family: "memo",
   publicInput: { ask: "a memo" },
-  hidden: { must: CANARY },
+  hidden: { must: CANARY, points: sixPoints({ 1: 2 }) },
 };
 const CONTRACT: Contract = {
   answerFormat: {},
@@ -73,20 +74,41 @@ const CONTRACT: Contract = {
     ],
   },
 };
-const STRONG = "the strong memo";
-const WEAK = "the weak memo";
+const { answerFormat: _none, ...WORKSPACE } = CONTRACT;
+const ALL = [1, 2, 3, 4, 5, 6];
 const scratch = mkdtempSync(join(tmpdir(), "ana-judge-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 let logs = 0;
 
-type Said = (context: string) => JsonObject | string;
-function seated(said: Said, input: ("text" | "image")[] = ["text"]) {
+type Call = readonly [name: string, input: JsonObject];
+type Said = (shown: string, context: TranscriptContext) => Call | string;
+const marksOn = (met: readonly number[], points: readonly number[] = ALL) =>
+  points.map((point) => ({ point, place: `page ${String(point)}`, met: met.includes(point) }));
+const marking = (met: readonly number[], points: readonly number[] = ALL): Call => [
+  "record_marks",
+  { marks: marksOn(met, points) },
+];
+const always = () => marking(ALL);
+const sees = (shown: string) => shown.includes('"type":"image"') && shown.includes(PNG_1X1);
+
+interface Given {
+  readonly answer?: JsonObject;
+  readonly files?: Parameters<typeof keepAnswerFiles>[1];
+  readonly task?: Partial<Task>;
+  readonly contract?: Contract;
+  readonly input?: readonly ("text" | "image")[];
+  readonly kill?: AbortSignal | undefined;
+  readonly solve?: string;
+  readonly walled?: boolean;
+}
+async function marked(said: Said, given: Given = {}) {
+  const { answer = { memo: "a memo" }, files = [], input = ["text"], solve = "s-1" } = given;
   const sent: string[] = [];
   const faux = fauxProvider({
     models: [
       {
         id: "faux-judge",
-        input,
+        input: [...input],
         contextWindow: 200_000,
         cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
       },
@@ -95,31 +117,36 @@ function seated(said: Said, input: ("text" | "image")[] = ["text"]) {
   const reply = (context: TranscriptContext) => {
     const shown = JSON.stringify(context);
     sent.push(shown);
-    const vote = said(shown);
-    return isString(vote)
-      ? fauxAssistantMessage(vote)
-      : fauxAssistantMessage(fauxToolCall("record_vote", vote), { stopReason: "toolUse" });
+    const turn = said(shown, context);
+    return isString(turn)
+      ? fauxAssistantMessage(turn)
+      : fauxAssistantMessage(fauxToolCall(...turn), { stopReason: "toolUse" });
   };
-  faux.setResponses(Array.from({ length: 16 }, () => reply));
+  faux.setResponses(Array.from({ length: 24 }, () => reply));
   const models = createModels();
   models.setProvider(faux.provider);
-  const reader: AuditorConfig = { model: faux.getModel(), effort: "medium", models: () => models };
   logs += 1;
-  const log = join(scratch, `judged-${String(logs)}.jsonl`);
-  append(log, "verdict", { solve: "s-strong", task: TASK.taskId, kind: "pass", answer: { memo: STRONG } });
-  append(log, "verdict", { solve: "s-weak", task: TASK.taskId, kind: "pass", answer: { memo: WEAK } });
-  return { reader, log, sent };
-}
-async function judged(said: Said, first = "s-strong", second = "s-weak") {
-  const at = seated(said);
-  const given = { log: at.log, comparison: "g-1", task: TASK, contract: CONTRACT };
-  await judgePair(at.reader, { ...given, first, second });
-  const pair = read(at.log).find(({ kind }) => kind === "referee.pair")?.data;
-  return { ...at, pair };
+  const log = join(scratch, `marked-${String(logs)}.jsonl`);
+  const kept = keepAnswerFiles(log, files).map((file) => ({ ...file }));
+  append(log, "verdict", { solve: "s-1", task: TASK.taskId, kind: "pass", answer, files: kept });
+  const error = await markAnswer(
+    { model: faux.getModel(), effort: "medium", models: () => models, ...keyIfDefined("kill", given.kill) },
+    {
+      log,
+      comparison: "g-1",
+      solve,
+      task: { ...TASK, ...given.task },
+      contract: given.contract ?? CONTRACT,
+      ...(given.walled === true
+        ? { sandbox: { repoRoot: resolve(import.meta.dir, ".."), network: false } }
+        : {}),
+    },
+  ).then(() => null, errorMessage);
+  const events = read(log);
+  return { sent, error, events, data: events.find(({ kind }) => kind === "referee.marks")?.data };
 }
 
-const answerA = (shown: string) => shown.slice(shown.indexOf("Answer A:"), shown.indexOf("Answer B:"));
-const fencedIn = (shown: string, slot: string) => shown.split(`Answer ${slot}:`)[1]?.split("===")[2] ?? "";
+const fencedIn = (shown: string) => shown.split("The answer:")[1]?.split("===")[2] ?? "";
 const bookOf = (said: string) =>
   storedZip([
     { path: "xl/workbook.xml", text: "<workbook/>" },
@@ -129,171 +156,78 @@ const bookOf = (said: string) =>
     },
   ]).toString("base64");
 const bytesOf = (text: string) => Buffer.byteLength(text.replaceAll(/\\(?:n|")/gu, "."));
-const allSame = (better: "A" | "B" | "neither", reason = "r") => ({ winner: better, comparison: reason });
-const onSubstance: Said = (shown) => allSame(answerA(shown).includes(STRONG) ? "A" : "B");
 
-describe("the pairwise judge", () => {
-  it("scores a substantive preference in both orders alike, cancels positional bias, and short-circuits Call-1 neither", async () => {
-    for (const [first, second, sign] of [
-      ["s-strong", "s-weak", 1],
-      ["s-weak", "s-strong", -1],
+describe("the Judge", () => {
+  it("marks one answer against every point, weighs them, and takes no list that misses or repeats a point", async () => {
+    for (const [met, share] of [
+      [ALL, 1],
+      [[], 0],
+      [[1], 2 / 7],
+      [[2, 6], 2 / 7],
     ] as const) {
-      const { pair } = await judged(onSubstance, first, second);
-      expect(pair).toMatchObject({ solve: first, old: second, judge: sign, holistic: sign, disagreed: [] });
+      const { sent, error, data } = await marked(() => marking(met, ALL.toReversed()));
+      expect([sent.length, error]).toEqual([1, null]);
+      expect(data).toMatchObject({ comparison: "g-1", task: "t-1", solve: "s-1", share, effort: "medium" });
+      expect(data?.marks).toEqual(marksOn(met));
     }
-    const pos = await judged(() => allSame("A", "r".repeat(2000)));
-    expect(pos.pair).toMatchObject({ judge: 0, holistic: 0, disagreed: ["holistic"] });
-
-    const tie = await judged(() => allSame("neither"));
-    expect(tie.sent).toHaveLength(1);
-    expect(tie.pair).toMatchObject({ judge: 0, holistic: 0, disagreed: [], swap: "skipped" });
-
-    let voteTurn = 0;
-    const half = await judged((shown) => {
-      voteTurn += 1;
-      return voteTurn === 1 ? allSame(answerA(shown).includes(STRONG) ? "A" : "B") : allSame("neither");
-    });
-    expect(half.sent).toHaveLength(2);
-    expect(half.pair).toMatchObject({ judge: 0.5, holistic: 0.5, disagreed: ["holistic"] });
-    expect(half.pair?.swap).toBeUndefined();
+    const wrong = [ALL.slice(1), [...ALL, 6], [1, 1, 3, 4, 5, 6], [...ALL.slice(1), 7]];
+    let turn = 0;
+    const { sent, data } = await marked(() => marking(ALL, wrong[turn++] ?? ALL));
+    expect(sent).toHaveLength(wrong.length + 1);
+    expect(sent.at(-1)?.split("mark each point from 1 to 6 exactly once")).toHaveLength(wrong.length + 1);
+    expect(data?.share).toBe(1);
   });
 
-  it("bills unfinished, aborted, and usage-limit-retried pairs accurately", async () => {
-    let calls = 0;
-    const failedAt = seated((shown) => {
-      const current = calls;
-      calls += 1;
-      if (current === 1) throw new Error("the judge's login is at its limit");
-      return onSubstance(shown);
-    });
-    await expect(
-      judgePair(failedAt.reader, {
-        log: failedAt.log,
-        comparison: "g-1",
-        task: TASK,
-        contract: CONTRACT,
-        first: "s-strong",
-        second: "s-weak",
-      }),
-    ).rejects.toThrow("the judge's login is at its limit");
-    const failedPair = read(failedAt.log).find(({ kind }) => kind === "referee.pair")?.data;
-    expect(failedPair).toMatchObject({ judge: null, holistic: null });
-    expect(Number(failedPair?.billed)).toBeGreaterThan(0);
+  it("asks no model about a task without points or a solve without an answer", async () => {
+    for (const [given, said] of [
+      [{ task: { hidden: { must: CANARY } } }, "t-1 cannot be marked: `hidden.points` holds 0 points"],
+      [{ task: { hidden: null } }, "t-1 cannot be marked"],
+      [{ solve: "s-none" }, "no answer on record"],
+    ] as const) {
+      const { sent, error, data } = await marked(always, given);
+      expect(error).toContain(said);
+      expect([sent, data]).toEqual([[], undefined]);
+    }
+  });
 
-    const reset = Math.floor(Date.now() / 1000) - 57;
-    let limited = 0;
-    const waited = seated((shown) => {
-      if (limited === 0) {
-        limited += 1;
-        throw new Error(`limit reached|${String(reset)}`);
-      }
-      return onSubstance(shown);
-    });
-    await judgePair(waited.reader, {
-      log: waited.log,
-      comparison: "g-1",
-      task: TASK,
-      contract: CONTRACT,
-      first: "s-strong",
-      second: "s-weak",
-    });
-    const events = read(waited.log);
-    expect(events.filter(({ kind }) => kind === "campaign.waited")).toHaveLength(1);
-    expect(events.find(({ kind }) => kind === "referee.pair")?.data).toMatchObject({ judge: 1, holistic: 1 });
-
-    let stuckCalls = 0;
-    const stuck = seated((shown) => {
-      stuckCalls += 1;
-      const freshReset = Math.floor(Date.now() / 1000) - 57;
-      if (stuckCalls === 1) return "Thinking before voting.";
-      if (stuckCalls === 2) throw new Error(`limit reached|${String(freshReset)}`);
-      if (stuckCalls === 3) return "Thinking again after limit.";
-      if (stuckCalls === 4) throw new Error(`limit reached|${String(freshReset)}`);
-      return onSubstance(shown);
-    });
-    await expect(
-      judgePair(stuck.reader, {
-        log: stuck.log,
-        comparison: "g-stuck",
-        task: TASK,
-        contract: CONTRACT,
-        first: "s-strong",
-        second: "s-weak",
-      }),
-    ).rejects.toThrow("recorded no vote");
-    expect(stuckCalls).toBe(4);
-
-    const aborted = new AbortController();
-    aborted.abort();
-    const killAt = seated(onSubstance);
-    await expect(
-      judgePair(
-        { ...killAt.reader, kill: aborted.signal },
-        {
-          log: killAt.log,
-          comparison: "g-kill",
-          task: TASK,
-          contract: CONTRACT,
-          first: "s-strong",
-          second: "s-weak",
+  it("bills a failed, stuck or killed session without a share, and waits out a usage limit once", async () => {
+    const ended = "the judge's login is at its limit";
+    const limit = "limit reached";
+    for (const [turns, calls, said, waits, kill] of [
+      [["Reading.", ended], 2, ended, 0, undefined],
+      [["Reading.", limit, "Reading again.", limit], 4, "the judge marked nothing on s-1", 1, undefined],
+      [[], 0, "the judge marked nothing on s-1", 0, AbortSignal.abort()],
+      [[limit], 2, null, 1, undefined],
+    ] as const) {
+      let turn = 0;
+      const { sent, error, events, data } = await marked(
+        () => {
+          const next = turns[turn++] ?? marking(ALL);
+          if (next === ended) throw new Error(ended);
+          if (next === limit) throw new Error(`${limit}|${String(Math.floor(Date.now() / 1000) - 57)}`);
+          return next;
         },
-      ),
-    ).rejects.toThrow("recorded no vote");
-    expect(read(killAt.log).at(-1)?.data.readers).toEqual([]);
+        { kill },
+      );
+      expect(sent).toHaveLength(calls);
+      if (said === null) expect(error).toBeNull();
+      else expect(error).toContain(said);
+      expect(events.filter(({ kind }) => kind === "campaign.waited")).toHaveLength(waits);
+      expect(data).toMatchObject(said === null ? { share: 1 } : { share: null, marks: [] });
+      expect(Number(data?.billed) > 0).toBe(calls > 0);
+      expect(unfinished(events)).toEqual([]);
+    }
   });
 
-  it("anchors prompt, rules, focus modes, bounds, and length-stripped manifests beside the private reference data", async () => {
-    const { sent, pair, log } = await judged(onSubstance);
-    expect(sent).toHaveLength(2);
-    expect(new Set(sent.flatMap((shown) => shown.match(/=== [0-9a-f-]{36} ===/gu) ?? []))).toHaveLength(1);
-    for (const shown of sent) {
-      expect(shown).toContain(CANARY);
-      expect(shown).toContain("case/reference/");
-      expect(shown).toContain("Domain focus:");
-      expect(shown).toContain("explicitly and accurately covered");
-      expect(shown).toContain("each point of `unasked`");
-      expect(shown).not.toContain("even if the decision stands");
-      expect(shown).toContain("most consequential difference");
-      expect(shown.indexOf("Criteria to judge:")).toBeGreaterThan(shown.indexOf("Answer B:"));
-    }
-    expect(pair?.billed).toBeGreaterThan(0);
-    expect(unfinished(read(log))).toEqual([]);
-
-    const codeOnly = seated(onSubstance);
-    await judgePair(codeOnly.reader, {
-      log: codeOnly.log,
-      comparison: "g-code",
-      task: TASK,
-      contract: {
-        ...CONTRACT,
-        objective: { quantity: "score", direction: "higher", items: [{ id: "acc", weight: 1 }] },
-      },
-      first: "s-strong",
-      second: "s-weak",
-    });
-    expect(codeOnly.sent.some((shown) => shown.includes("Domain focus:"))).toBe(false);
-
-    const mixed = seated(onSubstance);
-    const files = keepAnswerFiles(
-      mixed.log,
-      textFiles([
+  it("shows brief, rules, points and private data beside a file list, and keeps long parts out of the prompt", async () => {
+    const points = sixPoints();
+    const listed = await marked(always, {
+      files: textFiles([
         { path: "short.md", text: "INLINE_SHORT_NOTE" },
         { path: "big.csv", text: "x".repeat(10_000) },
       ]),
-    );
-    append(mixed.log, "verdict", {
-      solve: "s-files",
-      task: TASK.taskId,
-      kind: "pass",
-      answer: { note: "ok" },
-      files: files.map((file) => ({ ...file })),
-    });
-    await judgePair(mixed.reader, {
-      log: mixed.log,
-      comparison: "g-mixed-focus",
       task: {
-        ...TASK,
-        hidden: { table: "9".repeat(20_000), unasked: ["UNASKED_POINT"] },
+        hidden: { table: `${CANARY}${"9".repeat(20_000)}`, points },
         publicInput: {
           files: [
             { path: "data.csv", text: "a,b\n1,2\n", unit: "kg" },
@@ -301,70 +235,36 @@ describe("the pairwise judge", () => {
           ],
         },
       },
-      contract: {
-        ...CONTRACT,
-        rules: [{ id: "r1", statement: "Include every reconciliation table." }],
-        objective: {
-          quantity: "score",
-          direction: "higher",
-          scale: "unit",
-          items: [
-            { id: "acc", weight: 1, kind: "code" },
-            {
-              id: "memo",
-              weight: 1,
-              kind: "judge",
-              criterion: "Supports the decision with reconciled sources.",
-            },
-          ],
-        },
-      },
-      first: "s-files",
-      second: "s-weak",
+      contract: { ...CONTRACT, rules: [{ id: "r1", statement: "Include every reconciliation table." }] },
     });
-    expect(
-      mixed.sent.every(
-        (shown) =>
-          shown.includes("Weigh the focus in the context of the whole task.") &&
-          shown.includes("UNASKED_POINT") &&
-          shown.includes("Domain focus: Supports the decision with reconciled sources.") &&
-          shown.includes("Include every reconciliation table.") &&
-          !shown.includes("INLINE_SHORT_NOTE") &&
-          shown.includes("- short.md — case/") &&
-          shown.includes("- big.csv — case/") &&
-          !shown.includes("(10000 B)") &&
-          shown.includes("case/task/files/data.csv") &&
-          shown.includes("kg") &&
-          !shown.includes("[image: read "),
-      ),
-    ).toBe(true);
-    expect(read(mixed.log).findLast(({ kind }) => kind === "referee.pair")?.data.extracts).toEqual({
-      files: 2,
-      empty: 0,
-      faults: 0,
-      truncated: 0,
-    });
+    const [shown = ""] = listed.sent;
+    expect(new Set(shown.match(/=== [0-9a-f-]{36} ===/gu)).size).toBe(1);
+    for (const part of [
+      CANARY,
+      "case/reference/hidden.json",
+      "Include every reconciliation table.",
+      ...points.flatMap(({ point, shown: by }) => [point, by]),
+      "- short.md — case/answer/deliverables/short.md",
+      "- big.csv — case/answer/deliverables/big.csv",
+      "case/task/files/data.csv",
+      "kg",
+    ])
+      expect(shown).toContain(part);
+    for (const part of [
+      "INLINE_SHORT_NOTE",
+      "(10000 B)",
+      "[image: read ",
+      "9".repeat(17_000),
+      ...points.map(({ source }) => source),
+    ])
+      expect(shown).not.toContain(part);
+    expect(listed.data?.extracts).toEqual({ files: 2, empty: 0, faults: 0, truncated: 0 });
 
-    const crowded = seated(onSubstance);
-    const { answerFormat: _unusedFmt, ...wsContract } = CONTRACT;
-    const fiveFiles = keepAnswerFiles(
-      crowded.log,
-      textFiles(
-        [0, 1, 2, 3, 4].map((i) => ({ path: `f${String(i)}.txt`, text: `F${String(i)}-`.padEnd(3900, "z") })),
-      ),
-    );
-    append(crowded.log, "verdict", {
-      solve: "s-crowded",
-      task: TASK.taskId,
-      kind: "pass",
-      answer: { files: fiveFiles.map((f) => f.path), deleted: ["old.csv"], pad: "P".repeat(20_000) },
-      files: fiveFiles.map((file) => ({ ...file })),
-    });
-    await judgePair(crowded.reader, {
-      log: crowded.log,
-      comparison: "g-crowded",
+    const five = [0, 1, 2, 3, 4].map((i) => `f${String(i)}.txt`);
+    const crowded = await marked(always, {
+      files: textFiles(five.map((path) => ({ path, text: `${path}-`.padEnd(3900, "z") }))),
+      answer: { files: five, deleted: ["old.csv"], pad: "P".repeat(20_000) },
       task: {
-        ...TASK,
         family: "family-".repeat(100),
         publicInput: {
           files: [
@@ -373,61 +273,21 @@ describe("the pairwise judge", () => {
           ],
         },
       },
-      contract: wsContract,
-      first: "s-crowded",
-      second: "s-weak",
+      contract: WORKSPACE,
     });
-    expect(crowded.sent).toHaveLength(2);
-    for (const shown of crowded.sent) {
-      expect(shown).toContain("Choose the safest crossing.");
-      expect(shown).toContain(CANARY);
-      expect(shown).not.toContain("raw-data-only");
-      expect(shown).not.toContain("F0-zzz");
-      for (let i = 0; i < 5; i += 1) expect(shown).toContain(`- f${String(i)}.txt — case/`);
-      expect(shown).toContain("-answer.json)");
-      for (const slot of ["A", "B"]) expect(shown).toContain(`case/${slot}-embedded/`);
-      expect(shown).not.toContain("bytes omitted");
-      expect(shown.includes("family-".repeat(60))).toBe(false);
-    }
-    const crowdedPair = read(crowded.log).findLast(({ kind }) => kind === "referee.pair")?.data;
-    expect(crowdedPair?.extracts).toEqual({ files: 5, empty: 0, faults: 0, truncated: 1 });
+    const [full = ""] = crowded.sent;
+    for (const part of [
+      "Choose the safest crossing.",
+      ...five.map((path) => `- ${path} — case/answer/${path}`),
+      "(truncated; full copy in case/answer.json)",
+    ])
+      expect(full).toContain(part);
+    for (const part of ["raw-data-only", "txt-zzz", "bytes omitted", "family-".repeat(60)])
+      expect(full).not.toContain(part);
+    expect(crowded.data?.extracts).toEqual({ files: 5, empty: 0, faults: 0, truncated: 1 });
   });
 
   it("budgets .xlsx multi-sheet summaries fairly and surfaces xl/media charts without Turn-1 text stuffing", async () => {
-    const faux = fauxProvider({
-      models: [
-        {
-          id: "faux-xlsx-judge",
-          input: ["text", "image"],
-          contextWindow: 200_000,
-          cost: { input: 3, output: 15, cacheRead: 0, cacheWrite: 0 },
-        },
-      ],
-    });
-    const openings: string[] = [];
-    const sawChart: boolean[] = [];
-    const reply = (context: TranscriptContext) => {
-      const shown = JSON.stringify(context);
-      const hasImage = shown.includes('"type":"image"') && shown.includes(PNG_1X1);
-      const side = answerA(shown).includes("model.xlsx/xl/media/chart1.png") ? "A" : "B";
-      if (!hasImage) {
-        openings.push(shown);
-        return fauxAssistantMessage(
-          fauxToolCall("read", { path: `case/${side}-embedded/model.xlsx/xl/media/chart1.png` }),
-          { stopReason: "toolUse" },
-        );
-      }
-      sawChart.push(true);
-      return fauxAssistantMessage(
-        fauxToolCall("record_vote", { winner: side, comparison: "checked sheet summary and chart" }),
-        { stopReason: "toolUse" },
-      );
-    };
-    faux.setResponses(Array.from({ length: 12 }, () => reply));
-    const models = createModels();
-    models.setProvider(faux.provider);
-    logs += 1;
-    const log = join(scratch, `judged-xlsx-${String(logs)}.jsonl`);
     const bigRows = Array.from(
       { length: 9000 },
       (_, i) => `<row r="${String(i + 1)}"><c t="inlineStr"><is><t>R</t></is></c></row>`,
@@ -449,157 +309,101 @@ describe("the pairwise judge", () => {
       { path: "xl/media/chart1.png", text: Buffer.from(PNG_1X1, "base64") },
       { path: "xl/charts/chart1.xml", text: "<c:chartSpace/>" },
     ]).toString("base64");
-    const files = keepAnswerFiles(log, [
-      ...textFiles([{ path: "00_executive_summary.md", text: "STUFFED_EXEC_SUMMARY_BIAS" }]),
-      { path: "model.xlsx", base64: workbook },
-      { path: "small.xlsx", base64: bookOf("SMALL_AND_WHOLE") },
-    ]);
-    const { answerFormat: _unused, ...wsContract } = CONTRACT;
-    append(log, "verdict", {
-      solve: "s-xlsx",
-      task: TASK.taskId,
-      kind: "pass",
-      answer: { files: ["00_executive_summary.md", "model.xlsx", "small.xlsx"] },
-      files: files.map((file) => ({ ...file })),
-    });
-    append(log, "verdict", { solve: "s-bare", task: TASK.taskId, kind: "pass", answer: { files: [] } });
-    await judgePair(
-      { model: faux.getModel(), effort: "medium", models: () => models },
-      { log, comparison: "g-xlsx", task: TASK, contract: wsContract, first: "s-xlsx", second: "s-bare" },
+    const { sent, error, data } = await marked(
+      (shown) =>
+        sees(shown)
+          ? marking(ALL)
+          : ["read", { path: "case/answer-embedded/model.xlsx/xl/media/chart1.png" }],
+      {
+        input: ["text", "image"],
+        contract: WORKSPACE,
+        files: [
+          ...textFiles([{ path: "00_executive_summary.md", text: "STUFFED_EXEC_SUMMARY_BIAS" }]),
+          { path: "model.xlsx", base64: workbook },
+          { path: "small.xlsx", base64: bookOf("SMALL_AND_WHOLE") },
+        ],
+      },
     );
-    expect(sawChart).toEqual([true, true]);
-    expect(openings).toHaveLength(2);
-    for (const shown of openings) {
-      expect(shown).not.toContain("STUFFED_EXEC_SUMMARY_BIAS");
-      expect(shown).toContain(CANARY);
-      expect(shown).not.toContain("bytes omitted");
-      expect(shown).not.toContain("formulaError");
-      expect(shown).toContain("- 00_executive_summary.md — case/");
-      expect(shown).toContain("--- model.xlsx (sheet summary) ---");
-      expect(shown).toContain("## RawData");
-      expect(shown.split("Staged files:")).toHaveLength(2);
-      expect(Math.max(...["A", "B"].map((slot) => bytesOf(fencedIn(shown, slot))))).toBe(16_001);
-      expect(shown).toContain("## Summary");
-      expect(shown).toContain("DECISION_METRIC_42");
-      expect(shown).toContain("SMALL_AND_WHOLE");
-      expect(shown).toContain("model.xlsx/xl/media/chart1.png");
-    }
-    const pair = read(log).find(({ kind }) => kind === "referee.pair")?.data;
-    expect(pair?.extracts).toEqual({ files: 3, empty: 0, faults: 0, truncated: 1 });
-    expect(pair).toMatchObject({ judge: 1, holistic: 1 });
+    expect([sent.length, error]).toEqual([2, null]);
+    const [shown = ""] = sent;
+    for (const part of ["STUFFED_EXEC_SUMMARY_BIAS", "bytes omitted", "formulaError"])
+      expect(shown).not.toContain(part);
+    for (const part of [
+      "- 00_executive_summary.md — case/",
+      "--- model.xlsx (sheet summary) ---",
+      "## RawData",
+      "## Summary",
+      "DECISION_METRIC_42",
+      "SMALL_AND_WHOLE",
+      "model.xlsx/xl/media/chart1.png",
+    ])
+      expect(shown).toContain(part);
+    expect(shown.split("Staged files:")).toHaveLength(2);
+    expect(bytesOf(fencedIn(shown))).toBe(16_001);
+    expect(data?.extracts).toEqual({ files: 3, empty: 0, faults: 0, truncated: 1 });
   });
 
   it("names the files that fit, counts the rest, and gives a judge that sees images a turn for each", async () => {
+    const pictures = Array.from({ length: 9 }, (_, i) => ({ path: `${String(i)}.png`, base64: PNG_1X1 }));
+    const listed = Array.from({ length: 400 }, (_, i) => ({ path: `out/${String(i)}.txt`, base64: "MQ==" }));
+    const letter = storedZip([
+      { path: "word/document.xml", text: "<w:p/>" },
+      { path: "word/media/seal.png", text: Buffer.from(PNG_1X1, "base64") },
+    ]).toString("base64");
+    const files = [
+      { path: "letter.docx", base64: letter },
+      { path: "blank.md", base64: "" },
+      { path: "torn.xlsx", base64: btoa("PK\u0003\u0004torn") },
+      ...pictures,
+      ...listed,
+      { path: "last.xlsx", base64: bookOf("L".repeat(99)) },
+    ];
     for (const [input, turns] of [
-      [["text", "image"], 13],
-      [["text"], 8],
+      [["text", "image"], 15],
+      [["text"], 14],
     ] as const) {
-      const at = seated(() => "No vote.", [...input]);
-      const pictures = Array.from({ length: 5 }, (_, i) => ({ path: `${String(i)}.png`, base64: PNG_1X1 }));
-      const listed = Array.from({ length: 400 }, (_, i) => ({
-        path: `out/${String(i)}.txt`,
-        base64: "MQ==",
-      }));
-      const torn = { path: "torn.xlsx", base64: btoa("PK\u0003\u0004torn") };
-      const letter = {
-        path: "letter.docx",
-        base64: storedZip([
-          { path: "word/document.xml", text: "<w:p/>" },
-          { path: "word/media/seal.png", text: Buffer.from(PNG_1X1, "base64") },
-        ]).toString("base64"),
-      };
-      const blank = { path: "blank.md", base64: "" };
-      for (const [solve, files] of [
-        ["s-many", [...pictures, ...listed, blank, { path: "last.xlsx", base64: bookOf("L".repeat(99)) }]],
-        ["s-few", [...pictures.slice(1), torn, letter, blank]],
-      ] as const)
-        append(at.log, "verdict", {
-          solve,
-          task: TASK.taskId,
-          kind: "pass",
-          answer: { note: "Y".repeat(9000) },
-          files: keepAnswerFiles(at.log, files).map((file) => ({ ...file })),
-        });
-      const given = {
-        log: at.log,
-        comparison: "g-many",
-        task: { ...TASK, publicInput: { ask: "a memo", files: [{ path: "lost.csv" }] } },
-        contract: CONTRACT,
-        first: "s-many",
-        second: "s-few",
-      };
-      await expect(judgePair(at.reader, { ...given, second: "s-none" })).rejects.toThrow(
-        "no answer on record",
-      );
-      await expect(judgePair(at.reader, given)).rejects.toThrow(`within ${String(turns)} turns`);
-      const shown = at.sent[0] ?? "";
+      const { sent, error, data } = await marked(() => "No marks.", {
+        input,
+        files,
+        answer: { note: "Y".repeat(9000) },
+        task: { publicInput: { ask: "a memo", files: [{ path: "lost.csv" }] } },
+      });
+      expect(error).toContain(`no marks within ${String(turns)} turns`);
+      const [shown = ""] = sent;
       expect(shown).toMatch(/lost\.csv[^}]*omitted[^}]*true/u);
-      expect(shown.includes("letter.docx/word/media/seal.png")).toBe(turns === 13);
-      const [, rest, slot] = /…(\d+) more staged files under case\/([AB])\/deliverables\//u.exec(shown) ?? [];
-      expect(slot).toBeDefined();
-      const answer = fencedIn(shown, slot ?? "");
+      expect(shown.includes("letter.docx/word/media/seal.png")).toBe(turns === 15);
+      const [, rest] = /…(\d+) more staged files under case\/answer\/deliverables\//u.exec(shown) ?? [];
+      const answer = fencedIn(shown);
       const named = answer.match(/- out\/\d+\.txt — case/gu)?.length ?? 0;
-      expect(named + Number(rest)).toBe(listed.length + 2);
+      expect(named + Number(rest)).toBe(listed.length + 1);
       expect(answer).not.toContain("sheet summary");
       expect(bytesOf(answer)).toBeWithin(15_900, 16_001);
-      expect(answer).toContain(`(truncated; full copy in case/${slot ?? ""}/answer.json)`);
-      const pair = read(at.log).find(({ kind }) => kind === "referee.pair")?.data;
-      expect(pair?.extracts).toEqual({ files: 414, empty: 2, faults: 1, truncated: Number(rest) + 3 });
+      expect(answer).toContain("(truncated; full copy in case/answer/answer.json)");
+      expect(data?.extracts).toEqual({
+        files: files.length,
+        empty: 1,
+        faults: 1,
+        truncated: Number(rest) + 2,
+      });
     }
   });
 
   it("stages standalone and unpacked embedded images for native read on vision-capable judges", async () => {
-    const faux = fauxProvider({
-      models: [
-        {
-          id: "faux-vision-judge",
-          input: ["text", "image"],
-          contextWindow: 200_000,
-          cost: { input: 3, output: 15, cacheRead: 0, cacheWrite: 0 },
-        },
-      ],
-    });
-    const sawImage: boolean[] = [];
-    const openings: string[] = [];
-    const reply = (context: TranscriptContext) => {
-      const shown = JSON.stringify(context);
-      const hasImageBlock = shown.includes('"type":"image"') && shown.includes(PNG_1X1);
-      const answer = answerA(shown).includes("report.docx/word/media/chart.png") ? "A" : "B";
-      if (!hasImageBlock) {
-        openings.push(shown);
-        return fauxAssistantMessage(
-          fauxToolCall("read", { path: `case/${answer}-embedded/report.docx/word/media/chart.png` }),
-          { stopReason: "toolUse" },
-        );
-      }
-      sawImage.push(hasImageBlock);
-      return fauxAssistantMessage(
-        fauxToolCall("record_vote", { winner: answer, comparison: "visual check" }),
-        { stopReason: "toolUse" },
-      );
-    };
-    faux.setResponses(Array.from({ length: 12 }, () => reply));
-    const models = createModels();
-    models.setProvider(faux.provider);
-    logs += 1;
-    const log = join(scratch, `judged-vision-${String(logs)}.jsonl`);
+    const picture = Buffer.from(PNG_1X1, "base64");
     const docx = storedZip([
       {
         path: "word/document.xml",
         text: "<w:document><w:body><w:p><w:r><w:t>Chart</w:t></w:r></w:p></w:body></w:document>",
       },
-      { path: "word/media/chart.png", text: Buffer.from(PNG_1X1, "base64") },
-      { path: "word/media/CHART.PNG/nested.png", text: Buffer.from(PNG_1X1, "base64") },
-      { path: "word/media/deep.png/er/nested.png", text: Buffer.from(PNG_1X1, "base64") },
-      { path: "word/media/DEEP.png", text: Buffer.from(PNG_1X1, "base64") },
-      { path: "word/media/chart.png.png", text: Buffer.from(PNG_1X1, "base64") },
+      { path: "word/media/chart.png", text: picture },
+      { path: "word/media/CHART.PNG/nested.png", text: picture },
+      { path: "word/media/deep.png/er/nested.png", text: picture },
+      { path: "word/media/DEEP.png", text: picture },
+      { path: "word/media/chart.png.png", text: picture },
       { path: "word/media/no-image.png", text: "words" },
     ]).toString("base64");
     const album = storedZip(
-      Array.from({ length: 30 }, (_, at) => ({
-        path: `${String(at)}.png`,
-        text: Buffer.from(PNG_1X1, "base64"),
-      })),
+      Array.from({ length: 30 }, (_, at) => ({ path: `${String(at)}.png`, text: picture })),
     ).toString("base64");
     const badNb = JSON.stringify({
       cells: [{ cell_type: "code", source: "x", outputs: [{ data: { "image/png": `!${PNG_1X1}` } }] }],
@@ -608,148 +412,81 @@ describe("the pairwise judge", () => {
       path: `kind-${String(at)}.bin`,
       base64: Buffer.from(bytes, "latin1").toString("base64"),
     }));
-    const files = keepAnswerFiles(log, [
+    const files = [
       { path: "forest.png", base64: PNG_1X1 },
       { path: "report.docx", base64: docx },
       { path: "bad.docx", base64: Buffer.from("PK\u0003\u0004corrupt").toString("base64") },
       ...kinds,
       ...textFiles([{ path: "bad-img.ipynb", text: badNb }]),
       { path: "album.zip", base64: album },
-    ]);
-    append(log, "verdict", {
-      solve: "s-img",
-      task: TASK.taskId,
-      kind: "pass",
-      answer: { note: "ok" },
-      files: files.map((file) => ({ ...file })),
-    });
-    append(log, "verdict", { solve: "s-plain", task: TASK.taskId, kind: "pass", answer: { note: "ok" } });
-    await judgePair(
-      { model: faux.getModel(), effort: "medium", models: () => models },
-      { log, comparison: "g-img", task: TASK, contract: CONTRACT, first: "s-img", second: "s-plain" },
+    ];
+    const { sent, error, data } = await marked(
+      (shown) =>
+        sees(shown)
+          ? marking(ALL)
+          : ["read", { path: "case/answer-embedded/report.docx/word/media/chart.png" }],
+      { input: ["text", "image"], files },
     );
-    const pair = read(log).find(({ kind }) => kind === "referee.pair")?.data;
-    expect(pair?.extracts).toEqual({ files: files.length, empty: 0, faults: 0, truncated: 0 });
-    expect(pair).toMatchObject({ judge: 1, holistic: 1 });
-    expect(sawImage).toEqual([true, true]);
-    expect(openings.length).toBeGreaterThan(0);
-    for (const shown of openings) {
-      expect(kinds.filter(({ path }) => shown.includes(`${path}\\n  [image: read`))).toEqual(
-        kinds.slice(0, IMAGES.length),
-      );
-      expect(shown).not.toContain("bad-img.ipynb/cell-0");
-      const embedded = [...shown.matchAll(/embedded image: read case\/[AB]-embedded\/([^\]]+)\]/gu)];
-      expect(embedded.map(([, path]) => path)).toEqual([
-        ...["chart.png", "deep.png/er/nested.png", "chart.png.png"].map(
-          (name) => `report.docx/word/media/${name}`,
-        ),
-        ...Array.from({ length: 21 }, (_, at) => `album.zip/${String(at)}.png`),
-      ]);
-    }
+    expect([sent.length, error]).toEqual([2, null]);
+    expect(data?.extracts).toEqual({ files: files.length, empty: 0, faults: 0, truncated: 0 });
+    const [shown = ""] = sent;
+    expect(kinds.filter(({ path }) => shown.includes(`${path}\\n  [image: read`))).toEqual(
+      kinds.slice(0, IMAGES.length),
+    );
+    expect(shown).not.toContain("bad-img.ipynb/cell-0");
+    const embedded = [...shown.matchAll(/embedded image: read case\/answer-embedded\/([^\]]+)\]/gu)];
+    expect(embedded.map(([, path]) => path)).toEqual([
+      ...["chart.png", "deep.png/er/nested.png", "chart.png.png"].map(
+        (name) => `report.docx/word/media/${name}`,
+      ),
+      ...Array.from({ length: 21 }, (_, at) => `album.zip/${String(at)}.png`),
+    ]);
   });
 
-  it("keeps Judge evidence free of host counters in both orders with offline read-only files and images", async () => {
-    const faux = fauxProvider({
-      models: [
-        {
-          id: "faux-sandbox-judge",
-          input: ["text", "image"],
-          contextWindow: 200_000,
-          cost: { input: 3, output: 15, cacheRead: 0, cacheWrite: 0 },
-        },
-      ],
-    });
-    const probeOutputs: string[] = [];
+  it("keeps the Judge's evidence free of host counters, with offline read-only files and images", async () => {
     const marker = "[Turn 3 of 7, 11 s of 2 min used]";
-    const reply = (context: TranscriptContext) => {
-      const shown = JSON.stringify(context);
-      const bashResult = context.messages.find((m) => m.role === "toolResult" && m.toolName === "bash");
-      const hasImageBlock = shown.includes('"type":"image"') && shown.includes(PNG_1X1);
-      if (bashResult === undefined) {
-        return fauxAssistantMessage(
-          fauxToolCall("bash", {
-            command: [
-              'echo "PWD=$(pwd)"',
-              "if echo tamper > case/A/deliverables/fig1.png 2>/dev/null || echo tamper > case/A/report.md 2>/dev/null || echo tamper > case/A-answer.json 2>/dev/null; then echo WRITE_ALLOWED; else echo WRITE_DENIED; fi",
-              "test -f case/reference/hidden.json && echo REF_PRESENT || echo REF_ABSENT",
-              'cat case/task/spec.json | grep -q "t-1" && echo TASK_OK || echo TASK_MISSING',
-              'cat case/A-answer.json case/B-answer.json | grep -q "obsolete.csv" && echo DELETED_OK || echo DELETED_MISSING',
-              'python3 -c \'import os, socket, time; at = [os.stat("case/" + p).st_mtime_ns for p in ("A", "B", "A/report.md", "B/report.md", "A-answer.json", "B-answer.json")]; print("MTIME=" + str(len(set(at))) + ":" + str(time.time() - at[0] / 1e9 < 86400)); s = socket.socket(); s.settimeout(1); exec("try:\\n s.connect((\\"1.1.1.1\\", 443)); print(\\"NET_ALLOWED\\")\\nexcept OSError:\\n print(\\"NET_DENIED\\")")\'',
-              "cat case/A/report.md case/B/report.md",
-            ].join("; "),
-          }),
-          { stopReason: "toolUse" },
-        );
-      }
-      const answer = answerA(shown).includes("deliverables/fig1.png") ? "A" : "B";
-      if (!hasImageBlock) {
-        return fauxAssistantMessage(fauxToolCall("read", { path: `case/${answer}/deliverables/fig1.png` }), {
-          stopReason: "toolUse",
-        });
-      }
-      probeOutputs.push(JSON.stringify(context.messages.filter((m) => m.role === "toolResult")));
-      return fauxAssistantMessage(
-        fauxToolCall("record_vote", { winner: answer, comparison: "verified in sandbox" }),
-        { stopReason: "toolUse" },
-      );
-    };
-    faux.setResponses(Array.from({ length: 12 }, () => reply));
-    const models = createModels();
-    models.setProvider(faux.provider);
-    logs += 1;
-    const log = join(scratch, `judged-sandbox-${String(logs)}.jsonl`);
-    const { answerFormat: _unused, ...wsContract } = CONTRACT;
-    const figFiles = keepAnswerFiles(log, [
-      { path: "deliverables/fig1.png", base64: PNG_1X1 },
-      { path: "report.md", base64: Buffer.from(`Strong workspace report\n${marker}\n`).toString("base64") },
-    ]);
-    const weakFiles = keepAnswerFiles(log, [
-      { path: "report.md", base64: Buffer.from("Weak workspace report").toString("base64") },
-    ]);
-    append(log, "verdict", {
-      solve: "s-sb-a",
-      task: TASK.taskId,
-      kind: "pass",
-      answer: { files: ["deliverables/fig1.png", "report.md"], deleted: ["obsolete.csv"] },
-      files: figFiles.map((file) => ({ ...file })),
-    });
-    append(log, "verdict", {
-      solve: "s-sb-b",
-      task: TASK.taskId,
-      kind: "pass",
-      answer: { files: ["report.md"] },
-      files: weakFiles.map((file) => ({ ...file })),
-    });
-    await judgePair(
-      { model: faux.getModel(), effort: "medium", models: () => models },
+    const probe = [
+      'echo "PWD=$(pwd)"',
+      "if echo tamper > case/answer/deliverables/fig1.png 2>/dev/null || echo tamper > case/answer/report.md 2>/dev/null || echo tamper > case/answer.json 2>/dev/null; then echo WRITE_ALLOWED; else echo WRITE_DENIED; fi",
+      "test -f case/reference/hidden.json && echo REF_PRESENT || echo REF_ABSENT",
+      'cat case/task/spec.json | grep -q "t-1" && echo TASK_OK || echo TASK_MISSING',
+      'cat case/answer.json | grep -q "obsolete.csv" && echo DELETED_OK || echo DELETED_MISSING',
+      'python3 -c \'import os, socket, time; at = [os.stat("case/" + p).st_mtime_ns for p in ("answer", "answer/report.md", "answer.json")]; print("MTIME=" + str(len(set(at))) + ":" + str(time.time() - at[0] / 1e9 < 86400)); s = socket.socket(); s.settimeout(1); exec("try:\\n s.connect((\\"1.1.1.1\\", 443)); print(\\"NET_ALLOWED\\")\\nexcept OSError:\\n print(\\"NET_DENIED\\")")\'',
+      "cat case/answer/report.md",
+    ].join("; ");
+    let out = "";
+    const { error, data } = await marked(
+      (shown, { messages }) => {
+        const results = messages.filter(({ role }) => role === "toolResult");
+        if (results.length === 0) return ["bash", { command: probe }];
+        if (!sees(shown)) return ["read", { path: "case/answer/deliverables/fig1.png" }];
+        out = JSON.stringify(results);
+        return marking(ALL);
+      },
       {
-        log,
-        comparison: "g-sb",
-        task: TASK,
-        contract: wsContract,
-        first: "s-sb-a",
-        second: "s-sb-b",
-        sandbox: { repoRoot: resolve(import.meta.dir, ".."), network: false },
+        input: ["text", "image"],
+        walled: true,
+        contract: WORKSPACE,
+        answer: { files: ["deliverables/fig1.png", "report.md"], deleted: ["obsolete.csv"] },
+        files: [
+          { path: "deliverables/fig1.png", base64: PNG_1X1 },
+          ...textFiles([{ path: "report.md", text: `A workspace report\n${marker}\n` }]),
+        ],
       },
     );
-    expect(probeOutputs).toHaveLength(2);
-    for (const out of probeOutputs) {
-      expect(out).toContain(PNG_1X1);
-      expect(out).toContain("Strong workspace report");
-      expect(out).toContain("Weak workspace report");
-      expect(out.match(/\[Turn [^\]]+\]/gu)).toEqual([marker]);
-      expect(out).toContain("WRITE_DENIED");
-      expect(out).not.toContain("WRITE_ALLOWED");
-      expect(out).toContain("REF_PRESENT");
-      expect(out).not.toContain("REF_ABSENT");
-      expect(out).toContain("TASK_OK");
-      expect(out).toContain("DELETED_OK");
-      expect(out).toContain("MTIME=1:True");
-      expect(out).toContain("NET_DENIED");
-      expect(out).not.toContain("NET_ALLOWED");
-      expect(out).not.toMatch(/PWD=[^\n]*:(?:ab|ba)\b/u);
-    }
-    const pair = read(log).find(({ kind }) => kind === "referee.pair")?.data;
-    expect(pair).toMatchObject({ judge: 1, holistic: 1 });
+    expect([error, data?.share]).toEqual([null, 1]);
+    for (const part of [
+      PNG_1X1,
+      "A workspace report",
+      "WRITE_DENIED",
+      "REF_PRESENT",
+      "TASK_OK",
+      "DELETED_OK",
+      "MTIME=1:True",
+      "NET_DENIED",
+    ])
+      expect(out).toContain(part);
+    expect(out).not.toMatch(/WRITE_ALLOWED|REF_ABSENT|NET_ALLOWED/u);
+    expect(out.match(/\[Turn [^\]]+\]/gu)).toEqual([marker]);
   });
 });

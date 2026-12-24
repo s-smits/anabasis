@@ -3,17 +3,14 @@ import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { layPractice, publishShared } from "#src/builder/session.ts";
 import { type AgentConfig, assertContinuable, openingOf } from "#src/campaign/opening.ts";
 import { examine, type Session } from "#src/examiner/session.ts";
-import { scanTaskLeaks } from "#src/harness/files.ts";
 import { eventsOf, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { EXAMINE_BATCH } from "#src/kernel/compare.ts";
-import { canonicalFamily } from "#src/kernel/reports.ts";
 import { taskSets, taskStates } from "#src/kernel/task.ts";
 import { mkdtempSync, rmSync } from "#src/meta/filesystem.ts";
 import { keyIfDefined } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
-import { sendMessage } from "#src/tools/answer.ts";
 import {
   type AskedSetting,
   campaignLog,
@@ -45,49 +42,6 @@ const EXAMINE_OPTIONS = {
   ...FORK_OPTIONS,
   target: { type: "string" },
 } as const;
-
-export function unreleasedHintLeak(campaign: Campaign, message: string): string | null {
-  const { held, released } = taskSets(readCompact(campaign.log, TRACE_KINDS));
-  const packageOf = packaged(campaign);
-  const releasedFamilies = new Set(released.map((v) => canonicalFamily(packageOf(v).family)));
-  const unreleased = held.map((version) => {
-    const { publicInput, hidden, ...rest } = packageOf(version);
-    return { version, ...rest, publicInput: [publicInput, hidden] };
-  });
-  const kept = released.map((version) => ({
-    version,
-    taskId: null,
-    family: null,
-    publicInput: packageOf(version).hidden,
-  }));
-  const criteria = (campaign.contract.objective?.items ?? []).flatMap((item) =>
-    item.kind === "judge" ? [item.criterion] : [],
-  );
-  const hit = scanTaskLeaks(
-    [{ digest: "hint", entries: [["message", message]] }],
-    [...unreleased, ...kept, { version: "judge", taskId: null, family: null, publicInput: criteria }],
-    false,
-  ).scanned[0]?.hits.find(
-    ({ kind, text: m }) =>
-      kind === "id" || kind === "phrase" || (kind === "family" && !releasedFamilies.has(canonicalFamily(m))),
-  );
-  return hit === undefined ? null : `${hit.kind} "${hit.text}"`;
-}
-
-export const builderHints = (campaign: Campaign, deliver: (message: string) => void) =>
-  sendMessage({
-    recipients: ["builder"],
-    description:
-      "Send the Builder one transferable observation grounded solely in the public contract or released practice; omit unreleased task IDs, families, traps, thresholds, answers, scores, private checks, judge criteria, and points in `hidden` or their number. One-way only.",
-    deliver: (_, message) => {
-      const leak = unreleasedHintLeak(campaign, message);
-      if (leak !== null)
-        throw new Error(
-          `Message names private ${leak}; put it in other words, from public rules or released practice.`,
-        );
-      deliver(message);
-    },
-  });
 
 export async function runExamine(input: {
   readonly campaign: Campaign;
@@ -150,7 +104,6 @@ export async function runExamine(input: {
       models: forked === null ? campaign.seat : hostSession({ cacheTtl: "1h", ...forked.seat }),
       log: campaign.log,
       ...keyIfDefined("externalWebSearch", opening?.externalWebSearch),
-      messaging: builderHints(campaign, () => undefined),
       ...keyIfDefined("resumeWith", forked?.resumeWith),
       ...keyIfDefined("kill", kill),
     },

@@ -12,6 +12,8 @@ import {
 import { affords, type AgentConfig, draftOf, flying, openingOf } from "#src/campaign/opening.ts";
 import { DEFECTS_AFTER_FREEZE, INSTRUMENT_MISMATCH, unaudited } from "#src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, type DraftReading } from "#src/examiner/draft.ts";
+import { markAnswer } from "#src/audit/judge.ts";
+import { hasJudge } from "#src/kernel/contract.ts";
 import { referenceTrial } from "#src/examiner/record.ts";
 import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
@@ -84,7 +86,8 @@ function referenceTrialOf(
   log: string,
   session: string,
   setting: AskedSetting,
-  scripted?: Scripted["solver"],
+  scripted: Scripted["solver"] | undefined,
+  marker: AuditorConfig | null,
 ) {
   const name = basename(dirname(log));
   return async (seen: Omit<DraftSeen, "controls" | "reading">, signal?: AbortSignal): Promise<void> => {
@@ -105,11 +108,29 @@ function referenceTrialOf(
     });
     await pooled(seen.tasks, limits.concurrency, async (task) => {
       if (signal?.aborted === true || !affords(log, 1)) return;
-      await flying(log, () => solveOnce(packageOf(seen.checks, task), harness, by, signal, session)).catch(
-        (error: unknown) => {
-          console.error(`the reference trial of ${task.taskId} stopped: ${errorMessage(error)}`);
-        },
-      );
+      const { checks, contract, bundle } = seen;
+      const packed = packageOf(checks, task);
+      await flying(log, async () => {
+        const { solve, ending } = await solveOnce(packed, harness, by, signal, session);
+        if (marker === null || ending.outcome === "non-result" || !hasJudge(contract.objective)) return;
+        await markAnswer(
+          { ...marker, ...keyIfDefined("kill", signal) },
+          {
+            log,
+            task: packed,
+            contract,
+            comparison: session,
+            solve,
+            sandbox: {
+              repoRoot: REPO,
+              otherTrees: worktreesOf(REPO),
+              engines: { checks, tools: join(bundle, ".toolchain") },
+            },
+          },
+        );
+      }).catch((error: unknown) => {
+        console.error(`the reference trial of ${task.taskId} stopped: ${errorMessage(error)}`);
+      });
     });
   };
 }
@@ -284,7 +305,8 @@ export async function runDraft(input: {
   const recovered = await recoverStandingDraft({ ...review, events, jobs });
   if (recovered !== null) return recovered;
   const solves = session === examine && (setting.named.solver ?? opening?.solver ?? null) !== null;
-  const trial = solves ? referenceTrialOf(log, id, setting, input.scripted?.solver) : null;
+  const marker = auditor === reviewDraft ? auditReader : null;
+  const trial = solves ? referenceTrialOf(log, id, setting, input.scripted?.solver, marker) : null;
   const tried = () => [...referenceTrial(readCompact(log, TRACE_KINDS)).lines.values()];
   let offered = false;
   let last: DraftSeen | undefined;

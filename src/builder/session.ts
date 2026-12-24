@@ -25,6 +25,7 @@ import { asRecord, asString, isString, keyIfDefined, numberOf } from "../meta/js
 import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
 import type { AuditFinding, AuditorConfig } from "../audit/auditor.ts";
+import type { TaskReview } from "../audit/batch.ts";
 import { type CommandSandbox, linkInput, networkReach, sandboxBase } from "../tools/command.ts";
 import { endingWith, type PublicResource, tavilySearchTools } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
@@ -117,6 +118,7 @@ export interface BuildRequest {
     kill: AbortSignal,
   ) => Promise<Practised>;
   readonly practiceReviewer?: AuditorConfig | undefined;
+  readonly reviewTasks?: TaskReview | undefined;
   readonly auditor?:
     ((solve: string, task: PracticeTask, kill: AbortSignal) => Promise<AuditFinding>) | undefined;
   readonly cap?: Cap | undefined;

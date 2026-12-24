@@ -562,8 +562,7 @@ export async function composePrompt(input: {
     ])) as [typeof import("#tools/eval/examine.ts"), typeof import("#src/examiner/write.ts")];
     await examineCommand([...flags, "--name", name], (request) => {
       const writer = writing(request, undefined, { home: scratchHome });
-      const tools = [...writer.tools, ...(request.messaging === undefined ? [] : [request.messaging])];
-      return show({ ...writer, tools }, withAdvice(request.resumeWith ?? writer.opening, request));
+      return show(writer, withAdvice(request.resumeWith ?? writer.opening, request));
     });
     return 0;
   } finally {

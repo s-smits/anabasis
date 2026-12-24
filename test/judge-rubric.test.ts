@@ -1,8 +1,6 @@
-import { afterAll, describe, expect, it } from "bun:test";
-import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import { describe, expect, it } from "bun:test";
 import {
   codeObjective,
-  type Contract,
   contractHash,
   CRITERION,
   hasJudge,
@@ -14,7 +12,6 @@ import {
   type RubricItem,
 } from "../src/kernel/contract.ts";
 import { authoredFaults, JUDGE } from "../src/kernel/acceptance.ts";
-import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import {
   decidedBy,
   differenceOf,
@@ -32,13 +29,7 @@ import {
   TIE_BREAK_STEP,
   validTied,
 } from "../src/kernel/compare.ts";
-import { append, read } from "../src/kernel/log.ts";
-import { priceKey } from "../src/kernel/meter.ts";
-import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
-import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
-import { judgePair } from "../src/audit/judge.ts";
 import { assertKnownReviewer, knownReviewer, modelVendor, rubricLaneOf } from "../tools/campaign/round.ts";
 
 const LINE = "Names each figure's source table and the year it covers.";
@@ -57,12 +48,14 @@ describe("the unified rubric", () => {
       objectiveLine(unit([code("a"), judge("j", criterion)])),
     );
     expect(new Set(lines).size).toBe(1);
-    expect(lines[0]).toContain("j (judged by a model where code does not decide)");
+    expect(lines[0]).toContain("j (a model marks each answer against private points, for half of the total)");
     const pure = unit([judge("j")]);
-    expect(objectiveLine(pure)).not.toMatch(/weight|where code/iu);
-    expect(objectiveLine(pure, "exam")).toContain(`j (judged by a model: ${LINE})`);
+    expect(objectiveLine(pure)).not.toMatch(/weight|half/iu);
+    expect(objectiveLine(pure, "exam")).toContain(
+      `j (a model marks each answer against private points: ${LINE})`,
+    );
     expect(objectiveLine(unit([code("a"), judge("j")]), "exam")).toContain(
-      `j (judged by a model where code does not decide: ${LINE})`,
+      `j (a model marks each answer against private points, for half of the total: ${LINE})`,
     );
   });
 
@@ -106,7 +99,7 @@ describe("the unified rubric", () => {
     expect(codeObjective(whole)).toBe(whole);
   });
 
-  it("only sends tied aggregate scalar scores with matched validity to the Judge", () => {
+  it("asked for votes only on tied aggregate scalar scores with matched validity", () => {
     const weights: JudgeWeights = { code: 1, judge: 1, tieBreak: true, step: TIE_BREAK_STEP };
     for (const direction of ["lower", "higher"] as const) {
       for (const [old, fresh, tied] of [
@@ -226,81 +219,7 @@ describe("the unified rubric", () => {
   });
 });
 
-describe("referee.pair extract telemetry", () => {
-  const scratch = mkdtempSync(join(tmpdir(), "ana-judge-extracts-"));
-  afterAll(() => rmSync(scratch, { recursive: true, force: true }));
-
-  it("logs files, empty, faults, and truncated counts across both answers on referee.pair", async () => {
-    const faux = fauxProvider({
-      models: [
-        {
-          id: "faux-judge",
-          contextWindow: 200_000,
-          cost: { input: 3, output: 15, cacheRead: 0, cacheWrite: 0 },
-        },
-      ],
-    });
-    const reply = () =>
-      fauxAssistantMessage(fauxToolCall("record_vote", { winner: "A", comparison: "r" }), {
-        stopReason: "toolUse",
-      });
-    faux.setResponses(Array.from({ length: 8 }, () => reply));
-    const models = createModels();
-    models.setProvider(faux.provider);
-    const log = join(scratch, "log.jsonl");
-    const firstFiles = keepAnswerFiles(log, [
-      ...textFiles([{ path: "big.txt", text: "X".repeat(100_000) }]),
-      { path: "chart.png", base64: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64") },
-      ...textFiles([{ path: "broken.ipynb", text: "{not json" }]),
-    ]);
-    append(log, "verdict", {
-      solve: "s-1",
-      task: "t-1",
-      kind: "pass",
-      answer: { note: "ok" },
-      files: firstFiles.map((file) => ({ ...file })),
-    });
-    append(log, "verdict", {
-      solve: "s-2",
-      task: "t-1",
-      kind: "pass",
-      answer: { note: "Y".repeat(100_000) },
-      files: keepAnswerFiles(
-        log,
-        textFiles([
-          { path: "blank.txt", text: "" },
-          { path: "torn.ipynb", text: "{not json" },
-        ]),
-      ).map((file) => ({ ...file })),
-    });
-    const contract: Contract = {
-      answerFormat: {},
-      conventions: "",
-      rules: [],
-      scope: "Memos.",
-      objective: unit([
-        { ...judge("cites"), weight: 1e308 },
-        { ...judge("depth"), weight: 1e308 },
-      ]),
-    };
-    await judgePair(
-      { model: faux.getModel(), effort: "low", models: () => models },
-      {
-        log,
-        comparison: "g-1",
-        task: { taskId: "t-1", family: "memo", publicInput: {}, hidden: null },
-        contract,
-        first: "s-1",
-        second: "s-2",
-      },
-    );
-    const pair = read(log).find(({ kind }) => kind === "referee.pair")?.data;
-    expect(pair?.extracts).toEqual({ files: 5, empty: 1, faults: 2, truncated: 1 });
-    expect(pair?.effort).toBe("low");
-    expect(pair?.model).toBe(priceKey(faux.getModel()));
-    expect(Number.isFinite(pair?.judge)).toBe(true);
-  });
-
+describe("votes between two answers in older logs", () => {
   it("scores hierarchical code-then-judge with exact antisymmetry: code decides only when every pair agrees, otherwise the judge does", () => {
     const weights = { code: 1, judge: 1, step: TIE_BREAK_STEP, tieBreak: true as const };
     expect(judgeIn({ judge: { weights } })).toEqual(weights);

@@ -1,0 +1,103 @@
+import { describe, expect, it } from "bun:test";
+import { decidedBy, differenceOf, MARKED, type Paired } from "../src/kernel/compare.ts";
+import type { LogEvent } from "../src/kernel/log.ts";
+import { POINTS, pointsFault, rubricPoints, shareMet, withoutPoints } from "../src/kernel/points.ts";
+import { marksOf } from "../src/kernel/solves.ts";
+import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
+
+const pointAt = (at: number, more: JsonObject = {}): JsonObject => ({
+  point: `Point ${String(at)}`,
+  shown: "The memo says so.",
+  source: "ledger.csv",
+  weight: 1,
+  ...more,
+});
+const hiddenOf = (count: number, first: JsonObject = {}): JsonValue => ({
+  span: 12,
+  points: Array.from({ length: count }, (_, at) => pointAt(at, at === 0 ? first : {})),
+});
+
+describe("the points of a task", () => {
+  it("are refused unless every one can be marked", () => {
+    const long = "x".repeat(POINTS.characters + 1);
+    for (const [hidden, fault] of [
+      [hiddenOf(POINTS.least), null],
+      [hiddenOf(POINTS.most, { weight: 2 }), null],
+      [null, "holds 0 points"],
+      [hiddenOf(POINTS.least - 1), "holds 5 points"],
+      [hiddenOf(POINTS.most + 1), "holds 17 points"],
+      [hiddenOf(6, { weight: 3 }), "every entry"],
+      [hiddenOf(6, { source: " " }), "every entry"],
+      [hiddenOf(6, { shown: long }), "at most 400"],
+      [hiddenOf(6, { point: " point 1" }), "names one point twice"],
+    ] as const) {
+      const found = pointsFault(hidden);
+      if (fault === null) expect(found).toBeNull();
+      else expect(found).toContain(fault);
+    }
+  });
+
+  it("weigh a decisive miss double and stay out of what the scorer reads", () => {
+    const hidden = hiddenOf(6, { weight: 2 });
+    const points = rubricPoints(hidden);
+    expect(shareMet(points, new Set([1, 2, 3, 4, 5, 6]))).toBe(1);
+    expect(shareMet(points, new Set([2, 3, 4, 5, 6]))).toBeCloseTo(5 / 7, 12);
+    expect(shareMet(points, new Set([1, 2, 3, 4, 5]))).toBeCloseTo(6 / 7, 12);
+    expect(shareMet(points, new Set())).toBe(0);
+    expect(withoutPoints(hidden)).toEqual({ span: 12 });
+    expect(withoutPoints({ span: 12, unasked: ["old"] })).toEqual({ span: 12 });
+    expect(withoutPoints([1])).toEqual([1]);
+  });
+
+  it("are read once per solve, the latest marks standing and an unfinished reading ignored", () => {
+    const marked = (solve: string, share: number | null): LogEvent => ({
+      at: "2026-12-24T00:00:00.000Z",
+      kind: "referee.marks",
+      data: { solve, share, marks: [] },
+    });
+    const read = marksOf([marked("s-1", 0.5), marked("s-2", null), marked("s-1", 0.75)]);
+    expect([...read].map(([solve, { share }]) => [solve, share])).toEqual([["s-1", 0.75]]);
+  });
+});
+
+describe("a marked pair", () => {
+  const total = (code: number | null, share: number) => (code === null ? share : (code + share) / 2);
+  const pairOf = (
+    code: readonly [number, number] | null,
+    shares: readonly [number, number],
+    valid: readonly [boolean, boolean] = [true, true],
+  ): Paired => ({
+    task: "t",
+    old: [valid[0]],
+    fresh: [valid[1]],
+    objective: {
+      ...MARKED,
+      old: [total(code?.[0] ?? null, shares[0])],
+      fresh: [total(code?.[1] ?? null, shares[1])],
+    },
+    marked: {
+      code: code === null ? null : { old: [code[0]], fresh: [code[1]] },
+      shares: { old: [shares[0]], fresh: [shares[1]] },
+    },
+  });
+
+  it("is antisymmetric, puts validity first and names what decided it", () => {
+    const scores = [0.5, 0.9, 1] as const;
+    const pairs = scores.flatMap((a) => scores.map((b) => [a, b] as const));
+    for (const code of [null, ...pairs])
+      for (const shares of pairs) {
+        const flipped = [shares[1], shares[0]] as const;
+        const gain = differenceOf(pairOf(code, shares));
+        const back = differenceOf(pairOf(code === null ? null : [code[1], code[0]], flipped));
+        expect(gain + back).toBeCloseTo(0, 9);
+        const expected = total(code?.[1] ?? null, shares[1]) - total(code?.[0] ?? null, shares[0]);
+        expect(Math.sign(gain)).toBe(Math.sign(Number(expected.toFixed(9))));
+        const by = decidedBy(pairOf(code, shares));
+        const byCode = code !== null && Math.sign(code[1] - code[0]) === Math.sign(expected);
+        expect(by).toBe(gain === 0 ? null : byCode ? "code" : "judge");
+      }
+    const refused = pairOf([0.5, 1], [0.5, 1], [true, false]);
+    expect(differenceOf(refused)).toBeLessThan(0);
+    expect(decidedBy(refused)).toBe("validity");
+  });
+});

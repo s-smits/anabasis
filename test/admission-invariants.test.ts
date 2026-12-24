@@ -4,8 +4,8 @@ import {
   admitSession,
   billedRate,
   comparisonsOf,
-  JUDGE_PAIR_PRIOR_DOLLARS,
-  judgePairCost,
+  JUDGING_PRIOR_DOLLARS,
+  judgingCost,
   refusals,
   Refused,
   stopRule,
@@ -67,16 +67,21 @@ const stoppedLog = (extra: readonly LogEvent[] = []): LogEvent[] => [
 
 const WANTED = { target: 6, solves: 1, level: 0.1, builds: false, cap: { dollars: 20, reserve: 1 } } as const;
 
-it("estimates cost per completed Judge pair including failed attempts in either order", () => {
-  const bill = (billed: number, judge: number | null) => ev("referee.pair", { billed, judge });
-  expect(judgePairCost([bill(3, null)])).toBe(JUDGE_PAIR_PRIOR_DOLLARS);
-  for (const [done, missed] of [
-    [1, 3],
-    [3, 1],
+it("prices a marked answer or an older vote with its failed attempts, in either order", () => {
+  for (const [kind, result] of [
+    ["referee.marks", "share"],
+    ["referee.pair", "judge"],
   ] as const) {
-    const events = [bill(done, 0), bill(missed, null), bill(2, 1), bill(0, 1)];
-    expect(judgePairCost(events)).toBe(3);
-    expect(judgePairCost(events.toReversed())).toBe(3);
+    const bill = (billed: number, given: number | null) => ev(kind, { billed, [result]: given });
+    expect(judgingCost([bill(3, null)])).toBe(JUDGING_PRIOR_DOLLARS);
+    for (const [done, missed] of [
+      [1, 3],
+      [3, 1],
+    ] as const) {
+      const events = [bill(done, 0), bill(missed, null), bill(2, 1), bill(0, 1)];
+      expect(judgingCost(events)).toBe(3);
+      expect(judgingCost(events.toReversed())).toBe(3);
+    }
   }
 });
 
@@ -170,15 +175,14 @@ describe("admission invariants", () => {
     expect(exactNotes.some((n) => n.includes("wait for a person's label"))).toBe(false);
     expect(exactNotes.some((n) => n.includes("only as retained tasks"))).toBe(false);
 
-    const observedPairLog = writeLog("comp-obs-pair", [
+    const observedLog = writeLog("comp-observed", [
       ...baseEvents,
-      ev("referee.pair", { comparison: "g-0", solve: "s-1", old: "s-2", judge: 1, billed: 1.2 }),
-      ev("referee.pair", { comparison: "g-0", solve: "s-3", old: "s-4", judge: null, billed: 0 }),
+      ev("referee.marks", { comparison: "g-0", solve: "s-1", share: 1, billed: 1.2 }),
+      ev("referee.marks", { comparison: "g-0", solve: "s-3", share: null, billed: 0 }),
     ]);
     for (const [logPath, id, judged, needle] of [
-      [baseLog, "g-short", true, "0 solves guaranteed beside ~$4.50 for judging"],
-      [baseLog, "g-short-tb", "tie-break", "0 solves guaranteed beside ~$4.50 for judging"],
-      [observedPairLog, "g-short-obs", "tie-break", "0 solves guaranteed beside ~$7.20 for judging"],
+      [baseLog, "g-short", true, "0 solves guaranteed beside ~$2.40 for judging"],
+      [observedLog, "g-short-obs", true, "0 solves guaranteed beside ~$14.40 for judging"],
     ] as const) {
       const notes = admitComparison(logPath, {
         id,

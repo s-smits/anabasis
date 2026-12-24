@@ -9,9 +9,9 @@ import { asRecord, type JsonObject, keyIfDefined } from "../meta/json-shape.ts";
 import { asError, errorMessage } from "../meta/process.ts";
 import { sameJsonValue } from "../meta/digest.ts";
 import { plural } from "../meta/text.ts";
-import type { PairRequest } from "../audit/judge.ts";
+import type { MarkRequest } from "../audit/judge.ts";
 import type { AuditFinding } from "../audit/auditor.ts";
-import { judgePairCost, Refused } from "./admission.ts";
+import { judgingCost, Refused } from "./admission.ts";
 import { BudgetExhausted, budgetLeft } from "./opening.ts";
 import {
   CHECK_DEFECT,
@@ -48,7 +48,7 @@ interface Kept {
 export interface Judging {
   readonly weights: JudgeWeights;
   readonly reviewer: string;
-  readonly pair: (version: string, asked: PairRequest, kill: AbortSignal) => Promise<void>;
+  readonly mark: (version: string, asked: MarkRequest, kill: AbortSignal) => Promise<void>;
 }
 
 export interface CheckpointRequest {
@@ -277,18 +277,19 @@ async function judgeAll(
 ): Promise<void> {
   const { judge, log, id, concurrency } = request;
   const { kill, faults, open, going, includeAA } = within;
-  const width = Math.min(concurrency, 2);
   const scope = includeAA ? NO_LABELS : ("cross-only" as const);
   let silent = 0;
   let fatal: string | null = null;
-  const left = () => judgingLeft(readCompact(log, TRACE_KINDS), fixed, scope);
-  const ask = async ({ task, first, second }: ReturnType<typeof left>[number]) => {
+  const left = () => [...judgingLeft(readCompact(log, TRACE_KINDS), fixed, scope).values()];
+  if (left().some(({ against }) => against !== undefined))
+    throw new Error(`comparison ${id} began under votes between two answers: continue it at its own commit`);
+  const ask = async ({ task, solve }: ReturnType<typeof left>[number]) => {
     try {
-      await judge?.pair(task, { comparison: id, first, second }, kill);
+      await judge?.mark(task, { comparison: id, solve }, kill);
       silent = 0;
     } catch (error) {
       const message = errorMessage(error);
-      faults.push(`${first} against ${second}: ${message}`);
+      faults.push(`${solve}: ${message}`);
       silent += 1;
       if (nonRetryableProvider(message)) fatal ??= message;
     }
@@ -296,7 +297,7 @@ async function judgeAll(
   for (let tries = 0; tries < 2; tries += 1) {
     for (let rest = left(); rest.length > 0;) {
       if (fatal !== null || silent >= SILENT || !going()) break;
-      const size = open(rest.slice(0, width).length);
+      const size = open(rest.slice(0, concurrency).length);
       await Promise.all(rest.slice(0, size).map(ask));
       rest = rest.slice(size);
     }
@@ -304,7 +305,7 @@ async function judgeAll(
   const still = going() ? left() : [];
   if (still.length > 0) {
     throw new Error(
-      `the judge gave no vote on ${plural(still.length, "pair")}, so the comparison stops before its report: run it again and it goes on from its log (${faults.at(-1) ?? "no fault recorded"})`,
+      `the judge marked no point of ${plural(still.length, "answer")}, so the comparison stops before its report: run it again and it goes on from its log (${faults.at(-1) ?? "no fault recorded"})`,
     );
   }
 }
@@ -411,7 +412,7 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
   };
   const openJudge = (laneSize: number) => {
     const now = readCompact(log, CALL_KINDS);
-    const cost = judgePairCost(now);
+    const cost = judgingCost(now);
     const fits = (size: number) => !capReached(now, id, cap, size - 1, cost);
     if (fits(laneSize)) return laneSize;
     capped = !fits(1);
@@ -593,13 +594,13 @@ export function settleReading(
   const passEntries = Object.fromEntries(passes);
   const preview = wrongAsFailed(before, labels, passEntries);
   if (report.scored !== null) {
-    const unasked = new Set(judgingLeft(before, effective).map(({ first, second }) => `${first}:${second}`));
-    const missing = judgingLeft(preview.events, effective, preview.labels).filter(
-      ({ first, second }) => !unasked.has(`${first}:${second}`),
+    const open = judgingLeft(before, effective);
+    const missing = [...judgingLeft(preview.events, effective, preview.labels).keys()].filter(
+      (one) => !open.has(one),
     );
     if (missing.length > 0) {
       throw new Error(
-        `comparison ${id} cannot settle: relabelling leaves ${plural(missing.length, "unjudged pair")}`,
+        `comparison ${id} cannot settle: relabelling leaves ${plural(missing.length, "answer")} unjudged`,
       );
     }
   }

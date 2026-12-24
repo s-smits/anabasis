@@ -1,8 +1,10 @@
 import {
+  asArray,
   asNumber,
   asRecord,
   asString,
   asStrings,
+  isNumber,
   isString,
   type JsonObject,
   type JsonValue,
@@ -319,6 +321,23 @@ export function isExcludedRejection(
 ): boolean {
   return rejected(solve.ending) && (rulings ?? effectiveRulings(events)).get(solve.id) !== "solver-fail";
 }
+
+export interface MarkedAnswer {
+  readonly share: number;
+  readonly marks: readonly { readonly point: number; readonly met: boolean; readonly place: string }[];
+}
+
+export const marksOf = (events: readonly LogEvent[], upTo = events.length): Map<string, MarkedAnswer> =>
+  new Map(
+    eventsOf(events, "referee.marks", upTo).flatMap(({ event: { data } }) => {
+      if (!isString(data.solve) || !isNumber(data.share)) return [];
+      const marks = asArray(data.marks).flatMap((each) => {
+        const { point, met, place } = asRecord(each) ?? {};
+        return isNumber(point) ? [{ point, met: met === true, place: textOf(place) }] : [];
+      });
+      return [[data.solve, { share: data.share, marks }] as const];
+    }),
+  );
 
 export function verdictsOf(events: readonly LogEvent[], upTo = events.length): Map<string, Judged> {
   const found = new Map<string, Judged>();

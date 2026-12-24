@@ -16,6 +16,7 @@ import {
   type RubricItem,
 } from "../kernel/contract.ts";
 import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
+import { pointsFault } from "../kernel/points.ts";
 import { exampleId, instructionFault } from "../kernel/task.ts";
 import { PER_CHECK_MS, type Task } from "../kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
@@ -29,13 +30,14 @@ import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import { DIFFICULTY_SCALE } from "./difficulty.ts";
 import {
+  ASKED,
   budgetLine,
   FAIR,
   FULL_CREDIT,
   ORACLE_GROUNDING,
+  POINTED,
   type SolveBudget,
   TASK,
-  UNASKED,
 } from "./prompt.ts";
 import { fromHome } from "./shell.ts";
 
@@ -213,8 +215,8 @@ const draftParameters = (lane: RubricLane) => {
 type DraftArgs = Static<ReturnType<typeof draftParameters>>;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
-const LANE_CHOICE = `By default, score the computed work and let a Judge decide where the scores do not separate two harnesses. Pair weighted \`code\` items with one unweighted \`judge\` item.
-- Use the Judge without a scoring function only where a misleading conclusion or figure should outweigh a numerical lead.
+const LANE_CHOICE = `By default, let code score the computed work and let marked points carry judgement: valid work is ranked by the mean of both. Pair weighted \`code\` items with one unweighted \`judge\` item, whose criterion says what the points of every task establish together.
+- Use points without a scoring function where a misleading conclusion or figure should outweigh a numerical lead.
 - Score by code alone only when the computed result is all the recipient needs. Numerical ties then stand.`;
 const LANE_CODE =
   'This campaign has no judging reviewer. Score only verifiable consequences of a choice. Leave open judgements unscored and never enforce one preferred explanation. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
@@ -224,14 +226,14 @@ export const trialText = (trial: readonly string[]): string =>
 
 const systemPromptOf = (lane: RubricLane): string =>
   [
-    "You are the Examiner. Draft the campaign's exam from the operator's prompt: public rules, scope, conventions, checks, objective, example tasks, and controls.",
+    "You are the Examiner, and this exam sets the bar for everything that follows. Make it the most interesting one in the field! Draft it from the operator's prompt: public rules, scope, conventions, checks, objective, example tasks, and controls.",
     `## What the recipient needs
 - Before choosing examples or checks, ask what the operator expects the Solver to decide. Respect choices fixed by standards or instructions. Where selecting sources, choosing a method or interpreting evidence is part of the job, leave that work to the Solver. Give enough public evidence to justify a choice in the requested work.
-- For each essential question, take a good answer and remove or reverse only that conclusion. Could it still win, even with a small numerical lead? If so, rank the verifiable consequence or, where available, let the Judge assess the reasoning.`,
+- For each essential question, take a good answer and remove or reverse only that conclusion. Could it still win, even with a small numerical lead? If so, score the verifiable consequence or, where available, make it a point.`,
     `## Workspace & Contract
 - ${TASK}
 - Put each task's brief in \`INSTRUCTION.md\` with inputs under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<path>"}\`). Use contrasting examples of the full job. A required working file cannot be replaced by a summary.
-${lane === "judged" ? `- ${UNASKED}\n` : ""}- When one artefact settles quality, require only that artefact.
+${lane === "judged" ? `- ${ASKED}\n- ${POINTED}\n` : ""}- When one artefact settles quality, require only that artefact.
 - Open required files and verify the data behind figures. Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
@@ -244,7 +246,7 @@ ${lane === "judged" ? `- ${UNASKED}\n` : ""}- When one artefact settles quality,
 - Read deliverables at \`submitted/<path>\` inside read-only \`request["dir"]\`; install OSS engines into \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Return \`{"pass": False, "detail": ...}\` for invalid submissions.`,
     `## Examples, Controls & Acceptance
 - Supply >= ${plural(EXAMPLES, "distinct example task")} (each with \`hidden\`), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid \`baseline_controls\` entry with the strongest ordinary answer, which must score below accept beyond ${FLOOR}.
-- \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference first tries each example once. You see how it did before the review and may revise. The trial refuses nothing.`,
+- \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference first tries each example once. You see how it did, with each point marked, before the review and may revise. The trial refuses nothing.`,
   ].join("\n\n");
 
 const twice = (ids: readonly string[]): string | undefined => ids.find((id, i) => ids.indexOf(id) !== i);
@@ -360,6 +362,11 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged"): string[]
     );
   if (draft.tasks.some((t) => t.hidden === null))
     faults.push("every example needs `hidden` values, since the evaluator scores later tasks from theirs");
+  else if (hasJudge(draft.objective))
+    for (const [i, { hidden }] of draft.tasks.entries()) {
+      const fault = pointsFault(hidden);
+      if (fault !== null) faults.push(`example ${String(i)}: ${fault}`);
+    }
   const seen = new Map<string, number>();
   for (const [i, { publicInput }] of draft.tasks.entries()) {
     if (publicInput === null) faults.push(`example ${String(i)} has no public input`);

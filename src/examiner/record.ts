@@ -1,7 +1,6 @@
 import { starterIn } from "../campaign/climb.ts";
 import {
   type Paired,
-  pairSwapStatus,
   remainingCodeHeadroom,
   scoresIn,
   SIZE,
@@ -12,6 +11,8 @@ import {
   calibrationsOf,
   effectiveRulings,
   familySizes,
+  type MarkedAnswer,
+  marksOf,
   proposalsOf,
   ranUnder,
   solvesIn,
@@ -43,12 +44,11 @@ import {
   type JsonObject,
   type JsonValue,
   keyIfDefined,
-  recordOf,
   textOf,
 } from "../meta/json-shape.ts";
 
 interface Review {
-  readonly source: "pair" | "finding" | "draft";
+  readonly source: "finding" | "draft";
   readonly outcomes: readonly string[];
   readonly text: string;
 }
@@ -76,13 +76,7 @@ export interface HistoryView {
   readonly refused: readonly string[];
 }
 
-const [PAIR, FINDING, DRAFT, HOLISTIC, UNK] = [
-  "referee.pair",
-  "referee.finding",
-  "referee.draft",
-  "holistic",
-  "unknown",
-] as const;
+const [FINDING, DRAFT, UNK] = ["referee.finding", "referee.draft", "unknown"] as const;
 const SCORE_FAULT = /^score ([a-z][a-z0-9-]*) /u;
 const BLOCKS = {
   "reference-none": "Failed every attempt (reference)",
@@ -95,11 +89,6 @@ const BLOCKS = {
   practice: "Released for practice",
 } as const;
 const INVENTORY = [
-  [
-    "pair",
-    "pair",
-    { disagreed: "swap-disagreed", "swap-skipped": "swap-skipped", "holistic-oppose": "holistic-opposed" },
-  ],
   ["finding", "finding", { "check-defect": "check-defect", "solver-fail": "solver-fail" }],
   ["draft", "draft audit", {}],
 ] as const;
@@ -107,7 +96,6 @@ const INVENTORY = [
 type Part = string | false | null | undefined;
 export const measured = (m: number): string => String(Number(m.toPrecision(6)));
 const keep = (items: readonly Part[]): string[] => items.filter(isString);
-const fmt = (v: number): string => String(Number(Math.abs(v).toPrecision(4)));
 const ratio = (a: number, b: number): string => `${String(a)}/${String(b)}`;
 const pct = (a: number, b: number): string => `${String(Math.round((a / b) * 100))}%`;
 const QUOTED_BYTES = 600;
@@ -115,10 +103,6 @@ const clip = (v: JsonValue | undefined): string => boundText(textOf(v), QUOTED_B
 const asc = (values: readonly number[]) => values.toSorted((a, b) => a - b);
 const named = (row: JsonObject, keys: readonly string[]): string[] =>
   keys.flatMap((k) => (isString(row[k]) ? [`${k}=${row[k]}`] : []));
-const relation = (score: number, holistic: number): "aligned" | "opposed" | "tie" => {
-  const agreed = Math.sign(score * holistic);
-  return agreed === 0 ? "tie" : agreed === 1 ? "aligned" : "opposed";
-};
 const meanByItem = (entries: readonly (readonly [string, number])[]): Record<string, number> =>
   Object.fromEntries(
     [...Map.groupBy(entries, ([id]) => id)].flatMap(([id, rows]) => {
@@ -148,43 +132,6 @@ const probeRowsOf = (data: JsonObject) =>
       text: `probe #${id === null ? "?" : String(id)}: ${o}->${c}${moved.length === 0 ? "" : ` moved=[${moved.join(", ")}]`}`,
     };
   });
-
-function pairReview(data: JsonObject): Review {
-  const { judge, holistic } = data;
-  const swap = pairSwapStatus(data);
-  const complete = isNumber(judge) && isNumber(holistic);
-  const criteria = complete
-    ? Object.entries(recordOf(data.criteria, asNumber) ?? {}).map(([item, score]) => {
-        const vs = item === HOLISTIC ? null : relation(score, holistic);
-        const gap = score === 0 ? "tie" : `gap=${fmt(score)}`;
-        const line = `  - ${item}: ${gap}, swap-${pairSwapStatus(data, item)}${vs === null ? "" : `, holistic=${vs}`}`;
-        return { vs, line };
-      })
-    : [];
-  const ext = recordOf(data.extracts, asNumber);
-  const extCount = (k: string) => String(ext?.[k] ?? 0);
-  return makeReview(
-    "pair",
-    [
-      complete ? "complete" : "incomplete",
-      "mirror",
-      swap === "disagreed" && "disagreed",
-      swap === "skipped" && "swap-skipped",
-      criteria.some(({ vs }) => vs === "opposed") && "holistic-oppose",
-    ],
-    [
-      textOf(data.comparison, UNK),
-      `task=${textOf(data.task, UNK)}`,
-      "mirror",
-      complete
-        ? `judge-gap=${fmt(judge)} holistic-gap=${fmt(holistic)} (${relation(judge, holistic)})`
-        : "incomplete",
-      ext !== null &&
-        `extracts: ${extCount("files")} files (${extCount("empty")} empty, ${extCount("faults")} faults, ${extCount("truncated")} truncated)`,
-    ],
-    criteria.map(({ line }) => line),
-  );
-}
 
 function findingReview(data: JsonObject, comparison: string, standing: string, reusedBy: number): Review {
   const [ruling, reused] = [textOf(data.ruling, "unruled"), isString(data.reusedFrom)];
@@ -226,7 +173,7 @@ function draftReview(data: JsonObject): Review {
 }
 
 export function reviewsOf(events: readonly LogEvent[]): Review[] {
-  const reference = referenceOf(events) ?? starterIn(events);
+  const plain = starterIn(events);
   const reported = new Set(lastReports(events, "all").map(({ session }) => session));
   const harnessOf = new Map(ranUnder(events).map(({ id, under }) => [id, under.harness]));
   const comparisonOf = new Map(solvesIn(events).map(({ id, start }) => [id, asString(start.comparison)]));
@@ -234,26 +181,19 @@ export function reviewsOf(events: readonly LogEvent[]): Review[] {
   const findingOf = (data: JsonObject) => {
     const solve = textOf(data.solve);
     const cmp = comparisonOf.get(solve);
-    if (harnessOf.get(solve) !== reference || cmp === undefined || (cmp !== null && !reported.has(cmp)))
+    if (harnessOf.get(solve) !== plain || cmp === undefined || (cmp !== null && !reported.has(cmp)))
       return null;
     return { solve, from: asString(data.reusedFrom), cmp };
   };
   const findings = eventsOf(events, FINDING).flatMap(({ event }) => findingOf(event.data) ?? []);
   const primaries = new Set(findings.filter(({ from }) => from === null).map(({ solve }) => solve));
-  return eventsOf(events, [DRAFT, PAIR, FINDING])
+  return eventsOf(events, [DRAFT, FINDING])
     .flatMap(({ event: { kind, data } }): Review[] => {
       if (kind === DRAFT) return [draftReview(data)];
-      if (kind === PAIR) {
-        return reported.has(textOf(data.comparison)) &&
-          harnessOf.get(textOf(data.solve)) === reference &&
-          harnessOf.get(textOf(data.old)) === reference
-          ? [pairReview(data)]
-          : [];
-      }
       const hit = findingOf(data);
       if (
         hit === null ||
-        (hit.from !== null && (harnessOf.get(hit.from) !== reference || primaries.has(hit.from)))
+        (hit.from !== null && (harnessOf.get(hit.from) !== plain || primaries.has(hit.from)))
       )
         return [];
       return [
@@ -298,9 +238,10 @@ function formatOutcomeLine(
     meanByItem(pairStats.flatMap((s) => Object.entries(s.itemMeans))),
     (id, v) => `${id}=${measured(v)}`,
   );
+  const basis = pairs.some(({ marked }) => marked !== undefined) ? "score" : "code";
   const objParts = keep([
     avg !== null &&
-      `Ref code mean ${measured(avg)}${headroom === null ? "" : ` (headroom ${measured(headroom)})`}`,
+      `Ref ${basis} mean ${measured(avg)}${headroom === null ? "" : ` (headroom ${measured(headroom)})`}`,
     itemText !== "" && `${avg === null ? "Ref items" : "items"}: ${itemText}`,
   ]);
   const pace =
@@ -314,7 +255,7 @@ function formatOutcomeLine(
     refTotal !== 0 &&
       `Ref validity: ${ratio(refPassed, refTotal)} (${pct(refPassed, refTotal)}; ${ratio(refEvery, pairs.length)} all-pass).`,
     headrooms.length > 0 &&
-      `Ref code headroom: ${ratio(headrooms.filter((h) => h >= TIE_TOLERANCE).length, headrooms.length)}.`,
+      `Ref ${basis} headroom: ${ratio(headrooms.filter((h) => h >= TIE_TOLERANCE).length, headrooms.length)}.`,
     med !== null && `Ref median turns: ${measured(med)}${pace}.`,
     objParts.length > 0 && `${objParts.join("; ")}.`,
     report.data.reading === "check-defects" && "Stopped on check defects.",
@@ -384,6 +325,15 @@ function tracesAndFaults(
 }
 
 const DETAIL_BYTES = 240;
+const PLACE_BYTES = 160;
+
+function pointsLine({ share, marks }: MarkedAnswer): string {
+  const missed = marks.filter(({ met }) => !met);
+  const met = `points ${measured(share)}, ${ratio(marks.length - missed.length, marks.length)} met`;
+  return missed.length === 0
+    ? `${met}: no point here separates good work from ordinary work`
+    : `${met}; missed ${missed.map(({ point, place }) => `${String(point)} (${boundText(place, PLACE_BYTES).text})`).join(", ")}`;
+}
 
 export function plainWork(events: readonly LogEvent[]) {
   const starter = starterIn(events);
@@ -394,16 +344,20 @@ export function plainWork(events: readonly LogEvent[]) {
   if (report === undefined) return null;
   const side = report.data.old === starter ? "old" : "fresh";
   const names = new Map(proposalsOf(events).map(({ version, taskId }) => [version, taskId]));
-  const verdicts = verdictsOf(events);
+  const [verdicts, marked] = [verdictsOf(events), marksOf(events)];
   const tasks = pairsReported(events, report).flatMap(({ task, solves }) => {
-    const [taskId, tries] = [names.get(task), (solves?.[side] ?? []).flatMap((id) => verdicts.get(id) ?? [])];
+    const taskId = names.get(task);
+    const tries = (solves?.[side] ?? []).flatMap((id) => {
+      const verdict = verdicts.get(id);
+      return verdict === undefined ? [] : [{ ...verdict, marked: marked.get(id) }];
+    });
     return taskId == null || tries.length === 0 ? [] : [{ taskId, tries }];
   });
   return { session: report.session, tasks };
 }
 
 export function referenceTrial(events: readonly LogEvent[], tried = calibrationsOf(events)) {
-  const verdicts = verdictsOf(events);
+  const [verdicts, marked] = [verdictsOf(events), marksOf(events)];
   const trials = tried.map(({ id, start, ending, end }) => {
     const task = textOf(start.task);
     const crashed = checkCouldNotRun(ending);
@@ -415,6 +369,7 @@ export function referenceTrial(events: readonly LogEvent[], tried = calibrations
     const said = (check: string) =>
       details?.[check] === undefined ? "" : ` (${boundText(details[check], DETAIL_BYTES).text})`;
     const rubric = formatScores(scoresOf(checker) ?? {}, (item, v) => `${item}=${measured(v)}`);
+    const marks = marked.get(id);
     const parts = keep([
       crashed ? "a check crashed on its answer" : ending.outcome === "pass" ? "valid" : "no valid answer",
       crashed
@@ -424,6 +379,7 @@ export function referenceTrial(events: readonly LogEvent[], tried = calibrations
           : textOf(ending.kind),
       measure !== null && `measured ${measured(measure)}`,
       rubric !== "" && `rubric ${rubric}`,
+      marks !== undefined && pointsLine(marks),
       turns !== null && plural(turns, "turn"),
     ]).filter((part) => part !== "");
     const valid = ending.outcome === "pass";
@@ -602,7 +558,7 @@ function supplyHealthLines(
   const request =
     ready < target
       ? "Write fresh tasks for the frozen candidate. Where a kind of work leaves the reference room, write several tasks of it, each with other data and another decision."
-      : "Target met. Call `finish` when satisfied with coverage.";
+      : "Target met, and now the best part! Read all tasks again as a quick, capable colleague would. Which could they finish in full without one hard thought? Replace the weakest with `update_taskset` while proposals are left, then call `finish`.";
   const highVariance = [...heldIdByVersion].flatMap(([v, id]) =>
     pool.outcomes.get(v) === "reference-all" && ctx.answered.get(v)?.spread === true ? [id] : [],
   );

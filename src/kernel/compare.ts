@@ -1,4 +1,4 @@
-import { countedSolves, ended, passed, ranUnder, settingId, verdictsOf } from "./solves.ts";
+import { countedSolves, ended, marksOf, passed, ranUnder, settingId, verdictsOf } from "./solves.ts";
 import { compareCodeUnits, sha256 } from "../meta/digest.ts";
 import {
   asNumber,
@@ -35,6 +35,12 @@ export interface Paired {
   readonly solves?: { readonly old: readonly string[]; readonly fresh: readonly string[] };
   readonly used?: { readonly old: readonly SolveCost[]; readonly fresh: readonly SolveCost[] };
   readonly judged?: { readonly weights: JudgeWeights; readonly votes: readonly Vote[] };
+  readonly marked?: { readonly code: Measured | null; readonly shares: Measured };
+}
+
+interface Measured {
+  readonly old: readonly (number | null)[];
+  readonly fresh: readonly (number | null)[];
 }
 
 export interface JudgeWeights {
@@ -42,6 +48,7 @@ export interface JudgeWeights {
   readonly judge: number;
   readonly step?: number;
   readonly tieBreak?: true;
+  readonly marks?: true;
 }
 
 interface Vote {
@@ -81,6 +88,7 @@ const ZERO_FLOOR = 1e-12;
 const POINTS_SCALE = 1000;
 export const JUDGE_STEP = 0.15;
 export const TIE_BREAK_STEP = 0.05;
+export const MARKED: ObjectiveRule = { direction: "higher", scale: "unit" };
 const BOUND_TAIL = 0.05;
 
 const sumOf = (values: Iterable<number>): number => {
@@ -93,13 +101,14 @@ const applyGapTolerance = (gain: number) => (Math.abs(gain) < TIE_TOLERANCE ? 0 
 const isZeroGain = (total: number) => Math.abs(total) <= ZERO_FLOOR;
 
 export function judgeIn(data: JsonObject): JudgeWeights | undefined {
-  const { code, judge, step, tieBreak } = asRecord(asRecord(data.judge)?.weights) ?? {};
+  const { code, judge, step, tieBreak, marks } = asRecord(asRecord(data.judge)?.weights) ?? {};
   if (!isNumber(code) || !isNumber(judge)) return undefined;
   return {
     code,
     judge,
     ...keyIfDefined("step", asNumber(step) ?? undefined),
     ...keyIfDefined("tieBreak", tieBreak === true ? true : undefined),
+    ...keyIfDefined("marks", marks === true ? true : undefined),
   };
 }
 
@@ -301,6 +310,8 @@ function needsJudgeVotes(pair: Paired): boolean {
   return votes.length < expectedVotes(pair) || !isZeroGain(judgedGainTotal(pair, weights, votes));
 }
 
+const topOf = (pair: Paired, best: number | null | undefined) => (pair.marked === undefined ? best : 1);
+
 function hasHeadroomAgainst(
   rule: NonNullable<Paired["objective"]>,
   side: "old" | "fresh",
@@ -326,7 +337,7 @@ export function informative(
   }
   const rule = pair.objective;
   if (rule === undefined) return false;
-  const best = bests.get(pair.task);
+  const best = topOf(pair, bests.get(pair.task));
   return hasHeadroomAgainst(rule, side, isNumber(best) ? observedObjectiveCeiling(rule, best) : null);
 }
 
@@ -339,7 +350,7 @@ export function isReferenceSaturated(
   const rule = pair.objective;
   if (rule === undefined) return true;
   if (rule[side].filter(isNumber).length !== pair[side].length) return false;
-  const ceiling = observedObjectiveCeiling(rule, best);
+  const ceiling = observedObjectiveCeiling(rule, topOf(pair, best));
   return ceiling !== null && !hasHeadroomAgainst(rule, side, ceiling);
 }
 
@@ -352,7 +363,7 @@ export function remainingCodeHeadroom(
   if (obj === undefined || side === null) return null;
   const avg = mean(obj[side].filter(isNumber));
   if (avg === null) return null;
-  const ceiling = observedObjectiveCeiling(obj, best, true);
+  const ceiling = observedObjectiveCeiling(obj, topOf(pair, best), true);
   return {
     mean: avg,
     headroom: ceiling === null ? null : Math.max(0, objectiveScoreDelta(obj, ceiling, avg)),
@@ -517,6 +528,12 @@ export function decidedBy(pair: Paired): DecidingFactor | null {
   const sign = Math.sign(wholePoints(validity + objective));
   if (sign === 0) return null;
   if (Math.sign(wholePoints(validity)) === sign) return "validity";
+  if (pair.marked !== undefined) {
+    const { code } = pair.marked;
+    return code !== null && Math.sign(codeGainTotal({ ...pair, objective: { ...MARKED, ...code } })) === sign
+      ? "code"
+      : "judge";
+  }
   if (judged === null) return "code";
   return Math.sign(wholePoints(judgedGainTotal(pair, judged.weights, judged.votes, true) * judged.scale)) ===
     sign
@@ -617,8 +634,17 @@ function collectPairs(
   );
   const byKey = Map.groupBy(counted, ({ under }) => `${under.task}\u0000${under.harness}`);
   const verdicts = objective === undefined ? null : verdictsOf(events, upTo);
+  const codeOf = (id: string) => objectiveOf(verdicts?.get(id)?.checker);
+  const shares = judge?.marks === true ? marksOf(events, upTo) : null;
+  const shareOf = (id: string) => shares?.get(id)?.share ?? null;
+  const totalOf = (id: string) => {
+    const [code, share] = [codeOf(id), shareOf(id)];
+    if (judge === undefined || share === null) return null;
+    if (judge.code === 0) return share;
+    return code === null ? null : (judge.code * code + judge.judge * share) / (judge.code + judge.judge);
+  };
   const [disputed, short]: [string[], string[]] = [[], []];
-  const cast = judge === undefined ? null : votesIn(events, comparison, upTo);
+  const cast = judge === undefined || shares !== null ? null : votesIn(events, comparison, upTo);
   const pairs = versions.flatMap((task, place): Paired[] => {
     const state = states.get(task);
     if (state === "disputed") {
@@ -658,13 +684,27 @@ function collectPairs(
         task,
         ...valid,
         solves: ids,
-        ...keyIfDefined("judged", judge === undefined ? undefined : { weights: judge, votes }),
+        ...keyIfDefined(
+          "judged",
+          judge === undefined || cast === null ? undefined : { weights: judge, votes },
+        ),
+        ...keyIfDefined(
+          "marked",
+          shares === null
+            ? undefined
+            : {
+                code: judge?.code === 0 ? null : side(({ id }) => codeOf(id)),
+                shares: side(({ id }) => shareOf(id)),
+              },
+        ),
         used: side(({ end }): SolveCost => ({ billed: asNumber(end.billed) })),
         ...keyIfDefined(
           "objective",
-          objective === undefined
-            ? undefined
-            : { ...objective, ...side(({ id }) => objectiveOf(verdicts?.get(id)?.checker)) },
+          shares !== null
+            ? { ...MARKED, ...side(({ id }) => totalOf(id)) }
+            : objective === undefined
+              ? undefined
+              : { ...objective, ...side(({ id }) => codeOf(id)) },
         ),
       },
     ];

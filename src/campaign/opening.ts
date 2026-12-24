@@ -2,7 +2,7 @@ import type { Draft } from "../examiner/draft.ts";
 import { unadmitted } from "../kernel/acceptance.ts";
 import { SIZE } from "../kernel/compare.ts";
 import type { Limits } from "../kernel/solves.ts";
-import { codeObjective, hasJudge, type Objective } from "../kernel/contract.ts";
+import { hasJudge, type Objective } from "../kernel/contract.ts";
 import {
   CALL_KINDS,
   type EventKind,
@@ -207,9 +207,6 @@ export function openingOf(events: readonly LogEvent[], upTo = events.length): Op
   };
 }
 
-export const judgedModeOf = (objective: Objective | undefined): true | "tie-break" | undefined =>
-  !hasJudge(objective) ? undefined : codeObjective(objective) === undefined ? true : "tie-break";
-
 export function planOf(
   events: readonly LogEvent[],
   beside: {
@@ -232,7 +229,7 @@ export function planOf(
       target: isNumber(recorded.target) ? recorded.target : (beside.target ?? SIZE.tasks),
       level: beside.level,
       solves: isNumber(recorded.solves) ? recorded.solves : SIZE.solves,
-      ...keyIfDefined("judged", judgedModeOf(draftObjectiveOf(events))),
+      judged: hasJudge(draftObjectiveOf(events)),
     },
     left: budgetLeft(events, opening),
     prompted: opening?.prompt != null,

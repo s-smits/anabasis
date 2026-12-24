@@ -110,6 +110,8 @@ const reviewersNamed = (campaign: Campaign, seat: AgentConfig | null): Reviewers
   seat === null
     ? null
     : campaign.reviewers(campaign.reader(modelNamed(seat.model), effortNamed(seat.effort)));
+export const taskReviewOf = (campaign: Campaign, seat: AgentConfig | null, seated?: AuditorConfig) =>
+  (seated === undefined ? reviewersNamed(campaign, seat) : campaign.reviewers(seated))?.reviewTasks;
 
 export const solved: Seated = (campaign, { builder }) => ({
   builder: builder === undefined ? null : { model: modelNamed(builder), models: campaign.seat },
@@ -267,8 +269,6 @@ export async function runCheckpoint(input: {
   const screen = tasks.length >= SCREEN_MIN_TASKS && setting.solves >= 2 ? SCREEN_TASKS : undefined;
   const briefObj = codeObjective(campaign.contract.objective);
   const judgeWeights = judgeWeightsFor(campaign.contract.objective);
-  const test =
-    fixed !== null ? fixed.test : judges !== null && judgeWeights !== undefined ? "sign" : undefined;
   const request: CheckpointRequest = {
     log: campaign.log,
     id,
@@ -278,7 +278,7 @@ export async function runCheckpoint(input: {
     tasks,
     solves: setting.solves,
     level: input.level,
-    ...keyIfDefined("test", test),
+    ...keyIfDefined("test", fixed?.test),
     objective:
       briefObj === undefined
         ? undefined
@@ -301,7 +301,7 @@ export async function runCheckpoint(input: {
         : {
             weights: judgeWeights,
             reviewer: judges.reviewer,
-            pair: (version, asked, signal) => judges.pair(packageOf(version), asked, signal),
+            mark: (version, asked, signal) => judges.mark(packageOf(version), asked, signal),
           },
     ...keyIfDefined("kill", kill),
   };
@@ -382,6 +382,7 @@ export async function runSession(input: {
     ...keyIfDefined("externalWebSearch", openingOf(events)?.externalWebSearch),
     otherTrees: campaign.trees,
     practiceReviewer: seats.practiceReviewer ?? reviewers?.practiceReviewer,
+    reviewTasks: taskReviewOf(campaign, input.reviewer, seats.practiceReviewer),
     practise: (task, dir, digest, kill) => seats.solve(packageOf(task.version), { dir, digest }, kill),
     auditor:
       reviewers === null

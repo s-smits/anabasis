@@ -41,17 +41,17 @@ Tie changes to a factor and empirical count (`docs/plan.md`, `question-and-facto
 
 ### Trade-offs to keep in view
 
-- **Grounding and ranking.** Ground exams in OSS engines and multi-file datasets. The brief defines the work. The Examiner chooses how to rank valid answers and the Draft Auditor challenges the measure before freeze. Use `code` for computable distinctions, `judge` when judgement can outweigh a numerical lead, or `tieBreak` for judgement where code does not decide. Never grade prose by regex.
-- **Validity and headroom.** Binary `valid` separates constrained tasks and sets a floor for open-ended work. Keep `[0, 1]` scores proper and affine on averaged losses. Avoid curves that cap single-draw losses. Measure `baseStarter` headroom empirically. If both arms stay less than `TIE_TOLERANCE` from the ceiling, the measure is saturated. Near the floor, check feasibility and partial credit. Compare paired gaps with A/A spread to assess noise. On mixed exams, practice leaves code ties unresolved. The held-out Judge can still distinguish the work.
+- **Grounding and ranking.** Ground exams in OSS engines and multi-file datasets. The brief defines the work. The Examiner chooses how to rank valid answers and the Auditor attacks the measure before the freeze and every new task before it counts. Use `code` for computable distinctions and `hidden.points` for the consequences only a reader can see. A marker reads each answer alone against those points. Never grade prose by regex.
+- **Validity and headroom.** Binary `valid` separates constrained tasks and sets a floor for open-ended work. Keep `[0, 1]` scores proper and affine on averaged losses. Avoid curves that cap single-draw losses. Measure `baseStarter` headroom empirically. If both arms stay less than `TIE_TOLERANCE` from the ceiling, the measure is saturated. Near the floor, check feasibility and partial credit. Compare paired gaps with A/A spread to assess noise. Practice scores by code alone. Held-out work also earns the points its reader can use.
 - **Unseen transfer over proxies:** Check unseen work separately (`starter-reads.ts` for historical epochs). Claim transfer only with blind native-`pi` benchmarks vs `bareSolver` (`runs bench`), across macOS and Linux.
 
 ### Two sides and the isolation boundary
 
 The host publishes the public contract, resources and released practice under read-only `shared/` for the Builder, task-writing Examiner and Practice Auditor. Each writes in its own workspace. The Examiner sees per-task reference outcomes. Practice feedback includes outcomes, failure kinds, traces, coarse objective bands and paired signs, never raw values. Held-out feedback is aggregate only. The host also supplies the operator’s brief, limits, budget and task counts.
 
-The host registers `send_message` only for permitted senders. The task-writing Examiner may send transferable advice to the Builder. This one-way exception to Rule 3 is unredacted and can reflect private knowledge. Check the recorded advice before attributing a gain to independent discovery. Omit held-out details, answers, scores, private checks, Judge criteria and private rulings.
+The Auditor is the exam’s adversary and holds a pen. Before new tasks are registered it answers them, attacks their keys and points, and repairs small faults itself (`src/audit/batch.ts`). The host keeps a repair only when the author’s answer still passes. Larger faults go back to the Examiner, who owns the request, its files and the scorer’s design. A comparison that has begun fixes its tasks.
 
-The Practice Auditor reviews the campaign inside `compare`, before the pair is frozen and after its tasks are released. It warns and never blocks. The Builder’s critic reads both harnesses. It never sees a check, a hidden value or a compared solve’s outcome. The Examiner’s critic runs only before the freeze and reads the starter’s work alone, so no built harness reaches the Examiner. It also sees the scorer, and the hidden values and points of that work, which the Examiner already owns. Both read released tasks only. Only an explicit message travels. Neither the Builder nor the Solver has a reply tool.
+The Practice Auditor reviews the campaign inside `compare`, before the pair is frozen and after its tasks are released. It warns and never blocks. The Builder’s critic reads both harnesses. It never sees a check, a hidden value, a point or a compared solve’s outcome. The Examiner’s critic runs before the first freeze and after each comparison, and reads the starter’s work alone, so no built harness reaches the Examiner. It also sees the scorer, and the hidden values and points of that work, which the Examiner already owns. Both read released tasks only. Only the critic’s explicit message travels (`send_message`). No seat has a reply tool.
 
 ## 2. The stance: code owns the conditions, models own the content
 
@@ -59,16 +59,16 @@ Code and OS kernels own walls, limits, verification, pairing, swaps, weights, st
 
 1. **Facts, not targets or rituals.** Frame prompts positively; never expose numeric pass-rate targets; generalise across families (`docs/model-families.md`) via effort; treat prompt edits as reversible experiments.
 2. **Rigid OS walls, unhobbled workspaces.** Prefer atomic home files and standard coding/shell tools over wrapper tools; hide only hidden values, credentials, and other seats' files (`src/tools/command.ts`). Builder's sole content ban is naming a task, copying its text, or embedding its answer.
-3. **Close gaming structurally.** Whole-family practice splits, `check_harness`, coarse bands (`TIE_TOLERANCE`), offline sandboxed verification + pre-freeze baseline/probe acceptance and `Draft Audit`, and blinded unanimous swapped AB/BA votes close gaming without nannies; judge length is prompted (tracked report-only in WRI `pairs.ts`, never scored).
+3. **Close gaming structurally.** Whole-family practice splits, `check_harness`, coarse bands (`TIE_TOLERANCE`), offline sandboxed verification, pre-freeze baseline/probe acceptance, the `Draft Audit`, the review of every new task, and marks against points fixed before the solving close gaming without nannies. The marker never sees which harness wrote an answer, nor another answer beside it.
 
 ## 3. The agents
 
 `design-and-seats` (`seats.md`, `operator-and-harness.md`) owns seat tools and home layouts:
-- **Examiner** (`src/examiner/`): `bash`/`read`/`write`; stages OSS engines, drafts exams, writes tasks and can send hints while the Builder works.
+- **Examiner** (`src/examiner/`): `bash`/`read`/`write`; stages OSS engines, drafts exams, and writes tasks with their private points while the Builder works.
 - **Builder** (`src/builder/`): edits `harness/`, runs practice, inspects traces, freezes candidates; sees only §1's inputs and `kept/`.
 - **Solver** (`src/solver/`): native tools declared in `agent/tools-spec.json` and implemented in `.toolchain/bin/`, selected coding tools (`read`, `bash`, `edit`, `write`), `submit` (plain-workspace `INSTRUCTION.md`, or legacy `answer_format`), bounded by OS wall and `$ANA_SOLVE_CPUS`.
 - **Verifier** (`src/kernel/verify.ts`, `src/kernel/check-child.ts`): offline Bun TS / Python checks and code objectives; `{ pass, detail }` stays exam-side (`accept.ts`, Auditor, Examiner `try_answer`).
-- **Auditor** (`src/audit/`): rules on reproducible rejections (`solver-fail`, `check-defect`, `unclear`) with probes; casts swapped `referee.pair` on pure-judge and code-tied mixed rubrics (exam side only).
+- **Auditor** (`src/audit/`): attacks the draft and every new task, repairs `hidden` values and points before registration, rules on reproducible rejections (`solver-fail`, `check-defect`, `unclear`) with probes, and marks each compared answer alone against its points (`referee.marks`, exam side only).
 
 A content-addressed **harness** (`.toolchain/`, optional `agent/BUILT_AGENTS.md`, `agent/tools-spec.json`) has two states: **`baseStarter`** === **`bareSolver`** (`src/harness/starter.ts`; + `HARNESS.md` = **Starter Pack**) and **`builtSolver`**.
 
@@ -90,14 +90,14 @@ One persistent Builder (`tools/campaign/harness-builder.ts`) drives `compare`; h
 
 ## 7. How a comparison is read
 
-New Examiner campaigns freeze the challenger and incumbent, register newly proposed tasks and solve both arms afresh. One test at the opening level (default 0.15) decides promotion. Starter re-checks and reverts occur only in older logs (`comparison-reading`). Outcomes (`src/kernel/solve.ts`) split into valid pass, failure, excluded (unruled/`check-defect`/`unclear`), and retried non-result (excluded from denominators). Scoring (`src/kernel/compare.ts`, unweighted, cost unscored) ranks validity first, then code objective (`[0, 1]` items or scalar, deciding only when every pair of solves agrees, otherwise a unanimous swapped `tieBreak` judge at `±TIE_BREAK_STEP` = `±50` max) or unanimous swapped pure-judge (`±1000`; call 2 skipped on call-1 `neither`). Exact one-sided paired Wilcoxon signed-rank (`isSignificant`) yields the reading beside an embedded A/A control; stalled rounds with headroom trigger `stopRule`.
+New Examiner campaigns freeze the challenger and incumbent, register newly proposed tasks and solve both arms afresh. One test at the opening level (default 0.15) decides promotion. Starter re-checks and reverts occur only in older logs (`comparison-reading`). Outcomes (`src/kernel/solve.ts`) split into valid pass, failure, excluded (unruled/`check-defect`/`unclear`), and retried non-result (excluded from denominators). Scoring (`src/kernel/compare.ts`, unweighted, cost unscored) ranks validity first, then each solve’s score on `[0, 1]`: the code objective, or with a Judge item the mean of code and the weighted share of points met (points alone when nothing is computable). Older logs with `referee.pair` votes keep their own reading and continue only at their own commit. Exact one-sided paired Wilcoxon signed-rank (`isSignificant`) yields the reading beside an embedded A/A control; stalled rounds with headroom trigger `stopRule`.
 
 ## 8. Rules
 
 1. **Only held-out comparisons decide**—never practice, prose, reviews, or tests.
-2. **Only the Examiner authors the exam.** Practice feedback can question coverage or fairness. Never patch domain rules, checks, tasks, packs, kept harnesses, or logs; fix cross-domain defects.
-3. **Only §1's inputs cross the wall.** With the same explicit messages and budget, perturbing hidden values, checks, `judge` criteria or held-out winners must leave Builder and Solver messages byte-identical. Keep other Examiner messages private and test both directions of the boundary on seat PRs.
-4. **Pre-register terms before solving; never alter post hoc.** New work cannot enter a registered draw. The Examiner can report defects but cannot withdraw admitted work.
+2. **Only the Examiner authors the exam.** The Auditor may repair a new task’s hidden values and points before registration. Practice feedback can question coverage or fairness. Never patch domain rules, checks, tasks, packs, kept harnesses, or logs; fix cross-domain defects.
+3. **Only §1's inputs cross the wall.** With the same explicit messages and budget, perturbing hidden values, points, checks, `judge` criteria, marks or held-out winners must leave Builder and Solver messages byte-identical. Keep other Examiner messages private and test both directions of the boundary on seat PRs.
+4. **Pre-register terms before solving; never alter post hoc.** New work cannot enter a registered draw. Nobody repairs or withdraws a registered task.
 5. **Solve both arms afresh under identical conditions** (no cached comparison solves).
 6. **Single rollouts are weak evidence**; label any single solve shown to an agent.
 7. **Non-results are neither passes nor fails**; retry and exclude from denominators.

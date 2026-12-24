@@ -52,13 +52,13 @@ Read it in full before you ask anyone else, in this order:
 These readers count most of it, so write no script for that:
 
 1. `bun .claude/skills/comparison-reading/scripts/reading.ts <run> --comparison g-1`: the test, what decided it, the A/A control and the room on each side
-2. `bun run wri reader pairs --log <log>`: the Judge's clear votes for and against the new harness, and votes that changed with the reading order
+2. `bun run wri reader pairs --log <log>`: how many answers were marked, the median share of points and the points missed (in older logs the Judge's votes)
 3. `bun run wri reader execution --log <log>`: turns, cost, time and tool errors on each side
 4. `bun run wri reader practice --log <log>`: what the Builder tried before the freeze, and with which harness
 5. `bun run wri reader calls --log <log>`: the `toolset` lines at the end count the solves that used each tool. They need the harness's `states/` folder beside the log
 6. `bun run wri reader rejections --log <log>`, and for each refusal the answer itself
 
-No reader prints the Judge's reasons. Read `comparison` of each `record_vote` call in the log (`holistic_reason` in older logs), and sort the clear votes before you look which side was which.
+Read `marks` of each `referee.marks` event: the place shows why a point counted or not. Sort the points by how often each side missed them before you look which side was which. In older logs the reasons are in `comparison` of each `record_vote` call. `referee.repair` and `referee.batch` say what the Auditor changed or returned before the tasks counted.
 
 Name the strongest other explanation before you settle on a cause. Missing data belongs to the reader until you have checked the action itself.
 

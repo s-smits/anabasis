@@ -11,6 +11,11 @@ where="$1" dir="$2" pin="$3" wall_seconds="$4" task="$5"
 shift 5
 [[ "$where" == lead ]] || export ANA_RUNNER_ACTIVE=1
 
+# A test that kept starting programs once used up what the account may run on two Macs, and then even SSH
+# could start nothing there. So a task stops at three quarters of it.
+processes="$(ulimit -u)"
+[[ "$processes" == unlimited ]] || ulimit -u "$((processes * 3 / 4))"
+
 # Tailscale SSH, which serves the Macs, reports 0 as every session's exit status, so a suite that
 # exited 1 there would read 0 here. So a host's status goes back as a file beside the slot,
 # written however this script ends, and run.ts reads it.

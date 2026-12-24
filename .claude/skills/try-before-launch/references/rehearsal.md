@@ -15,7 +15,7 @@ bun run runs seed --from <campaign folder> --name sim-<what> [--before <id> | --
 - `--before <id>` cuts just before a draft, Examiner session, Builder session or comparison starts. `--events <n>` keeps the first `n` events. Without either, the whole finished log is copied.
 - `--as-ran` finds or checks out the code the source run used. Both `rehearse` and `live-seat.ts start` say whether the code matches.
 
-A seed without held-out tasks scores nothing. To vary the practice tasks, cut before the first release and run `bun tools/campaign/prepare.ts <pack flags> --name sim-<what> --practice 2`.
+A seed without held-out tasks scores nothing. To rehearse without practice, cut before the first release and run `bun tools/campaign/prepare.ts <pack flags> --name sim-<what> --practice 0`.
 
 ## Run it
 
@@ -25,7 +25,7 @@ bun run runs rehearse --name sim-<what> --id g-sim --new latest [--held pass:pas
 bun run runs rehearse --name sim-<what> [--held old:new] [--starter pass|fail|none] [--supply N]   # campaign
 ```
 
-It takes the usual flags except models and `--cap`, and keeps the settings the campaign recorded.
+It takes the usual flags except models and `--cap`, and keeps the settings the campaign recorded. A single comparison needs a frozen pair with its new tasks, so cut the seed just before one (`--before g-1`). A whole campaign needs `--supply N` for each comparison and a `--target` no smaller than `comparisonFloor` allows (5 at the default level).
 
 - **Builder** adds one line to the guide, so each harness has a predictable digest.
 - **Solver** follows `--held old:new`. `pass` submits an answer that was accepted before, `fail` one that was rejected, and `none` submits nothing. `--starter` sets the same for the starting harness.
@@ -34,7 +34,7 @@ It takes the usual flags except models and `--cap`, and keeps the settings the c
 
 ## What to expect
 
-With four held-out tasks, two solves per side, `--level 0.10` and no difference in score (`test/round.test.ts`):
+The readings per script, as `test/round.test.ts` shows them on four tasks, two solves per side and `--level 0.10`. A campaign needs more tasks:
 
 | Script | Reading | Why |
 | --- | --- | --- |

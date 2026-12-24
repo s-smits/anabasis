@@ -1,17 +1,17 @@
 import { comparisonsOf } from "#src/campaign/admission.ts";
-import { draftOf } from "#src/campaign/opening.ts";
+import { assertContinuable, draftOf } from "#src/campaign/opening.ts";
 import { feasibleOf } from "#src/examiner/write.ts";
 import { textFiles } from "#src/kernel/answer-files.ts";
-import { publicContractHash } from "#src/kernel/contract.ts";
-import { append, type EventKind, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { append, type EventKind, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { proposalsOf } from "#src/kernel/solves.ts";
-import { freshIncumbent, freshPractice, poolOf, releaseOrder } from "#src/kernel/reports.ts";
+import { freshPractice, poolOf } from "#src/kernel/reports.ts";
 import { SIZE, sizeLines } from "#src/kernel/compare.ts";
 import { admissionsOf, packageGate, taskSets, taskStates, taskVersion } from "#src/kernel/task.ts";
 import { basename, dirname } from "#src/meta/path.ts";
 import { pooled } from "#src/meta/subprocess.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import {
+  campaignLog,
   openCampaign,
   PACK_OPTIONS,
   packNamed,
@@ -115,7 +115,6 @@ interface PrepareRequest {
   readonly target?: string | undefined;
   readonly infeasible?: readonly string[] | undefined;
   readonly note?: string | undefined;
-  readonly picked?: readonly (readonly [string, string])[] | undefined;
 }
 
 export async function runPrepare(input: PrepareRequest): Promise<number> {
@@ -156,30 +155,12 @@ export async function prepare(input: PrepareRequest): Promise<number> {
   const packages = campaign.packages();
   if (labels.size === 0 && (await verifyAccepted(campaign, events, packages, record)))
     events = read(log, TRACE_KINDS);
-  const [before, currentPool] = [taskSets(events), poolOf(events)];
   const target = targetNamed(input.target ?? String(recordedSetting(events)?.target ?? SIZE.tasks));
-  const pool = currentPool.frontier;
   const blocked = infeasible.length > 0 || pendingDraws(events).length > 0;
-  const newOnly = freshIncumbent(events);
-  const missing = newOnly || blocked ? 0 : Math.max(0, practice - before.released.length);
-  const poolSet = new Set(pool);
-  const limit = Math.min(missing, Math.floor(pool.length / 2));
-  const seed = `${publicContractHash(contract)}:practice`;
-  const picked = newOnly
-    ? (blocked ? [] : freshPractice(events, practice)).map((version) => [version, ":"] as const)
-    : limit === 0
-      ? []
-      : input.picked === undefined
-        ? releaseOrder(events, pool, limit, seed)
-        : input.picked.filter(([version]) => poolSet.has(version)).slice(0, limit);
-  if (picked.length > 0)
-    record("task.state", { versions: picked.map(([version]) => version), state: "released" });
-  for (const [version, why] of picked)
-    console.log(`${packages.get(version)?.taskId ?? version}${why} released for practice, and never scored`);
-  if (picked.length < missing)
-    console.log(
-      `practice is ${String(missing - picked.length)} short of ${String(practice)}: a release takes whole families up to half of the ${String(pool.length)} held out, so that a comparison has tasks to score`,
-    );
+  const picked = blocked ? [] : freshPractice(events, practice);
+  if (picked.length > 0) record("task.state", { versions: picked, state: "released" });
+  for (const version of picked)
+    console.log(`${packages.get(version)?.taskId ?? version}: released for practice, and no longer scored`);
   for (const [version, taskId] of labels) {
     record("task.state", {
       version,
@@ -199,8 +180,10 @@ export async function prepareCommand(args: readonly string[]): Promise<number> {
   const practice = Number(values.practice);
   if (!Number.isInteger(practice) || practice < 0)
     throw new Error(`--practice ${values.practice}: the practice tasks are a whole number`);
+  const pack = packNamed(values);
+  assertContinuable(readCompact(campaignLog(pack.name), TRACE_KINDS));
   return runPrepare({
-    campaign: await openCampaign(packNamed(values)),
+    campaign: await openCampaign(pack),
     practice,
     level: Number(values.level),
     target: values.target,

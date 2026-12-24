@@ -16,7 +16,6 @@ import {
   pairsReported,
   poolOf,
   referenceOf,
-  releaseOrder,
 } from "../src/kernel/reports.ts";
 import { type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
@@ -387,7 +386,7 @@ describe("report folds over ladder reports, checkpoints, references and release 
     expect(latestBuilt(crashed)).toBe("h-chk");
   });
 
-  it("floors failed-task holdback, caps draws, and leaves untouched tasks out of outcomes", () => {
+  it("leaves untouched tasks out of outcomes", () => {
     let seq = 0;
     const held = (version: string) => [
       event("task.proposed", { version }),
@@ -437,79 +436,17 @@ describe("report folds over ladder reports, checkpoints, references and release 
     ];
     expect(poolOf(readLog).outcomes.has("untouched")).toBe(false);
 
-    const failedLog: LogEvent[] = [
-      ...["f1", "f2", "f3", "p1", "p2"].flatMap(held),
+    const { outcomes } = poolOf([
+      ...["f1", "kept"].flatMap(held),
       ...run("g-1", "f1", "old", "fail"),
       ...run("g-1", "f1", "new", "pass"),
-      ...run("g-1", "f2", "old", "fail"),
-      ...run("g-1", "f2", "new", "pass"),
-      ...run("g-1", "f3", "old", "fail"),
-      ...run("g-1", "f3", "new", "pass"),
-      ...run("g-1", "p1", "old", "pass"),
-      ...run("g-1", "p1", "new", "pass"),
-      ...run("g-1", "p2", "old", "pass"),
-      ...run("g-1", "p2", "new", "pass"),
-      report("g-1", ["f1", "f2", "f3", "p1", "p2"]),
-    ];
-    const firstFailed = releaseOrder(failedLog, ["f1", "f2", "f3", "p1", "p2"], 1, "seed").map(([v]) => v);
-    expect(firstFailed).toHaveLength(1);
-    expect(["f1", "f2", "f3"]).toContain(firstFailed[0] ?? "");
-    const all = releaseOrder(failedLog, ["f1", "f2", "f3", "p1", "p2"], 5, "seed").map(([v]) => v);
-    expect(all).toHaveLength(3);
-    expect(all[0]).toBe(firstFailed[0]);
-    expect(all.filter((v) => v.startsWith("f"))).toEqual(firstFailed);
-    expect(all.filter((v) => v.startsWith("p")).toSorted()).toEqual(["p1", "p2"]);
+      event("comparison.reported", { ...report("g-1", ["f1"]).data, aside: ["kept"] }),
+    ]);
 
     const famTask = (version: string, family?: string): LogEvent[] => [
       logged("t", "task.proposed", family === undefined ? { version } : { version, family }),
       logged("t", "task.state", { version, state: "held" }),
     ];
-    const singleFamLog: LogEvent[] = [
-      ...["sf1", "sf2", "sf3"].flatMap((v) => [
-        event("task.proposed", { version: v, family: "only" }),
-        event("task.gate", { version: v, gate: 1, outcome: "passed" }),
-      ]),
-      ...run("g-1", "sf1", "old", "fail"),
-      ...run("g-1", "sf1", "new", "pass"),
-      ...run("g-1", "sf2", "old", "fail"),
-      ...run("g-1", "sf2", "new", "pass"),
-      logged("t", "comparison.reported", {
-        session: "g-1",
-        old: "old",
-        fresh: "new",
-        starter: "old",
-        setting: SETTING,
-        solves: 1,
-        reading: "no-step",
-        versions: ["sf1", "sf2"],
-        aside: ["sf3"],
-        scored: { wins: 0, losses: 0, ties: 2 },
-      }),
-    ];
-    expect(releaseOrder(singleFamLog, ["sf1", "sf2", "sf3"], 1, "seed")).toEqual([]);
-    const distinctFamLog: LogEvent[] = singleFamLog.map((entry) =>
-      entry.kind === "task.proposed"
-        ? { ...entry, data: { ...entry.data, family: entry.data.version ?? "" } }
-        : entry,
-    );
-    const distinctPicked = releaseOrder(distinctFamLog, ["sf1", "sf2", "sf3"], 1, "seed");
-    expect(distinctPicked).toHaveLength(1);
-    expect(["sf1", "sf2"]).toContain(distinctPicked[0]?.[0] ?? "");
-    expect(distinctPicked[0]?.[1]).toBe(
-      ": the reference harness failed it in the last comparison, and it is",
-    );
-    expect(
-      releaseOrder(distinctFamLog, ["sf1", "sf2", "sf3"], 3, "seed").find(([v]) => v === "sf3")?.[1],
-    ).toBe(":");
-    expect(
-      releaseOrder(
-        [...distinctFamLog, event("task.state", { version: "sf1", state: "released" })],
-        ["sf2", "sf3"],
-        2,
-        "seed",
-      ).map(([v]) => v),
-    ).toEqual(["sf3"]);
-
     const feas = (objective: JsonObject): LogEvent =>
       logged("t", "task.feasible", { version: "m", objective });
     const folded = poolOf([
@@ -538,8 +475,8 @@ describe("report folds over ladder reports, checkpoints, references and release 
       folded.bests.get("m"),
       folded.bestScores.get("m"),
       folded.awaitingReview,
-      poolOf(failedLog).outcomes.get("f1"),
-      poolOf(singleFamLog).outcomes.get("sf3"),
+      outcomes.get("f1"),
+      outcomes.get("kept"),
     ]).toEqual([false, 10, { a: 0.5 }, [], "reference-none", "awaiting-review"]);
 
     for (const [rule, best, expected] of [

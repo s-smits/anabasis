@@ -12,14 +12,12 @@ determined (`AGENTS.md` section 7).
 3. Prepare the pack, handle explicit task requests and release practice.
 4. Promote a qualifying challenger. Otherwise continue the same Builder conversation with the current incumbent.
 
-For historical openings and static packs, the scheduler also handles automatic practice selection
-and headroom-based replenishment. Starter comparisons and reverts occur only in older logs. Keep
-those readings separate from the single incumbent decision.
+Starter comparisons and reverts occur only in older logs. Keep those readings separate from the
+single incumbent decision.
 
 ## Supply patience
 
-`supplyRun` (`stalledRounds`, `scheduler.ts`) counts consecutive failed supply attempts against `--patience`: comparisons against the reference that leave
-no room, and completed Examiner sessions that admit zero tasks. The comparison that initially
-revealed the shortage is excluded. Reaching the threshold terminates the campaign with `no-room`
-when seeking headroom, or `exam` when seeking tasks. Any comparison that finds room, any promotion,
-or any Examiner session whose newly admitted tasks have not yet been compared resets the counter.
+`idleSessions` (`scheduler.ts`) counts the Examiner sessions in a row since the frozen pair that added
+no task it can use. At `--patience` the campaign ends as `exam`. A session that was killed does not
+count, and a usable new task starts the count again. As many comparisons in a row without headroom
+end it as `no-room`.

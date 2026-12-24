@@ -30,7 +30,7 @@ import {
 import { countBy, mean } from "../meta/text.ts";
 import { type Supply, supplyOf } from "./admission.ts";
 import type { Ruling } from "../audit/agreement.ts";
-import { executedTasks, fixedIn, overlapOf, reported, STARTED } from "./comparison.ts";
+import { executedTasks, reported, STARTED } from "./comparison.ts";
 
 export type PracticeFail = {
   readonly solve: string;
@@ -211,7 +211,7 @@ function reportOutcome(report: ReturnType<typeof reported>): ComparedOutcome {
 }
 
 function compared(events: readonly LogEvent[], id: string, shared: Shared, began: number) {
-  const [report, last, fixed] = [reported(events, id), shared.reports.get(id), fixedIn(events, id)];
+  const [report, last] = [reported(events, id), shared.reports.get(id)];
   const lastData = last?.data;
   const screened = lastData?.screened === true;
   const start = events[began]?.data ?? lastData ?? {};
@@ -219,7 +219,6 @@ function compared(events: readonly LogEvent[], id: string, shared: Shared, began
   const setting = shared.settings.findLast(({ at }) => at < began)?.data;
   const told = setting === undefined ? asRecord(solves[0]?.start.limits)?.modelTurns : setting.modelTurns;
   const pairs = last === undefined ? [] : pairsReported(events, last);
-  const repeat = fixed === null ? null : overlapOf(events, fixed);
   const [old, fresh, ran] = [textOf(start.old), textOf(start.fresh), ranUnder(events, solves)];
   const [oldMean, freshMean] = [sideMeanOf(ran, old), sideMeanOf(ran, fresh)];
   const ruled = countBy(solves, ({ id: s }) => shared.rulings.get(s) ?? "");
@@ -248,7 +247,6 @@ function compared(events: readonly LogEvent[], id: string, shared: Shared, began
     ),
     means: oldMean !== null && freshMean !== null ? { old: oldMean, fresh: freshMean } : null,
     validity: pairs.length === 0 ? null : pairs.filter((pair) => pointsOf(pair).validity !== 0).length,
-    repeat: repeat === null ? null : { with: repeat.with, tasks: repeat.tasks.length },
     rulings: {
       "solver-fail": ruled["solver-fail"] ?? 0,
       "check-defect": ruled["check-defect"] ?? 0,

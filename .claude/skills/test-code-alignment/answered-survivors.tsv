@@ -1,12 +1,9 @@
 path	label	source	kind	reason
-src/campaign/scheduler.ts	< -> <=	const passed = heldOut(event.data) ? lastGate < read : sessionInterrupted(event);	equivalent	comparisonsOf records comparison.started indices. A nonempty held list places lastGate at task.gate or exam.finished, distinct from every start and from the no-start sentinel.
-src/campaign/scheduler.ts	> -> >=	: examined.filter(({ at }) => at > frozen.after);	equivalent	at is the index of an exam.finished event and frozen.after that of a build.checkpoint, so they are never equal.
 src/campaign/scheduler.ts	> -> >=	if (last.verdict === "defects" && audit.index > drafted.index)	equivalent	audit is a referee.draft event and drafted an exam.drafted event, so their indices are never equal.
 src/kernel/compare.ts	<= -> <	const isZeroGain = (total: number) => Math.abs(total) <= ZERO_FLOOR;	equivalent	A sum of votes is zero up to rounding or at least 0.01, so it is never exactly 1e-12.
 src/kernel/compare.ts	> -> >=	while (hi - lo > ZERO_FLOOR) {	equivalent	hi - lo is a power of two, and 1e-12 is none.
 src/kernel/compare.ts	> -> >=	if (binomialAtMost(hits, trials, mid) > BOUND_TAIL) lo = mid;	equivalent	The chance is never exactly 0.05 at a midpoint: both forms give the same bound for every count up to 400 trials.
 src/campaign/round.ts	delete if	if (fixed === null) throw new Error(`comparison ${id} wrote no start the log reads back`);	equivalent	The start was written, or compared field by field, just above, so it always reads back.
-src/campaign/round.ts	> -> >=	index > promotedAt &&	equivalent	A report and a promotion are different events, so they never share a position in the log.
 src/campaign/admission.ts	> -> >=	.flatMap(({ index, event }) => (index > back && event.data.ended !== "stopped" ? [event] : []))	equivalent	A session's end and a turn are different events, so they never share a position in the log.
 src/tools/answer.ts	1 -> 2	DELIVERABLES.bytes + 1,	equivalent	One byte past the limit already shows that a file is too large; reading two changes nothing.
 src/builder/session.ts	true -> false	network: true,	equivalent	The preview describes the tools and never runs one, so nothing reads this flag.

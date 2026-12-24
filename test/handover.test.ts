@@ -11,7 +11,7 @@ import { type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { viewLines } from "../tools/runs/view.ts";
-import { anyOf } from "./helpers/matchers.ts";
+import { anyOf, present } from "./helpers/matchers.ts";
 
 const LIMITS = {
   wallSeconds: 480,
@@ -46,6 +46,8 @@ const conditionOf = (task: string, harness: string): Condition => ({
   side: "test",
 });
 
+type Usage = JsonObject & { readonly again?: number; readonly kind?: string };
+
 function campaign() {
   const log = join(scratch, `log-${String(logs)}.jsonl`);
   logs += 1;
@@ -55,9 +57,9 @@ function campaign() {
   const solved = (
     task: string,
     harness: string,
-    outcome: "pass" | "fail",
+    outcome: "pass" | "fail" | "non-result",
     comparison?: string,
-    again = 0,
+    { again = 0, kind = "rejected", ...usage }: Usage = {},
   ) => {
     if (again === 0) solves += 1;
     const solve = `s-${String(solves)}-${String(again + 1)}`;
@@ -66,14 +68,10 @@ function campaign() {
       condition: recordCondition(log, conditionOf(task, harness)),
       ...keyIfDefined("comparison", comparison),
     });
-    record("solve.finished", {
-      solve,
-      ending: outcome === "pass" ? { outcome } : { outcome, kind: "rejected" },
-      turns: 14,
-      seconds: 222.4,
-      billed: 1.5,
-    });
-    if (outcome === "fail") record("referee.finding", { solve, ruling: "solver-fail" });
+    const ending = outcome === "pass" ? { outcome } : { outcome, kind };
+    record("solve.finished", { solve, ending, turns: 14, seconds: 222.4, billed: 1.5, ...usage });
+    if (outcome === "fail" && kind === "rejected")
+      record("referee.finding", { solve, ruling: "solver-fail" });
     return solve;
   };
   const began = (id: string) => record("build.started", { session: id, parent: STARTER, tasks: ["p1"] });
@@ -251,7 +249,7 @@ describe("a led Builder's lifetime and bill", () => {
     }
     c.record("build.turn", { session: "b-1", turn: 1, usage: { cost: { total: 0.25 } } });
     c.solved("p1", HA, "fail");
-    c.solved("p1", HA, "fail", undefined, 1);
+    c.solved("p1", HA, "fail", undefined, { again: 1 });
     c.record("exam.started", { session: "x-1" });
     c.record("exam.turn", { session: "x-1", turn: 1, usage: { cost: { total: 0.75 } } });
     c.record("exam.finished", { session: "x-1", ended: "finished", billed: 0.75, held: [] });
@@ -507,55 +505,42 @@ describe("the Builder's filter over that reading", () => {
     );
   });
 
+  const paired = (
+    [wins, losses, ties]: readonly [number, number, number],
+    run: (c: ReturnType<typeof campaign>) => void,
+    more: JsonObject = {},
+  ) => {
+    const c = campaign();
+    const setting = settingId(conditionOf("any", "any"));
+    const terms = { session: "g-1", old: HA, fresh: HB, starter: STARTER, setting, solves: 1 };
+    const versions = ["s1", "s2"];
+    c.record("comparison.started", { ...terms, level: 0.1, tasks: versions });
+    run(c);
+    const scored = { wins, losses, ties, p: 0.5, unsolved: 0 };
+    c.record("comparison.reported", { ...terms, versions, reading: "no-step", scored, aside: [], ...more });
+    const history = campaignOf(c.events()).steps;
+    const [told = ""] = formatComparisonHistory(history);
+    expect(told).not.toMatch(/\bs[12]\b/u);
+    return { told, history };
+  };
+
   it.each([
     [0, 81, "40.5s"],
     [81, 0, "40.5s"],
     [0, null, "time unavailable"],
   ] as const)("averages pass/fail durations %s and %s", (pass, fail, expected) => {
-    const c = campaign();
-    const setting = settingId(conditionOf("any", "any"));
-    c.record("comparison.started", {
-      session: "g-1",
-      old: HA,
-      fresh: HB,
-      starter: STARTER,
-      setting,
-      solves: 1,
-      level: 0.1,
-      tasks: ["s1", "s2"],
+    const spent = (billed: number, turns: number, seconds: number | null) => ({
+      billed,
+      turns,
+      seconds,
+      tokens: { output: turns * 100 },
     });
-    for (const { solve, task, harness, outcome, ...usage } of [
-      { solve: "m-1", task: "s1", harness: HA, outcome: "pass", billed: 1, turns: 8, seconds: pass },
-      { solve: "m-2", task: "s2", harness: HA, outcome: "fail", billed: 1.4, turns: 12, seconds: fail },
-      { solve: "m-3", task: "s1", harness: HB, outcome: "pass", billed: 2.4, turns: 18, seconds: 37 },
-      { solve: "m-4", task: "s2", harness: HB, outcome: "non-result", billed: 99, turns: 50, seconds: 999 },
-    ]) {
-      c.record("solve.started", {
-        solve,
-        condition: recordCondition(c.log, conditionOf(task, harness)),
-        comparison: "g-1",
-      });
-      c.record("solve.finished", {
-        solve,
-        harness,
-        ending: outcome === "pass" ? { outcome } : { outcome, kind: "rejected" },
-        tokens: { output: usage.turns * 100 },
-        ...usage,
-      });
-    }
-    c.record("comparison.reported", {
-      session: "g-1",
-      old: HA,
-      fresh: HB,
-      starter: STARTER,
-      setting,
-      solves: 1,
-      versions: ["s1", "s2"],
-      reading: "no-step",
-      scored: { wins: 0, losses: 1, ties: 1, p: 0.75, unsolved: 0 },
-      aside: [],
+    const { told } = paired([0, 1, 1], (c) => {
+      c.solved("s1", HA, "pass", "g-1", spent(1, 8, pass));
+      c.solved("s2", HA, "fail", "g-1", spent(1.4, 12, fail));
+      c.solved("s1", HB, "pass", "g-1", spent(2.4, 18, 37));
+      c.solved("s2", HB, "non-result", "g-1", spent(99, 50, 999));
     });
-    const [told] = formatComparisonHistory(campaignOf(c.events()).steps);
     expect(told).toContain("(inconclusive: behind).");
     expect(told).not.toMatch(/Valid solves|Decided by|Candidate fails|also appeared/u);
     expect(told).toContain(
@@ -565,111 +550,47 @@ describe("the Builder's filter over that reading", () => {
 
   it("tells a report that also scored the bill by the tally its step was read on", () => {
     const c = campaign();
-    const billed = tallied("no-step", 4, 0);
     const scored = { wins: 4, losses: 0, ties: 0, p: 0.0625, unsolved: 0, differences: [700, 100, 100, 100] };
-    c.compared("g-1", { old: HA, fresh: HB }, { ...billed, scored: { ...scored, unbilled: [600, 0, 0, 0] } });
+    const billed = { ...tallied("no-step", 4, 0), scored: { ...scored, unbilled: [600, 0, 0, 0] } };
+    c.compared("g-1", { old: HA, fresh: HB }, billed);
     const [told] = formatComparisonHistory(campaignOf(c.events()).steps);
     expect(told).toMatch(/1 won, 0 lost, 3 tied \(inconclusive: ahead, short of the step bar\)/u);
     expect(told).not.toContain("bill");
   });
 
-  it.each([
-    ["fail", "Validity differed on 1 of the 2 tasks"],
-    ["pass", "Validity differed on none of the 2 tasks"],
-  ] as const)(
-    "tells how many tallied tasks validity differed on, naming none, where the old side's s1 is a %s",
-    (outcome, said) => {
-      const c = campaign();
-      const setting = settingId(conditionOf("any", "any"));
-      const sides = { old: HA, fresh: HB };
-      const versions = ["s1", "s2"];
-      c.record("comparison.started", {
-        session: "g-1",
-        ...sides,
-        starter: STARTER,
-        setting,
-        solves: 1,
-        level: 0.1,
-        tasks: versions,
+  it("tells how many tallied tasks validity differed on, naming none", () => {
+    for (const [outcome, wins, said] of [
+      ["fail", 1, "Validity differed on 1 of the 2 tasks"],
+      ["pass", 0, "Validity differed on none of the 2 tasks"],
+    ] as const) {
+      const { told } = paired([wins, 0, 2 - wins], (c) => {
+        c.solved("s1", HB, "pass", "g-1");
+        c.solved("s1", HA, outcome, "g-1");
+        c.solved("s2", HB, "pass", "g-1");
+        c.solved("s2", HA, "pass", "g-1");
       });
-      c.solved("s1", HB, "pass", "g-1");
-      c.solved("s1", HA, outcome, "g-1");
-      c.solved("s2", HB, "pass", "g-1");
-      c.solved("s2", HA, "pass", "g-1");
-      const wins = outcome === "fail" ? 1 : 0;
-      c.record("comparison.reported", {
-        session: "g-1",
-        ...sides,
-        starter: STARTER,
-        setting,
-        solves: 1,
-        versions,
-        reading: "no-step",
-        scored: { wins, losses: 0, ties: 2 - wins, p: 0.5, unsolved: 0 },
-        aside: [],
-      });
-      const [told] = formatComparisonHistory(campaignOf(c.events()).steps);
       expect(told).toContain(said);
-      expect(told).not.toMatch(/\bs[12]\b/u);
-    },
-  );
+    }
+  });
 
-  it("reports aggregate carried-by dimensions and candidate fail kinds without naming tasks", () => {
-    const c = campaign();
-    const setting = settingId(conditionOf("any", "any"));
-    c.record("comparison.started", {
-      session: "g-1",
-      old: HA,
-      fresh: HB,
-      starter: STARTER,
-      setting,
-      solves: 1,
-      level: 0.1,
-      tasks: ["s1", "s2"],
-    });
-    c.record("solve.started", {
-      solve: "f-1",
-      condition: recordCondition(c.log, conditionOf("s1", HB)),
-      comparison: "g-1",
-      task: "s1",
-      model: "m",
-      effort: "medium",
-    });
-    c.record("solve.finished", {
-      solve: "f-1",
-      ending: { outcome: "fail", kind: "wall-ended" },
-      billed: 1,
-      turns: 10,
-      seconds: 600,
-    });
-    c.record("comparison.reported", {
-      session: "g-1",
-      old: HA,
-      fresh: HB,
-      starter: STARTER,
-      setting,
-      solves: 1,
-      versions: ["s1", "s2"],
-      reading: "no-step",
-      scored: { wins: 1, losses: 1, ties: 0, p: 0.5, unsolved: 0 },
-      carried: { validity: [0, 1], code: [1, 0], judge: [0, 0] },
-      aside: [],
-    });
-    const handovers = campaignOf(c.events()).steps;
-    const [told] = formatComparisonHistory(handovers);
+  it("tells what decided a comparison and how the candidate failed, naming no task", () => {
+    const { told, history } = paired(
+      [1, 1, 0],
+      (c) => {
+        c.solved("s1", HB, "fail", "g-1", { kind: "wall-ended" });
+      },
+      { carried: { validity: [0, 1], code: [1, 0], judge: [0, 0] } },
+    );
     expect(told).toContain("Decided by: validity +0/-1, code +1/-0.");
     expect(told).toContain("Candidate fails: 1 wall-ended.");
-    expect(told).not.toMatch(/\bs[12]\b/u);
-    const first = handovers[0];
-    if (first?.step === "comparison") {
-      expect(
-        formatComparisonHistory([
-          { ...first, carried: { validity: [1, 0], code: [0, 0], judge: [0, 0] } },
-        ])[0],
-      ).toContain("Decided by: validity +1/-0.");
-      expect(
-        formatComparisonHistory([{ ...first, vetoed: true, tally: { wins: 12, losses: 2, ties: 6 } }])[0],
-      ).toContain("blocked by material validity or code regression");
-    }
+    const first = present(history.find(({ step }) => step === "comparison"));
+    for (const [more, said] of [
+      [{ carried: { validity: [1, 0], code: [0, 0], judge: [0, 0] } }, "Decided by: validity +1/-0."],
+      [
+        { vetoed: true, tally: { wins: 12, losses: 2, ties: 6 } },
+        "blocked by material validity or code regression",
+      ],
+    ] as const)
+      expect(formatComparisonHistory([{ ...first, ...more }])[0]).toContain(said);
   });
 });

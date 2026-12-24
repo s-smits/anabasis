@@ -4,7 +4,7 @@ import { gitText } from "#src/meta/git.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { barredFrom, boxOnly } from "./box.ts";
 import { type Fault, faultsOf } from "./faults.ts";
-import { batchFor, drain, markStale, onFrozenTree, type Place, type Round } from "./fleet.ts";
+import { batchFor, drain, markers, markStale, onFrozenTree, type Place, type Round } from "./fleet.ts";
 import { type Candidate, openMarks } from "./marks.ts";
 import { answeredIn, type Fact, folderOf, openNotebook, versionsOf } from "./notebook.ts";
 import { cleanCopy } from "./runner.ts";
@@ -37,19 +37,17 @@ function openBook(tree: string, home: string, paths: readonly string[], diff: st
   const notebook = openNotebook(folderOf(home), marks.msOf);
   const answered = answeredIn(tree);
   const typed = existsSync(join(tree, "tsconfig.json"));
-  const same = ([test, version]: readonly [string, string], { file }: Fault) =>
-    versions.of(test, file) === version;
-  const isCaught = (fault: Fault) => [...notebook.of(fault).caught].some((one) => same(one, fault));
+  const holds = (seen: ReadonlySet<string> | undefined, test: string, { file }: Fault) =>
+    seen?.has(versions.of(test, file)) === true;
+  const isCaught = (fault: Fault) =>
+    [...notebook.of(fault).caught].some(([test, seen]) => holds(seen, test, fault));
   const left = (fault: Fault): Candidate[] => {
     const { passed } = notebook.of(fault);
     const near = marks.candidates(fault.file, fault.fn);
     const useful = near.filter(({ test }) => !notebook.isPasserBy(fault.file, test));
-    return (useful.length > 0 ? useful : near).filter(
-      ({ test }) => passed.get(test) !== versions.of(test, fault.file),
-    );
+    return (useful.length > 0 ? useful : near).filter(({ test }) => !holds(passed.get(test), test, fault));
   };
-  const untyped = (fault: Fault) =>
-    typed && notebook.of(fault).passed.get(TYPES) !== versions.of(TYPES, fault.file);
+  const untyped = (fault: Fault) => typed && !holds(notebook.of(fault).passed.get(TYPES), TYPES, fault);
   const stateOf = (fault: Fault): State => {
     if (isCaught(fault)) return "caught";
     if (answered.has(fault.id)) return "answered";
@@ -90,12 +88,13 @@ function tell(book: Book): number {
   return open.length;
 }
 
-async function checkTypes(book: Book, { side, commit }: Round): Promise<void> {
+async function checkTypes(book: Book, { side, commit, halted }: Round): Promise<void> {
   const open = book.faults.filter((fault) => book.stateOf(fault) === "waiting" && book.untyped(fault));
   if (open.length === 0) return;
   const copies = Array.from({ length: TYPE_COPIES }, (_, at) => join(side, `types-${String(at)}`));
   for (const copy of copies) cleanCopy(book.tree, commit, copy);
-  const refused = await refusedByTypes(copies, open);
+  const refused = await refusedByTypes(copies, open, halted);
+  if (halted()) return;
   book.notebook.add(
     open.map(({ id, code, fn, file }): Fact => {
       const version = book.versions.of(TYPES, file);
@@ -181,8 +180,8 @@ function faultRound(round: Round, book: Book) {
   let told = Date.now();
   const open = () => book.faults.filter((fault) => !book.isCaught(fault) && !book.answered.has(fault.id));
   return {
-    run: () =>
-      drain<Fault>(round, {
+    run: (places: ReadonlySet<Place>) =>
+      drain<Fault>(round, places, {
         busy: new Set(),
         wanted: (place) => {
           notebook.refresh();
@@ -239,9 +238,13 @@ async function sweep(round: Round, home: string, paths: readonly string[], base:
   const book = openBook(round.tree, home, paths, from);
   const filesOf = (...states: readonly State[]) =>
     new Set(book.faults.filter((fault) => states.includes(book.stateOf(fault))).map(({ file }) => file));
-  await Promise.all([checkTypes(book, round), markStale(round, book.marks, filesOf("waiting"), false)]);
-  const faults = faultRound(round, book);
-  do await faults.run();
+  const [faults, marking] = [faultRound(round, book), markers(round.places)];
+  await Promise.all([
+    checkTypes(book, round),
+    markStale(round, book.marks, filesOf("waiting"), false),
+    faults.run(new Set([...round.places].filter((place) => !marking.has(place)))),
+  ]);
+  do await faults.run(round.places);
   while (
     !round.halted() &&
     round.places.size > 0 &&

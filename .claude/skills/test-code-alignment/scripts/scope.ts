@@ -200,7 +200,9 @@ const QUOTED_PATH = /(?<=^|["'`/])[\w.@-]+(?:\/[\w.@-]+)*(?=$|["'`;])/gmu;
 export function pathGraph(root: string) {
   const listed = gitOutput(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0");
   const known = new Set(listed.filter((path) => SCRIPT.test(path) || SOURCE_FILE_RE.test(path)));
-  const folders = new Set([...known].map(dirname));
+  const folders = new Set(
+    [...known].flatMap((path) => path.split("/").map((_, at, parts) => parts.slice(0, at).join("/"))),
+  );
   const starts = remembered((file): readonly string[] => {
     const text = existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "";
     if (SCRIPT.test(file)) return [...known].filter((path) => path !== file && text.includes(path));
@@ -211,8 +213,7 @@ export function pathGraph(root: string) {
     };
     const ends = [...names].flatMap(endsOf);
     const inside = [dirname(file), ...ends.filter((path) => path.includes("/") && folders.has(path))];
-    const plain = [...names].filter((name) => !name.includes("/"));
-    const paths = [...ends, ...inside.flatMap((folder) => plain.map((name) => join(folder, name)))];
+    const paths = [...ends, ...inside.flatMap((folder) => [...names].map((name) => join(folder, name)))];
     return [...new Set(paths)].filter((path) => path !== file && known.has(path));
   });
   const leadsTo = remembered((file): ReadonlySet<string> => {

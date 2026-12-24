@@ -2,7 +2,9 @@ import { readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedExecPath } from "#src/meta/process.ts";
 import { join } from "#src/meta/path.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
+import { within } from "#tools/runtime/gate.ts";
 import type { Fault } from "./faults.ts";
+import { remembered } from "./scope.ts";
 
 export const TYPES = "bun check";
 const CHECK = [capturedExecPath, "check", "--no-script", "--no-pretty", "--all", "-p", "tsconfig.json"];
@@ -17,41 +19,58 @@ async function filesWithErrors(copy: string): Promise<ReadonlySet<string>> {
   );
 }
 
-// SAFETY: each round plants one fault in every file, so an error may come from a fault elsewhere; the second pass pairs each suspect with other faults, and only one that errs both times is refused.
+type Plan = readonly (readonly Fault[])[];
+
+function roundsApart(tree: string, faults: readonly Fault[]): Plan {
+  const reach = remembered((file) => within(tree, file, Number.POSITIVE_INFINITY));
+  const queues = [...Map.groupBy(faults, ({ file }) => file).values()].map((own) => [...own]);
+  const rounds: Fault[][] = [];
+  while (queues.some((own) => own.length > 0)) {
+    const round: Fault[] = [];
+    for (const own of queues.toSorted((a, b) => b.length - a.length)) {
+      const [fault] = own;
+      if (fault === undefined) break;
+      const { file } = fault;
+      if (round.some((other) => reach(file).has(other.file) || reach(other.file).has(file))) continue;
+      round.push(fault);
+      own.shift();
+    }
+    rounds.push(round);
+  }
+  return rounds;
+}
+
+// SAFETY: the first pass plants one fault in every file at once, so an error may come from a fault in a file it reads; a suspect is refused only where it errs again beside faults in files it has nothing to do with.
 export async function refusedByTypes(
   copies: readonly string[],
   faults: readonly Fault[],
+  halted: () => boolean,
 ): Promise<ReadonlySet<string>> {
   const [first = ""] = copies;
   const wrong = await filesWithErrors(first);
-  const files = [...Map.groupBy(faults, ({ file }) => file)]
-    .filter(([file]) => !wrong.has(file))
-    .map(([file, own]) => ({ file, own, whole: readFileSync(join(first, file), "utf8") }));
-  const refused = async (allowed: (id: string) => boolean, shift: number): Promise<ReadonlySet<string>> => {
-    const asked = files
-      .map((each) => ({ ...each, own: each.own.filter(({ id }) => allowed(id)) }))
-      .filter(({ own }) => own.length > 0);
-    const rounds = Math.max(shift * asked.length, ...asked.map(({ own }) => own.length));
-    const found = new Set<string>();
+  const asked = faults.filter(({ file }) => !wrong.has(file));
+  const wholeOf = remembered((file) => readFileSync(join(first, file), "utf8"));
+  for (const { file } of asked) wholeOf(file);
+  const refused = async (rounds: Plan): Promise<Fault[]> => {
+    const found: Fault[] = [];
     let next = 0;
-    const oneRound = async (copy: string, round: number) => {
-      const planted = asked.map(({ file, own, whole }, at) => {
-        const fault = own[(round + at * shift) % rounds];
-        const { start = 0, end = 0, text = "" } = fault ?? {};
-        writeFileSync(join(copy, file), whole.slice(0, start) + text + whole.slice(end));
-        return { file, id: fault?.id };
-      });
-      const errs = await filesWithErrors(copy);
-      for (const { file, id } of planted) if (id !== undefined && errs.has(file)) found.add(id);
-    };
     await Promise.all(
       copies.map(async (copy) => {
-        while (next < rounds) await oneRound(copy, next++);
-        for (const { file, whole } of asked) writeFileSync(join(copy, file), whole);
+        for (let round = rounds[next++]; round !== undefined && !halted(); round = rounds[next++]) {
+          for (const { file, start, end, text } of round)
+            writeFileSync(join(copy, file), wholeOf(file).slice(0, start) + text + wholeOf(file).slice(end));
+          const errs = await filesWithErrors(copy);
+          found.push(...round.filter(({ file }) => errs.has(file)));
+          for (const { file } of round) writeFileSync(join(copy, file), wholeOf(file));
+        }
       }),
     );
     return found;
   };
-  const once = await refused(() => true, 0);
-  return refused((id) => once.has(id), 1);
+  const queues = [...Map.groupBy(asked, ({ file }) => file).values()];
+  const longest = Math.max(0, ...queues.map((own) => own.length));
+  const suspects = await refused(
+    Array.from({ length: longest }, (_, at) => queues.flatMap((own) => own[at] ?? [])),
+  );
+  return new Set((await refused(roundsApart(first, suspects))).map(({ id }) => id));
 }

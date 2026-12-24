@@ -4,6 +4,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rm,
   rmSync,
@@ -17,7 +18,7 @@ import { runtimeProcess } from "#src/meta/process.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { killProcessGroupId, runCaptured, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { claimRoot, SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
-import { PER_TEST_WALL_MS, TEST_COMMAND } from "#tools/runtime/test-suite.ts";
+import { NOT_FOR_TESTS, PER_TEST_WALL_MS, TEST_COMMAND } from "#tools/runtime/test-suite.ts";
 import { boxable, boxVerdict, inBox, memoryKills, shutIn } from "./box.ts";
 import { fileOf } from "./notebook.ts";
 
@@ -29,10 +30,8 @@ const SCRUB_ENV = new Set([
   "EVAL_RUNNER",
   "ANA_RUN_HOSTS",
   "ANA_RUNNER_SPARE_HELD",
-  "CLAUDECODE",
-  "AGENT",
-  "REPL_ID",
-  "GITHUB_ACTIONS",
+  "ANA_REMOTE_HOSTS",
+  ...NOT_FOR_TESTS,
 ]);
 const PROVIDER_CLIS = ["agy", "claude", "codex"];
 const DEPENDENCIES = ["node_modules", join("packages", "ui", "node_modules")];
@@ -71,15 +70,22 @@ export async function scratchFor(kind: string) {
     return { path, release: await claimRoot(path) };
   }
   const path = realpathSync(mkdtempSync(join(tmpdir(), `ana-mutate-${kind}-`)));
-  return { path, release: () => rm(path, { recursive: true, force: true }) };
+  // SAFETY: what a test left behind may write here while the folder goes; a folder that stays is no reason to lose the host.
+  const release = async () => {
+    for (let tries = 0; tries < 3 && existsSync(path); tries += 1) {
+      if (tries > 0) await Bun.sleep(500);
+      await rm(path, { recursive: true, force: true }).catch(() => undefined);
+    }
+  };
+  return { path, release };
 }
 
 function isOwnCopy(copy: string, commit: string): boolean {
-  // SAFETY: a fault can replace its copy or that copy's `.git` by a link to another repository, which a reset would then empty.
+  // SAFETY: a fault can replace its copy or that copy's `.git` by a link to another repository, or name another work tree in it, and a reset would then empty that.
   const own = [copy, join(copy, ".git")].every(
     (path) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true,
   );
-  return own && gitMaybe(copy, "rev-parse", "HEAD") === commit;
+  return own && gitMaybe(copy, "rev-parse", "--show-toplevel", "HEAD") === `${realpathSync(copy)}\n${commit}`;
 }
 
 export function cleanCopy(tree: string, commit: string, copy: string): void {
@@ -91,7 +97,12 @@ export function cleanCopy(tree: string, commit: string, copy: string): void {
     mkdirSync(copy, { recursive: true });
     gitText(copy, "init", "-q");
     const objects = gitText(tree, "rev-parse", "--path-format=absolute", "--git-path", "objects");
-    writeFileSync(join(copy, ".git", "objects", "info", "alternates"), `${objects}\n`);
+    const further = join(objects, "info", "alternates");
+    // SAFETY: a box hides the folder a frozen tree stands in, so the copy names the repository behind it as well.
+    writeFileSync(
+      join(copy, ".git", "objects", "info", "alternates"),
+      `${objects}\n${existsSync(further) ? readFileSync(further, "utf8") : ""}`,
+    );
     gitText(copy, "checkout", "-q", "--detach", commit);
   }
   for (const path of DEPENDENCIES) {

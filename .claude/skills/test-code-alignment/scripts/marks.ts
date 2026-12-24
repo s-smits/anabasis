@@ -8,7 +8,7 @@ import { TEST_COMMAND } from "#tools/runtime/test-suite.ts";
 import { functionsOf, MODULE } from "./faults.ts";
 import { folderOf, LEDGER, UNMEASURED_MS, type Versions } from "./notebook.ts";
 import { cleanCopy, cleanTestEnv, scratchFor } from "./runner.ts";
-import { discoverSuites, filesInScope, pathGraph, readConfig, remembered, timingsOf } from "./scope.ts";
+import { discoverSuites, filesInScope, readConfig, remembered, timingsOf } from "./scope.ts";
 
 type Parts = readonly number[];
 export interface Marks {
@@ -115,8 +115,8 @@ function namesIn(report: string): ReadonlyMap<string, readonly string[]> {
 function failedIn(output: string): ReadonlySet<string> {
   let [now, failed] = ["", new Set<string>()];
   for (const line of output.split("\n")) {
-    now = /^(?:\.\/)?(?<test>\S+\.test\.tsx?):$/u.exec(line)?.groups?.test ?? now;
-    if (line.startsWith("(fail) ") || line.startsWith("error: ")) failed.add(now);
+    now = /^(?:\.\/)?(?<test>\S+\.\w+):$/u.exec(line)?.groups?.test ?? now;
+    if (/^(?:\(fail\)|error:|✗) /u.test(line)) failed.add(now);
   }
   return failed;
 }
@@ -129,7 +129,12 @@ const partsOf = (entries: readonly { readonly part: string | undefined }[]): Par
 async function marksOf(
   copy: string,
   tests: readonly string[],
-  given: { readonly workers: number; readonly signal: AbortSignal; readonly byPart: boolean },
+  given: {
+    readonly files: readonly string[];
+    readonly workers: number;
+    readonly signal: AbortSignal;
+    readonly byPart: boolean;
+  },
 ): Promise<{ readonly found: Marks[]; readonly failed: string }> {
   const scratch = await scratchFor("tmp");
   try {
@@ -137,7 +142,7 @@ async function marksOf(
     const [marks, report, times] = [inScratch("marks.tsv"), inScratch("report.xml"), inScratch("times.json")];
     writeFileSync(marks, "");
     const marked: { file: string; name: string }[] = [];
-    for (const file of filesInScope(copy)) marked.push(...markFile(copy, file, marked.length, marks));
+    for (const file of given.files) marked.push(...markFile(copy, file, marked.length, marks));
     if (existsSync(join(copy, LEDGER)))
       writeFileSync(join(copy, LEDGER), "path\tlabel\tsource\tkind\treason\n");
     for (const [at, test] of tests.entries()) announce(copy, test, at, marks, given.byPart);
@@ -162,8 +167,11 @@ async function marksOf(
       given.byPart && existsSync(report)
         ? namesIn(readFileSync(report, "utf8"))
         : new Map<string, string[]>();
-    const spent = asRecord(asRecord(parseJsonAs(readFileSync(times, "utf8")))?.files);
-    const failed = ran.exitCode === 0 ? new Set<string>() : failedIn(ran.stderr);
+    const spent = existsSync(times)
+      ? asRecord(asRecord(parseJsonAs(readFileSync(times, "utf8")))?.files)
+      : null;
+    const known = ran.exitCode === 0 ? new Set<string>() : failedIn(ran.stderr);
+    const failed = ran.exitCode !== 0 && known.size === 0 ? new Set(tests) : known;
     const entries = Map.groupBy(entriesIn(readFileSync(marks, "utf8"), marked), ({ test }) => test);
     const found = tests
       .filter((test) => !failed.has(test))
@@ -192,6 +200,7 @@ export async function markTests(
   copy: string,
   tests: readonly string[],
   given: {
+    readonly files: readonly string[];
     readonly workers: number;
     readonly signal: AbortSignal;
     readonly slow: ReadonlySet<string>;
@@ -220,12 +229,13 @@ const onlyThese = (names: readonly string[], parts: Parts): string | undefined =
 };
 
 export function openMarks(tree: string, home: string, asked: readonly string[], versions: Versions) {
-  const files = [...new Set([...filesInScope(tree), ...filesInScope(tree, asked)])];
+  const usual = new Set(filesInScope(tree));
+  const files = [...usual.union(new Set(filesInScope(tree, asked)))];
   const folder = join(folderOf(home), "marks");
   mkdirSync(folder, { recursive: true });
   const pathOf = (test: string) => join(folder, `${test.replaceAll("/", "+")}.json`);
   const suites = discoverSuites(tree, readConfig(tree).suites);
-  const graph = pathGraph(tree);
+  const { graph } = versions;
   const reaching = new Map(
     files.map((file) => [file, suites.filter((test) => graph.leadsTo(test).has(file))]),
   );
@@ -233,11 +243,10 @@ export function openMarks(tree: string, home: string, asked: readonly string[], 
   const [kept, measured] = [new Map<string, Kept>(), timingsOf(home)];
   for (const test of tests)
     if (existsSync(pathOf(test))) kept.set(test, parseJsonAs<Kept>(readFileSync(pathOf(test), "utf8")));
-  const wholeOf = (test: string) =>
-    versions.whole(
-      test,
-      files.filter((file) => graph.leadsTo(test).has(file)),
-    );
+  const wholeOf = (test: string) => {
+    const reached = files.filter((file) => graph.leadsTo(test).has(file));
+    return [versions.whole(test, reached), ...reached.filter((file) => !usual.has(file))].join(" ");
+  };
   const namesOf = remembered(
     (file) => new Set(functionsOf(tree, file).map(({ name }) => name.replace(TWIN, ""))),
   );
@@ -249,7 +258,7 @@ export function openMarks(tree: string, home: string, asked: readonly string[], 
         const text = readFileSync(join(tree, host), "utf8");
         return functionsOf(tree, host)
           .filter(({ body }) => /spawn/iu.test(text.slice(body.start, body.end)))
-          .map(({ name }) => ({ host, name }));
+          .map(({ name }) => ({ host, name: name.replace(TWIN, "") }));
       });
     if (starts.length === 0) continue;
     const used = new Set(readFileSync(join(tree, child), "utf8").match(/\w+/gu));
@@ -277,6 +286,8 @@ export function openMarks(tree: string, home: string, asked: readonly string[], 
     ];
   };
   return {
+    files,
+    forget: (test: string) => kept.delete(test),
     msOf: (test: string) => kept.get(test)?.ms ?? measured.get(test) ?? UNMEASURED_MS,
     slow: (test: string) => (kept.get(test)?.ms ?? measured.get(test) ?? 0) > SLOW_MS,
     learn: (marks: Marks) => {

@@ -22,6 +22,7 @@ export interface Batch {
   readonly sound: readonly string[];
   readonly faults: readonly Trial[];
   readonly mark: readonly string[];
+  readonly files: readonly string[];
   readonly slow: readonly string[];
 }
 export interface Answer {
@@ -128,7 +129,8 @@ export async function serve(
   };
   const copyOf = (at: number) => join(side, `copy-${String(at)}`);
   if (batch.mark.length > 0) {
-    const given = { workers: batch.workers * 2, signal, slow: new Set(batch.slow) };
+    const { files, slow } = batch;
+    const given = { files, workers: batch.workers * 2, signal, slow: new Set(slow) };
     const failed = await markTests(tree, batch.commit, copyOf(0), batch.mark, {
       ...given,
       say: (marks) => say({ marks }),

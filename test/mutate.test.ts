@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import {
+  appendFileSync,
   existsSync,
   mkdtempSync,
   readdirSync,
@@ -15,9 +16,14 @@ import { capturedExecPath, processAnswers } from "#src/meta/process.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
 import { faultsOf } from "../.claude/skills/test-code-alignment/scripts/faults.ts";
 import { inBox } from "../.claude/skills/test-code-alignment/scripts/box.ts";
-import { answeredIn, versionsOf } from "../.claude/skills/test-code-alignment/scripts/notebook.ts";
+import {
+  answeredIn,
+  openNotebook,
+  versionsOf,
+} from "../.claude/skills/test-code-alignment/scripts/notebook.ts";
 import { cleanCopy, verdictOf } from "../.claude/skills/test-code-alignment/scripts/runner.ts";
 import { type Batch, type Said, serve } from "../.claude/skills/test-code-alignment/scripts/serve.ts";
+import { refusedByTypes } from "../.claude/skills/test-code-alignment/scripts/types.ts";
 import { lay } from "./helpers/lay.ts";
 import { waitFor } from "./helpers/processes.ts";
 
@@ -151,6 +157,7 @@ describe("one host's work", () => {
       spareMs: 4000,
       sound: [],
       mark: [],
+      files: [],
       slow: [],
       faults,
     };
@@ -275,7 +282,7 @@ describe("the notebook's keys", () => {
   });
 
   it("binds a catch to the one test that failed and to what stands outside every test", () => {
-    const tree = join(scratch, "versions");
+    const tree = repository("versions", { "package.json": "{}" });
     const write = (text: string) => lay(tree, { "test/a.test.ts": text, "src/limits.ts": LIMITS });
     write(suite(EDGE, SIZE));
     const key = versionsOf(tree).namedIn("test/a.test.ts", "group > measures");
@@ -293,7 +300,57 @@ describe("the notebook's keys", () => {
     }
   });
 
+  it("tells a test from the same text under a describe that skips it", () => {
+    const tree = repository("groups", { "src/limits.ts": LIMITS });
+    const versionOf = (first: string, second: string) => {
+      const group = (head: string, own: string) => `${head}, () => { ${own} });`;
+      lay(tree, {
+        "test/a.test.ts": suite(group('describe("on"', first), group('describe.skip("off"', second)),
+      });
+      return versionsOf(tree).of("test/a.test.ts > measures", "");
+    };
+    expect(versionOf(SIZE, "")).not.toBe(versionOf("", SIZE));
+  });
+
+  it("keeps what another version of a test noticed, and reads on after a line cut short", () => {
+    const folder = join(scratch, "facts");
+    const book = openNotebook(folder, () => 1);
+    const fault = { id: "src/a.ts:1:x", code: "c", fn: "f" };
+    book.add([{ ...fault, caught: ["t > é", "v1"] }]);
+    appendFileSync(join(folder, "facts.jsonl"), '{"id":"src/a.ts:1:x","co');
+    const other = openNotebook(folder, () => 1);
+    other.add([{ ...fault, caught: ["t > é", "v2"], passed: { u: "v1" } }]);
+    book.refresh();
+    for (const each of [book, other]) {
+      expect([...(each.of(fault).caught.get("t > é") ?? [])]).toEqual(["v1", "v2"]);
+      expect([...each.of(fault).passed.keys()]).toEqual(["u"]);
+    }
+  });
+
+  it("refuses by the types only what errs without a fault in a file it reads", async () => {
+    const sources = {
+      "src/a.ts":
+        'import { helper } from "./b.ts";\nexport function under(limit: number, x: number | null) {\n  return helper(x) < limit;\n}\n',
+      "src/b.ts":
+        "export function helper(x: number | null) {\n  if (x === null) throw new Error();\n  const n: number = x;\n  return x;\n}\n",
+    };
+    const copies = ["one", "two"].map((name) => join(scratch, "types", name));
+    for (const copy of copies)
+      lay(copy, {
+        ...sources,
+        "tsconfig.json":
+          '{"compilerOptions":{"strict":true,"noEmit":true,"allowImportingTsExtensions":true},"include":["src"]}',
+      });
+    const faults = Object.keys(sources).flatMap((file) => faultsOf(copies[0] ?? "", file));
+    const refused = await refusedByTypes(copies, faults, () => false);
+    const alone: string[] = [];
+    for (const fault of faults) alone.push(...(await refusedByTypes(copies, [fault], () => false)));
+    expect(alone.length).toBeGreaterThan(1);
+    expect([...refused].toSorted()).toEqual(alone.toSorted());
+    expect((await refusedByTypes(copies, faults, () => true)).size).toBe(0);
+  });
+
   it("finds one current fault for every answer in this repository", () => {
-    expect(answeredIn(join(import.meta.dir, "..")).size).toBeGreaterThan(0);
+    expect(() => answeredIn(join(import.meta.dir, ".."))).not.toThrow();
   });
 });

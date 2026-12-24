@@ -118,7 +118,9 @@ function functionReach(
   const ledger = readLedger(tree);
   const isStrict = (file: string) => config.strict.some((root) => posixContainsPath(file, root));
   const metIn = new Set(
-    functions.filter(({ file, name }) => marks.entered(file, name)).map(({ file }) => file),
+    [...known]
+      .filter(([file, own]) => own.some(({ name }) => marks.entered(file, name)))
+      .map(([file]) => file),
   );
   const redundant: Row[] = [];
   const found = functions.map((fn): { fn: NamedFunction; bucket: Bucket } => {

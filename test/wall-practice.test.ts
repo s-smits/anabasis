@@ -24,7 +24,7 @@ import {
   publicDraw,
 } from "../src/kernel/reports.ts";
 import { taskVersion } from "../src/kernel/task.ts";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "../src/meta/filesystem.ts";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "../src/meta/filesystem.ts";
 import {
   asRecord,
   isString,
@@ -157,7 +157,8 @@ function groups(campaigns: readonly Campaign[]) {
   return [...found.values()];
 }
 
-const LOOK = "ls harnesses harnesses/candidate/.toolchain/; ls -d checks; cat plain-answers/*/*.json";
+const LOOK =
+  "exec 2>&1; ls harnesses harnesses/candidate/.toolchain/; ls -d checks; cat plain-answers/*/*.json delivered/*/sides.json tests/*";
 
 async function reviewed(
   seed: readonly LogEvent[],
@@ -175,8 +176,9 @@ async function reviewed(
 ) {
   const dir = mkdtempSync(join(tmpdir(), "ana-practice-review-"));
   const [log, sharedDir] = [join(dir, "log.jsonl"), join(dir, "shared")];
-  for (const each of ["shared", "states/h1", "states/h2", "states/tree-1/bin"])
+  for (const each of ["shared", "tests", "states/h1", "states/h2", "states/tree-1/bin"])
     mkdirSync(join(dir, each), { recursive: true });
+  writeFileSync(join(dir, "tests", "score.py"), "EXPERT_TICKS = 5\n");
   symlinkSync("../tree-1", join(dir, "states/h2/.toolchain"));
   append(log, "campaign.opened", { prompt: "Build a harness.", budget: { dollars, reserve: 1 } });
   const draft = { tasks: [], evaluator: "" };
@@ -227,6 +229,7 @@ async function reviewed(
       log,
       repoRoot: join(import.meta.dir, ".."),
       sharedDir,
+      tests: join(dir, "tests"),
       contract: { objective: { quantity: "loss", direction: "lower" } },
       place: after ? "after" : "before",
       last,
@@ -299,7 +302,8 @@ describe("the Practice Auditor", () => {
       false,
       true,
     ]);
-    expect([forExaminer, forBuilder].map((view) => view[4]?.includes("nbin"))).toEqual([false, true]);
+    for (const own of ["nbin", "EXPERT_TICKS", '\\"harness\\": \\"h2\\"'])
+      expect([forExaminer, forBuilder].map((view) => view[4]?.includes(own))).toEqual([false, true]);
     expect(practiceAdvice(events, "builder")).toBe("Check units.\n\nSeen 8.");
     expect(practiceAdvice([...events, event("build.turn", {})], "builder")).toBe("");
     const written = [...events, event("exam.started", { session: "x-1" }), event("exam.turn", {})];
@@ -382,7 +386,8 @@ describe("the Practice Auditor", () => {
       [measured(1, 2), measured(1, 0.3), measured(0.3, 2)].map((each) => reviewed(seedOf(each))),
     );
     const [first, second, third] = runs.map(({ views }) => views[0]);
-    expect(kinds(runs.map(({ views }) => views[1]))).toBe(1);
+    const [told, ...others] = runs.map(({ views }) => views[1]);
+    for (const other of others) expect(other).toEqual(told ?? []);
     expect([kinds([first, second]), kinds([first, third])]).toEqual([1, 2]);
     const failing = await Promise.all(
       [

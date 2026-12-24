@@ -2629,7 +2629,7 @@ describe("harness file checks and practice task mentions", () => {
     };
     await expect(frozen({ "env.sh": `export PYTHONPATH="${home}/lib"\n` })).rejects.toThrow("name your home");
     await expect(frozen({ "env.sh": 'export X="unterminated\n' })).rejects.toThrow(
-      /^the harness does not open: harness\/\.toolchain\/env\.sh: a bash syntax error: harness\/tree-/u,
+      /^the harness does not open: harness\/\.toolchain\/env\.sh: a bash syntax error: harness\/tree-.* line 1: /u,
     );
     expect(await frozen({ "env.sh": 'export PYTHONPATH="${BASH_SOURCE%/*}/lib"\n' })).toBe(64);
     const notes = '"""\n  pip install pandas\n  exec uv run --with numpy\n"""\nX = 1\n';
@@ -3025,6 +3025,7 @@ describe("the readers of practice records", () => {
     const built = await building(s.request);
     expect(built.opening).toContain("new-1");
     expect(built.opening).not.toContain("old-1");
+    expect(built.nudge).toContain("This session so far: 0 of");
     const noticed = built.tools.filter(({ description }) => description.includes(sandboxNotice("uv")));
     expect(noticed.map(({ name }) => name)).toEqual(["bash"]);
     await s.run();

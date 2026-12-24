@@ -265,6 +265,7 @@ record({ ...facts, prompts: [first, second] });`;
           api.output("accepted:");
           api.output(new TextEncoder().encode("42"));
           api.diagnostic({ severity: "info", message: "kept" });
+          expect(api.retainedOutput().truncated).toBe(false);
           return {
             output: [
               { type: "image", data: "AA==", mimeType: "image/png" },

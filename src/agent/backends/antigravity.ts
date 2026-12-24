@@ -236,7 +236,7 @@ async function executeDomainTool(
     },
     retainedOutput: () => {
       const { text, droppedBytes } = streamed.snapshot();
-      return { text, truncated: droppedBytes > 0 };
+      return { text, truncated: droppedBytes !== 0 };
     },
     diagnostic: (note) => {
       reported.push(note);

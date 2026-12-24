@@ -20,7 +20,8 @@ const ENDS_PROCESSES =
 const DELETES =
   /\b(?:rmSync|unlink\w*|rmdir\w*|trash|removeWhole|release(?:Root|Left))\b|\brm\(|\brm -|"rm"|-delete\b|"clean"|"remove"/u;
 
-const HANDS_ON = /^(?:src\/meta|tools\/run(?:s|time)|\.claude\/skills\/test-code-alignment\/scripts)\//u;
+const HANDS_ON =
+  /^(?:(?:src\/meta|tools\/run(?:s|time)|\.claude\/skills\/test-code-alignment\/scripts)\/|src\/sandbox\/isolation\.ts$)/u;
 
 const isMacOnly = (file: string): boolean => basename(file).startsWith("darwin");
 

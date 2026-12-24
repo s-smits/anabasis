@@ -37,7 +37,7 @@ A fault is named by its function, its line, its text and its operator, so the na
 | --- | --- |
 | A host `leaves out` a test that fails on sound code | Repair that test first. It holds up every fault it reaches |
 | A few tests take most of the time | Make those faster before going on. `reach.ts --reverse` shows what each adds |
-| A host `leaves` or `sits out` | The others go on. The next sweep asks it again |
+| A host `sits out` or gives no answer | The others go on. One that took part is asked again for fifteen minutes, so a lost connection ends nothing. The next sweep asks each again |
 | You want to stop | Interrupt it, or give `--until`. What is known stays known |
 
 ## What a test must do

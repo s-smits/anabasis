@@ -44,6 +44,7 @@ const HERE = "here";
 const SERVE = ".claude/skills/test-code-alignment/scripts/serve.ts";
 const [ANSWER_MS, LATE_MS, SLOT_MS] = [25_000, 600_000, 1500];
 const WIND_DOWN_MS = 10_000;
+const [SILENT_MS, SILENT_TRIES] = [30_000, 30];
 const [MARK_TRIES, LOOK_MS] = [2, 3000];
 const [TURN_MS, HELD_MS] = [300_000, 30_000];
 const PATIENT = { ms: null, signal: null, onAbort: "", onTimeout: "" };
@@ -117,7 +118,7 @@ async function ask(
   tree: Tree,
   batch: () => Batch | null,
   { say, signal }: { readonly say: (said: Said) => void; readonly signal: AbortSignal },
-): Promise<"done" | "busy" | "nothing" | "leaves"> {
+): Promise<"done" | "busy" | "nothing" | "leaves" | "silent"> {
   // SAFETY: a benchmark can start while a sweep runs, and tests beside it would spoil its times.
   if ((await place.held?.()) === true) return "leaves";
   let command: Awaited<ReturnType<typeof commandFor>>;
@@ -125,8 +126,8 @@ async function ask(
     command = await commandFor(place, tree, 86_400_000);
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;
-    console.error(`${place.name} leaves: ${error.message}`);
-    return "leaves";
+    console.error(`${place.name}: ${error.message}`);
+    return "silent";
   }
   if (command === null) {
     await Bun.sleep(SLOT_MS);
@@ -187,8 +188,8 @@ async function ask(
   for (const line of rest.filter((each) => each.trim() !== "").slice(-4))
     console.error(`${place.name}: ${line}`);
   if (heard || signal.aborted) return "done";
-  console.error(`${place.name} leaves: it gave no answer`);
-  return "leaves";
+  console.error(`${place.name}: it gave no answer`);
+  return "silent";
 }
 
 export interface Round {
@@ -220,6 +221,7 @@ export async function drain<T>(
 ): Promise<void> {
   await Promise.all(
     [...among].map(async (place) => {
+      let silent = 0;
       while (!halted() && places.has(place)) {
         const free = () => given.wanted(place).filter((one) => !given.busy.has(one));
         if (free().length === 0) {
@@ -237,10 +239,14 @@ export async function drain<T>(
           return asked;
         };
         try {
-          if ((await send(place, next, (said) => given.say(place, said))) === "leaves") places.delete(place);
+          const came = await send(place, next, (said) => given.say(place, said));
+          silent = came === "silent" ? silent + 1 : 0;
+          if (came === "leaves" || silent === SILENT_TRIES) places.delete(place);
         } finally {
           for (const one of taken) given.busy.delete(one);
         }
+        // SAFETY: a lost connection comes back, so a host that joined is asked again for fifteen minutes.
+        if (silent > 0 && places.has(place)) await Bun.sleep(SILENT_MS);
       }
     }),
   );

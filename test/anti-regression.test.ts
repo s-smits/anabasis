@@ -514,12 +514,14 @@ describe("the Buffer canary of a release", () => {
       stale,
       ...Object.values(broken),
       canary("buffer-spoof", { project: "truss-fresh" }),
+      canary("truss-run", { project: "truss-fresh" }),
       canary("buffer-unsettled", { tail: () => undefined }),
       canary("buffer-unscored", { confirmed: 0 }),
     ];
     for (const one of refused) expect(okOf([one]).claude, one.name).toBe(false);
     const seedDir = (data: JsonObject) => ({ ...data, seedDir: "/public/examiner" });
     expect(okOf([canary("buffer-public-seed", { edits: { "campaign.opened": seedDir } })]).claude).toBe(true);
+    expect(okOf([canary("renamed-run", paused)]).claude).toBe(true);
     expect(okOf([...refused, clean])).toEqual({ claude: true, "openai-codex": false });
     const { selectedLines } = bufferCanaryStatus(
       HEAD,

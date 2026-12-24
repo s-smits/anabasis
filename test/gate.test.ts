@@ -14,7 +14,7 @@ import { hostname, tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
 import { runCaptured } from "../src/meta/subprocess.ts";
-import { holdAlone } from "../tools/runtime/landing.ts";
+import { holdAlone, sayingPulls } from "../tools/runtime/landing.ts";
 import { testsNear } from "../tools/runtime/gate.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import { execTextSync } from "./helpers/bun-spawn-sync.ts";
@@ -428,4 +428,27 @@ it("names a test one import from the change, and not one two imports away", () =
   gitAt(root)("init", "-q");
   expect(testsNear(root, new Set(["src/b.ts"]))).toEqual(["test/a.test.ts"]);
   expect(testsNear(root, new Set(["src/c.ts"]))).toEqual([]);
+});
+
+it("names each commit's pull request on the lines that open with the commit", () => {
+  const said: string[] = [];
+  const [a, b, c, d] = ["a".repeat(40), "b".repeat(40), "c".repeat(40), "d".repeat(40)];
+  const proofs = [a, b, c, d].map((commit) => ({ commit, pass: null }));
+  const pulls = [b, b, d].map((headRefOid, at) => ({ number: at + 1, headRefOid }));
+  const say = sayingPulls(proofs, pulls, (line) => {
+    said.push(line);
+  });
+  for (const line of [
+    "1 of 4, aaaaaaaaa: passed.",
+    "ccccccccc still running",
+    "4 of 4, ddddddddd: passed.",
+    "#1, #2",
+  ])
+    say(line);
+  expect(said).toEqual([
+    "1 of 4, pr1 aaaaaaaaa: passed.",
+    "pr3 ccccccccc still running",
+    "4 of 4, pr3 ddddddddd: passed.",
+    "#1, #2",
+  ]);
 });

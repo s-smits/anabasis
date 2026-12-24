@@ -138,7 +138,19 @@ describe("what a live seat did", () => {
       reported: 1,
     });
     expect(told(compared)).toContain("comparisons g-5 (reported 1), solves 1/2, rulings check-defect 1");
-    expect(readingOf(building, 0, ["env"])).toMatchObject({
+    const built = readingOf(building, 0, ["env"]);
+    expect(
+      [drafted, compared, built].map((one) =>
+        told(one)
+          .map((line) => words(line)[0])
+          .join(" "),
+      ),
+    ).toEqual([
+      "events sessions exam reference calls calls",
+      "events comparisons calls",
+      "events sessions builder campaign calls calls",
+    ]);
+    expect(built).toMatchObject({
       sessions: ["b-1"],
       ended: ["finished"],
       checkpoints: 1,

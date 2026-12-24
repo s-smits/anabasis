@@ -26,9 +26,7 @@ function hashFileRaw(path: string): string {
 function fileHash(full: string, stat: NonNullable<ReturnType<typeof lstatSync>>): string {
   if (Math.abs(Date.now() - Number(stat.ctimeMs)) < RACY_MS) return hashFileRaw(full);
   const key = `${String(stat.dev)}:${String(stat.ino)}:${String(stat.size)}:${String(stat.mtimeMs)}:${String(stat.ctimeMs)}`;
-  const cached = FILE_HASHES.get(key);
-  if (cached !== undefined) return cached;
-  const digest = hashFileRaw(full);
+  const digest = FILE_HASHES.get(key) ?? hashFileRaw(full);
   if (FILE_HASHES.size >= FILE_HASH_CAP) FILE_HASHES.clear();
   FILE_HASHES.set(key, digest);
   return digest;
@@ -37,9 +35,7 @@ function fileHash(full: string, stat: NonNullable<ReturnType<typeof lstatSync>>)
 export const sha256OfFile = (path: string): string => fileHash(path, statSync(path));
 
 export const pathsUnder = (dir: string): string[] =>
-  [
-    ...new Bun.Glob("**").scanSync({ cwd: dir, dot: true, onlyFiles: false, followSymlinks: false }),
-  ].toSorted();
+  [...new Bun.Glob("**").scanSync({ cwd: dir, dot: true, onlyFiles: false })].toSorted();
 
 export const statEntries = (dir: string) =>
   pathsUnder(dir).map((path) => {

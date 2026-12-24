@@ -708,6 +708,14 @@ describe("scheduler decision boundaries", () => {
       checkpoint("b-2", "h-2"),
     ];
     expect(nextAction(earlierStep, PLAN)).toMatchObject({ move: "promote", harness: "h-1" });
+    for (const [freshIncumbent, promotes] of [
+      [true, false],
+      [false, true],
+    ] as const) {
+      const cut = compared("g-1", STARTER, "h-1", "step", { valid: roomStep(), capped: true });
+      const { move } = nextAction([ev("campaign.opened", { freshIncumbent }), ...base, ...cut], PLAN);
+      expect(move === "promote").toBe(promotes);
+    }
 
     const freshSideNoRoom = [
       ...base,

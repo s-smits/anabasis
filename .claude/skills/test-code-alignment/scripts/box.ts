@@ -24,10 +24,23 @@ const HANDS_ON = /^(?:src\/meta|tools\/run(?:s|time)|\.claude\/skills\/test-code
 
 const isMacOnly = (file: string): boolean => basename(file).startsWith("darwin");
 
-export const barredFrom = (boxed: boolean, file: string, guarded: ReadonlySet<string>): boolean =>
-  boxed ? isMacOnly(file) : guarded.has(file);
+const BOX_ONLY =
+  "it ends processes, deletes folders or hands such code its input, so its mutants run only in a box; add --fleet to use one that takes part";
 
-export const inBox = (): boolean => systemType() === "Linux" && Bun.which("bwrap") !== null;
+const HOST_KINDS = ["box", "mac", "bare"] as const;
+export type HostKind = (typeof HOST_KINDS)[number];
+export const hostKindOf = (said: string | undefined) => HOST_KINDS.find((kind) => kind === said);
+
+export function barredFrom(host: HostKind, file: string, guarded: ReadonlySet<string>): string | null {
+  if (isMacOnly(file) && host !== "mac") return "only macOS runs this";
+  return guarded.has(file) && host !== "box" ? BOX_ONLY : null;
+}
+
+export function hostKind(): HostKind {
+  if (systemType() !== "Linux") return "mac";
+  return Bun.which("bwrap") === null ? "bare" : "box";
+}
+export const inBox = (): boolean => hostKind() === "box";
 
 export function boxable(root: string): boolean {
   const manifest = join(root, "package.json");

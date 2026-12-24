@@ -213,6 +213,7 @@ export function syncExamHome(
     readonly metrics: ReturnType<typeof taskHistory>["metrics"];
     readonly reviews: ReturnType<typeof reviewsOf>;
     readonly opening: string;
+    readonly shown: readonly Task[];
   },
 ): void {
   if (home === undefined) return;
@@ -223,6 +224,7 @@ export function syncExamHome(
   const stat = lstatSync(tasksDir, { throwIfNoEntry: false });
   if (stat && !stat.isDirectory()) rmSync(tasksDir);
   mkdirSync(tasksDir, { recursive: true });
+  for (const { taskId } of state.shown) rmSync(join(tasksDir, `${taskId}.json`), { force: true });
   for (const { taskId, family, publicInput, hidden, checker } of tasks) {
     replaceFile(
       join(tasksDir, `${taskId}.json`),

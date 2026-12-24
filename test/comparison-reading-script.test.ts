@@ -204,5 +204,37 @@ describe("what the next comparison would score", () => {
     const out = decodeOutput(ran.stdout);
     expect(out).toContain("test=sign, screened after stage 1");
     expect(out).not.toContain("re-read under");
+
+    const vetoDir = mkdtempSync(join(tmpdir(), "reading-veto-"));
+    const vetoDiffs = [...Array<number>(16).fill(50), ...Array<number>(4).fill(-20)];
+    const vetoEvents: LogEvent[] = [
+      {
+        at: AT,
+        kind: "comparison.started",
+        data: { session: "g-veto", old: STARTER, fresh: NEW, test: "sign" },
+      },
+      {
+        at: AT,
+        kind: "comparison.reported",
+        data: {
+          session: "g-veto",
+          old: STARTER,
+          fresh: NEW,
+          level: 0.05,
+          reading: "no-step",
+          scored: { wins: 16, losses: 4, ties: 0, p: 0.0059, differences: vetoDiffs, vetoed: true },
+          noise: { wins: 16, losses: 4, ties: 0, p: 0.0059, differences: vetoDiffs, flips: 0, vetoed: true },
+        },
+      },
+    ];
+    writeFileSync(join(vetoDir, LOG_FILE), `${vetoEvents.map((e) => capturedJsonStringify(e)).join("\n")}\n`);
+    const vetoRan = runSync([capturedExecPath, readingScript, vetoDir]);
+    expect(vetoRan.exitCode).toBe(0);
+    const vetoOut = decodeOutput(vetoRan.stdout);
+    expect(vetoOut).toContain("isStepResult, vetoed): no-step, as recorded");
+    expect(vetoOut).toContain("no step (vetoed by material regression)");
+    expect(vetoOut).toContain("no false positive");
+    expect(vetoOut).not.toContain("wins to spare");
+    expect(vetoOut).not.toContain("0 of its largest losses");
   });
 });

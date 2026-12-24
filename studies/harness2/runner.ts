@@ -249,6 +249,13 @@ export async function inGroup(
   return 124;
 }
 
+export const solverEnv = ({ env }: RunnerConfig): Record<string, string> => ({
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+  DISABLE_AUTOUPDATER: "1",
+  ...Object.fromEntries(Object.entries(env).filter(([key]) => !NESTED.has(key))),
+});
+
 const nonEmpty = (dir: string): boolean =>
   isContainedRealDir(dirname(dir), dir) && readdirSync(dir).some((entry) => !entry.startsWith("."));
 
@@ -324,12 +331,7 @@ export async function rollout(
         agent.argv({ prompt, treeDir, workspace, traj, budgetUsd: config.budgetUsd }),
         {
           cwd: workspace,
-          env: {
-            CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-            DISABLE_AUTOUPDATER: "1",
-            ...Object.fromEntries(Object.entries(config.env).filter(([key]) => !NESTED.has(key))),
-          },
+          env: solverEnv(config),
           stdout: traj,
           stderr: `${logFile}.stderr`,
           timeoutS: config.timeoutS,

@@ -86,6 +86,7 @@ import {
 } from "./judge.ts";
 import {
   envOf,
+  inGroup,
   MAX_CHARS_PER_FILE,
   ownInstaller,
   parseRolloutLog,
@@ -94,6 +95,7 @@ import {
   rollout,
   type RolloutAgent,
   type RunnerConfig,
+  solverEnv,
   validateTaskId,
 } from "./runner.ts";
 import { field, readJson, redactBlindText, spread, table, tasksOf, text } from "./score-table.ts";
@@ -193,6 +195,7 @@ const OPTIONS = {
   "max-usd": { type: "string" },
   peer: { type: "string" },
   "dry-run": { type: "boolean" },
+  exercise: { type: "boolean" },
   yes: { type: "boolean" },
   for: { type: "string" },
   python: { type: "string" },
@@ -368,6 +371,56 @@ export function piDry(
   } finally {
     rmSync(piLogs(traj), { recursive: true, force: true });
     rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+const MOVED = `Your tools and guide were moved here from another machine. Do all of them work properly?
+
+Test everything before real work depends on it. Call every native tool and every function, stage and option it offers, on small data you make in this folder. Repeat some calls through \`ana-tool\` in Bash and compare the results. Follow the steps of your guide once from start to finish. Include a path with a space, a missing value and a wrong input, and check at least one result of each tool against a value you work out another way. Leave the installed files as they are.
+
+Report back in \`report.md\` in this folder. Begin with the line \`Broken by the move: none\`, or name there every tool and function that fails because of this machine: a path, a missing program or library, another system or version. Then give one row for each tool and function: works or fails, the exact command and the exact error. List faults a tool would have on any machine apart from those, and name what you could not test. Then submit.`;
+
+export async function exercise(
+  agent: RolloutAgent | undefined,
+  { tree: treeDir, harness, exportDigest = harness }: Pick<Arm, "tree" | "harness" | "exportDigest">,
+  config: RunnerConfig,
+  out: string,
+): Promise<void> {
+  if (agent === undefined || treeDir === null) throw new Error("--exercise takes a native pi arm");
+  const into = assertContainedNoSymlink(out, join(out, "exercised", exportDigest.slice(0, 16)));
+  const [report, trace] = [join(into, "report.md"), join(into, `${basename(into)}.jsonl`)];
+  if (existsSync(report)) return console.log(`  the moved tools were tried before: ${report}`);
+  mkdirSync(into, { recursive: true });
+  const workspace = mkdtempSync(join(tmpdir(), "ana-moved-"));
+  try {
+    const argv = agent.argv({ prompt: MOVED, treeDir, workspace, traj: trace, budgetUsd: config.budgetUsd });
+    await inGroup(argv, {
+      cwd: workspace,
+      env: solverEnv(config),
+      stdout: trace,
+      stderr: join(into, "stderr.log"),
+      timeoutS: config.timeoutS,
+    });
+    const { subtype, turns, costUsd } = agent.seen(trace);
+    if (isContainedRegularFile(workspace, join(workspace, "report.md")))
+      cpSync(join(workspace, "report.md"), report);
+    const said = existsSync(report) ? readFileSync(report, "utf8") : "";
+    const ran = new Set(
+      subtype === "success"
+        ? read(trace).flatMap(({ kind, data }) =>
+            kind === "solve.call" && data.isError !== true ? [data.tool] : [],
+          )
+        : [],
+    );
+    const { tools } = await openHarness(join(treeDir, HARNESS_DIR));
+    const idle = tools.flatMap(({ name }) => (ran.has(name) ? [] : [name]));
+    console.log(`  the moved tools, tried in ${String(turns)} turns for $${String(costUsd)}:\n${said}`);
+    if (idle.length > 0 || !/^Broken by the move: none\b/mu.test(said))
+      throw new Error(
+        `the moved tools are not cleared (${subtype}; never ran cleanly: ${idle.join(", ") || "none"}): read ${into}, repair the move, or run again to go on as it stands`,
+      );
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
   }
 }
 
@@ -992,6 +1045,8 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
     if (values["dry-run"] === true) return;
     if (values.yes !== true)
       throw new Error("scoring starts paid sessions and judgements; --yes is the operator's word for it");
+    const agent = !pi || solve === undefined ? undefined : piAgent(config, solve, denyRoots, buildDigest);
+    if (values.exercise === true) return await exercise(agent, arm, config, out);
     mkdirSync(judged, { recursive: true });
     writeConditionLock(out, arm.name, lock);
     const installer = ownInstaller(python);
@@ -1038,7 +1093,7 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
         maxUsd,
       }),
       config,
-      agent: !pi || solve === undefined ? undefined : piAgent(config, solve, denyRoots, buildDigest),
+      agent,
     });
   };
   let blindFailure: string | null = null;

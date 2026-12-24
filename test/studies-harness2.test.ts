@@ -13,7 +13,7 @@ import { foreignTreeFiles, placeOf } from "../src/harness/setup.ts";
 import { foreignPrograms } from "../studies/shared/foreign-python.ts";
 import { keyless, RESULT_FILE, TRACE_FILE } from "../studies/shared/pi-solve.ts";
 import { REFUSED, rollout, type RolloutAgent, type RunnerConfig } from "../studies/harness2/runner.ts";
-import { piAgent, provisionTree } from "../studies/harness2/score.ts";
+import { exercise, piAgent, provisionTree } from "../studies/harness2/score.ts";
 import { append } from "../src/kernel/log.ts";
 import {
   cpSync,
@@ -458,6 +458,70 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     expect(read("threw", { ending: "crash", crash: "the session threw" }).seen.subtype).toBe(REFUSED);
     expect(read("silent", { ending: "provider" }).seen.subtype).toBe(REFUSED);
     expect(read("late", { ending: "wall-ended", turns: 40 }).seen.subtype).toBe("wall-ended");
+  });
+
+  it("clears moved tools only when each one ran cleanly and the report names none broken, and tries a tree once", async () => {
+    const tree = join(root, "moved-tree");
+    const bin = join(tree, "harness", ".toolchain", "bin");
+    mkdirSync(bin, { recursive: true });
+    mkdirSync(join(tree, "harness", "agent"), { recursive: true });
+    for (const name of ["scan", "check"]) {
+      writeFileSync(join(bin, name), "#!/bin/sh\necho '{}'\n", { mode: 0o755 });
+    }
+    writeFileSync(
+      join(tree, "harness", "agent", "tools-spec.json"),
+      capturedJsonStringify({
+        presets: [],
+        tools: ["scan", "check"].map((name) => ({ name, description: `Runs ${name}.`, parameters: {} })),
+      }),
+    );
+    const clean = "Broken by the move: none\n";
+    const tried = async (
+      name: string,
+      calls: readonly JsonObject[],
+      report: string | null,
+      subtype = "success",
+    ) => {
+      const out = join(root, `moved-${name}`);
+      mkdirSync(out, { recursive: true });
+      let [starts, asked] = [0, ""];
+      const agent = {
+        argv: ({ prompt, workspace }: { prompt: string; workspace: string }) => {
+          [starts, asked] = [starts + 1, prompt];
+          if (report !== null) writeFileSync(join(workspace, "report.md"), report);
+          return ["true"];
+        },
+        seen: (traj: string) => {
+          rmSync(traj, { force: true });
+          for (const data of calls) append(traj, "solve.call", data);
+          return { turns: 3, subtype, tools: calls.length, costUsd: 0.4 };
+        },
+      };
+      const run = async () => await exercise(agent, { tree, harness: name.padEnd(64, "0") }, pilot, out);
+      const first = await run().then(() => "cleared", String);
+      const again = await run().then(
+        () => "goes on",
+        () => "stops",
+      );
+      return { first, again, starts, asked };
+    };
+    const both = [{ tool: "scan" }, { tool: "check", isError: false }];
+    const good = await tried("good", both, clean);
+    expect(good).toMatchObject({ first: "cleared", again: "goes on", starts: 1 });
+    expect(good.asked).toStartWith("Your tools and guide were moved here from another machine.");
+    for (const [name, calls, report, subtype, why] of [
+      ["idle", [{ tool: "scan" }], clean, "success", "never ran cleanly: check"],
+      ["failed", [{ tool: "scan" }, { tool: "check", isError: true }], clean, "success", "cleanly: check"],
+      ["broken", both, "Broken by the move: scan\n", "success", "never ran cleanly: none"],
+      ["crashed", both, clean, "refused", "never ran cleanly: scan, check"],
+    ] as const) {
+      const got = await tried(name, calls, report, subtype);
+      expect(got.first).toContain(why);
+      expect(got).toMatchObject({ again: "goes on", starts: 1 });
+    }
+    const silent = await tried("silent", both, null);
+    expect(silent.first).toContain("not cleared");
+    expect(silent).toMatchObject({ again: "stops", starts: 2 });
   });
 
   it("rolls pi agents with separate refusal vs solver-attempt budgets and refuses symlinked outputs", async () => {

@@ -215,7 +215,7 @@ describe("what the judge is shown of a delivery", () => {
     const out = join(root, "sheets-out");
     const small = (nth: number) => `\n=== Sheet: Meta_${String(nth)} ===\n${"m".repeat(500)}`;
     const sheets = [1, 2, 3, 4, 5, 6, 7].map(small);
-    const workbook = `Workbook summary header\n${sheets.join("")}\n=== Sheet: MainData ===\n${"D".repeat(205_000)}`;
+    const workbook = `Workbook summary header\n${sheets.join("")}\n=== Sheet: MainData ===\n${"D".repeat(205_000)}\n=== Sheet: Totals ===\nFINAL_SUMMARY_42\n`;
     lay(jb, {
       "eval/judge.py": readsAs('    return (Path(__file__).parent / "book.txt").read_text()\n'),
       "eval/book.txt": workbook,
@@ -228,7 +228,7 @@ describe("what the judge is shown of a delivery", () => {
     runSync(["python3", "-c", zip, join(out, "analysis.xlsx"), figure], { timeout: 10_000 });
     const got = extractDeliverables(jb, out, 200_000);
     expect(got.cut).toContainEqual({ file: "analysis.xlsx", chars: workbook.length });
-    for (const sheet of sheets) expect(got.fileContents).toContain(sheet);
+    for (const sheet of [...sheets, "FINAL_SUMMARY_42"]) expect(got.fileContents).toContain(sheet);
     const [, book = ""] = got.fileContents.split("=== FILE: analysis.xlsx ===");
     expect(book.match(/D/gu)?.length ?? 0).toBeGreaterThan(170_000);
     expect(got.imagePaths).toHaveLength(2);

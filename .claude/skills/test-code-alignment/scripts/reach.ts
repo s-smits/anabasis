@@ -99,7 +99,7 @@ function tell(
     console.log(`  ${file}: ${own.map(({ name, line }) => `${name}:${String(line)}`).join(", ")}`);
   for (const [why, own] of [
     ["its function is gone", rows.stale],
-    ["a test enters its function", rows.redundant],
+    ["its function needs none", rows.redundant],
   ] as const)
     for (const { path, name } of own) console.log(`remove this answer, ${why}: ${path}  ${name}`);
   console.log(settle === 0 ? "\nnothing to settle" : `\n${String(settle)} to settle`);
@@ -190,8 +190,8 @@ function testReach(tree: string, marks: MarkBook | null, json: boolean): number 
   else {
     for (const [label, paths] of Object.entries(report))
       for (const path of paths) console.log(`${label}\t${path}`);
-    for (const { suite, functions, unique } of coverage)
-      console.log(`${suite}\tenters ${String(functions)} functions, ${String(unique)} alone`);
+    for (const { suite, functions, alone } of coverage)
+      console.log(`${suite}\tenters ${String(functions)} functions, ${String(alone.length)} alone`);
   }
   return Number(report.disconnected.length + report.helpers.length > 0);
 }

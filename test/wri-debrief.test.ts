@@ -342,6 +342,7 @@ describe("WRI agent self-debrief", () => {
     expect(opening).toContain("audit-r1");
     expect(opening).toContain("latest-r2");
     expect(opening).toContain("timeout");
+    expect(Buffer.byteLength(opening.slice(opening.indexOf("### [")))).toBeLessThanOrEqual(60_000);
     append(log, "referee.turn", { reader: "p6:ab", text: "vote-p6" });
     append(log, "referee.pair", {
       reader: "p6",

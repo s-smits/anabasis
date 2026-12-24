@@ -13,7 +13,7 @@ bun $R <tree> --reverse [--json]
 | --- | --- | --- |
 | Which functions does no test enter? | `reach.ts <tree>`, with `--diff <base>` for changed lines | On every change to code, before a sweep and once per stack before a release |
 | Which tests reach no production code? | `--orphan-tests` (runs nothing) | After removing or moving code or tests |
-| What does each test enter, and what does it enter alone? | `--reverse` | Before removing or replacing a test |
+| How much does each test enter, and what does it enter alone? | `--reverse`, which includes `--orphan-tests` | Before removing or replacing a test |
 
 ## Read and settle
 
@@ -43,13 +43,13 @@ A row in `answered-reach.tsv` is `path`, `name`, `kind`, `reason`:
 | `live-only` | Only against a real provider, network or terminal (`AGENTS.md` §10) | What it talks to |
 | `os-only` | On another operating system | The test that checks it there |
 
-A function has at most one row. Remove the row once its function is gone or a test enters it. Dead code and a pure function never get one.
+A function has at most one row. Remove the row once its function is gone, `entered` or `allowed`. Dead code and a pure function never get one.
 
 ## Before you remove a test
 
 A function entered by two tests may be checked by only one, so reach alone never proves that a test can go.
 
-1. `--reverse` shows what only this test enters.
+1. `--reverse` counts what only this test enters, and `--reverse --json` names it.
 2. Name what the test protects, and the test that fails in its place.
 3. Compare `--json` before and after. A function that moved to `open` or `allowed` lost its last test.
 4. Sweep the owner before and after, and explain every `lost` fault ([SKILL.md](../SKILL.md), "Replacing tests").

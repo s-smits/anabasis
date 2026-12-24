@@ -172,15 +172,17 @@ describe("which tests reach something", () => {
     const shared = `${PRELUDE}import { value as sharedValue } from "./helpers/shared.ts";\nconst run=()=>sharedValue;\nit("live",()=>expect(run()).toBe(42));\n`;
     const tree = repository("tests", {
       "package.json": "{}",
-      "src/main.ts": 'import "./live.ts"; import "../tools/task.ts"; import "../tools/cli.ts";',
+      "src/main.ts":
+        'import "./live.ts"; import "./solo.ts"; import "../tools/task.ts"; import "../tools/cli.ts";',
       "src/dead.ts": "export const lost = 42;",
+      "src/solo.ts": "const once = () => 1;\nonce();\n",
       "src/live.ts": "const toString = () => 42;\nexport const value = toString();\n",
       "tools/task.ts": "const read = () => 42;\nexport const answer = read();\n",
       "tools/cli.ts": 'import { value } from "../src/live.ts"; console.log(value);\n',
       "test/helpers/shared.ts": 'export { value } from "../../src/live.ts";',
       "test/helpers/runner.ts": 'import "../../src/live.ts";',
       "test/helpers/unused.ts": 'import "./unused.ts";',
-      "test/a.test.ts": `${shared}import * as ns from "../src/live.ts";\nconst { value: destructured } = ns;\nlet assigned = 0; ({ value: assigned } = ns);\nlet value = 0; ({ value } = ns);\nit("destructured",()=>expect(destructured + assigned + value).toBe(126));\nit("dynamic",async()=>{const { value: dyn } = await import("../src/live.ts"); expect(dyn).toBe(42);});\nit("src/live.ts",()=>expect(1).toBe(1));\ndescribe.concurrent("empty",()=>\ntest.each([true])("local",v=>expect(v).toBe(true)));`,
+      "test/a.test.ts": `${shared}import * as ns from "../src/live.ts"; import "../src/solo.ts";\nconst { value: destructured } = ns;\nlet assigned = 0; ({ value: assigned } = ns);\nlet value = 0; ({ value } = ns);\nit("destructured",()=>expect(destructured + assigned + value).toBe(126));\nit("dynamic",async()=>{const { value: dyn } = await import("../src/live.ts"); expect(dyn).toBe(42);});\nit("src/live.ts",()=>expect(1).toBe(1));\ndescribe.concurrent("empty",()=>\ntest.each([true])("local",v=>expect(v).toBe(true)));`,
       "test/b.test.ts": shared,
       "test/c.test.ts": `${PRELUDE}test("child",()=>expect(Bun.spawnSync([process.execPath,"helpers/runner.ts"],{cwd:import.meta.dir}).exitCode).toBe(0));`,
       "test/d.test.ts": `${PRELUDE}import {answer} from "../tools/task.ts"; test("tool",()=>expect(answer).toBe(42));`,
@@ -190,11 +192,6 @@ describe("which tests reach something", () => {
     });
     const audit = await reach(tree, "--reverse", "--json");
     expect(audit.exitCode).toBe(1);
-    const functions = (suite: string, entered: number) => ({
-      suite: `test/${suite}.test.ts`,
-      functions: entered,
-      unique: 0,
-    });
     expect(capturedJsonParse(audit.stdout)).toEqual({
       suites: 7,
       disconnected: ["packages/ui/test/lost.test.ts", "test/f.test.ts"],
@@ -207,7 +204,11 @@ describe("which tests reach something", () => {
         "test/a.test.ts:12",
         "test/a.test.ts:13",
       ],
-      coverage: ["a", "b", "c", "d", "e", "f"].map((name) => functions(name, Number(!"df".includes(name)))),
+      coverage: [2, 1, 1, 0, 1, 0].map((functions, at) => ({
+        suite: `test/${"abcdef".charAt(at)}.test.ts`,
+        functions,
+        alone: at === 0 ? [{ file: "src/solo.ts", name: "once" }] : [],
+      })),
     });
 
     const outside = join(root, "outside");

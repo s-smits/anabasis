@@ -344,10 +344,10 @@ export function openMarks(tree: string, home: string, asked: readonly string[], 
       testsIn(file, fn).length > 0 || !namesOf(file).has(fn.replace(TWIN, "")),
     coverageOf: (suite: string) => {
       const row = kept.get(suite);
-      const entered = Object.entries(row?.enters ?? {}).flatMap(([file, own]) =>
-        Object.keys(own).map((fn) => testsIn(file, fn).length),
-      );
-      return { suite, functions: entered.length, unique: entered.filter((by) => by === 1).length };
+      const enters = Object.entries(row?.enters ?? {});
+      const met = enters.flatMap(([file, own]) => Object.keys(own).map((name) => ({ file, name })));
+      const alone = met.filter(({ file, name }) => testsIn(file, name).length === 1);
+      return { suite, functions: met.length, alone };
     },
   };
 }

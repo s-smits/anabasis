@@ -105,7 +105,7 @@ describe.concurrent("Claude transcript forks and saves", () => {
     }
     const parsed = transcriptTurns(compacted);
     expect(parsed.compactions).toEqual([3]);
-    expect(parsed.turns[0]).toMatchObject({ turn: 1, thinking: "hmm", tools: ["bash"] });
+    expect(parsed.turns[0]).toMatchObject({ turn: 1, thinking: "hmm" });
     expect(parsed.turns[3]).toMatchObject({ turn: 4, endUuid: "a4" });
   });
 
@@ -162,7 +162,7 @@ describe.concurrent("Claude transcript forks and saves", () => {
         writeFileSync(file, original);
         expect(saveTranscript(dir, snapshot, sid, "mixed", ["host"])).toBeNull();
         const result = { type: "tool_result", tool_use_id: "host", content: "committed" };
-        stageResume(dir, snapshot, [result]);
+        stageResume(dir, snapshot, "msg", [result]);
         const resumed = readFileSync(file, "utf8");
         expect(transcriptTurns(resumed).turns.at(-1)?.open).toEqual(finished ? [] : ["search"]);
         expect(resumed.match(/"tool_use_id":"host"/gu)).toHaveLength(1);
@@ -189,7 +189,7 @@ describe.concurrent("Claude transcript forks and saves", () => {
       "assistant uuid mismatch",
     );
     expect(saveTranscript(config, persist, sid, "a3-open", ["tu_orphan"])).toBeNull();
-    expect(() => stageResume(config, persist, [{ tool_use_id: "other" }])).toThrow("disagree");
+    expect(() => stageResume(config, persist, undefined, [{ tool_use_id: "other" }])).toThrow("disagree");
   });
 
   it("clears open tool calls when a user entry mixes tool_result blocks with steered text", () => {

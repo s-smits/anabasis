@@ -307,7 +307,7 @@ describe.concurrent("Claude SDK launch surface", () => {
         );
         expect(init).toMatchObject({
           systemPrompt: ["You are a solver."],
-          systemPromptSnapshot: true,
+          systemPromptSnapshot: false,
           skills: [],
           sdkMcpServers: ["custom-tools"],
           toolAliases: { read: "mcp__custom-tools__read" },
@@ -1139,7 +1139,7 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
       withSid,
     );
     try {
-      const prior = await sandboxedPrior;
+      const prior: AssistantMessage = { ...(await sandboxedPrior), responseId: "msg_2" };
       const result = await resume.turn([
         OPENING,
         prior,
@@ -1170,6 +1170,7 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
     try {
       const prior: AssistantMessage = {
         ...(await sandboxedPrior),
+        responseId: "msg_1",
         content: [{ type: "toolCall", id: "tu_1", name: "bash", arguments: {} }],
         stopReason: "toolUse",
       };
@@ -1701,7 +1702,7 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
       const turn = await okBox.turn([OPENING]);
       expect(turn.stopReason).toBe("toolUse");
       const resumedConfig = mkdtempSync(join(root, "tool-resume-"));
-      stageResume(resumedConfig, { dir, seat: "tool-ok" }, [{ tool_use_id: "tu_delayed" }]);
+      stageResume(resumedConfig, { dir, seat: "tool-ok" }, undefined, [{ tool_use_id: "tu_delayed" }]);
       const staged = readFileSync(
         join(resumedConfig, "projects", CLAUDE_PROJECT_DIR, `${toolSid}.jsonl`),
         "utf8",

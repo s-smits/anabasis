@@ -15,12 +15,17 @@ const MODEL = "claude-haiku-4-5";
 const said = (content: string): Message => ({ role: "user", content, timestamp: 0 });
 const tools = ["read", "bash"].map((name) => ({ name, description: name, parameters: Type.Object({}) }));
 
-function streamed(calls: readonly string[]): Response {
+function streamed(calls: readonly string[], asked = 0): Response {
   const usage = { input_tokens: 1, output_tokens: 1 };
   const blocks =
     calls.length === 0
       ? [{ type: "text", text: "" }]
-      : calls.map((name, at) => ({ type: "tool_use", id: `toolu_${String(at)}`, name, input: {} }));
+      : calls.map((name, at) => ({
+          type: "tool_use",
+          id: `toolu_${String(asked)}_${String(at)}`,
+          name,
+          input: {},
+        }));
   const events = [
     {
       type: "message_start",
@@ -48,7 +53,7 @@ function streamed(calls: readonly string[]): Response {
   });
 }
 
-function claudeCode(calls: readonly string[]) {
+function claudeCode(...turns: readonly (readonly string[])[]) {
   const asked: JsonObject[] = [];
   const server = Bun.serve({
     port: 0,
@@ -58,7 +63,7 @@ function claudeCode(calls: readonly string[]) {
       const body = asRecord(await request.json()) ?? {};
       if (!JSON.stringify(body.tools ?? []).includes(HOST)) return streamed([]);
       asked.push(body);
-      return streamed(asked.length === 1 ? calls : []);
+      return streamed(turns[asked.length - 1] ?? [], asked.length);
     },
   });
   const dir = mkdtempSync(join(root, "seat-"));
@@ -129,7 +134,7 @@ describe.concurrent("the installed Claude Code against a local API", () => {
         expect(hostCalls(turn).map(({ name }) => name)).toEqual(["read", "bash"]);
         if (resumed) first.end();
         expect((await next.turn([said("Go."), turn, ...answers(turn)])).stopReason).toBe("stop");
-        const { toolu_0: read, toolu_1: bash, toolu_2: none } = box.results();
+        const { toolu_1_0: read, toolu_1_1: bash, toolu_1_2: none } = box.results();
         expect(read).toContain("ran read");
         expect(bash).toContain("ran bash");
         expect(none).toContain(resumed ? "interrupted" : "No such tool");
@@ -140,15 +145,30 @@ describe.concurrent("the installed Claude Code against a local API", () => {
     },
   );
 
-  it("tells a resumed seat that a call lost its result", async () => {
-    const box = claudeCode([`${HOST}read`]);
+  it.each([
+    { recorded: [], lost: [[]] },
+    { recorded: [], lost: [["bash"]] },
+    { recorded: [], lost: [["WebSearch"], ["bash"]] },
+    { recorded: ["read"], lost: [[]] },
+    { recorded: ["read"], lost: [["bash"]] },
+    { recorded: ["read"], lost: [["WebSearch"], ["bash"]] },
+  ])("resumes at the turn Pi recorded when a later one was saved before a crash: %j", async (turns) => {
+    const box = claudeCode(turns.recorded, ...turns.lost);
     const first = box.seat("first", "You are a solver.");
     const next = box.seat("next", "You are a solver.");
     try {
       const turn = await first.turn([said("Go.")]);
+      const history = [said("Go."), turn, ...answers(turn), said("Go on.")];
+      expect((await first.turn(history)).errorMessage).toBeUndefined();
       first.end();
-      expect((await next.turn([said("Go."), turn, said("Go on.")])).stopReason).toBe("stop");
-      expect(box.results().toolu_0).toContain("interrupted");
+      const before = box.asked.length;
+      expect((await next.turn(history)).stopReason).toBe("stop");
+      expect(box.asked).toHaveLength(before + 1);
+      const sent = JSON.stringify(box.asked.at(-1)?.messages);
+      expect(sent.split("Go on.")).toHaveLength(2);
+      expect(sent.split("ran read")).toHaveLength(1 + turns.recorded.length);
+      expect(sent.split('"tool_use"')).toHaveLength(1 + turns.recorded.length);
+      expect(sent.split("Done.")).toHaveLength(2 - turns.recorded.length);
     } finally {
       next.end();
       await box.stop();
@@ -158,7 +178,7 @@ describe.concurrent("the installed Claude Code against a local API", () => {
   it.each(["Read @FILE now.", "/context is a word here"])(
     "sends a message as written, opening no file and running no command it names: %s",
     async (text) => {
-      const box = claudeCode([]);
+      const box = claudeCode();
       const file = join(box.dir, "private.txt");
       writeFileSync(file, "PRIVATE");
       const seat = box.seat("first", "You are a solver.");
@@ -175,23 +195,32 @@ describe.concurrent("the installed Claude Code against a local API", () => {
     },
   );
 
-  it("forks a saved session under the new system prompt", async () => {
-    const box = claudeCode([]);
+  it("forks a saved session under the new system prompt, and keeps it when the fork resumes", async () => {
+    const box = claudeCode();
     const first = box.seat("first", "The old prompt.");
+    const kept = { dir: box.dir, seat: "forked" };
     const fork = box.seat("fork", "The new prompt.", {
       fork: { transcript: join(box.dir, "saved.jsonl"), atTurn: 1 },
-      persist: undefined,
+      persist: kept,
     });
+    const next = box.seat("next", "The new prompt.", { persist: kept });
     try {
       await first.turn([said("The first question.")]);
       first.end();
-      expect((await fork.turn([said("The second question.")])).errorMessage).toBeUndefined();
-      const sent = JSON.stringify(box.asked.at(-1));
-      for (const text of ["The new prompt.", "The first question.", "The second question."])
-        expect(sent).toContain(text);
-      expect(sent).not.toContain("The old prompt.");
-    } finally {
+      const turn = await fork.turn([said("The second question.")]);
+      expect(turn.errorMessage).toBeUndefined();
       fork.end();
+      const later = [said("The second question."), turn, said("The third question.")];
+      expect((await next.turn(later)).errorMessage).toBeUndefined();
+      const sent = box.asked.slice(1).map((body) => JSON.stringify(body));
+      expect(sent).toHaveLength(2);
+      for (const body of sent) {
+        for (const text of ["The new prompt.", "The first question.", "The second question."])
+          expect(body).toContain(text);
+        expect(body).not.toContain("The old prompt.");
+      }
+    } finally {
+      next.end();
       await box.stop();
     }
   });

@@ -142,7 +142,7 @@ describe("the Examiner command", () => {
       `A tip: ${point}`,
       ...quotes,
     ]) {
-      await expect(invoke(send, "m-2", { message })).rejects.toThrow("names unreleased held-out");
+      await expect(invoke(send, "m-2", { message })).rejects.toThrow("names private");
     }
     expect(await invoke(send, "m-3", { message: words.slice(-5).join(" ") })).toBeDefined();
   });

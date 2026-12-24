@@ -83,7 +83,7 @@ export const builderHints = (campaign: Campaign, deliver: (message: string) => v
       const leak = unreleasedHintLeak(campaign, message);
       if (leak !== null)
         throw new Error(
-          `Message names unreleased held-out ${leak}; ground it in public rules or released practice.`,
+          `Message names private ${leak}; put it in other words, from public rules or released practice.`,
         );
       deliver(message);
     },

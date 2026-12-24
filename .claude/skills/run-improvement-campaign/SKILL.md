@@ -14,8 +14,7 @@ description: "Improve Anabasis from one campaign to the next: forecast a run, la
 - Keep as many runs live as the operator allows, and let them differ as widely as they can: backend, domain or one part.
 - Have the next version built, reviewed, forecast and previewed **before** a run pauses. Read the newest comparison before you launch it, and check that it does not carry the fault that comparison showed.
 - Never change or stop a live run to repair it. The repair goes into the next run.
-- Keep one regular check beside the waits, every two hours, in the session that leads the runs. A wait sees one event. The check finds what no wait sees: a run without a wait, a silent log, an overdue step, something promised to the operator. It reads `ACTIVE.md`, `due` and `runs active`, gives no permission and stays silent when nothing changed.
-- `ACTIVE.md` names the check and what it looks for. After a compaction or a restart, list the timers first and set a missing one again. Replace the check when the phase changes. Delete it when no run is live and nothing is owed.
+- Set up a wait for every event you expect, one regular check every two hours for what no wait sees, and loose reminders for what has only a time. [Wakes](references/wakes.md) says which to set for each event, what to do when it fires and what comes next. Change them as the plan changes. After a compaction or restart, compare them with `ACTIVE.md` and the live runs first.
 
 ## 2. Forecast
 
@@ -35,7 +34,7 @@ After the launch you may add forecasts with the time and what you knew. At the p
 3. Launch from the tested, published commit and tag it, so that a restack cannot lose it. Restack and polish the pull request afterwards. Look for an active or stopped run of the same name, then preview the exact request with host, payer, seats, limits and `--ablation` ([run-management](../run-management/SKILL.md)). A preview for another host confirms only the placement, so check the Judge's login there yourself.
 4. Add `--yes` once. After an unclear answer, check the host before you try again. A second run is worse than a late one.
 5. Check `--ablation`, commit and seats in the receipt, not in your command. Give the forecast file the run's real name.
-6. Arm one wait with a limit, on the host that writes the log: `bun .claude/skills/run-improvement-campaign/scripts/until.ts <run> --at comparison.reported:1 --hours 5`. Use `:2` for the second. The hours count from the opening. A first comparison usually takes three to four hours. Reaching the limit asks you to look. It is no reason to pause.
+6. Set up the first wait from [Wakes](references/wakes.md) in the same turn. A first comparison usually takes three to four hours. Reaching a limit asks you to look. It is no reason to pause.
 
 ## 4. Read the comparison yourself
 

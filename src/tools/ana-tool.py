@@ -31,7 +31,9 @@ def main(name=None, *flags):
     if tool is None:
         sys.exit("Unknown tool. Run ana-tool --help for the list.")
     parser = argparse.ArgumentParser(prog="ana-tool " + name, description=tool["description"],
+                                     epilog="Use --flag=value when a value starts with '-'.",
                                      allow_abbrev=False, argument_default=argparse.SUPPRESS)
+    taken = {"help", *(field["cliName"] for field in tool["options"])}
     for field in tool["options"]:
         kind = field["type"]
         options = dict(dest=field["property"], required=field["required"],
@@ -41,10 +43,14 @@ def main(name=None, *flags):
         elif kind == "boolean":
             options.update(nargs="?", const=True, type=boolean, metavar="true|false")
         elif kind == "array":
-            options.update(nargs="*", metavar="STRING")
+            options.update(action="extend", nargs="+", metavar="STRING")
         else:
             options.update(type={"integer": int, "number": number, "string": str}[kind], metavar=kind.upper())
-        parser.add_argument("--" + field["cliName"], **options)
+        names = ["--" + field["cliName"]]
+        if field["property"] not in taken:
+            names.append("--" + field["property"])
+            taken.add(field["property"])
+        parser.add_argument(*names, **options)
     args = vars(parser.parse_args(flags))
     executable = Path(os.environ["ANA_TOOLCHAIN"]) / "bin" / name
     os.execv(executable, [str(executable), json.dumps(args, allow_nan=False)])

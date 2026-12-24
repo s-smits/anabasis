@@ -1,4 +1,5 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { sandboxedEnv } from "../src/tools/env.ts";
 import { beforeSubmitRunner } from "../src/solver/run.ts";
 import { sha256 } from "../src/meta/digest.ts";
 import { DELIVERABLES } from "../src/kernel/answer-files.ts";
@@ -164,11 +165,12 @@ exit 1
       mkdirSync(join(home, "inputs"));
       const path = "inputs/original.txt";
       writeFileSync(join(home, path), "seed");
-      const hook = beforeSubmitRunner(true, sandbox);
+      const env = sandboxedEnv(sandbox);
+      const hook = beforeSubmitRunner(sandbox, env);
       writeFileSync(join(home, path), "changed");
       expect(await hook?.(BACKGROUND_CONTEXT)).toBe(JSON.stringify({ [path]: sha256("seed") }));
       for (let i = 0; i < DELIVERABLES.count; i++) writeFileSync(join(home, String(i)), "extra");
-      expect(await beforeSubmitRunner(true, sandbox)?.(BACKGROUND_CONTEXT)).toBe("unknown");
+      expect(await beforeSubmitRunner(sandbox, env)?.(BACKGROUND_CONTEXT)).toBe("unknown");
     });
   });
 

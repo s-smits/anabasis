@@ -35,8 +35,9 @@ import {
   userMessage,
 } from "../../../vendor/pi-claude-bridge/prompt-stream.ts";
 import { updateUsage } from "../../../vendor/pi-claude-bridge/usage.ts";
-import { TRACE_TEXT_BYTES } from "../../kernel/trace.ts";
+import { sameServedModel, TRACE_TEXT_BYTES } from "../../kernel/trace.ts";
 import { boundText } from "../../meta/bounded-text.ts";
+import { sha256 } from "../../meta/digest.ts";
 import { existsSync, mkdirSync } from "../../meta/filesystem.ts";
 import { asRecord, isString, type JsonObject } from "../../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../../meta/optional-key.ts";
@@ -44,7 +45,7 @@ import { dirname, join } from "../../meta/path.ts";
 import { runtimeProcess, warn } from "../../meta/process.ts";
 import { waitableProviderReason } from "../../kernel/solve.ts";
 import { type BackendSpend, claudeSpend } from "../../kernel/meter.ts";
-import { emptyTurn, usageOf } from "./turn.ts";
+import { addUsage, emptyTurn, usageOf } from "./turn.ts";
 import { errorMessage } from "../../meta/runtime-values.ts";
 import {
   CLAUDE_PROJECT_DIR,
@@ -57,21 +58,29 @@ import {
 
 const CLAUDE_PROVIDER = "claude";
 export const CLAUDE_API_PROVIDER = "claude-api";
-const accountSpec = (name: string, holds: string, variable: string) => ({ name, holds, variable });
 const ACCOUNTS = new Map([
   [
     CLAUDE_PROVIDER,
-    accountSpec("Claude Code (Agent SDK)", "Claude Code OAuth token", "CLAUDE_CODE_OAUTH_TOKEN"),
+    {
+      name: "Claude Code (Agent SDK)",
+      holds: "Claude Code OAuth token",
+      variable: "CLAUDE_CODE_OAUTH_TOKEN",
+    },
   ],
   [
     CLAUDE_API_PROVIDER,
-    accountSpec("Claude Code (Agent SDK), on an API key", "Anthropic API key", "ANTHROPIC_API_KEY"),
+    {
+      name: "Claude Code (Agent SDK), on an API key",
+      holds: "Anthropic API key",
+      variable: "ANTHROPIC_API_KEY",
+    },
   ],
 ]);
 const API = "claude-agent-sdk";
 
 const SERVER = "custom-tools";
 const TOOL_PREFIX = `mcp__${SERVER}__`;
+const MAX_MCP_TOOL_NAME = 64 - TOOL_PREFIX.length;
 const CLI_TOOLS = ["WebSearch"];
 const INTERRUPT_MS = 1000;
 const USAGE_MS = 5000;
@@ -96,7 +105,10 @@ interface Session {
   resumeAt: number | null;
   readonly quiet: number;
   readonly provider: string;
-  readonly persist?: ((message: SDKAssistantMessage, pending: readonly string[]) => boolean) | undefined;
+  readonly wireNames: ReadonlyMap<string, string>;
+  readonly persist?:
+    | ((message: SDKAssistantMessage, pending: readonly string[]) => string | null)
+    | undefined;
 }
 
 type TurnEnd = Extract<StopReason, "stop" | "length" | "toolUse">;
@@ -121,6 +133,7 @@ const reads = new Map<string, Promise<BackendSpend | null>>();
 
 export const CLAUDE_COMPACTED = "claude-code-compaction";
 export const CLAUDE_NATIVE_TOOL = "claude-code-native-tool";
+export const CLAUDE_RESPONSE_MODELS = "claude-code-response-models";
 
 type ClaudeCompaction = { readonly window: number } | "off";
 
@@ -204,6 +217,7 @@ interface TurnReader {
   readonly signal: AbortSignal | undefined;
   readonly spent: Usage[];
   readonly pending: Map<string, PendingNativeTool>;
+  readonly servedModels: string[];
 }
 
 function streamClaude(
@@ -237,16 +251,13 @@ type UserBlock = Exclude<Parameters<typeof userMessage>[0], string>[number];
 const CLAUDE_IMAGE_MIMES = new Map<string, ClaudeImageMedia>(
   (["image/jpeg", "image/png", "image/gif", "image/webp"] as const).map((mime) => [mime, mime]),
 );
-const BAD_USER_PART = "the Claude backend opens a query on text or image parts";
-
 function imageBlock(part: {
   readonly mimeType: string;
   readonly data: string;
 }): Extract<UserBlock, { type: "image" }> {
   const mediaType = CLAUDE_IMAGE_MIMES.get(part.mimeType);
-  if (mediaType === undefined || part.data === "") {
+  if (mediaType === undefined || part.data === "")
     throw new Error("the Claude backend needs a non-empty jpeg, png, gif, or webp image");
-  }
   return { type: "image", source: { type: "base64", media_type: mediaType, data: part.data } };
 }
 
@@ -257,7 +268,7 @@ function userContentOf(messages: readonly Message[]): Parameters<typeof userMess
     return message.content.map((part) => {
       if (part.type === "text") return { type: "text" as const, text: part.text };
       if (part.type === "image") return imageBlock(part);
-      throw new Error(BAD_USER_PART);
+      throw new Error("the Claude backend opens a query on text or image parts");
     });
   });
   if (blocks.length === 0) return null;
@@ -328,21 +339,28 @@ function open(
 ): Session {
   const parked = new Map<string, (result: McpResult) => void>();
   const early = new Map<string, McpResult>();
-  const tools = getCurrentTools(context.messages).map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    inputSchema: tool.parameters,
-    handler: (toolCallId: string) =>
-      new Promise<McpResult>((resolve) => {
-        const ready = early.get(toolCallId);
-        if (!ready) {
-          parked.set(toolCallId, resolve);
-          return;
-        }
-        early.delete(toolCallId);
-        resolve(ready);
-      }),
-  }));
+  const resolved = new Map<string, string>();
+  const wire = (name: string) =>
+    name.length <= MAX_MCP_TOOL_NAME
+      ? name
+      : `${name.slice(0, MAX_MCP_TOOL_NAME - 9)}_${sha256(name).slice(0, 8)}`;
+  const tools = getCurrentTools(context.messages).map((tool) => {
+    const name = wire(tool.name);
+    if (name !== tool.name) resolved.set(name, tool.name);
+    return {
+      name,
+      description: tool.description,
+      inputSchema: tool.parameters,
+      handler: (toolCallId: string) =>
+        new Promise<McpResult>((resolve) => {
+          const ready = early.get(toolCallId);
+          if (ready) {
+            early.delete(toolCallId);
+            resolve(ready);
+          } else parked.set(toolCallId, resolve);
+        }),
+    };
+  });
   const prompt = makePromptStream();
   const abort = new AbortController();
   const effort = claudeEffort(model, options.reasoning);
@@ -400,12 +418,14 @@ function open(
     resumeAt: null,
     quiet: claude.quiet ?? QUIET_MS,
     provider: model.provider,
+    wireNames: resolved,
     ...keyIfDefined(
       "persist",
       persist &&
         ((message: SDKAssistantMessage, pending: readonly string[]) =>
-          message.session_id === staged?.resume ||
-          saveTranscript(configDir, persist, message.session_id, message.uuid, pending)),
+          message.session_id === staged?.resume
+            ? null
+            : saveTranscript(configDir, persist, message.session_id, message.uuid, pending)),
     ),
   };
   sessions.set(key, session);
@@ -452,12 +472,11 @@ function deliver(session: Session, result: McpResult): void {
   const id = result.toolCallId;
   if (id === undefined) throw new Error("a tool result carries no toolCallId to pair it with its call");
   const resolve = session.parked.get(id);
-  if (!resolve) {
-    session.early.set(id, result);
-    return;
+  if (!resolve) session.early.set(id, result);
+  else {
+    session.parked.delete(id);
+    resolve(result);
   }
-  session.parked.delete(id);
-  resolve(result);
 }
 
 async function readTurn(
@@ -465,7 +484,16 @@ async function readTurn(
   session: Session,
   { model, turn, options: { signal }, claude, context }: TurnRequest,
 ): Promise<TurnEnd> {
-  const reader: TurnReader = { key, session, model, turn, signal, spent: [], pending: new Map() };
+  const reader: TurnReader = {
+    key,
+    session,
+    model,
+    turn,
+    signal,
+    spent: [],
+    pending: new Map(),
+    servedModels: [],
+  };
   const interrupt = () => {
     session.query.interrupt().catch(() => close(key, session));
   };
@@ -485,13 +513,18 @@ async function readTurn(
 async function saveTurn({ session, last, turn, signal }: TurnReader): Promise<void> {
   if (!session.persist || !last) return;
   const pending = turn.content.flatMap((block) => (block.type === "toolCall" ? [block.id] : []));
-  const deadline = performance.now() + 2000;
+  const deadline = performance.now() + 10_000;
+  let delay = 25;
   try {
-    while (!session.persist(last, pending)) {
+    let fault = session.persist(last, pending);
+    while (fault !== null) {
       if (session.abort.signal.aborted || signal?.aborted === true)
         throw new Error("the Claude Code request was interrupted");
-      if (performance.now() >= deadline) throw new Error("Claude did not persist the last turn");
-      await Bun.sleep(25);
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) throw new Error(`Claude did not persist the last turn (${fault})`);
+      await Bun.sleep(Math.min(delay, remaining));
+      delay = Math.min(250, Math.round(delay * 1.5));
+      fault = session.persist(last, pending);
     }
   } catch (error) {
     if (pending.length > 0) throw error;
@@ -553,6 +586,9 @@ async function readMessages(reader: TurnReader, resumeAt: number | null): Promis
     }
   } finally {
     flushNative(reader);
+    if (reader.servedModels.length > 1) {
+      pushDiagnostic(reader.turn, CLAUDE_RESPONSE_MODELS, { models: [...reader.servedModels] });
+    }
   }
 }
 
@@ -569,28 +605,8 @@ async function nextMessage(key: string, session: Session) {
   }
 }
 
-function addUsage(into: Usage, usage: Usage): void {
-  for (const field of ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] as const) {
-    into[field] += usage[field];
-  }
-  for (const field of ["input", "output", "cacheRead", "cacheWrite", "total"] as const) {
-    into.cost[field] += usage.cost[field];
-  }
-  if (usage.cacheWrite1h !== undefined) into.cacheWrite1h = (into.cacheWrite1h ?? 0) + usage.cacheWrite1h;
-  if (usage.reasoning !== undefined) into.reasoning = (into.reasoning ?? 0) + usage.reasoning;
-}
-
 function pushDiagnostic(turn: AssistantMessage, type: string, details: JsonObject): void {
   turn.diagnostics = [...(turn.diagnostics ?? []), { type, timestamp: Date.now(), details }];
-}
-
-function recordNativeTool(
-  turn: AssistantMessage,
-  toolCallId: string,
-  started: PendingNativeTool,
-  extra: JsonObject,
-): void {
-  pushDiagnostic(turn, CLAUDE_NATIVE_TOOL, { toolCallId, tool: started.tool, args: started.args, ...extra });
 }
 
 function takeNativeResults({ pending, turn }: TurnReader, message: SDKUserMessage): void {
@@ -606,7 +622,10 @@ function takeNativeResults({ pending, turn }: TurnReader, message: SDKUserMessag
       : Array.isArray(block.content)
         ? block.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")
         : "";
-    recordNativeTool(turn, block.tool_use_id, started, {
+    pushDiagnostic(turn, CLAUDE_NATIVE_TOOL, {
+      toolCallId: block.tool_use_id,
+      tool: started.tool,
+      args: started.args,
       isError: block.is_error === true,
       text: boundText(raw, TRACE_TEXT_BYTES).text,
       ms: performance.now() - started.at,
@@ -615,22 +634,31 @@ function takeNativeResults({ pending, turn }: TurnReader, message: SDKUserMessag
 }
 
 function flushNative({ pending, turn }: TurnReader): void {
-  for (const [id, started] of pending) {
-    recordNativeTool(turn, id, started, {
+  for (const [toolCallId, { tool, args }] of pending)
+    pushDiagnostic(turn, CLAUDE_NATIVE_TOOL, {
+      toolCallId,
+      tool,
+      args,
       isError: false,
       text: UNFINISHED_NATIVE,
       ms: null,
       unfinished: true,
     });
-  }
   pending.clear();
 }
 
 function take(reader: TurnReader, message: SDKAssistantMessage): void {
-  if (message.message.model === "<synthetic>") return;
-  const { model, turn, pending } = reader;
+  const served = message.message.model;
+  if (served === "<synthetic>") return;
+  const { model, turn, pending, servedModels } = reader;
   reader.last = message;
-  turn.responseModel = message.message.model;
+  if (!servedModels.includes(served)) servedModels.push(served);
+  if (
+    turn.responseModel === undefined ||
+    (sameServedModel(turn.responseModel, model.id) && !sameServedModel(served, model.id))
+  ) {
+    turn.responseModel = served;
+  }
   for (const block of message.message.content) {
     if (block.type === "text") turn.content.push({ type: "text", text: block.text });
     else if (block.type === "thinking") {
@@ -638,10 +666,11 @@ function take(reader: TurnReader, message: SDKAssistantMessage): void {
     } else if (block.type === "tool_use" && block.name.startsWith(TOOL_PREFIX)) {
       const args = asRecord(block.input);
       if (!args) throw new Error(`${block.name}: Claude Code sent arguments that are not an object`);
+      const wire = block.name.slice(TOOL_PREFIX.length);
       turn.content.push({
         type: "toolCall",
         id: block.id,
-        name: block.name.slice(TOOL_PREFIX.length),
+        name: reader.session.wireNames.get(wire) ?? wire,
         arguments: args,
       });
     } else if (block.type === "tool_use") {

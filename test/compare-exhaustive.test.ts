@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   decidedBy,
+  DEFAULT_LEVEL,
   differenceOf,
   draw,
   informative,
@@ -8,6 +9,7 @@ import {
   isScreenLosing,
   isSignificant,
   isSignificantTwoSided,
+  isStepResult,
   minDetectableWinRate,
   minUnanimousTasks,
   objectiveRuleIn,
@@ -786,12 +788,13 @@ describe("a comparison's size, said before it runs", () => {
 
 describe("the protocol's measured constants", () => {
   it("hold the values chosen from measurement, pinned once, since a check derived from them would only restate them", () => {
-    expect({ TIE_TOLERANCE, SIZE, EXAMINE_BATCH, MAX_STALLED_ROUNDS, SCREEN_TASKS }).toEqual({
+    expect({ DEFAULT_LEVEL, TIE_TOLERANCE, SIZE, EXAMINE_BATCH, MAX_STALLED_ROUNDS, SCREEN_TASKS }).toEqual({
+      DEFAULT_LEVEL: 0.05,
       TIE_TOLERANCE: 0.01,
       SIZE: { tasks: 20, solves: 2 },
       EXAMINE_BATCH: 20,
       MAX_STALLED_ROUNDS: 6,
-      SCREEN_TASKS: 8,
+      SCREEN_TASKS: 10,
     });
     expect(maxStalledRoundsOf([])).toBe(MAX_STALLED_ROUNDS);
     expect(
@@ -1067,5 +1070,69 @@ describe("the protocol's measured constants", () => {
       1,
       false,
     ]);
+  });
+
+  it("keeps pre-registered sign vs wilcoxon invariant when an identical margin comes from code instead of Judge, and enforces unified step/veto semantics", () => {
+    const pair = (delta: number, kind: "judge" | "code", i: number): Paired => ({
+      task: String(i),
+      old: [true, true],
+      fresh: [true, true],
+      objective: {
+        direction: "higher",
+        scale: "unit",
+        old: [0.5, 0.5],
+        fresh: kind === "judge" ? [0.5, 0.5] : [0.5 + delta / 1000, 0.5 + delta / 1000],
+      },
+      judged: {
+        weights: { code: 1, judge: 1, tieBreak: true },
+        votes:
+          kind === "judge"
+            ? [Math.sign(delta), Math.abs(delta) === 50 ? Math.sign(delta) : 0].map((v, k) => ({
+                old: k,
+                fresh: k,
+                judge: v,
+                holistic: v,
+              }))
+            : [],
+      },
+    });
+    const scores = [
+      ...Array<number>(10).fill(25),
+      ...Array<number>(4).fill(-50),
+      ...Array<number>(6).fill(0),
+    ];
+    const judgeFirst = scores.map((s, i) => pair(s, "judge", i));
+    const codeFirst = scores.map((s, i) => pair(s, i === 0 ? "code" : "judge", i));
+    const [firstJudge] = judgeFirst;
+    const [firstCode] = codeFirst;
+    expect([firstJudge && decidedBy(firstJudge), firstCode && decidedBy(firstCode)]).toEqual([
+      "judge",
+      "code",
+    ]);
+    for (const list of [judgeFirst, codeFirst]) {
+      const sign = scored(list, "sign");
+      const wilx = scored(list, "wilcoxon");
+      expect(sign.differences).toEqual(scores);
+      expect(sign.p).toBeCloseTo(0.08978271484375, 12);
+      expect(wilx.p).toBeCloseTo(0.424560546875, 12);
+      expect(isStepResult(sign.differences, DEFAULT_LEVEL, "sign")).toBe(false);
+      expect(isStepResult(sign.differences, 0.1, "sign")).toBe(true);
+      expect(isStepResult(sign.differences, 0.1, "sign", true)).toBe(false);
+      expect(isStepResult(wilx.differences, DEFAULT_LEVEL, "wilcoxon")).toBe(false);
+    }
+    const tenThree = [
+      ...Array<number>(10).fill(50),
+      ...Array<number>(3).fill(-50),
+      ...Array<number>(7).fill(0),
+    ];
+    expect(isStepResult(tenThree, DEFAULT_LEVEL, "sign")).toBe(true);
+    expect(isStepResult(tenThree, DEFAULT_LEVEL, "sign", true)).toBe(false);
+    const vetoedAa = [
+      ...Array<number>(10).fill(50),
+      ...Array<number>(2).fill(-1000),
+      ...Array<number>(8).fill(0),
+    ];
+    expect(isSignificant(vetoedAa, DEFAULT_LEVEL, "sign")).toBe(true);
+    expect(isStepResult(vetoedAa, DEFAULT_LEVEL, "sign", true)).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
 import { CHECK_BRIEF, EVALUATOR_FILE, EVALUATOR_PY_FILE } from "../meta/bundle-layout.ts";
+import { sha256 } from "../meta/digest.ts";
 import { existsSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
@@ -108,80 +109,84 @@ export function seededPath(path: string, filesDir = ""): string {
 
 function scanPublicFiles(publicInput: JsonValue): {
   readonly files: Map<string, Buffer>;
+  readonly byIndex: Map<number, Buffer>;
   readonly fault: string | null;
 } {
   const files = new Map<string, Buffer>();
+  const byIndex = new Map<number, Buffer>();
   const raw = asRecord(publicInput)?.files;
-  if (raw === undefined) return { files, fault: null };
+  if (raw === undefined) return { files, byIndex, fault: null };
   if (!Array.isArray(raw)) {
     return {
       files,
+      byIndex,
       fault: "publicInput.files must be an array of { path, text | base64 | entries } file entries",
     };
   }
   let fault: string | null = null;
   let total = 0;
-  const note = (reason: string) => {
-    fault ??= reason;
-  };
-  for (const each of raw) {
+  for (const [index, each] of raw.entries()) {
     const row = asRecord(each);
-    if (row === null || !isString(row.path)) {
-      note("publicInput.files entry (unnamed) has an invalid path or unreadable content");
+    const path = row !== null && isString(row.path) ? row.path : null;
+    if (path === null || row === null) {
+      fault ??= "publicInput.files entry (unnamed) has an invalid path or unreadable content";
       continue;
     }
-    const { path } = row;
-    if (path.startsWith(`${TASK_FILES}/`)) {
-      note(`file ${path} repeats ${TASK_FILES}/, the folder every task file is already written under`);
-    }
-    if (isReservedWorkspacePath(path)) {
-      note(`file ${path} collides with a reserved workspace host path`);
-    }
+    if (path.startsWith(`${TASK_FILES}/`))
+      fault ??= `file ${path} repeats ${TASK_FILES}/, the folder every task file is already written under`;
+    if (isReservedWorkspacePath(path)) fault ??= `file ${path} collides with a reserved workspace host path`;
     if (!("text" in row || "base64" in row || "entries" in row)) {
-      note(`publicInput.files entry "${path}" must carry text, base64, or entries`);
+      fault ??= `publicInput.files entry "${path}" must carry text, base64, or entries`;
       continue;
     }
     const bytes = fileRowBytes(row);
     if (bytes === null) {
-      note(`publicInput.files entry "${path}" has an invalid path or unreadable content`);
+      fault ??= `publicInput.files entry "${path}" has an invalid path or unreadable content`;
       continue;
     }
-    const overlaps = [...files.keys()].some(
-      (other) => other === path || other.startsWith(`${path}/`) || path.startsWith(`${other}/`),
-    );
-    if (overlaps) {
-      note(`publicInput.files path "${path}" duplicates or overlaps another file path`);
+    if ([...files.keys()].some((o) => o === path || o.startsWith(`${path}/`) || path.startsWith(`${o}/`))) {
+      fault ??= `publicInput.files path "${path}" duplicates or overlaps another file path`;
       continue;
     }
     if (total + bytes.length > DELIVERABLES.bytes) {
-      note(`publicInput.files exceeds the ${String(DELIVERABLES.bytes)}-byte total limit`);
+      fault ??= `publicInput.files exceeds the ${String(DELIVERABLES.bytes)}-byte total limit`;
       continue;
     }
     files.set(path, bytes);
+    byIndex.set(index, bytes);
     total += bytes.length;
   }
-  return { files, fault };
+  return { files, byIndex, fault };
 }
 
-export function taskFiles(publicInput: JsonValue): Map<string, Buffer> {
-  return scanPublicFiles(publicInput).files;
+export const taskFiles = (publicInput: JsonValue): Map<string, Buffer> => scanPublicFiles(publicInput).files;
+
+export function publicInputIdentity(input: JsonValue): string {
+  const rec = asRecord(input);
+  const { files } = scanPublicFiles(input);
+  return rec === null || files.size === 0
+    ? hashJsonValue(input)
+    : hashJsonValue({
+        ...rec,
+        files: Object.fromEntries([...files].map(([path, bytes]) => [path, sha256(bytes)])),
+      });
 }
 
-export function opened(publicInput: JsonValue, filesDir = ""): JsonValue {
+function openedFrom(publicInput: JsonValue, byIndex: ReadonlyMap<number, Buffer>, filesDir = ""): JsonValue {
   const record = asRecord(publicInput);
-  if (record === null || !Array.isArray(record.files)) return publicInput;
-  const written = taskFiles(publicInput);
-  const files = record.files.map((row) => {
+  if (record === null || !Array.isArray(record.files) || byIndex.size === 0) return publicInput;
+  const files = record.files.map((row, index) => {
     const held = asRecord(row);
-    if (held === null || !isString(held.path)) return row;
-    const bytes = written.get(held.path);
-    if (bytes === undefined || fileRowBytes(held)?.equals(bytes) !== true) return row;
-    written.delete(held.path);
+    const bytes = byIndex.get(index);
+    if (held === null || bytes === undefined || !isString(held.path)) return row;
     const { text: _t, base64: _b, entries: _e, ...rest } = held;
     return { ...rest, path: held.path, file: seededPath(held.path, filesDir), bytes: bytes.length };
   });
   return { ...record, files };
 }
+
+export const opened = (publicInput: JsonValue, filesDir = ""): JsonValue =>
+  openedFrom(publicInput, scanPublicFiles(publicInput).byIndex, filesDir);
 
 export function packageGate(contract: Contract, task: TaskPackage): Passed | Refused {
   const reason = packageFault(contract, task);
@@ -221,12 +226,13 @@ function packageFault(contract: Contract, task: TaskPackage): string | null {
     ] as const
   ).find(([, missing]) => missing);
   if (absent !== undefined) return `no ${absent[0]}`;
-  const fileFault =
-    unresolvedFromFile(task.publicInput) ??
-    unresolvedFromFile(task.hidden) ??
-    scanPublicFiles(task.publicInput).fault;
+  const scanned = scanPublicFiles(task.publicInput);
+  const fileFault = unresolvedFromFile(task.publicInput) ?? unresolvedFromFile(task.hidden) ?? scanned.fault;
   if (fileFault !== null) return fileFault;
-  const inlineBytes = Buffer.byteLength(capturedJsonStringify(opened(task.publicInput), null, 2), "utf8");
+  const inlineBytes = Buffer.byteLength(
+    capturedJsonStringify(openedFrom(task.publicInput, scanned.byIndex), null, 2),
+    "utf8",
+  );
   if (inlineBytes > INLINE_INPUT_BYTES) {
     return `publicInput serializes to ${String(inlineBytes)} bytes after stripping publicInput.files (limit ${String(INLINE_INPUT_BYTES)}): put workspace files and datasets in publicInput.files ([{ path, text | base64 | entries }]) so the host seeds them in ./ instead of inlining them in Turn 1`;
   }

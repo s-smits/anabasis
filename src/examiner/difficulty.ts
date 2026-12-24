@@ -9,17 +9,17 @@ export const GRADES = [
   "7: tightly coupled specialist work where a small upstream error breaks a binding constraint or reverses the final decision.",
 ] as const;
 
-const FIELDS = `Examples of depth across fields:
-- Orbital transfer. A cheap route misses its arrival window once the full force model is applied.
-- Watershed audit. A revised gauge datum changes which source explains the flood. Do the corrected series, figure and advice agree?
-- Feedback control. Gains that stabilise the nominal plant may fail under disturbances when the actuator saturates.`;
+const FIELDS = `Examples (grade 1 -> 4 -> 7):
+- Orbital transfer. 1: Hohmann burn with spare fuel. 4: Full-force L2 insertion. 7: Chaotic manifold route near the energy bound.
+- Watershed audit. 1: Annual mean from one clean CSV. 4: Multi-station SQLite archive with diagnostics, workbook and memo. 7: Conflicting gauge revisions, datum shifts and cross-artefact audit checks.
+- Feedback control. 1: Pole-placed PI on a first-order plant. 4: Unstable saturating plant needing anti-windup. 7: Open-loop unstable non-minimum-phase plant near sensitivity bounds.`;
 
-export const DIFFICULTY_SCALE = `From the first task, aim for grades 5–7 where the brief supports it. Choose the hardest realistic assignment a specialist could complete and independently check within the limits. What would a strong generalist with a shell get wrong that a reusable method, domain engine or independent check could catch?
+export const DIFFICULTY_SCALE = `From the first task, aim for grades 5–7 where the brief supports it. What could a capable generalist get plausibly wrong here? Vary the decision and the evidence it depends on. Where two cases exercise the same method, what does the second one teach you?
 
-Reach is how hard a task is for a strong current model working in the field:\n${GRADES.map((grade) => `- ${grade}`).join("\n")}
+Reach scale:\n${GRADES.map((grade) => `- ${grade}`).join("\n")}
 
-Work back from the recipient’s decision. A stated formula on clean inputs rarely exceeds grade 2. Where stages depend on each other, carry an early choice through to the delivered result. Give the facts a professional would have and leave them the decisions the evidence can settle.
+Work back from the recipient’s decision. Clean inputs, stated formulas or recipes stay at grade 2–3. Push toward specialist method choice, coupled constraints, conflicting sources and assumption checks. Give the facts a professional would have and leave decisions the evidence can settle.
 
 ${FIELDS}
 
-What would expose a polished but wrong answer? Check a consequence in the delivered work. If several readings are defensible, publish any necessary convention, accept equivalent outcomes or assess how the conclusion depends on the assumptions. A private choice by the generator cannot settle the question.`;
+Expose polished wrong answers by checking consequences in delivered work. Where several readings are defensible, publish needed conventions or accept equivalent outcomes rather than enforcing a private generator choice.`;

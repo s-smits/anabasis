@@ -23,7 +23,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join, resolve } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { errorMessage } from "../src/meta/runtime-values.ts";
-import type { JsonObject } from "../src/meta/json-shape.ts";
+import { isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { openHarness } from "../src/harness/open.ts";
 import { JUDGE_PAIR_PRIOR_DOLLARS, refusals, Refused, stopRule } from "../src/campaign/admission.ts";
 import {
@@ -64,6 +64,7 @@ const ARGS = { name: NAME };
 const SERVED = "claude/claude-opus-5-5";
 const FRESH = `${NAME}-fresh`;
 const STARTER_DRAW = `${NAME}-starter-draw`;
+const FRESH_INC = `${NAME}-fresh-inc`;
 const PROVEN = `${NAME}-proven`;
 const UNPROVEN = `${NAME}-unproven`;
 const UNRECORDED = `${NAME}-unrecorded`;
@@ -98,7 +99,7 @@ const rehearsal =
 
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
-  for (const name of [NAME, FRESH, STARTER_DRAW, PROVEN, UNPROVEN, UNRECORDED]) {
+  for (const name of [NAME, FRESH, STARTER_DRAW, FRESH_INC, PROVEN, UNPROVEN, UNRECORDED]) {
     rmSync(folderOf(name), { recursive: true, force: true });
   }
 });
@@ -668,7 +669,10 @@ describe("the judged comparison's reserve", () => {
   });
 
   it("keeps the starter prefix and draws the candidate screen across the full selected set", async () => {
-    const pool = fixtureTasks(28).map((task, i) => ({ ...task, family: `fam-${String(i % 5)}` }));
+    const pool = fixtureTasks(20 + SCREEN_TASKS).map((task, i) => ({
+      ...task,
+      family: `fam-${String(i % 5)}`,
+    }));
     layOutPack(folderOf(STARTER_DRAW), pool, 0);
     const campaign = await openCampaign({ name: STARTER_DRAW });
     const baseStarter = await starter(campaign);
@@ -842,6 +846,138 @@ describe("the judged comparison's reserve", () => {
           seated,
         }),
       ).rejects.toThrow("level lies between 0 and 1");
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it("enforces family share, partial powered draws, screen=10, and no automatic starter anchors on freshIncumbent", async () => {
+    const pool = fixtureTasks(59).map((task, i) => ({
+      ...task,
+      family:
+        i < 15
+          ? `fam-a-${String(i % 4)}`
+          : i < 39
+            ? i < 27
+              ? "fam-heavy"
+              : `fam-b-${String((i - 27) % 3)}`
+            : `fam-c-${String((i - 39) % 4)}`,
+    }));
+    layOutPack(folderOf(FRESH_INC), pool, 0);
+    const campaign = await openCampaign({ name: FRESH_INC });
+    const baseStarter = await starter(campaign);
+    const makeHarness = async (note: string) => {
+      const dir = mkdtempSync(join(root, "harness-"));
+      cpSync(baseStarter.dir, dir, { recursive: true });
+      writeFileSync(join(dir, "agent", GUIDE_FILE), `${note}\n`);
+      const kept = await openHarness(dir);
+      cpSync(dir, join(campaign.states, kept.digest), { recursive: true });
+      return kept;
+    };
+    const [h1, h2] = await Promise.all([makeHarness("fresh-inc-1"), makeHarness("fresh-inc-2")]);
+    append(campaign.log, "campaign.opened", {
+      freshIncumbent: true,
+      starter: baseStarter.digest,
+      patience: 2,
+      terms: { target: 20, solves: 2, level: DEFAULT_LEVEL },
+    });
+    append(campaign.log, "checker.read", {
+      contract: contractHash(campaign.contract),
+      checks: "k",
+      faults: [],
+    });
+    append(campaign.log, "contract.frozen", { contract: contractHash(campaign.contract), checks: "k" });
+    const admit = (task: (typeof pool)[number]) => {
+      const version = taskVersion(campaign.pack(task));
+      append(campaign.log, "task.proposed", { version, family: task.family, taskId: task.taskId });
+      append(campaign.log, "task.gate", { version, outcome: "passed", gate: 1 });
+      return version;
+    };
+    let winner = h1.digest;
+    let seq = 0;
+    const condSetting = settingId(testCondition("t", baseStarter.digest));
+    const seated: NonNullable<Parameters<typeof runCheckpoint>[0]["seated"]> = () => ({
+      paid: true,
+      builder: null,
+      setting: condSetting,
+      solve: (pkg, harness, _signal, comparison) => {
+        seq += 1;
+        const solve = `fi-${String(seq)}`;
+        const version = taskVersion(pkg);
+        const condObj = testCondition(version, harness.digest);
+        const cond = conditionId(condObj);
+        append(campaign.log, "condition.recorded", { id: cond, condition: requireJsonValue(condObj) });
+        append(campaign.log, "solve.started", {
+          solve,
+          task: version,
+          harness: harness.digest,
+          condition: cond,
+          comparison: comparison ?? null,
+        });
+        const ok = harness.digest === winner;
+        const ending = ok
+          ? ({ outcome: "pass" } as const)
+          : ({ outcome: "fail", kind: "no-answer" } as const);
+        append(campaign.log, "solve.finished", { solve, ending, billed: 0.1, turns: 1 });
+        if (ok) {
+          append(campaign.log, "verdict", {
+            solve,
+            task: version,
+            harness: harness.digest,
+            valid: true,
+            checker: { checks: {} },
+          });
+        }
+        return Promise.resolve({ solve, ending });
+      },
+    });
+    const setting = settingAsked({ target: "20", solves: "2" }, null);
+    const run = (id: string, reference: string, fresh: string) =>
+      runCheckpoint({
+        campaign,
+        setting,
+        cap: { dollars: 200, reserve: 1 },
+        id,
+        reference,
+        fresh,
+        level: DEFAULT_LEVEL,
+        defects: 3,
+        reviewer: { model: SERVED, effort: "medium" },
+        seated,
+      });
+    const screenOf = (id: string) =>
+      read(campaign.log).find(({ kind, data }) => kind === "comparison.started" && data.session === id)?.data
+        .screen;
+    const logSpy = spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      append(campaign.log, "build.checkpoint", { harness: h1.digest, incumbent: baseStarter.digest });
+      for (const task of pool.slice(0, 14)) admit(task);
+      await expect(run("g-fi-14", baseStarter.digest, h1.digest)).rejects.toThrow("powered draw");
+
+      for (const task of pool.slice(14, 15)) admit(task);
+      const r1 = await run("g-fi-15", baseStarter.digest, h1.digest);
+      expect([r1.versions.length, r1.reading, screenOf("g-fi-15")]).toEqual([15, "step", SCREEN_TASKS]);
+
+      append(campaign.log, "harness.promoted", { harness: h1.digest, from: baseStarter.digest });
+      append(campaign.log, "build.checkpoint", { harness: h2.digest, incumbent: h1.digest });
+      const familyOf = new Map(pool.slice(15, 39).map((task) => [admit(task), task.family] as const));
+      winner = h2.digest;
+      const r2 = await run("g-fi-20", h1.digest, h2.digest);
+      expect([r2.versions.length, r2.reading]).toEqual([20, "step"]);
+      expect(r2.versions.filter((v) => familyOf.get(v) === "fam-heavy").length).toBeLessThanOrEqual(8);
+      const startedR2 = read(campaign.log).find(
+        ({ kind, data }) => kind === "comparison.started" && data.session === "g-fi-20",
+      )?.data.tasks;
+      expect(
+        Array.isArray(startedR2)
+          ? startedR2.slice(0, SCREEN_TASKS).filter((v) => isString(v) && familyOf.get(v) === "fam-heavy")
+              .length
+          : 99,
+      ).toBeLessThanOrEqual(4);
+
+      append(campaign.log, "harness.promoted", { harness: h2.digest, from: h1.digest });
+      for (const task of pool.slice(39, 59)) admit(task);
+      await expect(run("g-fi-anchor", h2.digest, baseStarter.digest)).rejects.toThrow("frozen pair");
     } finally {
       logSpy.mockRestore();
     }

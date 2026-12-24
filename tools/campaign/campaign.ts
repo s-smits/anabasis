@@ -33,8 +33,8 @@ import { SIZE } from "#src/kernel/size.ts";
 import type { solverLast } from "#src/kernel/solves.ts";
 import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import { traceOf } from "#src/kernel/trace.ts";
+import type { Verifier } from "#src/kernel/verify.ts";
 import {
-  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -48,7 +48,7 @@ import { gitMaybe, worktrees } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { homedir, tmpdir } from "#src/meta/os.ts";
+import { homedir } from "#src/meta/os.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
@@ -57,25 +57,21 @@ import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "#src/sandbox/base.ts";
 import { SEED_FILE } from "../runs/registry.ts";
 import { stageExam, sweepResources, taskCheckers } from "./exam.ts";
 
-interface CampaignArgs {
+type NamedSolver = { readonly model: string; readonly effort: ThinkingLevel; readonly window?: number };
+type CampaignArgs = {
   readonly name: string;
   readonly solver?: NamedSolver | undefined;
   readonly limits?: Limits | undefined;
   readonly trial?: string | undefined;
-}
-
-export interface Kept {
-  readonly dir: string;
-  readonly digest: string;
-}
-
-interface Solver {
+};
+export type Kept = { readonly dir: string; readonly digest: string };
+type Solver = {
   readonly model: Model<Api>;
   readonly effort: ThinkingLevel;
   readonly side: Condition["side"];
   readonly window?: number;
   readonly models?: (home: string) => Models;
-}
+};
 
 export const PROMOTED = "promoted";
 export const LIMITS = {
@@ -97,24 +93,22 @@ export const FORK_OPTIONS = {
 const RUNTIME = ["@anthropic-ai/claude-agent-sdk", "@earendil-works/pi-ai", "@earendil-works/pi-durable"];
 export const CODE_TREES = ["src", "vendor", "tools/campaign", "tools/eval"] as const;
 
-export function sweepOptions(
+export const sweepOptions = (
   home = homedir(),
   window = SWEEP_COMPACT_WINDOW,
   shutdown?: AbortSignal,
   cwd?: string,
-): BackendOptions {
-  return {
-    claude: {
-      executable: claudeExecutable(),
-      compaction: { window },
-      home,
-      ...keyIfDefined("cwd", cwd),
-      cacheTtl: "5m",
-      shutdown,
-    },
-    antigravity: { executable: antigravityExecutable() },
-  };
-}
+): BackendOptions => ({
+  claude: {
+    executable: claudeExecutable(),
+    compaction: { window },
+    home,
+    ...keyIfDefined("cwd", cwd),
+    cacheTtl: "5m",
+    shutdown,
+  },
+  antigravity: { executable: antigravityExecutable() },
+});
 
 export function modelNamed(name: string): Model<Api> {
   const [provider = "", ...id] = name.split("/");
@@ -136,18 +130,15 @@ export function seatFork(
   const { "fork-from": from, "at-turn": at, nudge } = flags;
   if (from === undefined && at === undefined && nudge === undefined) return null;
   const folder = dirname(log);
-  if (from === undefined || at === undefined || !basename(folder).startsWith("sim-")) {
+  if (from === undefined || at === undefined || !basename(folder).startsWith("sim-"))
     throw new Error(
       "--fork-from and --at-turn go together, with an optional --nudge, on a simulation seed (sim-<what>)",
     );
-  }
-  if (!servedByClaude(model.provider)) {
+  if (!servedByClaude(model.provider))
     throw new Error(`--fork-from needs a Claude seat, not ${model.provider}`);
-  }
   const atTurn = Number(at);
-  if (!Number.isInteger(atTurn) || atTurn < 1) {
+  if (!Number.isInteger(atTurn) || atTurn < 1)
     throw new Error(`--at-turn ${at}: expected a positive integer`);
-  }
   const dirs = [
     folder,
     parseJsonAs<{ readonly from: string }>(readFileSync(join(folder, SEED_FILE), "utf8")).from,
@@ -162,15 +153,13 @@ export function seatFork(
       const transcript = join(dir, CLAUDE_SESSIONS_DIR, `${root}.jsonl`);
       if (!existsSync(transcript)) continue;
       const turn = root === from ? atTurn : traceOf(events, seat, from).turns[atTurn - 1]?.turn;
-      if (turn === null || turn === undefined) {
+      if (turn === null || turn === undefined)
         throw new Error(`--at-turn ${String(atTurn)}: session ${from} recorded fewer ${seat} turns`);
-      }
       fork = { transcript, atTurn: turn };
       break;
     }
-    if (fork === null) {
+    if (fork === null)
       throw new Error(`--fork-from ${from}: no ${CLAUDE_SESSIONS_DIR}/ transcript in ${dirs.join(" or ")}`);
-    }
   }
   const text = nudge?.trim() ?? "";
   return {
@@ -218,11 +207,10 @@ export function harnessNamed(flags: {
 
 export function packNamed(flags: { readonly name?: string | undefined }, also = ""): CampaignArgs {
   if (flags.name === undefined) throw new Error(`name --name${also}`);
-  if (draftOf(read(campaignLog(flags.name), TRACE_KINDS)) === null) {
+  if (draftOf(read(campaignLog(flags.name), TRACE_KINDS)) === null)
     throw new Error(
       `campaign ${flags.name} holds no exam of its own, which only a campaign that opened from a prompt drafts (tools/campaign/harness-builder.ts --prompt)`,
     );
-  }
   return { name: flags.name };
 }
 
@@ -297,19 +285,17 @@ export function recordedUnder(given: {
 }
 
 function testSolverOf(args: CampaignArgs, events: readonly LogEvent[]) {
-  if (args.solver !== undefined) {
+  if (args.solver !== undefined)
     return {
       model: modelNamed(args.solver.model),
       effort: args.solver.effort,
       ...keyIfDefined("window", args.solver.window),
     };
-  }
   const named = openingOf(events)?.solver ?? null;
-  if (named === null) {
+  if (named === null)
     throw new Error(
       `name --solver: campaign ${args.name} opened from a prompt, and neither its opening nor this command names who solves`,
     );
-  }
   // SAFETY: an effort the opening recorded from a command's `--solver-effort`.
   return { model: modelNamed(named.model), effort: named.effort as ThinkingLevel };
 }
@@ -321,7 +307,7 @@ function makeSolveOnce(given: {
   readonly contract: Contract;
   readonly resources: ReturnType<typeof sweepResources>;
   readonly limits: Limits;
-  readonly verify: ReturnType<typeof taskCheckers>["verify"];
+  readonly verify: Verifier;
   readonly externalWebSearch: true | undefined;
   readonly conditionOf: ReturnType<typeof recordedUnder>["conditionOf"];
 }) {
@@ -368,13 +354,12 @@ export async function openCampaign(args: CampaignArgs) {
   const dir = join(REPO, ".ana", "d2", args.name);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "package.json"), "{}\n");
-  const log = join(dir, LOG_FILE);
+  const [log, trees] = [join(dir, LOG_FILE), worktreesOf(REPO)];
   const events = read(log, TRACE_KINDS);
   const draft = draftOf(events);
-  if (draft === null) throw new Error(`${log} holds no drafted exam`);
+  if (draft === null) throw new Error(`${log}: holds no drafted exam`);
   const { bundle, checks } = stageExam(dir, draft);
   const tools = join(bundle, ".toolchain");
-  const trees = worktreesOf(REPO);
   const { verify, pack, packages, admit, brief, tasks, contract, checker } = taskCheckers({
     log,
     draft,
@@ -383,18 +368,20 @@ export async function openCampaign(args: CampaignArgs) {
     events,
     otherTrees: trees,
   });
-  const resources = sweepResources(brief);
   const moved = departure(events, checker);
   if (moved !== null) throw new Error(`${log}: ${moved}`);
-  const limits = args.limits ?? LIMITS;
-  const externalWebSearch = openingOf(events)?.externalWebSearch;
+  const [resources, limits, externalWebSearch, written] = [
+    sweepResources(brief),
+    args.limits ?? LIMITS,
+    openingOf(events)?.externalWebSearch,
+    args.trial ?? log,
+  ];
   const { conditionOf, setting } = recordedUnder({
     contract,
     verifierTools: checker.tools,
     limits,
     externalWebSearch,
   });
-  const written = args.trial ?? log;
   const persistDir = join(dirname(log), CLAUDE_SESSIONS_DIR);
   const solveOnce = makeSolveOnce({
     name: args.name,
@@ -431,11 +418,7 @@ export async function openCampaign(args: CampaignArgs) {
     setting,
     reviewers: (reader: AuditorConfig) => {
       const prompt = openingOf(read(written, TRACE_KINDS))?.prompt ?? undefined;
-      const sandbox = (task: TaskPackage) => ({
-        repoRoot: REPO,
-        otherTrees: trees,
-        engines: { checks: task.checks, tools },
-      });
+      const sandbox = (c: string) => ({ repoRoot: REPO, otherTrees: trees, engines: { checks: c, tools } });
       return {
         practiceReviewer: {
           ...reader,
@@ -444,13 +427,21 @@ export async function openCampaign(args: CampaignArgs) {
         auditor: (solve: string, task: TaskPackage, kill: AbortSignal) =>
           auditRejection(
             { ...reader, kill },
-            { solve, task, contract, checks: task.checks, verify, log: written, sandbox: sandbox(task) },
+            {
+              solve,
+              task,
+              contract,
+              checks: task.checks,
+              verify,
+              log: written,
+              sandbox: sandbox(task.checks),
+            },
           ),
         reviewer: priceKey(reader.model),
         pair: (task: TaskPackage, asked: PairRequest, kill: AbortSignal) =>
           judgePair(
             { ...reader, kill },
-            { log: written, task, contract, prompt, sandbox: sandbox(task), ...asked },
+            { log: written, task, contract, prompt, sandbox: sandbox(task.checks), ...asked },
           ),
       };
     },
@@ -463,21 +454,22 @@ export async function openCampaign(args: CampaignArgs) {
   };
 }
 
-export async function starter(campaign: { readonly states: string }): Promise<Kept> {
-  const scratch = mkdtempSync(join(tmpdir(), "ana-starter-"));
+async function keepBuilt(states: string, prefix: string, build: (dir: string) => void): Promise<Kept> {
+  mkdirSync(states, { recursive: true });
+  const scratch = mkdtempSync(join(states, prefix));
   try {
-    writeStarter(scratch);
+    build(scratch);
     const { digest } = await openHarness(scratch);
-    const dir = join(campaign.states, digest);
-    if (!existsSync(dir)) {
-      mkdirSync(campaign.states, { recursive: true });
-      cpSync(scratch, dir, { recursive: true });
-    }
+    const dir = join(states, digest);
+    if (!existsSync(dir)) renameSync(scratch, dir);
     return { dir, digest };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
 }
+
+export const starter = (campaign: { readonly states: string }): Promise<Kept> =>
+  keepBuilt(campaign.states, "ana-starter-", writeStarter);
 
 export async function resolveCheckpoint(
   campaign: { readonly log: string; readonly states: string },
@@ -486,22 +478,14 @@ export async function resolveCheckpoint(
 ): Promise<Kept> {
   if (asked.startsWith(PROGRAMS_OF)) {
     const source = await resolveCheckpoint(campaign, flag, asked.slice(PROGRAMS_OF.length));
-    const scratch = mkdtempSync(join(campaign.states, "control-"));
-    try {
-      writeProgramsControl(scratch, source.dir, source.digest);
-      const { digest } = await openHarness(scratch);
-      const dir = join(campaign.states, digest);
-      if (!existsSync(dir)) renameSync(scratch, dir);
-      return { dir, digest };
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
-    }
+    return await keepBuilt(campaign.states, "control-", (s) =>
+      writeProgramsControl(s, source.dir, source.digest),
+    );
   }
   const events = read(campaign.log, TRACE_KINDS);
   const built = asked === "latest" ? latestBuilt(events) : asked === PROMOTED ? promoted(events) : null;
-  if (asked === "starter" || ((asked === "latest" || asked === PROMOTED) && built === null)) {
+  if (asked === "starter" || ((asked === "latest" || asked === PROMOTED) && built === null))
     return await starter(campaign);
-  }
   const lettered = [...namesOf(events)].flatMap(([each, letter]) => (letter === asked ? [each] : []));
   const digest = built ?? (lettered.length === 1 ? (lettered[0] ?? asked) : asked);
   const kept = existsSync(campaign.states)
@@ -549,36 +533,26 @@ export function hostSession(seat: {
 }
 
 export function stayAwake(): void {
-  if (runtimeProcess.platform === "darwin") {
+  if (runtimeProcess.platform === "darwin")
     capturedSpawn(["caffeinate", "-s", "-w", String(runtimeProcess.pid)]).unref();
-  }
 }
 
 export function projectOf(log: string, named: string | undefined, was: Opening | null): string {
   const recorded = was?.project ?? null;
   const project = named ?? recorded;
-  if (project === null) {
+  if (project === null)
     throw new Error(
       `name --project, the project this campaign belongs to: ${log} names none, and a campaign is opened under one`,
     );
-  }
-  if (!isSafePathSegment(project)) {
+  if (!isSafePathSegment(project))
     throw new Error(
       `--project ${project}: a project is named as v1's were, by letters, digits, '.', '_' and '-'`,
     );
-  }
-  if (recorded !== null && project !== recorded) {
+  if (recorded !== null && project !== recorded)
     throw new Error(
       `--project ${project}: this campaign belongs to project ${recorded}, and keeps it; another project takes a campaign of its own`,
     );
-  }
   return project;
-}
-
-interface NamedSolver {
-  readonly model: string;
-  readonly effort: ThinkingLevel;
-  readonly window?: number;
 }
 
 export interface Recorded {
@@ -677,9 +651,8 @@ export function settingNamed(values: SettingFlags): AskedSetting["named"] {
           "a solver's compaction window is a whole number of tokens",
         );
   const asked = THINKING_LEVELS.find((level) => level === given["solver-effort"]);
-  if (asked === undefined) {
+  if (asked === undefined)
     throw new Error(`--solver-effort ${given["solver-effort"]}: one of ${THINKING_LEVELS.join(", ")}`);
-  }
   const wallSeconds = minutes * 60;
   const clamped = given.solver === undefined ? asked : clampThinkingLevel(modelNamed(given.solver), asked);
   return {
@@ -704,11 +677,10 @@ export function recordedSetting(events: readonly LogEvent[]): Recorded | null {
   const { solver, minutes, turns, modelTurns, target, solves } =
     eventsOf(events, SETTING_KIND).at(-1)?.event.data ?? {};
   const by = asRecord(solver);
-  if (isNumber(turns) && turns !== LIMITS.turns) {
+  if (isNumber(turns) && turns !== LIMITS.turns)
     throw new Error(
       `the campaign's setting was recorded with ${String(turns)} prompts a solve, and this source gives every solve ${String(LIMITS.turns)}: no tally on record speaks for it. Run it from the commit it was recorded at`,
     );
-  }
   if (!isNumber(minutes) || !isNumber(target) || (modelTurns !== null && !isNumber(modelTurns))) return null;
   const hasSolver =
     isString(by?.model) && isString(by.effort) && (by.window === undefined || isNumber(by.window));

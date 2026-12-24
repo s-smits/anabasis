@@ -31,10 +31,11 @@ import {
   type Live,
   payerOf,
   type RunState,
+  standingWaits,
   stateOf,
+  type WaitOwner,
 } from "./receipt.ts";
 import { keepers, logEvents, Misused, processes, type Run, runNamed, writers } from "./registry.ts";
-import { standingWaits, type WaitOwner } from "./wait-fold.ts";
 
 export type Turn = "watch" | "move" | "continue" | "done";
 

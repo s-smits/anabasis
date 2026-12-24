@@ -295,6 +295,20 @@ describe("the offline file extractor", () => {
     expect(refused.kind).toBe("binary");
     expect(refused.fault).toContain("exceeds 16777216 byte limit");
     expect(refused.fault).not.toContain("\n");
+
+    const sheet = `<worksheet><sheetData><row><c r="A1" t="inlineStr"><is><t>${"A".repeat(12 * 1024 * 1024)}</t></is></c></row></sheetData></worksheet>`;
+    const multiBomb = storedZip([
+      { path: "xl/workbook.xml", text: "<workbook/>" },
+      { path: "xl/worksheets/sheet1.xml", text: sheet },
+      { path: "xl/worksheets/sheet2.xml", text: sheet },
+      { path: "xl/worksheets/sheet3.xml", text: sheet },
+    ]);
+    const multiFile = { path: "multi-bomb.xlsx", base64: multiBomb.toString("base64") };
+    const multiRefused = extract(multiFile);
+    expect(multiRefused.kind).toBe("binary");
+    expect(multiRefused.hostFault).toBeUndefined();
+    expect(multiRefused.fault).toContain("exceeds 33554432 byte total limit");
+    expect(deliverableAnomalies(multiFile)).toEqual(["extract fault"]);
   });
 
   it("extracts docx tables and embedded images from Office archives and notebooks", () => {

@@ -1,8 +1,9 @@
-import { dlopen, FFIType } from "bun:ffi";
+import { dlopen, FFIType, ptr, read } from "bun:ffi";
 import {
   closeSync,
   constants,
   copyFileSync,
+  cpSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -11,13 +12,15 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, resolve } from "./path.ts";
+import { isNumber } from "./json-shape.ts";
+import { dirname, join, resolve } from "./path.ts";
 import { runtimeProcess } from "./process.ts";
 
 export {
   closeSync,
   constants,
   copyFileSync,
+  cpSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -30,7 +33,6 @@ export {
   accessSync,
   appendFileSync,
   chmodSync,
-  cpSync,
   existsSync,
   fstatSync,
   fsyncSync,
@@ -85,12 +87,47 @@ export function withFileLock<T>(lockPath: string, fn: () => T): T {
   }
 }
 
-export function cloneDirectory(source: string, destination: string): void {
-  const { clonefile } = dlopen("/usr/lib/libSystem.B.dylib", {
-    clonefile: { args: [FFIType.cstring, FFIType.cstring, FFIType.u32], returns: FFIType.i32 },
-  }).symbols;
-  if (clonefile(Buffer.from(`${source}\0`), Buffer.from(`${destination}\0`), 0) !== 0)
-    throw new Error("Cannot clone the toolchain. The harness and solve must share an APFS volume.");
+const DARWIN_EXDEV = 18;
+const DARWIN_ENOTSUP = 45;
+let darwinClone: ((src: string, dst: string) => number | null) | undefined;
+
+function tryDarwinClone(source: string, destination: string): number | null {
+  if (runtimeProcess.platform !== "darwin") return DARWIN_ENOTSUP;
+  darwinClone ??= (() => {
+    const { clonefile, __error: errPtr } = dlopen("/usr/lib/libSystem.B.dylib", {
+      clonefile: { args: [FFIType.cstring, FFIType.cstring, FFIType.u32], returns: FFIType.i32 },
+      __error: { args: [], returns: FFIType.ptr },
+    }).symbols;
+    return (src: string, dst: string) => {
+      if (clonefile(ptr(Buffer.from(`${src}\0`)), ptr(Buffer.from(`${dst}\0`)), 0) === 0) return null;
+      const p = errPtr();
+      return isNumber(p) ? read.i32(p, 0) : -1;
+    };
+  })();
+  return darwinClone(source, destination);
+}
+
+export function cloneDirectory(
+  source: string,
+  destination: string,
+  tryClone: (src: string, dst: string) => number | null = tryDarwinClone,
+): void {
+  const errno = tryClone(source, destination);
+  if (errno === null) return;
+  if (errno !== DARWIN_EXDEV && errno !== DARWIN_ENOTSUP)
+    throw new Error(`Cannot clone the toolchain (errno ${String(errno)}).`);
+  if (lstatSync(destination, { throwIfNoEntry: false }) !== undefined)
+    throw new Error(`Cannot clone the toolchain: ${destination} already exists.`);
+  const parent = dirname(destination);
+  mkdirSync(parent, { recursive: true });
+  const staged = join(parent, `.clone-${String(runtimeProcess.pid)}-${crypto.randomUUID().slice(0, 8)}`);
+  try {
+    cpSync(source, staged, { recursive: true, verbatimSymlinks: true });
+    renameSync(staged, destination);
+  } catch (error) {
+    rmSync(staged, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 function checkLockWait(signal?: AbortSignal, deadlineMs?: number): void {

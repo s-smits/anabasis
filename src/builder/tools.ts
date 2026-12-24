@@ -96,33 +96,33 @@ export interface Bench extends Freezing {
 }
 
 type Unmeasured = (digest: string) => Promise<string | null>;
-
 interface Against {
   readonly rule: ObjectiveRule;
   readonly author: number | null;
   readonly itemAuthors: Readonly<Record<string, number>> | null;
   readonly codeItems: readonly string[];
 }
-
-interface FoldedPractice {
-  readonly practice: ReturnType<typeof practiceRecords>;
-  readonly verdicts: ReturnType<typeof verdictsOf>;
-  readonly solves: ReadonlyMap<string, Solve>;
-}
+type Verdicts = ReturnType<typeof verdictsOf>;
 
 const BAND_EDGES = [TIE_TOLERANCE, 0.03, 0.06, 0.12, 0.25, 0.5, 0.9] as const;
 const UNIT_RULE: ObjectiveRule = { direction: "higher", scale: "unit" };
 const percent = (share: number): string => String(Math.round(share * 100));
+const dirOf = (gain: number) => (Math.abs(gain) < TIE_TOLERANCE ? "tied" : gain > 0 ? "ahead" : "behind");
+const PAGE_BYTES = 16 * 1024;
+export const PRACTICE_WAIT_SECONDS = 290;
+export const PRACTICE_FAULT =
+  "A practice solve could not be run, which is the host's fault and not the harness's. The session ends here.";
+export const COMPACTED_OPENING_CUE = "Context compacted. Opening record and limits for this ask:";
+
+function bandSize(at: number): string {
+  const [lower, upper] = [BAND_EDGES[at] ?? TIE_TOLERANCE, BAND_EDGES[at + 1]];
+  return upper === undefined ? `${percent(lower)}% or more` : `${percent(lower)} to ${percent(upper)}%`;
+}
 
 function bandOf(rule: ObjectiveRule, author: number, measure: number): string {
   const gain = objectiveScoreDelta(rule, measure, author);
   const at = BAND_EDGES.findLastIndex((edge) => Math.abs(gain) >= edge);
   return at === -1 ? "level" : `${bandSize(at)} ${gain > 0 ? "better" : "worse"}`;
-}
-
-function bandSize(at: number): string {
-  const [lower, upper] = [BAND_EDGES[at] ?? TIE_TOLERANCE, BAND_EDGES[at + 1]];
-  return upper === undefined ? `${percent(lower)}% or more` : `${percent(lower)} to ${percent(upper)}%`;
 }
 
 export function againstOf(
@@ -148,28 +148,10 @@ function endingText(ending: Ending): string {
   return `fail (${ending.kind === "broken-harness" ? `broken harness: ${ending.reason}` : ending.kind})`;
 }
 
-function itemBandsText(against: Against, scores: Readonly<Record<string, number>> | null): string {
-  if (scores === null) return "";
-  const source = against.itemAuthors === null ? "vs 1.0" : "vs author";
-  const parts = against.codeItems.flatMap((id) => {
-    const score = Object.hasOwn(scores, id) ? scores[id] : undefined;
-    const ref =
-      against.itemAuthors !== null && Object.hasOwn(against.itemAuthors, id)
-        ? against.itemAuthors[id]
-        : against.rule.scale === "unit"
-          ? 1
-          : undefined;
-    return score === undefined || ref === undefined ? [] : [`${id} ${bandOf(UNIT_RULE, ref, score)}`];
-  });
-  return parts.length === 0 ? "" : ` Items (${source}): ${parts.join(", ")}.`;
-}
+const ownScore = (scores: Readonly<Record<string, number>> | null, id: string) =>
+  scores !== null && Object.hasOwn(scores, id) ? scores[id] : undefined;
 
-export function measuredText(
-  verdicts: ReturnType<typeof verdictsOf>,
-  solve: string,
-  against: Against | null,
-  name: () => string,
-) {
+export function measuredText(verdicts: Verdicts, solve: string, against: Against | null, name: () => string) {
   if (against === null) return "";
   const checker = verdicts.get(solve)?.checker;
   const measure = objectiveOf(checker);
@@ -177,7 +159,14 @@ export function measuredText(
     against.author === null || measure === null
       ? ""
       : ` Measured ${name()} against the author's answer on record: ${bandOf(against.rule, against.author, measure)}.`;
-  return `${overall}${itemBandsText(against, scoresOf(checker))}`;
+  const scores = scoresOf(checker);
+  if (scores === null) return overall;
+  const parts = against.codeItems.flatMap((id) => {
+    const score = ownScore(scores, id);
+    const ref = ownScore(against.itemAuthors, id) ?? (against.rule.scale === "unit" ? 1 : undefined);
+    return score === undefined || ref === undefined ? [] : [`${id} ${bandOf(UNIT_RULE, ref, score)}`];
+  });
+  return `${overall}${parts.length === 0 ? "" : ` Items (${against.itemAuthors === null ? "vs 1.0" : "vs author"}): ${parts.join(", ")}.`}`;
 }
 
 export function usedText(solve: Solve | undefined): string {
@@ -186,12 +175,11 @@ export function usedText(solve: Solve | undefined): string {
   if (!isNumber(end?.seconds) || !isNumber(end.turns) || limits === null) return "";
   const given = limits.modelTurns === undefined ? "" : ` of ${String(limits.modelTurns)}`;
   const tokens = asRecord(end.tokens);
-  const count = (value: JsonValue | undefined) => (isNumber(value) ? value : 0);
-  const readTokens = count(tokens?.input) + count(tokens?.cacheRead) + count(tokens?.cacheWrite);
+  const n = (v: JsonValue | undefined) => (isNumber(v) ? v : 0);
   const counted =
     tokens === null
       ? ""
-      : `, and read ${String(readTokens)} tokens and wrote ${String(count(tokens.output))}`;
+      : `, and read ${String(n(tokens.input) + n(tokens.cacheRead) + n(tokens.cacheWrite))} tokens and wrote ${String(n(tokens.output))}`;
   return ` It took ${clockText(end.seconds)} of ${clockText(limits.wallSeconds)} and ${plural(end.turns, "model turn")}${given}${counted}.`;
 }
 
@@ -203,18 +191,19 @@ function callsText(calls: readonly Call[], programs: readonly string[]): string 
   const used = summarizeSolvePrograms(calls, programs).flatMap(
     ({ name, substantiveCalls, helpCalls, failedCalls, ambiguousFailedCalls }) => {
       if (substantiveCalls === 0 && helpCalls === 0) return [];
-      const count = substantiveCalls > 0 ? String(substantiveCalls) : `${String(helpCalls)} help-only`;
       const notes = [
-        ...(failedCalls > 0 ? [`${String(failedCalls)} failed`] : []),
-        ...(ambiguousFailedCalls > 0 ? [`${String(ambiguousFailedCalls)} multi-cmd failed`] : []),
+        failedCalls > 0 && `${String(failedCalls)} failed`,
+        ambiguousFailedCalls > 0 && `${String(ambiguousFailedCalls)} multi-cmd failed`,
+      ].filter(isString);
+      return [
+        `${name} ${substantiveCalls > 0 ? String(substantiveCalls) : `${String(helpCalls)} help-only`}${notes.length === 0 ? "" : ` (${notes.join(", ")})`}`,
       ];
-      return [`${name} ${count}${notes.length === 0 ? "" : ` (${notes.join(", ")})`}`];
     },
   );
   const shown =
     programs.length === 0
       ? ""
-      : ` Harness programs run: ${used.length === 0 ? `none of ${String(programs.length)}` : used.join(", ")}.`;
+      : ` Harness programs run: ${used.join(", ") || `none of ${String(programs.length)}`}.`;
   const errRate = isHighToolErrorRate(failed.length, calls.length)
     ? ` (${String(Math.round((100 * failed.length) / calls.length))}% error rate)`
     : "";
@@ -257,23 +246,14 @@ export function practiceLeft(
   if (left !== null) return Math.max(0, Math.floor(left.dollars / left.reserve));
   const counted = request.limits.practiceSolves - spent;
   if (request.cap === undefined) return counted;
-  const sessionSpent = billedParts(events, request.id).session;
   return Math.max(
     0,
-    Math.min(counted, Math.floor((request.cap.dollars - sessionSpent) / request.cap.reserve)),
+    Math.min(
+      counted,
+      Math.floor((request.cap.dollars - billedParts(events, request.id).session) / request.cap.reserve),
+    ),
   );
 }
-
-const measuresOf = (
-  verdicts: ReturnType<typeof verdictsOf>,
-  solves: readonly string[],
-  against: Against | null,
-) =>
-  against?.author === undefined || against.author === null
-    ? []
-    : solves
-        .flatMap((id) => objectiveOf(verdicts.get(id)?.checker) ?? [])
-        .map((m) => bandOf(against.rule, against.author ?? 0, m));
 
 export async function practiceFeedback(bench: Bench, events: readonly LogEvent[], ran?: string) {
   const working = ran ?? (bench.home === "" ? null : await harnessNow(bench));
@@ -282,8 +262,10 @@ export async function practiceFeedback(bench: Bench, events: readonly LogEvent[]
   const coverage = isString(working)
     ? exactPracticeSummary(events, working, reference, bench.faulty, practice)
     : "";
-  const line = ran === undefined ? workingLine(working, coverage) : `Harness ${short(ran)}: ${coverage}.`;
-  return { practice, line };
+  return {
+    practice,
+    line: ran === undefined ? workingLine(working, coverage) : `Harness ${short(ran)}: ${coverage}.`,
+  };
 }
 
 export function listedPractice(
@@ -292,9 +274,11 @@ export function listedPractice(
   practice: ReturnType<typeof practiceRecords>,
   contract: Contract,
 ): string[] {
-  const states = taskStates(events);
-  const verdicts = verdictsOf(events);
-  const againstFor = againstOf(events, contract);
+  const [states, verdicts, againstFor] = [
+    taskStates(events),
+    verdictsOf(events),
+    againstOf(events, contract),
+  ];
   const names = [contract.objective?.quantity ?? ""];
   const name = () => names.shift() ?? "the objective";
   return tasks.map(({ version, task }) => {
@@ -306,19 +290,15 @@ export function listedPractice(
   });
 }
 
-const dirOf = (gain: number) => (Math.abs(gain) < TIE_TOLERANCE ? "tied" : gain > 0 ? "ahead" : "behind");
-
 function itemDeltaText(
-  verdicts: ReturnType<typeof verdictsOf>,
-  pair: { readonly old: readonly string[]; readonly fresh: readonly string[]; readonly repeated: boolean },
+  verdicts: Verdicts,
+  pair: { old: readonly string[]; fresh: readonly string[]; repeated: boolean },
   codeItems: readonly string[],
 ): string {
   const valsFor = (solves: readonly string[], item: string) =>
     solves.flatMap((id) => {
-      const scores = scoresOf(verdicts.get(id)?.checker);
-      return scores !== null && Object.hasOwn(scores, item) && scores[item] !== undefined
-        ? [scores[item]]
-        : [];
+      const value = ownScore(scoresOf(verdicts.get(id)?.checker), item);
+      return value === undefined ? [] : [value];
     });
   let weak = false;
   const parts = codeItems.flatMap((item) => {
@@ -328,16 +308,9 @@ function itemDeltaText(
     if (oldVals.length < 2 || freshVals.length < 2) weak = true;
     return [`${item} ${dirOf(objectiveScoreDelta(UNIT_RULE, freshVal, oldVal))}`];
   });
-  if (parts.length === 0) return "";
-  const note = pair.repeated && weak ? " (under 2 valid observations per arm; weak evidence)" : "";
-  return ` Items vs reference${note}: ${parts.join(", ")}.`;
-}
-
-function practiceScope({ objective }: Contract): string {
-  if (!hasJudge(objective)) return "";
-  return codeObjective(objective) === undefined
-    ? "Validity only. Quality unassessed. "
-    : "Validity and code only. Qualitative work unassessed. ";
+  return parts.length === 0
+    ? ""
+    : ` Items vs reference${pair.repeated && weak ? " (under 2 valid observations per arm; weak evidence)" : ""}: ${parts.join(", ")}.`;
 }
 
 function practiceOutcome({ objective }: Contract, pair: Paired, diff: number): string {
@@ -353,14 +326,18 @@ function practiceOutcome({ objective }: Contract, pair: Paired, diff: number): s
 function pairedSummary(
   bench: Pick<Bench, "request" | "tasks" | "reference" | "faulty">,
   events: readonly LogEvent[],
-  folded: FoldedPractice,
+  folded: {
+    readonly practice: ReturnType<typeof practiceRecords>;
+    readonly verdicts: Verdicts;
+    readonly solves: ReadonlyMap<string, Solve>;
+  },
   under: "harness" | "reference",
 ) {
   const refDigest = bench.reference.harness.digest;
   const { practice } = folded;
-  const digests = new Set<string>();
-  const states = taskStates(events);
-  const rule = codeObjective(bench.request.contract.objective);
+  const [digests, states] = [new Set<string>(), taskStates(events)];
+  const { objective } = bench.request.contract;
+  const rule = codeObjective(objective);
   const codeItems = (rule?.items ?? []).map(({ id }) => id);
   const passOf = (id: string) => folded.solves.get(id)?.ending?.outcome === "pass";
   const measureOf = (id: string) => objectiveOf(folded.verdicts.get(id)?.checker);
@@ -373,9 +350,7 @@ function pairedSummary(
       : { objective: { ...rule, old: old.map(measureOf), fresh: fresh.map(measureOf) } }),
   });
   const pairs = new Map<string, { old: string[]; fresh: string[]; result: string; repeated: boolean }>();
-  const repeatedDiffs: number[] = [];
-  const singleDiffs: number[] = [];
-  const aaDiffs: number[] = [];
+  const [repeatedDiffs, singleDiffs, aaDiffs]: [number[], number[], number[]] = [[], [], []];
   for (const { version } of bench.tasks) {
     if (states.get(version) === "disputed" || bench.faulty.has(version)) continue;
     const candidate = practice.candidateFor(version, under === "reference");
@@ -386,9 +361,8 @@ function pairedSummary(
     const repeated = old.length >= 2 && fresh.length >= 2;
     const pair = pairOf(version, old, fresh);
     const diff = differenceOf(pair);
-    const result = practiceOutcome(bench.request.contract, pair, diff);
     (repeated ? repeatedDiffs : singleDiffs).push(diff);
-    pairs.set(version, { old, fresh, result, repeated });
+    pairs.set(version, { old, fresh, result: practiceOutcome(bench.request.contract, pair, diff), repeated });
     if (old.length >= 2) {
       aaDiffs.push(
         differenceOf(
@@ -404,7 +378,11 @@ function pairedSummary(
   const passing = (ids: readonly string[]) =>
     ids.filter(passOf).map((id) => folded.solves.get(id)?.end ?? {});
   const prefix = "Paired vs reference";
-  const scope = practiceScope(bench.request.contract);
+  const scope = !hasJudge(objective)
+    ? ""
+    : rule === undefined
+      ? "Validity only. Quality unassessed. "
+      : "Validity and code only. Qualitative work unassessed. ";
   const tally = (label: string, values: readonly number[]) => {
     const { wins, losses, ties } = testOf(values);
     return `${label}: ${String(wins)} won, ${String(losses)} lost, ${String(ties)} ${scope && rule === undefined ? "level on validity" : "tied"}`;
@@ -435,7 +413,7 @@ function pairedSummary(
 function recordText(
   practice: ReturnType<typeof practiceRecords>,
   version: string,
-  verdicts: ReturnType<typeof verdictsOf>,
+  verdicts: Verdicts,
   ctx: { readonly against: Against | null; readonly name: () => string },
   view: "opening" | "harness" | "reference",
 ) {
@@ -443,9 +421,15 @@ function recordText(
   const candidate = practice.candidateFor(version, view !== "harness");
   const reference = isString(referenceDigest) ? records.get(version)?.get(referenceDigest) : undefined;
   const show = (role: string, record: { solves: string[]; passed: number }) => {
-    const measured = measuredClause(ctx.name, measuresOf(verdicts, record.solves, ctx.against));
-    const ids = view === "opening" ? ` Solves: ${record.solves.join(", ")}.` : "";
-    return `${role}: passed ${String(record.passed)} of ${String(record.solves.length)}${measured}.${ids}`;
+    const { against } = ctx;
+    const author = against?.author ?? null;
+    const bands =
+      against === null || author === null
+        ? []
+        : record.solves
+            .flatMap((id) => objectiveOf(verdicts.get(id)?.checker) ?? [])
+            .map((m) => bandOf(against.rule, author, m));
+    return `${role}: passed ${String(record.passed)} of ${String(record.solves.length)}${measuredClause(ctx.name, bands)}.${view === "opening" ? ` Solves: ${record.solves.join(", ")}.` : ""}`;
   };
   const role = view === "harness" ? "Practised" : candidate?.digest === digest ? "Working" : "Previous";
   return [
@@ -457,9 +441,7 @@ function recordText(
         ),
     reference === undefined ? "No reference practice." : show("Reference", reference),
     ...(view === "opening"
-      ? [...(history.get(version) ?? [])].map(([key, record]) =>
-          show(`Former reference ${short(key)}`, record),
-        )
+      ? [...(history.get(version) ?? [])].map(([k, r]) => show(`Former reference ${short(k)}`, r))
       : []),
   ].join(" ");
 }
@@ -467,11 +449,10 @@ function recordText(
 function choosePracticeTasks(bench: Bench, requested: readonly string[]) {
   const offered = new Map(bench.tasks.map((task) => [task.task.taskId, task]));
   const unknown = requested.find((id) => !offered.has(id));
-  if (unknown !== undefined) {
+  if (unknown !== undefined)
     throw new Error(
       `${unknown} is not one of this session's practice tasks: ${[...offered.keys()].join(", ")}`,
     );
-  }
   const chosen = requested.flatMap((id) => offered.get(id) ?? []);
   const asked = read(bench.request.log, CALL_KINDS);
   const states = taskStates(asked);
@@ -480,17 +461,12 @@ function choosePracticeTasks(bench: Bench, requested: readonly string[]) {
   );
   if (closed !== undefined) throw new Error(`${closed.task.taskId} is no longer a practice task`);
   const left = practiceLeft(bench, asked);
-  if (chosen.length > left) {
+  if (chosen.length > left)
     throw new Error(
       `only ${plural(left, "practice solve")} left, and this asks for ${String(chosen.length)}`,
     );
-  }
   return chosen;
 }
-
-export const PRACTICE_WAIT_SECONDS = 290;
-export const PRACTICE_FAULT =
-  "A practice solve could not be run, which is the host's fault and not the harness's. The session ends here.";
 
 async function formatPracticeResults(
   bench: Bench,
@@ -510,8 +486,7 @@ async function formatPracticeResults(
   );
   const names = [`the objective (${request.contract.objective?.quantity ?? ""})`];
   const name = () => names.shift() ?? "the objective";
-  const againstFor = againstOf(events, request.contract);
-  const stands = effectiveRulings(events);
+  const [againstFor, stands] = [againstOf(events, request.contract), effectiveRulings(events)];
   const solves = new Map(focused.finished.map((s) => [s.id, s]));
   const calls = solveCalls(
     events,
@@ -541,7 +516,7 @@ async function formatPracticeResults(
               })),
             ),
           ]
-            .filter((part) => part !== "")
+            .filter(Boolean)
             .join(" ")
         : "";
     return [header, ...(record === "" ? [] : [record]), ...lines].join("\n");
@@ -550,13 +525,13 @@ async function formatPracticeResults(
     request.cap === undefined && request.campaign === undefined ? events : read(request.log, CALL_KINDS);
   const after = practiceLeft(bench, budgetEvents);
   const shared = request.campaign !== undefined && budgetLeft(budgetEvents) !== null;
-  return `${said.join("\n\n")}${summary === "" ? "" : `\n\n${summary}`}\n\n${exactTag}\n${
+  const leftLine =
     after > 0
       ? shared
         ? `Up to ${plural(after, "practice solve")} left at current shared campaign budget.`
         : `${plural(after, "practice solve")} left.`
-      : "No practice solve is left: what you change from here on is measured without a solve having run it."
-  }`;
+      : "No practice solve is left: what you change from here on is measured without a solve having run it.";
+  return `${said.join("\n\n")}${summary === "" ? "" : `\n\n${summary}`}\n\n${exactTag}\n${leftLine}`;
 }
 
 export function practiceTool(bench: Bench): AgentTool {
@@ -579,6 +554,7 @@ export function practiceTool(bench: Bench): AgentTool {
       const ran = under === "reference" ? bench.reference : await snapshot(bench, bench.kill);
       const [queued, prior] = [inFlight > 0, bench.practising];
       inFlight += 1;
+      // SAFETY: `steered` serializes inline-vs-steer handoff so `tail` never drops or duplicates results.
       const steered = Promise.withResolvers<boolean>();
       const run = prior
         .then(async () => {
@@ -591,7 +567,7 @@ export function practiceTool(bench: Bench): AgentTool {
           let [unstarted, budgetStopped, active] = [0, 0, 0];
           const skip = (budget: boolean) => {
             unstarted += 1;
-            if (budget) budgetStopped += 1;
+            budgetStopped += Number(budget);
             return [];
           };
           const budgetOut = () =>
@@ -619,7 +595,7 @@ export function practiceTool(bench: Bench): AgentTool {
           });
           if (bench.fatal !== null) throw new Error(PRACTICE_FAULT);
           const results = solved.flat();
-          if (unstarted > 0) bench.spent -= unstarted;
+          bench.spent -= unstarted;
           if (budgetStopped > 0) {
             bench.halt.abort();
             if (results.length === 0)
@@ -660,26 +636,11 @@ export function practiceTool(bench: Bench): AgentTool {
   });
 }
 
-const PAGE_BYTES = 16 * 1024;
-
-function pageOf(extracted: Extracted, from: number): string {
-  const bytes = Buffer.from(extracted.text);
-  const start = Math.min(Math.floor(from), bytes.length);
-  const end = Math.min(start + PAGE_BYTES, bytes.length);
-  const more = end < bytes.length ? `; the next page is from ${String(end)}` : "";
-  return [
-    ...headOf(extracted),
-    `bytes ${String(start)} to ${String(end)} of ${String(bytes.length)}${more}`,
-    bytes.subarray(start, end).toString("utf8"),
-  ].join("\n");
-}
-
 async function readDeliveredFile(
   bench: Bench,
   files: readonly FileManifest[],
-  ask: { readonly solve: string; readonly path: string; readonly from: number },
+  { solve, path, from }: { solve: string; path: string; from: number },
 ) {
-  const { solve, path, from } = ask;
   const exact = files.find((each) => each.path === path);
   const kept = exact ?? files.find((each) => path.startsWith(`${each.path}#`));
   if (kept === undefined) {
@@ -693,14 +654,22 @@ async function readDeliveredFile(
   const visuals = answerImages(delivered);
   const hit = from === 0 ? visuals.find((each) => each.path === path) : undefined;
   const image = hit === undefined ? null : await prepareImage(hit.bytes, hit.path, bench.request.model);
-  if (image !== null) {
-    return { output: [{ type: "text" as const, text: path }, image] };
-  }
+  if (image !== null) return { output: [{ type: "text" as const, text: path }, image] };
   if (exact === undefined) throw new Error(`${solve} has no viewable image ${path}`);
+  const extracted: Extracted = extract(delivered);
+  const bytes = Buffer.from(extracted.text);
+  const [start, end] = [
+    Math.min(Math.floor(from), bytes.length),
+    Math.min(Math.floor(from) + PAGE_BYTES, bytes.length),
+  ];
+  const more = end < bytes.length ? `; the next page is from ${String(end)}` : "";
+  const page = [
+    ...headOf(extracted),
+    `bytes ${String(start)} to ${String(end)} of ${String(bytes.length)}${more}`,
+    bytes.subarray(start, end).toString("utf8"),
+  ].join("\n");
   const refs = visuals.flatMap((each) => (each.path === delivered.path ? [] : [each.path]));
-  return text(
-    `${pageOf(extract(delivered), from)}${refs.length === 0 ? "" : `\nembedded images: ${refs.join(", ")}`}`,
-  );
+  return text(`${page}${refs.length === 0 ? "" : `\nembedded images: ${refs.join(", ")}`}`);
 }
 
 export function traceTool(bench: Bench): AgentTool {
@@ -727,19 +696,17 @@ export function traceTool(bench: Bench): AgentTool {
           eventsOf(events, "task.state").some(({ event: { data } }) =>
             releasedVersions(data).includes(ran.under.task),
           ));
-      if (ran === undefined || !released) {
+      if (ran === undefined || !released)
         throw new Error(`${args.solve} is not a solve of one of this session's practice tasks`);
-      }
       const { turns, calls } = traceOf(events, "solve", args.solve);
       if (args.call !== undefined) return text(callText(calls, args.call));
       const { answer, files = [] } = verdictsOf(events).get(args.solve) ?? {};
-      if (args.file !== undefined) {
+      if (args.file !== undefined)
         return await readDeliveredFile(bench, files, {
           solve: args.solve,
           path: args.file,
           from: args.from ?? 0,
         });
-      }
       const outcome = isExcludedRejection(events, ran)
         ? "rejection set aside"
         : isString(ran.ending?.outcome)
@@ -763,30 +730,27 @@ export function traceTool(bench: Bench): AgentTool {
 
 function rememberShown(shown: Bench["shown"], key: "broken" | "unread", value: string): boolean {
   const seen = shown.get(key) ?? new Set<string>();
-  const fresh = !seen.has(value);
+  if (seen.has(value)) return false;
   shown.set(key, seen.add(value));
-  return fresh;
+  return true;
 }
 
 async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<string | null> {
-  const { shown } = bench;
-  const again = "or call finish again to end the session as it is";
   const now = await harnessNow(bench);
   if (!isString(now)) {
     const why = errorMessage(now);
-    if (!rememberShown(shown, "broken", why)) return null;
-    const { unpractised, practised } = bench.modePrompts.broken;
+    if (!rememberShown(bench.shown, "broken", why)) return null;
     const { log, id, states } = bench.request;
     const fallback = await practisedSnapshot(states, lastPractice(read(log, TRACE_KINDS), id).digest);
-    return `${why}. Left so, ${fallback === null ? unpractised : practised}. Mend it and call finish again, ${again}.`;
+    const { unpractised, practised } = bench.modePrompts.broken;
+    return `${why}. Left so, ${fallback === null ? unpractised : practised}. Mend it and call finish again, or call finish again to end the session as it is.`;
   }
   const unreadKey = `${now}@${bench.reference.harness.digest}`;
-  const unread = shown.get("unread")?.has(unreadKey) === true ? null : ((await unmeasured?.(now)) ?? null);
-  if (unread !== null) rememberShown(shown, "unread", unreadKey);
+  const unread =
+    bench.shown.get("unread")?.has(unreadKey) === true ? null : ((await unmeasured?.(now)) ?? null);
+  if (unread !== null) rememberShown(bench.shown, "unread", unreadKey);
   return unread === null ? null : `${unread} Call finish again to end the conversation as it is.`;
 }
-
-export const COMPACTED_OPENING_CUE = "Context compacted. Opening record and limits for this ask:";
 
 export function endingWith(each: AgentTool, line: (id: string) => string | Promise<string>): AgentTool {
   return {

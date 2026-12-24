@@ -369,8 +369,8 @@ describe("draft shape and session gate", () => {
         async (act) => act(),
       );
       expect(mode.opening).toContain(prompt);
-      expect(mode.system).toContain("Treat a grading formula in the brief as a proposal");
-      expect(mode.system.includes("let the Judge rank valid work directly")).toBe(lane === "judged");
+      expect(mode.system).toContain("treat any grading formula in the brief as a proposal");
+      expect(mode.system.includes("use one `judge` item without a scoring function")).toBe(lane === "judged");
       const put = toolOf(mode);
       const check = (args: JsonObject): void => {
         validateToolArguments(put, { type: "toolCall", id: "draft", name: put.name, arguments: args });
@@ -881,24 +881,50 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       ...holeOne,
       evaluator: holeOne.evaluator.replace("hole1", tag),
     });
-    await runAudited(capName, "d-1", "4", putting(holeOne, holeWith("hole2"), holeWith("hole3"), SOUND), () =>
-      defectAudit("still open"),
+    const capped = await runAudited(
+      capName,
+      "d-1",
+      "8",
+      putting(holeOne, holeWith("hole2"), holeWith("hole3"), SOUND),
+      (t) => {
+        expect(t.priorFindings?.length).toBe(t.pass === 1 ? 0 : 1);
+        const review = defectAudit(`finding-${String(t.pass)}`);
+        return {
+          ...review,
+          findings: review.findings.map((f) => ({ ...f, task: `ex-00${String(t.pass)}` })),
+        };
+      },
     );
+    const capLog = read(campaignLog(capName));
     const capCalls = callTexts(campaignLog(capName));
-    expect([
-      capCalls[0]?.includes("2 revision audit passes left in this session"),
-      capCalls[2]?.includes("Final draft audit pass used in this session"),
-      capCalls[3]?.includes("exam instrument (contract, checks, or verifier tools) changed"),
-      capCalls[3]?.includes("draft audit limit reached in this session"),
-      draftOf(read(campaignLog(capName))),
-      read(campaignLog(capName)).some(({ kind }) => kind === "checker.read"),
-    ]).toEqual([true, true, true, true, null, false]);
-    let d2Audits = 0;
-    await runAudited(capName, "d-2", "1", putting(SOUND), () => {
-      d2Audits += 1;
-      return SOUND_AUDIT;
-    });
-    expect([d2Audits, draftOf(read(campaignLog(capName)))]).toEqual([1, SOUND]);
+    expect(capped).toMatchObject({ ended: "finished", puts: 3 });
+    expect(capCalls).toHaveLength(3);
+    expect(capCalls[0]).toContain("2 audits left");
+    expect(capCalls[2]).toContain("No audits remain");
+    expect(capCalls[2]).toContain("finding-3");
+    expect(capCalls[2]).not.toMatch(/finding-[12]|submit it again|drafts left|fresh draft session/u);
+    expect(draftOf(capLog)).toBeNull();
+    expect(capLog.some(({ kind }) => kind === "checker.read" || kind === "contract.frozen")).toBe(false);
+    const retried = await runAudited(
+      capName,
+      "d-2",
+      "1",
+      async (request, sandbox) => {
+        expect(request.previousFindings?.()).toHaveLength(1);
+        expect(request.previousFindings?.()?.[0]).toContain("finding-3");
+        return await putting(SOUND)(request, sandbox);
+      },
+      (t) => {
+        expect(t.pass).toBe(4);
+        expect(t.priorFindings).toHaveLength(1);
+        expect(t.priorFindings?.[0]).toContain("finding-3");
+        expect(t.priorTargets).toEqual(["ex-001", "ex-002", "ex-003"]);
+        expect(t.earlier?.map((row) => row.slice(-9))).toEqual(["finding-1", "finding-2"]);
+        return SOUND_AUDIT;
+      },
+    );
+    expect(retried.ended).toBe("stands");
+    expect(draftOf(read(campaignLog(capName)))).toEqual(SOUND);
 
     const [LIMIT, UNSUPPORTED] = [
       "Codex error: The usage limit has been reached",
@@ -944,6 +970,35 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       recoverySeen[0]?.[1],
       frozenChecker(read(campaignLog(limited))) !== null,
     ]).toEqual([false, "stands", 0, true, ["ex-001"], true]);
+
+    const retry = `${STEM}-audit-retry`;
+    await expect(
+      runAudited(retry, "d-1", "3", putting(holeOne, holeWith("hole2"), SOUND), (t) =>
+        t.pass !== 3 ? defectAudit() : skipped(LIMIT),
+      ),
+    ).rejects.toThrow("usage limit");
+    await expect(
+      runAudited(retry, "d-2", "1", putting(SOUND), () => ({
+        ...SOUND_AUDIT,
+        verdict: "skipped",
+        summary: "no verdict",
+      })),
+    ).rejects.toThrow("no verdict");
+    const revised = await runAudited(
+      retry,
+      "d-3",
+      "1",
+      async (request, sandbox) => {
+        expect(request.previousFindings?.()?.[0]).toContain("recovered defect");
+        return await putting(holeWith("hole3"))(request, sandbox);
+      },
+      (t) => (t.session === "d-1" ? defectAudit("recovered defect") : defectAudit("new defect")),
+    );
+    expect(revised.ended).toBe("finished");
+    const final = callTexts(campaignLog(retry)).at(-1);
+    expect(final).toContain("No submissions remain");
+    expect(final).not.toMatch(/audits left|resubmit|recovered defect/u);
+    expect(frozenChecker(read(campaignLog(retry)))).toBeNull();
 
     const crashRecover = `${STEM}-audit-crash`;
     await expect(runAudited(crashRecover, "d-1", "1", putting(SOUND), () => skipped(LIMIT))).rejects.toThrow(

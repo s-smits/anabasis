@@ -604,4 +604,56 @@ describe("where each task and harness stands", () => {
     expect(harnesses.map(({ by }) => by).filter((by) => by === "starter")).toEqual(["starter"]);
     expect(harnesses[0]?.by).toBe("starter");
   });
+
+  test("formats checker.admitted on the timeline without exposing evaluator source at default tier", async () => {
+    const { root, dir } = copy();
+    const secretSource = "SECRET_EVALUATOR_SOURCE_MARKER_991";
+    const digest = "e1f2a3b4c5d6e7f8".repeat(4);
+    appendFileSync(
+      join(dir, "log.jsonl"),
+      `${capturedJsonStringify({
+        at: "2026-12-19T22:00:00.000Z",
+        kind: "checker.admitted",
+        data: {
+          digest,
+          session: "x-1",
+          language: "python",
+          hidden: "whole",
+          checks: [{ id: "check-xlsx", rule: "R1", assertion: "checks workbook" }],
+          admitted: ["check-xlsx"],
+          faults: [],
+          evaluator: secretSource,
+        },
+      })}\n`,
+    );
+    const key = `${root.split("/").at(-1) ?? ""}/${fixture.name}`;
+    const timeline = await ask("log", { key }, "default", root);
+    expect(timeline.status).toBe(200);
+    const row = timeline.answer.rows.find(({ what }) => what === "Task checker admitted");
+    expect(row).toBeDefined();
+    expect(timeline.text.includes(secretSource)).toBe(false);
+    const denied = await ask("event", { key, index: String(row?.index ?? 0) }, "default", root);
+    expect(denied.status).toBe(403);
+    const allowed = await ask("event", { key, index: String(row?.index ?? 0) }, "exam", root);
+    expect(allowed.status).toBe(200);
+    expect(allowed.answer.kind).toBe("checker.admitted");
+    appendFileSync(
+      join(dir, "log.jsonl"),
+      `${[
+        capturedJsonStringify({
+          at: "2026-12-19T22:00:30.000Z",
+          kind: "build.checkpoint",
+          data: { session: "b-1", incumbent: "a", harness: null, reason: "stalled" },
+        }),
+        capturedJsonStringify({
+          at: "2026-12-19T22:01:00.000Z",
+          kind: "comparison.reported",
+          data: { old: "a", fresh: "b", reading: "not-scored", abandoned: true },
+        }),
+      ].join("\n")}\n`,
+    );
+    const afterAbandon = await ask("log", { key }, "default", root);
+    expect(afterAbandon.answer.rows.some(({ what }) => what === "Pending checkpoint released")).toBe(true);
+    expect(afterAbandon.answer.rows.some(({ what }) => what === "Pending comparison abandoned")).toBe(true);
+  });
 });

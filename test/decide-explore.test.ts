@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { stopRule } from "../src/campaign/admission.ts";
 import { epochsOf } from "../src/campaign/climb.ts";
 import { scoredSet } from "../src/campaign/round.ts";
-import { nextAction, practiceDue } from "../src/campaign/scheduler.ts";
+import { nextAction, practiceDue, tasksToAskFor } from "../src/campaign/scheduler.ts";
 import { campaignState, type Plan } from "../src/campaign/state.ts";
 import type { ScheduledAction } from "../src/campaign/move.ts";
 import { taskHistory } from "../src/examiner/record.ts";
@@ -1148,5 +1148,99 @@ describe("the decision table, searched", () => {
     expect(poolOf(reverted).frontier).not.toContain("a4");
     expect(poolOf(reverted).frontier).not.toContain("a5");
     expect(poolOf(reverted).frontier).toContain("e1");
+  });
+
+  it("advances a stalled partial freshIncumbent draw once >= floor tasks exist and keeps incumbentOnly promotions free of automatic starter reversion", () => {
+    const freshPlan = { ...PLAN, wanted: { target: 20, solves: 2, level: 0.1 } };
+    const admitTask = (v: string): LogEvent[] => [
+      event("task.proposed", { version: v, taskId: v, family: `fam-${v}` }),
+      event("task.gate", { version: v, gate: 1, outcome: "passed" }),
+    ];
+    const base: LogEvent[] = [
+      event("campaign.opened", { freshIncumbent: true, starter: STARTER }),
+      event("exam.drafted", { session: "d-1" }),
+      event("contract.frozen", { contract: "c", checks: "k" }),
+    ];
+    const p1Tasks = Array.from({ length: 16 }, (_, i) => `p1-${String(i)}`);
+    const partialFrozen: LogEvent[] = [
+      ...base,
+      event(CHECKPOINT_EVENT, { session: "b-1", harness: "h1", incumbent: STARTER }),
+      ...p1Tasks.flatMap(admitTask),
+      event("exam.finished", { session: "x-2", ended: "finished", held: p1Tasks }),
+    ];
+    expect(nextAction(partialFrozen, freshPlan)).toMatchObject({ move: "examine", code: "decision" });
+    expect(
+      nextAction(
+        [...partialFrozen, event("exam.finished", { session: "x-3", ended: "finished", held: [] })],
+        freshPlan,
+      ),
+    ).toMatchObject({ move: "compare", code: "decision", fresh: "h1", reference: STARTER });
+
+    const twoPromos: LogEvent[] = [
+      ...base,
+      ...admitTask("p-0"),
+      event("task.state", { version: "p-0", state: "released" }),
+      event("comparison.started", {
+        session: "g-1",
+        old: STARTER,
+        fresh: "h1",
+        starter: STARTER,
+        level: 0.1,
+      }),
+      event(REPORTED_EVENT, {
+        session: "g-1",
+        old: STARTER,
+        fresh: "h1",
+        starter: STARTER,
+        level: 0.1,
+        reading: "step",
+        versions: ["t-1"],
+        scored: { wins: 12, losses: 1, ties: 7, differences: Array.from({ length: 12 }, () => 50) },
+      }),
+      event(PROMOTED_EVENT, { harness: "h1", from: STARTER }),
+      event("comparison.started", { session: "g-2", old: "h1", fresh: "h2", starter: STARTER, level: 0.1 }),
+      event(REPORTED_EVENT, {
+        session: "g-2",
+        old: "h1",
+        fresh: "h2",
+        starter: STARTER,
+        level: 0.1,
+        reading: "step",
+        versions: ["t-2"],
+        scored: { wins: 12, losses: 1, ties: 7, differences: Array.from({ length: 12 }, () => 50) },
+      }),
+      event(PROMOTED_EVENT, { harness: "h2", from: "h1" }),
+    ];
+    expect(epochsOf(twoPromos).at(-1)).toMatchObject({
+      reference: "h2",
+      incumbentOnly: true,
+      confirmed: false,
+    });
+    expect(nextAction(twoPromos, freshPlan)).toMatchObject({ move: "build" });
+    expect(tasksToAskFor(base, { ...freshPlan, practice: 4 })).toBe(0);
+    const closedComp = (id: string) => [
+      event("comparison.started", {
+        session: id,
+        old: "h2",
+        fresh: `c-${id}`,
+        starter: STARTER,
+        level: 0.05,
+      }),
+      event(REPORTED_EVENT, {
+        session: id,
+        old: "h2",
+        fresh: `c-${id}`,
+        starter: STARTER,
+        level: 0.05,
+        reading: "no-step",
+        versions: ["v-1", "v-2"],
+        valid: { old: [0, 0, 2], fresh: [0, 0, 2], informative: { old: 0, fresh: 0 } },
+      }),
+    ];
+    const saturated = [...twoPromos, ...closedComp("g-3"), ...closedComp("g-4"), ...closedComp("g-5")];
+    expect(nextAction(saturated, { ...freshPlan, patience: 3 })).toMatchObject({
+      move: "end",
+      code: "no-room",
+    });
   });
 });

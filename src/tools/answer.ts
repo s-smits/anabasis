@@ -34,41 +34,16 @@ export { ANSWER_FILE };
 export const ANSWER_FORMAT_FILE = "public/answer-format.json";
 const ANSWER_MAX_BYTES = 1024 * 1024;
 const RESULT = { bytes: 50 * 1024 - 512, lines: 2000 - 2 };
-const SKIP_DIRS = new Set([
-  "node_modules",
-  "__pycache__",
-  "venv",
-  ".git",
-  ".venv",
-  ".cache",
-  ".npm",
-  ".bun",
-  ".local",
-  ".config",
-  ".pi",
-  ".codex",
-  ".claude",
-  ".tmp",
-  ".pytest_cache",
-  ".mypy_cache",
-  ".ruff_cache",
-]);
-const HOST_DOTFILES = new Set([
-  ".DS_Store",
-  ".bashrc",
-  ".profile",
-  ".bash_profile",
-  ".zshenv",
-  ".zshrc",
-  ".zprofile",
-  ".wget-hsts",
-  ".python_history",
-  ".lesshst",
-  ".bash_history",
-  ".sh_history",
-  ".node_repl_history",
-  ".sqlite_history",
-]);
+const SKIP_DIRS = new Set(
+  "node_modules __pycache__ venv .git .venv .cache .npm .bun .local .config .pi .codex .claude .tmp .pytest_cache .mypy_cache .ruff_cache".split(
+    " ",
+  ),
+);
+const HOST_DOTFILES = new Set(
+  ".DS_Store .bashrc .profile .bash_profile .zshenv .zshrc .zprofile .wget-hsts .python_history .lesshst .bash_history .sh_history .node_repl_history .sqlite_history".split(
+    " ",
+  ),
+);
 const submitParameters = (workspace: boolean) =>
   Type.Object({
     malformed: Type.Optional(
@@ -121,28 +96,25 @@ async function readBoundedFile(
   | { readonly bytes: Uint8Array }
   | { readonly missing?: true; readonly skipped?: true; readonly fault: string }
 > {
-  if (options.strict && options.size !== undefined && options.size > limit) {
-    return { fault: `${path} is larger than the ${String(limit)} bytes allowed` };
-  }
+  const tooBig = () => ({ fault: `${path} is larger than the ${String(limit)} bytes allowed` });
+  if (options.strict && options.size !== undefined && options.size > limit) return tooBig();
   const opened = await env.openBinaryReader(path, options.strict ? { noFollow: true } : undefined, context);
   if (!opened.ok) {
-    if (opened.error.code === "not_found") return { missing: true, fault: opened.error.message };
-    if (opened.error.code === "permission_denied") return { skipped: true, fault: opened.error.message };
-    return { fault: opened.error.message };
+    const { code, message: fault } = opened.error;
+    return code === "not_found"
+      ? { missing: true, fault }
+      : code === "permission_denied"
+        ? { skipped: true, fault }
+        : { fault };
   }
   try {
     const info = await opened.value.info(context);
     if (!info.ok) return { fault: info.error.message };
     if (info.value.kind !== "file") return { fault: `${path} is not a regular file` };
-    if (options.strict && info.value.size > limit) {
-      return { fault: `${path} is larger than the ${String(limit)} bytes allowed` };
-    }
+    if (options.strict && info.value.size > limit) return tooBig();
     const read = await opened.value.read(0, options.strict ? limit + 1 : limit, context);
     if (!read.ok) return { fault: read.error.message };
-    if (options.strict && read.value.length > limit) {
-      return { fault: `${path} is larger than the ${String(limit)} bytes allowed` };
-    }
-    return { bytes: read.value };
+    return options.strict && read.value.length > limit ? tooBig() : { bytes: read.value };
   } finally {
     await opened.value.close(context);
   }
@@ -159,46 +131,6 @@ interface WalkState {
   remaining: number;
 }
 
-const skipRootEntry = (prefix: string, name: string, workspace: boolean): boolean =>
-  SKIP_DIRS.has(name) ||
-  (prefix === "" && HOST_DOTFILES.has(name)) ||
-  (!workspace && prefix === "" && isReservedWorkspacePath(name));
-
-async function captureOneFile(
-  state: WalkState,
-  fsPath: string,
-  rel: string,
-  size: number,
-): Promise<string | null> {
-  const isSeeded = state.rootMode && state.seeded[rel] !== undefined;
-  const limit = isSeeded ? DELIVERABLES.bytes : state.remaining;
-  const read = await readBoundedFile(state.env, fsPath, limit, { strict: true, size }, state.context);
-  if ("fault" in read) return state.rootMode && read.skipped === true ? null : read.fault;
-  if (isSeeded && sha256(read.bytes) === state.seeded[rel]) return null;
-  if (read.bytes.length > state.remaining) {
-    return `${fsPath} is larger than the ${String(state.remaining)} bytes allowed`;
-  }
-  if (state.files.length >= DELIVERABLES.count) {
-    return `the folder holds more than ${String(DELIVERABLES.count)} files`;
-  }
-  state.remaining -= read.bytes.length;
-  state.files.push({ path: rel, base64: Buffer.from(read.bytes).toString("base64") });
-  return null;
-}
-
-async function verifyStrictDir(state: WalkState, fsPath: string, rel: string): Promise<string | null> {
-  if (state.rootCanonical === null) return null;
-  const info = await state.env.fileInfo(fsPath, state.context);
-  if (!info.ok || info.value.kind !== "directory") {
-    return `${rel} is a symlink or is not a regular file or directory`;
-  }
-  const real = await state.env.canonicalPath(fsPath, state.context);
-  if (!real.ok || real.value !== `${state.rootCanonical}/${rel}`) {
-    return `${rel} is a symlink or is not a regular file or directory`;
-  }
-  return null;
-}
-
 async function walkDir(state: WalkState, fsDir: string, prefix: string): Promise<string | null> {
   const listed = await state.env.listDir(fsDir, state.context);
   if (!listed.ok) {
@@ -206,16 +138,48 @@ async function walkDir(state: WalkState, fsDir: string, prefix: string): Promise
   }
   const entries = listed.value.toSorted((a, b) => compareCodeUnits(a.name, b.name));
   for (const { name, kind, size } of entries) {
-    if (state.rootMode && skipRootEntry(prefix, name, state.workspace)) continue;
+    if (
+      state.rootMode &&
+      (SKIP_DIRS.has(name) ||
+        (prefix === "" && (HOST_DOTFILES.has(name) || (!state.workspace && isReservedWorkspacePath(name)))))
+    ) {
+      continue;
+    }
     if (name.includes("\\")) return `${name} holds a backslash, which no deliverable path may`;
     const rel = prefix === "" ? name : `${prefix}/${name}`;
     const fsPath = `${fsDir}/${name}`;
     if (kind === "directory") {
-      const fault = (await verifyStrictDir(state, fsPath, rel)) ?? (await walkDir(state, fsPath, rel));
+      if (state.rootCanonical !== null) {
+        const info = await state.env.fileInfo(fsPath, state.context);
+        const real =
+          info.ok && info.value.kind === "directory"
+            ? await state.env.canonicalPath(fsPath, state.context)
+            : null;
+        if (real?.ok !== true || real.value !== `${state.rootCanonical}/${rel}`)
+          return `${rel} is a symlink or is not a regular file or directory`;
+      }
+      const fault = await walkDir(state, fsPath, rel);
       if (fault !== null) return fault;
     } else if (kind === "file") {
-      const fault = await captureOneFile(state, fsPath, rel, size);
-      if (fault !== null) return fault;
+      const isSeeded = state.rootMode && state.seeded[rel] !== undefined;
+      const read = await readBoundedFile(
+        state.env,
+        fsPath,
+        isSeeded ? DELIVERABLES.bytes : state.remaining,
+        { strict: true, size },
+        state.context,
+      );
+      if ("fault" in read) {
+        if (state.rootMode && read.skipped === true) continue;
+        return read.fault;
+      }
+      if (isSeeded && sha256(read.bytes) === state.seeded[rel]) continue;
+      if (read.bytes.length > state.remaining)
+        return `${fsPath} is larger than the ${String(state.remaining)} bytes allowed`;
+      if (state.files.length >= DELIVERABLES.count)
+        return `the folder holds more than ${String(DELIVERABLES.count)} files`;
+      state.remaining -= read.bytes.length;
+      state.files.push({ path: rel, base64: Buffer.from(read.bytes).toString("base64") });
     } else if (!state.rootMode) {
       return `${rel} is a symlink or is not a regular file or directory`;
     }
@@ -264,9 +228,10 @@ async function captureDeliverables(
 }
 
 const MAX_HOOK_NUDGES = 2;
+const BEFORE_SUBMIT_SECONDS = 30;
 
 export const BEFORE_SUBMIT = {
-  seconds: 30,
+  seconds: BEFORE_SUBMIT_SECONDS,
   bytes: 4096,
   nudgePrefix: "Submit paused by harness before_submit hook",
   format: (exitCode: number | null, output: string): string | null => {
@@ -274,10 +239,45 @@ export const BEFORE_SUBMIT = {
     const { shown } = boundText(output.trim(), BEFORE_SUBMIT.bytes);
     return shown === "" ? `hook exited with status ${String(exitCode ?? "unknown")}` : shown;
   },
-  gate: (beforeSubmit: ((context: Context) => Promise<string | null>) | undefined) => {
+  run: async (
+    env: Pick<ExecutionEnv, "exec">,
+    command: string,
+    context: Context,
+    timeout = BEFORE_SUBMIT_SECONDS,
+  ): Promise<string | null> => {
+    let out = "";
+    try {
+      const res = await env.exec(
+        command,
+        {
+          timeout,
+          onOutput: (chunk) => {
+            if (out.length < BEFORE_SUBMIT.bytes * 2) out += chunk;
+          },
+        },
+        context,
+      );
+      if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
+      return res.ok ? BEFORE_SUBMIT.format(res.value.exitCode, out) : null;
+    } catch (error) {
+      if (context.abortSignal?.aborted === true) throw error;
+      return null;
+    }
+  },
+  gate: (
+    beforeSubmit: ((context: Context) => Promise<string | null>) | undefined,
+    remainingTurns?: () => number | undefined,
+    remainingWallSeconds?: () => number | undefined,
+  ) => {
     const warnings = new Set<string>();
     return async (context: Context): Promise<ToolExecutionResult | null> => {
-      if (beforeSubmit === undefined || warnings.size >= MAX_HOOK_NUDGES) return null;
+      if (
+        beforeSubmit === undefined ||
+        warnings.size >= MAX_HOOK_NUDGES ||
+        (remainingTurns?.() ?? 2) <= 1 ||
+        (remainingWallSeconds?.() ?? BEFORE_SUBMIT.seconds + 1) <= BEFORE_SUBMIT.seconds
+      )
+        return null;
       const notice = await beforeSubmit(context);
       if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
       if (notice === null || warnings.has(notice)) return null;
@@ -342,9 +342,13 @@ export function submitTool(
   contract: Contract,
   seeded: Readonly<Record<string, string>> = {},
   beforeSubmit?: (context: Context) => Promise<string | null>,
+  budget?: {
+    readonly remainingTurns?: () => number | undefined;
+    readonly remainingWallSeconds?: () => number | undefined;
+  },
 ): AgentTool {
   const workspace = isWorkspaceContract(contract);
-  const pause = BEFORE_SUBMIT.gate(beforeSubmit);
+  const pause = BEFORE_SUBMIT.gate(beforeSubmit, budget?.remainingTurns, budget?.remainingWallSeconds);
   const tail = `at most ${String(DELIVERABLES.count)} files and ${String(DELIVERABLES.bytes)} bytes in total, refusing ${
     workspace ? "" : `symlinks in ${DELIVERABLES.folder}/, `
   }special files and excess files or bytes with a reason. An accepted submit ends the task and returns no verdict. If you judge the task malformed, so that no answer could meet it as posed, give malformed instead, saying why: that ends the task with no answer read.`;

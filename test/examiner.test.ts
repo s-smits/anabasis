@@ -411,7 +411,7 @@ describe("a session that drafts an exam", () => {
     const examined = await examine({ ...s.request, reading });
     expect(examined).toEqual({ ended: "stands", puts: 2, held: [], refused: [] });
     expect(s.of("draft.call").map(({ text }) => text)).toEqual([
-      "The draft does not stand. 1 fault:\n- the accept control of t-1 did not pass: fail check-product\nNotes, which refuse nothing alone:\n- [flat:fit] a note\nMend them and put the whole draft again. This session can put 3 more drafts.",
+      "The draft does not stand. 1 fault:\n- the accept control of t-1 did not pass: fail check-product\nNotes, which refuse nothing alone:\n- [flat:fit] a note\nCorrect the faults or retry an inconclusive audit.",
       "The draft stands: it is the campaign's exam. The session ends here.",
     ]);
     expect(s.of("draft.finished")).toMatchObject([{ ended: "stands", stands: true, tries: 2 }]);
@@ -440,7 +440,7 @@ function admissionSaid(text: JsonValue | undefined): (string | number | null)[][
     const said = /^(\S+): (held out|refused)(?:.*? validly in (\d+) of)?/u.exec(line);
     if (said === null) {
       return line === "" ||
-        line.endsWith("put to the gate in this session.") ||
+        line.includes("proposed in this session (room for ") ||
         line.startsWith("Target not yet met.") ||
         line.startsWith("Draft limit reached ")
         ? []
@@ -797,7 +797,10 @@ describe("a session that writes tasks", () => {
       const result = await invoke(update, "add", {
         add: count === 29 ? add.slice(0, 29) : [add[count - 1] ?? instance(77)],
       });
-      expect(JSON.stringify(result.output).includes("soft limit")).toBe(count >= 30);
+      expect(JSON.stringify(result.output)).toContain(
+        `${String(count)} held, ${String(count)} without a recorded outcome`,
+      );
+      expect(JSON.stringify(result.output)).not.toContain("soft limit");
       expect(taskSets(read(s.log)).held).toHaveLength(count);
     }
     const before = taskSets(read(s.log));
@@ -974,7 +977,7 @@ describe("a session that writes tasks", () => {
       batchText.includes("does not follow the answer format"),
       batchText.includes(`${legacy.request.id}-001: held out.`),
       batchText.includes("Run a passing try_answer on this task before calling update_taskset."),
-      batchText.includes("1 of 4 drafts put to the gate"),
+      batchText.includes("1 proposed in this session (room for 3 more)."),
       batchText.includes("of 5"),
     ]).toEqual([true, true, true, true, false]);
     expect(seenIds).toEqual([`${legacy.request.id}-001`]);
@@ -1093,7 +1096,14 @@ describe("a session that writes tasks", () => {
     const ws = seat("write", []);
     const { answerFormat: _ws, ...wsContract } = ws.request.contract;
     const wsMode = writing(
-      { ...ws.request, contract: wsContract, verify: async () => ({ kind: "pass" as const }) },
+      {
+        ...ws.request,
+        contract: wsContract,
+        verify: async (_t, _a, _s, files) =>
+          files && files.length > 0
+            ? { kind: "pass" as const }
+            : { kind: "fail" as const, blocking: ["check-product"] },
+      },
       undefined,
     );
     const shortText = "short-ok";
@@ -1346,7 +1356,7 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(existsSync(join(keep, "tasks", "pending.json"))).toBe(true);
     const homeTexts = withHome.of(CALLED).map(({ text }) => (isString(text) ? text : ""));
     expect(homeTexts[0]).toContain(cue);
-    expect(homeTexts[0]).toContain("Ask x-compact: 0 held out, 0 of 4 drafts put to the gate.");
+    expect(homeTexts[0]).toContain("Ask x-compact: 0 held out, 0 proposed (room for 4 more).");
     expect(homeTexts[0]).toContain("opening.md, reviews.json, metrics.json, and tasks/<id>.json");
     expect(homeTexts[0]).not.toContain("## Frozen Contract");
     expect(homeTexts[0]).not.toContain("Unresolved refused drafts");
@@ -1650,13 +1660,13 @@ describe("one Examiner conversation across the host's asks", () => {
         ...strictSeat.request,
         contract: wsContract,
         requireWitness: true,
-        verify: async (task) => {
+        verify: async (task, _answer, _signal, files) => {
           verifyCalls += 1;
           if (task.taskId.endsWith("-001") && transient) {
             transient = false;
             return { kind: "non-result" as const, reason: "busy" };
           }
-          return task.taskId.endsWith("-002")
+          return task.taskId.endsWith("-002") || !files || files.length === 0
             ? { kind: "fail" as const, blocking: ["check-product"] }
             : { kind: "pass" as const };
         },

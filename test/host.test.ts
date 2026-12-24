@@ -4,7 +4,18 @@ import { crashedRun } from "../src/campaign/state.ts";
 import { affords, BudgetExhausted, flying } from "../src/campaign/opening.ts";
 import { append, type LogEvent, read } from "../src/kernel/log.ts";
 import type { TaskPackage } from "../src/kernel/task.ts";
-import { mkdtempSync } from "../src/meta/filesystem.ts";
+import {
+  cloneDirectory,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
@@ -387,6 +398,7 @@ describe("shared solve reserve", () => {
     const log = logIn("reserve");
     expect(affords(log, 99)).toBe(true);
     append(log, "campaign.opened", { budget: { dollars: 1, reserve: 0.4 } });
+    append(log, "checker.admitted", { digest: "e".repeat(64), billed: 99 });
     expect([affords(log, 2), affords(log, 3)]).toEqual([true, false]);
     await flying(log, async () => {
       expect([affords(log, 1), affords(log, 2)]).toEqual([true, false]);
@@ -517,6 +529,8 @@ describe("the provider's named reset", () => {
       expect(await waitOut(bareLog, reason, bareHost.sleep, NOW)).toBe(true);
     }
     expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(false);
+    append(bareLog, "comparison.reported", { abandoned: true, reading: "not-scored" });
+    expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(false);
     append(bareLog, "campaign.ended", { ending: "environment", why: "limit" });
     expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(true);
     expect(bareHost.slept).toEqual([5 * 60_000, 10 * 60_000, 20 * 60_000, 5 * 60_000]);
@@ -618,6 +632,39 @@ describe("the wait after a session the network failed", () => {
         true,
       );
       expect(slept).toEqual([expected, expected]);
+    }
+  });
+
+  it("clones directories via native clonefile and falls back atomically on EXDEV or ENOTSUP", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ana-clone-dir-"));
+    try {
+      const source = join(dir, "src");
+      mkdirSync(join(source, "sub"), { recursive: true });
+      writeFileSync(join(source, "sub", "file.txt"), "payload\n");
+      symlinkSync("file.txt", join(source, "sub", "link.txt"));
+
+      const nativeDest = join(dir, "native-dest");
+      cloneDirectory(source, nativeDest);
+      expect(readFileSync(join(nativeDest, "sub", "file.txt"), "utf8")).toBe("payload\n");
+      expect(readlinkSync(join(nativeDest, "sub", "link.txt"))).toBe("file.txt");
+
+      for (const [label, errno] of [
+        ["exdev", 18],
+        ["enotsup", 45],
+      ] as const) {
+        const dest = join(dir, `${label}-dest`);
+        cloneDirectory(source, dest, () => errno);
+        expect(readFileSync(join(dest, "sub", "file.txt"), "utf8")).toBe("payload\n");
+        expect(readlinkSync(join(dest, "sub", "link.txt"))).toBe("file.txt");
+        expect(() => cloneDirectory(source, dest, () => errno)).toThrow("already exists");
+      }
+
+      const deniedDest = join(dir, "denied-dest");
+      expect(() => cloneDirectory(source, deniedDest, () => 13)).toThrow("errno 13");
+      expect(existsSync(deniedDest)).toBe(false);
+      expect(readdirSync(dir).filter((name) => name.startsWith(".clone-"))).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

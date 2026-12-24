@@ -719,13 +719,19 @@ if Path("a b.txt").read_text() == "damaged":
       ),
       fauxAssistantMessage(
         fauxToolCall("bash", {
-          command: `ana-tool echo_args --start-date 'a b' --start-date-3 c --start-date-2 42 --help-2 false --files 'one two' '$(echo three)' --rate 5 --input-csv sheet --group-id row --sql query`,
+          command: `ana-tool echo_args --start-date 'a b' --start-date-3 c --start-date-2 42 --help-2 false --files 'one two' --files '$(echo three)' --rate 5 --input-csv sheet --group-id row --sql query`,
         }),
         toolUse,
       ),
       fauxAssistantMessage(
         fauxToolCall("bash", {
-          command: `for x in NaN inf -inf 1e500; do ana-tool echo_args --rate="$x" --start-date a --start-date-3 b --start-date-2 42 --help-2 false --files --input-csv sheet --group-id row --sql query 2>&1 || continue; exit 1; done`,
+          command: `ana-tool echo_args --startDate 'a b' --start_date c --start-date-2 42 --help-2 false --files 'one two' --files '$(echo three)' --rate 5 --inputCSV sheet --groupID row --SQL query`,
+        }),
+        toolUse,
+      ),
+      fauxAssistantMessage(
+        fauxToolCall("bash", {
+          command: `for x in NaN inf -inf 1e500; do ana-tool echo_args --rate="$x" --start-date a --start-date-3 b --start-date-2 42 --help-2 false --files ok --input-csv sheet --group-id row --sql query 2>&1 || continue; exit 1; done; ! ana-tool echo_args --rate 1 --start-date a --start-date-3 b --start-date-2 42 --help-2 false --files --input-csv sheet --group-id row --sql query 2>&1`,
         }),
         toolUse,
       ),
@@ -758,17 +764,19 @@ if Path("a b.txt").read_text() == "damaged":
     expect(sent[0]).toContain("ana-tool NAME --help");
     expect(sent[0]?.match(/"name":"echo_args"/gu)).toHaveLength(1);
     expect(sent[0]).not.toContain('"name":"ana-tool"');
-    expect(sent[0]).not.toContain("Reusable files under");
+    expect(sent[0]).toContain("Reusable files under");
     const calls = events().filter(({ kind }) => kind === "solve.call");
     expect(calls[0]?.data.isError).toBe(false);
     expect(calls[0]?.data.text).toContain("First date. 100% literal.");
-    const invalid = calls[2]?.data.text;
+    expect(calls[0]?.data.text).toContain("--flag=value");
+    const invalid = calls[3]?.data.text;
     if (!isString(invalid)) throw new Error("Missing CLI diagnostics");
     expect(invalid.match(/expected a finite number/gu)).toHaveLength(4);
     expect(invalid).not.toContain("Traceback");
-    expect(calls[1]?.data.text).toContain(
-      'echo_args {"startDate": "a b", "start_date": "c", "start-date-2": 42, "help": false, "files": ["one two", "$(echo three)"], "rate": 5, "inputCSV": "sheet", "groupID": "row", "SQL": "query"}',
-    );
+    const expectedJson =
+      'echo_args {"startDate": "a b", "start_date": "c", "start-date-2": 42, "help": false, "files": ["one two", "$(echo three)"], "rate": 5, "inputCSV": "sheet", "groupID": "row", "SQL": "query"}';
+    expect(calls[1]?.data.text).toContain(expectedJson);
+    expect(calls[2]?.data.text).toContain(expectedJson);
   });
 
   it.concurrent("passes on a written, submitted answer, its trace and meter read back from the log", async () => {
@@ -1146,6 +1154,107 @@ if Path("a b.txt").read_text() == "damaged":
     });
     expect(await solve(request, noWait)).toMatchObject({ outcome: "non-result", kind: "killed" });
     expect(seenSignal).toBe(halt.signal);
+  }, 120_000);
+
+  it.concurrent("bypasses before_submit on last turn, warns on hook timeout, and reads live $ANA_TOOLCHAIN hook edits", async () => {
+    const lastTurn = setup(
+      [
+        fauxAssistantMessage(
+          [
+            fauxToolCall("bash", { command: `printf '{"answer":"42"}\\n' > answer.json` }),
+            fauxToolCall("submit", {}),
+          ],
+          toolUse,
+        ),
+      ],
+      { limits: { ...LIMITS, modelTurns: 1 } },
+    );
+    mkdirSync(join(lastTurn.request.harness, ".toolchain", "hooks"), { recursive: true });
+    writeFileSync(
+      join(lastTurn.request.harness, ".toolchain", "hooks", "before_submit"),
+      "#!/bin/sh\necho always-refuse\nexit 1\n",
+      { mode: 0o755 },
+    );
+    expect(await solve(lastTurn.request, noWait)).toEqual({ outcome: "pass" });
+
+    const timedOut = setup(
+      [
+        fauxAssistantMessage(
+          fauxToolCall("bash", { command: `printf '{"answer":"42"}\\n' > answer.json` }),
+          toolUse,
+        ),
+        fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
+      ],
+      { limits: { ...LIMITS, shellDefaultSeconds: 1, shellMaxSeconds: 1, modelTurns: 4 } },
+    );
+    mkdirSync(join(timedOut.request.harness, ".toolchain", "hooks"), { recursive: true });
+    writeFileSync(
+      join(timedOut.request.harness, ".toolchain", "hooks", "before_submit"),
+      "#!/bin/sh\nsleep 5\n",
+      { mode: 0o755 },
+    );
+    expect(await solve(timedOut.request, noWait)).toEqual({ outcome: "pass" });
+    const timedSubmits = timedOut
+      .events()
+      .filter(({ kind, data }) => kind === "solve.call" && data.tool === "submit")
+      .map(({ data }) => (isString(data.text) ? data.text : ""));
+    expect(timedSubmits).toHaveLength(1);
+    expect(timedSubmits[0]).toContain("Submitted.");
+
+    const liveHook = setup(
+      [
+        fauxAssistantMessage(
+          fauxToolCall("bash", {
+            command: [
+              `printf '{"answer":"42"}\\n' > answer.json`,
+              `mkdir -p "$ANA_TOOLCHAIN/hooks"`,
+              `printf '#!/bin/sh\\ntest -f ready.flag || { echo missing ready.flag; exit 1; }\\n' > "$ANA_TOOLCHAIN/hooks/before_submit"`,
+              `chmod +x "$ANA_TOOLCHAIN/hooks/before_submit"`,
+            ].join(" && "),
+          }),
+          toolUse,
+        ),
+        fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
+        fauxAssistantMessage(fauxToolCall("bash", { command: "touch ready.flag" }), toolUse),
+        fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
+      ],
+      { limits: { ...LIMITS, modelTurns: 6 } },
+    );
+    mkdirSync(join(liveHook.request.harness, ".toolchain", "bin"), { recursive: true });
+    expect(await solve(liveHook.request, noWait)).toEqual({ outcome: "pass" });
+    const liveSubmits = liveHook
+      .events()
+      .filter(({ kind, data }) => kind === "solve.call" && data.tool === "submit")
+      .map(({ data }) => (isString(data.text) ? data.text : ""));
+    expect(liveSubmits[0]).toContain("missing ready.flag");
+    expect(liveSubmits[1]).toContain("Submitted.");
+  }, 120_000);
+
+  it.concurrent("excludes private offline verifier duration from recorded solver seconds", async () => {
+    let verifyStarted = 0;
+    const t0 = Date.now();
+    const slow = setup(
+      [
+        fauxAssistantMessage(
+          fauxToolCall("bash", { command: 'printf %s \'{"answer":"42"}\' > answer.json' }),
+          toolUse,
+        ),
+        fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
+      ],
+      {
+        verify: async () => {
+          verifyStarted = Date.now();
+          await Bun.sleep(600);
+          return { kind: "pass" };
+        },
+      },
+    );
+    expect(await solve(slow.request, noWait)).toEqual({ outcome: "pass" });
+    const totalSec = (Date.now() - t0) / 1000;
+    const beforeVerifySec = (verifyStarted - t0) / 1000;
+    const seconds = Number(slow.finished()[0]?.data.seconds ?? 99);
+    expect(seconds).toBeLessThanOrEqual(beforeVerifySec + 0.05);
+    expect(totalSec - seconds).toBeGreaterThanOrEqual(0.55);
   }, 120_000);
 });
 

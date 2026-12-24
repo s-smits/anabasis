@@ -1,18 +1,11 @@
 import { JUDGE, unadmitted } from "#src/kernel/acceptance.ts";
 import { type Condition, conditionsOf } from "#src/kernel/condition.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
-import {
-  unsolved as noneAnswered,
-  type Paired,
-  type StepTest,
-  stepTestIn,
-  testOf,
-} from "#src/kernel/compare.ts";
+import { unsolved as noneAnswered, type StepTest, stepTestIn, testOf } from "#src/kernel/compare.ts";
 import { lastReports, pairsReported, poolOf, referenceOf } from "#src/kernel/reports.ts";
 import { type Traced, tracesIn } from "#src/kernel/trace.ts";
 import { spendOf } from "#src/kernel/meter.ts";
 import { effectiveRulings, examinerSessions, practiceRan, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
-import type { Judged } from "#src/kernel/solves.ts";
 import { heldAtGate, releasedVersions, taskSets } from "#src/kernel/task.ts";
 import { blockingOf, OBJECTIVE } from "#src/kernel/verify.ts";
 import { CHECK_DEFECT, STARTED as COMPARISON_STARTED, REPORTED } from "#src/campaign/comparison.ts";
@@ -32,7 +25,6 @@ export const BUILD_END = "build.finished";
 export const EXAM_START = "exam.started";
 export const EXAM_END = "exam.finished";
 export { REPORTED };
-const INDEX_CACHE = new WeakMap<readonly LogEvent[], Index>();
 
 const LANE_TRIGGERS = [
   [
@@ -188,83 +180,13 @@ export interface Trigger {
   readonly detail: string;
 }
 
-export interface Solve {
-  readonly id: string;
-  readonly index: number;
-  readonly version: string;
-  readonly harness: string;
-  readonly condition: string;
-  readonly side: string;
-  readonly comparison: string | null;
-  readonly wallSeconds: number;
-  readonly modelTurns: number | null;
-  readonly load: number | null;
-  readonly cores: number | null;
-  readonly outcome: string | null;
-  readonly kind: string | null;
-  readonly cancelledBy: string | null;
-  readonly seconds: number;
-  readonly calls: string[];
-  readonly programs: string[];
-  errors: number;
-  readonly limit: string | null;
-  readonly model: string;
-  readonly served: readonly string[];
-  readonly task: string;
-  readonly turns: number | null;
-  readonly prompts: number | null;
-  readonly billed: number | null;
-  role: string | null;
-}
-
-export interface Build {
-  readonly session: string;
-  readonly from: number;
-  until: number;
-  readonly parent: string;
-  finished: JsonObject | null;
-  readonly calls: { readonly index: number; readonly tool: string; readonly args: JsonObject | null }[];
-}
-
 type Split = NonNullable<Parameters<typeof pairsReported>[2]>;
-
-export interface Compared {
-  readonly session: string;
-  readonly own: JsonObject;
-  readonly test: StepTest;
-  readonly began: number;
-  readonly at: number;
-  readonly last: JsonObject;
-  readonly build: Build | null;
-  readonly scoredSet: ReadonlySet<string>;
-  readonly scoring: readonly Solve[];
-  readonly pairs: (sides?: Split) => readonly Paired[];
-}
-
-export interface Index {
-  readonly events: readonly LogEvent[];
-  readonly conditions: ReadonlyMap<string, Condition>;
-  readonly solves: readonly Solve[];
-  readonly starts: ReadonlyMap<string, JsonObject>;
-  readonly solveById: ReadonlyMap<string, Solve>;
-  readonly traces: readonly Traced[];
-  readonly verdicts: ReadonlyMap<string, Judged>;
-  readonly rulings: ReadonlyMap<string, JsonObject>;
-  readonly stands: ReadonlyMap<string, string | null>;
-  readonly states: ReadonlyMap<string, string>;
-  readonly builds: readonly Build[];
-  readonly compared: readonly Compared[];
-  readonly held: readonly string[];
-  readonly released: readonly string[];
-  readonly of: (kind: LogEvent["kind"]) => JsonObject[];
-}
 
 export const text = (value: JsonValue | undefined): string => (isString(value) ? value : "");
 export const count = (value: JsonValue | undefined): number => (isNumber(value) ? value : 0);
 export const items = (value: JsonValue | undefined): readonly JsonValue[] =>
   Array.isArray(value) ? value : [];
 export const strings = (value: JsonValue | undefined): string[] => items(value).filter(isString);
-export const measured = (solve: Solve): boolean => ["pass", "fail", "flagged"].includes(solve.outcome ?? "");
 export const share = (part: number, whole: number): string => `${String(part)} of ${String(whole)}`;
 export const percent = (part: number): string => `${(part * 100).toFixed(1)}%`;
 export const fired = (name: TriggerName, detail: string): Trigger => ({ lane: TRIGGERS[name], name, detail });
@@ -275,12 +197,8 @@ export const emit = (specs: readonly (readonly [boolean, TriggerName, string])[]
 
 export function tallyOf(tested: JsonValue | undefined, method: StepTest = "wilcoxon") {
   const record = asRecord(tested);
-  if (record === null) {
-    return null;
-  }
-  if (Array.isArray(record.unbilled)) {
-    return testOf(record.unbilled.filter(isNumber), method);
-  }
+  if (record === null) return null;
+  if (Array.isArray(record.unbilled)) return testOf(record.unbilled.filter(isNumber), method);
   return {
     wins: count(record.wins),
     losses: count(record.losses),
@@ -298,15 +216,13 @@ export const tally = (counts: Readonly<Record<string, number>>): string =>
 const placeIn = (own: JsonObject | undefined, harness: string | undefined): string | null =>
   own === undefined || harness === undefined
     ? null
-    : own.old === own.fresh
-      ? own.old === harness
+    : own.old === harness
+      ? own.fresh === harness
         ? "both"
-        : null
-      : harness === own.old
-        ? "old"
-        : harness === own.fresh
-          ? "new"
-          : null;
+        : "old"
+      : own.fresh === harness
+        ? "new"
+        : null;
 
 export const emptyReport = (data: JsonObject) =>
   data.scored === null && Array.isArray(data.versions) && data.versions.length === 0;
@@ -315,75 +231,81 @@ function solvesOf(
   events: readonly LogEvent[],
   traces: readonly Traced[],
   conditions: ReadonlyMap<string, Condition>,
-  starts: Index["starts"],
-): Map<string, Solve> {
+  starts: ReadonlyMap<string, JsonObject>,
+) {
   const tries = examinerSessions(events);
   const solves = new Map(
-    solvesIn(events).map(({ id, started, condition: named, ending, start, end }): [string, Solve] => {
+    solvesIn(events).map(({ id, started, condition: named, ending, start, end }) => {
       const cond = conditions.get(named);
       const [minute] = items(start.load);
       const limits = asRecord(start.limits);
       const modelTurns = asNumber(limits?.modelTurns);
-      return [
+      const [calls, programs]: [string[], string[]] = [[], []];
+      const limit: string | null =
+        modelTurns !== null && count(end?.turns) === modelTurns ? "last turn" : null;
+      const role: string | null =
+        placeIn(isString(start.comparison) ? starts.get(start.comparison) : undefined, cond?.harness) ??
+        (tries.has(start.comparison) ? "try" : null);
+      const row = {
         id,
-        {
-          id,
-          index: started,
-          version: cond?.task ?? "",
-          harness: cond?.harness ?? "",
-          condition: named,
-          side: cond?.side ?? "",
-          comparison: asString(start.comparison),
-          wallSeconds: count(limits?.wallSeconds),
-          modelTurns,
-          load: asNumber(minute),
-          cores: asNumber(start.cores),
-          outcome: end === null ? null : text(ending?.outcome),
-          kind: asString(ending?.kind),
-          cancelledBy: asString(ending?.cancelledBy),
-          seconds: count(end?.seconds),
-          calls: [],
-          programs: [],
-          errors: 0,
-          limit: modelTurns !== null && count(end?.turns) === modelTurns ? "last turn" : null,
-          model: cond?.model ?? "",
-          served: strings(end?.responseModels),
-          task: text(start.task),
-          turns: asNumber(end?.turns),
-          prompts: asNumber(end?.prompts),
-          billed: asNumber(end?.billed),
-          role:
-            placeIn(isString(start.comparison) ? starts.get(start.comparison) : undefined, cond?.harness) ??
-            (tries.has(start.comparison) ? "try" : null),
-        },
-      ];
+        index: started,
+        version: cond?.task ?? "",
+        harness: cond?.harness ?? "",
+        condition: named,
+        side: cond?.side ?? "",
+        comparison: asString(start.comparison),
+        wallSeconds: count(limits?.wallSeconds),
+        modelTurns,
+        load: asNumber(minute),
+        cores: asNumber(start.cores),
+        outcome: end === null ? null : text(ending?.outcome),
+        kind: asString(ending?.kind),
+        cancelledBy: asString(ending?.cancelledBy),
+        seconds: count(end?.seconds),
+        calls,
+        programs,
+        errors: 0,
+        limit,
+        model: cond?.model ?? "",
+        served: strings(end?.responseModels),
+        task: text(start.task),
+        turns: asNumber(end?.turns),
+        prompts: asNumber(end?.prompts),
+        billed: asNumber(end?.billed),
+        role,
+      };
+      return [id, row] as const;
     }),
   );
   for (const call of traces) {
     const solve = call.seat === "solve" ? solves.get(call.id) : undefined;
-    if (solve === undefined || call.part !== "call") {
-      continue;
-    }
+    if (solve === undefined || call.part !== "call") continue;
     solve.calls.push(call.tool);
-    if (call.tool === "bash") {
-      solve.programs.push(...callPrograms(call).programs);
-    }
+    if (call.tool === "bash") solve.programs.push(...callPrograms(call).programs);
     solve.errors += call.isError ? 1 : 0;
   }
   return solves;
 }
 
-function buildsOf(events: readonly LogEvent[], traces: readonly Traced[]): Build[] {
-  const builds: Build[] = [];
-  const bySession = new Map<string, Build>();
+export type Solve = ReturnType<typeof solvesOf> extends Map<string, infer S> ? S : never;
+export const measured = (solve: Solve): boolean => ["pass", "fail", "flagged"].includes(solve.outcome ?? "");
+
+function buildsOf(events: readonly LogEvent[], traces: readonly Traced[]) {
+  const builds: {
+    readonly session: string;
+    readonly from: number;
+    until: number;
+    readonly parent: string;
+    finished: JsonObject | null;
+    readonly calls: { readonly index: number; readonly tool: string; readonly args: JsonObject | null }[];
+  }[] = [];
+  const bySession = new Map<string, (typeof builds)[number]>();
   for (const { index, event } of eventsOf(events, ["build.started", BUILD_END])) {
     const session = text(event.data.session);
     if (event.kind === "build.started") {
       const last = builds.at(-1);
-      if (last !== undefined) {
-        last.until = index;
-      }
-      const build: Build = {
+      if (last !== undefined) last.until = index;
+      const build: (typeof builds)[number] = {
         session,
         from: index,
         until: events.length,
@@ -395,31 +317,28 @@ function buildsOf(events: readonly LogEvent[], traces: readonly Traced[]): Build
       bySession.set(session, build);
     } else {
       const build = bySession.get(session);
-      if (build !== undefined) {
-        build.finished = event.data;
-      }
+      if (build !== undefined) build.finished = event.data;
     }
   }
-  for (const call of traces) {
-    if (call.seat === "build" && call.part === "call") {
-      bySession.get(call.id)?.calls.push({ index: call.index, tool: call.tool, args: asRecord(call.args) });
-    }
-  }
+  for (const c of traces)
+    if (c.seat === "build" && c.part === "call")
+      bySession.get(c.id)?.calls.push({ index: c.index, tool: c.tool, args: asRecord(c.args) });
   return builds;
 }
 
-function comparedOf(events: readonly LogEvent[], log: Pick<Index, "solves" | "builds">): Compared[] {
+export type Build = ReturnType<typeof buildsOf>[number];
+
+function comparedOf(
+  events: readonly LogEvent[],
+  log: { readonly solves: readonly Solve[]; readonly builds: readonly Build[] },
+) {
   const beganBy = new Map<JsonValue | undefined, number>();
-  for (const { index, event } of eventsOf(events, COMPARISON_STARTED)) {
-    if (!beganBy.has(event.data.session)) {
-      beganBy.set(event.data.session, index);
-    }
-  }
+  for (const { index, event } of eventsOf(events, COMPARISON_STARTED))
+    if (!beganBy.has(event.data.session)) beganBy.set(event.data.session, index);
   const checkpoints = eventsOf(events, "build.checkpoint");
   return lastReports(events).map(({ session, index: at, data: last }) => {
-    const began = beganBy.get(session) ?? -1;
-    const own = events[at]?.data ?? last;
-    const test = stepTestIn(events[began]?.data ?? own);
+    const [began, own] = [beganBy.get(session) ?? -1, events[at]?.data ?? last];
+    const test = stepTestIn(asRecord(own.scored) ?? undefined, stepTestIn(events[began]?.data ?? own));
     const frozen = new Set(
       checkpoints.flatMap(({ index, event: { data } }) =>
         index < at && data.harness === own.fresh ? [data.session] : [],
@@ -441,7 +360,7 @@ function comparedOf(events: readonly LogEvent[], log: Pick<Index, "solves" | "bu
         scoredSet.has(s.version) &&
         (isString(own.setting) ? s.comparison === session : build !== null && s.index > build.from),
     );
-    const folded = new Map<Split, readonly Paired[]>();
+    const folded = new Map<Split, ReturnType<typeof pairsReported>>();
     const pairs = (sides: Split = "both") => {
       const found = folded.get(sides) ?? pairsReported(events, { session, index: at, data: last }, sides);
       folded.set(sides, found);
@@ -451,30 +370,25 @@ function comparedOf(events: readonly LogEvent[], log: Pick<Index, "solves" | "bu
   });
 }
 
-export function indexOf(events: readonly LogEvent[]): Index {
-  const cached = INDEX_CACHE.get(events);
-  if (cached !== undefined) {
-    return cached;
-  }
-  const conditions = conditionsOf(events);
+export type Compared = ReturnType<typeof comparedOf>[number];
+
+function buildIndex(events: readonly LogEvent[]) {
+  const [conditions, traces, { states, held, released }] = [
+    conditionsOf(events),
+    tracesIn(events),
+    taskSets(events),
+  ];
   const of = (kind: LogEvent["kind"]) => eventsOf(events, kind).map(({ event }) => event.data);
-  const { states, held, released } = taskSets(events);
-  const traces = tracesIn(events);
   const starts = new Map(
     of(COMPARISON_STARTED).flatMap((data) => (isString(data.session) ? [[data.session, data] as const] : [])),
   );
   const solveById = solvesOf(events, traces, conditions, starts);
-  const solves = [...solveById.values()];
-  const builds = buildsOf(events, traces);
+  const [solves, builds] = [[...solveById.values()], buildsOf(events, traces)];
   const compared = comparedOf(events, { solves, builds });
-  for (const { own, scoring } of compared) {
-    for (const s of scoring) s.role ??= placeIn(own, s.harness);
-  }
+  for (const { own, scoring } of compared) for (const s of scoring) s.role ??= placeIn(own, s.harness);
   const practice = new Set(practiceRan(events).map(({ id }) => id));
-  for (const s of solves) {
-    if (s.role === null && practice.has(s.id)) s.role = "practice";
-  }
-  const built: Index = {
+  for (const s of solves) if (s.role === null && practice.has(s.id)) s.role = "practice";
+  return {
     events,
     conditions,
     starts,
@@ -491,6 +405,15 @@ export function indexOf(events: readonly LogEvent[]): Index {
     released,
     of,
   };
+}
+
+export type Index = ReturnType<typeof buildIndex>;
+const INDEX_CACHE = new WeakMap<readonly LogEvent[], Index>();
+
+export function indexOf(events: readonly LogEvent[]): Index {
+  const cached = INDEX_CACHE.get(events);
+  if (cached !== undefined) return cached;
+  const built = buildIndex(events);
   INDEX_CACHE.set(events, built);
   return built;
 }
@@ -523,6 +446,9 @@ export const practiceOf = (log: Index, build: Build): Solve[] =>
 export function instrumentTriggers(log: Index): Trigger[] {
   const reading = log.of("checker.read").at(-1);
   const frozen = log.of("contract.frozen").at(-1);
+  const admittedDigests = new Set(
+    log.of("checker.admitted").flatMap(({ digest }) => (isString(digest) ? [digest] : [])),
+  );
   const rows = items(reading?.rows)
     .map(asRecord)
     .filter((r) => r !== null);
@@ -592,7 +518,10 @@ export function instrumentTriggers(log: Index): Trigger[] {
     [frozen === undefined, "CHECKER NOT FROZEN", "no contract.frozen in the log"],
     [count(frozen?.faults) > 0, "FROZEN DESPITE FAULTS", plural(count(frozen?.faults), "fault")],
     [
-      frozen !== undefined && reading !== undefined && reading.checks !== frozen.checks,
+      frozen !== undefined &&
+        reading !== undefined &&
+        reading.checks !== frozen.checks &&
+        (!isString(reading.checks) || !admittedDigests.has(reading.checks)),
       "READ AT ANOTHER VERSION",
       "the last reading is of another check program than the frozen one",
     ],
@@ -652,13 +581,10 @@ export function taskTriggers(log: Index): Trigger[] {
   const passed = admissions.filter((d) => heldAtGate(d.outcome)).length;
   const [out, late] = [new Set<string>(), new Set<string>()];
   for (const { event } of eventsOf(log.events, ["task.state", COMPARISON_STARTED])) {
-    if (event.kind === "task.state" && event.data.state === "released") {
+    if (event.kind === "task.state" && event.data.state === "released")
       for (const version of releasedVersions(event.data)) out.add(version);
-    } else if (event.kind === COMPARISON_STARTED) {
-      for (const t of strings(event.data.tasks)) {
-        if (out.has(t)) late.add(t);
-      }
-    }
+    else if (event.kind === COMPARISON_STARTED)
+      for (const t of strings(event.data.tasks)) if (out.has(t)) late.add(t);
   }
   const reasons = countBy(
     admissions.filter((d) => d.outcome === "refused"),
@@ -674,26 +600,24 @@ export function taskTriggers(log: Index): Trigger[] {
     (s) =>
       s.seconds < s.wallSeconds * SMALL_DEADLINE_SHARE && s.turns !== null && s.turns <= SMALL_DEADLINE_TURNS,
   );
-  const sequences = new Set(quick.map((s) => s.calls.join(">"))).size;
   const heldSet = new Set(log.held);
-  const examOpened = new Map<string, number>();
-  for (const { index, event } of eventsOf(log.events, EXAM_START)) {
-    const s = text(event.data.session);
-    if (!examOpened.has(s)) {
-      examOpened.set(s, index);
-    }
-  }
+  const examOpened = new Map(
+    eventsOf(log.events, EXAM_START)
+      .toReversed()
+      .map(({ index, event }) => [text(event.data.session), index] as const),
+  );
   const reportedAt = eventsOf(log.events, REPORTED).map(({ index }) => index);
   const heard = [...Map.groupBy(proposed, (d) => text(d.session))].flatMap(([session, tasks]) => {
     const said = countBy(
       tasks.filter((d) => heldSet.has(text(d.version))),
       (d) => outcomes.get(text(d.version)) ?? "not compared",
     );
-    const opened = examOpened.get(session) ?? -1;
-    const before = reportedAt.filter((at) => at < (opened < 0 ? log.events.length - 1 : opened)).length;
+    const cutoff = examOpened.get(session) ?? log.events.length - 1;
     return Object.keys(said).length === 0
       ? []
-      : [`${session}, opened after ${plural(before, "report")}: ${tally(said)}`];
+      : [
+          `${session}, opened after ${plural(reportedAt.filter((at) => at < cutoff).length, "report")}: ${tally(said)}`,
+        ];
   });
   return [
     ...emit([
@@ -706,10 +630,7 @@ export function taskTriggers(log: Index): Trigger[] {
       [
         late.size > 0,
         "SCORED AFTER RELEASE",
-        [
-          `${share(late.size, out.size)} released tasks scored after their release:`,
-          ...[...late].map(short),
-        ].join(" "),
+        `${share(late.size, out.size)} released tasks scored after their release: ${[...late].map(short).join(" ")}`,
       ],
       [
         unanswered > 0,
@@ -722,7 +643,7 @@ export function taskTriggers(log: Index): Trigger[] {
       [
         done.length > 0 && quick.length * 2 > done.length,
         "PASSES AT A SMALL WALL SHARE",
-        `${share(quick.length, done.length)} test-side passes, in ${plural(sequences, "call sequence")}`,
+        `${share(quick.length, done.length)} test-side passes, in ${plural(new Set(quick.map((s) => s.calls.join(">"))).size, "call sequence")}`,
       ],
       [heard.length > 0, "OUTCOMES BY SESSION", `held, by ${by}: ${heard.join("; ")}`],
     ]),

@@ -1,3 +1,4 @@
+import type { Static } from "typebox";
 import { Check } from "typebox/value";
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import { draftContentDigest, formatDraftFinding, reviewDraft } from "#src/audit/draft-audit.ts";
@@ -8,9 +9,7 @@ import { sha256 } from "#src/meta/digest.ts";
 import { refuseNamingHome } from "#src/builder/store.ts";
 import {
   CHECKER_EXTENSION,
-  type CheckerExtension,
   checkerFields,
-  checkRuleIds,
   type Draft,
   draftFaults,
   draftOf,
@@ -19,6 +18,7 @@ import {
 } from "#src/examiner/draft.ts";
 import {
   authoredFaults,
+  type Checker,
   checkerDigest,
   type Control,
   frozenChecker,
@@ -277,7 +277,7 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
       return {
         id,
         assertion,
-        citedDecisionIds: checkRuleIds({ rule, rules }),
+        citedDecisionIds: [...new Set([rule, ...(rules ?? [])])],
         execution: {
           families: "all",
           artifactPaths: ["$"],
@@ -335,11 +335,9 @@ interface Exam extends Staged {
   readonly otherTrees?: readonly string[];
 }
 
-function openExam(
-  staged: Staged,
-  draft: Draft,
-  environment: Pick<Exam, "bundle" | "otherTrees" | "packRoots"> = staged,
-) {
+type ExamEnv = Pick<Exam, "bundle" | "otherTrees" | "packRoots">;
+
+function openExam(staged: Staged, draft: Draft, environment: ExamEnv = staged) {
   const { bundle, checks } = staged;
   const { otherTrees, packRoots } = environment;
   const tools = join(environment.bundle, TOOL_TREE_DIR);
@@ -395,10 +393,12 @@ function authority(events: readonly LogEvent[]) {
   return { opening, frozen, admitted: new Set(admitted.filter(isString)) };
 }
 
-function extensionOf(exam: Exam, source: CheckerExtension, lane?: RubricLane) {
+type CheckerExtension = Static<typeof CHECKER_EXTENSION>;
+
+function extensionOf(exam: Exam, source: CheckerExtension, lane: RubricLane | null = null) {
   const { baseline: _baseline, ...shared } = exam.draft;
   const draft = { ...shared, ...checkerFields(source) };
-  if (lane) {
+  if (lane !== null) {
     const faults = draftFaults(draft, lane, 2);
     if (faults.length > 0) throw new Error(faults.join("\n"));
   }
@@ -408,21 +408,88 @@ function extensionOf(exam: Exam, source: CheckerExtension, lane?: RubricLane) {
   return seen;
 }
 
-function requireApproval(base: OpenExam, seen: OpenExam, session: string, prior: readonly LogEvent[]) {
-  const { admitted, frozen } = authority(prior);
-  const audit = prior.findLast((e) => e.kind === "referee.draft" && e.data.session === session)?.data;
-  const instrument = checkerDigest(seen.checker);
+function extensionDraftDigest(source: CheckerExtension, instrument: string): string {
+  const fields = checkerFields(source);
+  const tasks: Task[] = fields.tasks.map((task, index) => ({ taskId: exampleId(index), ...task }));
+  const controls: Control[] = fields.accept.map(({ task, answer, files }) => ({
+    taskId: exampleId(task),
+    answer,
+    refusedBy: null,
+    ...keyIfDefined("files", files && textFiles(files)),
+  }));
+  return draftContentDigest(instrument, tasks, controls);
+}
+
+function auditRecordFault(
+  prior: readonly LogEvent[],
+  want: { readonly session: string; readonly instrument: string; readonly draftDigest: string },
+): string | null {
+  const audit = prior.findLast((e) => e.kind === "referee.draft" && e.data.session === want.session)?.data;
   if (
-    frozen.contract !== seen.checker.contract ||
-    frozen.tools !== seen.checker.tools ||
-    frozen.checks !== base.checker.checks ||
     audit?.verdict !== "sound" ||
     isString(audit.error) ||
     !Array.isArray(audit.probeRows) ||
     audit.probeRows.length === 0 ||
+    audit.instrumentDigest !== want.instrument ||
+    audit.draftDigest !== want.draftDigest
+  )
+    return "Unapproved or changed checker";
+  return null;
+}
+
+interface AdmittedExtension {
+  readonly index: number;
+  readonly session: string;
+  readonly digest: string;
+  readonly source: CheckerExtension;
+}
+
+function admittedExtensions(events: readonly LogEvent[], frozen: Checker, frozenAt: number) {
+  const admitted = new Map<string, AdmittedExtension>();
+  for (const [index, { kind, data }] of events.entries()) {
+    if (kind === "checker.admitted") {
+      const { source, digest, session } = data;
+      if (index <= frozenAt || !isString(digest) || !Check(CHECKER_EXTENSION, source))
+        return { fault: "invalid checker admission", admitted };
+      if (session !== `checker-${hashJsonValue(source)}` || admitted.has(digest))
+        return { fault: "duplicate or mismatched checker admission", admitted };
+      const instrument = checkerDigest({
+        contract: frozen.contract,
+        checks: digest,
+        ...keyIfDefined("tools", frozen.tools),
+      });
+      const draftDigest = extensionDraftDigest(source, instrument);
+      const fault = auditRecordFault(events.slice(0, index), { session, instrument, draftDigest });
+      if (fault !== null) return { fault: `${fault} (${digest.slice(0, 8)})`, admitted };
+      admitted.set(digest, { index, session, digest, source });
+    } else if (
+      kind === "task.proposed" &&
+      isString(data.checker) &&
+      data.checker !== frozen.checks &&
+      !admitted.has(data.checker)
+    ) {
+      return { fault: `unadmitted task checker (${data.checker.slice(0, 8)})`, admitted };
+    }
+  }
+  return { fault: null, admitted };
+}
+
+export const checkerExtensionFault = (
+  events: readonly LogEvent[],
+  frozen: Checker,
+  frozenAt: number,
+): string | null => admittedExtensions(events, frozen, frozenAt).fault;
+
+function requireApproval(base: OpenExam, seen: OpenExam, session: string, prior: readonly LogEvent[]) {
+  const { admitted, frozen } = authority(prior);
+  const instrument = checkerDigest(seen.checker);
+  const draftDigest = draftContentDigest(instrument, seen.tasks, packControls(seen.bundle));
+  if (
+    frozen.contract !== seen.checker.contract ||
+    frozen.tools !== seen.checker.tools ||
+    frozen.checks !== base.checker.checks ||
     base.brief.truthChecks.some((c) => !admitted.has(c.id)) ||
-    audit.instrumentDigest !== instrument ||
-    audit.draftDigest !== draftContentDigest(instrument, seen.tasks, packControls(seen.bundle))
+    auditRecordFault(prior, { session, instrument, draftDigest }) !== null
   )
     throw new Error("Unapproved or changed checker");
 }
@@ -430,25 +497,34 @@ function requireApproval(base: OpenExam, seen: OpenExam, session: string, prior:
 export function taskCheckers(exam: Exam) {
   const { log, events } = exam;
   const base = openExam(exam, exam.draft, exam);
-  const known = new Map<string | undefined, OpenExam>([[undefined, base]]);
+  const known = new Map<string | undefined, OpenExam>([
+    [undefined, base],
+    [base.checker.checks, base],
+  ]);
   function resolve(digest: string | undefined) {
     const selected = known.get(digest);
     if (!selected || hashJsonValue(checkProgramVersion(selected.checks)) !== selected.checker.checks)
       throw new Error("Unknown or changed task checker");
     return selected;
   }
-  for (const [index, event] of events.entries()) {
-    const { kind, data } = event;
-    if (kind === "checker.admitted") {
-      const { source, digest, session } = data;
-      if (!Check(CHECKER_EXTENSION, source) || session !== `checker-${hashJsonValue(source)}`)
-        throw new Error("Invalid checker admission");
+  const hasExtensions = events.some(
+    ({ kind, data }) =>
+      kind === "checker.admitted" || (kind === "task.proposed" && data.checker !== undefined),
+  );
+  if (hasExtensions) {
+    const frozenAt = events.findLastIndex(({ kind }) => kind === "contract.frozen");
+    const frozen = frozenChecker(events);
+    if (frozen === null) throw new Error("Unapproved or changed checker");
+    const { fault, admitted } = admittedExtensions(events, frozen, frozenAt);
+    if (fault !== null) throw new Error(fault);
+    for (const { index, session, digest, source } of admitted.values()) {
       const seen = extensionOf(exam, source);
-      if (digest !== seen.checker.checks || known.has(digest)) throw new Error("Invalid or changed checker");
+      if (digest !== seen.checker.checks) throw new Error("Invalid or changed checker");
       requireApproval(base, seen, session, events.slice(0, index));
       known.set(digest, seen);
     }
-    if (kind === "task.proposed" && (known.size > 1 || data.checker !== undefined)) {
+    for (const event of events) {
+      if (event.kind !== "task.proposed") continue;
       const row = proposalsOf([event])[0];
       const task = row?.task;
       const seen = known.get(task?.checker);
@@ -464,45 +540,50 @@ export function taskCheckers(exam: Exam) {
     return packageOf(seen.checks, task, seen.brief);
   };
   async function admit(
-    reader: AuditorConfig,
-    repoRoot: string,
     source: string | CheckerExtension,
     signal: AbortSignal,
+    audit: { readonly reader: AuditorConfig; readonly repoRoot: string },
   ) {
     const { opening, admitted } = authority(read(log, TRACE_KINDS));
     if (isString(source)) return resolve(source).checker.checks;
     const seen = extensionOf(exam, source, opening.judged ? "judged" : "code-only");
     const digest = seen.checker.checks;
-    if (known.has(digest)) return resolve(digest).checker.checks;
     if (digest === base.checker.checks) throw new Error("Use the opening checker without an extension.");
+    if (known.has(digest)) return resolve(digest).checker.checks;
     const { reading, ...target } = await controlsOf(seen, 2, true);
     const errors = [...reading.faults, ...authoredFaults(reading.checks, admitted)];
     if (errors.length > 0) throw new Error(errors.join("\n"));
     const session = `checker-${hashJsonValue(source)}`;
-    const review = await reviewDraft(
-      { ...reader, kill: signal },
-      {
-        ...target,
-        log,
-        session,
-        prompt: opening.prompt ?? "",
-        notes: reading.notes,
-        canJudge: opening.judged,
-        sandbox: {
-          repoRoot,
-          otherTrees: exam.otherTrees ?? [],
-          engines: { checks: seen.checks, tools: seen.tools },
+    const instrument = checkerDigest(seen.checker);
+    const draftDigest = draftContentDigest(instrument, target.tasks, target.controls);
+    if (auditRecordFault(read(log, TRACE_KINDS), { session, instrument, draftDigest }) !== null) {
+      const review = await reviewDraft(
+        { ...audit.reader, kill: signal },
+        {
+          ...target,
+          log,
+          session,
+          prompt: opening.prompt ?? "",
+          notes: reading.notes,
+          canJudge: opening.judged,
+          sandbox: {
+            repoRoot: audit.repoRoot,
+            otherTrees: exam.otherTrees ?? [],
+            engines: { checks: seen.checks, tools: seen.tools },
+          },
         },
-      },
-    );
-    if (review.verdict !== "sound")
-      throw new Error([review.summary, ...review.findings.map((x) => formatDraftFinding(x))].join("\n"));
-    signal.throwIfAborted();
-    requireApproval(base, seen, session, read(log, TRACE_KINDS));
-    if (!known.has(digest)) {
-      append(log, "checker.admitted", { session, digest, source: requireJsonValue(source) });
-      known.set(digest, seen);
+      );
+      if (review.verdict !== "sound")
+        throw new Error([review.summary, ...review.findings.map((x) => formatDraftFinding(x))].join("\n"));
     }
+    signal.throwIfAborted();
+    const latest = read(log, TRACE_KINDS);
+    requireApproval(base, seen, session, latest);
+    const recorded = latest.some((e) => e.kind === "checker.admitted" && e.data.digest === digest);
+    if (!known.has(digest) && !recorded) {
+      append(log, "checker.admitted", { session, digest, source: requireJsonValue(source) });
+    }
+    if (!known.has(digest)) known.set(digest, seen);
     return digest;
   }
   const { brief, contract, checker, tasks } = base;

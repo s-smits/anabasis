@@ -124,6 +124,20 @@ describe("an operator's word", () => {
     expect(pendingAfterReport(preArmed)).toEqual(["the promotion of a reported step"]);
     expect(pausePointReached(preArmed, "reported", 0)).toBe(false);
     expect(paused(preArmed, 0, START + 301_000, minutes)).toBe(false);
+    expect(
+      pausePointReached(
+        [
+          event("campaign.opened", {}, 0),
+          event(
+            "comparison.reported",
+            { old: "s", fresh: "h1", reading: "not-scored", abandoned: true },
+            1000,
+          ),
+        ],
+        "reported",
+        0,
+      ),
+    ).toBe(false);
 
     const confirmed = [
       ...preArmed,

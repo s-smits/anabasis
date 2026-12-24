@@ -30,17 +30,6 @@ interface RunSyncResult {
   stderr: Uint8Array;
 }
 
-interface SpawnSyncOptions {
-  cmd: string[];
-  stdin: Uint8Array;
-  stdout: "pipe";
-  stderr: "pipe";
-  cwd?: string;
-  env?: Record<string, string | undefined>;
-  timeout?: number;
-  maxBuffer?: number;
-}
-
 export function killProcessGroupId(processGroupId: number, signal: RuntimeSignal): boolean {
   if (!Number.isSafeInteger(processGroupId) || processGroupId <= 1) return false;
   for (const target of [-processGroupId, processGroupId]) {
@@ -97,46 +86,95 @@ export async function interruptAndReapProcessGroup(child: Bun.Subprocess, graceM
 }
 
 export function runSync(cmd: readonly string[], options: RunSyncOptions = {}): RunSyncResult {
-  const { input } = options;
-  const spawnOptions: SpawnSyncOptions = {
-    cmd: [...cmd],
-    stdin: input === undefined ? EMPTY : input instanceof Uint8Array ? input : ENCODER.encode(input),
-    stdout: "pipe",
-    stderr: "pipe",
-    ...keyIfDefined("cwd", options.cwd),
-    ...keyIfDefined("env", options.env),
-    ...keyIfDefined("timeout", options.timeout),
-    ...keyIfDefined("maxBuffer", options.maxBuffer),
-  };
+  const { input, maxBuffer } = options;
   try {
-    const result = Bun.spawnSync(spawnOptions);
-    const { maxBuffer } = options;
-    const cappedAt = maxBuffer !== undefined && result.stdout.length >= maxBuffer ? maxBuffer : null;
+    const result = Bun.spawnSync({
+      cmd: [...cmd],
+      stdin: input === undefined ? EMPTY : input instanceof Uint8Array ? input : ENCODER.encode(input),
+      stdout: "pipe",
+      stderr: "pipe",
+      ...keyIfDefined("cwd", options.cwd),
+      ...keyIfDefined("env", options.env),
+      ...keyIfDefined("timeout", options.timeout),
+      ...keyIfDefined("maxBuffer", maxBuffer),
+    });
     return {
-      cappedAt,
+      cappedAt: maxBuffer !== undefined && result.stdout.length >= maxBuffer ? maxBuffer : null,
       exitCode: result.signalCode === undefined ? result.exitCode : null,
       signal: result.signalCode === undefined ? null : String(result.signalCode),
       stdout: result.stdout,
       stderr: result.stderr,
     };
   } catch (error) {
-    const reason = ENCODER.encode(errorMessage(error));
-    return { cappedAt: null, exitCode: null, signal: null, stdout: EMPTY, stderr: reason };
+    return {
+      cappedAt: null,
+      exitCode: null,
+      signal: null,
+      stdout: EMPTY,
+      stderr: ENCODER.encode(errorMessage(error)),
+    };
   }
 }
 
-function endingOf({ exitCode, signal }: { exitCode: number | null; signal: string | null }): string {
-  if (exitCode !== null) return `exited ${exitCode}`;
-  return signal === null ? "could not start" : `died on ${signal}`;
+const endingOf = ({ exitCode, signal }: { exitCode: number | null; signal: string | null }): string =>
+  exitCode !== null ? `exited ${exitCode}` : signal === null ? "could not start" : `died on ${signal}`;
+
+export const decodeOutput = (bytes: Uint8Array): string => DECODER.decode(bytes);
+
+export async function raceTimed<T>(
+  work: Promise<T>,
+  wait: {
+    readonly ms: number;
+    readonly signal: AbortSignal;
+    readonly onAbort: string;
+    readonly onTimeout: string;
+  },
+): Promise<T> {
+  if (wait.signal.aborted) throw new Error(wait.onAbort);
+  const guard = Promise.withResolvers<never>();
+  const abort = () => guard.reject(new Error(wait.onAbort));
+  const timer = setTimeout(() => guard.reject(new Error(wait.onTimeout)), wait.ms);
+  wait.signal.addEventListener("abort", abort, { once: true });
+  try {
+    return await Promise.race([work, guard.promise]);
+  } finally {
+    clearTimeout(timer);
+    wait.signal.removeEventListener("abort", abort);
+  }
 }
 
-export function decodeOutput(bytes: Uint8Array): string {
-  return DECODER.decode(bytes);
+export function createLineReader(
+  stream: ReadableStream<Uint8Array>,
+  options: { readonly maxBytes: number; readonly overflow: string; readonly flushTail: boolean },
+) {
+  const [reader, decoder] = [stream.getReader(), new TextDecoder("utf-8")];
+  let buffered = "";
+  return {
+    nextLine: async (wait: Parameters<typeof raceTimed>[1]) => {
+      for (;;) {
+        const nl = buffered.indexOf("\n");
+        if (nl !== -1) {
+          const line = buffered.slice(0, nl);
+          buffered = buffered.slice(nl + 1);
+          return line;
+        }
+        if (wait.signal.aborted) return null;
+        const chunk = await raceTimed(reader.read(), wait);
+        if (chunk.done) {
+          const tail = options.flushTail ? buffered : "";
+          buffered = "";
+          return tail === "" ? null : tail;
+        }
+        buffered += decoder.decode(chunk.value, { stream: true });
+        if (buffered.length > options.maxBytes) throw new Error(options.overflow);
+      }
+    },
+    close: () => reader.cancel().catch(() => undefined),
+  };
 }
 
-export function zeroExitText(result: RunSyncResult): string | null {
-  return result.exitCode === 0 ? decodeOutput(result.stdout).trim() : null;
-}
+export const zeroExitText = (result: RunSyncResult): string | null =>
+  result.exitCode === 0 ? decodeOutput(result.stdout).trim() : null;
 
 export function runTextSyncOrThrow(cmd: readonly string[], options: RunSyncOptions = {}): string {
   const result = runSync(cmd, options);
@@ -167,9 +205,8 @@ async function drainBounded(stream: ReadableStream<Uint8Array>, exited: Promise<
     () => undefined,
   );
   try {
-    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+    for (let next = await reader.read(); !next.done; next = await reader.read())
       text += decoder.decode(next.value, { stream: true });
-    }
     return text + decoder.decode();
   } finally {
     done = true;
@@ -186,9 +223,8 @@ const FORWARDERS = (["SIGHUP", "SIGINT", "SIGTERM"] as const).map((signal) => {
       ["SIGKILL", 0],
     ] as const) {
       for (const id of LIVE_GROUPS) killProcessGroupId(id, step);
-      for (let waited = 0; waited < waitMs && [...LIVE_GROUPS].some(processGroupExists); waited += 10) {
+      for (let waited = 0; waited < waitMs && [...LIVE_GROUPS].some(processGroupExists); waited += 10)
         Bun.sleepSync(10);
-      }
     }
     for (const [name, handler] of FORWARDERS) runtimeProcess.off(name, handler);
     if (runtimeProcess.listenerCount(signal) === 0) processKill(runtimeProcess.pid, signal);
@@ -197,9 +233,8 @@ const FORWARDERS = (["SIGHUP", "SIGINT", "SIGTERM"] as const).map((signal) => {
 });
 
 function listenForInterrupts(): void {
-  for (const [signal, forward] of FORWARDERS) {
+  for (const [signal, forward] of FORWARDERS)
     if (!runtimeProcess.listeners(signal).includes(forward)) runtimeProcess.on(signal, forward);
-  }
 }
 
 function releaseIdleListeners(): void {
@@ -210,9 +245,7 @@ export async function runCaptured(
   cmd: readonly string[],
   options: Pick<RunSyncOptions, "cwd" | "env" | "timeout"> & { readonly signal?: AbortSignal } = {},
 ): Promise<{ exitCode: number | null; signal: string | null; stdout: string; stderr: string }> {
-  if (options.signal?.aborted === true) {
-    return { exitCode: null, signal: "ABORT", stdout: "", stderr: "" };
-  }
+  if (options.signal?.aborted === true) return { exitCode: null, signal: "ABORT", stdout: "", stderr: "" };
   try {
     listenForInterrupts();
     const child = capturedSpawn([...cmd], {
@@ -259,8 +292,7 @@ export async function runTextOrThrow(
   options: Parameters<typeof runCaptured>[1] = {},
 ): Promise<string> {
   const result = await runCaptured(cmd, options);
-  if (result.exitCode !== 0) {
+  if (result.exitCode !== 0)
     throw new Error(`${basename(cmd[0] ?? "")} ${endingOf(result)}: ${result.stderr.trim()}`);
-  }
   return result.stdout;
 }

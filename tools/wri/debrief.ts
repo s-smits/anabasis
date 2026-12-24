@@ -27,13 +27,6 @@ const DEBRIEF_ROLES = [
   "rejection-judge",
 ] as const;
 type DebriefRole = (typeof DEBRIEF_ROLES)[number];
-type DebriefCall = {
-  readonly model: string;
-  readonly effort: ThinkingLevel;
-  readonly system: string;
-  readonly opening: string;
-};
-
 type DebriefEntry = { readonly campaign: string; readonly role: DebriefRole } & (
   | { readonly status: "skipped" }
   | {
@@ -46,10 +39,14 @@ type DebriefEntry = { readonly campaign: string; readonly role: DebriefRole } & 
       readonly billed: number;
       readonly outPath: string;
       readonly crash: string | null;
-      readonly prompt: DebriefCall;
+      readonly prompt: {
+        readonly model: string;
+        readonly effort: ThinkingLevel;
+        readonly system: string;
+        readonly opening: string;
+      };
     }
 );
-
 interface DiscoveredTarget {
   readonly role: DebriefRole;
   readonly traceRole: TraceRole;
@@ -123,90 +120,74 @@ function samplePairs(pairs: readonly LogEvent[]): readonly LogEvent[] {
 const milestonesOf =
   (always: readonly string[], own: readonly string[], ids: ReadonlySet<string>) =>
   ({ kind, data }: LogEvent) =>
-    always.includes(kind) || (own.includes(kind) && ids.has(asString(data.session) ?? ""));
+    (always.includes(kind) && (kind !== "comparison.reported" || isString(data.session))) ||
+    (own.includes(kind) && ids.has(asString(data.session) ?? ""));
 
 function discoverSeatTarget(
   events: readonly LogEvent[],
   role: "examiner-draft" | "examiner" | "builder",
 ): DiscoveredTarget | null {
-  if (role === "examiner-draft") {
-    const last = eventsOf(events, "draft.started").at(-1)?.event.data;
-    const sid = asString(last?.session);
-    if (sid === null) return null;
-    const ids = new Set([sid]);
-    const hasPostFreezeExam = events.some(({ kind }) => kind === "exam.started");
-    const homeBase = hasPostFreezeExam ? join("examiner-homes", sid) : "examiner-home";
-    return {
-      role,
-      traceRole: "draft",
-      sessionLabel: sid,
-      ids,
-      model: asString(last?.model),
-      archiveSession: hasPostFreezeExam ? sid : undefined,
-      homeFiles: ["opening.md", "contract.json", "evaluator.py", "evaluator.ts"].map(
-        (file) => [homeBase, file] as const,
-      ),
-      matchMilestone: milestonesOf(
-        ["exam.drafted", "contract.frozen", "campaign.ended"],
-        ["draft.started", "draft.finished", "referee.draft", "referee.draft.refused"],
-        ids,
-      ),
-    };
-  }
-  if (role === "examiner") {
-    const starts = eventsOf(events, "exam.started");
-    const last = starts.at(-1)?.event.data;
-    const lastId = asString(last?.session);
-    if (lastId === null) return null;
-    const conv = asString(last?.conversation) ?? lastId;
-    const grouped = starts.flatMap(({ event: { data } }) => {
-      const sid = asString(data.session);
-      return sid !== null && (asString(data.conversation) ?? sid) === conv ? [sid] : [];
-    });
-    const ids = new Set(grouped);
-    return {
-      role,
-      traceRole: "exam",
-      sessionLabel: [...new Set([grouped[0], lastId])].join(".."),
-      ids,
-      model: asString(last?.model),
-      homeFiles: ["opening.md", "metrics.json", "reviews.json"].map(
-        (file) => ["examiner-home", file] as const,
-      ),
-      matchMilestone: milestonesOf(
-        ["comparison.reported", "harness.promoted", "campaign.ended"],
-        ["exam.started", "exam.finished"],
-        ids,
-      ),
-    };
-  }
-  const last = eventsOf(events, "build.started").at(-1)?.event.data;
+  const traceRole = role === "examiner-draft" ? "draft" : role === "examiner" ? "exam" : "build";
+  const starts = eventsOf(events, `${traceRole}.started`);
+  const last = starts.at(-1)?.event.data;
   const sid = asString(last?.session);
   if (sid === null) return null;
-  const ids = new Set([sid]);
-  const latestHarness = asString(
-    eventsOf(events, ["build.checkpoint", "build.finished"]).findLast(({ event }) =>
-      isString(event.data.harness),
-    )?.event.data.harness,
-  );
-  const homeFiles: (readonly [string, string])[] = [
-    [join("memory", sid), "MEMORY.md"],
-    ...(latestHarness === null
-      ? []
-      : [[join("states", latestHarness), join("agent", "BUILT_AGENTS.md")] as const]),
-  ];
+  const conv = asString(last?.conversation) ?? sid;
+  const grouped =
+    role === "examiner"
+      ? starts.flatMap(({ event: { data } }) => {
+          const s = asString(data.session);
+          return s !== null && (asString(data.conversation) ?? s) === conv ? [s] : [];
+        })
+      : [sid];
+  const ids = new Set(grouped);
+  const post = role === "examiner-draft" && events.some(({ kind }) => kind === "exam.started");
+  const latestHarness =
+    role === "builder"
+      ? asString(
+          eventsOf(events, ["build.checkpoint", "build.finished"]).findLast(({ event }) =>
+            isString(event.data.harness),
+          )?.event.data.harness,
+        )
+      : null;
+  const filesOf = (sub: string, names: readonly string[]) => names.map((f) => [sub, f] as const);
+  const [always, own, homeFiles] =
+    role === "examiner-draft"
+      ? [
+          ["exam.drafted", "contract.frozen", "campaign.ended"],
+          ["draft.started", "draft.finished", "referee.draft", "referee.draft.refused"],
+          filesOf(post ? join("examiner-homes", sid) : "examiner-home", [
+            "opening.md",
+            "contract.json",
+            "evaluator.py",
+            "evaluator.ts",
+          ]),
+        ]
+      : role === "examiner"
+        ? [
+            ["comparison.reported", "harness.promoted", "campaign.ended"],
+            ["exam.started", "exam.finished"],
+            filesOf("examiner-home", ["opening.md", "metrics.json", "reviews.json"]),
+          ]
+        : [
+            ["comparison.reported", "harness.promoted", "harness.reverted", "campaign.ended"],
+            ["build.started", "build.checkpoint", "build.finished"],
+            [
+              [join("memory", sid), "MEMORY.md"] as const,
+              ...(latestHarness === null
+                ? []
+                : [[join("states", latestHarness), join("agent", "BUILT_AGENTS.md")] as const]),
+            ],
+          ];
   return {
     role,
-    traceRole: "build",
-    sessionLabel: sid,
-    ids,
+    traceRole,
     model: asString(last?.model),
+    sessionLabel: [...new Set([grouped[0], sid])].join(".."),
+    ids,
+    archiveSession: post ? sid : undefined,
     homeFiles,
-    matchMilestone: milestonesOf(
-      ["comparison.reported", "harness.promoted", "harness.reverted", "campaign.ended"],
-      ["build.started", "build.checkpoint", "build.finished"],
-      ids,
-    ),
+    matchMilestone: milestonesOf(always, own, ids),
   };
 }
 
@@ -335,12 +316,15 @@ function activeWindowOf(
   for (const [index, event] of events.entries()) {
     if (event.kind === compactKind) {
       const sid = asString(target.traceRole === "referee" ? event.data.reader : event.data.session);
-      const failed = event.data.error !== null && event.data.error !== undefined;
-      if (!failed && sid !== null && target.ids.has(sid)) compactById.set(sid, index);
+      if (
+        (event.data.error === null || event.data.error === undefined) &&
+        sid !== null &&
+        target.ids.has(sid)
+      )
+        compactById.set(sid, index);
     }
-    if (target.matchMilestone(event)) {
+    if (target.matchMilestone(event))
       milestones.push(`[Event ${String(index)} ${event.kind}] ${projectMilestone(target.role, event)}`);
-    }
   }
   const compactedAt = compactById.size === 0 ? null : Math.max(...compactById.values());
   const blocks = traces.flatMap((item) => {
@@ -370,8 +354,7 @@ function buildPrompt(input: {
   readonly question?: string | undefined;
 }): { readonly system: string; readonly opening: string } {
   const { campaign, target, window: win, home, question } = input;
-  const isJudge = target.role.endsWith("-judge");
-  const questions = isJudge
+  const questions = target.role.endsWith("-judge")
     ? [
         "1. **Most blocking & what is lacking in judging:** What was most blocking to you during this session, and what is lacking about judging or auditing here?",
         "2. **Distortions, thresholds, and friction:** Where did thresholds, revision scoping, extract truncation, tool schemas, or bias pressure distort your verdicts or waste turns?",
@@ -382,10 +365,6 @@ function buildPrompt(input: {
         "2. **Contradictions, risks, and self-critique:** Where did you face conflicting incentives, redundant ceremony, or wasted turns, and what risks or blind spots did you notice in your own work?",
         "3. **What to remove or consolidate:** Which host mechanisms, rules, or prompt constraints should be removed, consolidated, or simplified rather than adding new components?",
       ];
-  const compNote =
-    win.compactedAt === null
-      ? "no compaction recorded"
-      : `last compaction at event ${String(win.compactedAt)}`;
   return {
     system:
       "You are stepping out of role after an Anabasis campaign session to give a candid first-person self-debrief grounded strictly in your reconstructed active context. You have no tools; answer directly in plain European English markdown.\n" +
@@ -400,7 +379,7 @@ function buildPrompt(input: {
       ...(win.milestones.length === 0 ? [] : ["", "## Session Milestones", win.milestones.join("\n")]),
       "",
       "## Reconstructed Active Context",
-      `Active post-compaction window: ${String(win.retainedBlocks)} of ${String(win.totalBlocks)} trace blocks retained (${compNote}).`,
+      `Active post-compaction window: ${String(win.retainedBlocks)} of ${String(win.totalBlocks)} trace blocks retained (${win.compactedAt === null ? "no compaction recorded" : `last compaction at event ${String(win.compactedAt)}`}).`,
       "",
       win.blocks.join("\n\n"),
     ].join("\n"),
@@ -414,7 +393,11 @@ function readyModel(name: string): Model<Api> {
   throw new Error(`codex auth is ${codex} for ${name}; renew with \`codex exec\``);
 }
 
-async function runLiveDebrief(call: DebriefCall) {
+async function interview(
+  planned: DebriefEntry,
+): Promise<{ readonly entry: DebriefEntry; readonly text: string }> {
+  if (planned.status === "skipped") return { entry: planned, text: "" };
+  const call = planned.prompt;
   const turns: AssistantMessage[] = [];
   const claudeTokens = Object.keys(runtimeProcess.env).filter((key) => CLAUDE_TOKEN_KEY.test(key));
   const run = await runAgent({
@@ -443,13 +426,20 @@ async function runLiveDebrief(call: DebriefCall) {
     .flatMap((turn) => textsOf(turn.content))
     .join("\n")
     .trim();
-  const crash = run.cut ? `debrief timed out after ${String(TIMEOUT_MS / 1000)}s` : run.crash;
-  return { text, billed: run.spent.billed, crash: crash ?? (text === "" ? "empty reply" : null) };
+  const rawCrash = run.cut ? `debrief timed out after ${String(TIMEOUT_MS / 1000)}s` : run.crash;
+  const crash = rawCrash ?? (text === "" ? "empty reply" : null);
+  return {
+    entry: { ...planned, status: crash === null ? "completed" : "failed", billed: run.spent.billed, crash },
+    text,
+  };
 }
 
-function formatRow(e: DebriefEntry): string {
-  const cells =
-    e.status === "skipped"
+const formatRow = (e: DebriefEntry): string =>
+  `| ${[
+    e.campaign,
+    e.role,
+    e.status,
+    ...(e.status === "skipped"
       ? ["-", "-", "none", "-", "-", INACTIVE]
       : [
           e.session,
@@ -458,22 +448,8 @@ function formatRow(e: DebriefEntry): string {
           `${String(e.retainedBlocks)}/${String(e.totalBlocks)}`,
           `$${e.billed.toFixed(2)}`,
           `\`${e.outPath}\``,
-        ];
-  return `| ${[e.campaign, e.role, e.status, ...cells].join(" | ")} |`;
-}
-
-function formatIndex(rows: readonly string[]): string {
-  return [
-    "# Agent self-debriefs",
-    "",
-    "Friction leads from active post-compaction agent contexts. Verify against raw logs and `HEAD`; never quote protected text in WRI reports.",
-    "",
-    "| campaign | role | status | session | model | compaction | blocks | billed | file |",
-    INDEX_RULE,
-    ...rows,
-    "",
-  ].join("\n");
-}
+        ]),
+  ].join(" | ")} |`;
 
 type DebriefInput = {
   readonly campaigns: readonly { readonly name: string; readonly log: string }[];
@@ -501,9 +477,8 @@ function planCampaign(
     const named = { campaign: campaign.name, role };
     if (target === null) return { ...named, status: "skipped" };
     const model = override ?? target.model;
-    if (model === null) {
+    if (model === null)
       throw new Error(`could not infer model for ${campaign.name} ${role}; pass --model <provider>/<id>`);
-    }
     const window = activeWindowOf(events, traces, target);
     const home = homeSnapshotOf(dirname(campaign.log), target);
     const prompt = buildPrompt({ campaign: campaign.name, target, window, home, question: input.question });
@@ -524,24 +499,13 @@ function planCampaign(
   });
 }
 
-type DebriefResult = { readonly entry: DebriefEntry; readonly text: string };
-
-async function interview(planned: DebriefEntry): Promise<DebriefResult> {
-  if (planned.status === "skipped") return { entry: planned, text: "" };
-  const { text, billed, crash } = await runLiveDebrief(planned.prompt);
-  return { entry: { ...planned, status: crash === null ? "completed" : "failed", billed, crash }, text };
-}
-
-function renderDebriefDoc(
+const renderDebriefDoc = (
   e: Exclude<DebriefEntry, { readonly status: "skipped" }>,
   text: string,
   question: string | undefined,
-): string {
-  return [
-    `# Agent self-debrief: ${e.role} (${e.session})`,
-    "",
-    "> Local WRI friction lead. Verify every claim against raw logs and `HEAD`; never copy excerpts into WRI reports, tracked files, or PRs.",
-    "",
+): string =>
+  [
+    `# Agent self-debrief: ${e.role} (${e.session})\n\n> Local WRI friction lead. Verify every claim against raw logs and \`HEAD\`; never copy excerpts into WRI reports, tracked files, or PRs.\n`,
     `- **Campaign:** ${e.campaign}`,
     `- **Model:** ${e.model} (${e.prompt.effort})`,
     `- **Compaction:** ${e.compactedAt === null ? "none" : `event ${String(e.compactedAt)}`}`,
@@ -549,39 +513,40 @@ function renderDebriefDoc(
     `- **Debrief billed:** $${e.billed.toFixed(2)}`,
     ...(question === undefined ? [] : [`- **Operator question:** ${question.trim()}`]),
     ...(e.crash === null ? [] : [`- **Crash, so the reply may be incomplete:** ${e.crash}`]),
-    "",
-    "---",
-    "",
-    text,
-    "",
+    `\n---\n\n${text}\n`,
   ].join("\n");
-}
 
-function priorIndexRows(out: string): Map<string, string> {
-  const rows = safeReadContained(out, join(DEBRIEF_DIR, INDEX_FILE))?.split(`${INDEX_RULE}\n`)[1] ?? "";
-  return new Map(
-    rows
-      .split("\n")
-      .filter((line) => line.startsWith("| "))
-      .map((line) => [line.split(" | ", 2).join(" | "), line]),
-  );
-}
-
-function publishDebriefs({ out, question }: DebriefInput, results: readonly DebriefResult[]): string {
+function publishDebriefs(
+  { out, question }: DebriefInput,
+  results: readonly { readonly entry: DebriefEntry; readonly text: string }[],
+): string {
   mkdirSync(out, { recursive: true });
   const dir = assertContainedNoSymlink(out, join(out, DEBRIEF_DIR));
   mkdirSync(dir, { recursive: true });
   const indexPath = assertContainedNoSymlink(out, join(dir, INDEX_FILE));
-  const lockPath = assertContainedNoSymlink(out, join(dir, INDEX_LOCK));
-  return withFileLock(lockPath, () => {
-    const merged = priorIndexRows(out);
+  return withFileLock(assertContainedNoSymlink(out, join(dir, INDEX_LOCK)), () => {
+    const prior = safeReadContained(out, join(DEBRIEF_DIR, INDEX_FILE))?.split(`${INDEX_RULE}\n`)[1] ?? "";
+    const merged = new Map(
+      prior
+        .split("\n")
+        .filter((line) => line.startsWith("| "))
+        .map((line) => [line.split(" | ", 2).join(" | "), line]),
+    );
     for (const { entry, text } of results) {
-      if (entry.status !== "skipped") {
+      if (entry.status !== "skipped")
         replaceFile(assertContainedNoSymlink(out, entry.outPath), renderDebriefDoc(entry, text, question));
-      }
       merged.set(`| ${entry.campaign} | ${entry.role}`, formatRow(entry));
     }
-    replaceFile(indexPath, formatIndex([...merged.values()]));
+    replaceFile(
+      indexPath,
+      [
+        "# Agent self-debriefs\n\nFriction leads from active post-compaction agent contexts. Verify against raw logs and `HEAD`; never quote protected text in WRI reports.\n",
+        "| campaign | role | status | session | model | compaction | blocks | billed | file |",
+        INDEX_RULE,
+        ...merged.values(),
+        "",
+      ].join("\n"),
+    );
     return indexPath;
   });
 }
@@ -596,17 +561,13 @@ export async function runWriDebrief(
   const before = digests();
   const planned = planDebriefs(input);
   const served = planned.flatMap((e) => (e.status === "skipped" ? [] : [readyModel(e.model).provider]));
-  if (input.login !== undefined && served.includes(CLAUDE)) {
+  if (input.login !== undefined && served.includes(CLAUDE))
     Object.assign(runtimeProcess.env, loginEnv(runtimeProcess.env, input.login));
-  }
   const results = await pooled(planned, CONCURRENCY, interview);
   if (digests() !== before) throw new Error("debrief mutated a campaign log");
   return { entries: results.map(({ entry }) => entry), indexPath: publishDebriefs(input, results) };
 }
 
-export function debriefsSummaryOf(out: string): string {
-  return (
-    safeReadContained(out, join(DEBRIEF_DIR, INDEX_FILE))?.trim() ??
-    "No agent self-debriefs recorded (run `bun run wri debrief --out <dir>` to interview active Examiner, Builder, and Judge contexts)."
-  );
-}
+export const debriefsSummaryOf = (out: string): string =>
+  safeReadContained(out, join(DEBRIEF_DIR, INDEX_FILE))?.trim() ??
+  "No agent self-debriefs recorded (run `bun run wri debrief --out <dir>` to interview active Examiner, Builder, and Judge contexts).";

@@ -344,6 +344,8 @@ function addReportReading(
   }
 }
 
+export const canonicalFamily = (family: string): string => family.trim().toLowerCase();
+
 export function releasedFamiliesOf(events: readonly LogEvent[], families = familiesOf(events)): Set<string> {
   const released = new Set<string>();
   for (const { event } of eventsOf(events, "task.state")) {
@@ -386,10 +388,10 @@ export function poolOf(events: readonly LogEvent[]) {
   }
   const awaitingReviewSet = new Set(awaitingReview);
   const families = familiesOf(events);
-  const releasedFamilies = releasedFamiliesOf(events, families);
+  const releasedFamilies = new Set([...releasedFamiliesOf(events, families)].map(canonicalFamily));
   const inReleasedFamily = (task: string) => {
     const family = families.get(task);
-    return isString(family) && releasedFamilies.has(family);
+    return isString(family) && releasedFamilies.has(canonicalFamily(family));
   };
   const eligible = held.filter((task) => !awaitingReviewSet.has(task) && !inReleasedFamily(task));
   return {

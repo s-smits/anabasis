@@ -39,10 +39,10 @@ import { keyIfDefined, keysIf } from "../../meta/optional-key.ts";
 import { join } from "../../meta/path.ts";
 import { capturedSpawn } from "../../meta/process.ts";
 import { errorMessage } from "../../meta/runtime-values.ts";
-import { decodeOutput, terminateAndReapProcessGroupId } from "../../meta/subprocess.ts";
+import { createLineReader, decodeOutput, terminateAndReapProcessGroupId } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
 import { toolchainSearchDirs, toolCliDir, toolTreeEnv } from "../../sandbox/isolation.ts";
-import { emptyTurn, usageOf } from "./turn.ts";
+import { addUsage, emptyTurn, usageOf } from "./turn.ts";
 import type { AgentRun, AgentSpec, traceSink } from "../session.ts";
 import {
   ANTIGRAVITY_PROVIDER,
@@ -144,32 +144,18 @@ function parseUsage(value: unknown): Usage | null {
       );
 }
 
-function addUsage(target: Usage, delta: Usage): void {
-  target.input += delta.input;
-  target.output += delta.output;
-  target.cacheRead += delta.cacheRead;
-  target.totalTokens += delta.input + delta.output + delta.cacheRead;
-  if ((delta.reasoning ?? 0) > 0) target.reasoning = (target.reasoning ?? 0) + (delta.reasoning ?? 0);
-}
-
-function diffUsage(total: Usage, recorded: Usage): Usage {
-  return usageOf(
-    Math.max(0, total.input - recorded.input),
-    Math.max(0, total.output - recorded.output),
-    Math.max(0, total.cacheRead - recorded.cacheRead),
-    Math.max(0, (total.reasoning ?? 0) - (recorded.reasoning ?? 0)),
-  );
-}
-
 function rejectRawStream(model: Model<Api>): AssistantMessageEventStream {
   const out = createAssistantMessageEventStream();
-  const turn = {
-    ...emptyTurn(model),
-    stopReason: "error" as const,
-    errorMessage:
-      "the Antigravity backend runs through the unmodified agy CLI via runAgent, never as a raw model proxy",
-  };
-  out.push({ type: "error", reason: "error", error: turn });
+  out.push({
+    type: "error",
+    reason: "error",
+    error: {
+      ...emptyTurn(model),
+      stopReason: "error",
+      errorMessage:
+        "the Antigravity backend runs through the unmodified agy CLI via runAgent, never as a raw model proxy",
+    },
+  });
   out.end();
   return out;
 }
@@ -249,17 +235,18 @@ async function executeDomainTool(
       api as ToolExecutionApi,
       withAbortSignal(run.shutdown, BACKGROUND_CONTEXT),
     );
-    const blocks: (TextContent | ImageContent)[] = [];
-    for (const part of result.output ?? []) {
-      if (part.type === "text") {
-        blocks.push({ type: "text", text: part.text });
-      } else if (part.type === "image") {
-        blocks.push({ type: "image", data: part.data, mimeType: part.mimeType });
-      }
-    }
-    for (const note of result.diagnostics ?? []) {
-      if (hasText(note.message)) blocks.push({ type: "text", text: note.message });
-    }
+    const blocks: (TextContent | ImageContent)[] = [
+      ...(result.output ?? []).flatMap((p): (TextContent | ImageContent)[] =>
+        p.type === "text"
+          ? [{ type: "text", text: p.text }]
+          : p.type === "image"
+            ? [{ type: "image", data: p.data, mimeType: p.mimeType }]
+            : [],
+      ),
+      ...(result.diagnostics ?? []).flatMap((n): TextContent[] =>
+        hasText(n.message) ? [{ type: "text", text: n.message }] : [],
+      ),
+    ];
     const content: (TextContent | ImageContent)[] =
       blocks.length > 0 ? blocks : [{ type: "text", text: streamed }];
     const allDiagnostics = [...diagnostics, ...(result.diagnostics ?? [])];
@@ -268,13 +255,13 @@ async function executeDomainTool(
       ...keysIf(result.isError === true, () => ({ isError: true })),
       ...keysIf(allDiagnostics.length > 0, () => ({ diagnostics: allDiagnostics })),
     });
-    seat.onTool?.("end", callId, tool.name);
-    return { content, isError: result.isError === true, terminated: seat.over?.() === true };
+    return { content, isError: result.isError === true };
   } catch (error) {
     const text = errorMessage(error);
     run.sink?.afterTool(call, { output: [{ type: "text", text }], isError: true });
+    return { content: [{ type: "text" as const, text }], isError: true };
+  } finally {
     seat.onTool?.("end", callId, tool.name);
-    return { content: [{ type: "text" as const, text }], isError: true, terminated: false };
   }
 }
 
@@ -289,36 +276,27 @@ function startMcpBridge(run: AntigravitySeatContext, domainTools: readonly ToolR
     })),
   };
   let callIndex = 0;
-  let terminated = false;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     idleTimeout: 0,
     fetch: async (request) => {
-      if (request.headers.get("authorization") !== `Bearer ${token}`) {
+      if (request.headers.get("authorization") !== `Bearer ${token}`)
         return new Response("unauthorized", { status: 401 });
-      }
-      if (request.method !== "POST") {
+      if (request.method !== "POST")
         return new Response("Method Not Allowed", { status: 405, headers: { allow: "POST" } });
-      }
       const mcp = new McpServer({ name: SERVER, version: "1.0.0" }, { capabilities: { tools: {} } });
       mcp.server.setRequestHandler(ListToolsRequestSchema, () => listPayload);
       mcp.server.setRequestHandler(CallToolRequestSchema, async (req) => {
         const tool = byName.get(req.params.name);
-        if (tool === undefined) {
-          return {
-            content: [{ type: "text" as const, text: `Unknown tool: ${req.params.name}` }],
-            isError: true,
-          };
-        }
-        const out = await executeDomainTool(
-          run,
-          tool,
-          `agy-mcp-${String((callIndex += 1))}`,
-          asRecord(req.params.arguments) ?? {},
-        );
-        if (out.terminated) terminated = true;
-        return { content: out.content, isError: out.isError };
+        return tool === undefined
+          ? { content: [{ type: "text" as const, text: `Unknown tool: ${req.params.name}` }], isError: true }
+          : await executeDomainTool(
+              run,
+              tool,
+              `agy-mcp-${String((callIndex += 1))}`,
+              asRecord(req.params.arguments) ?? {},
+            );
       });
       const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
       await mcp.connect(transport);
@@ -328,7 +306,6 @@ function startMcpBridge(run: AntigravitySeatContext, domainTools: readonly ToolR
   return {
     url: `http://127.0.0.1:${String(server.port)}/mcp`,
     token,
-    terminated: () => terminated,
     close: () => {
       server.stop(true).catch(() => undefined);
     },
@@ -341,35 +318,22 @@ function stageWorkspace(
   mcp: ReturnType<typeof startMcpBridge> | null,
 ): () => void {
   mkdirSync(workDir, { recursive: true });
-  const dirs = [
-    join(workDir, ".agents"),
-    join(workDir, ".agents", "agents"),
-    join(workDir, ".agents", "agents", AGENT_NAME),
-  ] as const;
+  const dirs = [".agents", ".agents/agents", `.agents/agents/${AGENT_NAME}`].map((d) => join(workDir, d));
   const existed = dirs.map(existsSync);
-  const agentFile = join(dirs[2], "agent.md");
-  const mcpFile = join(dirs[0], "mcp_config.json");
+  const [mcpDir = workDir, , agentDir = workDir] = dirs;
+  const [agentFile, mcpFile] = [join(agentDir, "agent.md"), join(mcpDir, "mcp_config.json")];
   const priorMcp = existsSync(mcpFile) ? readFileSync(mcpFile, "utf8") : null;
-  mkdirSync(dirs[2], { recursive: true });
+  mkdirSync(agentDir, { recursive: true });
   writeFileSync(
     agentFile,
     `---\nname: ${AGENT_NAME}\ndescription: Anabasis seat instructions\n---\n${system.trimEnd()}\n`,
   );
   if (mcp !== null) {
     const base = parseJsonObject(priorMcp ?? "") ?? {};
+    const entry = { serverUrl: mcp.url, headers: { Authorization: `Bearer ${mcp.token}` }, eager: true };
     writeFileSync(
       mcpFile,
-      `${capturedJsonStringify(
-        {
-          ...base,
-          mcpServers: {
-            ...asRecord(base.mcpServers),
-            [SERVER]: { serverUrl: mcp.url, headers: { Authorization: `Bearer ${mcp.token}` }, eager: true },
-          },
-        },
-        null,
-        2,
-      )}\n`,
+      `${capturedJsonStringify({ ...base, mcpServers: { ...asRecord(base.mcpServers), [SERVER]: entry } }, null, 2)}\n`,
     );
   }
   return () => {
@@ -378,11 +342,9 @@ function stageWorkspace(
       if (priorMcp === null) rmSync(mcpFile, { force: true });
       else writeFileSync(mcpFile, priorMcp);
     }
-    for (let i = dirs.length - 1; i >= 0; i -= 1) {
-      const dir = dirs[i];
-      if (existed[i] !== true && dir !== undefined && existsSync(dir) && readdirSync(dir).length === 0) {
+    for (const [i, dir] of dirs.entries().toArray().toReversed()) {
+      if (existed[i] !== true && existsSync(dir) && readdirSync(dir).length === 0)
         rmSync(dir, { recursive: true, force: true });
-      }
     }
   };
 }
@@ -431,70 +393,25 @@ function spawnAntigravity(
     if (envScript !== undefined) env.BASH_ENV = envScript;
   }
   if (toolBuild !== null) env.ANA_TOOLCHAIN_BUILD = toolBuild;
-  return capturedSpawn(
-    [
-      executable,
-      "--input-format",
-      "stream-json",
-      "--output-format",
-      "stream-json",
-      "--model",
-      modelSlug(seat.model, seat.effort),
-      "--agent",
-      AGENT_NAME,
-      "--sandbox",
-      "--disable-slash-commands",
-      "--settings",
-      settings,
-      ...(toolTree !== null ? ["--add-dir", toolTree] : []),
-      ...(cli !== null ? ["--add-dir", cli] : []),
-      ...(toolBuild !== null ? ["--add-dir", toolBuild] : []),
-    ],
-    { cwd: run.workDir, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", detached: true },
-  );
-}
-
-function createLineReader(stream: ReadableStream<Uint8Array>) {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder("utf-8");
-  let buffered = "";
-  return {
-    nextLine: async (quietMs: number, signal: AbortSignal): Promise<string | null> => {
-      for (;;) {
-        const nl = buffered.indexOf("\n");
-        if (nl !== -1) {
-          const line = buffered.slice(0, nl);
-          buffered = buffered.slice(nl + 1);
-          return line;
-        }
-        if (signal.aborted) return null;
-        const guard = Promise.withResolvers<never>();
-        const onAbort = () => guard.reject(new Error("the Antigravity seat was aborted"));
-        const timer = setTimeout(
-          () =>
-            guard.reject(new Error(`Antigravity CLI sent nothing for ${String(quietMs / 60_000)} minutes`)),
-          quietMs,
-        );
-        signal.addEventListener("abort", onAbort, { once: true });
-        try {
-          const chunk = await Promise.race([reader.read(), guard.promise]);
-          if (chunk.done) {
-            const tail = buffered;
-            buffered = "";
-            return tail === "" ? null : tail;
-          }
-          buffered += decoder.decode(chunk.value, { stream: true });
-          if (buffered.length > MAX_LINE_BYTES) throw new Error("Antigravity CLI emitted an oversized frame");
-        } finally {
-          clearTimeout(timer);
-          signal.removeEventListener("abort", onAbort);
-        }
-      }
-    },
-    close: async () => {
-      await reader.cancel().catch(() => undefined);
-    },
-  };
+  const args = [
+    executable,
+    ..."--input-format stream-json --output-format stream-json --sandbox --disable-slash-commands".split(" "),
+    "--model",
+    modelSlug(seat.model, seat.effort),
+    "--agent",
+    AGENT_NAME,
+    "--settings",
+    settings,
+    ...[toolTree, cli, toolBuild].flatMap((d) => (d === null ? [] : ["--add-dir", d])),
+  ];
+  return capturedSpawn(args, {
+    cwd: run.workDir,
+    env,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+    detached: true,
+  });
 }
 
 function recordTurn(state: StreamState, message: AssistantMessage): void {
@@ -557,6 +474,7 @@ async function handleStepUpdate(state: StreamState, update: JsonObject): Promise
       if (usage !== null) turn.usage = usage;
       recordTurn(state, turn);
       if (seat.most !== undefined && seat.turns.length >= seat.most) {
+        if (!state.run.shutdown.aborted) await seat.afterTools?.();
         await state.stopProcess();
         return false;
       }
@@ -572,7 +490,15 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
   let retry = false;
   const status = asString(result.status) ?? "ERROR";
   const total = parseUsage(result.usage);
-  const residual = total === null ? null : diffUsage(total, state.recorded);
+  const residual =
+    total === null
+      ? null
+      : usageOf(
+          Math.max(0, total.input - state.recorded.input),
+          Math.max(0, total.output - state.recorded.output),
+          Math.max(0, total.cacheRead - state.recorded.cacheRead),
+          Math.max(0, (total.reasoning ?? 0) - (state.recorded.reasoning ?? 0)),
+        );
   const used = residual !== null && residual.totalTokens + (residual.reasoning ?? 0) > 0;
   if (status !== "SUCCESS" || !state.turnRecorded) {
     const turn = emptyTurn(seat.model, state.servedModel);
@@ -611,7 +537,7 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
     }
   }
   state.turnRecorded = false;
-  const wake = retry ? "Continue." : stopped() ? null : await seat.afterTools?.();
+  const wake = retry ? "Continue." : run.shutdown.aborted ? null : await seat.afterTools?.();
   const nextPrompt = wake ?? (stopped() ? null : await seat.next?.());
   if (nextPrompt === undefined || nextPrompt === null || stopped()) {
     await state.endStdin();
@@ -624,11 +550,24 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
 
 async function readFrames(
   reader: ReturnType<typeof createLineReader>,
-  state: StreamState,
+  base: Pick<StreamState, "run" | "executable" | "over" | "stopProcess" | "endStdin" | "writePrompt">,
   quietMs: number,
 ): Promise<boolean> {
+  const state: StreamState = {
+    ...base,
+    activeTools: new Set(),
+    textByStep: new Map(),
+    recorded: usageOf(),
+    servedModel: undefined,
+    turnRecorded: false,
+  };
   for (;;) {
-    const line = await reader.nextLine(quietMs, state.run.shutdown);
+    const line = await reader.nextLine({
+      ms: quietMs,
+      signal: state.run.shutdown,
+      onAbort: "the Antigravity seat was aborted",
+      onTimeout: `Antigravity CLI sent nothing for ${String(quietMs / 60_000)} minutes`,
+    });
     if (line === null) return false;
     const frame = parseJsonObject(line.trim());
     const event = asString(frame?.event);
@@ -662,10 +601,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
   const mcp = domainTools.length > 0 ? startMcpBridge(run, domainTools) : null;
   const unstage = stageWorkspace(run.workDir, seat.system, mcp);
   const isolated = run.options.env?.HOME === undefined ? stageAntigravityHome() : null;
-  const over = () =>
-    seat.over?.() === true ||
-    mcp?.terminated() === true ||
-    (seat.most !== undefined && seat.turns.length >= seat.most);
+  const over = () => seat.over?.() === true || (seat.most !== undefined && seat.turns.length >= seat.most);
 
   let thrown: string | null = null;
   let proc: Bun.Subprocess<"pipe", "pipe", "pipe"> | undefined;
@@ -693,7 +629,11 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
         .text()
         .then((text) => text.trim())
         .catch(() => "");
-      reader = createLineReader(proc.stdout);
+      reader = createLineReader(proc.stdout, {
+        maxBytes: MAX_LINE_BYTES,
+        overflow: "Antigravity CLI emitted an oversized frame",
+        flushTail: true,
+      });
       const { stdin } = proc;
       const writePrompt = async (content: string) => {
         await stdin.write(`${capturedJsonStringify({ event: "user", message: { content } })}\n`);
@@ -711,19 +651,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
       await writePrompt(seat.opening);
       const completed = await readFrames(
         reader,
-        {
-          run,
-          executable,
-          over,
-          stopProcess,
-          endStdin,
-          writePrompt,
-          activeTools: new Set(),
-          textByStep: new Map(),
-          recorded: usageOf(),
-          servedModel: undefined,
-          turnRecorded: false,
-        },
+        { run, executable, over, stopProcess, endStdin, writePrompt },
         run.options.quiet ?? QUIET_MS,
       );
       const [code, stderr] = await Promise.all([proc.exited, stderrPromise]);

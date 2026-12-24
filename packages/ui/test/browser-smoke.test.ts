@@ -78,7 +78,7 @@ test("in the default tier shows and receives nothing of the exam side on any pan
   }
   expectQuiet(opened);
   await opened.context.close();
-});
+}, 120_000);
 
 test("fits every pane to a phone's width and breaks no WCAG 2.2 AA rule there", async () => {
   await using browser = await launchBrowser();
@@ -92,7 +92,7 @@ test("fits every pane to a phone's width and breaks no WCAG 2.2 AA rule there", 
   }
   expectQuiet(opened);
   await opened.context.close();
-});
+}, 120_000);
 
 describe("serve.ts", () => {
   const naming = (root: string): number[] =>

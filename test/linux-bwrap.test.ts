@@ -42,6 +42,53 @@ describe("Linux bubblewrap support", () => {
     expect(readFileSync(log, "utf8")).toBe("ran\nran\n");
   });
 
+  it("attests real --overlay mounts on scratch dirs, cleans up mode-0000 workdirs, and refuses overlay failures", () => {
+    const argsFile = join(root, "overlay-args.txt");
+    const probePath = join(root, "probe-dir.txt");
+    const bwrapOk = join(root, "bwrap-overlay-ok");
+    writeFileSync(
+      bwrapOk,
+      `#!/bin/sh
+printf '%s\\n' "$@" > "${argsFile}"
+prev=""
+work=""
+for arg in "$@"; do
+  if [ "$prev" = "--overlay" ]; then
+    prev="upper"
+  elif [ "$prev" = "upper" ]; then
+    work="$arg"
+    prev=""
+  elif [ "$arg" = "--overlay" ]; then
+    prev="--overlay"
+  fi
+done
+if [ -n "$work" ] && [ -d "$work" ]; then
+  mkdir -p "$work/work"
+  chmod 000 "$work/work"
+  dirname "$work" > "${probePath}"
+fi
+exit 0
+`,
+    );
+    chmodSync(bwrapOk, 0o755);
+    const ok = linuxBwrapSupport({ platform: "linux", bwrapPath: bwrapOk, outerSandboxed: false });
+    expect(ok.ok).toBe(true);
+    const seen = readFileSync(argsFile, "utf8").trim().split("\n");
+    expect(seen).toContain("--overlay-src");
+    expect(seen).toContain("--overlay");
+    expect(seen).not.toContain("--tmp-overlay");
+    const staged = readFileSync(probePath, "utf8").trim();
+    expect(staged).toContain("bwrap-attest-");
+    expect(() => readFileSync(join(staged, "work"))).toThrow();
+
+    const bwrapFail = join(root, "bwrap-overlay-einval");
+    writeFileSync(bwrapFail, '#!/bin/sh\necho "bwrap: Can\'t mount overlay: Invalid argument" >&2\nexit 1\n');
+    chmodSync(bwrapFail, 0o755);
+    const refused = linuxBwrapSupport({ platform: "linux", bwrapPath: bwrapFail, outerSandboxed: false });
+    expect(refused.ok).toBe(false);
+    expect(refused.reason).toContain("Invalid argument");
+  });
+
   it("classifies unknown option, user-namespace, and generic bwrap canary refusals", () => {
     const cases: readonly (readonly [string, string, string, string])[] = [
       [

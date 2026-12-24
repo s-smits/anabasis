@@ -34,7 +34,8 @@ import { append, read } from "../src/kernel/log.ts";
 import { openVerifier, readBrief } from "../src/kernel/verify.ts";
 import { packageGate } from "../src/kernel/task.ts";
 import { firstTurn, seededDigests, seedHome, systemPrompt } from "../src/solver/prompt.ts";
-import { openDesk, submitTool } from "../src/tools/answer.ts";
+import { BEFORE_SUBMIT, openDesk, submitTool } from "../src/tools/answer.ts";
+import { submitHookCommand } from "../src/tools/coding.ts";
 import {
   contractOf,
   packageOf,
@@ -180,7 +181,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
         tasks: pack.tasks,
         controls: packControls(bundle),
         found: toolOnPath(bundle),
-        width: 2,
+        width: 4,
       });
       expect(reading.faults).toEqual([]);
       expect(reading.rejected.every((row) => row.verdict.kind === "fail")).toBe(true);
@@ -660,7 +661,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
       const counterDir = join(root, "screen-settle-counterexample");
       mkdirSync(counterDir, { recursive: true });
       const cLog = join(counterDir, "log.jsonl");
-      const cTasks = Array.from({ length: 12 }, (_, i) => `k-${String(i + 1)}`);
+      const cTasks = Array.from({ length: SCREEN_TASKS + 4 }, (_, i) => `k-${String(i + 1)}`);
       append(cLog, "campaign.opened", { starter: "old", patience: 6 });
       append(cLog, "checker.read", { contract: "c", checks: "k", faults: [] });
       for (const version of cTasks) {
@@ -702,7 +703,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         objective: { direction: "higher", scale: "unit" },
         solve: async (version, harness, comparison) => {
           seq += 1;
-          const isLossTask = version === "k-6" || version === "k-7" || version === "k-8";
+          const isLossTask = version === "k-6" || version === "k-7" || version === "k-8" || version === "k-9";
           const isLossFresh =
             isLossTask && harness.digest === "cand" && !lossRejIds.some((id) => id.endsWith(`-${version}`));
           const sid = isLossFresh ? `cs-${String(seq)}-${version}` : `cs-${String(seq)}`;
@@ -732,7 +733,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
       expect(campaignOf(beforeSettle).steps.find((s) => s.step === "comparison")?.tasks).toBe(SCREEN_TASKS);
       const nextDraw = scoredSet(beforeSettle, 4, "h").tasks;
       expect(nextDraw.every((t) => cTasks.slice(SCREEN_TASKS).includes(t))).toBe(true);
-      const overlap = frontierOverlap(beforeSettle, 12, "h", "old");
+      const overlap = frontierOverlap(beforeSettle, cTasks.length, "h", "old");
       expect(overlap?.overlap).toBe(SCREEN_TASKS);
       const settledCounter = settleReading(
         cLog,
@@ -1227,5 +1228,55 @@ CHECKS = {"check-paths": check_paths}
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it("skips BEFORE_SUBMIT.gate when turns or wall time run short and fails open on hook timeout or exec errors", async () => {
+    let calls = 0;
+    let remaining: number | undefined = 1;
+    let wall: number | undefined = 120;
+    const pause = BEFORE_SUBMIT.gate(
+      async () => {
+        calls += 1;
+        return "fix report";
+      },
+      () => remaining,
+      () => wall,
+    );
+    expect(await pause(BACKGROUND_CONTEXT)).toBeNull();
+    remaining = 0;
+    expect(await pause(BACKGROUND_CONTEXT)).toBeNull();
+    remaining = undefined;
+    wall = BEFORE_SUBMIT.seconds;
+    expect(await pause(BACKGROUND_CONTEXT)).toBeNull();
+    expect(calls).toBe(0);
+    wall = BEFORE_SUBMIT.seconds + 5;
+    const nudged = await pause(BACKGROUND_CONTEXT);
+    expect(calls).toBe(1);
+    expect(nudged?.output?.[0]).toMatchObject({ type: "text" });
+    const fakeEnv = (mode: "timeout" | "throw" | "fail"): Parameters<typeof BEFORE_SUBMIT.run>[0] => ({
+      exec: async () => {
+        if (mode === "throw") throw new Error("spawn EACCES");
+        if (mode === "timeout") {
+          return {
+            ok: false,
+            error: Object.assign(new Error("timed out"), {
+              name: "ExecutionError",
+              code: "timeout" as const,
+            }),
+          };
+        }
+        return { ok: true, value: { exitCode: 1, output: "", truncated: false } };
+      },
+    });
+    expect(await BEFORE_SUBMIT.run(fakeEnv("timeout"), "hook", BACKGROUND_CONTEXT)).toBeNull();
+    expect(await BEFORE_SUBMIT.run(fakeEnv("throw"), "hook", BACKGROUND_CONTEXT)).toBeNull();
+    expect(await BEFORE_SUBMIT.run(fakeEnv("fail"), "hook", BACKGROUND_CONTEXT)).toContain(
+      "exited with status 1",
+    );
+    const freshStaged = join(mkdtempSync(join(tmpdir(), "ana-hook-staged-")), "nested", "staged");
+    const hookCmd = submitHookCommand(freshStaged, "/bin/true", { "input.csv": "abc" });
+    expect(hookCmd).toContain("ANA_INPUTS=");
+    expect(existsSync(join(freshStaged, "inputs.json"))).toBe(true);
+    rmSync(join(freshStaged, "..", ".."), { recursive: true, force: true });
   });
 });

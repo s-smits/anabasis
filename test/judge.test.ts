@@ -9,7 +9,7 @@ import { append, read } from "../src/kernel/log.ts";
 import { unfinished } from "../src/kernel/trace.ts";
 import type { Task } from "../src/kernel/verify.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
-import { asRecord, isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { storedZip } from "../src/meta/zip.ts";
@@ -198,15 +198,17 @@ describe("the pairwise judge", () => {
     expect(read(killAt.log).at(-1)?.data.readers).toEqual([]);
   });
 
-  it("anchors prompt, rules, private reference, focus modes, bounds, and compact deliverable manifests", async () => {
+  it("anchors prompt, rules, focus modes, bounds, and length-stripped manifests without inlining hidden values", async () => {
     const { sent, pair, log } = await judged(onSubstance);
     expect(sent).toHaveLength(2);
     expect(new Set(sent.flatMap((shown) => shown.match(/=== [0-9a-f-]{36} ===/gu) ?? []))).toHaveLength(1);
     for (const shown of sent) {
-      expect(shown).toContain(CANARY);
+      expect(shown).not.toContain(CANARY);
+      expect(shown).toContain("case/reference/");
       expect(shown).toContain("Domain focus:");
-      expect(shown).toContain("a plausible risk in the data or method");
-      expect(shown).toContain("resolve the same concern equally well");
+      expect(shown).toContain("explicitly and accurately covered");
+      expect(shown).toContain("accurate, complete, concise work");
+      expect(shown).not.toContain("even if the decision stands");
       expect(shown).toContain("most consequential difference");
       expect(shown.indexOf("Criteria to judge:")).toBeGreaterThan(shown.indexOf("Answer B:"));
     }
@@ -283,7 +285,8 @@ describe("the pairwise judge", () => {
           shown.includes("Domain focus: Supports the decision with reconciled sources.") &&
           shown.includes("Deliver an executive reconciliation memo.") &&
           shown.includes("Include every reconciliation table.") &&
-          shown.includes("INLINE_SHORT_NOTE") &&
+          !shown.includes("INLINE_SHORT_NOTE") &&
+          shown.includes("- short.md — case/") &&
           shown.includes("- big.csv — case/") &&
           !shown.includes("(10000 B)") &&
           shown.includes("case/task/files/data.csv") &&
@@ -295,7 +298,7 @@ describe("the pairwise judge", () => {
       files: 2,
       empty: 0,
       faults: 0,
-      truncated: 1,
+      truncated: 0,
     });
 
     const crowded = seated(onSubstance);
@@ -333,8 +336,9 @@ describe("the pairwise judge", () => {
     expect(crowded.sent).toHaveLength(2);
     for (const shown of crowded.sent) {
       expect(shown).toContain("Choose the safest crossing.");
-      expect(shown.indexOf("Choose the safest crossing.")).toBeLessThan(shown.indexOf(CANARY));
+      expect(shown).not.toContain(CANARY);
       expect(shown).not.toContain("raw-data-only");
+      expect(shown).not.toContain("F0-zzz");
       for (let i = 0; i < 5; i += 1) expect(shown).toContain(`- f${String(i)}.txt — case/`);
       expect(shown).toContain("-answer.json)");
       for (const slot of ["A", "B"]) expect(shown).toContain(`case/${slot}-embedded/`);
@@ -342,8 +346,100 @@ describe("the pairwise judge", () => {
       expect(shown.includes("family-".repeat(60))).toBe(false);
     }
     const crowdedPair = read(crowded.log).findLast(({ kind }) => kind === "referee.pair")?.data;
-    expect(crowdedPair?.extracts).toMatchObject({ files: 5, empty: 0, faults: 0 });
-    expect(Number(asRecord(crowdedPair?.extracts)?.truncated)).toBeGreaterThanOrEqual(2);
+    expect(crowdedPair?.extracts).toEqual({ files: 5, empty: 0, faults: 0, truncated: 1 });
+  });
+
+  it("budgets .xlsx multi-sheet summaries fairly and surfaces xl/media charts without Turn-1 text stuffing", async () => {
+    const faux = fauxProvider({
+      models: [
+        {
+          id: "faux-xlsx-judge",
+          input: ["text", "image"],
+          contextWindow: 200_000,
+          cost: { input: 3, output: 15, cacheRead: 0, cacheWrite: 0 },
+        },
+      ],
+    });
+    const openings: string[] = [];
+    const sawChart: boolean[] = [];
+    const reply = (context: TranscriptContext) => {
+      const shown = JSON.stringify(context);
+      const hasImage = shown.includes('"type":"image"') && shown.includes(PNG_1X1);
+      const side = answerA(shown).includes("model.xlsx/xl/media/chart1.png") ? "A" : "B";
+      if (!hasImage) {
+        openings.push(shown);
+        return fauxAssistantMessage(
+          fauxToolCall("read", { path: `case/${side}-embedded/model.xlsx/xl/media/chart1.png` }),
+          { stopReason: "toolUse" },
+        );
+      }
+      sawChart.push(true);
+      return fauxAssistantMessage(
+        fauxToolCall("record_vote", { holistic: side, holistic_reason: "checked sheet summary and chart" }),
+        { stopReason: "toolUse" },
+      );
+    };
+    faux.setResponses(Array.from({ length: 12 }, () => reply));
+    const models = createModels();
+    models.setProvider(faux.provider);
+    logs += 1;
+    const log = join(scratch, `judged-xlsx-${String(logs)}.jsonl`);
+    const bigRows = Array.from(
+      { length: 450 },
+      (_, i) =>
+        `<row r="${String(i + 1)}"><c t="inlineStr"><is><t>ROW_${String(i)}_${"X".repeat(36)}</t></is></c></row>`,
+    ).join("");
+    const workbook = storedZip([
+      {
+        path: "xl/workbook.xml",
+        text: '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="RawData" sheetId="1" r:id="rId1"/><sheet name="Summary" sheetId="2" r:id="rId2"/></sheets></workbook>',
+      },
+      {
+        path: "xl/_rels/workbook.xml.rels",
+        text: '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>',
+      },
+      { path: "xl/worksheets/sheet1.xml", text: `<worksheet><sheetData>${bigRows}</sheetData></worksheet>` },
+      {
+        path: "xl/worksheets/sheet2.xml",
+        text: '<worksheet><sheetData><row r="1"><c t="inlineStr"><is><t>DECISION_METRIC_42</t></is></c><c><f>SUM(A1:A1)</f><v>42</v></c></row></sheetData></worksheet>',
+      },
+      { path: "xl/media/chart1.png", text: Buffer.from(PNG_1X1, "base64") },
+      { path: "xl/charts/chart1.xml", text: "<c:chartSpace/>" },
+    ]).toString("base64");
+    const files = keepAnswerFiles(log, [
+      ...textFiles([{ path: "00_executive_summary.md", text: "STUFFED_EXEC_SUMMARY_BIAS" }]),
+      { path: "model.xlsx", base64: workbook },
+    ]);
+    const { answerFormat: _unused, ...wsContract } = CONTRACT;
+    append(log, "verdict", {
+      solve: "s-xlsx",
+      task: TASK.taskId,
+      kind: "pass",
+      answer: { files: ["00_executive_summary.md", "model.xlsx"] },
+      files: files.map((file) => ({ ...file })),
+    });
+    append(log, "verdict", { solve: "s-bare", task: TASK.taskId, kind: "pass", answer: { files: [] } });
+    await judgePair(
+      { model: faux.getModel(), effort: "medium", models: () => models },
+      { log, comparison: "g-xlsx", task: TASK, contract: wsContract, first: "s-xlsx", second: "s-bare" },
+    );
+    expect(sawChart).toEqual([true, true]);
+    expect(openings).toHaveLength(2);
+    for (const shown of openings) {
+      expect(shown).not.toContain("STUFFED_EXEC_SUMMARY_BIAS");
+      expect(shown).not.toContain(CANARY);
+      expect(shown).not.toContain("bytes omitted");
+      expect(shown).not.toContain("formulaError");
+      expect(shown).toContain("- 00_executive_summary.md — case/");
+      expect(shown).toContain("--- model.xlsx (sheet summary) ---");
+      expect(shown).toContain("## RawData");
+      expect(shown).toContain("## Summary");
+      expect(shown).toContain("DECISION_METRIC_42");
+      expect(shown).toContain("model.xlsx/xl/media/chart1.png");
+    }
+    const pair = read(log).find(({ kind }) => kind === "referee.pair")?.data;
+    expect(pair?.extracts).toEqual({ files: 2, empty: 0, faults: 0, truncated: 1 });
+    expect(pair).toMatchObject({ judge: 1, holistic: 1 });
   });
 
   it("stages standalone and unpacked embedded images for native read on vision-capable judges", async () => {
@@ -392,11 +488,15 @@ describe("the pairwise judge", () => {
     const badNb = JSON.stringify({
       cells: [{ cell_type: "code", source: "x", outputs: [{ data: { "image/png": `!${PNG_1X1}` } }] }],
     });
+    const truncPng = Buffer.from(PNG_1X1, "base64").subarray(0, 36).toString("base64");
+    const shortJpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString("base64");
     const files = keepAnswerFiles(log, [
       { path: "forest.png", base64: PNG_1X1 },
       { path: "report.docx", base64: docx },
       { path: "vector.svg", base64: Buffer.from("<svg/>").toString("base64") },
       { path: "bad.docx", base64: Buffer.from("PK\u0003\u0004corrupt").toString("base64") },
+      { path: "trunc.png", base64: truncPng },
+      { path: "short.jpg", base64: shortJpg },
       ...textFiles([{ path: "bad-img.ipynb", text: badNb }]),
     ]);
     append(log, "verdict", {
@@ -412,12 +512,16 @@ describe("the pairwise judge", () => {
       { log, comparison: "g-img", task: TASK, contract: CONTRACT, first: "s-img", second: "s-plain" },
     );
     const pair = read(log).find(({ kind }) => kind === "referee.pair")?.data;
-    expect(pair?.extracts).toEqual({ files: 5, empty: 0, faults: 0, truncated: 0 });
+    expect(pair?.extracts).toEqual({ files: 7, empty: 0, faults: 0, truncated: 0 });
     expect(pair).toMatchObject({ judge: 1, holistic: 1 });
     expect(sawImage).toEqual([true, true]);
     expect(
       openings.every(
-        (shown) => !shown.includes("vector.svg\\n  [image: read") && !shown.includes("bad-img.ipynb/cell-0"),
+        (shown) =>
+          !shown.includes("vector.svg\\n  [image: read") &&
+          !shown.includes("trunc.png\\n  [image: read") &&
+          !shown.includes("short.jpg\\n  [image: read") &&
+          !shown.includes("bad-img.ipynb/cell-0"),
       ),
     ).toBe(true);
   });
@@ -447,7 +551,7 @@ describe("the pairwise judge", () => {
             command: [
               'echo "PWD=$(pwd)"',
               "if echo tamper > case/A/deliverables/fig1.png 2>/dev/null || echo tamper > case/A/report.md 2>/dev/null || echo tamper > case/A-answer.json 2>/dev/null; then echo WRITE_ALLOWED; else echo WRITE_DENIED; fi",
-              'cat case/reference/hidden.json | grep -q "hidden-canary-j4" && echo REF_OK || echo REF_MISSING',
+              "test -f case/reference/hidden.json && echo REF_PRESENT || echo REF_ABSENT",
               'cat case/task/spec.json | grep -q "t-1" && echo TASK_OK || echo TASK_MISSING',
               'cat case/A-answer.json case/B-answer.json | grep -q "obsolete.csv" && echo DELETED_OK || echo DELETED_MISSING',
               'python3 -c \'import os, socket; print("MTIME=" + str(int(os.stat("case/A/report.md").st_mtime)) + ":" + str(int(os.stat("case/A-answer.json").st_mtime))); s = socket.socket(); s.settimeout(1); exec("try:\\n s.connect((\\"1.1.1.1\\", 443)); print(\\"NET_ALLOWED\\")\\nexcept OSError:\\n print(\\"NET_DENIED\\")")\'',
@@ -518,7 +622,8 @@ describe("the pairwise judge", () => {
     for (const out of probeOutputs) {
       expect(out).toContain("WRITE_DENIED");
       expect(out).not.toContain("WRITE_ALLOWED");
-      expect(out).toContain("REF_OK");
+      expect(out).toContain("REF_PRESENT");
+      expect(out).not.toContain("REF_ABSENT");
       expect(out).toContain("TASK_OK");
       expect(out).toContain("DELETED_OK");
       expect(out).toContain("MTIME=0:0");

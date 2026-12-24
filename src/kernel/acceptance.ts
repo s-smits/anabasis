@@ -330,7 +330,10 @@ const withDecoy = (files: readonly AnswerFile[], side: Side, dir: string, name: 
   return side === "before" ? [decoy, ...files] : [...files, decoy];
 };
 
-function singleFileOmissions(run: ControlAnswerRun, workspace: boolean): Probe[] {
+function singleFileOmissions(
+  run: { readonly answer: JsonValue; readonly files?: readonly AnswerFile[] },
+  workspace: boolean,
+): { readonly files: readonly AnswerFile[]; readonly answer?: JsonValue; readonly omittedPath: string }[] {
   const files = run.files ?? [];
   if (files.length <= 1) return [];
   const rec = asRecord(run.answer);
@@ -340,15 +343,48 @@ function singleFileOmissions(run: ControlAnswerRun, workspace: boolean): Probe[]
       workspace && Array.isArray(rec?.files)
         ? { ...rec, files: next.map(({ path }) => path).toSorted() }
         : undefined;
-    return {
-      kind: "single",
-      run,
-      task: run.task,
-      files: next,
-      ...keyIfDefined("answer", nextAnswer),
-      omittedPath: target.path,
-    };
+    return { files: next, ...keyIfDefined("answer", nextAnswer), omittedPath: target.path };
   });
+}
+
+export async function probeWitnessFiles(input: {
+  readonly contract: Contract;
+  readonly verify: Verifier;
+  readonly task: Task;
+  readonly witness: { readonly answer: JsonValue; readonly files?: readonly AnswerFile[] };
+  readonly verdict: VerifyResult;
+  readonly signal: AbortSignal;
+}): Promise<{
+  readonly fault: string | null;
+  readonly retry: string | null;
+  readonly notes: readonly string[];
+}> {
+  const { contract, verify, task, witness, verdict, signal } = input;
+  const files = witness.files ?? [];
+  if (!isWorkspaceContract(contract) || files.length === 0) return { fault: null, retry: null, notes: [] };
+  const coded = codeObjective(contract.objective);
+  const stillPasses = (other: VerifyResult) =>
+    other.kind === "pass" &&
+    (coded === undefined ||
+      objectiveScoreDelta(coded, objectiveOf(verdict), objectiveOf(other)) < TIE_TOLERANCE);
+  const empty = await verify(task, { files: [] }, signal, []);
+  if (empty.kind === "non-result") return { fault: null, retry: empty.reason, notes: [] };
+  if (stillPasses(empty))
+    return {
+      fault: `[files:${task.taskId}] Removing all deliverable files left checks passing within ${FLOOR}.`,
+      retry: null,
+      notes: [],
+    };
+  const notes: string[] = [];
+  for (const probe of singleFileOmissions(witness, true)) {
+    const res = await verify(task, probe.answer ?? witness.answer, signal, probe.files);
+    if (res.kind === "non-result") return { fault: null, retry: res.reason, notes: [] };
+    if (stillPasses(res))
+      notes.push(
+        `[unchecked-file:${task.taskId}:${probe.omittedPath}] Removing ${probe.omittedPath} left checks passing without losing ${FLOOR}; if this file is required, check its presence and non-empty content.`,
+      );
+  }
+  return { fault: null, retry: null, notes };
 }
 
 async function runProbes(given: Read, accepted: readonly ControlAnswerRun[], unchanged: Unchanged) {
@@ -399,7 +435,14 @@ async function runProbes(given: Read, accepted: readonly ControlAnswerRun[], unc
         )
       : []),
     ...filed.map((run) => ({ kind: "stripped" as const, run, task: run.task, files: NO_FILES })),
-    ...filed.flatMap((run) => singleFileOmissions(run, workspace)),
+    ...filed.flatMap((run) =>
+      singleFileOmissions(run, workspace).map((probe) => ({
+        kind: "single" as const,
+        run,
+        task: run.task,
+        ...probe,
+      })),
+    ),
     ...duplicateProbes,
   ]);
   const byKind = <K extends Probe["kind"]>(kind: K) =>
@@ -447,7 +490,9 @@ async function probeReading(
   );
   const accepted = passing.get(false) ?? [];
   const baselines = passing.get(true) ?? [];
+  const coded = codeObjective(brief.objective);
   const judged = hasJudge(brief.objective);
+  const judgeOnly = judged && coded === undefined;
   const unchanged: Unchanged = ({ run, verdict }) =>
     verdict.kind === "pass" &&
     Math.abs(objectiveScoreDelta(rule, objectiveOf(verdict), objectiveOf(firstVerdict(run)))) < TIE_TOLERANCE;
@@ -458,6 +503,20 @@ async function probeReading(
     unchanged,
   );
   const byRun = Map.groupBy(swaps, ({ run }) => run);
+  const ownScore = new Map(accepted.map((r) => [r.taskId, objectiveOf(firstVerdict(r))] as const));
+  const unboundSwap = (run: ControlAnswerRun) => {
+    const own = byRun.get(run) ?? [];
+    return (
+      own.length > 0 &&
+      own.every(
+        ({ task, verdict }) =>
+          verdict.kind === "pass" &&
+          (coded === undefined ||
+            objectiveScoreDelta(coded, ownScore.get(task.taskId) ?? null, objectiveOf(verdict)) <
+              TIE_TOLERANCE),
+      )
+    );
+  };
   const singleByRun = Map.groupBy(singleStripped, ({ run }) => run);
   const verdicts = [swaps, hidden, stripped, singleStripped].flat().map(({ verdict }) => verdict);
   const rubric = rubricSensitivity(brief, accepted, baselines, verdicts);
@@ -488,13 +547,12 @@ async function probeReading(
       ...probeFaults,
       ...duplicateFaults,
       ...rubric.faults,
-      ...accepted.flatMap((run) => {
-        const own = byRun.get(run) ?? [];
-        return when(
-          own.length > 0 && own.every(({ verdict }) => verdict.kind === "pass"),
-          `[unbound:${run.taskId}] Accept control for ${run.taskId} passed every other example task. Fix: bind checks to publicTask/hidden so another task's answer fails.`,
-        );
-      }),
+      ...accepted.flatMap((run) =>
+        when(
+          !judgeOnly && unboundSwap(run),
+          `[unbound:${run.taskId}] Accept control for ${run.taskId} passed every other example task${coded === undefined ? "" : ` without losing ${FLOOR} on the objective`}. Fix: bind checks${coded === undefined ? "" : " or code scoring"} to publicTask/hidden so another task's answer ${coded === undefined ? "fails" : "loses credit"}.`,
+        ),
+      ),
       ...when(
         !judged && hiddenBlind,
         `[hidden] Swapping hidden values across examples left every accept control passing within ${FLOOR} of its objective. Fix: read request.hidden in checks or code objective, or set hidden: null if unused.`,
@@ -512,6 +570,12 @@ async function probeReading(
         ].map(
           (path) =>
             `[unchecked-file:${run.taskId}:${path}] Removing deliverable ${path} from ${run.taskId} left checks passing within ${FLOOR} of its objective. If the task requires this file, verify its presence and non-empty content independently of any judgement of quality.`,
+        ),
+      ),
+      ...accepted.flatMap((run) =>
+        when(
+          judgeOnly && unboundSwap(run),
+          `[unbound:${run.taskId}] Accept control for ${run.taskId} passed validity on every other example task; verify checks enforce task-specific public rules.`,
         ),
       ),
       ...rubric.notes,

@@ -33,8 +33,7 @@ import {
   claudeSpendNow,
   servedByClaude,
 } from "./backends/claude.ts";
-import { retryPolicy } from "./backends/models.ts";
-import { compactionPolicy, compactionTrace } from "./backends/compaction.ts";
+import { compactionPolicy, compactionTrace, retryPolicy } from "./backends/models.ts";
 import { append } from "../kernel/log.ts";
 import { durableSpend, sessionMeter, type Spent } from "../kernel/meter.ts";
 import { sessionIdField, TRACE_TEXT_BYTES, traceKind, type TraceRole } from "../kernel/trace.ts";

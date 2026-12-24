@@ -76,7 +76,7 @@ interface Mode {
   readonly enters: string;
   readonly nudge: string;
   readonly finish: string;
-  readonly done: () => "stands" | null;
+  readonly done: () => "stands" | "finished" | null;
   readonly supplied?: () => boolean;
   readonly counted: () => JsonObject;
   readonly result: () => Omit<Examined, "ended">;
@@ -260,13 +260,12 @@ async function examining(
       pendingRest ??= ended;
       return true;
     };
-    const stopReason = () => {
-      if (rested !== null) return "The previous ask ended and the session is closing.";
-      if (pendingRest !== null) {
-        return "The previous ask ended; any further work waits for the next ask.";
-      }
-      return null;
-    };
+    const stopReason = () =>
+      rested !== null
+        ? "The previous ask ended and the session is closing."
+        : pendingRest !== null
+          ? "The previous ask ended; any further work waits for the next ask."
+          : null;
     const messages = mode.kind === "exam" && request.messaging !== undefined ? [request.messaging] : [];
     const tools = [
       ...[...mode.tools, ...shell, ...searchTools, ...messages].map((each) =>
@@ -308,13 +307,10 @@ async function examining(
         return `You have not called finish. ${mode.nudge}, or call finish.`;
       },
       onTurn: (message) => {
-        if (hasText(message.responseModel) && !sameServedModel(message.responseModel, model.id)) {
+        if (hasText(message.responseModel) && !sameServedModel(message.responseModel, model.id))
           drifted = true;
-        }
         lastCall = message.content
-          .flatMap((part) =>
-            part.type === "toolCall" && tools.some(({ name }) => name === part.name) ? [part.id] : [],
-          )
+          .flatMap((p) => (p.type === "toolCall" && tools.some(({ name }) => name === p.name) ? [p.id] : []))
           .at(-1);
       },
       onTool: (phase) => {
@@ -329,15 +325,17 @@ async function examining(
       stops,
     });
     if (rested !== null) return rested;
+    const done = mode.done();
     const by = {
-      [mode.done() ?? (finish.note !== null && mode.supplied?.() === true ? "supplied" : "none")]: true,
-      finished: finish.note !== null && mode.supplied?.() !== true,
+      stands: done === "stands",
+      finished: done === "finished" || (finish.note !== null && mode.supplied?.() !== true),
+      supplied: finish.note !== null && mode.supplied?.() === true,
       killed: caller.signal.aborted,
       wall: clock.signal.aborted,
       crashed: run.crash !== null,
       turns: turns.length - from >= current.limits.turns,
     };
-    const ended = ENDINGS.find((reason) => by[reason] === true) ?? "stopped";
+    const ended = ENDINGS.find((reason) => by[reason]) ?? "stopped";
     return closeAsk(ended, {
       crash: run.crash,
       ...keyIfDefined("running", ended === "crashed" ? running : undefined),
@@ -378,22 +376,17 @@ export function conversing(start: Session<"write">): {
   session: Session<"write">;
   close: () => Promise<void>;
 } {
-  let live: {
-    readonly slot: { settle: (examined: Examined) => void; wake: ((ask: Ask | null) => void) | null };
-    readonly conversed: Promise<Examined>;
-  } | null = null;
+  type Slot = { settle: (examined: Examined) => void; wake: ((ask: Ask | null) => void) | null };
+  let live: { readonly slot: Slot; readonly conversed: Promise<Examined> } | null = null;
   const session: Session<"write"> = async (request, sandbox) => {
     const answered = Promise.withResolvers<Examined>();
-    if (live?.slot.wake !== null && live?.slot.wake !== undefined) {
+    if (live?.slot.wake != null) {
       const { wake } = live.slot;
       [live.slot.settle, live.slot.wake] = [answered.resolve, null];
       wake(request);
       return await Promise.race([answered.promise, live.conversed]);
     }
-    const slot: { settle: (examined: Examined) => void; wake: ((ask: Ask | null) => void) | null } = {
-      settle: answered.resolve,
-      wake: null,
-    };
+    const slot: Slot = { settle: answered.resolve, wake: null };
     const rest = async (examined: Examined) => {
       slot.settle(examined);
       return await new Promise<Ask | null>((resolve) => {
@@ -410,9 +403,11 @@ export function conversing(start: Session<"write">): {
     live = own;
     return await Promise.race([answered.promise, own.conversed]);
   };
-  const close = async () => {
-    live?.slot.wake?.(null);
-    await live?.conversed.catch(() => undefined);
+  return {
+    session,
+    close: async () => {
+      live?.slot.wake?.(null);
+      await live?.conversed.catch(() => undefined);
+    },
   };
-  return { session, close };
 }

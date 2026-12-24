@@ -1201,3 +1201,101 @@ it("keeps the Builder route and patience fixed across 448 placements of a single
   expect(cases).toBe(448);
   expect(routes.size).toBe(1);
 });
+
+it("keeps post-comparison spent-family public draw invariant across hidden, check, judge, and outcome perturbations", () => {
+  const publicContract: Contract = {
+    scope: "Domain analysis.",
+    conventions: "",
+    rules: [{ id: "r1", statement: "Valid." }],
+  };
+  const drawVariant = (variant: {
+    readonly hidden: JsonObject;
+    readonly checks: string;
+    readonly judge: string;
+    readonly outcome: "PP" | "FF";
+    readonly reportedVersions: readonly string[];
+    readonly aside: readonly string[];
+  }) => {
+    const contract: Contract = {
+      ...publicContract,
+      objective: {
+        quantity: "quality",
+        direction: "higher",
+        scale: "unit",
+        items: [{ id: "j", weight: 1, kind: "judge", criterion: variant.judge }],
+      },
+    };
+    const families = ["fam-a", "fam-b", "fam-c", "fam-d"];
+    const events: LogEvent[] = [event("campaign.opened", { starter: REFERENCE, freshIncumbent: true })];
+    const versions: string[] = [];
+    const idByVersion = new Map<string, string>();
+    for (const [idx, fam] of families.entries()) {
+      for (const sub of [1, 2]) {
+        const taskId = `${fam}-${String(sub)}`;
+        const publicInput = { idx, sub };
+        const version = taskVersion({
+          taskId,
+          family: fam,
+          publicInput,
+          hidden: variant.hidden,
+          ruleIds: ["r1"],
+          checks: variant.checks,
+        });
+        versions.push(version);
+        idByVersion.set(version, taskId);
+        events.push(
+          event("task.proposed", {
+            version,
+            taskId,
+            family: fam,
+            task: { taskId, family: fam, publicInput, hidden: variant.hidden },
+          }),
+          event("task.gate", { version, gate: 1, outcome: "passed" }),
+        );
+      }
+    }
+    const drawn = [versions[0] ?? "", versions[2] ?? "", versions[4] ?? "", versions[6] ?? ""];
+    events.push(
+      event("comparison.started", {
+        session: "g-1",
+        starter: REFERENCE,
+        old: REFERENCE,
+        fresh: OTHER,
+        tasks: drawn,
+      }),
+      ...solved("g-1", drawn[0] ?? "", OTHER, variant.outcome, [1, 1]),
+      event("comparison.reported", {
+        session: "g-1",
+        starter: REFERENCE,
+        old: REFERENCE,
+        fresh: OTHER,
+        reading: "no-step",
+        versions: variant.reportedVersions.map((i) => versions[Number(i)] ?? ""),
+        aside: variant.aside.map((i) => versions[Number(i)] ?? ""),
+        solves: 2,
+        setting: SETTING,
+        scored: { wins: 0, losses: 0, ties: 4 },
+      }),
+    );
+    const seed = `${publicContractHash(contract)}:spent:g-1`;
+    return publicDraw(events, drawn, seed).map((v) => idByVersion.get(v) ?? v);
+  };
+  const base = drawVariant({
+    hidden: { secret: "alpha" },
+    checks: "checks-a",
+    judge: "Criterion A",
+    outcome: "PP",
+    reportedVersions: ["0", "2", "4", "6"],
+    aside: [],
+  });
+  const perturbed = drawVariant({
+    hidden: { secret: "completely-different-hidden-value" },
+    checks: "checks-b",
+    judge: "Different Judge Criterion B",
+    outcome: "FF",
+    reportedVersions: ["6"],
+    aside: ["0", "2"],
+  });
+  expect(base).toHaveLength(4);
+  expect(perturbed).toEqual(base);
+});

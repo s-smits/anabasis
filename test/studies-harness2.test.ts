@@ -801,7 +801,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(instructionDry.prompt).not.toContain("portable-tool");
       expect(instructionDry.prompt).not.toContain("## CLI programs");
       expect(instructionDry.prompt).not.toContain("ana-tool");
-      expect(instructionDry.prompt).not.toContain("portable_stats.py");
+      expect(instructionDry.prompt).toContain("portable_stats.py");
       expect(existsSync(join(stagedInstruction, TOOL_TREE_DIR, "lib", "portable_stats.py"))).toBe(true);
       expect(instructionDry.prompt).toContain("Installed docs: `methods.md`.");
       expect(instructionDry.prompt).not.toContain(stagedInstruction);

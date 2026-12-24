@@ -54,16 +54,26 @@ const many = (value: unknown): number | null => (Array.isArray(value) ? value.le
 const joined = (...parts: readonly (string | null)[]): string =>
   parts.filter((part): part is string => part !== null && part !== "").join(" · ");
 
+const harnessDigest = (data: LogEvent["data"]) => asString(data.harness)?.slice(0, 12) ?? "a harness";
 const checkerLine: LineFormatter = (data, kind) => {
   const [checks, admitted, faults] = [
     many(data.checks) ?? many(data.rows),
     many(data.admitted),
     many(data.faults),
   ];
+  const label =
+    kind === "contract.frozen"
+      ? "Contract frozen"
+      : kind === "checker.admitted"
+        ? "Checker admitted"
+        : "Checks read";
+  const isExt = kind === "checker.admitted";
   return {
     group: "campaign",
     what: joined(
-      kind === "contract.frozen" ? "Contract frozen" : "Checks read",
+      label,
+      isExt ? (asString(data.digest)?.slice(0, 12) ?? null) : null,
+      isExt ? asString(data.language) : null,
       checks === null ? null : plural(checks, "check"),
       admitted === null ? null : `${String(admitted)} admitted`,
       faults === null ? null : plural(faults, "fault"),
@@ -139,8 +149,8 @@ const EVENT_FORMATTERS = new Map<string, LineFormatter>(
           .join(" "),
       };
     },
-    "checker.admitted": () => ({ group: "campaign", what: "Task checker admitted" }),
     "checker.read": checkerLine,
+    "checker.admitted": () => ({ group: "campaign", what: "Task checker admitted" }),
     "contract.frozen": checkerLine,
     "harness.version": (data) => ({
       group: "harness",
@@ -148,17 +158,17 @@ const EVENT_FORMATTERS = new Map<string, LineFormatter>(
     }),
     "harness.promoted": (data) => ({
       group: "harness",
-      what: `Promoted ${asString(data.harness)?.slice(0, 12) ?? "a harness"} to reference`,
+      what: `Promoted ${harnessDigest(data)} to reference`,
     }),
     "harness.reverted": (data) => ({
       group: "harness",
-      what: `Reverted reference to ${asString(data.harness)?.slice(0, 12) ?? "a harness"}`,
+      what: `Reverted reference to ${harnessDigest(data)}`,
     }),
-    "harness.imported": (data) => ({
+    "harness.imported": (data) => ({ group: "harness", what: `Imported ${harnessDigest(data)}` }),
+    "build.checkpoint": (data) => ({
       group: "harness",
-      what: `Imported ${asString(data.harness)?.slice(0, 12) ?? "a harness"}`,
+      what: data.harness === null ? "Pending checkpoint released" : "Harness kept before a comparison",
     }),
-    "build.checkpoint": () => ({ group: "harness", what: "Harness kept before a comparison" }),
     "comparison.started": (data) => {
       const tasks = many(data.tasks);
       return {
@@ -172,7 +182,10 @@ const EVENT_FORMATTERS = new Map<string, LineFormatter>(
     },
     "comparison.reported": (data) => ({
       group: "session",
-      what: `Comparison read ${asString(data.reading) ?? "nothing"}${data.screened === true ? " (screened)" : ""}`,
+      what:
+        data.abandoned === true
+          ? "Pending comparison abandoned"
+          : `Comparison read ${asString(data.reading) ?? "nothing"}${data.screened === true ? " (screened)" : ""}`,
     }),
   } satisfies Record<string, LineFormatter>),
 );
@@ -274,25 +287,17 @@ const linesIn = once(({ events }) => {
     const label = SEAT_LABELS.get(seat) ?? null;
     const tracked = seat === "solve" || label !== null;
     if (part === "started" && owner !== null && tracked) {
+      let what: string;
       if (seat === "solve") {
         const waited = held.get(solveOf(data)) ?? null;
         held.delete(solveOf(data));
-        start(
-          index,
-          event,
-          "solve",
-          joined(`Solve ${asString(data.solve) ?? "?"}`, asString(data.comparison) ?? "practice", waited),
-          owner,
+        what = joined(
+          `Solve ${asString(data.solve) ?? "?"}`,
+          asString(data.comparison) ?? "practice",
+          waited,
         );
-      } else {
-        start(
-          index,
-          event,
-          "session",
-          joined(`${label} ${asString(data.session) ?? "?"}`, asString(data.model)),
-          owner,
-        );
-      }
+      } else what = joined(`${label} ${asString(data.session) ?? "?"}`, asString(data.model));
+      start(index, event, seat === "solve" ? "solve" : "session", what, owner);
       continue;
     }
     const line = owner === null ? undefined : open.get(owner);
@@ -332,9 +337,8 @@ const linesIn = once(({ events }) => {
 function counted(value: string | undefined, name: string): number {
   if (value === undefined) return 0;
   const number = Number(value);
-  if (!/^\d+$/u.test(value) || !Number.isSafeInteger(number)) {
+  if (!/^\d+$/u.test(value) || !Number.isSafeInteger(number))
     throw new Unanswerable(400, `${name} is a whole number from 0, and ${value} is not`);
-  }
   return number;
 }
 
@@ -347,11 +351,10 @@ export function eventAnswer(reading: Reading, query: Query<"event">): LogEventDe
   const { log, issues } = campaignAt(reading, query.key);
   const index = counted(query.index, "index");
   const event = log.events[index];
-  if (event === undefined) {
+  if (event === undefined)
     throw new Unanswerable(
       404,
       `the log holds ${String(log.events.length)} events, and no event ${String(index)}`,
     );
-  }
   return { tier: reading.tier, issues, at: event.at, kind: event.kind, data: event.data };
 }

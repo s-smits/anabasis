@@ -3,7 +3,7 @@ import { openSteps } from "../../../../src/campaign/summary.ts";
 import { reported } from "../../../../src/campaign/comparison.ts";
 import { namesOf } from "../../../../src/campaign/names.ts";
 import { budgetLeft } from "../../../../src/campaign/opening.ts";
-import { isSignificant } from "../../../../src/kernel/compare.ts";
+import { isStepResult } from "../../../../src/kernel/compare.ts";
 import { effectiveEndedOf, maxStalledRoundsOf } from "../../../../src/kernel/reports.ts";
 import { billedAll, billedParts } from "../../../../src/kernel/meter.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
@@ -40,17 +40,6 @@ import type { Found, Process } from "./logs.ts";
 import { barsIn, movesIn, starterIn, steppedOf } from "./moves.ts";
 import { examTier } from "./trace.ts";
 
-const ENDINGS = [
-  "budget",
-  "stop",
-  "exam",
-  "no-room",
-  "environment",
-  "operator",
-  "control",
-  "finished",
-  "revise",
-] as const satisfies readonly ShownEnding[];
 const WORDED: ReadonlySet<ShownEnding> = new Set([
   "budget",
   "stop",
@@ -60,6 +49,7 @@ const WORDED: ReadonlySet<ShownEnding> = new Set([
   "control",
   "finished",
 ]);
+const ENDINGS: readonly ShownEnding[] = [...WORDED, "environment", "revise"];
 const ENVIRONMENT_WITHHELD = "withheld in the default tier: it quotes the error that ended a session";
 
 const reasonSaid = (ending: ShownEnding, tier: Tier): boolean => examTier(tier) || WORDED.has(ending);
@@ -156,14 +146,12 @@ function runwayIn(log: Log): Counters["runway"] {
 }
 
 const coreIn = once((log) => {
-  const campaign = campaignIn(log);
-  const bars = barsIn(log);
+  const [campaign, bars, opening] = [campaignIn(log), barsIn(log), openingIn(log)];
   const measuredControls = bars.filter(({ noise }) => noise !== null && noise.judging !== "omitted");
-  const { sinceStep } = stopIn(log);
   return {
-    prompt: openingIn(log)?.prompt ?? null,
-    terms: openingIn(log)?.terms ?? {},
-    attended: openingIn(log)?.attended ?? false,
+    prompt: opening?.prompt ?? null,
+    terms: opening?.terms ?? {},
+    attended: opening?.attended ?? false,
     supply: { ...campaign.supply, awaitingReview: awaitingReviewIn(log).size },
     reference: campaign.reference,
     starter: starterIn(log),
@@ -176,12 +164,13 @@ const coreIn = once((log) => {
     spend: spendIn(log),
     spendByRole: spendByRoleIn(log),
     counters: {
-      withoutGain: sinceStep,
+      withoutGain: stopIn(log).sinceStep,
       patience: maxStalledRoundsOf(log.events),
       labels: { rejections: unsettledCount(log) },
       controls: measuredControls.length,
       controlSteps: measuredControls.filter(
-        ({ noise, level, test }) => noise !== null && isSignificant(noise.scores, level, test),
+        ({ noise, level, test }) =>
+          noise !== null && isStepResult(noise.scores, level, noise.test ?? test, noise.vetoed === true),
       ).length,
       risk: epochsIn(log).at(-1)?.falsePromotion ?? null,
       runway: runwayIn(log),
@@ -252,9 +241,7 @@ function factsOf(found: Found): { readonly read: boolean; readonly listing: List
 }
 
 export async function readAll(reading: Pick<Reading, "repo" | "trees" | "now">): Promise<void> {
-  for (const each of campaignsFound(reading).found) {
-    if (factsOf(each).read) await Bun.sleep(0);
-  }
+  for (const each of campaignsFound(reading).found) if (factsOf(each).read) await Bun.sleep(0);
 }
 
 export function campaignsAnswer(reading: Reading, _query: Query<"campaigns">): CampaignList {

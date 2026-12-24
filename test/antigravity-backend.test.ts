@@ -724,4 +724,91 @@ for await (const line of rl) {
     ]);
     expect(existsSync(join(workDir, ".agents"))).toBe(false);
   });
+
+  it("runs afterTools before stopped() when a finish tool sets over() before the result frame", async () => {
+    const workDir = mkdtempSync(join(root, "work-finish-after-tools-"));
+    const fakeAgy = makeFakeAgy(
+      "seat-finish-after",
+      `
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+
+const mcpCfg = JSON.parse(readFileSync(join(process.cwd(), ".agents", "mcp_config.json"), "utf8"));
+const bridge = mcpCfg.mcpServers.anabasis;
+const callTool = async (id, name) => {
+  await fetch(bridge.serverUrl, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      authorization: bridge.headers.Authorization,
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } }),
+  });
+};
+
+console.log(JSON.stringify({ event: "init", init: { model: "gemini-4-neon-medium" } }));
+const rl = createInterface({ input: process.stdin });
+let turn = 0;
+for await (const line of rl) {
+  const frame = JSON.parse(line);
+  turn += 1;
+  if (turn === 1) await callTool(1, "finish");
+  console.log(
+    JSON.stringify({
+      event: "result",
+      result: { status: "SUCCESS", response: "turn-" + String(turn) + ":" + frame.message.content },
+    }),
+  );
+  if (turn >= 2) break;
+}
+`,
+    );
+    const models = modelsFor({ executable: fakeAgy });
+    const model = models.getModel("antigravity", "gemini-4-neon");
+    if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
+    let finished = false;
+    let afterToolsRuns = 0;
+    const turns: AssistantMessage[] = [];
+    const run = await runAgent({
+      id: "seat-finish-after",
+      models: () => models,
+      model,
+      effort: "medium",
+      system: "Rest after finish.",
+      opening: "round-1",
+      cwd: workDir,
+      turns,
+      over: () => finished,
+      afterTools: async () => {
+        afterToolsRuns += 1;
+        if (afterToolsRuns === 1) {
+          finished = false;
+          return "round-2";
+        }
+        finished = true;
+        return null;
+      },
+      tools: [
+        {
+          name: "finish",
+          description: "Finish the pass",
+          parameters: Type.Object({}),
+          execute: async () => {
+            finished = true;
+            return { output: [{ type: "text", text: "finished" }] };
+          },
+        },
+      ],
+      stops: [],
+    });
+    expect(run.cut).toBe(false);
+    expect(run.crash).toBeNull();
+    expect(afterToolsRuns).toBe(2);
+    expect(turns.map((turn) => (turn.content[0]?.type === "text" ? turn.content[0].text : ""))).toEqual([
+      "turn-1:round-1",
+      "turn-2:round-2",
+    ]);
+  });
 });

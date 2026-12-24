@@ -8,6 +8,7 @@ import {
   isAuthoredInstrument,
   isKnownInstrument,
   JUDGE,
+  probeWitnessFiles,
   type Read,
   readChecker,
   type ToolAvailability,
@@ -597,7 +598,9 @@ describe("what the probes find each input does (probeReading)", () => {
         world.hidden !== "valid" &&
         world.hidden !== "non-result");
     return [
-      ...(world.task === "unbound" ? IDS.map((id) => `fault unbound ex-00${String(id)}`) : []),
+      ...(world.task === "unbound"
+        ? IDS.map((id) => `${world.judge === "judged" ? "note" : "fault"} unbound ex-00${String(id)}`)
+        : []),
       ...(hiddenBlind ? [judged ? "note hidden" : "fault hidden"] : []),
       ...(world.files === "unread" ? ["fault files"] : []),
       ...(world.judge === "mixed" && !hasPassProbe ? ["note unprobed acc"] : []),
@@ -620,6 +623,7 @@ describe("what the probes find each input does (probeReading)", () => {
       "fault hidden",
       "fault unbound",
       "note hidden",
+      "note unbound",
       "note unprobed",
     ]);
   });
@@ -1338,5 +1342,122 @@ describe("seeded property invariants and deliverable lookup probes", () => {
       },
     });
     expect(tagged(bothChecked.notes, "unchecked-file")).toEqual(["unchecked-file ex-001:c.csv"]);
+  });
+
+  it("accepts graded swaps that lose credit, rejects constant scorers, and catches missing required witness files while allowing optional extras", async () => {
+    const UNIT = { quantity: "score", direction: "higher", scale: "unit" } as const;
+    const forecastTasks: Task[] = [
+      { taskId: "east", family: "Forecast", publicInput: { id: "east" }, hidden: { target: 1 } },
+      { taskId: "west", family: "Forecast", publicInput: { id: "west" }, hidden: { target: 0 } },
+    ];
+    const forecastControls: Control[] = forecastTasks.flatMap((t) => {
+      const target = Number(asRecord(t.hidden)?.target ?? 0);
+      return [
+        { taskId: t.taskId, answer: { forecast: target }, refusedBy: null },
+        { taskId: t.taskId, answer: { forecast: 2 }, refusedBy: "ok" },
+        { taskId: t.taskId, answer: { forecast: 0.5 }, baseline: true, refusedBy: null },
+      ];
+    });
+    const forecastBrief: Brief = {
+      correctnessContract: "check-program/v1",
+      objective: UNIT,
+      truthChecks: [OK_CHECK],
+    };
+    const score =
+      (constant: boolean): Verifier =>
+      async (t, a) => {
+        const f = asRecord(a)?.forecast;
+        if (!isNumber(f) || f < 0 || f > 1) return { kind: "fail", blocking: ["ok"] };
+        const target = Number(asRecord(t.hidden)?.target ?? 0);
+        return { kind: "pass", objective: constant ? 1 : 1 - (f - target) ** 2 };
+      };
+    const good = await readChecker({
+      contract: emptyContract(undefined, UNIT),
+      brief: forecastBrief,
+      tasks: forecastTasks,
+      controls: forecastControls,
+      found: () => true,
+      width: 2,
+      verify: score(false),
+    });
+    expect(good.faults).toEqual([]);
+    const broken = await readChecker({
+      contract: emptyContract(undefined, UNIT),
+      brief: forecastBrief,
+      tasks: forecastTasks,
+      controls: forecastControls.filter((c) => c.baseline !== true),
+      found: () => true,
+      width: 2,
+      verify: score(true),
+    });
+    expect(broken.faults.filter((f) => f.startsWith("[unbound:"))).toHaveLength(2);
+    const unequal = await readChecker({
+      contract: emptyContract(undefined, UNIT),
+      brief: forecastBrief,
+      tasks: forecastTasks,
+      controls: forecastControls.filter((c) => c.baseline !== true),
+      found: () => true,
+      width: 2,
+      verify: async (t, a) => {
+        const f = asRecord(a)?.forecast;
+        if (!isNumber(f) || f < 0 || f > 1) return { kind: "fail", blocking: ["ok"] };
+        const ceil = t.taskId === "east" ? 0.6 : 0.9;
+        const target = Number(asRecord(t.hidden)?.target ?? 0);
+        return { kind: "pass", objective: ceil - 0.2 * Math.abs(f - target) };
+      },
+    });
+    expect(unequal.faults.filter((f) => f.startsWith("[unbound:"))).toEqual([]);
+
+    const csvOnly: Verifier = async (_t, _a, _s, files = []) =>
+      files.some(({ path }) => path === "summary.csv")
+        ? { kind: "pass", objective: 1 }
+        : { kind: "fail", blocking: ["ok"] };
+    const mkFile = (path: string, text: string): AnswerFile => ({
+      path,
+      text,
+      base64: Buffer.from(text, "utf8").toString("base64"),
+    });
+    const reqTask: Task = {
+      taskId: "t-req",
+      family: "analysis",
+      publicInput: {
+        files: [{ path: "INSTRUCTION.md", text: "Deliver summary.csv. Optionally add note.md." }],
+      },
+      hidden: null,
+    };
+    const signal = new AbortController().signal;
+    const verdict = { kind: "pass" as const, objective: 1 };
+    const advised = await probeWitnessFiles({
+      contract: emptyContract(undefined, UNIT),
+      verify: csvOnly,
+      task: reqTask,
+      witness: {
+        answer: { files: ["note.md", "summary.csv"] },
+        files: [mkFile("summary.csv", "a,1"), mkFile("note.md", "opt")],
+      },
+      verdict,
+      signal,
+    });
+    expect(advised.fault).toBeNull();
+    expect(advised.retry).toBeNull();
+    expect(advised.notes.join("\n")).toContain("[unchecked-file:t-req:note.md]");
+    const emptyPass = await probeWitnessFiles({
+      contract: emptyContract(undefined, UNIT),
+      verify: async () => ({ kind: "pass", objective: 1 }),
+      task: reqTask,
+      witness: { answer: { files: ["summary.csv"] }, files: [mkFile("summary.csv", "a,1")] },
+      verdict,
+      signal,
+    });
+    expect(emptyPass.fault).toContain("[files:t-req]");
+    const retryProbe = await probeWitnessFiles({
+      contract: emptyContract(undefined, UNIT),
+      verify: async () => ({ kind: "non-result", reason: "sandbox offline" }),
+      task: reqTask,
+      witness: { answer: { files: ["summary.csv"] }, files: [mkFile("summary.csv", "a,1")] },
+      verdict,
+      signal,
+    });
+    expect(retryProbe).toEqual({ fault: null, retry: "sandbox offline", notes: [] });
   });
 });

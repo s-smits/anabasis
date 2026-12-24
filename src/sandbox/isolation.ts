@@ -7,7 +7,6 @@ import {
   posixContainsPath,
   readdirSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
@@ -24,7 +23,6 @@ import {
   type ToolOverlay,
 } from "./linux-bwrap.ts";
 import {
-  DARWIN_SEATBELT_ID,
   darwinCommandProfile,
   type DarwinSeatbeltRuntime,
   darwinSeatbeltSupport,
@@ -92,16 +90,14 @@ export function solveIsolationPolicy(input: {
   );
   const network = input.network ?? true;
   const identity = {
-    profileId: HOST_SOLVE_ISOLATION_PROFILE_ID,
     mechanism: { path: support.mechanismPath, sha256: support.mechanismDigest },
-    default: support.mechanismId === DARWIN_SEATBELT_ID ? "deny" : "allow",
     deniedReads: reads,
-    deniedWrites: reads,
     allowedReads,
+    network,
   };
   return {
     profileId: HOST_SOLVE_ISOLATION_PROFILE_ID,
-    policyHash: sha256(capturedJsonStringify(network ? identity : { ...identity, network })),
+    policyHash: sha256(capturedJsonStringify(identity)),
     deniedReadRoots: reads,
     allowedReadRoots: allowedReads,
     mechanismPath: support.mechanismPath,
@@ -318,7 +314,6 @@ export function isolatedArgv(
     ];
     return [policy.mechanismPath, ...bwrapCommandArgs({ ...policy, remounts }), ...argv];
   }
-  rmSync(profileFile, { force: true });
-  writeFileSync(profileFile, `${policy.profile}\n`, { mode: 0o400 });
+  writeFileSync(profileFile, `${policy.profile}\n`);
   return [policy.mechanismPath, "-f", profileFile, ...argv];
 }

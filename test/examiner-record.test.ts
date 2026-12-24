@@ -86,6 +86,7 @@ function logged() {
         differences?: readonly number[];
         noise?: JsonObject;
         objective?: JsonObject;
+        solves?: number;
       } = {},
     ) =>
       add("comparison.reported", {
@@ -94,7 +95,7 @@ function logged() {
         old,
         fresh,
         starter: "h1",
-        solves: 2,
+        solves: more.solves ?? 2,
         setting: settingId(condition("any", "any")),
         versions: ids.map((id) => `v-${id}`),
         aside: (more.aside ?? []).map((id) => `v-${id}`),
@@ -838,20 +839,21 @@ describe("a task the reference passed every attempt on", () => {
     const laidText = (path: string) => readFileSync(join(home, "plain-answers", path), "utf8");
     const memo = (path: string) => laidText(path.replace("<files>", "out/memo.md"));
     try {
-      log.hold(["a", "b"]);
+      log.hold(["a", "b", "unread"]);
       log.add("comparison.started", { session: "g-1", starter: "h1", old: "h1", fresh: "h-built" });
       solved("g-1", "a", "h1", [0.4, 0.9]);
       solved("g-1", "a", "h-built", [1, 1]);
-      log.reported("g-1", ["h1", "h-built"], ["a"]);
+      for (const harness of ["h1", "h-built"]) log.solved("g-1", "unread", harness, [null, null]);
+      log.reported("g-1", ["h1", "h-built"], ["a", "unread"]);
       record();
       const mode = writing(asked, undefined, { home });
       expect(laid()).toHaveLength(3);
       expect([memo("a/1/<files>"), memo("a/2/<files>")]).toEqual(["g-1 h1 0", "g-1 h1 1"]);
       expect(laidText("a/scores.json")).toMatch(/"valid": true,\s+"score": 0\.4[^]*"score": 0\.9/u);
 
-      solved("g-2", "b", "h1", [0.7, 0.7]);
-      solved("g-2", "b", "h-next", [1, 1]);
-      log.reported("g-2", ["h1", "h-next"], ["b"]);
+      solved("g-2", "b", "h1", [0.7]);
+      solved("g-2", "b", "h-next", [1]);
+      log.reported("g-2", ["h1", "h-next"], ["b"], { solves: 1 });
       log.add("harness.promoted", { harness: "h-next", from: "h1", rests: [{ comparison: "g-2" }] });
       solved("g-3", "a", "h-next", [1, 1]);
       solved("g-3", "a", "h-last", [1, 1]);

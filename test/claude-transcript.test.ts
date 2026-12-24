@@ -189,6 +189,10 @@ describe.concurrent("Claude transcript forks and saves", () => {
     );
     expect(saveTranscript(config, persist, sid, "a3-open", ["tu_orphan"])).toBeNull();
     expect(() => stageResume(config, persist, undefined, [{ tool_use_id: "other" }])).toThrow("disagree");
+    expect(stageResume(config, persist, "msg_2", [])).toBe(sid);
+    const staged = readFileSync(join(project, `${sid}.jsonl`), "utf8");
+    expect(transcript).toStartWith(staged);
+    expect(uuidsIn(staged).at(-1)).toBe("a2-text");
   });
 
   it("clears open tool calls when a user entry mixes tool_result blocks with steered text", () => {

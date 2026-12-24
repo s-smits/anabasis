@@ -465,7 +465,7 @@ describe.concurrent("the Builder running its campaign", () => {
   it("starts no practice solve the budget cannot carry, and lets one already under way finish", async () => {
     const s = await setup([practice(["t-1", "t-2"]), finish]);
     s.budget(2.5);
-    const spending = s.practising(() => ({ finished: { billed: 1.6 } }));
+    const spending = s.practising(() => ({ finished: { billed: 2.6 } }));
     const built = await s.run({
       limits: { ...LIMITS, concurrency: 1 },
       practise: async (...asked) => {
@@ -479,6 +479,7 @@ describe.concurrent("the Builder running its campaign", () => {
     expect(s.told("practice")[0]).toContain(
       "Campaign budget exhausted before 1 remaining practice solve could start.",
     );
+    expect(s.told("practice")[0]).toContain("$0.00 campaign budget left");
 
     const pair = await setup([practice(["t-1", "t-2", "t-3"]), finish]);
     pair.release("v-3", { taskId: "t-3", family: "fixture" });

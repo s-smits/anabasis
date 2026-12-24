@@ -9,7 +9,7 @@ import { type JsonObject, type JsonValue, keyIfDefined } from "../src/meta/json-
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
-import { BEFORE_SUBMIT } from "../src/tools/answer.ts";
+import { BEFORE_SUBMIT_NUDGE_PREFIX } from "../src/kernel/answer-files.ts";
 import { placeHarness, sourceNamed } from "../studies/shared/bundle.ts";
 import { JOBBENCH_CANONICAL_MAX } from "../tools/runs/bench-store.ts";
 import { benchesOf } from "../tools/runs/host-config.ts";
@@ -1199,7 +1199,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
         tool: "submit",
         args: {},
         isError: false,
-        text: `${BEFORE_SUBMIT.nudgePrefix} (check 1 of 2):\nmissing column`,
+        text: `${BEFORE_SUBMIT_NUDGE_PREFIX}:\nmissing column`,
       }),
       logged(AT, "solve.finished", { solve: "s-1", ending: { outcome: "pass" } }),
       logged(AT, "solve.started", {
@@ -1301,10 +1301,10 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     const out = callRows(events, statesDir).join("\n");
     expect(out).toContain("toolset: per kept harness and scope (measured solves only)");
     expect(out).toContain(
-      `${PROMO_1.slice(0, 8)} (held-out, 3 measured, +1 unmeasured): programs 3/6 ok (ok: active-tool 1/3, flaky-tool 1/3 [err compound 3/3], shipped.py 1/3; error-only: broken-tool 0/3 ok [err solo 1/1]; help-flag-only: probe-tool 1/3; unobserved: dead-tool); tasks: 2/3 without an ok program (t-2, t-4), 1/3 with one that served under half of them, 1.0 programs per task; before_submit: present (nudged 1/3); docs: 1/3 read, 1 bash-ref (unseen: ignored.md); ad-hoc: 2/3 solves (1 wrote+ran, 2 with 0 ok harness calls)`,
+      `${PROMO_1.slice(0, 8)} (held-out, 3 measured, +1 unmeasured): programs 3/6 ok (ok: active-tool 1/3, flaky-tool 1/3 [err compound 3/3], shipped.py 1/3; error-only: broken-tool 0/3 ok [err solo 1/1]; help-flag-only: probe-tool 1/3; unobserved: dead-tool); tasks: 2/3 without an ok program (t-2, t-4), 1/3 with one that served under half of them, 1.0 programs per task; hooks: before_submit (paused 1/3); docs: 1/3 read, 1 bash-ref (unseen: ignored.md); ad-hoc: 2/3 solves (1 wrote+ran, 2 with 0 ok harness calls)`,
     );
     expect(out).toContain(
-      `${PROMO_1.slice(0, 8)} (practice, 1 measured): programs 2/6 ok (ok: active-tool 1/1, flaky-tool 1/1; error-only: broken-tool 0/1 ok [err solo 1/1]; unobserved: dead-tool, probe-tool, shipped.py); tasks: 0/1 without an ok program, 0/1 with one that served under half of them, 2.0 programs per task; before_submit: present (nudged 0/1); docs: 0/3 read, 0 bash-ref (unseen: ignored.md, ref.md, used.md); ad-hoc: 0/1 solves (0 wrote+ran, 0 with 0 ok harness calls)`,
+      `${PROMO_1.slice(0, 8)} (practice, 1 measured): programs 2/6 ok (ok: active-tool 1/1, flaky-tool 1/1; error-only: broken-tool 0/1 ok [err solo 1/1]; unobserved: dead-tool, probe-tool, shipped.py); tasks: 0/1 without an ok program, 0/1 with one that served under half of them, 2.0 programs per task; hooks: before_submit (paused 0/1); docs: 0/3 read, 0 bash-ref (unseen: ignored.md, ref.md, used.md); ad-hoc: 0/1 solves (0 wrote+ran, 0 with 0 ok harness calls)`,
     );
     writeFileSync(join(hDir, "agent", "tools-spec.json"), "{");
     const damaged = callRows(events, statesDir).join("\n");

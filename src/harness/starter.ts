@@ -1,4 +1,4 @@
-import { AGENT_DIR, CODING_TOOLS } from "../meta/bundle-layout.ts";
+import { AGENT_DIR, CODING_TOOLS, HOOKS } from "../meta/bundle-layout.ts";
 import { mkdirSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { join } from "../meta/path.ts";
@@ -97,29 +97,77 @@ print(f"Saved '{best}' to {out}. Equally good rotas differ on: {', '.join(undeci
 sys.exit(over[best] > 0)
 `,
   },
+  hooks: {
+    after_command: `#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from rota import assess
+
+def read(path, *keys):
+    try:
+        data = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and all(key in data for key in keys) else None
+
+known = [found for path in Path(".").rglob("*.json") if (found := read(path, "staff", "shifts"))]
+for path in json.loads(sys.argv[1]).get("changed", []):
+    rota = read(path, "assignments")
+    if rota is None or len(known) != 1:
+        continue
+    try:
+        over = [f"{p} {used} of {cap}" for p, (used, cap) in assess(rota, known[0]).items() if used > cap]
+    except (ValueError, LookupError, TypeError) as error:
+        over = [str(error)]
+    if over:
+        print(f"{path} breaks the staff limits: {', '.join(over)}.")
+`,
+  },
   guide: `# Operating Guide
 
-\`plan-rota\` goes from the limits file to a saved rota. Where equally good rotas differ, find what in the request should decide it and say so. After \`from rota import assess, plan\`, \`plan(limits, rule)\` tries a rule of your own and \`assess(rota, limits)\` refuses an uncovered shift and gives each person’s hours beside their limit.
+- When a request holds staff limits and shifts, call \`plan-rota\` first. It saves the best rota.
+- When it says equally good rotas differ, find what in the request should decide and say so in the delivery.
+- When the request adds a rule of its own, \`from rota import assess, plan\` and pass \`plan(limits, rule)\` your rule.
 `,
 };
 
 export const HARNESS_ACCOUNT = `# The Built Harness
 
-You own everything under \`harness/\`. Each solve starts fresh with the task, your harness and fixed host limits. The host supplies the solver model, \`submit\` and any enabled web search.
+Everything under \`harness/\` is yours, and it is there on every task! Each solve starts fresh with the task, your harness and fixed host limits. The host supplies the solver model, \`submit\` and any enabled web search.
 
-## Designing a domain toolkit
+## A few powerful tools
 
-Be ambitious about how much work a tool takes over. Aim for a whole stage that the solver would otherwise write, debug and wait for on each task. One call should run every function that applies and say what it left out, since functions on a menu are seldom chosen. One tool might link the sources and report what does not reconcile. Another might take the solver’s own calculation as a function, rerun it with other sound choices and values, and report where the decision turns and which choice the evidence supports. Let it time a small run first, use \`$ANA_SOLVE_CPUS\` workers and stop with what it has before a command would time out. The solver already does one subject’s calculation well, and a tool with fixed inputs for it rarely fits the next task. Let a tool write its functions into the solver’s script, so that the delivery also runs without your harness. Register only what serves most kinds of task and try it on several released ones. Compare traces with and without the tool. If the solver still writes the same code, the tool is too small, too rigid or hard to discover.
+Build few tools and let each take over a whole stage that the solver would otherwise write, debug and wait for. One call runs every function that applies and says what it left out. Let a tool write its functions into the solver’s own script, so that the delivery also runs without your harness. Register only what serves most kinds of task and try it on several released ones. If the solver still writes the same code, the tool is too small, too rigid or comes at the wrong moment.
 
-In the example below one call reads the limits, tries several rules, checks each rota, saves the best and names what is still open. It covers one kind of task to stay short, but \`plan\` takes any rule the solver writes. Keep results usable in memory. When writing to a supplied path, test a new subdirectory and report write failures before claiming success.
+Thinking is a stage too, and the one most often skipped. Take the solver’s calculation as a function and test what it takes for granted, rerun it with other sound choices and values, list the assumed values that no source supports, and list what the inputs show and the report leaves out. Time a small run first, use \`$ANA_SOLVE_CPUS\` workers and stop with what you have before a command would time out.
 
-For example, save this as \`.toolchain/lib/rota.py\`. The inputs are parsed objects and the return value can feed a report or the next calculation.
+## Three moments that come by themselves
+
+A solver forgets a tool it has to remember. Put what always matters in a hook, an executable the host runs in the solver’s workspace with your toolchain. All three are optional.
+
+| \`.toolchain/hooks/\` | When it runs | What the solver sees | Limit |
+| --- | --- | --- | --- |
+| \`start\` | once, before the first turn | your output in the opening message, up to ${String(HOOKS.start.bytes)} characters | ${String(HOOKS.start.seconds)} s |
+| \`after_command\` | after a bash, write or edit call that changed files | your output at the end of that result, up to ${String(HOOKS.after_command.bytes)} characters | ${String(HOOKS.after_command.seconds)} s |
+| \`before_submit\` | at \`submit\` | your output, if you exit with a status other than 0. It pauses the solver once | ${String(HOOKS.before_submit.seconds)} s |
+
+\`after_command\` gets one JSON argument, \`{"tool":"bash","changed":["report.md"]}\`, and the others get \`{}\`. \`$ANA_INPUTS\` names a JSON file with the SHA-256 of every file the solver started with, when the host could list them. \`start\` can map the sources and say what does not reconcile. \`after_command\` can rerun a calculation the moment it is written. Speak only when you have something the solver would act on, and stay silent on sound work: a hook that talks every time is soon ignored. Only standard output counts, and the same text is shown once. A crash or a time-out shows nothing and is counted as failed, as is a status other than 0 from \`start\` or \`after_command\`. Practice and comparisons tell you how often each ran, spoke and failed.
+
+This example stays silent until a saved rota breaks the limits. Save it as \`.toolchain/hooks/after_command\`.
+
+\`\`\`python
+${EXAMPLE.hooks.after_command.trimEnd()}
+\`\`\`
+
+It uses the library of the example tool, \`.toolchain/lib/rota.py\`:
 
 \`\`\`python
 ${EXAMPLE.libraries["rota.py"].trimEnd()}
 \`\`\`
 
-Test imports from a fresh workspace, including package dependencies. For this example, put \`${EXAMPLE.env}\` in \`.toolchain/env.sh\`. If a module is useful directly, give a short working import in the guide or docs. Internal files need no registration.
+Test imports and hooks from a fresh workspace, including package dependencies. For this example, put \`${EXAMPLE.env}\` in \`.toolchain/env.sh\`.
 
 ## Registering a native tool
 
@@ -127,7 +175,7 @@ Work from \`harness/\`. Each entry in \`agent/tools-spec.json\` names an executa
 
 Every tool’s description and parameters load in every solve, so keep both short. Related tools can share a launcher. Keep build scripts outside \`bin/\`.
 
-Regenerate the manifest from the implementation’s schema or argument parser when it changes. Describe when to use each tool, its output, units and defaults. A check should find what the solver misses, such as a figure in the report that its own files contradict. One that also fires on sound work is soon ignored. The example emits its definition with \`--spec\`.
+Regenerate the manifest from the implementation’s schema or argument parser when it changes. Describe when to use each tool, its output, units and defaults. The example emits its definition with \`--spec\`.
 
 With Bash enabled, Anabasis generates \`ana-tool NAME --field value\` and help from the same parameters. Implement only the JSON entry point. For example, \`startDate\` becomes \`--start-date\`. Check \`--help\` for numbered flags when names collide. A boolean flag alone means true, or pass \`true\` or \`false\` explicitly. For a string list use one flag followed by several values. Omitted optional fields stay absent.
 
@@ -137,10 +185,10 @@ Save this adapter as \`.toolchain/bin/${PLANNER}\`.
 ${EXAMPLE.programs[PLANNER].trimEnd()}
 \`\`\`
 
-Create the directories you use and make the file executable. Generate the manifest from your tools, listing each executable once in the command below. This example keeps the four coding presets and registers one tool. Try it with local fixtures, including limits that no rota can meet and a draft with an unknown shift.
+In one call it reads the limits, tries several rules, checks each rota, saves the best and names what is still open. Create the directories you use and make each file executable. The command below writes the manifest with the four coding presets and one tool. Try limits that no rota can meet and a draft with an unknown shift.
 
 \`\`\`sh
-chmod +x .toolchain/bin/${PLANNER}
+chmod +x .toolchain/bin/${PLANNER} .toolchain/hooks/after_command
 python3 - .toolchain/bin/${PLANNER} <<'PY'
 import json, subprocess, sys
 tools = [json.loads(subprocess.check_output([p, "--spec"])) for p in sys.argv[1:]]
@@ -156,16 +204,9 @@ Use distinct names of up to 45 letters, digits, underscores or hyphens, starting
 
 ## Other components
 
-- Use the optional \`agent/BUILT_AGENTS.md\` for decisions and entry points the Solver might miss. Let the task determine deliverables and depth.
-- Keep only verified, reusable notes in \`.toolchain/docs/\`. Name each file for what it covers. The Solver sees the filenames under \`$ANA_HARNESS_DOCS\`.
+- Keep \`agent/BUILT_AGENTS.md\` short. Every rule names its trigger: when you see this, do that. Leave out what a hook or tool already does by itself.
 - Vendor libraries and portable dependencies under \`.toolchain/\` for offline use on Linux. Its \`bin/\` is on PATH. Resolve paths from \`$ANA_TOOLCHAIN\`. Bash sources \`.toolchain/env.sh\` automatically.
 - Compile native dependencies with an executable \`.toolchain/setup\`. Write its outputs to \`$ANA_TOOLCHAIN_BUILD\`. They are cached per machine and read-only in solves, with \`$ANA_TOOLCHAIN_BUILD/bin\` on PATH. Keep \`.toolchain/\` itself free of compiled binaries. Your own shell has no build directory, so test programs that need it with \`check_harness\` and practice.
-
-## Checking the delivery
-
-A tool that checks a delivery opens each supported file with a reader for its format and looks at what the recipient needs, such as a working formula or agreement between a table and its source. It identifies requested outputs without assuming flat \`./\` layout.
-
-Report only a specific defect you can explain and the solver can fix. Never hold a task to a format seen only in practice, since a value that is wrong there can be requested in another task. Leave ambiguous targets, downloads and scratch files alone. A format you cannot read is unverified. If no file was checked, say so.
 
 ## Workspace layout & portability
 

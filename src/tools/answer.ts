@@ -14,7 +14,6 @@ import {
   ANSWER_FILE,
   ANSWER_FORMAT_FILE,
   type AnswerFile,
-  BEFORE_SUBMIT_NUDGE_PREFIX,
   capturedBuffers,
   DELIVERABLES,
   isReservedWorkspacePath,
@@ -221,57 +220,6 @@ async function captureDeliverables(
   return fault === null ? { files: capturedBuffers(state.files) } : { fault };
 }
 
-const MAX_HOOK_NUDGES = 2;
-const BEFORE_SUBMIT_SECONDS = 30;
-
-export const BEFORE_SUBMIT = {
-  seconds: BEFORE_SUBMIT_SECONDS,
-  bytes: 4096,
-  held: 8192,
-  nudgePrefix: BEFORE_SUBMIT_NUDGE_PREFIX,
-  format: (exitCode: number | null, output: string): string | null => {
-    if (exitCode === 0) return null;
-    const { shown } = boundText(output.trim(), BEFORE_SUBMIT.bytes);
-    return shown === "" ? `hook exited with status ${String(exitCode ?? "unknown")}` : shown;
-  },
-  run: async (
-    env: Pick<ExecutionEnv, "exec">,
-    command: string,
-    context: Context,
-    timeout = BEFORE_SUBMIT_SECONDS,
-  ): Promise<string | null> => {
-    let out = "";
-    const onOutput = (chunk: string) => {
-      out = (out + chunk).slice(0, BEFORE_SUBMIT.held);
-    };
-    const ran = await env.exec(command, { timeout, onOutput }, context).catch(() => null);
-    return ran?.ok === true ? BEFORE_SUBMIT.format(ran.value.exitCode, out) : null;
-  },
-  gate: (
-    beforeSubmit: ((context: Context) => Promise<string | null>) | undefined,
-    remainingTurns?: () => number | undefined,
-    remainingWallSeconds?: () => number | undefined,
-  ) => {
-    const warnings = new Set<string>();
-    return async (context: Context): Promise<ToolExecutionResult | null> => {
-      if (
-        beforeSubmit === undefined ||
-        warnings.size >= MAX_HOOK_NUDGES ||
-        (remainingTurns?.() ?? Number.POSITIVE_INFINITY) <= 1 ||
-        (remainingWallSeconds?.() ?? Number.POSITIVE_INFINITY) <= BEFORE_SUBMIT.seconds
-      )
-        return null;
-      const notice = await beforeSubmit(context);
-      if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
-      if (notice === null || warnings.has(notice)) return null;
-      warnings.add(notice);
-      return text(
-        `${BEFORE_SUBMIT.nudgePrefix} (check ${String(warnings.size)} of ${String(MAX_HOOK_NUDGES)}):\n${notice}\nAddress any real issue and call submit again.`,
-      );
-    };
-  },
-} as const;
-
 async function deletedSeeded(
   env: ExecutionEnv,
   seeded: Readonly<Record<string, string>>,
@@ -325,14 +273,9 @@ export function submitTool(
   desk: Desk,
   contract: Contract,
   seeded: Readonly<Record<string, string>> = {},
-  beforeSubmit?: (context: Context) => Promise<string | null>,
-  budget?: {
-    readonly remainingTurns?: () => number | undefined;
-    readonly remainingWallSeconds?: () => number | undefined;
-  },
+  beforeSubmit: (context: Context) => Promise<ToolExecutionResult | null> = async () => null,
 ): AgentTool {
   const workspace = isWorkspaceContract(contract);
-  const pause = BEFORE_SUBMIT.gate(beforeSubmit, budget?.remainingTurns, budget?.remainingWallSeconds);
   let pending: Promise<unknown> = Promise.resolve();
   const tail = `at most ${String(DELIVERABLES.count)} files and ${String(DELIVERABLES.bytes)} bytes in total, refusing ${
     workspace ? "" : `symlinks in ${DELIVERABLES.folder}/, `
@@ -349,7 +292,7 @@ export function submitTool(
     if (desk.flagged !== undefined) return ending(text("Flagged."));
     const { env } = api;
     if (env === undefined) throw new Error("submit requires an execution environment");
-    const paused = await pause(context);
+    const paused = await beforeSubmit(context);
     if (paused !== null) return paused;
     const prepared = await readSubmittedAnswer(env, contract, seeded, context);
     if ("blocked" in prepared) return text(prepared.blocked);
@@ -420,6 +363,15 @@ async function spill(value: string, name: string, api: ToolExecutionApi, context
 
 export function ending<Result extends ToolExecutionResult>(result: Result): Result {
   return { ...result, control: { terminate: true } };
+}
+
+type Executed = Awaited<ReturnType<AgentTool["execute"]>>;
+
+export function withLine(result: Executed, api: ToolExecutionApi, line: string): Executed {
+  if (result.output !== undefined)
+    return { ...result, output: [...result.output, { type: "text", text: line }] };
+  api.output(`\n${line}`);
+  return result;
 }
 
 export function endingWith(each: AgentTool, line: (id: string) => string | Promise<string>): AgentTool {
@@ -643,18 +595,6 @@ function extractOptions({ name, description, parameters }: ProgramTool) {
     return { property, cliName, required: required.has(property), type, description: help, choices };
   });
   return { name, description, options };
-}
-
-export function submitHookCommand(
-  staged: string,
-  hook: string,
-  inputs: Readonly<Record<string, string>> | undefined,
-): string {
-  if (inputs === undefined) return shellQuote(hook);
-  mkdirSync(staged, { recursive: true });
-  const manifest = join(staged, "inputs.json");
-  replaceFile(manifest, capturedJsonStringify(inputs));
-  return `ANA_INPUTS=${shellQuote(manifest)} ${shellQuote(hook)}`;
 }
 
 export function installToolCli(staged: string, tools: readonly ProgramTool[]): string {

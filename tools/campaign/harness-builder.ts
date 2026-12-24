@@ -20,7 +20,7 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
-import { endedData, endedOf, pendingDecision, poolOf } from "#src/kernel/reports.ts";
+import { endedData, endedOf, freshIncumbent, pendingDecision, poolOf } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { cutSessions } from "#src/kernel/trace.ts";
 import { comparisonFloor, isUnderpoweredPool, sizeLines } from "#src/kernel/compare.ts";
@@ -256,6 +256,7 @@ async function converse(
       named.move === "examine" ||
       (named.move === "build" &&
         (seats.seated === solved || seats.examine !== undefined) &&
+        !freshIncumbent(turn.events) &&
         isUnderpoweredPool(poolOf(turn.events).frontier.length, turn.plan.wanted.target) &&
         supplyRun(turn.events, turn.plan) < turn.plan.patience);
     await runSession({

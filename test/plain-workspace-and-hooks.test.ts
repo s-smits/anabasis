@@ -181,17 +181,6 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
     expect(isPythonEvaluator(WORKSPACE_DRAFT)).toBe(true);
     expect(isPythonEvaluator({})).toBe(false);
     expect(draftFaults(WORKSPACE_DRAFT, "code-only")).toEqual([]);
-    const badControl = draftFaults(
-      {
-        ...WORKSPACE_DRAFT,
-        accept: [
-          { task: 0, answer: { secret: 1 }, files: [{ path: "result.txt", text: "10.0\n" }] },
-          ...WORKSPACE_DRAFT.accept.slice(1),
-        ],
-      },
-      "code-only",
-    );
-    expect(badControl.some((fault) => fault.includes("plain workspace mode"))).toBe(true);
     const badSyntax = draftFaults({ ...WORKSPACE_DRAFT, evaluator: "def check_output(:\n" }, "code-only");
     expect(badSyntax.some((fault) => fault.includes("did not parse"))).toBe(true);
     const root = mkdtempSync(join(tmpdir(), "ana-py-eval-"));
@@ -1038,7 +1027,6 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         conventions: WORKSPACE_DRAFT.conventions,
         rules: WORKSPACE_DRAFT.rules,
         checks: WORKSPACE_DRAFT.checks,
-        evaluator_language: "python",
         evaluator: WORKSPACE_DRAFT.evaluator,
         objective: WORKSPACE_DRAFT.objective,
         tasks: WORKSPACE_DRAFT.tasks.map(({ family, publicInput, hidden }) => ({

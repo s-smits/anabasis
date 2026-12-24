@@ -15,6 +15,7 @@ export interface Fault {
   readonly fn: string;
   readonly code: string;
   readonly source: string;
+  readonly sealed: boolean;
 }
 
 export interface NamedFunction {
@@ -222,6 +223,14 @@ function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, str
   });
 }
 
+// SAFETY: a written return type keeps what a body does from changing any type outside it; a constructor and a parameter's default can still set one.
+const seals = (node: ts.Node, child: ts.Node): boolean =>
+  ts.isFunctionLike(node) &&
+  !ts.isConstructorDeclaration(node) &&
+  node.type !== undefined &&
+  "body" in node &&
+  child === node.body;
+
 const unitOf = (node: ts.Node, tree: ts.SourceFile, outer: ts.Node | undefined) =>
   node.parent === tree || (outer !== undefined && outer === node.parent && ts.isClassLike(outer))
     ? node
@@ -238,22 +247,22 @@ export function faultsOf(root: string, file: string): Fault[] {
     codes.set(unit, code);
     return code;
   };
-  const visit = (node: ts.Node, fn: string, outer: ts.Node | undefined): void => {
+  const visit = (node: ts.Node, fn: string, outer: ts.Node | undefined, sealed: boolean): void => {
     if (inert(node)) return;
     const unit = unitOf(node, tree, outer) ?? node;
     for (const [start, end, put, label] of edits(node, tree)) {
       const line = lineOf(tree, start);
       const source = lines[line - 1]?.trim() ?? "";
       const id = hashJsonValue([fn, source, node.getText(tree), label]).slice(0, 10);
-      found.push({ id, file, line, label, start, end, text: put, fn, code: codeOf(unit), source });
+      found.push({ id, file, line, label, start, end, text: put, fn, code: codeOf(unit), source, sealed });
     }
     const scope = scopeWithin(node, fn, tree);
     ts.forEachChild(node, (child) => {
       const outside = ts.isFunctionLike(node) && child === node.name;
-      visit(child, outside ? fn : scope, unit);
+      visit(child, outside ? fn : scope, unit, sealed || seals(node, child));
     });
   };
-  ts.forEachChild(tree, (child) => visit(child, MODULE, undefined));
+  ts.forEachChild(tree, (child) => visit(child, MODULE, undefined, false));
   const [alike, seen] = [countBy(found, ({ id }) => id), new Map<string, number>()];
   return found.map((one) => {
     const place = (seen.get(one.id) ?? 0) + 1;

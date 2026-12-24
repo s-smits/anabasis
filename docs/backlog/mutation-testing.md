@@ -22,7 +22,7 @@ The skill is `.claude/skills/test-code-alignment/`. Work on this list belongs th
 | Faults in code that ends processes or deletes folders run only shut in | Such a fault once ended every program on four machines |
 | Kinds that say nothing are not planted | A third of the misses in `src/` stood in numbers from 1000 up, which no test should pin |
 
-The rewrite of 24 December 2026 took the scripts from 4,274 lines to about 2,480 and their tests from 2,667 to about 500. Both list the same 30,003 faults.
+The rewrite of 24 December 2026 took the scripts from 4,274 lines to about 2,540 and their tests from 2,831 to about 740. Both list the same 30,003 faults.
 
 ## What to build next
 

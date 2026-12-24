@@ -30,6 +30,7 @@ import {
   type Paired,
   pointsOf,
   TIE_BREAK_STEP,
+  validTied,
 } from "../src/kernel/compare.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { priceKey } from "../src/kernel/meter.ts";
@@ -124,6 +125,7 @@ describe("the unified rubric", () => {
         expect(needsTieBreak(pair)).toBe(tied);
         expect(decidedBy(pair)).toBe(tied ? "judge" : "code");
         expect(needsTieBreak({ ...pair, fresh: [false] })).toBe(false);
+        expect(validTied({ ...pair, old: [false], fresh: [false] })).toBe(false);
       }
     }
   });
@@ -156,9 +158,18 @@ describe("the unified rubric", () => {
     ]);
   });
 
-  it("refuses a reserved id and more judged items than a contract holds", () => {
-    expect(rubricFaults(unit([judge("holistic")]))).toHaveLength(1);
-    expect(rubricFaults(unit([judge("objective")]))).toHaveLength(1);
+  it("refuses a reserved or repeated id, a check's id, a weight that weighs nothing and more judged items than a contract holds", () => {
+    for (const items of [
+      [judge("holistic")],
+      [judge("objective")],
+      [code("a"), code("a")],
+      [code("check")],
+      [parseJsonAs<RubricItem>({ id: "a" })],
+      [{ id: "a", weight: 0 }],
+      [{ id: "a", weight: Number.POSITIVE_INFINITY }],
+      [{ ...judge("j"), weight: 0 }],
+    ])
+      expect(rubricFaults(unit(items), ["check"])).toHaveLength(1);
     expect(
       rubricFaults(unit(Array.from({ length: CRITERION.perContract + 1 }, (_, i) => judge(`j${String(i)}`)))),
     ).toEqual([`objective.items holds at most ${String(CRITERION.perContract)} judged items`]);

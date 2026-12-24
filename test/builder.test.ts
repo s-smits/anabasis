@@ -3603,7 +3603,7 @@ describe("harness file checks and practice task mentions", () => {
       expect(readHarnessFiles(dirty, ["files", "files"], []).coupledBins).toEqual([]);
       expect(readHarnessFiles(dirty, ["files", "estimateValue"], []).coupledBins).toEqual([]);
 
-      const column = "gauge_offset_77";
+      const column = "gauge7";
       const quote = "round every tide reading down to whole centimetres";
       const untitled = (version: string) => ({
         version,

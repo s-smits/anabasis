@@ -476,10 +476,11 @@ describe("scheduler decision boundaries", () => {
     ];
     const large = { ...PLAN, practice: null, wanted: { ...PLAN.wanted, target: 40 } };
     expect(nextAction(undecided, large)).toMatchObject({ move: "examine", code: "decision" });
-    expect(nextAction([...undecided, examFin("x-1")], large)).toMatchObject({
-      move: "compare",
-      fresh: "h-1",
-    });
+    const compares = { move: "compare", fresh: "h-1" };
+    expect(nextAction([...undecided, examFin("x-1")], large)).toMatchObject(compares);
+    const oneShort = [...undecided, ...manyHeld("u", 39 - powered)];
+    expect(nextAction(oneShort, large)).toMatchObject({ move: "examine", code: "decision" });
+    expect(nextAction([...oneShort, ...held("last")], large)).toMatchObject(compares);
 
     const emptyFirst = [...base, examFin("x-1"), examFin("x-2")];
     expect(supplyRun(emptyFirst, PLAN)).toBe(2);
@@ -856,6 +857,7 @@ describe("scheduler decision boundaries", () => {
       released("t-0"),
       ev("task.gate", { version: "c-0", gate: 1, outcome: "passed" }),
       ...manyHeld("c-x", 3),
+      ev("task.state", { version: "t-7", state: "refused" }),
       checkpoint("b-1", "h-1"),
       ...compared("g-1", STARTER, "h-1", "no-step"),
     ];

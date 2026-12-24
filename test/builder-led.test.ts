@@ -467,7 +467,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(finishes[0]?.text).toContain("Finished.");
   });
 
-  it("reviews once before each freeze and once after each report, also at a pause, with one critic per recipient", async () => {
+  it("reviews once before each freeze and once after each report, at a pause only when the run goes on, with one critic per recipient", async () => {
     const { name, log, flags } = freshSeed("practice-audit", [
       "--target",
       "12",
@@ -554,7 +554,6 @@ describe.concurrent("live Builder and Examiner coordination", () => {
       "practice-g-1-after-builder",
       "practice-g-1-before-builder",
       "practice-g-1-before-examiner",
-      "practice-g-2-after-builder",
       "practice-opening-before-builder",
       "practice-opening-before-examiner",
     ]);
@@ -562,7 +561,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
       ["practice-g-1-after-builder", "the reviewer is gone"],
     ]);
     const probes = of(name, "referee.call").filter(({ tool }) => tool === "bash");
-    expect(probes).toHaveLength(6);
+    expect(probes).toHaveLength(5);
     for (const { reader, text } of probes) {
       expect(text).toContain("shared");
       const forBuilder = textOf(reader).endsWith("builder");
@@ -582,8 +581,8 @@ describe.concurrent("live Builder and Examiner coordination", () => {
       ...at("referee.practice").map((index) => [index, "review"] as const),
       ...at("campaign.word", (data) => data.word === "pause").map((index) => [index, "pause"] as const),
     ].toSorted(([a], [b]) => a - b);
-    const round: readonly string[] = ["review", "review", "freeze", "report", "release", "review"];
-    expect(order.map(([, what]): string => what)).toEqual(["release", ...round, ...round, "pause"]);
+    const round: readonly string[] = ["review", "review", "freeze", "report", "release"];
+    expect(order.map(([, what]): string => what)).toEqual(["release", ...round, "review", ...round, "pause"]);
     const told = said(name, "compare").join("\n");
     const heard = { builder: told, examiner: examiner.join("\n") };
     for (const { to, message } of reviews) {
@@ -592,7 +591,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     }
     expect(openings.join("\n")).toContain("compared, result withheld");
     const continued = openings.filter((seen) => seen.includes("Continue the audit session."));
-    expect([openings.length, continued.length]).toEqual([6, 3]);
+    expect([openings.length, continued.length]).toEqual([5, 2]);
     for (const seen of continued) {
       expect(seen.match(/You now have the/gu)).toHaveLength(1);
       expect(seen).toContain("Warning ");
@@ -605,7 +604,11 @@ describe.concurrent("live Builder and Examiner coordination", () => {
       seated: (c, g) => ({ ...idle(c, g), practiceReviewer: { ...reviewer, effort: "medium" } }),
       examine: unwritten,
     });
-    expect(of(name, "referee.practice")).toHaveLength(6);
+    expect(
+      of(name, "referee.practice")
+        .slice(5)
+        .map(({ reader }) => reader),
+    ).toEqual(["practice-g-2-after-builder"]);
   });
   it("lets Builder practise while Examiner writes, declines unmeasured finish once, and guards practice symlinks", async () => {
     const name = `${STEM}-beside`;

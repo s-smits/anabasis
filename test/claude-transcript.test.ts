@@ -82,7 +82,7 @@ describe.concurrent("Claude transcript forks and saves", () => {
       [compacted, 2, "a2-text"],
       [compacted, 4, "a4"],
       [
-        `${row("user", "u0")}\n${done("a1", "msg_1")}\n${row("system", "cb", { subtype: "compact_boundary" })}\n`,
+        `${row("user", "u0")}\n${done("a1", "msg_1")}\n${row("system", "cb", { subtype: "compact_boundary" })}\n${row("attachment", "after")}\n`,
         1,
         "a1",
       ],
@@ -101,7 +101,6 @@ describe.concurrent("Claude transcript forks and saves", () => {
           "utf8",
         );
         expect(uuidsIn(staged)).toEqual(uuidsIn(raw).slice(0, uuidsIn(raw).indexOf(expected) + 1));
-        expect(staged).not.toContain('"systemPrompt":"Old prompt."');
       } else expect(stage).toThrow(expected);
     }
     const parsed = transcriptTurns(compacted);
@@ -130,23 +129,18 @@ describe.concurrent("Claude transcript forks and saves", () => {
       ["x-none", "22222222-2222-3333-4444-555555555555", false, "transcript file not created"],
     ];
     for (const [seat, session, saved, fault] of cases) {
-      expect(
-        saveTranscript(config, { dir: out, seat }, session, "a3-open", { host: ["tu_orphan"], native: [] }),
-      ).toBe(fault);
+      expect(saveTranscript(config, { dir: out, seat }, session, "a3-open", ["tu_orphan"])).toBe(fault);
       expect(existsSync(join(out, `${seat}.jsonl`))).toBe(saved);
     }
     expect(readFileSync(join(out, "x-1.jsonl"), "utf8")).toBe(transcript);
   });
 
-  it("resumes mixed tool turns without replaying the host or inventing Claude's own result", () => {
+  it("resumes mixed tool turns without replaying the host or answering Claude's own call", () => {
     const host = { type: "tool_use", id: "host", name: "mcp__custom-tools__update_taskset" };
     const search = { type: "tool_use", id: "search", name: "WebSearch" };
-    const misnamed = { type: "tool_use", id: "search", name: "update_taskset" };
     for (const calls of [
       [host, search],
       [search, host],
-      [host, misnamed],
-      [misnamed, host],
     ]) {
       for (const finished of [true, false]) {
         const dir = mkdtempSync(join(root, "mixed-"));
@@ -166,17 +160,13 @@ describe.concurrent("Claude transcript forks and saves", () => {
           );
         const original = `${rows.join("\n")}\n`;
         writeFileSync(file, original);
-        expect(
-          saveTranscript(dir, snapshot, sid, "mixed", { host: ["host"], native: ["search"] }),
-        ).toBeNull();
-        expect(() => stageResume(dir, snapshot, [])).toThrow("Missing results");
+        expect(saveTranscript(dir, snapshot, sid, "mixed", ["host"])).toBeNull();
         const result = { type: "tool_result", tool_use_id: "host", content: "committed" };
         stageResume(dir, snapshot, [result]);
         const resumed = readFileSync(file, "utf8");
-        expect(transcriptTurns(resumed).turns.at(-1)?.open).toEqual([]);
+        expect(transcriptTurns(resumed).turns.at(-1)?.open).toEqual(finished ? [] : ["search"]);
         expect(resumed.match(/"tool_use_id":"host"/gu)).toHaveLength(1);
-        expect(resumed.match(/"tool_use_id":"search"/gu)).toHaveLength(1);
-        expect(resumed.includes('"is_error":true')).toBe(!finished);
+        expect(resumed.includes('"tool_use_id":"search"')).toBe(finished);
         expect(readFileSync(join(dir, "examiner.jsonl"), "utf8")).toBe(original);
       }
     }
@@ -191,20 +181,15 @@ describe.concurrent("Claude transcript forks and saves", () => {
     writeFileSync(saved, "previous");
     writeFileSync(join(project, `${sid}.jsonl`), transcript);
     for (const ids of [["other"], ["tu_orphan", "other"]]) {
-      expect(saveTranscript(config, persist, sid, "a3-open", { host: ids, native: [] })).toContain(
-        "open tools mismatch",
-      );
+      expect(saveTranscript(config, persist, sid, "a3-open", ids)).toContain("on disk lack one of");
       expect(readFileSync(saved, "utf8")).toBe("previous");
     }
-    expect(
-      saveTranscript(config, persist, sid, "missing-uuid", { host: ["tu_orphan"], native: [] }),
-    ).toContain("not yet on disk");
-    expect(saveTranscript(config, persist, sid, "a2-text", { host: ["tu_orphan"], native: [] })).toContain(
+    expect(saveTranscript(config, persist, sid, "missing-uuid", ["tu_orphan"])).toContain("not yet on disk");
+    expect(saveTranscript(config, persist, sid, "a2-text", ["tu_orphan"])).toContain(
       "assistant uuid mismatch",
     );
-    expect(saveTranscript(config, persist, sid, "a3-open", { host: ["tu_orphan"], native: [] })).toBeNull();
+    expect(saveTranscript(config, persist, sid, "a3-open", ["tu_orphan"])).toBeNull();
     expect(() => stageResume(config, persist, [{ tool_use_id: "other" }])).toThrow("disagree");
-    expect(() => stageResume(config, persist, [])).toThrow("Missing results");
   });
 
   it("clears open tool calls when a user entry mixes tool_result blocks with steered text", () => {

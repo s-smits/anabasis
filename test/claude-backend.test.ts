@@ -207,7 +207,7 @@ function sandbox(
   };
 }
 
-describe.concurrent("Claude provider validation and SDK 0.3.332 launch surface", () => {
+describe.concurrent("Claude provider validation", () => {
   it("validates account ids, compaction window bounds, and long-context clamping", () => {
     expect([servedByClaude("claude"), servedByClaude("claude-api"), servedByClaude("openai-codex")]).toEqual([
       true,
@@ -232,7 +232,7 @@ describe.concurrent("Claude provider validation and SDK 0.3.332 launch surface",
   });
 });
 
-describe.concurrent("Claude SDK 0.3.332 launch surface", () => {
+describe.concurrent("Claude SDK launch surface", () => {
   it("launches Claude Code with account credentials, cwd, effort, tools, compaction, and cacheTtl", async () => {
     const workspace = mkdtempSync(join(root, "cwd-"));
     const cases: readonly [
@@ -307,9 +307,12 @@ describe.concurrent("Claude SDK 0.3.332 launch surface", () => {
         );
         expect(init).toMatchObject({
           systemPrompt: ["You are a solver."],
+          systemPromptSnapshot: true,
           skills: [],
           sdkMcpServers: ["custom-tools"],
+          toolAliases: { read: "mcp__custom-tools__read" },
         });
+        expect(launch.stdin.find((line) => line.type === "user")?.client_composed).toBe(true);
         expect(init?.appendSystemPrompt).toBeUndefined();
         expect(launch.env).toMatchObject({
           HOME: box.home,
@@ -1011,7 +1014,7 @@ describe.concurrent("Claude seat home claim lifecycle", () => {
   });
 });
 
-describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forking", () => {
+describe.concurrent("Claude SDK transcript persistence and turn-k forking", () => {
   const sid = "11111111-2222-3333-4444-555555555555";
   const row = (type: string, uuid: string, extra: JsonObject = {}) =>
     JSON.stringify({ type, uuid, sessionId: sid, ...extra });
@@ -1256,6 +1259,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
       await forked.turn([{ role: "user", content: "Try non-uniform constraints.", timestamp: 0 }]);
       const launch = forked.launched();
       expect(launch.argv).toContain("--fork-session");
+      expect(launch.stdin.map((line) => asRecord(line.request)?.systemPromptSnapshot)).toContain(false);
       expect([flag(launch, "--resume"), flag(launch, "--resume-session-at")]).toEqual([sid, "att-1"]);
       expect(launch.argv).not.toContain("--no-session-persistence");
       expect(launch.env.CLAUDE_CODE_PROJECT_DIR_NAME).toBe(CLAUDE_PROJECT_DIR);
@@ -1743,10 +1747,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
         message: {
           id: "msg_tool",
           model: haiku.id,
-          content: [
-            { type: "tool_use", id: "tu_delayed", name: "mcp__custom-tools__read", input: {} },
-            { type: "tool_use", id: "tu_extra", name: "mcp__custom-tools__read", input: {} },
-          ],
+          content: [{ type: "tool_use", id: "tu_other", name: "mcp__custom-tools__read", input: {} }],
         },
       })}\n`,
     );
@@ -1754,7 +1755,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
       const failed = await badBox.turn([OPENING]);
       expect(failed.stopReason).toBe("error");
       expect(failed.errorMessage).toContain(
-        "Claude did not persist the last turn (open tools mismatch (disk [tu_delayed,tu_extra] vs expected [tu_delayed]))",
+        "Claude did not persist the last turn (open calls [tu_other] on disk lack one of [tu_delayed])",
       );
       expect(existsSync(join(dir, "tool-bad.jsonl"))).toBe(false);
     } finally {

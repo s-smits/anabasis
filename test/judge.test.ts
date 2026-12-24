@@ -254,7 +254,7 @@ describe("the pairwise judge", () => {
       expect(shown).toContain("case/reference/");
       expect(shown).toContain("Domain focus:");
       expect(shown).toContain("explicitly and accurately covered");
-      expect(shown).toContain("accurate, complete, concise work");
+      expect(shown).toContain("each point of `unasked`");
       expect(shown).not.toContain("even if the decision stands");
       expect(shown).toContain("most consequential difference");
       expect(shown.indexOf("Criteria to judge:")).toBeGreaterThan(shown.indexOf("Answer B:"));

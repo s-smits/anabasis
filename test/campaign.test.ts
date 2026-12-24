@@ -282,7 +282,6 @@ describe("a campaign", () => {
         await auditPractice({
           log,
           repoRoot: REPO,
-          tasks: [],
           sharedDir: join(dir, "shared"),
           contract: { objective: { quantity: "score", direction: "higher" } },
           place: "before",

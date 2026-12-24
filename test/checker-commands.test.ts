@@ -281,6 +281,10 @@ suite("rehearsal over a drafted exam", () => {
     expect(rehearsed.said).toContain("the rehearsal went as scripted");
     expect(of("build.started")).toHaveLength(1);
     expect(of("campaign.ended").at(-1)).toMatchObject({ ending: "finished" });
+    append(join(seeded, LOG), "campaign.word", { word: "pause", after: "ablation", why: "--ablation" });
+    expect((await cli("view", SEED)).said).toContain(
+      "Rests on --ablation, going on needs the operator's word",
+    );
   });
 });
 

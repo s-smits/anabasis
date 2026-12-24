@@ -12,7 +12,7 @@ import {
   supplyOf,
 } from "#src/campaign/admission.ts";
 import { climbReportData, starterIn } from "#src/campaign/climb.ts";
-import { openingOf, planOf } from "#src/campaign/opening.ts";
+import { isAblationPaused, openingOf, planOf } from "#src/campaign/opening.ts";
 import { nextAction } from "#src/campaign/scheduler.ts";
 import { type Campaign, campaignOf, type CampaignStep, openSteps } from "#src/campaign/summary.ts";
 import { formatHarnessInventory, latestHarnessInventory } from "#src/harness/programs.ts";
@@ -209,7 +209,7 @@ export async function view(args: readonly string[]): Promise<void> {
       "Climb summary",
       ...climb.epochs.map((epoch) => `  ${epochLine(epoch, called, climb.reads)}`),
       ...barLines(events, climb).map((bar) => `  ${bar}`),
-      open.length === 0 ? "Next step" : `Next step (with ${open.join(", ")} still open)`,
+      `${isAblationPaused(events) ? "Rests on --ablation, going on needs the operator's word. After that" : "Next step"}${open.length === 0 ? "" : ` (with ${open.join(", ")} still open)`}`,
       `  ${decidedLine(decidedOn(events, values))}`,
     ].join("\n"),
   );

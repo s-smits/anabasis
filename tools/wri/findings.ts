@@ -418,7 +418,7 @@ export function rowsOf(text: string, head: string): string[][] {
     .filter(([f]) => f !== "");
 }
 
-const WRITTEN = /^(?:#{1,6} |[-*] |\d+\. )?\*\*([A-Za-z]{1,3}\d+)[.:]?\*\*/u;
+const WRITTEN = /^(?:#{1,6} |[-*] |\d+\. )?\*\*([A-Za-z]{1,3}\d+)(?:[.:]?|[.:] [^*]+)\*\*/u;
 const WRITTEN_OUTCOME = /^\s*Outcome(?: \((outside)\))?: *(.*)$/u;
 
 function writtenForecasts(text: string): string[][] {

@@ -318,6 +318,7 @@ function judgeBiasLines(
       return a !== undefined && b !== undefined && a !== "" && b !== "" && (a === b) === same;
     });
     const decided = known.filter((d) => d.swap === "consistent" && Math.abs(d.score) === 1);
+    const forNew = decided.filter(({ score }) => score > 0).length;
     const sizes = (kind: "all" | "memo") =>
       decided.flatMap(({ solve, old, score }) => {
         const [a, b] = [bytes.get(solve)?.[kind], bytes.get(old)?.[kind]];
@@ -333,7 +334,7 @@ function judgeBiasLines(
     const split = same
       ? ""
       : `; new arm wins when its .md is longer ${newWins(true)}, shorter ${newWins(false)}`;
-    return `  ${same ? "A/A" : "cross-arm"} unanimous ${biasPct(decided.length, known.length)}, larger wins by total bytes ${largerWins(sizes("all"))}, by single .md bytes ${largerWins(memo)}${split}`;
+    return `  ${same ? "A/A" : "cross-arm"} unanimous ${biasPct(decided.length, known.length)}${same ? "" : ` (${String(forNew)} for the new arm, ${String(decided.length - forNew)} against)`}, larger wins by total bytes ${largerWins(sizes("all"))}, by single .md bytes ${largerWins(memo)}${split}`;
   };
   return [
     `${session === undefined ? "" : `== ${session} `}judge preferences (${String(pairs.length)} completed pairs, known arms only below, size comparisons require unequal recorded bytes)`,

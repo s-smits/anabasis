@@ -2929,7 +2929,7 @@ describe.concurrent("what a practice solve used", () => {
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
     expect(s.sent[0]).toContain("Which work does the Solver keep rebuilding");
-    expect(s.sent[0]).toContain("importable functions alongside any native tool");
+    expect(s.sent[0]).toContain("a working import and call in the guide itself");
     expect(s.sent[0]).toContain("`agent/tools-spec.json`");
   });
 });

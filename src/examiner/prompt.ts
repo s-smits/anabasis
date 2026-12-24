@@ -71,7 +71,7 @@ const grouped = (groups: HistoryView["groups"]) =>
 export const FULL_CREDIT =
   "Full or nearly full credit puts a task below the difficulty scale, however it reads: leave the solver a choice the files now make, instead of hiding more errors. Lost credit is room only when the key, recomputed from the public files, holds and another sound method keeps its credit.";
 const comparisonFeedback = (report: string): string =>
-  `${report}\n${FULL_CREDIT}\nOpen \`plain-answers/\` before you write. Build on work that fairly lost credit: ask for the same judgement in a new situation, with a further decision resting on it. Where work was solved in full, ask for a harder decision or another kind of work.`;
+  `${report}\n${FULL_CREDIT}\nOpen \`plain-answers/\` before you write. Where both tries agree with each other and not with your key, recompute that key in a new script before you trust the loss. Build on work that fairly lost credit: ask for the same judgement in a new situation, with a further decision resting on it. Where work was solved in full, ask for a harder decision or another kind of work.`;
 
 export function firstMessage(
   contract: Contract,

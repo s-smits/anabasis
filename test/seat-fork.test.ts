@@ -14,6 +14,19 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const claude = modelNamed("claude/claude-haiku-4-5");
 const codex = modelNamed("openai-codex/gpt-6-luna");
+const saved = (n: number) =>
+  [
+    {
+      type: "assistant",
+      uuid: `a${String(n)}`,
+      message: { id: `m${String(n)}`, content: [{ type: "tool_use", id: `t${String(n)}` }] },
+    },
+    {
+      type: "user",
+      uuid: `u${String(n)}`,
+      message: { content: [{ type: "tool_result", tool_use_id: `t${String(n)}` }] },
+    },
+  ].map((row) => JSON.stringify(row));
 const line = (kind: EventKind, data: JsonObject) =>
   JSON.stringify({ at: "2026-11-26T00:00:00.000Z", kind, data });
 
@@ -24,13 +37,16 @@ function makeSeed(name: string) {
   const events = [
     ...x1,
     line("exam.turn", { session: "x-1", turn: 1, text: "t1" }),
+    line("exam.call", { session: "x-1", turn: 1, toolCallId: "t1", tool: "bash" }),
     line("exam.turn", { session: "x-1", turn: 2, text: "t2" }),
+    line("exam.call", { session: "x-1", turn: 2, toolCallId: "t2", tool: "bash" }),
     line("exam.started", { session: "x-2", conversation: "x-1" }),
     line("exam.turn", { session: "x-2", turn: 3, text: "t3" }),
+    line("exam.call", { session: "x-2", turn: 3, toolCallId: "t3", tool: "bash" }),
   ];
   for (const dir of [join(source, CLAUDE_SESSIONS_DIR), seed]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(source, "log.jsonl"), `${events.join("\n")}\n`);
-  writeFileSync(join(source, CLAUDE_SESSIONS_DIR, "x-1.jsonl"), "{}\n");
+  writeFileSync(join(source, CLAUDE_SESSIONS_DIR, "x-1.jsonl"), [1, 9, 2, 3].flatMap(saved).join("\n"));
   writeFileSync(join(seed, "log.jsonl"), `${x1.join("\n")}\n`);
   writeFileSync(join(seed, SEED_FILE), JSON.stringify({ from: source }));
   return { log: join(seed, "log.jsonl"), seed, transcript: join(source, CLAUDE_SESSIONS_DIR, "x-1.jsonl") };
@@ -44,13 +60,13 @@ describe("seatFork", () => {
     const persistDir = join(sim.seed, CLAUDE_SESSIONS_DIR);
     expect(seatFork(sim.log, "exam", claude, {})).toBeNull();
     expect(seatFork(sim.log, "exam", claude, { "fork-from": "x-1", "at-turn": "2" })).toEqual({
-      seat: { persistDir, fork: { transcript: sim.transcript, atTurn: 2 } },
+      seat: { persistDir, fork: { transcript: sim.transcript, atTurn: 3 } },
       resumeWith: "Continue from where you left off.",
     });
     expect(
       seatFork(sim.log, "exam", claude, { "fork-from": "x-2", "at-turn": "1", nudge: "  Edge cases.  " }),
     ).toEqual({
-      seat: { persistDir, fork: { transcript: sim.transcript, atTurn: 3 } },
+      seat: { persistDir, fork: { transcript: sim.transcript, atTurn: 4 } },
       resumeWith: "Edge cases.",
     });
     expect(

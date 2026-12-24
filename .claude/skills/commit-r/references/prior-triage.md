@@ -51,7 +51,7 @@ Before squashing, send the final diff to the same subagent to confirm:
 ## Multi-commit overhauls with per-commit simulation
 
 When a larger overhaul decomposes cleanly into ordered commits (for example: grounded mechanism commits, a `commit-r` test rewrite, and an acceptance overhaul):
-1. Complete and simulate each commit at the cheapest informative tier ([system-path-simulation](../../system-path-simulation/SKILL.md): archive replay, `--dry-run`, or rehearsal) before starting the next commit.
+1. Complete and simulate each commit at the cheapest informative tier ([try-before-launch](../../try-before-launch/SKILL.md): archive replay, `--dry-run`, or rehearsal) before starting the next commit.
 2. Launch Round 1 of the next commit's prior triage in parallel while the current commit's test and simulation suite runs so updated priors arrive before the next design step.
 
 ## Compact Round 1 brief template

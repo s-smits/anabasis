@@ -16,7 +16,12 @@ import {
 } from "@earendil-works/pi-ai";
 import { antigravityExecutable, usesExternalWebSearch } from "#src/agent/backends/antigravity-auth.ts";
 import { claudeExecutable, servedByClaude, SWEEP_COMPACT_WINDOW } from "#src/agent/backends/claude.ts";
-import { CLAUDE_SESSIONS_DIR, type ClaudeFork } from "#src/agent/backends/claude-transcript.ts";
+import {
+  CLAUDE_SESSIONS_DIR,
+  type ClaudeFork,
+  savedTurnOf,
+  transcriptTurns,
+} from "#src/agent/backends/claude-transcript.ts";
 import { type BackendOptions, backends, compactionMode } from "#src/agent/backends/models.ts";
 import { type AuditorConfig, auditRejection } from "#src/audit/auditor.ts";
 import { judgePair, type PairRequest } from "#src/audit/judge.ts";
@@ -39,7 +44,6 @@ import { departure } from "#src/kernel/acceptance.ts";
 import { type Contract, contractHash } from "#src/kernel/contract.ts";
 import {
   append,
-  CALL_KINDS,
   eventsOf,
   LOG_FILE,
   type LogEvent,
@@ -154,17 +158,21 @@ export function seatFork(
   if (fork === null) {
     if (!isSafePathSegment(from)) throw new Error(`--fork-from ${from}: name a session or a .jsonl path`);
     for (const dir of dirs) {
-      const events = readCompact(join(dir, LOG_FILE), CALL_KINDS);
+      const events = readCompact(join(dir, LOG_FILE), null);
       const started = eventsOf(events, `${seat}.started`).find(
         ({ event }) => event.data.session === from,
       )?.event;
       const root = textOf(started?.data.conversation, from);
       const transcript = join(dir, CLAUDE_SESSIONS_DIR, `${root}.jsonl`);
       if (!existsSync(transcript)) continue;
-      const turn = root === from ? atTurn : traceOf(events, seat, from).turns[atTurn - 1]?.turn;
-      if (turn == null)
+      const { turns, calls } = traceOf(events, seat, from);
+      const logged = turns[atTurn - 1]?.turn;
+      if (logged == null)
         throw new Error(`--at-turn ${String(atTurn)}: session ${from} recorded fewer ${seat} turns`);
-      fork = { transcript, atTurn: turn };
+      const saved = savedTurnOf(transcriptTurns(readFileSync(transcript, "utf8")), calls, logged);
+      if (saved === null)
+        throw new Error(`--at-turn ${String(atTurn)}: no saved message holds the tool calls of that turn`);
+      fork = { transcript, atTurn: saved.turn };
       break;
     }
     if (fork === null)

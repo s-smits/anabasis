@@ -83,7 +83,7 @@ const CATEGORY_OF: readonly (readonly [RegExp, string])[] = [
   [/^src\/audit\/|^tools\/campaign\/settle\.ts$/u, "verdicts"],
   [/^src\/(?:solver|agent|sandbox|tools)\/|^src\/kernel\/solve\.ts$|^vendor\//u, "solve"],
   [/^src\/campaign\/|^tools\/campaign\//u, "climb"],
-  [/^tools\/runs\/|^\.claude\/skills\/(?:run-management|system-path-simulation)\//u, "runs"],
+  [/^tools\/runs\/|^\.claude\/skills\/(?:run-management|try-before-launch)\//u, "runs"],
   [/^tools\/runtime\/|^\.githooks\/|^\.github\/|^\.claude\/skills\/stack-pr\//u, "landing"],
   [/^tools\/(?:oxlint|loc)\/|^bunfig\.toml$|^\.oxlintrc\.json$/u, "quality"],
 ];

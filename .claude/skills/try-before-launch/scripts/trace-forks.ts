@@ -2,6 +2,7 @@ import { type CommandArgs, countsLine } from "#skills/main/cli.ts";
 import {
   CLAUDE_SESSIONS_DIR,
   type ParsedTranscript,
+  savedTurnOf,
   transcriptTurns,
 } from "#src/agent/backends/claude-transcript.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
@@ -17,17 +18,16 @@ import {
   type Turn,
 } from "#src/kernel/trace.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
-import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
+import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, asString, isString, textOf } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { countBy, plural } from "#src/meta/text.ts";
-import { seedCampaign } from "#tools/runs/manage.ts";
-import { CAMPAIGNS, DRAFT, SEED_FILE } from "#tools/runs/registry.ts";
+import { DRAFT, SEED_FILE } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { lockedSolverOf } from "./seat-tools.ts";
 
 type ForkSeat = "draft" | "exam";
-const FORK_SEATS: readonly ForkSeat[] = ["draft", "exam"];
+export const FORK_SEATS: readonly ForkSeat[] = ["draft", "exam"];
 const FORK_ROLES: readonly (ForkSeat | "all")[] = [...FORK_SEATS, "all"];
 const ALL_ROLES: readonly (TraceRole | "all")[] = [...TRACE_ROLES, "all"];
 const SLOW_MS = 30_000;
@@ -43,7 +43,7 @@ const SIGNAL_TOOLS = new Set([
   "finish",
 ]);
 const ERROR_LINE = /error|denied|not found|no such|not permitted|timed out|refused|invalid|cannot|failed/iu;
-const COMMAND_FOR_SEAT: Readonly<Record<ForkSeat, string>> = { draft: DRAFT, exam: EXAMINE };
+export const COMMAND_FOR_SEAT: Readonly<Record<ForkSeat, string>> = { draft: DRAFT, exam: EXAMINE };
 
 const clip = (text: string, max = 110): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 const secondsText = (ms: number | null): string => (ms === null ? "" : `${(ms / 1000).toFixed(1)}s`);
@@ -131,12 +131,11 @@ export function resolveCutEvent(
       `--at-turn ${String(atTurn)}: session ${session} recorded ${plural(trace.turns.length, "turn")}`,
     );
   }
-  const transcriptTurn = root === session ? atTurn : logTurn;
   const loaded = transcriptLoader(folder)(root);
   if (loaded === null) throw new Error(`no ${CLAUDE_SESSIONS_DIR}/${root}.jsonl transcript in ${folder}`);
-  const entry = loaded.parsed.turns[transcriptTurn - 1];
-  if (entry === undefined) {
-    throw new Error(`turn ${String(atTurn)} exceeds ${String(loaded.parsed.turns.length)} saved turns`);
+  const entry = savedTurnOf(loaded.parsed, trace.calls, logTurn);
+  if (entry === null) {
+    throw new Error(`turn ${String(atTurn)}: no saved message holds the tool calls of that turn`);
   }
   if (entry.open.length > 0) {
     throw new Error(`turn ${String(atTurn)} has unanswered tool calls (${entry.open.join(", ")})`);
@@ -150,11 +149,32 @@ export function resolveCutEvent(
     root,
     transcript: loaded.path,
     atTurn,
-    transcriptTurn,
+    transcriptTurn: entry.turn,
     cutEvents: cutAfterTurn(events, seat, session, trace, atTurn),
-    preCompaction: transcriptTurn <= (loaded.parsed.compactions.at(-1) ?? 0),
+    preCompaction: entry.turn <= (loaded.parsed.compactions.at(-1) ?? 0),
     command: COMMAND_FOR_SEAT[seat],
   };
+}
+
+function resumable(parsed: ParsedTranscript, { turns, calls }: ReturnType<typeof traceOf>) {
+  return turns.flatMap(({ turn }, index) => {
+    const saved = savedTurnOf(parsed, calls, turn);
+    return saved?.open.length === 0 && !saved.compactedInside
+      ? [{ atTurn: index + 1, saved: saved.turn }]
+      : [];
+  });
+}
+
+export function resumableTurns(folder: string, events: readonly LogEvent[], session: string): number[] {
+  const started = eventsOf(events, ["draft.started", "exam.started"]).find(
+    ({ event: { data } }) => data.session === session,
+  )?.event;
+  if (started === undefined) return [];
+  const root = textOf(started.data.conversation, session);
+  const loaded = transcriptLoader(folder)(root);
+  if (loaded === null) return [];
+  const trace = traceOf(events, started.kind === "draft.started" ? "draft" : "exam", session);
+  return resumable(loaded.parsed, trace).map(({ atTurn }) => atTurn);
 }
 
 function examShapeOf(events: readonly LogEvent[]): string | null {
@@ -279,11 +299,7 @@ export function forkCatalog(
         continue;
       }
       const lastCompact = loaded.parsed.compactions.at(-1) ?? 0;
-      const forkable = trace.turns.flatMap((turn, idx) => {
-        const tTurn = root === session ? idx + 1 : (turn.turn ?? -1);
-        const saved = loaded.parsed.turns[tTurn - 1];
-        return saved?.open.length === 0 && !saved.compactedInside ? [tTurn] : [];
-      });
+      const forkable = resumable(loaded.parsed, trace);
       sessions.push({
         seat,
         session,
@@ -293,7 +309,7 @@ export function forkCatalog(
         errors,
         slow,
         compactions: loaded.parsed.compactions,
-        preCompactionUnlockable: forkable.filter((t) => t <= lastCompact).length,
+        preCompactionUnlockable: forkable.filter(({ saved }) => saved <= lastCompact).length,
       });
     }
   }
@@ -363,10 +379,12 @@ export function traceReadingOf(
             ms: call.ms,
             errorHead: call.isError ? errorHeadOf(call.text) : "",
             note:
-              !call.isError &&
-              (SIGNAL_TOOLS.has(call.tool) || (turn.seat === "build" && WAIT_TOOLS.has(call.tool)))
-                ? noteHeadOf(call.text)
-                : "",
+              call.tool === "send_message"
+                ? clip(textOf(asRecord(call.args)?.message), 360)
+                : !call.isError &&
+                    (SIGNAL_TOOLS.has(call.tool) || (turn.seat === "build" && WAIT_TOOLS.has(call.tool)))
+                  ? noteHeadOf(call.text)
+                  : "",
           };
         },
       );
@@ -444,7 +462,9 @@ export function formatTraceDiff(
     `paired trace diff: ${beforeLabel} vs ${afterLabel}`,
     summary("before", before),
     summary("after ", after),
-    firstDiff === -1 ? "  first divergence: none" : `  first divergence: post-cut turn +${String(firstDiff)}`,
+    firstDiff === -1
+      ? "  same tools on every turn (this does not compare what was written)"
+      : `  first turn with other tools: post-cut turn +${String(firstDiff)}`,
     ...side.slice(0, 30),
     ...(side.length > 30 ? [`  … ${String(side.length - 30)} more turns`] : []),
   ];
@@ -562,45 +582,8 @@ async function runForks(args: CommandArgs, rest: readonly string[]): Promise<num
   return 0;
 }
 
-async function runCut(args: CommandArgs): Promise<number> {
-  const [fromArg, tree, name, session] = [
-    args.required("from"),
-    args.required("tree"),
-    args.required("name"),
-    args.required("session"),
-  ];
-  const atTurn = args.int("at-turn") ?? args.die("--at-turn is required");
-  if (!name.startsWith("sim-")) args.die(`--name ${name}: a simulation seed starts with sim-`);
-  const source = existsSync(join(fromArg, LOG_FILE)) ? fromArg : dirname(await logAcross(fromArg, "whole"));
-  const log = join(source, LOG_FILE);
-  if (!existsSync(log)) args.die(`${log} does not exist`);
-  const resolved = resolveCutEvent(source, read(log), session, atTurn);
-  const target = join(tree, CAMPAIGNS, name);
-  seedCampaign(source, target, { events: String(resolved.cutEvents) });
-  const emptyHome = !existsSync(join(target, "examiner-home"));
-  if (args.flag("json")) {
-    console.log(
-      capturedJsonStringify(
-        { ...resolved, target, basename: basename(target), ...(emptyHome ? { examinerHome: "empty" } : {}) },
-        null,
-        2,
-      ),
-    );
-    return 0;
-  }
-  const common = `--fork-from ${resolved.session} --at-turn ${String(resolved.atTurn)}`;
-  const runCmd = `${resolved.command} --session ${resolved.seat === "draft" ? "d" : "x"}-sim ${common}`;
-  const homeWarning = emptyHome
-    ? `\n  ⚠ no examiner-home snapshot existed at ${resolved.session} T${String(resolved.atTurn)}; Examiner starts with an empty home (only opening.md)`
-    : "";
-  console.log(
-    `seeded ${name} at event ${String(resolved.cutEvents)} (${resolved.session} T${String(resolved.atTurn)}${resolved.preCompaction ? ", pre-compaction" : ""})${homeWarning}\n  run: bun .claude/skills/system-path-simulation/scripts/live-seat.ts start --tree <tree> --name ${name} --out <scratch>/${name} --cap 6 --minutes 20 --login <N> --model <model> -- ${runCmd}`,
-  );
-  return 0;
-}
-
 export async function runTraceVerb(
-  verb: "calls" | "forks" | "cut" | "trace",
+  verb: "calls" | "forks" | "trace",
   args: CommandArgs,
   rest: readonly string[],
   io: {
@@ -619,7 +602,6 @@ export async function runTraceVerb(
     return 0;
   }
   if (verb === "forks") return runForks(args, rest);
-  if (verb === "cut") return runCut(args);
   const sessionFilter = args.value("session");
   if (rest.length === 2) {
     const [a, b] = [io.readSeat(rest[0] ?? ""), io.readSeat(rest[1] ?? "")];

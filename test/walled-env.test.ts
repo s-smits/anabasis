@@ -16,7 +16,7 @@ import {
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
-import { runTextSyncOrThrow } from "../src/meta/subprocess.ts";
+import { processGroupExists, runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import { type CommandSandbox, sandboxBase, solverSandbox } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { lay } from "./helpers/lay.ts";
@@ -173,6 +173,13 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
     });
   }, 20_000);
 
+  it("ends a command that stops the program watching its time", async () => {
+    await withSeat(async (env) => {
+      const shell = await env.exec("kill -STOP $PPID; sleep 30", { timeout: 1 }, context);
+      expect(shell.ok ? "" : shell.error.code).toBe("timeout");
+    });
+  }, 20_000);
+
   it("ends a command on abort and cancels a queued file operation before it starts", async () => {
     await withSeat(async (env, wall) => {
       value(await env.writeFile("warm", "", context));
@@ -211,6 +218,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       const abort = new AbortController();
       abort.abort();
       const working = workersOf(wall);
+      expect(processGroupExists(Math.min(...working))).toBe(true);
       const refused = await env.readTextFile("batch-0.txt", withAbortSignal(abort.signal, context));
       expect(workersOf(wall)).toEqual(working);
       expect(refused.ok).toBe(false);

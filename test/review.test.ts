@@ -1187,10 +1187,10 @@ describe("adversarial draft audit", () => {
         ({ kind, data }) =>
           kind === "referee.call" &&
           isString(data.text) &&
-          /\[Turn 1 of 36, \d+:\d{2} of 12:00 used/u.test(data.text),
+          /\[Turn 1 of 150, \d+:\d{2} of 60:00 used/u.test(data.text),
       ),
     ).toHaveLength(1);
-    expect(JSON.stringify(read(s.log))).toContain("probe 1 of 12: 11 probes left");
+    expect(JSON.stringify(read(s.log))).toContain("probe 1 of 150: 149 probes left");
     expect([unfinished(read(s.log)), billedBetween(read(s.log), 0) >= 0]).toEqual([[], true]);
     expect(s.sent[0]).toContain("note-1");
     expect(s.sent[0]).toContain("prior-finding-1");
@@ -1329,10 +1329,10 @@ describe("adversarial draft audit", () => {
         ({ kind, data }) =>
           kind === "referee.call" &&
           isString(data.text) &&
-          /\[Turn 1 of 36, \d+:\d{2} of 12:00 used/u.test(data.text),
+          /\[Turn 1 of 150, \d+:\d{2} of 60:00 used/u.test(data.text),
       ),
     ).toBe(true);
-    expect(JSON.stringify(read(pass2.log))).toContain("probe 1 of 12: 11 probes left");
+    expect(JSON.stringify(read(pass2.log))).toContain("probe 1 of 150: 149 probes left");
 
     const binBook = storedZip([
       {
@@ -1462,7 +1462,7 @@ describe("adversarial draft audit", () => {
         ({ kind, data }) =>
           kind === "referee.call" &&
           isString(data.text) &&
-          /\[Turn 1 of 36, \d+:\d{2} of 12:00 used/u.test(data.text),
+          /\[Turn 1 of 150, \d+:\d{2} of 60:00 used/u.test(data.text),
       ),
     ).toBe(true);
 
@@ -1497,7 +1497,7 @@ describe("adversarial draft audit", () => {
     );
     expect([skippedEmpty.verdict, emptyControls.calls()]).toEqual(["skipped", 0]);
     for (const [msgs, wantSummary, wantErr] of [
-      [copies(36, verifyTask("t-1")), "draft audit recorded no verdict", undefined],
+      [copies(150, verifyTask("t-1")), "draft audit recorded no verdict", undefined],
       [
         [fauxAssistantMessage("", { stopReason: "error", errorMessage: "provider down" })],
         "draft audit skipped: provider down",
@@ -1508,7 +1508,7 @@ describe("adversarial draft audit", () => {
       const { pass: _none, ...unnumbered } = open.draftCase();
       const skipped = await reviewDraft(open.reader, unnumbered);
       expect([skipped.verdict, skipped.summary, skipped.error]).toEqual(["skipped", wantSummary, wantErr]);
-      expect(open.sent.findIndex((said) => said.includes("wrap up"))).toBe(wantErr === undefined ? 34 : -1);
+      expect(open.sent.findIndex((said) => said.includes("wrap up"))).toBe(wantErr === undefined ? 148 : -1);
       const logged = read(open.log).find(({ kind }) => kind === "referee.draft")?.data;
       expect([logged?.pass, logged?.error]).toEqual([1, wantErr ?? null]);
     }

@@ -411,17 +411,14 @@ export function readSolveCalls(log: string, solves: Iterable<string>) {
 const listed = (label: string, items: readonly string[], between = ", ") =>
   items.length === 0 ? null : `${label}: ${items.join(between)}.`;
 
-function programUsageLine(
-  callsBySolve: ReadonlyMap<string, readonly Call[]>,
-  solves: readonly string[],
+export function programUsageLine(
+  tries: readonly (readonly Call[])[],
   programs: readonly string[],
-  label = "Practice use",
+  label = "Practice tasks that ran each program, in any revision",
 ): string | null {
-  if (programs.length === 0) return null;
-  if (solves.length === 0)
-    return label === "Practice use" ? "Practice use: no practice on this version." : null;
+  if (programs.length === 0 || tries.length === 0) return null;
   const [used, help, unseen]: [string[], string[], string[]] = [[], [], []];
-  const runs = solves.flatMap((id) => summarizeSolvePrograms(callsBySolve.get(id) ?? [], programs));
+  const runs = tries.flatMap((calls) => summarizeSolvePrograms(calls, programs));
   for (const [name, rows] of Map.groupBy(runs, (row) => row.name)) {
     let [direct, helped, failed, ambiguous] = [0, 0, 0, 0];
     for (const row of rows) {
@@ -435,7 +432,7 @@ function programUsageLine(
       ambiguous > 0 && plural(ambiguous, "multi-cmd failed call"),
     ].filter(Boolean);
     (direct > 0 ? used : helped > 0 ? help : unseen).push(
-      `${name} ${String(direct || helped)}/${String(solves.length)}${notes.length === 0 ? "" : ` (${notes.join(", ")})`}`,
+      `${name} ${String(direct || helped)}/${String(tries.length)}${notes.length === 0 ? "" : ` (${notes.join(", ")})`}`,
     );
   }
   return [
@@ -469,7 +466,8 @@ export function comparisonProgramUsageMap(
   );
   return new Map(
     runs.flatMap(({ id, programs, solves }) => {
-      const usage = programUsageLine(calls, solves, programs, "Programs run");
+      const tries = solves.map((solve) => calls.get(solve) ?? []);
+      const usage = programUsageLine(tries, programs, "Programs run");
       return usage === null ? [] : [[id, usage] as const];
     }),
   );
@@ -510,10 +508,11 @@ function checkSummary(
   const ref = bench.reference.harness.digest;
   const practice = practiceRecords(events, harness.digest, ref);
   const exactSummary = exactPracticeSummary(events, harness.digest, ref, bench.faulty, practice);
-  const exactSolves = [...practice.records.values()].flatMap(
-    (byHarness) => byHarness.get(harness.digest)?.solves ?? [],
-  );
-  const calls = readSolveCalls(bench.request.log, exactSolves);
+  const tried = [...practice.records.values()]
+    .map((all) => [...all].flatMap(([digest, { solves }]) => (digest === ref ? [] : solves)))
+    .filter(({ length }) => length > 0);
+  const calls = readSolveCalls(bench.request.log, tried.flat());
+  const tries = tried.map((solves) => solves.flatMap((solve) => calls.get(solve) ?? []));
   const toolBytes = harness.tools.length === 0 ? 0 : Buffer.byteLength(capturedJsonStringify(harness.tools));
   const guideBytes = Buffer.byteLength(harness.guide ?? "", "utf8");
   const opening = Math.ceil((toolBytes + guideBytes) / 4);
@@ -525,7 +524,7 @@ function checkSummary(
     (libraries.length > 0 || envScript) &&
       `Libraries: ${shortList(libraries, 8) || "none"}${envScript ? " (env.sh auto-sourced)" : ""}.`,
     listed("Docs", docs),
-    programUsageLine(calls, exactSolves, programs),
+    programUsageLine(tries, programs),
     harness.guide === null
       ? "Guide: none."
       : `Guide: ${plural(nonblankLines(harness.guide), "line")} (${formatBytes(guideBytes)})${info.hasSplit ? ` (text after "Validity and score" is ignored)` : ""}.`,

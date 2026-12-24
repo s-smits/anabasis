@@ -212,7 +212,7 @@ export const PLAIN_ANSWERS = "plain-answers";
 export function showPlainWork(
   home: string,
   log: string,
-  { tasks }: NonNullable<ReturnType<typeof plainWork>>,
+  { tasks }: Pick<NonNullable<ReturnType<typeof plainWork>>, "tasks">,
 ): void {
   const into = join(home, PLAIN_ANSWERS);
   rmSync(into, { recursive: true, force: true });

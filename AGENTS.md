@@ -51,7 +51,7 @@ The host publishes the public contract, resources and released practice under re
 
 The host registers `send_message` only for permitted senders. The task-writing Examiner may send transferable advice to the Builder. This one-way exception to Rule 3 is unredacted and can reflect private knowledge. Check the recorded advice before attributing a gain to independent discovery. Omit held-out details, answers, scores, private checks, Judge criteria and private rulings.
 
-The Practice Auditor reviews the campaign inside `compare`, before the pair is frozen and after its tasks are released. It warns and never blocks. The Builder’s critic reads both harnesses. The Examiner’s critic runs only before the freeze and reads the starter’s work alone, so no built harness reaches the Examiner. Both read released tasks, never a compared solve’s outcome. Only an explicit message travels. Neither the Builder nor the Solver has a reply tool.
+The Practice Auditor reviews the campaign inside `compare`, before the pair is frozen and after its tasks are released. It warns and never blocks. The Builder’s critic reads both harnesses. It never sees a check, a hidden value or a compared solve’s outcome. The Examiner’s critic runs only before the freeze and reads the starter’s work alone, so no built harness reaches the Examiner. It also sees the scorer, and the hidden values and points of that work, which the Examiner already owns. Both read released tasks only. Only an explicit message travels. Neither the Builder nor the Solver has a reply tool.
 
 ## 2. The stance: code owns the conditions, models own the content
 

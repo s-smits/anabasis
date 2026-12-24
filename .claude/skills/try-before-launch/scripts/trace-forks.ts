@@ -57,7 +57,7 @@ const errorHeadOf = (text: string): string => {
 };
 const ALERT_LINE =
   /^(?:Practice and comparisons refuse|Tree faults:|Cross-OS|Startup check|Names a practice|Practice-task literals|Advisory|The draft|- \[)/u;
-const SIGNAL_LINE = /^(?:Libraries:|Hook:|Docs:|Practice use:|Digest:|Notes)/u;
+const SIGNAL_LINE = /^(?:Libraries:|Hook:|Docs:|Practice (?:use|tasks that ran)|Digest:|Notes)/u;
 const FOOTER_LINE = /^\[(?:Solve time|elapsed|time|turn|budget)\b/iu;
 const noteHeadOf = (text: string): string => {
   const lines = text

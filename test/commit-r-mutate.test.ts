@@ -379,9 +379,9 @@ it("adds nothing", () => { note("nothing"); expect(last).toBe(6); });
       namesOf(
         "const f = Buffer.alloc(1 << 20);",
         "const g = [String(3), () => 2];",
-        'const h = (n: number) => [n > 4 ? "Four left." : "", n > 5 ? "a" : "b"];',
+        'const h = (n: number) => [n > 4 ? "Four left." : "None left.", n > 5 ? "a" : "b"];',
       ).map(labelOf),
-    ).toEqual(["2 -> 3", "swap ?:", "> -> >=", "5 -> 6"]);
+    ).toEqual(["2 -> 3", "> -> >=", "4 -> 5", "swap ?:", "> -> >=", "5 -> 6"]);
     const [above, other, two] = ["    return x > 1;", "    return x > 2;", "    if (x > 1) x += 1;"];
     const [a, b] = namesOf(...run("A", above), ...run("B", above)).filter((id) => id.includes("> -> >="));
     expect(namesOf("", "const n = 4;", ...run("A", above))).toContain(a ?? "");

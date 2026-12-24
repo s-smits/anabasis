@@ -134,7 +134,8 @@ def _main():
     secret = [out_fd, cell.pop("sentinel")]; del out_fd
     prog, rdir, tmap, ceil_ms, check_ms = cell["program"], cell["running"], cell["tools"], float(cell["toolCeilingMs"]), int(cell["checkMs"])
     width, scale, all_files, seq = max(1, int(cell.get("width", 4))), cell.get("objectiveScale"), cell["files"], 0
-    shared = {p: _read_json(p) for i in [*cell["checks"], *filter(None, [cell["objective"]])] for p in i["inputs"].values() if os.path.dirname(p) != i["dir"]}
+    asked = [*cell["checks"], *filter(None, [cell["objective"]])]
+    shared = {p: _read_json(p) for p in {p for i in asked for p in i["inputs"].values() if os.path.dirname(p) != i["dir"]}}
 
     def sig_child(pid, sig):
         try: os.killpg(pid, sig)

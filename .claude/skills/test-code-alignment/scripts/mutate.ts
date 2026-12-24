@@ -19,7 +19,7 @@ import { isString, keyIfDefined, keysIf } from "#src/meta/json-shape.ts";
 import { availableParallelism, cpus, tmpdir } from "#src/meta/os.ts";
 import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import { boxOnly, inBox } from "./box.ts";
+import { barredFrom, boxOnly, inBox } from "./box.ts";
 import { type EnteredMap, onlyThese, testsOf, withoutPassersBy } from "./entered.ts";
 import { collectMutantTasks, mutantIds } from "./faults.ts";
 import {
@@ -488,8 +488,12 @@ export async function runMutants(root: string, given: readonly Job[], settings: 
     }
     const requested = settings.local ?? settings.jobs ?? defaultLocal;
     if (requested <= 0) throw new Error("no local workers available (--local must be positive)");
-    const barred = new Set(tasks.map(({ job }) => job.file)).intersection(guarded);
-    if (barred.size > 0 && !inBox()) throw new Error(`${[...barred].join(", ")}: ${BOX_ONLY}`);
+    const barred = new Set(
+      tasks.map(({ job }) => job.file).filter((file) => barredFrom(inBox(), file, guarded)),
+    );
+    if (barred.size > 0) {
+      throw new Error(`${[...barred].join(", ")}: ${inBox() ? "only macOS runs this" : BOX_ONLY}`);
+    }
     const outcome = await runLocalBatch({
       root,
       ctx: await openLocal(requested),

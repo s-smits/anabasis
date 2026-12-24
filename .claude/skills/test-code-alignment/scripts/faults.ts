@@ -36,13 +36,18 @@ const isSentence = (n: ts.Node): boolean =>
     ? isSentence(n.expression)
     : ts.isConditionalExpression(n)
       ? isSentence(n.whenTrue) && isSentence(n.whenFalse)
-      : (ts.isStringLiteralLike(n) || ts.isTemplateExpression(n)) && /^..$|\s/u.test(n.getText());
+      : /\p{L}\S*\s+\S*\p{L}/u.test(
+          ts.isTemplateExpression(n)
+            ? [n.head, ...n.templateSpans.map(({ literal }) => literal)].map(({ text }) => text).join("0")
+            : ts.isStringLiteralLike(n)
+              ? n.text
+              : "",
+        );
 
 const inert = (n: ts.Node) =>
   ts.isTypeNode(n) ||
   ts.isImportDeclaration(n) ||
   ts.isTemplateExpression(n) ||
-  (ts.isConditionalExpression(n) && isSentence(n)) ||
   ts.isInterfaceDeclaration(n) ||
   ts.isTypeAliasDeclaration(n) ||
   (ts.isCallExpression(n) &&
@@ -121,6 +126,7 @@ function edits(node: ts.Node, tree: ts.SourceFile): [number, number, string, str
   }
   if (ts.isIfStatement(node)) return [[at(node), node.getEnd(), ";", "delete if"]];
   if (ts.isConditionalExpression(node)) {
+    if (isSentence(node)) return [];
     return [
       [
         at(node),

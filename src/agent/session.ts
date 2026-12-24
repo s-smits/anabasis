@@ -321,10 +321,9 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
     spec.steer?.(sendSteer);
     const opening = keysIf(offset === 0, () => ({ requestId: "opening" }));
     let request: SubmissionDraft = { type: "input", content: spec.opening, whenBusy: "steer", ...opening };
-    while (!shutdown.aborted && spec.over?.() !== true) {
+    while (!shutdown.aborted && frame.thrown === null && spec.over?.() !== true) {
       const input = await conversation.submit(request, BACKGROUND_CONTEXT);
       await Promise.race([conversation.waitForIdle(BACKGROUND_CONTEXT), halt.promise]);
-      if (frame.thrown !== null) break;
       const status = await input.status(BACKGROUND_CONTEXT);
       const last = frame.failed ?? spec.turns.at(-1);
       const waiting =
@@ -333,7 +332,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
         request = { type: "continue" };
         continue;
       }
-      if (status.status !== "unanswered" || shutdown.aborted) break;
+      if (frame.thrown !== null || status.status !== "unanswered" || shutdown.aborted) break;
       const reason = last?.errorMessage ?? textOf(status.detail, "the model run failed");
       if (spec.waitForProvider !== undefined && (await spec.waitForProvider(reason))) {
         request = { type: "continue" };

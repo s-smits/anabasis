@@ -11,7 +11,7 @@ describe("added lines of staged files", () => {
   it("keys every staged file by its own path, read as a literal pathspec", () => {
     gitText(co, "init", "-q");
     gitText(co, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init");
-    const names = ["plain.ts", "café.ts", "we[ir]d.ts", "tab\there.ts"];
+    const names = ["plain.ts", "café.ts", "we[ir]d.ts", "tab\there.ts", 'a "b.ts'];
     for (const name of names) writeFileSync(join(co, name), "a\nb\n");
     gitText(co, "add", ".");
     const staged = gitText(co, "diff", "--cached", "--name-only", "-z").split("\0").filter(Boolean);

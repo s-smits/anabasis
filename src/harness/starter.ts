@@ -141,7 +141,7 @@ Everything under \`harness/\` is yours, and it is there on every task! Each solv
 
 Build few tools and let each take over a whole stage that the solver would otherwise write, debug and wait for. One call runs every function that applies and says what it left out. Let a tool write its functions into the solver’s own script, so that the delivery also runs without your harness. Register only what serves most kinds of task and try it on several released ones. If the solver still writes the same code, the tool is too small, too rigid or comes at the wrong moment.
 
-Thinking is a stage too, and the one most often skipped. Take the solver’s calculation as a function and test what it takes for granted, rerun it with other sound choices and values, list the assumed values that no source supports, and list what the inputs show and the report leaves out. Time a small run first, use \`$ANA_SOLVE_CPUS\` workers and stop with what you have before a command would time out.
+Thinking is a stage too. Take the solver’s calculation as a function, test what it takes for granted, and rerun it with other sound choices and values where the decision could turn on them. Time a small run first, use \`$ANA_SOLVE_CPUS\` workers and stop with what you have before a command would time out.
 
 ## Three moments that come by themselves
 

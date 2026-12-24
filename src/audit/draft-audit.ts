@@ -143,7 +143,7 @@ function systemPromptOf(revision: boolean, objective: Contract["objective"], can
     "Read the evaluator line by line. Wherever it parses, normalises or compares a value, try sound work as pandas or openpyxl writes it (`4.0` for `4`) and as a professional rounds it. Where code reads free wording, ask for that reader to go, not for a synonym. Probe likely mistakes, and small changes within tolerance that reverse a decision.",
     ...(judge
       ? [
-          "A marker reads each answer alone against `hidden.points`, and what a point covers needs no code. Attack them with work: write the tidy answer that misleads its recipient and a sound one by another route, and mark both. A point that the first collects, the second loses, the files contradict or two markers read differently is faulty, and so is a missing one that would have caught the first. Work the request does not name is fair to mark where the request hands over the role and a file or a cited law makes it due, and nowhere else. Points for checks, uncertainty, traceability or a figure nobody asked for reward show.",
+          "A marker reads each answer alone against `hidden.points`, and what a point covers needs no code. Attack them with work: write the tidy answer that misleads its recipient and a sound one by another route, and mark both. A point that the first collects, the second loses, the files contradict or two markers read differently is faulty, and so is a missing one that would have caught the first. Points for checks, uncertainty or traceability as such reward show.",
         ]
       : []),
     "Earlier exams failed here:",
@@ -451,7 +451,7 @@ Send what would lose the next comparison, the worst first, each with what you ra
     "You now have the Examiner beside you, and your messages reach it alone. You see the work of the Solver without a harness. checks/ holds the scorer, which stays as it is. plain-answers/ holds what each try delivered per task, its score in scores.json and the private values in hidden.json. The list of solves withholds the result of a compared try, so take it from there. The aim is tasks that reward sound work in any fair form and leave a capable generalist something real to lose. A key that the public files contradict, or sound work marked down for its spelling (`4.0` for `4`), is a fault of the exam and no room to win. If the tasks are too easy, say so plainly and describe three commissions that would not be, each with the point that ordinary work would miss.",
 };
 const POINTS =
-  "hidden.json also holds the `points` a compared answer is marked on, and scores.json its marks. The share of the points it meets is half of its score, or all of it where nothing is computed. Practice is scored by code alone, so its tries have no marks. A point that is taste, or that plain work already meets, separates nobody.";
+  "hidden.json also holds the `points` a compared answer is marked on, and scores.json its marks. The share of the points it meets is half of its score, or all of it where nothing is computed. Practice is scored by code alone, so its tries have no marks. A point that is taste, or beside the decision and met by plain work, separates nobody.";
 const isAuditOf = (reader: string, to: Recipient) =>
   reader.startsWith("practice-") && reader.endsWith(`-${to}`);
 

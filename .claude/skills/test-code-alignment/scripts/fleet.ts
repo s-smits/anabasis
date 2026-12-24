@@ -32,6 +32,7 @@ export interface Place {
   readonly host?: Host;
   readonly workers: number;
   readonly is: HostKind;
+  readonly held?: () => Promise<boolean>;
 }
 interface Tree {
   readonly root: string;
@@ -44,7 +45,7 @@ const SERVE = ".claude/skills/test-code-alignment/scripts/serve.ts";
 const [ANSWER_MS, LATE_MS, SLOT_MS] = [25_000, 600_000, 1500];
 const WIND_DOWN_MS = 10_000;
 const [MARK_TRIES, LOOK_MS] = [2, 3000];
-const TURN_MS = 300_000;
+const [TURN_MS, HELD_MS] = [300_000, 30_000];
 const PATIENT = { ms: null, signal: null, onAbort: "", onTimeout: "" };
 const LONGEST_LINE = 64 * 1024 * 1024;
 const ASK_HOST =
@@ -63,13 +64,14 @@ async function placesFor(root: string, exclude: ReadonlySet<string>): Promise<Pl
       .filter(({ name, ssh }) => wanted(name, ssh))
       .map(async (host): Promise<Place[]> => {
         const { name, ssh } = host;
-        if (await armHolds(host, benches, "no fault goes there", ANSWER_MS)) return [];
+        const held = () => armHolds(host, benches, "no fault goes there", ANSWER_MS);
+        if (await held()) return [];
         const { stdout, stderr } = await runCaptured(["ssh", ...sshOptions(ssh), ssh, ASK_HOST], {
           timeout: ANSWER_MS,
         });
         const [said, cores] = stdout.trim().split("\n");
         const is = hostKindOf(said);
-        if (is !== undefined) return [{ name, host, workers: atOnce(Number(cores) || 1), is }];
+        if (is !== undefined) return [{ name, host, workers: atOnce(Number(cores) || 1), is, held }];
         console.error(`${name} sits out: ${stderr.trim().split("\n")[0] ?? "no answer"}`);
         return [];
       }),
@@ -115,6 +117,8 @@ async function ask(
   batch: () => Batch | null,
   { say, signal }: { readonly say: (said: Said) => void; readonly signal: AbortSignal },
 ): Promise<"done" | "busy" | "nothing" | "leaves"> {
+  // SAFETY: a benchmark can start while a sweep runs, and tests beside it would spoil its times.
+  if ((await place.held?.()) === true) return "leaves";
   let command: Awaited<ReturnType<typeof commandFor>>;
   try {
     command = await commandFor(place, tree, 86_400_000);
@@ -142,6 +146,12 @@ async function ask(
   };
   signal.addEventListener("abort", end);
   const late = setTimeout(end, given.turnMs + LATE_MS);
+  const look = async () => {
+    if ((await place.held?.()) === true) end();
+  };
+  const looking = setInterval(() => {
+    look().catch(() => undefined);
+  }, HELD_MS);
   const [lines, errors] = [
     createLineReader(child.stdout, {
       maxBytes: LONGEST_LINE,
@@ -167,6 +177,7 @@ async function ask(
     await child.exited;
     clearTimeout(winding);
     clearTimeout(late);
+    clearInterval(looking);
     signal.removeEventListener("abort", end);
     killProcessGroup(child, "SIGKILL");
     release();

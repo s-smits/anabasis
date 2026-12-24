@@ -107,6 +107,8 @@ describe("the solve isolation's policy", () => {
     expect(policy.allowedReadRoots.some((root) => root.includes("/.ssh") || root.includes("/.claude"))).toBe(
       false,
     );
+    const logins = join(homedir(), ".local/share/uv/credentials");
+    expect(policy.allowedReadRoots.filter((root) => containsPath(logins, root))).toEqual([]);
     expect(policy.profileId).toBe(HOST_SOLVE_ISOLATION_PROFILE_ID);
   });
 

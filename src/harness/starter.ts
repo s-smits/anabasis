@@ -225,8 +225,6 @@ ${EXAMPLE.guide.trimEnd()}
 \`\`\`
 `;
 
-export function writeBare(dir: string): void {
+export function writeStarter(dir: string): void {
   mkdirSync(join(dir, AGENT_DIR), { recursive: true });
 }
-
-export const writeStarter = writeBare;

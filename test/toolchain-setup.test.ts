@@ -30,7 +30,7 @@ import {
   setupFault,
   solverToolsIdentity,
 } from "../src/harness/setup.ts";
-import { writeBare } from "../src/harness/starter.ts";
+import { writeStarter } from "../src/harness/starter.ts";
 import { pinComparisonBuilds } from "../src/kernel/compare.ts";
 import { comparisonToolsPinner, rejections } from "../src/campaign/comparison.ts";
 import { resolveSolverTools, snapshot, writeProgramsControl } from "../src/builder/store.ts";
@@ -53,7 +53,7 @@ function makeTempDir(prefix: string): string {
 
 function makeNativeHarness(dir: string): { readonly harnessDir: string; readonly toolTree: string } {
   const harnessDir = join(dir, "harness");
-  writeBare(harnessDir);
+  writeStarter(harnessDir);
   const toolTree = join(harnessDir, ".toolchain");
   lay(toolTree, {
     "bin": null,
@@ -616,7 +616,7 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
       comparisonToolsPinner(() => silent)("g-1", "h1", "h1+build:bbbb");
 
       const javaHarness = join(work, "java-h");
-      writeBare(javaHarness);
+      writeStarter(javaHarness);
       const javaTool = join(javaHarness, ".toolchain");
       lay(javaTool, { "setup": '#!/usr/bin/env bash\nmkdir -p "$ANA_TOOLCHAIN_BUILD/bin"\n' });
       chmodSync(join(javaTool, "setup"), 0o755);
@@ -626,7 +626,7 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
       expect(foreignTreeFiles(javaTool, placeOf("linux-x64"))).toEqual([]);
 
       const repairHarness = join(work, "repair-h");
-      writeBare(repairHarness);
+      writeStarter(repairHarness);
       const repairTool = join(repairHarness, ".toolchain");
       lay(repairTool, {
         "setup": `#!/usr/bin/env bash
@@ -676,7 +676,7 @@ ln -s /bin/sh "$ANA_TOOLCHAIN_BUILD/bin/sh-link"
       const slowHome = join(work, "slow-home");
       const slowStates = join(work, "slow-states");
       mkdirSync(join(slowHome, "harness", ".toolchain"), { recursive: true });
-      writeBare(join(slowHome, "harness"));
+      writeStarter(join(slowHome, "harness"));
       writeFileSync(join(slowHome, "harness", ".toolchain", "setup"), "#!/usr/bin/env bash\nsleep 30\n");
       chmodSync(join(slowHome, "harness", ".toolchain", "setup"), 0o755);
       const ac = new AbortController();

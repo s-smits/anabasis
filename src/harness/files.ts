@@ -72,9 +72,9 @@ const PIP_INSTALL_RE =
 const UV_RUN_VALUE_OPT_RE =
   /^(?:-p|--python|-C|--directory|--project|--group|--extra|--only-group|--with-requirements|--with-editable|--index-url|--extra-index-url|--find-links|-f|--cache-dir|--env-file|-m|--module|--from|--resolution|--prerelease)$/u;
 const JSON_CLI_RE = /(?:\b(?:json\.loads?|JSON\.parse|answer_format)|--(?:spec|manifest|schema))\b/u;
-const GENERIC_KEY_RE =
+export const GENERIC_KEY_RE =
   /^(?:files?|paths?|outputs?|results?|items?|data|values?|text|name|status|answer|answers|entries|records?|summary|report|deliverables?|notes?)$/iu;
-const MIN_KEY_LEN = 4;
+export const MIN_KEY_LEN = 4;
 const WORD_RE = /[\p{L}\p{N}]+/gu;
 const TOKEN_RE = /[\p{L}\p{N}_](?:[\p{L}\p{N}_.:-]*[\p{L}\p{N}_])?/gu;
 const URL_RE = /https?:\/\/\S+/gu;
@@ -272,11 +272,6 @@ export function readHarnessFiles(
   }
   const kept = portableGuide(rawGuide);
   const keptHostRefMatches = kept.match(CAMPAIGN_FILE_RE) ?? [];
-  const [keptHostRefNames, keptFormatKeyNames, keptRuleIdNames] = [
-    [...new Set(keptHostRefMatches)].toSorted(),
-    specificKeys.filter((k) => hasWholeToken(kept, k)).toSorted(),
-    ruleIds.filter((id) => hasWholeToken(kept, id)).toSorted(),
-  ];
   return {
     written,
     brokenLinks: brokenLinksIn(root),
@@ -284,11 +279,9 @@ export function readHarnessFiles(
     hasSplit: kept.length < rawGuide.length,
     keptLines: nonblankLines(kept),
     keptHostRefs: keptHostRefMatches.length,
-    keptHostRefNames,
-    keptFormatKeys: keptFormatKeyNames.length,
-    keptFormatKeyNames,
-    keptRuleIds: keptRuleIdNames.length,
-    keptRuleIdNames,
+    keptHostRefNames: [...new Set(keptHostRefMatches)].toSorted(),
+    keptFormatKeys: specificKeys.filter((k) => hasWholeToken(kept, k)).length,
+    keptRuleIdNames: ruleIds.filter((id) => hasWholeToken(kept, id)).toSorted(),
     hostPaths,
     hostShebangs,
     plainBins,

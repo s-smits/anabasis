@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { BARE_HARNESS_DIGEST } from "../src/harness/files.ts";
 import { openHarness } from "../src/harness/programs.ts";
-import { writeBare } from "../src/harness/starter.ts";
+import { writeStarter } from "../src/harness/starter.ts";
 import { callPrograms, summarizeSolvePrograms } from "../src/kernel/call-programs.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
@@ -180,7 +180,7 @@ function scoredReport(...given: Parameters<typeof analyzeRegressions>) {
 describe("bareSolver (--arm pi:base) harness placement", () => {
   it("writes a guide-free, toolchain-free bareSolver harness that opens cleanly", async () => {
     const dir = tempDir("bare-harness-");
-    writeBare(dir);
+    writeStarter(dir);
     const opened = await openHarness(dir);
     expect(opened.guide).toBeNull();
     expect(opened.toolTree).toBeNull();
@@ -1069,246 +1069,68 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     expect(performance.now() - start).toBeLessThan(200);
   });
 
-  it("summarises shipped toolset utilisation honestly across ok, error-only, help-flag-only, unobserved, compound errors, docs, hooks, ad-hoc scripts, unmeasured solves, and practice vs held-out scopes", () => {
+  it("reads tool use, served tasks, pauses and own scripts per harness, held-out work apart from practice", () => {
     const statesDir = tempDir("wri-toolset-");
-    const hDir = join(statesDir, PROMO_1);
-    writeBare(hDir);
-    const binDir = join(hDir, ".toolchain", "bin");
-    const hooksDir = join(hDir, ".toolchain", "hooks");
-    const docsDir = join(hDir, ".toolchain", "docs");
-    mkdirSync(binDir, { recursive: true });
-    mkdirSync(hooksDir, { recursive: true });
-    mkdirSync(docsDir, { recursive: true });
+    const tree = join(statesDir, PROMO_1, ".toolchain");
     for (const name of [
-      "active-tool",
-      "broken-tool",
-      "flaky-tool",
-      "probe-tool",
-      "dead-tool",
-      "shipped.py",
+      "bin/active",
+      "bin/broken",
+      "bin/flaky",
+      "bin/probe",
+      "bin/dead",
+      "hooks/before_submit",
     ]) {
-      const p = join(binDir, name);
-      writeFileSync(p, "#!/bin/sh\necho ok\n");
-      chmodSync(p, 0o755);
+      const file = join(tree, name);
+      mkdirSync(join(file, ".."), { recursive: true });
+      writeFileSync(file, "#!/bin/sh\nexit 0\n");
+      chmodSync(file, 0o755);
     }
-    const hook = join(hooksDir, "before_submit");
-    writeFileSync(hook, "#!/bin/sh\nexit 0\n");
-    chmodSync(hook, 0o755);
-    lay(docsDir, { "used.md": "# Used\n", "ref.md": "# Ref\n", "ignored.md": "# Ignored\n" });
-
     const cond = conditionOf("t-1", PROMO_1);
-    const cid = hashJsonValue(cond);
-    const events: LogEvent[] = [
-      logged(AT, "condition.recorded", { id: cid, condition: requireJsonValue(cond) }),
-      logged(AT, "comparison.started", {
-        session: "g-1",
-        old: STARTER,
-        fresh: PROMO_1,
-        tasks: ["t-1", "t-2", "t-3"],
-      }),
-      logged(AT, "solve.started", {
-        solve: "s-1",
-        task: "t-1",
-        harness: PROMO_1,
-        condition: cid,
-        side: "test",
-        comparison: "g-1",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "read",
-        args: { path: ".toolchain/docs/used.md" },
-        isError: false,
-        text: "# Used",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "read",
-        args: { path: ".toolchain/docs/ignored.md" },
-        isError: true,
-        text: "ENOENT",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "read",
-        args: { path: "other/docs/ignored.md" },
-        isError: false,
-        text: "decoy workspace doc",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "read",
-        args: { path: "$ANA_HARNESS_DOCS/ignored.md.bak" },
-        isError: false,
-        text: "decoy backup",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "bash",
-        args: { command: "cat $ANA_HARNESS_DOCS/ref.md && ls ignored.md.bak && command -v dead-tool" },
-        isError: false,
-        text: "ok",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "bash",
-        args: {
-          command:
-            "active-tool run in.csv && probe-tool --help && python3 .toolchain/bin/shipped.py -c cfg.json",
-        },
-        isError: false,
-        text: "ok",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "bash",
-        args: { command: "flaky-tool a && false" },
-        isError: false,
-        text: "Command exited with code 1",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "bash",
-        args: { command: "cd /missing && flaky-tool b" },
-        isError: false,
-        text: "Command exited with code 1",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "bash",
-        args: { command: "flaky-tool --help && flaky-tool run" },
-        isError: false,
-        text: "Command exited with code 1",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "bash",
-        args: { command: "flaky-tool b" },
-        isError: false,
-        text: "ok",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "bash",
-        args: { command: "broken-tool run" },
-        isError: true,
-        text: "Command exited with code 2",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-1",
-        tool: "submit",
-        args: {},
-        isError: false,
-        text: `${BEFORE_SUBMIT_NUDGE_PREFIX}:\nmissing column`,
-      }),
-      logged(AT, "solve.finished", { solve: "s-1", ending: { outcome: "pass" } }),
-      logged(AT, "solve.started", {
-        solve: "s-2",
-        task: "t-2",
-        harness: PROMO_1,
-        condition: cid,
-        side: "test",
-        comparison: "g-1",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-2",
-        tool: "write",
-        args: { path: "a/util.py", content: "print(1)\n" },
-        isError: false,
-        text: "ok",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-2",
-        tool: "bash",
-        args: { command: "python3 b/util.py && python3 -m dead-tool" },
-        isError: false,
-        text: "1",
-      }),
-      logged(AT, "solve.finished", { solve: "s-2", ending: { outcome: "pass" } }),
-      logged(AT, "solve.started", {
-        solve: "s-2b",
-        task: "t-4",
-        harness: PROMO_1,
-        condition: cid,
-        side: "test",
-        comparison: "g-1",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-2b",
-        tool: "write",
-        args: { path: "a/util.py", content: "print(2)\n" },
-        isError: false,
-        text: "ok",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-2b",
-        tool: "bash",
-        args: { command: "python3 ./a/util.py" },
-        isError: false,
-        text: "2",
-      }),
-      logged(AT, "solve.finished", { solve: "s-2b", ending: { outcome: "pass" } }),
-      logged(AT, "solve.started", {
-        solve: "s-3",
-        task: "t-3",
-        harness: PROMO_1,
-        condition: cid,
-        side: "test",
-        comparison: "g-1",
-      }),
-      logged(AT, "solve.call", {
-        solve: "s-3",
-        tool: "bash",
-        args: { command: "dead-tool run" },
-        isError: false,
-        text: "ok",
-      }),
-      logged(AT, "solve.started", {
-        solve: "p-1",
-        task: "t-1",
-        harness: PROMO_1,
-        condition: cid,
-        side: "test",
-      }),
-      logged(AT, "solve.call", {
-        solve: "p-1",
-        tool: "bash",
-        args: { command: "active-tool run in.csv" },
-        isError: false,
-        text: "ok",
-      }),
-      logged(AT, "solve.finished", { solve: "p-1", ending: { outcome: "pass" } }),
-    ];
-
-    writeJson(join(hDir, "agent", "tools-spec.json"), {
-      presets: ["bash", "read"],
-      tools: ["active-tool", "flaky-tool", "broken-tool"].map((name) => ({
-        name,
-        description: "Analyse the input.",
-        parameters: {},
-      })),
+    const condition = hashJsonValue(cond);
+    const bash = (command: string, said = "ok", isError = false) => ({
+      tool: "bash",
+      args: { command },
+      isError,
+      text: said,
     });
-    const native: LogEvent[] = ["active-tool", "flaky-tool", "broken-tool", "dead-tool"].map((tool) =>
-      logged(AT, "solve.call", {
-        solve: "p-1",
-        tool,
-        args: { command: "cat ignored.md" },
-        isError: tool === "broken-tool",
-        text: "result",
-      }),
-    );
-    events.splice(-1, 0, ...native);
-    const out = callRows(events, statesDir).join("\n");
-    expect(out).toContain("toolset: per kept harness and scope (measured solves only)");
-    expect(out).toContain(
-      `${PROMO_1.slice(0, 8)} (held-out, 3 measured, +1 unmeasured): programs 3/6 ok (ok: active-tool 1/3, flaky-tool 1/3 [err compound 3/3], shipped.py 1/3; error-only: broken-tool 0/3 ok [err solo 1/1]; help-flag-only: probe-tool 1/3; unobserved: dead-tool); tasks: 2/3 without an ok program (t-2, t-4), 1/3 with one that served under half of them, 1.0 programs per task; hooks: before_submit (paused 1/3); docs: 1/3 read, 1 bash-ref (unseen: ignored.md); ad-hoc: 2/3 solves (1 wrote+ran, 2 with 0 ok harness calls)`,
-    );
-    expect(out).toContain(
-      `${PROMO_1.slice(0, 8)} (practice, 1 measured): programs 2/6 ok (ok: active-tool 1/1, flaky-tool 1/1; error-only: broken-tool 0/1 ok [err solo 1/1]; unobserved: dead-tool, probe-tool, shipped.py); tasks: 0/1 without an ok program, 0/1 with one that served under half of them, 2.0 programs per task; hooks: before_submit (paused 0/1); docs: 0/3 read, 0 bash-ref (unseen: ignored.md, ref.md, used.md); ad-hoc: 0/1 solves (0 wrote+ran, 0 with 0 ok harness calls)`,
-    );
-    writeFileSync(join(hDir, "agent", "tools-spec.json"), "{");
-    const damaged = callRows(events, statesDir).join("\n");
-    expect(damaged).toContain("tool use unmeasured, unreadable tool specification");
-    expect(damaged).not.toContain("unobserved:");
+    const submit = (said: string) => ({ tool: "submit", args: {}, isError: false, text: said });
+    const solve = (
+      id: string,
+      where: JsonObject,
+      calls: readonly JsonObject[],
+      end: JsonObject | null = {},
+    ): LogEvent[] => [
+      logged(AT, "solve.started", { solve: id, condition, ...where }),
+      ...calls.map((call) => logged(AT, "solve.call", { solve: id, ...call })),
+      ...(end === null
+        ? []
+        : [logged(AT, "solve.finished", { solve: id, ending: { outcome: "pass" }, ...end })]),
+    ];
+    const held = (task: string) => ({ task, comparison: "g-1" });
+    const figures = { before_submit: { ran: 2, spoke: 1, failed: 0, seconds: 1.5 } };
+    const events: LogEvent[] = [
+      logged(AT, "condition.recorded", { id: condition, condition: requireJsonValue(cond) }),
+      logged(AT, "comparison.started", { session: "g-1", old: STARTER, fresh: PROMO_1, tasks: ["t-1"] }),
+      ...solve("s-1", held("t-1"), [
+        bash("active run in.csv && probe --help"),
+        bash("flaky a && false", "Command exited with code 1"),
+        bash("flaky b"),
+        bash("broken run", "Command exited with code 2", true),
+        submit(`${BEFORE_SUBMIT_NUDGE_PREFIX}:\nmissing column`),
+      ]),
+      ...solve("s-2", held("t-2"), [bash("python3 own/util.py")]),
+      ...solve("s-3", held("t-3"), [bash("dead run")], null),
+      ...solve("p-1", { task: "t-1" }, [{ ...bash(""), tool: "active" }], { hooks: figures }),
+      ...solve("p-2", { task: "t-4" }, [submit("Submitted.")], null),
+    ];
+    const rows = callRows(events, statesDir);
+    const digest = PROMO_1.slice(0, 8);
+    expect(rows.slice(rows.findIndex((row) => row.startsWith("toolset:")) + 1)).toEqual([
+      `  ${digest} (held-out, 2 of 3 solves measured): programs run: active 1/2, broken 1/2 (1 failed call), flaky 1/2 (1 multi-cmd failed call). Help-only: probe 1/2. No direct call observed: dead 0/2. tasks: 1/2 without an ok program (t-2), 0/2 with one that served under half of them, 1.0 programs per task. Submits paused: 1/2. Solves with a script of their own: 1/2.`,
+      `  ${digest} (practice, 1 of 2 solves measured): programs run: active 1/1. No direct call observed: broken 0/1, dead 0/1, flaky 0/1, probe 0/1. tasks: 0/1 without an ok program, 0/1 with one that served under half of them, 1.0 programs per task. Hooks: before_submit ran 2 times, spoke 1, failed 0, 1.5 s in all. Solves with a script of their own: 0/1.`,
+    ]);
+    const unread = callRows([...events.slice(0, 2), ...solve("s-3", held("t-3"), [], null)], statesDir);
+    expect(unread.at(-1)).toBe(`  ${digest} (held-out, 0 of 1 solve measured): none to read`);
+    expect(callRows(events, tempDir("wri-no-states-")).join("\n")).not.toContain("toolset:");
   });
 });

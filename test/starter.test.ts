@@ -23,7 +23,7 @@ import { type CommandSandbox, makeSolveDirs } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { portableGuide, readHarnessFiles } from "../src/harness/files.ts";
 import { openHarness } from "../src/harness/programs.ts";
-import { EXAMPLE, HARNESS_ACCOUNT, writeBare, writeStarter } from "../src/harness/starter.ts";
+import { EXAMPLE, HARNESS_ACCOUNT, writeStarter } from "../src/harness/starter.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
 
 const HOST_ONLY = "## Validity and score";
@@ -60,7 +60,7 @@ beforeAll(async () => {
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("the Starter and its worked harness", () => {
-  it("has pi's coding tools selected, no boilerplate guide, optional tools-spec.json, and no program", async () => {
+  it("has pi's coding tools selected, no boilerplate guide, optional tools-spec.json, and no program", () => {
     expect(starter.presets).toEqual([...CODING_TOOLS]);
     expect(selectedCodingTools(starter.presets)).toEqual(["read", "bash", "edit", "write"]);
     expect(() => selectedCodingTools(["read", "grep"])).toThrow("not grep");
@@ -75,9 +75,6 @@ describe("the Starter and its worked harness", () => {
     expect(HARNESS_ACCOUNT).toContain(EXAMPLE.hooks.after_command);
     expect(HARNESS_ACCOUNT).not.toMatch(/## Checking the delivery|`\.toolchain\/docs\/`/u);
     expect(HARNESS_ACCOUNT).not.toMatch(/task_folder|TASK_INSTRUCTIONS|JobBench/u);
-    const bare = join(dir, "bare");
-    writeBare(bare);
-    expect((await openHarness(bare)).digest).toBe(starter.digest);
     expect(existsSync(join(dir, "agent", "tools.ts"))).toBe(false);
     expect(existsSync(join(dir, "agent", "tools-spec.json"))).toBe(false);
     expect(portableGuide(EXAMPLE.guide)).toBe(EXAMPLE.guide);

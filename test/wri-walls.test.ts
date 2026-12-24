@@ -107,7 +107,7 @@ describe("the no-quote wall", () => {
     const [one, two] = [await derived(SECRETS[0], "one"), await derived(SECRETS[1], "two")];
     expect(Object.keys(one).length).toBeGreaterThan(20);
     expect(one.calls).toContain("toolset:");
-    expect(one.calls).toContain("hooks: before_submit (paused");
+    expect(one.calls).toMatch(/Submits paused: [1-9]/u);
     expect(one.tasks).toContain("CANARY statement");
     expect(two.tasks).not.toEqual(one.tasks);
     expect(new Set(one.tasks?.match(/CANARY \w+/gu))).toEqual(new Set(["CANARY statement"]));

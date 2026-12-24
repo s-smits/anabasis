@@ -161,11 +161,11 @@ async function make(decided: Made, turn: Turn, ctx: Making): Promise<void> {
     return;
   }
   const built = comparisonOf(decided, turn);
-  const { reference, reviewer } = built;
+  const { reference } = built;
   const campaign = await open();
   if (decided.id === undefined) {
     const { practiceReviewer } = turn.held(campaign, { builder: undefined, reference });
-    if (await reviewWritten(log, taskReviewOf(campaign, reviewer, practiceReviewer))) return;
+    if (await reviewWritten(log, taskReviewOf(campaign, practiceReviewer))) return;
   }
   begin(built.moved);
   if (atPause(ctx)) return;

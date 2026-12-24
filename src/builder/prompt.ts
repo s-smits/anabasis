@@ -62,7 +62,7 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
   },
   builder: {
     closing:
-      "Call `compare` when ready. Before it freezes your harness, a Practice Auditor reviews the campaign and `compare` may return its warnings once. It reviews again after the result. After an inconclusive comparison, your edits remain in `harness/` to build on or revert.",
+      "Call `compare` when ready. After an inconclusive comparison, your edits remain in `harness/` to build on or revert.",
     frozen: "frozen",
     finish:
       "End this conversation and freeze harness/ without comparing. Note what changed, what is unmeasured and next steps. Call finish again to acknowledge any notice.",

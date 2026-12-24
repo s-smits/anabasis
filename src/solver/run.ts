@@ -220,8 +220,14 @@ const servedModels = (turns: readonly AssistantMessage[]): string[] => [
   ),
 ];
 
+const RENAMING = new Set(["openrouter", "antigravity", "local"]);
+
 const substitute = (turns: readonly AssistantMessage[], model: Model<Api>): string | undefined =>
-  servedModels(turns).find((served) => !sameServedModel(served, model.id));
+  RENAMING.has(model.provider)
+    ? undefined
+    : servedModels(turns.filter(({ stopReason }) => stopReason !== "error")).find(
+        (served) => !sameServedModel(served, model.id),
+      );
 
 async function attemptSolve(
   request: SolveRequest,

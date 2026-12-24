@@ -175,12 +175,12 @@ describe.concurrent("the installed Claude Code against a local API", () => {
     }
   });
 
-  it("hands the model a tool result of our own largest size in full", async () => {
+  it("hands the model a tool result far over our own limit in full", async () => {
     const box = claudeCode(["read"]);
     const seat = box.seat("first", "You are a solver.");
     try {
       const turn = await seat.turn([said("Go.")]);
-      const full = `${"x".repeat(51_200)} the end`;
+      const full = `${"x".repeat(400_000)} the end`;
       await seat.turn([said("Go."), turn, ...answers(turn, () => full)]);
       expect(box.results().toolu_1_0).toContain(full);
     } finally {

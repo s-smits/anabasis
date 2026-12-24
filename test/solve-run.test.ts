@@ -393,6 +393,10 @@ describe.concurrent("a solve's ending precedence", () => {
         reason: `older-model answered in place of ${own}`,
       });
     expect(await attemptEnding(by(`${own}-20261101`, [own]))).toEqual({ outcome: "pass" });
+    const routed = { model: { ...judgement.request.model, provider: "openrouter" } };
+    expect(await attemptEnding(by("vendor/another-name"), routed)).toEqual({ outcome: "pass" });
+    const limited = { ...providerStop("", "limit reached|1791811800"), responseModel: "older-model" };
+    expect(await attemptEnding({ turns: [limited] })).toMatchObject({ reason: "limit reached|1791811800" });
   });
 
   it("orders the wall, turn budget, context and provider endings when no answer is held", async () => {

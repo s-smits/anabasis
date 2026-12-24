@@ -29,7 +29,7 @@ import {
   sandboxBase,
 } from "../src/tools/command.ts";
 import { claimRoot, solveDirs } from "../src/sandbox/policy.ts";
-import { userTempRules } from "../src/sandbox/toolchain.ts";
+import { TOOLCHAIN_HOME_ROOTS, userTempRules } from "../src/sandbox/toolchain.ts";
 import { LINUX_BWRAP_ID } from "../src/sandbox/linux-bwrap.ts";
 import {
   commandIsolationPolicy,
@@ -107,9 +107,13 @@ describe("the solve isolation's policy", () => {
     expect(policy.allowedReadRoots.some((root) => root.includes("/.ssh") || root.includes("/.claude"))).toBe(
       false,
     );
-    const logins = join(homedir(), ".local/share/uv/credentials");
-    expect(policy.allowedReadRoots.filter((root) => containsPath(logins, root))).toEqual([]);
     expect(policy.profileId).toBe(HOST_SOLVE_ISOLATION_PROFILE_ID);
+  });
+
+  it("reopens no folder that holds a login", () => {
+    for (const secret of [".ssh", ".claude", ".local/share/uv/credentials"]) {
+      expect(TOOLCHAIN_HOME_ROOTS.filter((root) => containsPath(`/${secret}`, `/${root}`))).toEqual([]);
+    }
   });
 
   it("reopens a tool tree with what it links to, but for one in the seat's root that links out of it", () => {

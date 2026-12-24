@@ -43,7 +43,7 @@ function seat(
   });
   const made = solveHooks({
     env: hangs ? { exec: async () => err(new ExecutionError("timeout", "timeout:10")) } : env,
-    toolTree: hooks === null ? null : tree,
+    installed: Object.keys(hooks ?? {}),
     home,
     staged: join(dir, "staged"),
     clock: { started: null, seconds },
@@ -116,9 +116,10 @@ describe("the three moments of a harness", () => {
   });
 
   it("counts a crashing after_command, and gives up one that hangs twice", async () => {
+    let size = 0;
     const write = (made: ReturnType<typeof seat>) =>
       made.said(
-        made.hooks.watched(made.writer("write", (home) => lay(home, { "a.md": crypto.randomUUID() }))),
+        made.hooks.watched(made.writer("write", (home) => lay(home, { "a.md": "x".repeat((size += 1)) }))),
       );
     const crashing = seat({ after_command: "echo broken; exit 1" });
     expect(await write(crashing)).toBe("done");

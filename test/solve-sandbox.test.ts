@@ -185,10 +185,10 @@ exit 1
       const path = "inputs/original.txt";
       writeFileSync(join(home, path), "seed");
       const env = sandboxedEnv(sandbox);
-      const hooksOf = (tree: string | null) =>
+      const hooksOf = (installed: readonly string[] = ["before_submit"]) =>
         solveHooks({
           env,
-          toolTree: tree,
+          installed,
           home,
           staged: wall.dirs.staged,
           clock: { started: null, seconds: 600 },
@@ -196,8 +196,8 @@ exit 1
         });
       const said = async (hooks: ReturnType<typeof hooksOf>) =>
         textsOf((await hooks.beforeSubmit(BACKGROUND_CONTEXT))?.output ?? []).join("");
-      const listed = async () => (await said(hooksOf(toolTree))).split("\n")[1] ?? "";
-      const [hooks, idle] = [hooksOf(toolTree), hooksOf(toolTree)];
+      const listed = async () => (await said(hooksOf())).split("\n")[1] ?? "";
+      const [hooks, idle] = [hooksOf(), hooksOf()];
       writeFileSync(join(home, path), "changed");
       expect(await said(hooks)).toContain(`\n${JSON.stringify({ [path]: sha256("seed") })}\n`);
       lay(home, { ".git/HEAD": "ref", ".hidden": "dot" });
@@ -216,7 +216,7 @@ exit 1
       lay(toolTree, { "env.sh": "exit 1\n" });
       expect(await said(idle)).toBe("");
       expect(idle.figures()).toMatchObject({ before_submit: { ran: 1, spoke: 0, failed: 1 } });
-      expect(await said(hooksOf(null))).toBe("");
+      expect(await said(hooksOf([]))).toBe("");
       await env.cleanup(BACKGROUND_CONTEXT);
     });
   });

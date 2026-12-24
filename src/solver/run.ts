@@ -294,7 +294,7 @@ async function openSolverRuntime(
   const env: ExecutionEnv = sandboxedEnv(sandbox);
   const hooks = solveHooks({
     env,
-    toolTree: sandbox.toolTree,
+    installed: capabilities.hooks,
     home: dirs.home,
     staged: dirs.staged,
     clock,

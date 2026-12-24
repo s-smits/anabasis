@@ -129,7 +129,7 @@ afterAll(() => {
 });
 
 const clockless = (context: string) =>
-  context.replaceAll(/\d+:\d\d of 10:00 active/gu, "0:00 of 10:00 active");
+  context.replaceAll(/(?:\d+ min ?)?(?:\d+ s)? of 10 min active/gu, "0 s of 10 min active");
 
 async function setup(
   responses: FauxResponseStep[],
@@ -2779,12 +2779,12 @@ describe.concurrent("what a practice solve used", () => {
     const line = (said: string) => JSON.stringify(`${said}\n`).slice(1, -1);
     expect(s.sent[1]).toContain(
       line(
-        "t-1: pass. Solve s-used-1. It took 0:04 of 8:00 and 2 model turns of 10, and read 8394 tokens and wrote 131. It made 8 tool calls; failed: #2 bash, #3 bash, #4 bash, #5 bash, #8 WebSearch. Harness programs run: hello 3 (1 failed, 1 multi-cmd failed).",
+        "t-1: pass. Solve s-used-1. It took 4 s of 8 min and 2 model turns of 10, and read 8394 tokens and wrote 131. It made 8 tool calls; failed: #2 bash, #3 bash, #4 bash, #5 bash, #8 WebSearch. Harness programs run: hello 3 (1 failed, 1 multi-cmd failed).",
       ),
     );
     expect(s.sent[1]).toContain(
       line(
-        "t-2: pass. Solve s-used-2. It took 3:42 of 8:00 and 14 model turns. It made 1 tool call; failed: none. Harness programs run: none of 1.",
+        "t-2: pass. Solve s-used-2. It took 3 min 42 s of 8 min and 14 model turns. It made 1 tool call; failed: none. Harness programs run: none of 1.",
       ),
     );
     expect(s.sent[1]).toContain(line("t-1: pass. Solve s-used-3."));

@@ -1472,7 +1472,7 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     const told = of(name, CALLED)
       .map(({ tool, text }) => `${isString(tool) ? tool : ""}: ${isString(text) ? text : ""}`)
       .join("\n")
-      .replaceAll(/\d+:\d\d (of|elapsed)/gu, "0:00 $1")
+      .replaceAll(/(?:\d+ min \d+ s|\d+ min|\d+ s) (of|elapsed)/gu, "0 s $1")
       .replaceAll(/took \d+ minutes?/gu, "took 0 minutes")
       .replaceAll(/turns \/ \d+\.\ds\b/gu, "turns / 0.0s")
       .replaceAll(/billed \d+\.\d\d dollars/gu, "billed 0.00 dollars")

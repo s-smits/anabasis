@@ -664,7 +664,7 @@ describe("rejection adjudication and host shortcuts", () => {
       check: "span",
       probes: [1, 2, 3],
     });
-    expect(gate.sent[1]).toMatch(/\[Turn 1 of \d+, 0:\d\d of [\d:]+ used\]/u);
+    expect(gate.sent[1]).toMatch(/\[Turn 1 of \d+, \d+ s of \d+ min used\]/u);
     expect(refusedIn(gate.log).map(({ data }) => data.why)).toEqual([
       matching(/solver-fail.*\$\.span.*R1.*refusal/u),
       matching(/refusing checks.*span/u),
@@ -1187,7 +1187,7 @@ describe("adversarial draft audit", () => {
         ({ kind, data }) =>
           kind === "referee.call" &&
           isString(data.text) &&
-          /\[Turn 1 of 150, \d+:\d{2} of 60:00 used/u.test(data.text),
+          /\[Turn 1 of 150, \d+ s of 60 min used/u.test(data.text),
       ),
     ).toHaveLength(1);
     expect(JSON.stringify(read(s.log))).toContain("probe 1 of 150: 149 probes left");
@@ -1329,7 +1329,7 @@ describe("adversarial draft audit", () => {
         ({ kind, data }) =>
           kind === "referee.call" &&
           isString(data.text) &&
-          /\[Turn 1 of 150, \d+:\d{2} of 60:00 used/u.test(data.text),
+          /\[Turn 1 of 150, \d+ s of 60 min used/u.test(data.text),
       ),
     ).toBe(true);
     expect(JSON.stringify(read(pass2.log))).toContain("probe 1 of 150: 149 probes left");
@@ -1461,7 +1461,7 @@ describe("adversarial draft audit", () => {
         ({ kind, data }) =>
           kind === "referee.call" &&
           isString(data.text) &&
-          /\[Turn 1 of 150, \d+:\d{2} of 60:00 used/u.test(data.text),
+          /\[Turn 1 of 150, \d+ s of 60 min used/u.test(data.text),
       ),
     ).toBe(true);
 

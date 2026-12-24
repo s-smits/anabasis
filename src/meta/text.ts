@@ -124,5 +124,7 @@ export const DAY_MS = 24 * HOUR_MS;
 
 export function clockText(seconds: number): string {
   const whole = Math.floor(seconds);
-  return `${String(Math.floor(whole / 60))}:${String(whole % 60).padStart(2, "0")}`;
+  const [minutes, rest] = [`${String(Math.floor(whole / 60))} min`, `${String(whole % 60)} s`];
+  if (whole < 60) return rest;
+  return whole % 60 === 0 ? minutes : `${minutes} ${rest}`;
 }

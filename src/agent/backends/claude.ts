@@ -51,7 +51,6 @@ import {
   type ClaudeFork,
   type ClaudePersist,
   emptyTurn,
-  type OpenCalls,
   saveTranscript,
   stageFork,
   stageResume,
@@ -110,7 +109,7 @@ interface Session {
   readonly quiet: number;
   readonly provider: string;
   readonly wireNames: ReadonlyMap<string, string>;
-  readonly persist?: ((message: SDKAssistantMessage, calls: OpenCalls) => string | null) | undefined;
+  readonly persist?: ((message: SDKAssistantMessage, host: readonly string[]) => string | null) | undefined;
 }
 
 type TurnEnd = Extract<StopReason, "stop" | "length" | "toolUse">;
@@ -212,7 +211,6 @@ interface TurnReader {
   readonly signal: AbortSignal | undefined;
   readonly spent: Usage[];
   readonly pending: Map<string, PendingNativeTool>;
-  readonly native: string[];
   readonly servedModels: string[];
 }
 
@@ -338,6 +336,7 @@ function open(
   const tools = getCurrentTools(context.messages).map((tool) => {
     const name = wire(tool.name);
     resolved.set(`${TOOL_PREFIX}${name}`, tool.name);
+    resolved.set(name, tool.name);
     return {
       name,
       description: tool.description,
@@ -367,7 +366,7 @@ function open(
       cwd: claude.cwd ?? claude.home,
       model: LONG_CONTEXT.has(model.id) ? `${model.id}[1m]` : model.id,
       ...keyIfDefined("effort", effort),
-      ...keyIfDefined("extraArgs", effort && { "thinking-display": "summarized" }),
+      ...keyIfDefined("thinking", effort && ({ type: "adaptive", display: "summarized" } as const)),
       ...keyIfDefined(
         "resume",
         restore === undefined || persist === undefined
@@ -385,12 +384,14 @@ function open(
       ),
       ...keysIf(staged !== undefined, () => ({ forkSession: true })),
       ...keyIfDefined("resumeSessionAt", staged?.resumeSessionAt),
-      systemPrompt: own,
+      systemPrompt: { type: "custom", prompt: own, snapshot: staged === undefined },
       tools: claude.webSearch === false ? [] : CLI_TOOLS,
       skills: [],
       ...keysIf(tools.length > 0, () => ({
         mcpServers: { [TOOL_SERVER]: createToolServer(TOOL_SERVER, tools) },
+        toolAliases: Object.fromEntries(tools.map(({ name }) => [name, `${TOOL_PREFIX}${name}`])),
       })),
+      verbatimPrompts: true,
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
       strictMcpConfig: true,
@@ -415,10 +416,10 @@ function open(
     ...keyIfDefined(
       "persist",
       persist &&
-        ((message: SDKAssistantMessage, calls: OpenCalls) =>
+        ((message: SDKAssistantMessage, host: readonly string[]) =>
           message.session_id === staged?.resume
             ? null
-            : saveTranscript(configDir, persist, message.session_id, message.uuid, calls)),
+            : saveTranscript(configDir, persist, message.session_id, message.uuid, host)),
     ),
   };
   sessions.set(key, session);
@@ -483,7 +484,6 @@ async function readTurn(
     signal,
     spent: [],
     pending: new Map(),
-    native: [],
     servedModels: [],
   };
   const interrupt = () => {
@@ -502,14 +502,14 @@ async function readTurn(
   }
 }
 
-async function saveTurn({ session, last, turn, signal, native }: TurnReader): Promise<void> {
+async function saveTurn({ session, last, turn, signal }: TurnReader): Promise<void> {
   if (!session.persist || !last) return;
   const host = turn.content.flatMap((block) => (block.type === "toolCall" ? [block.id] : []));
   const stop = stopOf(session, signal);
   const deadline = performance.now() + 10_000;
   try {
     for (;;) {
-      const fault = session.persist(last, { host, native });
+      const fault = session.persist(last, host);
       if (fault === null) return;
       if (stop.aborted) throw new Error(INTERRUPTED);
       if (performance.now() > deadline) throw new Error(`Claude did not persist the last turn (${fault})`);
@@ -636,7 +636,7 @@ function flushNative({ pending, turn }: TurnReader): void {
 function take(reader: TurnReader, message: SDKAssistantMessage): void {
   const served = message.message.model;
   if (served === "<synthetic>") return;
-  const { model, turn, pending, native, servedModels } = reader;
+  const { model, turn, pending, servedModels } = reader;
   reader.last = message;
   if (!servedModels.includes(served)) servedModels.push(served);
   if (turn.responseModel === undefined || sameServedModel(turn.responseModel, model.id))
@@ -649,10 +649,8 @@ function take(reader: TurnReader, message: SDKAssistantMessage): void {
       const { id, name } = block;
       const args = asRecord(block.input) ?? {};
       const registered = reader.session.wireNames.get(name);
-      if (registered === undefined) {
-        native.push(id);
-        pending.set(id, { tool: name, args, at: performance.now() });
-      } else turn.content.push({ type: "toolCall", id, name: registered, arguments: args });
+      if (registered === undefined) pending.set(id, { tool: name, args, at: performance.now() });
+      else turn.content.push({ type: "toolCall", id, name: registered, arguments: args });
     }
   }
   const longWrite = message.message.usage.cache_creation?.ephemeral_1h_input_tokens;

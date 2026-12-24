@@ -7,8 +7,8 @@ import {
   isRuleSourcePath,
   loadCommentRatchet,
   SAFETY_MARKER,
-} from "../../comment-ratchet.ts";
-import type { RuleExample } from "../../rule-examples.ts";
+} from "#tools/oxlint/comment-ratchet.ts";
+import type { RuleExample } from "#tools/oxlint/rule-examples.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const RATCHET = loadCommentRatchet(REPO_ROOT);

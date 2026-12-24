@@ -1,4 +1,4 @@
-import type { Condition } from "../../src/kernel/solves.ts";
+import type { Condition } from "#src/kernel/solves.ts";
 import {
   createAssistantMessageEventStream,
   createModels,
@@ -10,19 +10,19 @@ import {
 } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
-import { CLAUDE_COMPACTED } from "../../src/agent/backends/claude.ts";
-import type { AgentTool } from "../../src/agent/session.ts";
-import type { Draft } from "../../src/examiner/draft.ts";
-import type { ExamRequest } from "../../src/examiner/session.ts";
-import type { ExaminerSandbox } from "../../src/examiner/shell.ts";
-import type { Contract } from "../../src/kernel/contract.ts";
-import { type EventKind, read } from "../../src/kernel/log.ts";
-import { type TaskPackage, taskVersion } from "../../src/kernel/task.ts";
-import type { Task } from "../../src/kernel/verify.ts";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../../src/meta/filesystem.ts";
-import { isFunction, isString, type JsonObject, keyIfDefined } from "../../src/meta/json-shape.ts";
-import { tmpdir } from "../../src/meta/os.ts";
-import { join, resolve } from "../../src/meta/path.ts";
+import { CLAUDE_COMPACTED } from "#src/agent/backends/claude.ts";
+import type { AgentTool } from "#src/agent/session.ts";
+import type { Draft } from "#src/examiner/draft.ts";
+import type { ExamRequest } from "#src/examiner/session.ts";
+import type { ExaminerSandbox } from "#src/examiner/shell.ts";
+import type { Contract } from "#src/kernel/contract.ts";
+import { type EventKind, read } from "#src/kernel/log.ts";
+import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
+import type { Task } from "#src/kernel/verify.ts";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
+import { isFunction, isString, type JsonObject, keyIfDefined } from "#src/meta/json-shape.ts";
+import { tmpdir } from "#src/meta/os.ts";
+import { join, resolve } from "#src/meta/path.ts";
 import { present } from "./matchers.ts";
 
 export type Mode = ExamRequest["mode"];

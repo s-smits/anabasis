@@ -1,4 +1,4 @@
-import { rmSync } from "../../src/meta/filesystem.ts";
+import { rmSync } from "#src/meta/filesystem.ts";
 
 rmSync("./dist", { recursive: true, force: true });
 const result = await Bun.build({

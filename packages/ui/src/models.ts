@@ -1,15 +1,15 @@
-import type { Ending as CampaignEnding, ScheduledAction, Supply } from "../../../src/campaign/admission.ts";
-import type { CampaignStep } from "../../../src/campaign/summary.ts";
-import type { AgentConfig, Terms } from "../../../src/campaign/opening.ts";
-import type { DecidingFactor, Tally } from "../../../src/kernel/compare.ts";
-import type { EventKind } from "../../../src/kernel/log.ts";
-import type { comparedAs } from "../../../src/kernel/reports.ts";
-import type { Ending as SolveEnding } from "../../../src/kernel/solve.ts";
-import type { taskStates } from "../../../src/kernel/task.ts";
-import type { Call as TracedCall, Turn as TracedTurn } from "../../../src/kernel/trace.ts";
-import type { JsonObject, JsonValue } from "../../../src/meta/json-shape.ts";
-import type { Ruling } from "../../../src/audit/agreement.ts";
-import { hasText } from "../../../src/meta/text.ts";
+import type { Ending as CampaignEnding, ScheduledAction, Supply } from "#src/campaign/admission.ts";
+import type { CampaignStep } from "#src/campaign/summary.ts";
+import type { AgentConfig, Terms } from "#src/campaign/opening.ts";
+import type { DecidingFactor, Tally } from "#src/kernel/compare.ts";
+import type { EventKind } from "#src/kernel/log.ts";
+import type { comparedAs } from "#src/kernel/reports.ts";
+import type { Ending as SolveEnding } from "#src/kernel/solve.ts";
+import type { taskStates } from "#src/kernel/task.ts";
+import type { Call as TracedCall, Turn as TracedTurn } from "#src/kernel/trace.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
+import type { Ruling } from "#src/audit/agreement.ts";
+import { hasText } from "#src/meta/text.ts";
 
 export type ShownEnding = CampaignEnding | "revise";
 

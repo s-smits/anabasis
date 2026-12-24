@@ -1,6 +1,6 @@
 // no fix
 import { defineRule } from "@oxlint/plugins";
-import type { RuleExample } from "../../rule-examples.ts";
+import type { RuleExample } from "#tools/oxlint/rule-examples.ts";
 import { calleeName } from "../shared.ts";
 
 export const noMathRandomRule = defineRule({

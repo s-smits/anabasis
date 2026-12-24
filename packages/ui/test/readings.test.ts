@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { read } from "../../../src/kernel/log.ts";
-import { poolOf } from "../../../src/kernel/reports.ts";
+import { read } from "#src/kernel/log.ts";
+import { poolOf } from "#src/kernel/reports.ts";
 import {
   appendFileSync,
   cpSync,
@@ -10,12 +10,12 @@ import {
   rmSync,
   symlinkSync,
   writeFileSync,
-} from "../../../src/meta/filesystem.ts";
-import { gitText } from "../../../src/meta/git.ts";
-import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "../../../src/meta/json-runtime.ts";
-import { asRecord, type JsonObject } from "../../../src/meta/json-shape.ts";
-import { tmpdir } from "../../../src/meta/os.ts";
-import { join } from "../../../src/meta/path.ts";
+} from "#src/meta/filesystem.ts";
+import { gitText } from "#src/meta/git.ts";
+import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
+import { asRecord, type JsonObject } from "#src/meta/json-shape.ts";
+import { tmpdir } from "#src/meta/os.ts";
+import { join } from "#src/meta/path.ts";
 import { type AnswerOf, type Endpoint, type Query, type Tier, TOKEN_HEADER } from "../src/models.ts";
 import { handleApiRequest } from "../src/server/api.ts";
 import { campaignsFound } from "../src/server/logs.ts";

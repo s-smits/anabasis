@@ -1,7 +1,7 @@
-import { settingId } from "../../src/kernel/solves.ts";
-import type { EventKind, LogEvent } from "../../src/kernel/log.ts";
-import { type JsonObject, keyIfDefined } from "../../src/meta/json-shape.ts";
-import { hashJsonValue, requireJsonValue } from "../../src/meta/digest.ts";
+import { settingId } from "#src/kernel/solves.ts";
+import type { EventKind, LogEvent } from "#src/kernel/log.ts";
+import { type JsonObject, keyIfDefined } from "#src/meta/json-shape.ts";
+import { hashJsonValue, requireJsonValue } from "#src/meta/digest.ts";
 import { conditionOf } from "./logged-round.ts";
 
 const START = Date.parse("2026-10-09T12:00:00Z");

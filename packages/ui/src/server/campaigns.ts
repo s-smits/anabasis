@@ -1,8 +1,8 @@
-import { decidedLine, namesOf, type ScheduledAction, stopRule } from "../../../../src/campaign/admission.ts";
-import { epochsOf } from "../../../../src/campaign/climb.ts";
-import { fixedIn, type Report, reported } from "../../../../src/campaign/comparison.ts";
-import { budgetLeft, openingOf, recordedSetting } from "../../../../src/campaign/opening.ts";
-import { nextBound, openSteps } from "../../../../src/campaign/summary.ts";
+import { decidedLine, namesOf, type ScheduledAction, stopRule } from "#src/campaign/admission.ts";
+import { epochsOf } from "#src/campaign/climb.ts";
+import { fixedIn, type Report, reported } from "#src/campaign/comparison.ts";
+import { budgetLeft, openingOf, recordedSetting } from "#src/campaign/opening.ts";
+import { nextBound, openSteps } from "#src/campaign/summary.ts";
 import {
   decidedBy,
   differenceOf,
@@ -13,27 +13,15 @@ import {
   stepTestIn,
   testedSet,
   testOf,
-} from "../../../../src/kernel/compare.ts";
-import { eventsOf } from "../../../../src/kernel/log.ts";
-import { billedAll, billedParts, spendOf } from "../../../../src/kernel/meter.ts";
-import {
-  comparedAs,
-  effectiveEndedOf,
-  maxStalledRoundsOf,
-  pairsReported,
-} from "../../../../src/kernel/reports.ts";
-import { passed, type Ran } from "../../../../src/kernel/solves.ts";
-import {
-  asNumber,
-  asString,
-  isNumber,
-  isString,
-  keyIfDefined,
-  textOf,
-} from "../../../../src/meta/json-shape.ts";
-import { errorMessage } from "../../../../src/meta/process.ts";
-import { median } from "../../../../src/meta/text.ts";
-import { decidedOn } from "../../../../tools/runs/view.ts";
+} from "#src/kernel/compare.ts";
+import { eventsOf } from "#src/kernel/log.ts";
+import { billedAll, billedParts, spendOf } from "#src/kernel/meter.ts";
+import { comparedAs, effectiveEndedOf, maxStalledRoundsOf, pairsReported } from "#src/kernel/reports.ts";
+import { passed, type Ran } from "#src/kernel/solves.ts";
+import { asNumber, asString, isNumber, isString, keyIfDefined, textOf } from "#src/meta/json-shape.ts";
+import { errorMessage } from "#src/meta/process.ts";
+import { median } from "#src/meta/text.ts";
+import { decidedOn } from "#tools/runs/view.ts";
 import {
   type CampaignList,
   type CampaignReading,

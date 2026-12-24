@@ -1,8 +1,8 @@
-import { AGENT_DIR, GUIDE_FILE, TOOL_HOST_DIR, TOOLS_SPEC_FILE } from "../../src/meta/bundle-layout.ts";
-import { mkdirSync, writeFileSync } from "../../src/meta/filesystem.ts";
-import { capturedJsonStringify } from "../../src/meta/json-runtime.ts";
-import type { JsonObject } from "../../src/meta/json-shape.ts";
-import { join } from "../../src/meta/path.ts";
+import { AGENT_DIR, GUIDE_FILE, TOOL_HOST_DIR, TOOLS_SPEC_FILE } from "#src/meta/bundle-layout.ts";
+import { mkdirSync, writeFileSync } from "#src/meta/filesystem.ts";
+import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
+import type { JsonObject } from "#src/meta/json-shape.ts";
+import { join } from "#src/meta/path.ts";
 
 interface Written {
   readonly spec: { readonly presets: readonly string[]; readonly tools: readonly JsonObject[] };

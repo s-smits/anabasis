@@ -1,5 +1,5 @@
 import type { RuleDocs } from "@oxlint/plugins";
-import { isRecord, isString } from "../../src/meta/json-shape.ts";
+import { isRecord, isString } from "#src/meta/json-shape.ts";
 import { PLUGINS } from "./plugins.ts";
 
 export interface RuleExample {

@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useCallback } from "react";
-import type { ScheduledAction } from "../../../../src/campaign/admission.ts";
-import { plural } from "../../../../src/meta/text.ts";
+import type { ScheduledAction } from "#src/campaign/admission.ts";
+import { plural } from "#src/meta/text.ts";
 import { ComparisonsChart } from "../components/charts/comparisons.tsx";
 import {
   EfficiencyChart,

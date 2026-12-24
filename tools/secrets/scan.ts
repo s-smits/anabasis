@@ -1,9 +1,9 @@
-import { boundText } from "../../src/meta/text.ts";
-import { existsSync, readFileSync, statSync } from "../../src/meta/filesystem.ts";
-import { CAPTURE_MAX_BYTES, hostTool, runTextSyncOrThrow } from "../../src/meta/subprocess.ts";
-import { keyIfDefined } from "../../src/meta/json-shape.ts";
-import { isPrivateEnvPath } from "../../src/meta/path.ts";
-import { runtimeProcess } from "../../src/meta/process.ts";
+import { boundText } from "#src/meta/text.ts";
+import { existsSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
+import { CAPTURE_MAX_BYTES, hostTool, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
+import { keyIfDefined } from "#src/meta/json-shape.ts";
+import { isPrivateEnvPath } from "#src/meta/path.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
 
 interface SecretRule {
   id: string;

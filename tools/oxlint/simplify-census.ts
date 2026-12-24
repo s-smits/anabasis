@@ -1,5 +1,5 @@
-import { runtimeProcess } from "../../src/meta/process.ts";
-import { byFrequency, plural } from "../../src/meta/text.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
+import { byFrequency, plural } from "#src/meta/text.ts";
 import { isTestPath } from "./tree-ast.ts";
 import { ledgerOnDisk, staleLedgerProblems, TREE_RULE_PREFIX } from "./not-slop-ledger.ts";
 import { TREE_FINDING_ARGUMENTS, type TreeSite, treeSites } from "./tree-findings.ts";

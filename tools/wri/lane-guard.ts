@@ -1,9 +1,9 @@
-import { realpathSync } from "../../src/meta/filesystem.ts";
-import { capturedJsonParse } from "../../src/meta/json-runtime.ts";
-import { isRecord, isString } from "../../src/meta/json-shape.ts";
-import { homedir, tmpdir } from "../../src/meta/os.ts";
-import { basename, resolve } from "../../src/meta/path.ts";
-import { runtimeProcess } from "../../src/meta/process.ts";
+import { realpathSync } from "#src/meta/filesystem.ts";
+import { capturedJsonParse } from "#src/meta/json-runtime.ts";
+import { isRecord, isString } from "#src/meta/json-shape.ts";
+import { homedir, tmpdir } from "#src/meta/os.ts";
+import { basename, resolve } from "#src/meta/path.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
 
 interface Input {
   readonly file_path?: unknown;

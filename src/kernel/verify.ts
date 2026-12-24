@@ -639,14 +639,14 @@ async function runCell(
   const { checks, objective, objectiveScale, rubricItems, request, signal } = run;
   const { base } = sandbox;
   if ("unsupported" in base) return { nonResult: `this host cannot sandbox a check: ${base.unsupported}` };
-  const dirs = solveDirsAt(hostScratch("cell-"));
-  const { root } = dirs;
   const cellMs =
     (Math.ceil(checks.length / CHECKS_AT_ONCE) + Math.ceil(rubricItems.length / CHECKS_AT_ONCE) + 2) *
     sandbox.checkMs;
   const late = AbortSignal.timeout(cellMs);
   const stop = signal === undefined ? late : AbortSignal.any([signal, late]);
   if (stop.aborted) return { nonResult: "the verifier was cancelled" };
+  const dirs = solveDirsAt(hostScratch("cell-"));
+  const { root } = dirs;
   let child: Bun.Subprocess | null = null;
   try {
     const [runningDir, copy, evalRoot] = [

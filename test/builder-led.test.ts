@@ -56,6 +56,7 @@ import {
 } from "./helpers/fixture-pack.ts";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { containing, present } from "./helpers/matchers.ts";
+import { waitFor } from "./helpers/processes.ts";
 
 const REPO = resolve(import.meta.dir, "..");
 const STEM = `test-bl-${String(runtimeProcess.pid)}`;
@@ -293,7 +294,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     const sessions: { id: string; tasks: string[]; minutes: number | undefined }[] = [];
     const waitExamFinish = (target: number): Step => ({
       wait: async () => {
-        for (let i = 0; i < 400 && of(name, EXAMINED).length < target; i += 1) await Bun.sleep(10);
+        await waitFor(() => of(name, EXAMINED).length >= target);
         return ["read", { path: "opening.md" }];
       },
     });
@@ -605,7 +606,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
         {
           wait: async () => {
             practised.resolve();
-            for (let i = 0; i < 400 && of(name, EXAMINED).length === 0; i += 1) await Bun.sleep(10);
+            await waitFor(() => of(name, EXAMINED).length > 0);
             return ["bash", { command: 'cat "$HOME/fixtures/links/kept.json"' }];
           },
         },
@@ -708,13 +709,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
           {
             wait: async () => {
               waiting.resolve();
-              for (
-                let i = 0;
-                i < 400 && of(name, CALLED).filter(({ tool }) => tool === "steer").length === 0;
-                i += 1
-              ) {
-                await Bun.sleep(10);
-              }
+              await waitFor(() => of(name, CALLED).some(({ tool }) => tool === "steer"));
               return ["bash", { command: 'ls "$HOME/shared/practice" | wc -l' }];
             },
           },
@@ -1825,7 +1820,7 @@ describe.concurrent("a campaign's endings", () => {
           CHANGE_GUIDE,
           {
             wait: async () => {
-              for (let i = 0; i < 400 && of(halted, EXAMINED).length === 0; i += 1) await Bun.sleep(10);
+              await waitFor(() => of(halted, EXAMINED).length > 0);
               return ["compare", {}];
             },
           },

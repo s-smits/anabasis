@@ -1,15 +1,6 @@
-import type { Api, AssistantMessage, Model, Usage } from "@earendil-works/pi-ai";
-import type { Spent } from "../../kernel/meter.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "../../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../../meta/json-runtime.ts";
-import {
-  asRecord,
-  asString,
-  isRecord,
-  isString,
-  type JsonObject,
-  keyIfDefined,
-} from "../../meta/json-shape.ts";
+import { asRecord, asString, isRecord, isString, type JsonObject } from "../../meta/json-shape.ts";
 import { isSafePathSegment, join } from "../../meta/path.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 
@@ -265,58 +256,4 @@ export function saveTranscript(
   writeFileSync(temp, snapshot);
   renameSync(temp, target);
   return null;
-}
-
-const NO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
-
-export const usageOf = (input = 0, output = 0, cacheRead = 0, reasoning = 0) => ({
-  input,
-  output,
-  cacheRead,
-  cacheWrite: 0,
-  totalTokens: input + output + cacheRead,
-  reasoning,
-  cost: { ...NO_COST },
-});
-
-const USAGE_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] as const;
-const COST_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "total"] as const;
-
-export function addUsage(into: Usage, usage: Usage): void {
-  for (const field of USAGE_FIELDS) into[field] += usage[field];
-  for (const field of COST_FIELDS) into.cost[field] += usage.cost[field];
-  for (const field of ["cacheWrite1h", "reasoning"] as const) {
-    if (usage[field] !== undefined) into[field] = (into[field] ?? 0) + usage[field];
-  }
-}
-
-export const emptyTurn = (model: Model<Api>, responseModel?: string): AssistantMessage => ({
-  role: "assistant",
-  content: [],
-  api: model.api,
-  provider: model.provider,
-  model: model.id,
-  ...keyIfDefined("responseModel", responseModel),
-  usage: usageOf(),
-  stopReason: "stop",
-  timestamp: Date.now(),
-});
-
-export function finishAgentRun(
-  stops: readonly AbortSignal[],
-  turns: readonly AssistantMessage[],
-  thrown: string | null,
-  spent: Spent,
-) {
-  const cut = stops.some((stop) => stop.aborted);
-  const last = turns.at(-1);
-  return {
-    cut,
-    thrown,
-    crash: cut
-      ? null
-      : (thrown ??
-        (last?.stopReason === "error" ? (last.errorMessage ?? "the provider failed the turn") : null)),
-    spent,
-  };
 }

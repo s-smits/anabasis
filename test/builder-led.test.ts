@@ -1610,7 +1610,8 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
       .replaceAll(/\d+:\d\d (of|elapsed)/gu, "0:00 $1")
       .replaceAll(/took \d+ minutes?/gu, "took 0 minutes")
       .replaceAll(/turns \/ \d+\.\ds\b/gu, "turns / 0.0s")
-      .replaceAll(/billed \d+\.\d\d dollars/gu, "billed 0.00 dollars");
+      .replaceAll(/billed \d+\.\d\d dollars/gu, "billed 0.00 dollars")
+      .replaceAll(/\$\d+\.\d\d campaign budget left/gu, "$0.00 campaign budget left");
   };
 
   it("tells the Builder the same whichever held-out task was won", async () => {

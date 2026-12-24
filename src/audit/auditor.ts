@@ -477,6 +477,7 @@ export async function runWorkspaceAudit(given: {
       ...given.session,
       id: given.workspace.id,
       onRetry: () => {
+        given.session.onRetry?.();
         ws.resetWork();
         given.rows.length = 0;
       },

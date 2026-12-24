@@ -307,6 +307,9 @@ export async function reviewBatch(
             most: BUDGET.turns,
             defaultSeconds: BUDGET.seconds,
             next: "Go on with the attack, and call finish_review when every task has had its turn.",
+            onRetry: () => {
+              for (const target of targets) delete target.returned;
+            },
           },
         });
   if (closing.report === undefined) {
@@ -316,7 +319,8 @@ export async function reviewBatch(
       return;
     }
   }
-  const { standing, lines } = commit(given, id, targets, meter === null || closing.report !== undefined);
+  const finished = targets.length < 2 || closing.report !== undefined;
+  const { standing, lines } = commit(given, id, targets, finished);
   const covered = new Set(targets.map(({ version }) => version));
   const message = [...lines, closing.report].filter(isString).join("\n");
   append(log, REVIEWED, {

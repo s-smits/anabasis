@@ -169,6 +169,21 @@ describe("the Auditor's review of new tasks", () => {
     const cut = await review(["t-1", "t-2"], [edited("t-1", better), repair], true, 200);
     expect(cut.batch.reviewed).toEqual([taskVersion(pack(taskOf("t-1", better)))]);
     expect(toReview(cut.log)).toEqual(cut.versions.slice(1));
+    const alone = await review(["t-1"], [], true, 200);
+    expect(alone.batch.reviewed).toEqual(alone.versions);
+
+    const again = await review(
+      ["t-1", "t-2"],
+      [
+        edited("t-1", better),
+        ["set_aside", { task: "t-2", why: "The files give the decision away." }],
+        { error: "529" },
+        repair,
+        FINISH,
+      ],
+    );
+    expect(again.said.at(-1)).toContain("has not changed");
+    expect(again.batch).toMatchObject({ reviewed: again.versions, repaired: 0, returned: 0 });
 
     const asked: boolean[] = [];
     const third = async (open: readonly string[], mayReturn: boolean) => {

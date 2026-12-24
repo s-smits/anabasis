@@ -1,8 +1,10 @@
 import { afterAll, describe, expect, it } from "bun:test";
+import { prepareClones } from "../.claude/skills/test-code-alignment/scripts/local-runner.ts";
 import { MEMORY_FILE, sessionDirs } from "../src/builder/session.ts";
 import { append } from "../src/kernel/log.ts";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -14,14 +16,20 @@ import {
 } from "../src/meta/filesystem.ts";
 import { hostname, tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { capturedSpawn } from "../src/meta/process.ts";
+import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
 import { runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import { claimRoot, releaseRoot } from "../src/sandbox/sandbox-root.ts";
 
-import { RUNNER_SLOTS } from "../tools/runs/host-config.ts";
+import { MUTATION_RUNS, RUNNER_SLOTS } from "../tools/runs/host-config.ts";
 import { release } from "../tools/runs/manage.ts";
 import { runs } from "../tools/runs/registry.ts";
-import { archiveIdle, releaseScratch, retireUnused, trashIdleSlots } from "../tools/runs/retire.ts";
+import {
+  archiveIdle,
+  releaseScratch,
+  retireUnused,
+  trashIdleMutations,
+  trashIdleSlots,
+} from "../tools/runs/retire.ts";
 import type { Sweep } from "../tools/runs/retire.ts";
 import { arrayWith } from "./helpers/matchers.ts";
 
@@ -204,6 +212,10 @@ describe("retiring", () => {
       `${String(gone.pid)} ${hostname()} Thu Jan  1 00:00:00 1970`,
       join(parent, "cell-left.owner"),
     );
+    const redirect = join(root, "redirect");
+    symlinkSync(parent, redirect);
+    await releaseScratch(sweep(10, true), [redirect]);
+    expect(existsSync(join(parent, "cell-left"))).toBe(true);
     const sweeping = async (days: number, yes: boolean) =>
       archiveIdle(sweep(days, yes), await releaseScratch(sweep(days, yes), [parent]));
     try {
@@ -238,6 +250,115 @@ describe("retiring", () => {
 });
 
 describe("the check runner's slots", () => {
+  it.skipIf(runtimeProcess.platform !== "linux")(
+    "retires a Linux worker once and keeps idle branches",
+    () => {
+      const home = join(root, "fixture");
+      const repo = join(home, "repo");
+      const worker = join(home, MUTATION_RUNS, "host-123-1234abcd");
+      const bin = join(home, "bin");
+      for (const dir of [repo, worker, bin]) mkdirSync(dir, { recursive: true });
+      git(repo, "init", "-q", "-b", "trunk");
+      const env = {
+        PATH: `${bin}:${Bun.env.PATH ?? ""}`,
+        HOME: home,
+        ANA_HOSTS: "",
+        ANA_TEST_TMPDIR: home,
+        GIT_AUTHOR_DATE: "2001-01-01T00:00:00Z",
+        GIT_COMMITTER_DATE: "2001-01-01T00:00:00Z",
+      };
+      runTextSyncOrThrow(
+        ["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "old"],
+        { cwd: repo, env },
+      );
+      git(repo, "switch", "-q", "--detach");
+      git(worker, "init", "-q");
+      commit(worker, "worker");
+      git(worker, "update-ref", "refs/mutate/base", "HEAD");
+      const past = new Date(Date.now() - 9 * DAY);
+      utimesSync(worker, past, past);
+      const lock = `${worker}-clones.ana-mutate.lock`;
+      symlinkSync("1111111111 gone Thu Jan  1 00:00:00 1970 mutate", lock);
+      writeFileSync(
+        join(bin, "gio"),
+        '#!/bin/sh\nset -eu\ntest "$1" = trash\ntest -L "$2-clones.ana-mutate.lock"\nmv "$2" "$HOME/moved"\n',
+        { mode: 0o755 },
+      );
+      const invoke = (...flags: string[]) =>
+        runTextSyncOrThrow(
+          [capturedExecPath, join(import.meta.dir, "../tools/runs/cli.ts"), "retire", ...flags],
+          { cwd: repo, env },
+        );
+      expect(invoke()).toContain(worker);
+      expect(existsSync(worker)).toBe(true);
+      expect(invoke("--yes")).toContain(worker);
+      expect(invoke("--yes")).not.toContain(worker);
+      expect(existsSync(join(home, "moved"))).toBe(true);
+      expect(lstatSync(lock, { throwIfNoEntry: false })).toBeUndefined();
+      expect(git(repo, "rev-parse", "trunk")).toBe(git(repo, "rev-parse", "HEAD"));
+    },
+  );
+
+  it("only retires a complete, clean and idle mutation worker with matching copies", async () => {
+    const home = join(root, "mutation-home");
+    const worker = join(home, MUTATION_RUNS, "host-12-1234abcd");
+    mkdirSync(worker, { recursive: true });
+    git(worker, "init", "-q");
+    writeFileSync(join(worker, "source.ts"), "export {};");
+    git(worker, "add", "source.ts");
+    commit(worker, "worker");
+    const base = git(worker, "rev-parse", "HEAD");
+    const prefix = `${worker}-clones`;
+    const clone = `${prefix}.clone-0`;
+    const baseline = `${worker}-baselines.json`;
+    prepareClones(worker, prefix, 1, base);
+    const cache = JSON.stringify({ commit: base, suites: {} });
+    writeFileSync(baseline, cache);
+    const preview = (days = 8) => trashIdleMutations(sweep(days, false), home).toSorted();
+    expect(preview()).toEqual([]);
+    git(worker, "update-ref", "refs/mutate/base", base);
+    expect(preview(6)).toEqual([]);
+    expect(preview()).toEqual([worker, baseline, clone]);
+    const holder = capturedSpawn(["sleep", "30"], { cwd: clone });
+    try {
+      expect(preview()).toEqual([]);
+    } finally {
+      holder.kill();
+      await holder.exited;
+    }
+    writeFileSync(baseline, "{}");
+    expect(preview()).toEqual([]);
+    writeFileSync(baseline, cache);
+    const recent = new Date(Date.now() + 3 * DAY);
+    utimesSync(baseline, recent, recent);
+    expect(preview()).toEqual([]);
+    expect(preview(11)).toEqual([worker, baseline, clone]);
+    const marker = join(clone, ".ana-mutate-clone");
+    writeFileSync(marker, "ana-mutate-clone:fresh");
+    expect(preview(11)).toEqual([]);
+    writeFileSync(marker, `ana-mutate-clone:${base}`);
+    const lock = `${prefix}.ana-mutate.lock`;
+    symlinkSync("busy", lock);
+    expect(trashIdleMutations(sweep(11, true), home)).toEqual([]);
+    rmSync(lock);
+    writeFileSync(join(clone, "draft"), "keep");
+    expect(preview(11)).toEqual([]);
+    rmSync(join(clone, "draft"));
+    const other = `${prefix}.clone-1`;
+    symlinkSync(clone, other);
+    expect(preview(11)).toEqual([]);
+    rmSync(other);
+    writeFileSync(join(clone, ".git", "info", "exclude"), ".ana-mutate-clone\nignored\n");
+    writeFileSync(join(clone, "ignored"), "keep");
+    expect(preview(11)).toEqual([]);
+    rmSync(join(clone, "ignored"));
+    expect(preview(11)).toEqual([worker, baseline, clone]);
+    commit(clone, "retained work");
+    expect(preview(11)).toEqual([]);
+    expect(readFileSync(baseline, "utf8")).toBe(cache);
+    expect(existsSync(marker)).toBe(true);
+  });
+
   it("sends to the Trash, with the files beside it, a slot no check used for a week, and keeps a younger one and one a process works in", async () => {
     const slots = join(root, "home", RUNNER_SLOTS);
     for (const slot of ["pro-slot-1", "pro-slot-10", "air-slot-2"]) {

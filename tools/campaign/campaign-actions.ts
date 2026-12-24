@@ -430,7 +430,6 @@ async function review(c: CampaignContext, b: Bench, place: "before" | "after", c
       packRoots,
       contract,
       reviewer,
-      tasks: b.tasks,
       sharedDir: b.sharedDir,
       trace: (solves) => traceTool(b, solves),
       signal: b.kill,

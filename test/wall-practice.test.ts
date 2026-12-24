@@ -26,7 +26,14 @@ import {
 } from "../src/kernel/reports.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "../src/meta/filesystem.ts";
-import { isString, type JsonObject, keyIfDefined, keysIf, numberOf } from "../src/meta/json-shape.ts";
+import {
+  asRecord,
+  isString,
+  type JsonObject,
+  keyIfDefined,
+  keysIf,
+  numberOf,
+} from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
@@ -162,7 +169,16 @@ const LOOK = "ls harnesses harnesses/candidate/.toolchain/; ls -d checks; cat pl
 
 async function reviewed(
   seed: readonly LogEvent[],
-  { dollars = 5, aborted = false, again = false, crash = false, after = false, halt = false, key = 0 } = {},
+  {
+    dollars = 5,
+    aborted = false,
+    again = false,
+    crash = false,
+    after = false,
+    halt = false,
+    retry = false,
+    key = 0,
+  } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "ana-practice-review-"));
   const [log, sharedDir] = [join(dir, "log.jsonl"), join(dir, "shared")];
@@ -182,18 +198,23 @@ async function reviewed(
   const views: string[][] = [];
   const seats = new Set<string | undefined>();
   const halted = new AbortController();
+  let dropping = false;
   const reviewer = scriptedModel(
     crash
       ? [{ error: "the provider is gone" }, { error: "the provider is gone" }]
-      : Array.from({ length: 12 }, () => ({
-          wait: async (ctx: TranscriptContext): Promise<readonly [string, JsonObject] | null> => {
+      : Array.from({ length: retry ? 24 : 12 }, () => ({
+          wait: async (ctx: TranscriptContext) => {
             const [opening = "", ...results] = ctx.messages.flatMap(({ role, content }) =>
               role === "user" || role === "toolResult" ? [JSON.stringify(content)] : [],
             );
             const role = JSON.stringify(getCurrentSystemPrompt(ctx.messages));
             const besides = role.includes("the Examiner beside you") ? 0 : 1;
+            if (dropping && besides === 1) {
+              dropping = false;
+              return { error: "WebSocket closed 1000" };
+            }
+            if (halt && besides === 1 && results.length > 0) halted.abort();
             const listed = [...opening.matchAll(/(s-\d+) · task/gu)].map(([, id]) => id ?? "");
-            if (halt && !halted.signal.aborted) halted.abort();
             if (results.length > 4) return null;
             const solve = [listed.at(0), listed.at(-1), "s-9"][results.length];
             if (solve !== undefined) return ["read_trace", { solve }];
@@ -203,17 +224,17 @@ async function reviewed(
           },
         })),
     4,
+    retry ? "openai-codex" : "faux",
   );
   const bench = { tasks: [], request: { log } };
-  const review = async (signal = new AbortController().signal) =>
+  const review = async (signal = new AbortController().signal, last = "b-1") =>
     await auditPractice({
       log,
       repoRoot: join(import.meta.dir, ".."),
-      tasks: [],
       sharedDir,
       contract: { objective: { quantity: "loss", direction: "lower" } },
       place: after ? "after" : "before",
-      last: "b-1",
+      last,
       old: REFERENCE,
       fresh: OTHER,
       // SAFETY: `read_trace` reads the bench's tasks and log only.
@@ -232,6 +253,8 @@ async function reviewed(
   try {
     await review(aborted ? AbortSignal.abort() : halted.signal);
     if (again) await review();
+    dropping = retry;
+    if (retry) await review(undefined, "b-2");
     return { events: read(log), views: views.filter(() => true), seats };
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -376,6 +399,18 @@ describe("the Practice Auditor", () => {
     expect(kinds(failing.slice(0, 2).map(({ views }) => views[0]?.slice(0, 1)))).toBe(1);
   });
 
+  it("bills a retried attempt to the later visit that made it", async () => {
+    const { events } = await reviewed(seedOf({}), { retry: true });
+    const ownOf = (reader: string) => {
+      const own = events.filter(({ data }) => data.reader === reader);
+      const answers = own.map(({ data }) => numberOf(asRecord(asRecord(data.usage)?.cost)?.total));
+      return numberOf(own.at(-1)?.data.billed) - answers.reduce((sum, cost) => sum + cost, 0);
+    };
+    expect(ownOf("practice-b-1-before-builder")).toBeCloseTo(0, 9);
+    expect(ownOf("practice-b-2-before-examiner")).toBeCloseTo(0, 9);
+    expect(ownOf("practice-b-2-before-builder")).toBeGreaterThan(0.0001);
+  });
+
   it("records a crash as the review it was, repeats a stopped one, and spends nothing without budget", async () => {
     const crashed = notesIn((await reviewed(seedOf({}), { crash: true, again: true })).events);
     expect(crashed).toHaveLength(2);
@@ -383,8 +418,18 @@ describe("the Practice Auditor", () => {
     expect(notesIn((await reviewed(seedOf({}), { dollars: 1 })).events)).toHaveLength(0);
     expect(notesIn((await reviewed(seedOf({}), { aborted: true })).events)).toHaveLength(0);
     expect(notesIn((await reviewed(seedOf({}), { halt: true })).events)).toHaveLength(0);
-    const resumed = notesIn((await reviewed(seedOf({}), { halt: true, again: true })).events);
+    const older = event("referee.practice", { reader: "practice-b-0-before-builder", crash: "gone" });
+    const { events } = await reviewed([...seedOf({}), older], { halt: true, again: true });
+    const [, ...resumed] = notesIn(events);
     expect(resumed.map(({ crash }) => crash)).toEqual([null, null]);
+    const reader = "practice-b-1-before-builder";
+    const taken = events.flatMap(({ kind, data }) =>
+      kind === "referee.turn" && data.reader === reader ? [data] : [],
+    );
+    const visit = resumed.find((note) => note.reader === reader);
+    expect(taken.length).toBeGreaterThan(1);
+    expect(visit?.turns).toBe(taken.length);
+    expect(new Set(taken.map(({ turn }) => turn)).size).toBe(taken.length);
   });
 });
 

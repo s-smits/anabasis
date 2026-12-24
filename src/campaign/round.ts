@@ -345,8 +345,8 @@ async function judgeAll(
   const scope = includeAA ? NO_LABELS : ("cross-only" as const);
   let silent = 0;
   let fatal: string | null = null;
-  const left = judgingLeft(readCompact(log, TRACE_KINDS), fixed, scope);
-  const ask = async ({ task, first, second }: (typeof left)[number]) => {
+  const left = () => judgingLeft(readCompact(log, TRACE_KINDS), fixed, scope);
+  const ask = async ({ task, first, second }: ReturnType<typeof left>[number]) => {
     try {
       await judge?.pair(task, { comparison: id, first, second }, kill);
       silent = 0;
@@ -357,13 +357,15 @@ async function judgeAll(
       if (nonRetryableProvider(message)) fatal ??= message;
     }
   };
-  for (let rest = left; rest.length > 0;) {
-    if (fatal !== null || silent >= SILENT || !going()) break;
-    const size = open(rest.slice(0, width).length);
-    await Promise.all(rest.slice(0, size).map(ask));
-    rest = rest.slice(size);
+  for (let tries = 0; tries < 2; tries += 1) {
+    for (let rest = left(); rest.length > 0;) {
+      if (fatal !== null || silent >= SILENT || !going()) break;
+      const size = open(rest.slice(0, width).length);
+      await Promise.all(rest.slice(0, size).map(ask));
+      rest = rest.slice(size);
+    }
   }
-  const still = going() ? judgingLeft(readCompact(log, TRACE_KINDS), fixed, scope) : [];
+  const still = going() ? left() : [];
   if (still.length > 0) {
     throw new Error(
       `the judge gave no vote on ${plural(still.length, "pair")}, so the comparison stops before its report: run it again and it goes on from its log (${faults.at(-1) ?? "no fault recorded"})`,

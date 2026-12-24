@@ -28,7 +28,11 @@ export type Step =
   | readonly [string, JsonObject]
   | { readonly error: string }
   | { readonly together: readonly (readonly [string, JsonObject])[] }
-  | { readonly wait: (context: TranscriptContext) => Promise<readonly [string, JsonObject] | null> };
+  | {
+      readonly wait: (
+        context: TranscriptContext,
+      ) => Promise<readonly [string, JsonObject] | { readonly error: string } | null>;
+    };
 
 export interface FixtureTask {
   readonly taskId: string;
@@ -52,8 +56,9 @@ export const gradedOf = (tasks: readonly FixtureTask[]) =>
     refusedBy: null,
   }));
 
-export function scriptedModel(calls: readonly Step[], asked = 0) {
+export function scriptedModel(calls: readonly Step[], asked = 0, provider = "faux") {
   const faux = fauxProvider({
+    provider,
     models: [
       { id: "script", contextWindow: 200_000, cost: { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 } },
     ],
@@ -70,8 +75,9 @@ export function scriptedModel(calls: readonly Step[], asked = 0) {
           : "wait" in call
             ? async (context: TranscriptContext) => {
                 const next = await call.wait(context);
-                return next === null
-                  ? fauxAssistantMessage("Nothing further.")
+                if (next === null) return fauxAssistantMessage("Nothing further.");
+                return "error" in next
+                  ? fauxAssistantMessage("A part.", { stopReason: "error", errorMessage: next.error })
                   : fauxAssistantMessage(fauxToolCall(...next), TOOL_USE);
               }
             : fauxAssistantMessage(fauxToolCall(call[0], call[1]), TOOL_USE),

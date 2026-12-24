@@ -234,7 +234,9 @@ async function runMutantOnClone(req: {
     const part = only === undefined ? paths : [...paths, only];
     if (ctx.health.of(part) === undefined && !stopped(settings)) {
       restoreCloneTarget(clone, realClone, targetPath, original, mutant.file);
-      const { said, stderr } = await runBunTest(clone, [[name, paths, only]], limits);
+      const run = () => runBunTest(clone, [[name, paths, only]], limits);
+      const first = await run();
+      const { said, stderr } = first.said === null && !stopped(settings) ? await run() : first;
       if (stopped(settings)) return false;
       const health = said === null ? "no verdict" : said ? "failed" : "passes";
       if (only === undefined) note(name, paths, health, stderr);

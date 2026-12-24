@@ -366,7 +366,7 @@ describe("a check ruled at fault on a task", () => {
 });
 
 describe("after a promotion", () => {
-  it("says the reference was promoted and how many tasks were held before then, and at an opening alone the drafts the gate has refused since", () => {
+  it("says the reference was promoted, and at an opening alone the drafts the gate has refused since", () => {
     const log = logged();
     log.hold(["old"]);
     log.refuse("before", "it names no base");
@@ -378,7 +378,6 @@ describe("after a promotion", () => {
     log.refuse("short", "its hidden values are missing");
     const told = taskHistory(log.events, tasks);
     expect(told.promoted).toContain("g-9");
-    expect(told.promoted).toContain("1/3 listed predate it");
     const afterStarter = [
       ...log.events,
       {
@@ -643,6 +642,10 @@ describe("a task the reference passed every attempt on", () => {
     log.reported("c-3", ["h7", "h8"], ["shut"]);
     const turns = taskHistory(log.events, [fixture("shut")]).metrics.tasks[0]?.turns;
     expect(Array.isArray(turns) ? turns.toSorted((a, b) => Number(a) - Number(b)) : turns).toEqual([6, 7]);
+    log.add(TASK_STATE, { version: "v-shut", state: "released" });
+    expect(block(taskHistory(log.events, [fixture("shut")]), "practice").shut).toContain(
+      "in 6, 7 of 20 turns; reference passed 4/4 attempts across 2 comparisons",
+    );
   });
 
   it("tells the median of unsorted turns past the budget as none unused, and tells no pace without a valid solve", () => {

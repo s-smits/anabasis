@@ -498,7 +498,7 @@ function askOf(input: PracticeReview, to: Recipient, events: readonly LogEvent[]
       ? "The Builder asks for a comparison. After this review the host freezes its harness and the Examiner writes the tasks that count."
       : `Comparison ${input.last ?? ""} is over. Its released tasks are now practice.`,
     `You have up to ${clockText(input.reviewer.wallSeconds ?? BUDGET.seconds)}.`,
-    `${plural(released.length, "task")} released, ${String(held.length)} not. After a comparison the host releases only the families in which the reference lost credit or was not compared, or every family when it lost none, so released work can look harder than the exam was.`,
+    `${plural(released.length, "task")} released, ${String(held.length)} not.`,
   ];
   if (goesOn)
     return [

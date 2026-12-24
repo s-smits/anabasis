@@ -11,8 +11,7 @@ unclaimed.
 
 The Builder calls `compare` from its workspace. The host freezes the pair, asks the Examiner
 for new tasks and registers the held-out draw before any solves. The host releases the opening
-examples for practice and, after each comparison, every family of it that the reference
-did not solve with full credit.
+examples for practice and, after each comparison, every task of it.
 The same Builder conversation receives the result and continues across promotions.
 
 **The Practice Auditor reviews the campaign at two fixed places inside `compare`.** `compare` first

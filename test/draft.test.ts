@@ -875,6 +875,24 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     expect(readdirSync(shown).toSorted()).toEqual(["ex-001", "ex-002", "ex-003"]);
     expect(readFileSync(join(shown, "ex-002", HANDED), "utf8")).toContain("17");
 
+    const scored = `${STEM}-trial-scored`;
+    opened(scored, false, REVIEWER);
+    const answers = [answering("12"), answering("0018"), answering("x")];
+    const uneven = ["0012", "00018", "000024", "0000012"].map((given, at) => ({
+      task: at % 3,
+      ...control(given),
+    }));
+    await starting(scored, [{ ...MEASURED, baseline: uneven }], answers).run("d-1");
+    const [beside = ""] = callTexts(campaignLog(scored));
+    for (const line of [
+      "ex-001: valid; measured 2; 2 turns; your ordinary answer measured 4 and 7",
+      "ex-002: valid; measured 4; 2 turns; your ordinary answer measured 5",
+      "failed check-product; 2 turns; your ordinary answer measured 6",
+      "take its approach as the next one",
+    ])
+      expect(beside).toContain(line);
+    expect(told).not.toContain("ordinary answer");
+
     const poor = `${STEM}-trial-poor`;
     opened(poor, false, REVIEWER);
     append(campaignLog(poor), "campaign.opened", {

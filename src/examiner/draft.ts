@@ -212,7 +212,7 @@ const LANE_CODE =
   'This campaign has no judging reviewer. Score only verifiable consequences of a choice. Leave open judgements unscored and never enforce one preferred explanation. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
 
 export const trialText = (trial: readonly string[]): string =>
-  `The original reference tried these examples once each, from the public files alone. One run is weak evidence.\n${trial.map((line) => `- ${line}`).join("\n")}\n${FULL_CREDIT}\nIts answers are in \`plain-answers/<task>/\`. Open them before you change anything. After full credit, which decisions did the brief or its files make for the solver? Without a valid answer, is the work wrong, the brief unclear, or does the check ask for more than the public files do?`;
+  `The original reference tried these examples once each, from the public files alone. One run is weak evidence.\n${trial.map((line) => `- ${line}`).join("\n")}\n${FULL_CREDIT}\nIts answers are in \`plain-answers/<task>/\`. Open them before you change anything. Without a valid answer, is the work wrong, the brief unclear, or does the check ask for more than the public files do?`;
 
 const systemPromptOf = (lane: RubricLane): string =>
   [

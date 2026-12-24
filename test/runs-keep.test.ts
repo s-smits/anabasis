@@ -1,174 +1,109 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { readFileSync, rmSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn } from "../src/meta/process.ts";
 import { seats } from "../tools/runs/fresh.ts";
-import { keeperOf, nextLogin, roomFor, type Turn, turnOf } from "../tools/runs/keep.ts";
-import { standingWaits, stateOf } from "../tools/runs/receipt.ts";
+import { keeperOf, nextLogin, roomFor } from "../tools/runs/keep.ts";
+import { type Live, standingWaits, stateOf } from "../tools/runs/receipt.ts";
 import { billsLogin, fiveHourWith, type Reading } from "../tools/runs/logins.ts";
-import { WAIT_HOURS } from "../tools/runs/manage.ts";
+import { type Started, type StartGuard, WAIT_HOURS } from "../tools/runs/manage.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 import { lay } from "./helpers/lay.ts";
 import { logged } from "./helpers/logged.ts";
 
 const NOW = Date.parse("2026-10-15T12:00:00.000Z");
-const HOUR = 3_600_000;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const OPUS = "claude/claude-opus-5-5";
-const ENDED = "campaign.ended" as const;
-const fixtures: string[] = [];
+const [GPT, API] = ["openai-codex/gpt-6.2-sol", "openai/gpt-5"];
+const at = (minutes: number): string => new Date(NOW + minutes * MINUTE).toISOString();
+const event = (kind: EventKind, data: JsonObject, minutes = 0): LogEvent => logged(at(minutes), kind, data);
+const waited = (hours: number, reason = "provider", seat?: JsonObject) =>
+  event("campaign.waited", {
+    for: reason,
+    until: at(hours * 60),
+    ms: hours * HOUR,
+    ...(seat ?? { exam: "x-1" }),
+  });
+const ended = (ending: string, why = "") => event("campaign.ended", { ending, why });
+const word = (data: JsonObject) => event("campaign.word", data);
+const PAUSE = word({ word: "pause", why: "runs pause" });
+const openedBy = (models: { examiner?: string; reviewer?: string; solver?: string } = {}) =>
+  event("campaign.opened", {
+    seats: {
+      builder: { model: OPUS, effort: "high" },
+      examiner: { model: models.examiner ?? OPUS, effort: "high" },
+      reviewer: { model: models.reviewer ?? OPUS, effort: "medium" },
+    },
+    solver: { model: models.solver ?? OPUS, effort: "medium" },
+  });
 
+const fixtures: string[] = [];
 afterAll(() => {
   for (const root of fixtures) rmSync(root, { recursive: true, force: true });
 });
 
-const event = (kind: EventKind, data: JsonObject): LogEvent => ({
-  at: "2026-10-15T12:00:00.000Z",
-  kind,
-  data,
-});
-const waited = (hours: number, reason = "provider", seat?: JsonObject) =>
-  event("campaign.waited", {
-    for: reason,
-    until: new Date(NOW + hours * HOUR).toISOString(),
-    ms: hours * HOUR,
-    ...(seat ?? { exam: "x-1" }),
-  });
-
-describe("the turn a keeper takes", () => {
-  it("reports a wait until the seat that waits goes on, whatever the others do", () => {
-    const owners: JsonObject[] = [
-      { solve: "g-a-1" },
-      { referee: "r-1" },
-      { exam: "x-1" },
-      { build: "b-1" },
-      {},
-    ];
-    const waits = owners.map((seat, i) => waited(i + 1, "provider", seat));
-    const after = (next: LogEvent) =>
-      standingWaits([...waits, next]).map(({ wait }) => (wait.until - NOW) / HOUR);
-    for (const [next, left] of [
-      [event("campaign.word", { word: "tasks" }), [1, 2, 3, 4, 5]],
-      [event("exam.call", { session: "x-1" }), [1, 2, 3, 4, 5]],
-      [event("exam.turn", { session: "x-1", stopReason: "error" }), [1, 2, 3, 4, 5]],
-      [event("campaign.waited", { task: "t-1", ms: HOUR }), [1, 2, 3, 4, 5]],
-      [event("solve.turn", { solve: "g-a-1" }), [1, 2, 3, 4]],
-      [event("solve.started", { solve: "g-b-2" }), [1, 2, 3, 4]],
-      [event("solve.started", { solve: "g-a-2" }), [2, 3, 4]],
-      [event("referee.turn", { reader: "r-2" }), [1, 2, 3, 4]],
-      [event("referee.turn", { reader: "r-1" }), [1, 3, 4]],
-      [event("exam.started", { session: "x-2" }), [1, 2, 4]],
-      [event("draft.started", { session: "d-2" }), [1, 2, 4]],
-      [event("build.turn", { session: "b-1" }), [1, 2, 3]],
-      [event("comparison.reported", { comparison: "g" }), [3, 4]],
-      [event("build.finished", { session: "b-1" }), [3]],
-      [event(ENDED, { ending: "budget" }), []],
-    ] as const) {
-      expect([next.kind, after(next)]).toEqual([next.kind, [...left]]);
-    }
-  });
-
-  it("moves only a live provider wait past its bound and continues only interrupted runs", () => {
-    const turn = (events: readonly LogEvent[], writing: boolean, launched = 0) =>
-      turnOf(stateOf(events, { writing, kept: false }, NOW, launched), NOW, HOUR);
-    for (const [events, status, expected] of [
-      [[waited(2)], "open", "move"],
-      [[waited(1)], "open", "watch"],
-      [[waited(5, "load")], "open", "watch"],
-      [
-        [waited(5, "provider", { build: "b-1" }), event("build.started", { session: "b-1" })],
-        "open",
-        "watch",
-      ],
-      [
-        [waited(2), event("exam.call", { session: "x-1" }), event("exam.turn", { stopReason: "error" })],
-        "open",
-        "move",
-      ],
-      [[waited(2), event("exam.turn", { session: "x-1", stopReason: "toolUse" })], "open", "watch"],
-      [[], "open", "watch"],
-      [[event("build.started", { session: "b-1" })], "closed", "continue"],
-      [[event(ENDED, { ending: "environment" })], "closed", "continue"],
-    ] as const) {
-      expect(turn(events, status === "open")).toBe(expected);
-    }
-    for (const ending of ["budget", "stop", "operator", "finished", "no-room"]) {
-      expect(turn([event(ENDED, { ending })], false)).toBe("done");
-    }
-    expect(turn([event(ENDED, { ending: "revise", successor: "sample-rev2" })], false)).toBe("done");
-    expect(turn([waited(2), event("exam.call", { session: "x-1" })], true, 1)).toBe("watch");
-  });
-
-  it("leaves a run that ended on its own terms whatever other keeper lives, and keeps one a login limit cut", () => {
-    const kept = (events: readonly LogEvent[]) => stateOf(events, { writing: false, kept: true }, NOW);
-    for (const ending of ["budget", "stop", "operator", "finished", "no-room", "exam"]) {
-      const state = kept([event(ENDED, { ending })]);
-      expect(state).toEqual({ kind: "ended", ending });
-      expect(turnOf(state, NOW, HOUR)).toBe("done");
-    }
-    for (const events of [[waited(2)], [waited(2), event(ENDED, { ending: "environment" })]]) {
-      expect(kept(events).kind).toBe("kept");
-      expect(turnOf(kept(events), NOW, HOUR)).toBe("continue");
-    }
-    const paused = kept([
-      event("campaign.word", {
-        word: "pause",
-        why: "runs pause --after reported",
-        after: "reported",
-        base: 0,
-      }),
-      event("comparison.reported", { session: "g-1", reading: "no-step" }),
-    ]);
-    expect(paused).toMatchObject({ kind: "stopped", pause: { why: "runs pause --after reported" } });
-    expect(turnOf(paused, NOW, HOUR)).toBe("done");
-    const ablated = kept([
-      event("campaign.word", {
-        word: "pause",
-        why: "--ablation (4 comparisons, 0 promotions)",
-        after: "ablation",
-      }),
-    ]);
-    expect(ablated).toMatchObject({
-      kind: "stopped",
-      pause: { why: "--ablation (4 comparisons, 0 promotions)" },
-    });
-    expect(turnOf(ablated, NOW, HOUR)).toBe("done");
-  });
+it("reports a wait until the seat that waits goes on, whatever the others do", () => {
+  const owners: JsonObject[] = [
+    { solve: "g-a-1" },
+    { referee: "r-1" },
+    { exam: "x-1" },
+    { build: "b-1" },
+    {},
+  ];
+  const waits = owners.map((seat, i) => waited(i + 1, "provider", seat));
+  for (const [next, left] of [
+    [word({ word: "tasks" }), [1, 2, 3, 4, 5]],
+    [event("exam.call", { session: "x-1" }), [1, 2, 3, 4, 5]],
+    [event("exam.turn", { session: "x-1", stopReason: "error" }), [1, 2, 3, 4, 5]],
+    [event("campaign.waited", { task: "t-1", ms: HOUR }), [1, 2, 3, 4, 5]],
+    [event("solve.turn", { solve: "g-a-1" }), [1, 2, 3, 4]],
+    [event("solve.started", { solve: "g-b-2" }), [1, 2, 3, 4]],
+    [event("solve.started", { solve: "g-a-2" }), [2, 3, 4]],
+    [event("referee.turn", { reader: "r-2" }), [1, 2, 3, 4]],
+    [event("referee.turn", { reader: "r-1" }), [1, 3, 4]],
+    [event("exam.started", { session: "x-2" }), [1, 2, 4]],
+    [event("draft.started", { session: "d-2" }), [1, 2, 4]],
+    [event("build.turn", { session: "b-1" }), [1, 2, 3]],
+    [event("comparison.reported", { comparison: "g" }), [3, 4]],
+    [event("build.finished", { session: "b-1" }), [3]],
+    [ended("budget"), []],
+  ] as const) {
+    const standing = standingWaits([...waits, next]).map(({ wait }) => (wait.until - NOW) / HOUR);
+    expect([next.kind, standing]).toEqual([next.kind, [...left]]);
+  }
 });
 
-const read = (login: string, week: number, five = 10, status = "allowed", reset = 1): Reading => ({
+const read = (login: string, week: number, five = 10, reset = 1): Reading => ({
   login,
   plain: false,
   via: "ratelimit-headers",
-  fiveHour: { pct: five, resetsAt: new Date(NOW + 4 * HOUR).toISOString(), status },
-  sevenDay: { pct: week, resetsAt: new Date(NOW + reset * HOUR).toISOString(), status },
+  fiveHour: { pct: five, resetsAt: at(240), status: "allowed" },
+  sevenDay: { pct: week, resetsAt: at(reset * 60), status: "allowed" },
   notes: [],
 });
 
-describe("the login a run moves to", () => {
-  it("leaves a login at its live-run cap across the fleet, and waits while a host goes uncounted", async () => {
-    const live = [1, 2].map((n) => ({ name: `run-${n}`, login: "2", host: n === 1 ? "here" : "m1" }));
-    const readAll = (wanted: readonly string[]) =>
-      Promise.resolve(
-        [read("2", 10, 10, "allowed", 1), read("3", 50, 10, "allowed", 40)].filter((reading) =>
-          wanted.includes(reading.login),
-        ),
-      );
-    const env = { ANA_LOGIN_RUNS: "2" };
-    const on = { read: readAll, env, now: NOW };
-    const logins = async (counted: { live: typeof live; unasked: string[] }) =>
-      (await roomFor(["2", "3"], new Set(), counted, on)).logins;
-    expect(await logins({ live, unasked: [] })).toEqual(["3"]);
-    expect(await logins({ live: live.slice(1), unasked: [] })).toEqual(["2", "3"]);
-    expect(await logins({ live: [], unasked: ["m1"] })).toEqual([]);
-  });
+it("leaves a login at its live-run cap across the fleet, and waits while a host goes uncounted", async () => {
+  const live = [1, 2].map((n) => ({ name: `run-${n}`, login: "2", host: n === 1 ? "here" : "m1" }));
+  const on = {
+    read: async (wanted: readonly string[]) =>
+      [read("2", 10), read("3", 50, 10, 40)].filter(({ login }) => wanted.includes(login)),
+    env: { ANA_LOGIN_RUNS: "2" },
+    now: NOW,
+  };
+  const logins = async (runs: typeof live, unasked: string[] = []) =>
+    (await roomFor(["2", "3"], new Set(), { live: runs, unasked }, on)).logins;
+  expect(await logins(live)).toEqual(["3"]);
+  expect(await logins(live.slice(1))).toEqual(["2", "3"]);
+  expect(await logins([], ["m1"])).toEqual([]);
 });
 
 it("reads a login's five hours with a run added: a live login's pace shared over its runs, an idle one by its window", () => {
   const five = (pct: number | null, hoursLeft: number | null): Reading => ({
     ...read("2", 10),
-    fiveHour: { pct, resetsAt: hoursLeft === null ? null : new Date(NOW + hoursLeft * HOUR).toISOString() },
+    fiveHour: { pct, resetsAt: hoursLeft === null ? null : at(hoursLeft * 60) },
   });
   const rows: [Reading, number, number | null][] = [
     [five(20, 4), 2, 140],
@@ -189,646 +124,445 @@ it("reads a login's five hours with a run added: a live login's pace shared over
   expect(fiveHourWith(five(90, 0.01), 3, NOW)).toBeLessThan(100);
 });
 
-describe("a keeper's looks, scripted", () => {
-  const MINUTE = 60_000;
-  const WAIT_MS = Number(WAIT_HOURS) * HOUR;
+const BUILDER = `--builder=${OPUS}`;
+type Hands = Parameters<typeof keeperOf>[3];
+const LAUNCH: ReturnType<Hands["last"]> = { at: at(-360), pid: 4242, login: "2", flags: [BUILDER] };
+const OWNED = { launch: LAUNCH, writers: [4242] };
+interface Kept {
+  events: readonly LogEvent[];
+  open: boolean;
+  otherKeeper: boolean;
+  launched: number;
+  launch: ReturnType<Hands["last"]>;
+  writers: readonly number[] | null;
+  pool: readonly string[];
+  readings: readonly Reading[];
+  live: Live[];
+  unasked: string[];
+  refusal: string;
+  starts: (Started | Error)[];
+  clock: number | null;
+  onCheck: () => void;
+  onStop: () => void;
+}
 
-  const baseHands = (
-    state: {
-      events: LogEvent[];
-      open: boolean;
-      otherKeeper: boolean;
-      readings: Reading[];
-      live: { name: string; login: string; host: string; unwritten?: true }[];
-      unasked: string[];
-      asked: number;
-      refusal: string;
-      acted: string[];
-      said: string[];
-    },
-    flags: readonly string[] = [`--builder=${OPUS}`],
-    login: string | null = "2",
-  ): Parameters<typeof keeperOf>[3] => ({
+function scripted(given: Partial<Kept> = {}) {
+  const state: Kept = {
+    events: [waited(40)],
+    open: true,
+    otherKeeper: false,
+    launched: 0,
+    launch: { ...LAUNCH, at: null, pid: null },
+    writers: null,
+    pool: ["2", "3", "4"],
+    readings: [read("3", 10), read("4", 10, 10, 2)],
+    live: [],
+    unasked: [],
+    refusal: "",
+    starts: [],
+    clock: null,
+    onCheck: () => undefined,
+    onStop: () => undefined,
+    ...given,
+  };
+  const did = { asked: 0, acted: new Array<string>(), said: [""], guards: new Array<StartGuard>() };
+  const look = keeperOf("sample", async () => state.pool, Number(WAIT_HOURS) * HOUR, {
     events: () => state.events,
-    stands: (events, now) => stateOf(events, { writing: state.open, kept: state.otherKeeper }, now),
-    launched: () => 0,
-    last: () => ({ at: null, pid: null, login: login ?? undefined, flags }),
-    writers: () => null,
-    fleet: () => Promise.resolve({ live: state.live, unasked: state.unasked }),
-    read: (wanted) => {
-      state.asked += wanted.length > 0 ? 1 : 0;
-      return Promise.resolve(state.readings.filter((one) => wanted.includes(one.login)));
+    stands: (events, now, afterMove) =>
+      stateOf(
+        events,
+        { writing: state.open, kept: state.otherKeeper, ...(afterMove ? { afterMove } : {}) },
+        now,
+        state.launched,
+        state.launch.at === null ? undefined : Date.parse(state.launch.at),
+      ),
+    launched: () => state.launched,
+    last: () => state.launch,
+    writers: () => state.writers,
+    fleet: async () => ({ live: state.live, unasked: state.unasked }),
+    read: async (wanted) => {
+      did.asked += wanted.length > 0 ? 1 : 0;
+      return state.readings.filter(({ login }) => wanted.includes(login));
     },
-    checkStart: () => (state.refusal === "" ? Promise.resolve() : Promise.reject(new Error(state.refusal))),
-    stop: () => {
-      state.acted.push("stop");
-      return Promise.resolve();
+    checkStart: async () => {
+      if (state.refusal !== "") throw new Error(state.refusal);
+      state.onCheck();
     },
-    start: (to) => {
-      state.acted.push(`start ${to ?? "none"}`);
-      return Promise.resolve("running" as const);
+    stop: async (pids) => {
+      did.acted.push(["stop", ...(pids ?? [])].join(" "));
+      state.open = false;
+      if (state.writers !== null) state.writers = [];
+      state.onStop();
+    },
+    start: async (to, guard) => {
+      did.acted.push(`start ${to ?? "none"}`);
+      did.guards.push(guard);
+      const started = state.starts.shift() ?? "running";
+      if (started instanceof Error) throw started;
+      return started;
     },
     say: (line) => {
-      state.said.push(line);
+      did.said.push(line);
     },
-    clock: () => null,
+    clock: () => state.clock,
     env: { ANA_LOGIN_RUNS: "2" },
   });
+  return { state, did, look };
+}
+const MOVED = ["stop", "start 3"];
+const looked = async (given: Partial<Kept>) => {
+  const { did, look } = scripted(given);
+  const done = await look(NOW);
+  return { done, ...did, last: did.said.at(-1) ?? "" };
+};
 
-  function scripted(flags: readonly string[] = [`--builder=${OPUS}`], login: string | null = "2") {
-    const none: string[] = [];
-    const nobody: { name: string; login: string; host: string; unwritten?: true }[] = [];
-    const log: LogEvent[] = [waited(40)];
-    const state = {
-      events: log,
-      open: true,
-      otherKeeper: false,
-      readings: [read("3", 10), read("4", 10, 10, "allowed", 2)],
-      pool: ["2", "3", "4"],
-      live: nobody,
-      unasked: none,
-      asked: 0,
-      refusal: "",
-      acted: [...none],
-      said: [...none],
+describe("a keeper's looks, scripted", () => {
+  const closed = { open: false };
+  const kept = { open: false, otherKeeper: true };
+  const builds = (more: JsonObject = {}) => event("build.started", { session: "b-1", ...more });
+  const calls = event("exam.call", { session: "x-1" });
+  const crashed = [event("build.finished", { session: "b-1", ended: "crashed" }), ended("environment")];
+  const pausedBy = (why: string) => `paused (${why}): kept no longer`;
+  const LOST = "lost its Builder conversation: kept no longer";
+  const ABLATION = "--ablation (4 comparisons, 0 promotions)";
+  const REPORTED = "runs pause --after reported";
+  const refused = (kind: "build" | "exam", stopReason: string) =>
+    event(`${kind}.turn`, { session: kind === "exam" ? "x-1" : "b-1", stopReason });
+  type Look = [string, LogEvent[], Partial<Kept>, does: string[] | "done", says?: string];
+  const rows: Look[] = [
+    ["a provider wait past its bound", [waited(Number(WAIT_HOURS) + 0.01)], {}, MOVED],
+    ["a wait of exactly the bound", [waited(Number(WAIT_HOURS))], {}, []],
+    ["a wait for the machine", [waited(5, "load")], {}, []],
+    ["a waiting seat that failed again", [waited(2), calls, refused("exam", "error")], {}, MOVED],
+    ["a waiting seat that went on", [waited(2), refused("exam", "toolUse")], {}, []],
+    ["a wait from before the last launch", [waited(2), calls], { launched: 1 }, []],
+    ["a wait no seat is named for", [waited(2, "provider", {})], {}, []],
+    ["a live run without a wait", [], {}, []],
+    ["an interrupted run", [event("exam.started", { session: "x-1" })], closed, ["start 2"]],
+    ["a run its environment ended", [ended("environment")], closed, ["start 2"]],
+    ["a kept run a limit cut", [waited(2)], kept, ["start 2"]],
+    ["a kept run its environment ended", [waited(2), ended("environment")], kept, ["start 2"]],
+    ...["budget", "stop", "operator", "finished", "no-room", "exam", "revise"].flatMap((ending) =>
+      [closed, kept].map((life): Look => [
+        ending,
+        [ended(ending)],
+        life,
+        "done",
+        `ended on ${ending}: kept no longer`,
+      ]),
+    ),
+    [
+      "a pause that was reached",
+      [
+        word({ word: "pause", why: REPORTED, after: "reported", base: 0 }),
+        event("comparison.reported", { session: "g-1", reading: "no-step" }),
+      ],
+      kept,
+      "done",
+      pausedBy(REPORTED),
+    ],
+    [
+      "an ablation's pause",
+      [word({ word: "pause", why: ABLATION, after: "ablation" })],
+      kept,
+      "done",
+      pausedBy(ABLATION),
+    ],
+    ["a durable Builder's open writer", [builds({ durable: true }), waited(40)], {}, []],
+    ["a durable Builder after its writer", [builds({ durable: true }), waited(40)], closed, ["start 2"]],
+    ["a Builder that waits", [waited(5, "provider", { build: "b-1" }), builds()], {}, []],
+    ["a Builder's open conversation", [builds(), waited(40)], { launched: 1 }, []],
+    ...[false, true].flatMap((otherKeeper): Look[] => [
+      ["a Builder at work", [builds(), waited(40)], { otherKeeper }, []],
+      ["a Builder cut off", [builds(), waited(40)], { ...closed, otherKeeper }, "done", LOST],
+      ["a Builder that crashed", [builds(), waited(40), ...crashed], { ...closed, otherKeeper }, "done"],
+    ]),
+    [
+      "a bounded pause that still drains a wait",
+      [
+        event("comparison.started", { comparison: "g-1" }, -350),
+        event("campaign.word", { word: "pause", after: "compacted", base: 0, why: "runs pause" }, -340),
+        event("solve.compacted", { solve: "s-1" }, -335),
+        event("campaign.waited", { for: "provider", solve: "s-1", until: at(240), ms: 570 * MINUTE }, -330),
+      ],
+      { otherKeeper: true, ...OWNED },
+      [],
+    ],
+    [
+      "a refusal the operator raised the budget after",
+      [
+        event("build.turn", { session: "b-1", error: "authentication required" }, -3),
+        event("campaign.ended", { ending: "environment", why: "authentication required" }, -2),
+        event("campaign.word", { word: "budget", dollars: 500 }, -1),
+      ],
+      closed,
+      ["start 3"],
+    ],
+  ];
+  it.each(rows)("%s", async (_what, ...row) => {
+    const [events, given, does, says = ""] = row;
+    const { done, acted, asked, last } = await looked({ ...given, events });
+    expect([done, acted]).toEqual(does === "done" ? [true, []] : [false, [...does]]);
+    if (acted.length === 0) expect(asked).toBe(0);
+    expect(last).toContain(says);
+  });
+
+  it("looks again after its check and after its stop, and acts on what then stands", async () => {
+    const midCheck = scripted();
+    midCheck.state.onCheck = () => {
+      midCheck.state.events = [waited(40), PAUSE];
     };
-    const look = keeperOf("sample", async () => state.pool, WAIT_MS, baseHands(state, flags, login));
-    return { state, look };
-  }
+    expect([await midCheck.look(NOW), midCheck.did.acted]).toEqual([false, []]);
+    midCheck.state.open = false;
+    expect([await midCheck.look(NOW), midCheck.did.acted]).toEqual([true, []]);
+    expect(midCheck.did.said.at(-1)).toContain(pausedBy("runs pause"));
 
-  it("reopens a durable Builder only after the writer exits", async () => {
-    const { state, look } = scripted();
-    state.events = [event("build.started", { session: "b-1", durable: true }), waited(40)];
-    expect(await look(NOW)).toBe(false);
-    expect(state.acted).toEqual([]);
-    state.open = false;
-    await look(NOW);
-    expect(state.acted).toEqual(["start 2"]);
-  });
-
-  it("waits in place once the Builder starts and never replaces an interrupted conversation", async () => {
-    const started = event("build.started", { session: "b-1" });
-    for (const otherKeeper of [false, true]) {
-      const { state, look } = scripted();
-      state.otherKeeper = otherKeeper;
-      state.events = [started, waited(40)];
-      expect(await look(NOW)).toBe(false);
-      state.open = false;
-      expect(await look(NOW)).toBe(true);
-      state.events.push(
-        event("build.finished", { session: "b-1", ended: "crashed" }),
-        event(ENDED, { ending: "environment" }),
-      );
-      expect(await look(NOW)).toBe(true);
-      expect(state.acted).toEqual([]);
-      expect(state.asked).toBe(0);
+    for (const [otherKeeper, after] of [
+      [false, [PAUSE]],
+      [true, [PAUSE, ended("environment")]],
+    ] as const) {
+      const midStop = scripted({ otherKeeper });
+      midStop.state.onStop = () => {
+        midStop.state.events = [waited(40), ...after];
+      };
+      expect([await midStop.look(NOW), midStop.did.acted]).toEqual([true, ["stop"]]);
+      expect(midStop.did.said.at(-1)).toContain(pausedBy("runs pause"));
     }
-    const { state } = scripted();
-    state.events = [started, waited(40)];
-    const look = keeperOf("sample", async () => state.pool, WAIT_MS, {
-      ...baseHands(state),
-      launched: () => 1,
-    });
-    expect(await look(NOW)).toBe(false);
-    expect(state.acted).toEqual([]);
-    expect(state.asked).toBe(0);
-  });
 
-  it("revalidates the turn before stopping or restarting when the log changes mid-check", async () => {
-    const pausedMidCheck = scripted();
-    let injected = false;
-    const look = keeperOf("sample", async () => pausedMidCheck.state.pool, WAIT_MS, {
-      ...baseHands(pausedMidCheck.state),
-      checkStart: () => {
-        if (!injected) {
-          injected = true;
-          pausedMidCheck.state.events = [
-            ...pausedMidCheck.state.events,
-            event("campaign.word", { word: "pause", why: "runs pause" }),
-          ];
-        }
-        return Promise.resolve();
-      },
-    });
-    expect(await look(NOW)).toBe(false);
-    expect(pausedMidCheck.state.acted).toEqual([]);
-    pausedMidCheck.state.open = false;
-    expect(await look(NOW)).toBe(true);
-    expect(pausedMidCheck.state.acted).toEqual([]);
-    expect(pausedMidCheck.state.said.at(-1)).toContain("paused (runs pause): kept no longer");
-
-    const pausedDuringStop = scripted();
-    const stopLook = keeperOf("sample", async () => pausedDuringStop.state.pool, WAIT_MS, {
-      ...baseHands(pausedDuringStop.state),
-      stop: () => {
-        pausedDuringStop.state.acted.push("stop");
-        pausedDuringStop.state.open = false;
-        pausedDuringStop.state.events = [
-          ...pausedDuringStop.state.events,
-          event("campaign.word", { word: "pause", why: "runs pause" }),
-        ];
-        return Promise.resolve();
-      },
-    });
-    expect(await stopLook(NOW)).toBe(true);
-    expect(pausedDuringStop.state.acted).toEqual(["stop"]);
-    expect(pausedDuringStop.state.said.at(-1)).toContain("paused (runs pause): kept no longer");
-
-    let clockNow = NOW;
-    const clockExpired = scripted();
-    clockExpired.state.events = [waited((WAIT_MS + 1) / HOUR)];
-    const clockLook = keeperOf("sample", async () => clockExpired.state.pool, WAIT_MS, {
-      ...baseHands(clockExpired.state),
-      stands: (events, now) => stateOf(events, { writing: true, kept: false }, now),
-      checkStart: () => {
-        clockNow = NOW + 10;
-        return Promise.resolve();
-      },
-      say: () => {},
-      clock: () => clockNow,
-    });
-    expect(await clockLook(NOW)).toBe(false);
-    expect(clockExpired.state.acted).toEqual([]);
-
-    const envPause = scripted();
-    const envPauseLook = keeperOf("sample", async () => envPause.state.pool, WAIT_MS, {
-      ...baseHands(envPause.state),
-      stands: (events, now) => stateOf(events, { writing: envPause.state.open, kept: true }, now),
-      last: () => ({ at: "2026-12-13T00:00:00Z", pid: null, login: "2", flags: [`--builder=${OPUS}`] }),
-      stop: () => {
-        envPause.state.acted.push("stop");
-        envPause.state.open = false;
-        envPause.state.events = [
-          ...envPause.state.events,
-          event("campaign.word", { word: "pause", why: "runs pause" }),
-          event("campaign.ended", { ending: "environment" }),
-        ];
-        return Promise.resolve();
-      },
-    });
-    expect(await envPauseLook(NOW)).toBe(true);
-    expect(envPause.state.acted).toEqual(["stop"]);
-    expect(envPause.state.said.at(-1)).toContain("paused (runs pause): kept no longer");
-
-    const launch = { at: "2026-12-13T00:00:00Z", pid: 4242, login: "2", flags: [`--builder=${OPUS}`] };
-    for (const change of [
-      { at: "2026-12-13T00:01:00Z" },
-      { pid: 4243 },
-      { login: "3" },
+    const changes: Partial<Kept>[] = [
+      { launch: { ...LAUNCH, at: at(-359) } },
+      { launch: { ...LAUNCH, pid: 4243 } },
+      { launch: { ...LAUNCH, login: "3" } },
       { writers: [4243] },
       { writers: [] },
       { writers: null },
-      { wait: 4 },
-    ]) {
-      const { state } = scripted();
+      { events: [waited(4)] },
+      { clock: NOW + 40 * HOUR - Number(WAIT_HOURS) * HOUR },
+    ];
+    for (const change of changes) {
+      const { state, did, look } = scripted(OWNED);
       let checked = false;
-      const inspect = keeperOf("sample", async () => state.pool, WAIT_MS, {
-        ...baseHands(state),
-        last: () => (checked ? { ...launch, ...change } : launch),
-        writers: () => (checked && "writers" in change ? change.writers : [launch.pid]),
-        checkStart: () => {
-          checked = true;
-          if ("wait" in change) state.events = [waited(change.wait)];
-          return Promise.resolve();
-        },
-      });
-      expect(await inspect(NOW)).toBe(false);
-      expect([checked, state.acted]).toEqual([true, []]);
+      state.onCheck = () => {
+        checked = true;
+        Object.assign(state, change);
+      };
+      expect([change, await look(NOW), checked, did.acted]).toEqual([change, false, true, []]);
     }
+  });
 
-    const pidBound = scripted();
-    const stoppedPids: (readonly number[] | null)[] = [];
-    const seenExpectedLaunch: (string | null)[] = [];
-    const pidLook = keeperOf("sample", async () => pidBound.state.pool, WAIT_MS, {
-      ...baseHands(pidBound.state),
-      stands: (events, now) => stateOf(events, { writing: pidBound.state.open, kept: true }, now),
-      last: () => launch,
-      writers: () => [4242],
-      stop: (pids) => {
-        stoppedPids.push(pids);
-        pidBound.state.open = false;
-        return Promise.resolve();
-      },
-      start: (to, guard) => {
-        seenExpectedLaunch.push(guard.expectedLaunchAt);
-        pidBound.state.acted.push(`start ${to ?? "none"}`);
-        return Promise.resolve("running" as const);
-      },
-      say: () => {},
-    });
-    expect(await pidLook(NOW)).toBe(false);
-    expect(stoppedPids).toEqual([[4242]]);
-    expect(seenExpectedLaunch).toEqual(["2026-12-13T00:00:00Z"]);
-    expect(pidBound.state.acted).toEqual(["start 3"]);
-
+  it("stops only the writers of the launch it read, and names that launch to the one that follows", async () => {
+    const { done, acted, guards } = await looked({ ...OWNED, otherKeeper: true });
+    expect([done, acted]).toEqual([false, ["stop 4242", "start 3"]]);
+    expect(guards).toEqual([{ expectedLaunchAt: LAUNCH.at, afterMove: true }]);
     for (const [pid, writers] of [
       [4242, [9999]],
       [null, [4242]],
       [0, [0]],
       [4242, []],
-    ] as const) {
-      const { state } = scripted();
-      const inspect = keeperOf("sample", async () => state.pool, WAIT_MS, {
-        ...baseHands(state),
-        last: () => ({ ...launch, pid }),
-        writers: () => writers,
+    ] as const)
+      expect(await looked({ launch: { ...LAUNCH, pid }, writers })).toMatchObject({
+        done: false,
+        asked: 0,
+        acted: [],
       });
-      expect(await inspect(NOW)).toBe(false);
-      expect([state.asked, state.acted]).toEqual([0, []]);
-    }
-
-    const drainingPause = scripted();
-    drainingPause.state.events = [
-      logged("2026-12-12T22:50:00Z", "comparison.started", { comparison: "g-1" }),
-      logged("2026-12-12T23:00:00Z", "campaign.word", {
-        word: "pause",
-        after: "compacted",
-        base: 0,
-        why: "runs pause",
-      }),
-      logged("2026-12-12T23:05:00Z", "solve.compacted", { solve: "s-1" }),
-      logged("2026-12-12T23:10:00Z", "campaign.waited", {
-        for: "provider",
-        solve: "s-1",
-        until: "2026-12-13T04:00:00Z",
-        ms: 4 * HOUR + 50 * MINUTE,
-      }),
-    ];
-    const drainingState = stateOf(drainingPause.state.events, { writing: true, kept: true }, NOW);
-    expect(drainingState).toEqual({
-      kind: "waiting",
-      kept: true,
-      wait: { for: "provider", until: Date.parse("2026-12-13T04:00:00Z") },
-      draining: true,
-    });
-    expect(turnOf(drainingState, NOW, WAIT_MS)).toBe("watch");
-    const drainingLook = keeperOf("sample", async () => drainingPause.state.pool, WAIT_MS, {
-      ...baseHands(drainingPause.state),
-      stands: (events, now) => stateOf(events, { writing: drainingPause.state.open, kept: true }, now),
-      last: () => ({ at: "2026-12-12T22:45:00Z", pid: 4242, login: "2", flags: [`--builder=${OPUS}`] }),
-      writers: () => [4242],
-      say: () => {},
-    });
-    expect(await drainingLook(NOW)).toBe(false);
-    expect(drainingPause.state.acted).toEqual([]);
-
-    const trailedRefusal = scripted();
-    trailedRefusal.state.open = false;
-    trailedRefusal.state.events = [
-      logged("2026-12-13T00:00:00Z", "build.turn", { session: "b-1", error: "authentication required" }),
-      logged("2026-12-13T00:01:00Z", "campaign.ended", {
-        ending: "environment",
-        why: "authentication required",
-      }),
-      logged("2026-12-13T00:02:00Z", "campaign.word", { word: "budget", dollars: 500 }),
-    ];
-    expect(await trailedRefusal.look(NOW)).toBe(false);
-    expect(trailedRefusal.state.acted).toEqual(["start 3"]);
   });
 
   it("keeps the writer alive when the restart is refused and retries once it can start", async () => {
-    const { state, look } = scripted();
-    state.refusal = "the run's commit is on no remote branch or tag";
-    expect(await look(NOW)).toBe(false);
-    expect(state.acted).toEqual([]);
-    expect(state.said[0]).toContain(state.refusal);
+    const { state, did, look } = scripted({ refusal: "the run's commit is on no remote branch or tag" });
+    expect([await look(NOW), did.acted]).toEqual([false, []]);
+    expect(did.said.at(-1)).toContain(state.refusal);
     state.refusal = "";
-    expect(await look(NOW + MINUTE)).toBe(false);
-    expect(state.acted).toEqual([]);
-    expect(await look(NOW + 10 * MINUTE)).toBe(false);
-    expect(state.acted).toEqual(["stop", "start 3"]);
+    expect([await look(NOW + MINUTE), did.acted]).toEqual([false, []]);
+    expect([await look(NOW + 10 * MINUTE), did.acted]).toEqual([false, MOVED]);
   });
 
   it("does not take the login it moved off again until its limit resets, and then may", async () => {
-    const { state, look } = scripted();
-    state.readings = [read("2", 10), read("3", 100)];
-    state.events = [waited(2)];
+    const { state, did, look } = scripted({ events: [waited(2)], readings: [read("2", 10), read("3", 100)] });
     await look(NOW);
-    expect(state.acted).toEqual([]);
-    state.events = [];
-    state.open = false;
+    expect(did.acted).toEqual([]);
+    Object.assign(state, { events: [], open: false });
     await look(NOW + 3 * HOUR);
-    expect(state.acted).toEqual(["start 2"]);
+    expect(did.acted).toEqual(["start 2"]);
   });
 
   it("goes on with a kept run on its own login where it is first by name of more kept runs than the cap", async () => {
-    const kept = (name: string) => ({ name, login: "2", host: "here", unwritten: true as const });
-    const acted = async (live: { name: string; login: string; host: string; unwritten?: true }[]) => {
-      const { state, look } = scripted();
-      state.open = false;
-      state.otherKeeper = true;
-      state.pool = ["2"];
-      state.live = live;
-      await look(NOW);
-      return state.acted;
-    };
-    expect(await acted(["sample", "t", "u"].map(kept))).toEqual(["start 2"]);
-    expect(await acted(["r", "s", "sample"].map(kept))).toEqual([]);
-    expect(
-      await acted([kept("sample"), ...["t", "u"].map((name) => ({ name, login: "2", host: "m1" }))]),
-    ).toEqual([]);
+    const unwritten = (name: string): Live => ({ name, login: "2", host: "here", unwritten: true });
+    const written = (name: string): Live => ({ name, login: "2", host: "m1" });
+    for (const [live, acted] of [
+      [["sample", "t", "u"].map(unwritten), ["start 2"]],
+      [["r", "s", "sample"].map(unwritten), []],
+      [[unwritten("sample"), ...["t", "u"].map(written)], []],
+    ] as const)
+      expect((await looked({ ...kept, pool: ["2"], live: [...live] })).acted).toEqual([...acted]);
   });
 
   it("stops nothing while every login is at its cap, unread, or a host goes uncounted", async () => {
-    const full = scripted();
-    full.state.live = ["3", "4"].flatMap((login) =>
+    const live = ["3", "4"].flatMap((login) =>
       [1, 2].map((n) => ({ name: `on-${login}-${n}`, login, host: "here" })),
     );
-    await full.look(NOW);
-    expect(full.state.acted).toEqual([]);
-    expect(full.state.asked).toBe(0);
-    expect(full.state.said[0]).toContain("no login to go on with");
-
-    const unread = scripted();
-    unread.state.readings = [
+    const readings: Reading[] = [
       { login: "3", plain: false, error: "unauthorized" },
       { ...read("4", 10), fiveHour: { pct: null, resetsAt: null } },
     ];
-    await unread.look(NOW);
-    expect(unread.state.acted).toEqual([]);
-    expect(unread.state.said[0]).toContain("login 3, 4 could not be read");
-
-    const uncounted = scripted();
-    uncounted.state.unasked = ["peer"];
-    await uncounted.look(NOW);
-    expect(uncounted.state.acted).toEqual([]);
-    expect(uncounted.state.asked).toBe(0);
-  });
-
-  it("rotates off a login permanently after a non-retryable provider ending, while retrying transient ones", async () => {
-    for (const otherKeeper of [true, false]) {
-      const dead = scripted();
-      dead.state.open = false;
-      dead.state.otherKeeper = otherKeeper;
-      dead.state.events = [
-        event(ENDED, {
-          ending: "environment",
-          why: "3 sessions in a row crashed (disabled Claude subscription access)",
-        }),
-      ];
-      await dead.look(NOW);
-      expect(dead.state.acted).toEqual(["start 3"]);
-      dead.state.acted = [];
-      dead.state.pool = ["2", "3"];
-      dead.state.readings = [read("3", 100)];
-      expect(await dead.look(NOW + HOUR)).toBe(false);
-      expect(dead.state.acted).toEqual([]);
-      dead.state.pool = ["2"];
-      expect(await dead.look(NOW + 168 * HOUR)).toBe(true);
-      expect(dead.state.acted).toEqual([]);
-      expect(dead.state.said.at(-1)).toContain(
-        "non-retryable provider refusal on every login: kept no longer",
-      );
-    }
-    const transient = scripted();
-    transient.state.open = false;
-    transient.state.otherKeeper = true;
-    transient.state.events = [
-      event(ENDED, { ending: "environment", why: "3 sessions in a row crashed (fetch failed)" }),
+    const left: [Partial<Kept>, number, string][] = [
+      [{ live }, 0, "no login to go on with"],
+      [{ readings }, 1, "login 3, 4 could not be read"],
+      [{ unasked: ["peer"] }, 0, "no login to go on with"],
     ];
-    await transient.look(NOW);
-    expect(transient.state.acted).toEqual(["start 2"]);
+    for (const [given, asked, says] of left) {
+      const did = await looked(given);
+      expect([did.acted, did.asked]).toEqual([[], asked]);
+      expect(did.last).toContain(says);
+    }
   });
 
-  it("exits immediately instead of rotating Claude logins when a non-Claude seat permanently refuses", async () => {
-    const opening = (reviewer: string) =>
-      event("campaign.opened", {
-        seats: {
-          builder: { model: OPUS, effort: "high" },
-          examiner: { model: OPUS, effort: "high" },
-          reviewer: { model: reviewer, effort: "medium" },
-        },
-        solver: { model: OPUS, effort: "medium" },
-      });
-    const refTurn = event("referee.turn", {
-      reader: "draft-d-1-1",
+  const CUT = "disabled Claude subscription access";
+  it("rotates off a login permanently after a non-retryable provider ending, while retrying transient ones", async () => {
+    const crashes = (why: string) => [ended("environment", `3 sessions in a row crashed (${why})`)];
+    for (const otherKeeper of [true, false]) {
+      const { state, did, look } = scripted({ open: false, otherKeeper, events: crashes(CUT) });
+      await look(NOW);
+      expect(did.acted).toEqual(["start 3"]);
+      Object.assign(state, { pool: ["2", "3"], readings: [read("3", 100)] });
+      expect(await look(NOW + HOUR)).toBe(false);
+      state.pool = ["2"];
+      expect(await look(NOW + 168 * HOUR)).toBe(true);
+      expect(did.acted).toEqual(["start 3"]);
+      expect(did.said.at(-1)).toContain("non-retryable provider refusal on every login: kept no longer");
+    }
+    expect((await looked({ ...kept, events: crashes("fetch failed") })).acted).toEqual(["start 2"]);
+  });
+
+  const CREDITS = "requires more credits";
+  const failed = (kind: "referee" | "build" | "solve", error: string) =>
+    event(`${kind}.turn`, {
+      ...{ referee: { reader: "draft-d-1-1" }, build: { session: "b-1" }, solve: { solve: "s-1" } }[kind],
       turn: 1,
       stopReason: "error",
-      error: "requires more credits",
+      error,
     });
-    const claudeTurn = event("build.turn", {
-      session: "b-1",
-      turn: 1,
-      stopReason: "error",
-      error: "disabled Claude subscription access",
-    });
-    const ended = (why: string) => event(ENDED, { ending: "environment", why });
-    const run = async (events: LogEvent[], flags?: readonly string[], login: string | null = "2") => {
-      const k = scripted(flags, login);
-      k.state.open = false;
-      k.state.events = events;
-      return { done: await k.look(NOW), acted: k.state.acted, said: k.state.said.at(-1) ?? "" };
-    };
-
-    const apiReviewer = await run([
-      opening("openai/gpt-5"),
-      refTurn,
-      ended("the judge recorded no vote (requires more credits)"),
-    ]);
-    expect(apiReviewer).toMatchObject({ done: true, acted: [] });
-    expect(apiReviewer.said).toContain("outside the Claude login: kept no longer");
-
-    expect(
-      await run([
-        opening(OPUS),
-        event("solve.started", { solve: "s-1", model: "openai/gpt-5" }),
-        event("solve.turn", { solve: "s-1", turn: 1, stopReason: "error", error: "requires more credits" }),
-        ended("3 sessions in a row crashed (requires more credits)"),
-      ]),
-    ).toMatchObject({ done: true, acted: [] });
-
-    expect(
-      await run(
-        [opening(OPUS), refTurn, ended("the judge recorded no vote (requires more credits)")],
-        [`--builder=${OPUS}`, "--reviewer=openai/gpt-5"],
-      ),
-    ).toMatchObject({ done: true, acted: [] });
-
-    expect(
-      await run(
-        [opening("openai/gpt-5"), refTurn, ended("the judge recorded no vote (requires more credits)")],
-        [`--builder=${OPUS}`, `--reviewer=${OPUS}`],
-      ),
-    ).toMatchObject({ done: false, acted: ["start 3"] });
-
-    expect(await run([ended("Provider is not configured")])).toMatchObject({ done: true, acted: [] });
-    expect(
-      await run([ended("disabled Claude subscription access")], [`--builder=${OPUS}`], null),
-    ).toMatchObject({ done: true, acted: [] });
-
-    const both = [opening("openai/gpt-5"), refTurn, claudeTurn];
-    expect(await run([...both, ended("the judge recorded no vote (requires more credits)")])).toMatchObject({
-      done: true,
-      acted: [],
-    });
-    expect(await run([...both, ended("disabled Claude subscription access")])).toMatchObject({
-      done: false,
-      acted: ["start 3"],
-    });
+  const noVote = ended("environment", `the judge recorded no vote (${CREDITS})`);
+  const byApi = openedBy({ reviewer: API });
+  const apiSolve = event("solve.started", { solve: "s-1", model: API });
+  const both = [byApi, failed("referee", CREDITS), failed("build", CUT)];
+  it.each<[string, LogEvent[], Partial<Kept["launch"]>, string[]]>([
+    ["the opening's reviewer", [byApi, failed("referee", CREDITS), noVote], {}, []],
+    [
+      "a solve's own model",
+      [openedBy(), apiSolve, failed("solve", CREDITS), ended("environment", `crashed (${CREDITS})`)],
+      {},
+      [],
+    ],
+    [
+      "a flag's reviewer",
+      [openedBy(), failed("referee", CREDITS), noVote],
+      { flags: [BUILDER, `--reviewer=${API}`] },
+      [],
+    ],
+    [
+      "a Claude reviewer its flag names",
+      [byApi, failed("referee", CREDITS), noVote],
+      { flags: [BUILDER, `--reviewer=${OPUS}`] },
+      ["start 3"],
+    ],
+    ["no seat", [ended("environment", "Provider is not configured")], {}, []],
+    ["no login", [ended("environment", CUT)], { login: undefined }, []],
+    ["the reviewer, beside a Claude seat's own refusal", [...both, noVote], {}, []],
+    ["the Claude seat, beside the reviewer's", [...both, ended("environment", CUT)], {}, ["start 3"]],
+  ])("a permanent refusal moves a Claude login only where a Claude seat met it: %s", async (_w, ...row) => {
+    const [events, launch, does] = row;
+    const { done, acted, last } = await looked({ open: false, events, launch: { ...LAUNCH, ...launch } });
+    expect([done, acted]).toEqual([does.length === 0, does]);
+    if (done) expect(last).toContain("outside the Claude login: kept no longer");
   });
 
   it("retains pending move across a failed restart and non-stop control words instead of resurrecting an expired ordinary pause", async () => {
-    const expiredPause = [
-      logged(new Date(NOW - 5 * HOUR).toISOString(), "campaign.word" as const, {
-        word: "pause",
-        why: "earlier",
-      }),
-      logged(new Date(NOW - 5 * HOUR + 5 * 60_000).toISOString(), "campaign.waited" as const, {
-        for: "provider",
-        until: new Date(NOW + 2 * HOUR).toISOString(),
-        ms: 7 * HOUR - 5 * MINUTE,
-        exam: "x-1",
-      }),
-    ];
-    let alive = true;
-    let launchAt = NOW - 6 * HOUR;
-    let startPhase = 0;
-    const events: LogEvent[] = [...expiredPause];
-    const started: (string | undefined)[] = [];
-    const said: string[] = [];
-    const look = keeperOf("retry-move", async () => ["2", "3"], 30 * 60_000, {
-      env: { ANA_LOGINS: "2,3" },
-      events: () => events,
-      stands: (ev, now, afterMove) =>
-        stateOf(
-          ev,
-          { writing: alive, kept: true, ...(afterMove ? { afterMove: true } : {}) },
-          now,
-          0,
-          launchAt,
-        ),
-      launched: () => 0,
-      last: () => ({
-        login: "2",
-        flags: [`--builder=${OPUS}`],
-        at: new Date(launchAt).toISOString(),
-        pid: 4242,
-      }),
-      writers: () => (alive ? [4242] : []),
-      fleet: async () => ({ live: [], unasked: [] }),
-      read: async () => [read("3", 10)],
-      checkStart: async () => undefined,
-      stop: async () => {
-        alive = false;
-      },
-      start: async (login) => {
-        startPhase += 1;
-        if (startPhase === 1) throw new Error("transient launch failure");
-        if (startPhase === 2) return "gone";
-        started.push(login);
-        launchAt = NOW + 120_000;
-        alive = true;
-        return "writing";
-      },
-      say: (line) => {
-        said.push(line);
-      },
-      clock: () => null,
+    const wait = { for: "provider", until: at(120), ms: 415 * MINUTE, exam: "x-1" };
+    const { state, did, look } = scripted({
+      ...OWNED,
+      otherKeeper: true,
+      events: [
+        event("campaign.word", { word: "pause", why: "earlier" }, -300),
+        event("campaign.waited", wait, -295),
+      ],
+      starts: [new Error("transient launch failure"), "gone", "writing"],
     });
     expect(await look(NOW)).toBe(false);
-    expect(alive).toBe(false);
-    expect(started).toEqual([]);
-    events.push(
-      logged(new Date(NOW + 20_000).toISOString(), "campaign.word", { word: "budget", dollars: 600 }),
-      logged(new Date(NOW + 30_000).toISOString(), "campaign.word", { word: "tasks", why: "more" }),
-    );
-    expect(await look(NOW + 60_000)).toBe(false);
-    expect(started).toEqual([]);
-    expect(await look(NOW + 120_000)).toBe(false);
-    expect(started).toEqual(["3"]);
-    expect(alive).toBe(true);
-    expect(said.join("\n")).not.toContain("kept no longer");
+    expect(did.acted).toEqual(["stop 4242", "start 3"]);
+    state.events = [
+      ...state.events,
+      event("campaign.word", { word: "budget", dollars: 600 }, 0.3),
+      event("campaign.word", { word: "tasks", why: "more" }, 0.5),
+    ];
+    for (const minutes of [1, 2]) expect(await look(NOW + minutes * MINUTE)).toBe(false);
+    expect(did.acted).toEqual(["stop 4242", "start 3", "start 3", "start 3"]);
+    expect(did.guards.map(({ afterMove }) => afterMove)).toEqual([true, true, true]);
+    expect(did.said.join("\n")).not.toContain("kept no longer");
   });
 
-  it("keeps watching without rotating Claude logins when only a non-Claude or unnamed seat is waiting", async () => {
-    const mixedOpening = event("campaign.opened", {
-      seats: {
-        builder: { model: OPUS, effort: "high" },
-        examiner: { model: OPUS, effort: "high" },
-        reviewer: { model: OPUS, effort: "medium" },
-      },
-      solver: { model: "openai-codex/gpt-6.2-sol", effort: "high" },
-    });
-    const solverWaitOnly = scripted([`--builder=${OPUS}`, "--solver=openai-codex/gpt-6.2-sol"]);
-    solverWaitOnly.state.events = [
-      mixedOpening,
-      event("comparison.started", { comparison: "g-1" }),
-      event("solve.started", { solve: "s-a-1", comparison: "g-1", model: "openai-codex/gpt-6.2-sol" }),
-      event("solve.started", { solve: "s-b-1", comparison: "g-1", model: "openai-codex/gpt-6.2-sol" }),
-      event("solve.finished", { solve: "s-a-1", ending: { outcome: "non-result", kind: "provider" } }),
-      waited(2, "provider", { solve: "s-a-1" }),
-      event("solve.turn", { solve: "s-b-1", turn: 1, stopReason: "stop" }),
-      event("solve.finished", { solve: "s-b-1" }),
-    ];
-    expect(await solverWaitOnly.look(NOW)).toBe(false);
-    expect(solverWaitOnly.state.acted).toEqual([]);
-    expect(solverWaitOnly.state.said).toEqual([]);
-    solverWaitOnly.state.events = [
-      ...solverWaitOnly.state.events,
-      waited(1.5, "provider", { referee: "r-1" }),
-    ];
-    expect(await solverWaitOnly.look(NOW)).toBe(false);
-    expect(solverWaitOnly.state.acted).toEqual(["stop", "start 3"]);
-
-    const nonClaudeDraftWait = scripted([
-      `--builder=${OPUS}`,
-      "--examiner=openai-codex/gpt-6.2-sol",
-      `--reviewer=${OPUS}`,
-      `--solver=${OPUS}`,
-    ]);
-    nonClaudeDraftWait.state.events = [
-      event("campaign.opened", {
-        seats: {
-          builder: { model: OPUS, effort: "high" },
-          examiner: { model: "openai-codex/gpt-6.2-sol", effort: "high" },
-          reviewer: { model: OPUS, effort: "medium" },
-        },
-        solver: { model: OPUS, effort: "medium" },
-      }),
-      event("draft.started", { session: "d-1" }),
-      event("draft.finished", { session: "d-1", ended: "crashed", crash: "rate limit" }),
-      waited(2, "provider", { exam: "d-1" }),
-    ];
-    expect(await nonClaudeDraftWait.look(NOW)).toBe(false);
-    expect(nonClaudeDraftWait.state.acted).toEqual([]);
-
-    const unnamed = scripted([`--builder=${OPUS}`, `--solver=${OPUS}`]);
-    unnamed.state.events = [waited(2, "provider", {})];
-    expect(await unnamed.look(NOW)).toBe(false);
-    expect(unnamed.state.acted).toEqual([]);
-
-    const netAndClaudeProvider = scripted([`--builder=${OPUS}`, `--solver=${OPUS}`]);
-    netAndClaudeProvider.state.events = [
-      event("campaign.opened", {
-        seats: {
-          builder: { model: OPUS, effort: "high" },
-          examiner: { model: OPUS, effort: "high" },
-          reviewer: { model: OPUS, effort: "medium" },
-        },
-        solver: { model: OPUS, effort: "medium" },
-      }),
-      event("comparison.started", { comparison: "g-1" }),
-      waited(3, "network", { solve: "s-a-1" }),
-      waited(2, "provider", { solve: "s-b-1" }),
-    ];
-    expect(await netAndClaudeProvider.look(NOW)).toBe(false);
-    expect(netAndClaudeProvider.state.acted).toEqual(["stop", "start 3"]);
+  const solves = ["s-a-1", "s-b-1"];
+  const gptSolves = [
+    openedBy({ solver: GPT }),
+    event("comparison.started", { comparison: "g-1" }),
+    ...solves.map((solve) => event("solve.started", { solve, comparison: "g-1", model: GPT })),
+    event("solve.finished", { solve: "s-a-1", ending: { outcome: "non-result", kind: "provider" } }),
+    waited(2, "provider", { solve: "s-a-1" }),
+    event("solve.turn", { solve: "s-b-1", turn: 1, stopReason: "stop" }),
+    event("solve.finished", { solve: "s-b-1" }),
+  ];
+  const draft = { session: "d-1" };
+  it.each<[string, LogEvent[], string[]]>([
+    ["a GPT solve's", gptSolves, []],
+    ["a Claude reviewer's beside it", [...gptSolves, waited(1.5, "provider", { referee: "r-1" })], MOVED],
+    [
+      "a GPT Examiner's draft",
+      [
+        openedBy({ examiner: GPT }),
+        event("draft.started", draft),
+        event("draft.finished", { ...draft, ended: "crashed", crash: "rate limit" }),
+        waited(2, "provider", { exam: "d-1" }),
+      ],
+      [],
+    ],
+    [
+      "a Claude solve's beside a longer one for the network",
+      [
+        openedBy(),
+        event("comparison.started", { comparison: "g-1" }),
+        waited(3, "network", { solve: "s-a-1" }),
+        waited(2, "provider", { solve: "s-b-1" }),
+      ],
+      MOVED,
+    ],
+  ])("a wait moves the run only where a Claude seat waits: %s", async (_what, events, does) => {
+    const { done, acted, said } = await looked({ events });
+    expect([done, acted]).toEqual([false, does]);
+    if (does.length === 0) expect(said).toEqual([""]);
   });
 });
 
-async function goOnLive(level: string) {
+function campaignHost(name: string, opening: LogEvent, script: (log: string) => string) {
   const made = fakeHosts();
   fixtures.push(made.root);
-  const folder = join(made.main, ".ana", "d2", "sample");
-  mkdirSync(folder, { recursive: true });
-  lay(made.main, { "tools/campaign": null, "package.json": '{ "name": "fixture" }\n' });
+  const folder = join(made.main, ".ana", "d2", name);
   const log = join(folder, "log.jsonl");
+  lay(folder, { "log.jsonl": `${JSON.stringify(opening)}\n` });
+  lay(made.main, {
+    "package.json": '{ "name": "fixture" }\n',
+    "tools/campaign/harness-builder.ts": script(log),
+  });
+  return { made, folder, log };
+}
+
+async function goOnLive(level: string) {
   const terms = join(import.meta.dir, "..", "tools", "campaign", "campaign-terms.ts");
-  writeFileSync(
-    join(made.main, "tools", "campaign", "harness-builder.ts"),
-    `import { appendFileSync, readFileSync } from "node:fs";
+  const began = event("comparison.started", { comparison: "c-1", level: 0.02 });
+  const { made, log } = campaignHost(
+    "sample",
+    began,
+    (path) => `import { appendFileSync, readFileSync } from "node:fs";
 import { flagsOf, opened } from ${JSON.stringify(terms)};
-const log = ${JSON.stringify(log)};
+const log = ${JSON.stringify(path)};
 if (process.argv.includes("--dry-run")) opened(log, flagsOf(process.argv.slice(2)), "scripted");
 else {
   // It finishes a solve only once paused by a word, however long a loaded host takes to write one.
@@ -838,7 +572,6 @@ else {
 }
 `,
   );
-  writeFileSync(log, `${JSON.stringify(event("comparison.started", { comparison: "c-1", level: 0.02 }))}\n`);
   const live = capturedSpawn([capturedExecPath, "tools/campaign/harness-builder.ts", "--name", "sample"], {
     cwd: made.main,
     detached: true,
@@ -847,13 +580,11 @@ else {
     stderr: "ignore",
   });
   const row = `${String(live.pid)} ${capturedExecPath} tools/campaign/harness-builder.ts --name sample`;
-  writeFileSync(
-    join(made.root, "bin", "ps"),
-    `#!${capturedExecPath}
+  const ps = `#!${capturedExecPath}
 const stat = Bun.spawnSync(["/bin/ps", "-o", "stat=", "-p", "${String(live.pid)}"]).stdout.toString().trim();
 if (stat !== "" && !stat.startsWith("Z")) console.log(${JSON.stringify(row)});
-`,
-  );
+`;
+  lay(made.root, { "bin/ps": [ps, 0o755] });
   const before = readFileSync(log, "utf8");
   const flags = ["--project", "p", "--prompt", "a domain", "--solver", OPUS, "--level", level];
   const words = JSON.stringify(["sample", "--after", "next", "--yes", "--", ...flags]);
@@ -877,65 +608,56 @@ describe.concurrent("going on with a live run after a pause", () => {
 
   it("pauses the run and goes on with it where the dry run passes", async () => {
     const { result, before, after, alive } = await goOnLive("0.02");
-    expect(result.err).toBe("");
-    expect(result.code).toBe(0);
+    expect([result.code, result.err]).toEqual([0, ""]);
     expect(result.out).toContain("running");
     expect(after.startsWith(before)).toBe(true);
     expect(after).toContain('"kind":"campaign.word"');
     expect(alive).toBe(false);
   }, 60_000);
 
-  it("reports gone when a spawned child writes its own launch receipt and exits early, and writing when another launch took the run", async () => {
-    const made = fakeHosts();
-    fixtures.push(made.root);
-    const folder = join(made.main, ".ana", "d2", "early");
-    mkdirSync(folder, { recursive: true });
-    lay(made.main, { "tools/campaign": null, "package.json": '{ "name": "fixture" }\n' });
-    const log = join(folder, "log.jsonl");
-    writeFileSync(log, `${JSON.stringify(event("campaign.opened", { pack: "buffer" }))}\n`);
-    for (const [pid, afterMove, code, got] of [
-      ["process.pid", false, 1, "gone"],
-      ["1", true, 0, "writing"],
-    ] as const) {
-      rmSync(join(folder, "launch-run-1.json"), { force: true });
-      writeFileSync(
-        join(made.main, "tools", "campaign", "harness-builder.ts"),
-        `import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+  it.each<[string, afterMove: boolean, code: number, got: string]>([
+    ["process.pid", false, 1, "gone"],
+    ["1", true, 0, "writing"],
+  ])(
+    "reports gone when a spawned child writes its own launch receipt and exits early, and writing when another launch took the run: pid %s",
+    async (pid, afterMove, code, got) => {
+      const { made, folder, log } = campaignHost(
+        "early",
+        event("campaign.opened", { pack: "buffer" }),
+        (path) => `import { writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+const folder = dirname(${JSON.stringify(path)});
 if (!process.argv.includes("--dry-run")) {
-  writeFileSync(${JSON.stringify(join(folder, "env.json"))}, JSON.stringify([process.env.ANA_EXPECTED_LAUNCH, process.env.ANA_AFTER_MOVE ?? ""]));
+  writeFileSync(join(folder, "env.json"), JSON.stringify([process.env.ANA_EXPECTED_LAUNCH, process.env.ANA_AFTER_MOVE ?? ""]));
   writeFileSync(
-    join(${JSON.stringify(folder)}, "launch-run-1.json"),
+    join(folder, "launch-run-1.json"),
     JSON.stringify({ at: new Date().toISOString(), pid: ${pid}, flags: [], envFile: null, commit: "abc", dirty: false, load: 0, cores: 1 }) + "\\n",
   );
   process.exit(1);
 }
 `,
       );
+      const run = JSON.stringify({ name: "early", host: "here", tree: made.main, path: log });
       const result = await made.runAsync(
         `import { start } from "REPOSITORY/tools/runs/manage.ts";
-const run = { name: "early", host: "here", tree: ${JSON.stringify(made.main)}, path: ${JSON.stringify(log)} };
-const got = await start(run, ["--project", "p"], { login: undefined, at: undefined, guard: { expectedLaunchAt: null, afterMove: ${String(afterMove)} } });
+const got = await start(${run}, ["--project", "p"], { login: undefined, at: undefined, guard: { expectedLaunchAt: null, afterMove: ${String(afterMove)} } });
 console.log("STARTED=" + got);`,
       );
       expect(result.code).toBe(code);
       expect(result.out).toContain(`STARTED=${got}`);
       expect(JSON.parse(readFileSync(join(folder, "env.json"), "utf8"))).toEqual(["", afterMove ? "1" : ""]);
-    }
-  }, 30_000);
+    },
+    30_000,
+  );
 });
 
 describe("the login a run goes on with", () => {
   const claude = ["--builder", OPUS, "--solver", OPUS];
-  const codex = ["--builder", "openai-codex/gpt-6.1-sol", "--solver", "openai-codex/gpt-6.1-sol"];
+  const codex = ["--builder", GPT, "--solver", GPT];
   it("keeps a Claude run on its own available login or takes room, and gives GPT none", async () => {
-    const cases: [
-      Turn,
-      string | undefined,
-      readonly string[],
-      { spent?: string[]; roomy?: string[]; full?: string[] },
-      string | null | undefined,
-    ][] = [
+    type Logins = { spent?: string[]; roomy?: string[]; full?: string[] };
+    type Turn = Parameters<typeof nextLogin>[0];
+    const cases: [Turn, string | undefined, string[], Logins, string | null | undefined][] = [
       ["continue", "2", claude, {}, "2"],
       ["continue", "2", claude, { spent: ["2"] }, null],
       ["move", "2", claude, { spent: ["2"], roomy: ["1"] }, "1"],
@@ -948,47 +670,39 @@ describe("the login a run goes on with", () => {
       ["move", "2", codex, { roomy: ["1"] }, null],
     ];
     for (const [turn, current, flags, { spent = [], roomy = [], full = [] }, expected] of cases) {
-      expect(
-        await nextLogin(
-          turn,
-          { current, spent: new Set(spent), billed: billsLogin([], flags) },
-          async () => roomy,
-          async (login) => full.includes(login),
-        ),
-      ).toBe(expected);
+      const run = { current, spent: new Set(spent), billed: billsLogin([], flags) };
+      const next = nextLogin(
+        turn,
+        run,
+        async () => roomy,
+        async (login) => full.includes(login),
+      );
+      expect(await next).toBe(expected);
     }
   });
 
-  it("bills a login for a Claude seat its flags name, by a space or a sign, or its record names", () => {
-    const codexOpening = event("campaign.opened", {
-      seats: { builder: { model: "openai-codex/gpt-6.1-sol", effort: "high" } },
-    });
-    const claudeOpening = event("campaign.opened", { seats: { builder: { model: OPUS, effort: "high" } } });
-    const claudeSolver = event("campaign.setting", {
+  it("bills a login for a Claude seat in effect, by its last flag, its opening or its setting", () => {
+    const opening = (model: string) =>
+      event("campaign.opened", { seats: { builder: { model, effort: "high" } } });
+    const setting = event("campaign.setting", {
       solver: { model: OPUS, effort: "high" },
       minutes: 30,
       modelTurns: 20,
       target: 24,
     });
-    expect(billsLogin([], [...codex, "--budget", "800"])).toBe(false);
-    expect(billsLogin([codexOpening], [`--builder=${OPUS}`])).toBe(true);
-    expect(billsLogin([claudeOpening], ["--budget", "800"])).toBe(true);
-    expect(billsLogin([codexOpening], ["--budget", "800"])).toBe(false);
-    expect(billsLogin([codexOpening, claudeSolver], [])).toBe(true);
-  });
-
-  it("bills only the effective seats after the campaign's overrides", () => {
-    const preset = seats(OPUS, "hhhh").seated;
-    const overrides = seats("openai-codex/gpt-6.1-sol", "hhhh").seated;
-    expect(billsLogin([], [...preset, ...overrides])).toBe(false);
-    expect(billsLogin([], [...overrides, "--prompt", "claude/a domain"])).toBe(false);
-    const opening = event("campaign.opened", {
-      seats: Object.fromEntries(
-        ["builder", "examiner", "reviewer"].map((name) => [name, { model: OPUS, effort: "high" }]),
-      ),
-      solver: { model: OPUS, effort: "high" },
-    });
-    expect(billsLogin([opening], overrides)).toBe(false);
+    const [preset, overrides] = [seats(OPUS, "hhhh").seated, seats(GPT, "hhhh").seated];
+    const budget = ["--budget", "800"];
+    for (const [events, flags, billed] of [
+      [[], [...codex, ...budget], false],
+      [[opening(GPT)], [BUILDER], true],
+      [[opening(OPUS)], budget, true],
+      [[opening(GPT)], budget, false],
+      [[opening(GPT), setting], [], true],
+      [[], [...preset, ...overrides], false],
+      [[], [...overrides, "--prompt", "claude/a domain"], false],
+      [[openedBy()], overrides, false],
+    ] as const)
+      expect([flags, billsLogin(events, flags)]).toEqual([flags, billed]);
   });
 });
 
@@ -1002,27 +716,20 @@ describe("the seats a fresh run names", () => {
     );
     for (const names of four) {
       const { label, seated } = seats(names.join(","), undefined);
-      for (const [seat, name] of names.entries()) {
+      for (const [seat, name] of names.entries())
         expect(seatOf(seated, seat)).toEqual(seatOf(seats(name, undefined).seated, seat));
-      }
       expect(label).toBe(seats(names.at(-1) ?? "", undefined).label);
-      expect(seats(names.join(","), "lmhx").seated.filter((_, at) => at % 4 === 3)).toEqual([
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-      ]);
+      const efforts = seats(names.join(","), "lmhx").seated.filter((_, i) => i % 4 === 3);
+      expect(efforts).toEqual(["low", "medium", "high", "xhigh"]);
     }
-    for (const name of NAMES) {
+    for (const name of NAMES)
       expect(seats(name, "hmxl")).toEqual(seats([name, name, name, name].join(","), "hmxl"));
-    }
   });
 
   it("refuses two, three or five models, and an effort of other than four letters", () => {
     for (const count of [2, 3, 5]) {
-      expect(() => seats(Array.from({ length: count }, () => "opus").join(","), undefined)).toThrow(
-        "--model takes",
-      );
+      const models = Array.from({ length: count }, () => "opus").join(",");
+      expect(() => seats(models, undefined)).toThrow("--model takes");
     }
     expect(() => seats("opus", "hhm")).toThrow("--effort takes");
   });

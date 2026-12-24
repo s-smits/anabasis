@@ -19,7 +19,7 @@ import { isString, keyIfDefined, keysIf } from "#src/meta/json-shape.ts";
 import { availableParallelism, cpus, tmpdir } from "#src/meta/os.ts";
 import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import { barredFrom, boxOnly, inBox } from "./box.ts";
+import { barredFrom, boxOnly, hostKind } from "./box.ts";
 import { type EnteredMap, onlyThese, testsOf, withoutPassersBy } from "./entered.ts";
 import { collectMutantTasks, mutantIds } from "./faults.ts";
 import {
@@ -395,9 +395,6 @@ async function allowedByTypes(root: string, open: Tasks, record: (job: Job, resu
   }
 }
 
-const BOX_ONLY =
-  "it ends processes, deletes folders or hands such code its input, so its mutants run only in a box; add --fleet to use one that takes part";
-
 export async function runMutants(root: string, given: readonly Job[], settings: Settings) {
   const realRoot = realpathSync(root);
   const prior = new Map<string, Map<string, Result>>();
@@ -491,11 +488,12 @@ export async function runMutants(root: string, given: readonly Job[], settings: 
     const requested = settings.local ?? settings.jobs ?? defaultLocal;
     if (requested <= 0) throw new Error("no local workers available (--local must be positive)");
     const barred = new Set(
-      tasks.map(({ job }) => job.file).filter((file) => barredFrom(inBox(), file, guarded)),
+      tasks.flatMap(({ job: { file } }) => {
+        const why = barredFrom(hostKind(), file, guarded);
+        return why === null ? [] : [`${file}: ${why}`];
+      }),
     );
-    if (barred.size > 0) {
-      throw new Error(`${[...barred].join(", ")}: ${inBox() ? "only macOS runs this" : BOX_ONLY}`);
-    }
+    if (barred.size > 0) throw new Error([...barred].join("\n"));
     const outcome = await runLocalBatch({
       root,
       ctx: await openLocal(requested),

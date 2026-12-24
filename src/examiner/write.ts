@@ -621,6 +621,7 @@ export function writing(
   } = {},
 ) {
   const before = readExaminerEvents(request.log, OPENING_KINDS);
+  let shown: readonly Task[] = [];
   const openedOn = (asked: Terms, events: readonly LogEvent[], wakeAfter?: number) => {
     const known = new Set(asked.tasks.map(({ taskId }) => taskId));
     const tasks = [...asked.tasks, ...writtenTasks(events).filter(({ taskId }) => !known.has(taskId))];
@@ -630,7 +631,8 @@ export function writing(
       brief: openingOf(events)?.prompt ?? null,
       budget: asked.budget,
     });
-    syncExamHome(home, tasks, { metrics: history.metrics, reviews, opening });
+    syncExamHome(home, tasks, { metrics: history.metrics, reviews, opening, shown });
+    shown = tasks;
     return { opening, health: history.health, wake: history.wake ?? history, refused: history.refused };
   };
   let askSince: number | undefined;

@@ -203,6 +203,7 @@ exit 1
       lay(toolTree, { "env.sh": "exit 1\n" });
       expect(await hook?.(BACKGROUND_CONTEXT)).toBeNull();
       expect(beforeSubmitRunner(wall, env)).toBeUndefined();
+      await env.cleanup(BACKGROUND_CONTEXT);
     });
   });
 

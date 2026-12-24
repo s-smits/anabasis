@@ -130,17 +130,13 @@ const PREPARED_HOST_MS = 180_000;
 const packagedOf = (printed: string): Set<string> =>
   new Set(printed === "" ? [] : parseJsonAs<string[]>(printed));
 
-const entryOf = ({ name, path }: Run) => ({
-  name,
-  path,
-  project: asString(readFirstOfKind(path, "campaign.opened")?.data.project),
-});
-
 export async function catalogue(): Promise<void> {
   const running = processes();
   const records = await Promise.all(
     originals().map(async (run) => ({
-      ...entryOf(run),
+      name: run.name,
+      path: run.path,
+      project: asString(readFirstOfKind(run.path, "campaign.opened")?.data.project),
       open: writers(run, running).length > 0,
       kept: keepers(run.name, running).length > 0,
       stderr: await stderrTail(run.path),
@@ -149,9 +145,6 @@ export async function catalogue(): Promise<void> {
   );
   console.log(capturedJsonStringify(records));
 }
-
-export const localCatalogue = (): { name: string; path: string; project: string | null }[] =>
-  originals().map(entryOf);
 
 function parseCatalogue(raw: JsonValue): RemoteRun[] | null {
   if (!Array.isArray(raw)) return null;

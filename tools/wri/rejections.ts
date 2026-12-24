@@ -317,16 +317,6 @@ export function checkRows(events: readonly LogEvent[], disk: OnDisk): string[] {
   ];
 }
 
-interface Bucket {
-  verdicts: number;
-  withFiles: number;
-  totalFiles: number;
-  atBound: number;
-  passWith: number;
-  passWithout: number;
-  readonly bytes: number[];
-}
-
 const DELIVERABLE_CODE_RE = /\bfiles\s*[.[]|deliverables\b|workspace\b/u;
 const SUBMITTED_CODE_RE =
   /(?:["'}`]\s*\/\s*["']?submitted\b|(?:\bdir["']?\]|\.dir\b)\)?\s*(?:,|\/)\s*["']submitted["'/])/u;
@@ -352,48 +342,31 @@ export function draftExpectsDeliverables(events: readonly LogEvent[]): boolean {
   return info.evaluatorUsesFiles || info.acceptWithFiles > 0 || info.rejectWithFiles > 0;
 }
 
+function capturedText(verdicts: readonly JsonObject[]): string {
+  const captures = verdicts.map(({ kind, files }) => ({ pass: kind === "pass", files: manifestOf(files) }));
+  const held = captures.filter(({ files }) => files.length > 0);
+  const bare = captures.filter(({ files }) => files.length === 0);
+  const bytes = held.map(({ files }) => files.reduce((sum, file) => sum + file.bytes, 0));
+  const total = held.reduce((sum, { files }) => sum + files.length, 0);
+  const atBound = held.filter(
+    ({ files }, at) => files.length >= DELIVERABLES.count || (bytes[at] ?? 0) >= DELIVERABLES.bytes,
+  ).length;
+  const passed = (of: typeof captures) =>
+    `${String(of.filter(({ pass }) => pass).length)}/${String(of.length)}`;
+  return `${String(held.length)}/${String(captures.length)} with files (${plural(total, "file")}${held.length === 0 ? "" : `, med ${String(Math.round(median(bytes) ?? 0))}B max ${String(Math.max(...bytes))}B`}${atBound === 0 ? "" : `, ${String(atBound)} at bound`}; pass w/ ${passed(held)}, w/o ${passed(bare)})`;
+}
+
 export function deliverableRows(events: readonly LogEvent[]): string[] {
   const [log, draft] = [indexOf(events), draftDeliverableInfo(events)];
   const [asked, side] = [askedOf(log), sideOf(log)];
-  const empty = (): Bucket => ({
-    verdicts: 0,
-    withFiles: 0,
-    totalFiles: 0,
-    atBound: 0,
-    passWith: 0,
-    passWithout: 0,
-    bytes: [],
+  const verdicts = log.of("verdict");
+  const known = verdicts.flatMap((verdict) => {
+    const solve = log.solveById.get(text(verdict.solve));
+    return solve === undefined ? [] : [{ verdict, solve }];
   });
-  const record = (b: Bucket, d: JsonObject) => {
-    b.verdicts += 1;
-    const files = d.files === undefined ? [] : manifestOf(d.files);
-    if (files.length === 0) {
-      if (d.kind === "pass") b.passWithout += 1;
-      return;
-    }
-    b.withFiles += 1;
-    b.totalFiles += files.length;
-    if (d.kind === "pass") b.passWith += 1;
-    const bytes = files.reduce((s, e) => s + e.bytes, 0);
-    b.bytes.push(bytes);
-    if (files.length >= DELIVERABLES.count || bytes >= DELIVERABLES.bytes) b.atBound += 1;
-  };
-  const fmt = (b: Bucket) =>
-    `${String(b.withFiles)}/${String(b.verdicts)} with files (${plural(b.totalFiles, "file")}${b.withFiles === 0 ? "" : `, med ${String(Math.round(median(b.bytes) ?? 0))}B max ${String(Math.max(...b.bytes))}B`}${b.atBound === 0 ? "" : `, ${String(b.atBound)} at bound`}; pass w/ ${String(b.passWith)}/${String(b.withFiles)}, w/o ${String(b.passWithout)}/${String(b.verdicts - b.withFiles)})`;
-  const all = empty();
-  const byRole: Record<Asked, Bucket> = { scored: empty(), practice: empty(), examiner: empty() };
-  const byArm = new Map<string, { ref: Bucket; cand: Bucket }>();
-  for (const d of log.of("verdict")) {
-    record(all, d);
-    const s = isString(d.solve) ? log.solveById.get(d.solve) : undefined;
-    if (s === undefined) continue;
-    const role = asked(s);
-    record(byRole[role], d);
-    if (role !== "scored" || s.comparison === null) continue;
-    const arm = byArm.get(s.comparison) ?? { ref: empty(), cand: empty() };
-    byArm.set(s.comparison, arm);
-    record(side(s) === "new" ? arm.cand : arm.ref, d);
-  }
+  const byRole = Map.groupBy(known, ({ solve }) => asked(solve));
+  const byArm = Map.groupBy(byRole.get("scored") ?? [], ({ solve }) => solve.comparison);
+  const captured = (rows: typeof known) => capturedText(rows.map(({ verdict }) => verdict));
   const findings = log.of("referee.finding");
   const fileProbed = findings.filter((f) =>
     items(f.probeRows).some((r) =>
@@ -401,19 +374,24 @@ export function deliverableRows(events: readonly LogEvent[]): string[] {
     ),
   ).length;
   if (
-    all.withFiles + draft.acceptWithFiles + draft.rejectWithFiles + fileProbed === 0 &&
-    !draft.evaluatorUsesFiles
+    draft.acceptWithFiles + draft.rejectWithFiles + fileProbed === 0 &&
+    !draft.evaluatorUsesFiles &&
+    verdicts.every(({ files }) => manifestOf(files).length === 0)
   )
     return [
-      `deliverables: none (draft does not reference files and 0/${String(all.verdicts)} verdicts carried files)`,
+      `deliverables: none (draft does not reference files and 0/${String(verdicts.length)} verdicts carried files)`,
     ];
   return [
-    `deliverables: ${fmt(all)}; referee file:* probes ${String(fileProbed)}/${String(findings.length)}`,
+    `deliverables: ${capturedText(verdicts)}; referee file:* probes ${String(fileProbed)}/${String(findings.length)}`,
     `draft deliverables: evaluator ${draft.evaluatorUsesFiles ? "reads files" : "no file read"}, controls with files ${String(draft.acceptWithFiles)} accept / ${String(draft.rejectWithFiles)} reject`,
-    ...[...byArm].map(([c, { ref, cand }]) => `${c} deliverables: ref ${fmt(ref)}; new ${fmt(cand)}`),
-    ...Object.entries(byRole)
-      .filter(([, b]) => b.verdicts > 0)
-      .map(([r, b]) => `  role ${r}: ${fmt(b)}`),
+    ...[...byArm].flatMap(([comparison, rows]) => {
+      const arm = (fresh: boolean) => captured(rows.filter(({ solve }) => (side(solve) === "new") === fresh));
+      return comparison === null ? [] : [`${comparison} deliverables: ref ${arm(false)}; new ${arm(true)}`];
+    }),
+    ...(["scored", "practice", "examiner"] as const).flatMap((role) => {
+      const rows = byRole.get(role);
+      return rows === undefined ? [] : [`  role ${role}: ${captured(rows)}`];
+    }),
   ];
 }
 

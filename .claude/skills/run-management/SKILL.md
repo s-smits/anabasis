@@ -11,7 +11,7 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 
 | Verb | Purpose | Owner |
 | --- | --- | --- |
-| `fresh <domain>... [--model opus\|sonnet\|gpt\|astra\|<p>/<id>[,×4]] [--effort hhmm] [--login N] [--logins <list>] [--budget 800] [--as <sfx>] [--at <c>] [--host <h>] [--ablation] [--yes] [-- <flags>]` | Create detached worktree at published commit and launch | `fresh.ts` |
+| `fresh <domain>... [--model opus\|sonnet\|gpt\|astra\|<p>/<id>[,×4]] [--effort hhmm] [--login N] [--logins <list>] [--budget 800] [--as <sfx>] [--at <c>] [--host <h>] [--no-ablation] [--yes] [-- <flags>]` | Create detached worktree at published commit and launch | `fresh.ts` |
 | `launch <name> [--login N] [--yes] -- <flags>` | Start new campaign in current worktree | `manage.ts` |
 | `continue <name> [--at <c>] [--login N] [--budget N] [--after <ev>] [--yes] [-- <flags>]` | Resume stopped run from log (or drain at `--after`) | `manage.ts` |
 | `pause <name> [--after <ev> \| --pre-solves] [--eval] [--yes]` | Stop at clean boundary (`--eval` runs `runs bench --wait`; `--pre-solves` stops before the next comparison solves) | `manage.ts` |
@@ -33,10 +33,10 @@ Linux `retire` keeps Git branches and worktrees. It checks the mutation worker c
 ## Start (`fresh` & `launch`)
 
 ```sh
-bun --env-file=<file> run runs fresh <domain> --ablation [--model opus] [--login N] [--as <suffix>] [--host <host>] --yes
+bun --env-file=<file> run runs fresh <domain> [--model opus] [--login N] [--as <suffix>] [--host <host>] --yes
 ```
 
-Follow [AGENTS.md §10](../../../AGENTS.md#10-runs-with-a-real-model) for our launches. The CLI leaves `--ablation` off unless supplied. Include it in both preview and dispatch, before the `--` separator. A remote preview only confirms placement. Check the actual receipt’s `flags` after launch. If missing, report the discrepancy and arrange the agreed pause on the existing campaign. Never start a duplicate.
+Follow [AGENTS.md §10](../../../AGENTS.md#10-runs-with-a-real-model) for our launches. The CLI launches with `--ablation` unless `--no-ablation` is supplied, before the `--` separator. A remote preview only confirms placement. Check the actual receipt’s `flags` after launch. If missing, report the discrepancy and arrange the agreed pause on the existing campaign. Never start a duplicate.
 
 `fresh` reads [domains.json](../../../tools/runs/domains.json) at the selected commit. Give each domain a `pack` for the run name and a `prompt` describing the work. The Examiner chooses the scoring rule. Change both fields together for a new revision. Preview without `--yes`. A stale pack or unknown domain stops the batch before dispatch. Host reservations cover domain revisions unless an exact pack is reserved.
 

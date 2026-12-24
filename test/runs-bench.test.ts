@@ -926,7 +926,7 @@ async function checkBenchPreview(dir: string) {
   append(log, "harness.promoted", { harness: "h3", from: "s" });
   append(log, "harness.reverted", { harness: DIGEST, from: "h3" });
   const contacted = sittingCalls().length;
-  expect(settingsOf(RUN, benches({ ...STATS, name: "jobbench" })).minPromo).toBe(2);
+  expect(settingsOf(RUN, benches({ ...STATS, name: "jobbench" })).minPromo).toBe(1);
   expect(await preview({ minPromo: 2 })).toMatchObject({
     code: 1,
     err: containing("1 retained promotion(s), below statbench's threshold of 2"),

@@ -1671,6 +1671,8 @@ describe.concurrent("a Builder session", () => {
             "Items vs reference: accuracy tied.",
             `${twice} 0 won, 1 lost, 0 tied; ${itself} 0 won, 0 lost, 1 tied.`,
           ],
+          [ref, true, "", `${twice} 0 won, 1 lost, 0 tied; ${itself} 0 won, 0 lost, 1 tied.`],
+          [ref, false, "", `${twice} 0 won, 1 lost, 0 tied; ${itself} 0 won, 1 lost, 0 tied.`],
         ],
       ],
     ] as const) {
@@ -1694,7 +1696,11 @@ describe.concurrent("a Builder session", () => {
           append(s.request.log, "verdict", { solve, kind: "pass", scores: { accuracy: 0.9 } });
         return ran;
       };
-      await session({ ...s.request, limits: { ...LIMITS, practiceSolves: 6 }, practise }, s, s.walled);
+      await session(
+        { ...s.request, limits: { ...LIMITS, practiceSolves: runs.length }, practise },
+        s,
+        s.walled,
+      );
       const told = s.of(BUILD_CALL).flatMap((row) => (row.tool === "practice" ? [textOf(row.text)] : []));
       expect(told).toHaveLength(runs.length);
       for (const [i, run] of runs.entries()) {

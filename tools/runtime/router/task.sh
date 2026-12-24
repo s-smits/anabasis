@@ -11,11 +11,6 @@ where="$1" dir="$2" pin="$3" wall_seconds="$4" task="$5"
 shift 5
 [[ "$where" == lead ]] || export ANA_RUNNER_ACTIVE=1
 
-# A test that kept starting programs once used up what the account may run on two Macs, and then even SSH
-# could start nothing there. So a task stops at three quarters of it.
-processes="$(ulimit -u)"
-[[ "$processes" == unlimited ]] || ulimit -u "$((processes * 3 / 4))"
-
 # Tailscale SSH, which serves the Macs, reports 0 as every session's exit status, so a suite that
 # exited 1 there would read 0 here. So a host's status goes back as a file beside the slot,
 # written however this script ends, and run.ts reads it.
@@ -23,6 +18,11 @@ if [[ "$where" == host ]]; then
   dir="$HOME/$dir"
   trap 'printf "%s\n" "$?" >"$dir.status"' EXIT
 fi
+
+# A test that kept starting programs once used up what the account may run on two Macs, and then even SSH
+# could start nothing there. So a task stops at three quarters of it. The steps under `lead` each set their own.
+processes="$(ulimit -u)"
+[[ "$where" == lead || "$processes" == unlimited ]] || ulimit -u "$((processes * 3 / 4))"
 
 # Bun publishes one zip a platform. A Mac sleeps when idle, so its task runs under caffeinate.
 keep_awake=()

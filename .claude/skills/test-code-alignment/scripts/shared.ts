@@ -717,10 +717,22 @@ export function collectMutantTasks<
   });
 }
 
+export type Yields = Map<string, { runs: number; kills: number }>;
+
+export function learn(yields: Yields, { file, fn, killed }: Pick<Result, "file" | "fn" | "killed">): void {
+  for (const [suite, said] of Object.entries(killed)) {
+    if (said === null) continue;
+    for (const key of [`${file}\0${suite}`, ...(fn === undefined ? [] : [`${file}\0${fn}\0${suite}`])]) {
+      const { runs, kills } = yields.get(key) ?? { runs: 0, kills: 0 };
+      yields.set(key, { runs: runs + 1, kills: kills + Number(said) });
+    }
+  }
+}
+
 export function orderSuitesForMutant(req: {
   readonly entries: readonly (readonly [string, readonly string[]])[];
   readonly times: ReadonlyMap<string, number | null>;
-  readonly yields: ReadonlyMap<string, { readonly runs: number; readonly kills: number }>;
+  readonly yields: Yields;
   readonly file: string;
   readonly fn: string;
   readonly stopAtKill: boolean;
@@ -750,7 +762,8 @@ export interface Result {
   readonly file: string;
   readonly line: number;
   readonly label: string;
-  readonly killed: Record<string, boolean | null>;
+  readonly fn?: string;
+  readonly killed: Readonly<Record<string, boolean | null>>;
 }
 
 export const LEDGER = ".claude/skills/test-code-alignment/answered-survivors.tsv";

@@ -21,7 +21,7 @@ import { within } from "#tools/runtime/gate.ts";
 import { clustersOf, isCompleteResult } from "./fleet.ts";
 import { type Job, runMutants } from "./mutate.ts";
 import { alignmentScope, suiteSelector } from "./reach.ts";
-import { answeredBy, LEDGER, mutantIds, mutantsOf, resultsOf, verdictOf } from "./shared.ts";
+import { answeredBy, LEDGER, mutantIds, mutantsOf, type Result, resultsOf, verdictOf } from "./shared.ts";
 
 const slug = (owner: string) => owner.replaceAll("/", "_").replace(/\.ts$/u, "");
 const stem = (owner: string, base: string | null) =>
@@ -39,7 +39,7 @@ export function planOf(
     try {
       changes = addedLines(tree, "--no-renames", wanted, head);
     } catch {
-      console.error(`nightly: base ${wanted.slice(0, 9)} is unreachable; running full owner sweep`);
+      console.error(`nightly: base ${wanted.slice(0, 9)} is unreachable; reading every line`);
     }
   }
   const base = changes === null ? null : wanted;
@@ -60,42 +60,43 @@ export function planOf(
     if (changes !== null) writeFileSync(`${prefix}.ids.txt`, `${[...ids].join("\n")}\n`);
     jobs.push({ file: owner, out: `${prefix}.jsonl`, suites: named, ids });
   }
-  if (changes !== null) jobs.sort((a, b) => a.ids.size - b.ids.size || compareCodeUnits(a.file, b.file));
+  jobs.sort((a, b) => a.ids.size - b.ids.size || compareCodeUnits(a.file, b.file));
   return { base, jobs, untested, suiteMap };
 }
 
 type PlannedJob = Job & { readonly ids: ReadonlySet<string> };
 
-function priorRuns(
-  tree: string,
-  state: string,
-  head: string,
-  plan: ReturnType<typeof planOf>,
-  commits: readonly (string | undefined)[],
-) {
-  const sources = new Map<string, Set<string>>();
-  for (const commit of new Set(commits)) {
-    if (commit === undefined || commit === head) continue;
-    const dir = join(state, commit);
-    if (!existsSync(dir)) continue;
+const ENVIRONMENT = [
+  "bun.lock",
+  "bunfig.toml",
+  "package.json",
+  "packages/ui/bun.lock",
+  "packages/ui/package.json",
+  "tsconfig.json",
+];
+
+function priorRuns(tree: string, state: string, head: string, plan: ReturnType<typeof planOf>) {
+  const sources = new Map<string, Set<string> | null>();
+  const tests = new Set(plan.jobs.flatMap((job) => Object.values(job.suites).flat()));
+  for (const commit of readdirSync(state).filter((name) => /^[0-9a-f]{40}$/u.test(name) && name !== head)) {
     const diff = gitMaybe(tree, "diff", "--no-renames", "--name-only", "-z", commit, head, "--");
-    if (diff === null) continue;
-    const changed = new Set(diff.split("\0").filter(Boolean));
-    if (["bun.lock", "package.json", "tsconfig.json"].some((file) => changed.has(file))) continue;
-    const tests = new Set(plan.jobs.flatMap((job) => Object.values(job.suites).flat()));
+    const changed = new Set(diff?.split("\0").filter(Boolean));
+    if (diff === null || ENVIRONMENT.some((file) => changed.has(file))) {
+      sources.set(join(state, commit), null);
+      continue;
+    }
     for (const test of tests) {
       if (!within(tree, test, Number.POSITIVE_INFINITY).isDisjointFrom(changed)) changed.add(test);
     }
     for (const file of changed) {
       for (const test of plan.suiteMap.get(file) ?? []) changed.add(test);
     }
-    sources.set(dir, changed);
+    sources.set(join(state, commit), changed);
   }
   return sources;
 }
 
-function carryForward(tree: string, sources: ReadonlyMap<string, Set<string>>, job: PlannedJob) {
-  if (sources.size === 0) return;
+function carryForward(tree: string, sources: ReturnType<typeof priorRuns>, job: PlannedJob): Result[] {
   const reach = within(tree, job.file, Number.POSITIVE_INFINITY);
   const suites = Object.keys(job.suites);
   const have = new Set(
@@ -104,22 +105,28 @@ function carryForward(tree: string, sources: ReadonlyMap<string, Set<string>>, j
       .map(({ id }) => id),
   );
   const name = slug(job.file);
+  const seen: Result[] = [];
   for (const [dir, changed] of sources) {
-    if (!reach.isDisjointFrom(changed)) continue;
-    const stale = Object.entries(job.suites).flatMap(([suite, paths]) =>
-      paths.some((path) => changed.has(path)) ? [suite] : [],
-    );
     const rows = readdirSync(dir)
       .filter((f) => f === `${name}.jsonl` || (f.startsWith(`${name}.diff-`) && f.endsWith(".jsonl")))
       .flatMap((f) => resultsOf(join(dir, f)));
+    seen.push(...rows);
+    if (changed === null || !reach.isDisjointFrom(changed)) continue;
+    const stale = Object.entries(job.suites).flatMap(([suite, paths]) =>
+      paths.some((path) => changed.has(path)) ? [suite] : [],
+    );
     for (const row of rows) {
       if (!job.ids.has(row.id) || have.has(row.id) || verdictOf(row) === "unread") continue;
-      for (const key of stale) row.killed[key] = null;
-      if (verdictOf(row) === "unread" || !isCompleteResult(row, suites, true)) continue;
+      const kept = {
+        ...row,
+        killed: { ...row.killed, ...Object.fromEntries(stale.map((key) => [key, null])) },
+      };
+      if (verdictOf(kept) === "unread" || !isCompleteResult(kept, suites, true)) continue;
       have.add(row.id);
-      appendFileSync(job.out, `${JSON.stringify(row)}\n`);
+      appendFileSync(job.out, `${JSON.stringify(kept)}\n`);
     }
   }
+  return seen;
 }
 
 function deadlineOf(clock: string | null): number {
@@ -131,46 +138,41 @@ function deadlineOf(clock: string | null): number {
   return at.getTime();
 }
 
-type Rows = ReturnType<typeof resultsOf>;
-
-function survivorReader(tree: string, commit: string, historical = false) {
+function survivorReader(tree: string, commit: string) {
   const sources = new Map<string, string[]>();
   const sourceOf = (file: string, line: number) => {
     const lines = sources.get(file) ?? (gitMaybe(tree, "show", `${commit}:${file}`) ?? "").split("\n");
     sources.set(file, lines);
     return lines[line - 1] ?? "";
   };
-  const answered = answeredBy(
-    gitMaybe(tree, "show", `${commit}:${LEDGER}`) ?? "",
-    sourceOf,
-    historical ? null : (file) => (existsSync(join(tree, file)) ? mutantsOf(tree, file) : []),
+  const answered = answeredBy(gitMaybe(tree, "show", `${commit}:${LEDGER}`) ?? "", sourceOf, (file) =>
+    existsSync(join(tree, file)) ? mutantsOf(tree, file) : [],
   );
-  return (rows: Rows) =>
+  return (rows: readonly Result[]) =>
     rows.flatMap((row) => {
       if (verdictOf(row) !== "survived" || answered(row)) return [];
       const what = `${row.label}  ${sourceOf(row.file, row.line).trim()}`;
-      return [{ ...row, key: `${row.file}  ${what}`, detail: `${row.file}:${String(row.line)}  ${what}` }];
+      return [{ ...row, detail: `${row.file}:${String(row.line)}  ${what}` }];
     });
 }
 
 function writeReport(pass: {
   readonly survivors: ReturnType<typeof survivorReader>;
   readonly tree: string;
-  readonly state: string;
   readonly here: string;
   readonly head: string;
   readonly base: string | null;
-  readonly prevFull: string | null;
   readonly jobs: readonly Job[];
   readonly untested: readonly (readonly [string, number])[];
   readonly unfinished: readonly string[];
 }) {
-  const { tree, state, here, head, base, prevFull, jobs, untested, unfinished } = pass;
+  const { tree, here, head, base, jobs, untested, unfinished } = pass;
   const byJob = jobs.map((job) => ({ file: job.file, rows: resultsOf(job.out) }));
   const now = byJob.flatMap(({ rows }) => rows);
   const openNow = pass.survivors(now);
   const openByFile = Map.groupBy(openNow, ({ file }) => file);
-  const tally = (rows: Rows, kind: string) => rows.filter((row) => verdictOf(row) === kind).length;
+  const tally = (rows: readonly Result[], kind: string) =>
+    rows.filter((row) => verdictOf(row) === kind).length;
   const table = byJob.map(({ file, rows }) => {
     const open = openByFile.get(file)?.length ?? 0;
     return [
@@ -178,20 +180,8 @@ function writeReport(pass: {
       ...[tally(rows, "killed"), tally(rows, "survived") - open, open, tally(rows, "unread")].map(String),
     ];
   });
-  const left = new Map<string, number>();
-  if (base === null && prevFull !== null) {
-    const before = jobs.flatMap(({ file }) => resultsOf(join(state, prevFull, `${slug(file)}.jsonl`)));
-    for (const { key } of survivorReader(tree, prevFull, true)(before))
-      left.set(key, (left.get(key) ?? 0) + 1);
-  }
-  const added =
-    base === null && prevFull === null
-      ? openNow
-      : Object.values(Object.groupBy(openNow, ({ key }) => key)).flatMap((g = []) =>
-          g.slice(left.get(g[0]?.key ?? "") ?? 0),
-        );
   const recheck = [
-    ...added.map(({ id }) => id),
+    ...openNow.map(({ id }) => id),
     ...now.filter((row) => verdictOf(row) === "unread").map(({ id }) => id),
   ];
   const idsFile = join(
@@ -201,7 +191,6 @@ function writeReport(pass: {
   if (recheck.length > 0) writeFileSync(idsFile, `${recheck.join("\n")}\n`);
   else rmSync(idsFile, { force: true });
   const clusters = clustersOf(tree, openNow);
-  const since = base ?? prevFull;
   const lines = [
     base === null
       ? `# Nightly mutation at ${head.slice(0, 9)}`
@@ -215,9 +204,6 @@ function writeReport(pass: {
       (owner) =>
         `Unfinished, resumes next run: \`${owner}\` (deadline, or no place gave a verdict; see the log)`,
     ),
-    since === null
-      ? "No earlier complete pass to compare."
-      : `New survivors since ${since.slice(0, 9)}: ${String(added.length)}`,
     ...(recheck.length > 0 ? [`Recheck IDs (\`mutate.ts run --only\`): \`${idsFile}\``] : []),
     ...(clusters.length > 0
       ? [
@@ -238,17 +224,17 @@ function writeReport(pass: {
           "",
         ]
       : []),
-    ...added.map(({ detail }) => `- \`${detail}\``),
+    ...openNow.map(({ detail }) => `- \`${detail}\``),
   ];
   writeFileSync(join(here, "report.md"), `${lines.join("\n")}\n`);
-  return { total: now.length, survived: openNow.length, added: added.length, unread: tally(now, "unread") };
+  return { total: now.length, survived: openNow.length, unread: tally(now, "unread") };
 }
 
-function readMarker(path: string, scope: string) {
+function lastComplete(path: string, scope: string) {
   try {
     const record = asRecord(capturedJsonParse(readFileSync(path, "utf8")));
     return record?.scope === scope && isString(record.commit)
-      ? { commit: record.commit, full: isString(record.full) ? record.full : record.commit }
+      ? { commit: record.commit, survived: record.survived !== 0 }
       : null;
   } catch {
     return null;
@@ -270,7 +256,6 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
     args.die(`refusing dirty working tree at ${tree}; commit or clean changes before running nightly`);
   }
   const pinned = args.value("diff");
-  if (pinned !== null && args.flag("full")) args.die("--diff and --full cannot be combined");
   const resolved =
     pinned === null || pinned.startsWith("-")
       ? null
@@ -279,33 +264,24 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
   const survivors = survivorReader(tree, head);
   const [donePath, here] = [join(state, "done.json"), join(state, head)];
   const scope = alignmentScope(tree);
-  const done = readMarker(donePath, scope.key);
-  const attempted = join(state, "attempt.json");
-  const stored = done?.commit ?? null;
-  const fallback =
-    stored === null || gitMaybe(tree, "merge-base", "--is-ancestor", stored, head) !== null
-      ? stored
-      : (gitMaybe(tree, "merge-base", "origin/main", head) ?? stored);
+  const stored = lastComplete(donePath, scope.key);
+  const fork = gitMaybe(tree, "merge-base", "origin/main", head);
+  const since =
+    stored !== null && gitMaybe(tree, "merge-base", "--is-ancestor", stored.commit, head) !== null
+      ? stored.commit
+      : fork === head
+        ? null
+        : fork;
   mkdirSync(here, { recursive: true });
   const reportPath = join(here, "report.md");
-  const plan = planOf(tree, here, head, args.flag("full") ? null : (resolved ?? fallback), scope);
+  const plan = planOf(tree, here, head, resolved ?? since, scope);
   const { base, jobs, untested } = plan;
-  if (
-    base !== null &&
-    jobs.length + untested.length === 0 &&
-    pinned === null &&
-    stored === head &&
-    existsSync(reportPath)
-  ) {
+  if (base !== null && jobs.length + untested.length === 0 && pinned === null && stored?.commit === head) {
     console.log(`${head.slice(0, 9)}: 0 diff mutants since ${base.slice(0, 9)}; ${reportPath}`);
-    return 0;
+    return stored.survived ? 3 : 0;
   }
-  const sources = priorRuns(tree, state, head, plan, [
-    done?.commit,
-    done?.full,
-    readMarker(attempted, scope.key)?.commit,
-  ]);
-  for (const job of jobs) carryForward(tree, sources, job);
+  const sources = priorRuns(tree, state, head, plan);
+  const seen = jobs.flatMap((job) => carryForward(tree, sources, job));
   const preRun = new Map(
     jobs.map((job) => [job.out, existsSync(job.out) ? readFileSync(job.out, "utf8") : null] as const),
   );
@@ -315,7 +291,6 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
   const exclude = new Set(args.list("exclude").flatMap((item) => item.split(",").filter(Boolean)));
   const deadline = deadlineOf(args.value("until"));
   if (jobs.length > 0 && Date.now() < deadline) {
-    replaceFile(attempted, JSON.stringify({ scope: scope.key, commit: head }));
     try {
       await runMutants(tree, jobs, {
         fleet: true,
@@ -324,6 +299,7 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
         seconds: timeoutArg ?? 900,
         deadline,
         clones: join(state, "clone"),
+        seen,
         ...keysIf(exclude.size > 0, () => ({ exclude })),
       });
     } catch (error) {
@@ -347,29 +323,14 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
     return [...ids].some((id) => !got.has(id)) ? [file] : [];
   });
   const complete = unfinished.length === 0 && untested.length === 0;
-  const prevFull = done?.full ?? null;
-  const stats = writeReport({
-    tree,
-    state,
-    here,
-    head,
-    base,
-    prevFull,
-    jobs,
-    untested,
-    unfinished,
-    survivors,
-  });
+  const stats = writeReport({ tree, here, head, base, jobs, untested, unfinished, survivors });
   if (complete && stats.unread === 0 && pinned === null) {
-    replaceFile(
-      donePath,
-      JSON.stringify({ scope: scope.key, commit: head, full: base === null ? head : (prevFull ?? base) }),
-    );
+    replaceFile(donePath, JSON.stringify({ scope: scope.key, commit: head, survived: stats.survived }));
   }
   console.log(
-    `${head.slice(0, 9)}: ${String(stats.total)} mutants, ${String(stats.survived)} survived (${String(stats.added)} new), ${String(stats.unread)} unread; ${untested.length > 0 ? `${String(untested.length)} owners lack suites` : complete ? "complete" : "resumes next run"}; ${reportPath}`,
+    `${head.slice(0, 9)}: ${String(stats.total)} mutants, ${String(stats.survived)} survived, ${String(stats.unread)} unread; ${untested.length > 0 ? `${String(untested.length)} owners lack suites` : complete ? "complete" : "resumes next run"}; ${reportPath}`,
   );
-  return complete && stats.added === 0 && stats.unread === 0 ? 0 : 3;
+  return complete && stats.survived === 0 && stats.unread === 0 ? 0 : 3;
 }
 
 if (import.meta.main) {
@@ -377,16 +338,8 @@ if (import.meta.main) {
     {
       name: "nightly",
       usage:
-        "usage: nightly.ts <tree> --state <dir> [--until HH:MM] [--timeout s] [--diff <base>] [--full] [--local N] [--exclude <host>]...",
-      options: {
-        state: "text",
-        until: "text",
-        timeout: "int",
-        diff: "text",
-        full: "flag",
-        local: "int",
-        exclude: "list",
-      },
+        "usage: nightly.ts <tree> --state <dir> [--until HH:MM] [--timeout s] [--diff <base>] [--local N] [--exclude <host>]...",
+      options: { state: "text", until: "text", timeout: "int", diff: "text", local: "int", exclude: "list" },
       positionals: 1,
     },
     async (args: CommandArgs) => nightly(args, args.positionals[0] ?? ""),

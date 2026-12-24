@@ -73,6 +73,11 @@ const suite = (...tests: readonly string[]) =>
 const EDGE = 'it("stops at the limit", () => expect([isOpen(1, 2), isOpen(2, 2)]).toEqual([true, false]));';
 const SIZE = 'it("measures", () => expect(size("ab")).toBe(2));';
 const LABEL = 'it("names both sizes", () => expect([label(9), label(10)]).toEqual(["few", "many"]));';
+const UNMARKED = [
+  'import { readdirSync } from "node:fs";',
+  'const marking = readdirSync(import.meta.dir).some((name) => name.startsWith(".ana-begin"));',
+  suite(LABEL.replace("it(", "it.skipIf(marking)(")),
+].join("\n");
 
 describe("the sweep over a small repository", () => {
   it("keeps what each version of a test noticed, asks only what is open and says what is left", async () => {
@@ -96,7 +101,7 @@ describe("the sweep over a small repository", () => {
     const mended = await mutate("sweep", tree);
     expect(mended.stdout).toMatch(/src\/limits\.ts label\n[^]* {2}5 {2}missed {2}\[> -> >=\]/u);
 
-    lay(tree, { "test/limits.test.ts": suite(EDGE, SIZE, LABEL) });
+    lay(tree, { "test/elsewhere.test.ts": UNMARKED });
     const waiting = await mutate("status", tree);
     expect(waiting.stdout).toMatch(/waiting {2}\[> -> >=\]/u);
     expect(waiting.stdout).not.toContain("isOpen");

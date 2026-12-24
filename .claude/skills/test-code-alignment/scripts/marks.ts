@@ -16,6 +16,7 @@ export interface Marks {
   readonly ms: number;
   readonly enters: Readonly<Record<string, Readonly<Record<string, Parts>>>>;
   readonly names: readonly string[];
+  readonly skips?: boolean;
 }
 interface Kept extends Marks {
   readonly own: string;
@@ -95,9 +96,17 @@ function entriesIn(marks: string, marked: readonly { readonly file: string; read
     });
 }
 
+const CASES = /<testcase name="(?<name>[^"]*)"[^>]* file="(?<file>[^"]*)"[^>]*>(?<skipped>\s*<skipped)?/gu;
+
+const skipsIn = (report: string): ReadonlySet<string> =>
+  new Set(
+    [...report.matchAll(CASES)].flatMap(({ groups }) =>
+      groups?.file === undefined || groups.skipped === undefined ? [] : [groups.file],
+    ),
+  );
+
 function namesIn(report: string): ReadonlyMap<string, readonly string[]> {
-  const cases = /<testcase name="(?<name>[^"]*)"[^>]* file="(?<file>[^"]*)"[^>]*>(?<skipped>\s*<skipped)?/gu;
-  const ran = [...report.matchAll(cases)].flatMap(({ groups }) =>
+  const ran = [...report.matchAll(CASES)].flatMap(({ groups }) =>
     groups?.file === undefined || groups.skipped !== undefined
       ? []
       : [{ file: groups.file, name: groups.name ?? "" }],
@@ -163,10 +172,8 @@ async function marksOf(
       { cwd: copy, env: cleanTestEnv(scratch.path), signal: given.signal },
     );
     if (ran.exitCode !== 0 && ran.exitCode !== 1) throw new Error(`marks: ${ran.stderr.trim().slice(-600)}`);
-    const names =
-      given.byPart && existsSync(report)
-        ? namesIn(readFileSync(report, "utf8"))
-        : new Map<string, string[]>();
+    const cases = existsSync(report) ? readFileSync(report, "utf8") : "";
+    const [names, skips] = [namesIn(given.byPart ? cases : ""), skipsIn(cases)];
     const spent = existsSync(times)
       ? asRecord(asRecord(parseJsonAs(readFileSync(times, "utf8")))?.files)
       : null;
@@ -186,7 +193,8 @@ async function marksOf(
           ]),
         );
         const ms = spent?.[test];
-        return { test, ms: isNumber(ms) ? ms : UNMEASURED_MS, enters, names: names.get(test) ?? [] };
+        const spentMs = isNumber(ms) ? ms : UNMEASURED_MS;
+        return { test, ms: spentMs, enters, names: names.get(test) ?? [], skips: skips.has(test) };
       });
     return { found, failed: [...failed].join(", ") };
   } finally {
@@ -320,11 +328,17 @@ export function openMarks(tree: string, home: string, asked: readonly string[], 
           ...starts.map(({ host, name }) => partsIn(row, host, name)),
         ].filter((each) => each !== undefined);
         if (parts.length === 0) return [];
-        const only = parts.some((each) => each.length === 0) ? undefined : onlyThese(row.names, parts.flat());
+        const whole = row.skips === true || parts.some((each) => each.length === 0);
+        const only = whole ? undefined : onlyThese(row.names, parts.flat());
         return [only === undefined ? { test } : { test, only }];
       });
       // SAFETY: code that runs while a file loads, and a function no mark names, may still run in any test that reaches the file.
-      return near.length > 0 && fn !== MODULE ? near : reached.map((test) => ({ test }));
+      if (near.length === 0 || fn === MODULE) return reached.map((test) => ({ test }));
+      // SAFETY: a test skipped where the marks were made may enter anything it reaches on another system.
+      const unsure = reached.filter(
+        (test) => kept.get(test)?.skips === true && !near.some((one) => one.test === test),
+      );
+      return [...near, ...unsure.map((test) => ({ test }))];
     },
     entered: (file: string, fn: string): boolean =>
       testsIn(file, fn).length > 0 || !namesOf(file).has(fn.replace(TWIN, "")),

@@ -104,28 +104,28 @@ function fixture() {
   return { ...fake, drive: fake.runAsync, peerHome, hereHome, tree, environment, run, uvCalls, sshCalls };
 }
 
-describe.concurrent("settings", () => {
-  async function sent(host: Partial<Host>, env: Record<string, string>) {
-    const made = fixture();
-    const bun = join(made.root, "print-env");
-    script(bun, `#!/bin/sh\nenv | grep '^ANA_'\n`);
-    const keys = ["ANA_KEEP", "ANA_LOGINS", "ANA_LOGIN_RUNS", "ANA_LOGIN_SUBS", "ANA_RUN_CAP", "ANA_HOSTS"];
-    const own = Object.fromEntries(keys.map((key) => [key, "its own"]));
-    const { code, out, err } = await made.drive(
-      `import { asked } from "REPOSITORY/tools/runs/snapshots.ts";
+async function sent(host: Partial<Host>, env: Record<string, string>) {
+  const made = fixture();
+  const bun = join(made.root, "print-env");
+  script(bun, `#!/bin/sh\nenv | grep '^ANA_'\n`);
+  const keys = ["ANA_KEEP", "ANA_LOGINS", "ANA_LOGIN_RUNS", "ANA_LOGIN_SUBS", "ANA_RUN_CAP", "ANA_HOSTS"];
+  const own = Object.fromEntries(keys.map((key) => [key, "its own"]));
+  const { code, out, err } = await made.drive(
+    `import { asked } from "REPOSITORY/tools/runs/snapshots.ts";
 import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts";
 const [answer] = await asked(["status"], hostsOf(), "configured");
 console.log(JSON.stringify(answer?.lines));
 process.exit();`,
-      made.environment({ bun, ...host }, env, { env: { HOME: made.peerHome, ...own } }),
-    );
-    expect([code, err]).toEqual([0, ""]);
-    const lines = parseJsonAs<string[]>(out);
-    return Object.fromEntries(
-      lines.map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
-    );
-  }
+    made.environment({ bun, ...host }, env, { env: { HOME: made.peerHome, ...own } }),
+  );
+  expect([code, err]).toEqual([0, ""]);
+  const lines = parseJsonAs<string[]>(out);
+  return Object.fromEntries(
+    lines.map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
+  );
+}
 
+describe.concurrent("settings", () => {
   test("a value with a dollar, a hash or a quote reads back whole", async () => {
     const value = String.raw`a $HOME #kept 'quoted' \ b`;
     expect((await sent({}, { ANA_LOGINS: value })).ANA_LOGINS).toBe(value);

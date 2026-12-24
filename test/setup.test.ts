@@ -29,8 +29,8 @@ import {
 } from "../tools/runtime/setup.ts";
 
 const BASE_PROBE: SetupProbe = {
-  bunVersion: "1.4.5",
-  bunPin: "1.4.5",
+  bunVersion: "1.5.0",
+  bunPin: "1.5.0",
   wall: "darwin",
   deps: "ok",
   hooks: "enabled",
@@ -66,7 +66,7 @@ describe("assessSetup over the bounded prerequisite state space", () => {
       "openrouter",
       "none",
     ] as const;
-    const grid = ["1.4.5", "1.4.4"].flatMap((bunVersion) =>
+    const grid = ["1.5.0", "1.4.5"].flatMap((bunVersion) =>
       walls.flatMap((wall) =>
         (["ok", "missing"] as const).flatMap((deps) =>
           creds.map((cred) => ({ bunVersion, wall, deps, cred })),
@@ -93,7 +93,7 @@ describe("assessSetup over the bounded prerequisite state space", () => {
       };
       const report = assessSetup(probe);
       const expectedReady =
-        bunVersion === "1.4.5" &&
+        bunVersion === "1.5.0" &&
         (wall === "darwin" || wall === "linux-ready" || wall === "passed") &&
         deps === "ok" &&
         cred !== "none" &&
@@ -107,7 +107,7 @@ describe("assessSetup over the bounded prerequisite state space", () => {
   it("recommends the exact remediation commands for Bun mismatch, Linux wall blocks, and missing credentials", () => {
     const linuxMissing = assessSetup({
       ...BASE_PROBE,
-      bunVersion: "1.4.4",
+      bunVersion: "1.4.5",
       wall: "missing-bwrap",
       deps: "missing",
       hooks: "unset",
@@ -116,7 +116,7 @@ describe("assessSetup over the bounded prerequisite state space", () => {
     });
     expect(linuxMissing.ready).toBe(false);
     const rendered = formatReport(linuxMissing);
-    expect(rendered).toContain('curl -fsSL https://bun.com/install | bash -s "bun-v1.4.5"');
+    expect(rendered).toContain('curl -fsSL https://bun.com/install | bash -s "bun-v1.5.0"');
     expect(rendered).toContain("sh tools/runtime/install-bubblewrap.sh");
     expect(rendered).toContain("bun run setup --apply");
     expect(rendered).toContain("bun run setup --token");
@@ -220,12 +220,12 @@ describe("tokenCommandRefusal and CLI guards", () => {
     try {
       writeFileSync(
         join(dir, "package.json"),
-        JSON.stringify({ packageManager: "bun@1.4.5", engines: { bun: "1.4.5" } }),
+        JSON.stringify({ packageManager: "bun@1.5.0", engines: { bun: "1.5.0" } }),
       );
-      expect(readBunPin(dir)).toBe("1.4.5");
+      expect(readBunPin(dir)).toBe("1.5.0");
       writeFileSync(
         join(dir, "package.json"),
-        JSON.stringify({ packageManager: "bun@1.4.5", engines: { bun: "1.4.4" } }),
+        JSON.stringify({ packageManager: "bun@1.5.0", engines: { bun: "1.4.5" } }),
       );
       expect(readBunPin(dir)).toBeNull();
     } finally {

@@ -280,9 +280,7 @@ export function checkRows(events: readonly LogEvent[], disk: OnDisk): string[] {
       String(mine.length - here.length),
       STANDS.map((e) => String(stood[e] ?? 0)).join("/"),
       String(scored.filter((s) => labels.has(s.id)).length),
-      row === undefined || row.passed === undefined
-        ? NOT_RECORDED
-        : `${String(count(row.passed))}/${String(count(row.refused))}`,
+      row?.passed === undefined ? NOT_RECORDED : `${String(count(row.passed))}/${String(count(row.refused))}`,
     ].join("  ");
   });
   const judged = log.solves.filter((s) => log.verdicts.has(s.id));

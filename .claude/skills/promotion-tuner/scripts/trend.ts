@@ -17,20 +17,10 @@ import {
   uniformRuntime,
 } from "#tools/runs/bench-store.ts";
 
-export interface Score
-  extends Pick<
-    BenchRecord,
-    | "arm"
-    | "harness"
-    | "task"
-    | "runtime"
-    | "tier"
-    | "points"
-    | "total"
-    | "criteria"
-    | "solveUsd"
-    | "delivered"
-  > {
+export interface Score extends Pick<
+  BenchRecord,
+  "arm" | "harness" | "task" | "runtime" | "tier" | "points" | "total" | "criteria" | "solveUsd" | "delivered"
+> {
   readonly scored?: boolean;
   readonly valid?: boolean;
   readonly of: string | null;
@@ -248,11 +238,7 @@ interface Change {
   readonly relative: number | null;
   readonly shift: Shift;
   readonly verdict:
-    | "too few runs"
-    | "within inter-run variance"
-    | "moved, better"
-    | "moved, worse"
-    | "no value";
+    "too few runs" | "within inter-run variance" | "moved, better" | "moved, worse" | "no value";
 }
 
 type Each = (run: Run) => number;

@@ -30,8 +30,7 @@ export interface HarnessSnapshot {
   readonly spec: JsonValue;
   readonly guide: string | null;
   readonly tree:
-    | readonly { readonly path: string; readonly mode: number; readonly content: string | null }[]
-    | null;
+    readonly { readonly path: string; readonly mode: number; readonly content: string | null }[] | null;
 }
 
 export function harnessDigestFromSnapshot(snapshot: HarnessSnapshot): string {

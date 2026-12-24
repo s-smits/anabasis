@@ -200,8 +200,7 @@ export async function runDraft(input: {
   readonly id: string;
   readonly examiner: AgentConfig;
   readonly reviewer?:
-    | { readonly model?: string | undefined; readonly effort?: string | undefined }
-    | undefined;
+    { readonly model?: string | undefined; readonly effort?: string | undefined } | undefined;
   readonly setting?: AskedSetting | undefined;
   readonly tries?: number;
   readonly minutes?: number;

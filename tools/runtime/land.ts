@@ -205,7 +205,7 @@ function stackOf(root: string, pulls: readonly Pull[], unlinked: "link" | "say")
 function linkStacks(root: string, landing: Landing, mode: Mode): void {
   const { pulls, top } = landing;
   const starts: number[] = [];
-  for (let end = pulls.length; end > 0; ) {
+  for (let end = pulls.length; end > 0;) {
     end = stackStart(root, pulls.slice(0, end));
     starts.unshift(end);
   }
@@ -416,12 +416,10 @@ async function proveLanding(
     landing.pulls.map((pull) => pull.headRefOid),
     [landing.pulls[lowest - 1]?.headRefOid ?? landing.trunkSha],
     say,
-  ).map(
-    (commit): Proof => ({
-      commit,
-      pass: commit === top.headRefOid ? "whole" : changesSource(root, commit) ? "static" : null,
-    }),
-  );
+  ).map((commit): Proof => ({
+    commit,
+    pass: commit === top.headRefOid ? "whole" : changesSource(root, commit) ? "static" : null,
+  }));
   say(
     `${numbers(landing.pulls)} onto ${landing.trunk} ${short(landing.trunkSha)}: ${plural(proofs.length, "commit")}.`,
   );
@@ -537,7 +535,7 @@ async function landOnce(root: string, first: () => number, mode: Mode): Promise<
     if (tagged !== 2) throw new Refusal(`origin could not be asked whether it holds ${String(mode.tag)}.`);
     let target = first();
     alone = await holdAlone(root, say, undefined, claimOf(root, target, mode));
-    for (let moves = 0; ; ) {
+    for (let moves = 0; ;) {
       if (mode.auto) {
         const open = openPulls(root);
         const wanted = target;

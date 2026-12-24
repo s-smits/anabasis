@@ -670,14 +670,12 @@ describe("a comparison's tally", () => {
   it("counts each task by the sign of its score, tests the scores, and refuses a pair with unequal or no solves", () => {
     const sides = sidesOf(2, [1, 5]);
     const pairs = sides.flatMap((old) =>
-      sides.map(
-        (fresh): Paired => ({
-          task: "t",
-          old: old.valid,
-          fresh: fresh.valid,
-          objective: { direction: "higher", old: old.measured, fresh: fresh.measured },
-        }),
-      ),
+      sides.map((fresh): Paired => ({
+        task: "t",
+        old: old.valid,
+        fresh: fresh.valid,
+        objective: { direction: "higher", old: old.measured, fresh: fresh.measured },
+      })),
     );
     const differences = pairs.map(differenceOf);
     const signs = (sign: number) => differences.filter((one) => Math.sign(one) === sign).length;

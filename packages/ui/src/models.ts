@@ -429,7 +429,7 @@ export interface HarnessDiff extends Answer {
 }
 
 export interface Endpoints {
-  readonly campaigns: { readonly query: Readonly<Record<never, string>>; readonly answer: CampaignList };
+  readonly campaigns: { readonly query: Readonly<Record<string, never>>; readonly answer: CampaignList };
   readonly campaign: { readonly query: { readonly key: string }; readonly answer: CampaignReading };
   readonly move: {
     readonly query: { readonly key: string; readonly move: string };

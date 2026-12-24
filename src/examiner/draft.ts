@@ -602,8 +602,7 @@ export interface Witness {
 }
 
 type PreparedWitness =
-  | { readonly ok: true; readonly witness: Witness }
-  | { readonly ok: false; readonly reason: string };
+  { readonly ok: true; readonly witness: Witness } | { readonly ok: false; readonly reason: string };
 
 export function normalizeWitness(
   contract: Contract,

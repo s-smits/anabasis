@@ -88,7 +88,7 @@ function isSupportedImageBytes(bytes: Uint8Array): boolean {
     b.subarray(12, 16).toString("latin1") === "IHDR"
   ) {
     let hasIdat = false;
-    for (let o = 8; o + 12 <= b.length; ) {
+    for (let o = 8; o + 12 <= b.length;) {
       const len = b.readUInt32BE(o);
       const next = o + 12 + len;
       if (next <= o || next > b.length) return false;

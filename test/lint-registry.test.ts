@@ -34,7 +34,7 @@ import {
 } from "../tools/oxlint/comment-ratchet.ts";
 import { PLUGINS } from "../tools/oxlint/plugins.ts";
 import { TREE_FINDING_ARGUMENTS, treeFindings, treeSites } from "../tools/oxlint/tree-findings.ts";
-import { type Diagnostic, lintSite, OXLINT_BINARY } from "../tools/runtime/lint.ts";
+import { BUN_LINT_ARGS, type Diagnostic, lintSite } from "../tools/runtime/lint.ts";
 import { present } from "./helpers/matchers.ts";
 
 const RULE_NAME = /^(?:no|prefer|require|max)-[a-z]+(?:-[a-z]+)*$/u;
@@ -164,7 +164,7 @@ describe("the core rules left off", () => {
     const folder = mkdtempSync(join(tmpdir(), "ana-oxlint-rules-"));
     const listing = join(folder, "rules.json");
     const listed = Bun.spawnSync({
-      cmd: [capturedExecPath, OXLINT_BINARY, "--rules", "-f", "json"],
+      cmd: [capturedExecPath, ...BUN_LINT_ARGS, "--rules", "-f", "json"],
       cwd: REPO,
       stdout: Bun.file(listing),
       timeout: 30_000,

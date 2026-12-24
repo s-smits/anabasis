@@ -143,7 +143,7 @@ describe.concurrent("pre-push", () => {
     },
   );
 
-  it("refuses a file biome would rewrite at the pushed head, whatever the working tree holds", async () => {
+  it("refuses a file bun fmt would rewrite at the pushed head, whatever the working tree holds", async () => {
     const { log, git, withFile, push } = sandbox();
     const head = git(
       "commit-tree",
@@ -155,7 +155,7 @@ describe.concurrent("pre-push", () => {
     );
     const result = await push([update(head, docs)]);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain(`biome would rewrite ${short(head)}:loose.ts`);
+    expect(result.stderr).toContain(`bun fmt would rewrite ${short(head)}:loose.ts`);
     expect(gatesRun(log)).toEqual([]);
   });
 

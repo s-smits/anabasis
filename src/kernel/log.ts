@@ -506,7 +506,7 @@ export function append(path: string, kind: EventKind, data: JsonObject): LogEven
 
 function wholeSize(fd: number, total: number): number {
   const block = Buffer.alloc(65_536);
-  for (let end = total; end > 0; ) {
+  for (let end = total; end > 0;) {
     const from = Math.max(0, end - block.length);
     const newline = block.subarray(0, readSync(fd, block, 0, end - from, from)).lastIndexOf(NL);
     if (newline !== -1) return from + newline + 1;

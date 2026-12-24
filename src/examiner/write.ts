@@ -95,6 +95,7 @@ interface Terms {
   readonly admitChecker?: (
     source: string | Static<typeof CHECKER_EXTENSION>,
     signal: AbortSignal,
+    home?: string,
   ) => Promise<string>;
   readonly pack: (task: Task) => TaskPackage;
   readonly budget: SolveBudget | null;
@@ -541,13 +542,15 @@ function updateTaskset(desk: Desk): AgentTool {
           practice,
         );
         if (add.length > 0 && spent(desk) && desk.pending.size === 0)
-          throw new Error("This session can propose no further task. Call finish.");
+          throw new Error(
+            "This session can propose no further task. Release or remove tasks, or call `finish`.",
+          );
         let selected: string | undefined;
         if (checker !== undefined) {
           if (!admitChecker || add.length === 0 || !Check(selector, checker))
             throw new Error("Supply a checker only with new tasks on an enabled exam.");
           if (!isString(checker)) validateExtensionAdds(desk, add, releasedFamilies, releasedInputs);
-          selected = await desk.within(() => admitChecker(checker, signal));
+          selected = await desk.within(() => admitChecker(checker, signal, desk.home));
         }
         let evaluated: EvaluatedDraft[] = [];
         if (add.length > 0) {

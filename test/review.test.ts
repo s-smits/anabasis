@@ -43,7 +43,6 @@ import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import { billedBetween } from "../src/kernel/meter.ts";
 import { Cancellation } from "../src/kernel/solve.ts";
-import { contentOf } from "../src/kernel/solves.ts";
 import { unfinished } from "../src/kernel/trace.ts";
 import type { Task, Verifier, VerifyResult } from "../src/kernel/verify.ts";
 import {
@@ -989,22 +988,19 @@ describe("adversarial draft audit", () => {
             tasks: [TASK],
             summary: finding.reason,
           },
-          priorTargets: [TASK.taskId],
           contract: objectiveContract,
           verify: vacuousVerify,
         }),
       );
-      const findings = [{ ...finding, task: TASK.taskId, family: TASK.family, taskDigest: contentOf(TASK) }];
+      const findings = [{ ...finding, task: TASK.taskId, family: TASK.family }];
       expect(result.verdict).toBe("defects");
       expect(result.findings).toEqual(findings);
-      const moved = { ...TASK, taskId: "t-2" };
-      const history = persistedDraftDefects(read(revision.log), "d-2", [moved]);
-      expect(history.latest).toEqual(result.findings);
-      expect(history.priorTargets).toEqual(["t-2"]);
+      expect(persistedDraftDefects(read(revision.log), "d-2").latest).toEqual(result.findings);
     }
   });
 
   it("enforces Pass 1 probe/rule/item evidence gates, Pass 2 diff & baseline staging, and fail-open skips", async () => {
+    const long = "An empty file passes. ".repeat(60).trim();
     const s = setup([
       fauxAssistantMessage(
         [
@@ -1036,26 +1032,17 @@ describe("adversarial draft audit", () => {
         "obj item fail",
       ),
       badDefect({ kind: "objective-defect", item: "report", probe: 1, reason: "scalar item" }, "scalar"),
-      badDefect({ kind: "vacuous-pass", rule: "R1", item: "report", probe: 3, reason: "item off" }, "off"),
-      badDefect(
-        { kind: "vacuous-pass", rule: "R1", check: "span", probe: 3, reason: "check off" },
-        "check off",
-      ),
       badDefect({ kind: "check-defect", probe: 1, reason: "actually passed" }, "pass"),
       badDefect({ kind: "check-defect", probe: 2, reason: "missing check" }, "no check"),
       badDefect({ kind: "check-defect", check: "other", probe: 2, reason: "wrong check" }, "bad check"),
-      badDefect(
-        { kind: "check-defect", check: "span", rule: "R1", probe: 2, reason: "rule off" },
-        "rule off",
-      ),
       reviewCall({
         verdict: "defects",
         findings: [
-          { kind: "vacuous-pass", task: "t-1", rule: "R1", probe: 3, reason: "empty csv passes" },
+          { kind: "vacuous-pass", task: "t-1", rule: "R1", check: "span", probe: 3, reason: long },
           { kind: "check-defect", task: "t-1", check: "span", probe: 2, reason: "span=-1 blocked" },
           { kind: "objective-defect", task: "t-1", probe: 1, reason: "span=999 scored 10" },
         ],
-        summary: "three findings",
+        summary: long,
       }),
     ]);
     const target = s.draftCase({
@@ -1067,16 +1054,15 @@ describe("adversarial draft audit", () => {
     });
     const res = await reviewDraft(s.reader, target);
     expect([res.verdict, res.findings.length, res.probes.length]).toEqual(["defects", 3, 3]);
+    expect([res.summary, res.findings[0]?.reason]).toEqual([long, long]);
     expect(res.probes[2]?.texts).toEqual([
       { path: "file:results.csv", was: { lines: 2, bytes: 8 }, now: { lines: 0, bytes: 0 } },
     ]);
     const refused = refusedIn(s.log, "referee.draft.refused");
-    expect(refused).toHaveLength(16);
+    expect(refused).toHaveLength(13);
     expect(refused.every(({ data }) => data.pass === 1)).toBe(true);
     for (const needle of [
       "published rule id from contract.rules",
-      "only a vacuous-pass names a rule id",
-      "only a check-defect names a check id",
       "has a single scalar objective with no named score items: omit item",
       "probe 2's changed answer to pass and keep its report score",
     ]) {
@@ -1131,6 +1117,8 @@ describe("adversarial draft audit", () => {
       callTool("write", { path: "case/t-1/input/inputs/big.csv", content: "local edit" }),
       writeAnswer({ span: 15, members: [{ area: 3 }] }, "t-1"),
       verifyTask("t-1"),
+      writeAnswer({ span: 15, members: [{ area: 3 }] }, "t-2"),
+      verifyTask("t-2"),
       reviewCall({ verdict: "sound", findings: [], summary: "verified revision" }),
     ]);
     const pass2Res = await reviewDraft(
@@ -1220,10 +1208,10 @@ describe("adversarial draft audit", () => {
         ({ kind, data }) =>
           kind === "referee.call" &&
           isString(data.text) &&
-          /\[Turn 1 of 18, \d+:\d{2} of 8:00 used/u.test(data.text),
+          /\[Turn 1 of 36, \d+:\d{2} of 12:00 used/u.test(data.text),
       ),
     ).toBe(true);
-    expect(JSON.stringify(read(pass2.log))).toContain("probe 1 of 8: 7 probes left");
+    expect(JSON.stringify(read(pass2.log))).toContain("probe 1 of 12: 11 probes left");
 
     const binBook = storedZip([
       {
@@ -1263,7 +1251,7 @@ describe("adversarial draft audit", () => {
     expect(crossRes.verdict).toBe("sound");
     expect(refusedIn(crossSession.log, "referee.draft.refused")).toHaveLength(1);
     expect(refusedIn(crossSession.log, "referee.draft.refused")[0]?.data.why).toContain(
-      "at least one conclusive verify_dir probe",
+      "must conclusively probe every example (missing: t-1)",
     );
     expect(crossSession.sent[0]).not.toContain("case/changes.diff");
 
@@ -1312,14 +1300,9 @@ describe("adversarial draft audit", () => {
     ]);
     const unprobedRes = await reviewDraft(
       pass2Unprobed.reader,
-      pass2Unprobed.draftCase({ pass: 2, priorTargets: ["t-1"], contract: objectiveContract }),
+      pass2Unprobed.draftCase({ pass: 2, contract: objectiveContract }),
     );
     expect([unprobedRes.verdict, unprobedRes.findings.length]).toEqual(["defects", 1]);
-    const reordered = [
-      { ...TASK, family: "another" },
-      { ...TASK, taskId: "t-2" },
-    ];
-    expect(persistedDraftDefects(read(pass2Unprobed.log), "d-2", reordered).priorTargets).toEqual(["t-2"]);
     for (const needle of [
       "case/t-1/original-extracted/",
       "optional extensions in `summary`",
@@ -1638,13 +1621,7 @@ describe("adversarial draft audit", () => {
     expect(formatDraftFinding(withoutFamily, "arch")).toBe(
       "independent check audit (coverage-defect on t-1 [arch]): annex obligation unchecked",
     );
-    for (const [previous, why] of [
-      [undefined, "a sound verdict must conclusively probe every example (missing: t-1)"],
-      [
-        { contract: CONTRACT, tasks: [TASK], summary: "missed t-1" },
-        "a sound revision verdict must conclusively probe every still-present prior defect task (missing: t-1)",
-      ],
-    ] as const) {
+    for (const previous of [undefined, { contract: CONTRACT, tasks: [TASK], summary: "missed t-1" }]) {
       const revSeat = setup([
         writeAnswer({ span: 99, members: [{ area: 1 }] }, "t-2"),
         verifyTask("t-2"),
@@ -1664,13 +1641,12 @@ describe("adversarial draft audit", () => {
             { taskId: "t-1", answer: { span: 10, members: [{ area: 1 }] }, refusedBy: null },
             { taskId: "t-2", answer: { span: 10, members: [{ area: 1 }] }, refusedBy: null },
           ],
-          priorTargets: ["t-1", "t-2"],
           ...keyIfDefined("previous", previous && { ...previous, checks: revSeat.checks }),
         }),
       );
       expect([revChecked.verdict, refusedIn(revSeat.log, "referee.draft.refused")[0]?.data.why]).toEqual([
         "sound",
-        why,
+        "a sound verdict must conclusively probe every example (missing: t-1)",
       ]);
     }
   });
@@ -1700,13 +1676,11 @@ describe("adversarial draft audit", () => {
       expect({
         attempts: folded.attempts,
         latest: folded.latest.map(({ reason }) => reason),
-        targets: folded.priorTargets,
         sessionAudits: folded.sessionAudits,
         earlier: folded.earlier.length,
       }).toEqual({
         attempts: audits.length,
         latest: open.slice(-1).map(({ i }) => String(i)),
-        targets: open.length === 0 ? [] : ["t-1"],
         sessionAudits: audits.length - audits.lastIndexOf("sound") - 1,
         earlier: Math.max(0, open.length - 1),
       });
@@ -1725,21 +1699,6 @@ describe("adversarial draft audit", () => {
       },
     });
     expect(checked).toBe(40);
-    const probe = { task: "t-1", original: { kind: "pass" }, changed: { kind: "fail", blocking: ["bad"] } };
-    const found = (task: string, probeRows: (typeof probe)[]): LogEvent => ({
-      at: "",
-      kind: "referee.draft",
-      data: {
-        session: "d-1",
-        verdict: "defects",
-        findings: [{ kind: "coverage-defect", task, reason: "gap" }],
-        probeRows,
-      },
-    });
-    const first = found("t-1", []);
-    expect(persistedDraftDefects([first, found("t-2", [])]).priorTargets).toEqual(["t-1", "t-2"]);
-    expect(persistedDraftDefects([first, found("t-2", [probe])]).priorTargets).toEqual(["t-2"]);
-    expect(persistedDraftDefects([first, found("t-1", [probe])]).priorTargets).toEqual(["t-1"]);
     const interrupted: LogEvent[] = [
       {
         at: "",
@@ -1760,7 +1719,7 @@ describe("adversarial draft audit", () => {
     expect(persistedDraftDefects(interrupted, "d-2")).toMatchObject({
       attempts: 2,
       sessionAudits: 0,
-      priorTargets: ["t-1"],
+      latest: [{ task: "t-1" }],
     });
     expect(
       persistedDraftDefects([
@@ -1772,7 +1731,6 @@ describe("adversarial draft audit", () => {
       sessionAudits: 0,
       latest: [],
       earlier: [],
-      priorTargets: [],
       draftDigest: null,
       exam: null,
       summary: null,

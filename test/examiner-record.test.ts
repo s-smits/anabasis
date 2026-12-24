@@ -1264,8 +1264,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       .split("\n")
       .find((line) => line.includes("Corrupted unit string still passed."));
     expect(vacuous).toContain("probe #1");
-    expect(audited?.text).toContain(LONG_SUMMARY.slice(0, 500));
-    expect(audited?.text).not.toContain(LONG_SUMMARY);
+    expect(audited?.text).toContain(LONG_SUMMARY);
     for (const forbidden of [
       CANARY_ANSWER,
       CANARY_FIND,
@@ -1669,7 +1668,6 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     log.add("campaign.move", { move: "examine", code: "practice" });
     const review = wake();
     expect(review).toContain("Discard easy repeats");
-    expect(review).toContain("Only tasks written after the candidate freezes");
     expect(review).not.toContain("asks for more tasks");
     expect(review).not.toContain("Write fresh tasks");
 

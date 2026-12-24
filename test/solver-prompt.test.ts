@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test";
 import type { Contract } from "../src/kernel/contract.ts";
-import { HOOK_NAMES } from "../src/meta/bundle-layout.ts";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
@@ -35,7 +34,7 @@ const caps = (
   libraries: [],
   envScript: false,
   docs: [],
-  hooks: [],
+  hook: false,
   hasBuild: false,
   ...over,
 });
@@ -123,11 +122,12 @@ describe("the solver's system prompt", () => {
       expect(/and (\d+) more/u.exec(listed)?.[1]).toBe(rest === 0 ? undefined : String(rest));
     }
 
-    const told = HOOK_NAMES.map((name) => systemPrompt({ ...TOLD, capabilities: caps({ hooks: [name] }) }));
-    for (const [at, line] of ["Before your first turn", "After a tool call", "`submit` looks"].entries())
-      expect(told.map((each) => each.includes(line))).toEqual(HOOK_NAMES.map((_, nth) => nth === at));
-    for (const each of told) expect(each).toContain("## What runs by itself");
-    expect(systemPrompt({ ...TOLD, capabilities: caps({}) })).not.toContain("## What runs by itself");
+    for (const hook of [true, false])
+      expect(
+        systemPrompt({ ...TOLD, capabilities: caps({ hook }) }).includes(
+          "## What runs by itself\n`submit` looks",
+        ),
+      ).toBe(hook);
   });
 });
 

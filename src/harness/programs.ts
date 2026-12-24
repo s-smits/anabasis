@@ -4,9 +4,10 @@ import {
   CODING_TOOLS,
   CORRECTNESS_MODEL_DIR,
   GUIDE_FILE,
-  HOOK_NAMES,
+  SUBMIT_HOOK,
   TOOL_TREE_DIR,
   TOOLS_SPEC_FILE,
+  WITHDRAWN_HOOKS,
 } from "../meta/bundle-layout.ts";
 import { compareCodeUnits, entryContent, statEntries } from "../meta/digest.ts";
 import {
@@ -78,7 +79,7 @@ export interface HarnessCapabilities {
   readonly libraries: readonly string[];
   readonly envScript: boolean;
   readonly docs: readonly string[];
-  readonly hooks: readonly string[];
+  readonly hook: boolean;
   readonly hasBuild: boolean;
 }
 
@@ -87,7 +88,7 @@ export interface HarnessInventory {
   readonly binLines: number;
   readonly libFiles: number;
   readonly libLines: number;
-  readonly hooks: readonly string[];
+  readonly hook: boolean;
   readonly docs: readonly string[];
   readonly docBytes: number;
   readonly guideLines: number | null;
@@ -121,8 +122,7 @@ export const installedPrograms = (toolTree: string | null, toolBuild: string | n
   ...programsAt(toolTree, toolBuild).keys(),
 ];
 
-export const installedHooks = (toolTree: string | null): string[] =>
-  HOOK_NAMES.filter((name) => executableIn(toolTree, `hooks/${name}`));
+export const hasSubmitHook = (toolTree: string | null): boolean => executableIn(toolTree, SUBMIT_HOOK.path);
 
 function containedReal(path: string, root: string): string | null {
   try {
@@ -222,7 +222,7 @@ export function harnessCapabilities(
   toolBuild: string | null = null,
 ): HarnessCapabilities {
   if (toolTree === null || !existsSync(toolTree)) {
-    return { programs: [], libraries: [], envScript: false, docs: [], hooks: [], hasBuild: false };
+    return { programs: [], libraries: [], envScript: false, docs: [], hook: false, hasBuild: false };
   }
   const bash = presets.includes("bash");
   const own = bash ? installedPrograms(toolTree) : [];
@@ -234,7 +234,7 @@ export function harnessCapabilities(
     libraries: bash || presets.includes("read") ? ownFiles(stateDir).paths.filter(isLibraryPath) : [],
     envScript: toolTreeEnv(toolTree) !== undefined,
     docs: installedDocs(toolTree).map(({ name }) => name),
-    hooks: installedHooks(toolTree),
+    hook: hasSubmitHook(toolTree),
     hasBuild: toolBuild !== null,
   };
 }
@@ -269,7 +269,7 @@ export function harnessInventory(stateDir: string): HarnessInventory | null {
     binLines: linesOf(written.filter(({ path }) => isBinPath(path))),
     libFiles: libraries.length,
     libLines: linesOf(libraries),
-    hooks: installedHooks(tree),
+    hook: hasSubmitHook(tree),
     docs: docs.map(({ name }) => name),
     docBytes: docs.reduce((sum, { bytes }) => sum + bytes, 0),
     ...guideSize(stateDir),
@@ -314,7 +314,7 @@ export function formatHarnessInventory(inv: HarnessInventory): string {
   return [
     `${plural(inv.programs.length, "program")}${inv.binLines > 0 || names !== "" ? ` (${String(inv.binLines)}L${names})` : ""}`,
     inv.libFiles > 0 && `${String(inv.libFiles)} lib (${String(inv.libLines)}L)`,
-    inv.hooks.length > 0 && `hooks: ${inv.hooks.join(", ")}`,
+    inv.hook && "hook",
     inv.docs.length > 0 && `${plural(inv.docs.length, "doc")} (${formatBytes(inv.docBytes)})`,
     inv.guideLines === null
       ? "guide none"
@@ -331,7 +331,7 @@ function programTools(declared: readonly JsonValue[], tree: string | null): Prog
     "submit",
     "web_search",
     "WebSearch",
-    ...HOOK_NAMES,
+    "before_submit",
   ]);
   return declared.map((entry) => {
     const { name, description, parameters } = asRecord(entry) ?? {};
@@ -417,6 +417,12 @@ export async function openHarness(dir: string): Promise<Harness> {
     throw new Error(`${TOOLS_SPEC_FILE} needs presets and tools lists`);
   }
   const toolTree = snapshot.tree === null ? null : resolve(dir, TOOL_TREE_DIR);
+  const withdrawn = WITHDRAWN_HOOKS.filter((path) => executableIn(toolTree, path));
+  if (withdrawn.length > 0) {
+    throw new Error(
+      `${withdrawn.join(" and ")}: no solve runs this hook any more. Remove it, or use the harness at the commit that built it`,
+    );
+  }
   const read = portableGuide(snapshot.guide ?? "");
   return {
     guide: read.trim() === "" ? null : read,

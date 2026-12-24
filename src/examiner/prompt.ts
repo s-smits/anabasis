@@ -36,7 +36,9 @@ function ranking(objective?: Objective): string {
     "In `hidden`, identify the evidence that supports a decision and where a different conclusion would be defensible.";
   if (!code) return `The Judge compares valid work directly. ${scope}`;
   const rule = `The numerical comparison ignores gaps below ${String(TIE_TOLERANCE * 100)}% ${gapBasis(code)}.`;
-  return hasJudge(objective) ? `${rule} The Judge resolves aggregate ties. ${scope}` : `${rule} Ties stand.`;
+  return hasJudge(objective)
+    ? `${rule} The Judge decides unless code favours one harness in every pair of solves. ${scope}`
+    : `${rule} Ties stand.`;
 }
 
 export function systemPrompt(objective?: Objective, workspace = false): string {
@@ -50,7 +52,7 @@ export function systemPrompt(objective?: Objective, workspace = false): string {
 - Revisit the operator's purpose as you add families. Test consequences the frozen rules can distinguish. Ask for reasoning in the work itself when the brief or criterion calls for it.
 - ${ORACLE_GROUNDING} Exercise installed reference engines and check for leaked hints.
 - ${FAIR}`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nWhen existing evaluators cannot cleanly verify an untested in-scope method or output, test a new immutable evaluator locally against its controls and submit it via \`update_taskset\`'s \`checker\` field with an inline passing witness rather than shrinking work back to old templates. For already-admitted checkers, test suspected shortcuts with \`try_answer\` before admission, then pass the reference or inline witness to \`update_taskset\`. Retire flawed tasks. After a promotion, test decisions the new reference has yet to face.`,
+    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nThe opening evaluator scores every task of the campaign. Vary the data, the circumstances and the decision through each task's files and \`hidden\`, and ask for work it can score in full. Test suspected shortcuts with \`try_answer\` before admission, then pass the reference or inline witness to \`update_taskset\`. Retire flawed tasks. After a promotion, test decisions the new reference has yet to face.`,
   ].join("\n\n");
 }
 

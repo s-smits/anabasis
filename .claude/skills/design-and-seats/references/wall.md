@@ -18,12 +18,13 @@ tool. Other Examiner messages, tool results and notes stay private. The Examiner
 evidence, so even general advice may influence later evaluations. This exception is deliberate.
 Inspect the recorded hints when interpreting gains.
 
-The host registers the same Pi tool with a different recipient list for the Practice Auditor.
-It can inspect the operator’s brief, the public contract, the Builder’s own line on the last
-comparison and released practice inputs, use the Builder’s `read_trace`
-capability and run `bash`, `read`, `write` and `edit` in its own sandbox. It has no
-access to Examiner deliberations, private rulings, checks or held-out traces. Only its explicit
-handover can reach the Builder or Examiner. Treat it as advice, never as a ruling.
+The host registers the same tool for the Practice Auditor, with one recipient per critic. Its
+`read_trace` opens the listed solves on released tasks and leaves out the outcome of a compared
+one. The comparison’s tally stays out as well: beside the delivered files it would show what the
+Judge prefers. The Examiner’s critic sees the starter’s solves only, because a warning written with
+the candidate in view could steer the tasks that measure it. Neither critic reads Examiner
+deliberations, private rulings, checks or unreleased tasks. Treat a message as advice, never as a
+ruling.
 
 Hold message text and budget fixed in Rule 3 tests. Varying a hidden value, check, Judge criterion
 or held-out winner must leave every Builder and Solver message byte-identical. The Solver receives

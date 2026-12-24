@@ -120,7 +120,7 @@ const RUBRIC_ITEM_JUDGE = Type.Object(
     id: Type.String({ pattern: "^[a-z][a-z0-9-]*$" }),
     kind: Type.Literal("judge"),
     criterion: nonEmpty(
-      "Name a difference that matters to the intended user and the evidence that makes it credible across task families.",
+      "Name the fault that should cost an answer the win across task families: a wrong figure the recipient would use, a hidden choice or risk that could reverse the decision, or a worse action. Documentation, extra checks and detail never decide.",
     ),
   },
   { additionalProperties: false },
@@ -143,7 +143,7 @@ const TASK_FIELDS = {
     "Distinct structural problem archetype shared across sibling tasks (not one domain-wide umbrella label).",
   ),
   public_input: Type.Unknown(),
-  hidden: Type.Unknown({ description: "Null when the task has none." }),
+  hidden: Type.Unknown({ description: "What the evaluator scores this task from." }),
 };
 export const CHECKER_EXTENSION = Type.Object(
   { ...CHECKER_FIELDS, tasks: Type.Array(Type.Object(TASK_FIELDS), { minItems: 2 }) },
@@ -195,7 +195,7 @@ const draftParameters = (lane: RubricLane) => {
           Type.Array(judged ? Type.Union([RUBRIC_ITEM_CODE, RUBRIC_ITEM_JUDGE]) : RUBRIC_ITEM_CODE, {
             minItems: 1,
             description: judged
-              ? 'Set objective.quantity and objective.direction with items. Use "higher" for weighted code or a Judge alone. One unweighted judge item names the consequential distinction in a private, single-line criterion (20-220 characters). Reserve holistic and objective for the host.'
+              ? 'Set objective.quantity and objective.direction with items. Use "higher" for weighted code or a Judge alone. One unweighted judge item names the deciding fault in a private, single-line criterion (20-220 characters). Reserve holistic and objective for the host.'
               : 'Weighted `[0, 1]` `code` rubric items (`quantity` + `direction: "higher"` required), each mapped to `scores[id]`.',
           }),
         ),
@@ -207,7 +207,7 @@ const draftParameters = (lane: RubricLane) => {
 type DraftArgs = Static<ReturnType<typeof draftParameters>>;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
-const LANE_CHOICE = `By default, score the computed work and let a Judge settle ties. Pair weighted \`code\` items with one unweighted \`judge\` item naming the evidence and its consequence.
+const LANE_CHOICE = `By default, score the computed work and let a Judge decide where the scores do not separate two harnesses. Pair weighted \`code\` items with one unweighted \`judge\` item naming the fault that costs an answer the win.
 - Use the Judge without a scoring function only where a misleading conclusion or figure should outweigh a numerical lead.
 - Score by code alone only when the computed result is all the recipient needs. Numerical ties then stand.`;
 const LANE_CODE =
@@ -234,10 +234,10 @@ const systemPromptOf = (lane: RubricLane): string =>
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
 - Write \`evaluator.py\` in Python: \`check(check_id, request, runtime)\` and \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`. \`CHECKS\`/\`SCORES\` dicts take precedence.
-- Use per-task \`hidden\` data for variations. Keep the contract open to new evaluators via \`update_taskset\`. Fix the cause of an audit finding without prescribing one valid implementation.
+- This one evaluator scores every task of the campaign, and none can be added later. Let it serve the kinds of work the commission calls for, beyond the examples. Read each task's requested results, references, options, payoffs, limits and tolerances from \`hidden\`, never from a family name. Fix the cause of an audit finding without prescribing one valid implementation.
 - Read deliverables at \`submitted/<path>\` inside read-only \`request["dir"]\`; install OSS engines into \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Return \`{"pass": False, "detail": ...}\` for invalid submissions.`,
     `## Examples, Controls & Acceptance
-- Supply >= ${plural(EXAMPLES, "distinct example task")} (all with \`hidden\` or none), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid \`baseline_controls\` entry making a consequential mistake that scores below accept beyond ${FLOOR}.
+- Supply >= ${plural(EXAMPLES, "distinct example task")} (each with \`hidden\`), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid \`baseline_controls\` entry making a consequential mistake that scores below accept beyond ${FLOOR}.
 - \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference first tries each example once. You see how it did before the review and may revise. The trial refuses nothing.`,
   ].join("\n\n");
 
@@ -328,7 +328,7 @@ const checkRuleIds = (check: {
   readonly rules?: readonly string[] | undefined;
 }): string[] => [...new Set([check.rule, ...(check.rules ?? [])])];
 
-export function draftFaults(draft: Draft, lane: RubricLane = "judged", minimum = EXAMPLES): string[] {
+export function draftFaults(draft: Draft, lane: RubricLane = "judged"): string[] {
   const [ruleIds, checkIds] = [draft.rules.map(({ id }) => id), draft.checks.map(({ id }) => id)];
   const ruleSet = new Set(ruleIds);
   const faults = [...evaluatorFaults(draft), ...rubricFaults(draft.objective, checkIds)];
@@ -349,13 +349,12 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged", minimum =
     for (const toolId of tools)
       if (!isSafePathSegment(toolId)) faults.push(`${owner} names invalid verifier tool ${toolId}`);
   }
-  if (draft.tasks.length < minimum)
+  if (draft.tasks.length < EXAMPLES)
     faults.push(
-      `the draft holds ${plural(draft.tasks.length, "example task")}, and at least ${String(minimum)} are needed`,
+      `the draft holds ${plural(draft.tasks.length, "example task")}, and at least ${String(EXAMPLES)} are needed`,
     );
-  const hidden = draft.tasks.filter((t) => t.hidden !== null).length;
-  if (hidden !== 0 && hidden !== draft.tasks.length)
-    faults.push("some examples carry hidden values and some carry none");
+  if (draft.tasks.some((t) => t.hidden === null))
+    faults.push("every example needs `hidden` values, since the evaluator scores later tasks from theirs");
   const seen = new Map<string, number>();
   for (const [i, { publicInput }] of draft.tasks.entries()) {
     if (publicInput === null) faults.push(`example ${String(i)} has no public input`);

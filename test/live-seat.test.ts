@@ -873,7 +873,7 @@ describe("live-seat draft visibility", () => {
     ]);
     expect(examPacket).toContain("=== HOME SNAPSHOT");
     expect(examPacket).toContain("metrics.json");
-    expect(examPacket).toContain("Practice Auditor (optional):\nCheck competing units.");
+    expect(examPacket).toContain("the Solver’s work on them, says:\nCheck competing units.");
     expect(examPacket).not.toContain("Check the importer.");
     expect(examPacket).toContain("reviews.json");
     expect(examPacket).toContain("=== TOOL update_taskset");
@@ -936,7 +936,7 @@ describe("live-seat draft visibility", () => {
     ]);
     expect(campaignPacket).toContain("This session has up to 3 practice solves");
     expect(campaignPacket).toContain("$10.00 campaign budget left");
-    expect(campaignPacket).toContain("Practice Auditor (optional):\nCheck the importer.");
+    expect(campaignPacket).toContain("Practice Auditor:\nCheck the importer.");
     expect(campaignPacket).not.toContain("Check competing units.");
     expect(read(buildLog)).toHaveLength(beforeBuild);
 

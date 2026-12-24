@@ -1412,7 +1412,7 @@ describe("adversarial draft audit", () => {
     expect([unprobedRes.verdict, unprobedRes.findings.length]).toEqual(["defects", 1]);
     for (const needle of [
       "case/t-1/original-extracted/",
-      "optional extensions in `summary`",
+      "A probe may be artificial",
       "Trace one consequential fact from source through the accepted work",
     ]) {
       expect(crossSession.sent[0]).toContain(needle);
@@ -1716,7 +1716,7 @@ describe("adversarial draft audit", () => {
     );
     expect(covSeat.sent[0]).not.toContain("original, solver");
     expect(covSeat.sent[0]).not.toContain("Host acceptance notes");
-    expect(covSeat.sent[0]).toContain("The Judge sees only code ties");
+    expect(covSeat.sent[0]).toContain("The Judge decides unless code favours one harness");
     expect(covSeat.sent[0]).toContain("Judge criterion (memo): Assess decision consequence.");
     const direct = setup([
       verifyTask("t-1"),
@@ -1739,7 +1739,7 @@ describe("adversarial draft audit", () => {
     );
     expect(direct.sent[0]).toContain("The Judge ranks valid work");
     expect(direct.sent[0]).toContain("Judge criterion (figure): Check that the chart supports the decision.");
-    expect(direct.sent[0]).not.toContain("only code ties");
+    expect(direct.sent[0]).not.toContain("The Judge decides unless");
     expect([covRes.verdict, covRes.findings.length]).toEqual(["defects", 2]);
     expect(refusedIn(covSeat.log, "referee.draft.refused")).toHaveLength(5);
     expect(covRes.findings.map((f) => formatDraftFinding(f))).toEqual([
@@ -1857,15 +1857,7 @@ describe("adversarial draft audit", () => {
         draftEv("defects", "old"),
         { at: "", kind: "exam.drafted", data: { session: "d-1" } },
       ]),
-    ).toEqual({
-      attempts: 1,
-      sessionAudits: 0,
-      latest: [],
-      earlier: [],
-      draftDigest: null,
-      exam: null,
-      summary: null,
-    });
+    ).toEqual({ attempts: 1, sessionAudits: 0, latest: [], earlier: [], draftDigest: null });
     expect(
       persistedDraftDefects([
         draftEv("defects", "kept", { summary: "pass-1 defects" }),

@@ -80,7 +80,7 @@ const isRetryableAuditError = (error: string | null): error is string =>
 const seenInstrument = (seen: DraftSeen): string =>
   draftInstrumentDigest(seen.contract, { checks: seen.checks, tools: join(seen.bundle, ".toolchain") });
 
-export function referenceTrialOf(
+function referenceTrialOf(
   log: string,
   session: string,
   setting: AskedSetting,

@@ -41,7 +41,7 @@ Tie changes to a factor and empirical count (`docs/plan.md`, `question-and-facto
 
 ### Trade-offs to keep in view
 
-- **Grounding and ranking.** Ground exams in OSS engines and multi-file datasets. The brief defines the work. The Examiner chooses how to rank valid answers and the Draft Auditor challenges the measure before freeze. Use `code` for computable distinctions, `judge` when judgement can outweigh a numerical lead, or `tieBreak` for judgement on code ties. Never grade prose by regex.
+- **Grounding and ranking.** Ground exams in OSS engines and multi-file datasets. The brief defines the work. The Examiner chooses how to rank valid answers and the Draft Auditor challenges the measure before freeze. Use `code` for computable distinctions, `judge` when judgement can outweigh a numerical lead, or `tieBreak` for judgement where code does not decide. Never grade prose by regex.
 - **Validity and headroom.** Binary `valid` separates constrained tasks and sets a floor for open-ended work. Keep `[0, 1]` scores proper and affine on averaged losses. Avoid curves that cap single-draw losses. Measure `baseStarter` headroom empirically. If both arms stay less than `TIE_TOLERANCE` from the ceiling, the measure is saturated. Near the floor, check feasibility and partial credit. Compare paired gaps with A/A spread to assess noise. On mixed exams, practice leaves code ties unresolved. The held-out Judge can still distinguish the work.
 - **Unseen transfer over proxies:** Check unseen work separately (`starter-reads.ts` for historical epochs). Claim transfer only with blind native-`pi` benchmarks vs `bareSolver` (`runs bench`), across macOS and Linux.
 
@@ -51,7 +51,7 @@ The host publishes the public contract, resources and released practice under re
 
 The host registers `send_message` only for permitted senders. The task-writing Examiner may send transferable advice to the Builder. This one-way exception to Rule 3 is unredacted and can reflect private knowledge. Check the recorded advice before attributing a gain to independent discovery. Omit held-out details, answers, scores, private checks, Judge criteria and private rulings.
 
-The Practice Auditor can send observations from released practice to the Builder, the Examiner or both. It cannot read either conversation or the private audit. Only an explicit message travels. Neither the Builder nor the Solver has a reply tool.
+The Practice Auditor reviews the campaign inside `compare`, before the pair is frozen and after its tasks are released. It warns and never blocks. The Builder’s critic reads both harnesses. The Examiner’s critic runs only before the freeze and reads the starter’s work alone, so no built harness reaches the Examiner. Both read released tasks, never a compared solve’s outcome. Only an explicit message travels. Neither the Builder nor the Solver has a reply tool.
 
 ## 2. The stance: code owns the conditions, models own the content
 
@@ -66,7 +66,7 @@ Code and OS kernels own walls, limits, verification, pairing, swaps, weights, st
 `design-and-seats` (`seats.md`, `operator-and-harness.md`) owns seat tools and home layouts:
 - **Examiner** (`src/examiner/`): `bash`/`read`/`write`; stages OSS engines, drafts exams, writes tasks and can send hints while the Builder works.
 - **Builder** (`src/builder/`): edits `harness/`, runs practice, inspects traces, freezes candidates; sees only §1's inputs and `kept/`.
-- **Solver** (`src/solver/`): native tools declared in `agent/tools-spec.json` and implemented in `.toolchain/bin/`, selected coding tools (`read`, `bash`, `edit`, `write`), `submit` (plain-workspace `INSTRUCTION.md` + optional `before_submit`, or legacy `answer_format`), bounded by OS wall and `$ANA_SOLVE_CPUS`.
+- **Solver** (`src/solver/`): native tools declared in `agent/tools-spec.json` and implemented in `.toolchain/bin/`, selected coding tools (`read`, `bash`, `edit`, `write`), `submit` (plain-workspace `INSTRUCTION.md`, or legacy `answer_format`), bounded by OS wall and `$ANA_SOLVE_CPUS`.
 - **Verifier** (`src/kernel/verify.ts`, `src/kernel/check-child.ts`): offline Bun TS / Python checks and code objectives; `{ pass, detail }` stays exam-side (`accept.ts`, Auditor, Examiner `try_answer`).
 - **Auditor** (`src/audit/`): rules on reproducible rejections (`solver-fail`, `check-defect`, `unclear`) with probes; casts swapped `referee.pair` on pure-judge and code-tied mixed rubrics (exam side only).
 
@@ -90,7 +90,7 @@ One persistent Builder (`tools/campaign/harness-builder.ts`) drives `compare`; h
 
 ## 7. How a comparison is read
 
-New Examiner campaigns freeze the challenger and incumbent, register newly proposed tasks and solve both arms afresh. One test at the opening level (default 0.05) decides promotion. Starter re-checks and reverts occur only in older logs (`comparison-reading`). Outcomes (`src/kernel/solve.ts`) split into valid pass, failure, excluded (unruled/`check-defect`/`unclear`), and retried non-result (excluded from denominators). Scoring (`src/kernel/compare.ts`, unweighted, cost unscored) ranks validity first, then code objective (`[0, 1]` items or scalar, breaking code ties via unanimous swapped `tieBreak` judge at `±TIE_BREAK_STEP` = `±50` max) or unanimous swapped pure-judge (`±1000`; call 2 skipped on call-1 `neither`). Exact one-sided paired Wilcoxon signed-rank (`isSignificant`) yields the reading beside an embedded A/A control; stalled rounds with headroom trigger `stopRule`.
+New Examiner campaigns freeze the challenger and incumbent, register newly proposed tasks and solve both arms afresh. One test at the opening level (default 0.05) decides promotion. Starter re-checks and reverts occur only in older logs (`comparison-reading`). Outcomes (`src/kernel/solve.ts`) split into valid pass, failure, excluded (unruled/`check-defect`/`unclear`), and retried non-result (excluded from denominators). Scoring (`src/kernel/compare.ts`, unweighted, cost unscored) ranks validity first, then code objective (`[0, 1]` items or scalar, deciding only when every pair of solves agrees, otherwise a unanimous swapped `tieBreak` judge at `±TIE_BREAK_STEP` = `±50` max) or unanimous swapped pure-judge (`±1000`; call 2 skipped on call-1 `neither`). Exact one-sided paired Wilcoxon signed-rank (`isSignificant`) yields the reading beside an embedded A/A control; stalled rounds with headroom trigger `stopRule`.
 
 ## 8. Rules
 

@@ -2,6 +2,8 @@ import {
   effectiveRulings,
   isExcludedRejection,
   practiceRan,
+  type Ran,
+  ranUnder,
   rejected,
   type Solve,
   verdictsOf,
@@ -50,7 +52,7 @@ import { poolOf, practiceRecords } from "../kernel/reports.ts";
 import { releasedVersions, taskStates } from "../kernel/task.ts";
 import { addToSet, clockText, mean, plural } from "../meta/text.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isString, numberOf } from "../meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, numberOf, textOf } from "../meta/json-shape.ts";
 import { short } from "../campaign/admission.ts";
 import { pooled } from "../meta/subprocess.ts";
 import { asError, errorMessage } from "../meta/process.ts";
@@ -138,7 +140,7 @@ function bandOf(rule: ObjectiveRule, author: number, measure: number): string {
   return at === -1 ? "level" : `${bandSize(at)} ${gain > 0 ? "better" : "worse"}`;
 }
 
-export function againstOf(
+function againstOf(
   events: readonly LogEvent[],
   contract: Pick<Contract, "objective">,
 ): (version: string) => Against | null {
@@ -166,7 +168,7 @@ const endingText = (ending: Ending): string =>
 const ownScore = (scores: Readonly<Record<string, number>> | null, id: string) =>
   scores !== null && Object.hasOwn(scores, id) ? scores[id] : undefined;
 
-export function measuredText(verdicts: Verdicts, solve: string, against: Against | null, name: () => string) {
+function measuredText(verdicts: Verdicts, solve: string, against: Against | null, name: () => string) {
   if (against === null) return "";
   const checker = verdicts.get(solve)?.checker;
   const measure = objectiveOf(checker);
@@ -184,7 +186,7 @@ export function measuredText(verdicts: Verdicts, solve: string, against: Against
   return `${overall}${parts.length === 0 ? "" : ` Items (${against.itemAuthors === null ? "vs 1.0" : "vs author"}): ${parts.join(", ")}.`}`;
 }
 
-export function usedText(solve: Solve | undefined): string {
+function usedText(solve: Solve | undefined): string {
   if (solve?.end == null) return "";
   const { start, end } = solve;
   const { wallSeconds, modelTurns } = asRecord(start.limits) ?? {};
@@ -481,6 +483,29 @@ function choosePracticeTasks(bench: Bench, requested: readonly string[]) {
   return chosen;
 }
 
+export function solveLines(
+  { log, contract }: { readonly log: string; readonly contract: Pick<Contract, "objective"> },
+  events: readonly LogEvent[],
+  solves: readonly Ran[],
+  titled: (solve: Ran) => string,
+): string[] {
+  const [againstFor, stands] = [againstOf(events, contract), effectiveRulings(events)];
+  const verdicts = verdictsOf(events);
+  const calls = readSolveCalls(
+    log,
+    solves.map(({ id }) => id),
+  );
+  return solves.map((solve) => {
+    const { id, ending, under, start } = solve;
+    const result =
+      start.comparison !== undefined
+        ? "compared, result withheld."
+        : `${isExcludedRejection(events, solve, stands) ? "rejection set aside" : textOf(ending?.outcome)}.${measuredText(verdicts, id, againstFor(under.task), () => "the objective")}`;
+    const used = new Set(calls.get(id)?.map((c) => (c.isError ? `${c.tool} (error)` : c.tool)));
+    return `${id} · ${titled(solve)} · ${result}${usedText(solve)} ${[...used].join(", ")}`;
+  });
+}
+
 async function formatPracticeResults(
   bench: Bench,
   ran: HarnessSnapshot,
@@ -682,7 +707,7 @@ async function readDeliveredFile(
   return text(`${page}${refs.length === 0 ? "" : `\nembedded images: ${refs.join(", ")}`}`);
 }
 
-export function traceTool(bench: Bench): AgentTool {
+export function traceTool(bench: Bench, listed?: ReadonlySet<string>): AgentTool {
   return tool({
     name: "read_trace",
     description:
@@ -696,7 +721,9 @@ export function traceTool(bench: Bench): AgentTool {
     execute: async (args) => {
       const versions = new Set(bench.tasks.map(({ version }) => version));
       const events = readCompact(bench.request.log, TRACE_KINDS);
-      const ran = practiceRan(events).find(({ id }) => id === args.solve);
+      const ran = (
+        listed === undefined ? practiceRan(events) : ranUnder(events).filter(({ id }) => listed.has(id))
+      ).find(({ id }) => id === args.solve);
       if (
         ran === undefined ||
         (!versions.has(ran.under.task) &&
@@ -737,7 +764,7 @@ export function traceTool(bench: Bench): AgentTool {
           : "not recorded";
       return text(
         [
-          `ending: ${outcome}`,
+          ...(ran.start.comparison === undefined ? [`ending: ${outcome}`] : []),
           answer === undefined
             ? "no answer was submitted"
             : `submitted answer: ${capturedJsonStringify(answer)}`,

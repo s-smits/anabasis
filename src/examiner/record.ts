@@ -624,7 +624,7 @@ function supplyHealthLines(
   const ready = pool.frontier.length;
   const request =
     ready < target
-      ? "Write fresh tasks for the frozen candidate. Where a kind of work leaves the reference room, write several tasks of it, each with other data and another decision, before you build the next checker."
+      ? "Write fresh tasks for the frozen candidate. Where a kind of work leaves the reference room, write several tasks of it, each with other data and another decision."
       : "Target met. Call `finish` when satisfied with coverage.";
   const [highVariance, repeated]: [string[], string[]] = [[], []];
   for (const [v, id] of heldIdByVersion) {
@@ -714,7 +714,7 @@ export function taskHistory(
         active && formatInventory(cut !== undefined),
         (active || ctx.isFresh) && health !== "" && health,
         releasedFamilies.length > 0 &&
-          `Practised families, closed for good: ${releasedFamilies.join(", ")}. The Builder prepares for these kinds of work. Let about half of the next exam ask for them again, each in a new family whose data, sources and decision make the practised answer useless, and the rest for kinds not practised. Where a checker you already have fits the new data, use it again.`,
+          `Practised families, closed for good: ${releasedFamilies.join(", ")}. The Builder prepares for these kinds of work. Let about half of the next exam ask for them again, each in a new family whose data, sources and decision make the practised answer useless, and the rest for kinds not practised.`,
       ]).join("\n") || null;
     const promotion = cut === undefined || since > cut ? events[since] : undefined;
     let promoted: string | null = null;

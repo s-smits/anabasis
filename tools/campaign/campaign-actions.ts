@@ -95,7 +95,6 @@ export interface CampaignContext {
   failed: { readonly move: string; readonly why: string } | null;
   examining?: { session: string; readonly done: Promise<void>; awaited?: boolean } | null;
   releasing?: Promise<void>;
-  reviewing?: Promise<void>;
   examiner?: ReturnType<typeof conversing>;
   queuedHints?: string[];
 }
@@ -162,7 +161,7 @@ async function practiceWaitNotice(before: readonly LogEvent[], after: readonly L
   const total = taskSets(after).released.length;
   const rel = total - taskSets(before).released.length;
   const updates = [
-    practiceAdvice(after, "builder") && "Practice advice arrived while compare waited.",
+    builderAdvice(b.request.log),
     ...(endedSolves(practiceRan(after)).length > endedSolves(practiceRan(before)).length
       ? ["In-flight practice solves finished while compare waited.", (await practiceFeedback(b, after)).line]
       : []),
@@ -171,7 +170,7 @@ async function practiceWaitNotice(before: readonly LogEvent[], after: readonly L
   ].filter(Boolean);
   return updates.length === 0
     ? null
-    : [...updates, "Review the updates or call compare again to measure harness/ as it stands."].join(" ");
+    : [...updates, "Review the updates or call compare again to measure harness/ as it stands."].join("\n");
 }
 
 function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: ScheduledAction) {
@@ -331,7 +330,6 @@ async function topUpForCompare(
   before: readonly LogEvent[],
 ) {
   await b.practising;
-  await c.reviewing;
   const probe = async () => {
     if (signal?.aborted === true || c.failed !== null || b.fatal !== null) return null;
     const r = actionTurn(c);
@@ -340,8 +338,11 @@ async function topUpForCompare(
   };
   if (freshIncumbent(before) && pendingDecision(before) === null) {
     await examEnded(c, b);
+    const asked = await probe();
+    if (asked === null || !("move" in asked.named)) return;
+    await review(c, b, "before", asked.named.move.fresh);
     const ch = await probe();
-    if (ch === null || !("move" in ch.named)) return;
+    if (ch === null || !("move" in ch.named) || boundedPause(ch.turn.events, c.began)) return;
     const notice = await practiceWaitNotice(before, ch.turn.events, b);
     if (notice !== null) return notice;
     append(c.log, "build.checkpoint", {
@@ -397,37 +398,44 @@ async function applyPendingPromotions(c: CampaignContext, b: Bench): Promise<str
   ];
 }
 
-function reviewPendingPractice(c: CampaignContext, b: Bench) {
+async function review(c: CampaignContext, b: Bench, place: "before" | "after", candidate?: string) {
   const { practiceReviewer: reviewer, repoRoot, otherTrees, packRoots, contract } = b.request;
-  if (reviewer === undefined || spent(c, b)) return;
   const { turn, decided } = actionTurn(c);
   const { events } = turn;
-  const comparison = comparisonsOf(events).at(-1);
   if (
-    decided.move === "end" ||
-    decided.move === "promote" ||
-    boundedPause(events, c.began) ||
-    comparison?.reported == null
+    reviewer === undefined ||
+    spent(c, b) ||
+    isEndingMove(decided.move) ||
+    pendingDecision(events) !== null ||
+    boundedPause(events, c.began)
   )
     return;
-  const full = readCompact(c.log, null);
-  const comp = comparisonsOf(full).at(-1);
-  if (comp?.reported == null) return;
-  c.reviewing = auditPractice({
-    log: c.log,
-    events: full,
-    comparison: comp,
-    repoRoot,
-    otherTrees,
-    packRoots,
-    contract,
-    reviewer,
-    tasks: b.tasks,
-    sharedDir: b.sharedDir,
-    trace: traceTool(b),
-    signal: b.kill,
-    steer: (m) => b.steer(m),
-  }).catch((error: unknown) => failMove(c, b, "build", error));
+  const last = campaignOf(events).steps.findLast(({ step }) => step === "comparison");
+  const pair =
+    candidate !== undefined
+      ? { old: b.reference.harness.digest, fresh: candidate }
+      : isTalliedComparison(last)
+        ? last
+        : null;
+  if (pair === null) return;
+  await b.within(() =>
+    auditPractice({
+      log: c.log,
+      place,
+      last: last?.id ?? null,
+      old: pair.old,
+      fresh: pair.fresh,
+      repoRoot,
+      otherTrees,
+      packRoots,
+      contract,
+      reviewer,
+      tasks: b.tasks,
+      sharedDir: b.sharedDir,
+      trace: (solves) => traceTool(b, solves),
+      signal: b.kill,
+    }),
+  );
 }
 
 async function settleCompare(
@@ -445,18 +453,17 @@ async function settleCompare(
     n === 0 ? "0/0" : `${String(e)}/${String(n)} (${String(Math.round((100 * e) / n))}%)`;
   const promoted = await applyPendingPromotions(c, b);
   let [examNote, practiceNote]: [string | null, string | null] = [null, null];
+  if ((await releasePendingPractice(c, `comparison ${id} reported`, b)) && freshIncumbent(ev))
+    practiceNote = "New practice tasks from this comparison are in shared/practice/.";
+  await refreshCampaign(c, b);
+  await review(c, b, "after");
   const pauseHit =
     checkAblationPause(c.log, c.values) !== null || boundedPause(readCompact(c.log, TRACE_KINDS), c.began);
-  if (actionTurn(c).decided.move !== "end" && pauseHit) {
+  const { move } = actionTurn(c).decided;
+  if (move !== "end" && pauseHit) {
     await examEnded(c, b);
     b.halt.abort();
-  } else {
-    if ((await releasePendingPractice(c, `comparison ${id} reported`, b)) && freshIncumbent(ev))
-      practiceNote = "New practice tasks from this comparison are in shared/practice/.";
-    await refreshCampaign(c, b);
-    if (tallied) reviewPendingPractice(c, b);
-    if (actionTurn(c).decided.move === "examine") examNote = await startBackgroundExaminer(c, b, signal);
-  }
+  } else if (move === "examine") examNote = await startBackgroundExaminer(c, b, signal);
   const started = startOf(ev, id);
   const digest = asString(started?.fresh);
   const errs =
@@ -478,6 +485,7 @@ async function settleCompare(
     note || null,
     ...promoted,
     practiceNote,
+    builderAdvice(c.log) || null,
     examNote,
   ]
     .filter(isString)
@@ -571,7 +579,7 @@ async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | un
 
 export function builderAdvice(log: string): string {
   const pending = practiceAdvice(readCompact(log, CALL_KINDS), "builder");
-  return pending === "" ? "" : `Practice Auditor (optional):\n${pending}`;
+  return pending === "" ? "" : `Practice Auditor:\n${pending}`;
 }
 
 export function campaignTools(
@@ -600,8 +608,8 @@ export function campaignTools(
     );
     return {
       start: async () => {
+        await review(c, b, "after");
         const start = opening === "starts-examiner" ? await startBackgroundExaminer(c, b, undefined) : null;
-        reviewPendingPractice(c, b);
         return [builderAdvice(c.log), start].filter(Boolean).join("\n\n");
       },
       tools: [compare],
@@ -617,8 +625,6 @@ export function campaignTools(
         halted(c, b);
       },
       closing: async () => {
-        const { reviewing } = c;
-        if (reviewing !== undefined) await b.within(() => reviewing);
         await examEnded(c, b);
         await c.examiner?.close();
       },

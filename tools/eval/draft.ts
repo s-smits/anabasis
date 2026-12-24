@@ -38,7 +38,7 @@ import {
   testSolverOf,
   worktreesOf,
 } from "../campaign/campaign.ts";
-import { draftReading, packageOf, readPack, sweepResources } from "../campaign/exam.ts";
+import { draftReading, packageOf, plainAnswers, readPack, sweepResources } from "../campaign/exam.ts";
 import { rubricLaneOf } from "../campaign/round.ts";
 import { keepReading } from "./accept.ts";
 
@@ -114,7 +114,9 @@ export function referenceTrialOf(
   };
 }
 
-function draftAuditGate(given: DraftReview & { readonly session: string }) {
+function draftAuditGate(
+  given: DraftReview & { readonly session: string; readonly plain?: ReturnType<typeof plainAnswers> },
+) {
   let previous: DraftAuditCase["previous"];
   return async (seen: DraftSeen, signal?: AbortSignal): Promise<DraftReading> => {
     const { contract, checks, verify, tasks, controls } = seen;
@@ -150,6 +152,7 @@ function draftAuditGate(given: DraftReview & { readonly session: string }) {
         verify,
         tasks,
         controls,
+        tried: given.plain?.of(seen) ?? [],
         notes,
         priorFindings,
         earlier,
@@ -287,7 +290,8 @@ export async function runDraft(input: {
   const tried = () => [...referenceTrial(readCompact(log, TRACE_KINDS)).lines.values()];
   let offered = false;
   let last: DraftSeen | undefined;
-  const auditClean = draftAuditGate({ ...review, session: id });
+  const plain = plainAnswers(log);
+  const auditClean = draftAuditGate({ ...review, session: id, plain });
   const reading = async (draft: Draft, home?: string, signal?: AbortSignal): Promise<DraftReading> => {
     const { faults, read: seen } = await draftReading(dirname(log), draft, jobs, home);
     last = seen;
@@ -302,14 +306,10 @@ export async function runDraft(input: {
       affords(log, seen.tasks.length)
     ) {
       offered = true;
+      const from = read(log, TRACE_KINDS).length;
       await trial(seen, signal);
-      const { lines } = referenceTrial(readCompact(log, TRACE_KINDS));
-      if (!halted() && lines.size > 0)
-        return {
-          faults,
-          notes,
-          trial: seen.tasks.map(({ taskId }) => lines.get(taskId) ?? `${taskId}: not tried`),
-        };
+      const told = plain.keep(seen, from);
+      if (!halted() && told !== null) return { faults, notes, trial: told };
     }
     if (halted()) return { faults: ["draft session was aborted"], notes };
     return auditClean(seen, signal);

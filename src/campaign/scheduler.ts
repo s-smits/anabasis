@@ -110,14 +110,12 @@ const enoughWrittenSince = (state: CampaignState, reading: Reading): boolean =>
   heldOutAfter(state.events, Math.max(reading.at, state.refAt)) >= minUnanimousTasks(state.plan.wanted.level);
 
 function stalledRounds({ events, reports, reference }: CampaignState) {
-  const read = Math.max(...reports.map(({ at }) => at));
-  const compared = reports.map(({ id, old, report, reported }) => ({
+  const sound = reports.filter(({ report }) => report.reading !== "check-defects");
+  const read = Math.max(...sound.map(({ at }) => at));
+  const compared = sound.map(({ id, old, report, reported }) => ({
     at: reported,
     id,
-    gain:
-      report.reading !== "not-scored" &&
-      report.scored !== null &&
-      (old !== reference || headroomStatus(report) === "open"),
+    gain: report.reading !== "not-scored" && (old !== reference || headroomStatus(report) === "open"),
   }));
   const gatedAt = new Map(
     eventsOf(events, "task.gate").map(({ index, event: { data } }) => [data.version, index] as const),

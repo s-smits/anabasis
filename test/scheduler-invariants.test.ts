@@ -875,6 +875,21 @@ describe("scheduler decision boundaries", () => {
         { ...PLAN, patience: 1 },
       ).why,
     ).toContain("1 Examiner session");
+    const spoiled = [
+      ...defectLog,
+      ...compared("g-1", STARTER, "h-1", "no-step", { valid: noRoomValid }),
+      ...compared("g-2", STARTER, "h-1", "check-defects"),
+    ];
+    expect(supplyRun(spoiled, PLAN)).toBe(0);
+    const suppliedBetween = [
+      ...defectLog,
+      ...["g-1", "g-2"].flatMap((id) => compared(id, STARTER, "h-1", "no-step", { valid: noRoomValid })),
+      ...held("n-1"),
+      examFin("x-1", ["n-1"]),
+      ...compared("g-3", STARTER, "h-1", "check-defects"),
+      examFin("x-2"),
+    ];
+    expect(supplyRun(suppliedBetween, PLAN)).toBe(1);
     expect(
       nextAction([...defectLog, ...compared("g-1", STARTER, "h-1", "no-step", { valid: roomValid })], PLAN)
         .why,

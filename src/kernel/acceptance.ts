@@ -189,6 +189,7 @@ function doNothingAnswer(
 
 const UNIT_HIGHER = { direction: "higher", scale: "unit" } as const;
 const SPECIALIST_CEILING = 0.8;
+const PROBES_AT_ONCE = 4;
 const SIDES = ["before", "after"] as const;
 type Side = (typeof SIDES)[number];
 const decoyDir = (side: Side, kind: "decoy" | "unrelated") =>
@@ -373,7 +374,7 @@ export async function probeWitnessFiles(input: {
       retry: null,
       notes: [],
     };
-  const probed = await pooled(singleFileOmissions(witness, true), 4, async (probe) => ({
+  const probed = await pooled(singleFileOmissions(witness, true), PROBES_AT_ONCE, async (probe) => ({
     probe,
     res: await verify(task, probe.answer ?? witness.answer, signal, probe.files),
   }));

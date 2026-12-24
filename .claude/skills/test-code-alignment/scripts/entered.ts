@@ -98,19 +98,14 @@ function enteredFrom(marks: string, marked: readonly Marked[]): EnteredFiles {
 }
 
 export function joinEntered(all: readonly EnteredFiles[]): EnteredFiles {
-  const files = new Map<string, Map<string, Set<string>>>();
-  for (const [file, functions] of all.flatMap((one) => Object.entries(one))) {
-    const into = files.get(file) ?? new Map<string, Set<string>>();
-    files.set(file, into);
-    for (const [name, by] of Object.entries(functions))
-      into.set(name, new Set([...(into.get(name) ?? []), ...by]));
-  }
-  return Object.fromEntries(
-    [...files].map(([file, functions]) => [
-      file,
-      Object.fromEntries([...functions].map(([name, by]) => [name, [...by]])),
-    ]),
-  );
+  const joined = <T>(records: readonly Readonly<Record<string, T>>[], merge: (each: readonly T[]) => T) =>
+    Object.fromEntries(
+      [...Map.groupBy(records.flatMap(Object.entries<T>), ([key]) => key)].map(([key, rows]) => [
+        key,
+        merge(rows.map(([, value]) => value)),
+      ]),
+    );
+  return joined(all, (functions) => joined(functions, (by) => [...new Set(by.flat())]));
 }
 
 export const testsOf = (entered: Entered | undefined, name: string) =>

@@ -21,6 +21,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
+import { statEntries } from "../src/meta/digest.ts";
 import { join } from "../src/meta/path.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { errorMessage } from "../src/meta/process.ts";
@@ -137,11 +138,17 @@ describe("the harnesses a campaign kept, in a Builder's home", () => {
     const [large, small] = ["b".repeat(64), "c".repeat(64)];
     keep(states, large, { name: "tree-1", bytes: 10 });
     keep(states, small, { name: "tree-2", bytes: 10 });
-    const helper = openSync(join(states, "tree-1", "bin", "engine"), "w");
-    ftruncateSync(helper, 101 * 1024 * 1024);
-    closeSync(helper);
     const trees = join(home, ".trees", "campaign");
     symlinkSync("run", join(states, "tree-2", "bin", "alias"));
+    for (const [tree, over] of [
+      [join(states, "tree-1"), 1],
+      [join(states, "tree-2"), 0],
+    ] as const) {
+      const engine = openSync(join(tree, "bin", "engine"), "w");
+      const others = statEntries(tree).reduce((sum, { stat }) => sum + stat.size, 0);
+      ftruncateSync(engine, 100 * 1024 * 1024 + over - others);
+      closeSync(engine);
+    }
     for (const into of ["one", "two"]) copyHarness(join(states, large), join(home, into), trees);
     copyHarness(join(states, small), join(home, "three"), trees);
     for (const into of ["one", "two"]) {

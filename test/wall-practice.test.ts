@@ -177,6 +177,7 @@ async function reviewed(
     after = false,
     halt = false,
     retry = false,
+    limit = false,
     key = 0,
   } = {},
 ) {
@@ -198,7 +199,8 @@ async function reviewed(
   const views: string[][] = [];
   const seats = new Set<string | undefined>();
   const halted = new AbortController();
-  let dropping = false;
+  const reset = Math.floor(Date.now() / 1000) + 3600;
+  let fault = limit ? `Claude AI usage limit reached|${String(reset)}` : null;
   const reviewer = scriptedModel(
     crash
       ? [{ error: "the provider is gone" }, { error: "the provider is gone" }]
@@ -209,9 +211,10 @@ async function reviewed(
             );
             const role = JSON.stringify(getCurrentSystemPrompt(ctx.messages));
             const besides = role.includes("the Examiner beside you") ? 0 : 1;
-            if (dropping && besides === 1) {
-              dropping = false;
-              return { error: "WebSocket closed 1000" };
+            if (fault !== null && besides === 1) {
+              const error = fault;
+              fault = null;
+              return { error };
             }
             if (halt && besides === 1 && results.length > 0) halted.abort();
             const listed = [...opening.matchAll(/(s-\d+) · task/gu)].map(([, id]) => id ?? "");
@@ -244,6 +247,7 @@ async function reviewed(
         ...reviewer,
         effort: "medium",
         wallSeconds: 75,
+        sleep: async () => {},
         models: (_home, _shutdown, _cwd, id) => {
           seats.add(id);
           return reviewer.models();
@@ -253,8 +257,10 @@ async function reviewed(
   try {
     await review(aborted ? AbortSignal.abort() : halted.signal);
     if (again) await review();
-    dropping = retry;
-    if (retry) await review(undefined, "b-2");
+    if (retry) {
+      fault = "WebSocket closed 1000";
+      await review(undefined, "b-2");
+    }
     return { events: read(log), views: views.filter(() => true), seats };
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -409,6 +415,18 @@ describe("the Practice Auditor", () => {
     expect(ownOf("practice-b-1-before-builder")).toBeCloseTo(0, 9);
     expect(ownOf("practice-b-2-before-examiner")).toBeCloseTo(0, 9);
     expect(ownOf("practice-b-2-before-builder")).toBeGreaterThan(0.0001);
+  });
+
+  it("waits out the login's limit within the same review", async () => {
+    const { events } = await reviewed(seedOf({}), { limit: true });
+    expect(notesIn(events).map(({ crash, cut }) => [crash, cut])).toEqual([
+      [null, false],
+      [null, false],
+    ]);
+    const waits = events.filter(({ kind }) => kind === "campaign.waited");
+    expect(waits.map(({ data }) => [data.for, data.referee])).toEqual([
+      ["provider", "practice-b-1-before-builder"],
+    ]);
   });
 
   it("records a crash as the review it was, repeats a stopped one, and spends nothing without budget", async () => {

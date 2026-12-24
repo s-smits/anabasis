@@ -22,7 +22,10 @@ const DELETES =
 
 const HANDS_ON = /^(?:src\/meta|tools\/run(?:s|time)|\.claude\/skills\/test-code-alignment\/scripts)\//u;
 
-export const isMacOnly = (file: string): boolean => basename(file).startsWith("darwin");
+const isMacOnly = (file: string): boolean => basename(file).startsWith("darwin");
+
+export const barredFrom = (boxed: boolean, file: string, guarded: ReadonlySet<string>): boolean =>
+  boxed ? isMacOnly(file) : guarded.has(file);
 
 export const inBox = (): boolean => systemType() === "Linux" && Bun.which("bwrap") !== null;
 

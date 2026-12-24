@@ -25,7 +25,7 @@ import {
   takeSlot,
   taskOn,
 } from "#tools/runtime/router/slot.ts";
-import { boxable, inBox, isMacOnly } from "./box.ts";
+import { barredFrom, boxable, inBox } from "./box.ts";
 import type { Entered, TestNames } from "./entered.ts";
 import type { Result, Yields } from "./shared.ts";
 import { TYPES } from "./types.ts";
@@ -510,8 +510,8 @@ export async function runFleetMutants<J extends FleetJob>(
   const boxedFiles = tasks.flatMap(({ job }) => (guarded.has(job.file) ? [job.file] : []));
   const ineligible = new Set(
     workers.flatMap((w) =>
-      (isBoxed(w) ? tasks.map(({ job }) => job.file).filter(isMacOnly) : boxedFiles).map(
-        (file) => `${w.name}\0${file}`,
+      tasks.flatMap(({ job: { file } }) =>
+        barredFrom(isBoxed(w), file, guarded) ? [`${w.name}\0${file}`] : [],
       ),
     ),
   );

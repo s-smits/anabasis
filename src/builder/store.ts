@@ -658,7 +658,7 @@ export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool 
   return tool({
     name: "check_harness",
     description:
-      "Validate harness/ (free): open/freeze check, env.sh, installed programs, hook & docs, practice use, portability, and campaign coupling.",
+      "Validate harness/ (free): open/freeze check, env.sh, installed programs & docs, practice use, portability, and campaign coupling.",
     parameters: Type.Object({}),
     execute: async (_args, _api, context) =>
       await frozen(bench, async ({ dir, harness }) => {

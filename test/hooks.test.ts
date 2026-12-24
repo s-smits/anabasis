@@ -51,9 +51,11 @@ function seat(body: string | null, { turnsLeft = 5, seconds = 600, blocked = fal
 
 describe("the look a kept harness takes at submit", () => {
   it("pauses once, bounded, and knows the files the solver started with", async () => {
-    const { home, hook, submit } = seat(`cat "$ANA_INPUTS"; exit 1`);
+    const { home, hook, submit } = seat(`cat "$ANA_INPUTS"; echo noise >&2; exit 1`);
     lay(home, { "input.csv": "changed", "report.md": "x" });
-    expect(await submit()).toStartWith(`${BEFORE_SUBMIT_NUDGE_PREFIX}:\n{"input.csv":"`);
+    const told = await submit();
+    expect(told).toStartWith(`${BEFORE_SUBMIT_NUDGE_PREFIX}:\n{"input.csv":"`);
+    expect(told).not.toContain("noise");
     expect(await submit()).toBeNull();
     expect(hook.figures()).toMatchObject({ before_submit: { ran: 1, spoke: 1, failed: 0 } });
     const long = (await seat("yes finding | head -c 40000; exit 1").submit()) ?? "";

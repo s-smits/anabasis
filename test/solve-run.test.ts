@@ -1395,7 +1395,9 @@ if Path("a b.txt").read_text() == "damaged":
         ],
         { limits: { ...LIMITS, shellDefaultSeconds: 1, shellMaxSeconds: 1, modelTurns: 4 } },
       );
-      lay(timedOut.request.harness, { ".toolchain/hooks/before_submit": ["#!/bin/sh\nsleep 5\n", 0o755] });
+      lay(timedOut.request.harness, {
+        ".toolchain/hooks/before_submit": ["#!/bin/sh\necho half\nsleep 5\n", 0o755],
+      });
       expect(await solve(timedOut.request, noWait)).toEqual({ outcome: "pass" });
       const timedSubmits = timedOut
         .events()
@@ -1403,6 +1405,10 @@ if Path("a b.txt").read_text() == "damaged":
         .map(({ data }) => (isString(data.text) ? data.text : ""));
       expect(timedSubmits).toHaveLength(1);
       expect(timedSubmits[0]).toContain("Submitted.");
+      expect(timedSubmits[0]).not.toContain("half");
+      expect(timedOut.events().find(({ kind }) => kind === "solve.finished")?.data.hooks).toMatchObject({
+        before_submit: { ran: 1, spoke: 0, failed: 1 },
+      });
 
       const liveHook = setup(
         [

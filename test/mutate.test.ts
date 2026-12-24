@@ -198,6 +198,8 @@ it("ends", () => { if (!ready(1)) { const child = Bun.spawn([process.execPath, "
         'import { expect, it } from "bun:test"; it("never holds", () => expect(1).toBe(2));\n',
       "test/pass.test.ts":
         'import { expect, it } from "bun:test"; it("a", () => expect(1).toBe(1)); it("b", () => expect(1).toBe(1));\n',
+      "test/slow.test.ts":
+        'import { expect, it } from "bun:test"; it("takes long", async () => { await Bun.sleep(1500); expect(1).toBe(1); });\n',
       "test/names.test.ts": `import { expect, it } from "bun:test"; import { ready } from "../src/wait.ts";
 let seen = 0; it("first", () => { seen += 1; expect(ready(1)).toBe(true); }); it("second", () => { expect(seen).toBe(1); expect(ready(1)).toBe(true); });
 `,
@@ -223,6 +225,16 @@ let seen = 0; it("first", () => { seen += 1; expect(ready(1)).toBe(true); }); it
       answer: { id: drop.id, passed: [], caught: "test/names.test.ts", by: "first" },
     });
     expect(parted.some((one) => "unfit" in one && one.unfit.endsWith(" -t ^(?:second)$"))).toBe(true);
+
+    const hard = flip(["slow", "pass", "hang"].map((name) => ({ test: `test/${name}.test.ts`, ms: 1000 })));
+    const easy = ["one", "two"].map((id) => ({ ...hard, id, tests: hard.tests.slice(1, 2) }));
+    for (const [faults, tried] of [
+      [[hard, ...easy], 1],
+      [[hard, ...easy.slice(1)], 3],
+    ] as const) {
+      const passed = hard.tests.slice(0, tried).map(({ test }) => test);
+      expect(await ask(tree, faults)).toContainEqual({ answer: { id: hard.id, passed } });
+    }
 
     const stopped = new AbortController();
     stopped.abort();

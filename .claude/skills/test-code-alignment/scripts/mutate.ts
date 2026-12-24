@@ -20,7 +20,7 @@ const USAGE = [
   "       mutate.ts status <tree> [path]... [--diff <base>]",
 ].join("\n");
 const [TRIES, TYPE_COPIES, SAY_MS] = [3, 2, 60_000];
-const [DENSE_FUNCTION, DENSE_FILE] = [5, 10];
+const [DENSE_FUNCTION, DENSE_FILE, MOST_EACH] = [5, 10, 60];
 
 const placeOf = ({ file, fn }: Fault) => `${file}\0${fn}`;
 
@@ -201,7 +201,7 @@ function faultRound(round: Round, book: Book) {
               Number(isScarce(place, b)) - Number(isScarce(place, a)) ||
               (nth.get(a.id) ?? 0) - (nth.get(b.id) ?? 0),
           );
-          const taken = first.slice(0, Math.max(place.workers, Math.min(place.workers * 24, share)));
+          const taken = first.slice(0, Math.max(place.workers, Math.min(place.workers * MOST_EACH, share)));
           const faults = taken.map((fault) => {
             const { id, file, start, end, text } = fault;
             const tests = notebook.likeliest(fault, leftAt(place, fault));

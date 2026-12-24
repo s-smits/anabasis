@@ -1,4 +1,4 @@
-import { gatedSince, starterIn } from "../campaign/climb.ts";
+import { starterIn } from "../campaign/climb.ts";
 import {
   type Paired,
   pairSwapStatus,
@@ -519,7 +519,7 @@ function rowDetail(
   ans: TaskSolveStats | undefined,
   ctx: RecordContext,
 ): string[] {
-  if (block !== "reference-all" && block !== "reference-partial")
+  if (!["reference-all", "reference-partial", "practice"].includes(block))
     return [
       ctx.pool.referenceFeasible.has(version) ? "a valid answer on record" : "no valid answer on record",
     ];
@@ -546,7 +546,7 @@ function collectTaskRows(
 ) {
   const { proposals, states, pool, answered, faulted, flagged, referenceTraces } = ctx;
   const [lines, heldIdByVersion] = [new Map<string, string[]>(), new Map<string, string>()];
-  const [listed, heldFamilies, metricRows]: [string[], string[], JsonObject[]] = [[], [], []];
+  const [heldFamilies, metricRows]: [string[], JsonObject[]] = [[], []];
   const frontier = new Set(pool.frontier);
   for (const { taskId, family } of tasks) {
     const version = proposals.get(taskId)?.version ?? "";
@@ -562,9 +562,9 @@ function collectTaskRows(
         : state === "disputed"
           ? "faulted"
           : (pool.outcomes.get(version) ?? "new");
-    const plain = ["practice", "earlier-reference", "faulted"].includes(block);
+    const practised = block === "practice";
+    const plain = ["earlier-reference", "faulted"].includes(block);
     const heading = BLOCKS[block];
-    if (block !== "practice") listed.push(version);
     pushTo(
       lines,
       heading,
@@ -573,10 +573,10 @@ function collectTaskRows(
         ...(plain ? [] : rowDetail(block, version, ans, ctx)),
         !plain &&
           ans !== undefined &&
-          ans.comparisons > 1 &&
+          (practised || ans.comparisons > 1) &&
           `reference passed ${ratio(ans.passed, ans.attempted)} attempts across ${plural(ans.comparisons, "comparison")}`,
         fault !== undefined && `check fault: ${[...fault].join(", ")}`,
-        !plain && flaggedReason !== undefined && `flagged by ref: ${flaggedReason}`,
+        !plain && !practised && flaggedReason !== undefined && `flagged by ref: ${flaggedReason}`,
       ]).join("; "),
     );
     const ansFields =
@@ -602,7 +602,7 @@ function collectTaskRows(
       ...keyIfDefined("flaggedReason", flaggedReason),
     });
   }
-  return { lines, listed, metricRows, heldIdByVersion, heldFamilies };
+  return { lines, metricRows, heldIdByVersion, heldFamilies };
 }
 
 function supplyHealthLines(
@@ -697,14 +697,12 @@ export function taskHistory(
       ]).join("\n") || null;
     let promoted: string | null = null;
     if (promotion !== undefined && (cut === undefined || promotion.index >= cut)) {
-      const under = new Set(gatedSince(events, promotion.index));
-      const before = collected.listed.filter((v) => !under.has(v)).length;
       const on = asRecord(asArray(promotion.event.data.rests)[0])?.comparison;
       const lead =
         promotion.event.kind === "harness.reverted"
           ? "The reference harness was reverted to an earlier harness."
           : `The reference harness was promoted${isString(on) ? ` on the step of comparison ${on}` : ""}.`;
-      promoted = `${lead} ${ratio(before, collected.listed.length)} listed predate it. Prior home files are from the old reference.`;
+      promoted = `${lead} Prior home files are from the old reference.`;
     }
     const refusedRows =
       cut !== undefined

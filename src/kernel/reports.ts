@@ -10,7 +10,6 @@ import {
   ranUnder,
   rejected,
   settingId,
-  verdictsOf,
   wrongPasses,
   wrongPassesIn,
 } from "./solves.ts";
@@ -32,13 +31,10 @@ import { countBy, hasText, pushTo } from "../meta/text.ts";
 import {
   judgeIn,
   minUnanimousTasks,
-  objectiveCeiling,
   objectiveRuleIn,
-  objectiveScoreDelta,
   pairArms,
   type Paired,
   splitMirroredAA,
-  TIE_TOLERANCE,
   validityConsistency,
 } from "./compare.ts";
 import {
@@ -50,7 +46,7 @@ import {
   REFERENCE_KINDS,
 } from "./log.ts";
 import { releasedVersions, taskSets, taskStates } from "./task.ts";
-import { objectiveOf, validScores } from "./verify.ts";
+import { validScores } from "./verify.ts";
 
 export interface ComparisonReport {
   readonly session: string;
@@ -489,35 +485,6 @@ export function releaseOrder(
   ]);
 }
 
-const FULL_CREDIT = 1;
-
-function creditLost(events: readonly LogEvent[], { session, data }: ComparisonReport): Map<string, boolean> {
-  const rule = objectiveRuleIn(data);
-  const { bests } = poolOf(events);
-  const [rulings, verdicts] = [effectiveRulings(events), verdictsOf(events)];
-  const wrong = wrongPasses(asRecord(asRecord(data.settled)?.passes) ?? {});
-  const own = ranUnder(events).filter(
-    (solve) =>
-      solve.under.side === "test" &&
-      solve.start.comparison === session &&
-      solve.under.harness === data.old &&
-      passed(solve) !== null &&
-      !isExcludedRejection(events, solve, rulings),
-  );
-  const lostBy = (solve: (typeof own)[number]): number => {
-    if (passed(solve) !== true || wrong.has(solve.id)) return FULL_CREDIT;
-    if (rule === undefined) return 0;
-    const ceiling = objectiveCeiling(rule, bests.get(solve.under.task));
-    return Math.max(0, objectiveScoreDelta(rule, ceiling, objectiveOf(verdicts.get(solve.id)?.checker)));
-  };
-  return new Map(
-    [...Map.groupBy(own, ({ under }) => under.task)].map(([task, list]) => [
-      task,
-      list.reduce((sum, solve) => sum + lostBy(solve), 0) / list.length >= TIE_TOLERANCE,
-    ]),
-  );
-}
-
 export function freshPractice(events: readonly LogEvent[], practice: number): string[] {
   if (practice === 0 || pendingDecision(events) !== null) return [];
   const [previous, last] = [undefined, undefined, ...lastReports(events)].slice(-2);
@@ -525,16 +492,7 @@ export function freshPractice(events: readonly LogEvent[], practice: number): st
   const earlier = new Set(
     eventsOf(events, "task.proposed", previous?.index ?? -1).map(({ event }) => event.data.version),
   );
-  const frontier = poolOf(events).frontier.filter((version) => !earlier.has(version));
-  const lost = last === undefined ? new Map<string, boolean>() : creditLost(events, last);
-  const saturated = ![...lost.values()].includes(true);
-  const families = familiesOf(events);
-  const familyOf = (version: string) => {
-    const family = families.get(version);
-    return hasText(family) ? canonicalFamily(family) : version;
-  };
-  const open = new Set(frontier.filter((version) => saturated || lost.get(version) !== false).map(familyOf));
-  return frontier.filter((version) => open.has(familyOf(version)));
+  return poolOf(events).frontier.filter((version) => !earlier.has(version));
 }
 
 export function familyConcentration(families: readonly (string | null | undefined)[], planned: number) {

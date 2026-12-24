@@ -9,7 +9,7 @@ Expands `AGENTS.md` §6 (recorded terms, practice release, refusals, defaults). 
 
 New Examiner campaigns record `freshIncumbent` at opening. A comparison counts only tasks written
 after its freeze, so the host releases all opening examples at once (`tools/campaign/prepare.ts`).
-After a comparison the host releases every family of it except those the reference solved with full credit, and all of them if it lost credit nowhere (`freshPractice`, `src/kernel/reports.ts`). `--practice 0` releases nothing. It reads only that comparison's reference, even after a promotion. The Examiner can release more via `update_taskset`. Naming one held task releases its whole family permanently. Only public inputs
+After a comparison the host releases every task of it, since no later comparison can count them (`freshPractice`, `src/kernel/reports.ts`). `--practice 0` releases nothing. The Examiner can release more via `update_taskset`. Naming one held task releases its whole family permanently. Only public inputs
 become practice. The Builder can inspect its own practice solves. Held-out traces remain private.
 An open comparison locks the task set.
 

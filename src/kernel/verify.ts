@@ -260,6 +260,11 @@ export function applicableTruthChecks(brief: Brief, task: { family: string }): B
   );
 }
 
+const withoutUnasked = (hidden: JsonValue): JsonValue => {
+  const row = asRecord(hidden);
+  return row === null ? hidden : Object.fromEntries(Object.entries(row).filter(([key]) => key !== "unasked"));
+};
+
 const matchesFilePaths = (paths: readonly string[], path: string): boolean =>
   paths.some((p) => p === "$" || p === path);
 
@@ -434,7 +439,12 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
       objective,
       ...keyIfDefined("objectiveScale", scored?.scale),
       rubricItems: scored?.items ?? [],
-      request: { publicTask: task, artifact: answer, hidden: task.hidden, ...keyIfDefined("files", files) },
+      request: {
+        publicTask: task,
+        artifact: answer,
+        hidden: withoutUnasked(task.hidden),
+        ...keyIfDefined("files", files),
+      },
       signal,
     });
     if ("nonResult" in ran) return { kind: "non-result", reason: ran.nonResult };

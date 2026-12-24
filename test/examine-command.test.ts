@@ -73,8 +73,11 @@ describe("the Examiner command", () => {
     const dir = join(REPO, ".ana", "d2", name);
     const log = join(dir, "log.jsonl");
     const criterion = "Would the reader order the right amount from the base the answer names?";
+    const point = "Nobody has weighed the second delivery against the first one";
     layOutDraft(dir, {
-      ...fixtureDraft(fixtureTasks(1)),
+      ...fixtureDraft(
+        fixtureTasks(1).map((task) => ({ ...task, hidden: { ...task.hidden, unasked: [point] } })),
+      ),
       objective: {
         quantity: "use",
         direction: "higher",
@@ -133,7 +136,12 @@ describe("the Examiner command", () => {
     expect(taskSets(read(log)).held).toEqual([version]);
     const words = criterion.split(" ");
     const quotes = [words.slice(0, 6), words.slice(-6)].map((six) => six.join(" "));
-    for (const message of [`Look at ${taskId} closely.`, `A tip: ${criterion}`, ...quotes]) {
+    for (const message of [
+      `Look at ${taskId} closely.`,
+      `A tip: ${criterion}`,
+      `A tip: ${point}`,
+      ...quotes,
+    ]) {
       await expect(invoke(send, "m-2", { message })).rejects.toThrow("names unreleased held-out");
     }
     expect(await invoke(send, "m-3", { message: words.slice(-5).join(" ") })).toBeDefined();

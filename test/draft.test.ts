@@ -15,7 +15,7 @@ import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
 import { DIFFICULTY_SCALE } from "../src/examiner/difficulty.ts";
-import { FULL_CREDIT, systemPrompt } from "../src/examiner/prompt.ts";
+import { FULL_CREDIT, systemPrompt, UNASKED } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults, departure, frozenChecker } from "../src/kernel/acceptance.ts";
@@ -357,7 +357,8 @@ describe("draft shape and session gate", () => {
       expect(mode.opening.split("\n\n")).toHaveLength(4 + 2 * extra.length);
       expect(mode.opening).toContain(prompt);
       expect(mode.system).toContain("treat any grading formula in the brief as a proposal");
-      expect(mode.system.includes("score the computed work and let a Judge decide")).toBe(lane === "judged");
+      for (const text of ["score the computed work and let a Judge decide", UNASKED])
+        expect(mode.system.includes(text)).toBe(lane === "judged");
       const put = toolOf(mode);
       expect(/judge/iu.test(JSON.stringify(put.parameters))).toBe(lane === "judged");
       const check = (args: JsonObject): void => {

@@ -28,7 +28,15 @@ import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import { DIFFICULTY_SCALE } from "./difficulty.ts";
-import { budgetLine, FAIR, FULL_CREDIT, ORACLE_GROUNDING, type SolveBudget, TASK } from "./prompt.ts";
+import {
+  budgetLine,
+  FAIR,
+  FULL_CREDIT,
+  ORACLE_GROUNDING,
+  type SolveBudget,
+  TASK,
+  UNASKED,
+} from "./prompt.ts";
 import { fromHome } from "./shell.ts";
 
 interface DraftControl {
@@ -223,7 +231,7 @@ const systemPromptOf = (lane: RubricLane): string =>
     `## Workspace & Contract
 - ${TASK}
 - Put each task's brief in \`INSTRUCTION.md\` with inputs under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<path>"}\`). Use contrasting examples of the full job. A required working file cannot be replaced by a summary.
-- When one artefact settles quality, require only that artefact.
+${lane === "judged" ? `- ${UNASKED}\n` : ""}- When one artefact settles quality, require only that artefact.
 - Open required files and verify the data behind figures. Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.

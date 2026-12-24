@@ -50,7 +50,10 @@ export function unreleasedHintLeak(campaign: Campaign, message: string): string 
   const { held, released } = taskSets(readCompact(campaign.log, TRACE_KINDS));
   const packageOf = packaged(campaign);
   const releasedFamilies = new Set(released.map((v) => canonicalFamily(packageOf(v).family)));
-  const unreleased = held.map((version) => ({ version, ...packageOf(version) }));
+  const unreleased = held.map((version) => {
+    const { publicInput, hidden, ...rest } = packageOf(version);
+    return { version, ...rest, publicInput: [publicInput, hidden] };
+  });
   const criteria = (campaign.contract.objective?.items ?? []).flatMap((item) =>
     item.kind === "judge" ? [item.criterion] : [],
   );
@@ -69,7 +72,7 @@ export const builderHints = (campaign: Campaign, deliver: (message: string) => v
   sendMessage({
     recipients: ["builder"],
     description:
-      "Send the Builder one transferable observation grounded solely in the public contract or released practice; omit unreleased task IDs, families, traps, thresholds, answers, scores, private checks, and judge criteria. One-way only.",
+      "Send the Builder one transferable observation grounded solely in the public contract or released practice; omit unreleased task IDs, families, traps, thresholds, answers, scores, private checks, judge criteria, and points in `hidden` or their number. One-way only.",
     deliver: (_, message) => {
       const leak = unreleasedHintLeak(campaign, message);
       if (leak !== null)

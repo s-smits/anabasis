@@ -521,7 +521,7 @@ function keptIn(store: string, events: readonly LogEvent[], to: Recipient) {
   if (offset > 0 && existsSync(store))
     return { offset, paid: since(AUDIT).reduce((sum, { event }) => sum + numberOf(event.data.billed), 0) };
   rmSync(store, { recursive: true, force: true });
-  return { offset: 0, paid: 0 };
+  return null;
 }
 
 const sentIn = (log: string, reader: string): string[] =>
@@ -535,10 +535,9 @@ const sentIn = (log: string, reader: string): string[] =>
   );
 
 const typical = (solves: readonly Ran[], field: "seconds" | "billed") =>
-  mean(solves.map(({ end }) => numberOf(end?.[field]))) ?? 0;
+  numberOf(mean(solves.map(({ end }) => numberOf(end?.[field]))));
 
 function toolFigures({ log, old, fresh }: PracticeReview, solves: readonly Ran[]): string[] {
-  if (solves.length === 0) return [];
   return [["Candidate", fresh] as const, ["Reference", old] as const].flatMap(([role, digest]) => {
     const own = solves.filter(({ under }) => under.harness === digest);
     if (own.length === 0) return [`${role}: no solves on released tasks yet.`];
@@ -562,7 +561,6 @@ function creditFigures(
   events: readonly LogEvent[],
   solves: readonly Ran[],
 ): string[] {
-  if (solves.length === 0) return [];
   const verdicts = verdictsOf(events);
   const rule = codeObjective(contract.objective);
   const top = rule === undefined ? null : objectiveCeiling(rule, undefined);
@@ -570,7 +568,7 @@ function creditFigures(
     tries.map(({ id }) => verdicts.get(id)?.checker),
   );
   const seen = tasks.flat();
-  const scores = seen.map(objectiveOf).filter((score) => score !== null);
+  const score = mean(seen.map(objectiveOf).filter((each) => each !== null));
   const full = tasks.filter((tries) =>
     tries.every((each) => Math.abs((objectiveOf(each) ?? Number.NaN) - (top ?? Number.NaN)) <= TIE_TOLERANCE),
   );
@@ -579,15 +577,15 @@ function creditFigures(
     ([item]) => item,
   );
   const lost = [...items]
-    .map(([item, values]) => [item, mean(values.map(([, value]) => value)) ?? 1] as const)
+    .map(([item, values]) => [item, numberOf(mean(values.map(([, value]) => value)))] as const)
     .filter(([, value]) => value < 1 - TIE_TOLERANCE)
     .map(([item, value]) => `${item} ${value.toFixed(2)}`);
   return [
     `The Solver without a harness: ${plural(seen.length, "try", "tries")} on ${plural(tasks.length, "released task")}, ${String(seen.filter((each) => each?.kind === "fail").length)} refused.`,
-    ...(scores.length === 0
+    ...(score === null
       ? []
       : [
-          `Mean score ${(mean(scores) ?? 0).toFixed(2)}${top === null ? "" : `, full credit in every try on ${String(full.length)}`}. Items that lost credit, by mean: ${lost.join(", ") || "none"}.`,
+          `Mean score ${score.toFixed(2)}${top === null ? "" : `, full credit in every try on ${String(full.length)}`}. Items that lost credit, by mean: ${lost.join(", ") || "none"}.`,
         ]),
   ];
 }
@@ -613,9 +611,8 @@ async function criticise(input: PracticeReview, to: Recipient): Promise<void> {
   const turns: AgentSpec["turns"] = [];
   const messages = sentIn(log, reader);
   const store = join(dirname(log), "auditor", to);
-  const { offset, paid } = servedByAntigravity(reviewer.model.provider)
-    ? { offset: 0, paid: 0 }
-    : keptIn(store, events, to);
+  const goesOn = servedByAntigravity(reviewer.model.provider) ? null : keptIn(store, events, to);
+  const { offset, paid } = goesOn ?? { offset: 0, paid: -billIn(events) };
   const before = eventsOf(events, "referee.turn").filter(({ event }) => event.data.reader === reader).length;
   const open = new Set(taskSets(events).released);
   const starter = starterIn(events) ?? input.old;
@@ -628,10 +625,14 @@ async function criticise(input: PracticeReview, to: Recipient): Promise<void> {
   );
   const run = async () => {
     const opening = [
-      ...askOf(input, to, events, offset > 0),
-      ...(to === "builder" ? toolFigures(input, solves) : creditFigures(input, events, solves)),
-      solves.length === 0 ? "There is no work of the Solver to read yet." : "The Solver’s work:",
-      ...solveLines(input, events, solves, titlesIn(input, events)),
+      ...askOf(input, to, events, goesOn !== null),
+      ...(solves.length === 0
+        ? ["There is no work of the Solver to read yet."]
+        : [
+            ...(to === "builder" ? toolFigures(input, solves) : creditFigures(input, events, solves)),
+            "The Solver’s work:",
+            ...solveLines(input, events, solves, titlesIn(input, events)),
+          ]),
     ].join("\n");
     const kept = (name: string, digest: string) => ({ name, dir: join(dirname(log), "states", digest) });
     const harnesses = to === "examiner" ? [] : [kept("reference", input.old), kept("candidate", input.fresh)];
@@ -663,7 +664,7 @@ async function criticise(input: PracticeReview, to: Recipient): Promise<void> {
         sandboxTools: CODING_TOOLS,
         stage: ({ home }) => {
           linkInput(join(home, "shared"), input.sharedDir);
-          if (harnesses.length > 0) mkdirSync(join(home, "harnesses"));
+          if (to === "builder") mkdirSync(join(home, "harnesses"));
           for (const { name, dir } of harnesses) linkInput(join(home, "harnesses", name), dir);
           if (exam !== null) stageScoring(home, log, exam, solves);
         },
@@ -699,15 +700,14 @@ async function criticise(input: PracticeReview, to: Recipient): Promise<void> {
   }));
   clock.close();
   if (signal.aborted && messages.length === 0) return;
-  const whole = (spent?.billed ?? 0) + (offset > 0 ? -paid : billIn(events));
-  const billed = Math.max(billIn(readCompact(log, CALL_KINDS)), whole);
+  const billed = Math.max(billIn(readCompact(log, CALL_KINDS)), (spent?.billed ?? 0) - paid);
   append(log, AUDIT, {
     reader,
     after: last,
     model: priceKey(reviewer.model),
     turns: before + turns.length,
     seconds: clock.seconds(),
-    ...(turns.length > 0 || billed > 0 ? { billed } : {}),
+    billed,
     solves: solves.length,
     crash,
     cut: turns.at(-1)?.stopReason !== "stop",

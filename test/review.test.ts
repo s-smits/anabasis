@@ -1092,6 +1092,7 @@ describe("adversarial draft audit", () => {
         verifyTask(TASK.taskId),
         badDefect(finding, finding.reason),
       ]);
+      append(revision.log, "campaign.opened", { budget: { dollars: 1, reserve: 2 } });
       const result = await reviewDraft(
         revision.reader,
         revision.draftCase({
@@ -1110,6 +1111,7 @@ describe("adversarial draft audit", () => {
       expect(result.verdict).toBe("defects");
       expect(result.findings).toEqual(findings);
       expect(persistedDraftDefects(read(revision.log), "d-2").latest).toEqual(result.findings);
+      expect(read(revision.log).filter(({ kind }) => kind === "referee.turn")).toHaveLength(3);
     }
   });
 

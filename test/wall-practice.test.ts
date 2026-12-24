@@ -157,7 +157,9 @@ function groups(campaigns: readonly Campaign[]) {
   return [...found.values()];
 }
 
-const LOOK = "ls harnesses harnesses/candidate/.toolchain/; ls -d checks; cat plain-answers/*/*.json";
+const LOSS: NonNullable<Contract["objective"]> = { quantity: "loss", direction: "lower" };
+const LOOK =
+  "ls harnesses harnesses/candidate/.toolchain/; ls -d harnesses checks; cat plain-answers/*/*.json; bash -c 'exec 3<>/dev/tcp/127.0.0.1/PORT' 2>/dev/null && echo ONLINE || echo OFFLINE";
 
 async function reviewed(
   seed: readonly LogEvent[],
@@ -170,39 +172,45 @@ async function reviewed(
     halt = false,
     retry = false,
     limit = false,
+    brief = false,
     key = 0,
   } = {},
+  objective = LOSS,
 ) {
+  using near = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
   const dir = mkdtempSync(join(tmpdir(), "ana-practice-review-"));
   const [log, sharedDir] = [join(dir, "log.jsonl"), join(dir, "shared")];
   for (const each of ["shared", "states/h1", "states/h2", "states/tree-1/bin"])
     mkdirSync(join(dir, each), { recursive: true });
   symlinkSync("../tree-1", join(dir, "states/h2/.toolchain"));
   append(log, "campaign.opened", { prompt: "Build a harness.", budget: { dollars, reserve: 1 } });
-  const draft = { tasks: [], evaluator: "" };
+  const draft = { tasks: [{ hidden: { key } }], evaluator: "" };
   if (key > 0) {
     mkdirSync(join(dir, "exams", hashJsonValue(draft).slice(0, 16), "checks"), { recursive: true });
     append(log, "exam.drafted", { draft });
   }
   for (const { kind, data } of seed) {
     const task = { taskId: data.taskId ?? "", family: "f", publicInput: {}, hidden: { key } };
-    append(log, kind, key > 0 && kind === "task.proposed" ? { ...data, task } : data);
+    const written = data.taskId === "p0" ? { ...data, taskId: "ex-001" } : { ...data, task };
+    append(log, kind, key > 0 && kind === "task.proposed" ? written : data);
   }
   const views: string[][] = [];
   const seats = new Set<string | undefined>();
   const halted = new AbortController();
   const reset = Math.floor(Date.now() / 1000) + 3600;
+  let quiet = brief;
   let fault = limit ? `Claude AI usage limit reached|${String(reset)}` : null;
   const reviewer = scriptedModel(
     crash
       ? [{ error: "the provider is gone" }, { error: "the provider is gone" }]
-      : Array.from({ length: retry ? 24 : 12 }, () => ({
+      : Array.from({ length: retry || brief ? 24 : 12 }, () => ({
           wait: async (ctx: TranscriptContext) => {
             const [opening = "", ...results] = ctx.messages.flatMap(({ role, content }) =>
               role === "user" || role === "toolResult" ? [JSON.stringify(content)] : [],
             );
             const role = JSON.stringify(getCurrentSystemPrompt(ctx.messages));
             const besides = role.includes("the Examiner beside you") ? 0 : 1;
+            if (quiet) return null;
             if (fault !== null && besides === 1) {
               const error = fault;
               fault = null;
@@ -213,7 +221,7 @@ async function reviewed(
             if (results.length > 4) return null;
             const solve = [listed.at(0), listed.at(-1), "s-9"][results.length];
             if (solve !== undefined) return ["read_trace", { solve }];
-            if (results.length === 3) return ["bash", { command: LOOK }];
+            if (results.length === 3) return ["bash", { command: LOOK.replace("PORT", String(near.port)) }];
             views[besides] = [`${role}\n${opening}`, ...results];
             return ["send_message", { message: `Seen ${String(listed.length)}.` }];
           },
@@ -227,7 +235,7 @@ async function reviewed(
       log,
       repoRoot: join(import.meta.dir, ".."),
       sharedDir,
-      contract: { objective: { quantity: "loss", direction: "lower" } },
+      contract: { objective },
       place: after ? "after" : "before",
       last,
       old: REFERENCE,
@@ -249,6 +257,10 @@ async function reviewed(
   try {
     await review(aborted ? AbortSignal.abort() : halted.signal);
     if (again) await review();
+    if (brief) {
+      quiet = false;
+      await review(undefined, "b-2");
+    }
     if (retry) {
       fault = "WebSocket closed 1000";
       await review(undefined, "b-2");
@@ -299,7 +311,8 @@ describe("the Practice Auditor", () => {
       false,
       true,
     ]);
-    expect([forExaminer, forBuilder].map((view) => view[4]?.includes("nbin"))).toEqual([false, true]);
+    for (const own of ["nbin", "nharnesses", "ONLINE"])
+      expect([forExaminer, forBuilder].map((view) => view[4]?.includes(own))).toEqual([false, true]);
     expect(practiceAdvice(events, "builder")).toBe("Check units.\n\nSeen 8.");
     expect(practiceAdvice([...events, event("build.turn", {})], "builder")).toBe("");
     const written = [...events, event("exam.started", { session: "x-1" }), event("exam.turn", {})];
@@ -311,14 +324,15 @@ describe("the Practice Auditor", () => {
   });
 
   it("shows answer keys and points to the Examiner’s critic alone", async () => {
+    const measures = { reference: [[1, 0.6]], other: [[1, 1]] };
     const [first = [], second = []] = await Promise.all(
-      [41, 42].map(async (key) => (await reviewed(seedOf({}), { key })).views),
+      [41, 42].map(async (key) => (await reviewed(seedOf({ measures }), { key })).views),
     );
     const [[forExaminer = [], forBuilder = []], [changed = [], same = []]] = [first, second];
     expect(same).toEqual(forBuilder);
     expect(changed.slice(0, 4)).toEqual(forExaminer.slice(0, 4));
     expect(forExaminer[4]).toMatch(/checks.*key[^0-9]*41.*valid/u);
-    expect(changed[4]).toMatch(/checks.*key[^0-9]*42.*valid/u);
+    expect(changed[4]).toMatch(/checks.*key[^0-9]*42.*valid.*0\.6.*key[^0-9]*42.*valid/u);
     expect(forBuilder.join("")).not.toMatch(/key|valid/u);
   });
 
@@ -328,17 +342,19 @@ describe("the Practice Auditor", () => {
       event("task.state", { version: "p0", state: "released" }),
       "solve.call",
     ] as const;
-    const seed = [...heldOut("p0"), released, ...solved(undefined, "p0", REFERENCE, "P", [1])];
+    const seed = [...heldOut("p0"), released, ...solved(undefined, "p0", REFERENCE, "P", [1])].map((each) =>
+      each.kind === "solve.finished" ? event(each.kind, { ...each.data, seconds: 90, billed: 0.5 }) : each,
+    );
     const used = [
       event(call, { solve: "s-1", tool: "bash", isError: true }),
       event(call, { solve: "s-1", tool: "read" }),
     ];
     const began = performance.now();
-    const { events, views } = await reviewed([...seed, ...used], { after: true });
+    const { events, views } = await reviewed([...seed, ...used], { after: true, dollars: 1.9 });
     const took = (performance.now() - began) / 1000;
     expect(views).toHaveLength(1);
     expect(views[0]?.[0]).toMatch(
-      /Comparison b-1 is over.*The Solver’s work:.*s-1 · task .* bash \(error\), read/u,
+      /Comparison b-1 is over.*Candidate: no solves on released tasks yet\..*Reference: 1 solve, 1 min 30 s and \$0\.50 on average\..*The Solver’s work:.*s-1 · task .* bash \(error\), read/u,
     );
     const [{ reader, billed, seconds, solves: seen } = {}, ...rest] = notesIn(events);
     expect([reader, seen, rest]).toEqual(["practice-b-1-after-builder", 1, []]);
@@ -397,8 +413,48 @@ describe("the Practice Auditor", () => {
     expect(kinds(failing.slice(0, 2).map(({ views }) => views[0]?.slice(0, 1)))).toBe(1);
   });
 
+  it.each([
+    ["higher", [1, 0.6], "0.90"],
+    ["lower", [0.01, 0.01], "0.50"],
+  ] as const)(
+    "tells the Examiner's critic what plain work earned where %s is better",
+    async (direction, own, score) => {
+      const seed = seedOf({ measures: { reference: [[...own]], other: [[1, 1]] } }).map((each) =>
+        each.kind === "verdict"
+          ? event(each.kind, { ...each.data, scores: { sum: 1, edge: 0.99, unit: 0.5 } })
+          : each,
+      );
+      const { views } = await reviewed(seed, {}, { quantity: "q", direction, scale: "unit" });
+      expect(views[0]?.[0]).toContain(
+        `4 tries on 2 released tasks, 0 refused.\\nMean score ${score}, full credit in every try on 1. Items that lost credit, by mean: unit 0.50.`,
+      );
+    },
+  );
+
+  it("goes on in the same conversation after a visit of one turn, and stops at the limit of turns", async () => {
+    const { events, views } = await reviewed(seedOf({}), { brief: true });
+    for (const [first, second] of views) {
+      expect(first).not.toContain("Continue the audit session.");
+      expect(second).toContain("Continue the audit session.");
+    }
+    expect(notesIn(events).map(({ after, turns }) => [after, turns === 1])).toEqual([
+      ["b-1", true],
+      ["b-1", true],
+      ["b-2", false],
+      ["b-2", false],
+    ]);
+    const reader = "practice-b-1-before-builder";
+    const taken = Array.from({ length: 149 }, () => event("referee.turn", { reader }));
+    const last = await reviewed([...seedOf({}), ...taken]);
+    expect(notesIn(last.events).find((note) => note.reader === reader)).toMatchObject({
+      turns: 150,
+      cut: true,
+    });
+  });
+
   it("bills a retried attempt to the later visit that made it", async () => {
-    const { events } = await reviewed(seedOf({}), { retry: true });
+    const gone = { reader: "practice-b-0-before-builder", crash: "gone", billed: 1 };
+    const { events } = await reviewed([...seedOf({}), event("referee.practice", gone)], { retry: true });
     const ownOf = (reader: string) => {
       const own = events.filter(({ data }) => data.reader === reader);
       const answers = own.map(({ data }) => numberOf(asRecord(asRecord(data.usage)?.cost)?.total));
@@ -440,6 +496,12 @@ describe("the Practice Auditor", () => {
     expect(taken.length).toBeGreaterThan(1);
     expect(visit?.turns).toBe(taken.length);
     expect(new Set(taken.map(({ turn }) => turn)).size).toBe(taken.length);
+    expect(taken[0]?.turn).toBe(1);
+    const costs = taken.map(({ usage }) => numberOf(asRecord(asRecord(usage)?.cost)?.total));
+    expect(numberOf(visit?.billed)).toBeCloseTo(
+      costs.reduce((sum, cost) => sum + cost, 0),
+      9,
+    );
   });
 });
 

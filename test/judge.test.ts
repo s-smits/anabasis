@@ -649,6 +649,7 @@ describe("the pairwise judge", () => {
   });
 
   it("keeps Judge evidence free of host counters in both orders with offline read-only files and images", async () => {
+    using near = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
     const faux = fauxProvider({
       models: [
         {
@@ -674,7 +675,10 @@ describe("the pairwise judge", () => {
               "test -f case/reference/hidden.json && echo REF_PRESENT || echo REF_ABSENT",
               'cat case/task/spec.json | grep -q "t-1" && echo TASK_OK || echo TASK_MISSING',
               'cat case/A-answer.json case/B-answer.json | grep -q "obsolete.csv" && echo DELETED_OK || echo DELETED_MISSING',
-              'python3 -c \'import os, socket, time; at = [os.stat("case/" + p).st_mtime_ns for p in ("A", "B", "A/report.md", "B/report.md", "A-answer.json", "B-answer.json")]; print("MTIME=" + str(len(set(at))) + ":" + str(time.time() - at[0] / 1e9 < 86400)); s = socket.socket(); s.settimeout(1); exec("try:\\n s.connect((\\"1.1.1.1\\", 443)); print(\\"NET_ALLOWED\\")\\nexcept OSError:\\n print(\\"NET_DENIED\\")")\'',
+              'python3 -c \'import os, socket, time; at = [os.stat("case/" + p).st_mtime_ns for p in ("A", "B", "A/report.md", "B/report.md", "A-answer.json", "B-answer.json")]; print("MTIME=" + str(len(set(at))) + ":" + str(time.time() - at[0] / 1e9 < 86400)); s = socket.socket(); s.settimeout(1); exec("try:\\n s.connect((\\"127.0.0.1\\", PORT)); print(\\"NET_ALLOWED\\")\\nexcept OSError:\\n print(\\"NET_DENIED\\")")\''.replace(
+                "PORT",
+                String(near.port),
+              ),
               "cat case/A/report.md case/B/report.md",
             ].join("; "),
           }),

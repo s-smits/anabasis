@@ -24,7 +24,7 @@ PROMPT → EXAM → TASKS → BUILD → SOLVE BOTH → JUDGE → PAIRWISE TEST �
 - **Examine**: The Examiner drafts public rules, answer format, checks, optional objective and control answers. Host code validates controls deterministically (replaying checks twice) and freezes the exam before any solve runs. The Examiner then authors tasks with hidden parameters; admission checks structure and rejects planted answers without solving at admission. At most half the held-out pool releases as unscored practice tasks.
 - **Build**: Starting from the minimal Starter Pack (pi's coding agent as released), the Builder researches the domain, installs tools and iterates on practice tasks before freezing a candidate Harness. The wall is strict: the Builder never sees held-out tasks, check code or hidden parameters, receiving only aggregate tallies and readings.
 - **Measure**: Candidate and reference solve the same held-out tasks afresh (2 rollouts/arm by default). An offline sandboxed Verifier executes checks, and a Referee adjudicates every reproducible rejection. Validity comes first, then the agreed code or Judge comparison. The default one-sided paired signed-rank test registers a step at p ≤ 0.15 (for example 3–0, 5–1 or 9–4 at equal margins). An A/A control (reference vs itself) runs beside every comparison.
-- **Iterate**: A step promotes the candidate immediately. The next comparison checks the new reference against the starter (confirmed only when it beats the starter). Campaigns run unattended until one of seven terminal states (including budget, operator stop, or six eligible moves without gain).
+- **Iterate**: A step promotes the candidate immediately, and the next comparison measures against it. Campaigns run unattended until one of seven terminal states (including budget, operator stop, or six eligible moves without gain).
 
 *Note*: Drafted checks currently rely on the Examiner's own computation. Standard launches admit authored checks automatically; pass `--hitl` to require explicit operator approval for check admission, exam freeze and promotions.
 
@@ -58,7 +58,7 @@ bun --env-file=../anabasis/.env tools/campaign/harness-builder.ts \
 
 - **Budget & reserve**: `--budget` caps list-price USD spend (`bun run runs view <name>`); new solves launch only while remaining budget covers `--reserve` (\$3 default) plus in-flight solves.
 - **Name, project & seats**: `--project` groups campaigns, `--name` identifies one (`--prompt-file` for longer prompts). Each seat independently targets Claude, Codex or OpenRouter with model and effort flags.
-- **Defaults & dry runs**: 24 held-out tasks, 20 solve turns, 30 min/solve (`--target`, `--solves`, `--solve-model-turns`, `--solve-minutes`). `--dry-run` prints the next move without spending.
+- **Defaults & dry runs**: 20 held-out tasks, 50 model turns, 30 min/solve (`--target`, `--solves`, `--solve-model-turns`, `--solve-minutes`). `--dry-run` prints the next move without spending.
 - **Resuming**: Re-run the identical command in the original checkout to resume from the append-only log without re-paying completed solves (cross-commit resumptions are refused).
 - **Credentials & monitoring**: Pass credentials via `bun --env-file=<file>` or env (`.env.example` lists variables). Monitor with `bun run runs view <name>` or the read-only web UI (`bun run ui:deps && bun run ui:dev`). Multi-host settings live in `.env.runs.example`; `bun run runs` lists subcommands (`runs search` requires `rg`).
 

@@ -2001,23 +2001,28 @@ describe("a judged comparison", () => {
     }
   });
 
-  it("stops before its report when a vote is missing, and goes on from its log without solving again", async () => {
+  it("asks once more for a missing vote, then stops, and goes on from its log without solving again", async () => {
     const s = await setup([], () => PASS);
     const fresh = s.paired("g-resume").fresh.digest;
-    const once = new Set<string>();
-    const broken = judging(s.log, fresh, once);
-    let armed = true;
-    const request = s.paired("g-resume", {
-      judge: {
+    const refusing = (times: number): Judging => {
+      const silent = new Set<string>();
+      const broken = judging(s.log, fresh, silent);
+      let [left, mute] = [times, ""];
+      return {
         ...broken,
         pair: async (version, asked, kill) => {
-          if (armed) once.add(asked.first);
-          armed = false;
+          mute ||= asked.first;
+          if (mute === asked.first && left > 0) {
+            left -= 1;
+            silent.add(mute);
+          }
           await broken.pair(version, asked, kill);
         },
-      },
-    });
-    await expect(checkpoint(request)).rejects.toThrow("the judge gave no vote on 1 pair,");
+      };
+    };
+    const asking = (id: string, times: number) => checkpoint(s.paired(id, { judge: refusing(times) }));
+    expect((await asking("g-once", 1)).reading).toBe("step");
+    await expect(asking("g-resume", 2)).rejects.toThrow("the judge gave no vote on 1 pair,");
     const solvesBefore = s.asked.length;
     const judgedBefore = pairs(s.log);
     const report = await checkpoint(s.paired("g-resume", { judge: judging(s.log, fresh) }));
@@ -2052,7 +2057,7 @@ describe("a judged comparison", () => {
       ).rejects.toThrow("the judge gave no vote on");
       asked.push(calls);
     }
-    expect(asked).toEqual([3, 1, HELD.length * 3]);
+    expect(asked).toEqual([3, 1, HELD.length * 3 + HELD.length * 2]);
   });
 
   it("asks the Judge as many pairs at once as the price of earlier votes and retries leaves room for", async () => {

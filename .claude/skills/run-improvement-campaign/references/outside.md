@@ -13,6 +13,15 @@ bun run runs pause <campaign> --after reported --eval --yes
 
 `bun run wri regressions --log <log>` exits `1` while an eligible run has no complete paired read. Below `minPromo` nothing is owed.
 
+## Try the moved tools first
+
+A harness is built on one machine and read on another. Before the pair, `runs bench` therefore starts one solve on the benchmark's machine that asks the Solver itself: your tools were moved here, do they all work? It tries every tool, stage and option on small data of its own, sees no benchmark task and reports in `<store>/exercised/<digest>/report.md`. It costs about one solve.
+
+- The pair starts only when every native tool ran without an error at least once and the report opens with `Broken by the move: none`.
+- Repair a fault of the move in its owner: the export (`score.ts tree`), the provisioning or the machine. Never edit the harness. The new export is tried again.
+- A fault the tool has on every machine belongs to the harness. Leave it and name it beside the score.
+- Running `runs bench` again after reading the report goes on as it stands.
+
 ## The eight tasks
 
 Pass `--tasks` explicitly to `studies/harness2/score.ts`.

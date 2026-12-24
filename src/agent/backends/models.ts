@@ -363,6 +363,9 @@ export function compactionTrace(
   let totals: Ledger = {};
   const active = new Map<TaskId, { at: number; tokens: number; from: Ledger }>();
   return {
+    resume: (usage: UsageState) => {
+      totals = durableSpend(usage).ledger;
+    },
     hook: hook(CompactionTask, {
       beforeCompact: (event, api) => {
         active.set(api.taskId, {

@@ -220,6 +220,15 @@ describe("runs bench", () => {
     expect(withTasks[5]).not.toContain("--tasks");
     expect(withTasks[6]).toContain("ANA_TASKS=");
     expect(withTasks[6]).not.toContain("--tasks");
+    expect(said(planOf({ tasks: ["g/task1", "g/task2"] })).slice(6)).toEqual([
+      "dry run of base-ref-a1",
+      "have the Solver try every tool of ref-a1 on bench",
+      "roll ref-a1, then base-ref-a1, on login 2",
+    ]);
+    expect(withTasks[7]).toContain("--exercise --yes");
+    expect(withTasks[7]).toContain("g/task1");
+    expect(withTasks[7]).not.toContain("g/task2");
+    expect(withTasks[8]).not.toContain("--exercise");
   });
 
   test("native pi supports starter fallback and refuses unknown baseline names", async () => {

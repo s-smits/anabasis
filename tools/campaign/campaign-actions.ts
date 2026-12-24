@@ -430,7 +430,6 @@ async function review(c: CampaignContext, b: Bench, place: "before" | "after", c
       packRoots,
       contract,
       reviewer,
-      tasks: b.tasks,
       sharedDir: b.sharedDir,
       trace: (solves) => traceTool(b, solves),
       signal: b.kill,
@@ -456,9 +455,9 @@ async function settleCompare(
   if ((await releasePendingPractice(c, `comparison ${id} reported`, b)) && freshIncumbent(ev))
     practiceNote = "New practice tasks from this comparison are in shared/practice/.";
   await refreshCampaign(c, b);
-  await review(c, b, "after");
   const pauseHit =
     checkAblationPause(c.log, c.values) !== null || boundedPause(readCompact(c.log, TRACE_KINDS), c.began);
+  if (!pauseHit) await review(c, b, "after");
   const { move } = actionTurn(c).decided;
   if (move !== "end" && pauseHit) {
     await examEnded(c, b);

@@ -1187,10 +1187,10 @@ describe("adversarial draft audit", () => {
         ({ kind, data }) =>
           kind === "referee.call" &&
           isString(data.text) &&
-          /\[Turn 1 of 36, \d+:\d{2} of 12:00 used/u.test(data.text),
+          /\[Turn 1 of 150, \d+:\d{2} of 60:00 used/u.test(data.text),
       ),
     ).toHaveLength(1);
-    expect(JSON.stringify(read(s.log))).toContain("probe 1 of 12: 11 probes left");
+    expect(JSON.stringify(read(s.log))).toContain("probe 1 of 150: 149 probes left");
     expect([unfinished(read(s.log)), billedBetween(read(s.log), 0) >= 0]).toEqual([[], true]);
     expect(s.sent[0]).toContain("note-1");
     expect(s.sent[0]).toContain("prior-finding-1");
@@ -1329,10 +1329,10 @@ describe("adversarial draft audit", () => {
         ({ kind, data }) =>
           kind === "referee.call" &&
           isString(data.text) &&
-          /\[Turn 1 of 36, \d+:\d{2} of 12:00 used/u.test(data.text),
+          /\[Turn 1 of 150, \d+:\d{2} of 60:00 used/u.test(data.text),
       ),
     ).toBe(true);
-    expect(JSON.stringify(read(pass2.log))).toContain("probe 1 of 12: 11 probes left");
+    expect(JSON.stringify(read(pass2.log))).toContain("probe 1 of 150: 149 probes left");
 
     const binBook = storedZip([
       {
@@ -1462,7 +1462,7 @@ describe("adversarial draft audit", () => {
         ({ kind, data }) =>
           kind === "referee.call" &&
           isString(data.text) &&
-          /\[Turn 1 of 36, \d+:\d{2} of 12:00 used/u.test(data.text),
+          /\[Turn 1 of 150, \d+:\d{2} of 60:00 used/u.test(data.text),
       ),
     ).toBe(true);
 
@@ -1497,7 +1497,7 @@ describe("adversarial draft audit", () => {
     );
     expect([skippedEmpty.verdict, emptyControls.calls()]).toEqual(["skipped", 0]);
     for (const [msgs, wantSummary, wantErr] of [
-      [copies(36, verifyTask("t-1")), "draft audit recorded no verdict", undefined],
+      [copies(150, verifyTask("t-1")), "draft audit recorded no verdict", undefined],
       [
         [fauxAssistantMessage("", { stopReason: "error", errorMessage: "provider down" })],
         "draft audit skipped: provider down",
@@ -1508,7 +1508,7 @@ describe("adversarial draft audit", () => {
       const { pass: _none, ...unnumbered } = open.draftCase();
       const skipped = await reviewDraft(open.reader, unnumbered);
       expect([skipped.verdict, skipped.summary, skipped.error]).toEqual(["skipped", wantSummary, wantErr]);
-      expect(open.sent.findIndex((said) => said.includes("wrap up"))).toBe(wantErr === undefined ? 34 : -1);
+      expect(open.sent.findIndex((said) => said.includes("wrap up"))).toBe(wantErr === undefined ? 148 : -1);
       const logged = read(open.log).find(({ kind }) => kind === "referee.draft")?.data;
       expect([logged?.pass, logged?.error]).toEqual([1, wantErr ?? null]);
     }
@@ -1740,9 +1740,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
     };
     const covSeat = setup([
       badDefect({ kind: "coverage-defect", probe: 1, reason: "has probe" }, "bad1"),
-      badDefect({ kind: "coverage-defect", task: "t-999", reason: "unknown task" }, "bad2"),
-      badDefect({ kind: "coverage-defect", item: "acc", reason: "code item" }, "bad3"),
-      badDefect({ kind: "vacuous-pass", rule: "R1", reason: "missing probe" }, "bad4"),
+      badDefect({ kind: "vacuous-pass", rule: "R1", reason: "missing probe" }, "bad3"),
       writeAnswer({ span: 99, members: [{ area: 1 }] }, "t-1"),
       verifyTask("t-1"),
       reviewCall({
@@ -1755,6 +1753,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
         findings: [
           { kind: "coverage-defect", task: "t-1", reason: "annex obligation unchecked" },
           { kind: "coverage-defect", task: "t-1", item: "memo", reason: "grades heading count" },
+          { kind: "coverage-defect", task: "own", reason: "refuses 4.0 for 4" },
         ],
         summary: "coverage holes",
       }),
@@ -1789,11 +1788,12 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
     expect(direct.sent[0]).toContain("The Judge ranks valid work");
     expect(direct.sent[0]).toContain("Judge criterion (figure): Check that the chart supports the decision.");
     expect(direct.sent[0]).not.toContain("The Judge decides unless");
-    expect([covRes.verdict, covRes.findings.length]).toEqual(["defects", 2]);
-    expect(refusedIn(covSeat.log, "referee.draft.refused")).toHaveLength(5);
+    expect([covRes.verdict, covRes.findings.length]).toEqual(["defects", 3]);
+    expect(refusedIn(covSeat.log, "referee.draft.refused")).toHaveLength(3);
     expect(covRes.findings.map((f) => formatDraftFinding(f))).toEqual([
       "independent check audit (coverage-defect on t-1 [beam]): annex obligation unchecked",
       "independent check audit (coverage-defect on t-1 [beam], item memo): grades heading count",
+      "independent check audit (coverage-defect on own): refuses 4.0 for 4",
     ]);
     const [firstCov] = covRes.findings;
     if (firstCov === undefined) throw new Error("expected first coverage finding");

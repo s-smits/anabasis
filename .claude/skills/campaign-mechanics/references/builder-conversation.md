@@ -20,11 +20,12 @@ waits for outstanding work. Before the freeze, one critic advises the Builder an
 `compare` returns the Builder’s warnings once, in the same notice as practice or releases that
 arrived meanwhile. The next call goes ahead, whether or not the harness changed. The Examiner reads
 its warnings at the top of its next writing request. After the report and the release, the Builder’s
-critic reviews again and its warnings come with the result. This also happens before an ablation
-pause. A review that a pause or a restart prevented runs when the conversation opens again.
+critic reviews again and its warnings come with the result. At a pause it waits, since nobody would
+read it. A review that a pause or a restart prevented runs when the conversation opens again.
 
-Each critic starts a fresh conversation, gets its earlier messages, and can send several within ten
-minutes. Its reader name in `referee.practice` holds the last comparison, the place and the
+Each critic keeps one conversation for the campaign, saved under `auditor/` beside the log, and can
+send several messages within an hour. A copy without that folder, or a seat on `agy`, starts afresh
+with its earlier messages. Its reader name in `referee.practice` holds the last comparison, the place and the
 recipient, and a review recorded under that name does not run again. A crash, a limit or a spent
 budget ends the review and never the comparison.
 

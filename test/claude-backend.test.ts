@@ -1109,7 +1109,7 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
     expect(delivered).toEqual(["note-0", "note-1", "note-3"]);
   });
 
-  it("persists under CLAUDE_CODE_PROJECT_DIR_NAME, forks cleanly, and never masks turns on save failure", async () => {
+  it("persists under CLAUDE_CODE_PROJECT_DIR_NAME, forks cleanly, and fails a turn it cannot save", async () => {
     const withSid = (raw: string) => raw.replaceAll(/"session_id":"[^"]+"/gu, `"session_id":"${sid}"`);
     const persistDir = mkdtempSync(join(root, "persist-"));
     const writer = sandbox(
@@ -1235,7 +1235,7 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
     mkdirSync(badProject, { recursive: true });
     writeFileSync(join(badProject, `${sid}.jsonl`), transcript);
     const turn = await safeFail.turn([OPENING]);
-    expect(turn.stopReason).toBe("stop");
+    expect(turn.stopReason).toBe("error");
     safeFail.shutdown.abort();
     expect(await claudeLedger(safeFail.id)).not.toBeNull();
 

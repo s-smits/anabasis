@@ -8,9 +8,9 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { read } from "../src/kernel/log.ts";
+import { eventsOf, read } from "../src/kernel/log.ts";
 import { billOf, freezePrices, ledgerOf } from "../src/kernel/meter.ts";
-import { isFunction, keyIfDefined } from "../src/meta/json-shape.ts";
+import { asArray, asRecord, isFunction, keyIfDefined, numberOf } from "../src/meta/json-shape.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { cpSync, existsSync, mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
@@ -254,6 +254,30 @@ describe("durable session boundaries", () => {
     expect(s.sent).toHaveLength(2);
     expect(s.sent[1]?.match(/Go on[.]/gu)).toHaveLength(1);
     expect(s.sent[1]).not.toContain("Lost.");
+  });
+
+  it("bills a compaction right after a restart for itself, not for the conversation before it", async () => {
+    const log = join(scratch, "resumed-compaction.jsonl");
+    const dir = join(scratch, "resumed-compaction");
+    const s = seated([
+      fauxAssistantMessage("First."),
+      fauxAssistantMessage("A summary."),
+      fauxAssistantMessage("Second."),
+    ]);
+    const run = async (offset: number, opening: string) => {
+      const persistence = { dir, offset, elapsed: () => 0 };
+      const trace = { log, of: "referee" } as const;
+      return await runAgent({ ...s.seat, opening, turns: [], persistence, trace });
+    };
+    const first = await run(0, "a ".repeat(200_000));
+    expect((await run(1, "b ".repeat(180_000))).crash).toBeNull();
+    const [event, ...others] = eventsOf(read(log), "referee.compacted");
+    expect(others).toHaveLength(0);
+    const usages = asArray(event?.event.data.usages).map(asRecord);
+    expect(usages).toHaveLength(1);
+    const own = numberOf(asRecord(usages[0]?.cost)?.total);
+    expect([own > 0, first.spent.billed > 0]).toEqual([true, true]);
+    expect(own).toBeLessThan(first.spent.billed * 1.5);
   });
 
   it("traces and meters each turn before its tools read the log", async () => {

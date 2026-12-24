@@ -61,7 +61,8 @@ describe("an operator's word", () => {
 
   it("holds the solves as a pause for its wait and a minute, from the process it was left for on", () => {
     const minutes = 30 * 60;
-    const held = START + pauseWaitMs(minutes) + 60_000;
+    expect(pauseWaitMs(minutes)).toBe(31 * 60_000);
+    const held = START + 32 * 60_000;
     const left = [event("campaign.opened", {}), word({ word: "pause" })];
     expect(paused(left, 0, START, minutes)).toBe(true);
     expect(paused(left, 0, held - 1, minutes)).toBe(true);
@@ -93,6 +94,26 @@ describe("an operator's word", () => {
     expect(paused(reached, 0, START + 19_000, minutes)).toBe(true);
     expect(paused(reached, 0, START + 10_000 + PAUSE_STOP_WINDOW_MS - 1, minutes)).toBe(true);
     expect(paused(reached, 0, START + 10_000 + PAUSE_STOP_WINDOW_MS, minutes)).toBe(false);
+  });
+
+  it("dates a pause from the event that reached it, and from its own word when it was reached before", () => {
+    const report = (n: number) =>
+      event(
+        "comparison.reported",
+        { session: `g-${String(n)}`, old: "s", fresh: "h", reading: "no-step" },
+        n,
+      );
+    const asked = (base: number | null, after = "reported") =>
+      word({ word: PAUSE, after, ...(base === null ? {} : { base }) }, 10);
+    for (const [events, reachedIndex, bounded] of [
+      [[asked(0), report(1), report(2)], 1, true],
+      [[asked(1), report(1), report(2)], 2, true],
+      [[report(1), report(2), asked(0)], 2, true],
+      [[report(1), report(2), asked(0), report(3)], 2, true],
+      [[asked(null), report(1)], 0, false],
+      [[asked(0, "next"), report(1)], 0, false],
+    ] as const)
+      expect(reachedPausesSince(events, 0)).toMatchObject([{ reachedIndex, bounded }]);
   });
 
   it("reaches pre-solves when a new comparison is named, never on other moves or a comparison already solving", () => {
@@ -129,23 +150,12 @@ describe("an operator's word", () => {
     expect(stepAwaitsPromotion(preArmed)).toBe(true);
     expect(pausePointReached(preArmed, "reported", 0)).toBe(false);
     expect(paused(preArmed, 0, START + 301_000, minutes)).toBe(false);
-    expect(
-      pausePointReached(
-        [
-          event("campaign.opened", {}, 0),
-          event(
-            "comparison.reported",
-            { old: "s", fresh: "h1", reading: "not-scored", abandoned: true },
-            1000,
-          ),
-        ],
-        "reported",
-        0,
-      ),
-    ).toBe(false);
 
     const promoted = [...preArmed, event("harness.promoted", { harness: "h1" }, 1_500_000)];
     expect(stepAwaitsPromotion(promoted)).toBe(false);
+    expect(stepAwaitsPromotion([...promoted, event("harness.promoted", { harness: "s" }, 1_600_000)])).toBe(
+      false,
+    );
     expect(pausePointReached(promoted, "reported", 0)).toBe(true);
     expect(paused(promoted, 0, START + 1_510_000, minutes)).toBe(true);
     expect(paused(promoted, 0, START + 1_500_000 + PAUSE_STOP_WINDOW_MS - 1, minutes)).toBe(true);
@@ -213,6 +223,11 @@ describe("an operator's word", () => {
       false,
     );
     expect(isAblationPaused([event("exam.started", { session: "x-1" }, 100), ...afterAblation])).toBe(false);
+    expect(isAblationPaused([...afterAblation, word({ word: "tasks" }, 5100)])).toBe(true);
+    for (const durable of [true, false])
+      expect(isAblationPaused([event("build.started", { session: "b-1", durable }), ...afterAblation])).toBe(
+        durable,
+      );
 
     const manualEarlier = [
       event("campaign.opened", {}),

@@ -6,6 +6,8 @@ import {
   INLINE_INPUT_BYTES,
   opened,
   packageGate,
+  publicInputIdentity,
+  releasedVersions,
   type TaskPackage,
   taskSets,
   taskStates,
@@ -86,6 +88,14 @@ describe("the shape check", () => {
     });
     expect(versions[0]).toBe(versions[1]);
     expect(versions[2]).not.toBe(versions[0]);
+  });
+
+  it("knows a public file by its bytes, however they are written", () => {
+    const [plain, encoded, other] = [{ text: "a" }, { base64: "YQ==" }, { text: "b" }].map((held) =>
+      publicInputIdentity({ files: [{ path: "in.txt", ...held }] }),
+    );
+    expect(encoded).toBe(present(plain));
+    expect(other).not.toBe(present(plain));
   });
 
   it("refuses a task that gives a check no hidden value of its own to run on", () => {
@@ -234,6 +244,8 @@ describe("the task states", () => {
 
   it("holds a task out once it passes task admission, and no sooner", () => {
     expect(taskStates([proposedAs("v1")])).toEqual(new Map([["v1", "held"]]));
+    for (const versions of [[], ["v1", 1], "v1"])
+      expect(() => releasedVersions({ state: "released", versions })).toThrow("needs task versions");
     expect(taskSets([proposedAs("v1")])).toMatchObject({ held: [], released: [] });
     expect(taskSets(held)).toMatchObject({ held: ["v1"], released: [] });
     const two = [proposedAs("v2"), proposedAs("v1"), admissionAs("v1", 1), admissionAs("v2", 1)];
@@ -258,6 +270,8 @@ describe("the task states", () => {
       [[stateAs("v1", "held")], /v1.*not proposed/u],
       [[proposedAs("v1"), proposedAs("v1")], /v1.*twice/u],
       [[{ at, kind: "task.state", data: { state: "held" } }], /task.state.*version/u],
+      [[{ at, kind: "task.state", data: { state: "held", versions: [] } }], /task.state.*versions/u],
+      [[{ at, kind: "task.state", data: { state: "held", versions: ["v1", 2] } }], /task.state.*versions/u],
       [[...held, admissionAs("v1", 1)], /v1.*gate twice/u],
       [[proposedAs("v1"), stateAs("v1", "released")], /held.*released.*gate/u],
       [

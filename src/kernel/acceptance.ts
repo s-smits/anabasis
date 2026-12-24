@@ -209,14 +209,13 @@ function itemSensitivityNotes(
   hasPairs: boolean,
   acceptScores: readonly number[],
 ): string[] {
-  const span = seen.length < 2 ? -1 : objectiveScoreDelta(UNIT_HIGHER, Math.max(...seen), Math.min(...seen));
-  const [pairSpan, maxDrop] =
-    drops.length === 0 ? [-1, -1] : [Math.max(...drops.map(Math.abs)), Math.max(...drops)];
+  const span = objectiveScoreDelta(UNIT_HIGHER, Math.max(...seen), Math.min(...seen));
+  const [pairSpan, maxDrop] = [Math.max(...drops.map(Math.abs)), Math.max(...drops)];
   const flatDetail = hasPairs
     ? pairSpan >= 0 && pairSpan < TIE_TOLERANCE
       ? `(max ${String(pairSpan)}) across ${plural(drops.length, "paired control")}`
       : null
-    : span >= 0 && span < TIE_TOLERANCE
+    : seen.length >= 2 && span < TIE_TOLERANCE
       ? `(near ${String(Math.min(...seen))}) across ${String(seen.length)} probes`
       : null;
   const binaryOnly =
@@ -344,8 +343,7 @@ const withinGap = (
   twoSided = false,
 ): boolean => {
   if (other.kind !== "pass") return false;
-  if (rule === undefined) return true;
-  const delta = objectiveScoreDelta(rule, baseline, objectiveOf(other));
+  const delta = objectiveScoreDelta(rule ?? { direction: "higher" }, baseline, objectiveOf(other));
   return (twoSided ? Math.abs(delta) : delta) < TIE_TOLERANCE;
 };
 
@@ -491,7 +489,6 @@ async function probeReading(
   runs: readonly ControlAnswerRun[],
 ): Promise<{ readonly faults: readonly string[]; readonly notes: readonly string[] }> {
   const { brief } = given;
-  const rule = brief.objective ?? { direction: "higher" };
   const passing = Map.groupBy(
     runs.filter(({ refusedBy, verdicts: [first] }) => refusedBy === null && first.kind === "pass"),
     ({ baseline }) => baseline === true,
@@ -502,7 +499,7 @@ async function probeReading(
   const judged = hasJudge(brief.objective);
   const judgeOnly = judged && coded === undefined;
   const unchanged: Unchanged = ({ run, verdict }) =>
-    withinGap(rule, objectiveOf(firstVerdict(run)), verdict, true);
+    withinGap(brief.objective, objectiveOf(firstVerdict(run)), verdict, true);
   const blind = (results: readonly Probed[]) => results.length > 0 && results.every(unchanged);
   const { swaps, hidden, stripped, singleStripped, duplicates, duplicateFaults } = await runProbes(
     given,

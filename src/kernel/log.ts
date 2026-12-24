@@ -92,47 +92,26 @@ export interface LogEvent {
 }
 type KindFilter = ReadonlySet<EventKind> | ((kind: EventKind) => boolean);
 type SkipFn = (kind: EventKind) => boolean;
-type ParseOpts = readonly [path: string, skip: SkipFn | null, compact: boolean, seek: boolean];
-type Slice = readonly [number, number];
-type Cursor = readonly [boolean, number, number];
+type ParseOpts = readonly [path: string, skip: SkipFn | null, compact: boolean];
+type Cursor = readonly [offset: number, lineNo: number];
 type IndexedEvent = { readonly index: number; readonly event: LogEvent };
 type TailEntry = {
-  readonly dev: number;
-  readonly ino: number;
-  mtimeMs: number;
   ctimeMs: number;
   fileSize: number;
   offset: number;
   lineNo: number;
-  head: Buffer;
-  mid: Buffer;
-  tail: Buffer;
+  sample: Buffer;
   readonly events: LogEvent[];
 };
 
-const [NL, QUOTE, BS, COMMA, LBRK, RBRK, LBRC, RBRC, CHUNK] = [
-  0x0a, 0x22, 0x5c, 0x2c, 0x5b, 0x5d, 0x7b, 0x7d, 1_048_576,
-];
-const PRIM_BYTE = new Uint8Array(256);
-const DELIM_BYTE = new Uint8Array(256);
-for (const b of [0x2d, 0x66, 0x6e, 0x74, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39])
-  PRIM_BYTE[b] = 1;
-for (const b of [COMMA, RBRC, RBRK]) DELIM_BYTE[b] = 1;
-const [AT_END, FP_BYTES, HEAD_LIMIT, REVAL_BYTES, MAX_CACHE, MAX_FULL_CACHE] = [
-  31,
-  64,
-  4096,
-  65_536,
-  2,
-  16 * 1024 * 1024,
-];
-const [KIND_B, TASK_B, PUB_B, HID_B, ANS_B] = [
-  Buffer.from(`","kind":"`, "utf8"),
-  Buffer.from(`"task":{`, "utf8"),
-  Buffer.from(`,"publicInput":`, "utf8"),
-  Buffer.from(`,"hidden":`, "utf8"),
-  Buffer.from(`,"answer":`, "utf8"),
-];
+const [NL, QUOTE, CHUNK, TAIL] = [0x0a, 0x22, 1_048_576, 65_536];
+const [AT_END, FP_BYTES, MAX_CACHE] = [31, 64, 2];
+const KIND_START = `","kind":"`;
+const KIND_AT = new Map<string, EventKind>(EVENT_KINDS.map((kind) => [`${KIND_START}${kind}`, kind]));
+function kindAt(chunk: Buffer, at: number, end: number): EventKind | undefined {
+  const close = chunk.indexOf(QUOTE, at + KIND_START.length);
+  return close < end ? KIND_AT.get(chunk.toString("latin1", at, close)) : undefined;
+}
 const KINDS: ReadonlySet<string> = new Set(EVENT_KINDS);
 export const REFERENCE_KINDS: readonly EventKind[] = ["harness.promoted", "harness.reverted"];
 export const CALL_KINDS: ReadonlySet<EventKind> = new Set(EVENT_KINDS.filter((k) => k.endsWith(".call")));
@@ -157,18 +136,13 @@ const indexByKind = memoByArray((events: readonly LogEvent[]) => {
 });
 const ORIGINAL_INDEX = new WeakMap<LogEvent, number>();
 const PUBLIC_TASK_KEYS = new WeakMap<LogEvent, string>();
-const COMPACT_PUBLIC_SPAN = new WeakMap<LogEvent, readonly [path: string, offset: number, len: number]>();
 const TAIL_CACHE = new Map<string, TailEntry>();
-const CHECK_BUF = Buffer.allocUnsafe(FP_BYTES);
 
 export const logIndexOf = (event: LogEvent, fallback: number): number =>
   ORIGINAL_INDEX.get(event) ?? fallback;
 export function logIndexAt(events: readonly LogEvent[], index: number): number {
-  if (index <= 0) return 0;
   const at = events[index];
-  if (at !== undefined) return logIndexOf(at, index);
-  const last = events.at(-1);
-  return last === undefined ? index : logIndexOf(last, events.length - 1) + 1;
+  return at === undefined ? Number.POSITIVE_INFINITY : logIndexOf(at, index);
 }
 export const isKind = (value: unknown): value is EventKind => isString(value) && KINDS.has(value);
 export const isReferenceChange = (kind: EventKind): boolean =>
@@ -189,44 +163,12 @@ const withOpen = <T>(path: string, fallback: T, fn: (fd: number) => T): T =>
   existsSync(path) ? withFd(path, "r", fn) : fallback;
 
 function sliceAt(fd: number, pos: number, len: number): Buffer {
-  if (len <= 0) return Buffer.alloc(0);
   const out = Buffer.allocUnsafe(len);
   return out.subarray(0, readSync(fd, out, 0, len, pos));
 }
 
-const matchesSlice = (fd: number, pos: number, expected: Buffer): boolean =>
-  expected.length === 0 ||
-  (pos >= 0 &&
-    readSync(fd, CHECK_BUF, 0, expected.length, pos) === expected.length &&
-    CHECK_BUF.compare(expected, 0, expected.length, 0, expected.length) === 0);
-
-function skipVal(buf: Buffer, pos: number, end: number): number {
-  const c0 = buf[pos];
-  if (c0 === undefined) return -1;
-  if (c0 !== LBRC && c0 !== LBRK && c0 !== QUOTE) {
-    if (PRIM_BYTE[c0] === 0) return -1;
-    let i = pos + 1;
-    while (i < end && DELIM_BYTE[buf[i] ?? 0] === 0) i += 1;
-    return i;
-  }
-  let [depth, i] = c0 === QUOTE ? [0, pos] : [1, pos + 1];
-  while (i < end) {
-    const c = buf[i++];
-    if (c === QUOTE) {
-      for (;;) {
-        const q = buf.indexOf(QUOTE, i);
-        if (q === -1 || q >= end) return -1;
-        let bs = q - 1;
-        while (bs >= i && buf[bs] === BS) bs -= 1;
-        i = q + 1;
-        if (((q - 1 - bs) & 1) === 0) break;
-      }
-      if (depth === 0) return i;
-    } else if (c === LBRC || c === LBRK) depth += 1;
-    else if ((c === RBRC || c === RBRK) && --depth === 0) return i;
-  }
-  return -1;
-}
+const sampleOf = (fd: number, end: number): Buffer =>
+  Buffer.concat([0, end >>> 1, end - Math.min(end, FP_BYTES)].map((from) => sliceAt(fd, from, FP_BYTES)));
 
 function computePublicTaskKey(data: JsonObject): string | null {
   const task = asRecord(data.task);
@@ -241,48 +183,7 @@ function computePublicTaskKey(data: JsonObject): string | null {
 }
 
 export function publicTaskKey(event: LogEvent, version: string): string {
-  const cached = PUBLIC_TASK_KEYS.get(event);
-  if (cached !== undefined) return cached;
-  const span = COMPACT_PUBLIC_SPAN.get(event);
-  let { data } = event;
-  if (span !== undefined) {
-    const [path, offset, len] = span;
-    const restored = withOpen(path, null, (fd) => {
-      const raw = asRecord(parsed(sliceAt(fd, offset, len).toString("utf8")));
-      return raw?.kind === "task.proposed" && raw.at === event.at ? asRecord(raw.data) : null;
-    });
-    if (restored === null || restored.version !== event.data.version)
-      throw new Error(`${path}: cannot restore compact task.proposed at byte ${String(offset)}`);
-    data = restored;
-  }
-  const key = computePublicTaskKey(data);
-  if (key === null) return version;
-  PUBLIC_TASK_KEYS.set(event, key);
-  return key;
-}
-
-function spliceCompact(buf: Buffer, [s, e]: Slice, kind: EventKind | null, seek: boolean): string | null {
-  if (e - s <= 2048) return null;
-  const isTask = kind === "task.proposed";
-  if ((isTask && !seek) || (!isTask && kind !== "verdict" && kind !== "task.feasible")) return null;
-  const [needle, limit] = isTask ? [PUB_B, HEAD_LIMIT] : [ANS_B, 1024];
-  const idx = buf.indexOf(needle, s);
-  if (idx === -1 || idx >= Math.min(e, s + limit)) return null;
-  if (isTask) {
-    const task = buf.indexOf(TASK_B, s);
-    if (task === -1 || task >= idx) return null;
-  }
-  let after = skipVal(buf, idx + needle.length, e);
-  if (
-    isTask &&
-    after > 0 &&
-    after + HID_B.length < e &&
-    buf.compare(HID_B, 0, HID_B.length, after, after + HID_B.length) === 0
-  )
-    after = skipVal(buf, after + HID_B.length, e);
-  return after > 0 && after < e && (buf[after] === COMMA || buf[after] === RBRC)
-    ? `${buf.toString("utf8", s, idx)}${buf.toString("utf8", after, e)}`
-    : null;
+  return PUBLIC_TASK_KEYS.get(event) ?? computePublicTaskKey(event.data) ?? version;
 }
 
 function stripCompactEvent(event: LogEvent): LogEvent {
@@ -291,7 +192,10 @@ function stripCompactEvent(event: LogEvent): LogEvent {
     const task = asRecord(data.task);
     if (task === null) return event;
     const { publicInput: _p, hidden: _h, ...rest } = task;
-    return { ...event, data: { ...data, task: rest } };
+    const slim: LogEvent = { ...event, data: { ...data, task: rest } };
+    const key = computePublicTaskKey(data);
+    if (key !== null) PUBLIC_TASK_KEYS.set(slim, key);
+    return slim;
   }
   if (kind === "verdict" || kind === "task.feasible") {
     const { answer: _a, ...rest } = data;
@@ -304,7 +208,6 @@ function stripCompactEvent(event: LogEvent): LogEvent {
       data: kind === "draft.call" && data.tool === "draft_exam" && isString(text) ? { ...rest, text } : rest,
     };
   }
-  if (kind !== "exam.drafted") return event;
   const draft = asRecord(data.draft);
   if (draft === null) return event;
   const { evaluator: _e, accept: _ac, baseline: _b, reject: _r, tasks, ...rest } = draft;
@@ -322,17 +225,13 @@ function stripCompactEvent(event: LogEvent): LogEvent {
 function parseLine(
   opts: ParseOpts,
   buf: Buffer,
-  slice: Slice,
-  loc: readonly [lineNo: number, fileOffset: number],
+  [from, end]: readonly [number, number],
+  lineNo: number,
 ): LogEvent | null {
-  const [path, skip, compact, seek] = opts;
-  const [from, end] = slice;
-  const [lineNo, fileOffset] = loc;
-  const kind = kindAt(buf, from, end);
-  if (kind !== null && skip?.(kind) === true) return null;
-  const spliced = compact ? spliceCompact(buf, slice, kind, seek) : null;
-  const splicedRaw = spliced === null ? undefined : parsed(spliced);
-  const raw = asRecord(splicedRaw ?? parsed(buf.toString("utf8", from, end)));
+  const [path, skip, compact] = opts;
+  const kind = kindAt(buf, from + AT_END, end);
+  if (kind !== undefined && skip?.(kind) === true) return null;
+  const raw = asRecord(parsed(buf.toString("utf8", from, end)));
   const data = asRecord(raw?.data);
   if (raw === null || !isString(raw.at) || !isKind(raw.kind) || data === null) {
     throw new Error(`${path}:${String(lineNo)} is not a log event`);
@@ -340,38 +239,19 @@ function parseLine(
   if (skip?.(raw.kind) === true) return null;
   const base: LogEvent = { at: raw.at, kind: raw.kind, data };
   const event = compact ? stripCompactEvent(base) : base;
-  if (compact && base.kind === "task.proposed") {
-    if (splicedRaw !== undefined) COMPACT_PUBLIC_SPAN.set(event, [path, fileOffset, end - from]);
-    else {
-      const key = computePublicTaskKey(base.data);
-      if (key !== null) PUBLIC_TASK_KEYS.set(event, key);
-    }
-  }
   ORIGINAL_INDEX.set(event, lineNo - 1);
   return event;
 }
 
 function scanLines(
   fd: number,
-  cursor: Cursor,
-  skipLongLine: ((chunk: Buffer, s: number, end: number, lineNo: number) => boolean) | null,
-  onLine: (buf: Buffer, s: number, e: number, lineNo: number, fileOffset: number) => boolean | void,
+  [startOffset, startLine]: Cursor,
+  onLine: (buf: Buffer, s: number, e: number, lineNo: number) => boolean | void,
 ): { readonly offset: number; readonly lineNo: number } {
   const buf = Buffer.allocUnsafe(CHUNK);
-  const [seek, startOffset, startLine] = cursor;
-  let [pos, offset, lineNo, skipLong, accLen] = [startOffset, startOffset, startLine, false, 0];
-  let acc = Buffer.alloc(0);
-  const push = (src: Buffer, from: number, to: number) => {
-    const len = to - from;
-    if (len <= 0) return;
-    if (accLen + len > acc.length) {
-      const next = Buffer.allocUnsafe(Math.max(acc.length * 2, accLen + len));
-      if (accLen > 0) acc.copy(next, 0, 0, accLen);
-      acc = next;
-    }
-    src.copy(acc, accLen, from, to);
-    accLen += len;
-  };
+  const seek = fstatSync(fd).isFile();
+  let [pos, offset, lineNo] = [startOffset, startOffset, startLine];
+  let held: Buffer[] = [];
   for (
     let got = readSync(fd, buf, 0, buf.length, seek ? pos : null);
     got > 0;
@@ -381,106 +261,77 @@ function scanLines(
     let s = 0;
     for (let nl = chunk.indexOf(NL); nl !== -1; nl = chunk.indexOf(NL, s)) {
       lineNo += 1;
-      let cont: boolean | void = true;
-      if (skipLong) skipLong = false;
-      else if (accLen === 0) cont = onLine(chunk, s, nl, lineNo, offset);
+      let cont: boolean | void;
+      if (held.length === 0) cont = onLine(chunk, s, nl, lineNo);
       else {
-        push(chunk, s, nl);
-        const len = accLen;
-        accLen = 0;
-        cont = onLine(acc, 0, len, lineNo, offset);
+        const whole = Buffer.concat([...held, chunk.subarray(s, nl)]);
+        held = [];
+        cont = onLine(whole, 0, whole.length, lineNo);
       }
       s = nl + 1;
       offset = pos + s;
       if (cont === false) return { offset, lineNo };
     }
-    if (s < got && !skipLong) {
-      if (accLen === 0 && skipLongLine?.(chunk, s, got, lineNo + 1) === true) skipLong = true;
-      else push(chunk, s, got);
-    }
+    held.push(Buffer.from(chunk.subarray(s)));
     pos += got;
   }
   return { offset, lineNo };
 }
 
-const skipByKind = (skip: SkipFn | null) =>
-  skip === null
-    ? null
-    : (b: Buffer, s: number, e: number) => {
-        const k = kindAt(b, s, e);
-        return k !== null && skip(k);
-      };
-
 function readCachedFd(fd: number, path: string, without: KindFilter | null, compact: boolean) {
   const stat = fstatSync(fd);
-  const [seek, skip] = [stat.isFile(), toSkip(without)];
-  const opts: ParseOpts = [path, skip, compact, seek];
-  const baseTag = seek ? CACHE_TAGS.get(without) : undefined;
-  const collect = (startOffset: number, startLine: number, freeze: boolean) => {
-    const out: LogEvent[] = [];
-    const scanned = scanLines(fd, [seek, startOffset, startLine], skipByKind(skip), (b, s, e, n, off) => {
-      const ev = parseLine(opts, b, [s, e], [n, off]);
+  const skip = toSkip(without);
+  const baseTag = stat.isFile() ? CACHE_TAGS.get(without) : undefined;
+  const collect = (from: Cursor, freeze: boolean) => {
+    const events: LogEvent[] = [];
+    const scanned = scanLines(fd, from, (b, s, e, n) => {
+      const ev = parseLine([path, skip, compact], b, [s, e], n);
       if (ev === null) return;
       if (freeze) deepFreeze(ev);
-      out.push(ev);
+      events.push(ev);
     });
-    return { out, scanned };
+    return { events, ...scanned };
   };
-  if (baseTag === undefined || (!compact && stat.size > MAX_FULL_CACHE)) {
-    const { out, scanned } = collect(0, 0, false);
-    return { events: out, torn: stat.size > scanned.offset, stat };
+  if (baseTag === undefined || !compact) {
+    const { events, offset } = collect([0, 0], false);
+    return { events, torn: stat.size > offset, stat };
   }
-  const key = `${compact ? "1" : "0"}${baseTag}\0${path}`;
+  const key = `${baseTag}\0${path}`;
   const cached = TAIL_CACHE.get(key);
-  const ok =
+  const base: Pick<TailEntry, "offset" | "lineNo" | "events"> =
     cached !== undefined &&
-    cached.dev === stat.dev &&
-    cached.ino === stat.ino &&
-    stat.size >= cached.offset &&
-    matchesSlice(fd, 0, cached.head) &&
-    matchesSlice(fd, cached.offset >>> 1, cached.mid) &&
-    matchesSlice(fd, cached.offset - cached.tail.length, cached.tail);
-  const keep = (entry: TailEntry) => {
-    TAIL_CACHE.delete(key);
-    TAIL_CACHE.set(key, entry);
-    if (TAIL_CACHE.size > MAX_CACHE) TAIL_CACHE.delete(TAIL_CACHE.keys().next().value ?? "");
-    return { events: entry.events.slice(), torn: stat.size > entry.offset, stat };
-  };
-  if (
-    ok &&
-    cached.fileSize === cached.offset &&
-    stat.size === cached.fileSize &&
-    stat.mtimeMs === cached.mtimeMs &&
-    stat.ctimeMs === cached.ctimeMs &&
-    (stat.size > REVAL_BYTES || Math.abs(Date.now() - stat.mtimeMs) >= 2000)
-  )
-    return keep(cached);
-  const base = ok && stat.size > cached.fileSize ? cached : null;
-  const { out: added, scanned } = collect(base?.offset ?? 0, base?.lineNo ?? 0, true);
-  const sameEnd = base !== null && scanned.offset === base.offset;
-  const [tailLen, midPos] = [Math.min(scanned.offset, FP_BYTES), scanned.offset >>> 1];
-  const meta = {
+    (stat.size > cached.fileSize || stat.ctimeMs === cached.ctimeMs) &&
+    sampleOf(fd, cached.offset).equals(cached.sample)
+      ? cached
+      : { offset: 0, lineNo: 0, events: [] };
+  const { events: added, offset, lineNo } = collect([base.offset, base.lineNo], true);
+  const { events } = base;
+  for (const event of added) events.push(event);
+  TAIL_CACHE.delete(key);
+  TAIL_CACHE.set(key, {
     fileSize: stat.size,
-    offset: scanned.offset,
-    lineNo: scanned.lineNo,
-    mtimeMs: stat.mtimeMs,
     ctimeMs: stat.ctimeMs,
-    head: base?.head.length === FP_BYTES ? base.head : sliceAt(fd, 0, tailLen),
-    mid: sameEnd ? base.mid : sliceAt(fd, midPos, Math.min(scanned.offset - midPos, FP_BYTES)),
-    tail: sameEnd ? base.tail : sliceAt(fd, scanned.offset - tailLen, tailLen),
-  };
-  const entry: TailEntry =
-    base !== null ? Object.assign(base, meta) : { dev: stat.dev, ino: stat.ino, ...meta, events: added };
-  if (base !== null) entry.events.push(...added);
-  return keep(entry);
+    offset,
+    lineNo,
+    sample: sampleOf(fd, offset),
+    events,
+  });
+  if (TAIL_CACHE.size > MAX_CACHE) TAIL_CACHE.delete(TAIL_CACHE.keys().next().value ?? "");
+  return { events: events.slice(), torn: stat.size > offset, stat };
 }
 
-function trimTail(fd: number, sync = false): number {
+export const read = (path: string, without: KindFilter | null = null): LogEvent[] =>
+  withOpen(path, [], (fd) => readCachedFd(fd, path, without, false).events);
+
+export const readCompact = (path: string, without: KindFilter | null = TRACE_KINDS): LogEvent[] =>
+  withOpen(path, [], (fd) => readCachedFd(fd, path, without, true).events);
+
+function trimTail(fd: number): number {
   const full = fstatSync(fd).size;
   const size = wholeSize(fd, full);
   if (size !== full) {
     ftruncateSync(fd, size);
-    if (sync) fsyncSync(fd);
+    fsyncSync(fd);
   }
   return size;
 }
@@ -489,43 +340,33 @@ export function append(path: string, kind: EventKind, data: JsonObject): LogEven
   const event: LogEvent = { at: new Date().toISOString(), kind, data };
   withFd(path, "a+", (fd) => {
     lockExclusiveSync(fd);
-    if (foldsEvent(kind)) taskStates([...readCachedFd(fd, path, NON_FOLD_KINDS, true).events, event]);
-    const size = trimTail(fd);
+    if (foldsEvent(kind)) taskStates([...readCompact(path, NON_FOLD_KINDS), event]);
+    trimTail(fd);
     const line = Buffer.from(`${capturedJsonStringify(event)}\n`, "utf8");
-    let written = 0;
-    try {
-      written = writeSync(fd, line);
-    } finally {
-      if (written !== line.length) ftruncateSync(fd, size);
-    }
-    if (written !== line.length) throw new Error(`${path}: the log line was not written whole`);
+    if (writeSync(fd, line) !== line.length) throw new Error(`${path}: the log line was not written whole`);
     fsyncSync(fd);
   });
   return event;
 }
 
 function wholeSize(fd: number, total: number): number {
-  const block = Buffer.alloc(65_536);
-  for (let end = total; end > 0;) {
-    const from = Math.max(0, end - block.length);
-    const newline = block.subarray(0, readSync(fd, block, 0, end - from, from)).lastIndexOf(NL);
+  for (let from = Math.floor((total - 1) / TAIL) * TAIL; from >= 0; from -= TAIL) {
+    const newline = sliceAt(fd, from, TAIL).lastIndexOf(NL);
     if (newline !== -1) return from + newline + 1;
-    end = from;
   }
   return 0;
 }
 
 export function truncatePartial(path: string): number {
-  const got = withOpen(path, null, (fd) => {
-    const stat = fstatSync(fd);
-    return { stat, size: wholeSize(fd, stat.size) };
+  const { stat, size } = withFd(path, "r", (fd) => {
+    const found = fstatSync(fd);
+    return { stat: found, size: wholeSize(fd, found.size) };
   });
-  if (got === null) throw new Error(`${path}: no log file`);
-  if (got.size === got.stat.size) return got.size;
-  if (got.stat.nlink > 1) detachHardlink(path);
+  if (size === stat.size) return size;
+  if (stat.nlink > 1) detachHardlink(path);
   return withFd(path, "r+", (fd) => {
     lockExclusiveSync(fd);
-    return trimTail(fd, true);
+    return trimTail(fd);
   });
 }
 
@@ -536,36 +377,18 @@ export function eachEvent(
 ): void {
   const skip = toSkip(without);
   withOpen(path, undefined, (fd) => {
-    const seek = fstatSync(fd).isFile();
-    const opts: ParseOpts = [path, skip, false, seek];
-    scanLines(fd, [seek, 0, 0], skipByKind(skip), (b, s, e, n, off) => {
-      const ev = parseLine(opts, b, [s, e], [n, off]);
+    scanLines(fd, [0, 0], (b, s, e, n) => {
+      const ev = parseLine([path, skip, false], b, [s, e], n);
       return ev === null ? true : visit(ev, n - 1);
     });
   });
 }
 
-export const read = (path: string, without: KindFilter | null = null): LogEvent[] =>
-  withOpen(path, [], (fd) => readCachedFd(fd, path, without, false).events);
-
-export const readCompact = (path: string, without: KindFilter | null = TRACE_KINDS): LogEvent[] =>
-  withOpen(path, [], (fd) => readCachedFd(fd, path, without, true).events);
-
 export const readLog = (path: string, without: KindFilter | null = TRACE_KINDS) =>
   withFd(path, "r", (fd) => readCachedFd(fd, path, without, true));
 
 export const countLogLines = (path: string): number =>
-  withOpen(
-    path,
-    0,
-    (fd) =>
-      scanLines(
-        fd,
-        [false, 0, 0],
-        () => true,
-        () => {},
-      ).lineNo,
-  );
+  withOpen(path, 0, (fd) => scanLines(fd, [0, 0], () => {}).lineNo);
 
 export function readFirstOfKind(path: string, kind: EventKind): LogEvent | null {
   let found: LogEvent | null = null;
@@ -581,20 +404,13 @@ export function readFirstOfKind(path: string, kind: EventKind): LogEvent | null 
 }
 
 export function readEventAt(path: string, targetIndex: number): LogEvent | null {
-  if (targetIndex < 0) return null;
   const want = targetIndex + 1;
   let found: LogEvent | null = null;
   withOpen(path, null, (fd) => {
-    scanLines(
-      fd,
-      [fstatSync(fd).isFile(), 0, 0],
-      (_c, _s, _e, n) => n !== want,
-      (b, s, e, n) => {
-        if (n !== want) return true;
-        found = parseLine([path, null, false, true], b, [s, e], [n, 0]);
-        return false;
-      },
-    );
+    scanLines(fd, [0, 0], (b, s, e, n) => {
+      if (n === want) found = parseLine([path, null, false], b, [s, e], n);
+      return n < want;
+    });
     return null;
   });
   return found;
@@ -603,7 +419,7 @@ export function readEventAt(path: string, targetIndex: number): LogEvent | null 
 export function eventsOf(
   events: readonly LogEvent[],
   kinds: EventKind | readonly EventKind[],
-  upTo = events.length - 1,
+  upTo?: number,
 ): readonly IndexedEvent[] {
   const cached = indexByKind(events);
   let list: IndexedEvent[];
@@ -617,15 +433,7 @@ export function eventsOf(
       cached.multi.set(key, list);
     }
   }
-  return upTo >= events.length - 1 ? list : list.filter(({ index }) => index <= upTo);
-}
-
-function kindAt(chunk: Buffer, start: number, end: number): EventKind | null {
-  const [at, from] = [start + AT_END, start + AT_END + KIND_B.length];
-  if (end <= from || chunk.compare(KIND_B, 0, KIND_B.length, at, from) !== 0) return null;
-  const close = chunk.indexOf(QUOTE, from);
-  const kind = close > from && close < end ? chunk.toString("utf8", from, close) : "";
-  return isKind(kind) ? kind : null;
+  return upTo === undefined ? list : list.filter(({ index }) => index <= upTo);
 }
 
 function parsed(line: string): JsonValue | undefined {

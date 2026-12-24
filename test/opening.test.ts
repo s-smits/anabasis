@@ -33,6 +33,8 @@ describe("what a campaign runs by", () => {
       prompted: true,
       admits: ["check-a"],
     });
+    const set = (target: number) => event("campaign.setting", { target });
+    expect(planOf([opened, set(12), set(16)], ASKED).wanted.target).toBe(16);
     expect(planOf([opened, billed(31.5), billed(8.5)], ASKED)).toEqual({
       patience: 6,
       unprepared: false,
@@ -50,7 +52,8 @@ describe("what a campaign runs by", () => {
     const capped = (promotions: string) =>
       event("campaign.opened", { ...opened.data, terms: { promotions } });
     expect(planOf([capped("2")], ASKED).promotions).toBe(2);
-    expect(planOf([capped("none")], ASKED).promotions).toBeNull();
+    expect(planOf([capped("1")], ASKED).promotions).toBe(1);
+    for (const none of ["none", "0", "1.5"]) expect(planOf([capped(none)], ASKED).promotions).toBeNull();
     expect(planOf([opened], ASKED).promotions).toBeNull();
   });
 

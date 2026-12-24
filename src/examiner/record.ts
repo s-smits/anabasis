@@ -116,14 +116,10 @@ const clip = (v: JsonValue | undefined): string => boundText(textOf(v), 600).sho
 const asc = (values: readonly number[]) => values.toSorted((a, b) => a - b);
 const named = (row: JsonObject, keys: readonly string[]): string[] =>
   keys.flatMap((k) => (isString(row[k]) ? [`${k}=${row[k]}`] : []));
-const relation = (s: unknown, h: unknown): "aligned" | "opposed" | "tie" | null =>
-  !isNumber(s) || !isNumber(h)
-    ? null
-    : s === 0 || h === 0
-      ? "tie"
-      : Math.sign(s) === Math.sign(h)
-        ? "aligned"
-        : "opposed";
+const relation = (score: number, holistic: number): "aligned" | "opposed" | "tie" => {
+  const agreed = Math.sign(score * holistic);
+  return agreed === 0 ? "tie" : agreed === 1 ? "aligned" : "opposed";
+};
 const meanByItem = (entries: readonly (readonly [string, number])[]): Record<string, number> =>
   Object.fromEntries(
     [...Map.groupBy(entries, ([id]) => id)].flatMap(([id, rows]) => {
@@ -156,20 +152,16 @@ const probeRowsOf = (data: JsonObject) =>
 
 function pairReview(data: JsonObject): Review {
   const { judge, holistic } = data;
-  const criteria = asRecord(data.criteria) ?? {};
   const swap = pairSwapStatus(data);
   const complete = isNumber(judge) && isNumber(holistic);
-  const voted = asStrings(data.readers).flatMap((id) =>
-    id.split(":").length < 3 ? [] : id.split(":").slice(-2, -1),
-  );
-  let hasOpposed = false;
-  const lines = [...new Set([...Object.keys(criteria), ...voted])].map((item) => {
-    const score = criteria[item];
-    const vs = item === HOLISTIC ? null : relation(score, holistic);
-    if (vs === "opposed") hasOpposed = true;
-    const gap = score === 0 ? "tie" : isNumber(score) ? `gap=${fmt(score)}` : "incomplete";
-    return `  - ${item}: ${gap}, swap-${pairSwapStatus(data, item)}${vs === null ? "" : `, holistic=${vs}`}`;
-  });
+  const criteria = complete
+    ? Object.entries(recordOf(data.criteria, asNumber) ?? {}).map(([item, score]) => {
+        const vs = item === HOLISTIC ? null : relation(score, holistic);
+        const gap = score === 0 ? "tie" : `gap=${fmt(score)}`;
+        const line = `  - ${item}: ${gap}, swap-${pairSwapStatus(data, item)}${vs === null ? "" : `, holistic=${vs}`}`;
+        return { vs, line };
+      })
+    : [];
   const ext = recordOf(data.extracts, asNumber);
   const extCount = (k: string) => String(ext?.[k] ?? 0);
   return makeReview(
@@ -179,19 +171,19 @@ function pairReview(data: JsonObject): Review {
       "mirror",
       swap === "disagreed" && "disagreed",
       swap === "skipped" && "swap-skipped",
-      hasOpposed && "holistic-oppose",
+      criteria.some(({ vs }) => vs === "opposed") && "holistic-oppose",
     ],
     [
       textOf(data.comparison, UNK),
       `task=${textOf(data.task, UNK)}`,
       "mirror",
       complete
-        ? `judge-gap=${fmt(judge)} holistic-gap=${fmt(holistic)} (${relation(judge, holistic) ?? "tie"})`
+        ? `judge-gap=${fmt(judge)} holistic-gap=${fmt(holistic)} (${relation(judge, holistic)})`
         : "incomplete",
       ext !== null &&
         `extracts: ${extCount("files")} files (${extCount("empty")} empty, ${extCount("faults")} faults, ${extCount("truncated")} truncated)`,
     ],
-    lines,
+    criteria.map(({ line }) => line),
   );
 }
 

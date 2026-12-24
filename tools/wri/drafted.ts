@@ -2,7 +2,7 @@ import { runCommand } from "#skills/main/cli.ts";
 import { DRAFT_NOTES_HEADING, draftOf, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
 import { type Draft, draftFaults } from "#src/examiner/draft.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
-import { type AnswerFile, capturedFiles, readAnswerFiles } from "#src/kernel/answer-files.ts";
+import { type AnswerFile, readAnswerFiles, textFiles } from "#src/kernel/answer-files.ts";
 import { answerFormatFault } from "#src/kernel/contract.ts";
 import { ranUnder, solvesIn, verdictsOf, writtenTasks } from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
@@ -177,7 +177,7 @@ function withSet(answer: JsonValue, sets: readonly string[]) {
     const given = at === -1 ? each : each.slice(0, at);
     const path = given.startsWith("$") ? given : `$.${given}`;
     const held = resolveJsonPath(changed, path);
-    if (at === -1 || !held.found)
+    if (at === -1 || held === undefined)
       throw new Error(
         `--set ${each}: ${path} is no field of the answer (an index goes in brackets: items[2].limit)`,
       );
@@ -189,12 +189,12 @@ function withSet(answer: JsonValue, sets: readonly string[]) {
         cause: error,
       });
     }
-    if (typeName(value) !== typeName(held.value))
+    if (typeName(value) !== typeName(held))
       throw new Error(
-        `--set ${each}: ${path} holds a ${typeName(held.value)} and the value is a ${typeName(value)}`,
+        `--set ${each}: ${path} holds a ${typeName(held)} and the value is a ${typeName(value)}`,
       );
     changed = withReplacedField(changed, path, value);
-    return `set ${path}: ${clipped(held.value)} -> ${clipped(value)}`;
+    return `set ${path}: ${clipped(held)} -> ${clipped(value)}`;
   });
   return { answer: changed, said };
 }
@@ -216,7 +216,7 @@ function patchJsonPath(
 
 export function withReplacedField(answer: JsonValue, path: string, value: JsonValue): JsonValue {
   const tokens = jsonPathTokens(path);
-  if (tokens === null || !resolveJsonPath(answer, path).found) {
+  if (tokens === null || resolveJsonPath(answer, path) === undefined) {
     throw new Error(`${path} is not an existing field of the answer`);
   }
   return patchJsonPath(answer, tokens, value);
@@ -255,7 +255,7 @@ function answersOf(options: GradeOptions, events: ReturnType<typeof read>): Grad
         return {
           task: stem.split("--")[0] ?? "",
           answer: capturedJsonParse(bytes),
-          files: capturedFiles(files),
+          files: textFiles(files),
           label: `${file}  ${sha256(bytes + capturedJsonStringify(files)).slice(0, 8)}${files.length > 0 ? ` + ${String(files.length)} files` : ""}`,
           recorded: null,
           repeat: [...base, "--answers", quoted(dir)],

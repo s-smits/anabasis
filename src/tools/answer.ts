@@ -21,7 +21,7 @@ import {
 } from "../kernel/answer-files.ts";
 import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { boundText, hasText, plural } from "../meta/text.ts";
-import { canonicalJson, compareCodeUnits, hashJsonValue, sha256 } from "../meta/digest.ts";
+import { compareCodeUnits, hashJsonValue, sha256 } from "../meta/digest.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
 import {
   asRecord,
@@ -91,15 +91,12 @@ export const ENVIRONMENT_NOTES = Type.Optional(
   }),
 );
 
-export const environmentNotesOf = (notes: readonly string[] | undefined): readonly string[] | undefined =>
-  notes !== undefined && notes.length > 0 ? notes : undefined;
-
 export const openDesk = (): Desk => ({ submitted: undefined, flagged: undefined });
 
 export const publicResource = (name: string, content: JsonValue): PublicResource => ({
   name,
   content,
-  digest: sha256(canonicalJson({ schema: "public-resource/v1", name, content })),
+  digest: hashJsonValue({ schema: "public-resource/v1", name, content }),
 });
 
 function answerIn(bytes: Uint8Array, contract: Contract): { answer: JsonValue } | { fault: string } {
@@ -115,35 +112,17 @@ function answerIn(bytes: Uint8Array, contract: Contract): { answer: JsonValue } 
   return fault === null ? { answer } : { fault: `does not follow the answer format: ${fault}` };
 }
 
-async function readBoundedFile(
+async function readStart(
   env: ExecutionEnv,
   path: string,
-  limit: number,
-  options: { readonly strict: boolean; readonly size?: number },
+  bytes: number,
+  options: { readonly noFollow: true } | undefined,
   context: Context,
-): Promise<
-  | { readonly bytes: Uint8Array }
-  | { readonly missing?: true; readonly skipped?: true; readonly fault: string }
-> {
-  const tooBig = () => ({ fault: `${path} is larger than the ${String(limit)} bytes allowed` });
-  if (options.strict && options.size !== undefined && options.size > limit) return tooBig();
-  const opened = await env.openBinaryReader(path, options.strict ? { noFollow: true } : undefined, context);
-  if (!opened.ok) {
-    const { code, message: fault } = opened.error;
-    return code === "not_found"
-      ? { missing: true, fault }
-      : code === "permission_denied"
-        ? { skipped: true, fault }
-        : { fault };
-  }
+) {
+  const opened = await env.openBinaryReader(path, options, context);
+  if (!opened.ok) return opened;
   try {
-    const info = await opened.value.info(context);
-    if (!info.ok) return { fault: info.error.message };
-    if (info.value.kind !== "file") return { fault: `${path} is not a regular file` };
-    if (options.strict && info.value.size > limit) return tooBig();
-    const read = await opened.value.read(0, options.strict ? limit + 1 : limit, context);
-    if (!read.ok) return { fault: read.error.message };
-    return options.strict && read.value.length > limit ? tooBig() : { bytes: read.value };
+    return await opened.value.read(0, bytes, context);
   } finally {
     await opened.value.close(context);
   }
@@ -154,7 +133,6 @@ interface WalkState {
   readonly context: Context;
   readonly rootMode: boolean;
   readonly workspace: boolean;
-  readonly rootCanonical: string | null;
   readonly seeded: Readonly<Record<string, string>>;
   readonly files: { readonly path: string; readonly bytes: Uint8Array }[];
   remaining: number;
@@ -178,37 +156,30 @@ async function walkDir(state: WalkState, fsDir: string, prefix: string): Promise
     const rel = prefix === "" ? name : `${prefix}/${name}`;
     const fsPath = `${fsDir}/${name}`;
     if (kind === "directory") {
-      if (state.rootCanonical !== null) {
-        const info = await state.env.fileInfo(fsPath, state.context);
-        const real =
-          info.ok && info.value.kind === "directory"
-            ? await state.env.canonicalPath(fsPath, state.context)
-            : null;
-        if (real?.ok !== true || real.value !== `${state.rootCanonical}/${rel}`)
-          return `${rel} is a symlink or is not a regular file or directory`;
-      }
       const fault = await walkDir(state, fsPath, rel);
       if (fault !== null) return fault;
     } else if (kind === "file") {
-      const isSeeded = state.rootMode && state.seeded[rel] !== undefined;
-      const read = await readBoundedFile(
+      const given = state.rootMode ? state.seeded[rel] : undefined;
+      const tooBig = `${fsPath} is larger than the ${String(state.remaining)} bytes allowed`;
+      if (size > (given === undefined ? state.remaining : DELIVERABLES.bytes)) return tooBig;
+      const read = await readStart(
         state.env,
         fsPath,
-        isSeeded ? DELIVERABLES.bytes : state.remaining,
-        { strict: true, size },
+        DELIVERABLES.bytes + 1,
+        { noFollow: true },
         state.context,
       );
-      if ("fault" in read) {
-        if (state.rootMode && read.skipped === true) continue;
-        return read.fault;
+      if (!read.ok) {
+        if (state.rootMode && read.error.code === "permission_denied") continue;
+        return read.error.message;
       }
-      if (isSeeded && sha256(read.bytes) === state.seeded[rel]) continue;
-      if (read.bytes.length > state.remaining)
-        return `${fsPath} is larger than the ${String(state.remaining)} bytes allowed`;
+      const bytes = read.value;
+      if (given !== undefined && sha256(bytes) === given) continue;
+      if (bytes.length > state.remaining) return tooBig;
       if (state.files.length >= DELIVERABLES.count)
         return `the folder holds more than ${String(DELIVERABLES.count)} files`;
-      state.remaining -= read.bytes.length;
-      state.files.push({ path: rel, bytes: read.bytes });
+      state.remaining -= bytes.length;
+      state.files.push({ path: rel, bytes });
     } else if (!state.rootMode) {
       return `${rel} is a symlink or is not a regular file or directory`;
     }
@@ -223,7 +194,6 @@ async function captureDeliverables(
   context: Context,
 ): Promise<{ readonly files: readonly AnswerFile[] } | { readonly fault: string }> {
   let useFolder = false;
-  let rootCanonical: string | null = null;
   if (!workspace) {
     const folder = await env.fileInfo(DELIVERABLES.folder, context);
     if (folder.ok) {
@@ -232,12 +202,7 @@ async function captureDeliverables(
       }
       const entries = await env.listDir(DELIVERABLES.folder, context);
       if (!entries.ok) return { fault: entries.error.message };
-      if (entries.value.length > 0) {
-        const real = await env.canonicalPath(DELIVERABLES.folder, context);
-        if (!real.ok) return { fault: real.error.message };
-        useFolder = true;
-        rootCanonical = real.value;
-      }
+      useFolder = entries.value.length > 0;
     } else if (folder.error.code !== "not_found") {
       return { fault: folder.error.message };
     }
@@ -247,7 +212,6 @@ async function captureDeliverables(
     context,
     rootMode: !useFolder,
     workspace,
-    rootCanonical,
     seeded,
     files: [],
     remaining: DELIVERABLES.bytes,
@@ -275,23 +239,11 @@ export const BEFORE_SUBMIT = {
     timeout = BEFORE_SUBMIT_SECONDS,
   ): Promise<string | null> => {
     let out = "";
-    try {
-      const res = await env.exec(
-        command,
-        {
-          timeout,
-          onOutput: (chunk) => {
-            if (out.length < BEFORE_SUBMIT.bytes * 2) out += chunk;
-          },
-        },
-        context,
-      );
-      if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
-      return res.ok ? BEFORE_SUBMIT.format(res.value.exitCode, out) : null;
-    } catch (error) {
-      if (context.abortSignal?.aborted === true) throw error;
-      return null;
-    }
+    const onOutput = (chunk: string) => {
+      out = (out + chunk).slice(0, BEFORE_SUBMIT.bytes * 2);
+    };
+    const ran = await env.exec(command, { timeout, onOutput }, context).catch(() => null);
+    return ran?.ok === true ? BEFORE_SUBMIT.format(ran.value.exitCode, out) : null;
   },
   gate: (
     beforeSubmit: ((context: Context) => Promise<string | null>) | undefined,
@@ -303,8 +255,8 @@ export const BEFORE_SUBMIT = {
       if (
         beforeSubmit === undefined ||
         warnings.size >= MAX_HOOK_NUDGES ||
-        (remainingTurns?.() ?? 2) <= 1 ||
-        (remainingWallSeconds?.() ?? BEFORE_SUBMIT.seconds + 1) <= BEFORE_SUBMIT.seconds
+        (remainingTurns?.() ?? Number.POSITIVE_INFINITY) <= 1 ||
+        (remainingWallSeconds?.() ?? Number.POSITIVE_INFINITY) <= BEFORE_SUBMIT.seconds
       )
         return null;
       const notice = await beforeSubmit(context);
@@ -352,16 +304,16 @@ async function readSubmittedAnswer(
     };
     return { answer, files: captured.files };
   }
-  const raw = await readBoundedFile(env, ANSWER_FILE, ANSWER_MAX_BYTES + 1, { strict: false }, context);
-  if ("fault" in raw) {
+  const raw = await readStart(env, ANSWER_FILE, ANSWER_MAX_BYTES + 1, undefined, context);
+  if (!raw.ok) {
     return {
       blocked:
-        raw.missing === true
+        raw.error.code === "not_found"
           ? `Submit blocked: there is no ${ANSWER_FILE} in your working directory. Write your answer there as JSON, in the format ${ANSWER_FORMAT_FILE} gives, then submit again.`
-          : `Submit blocked: submission could not be read: ${raw.fault}`,
+          : `Submit blocked: submission could not be read: ${raw.error.message}`,
     };
   }
-  const read = answerIn(raw.bytes, contract);
+  const read = answerIn(raw.value, contract);
   return "fault" in read
     ? { blocked: `Submit blocked: ${ANSWER_FILE} ${read.fault}` }
     : { answer: read.answer, files: captured.files };
@@ -460,11 +412,7 @@ async function spill(value: string, name: string, api: ToolExecutionApi, context
   );
   if (!created.ok) return;
   const info = await env.fileInfo(created.value, context);
-  if (
-    info.ok &&
-    info.value.kind === "symlink" &&
-    !(await env.remove(created.value, { force: true }, context)).ok
-  )
+  if (info.ok && info.value.kind === "symlink" && !(await env.remove(created.value, undefined, context)).ok)
     return;
   return (await env.writeFile(created.value, value, context)).ok ? created.value : undefined;
 }
@@ -498,7 +446,6 @@ export function sendMessage<const Target extends string>(options: {
   readonly recipients: readonly [Target, ...Target[]];
   readonly description: string;
   readonly deliver: (to: Target, message: string) => void | Promise<void>;
-  readonly finish?: boolean;
 }): AgentTool {
   const { recipients, deliver } = options;
   return tool({
@@ -515,8 +462,7 @@ export function sendMessage<const Target extends string>(options: {
     }),
     execute: async ({ to = recipients[0], message }) => {
       await deliver(to, message.trim());
-      const result = text("Message submitted.");
-      return options.finish === true ? ending(result) : result;
+      return text("Message submitted.");
     },
   });
 }
@@ -581,8 +527,7 @@ function webSearchTool(
         if (!Array.isArray(items)) return searchFailure("web_search: invalid results.");
         if (items.length === 0) return text(`web_search: no results for "${cleaned}".`);
         const formatted = items.flatMap((entry, index) => {
-          const item = asRecord(entry);
-          if (item === null) return [];
+          const item = asRecord(entry) ?? {};
           const [title, url] = [textOf(item.title).trim(), textOf(item.url).trim()];
           const content = isString(item.content)
             ? boundText(item.content.replaceAll(/\s+/gu, " ").trim(), MAX_SEARCH_SNIPPET_BYTES, "head").text
@@ -671,22 +616,22 @@ function assembleCodingTools(
   ];
 }
 
+const optionOf = (property: string) =>
+  property
+    .replaceAll(/([A-Z])([A-Z][a-z])/gu, "$1-$2")
+    .replaceAll(/([a-z0-9])([A-Z])/gu, "$1-$2")
+    .toLowerCase()
+    .replaceAll(/[_-]+/gu, "-")
+    .replaceAll(/^-|-$/gu, "");
+
 function extractOptions({ name, description, parameters }: ProgramTool) {
   const schema = asRecord(parameters) ?? {};
   const fields = Object.entries(asRecord(schema.properties) ?? {});
   const required = new Set(Array.isArray(schema.required) ? schema.required : []);
-  const natural = fields.map(([property]) =>
-    property
-      .replaceAll(/([A-Z])([A-Z][a-z])/gu, "$1-$2")
-      .replaceAll(/([a-z0-9])([A-Z])/gu, "$1-$2")
-      .toLowerCase()
-      .replaceAll(/[_-]+/gu, "-")
-      .replaceAll(/^-|-$/gu, ""),
-  );
-  const claimed = new Set(natural);
+  const claimed = new Set(fields.map(([property]) => optionOf(property)));
   const used = new Set(["help"]);
-  const options = fields.map(([property, field], i) => {
-    const base = natural[i] ?? property;
+  const options = fields.map(([property, field]) => {
+    const base = optionOf(property);
     let cliName = base;
     let suffix = 2;
     while (used.has(cliName) || (cliName !== base && claimed.has(cliName))) {
@@ -733,11 +678,7 @@ export const directCodingTools = (
   commandPrefix?: string,
   programs: readonly ProgramTool[] = [],
 ): AgentTool[] =>
-  assembleCodingTools(
-    createBashTool(commandPrefix === undefined ? {} : { commandPrefix }),
-    selected,
-    programs,
-  );
+  assembleCodingTools(createBashTool(keyIfDefined("commandPrefix", commandPrefix)), selected, programs);
 
 const timeoutClause = (
   asked: number,

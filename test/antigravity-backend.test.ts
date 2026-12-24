@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { antigravityAuthStatus } from "../src/agent/backends/antigravity-auth.ts";
 import type { AntigravityOptions } from "../src/agent/backends/antigravity.ts";
@@ -12,7 +13,14 @@ import { directCodingTools, installToolCli } from "../src/tools/answer.ts";
 import { fromHome } from "../src/examiner/shell.ts";
 import { read } from "../src/kernel/log.ts";
 import { traceOf } from "../src/kernel/trace.ts";
-import { asRecord, asString, isString } from "../src/meta/json-shape.ts";
+import {
+  asRecord,
+  asString,
+  isString,
+  type JsonObject,
+  keyIfDefined,
+  textOf,
+} from "../src/meta/json-shape.ts";
 import {
   chmodSync,
   existsSync,
@@ -59,6 +67,9 @@ function neonOf(antigravity: AntigravityOptions) {
   if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
   return { models: () => models, model, raw: models };
 }
+
+const DOT =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 const MCP_HELPER = `import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -109,6 +120,13 @@ describe("the Antigravity CLI backend", () => {
     expect(antigravityAuthStatus(unauthCli)).toBe("unauthenticated");
     expect(antigravityAuthStatus(invalidCli)).toBe("invalid");
     expect(antigravityAuthStatus(join(root, "does-not-exist"))).toBe("missing");
+    expect(antigravityAuthStatus(null)).toBe("missing");
+    for (const [name, body] of [
+      ["auth-odd", `console.error("model not found"); process.exit(2);`],
+      ["auth-failed", `console.log(JSON.stringify({ status: "ERROR" }));`],
+      ["auth-late", `console.log(JSON.stringify({ status: "SUCCESS" })); process.exit(3);`],
+    ] as const)
+      expect(antigravityAuthStatus(makeFakeAgy(name, body))).toBe("invalid");
 
     expect((await neonOf({ executable: readyCli }).raw.getAuth("antigravity"))?.source).toBe("agy");
     expect(await neonOf({ executable: unauthCli }).raw.getAuth("antigravity")).toBeUndefined();
@@ -179,6 +197,12 @@ const validCall = await (
       method: "tools/call",
       params: { name: "submit", arguments: { answer: { from_file: "ans.txt" } } },
     },
+    bridge.headers.Authorization,
+  )
+).json();
+const imageCall = await (
+  await mcpPost(
+    { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "read", arguments: { path: "dot.png" } } },
     bridge.headers.Authorization,
   )
 ).json();
@@ -294,6 +318,7 @@ writeFileSync(
     listed: listed.result?.tools?.map((t: { name: string }) => t.name) ?? [],
     invalidError: invalidCall.result?.isError ?? false,
     validResult: validCall.result ?? null,
+    image: imageCall.result ?? null,
     prompts: lines,
   }),
 );
@@ -329,11 +354,14 @@ writeFileSync(
           name: "submit",
           description: "Submit answer",
           parameters: Type.Object({ answer: Type.String() }),
-          execute: async (input) => {
+          execute: async (input, api) => {
             submitted = asString(asRecord(input)?.answer) ?? "";
+            api.output("accepted:");
+            api.output(new TextEncoder().encode(submitted));
+            api.diagnostic({ severity: "info", message: "kept" });
             return {
               output: [
-                { type: "text", text: `accepted:${submitted}` },
+                { type: "text", text: api.retainedOutput().text },
                 { type: "image", data: "AA==", mimeType: "image/png" },
               ],
             };
@@ -393,7 +421,7 @@ writeFileSync(
     expect(captured?.invalidError).toBe(true);
     const validResult = asRecord(captured?.validResult);
     expect(validResult?.isError).toBe(false);
-    expect(Array.isArray(validResult?.content) ? validResult.content : []).toHaveLength(2);
+    expect(validResult?.content).toMatchObject([{ text: "accepted:42" }, { type: "image" }]);
     expect(captured?.prompts).toEqual(["First prompt", "Second prompt"]);
 
     expect(toolEvents.filter((event) => event === "end:submit")).toHaveLength(2);
@@ -401,11 +429,16 @@ writeFileSync(
     expect(toolEvents).toContain("end:run_command");
     const trace = traceOf(read(logPath), "solve", "seat-1");
     expect(trace.turns).toHaveLength(2);
-    expect(trace.calls.map((entry) => entry.tool)).toEqual(["submit", "submit", "run_command"]);
+    expect(trace.calls.map(({ tool }) => tool).filter((tool) => tool !== "read")).toEqual([
+      "submit",
+      "submit",
+      "run_command",
+    ]);
 
     expect(existsSync(join(workDir, ".agents", "agents"))).toBe(false);
     expect(readFileSync(join(workDir, ".agents", "mcp_config.json"), "utf8")).toBe(existingMcp);
 
+    writeFileSync(join(workDir, "dot.png"), Buffer.from(DOT, "base64"));
     await runAgent({
       ...neonOf({ executable: fakeAgy, webSearch: false }),
       id: "seat-no-web",
@@ -428,6 +461,7 @@ writeFileSync(
     });
     const audit = asRecord(JSON.parse(readFileSync(recordPath, "utf8")));
     expect(audit?.listed).toEqual(["read", "bash", "write", "submit"]);
+    expect(asRecord(audit?.image)?.content).toMatchObject([{ type: "image", data: DOT }, { type: "text" }]);
     const noWebArgs = audit?.args;
     const noWebList = Array.isArray(noWebArgs) ? noWebArgs.filter(isString) : [];
     const noWebSettings = asRecord(JSON.parse(noWebList[noWebList.indexOf("--settings") + 1] ?? "{}"));
@@ -484,6 +518,185 @@ console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", respo
     expect(run.spent.tokens).toMatchObject({ input: 400, output: 60, cacheRead: 100 });
   });
 
+  const told = (update: JsonObject) => JSON.stringify({ event: "step_update", step_update: update });
+  const steps = (name: string, updates: readonly JsonObject[], first = "") =>
+    makeFakeAgy(
+      name,
+      `${first}
+console.log(${JSON.stringify([...updates.map(told), JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "late" } })].join("\n"))});`,
+    );
+  const says = (step_index: number, state: string, text_delta: string, usage?: JsonObject) => ({
+    step_index,
+    step_type: "agent_response",
+    state,
+    text_delta,
+    ...keyIfDefined("usage", usage),
+  });
+  const uses = (step_index: number, state: string, tool_info: JsonObject) => ({
+    step_index,
+    step_type: "tool",
+    state,
+    tool_info,
+  });
+
+  it("records each native step once, and leaves its own tools to the bridge", async () => {
+    const cwd = mkdtempSync(join(root, "work-steps-"));
+    const log = join(cwd, "log.jsonl");
+    const viaBridge = (name: string, parameters: JsonObject = {}) => uses(9, "DONE", { name, parameters });
+    const executable = steps(
+      "seat-steps",
+      [
+        uses(1, "ACTIVE", { name: "run_command" }),
+        uses(1, "ACTIVE", { name: "run_command" }),
+        uses(1, "DONE", { name: "run_command", parameters: { command: "ls" }, error: { message: "denied" } }),
+        uses(2, "DONE", { name: "view_file", error: { code: 5 } }),
+        viaBridge("mcp_anabasis_note"),
+        viaBridge("mcp__anabasis__note"),
+        viaBridge("call_mcp_tool", { ServerName: "anabasis" }),
+        viaBridge("call_mcp_tool", { ServerName: "other" }),
+        viaBridge("anabasis", { ServerName: "anabasis" }),
+        { step_index: 3, step_type: "tool", state: "DONE", tool_name: "older" },
+        { step_index: 4, step_type: "thinking", state: "DONE", text_delta: "hidden" },
+        says(5, "ACTIVE", "one "),
+        says(5, "DONE", "answer"),
+        says(6, "DONE", "", { input_tokens: 7 }),
+      ],
+      `${MCP_HELPER}
+for (const [id, name] of ["note", "quiet", "refuse", "broken", "absent"].entries()) {
+  const { result } = await (await mcpCall(id, name)).json();
+  if (result.isError !== id > 1) process.exit(id + 10);
+}`,
+    );
+    const noting = (name: string, execute: ToolRegistration["execute"]) => ({
+      name,
+      description: name,
+      parameters: Type.Object({}),
+      execute,
+    });
+    const turns: AssistantMessage[] = [];
+    const events: string[] = [];
+    const run = await runAgent({
+      ...neonOf({ executable }),
+      id: "seat-steps",
+      effort: "medium",
+      system: "Work.",
+      opening: "Go",
+      cwd,
+      turns,
+      trace: { log, of: "solve" },
+      onTool: (...event) => {
+        events.push(event.join(" "));
+      },
+      tools: [
+        noting("note", async () => ({
+          output: [{ type: "text", text: "kept" }],
+          diagnostics: [{ severity: "info", message: "once" }],
+        })),
+        noting("quiet", async (_input, api) => {
+          api.output("streamed");
+          api.diagnostic({ severity: "info", message: "aside" });
+          return {};
+        }),
+        noting("refuse", async () => ({ output: [{ type: "text", text: "no" }], isError: true })),
+        noting("broken", async () => {
+          throw new Error("gone");
+        }),
+      ],
+      stops: [],
+    });
+    expect(run.crash).toBeNull();
+    expect(turns.map(({ content, usage }) => [content, usage.input])).toEqual([
+      [[{ type: "text", text: "one answer" }], 0],
+      [[], 7],
+    ]);
+    const calls = read(log).flatMap(({ kind, data }) => (kind === "solve.call" ? [data] : []));
+    expect(calls.map(({ tool, args, isError, text }) => [tool, args, isError, text])).toEqual([
+      ["note", {}, false, "kept\nonce"],
+      ["quiet", {}, false, "streamed\naside"],
+      ["refuse", {}, true, "no"],
+      ["broken", {}, true, "gone"],
+      ["run_command", { command: "ls" }, true, "denied"],
+      ["view_file", {}, true, '{"code":5}'],
+      ["call_mcp_tool", { ServerName: "other" }, false, ""],
+      ["anabasis", { ServerName: "anabasis" }, false, ""],
+      ["older", {}, false, ""],
+    ]);
+    expect(events).toEqual(
+      calls.flatMap(({ toolCallId, tool }) =>
+        ["start", "end"].map((phase) => [phase, textOf(toolCallId), textOf(tool)].join(" ")),
+      ),
+    );
+  });
+
+  it.each([
+    { most: 1, abort: false, expected: [1, 1] },
+    { most: 1, abort: true, expected: [1, 0] },
+    { most: 3, abort: false, expected: [2, 1] },
+    { most: undefined, abort: false, expected: [2, 1] },
+  ])("ends at the last turn it may take, and rests first unless it was stopped: %j", async (given) => {
+    const stop = new AbortController();
+    const turns: AssistantMessage[] = [];
+    let rests = 0;
+    await runAgent({
+      ...neonOf({ executable: steps("seat-most", [says(1, "DONE", "one"), says(2, "DONE", "two")]) }),
+      id: "seat-most",
+      effort: "medium",
+      system: "Work.",
+      opening: "Go",
+      cwd: mkdtempSync(join(root, "work-most-")),
+      turns,
+      tools: [],
+      ...keyIfDefined("most", given.most),
+      onTurn: () => {
+        if (given.abort) stop.abort();
+      },
+      afterTools: async () => {
+        rests += 1;
+        return null;
+      },
+      stops: [stop.signal],
+    });
+    expect([turns.length, rests]).toEqual([...given.expected]);
+  });
+
+  it("starts no native tool once its work is over", async () => {
+    const events: string[] = [];
+    let over = false;
+    const turns: AssistantMessage[] = [];
+    const run = await runAgent({
+      ...neonOf({
+        executable: steps(
+          "seat-ended",
+          [uses(1, "ACTIVE", { name: "run_command" }), says(2, "DONE", "more")],
+          `${MCP_HELPER}\nawait mcpCall(1, "submit");`,
+        ),
+      }),
+      id: "seat-ended",
+      effort: "medium",
+      system: "Work.",
+      opening: "Go",
+      cwd: mkdtempSync(join(root, "work-ended-")),
+      turns,
+      over: () => over,
+      onTool: (phase, _id, name) => {
+        events.push(`${phase} ${name}`);
+      },
+      tools: [
+        {
+          name: "submit",
+          description: "Submit",
+          parameters: Type.Object({}),
+          execute: async () => {
+            over = true;
+            return { output: [{ type: "text", text: "ok" }] };
+          },
+        },
+      ],
+      stops: [],
+    });
+    expect([run.crash, events, turns.length]).toEqual([null, ["start submit", "end submit"], 0]);
+  });
+
   it("annotates quota/rate errors with the reset timestamp from agy usage --json and removes fresh .agents dir", async () => {
     const workDir = mkdtempSync(join(root, "work-limit-"));
     const resetIso = "2026-12-17T15:04:53Z";
@@ -491,7 +704,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", respo
       "seat-limit",
       `if (process.argv[2] === "usage") {
   if (process.env.SEAT_LOGIN !== "kept") process.exit(1);
-  console.log(JSON.stringify({ status: "SUCCESS", command: { data: { groups: [{ name: "Gemini 4", buckets: [{ id: "gemini-4-neon", remaining_fraction: 0, reset_time: "${resetIso}" }] }] } } }));
+  console.log(JSON.stringify({ status: "SUCCESS", command: { data: { groups: [{ name: "Gemini 4", buckets: [null, { reset_time: "2027-01-01T00:00:00Z" }, { remaining_fraction: 0.5, reset_time: "2027-01-01T00:00:00Z" }, { remaining_fraction: 0, reset_time: "2026-12-17T11:00:00Z" }, { id: "gemini-4-neon", remaining_fraction: 0, reset_time: "${resetIso}" }, { remaining_fraction: 0, reset_time: "soon" }] }, { name: "Claude", buckets: [{ remaining_fraction: 0, reset_time: "2027-01-01T00:00:00Z" }] }] } } }));
   process.exit(0);
 }
 console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: "Quota limit exceeded" } }));`,

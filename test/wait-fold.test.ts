@@ -17,7 +17,7 @@ const waited = (hours: number, seat: JsonObject): LogEvent =>
   event("campaign.waited", { for: "provider", ms: hours * HOUR, ...seat });
 
 describe("standingWaits comparison.reported handling", () => {
-  it("ignores abandoned and sessionless comparison.reported events while registered reports clear comparison waits", () => {
+  it("ends the waits of a comparison once it is reported, and no wait of another session", () => {
     const base: LogEvent[] = [
       event("comparison.started", { session: "g-2", old: "h1", fresh: "h2" }),
       waited(1, { solve: "g-2-t1-0-1" }),
@@ -28,13 +28,6 @@ describe("standingWaits comparison.reported handling", () => {
     const hours = (events: readonly LogEvent[]) =>
       standingWaits(events).map(({ wait }) => (wait.until - NOW) / HOUR);
 
-    expect(
-      hours([
-        ...base,
-        event("comparison.reported", { old: "h1", fresh: "h2", reading: "not-scored", abandoned: true }),
-      ]),
-    ).toEqual([1, 2, 3, 4]);
-    expect(hours([...base, event("comparison.reported", { reading: "no-step" })])).toEqual([1, 2, 3, 4]);
     expect(
       hours([...base, event("comparison.reported", { session: "g-2", reading: "step", settled: UNSETTLED })]),
     ).toEqual([3, 4]);

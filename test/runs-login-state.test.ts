@@ -7,6 +7,7 @@ import {
   closedOf,
   closures,
   logins,
+  noLogin,
   notClosed,
   noted,
   noteReadings,
@@ -50,6 +51,13 @@ describe("a login's state, from one reading", () => {
     expect(closedOf(reading("3", { pct: null }, { pct: 40, status: "rejected" }))).toEqual({
       until: WEEK_RESET,
     });
+  });
+
+  it("names the variables a machine without a login could set, and says nothing where one is set", () => {
+    const [one, two] = ["CLAUDE_CODE_OAUTH_TOKEN1", "CLAUDE_CODE_OAUTH_TOKEN2"];
+    expect(noLogin({ [one]: "" }, ["1", "2"])).toContain(`set ${one} or ${two} in`);
+    expect(noLogin({}, [])).toContain("set CLAUDE_CODE_OAUTH_TOKEN in");
+    expect(noLogin({ [two]: "held" }, ["1", "2"])).toBeNull();
   });
 
   it("calls a login that could not be read neither open nor closed", () => {

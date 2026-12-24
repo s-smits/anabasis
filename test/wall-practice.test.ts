@@ -25,7 +25,7 @@ import {
 } from "../src/kernel/reports.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { mkdirSync, mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
-import { isString, type JsonObject, keyIfDefined, keysIf } from "../src/meta/json-shape.ts";
+import { asNumber, isString, type JsonObject, keyIfDefined, keysIf } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
@@ -169,22 +169,44 @@ it("reviews only new practice within budget and keeps private reasoning out of h
     execute: async () => text("Trace excerpt"),
   });
   const prompts: string[] = [];
-  const reviewer = scriptedModel([
-    {
-      wait: async (ctx) => {
-        prompts.push(JSON.stringify(ctx.messages.at(-1)));
-        return ["read_trace", {}];
+  const reviewer = scriptedModel(
+    [
+      {
+        wait: async (ctx) => {
+          prompts.push(JSON.stringify(ctx.messages.at(-1)));
+          return ["read_trace", {}];
+        },
       },
-    },
-    ...Array.from({ length: 11 }, () => ["read_trace", {}] as const),
-    ["send_message", { to: "builder", message: "Check units." }],
-    {
-      wait: async (ctx) => {
-        prompts.push(JSON.stringify(ctx.messages.at(-1)));
-        return ["send_message", { to: "examiner", message: "Check assumptions." }];
+      ["bash", { command: 'echo "units differ" > "$HOME/note"' }],
+      ...Array.from({ length: 10 }, () => ["read_trace", {}] as const),
+      {
+        together: [
+          ["send_message", { to: "builder", message: "Check units." }],
+          ["send_message", { to: "both", message: "A second handover." }],
+        ],
       },
-    },
-  ]);
+      {
+        wait: async (ctx) => {
+          prompts.push(JSON.stringify(ctx.messages.at(-1)));
+          return ["bash", { command: 'cat "$HOME/note"' }];
+        },
+      },
+      {
+        wait: async (ctx) => {
+          prompts.push(JSON.stringify(ctx.messages.at(-1)));
+          return ["send_message", { to: "examiner", message: "Check assumptions." }];
+        },
+      },
+      {
+        wait: async (ctx) => {
+          prompts.push(JSON.stringify(ctx.messages.at(-1)));
+          return ["read_trace", {}];
+        },
+      },
+      { error: "the reviewer is gone" },
+    ],
+    1,
+  );
   const review = async (aborted = false) => {
     const events = read(log);
     const report = lastReports(events).at(-1);
@@ -211,6 +233,7 @@ it("reviews only new practice within budget and keeps private reasoning out of h
     });
   };
   const findings = () => read(log).filter(({ kind }) => kind === "referee.practice");
+  const turnsOf = () => read(log).flatMap(({ kind, data }) => (kind === "referee.turn" ? [data.turn] : []));
   try {
     append(log, "campaign.opened", { budget: { dollars: 0, reserve: 1 } });
     const seed = logOf({ reference: ["PP"], other: ["PP"], comparisons: 1, extra: 0 });
@@ -228,16 +251,19 @@ it("reviews only new practice within budget and keeps private reasoning out of h
     });
     await review(true);
     expect(findings()).toHaveLength(0);
+    append(log, "solve.call", { solve: peer ?? "", turn: 1, tool: "checker", isError: true });
     append(log, "task.feasible", { version: "p0", objective: { measure: 0.87543, direction: "lower" } });
     append(log, "referee.practice", { cut: true, crash: null, turns: 0 });
+    const began = performance.now();
     await review();
-    expect(findings().at(-1)?.data).toMatchObject({
-      solves: 4,
-      to: "builder",
-      turns: 13,
-      cut: false,
-      crash: null,
-    });
+    const first = findings().at(-1)?.data;
+    expect(asNumber(first?.seconds)).toBeWithin(0, (performance.now() - began) / 1000);
+    expect(first?.billed).toBeGreaterThan(0);
+    expect(first).toMatchObject({ solves: 4, to: "builder", turns: 13, cut: false, crash: null });
+    expect(prompts[0]).toContain("Continue your audit.");
+    expect(prompts[0]).not.toContain("Your last handover");
+    expect(prompts[0]).toContain("checker (error)");
+    expect(JSON.stringify(read(log))).toContain("already has a handover");
     expect(prompts[0]).toContain("75 seconds");
     expect(prompts[0]).toContain("Build a harness for a printing shop.");
     expect(prompts[0]).toContain("The Builder has this result on held-out tasks.");
@@ -267,7 +293,13 @@ it("reviews only new practice within budget and keeps private reasoning out of h
     append(log, "comparison.reported", { session: "b-2" });
     for (const { kind, data } of solved(undefined, "p0", REFERENCE, "P", [1])) append(log, kind, data);
     await review();
-    expect(findings().at(-1)?.data).toMatchObject({ solves: 2, turns: 1, crash: null });
+    expect(findings().at(-1)?.data).toMatchObject({ solves: 2, turns: 2, cut: false, crash: null });
+    expect(asNumber(findings().at(-1)?.data.billed)).toBeWithin(1e-6, asNumber(first?.billed) ?? 0);
+    expect(prompts[1]).not.toContain("on held-out tasks");
+    expect(turnsOf()).toEqual(Array.from({ length: 15 }, (_, at) => at + 1));
+    expect(prompts[2]).toContain("units differ");
+    expect(prompts[1]).not.toContain("Build a harness for a printing shop.");
+    expect(prompts[1]).not.toContain("Your last handover");
     expect(prompts[1]?.match(/compared candidate h2 · passing reference/gu)).toHaveLength(1);
     expect(prompts[1]).toContain(`passing reference ${peer} (multiple models reported)`);
     expect(prompts[1]).toContain("compared candidate h2 (multiple models reported)");
@@ -283,6 +315,25 @@ it("reviews only new practice within budget and keeps private reasoning out of h
     expect(practiceAdvice([...started, during, event("exam.turn", { session: "x-1" })], "examiner")).toBe(
       "Later.",
     );
+    rmSync(join(dir, "practice-auditor-pi"), { recursive: true });
+    for (const { kind, data } of solved(undefined, "p0", OTHER, "P", [1])) append(log, kind, data);
+    append(log, "comparison.reported", { session: "b-3" });
+    await review();
+    expect(prompts[3]).toContain("Build a harness for a printing shop.");
+    expect(prompts[3]).toContain("Your last handover: Check assumptions.");
+    expect(findings().at(-1)?.data).toMatchObject({
+      solves: 2,
+      turns: 2,
+      cut: true,
+      crash: "the reviewer is gone",
+    });
+    expect(findings().at(-1)?.data).not.toHaveProperty("through");
+    await review();
+    expect(findings().at(-1)?.data).toMatchObject({ solves: 2, turns: 1, cut: false, crash: null });
+    expect(findings().at(-1)?.data).toHaveProperty("through");
+    await review();
+    expect(findings()).toHaveLength(5);
+    expect(delivered).toHaveLength(1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

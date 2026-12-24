@@ -112,7 +112,7 @@ type Looked = {
 const LOOK_MS = 2000;
 const KEEP = 4;
 
-const kept = new Map<string, { readonly stamp: string; readonly loaded: Loaded }>();
+const kept = new Map<string, Loaded>();
 let looked: Looked | null = null;
 let scanned: { readonly at: number; readonly running: ReturnType<typeof processes> | null } | null = null;
 
@@ -152,13 +152,11 @@ function inWorktrees(repo: string): Listed {
 }
 
 function keyed(found: readonly Run[]): Found[] {
-  const labels = new Map<string, Set<string>>();
-  for (const { tree } of found) {
-    labels.set(basename(tree), (labels.get(basename(tree)) ?? new Set()).add(tree));
-  }
+  const trees = [...new Set(found.map(({ tree }) => tree))];
   return found.map((run) => {
     const plain = basename(run.tree);
-    const label = (labels.get(plain)?.size ?? 0) > 1 ? `${plain}-${sha256(run.tree).slice(0, 6)}` : plain;
+    const shared = trees.some((tree) => tree !== run.tree && basename(tree) === plain);
+    const label = shared ? `${plain}-${sha256(run.tree).slice(0, 6)}` : plain;
     return { ...run, key: `${label}/${run.name}`, label };
   });
 }
@@ -209,14 +207,15 @@ export function loaded(found: Found, use: "detail" | "list" = "detail"): Loaded 
     return { log: null, issues: [{ level: "error", source, message: errorMessage(error) }], stamp: null };
   }
   const was = kept.get(found.path);
-  if (was?.stamp === stamp) {
-    if (use === "detail") {
-      kept.delete(found.path);
-      kept.set(found.path, was);
-    }
-    return was.loaded;
-  }
-  let fresh: Loaded;
+  const now = was?.stamp === stamp ? was : readAfresh(found, source);
+  if (use === "list") return now;
+  kept.delete(found.path);
+  if (now.stamp !== null) kept.set(found.path, now);
+  for (const path of [...kept.keys()].slice(0, -KEEP)) kept.delete(path);
+  return now;
+}
+
+function readAfresh(found: Found, source: string): Loaded {
   try {
     const snap = readLog(found.path, null);
     const issues: Issue[] = snap.torn
@@ -229,14 +228,10 @@ export function loaded(found: Found, use: "detail" | "list" = "detail"): Loaded 
           },
         ]
       : [];
-    fresh = { log: { events: snap.events }, issues, stamp: snap.torn ? null : fileStamp(snap.stat) };
+    return { log: { events: snap.events }, issues, stamp: snap.torn ? null : fileStamp(snap.stat) };
   } catch (error) {
-    fresh = { log: null, issues: [{ level: "error", source, message: errorMessage(error) }], stamp: null };
+    return { log: null, issues: [{ level: "error", source, message: errorMessage(error) }], stamp: null };
   }
-  kept.delete(found.path);
-  if (use === "detail" && fresh.stamp !== null) kept.set(found.path, { stamp: fresh.stamp, loaded: fresh });
-  for (const path of [...kept.keys()].slice(0, Math.max(0, kept.size - KEEP))) kept.delete(path);
-  return fresh;
 }
 
 export function campaignAt(reading: Reading, key: string) {

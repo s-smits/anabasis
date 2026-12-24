@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { read } from "#src/kernel/log.ts";
+import { type LogEvent, read } from "#src/kernel/log.ts";
 import { poolOf } from "#src/kernel/reports.ts";
 import {
   appendFileSync,
@@ -15,7 +15,7 @@ import { gitText } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, isString, type JsonObject, textOf } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
-import { join } from "#src/meta/path.ts";
+import { basename, join } from "#src/meta/path.ts";
 import { type AnswerOf, type Endpoint, type Query, type Tier, TOKEN_HEADER } from "../src/models.ts";
 import { handleApiRequest } from "../src/server/api.ts";
 import { campaignsFound } from "../src/server/logs.ts";
@@ -30,6 +30,7 @@ interface Copied {
 const TOKEN = "fake-token-of-the-readings-test";
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "ana-ui-readings-")));
 let fixture: Fixture;
+let logged: readonly LogEvent[] = [];
 let copies = 0;
 
 let KEY = "";
@@ -37,6 +38,7 @@ let KEY = "";
 beforeAll(() => {
   fixture = writeFixtureCampaign(join(scratch, "main"));
   KEY = fixture.key;
+  logged = read(fixture.log);
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -104,6 +106,13 @@ test("lists the selected Git repository even when the server runs elsewhere", ()
   expect(issues).toEqual([]);
   expect(found.map((run) => run.name)).toContain(fixture.name);
   expect(new Set(found.map((run) => run.tree))).toEqual(new Set([root]));
+  const twin = join(scratch, "twin", basename(root));
+  gitText(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "t");
+  gitText(root, "worktree", "add", "-q", twin);
+  cpSync(join(root, ".ana"), join(twin, ".ana"), { recursive: true });
+  const both = campaignsFound({ repo: root, trees: "worktrees", now: () => Date.now() + 5000 }).found;
+  expect(both.length).toBe(2 * found.length);
+  expect(new Set(both.map((run) => run.key)).size).toBe(both.length);
 });
 
 describe("what a comparison came to", () => {
@@ -260,7 +269,7 @@ describe("the wall between the tiers", () => {
 
 describe("what a page says is what the log holds, in the tier that may see it", () => {
   const of = (kind: string, field: string, id: string) =>
-    read(fixture.log).flatMap(({ kind: each, data }) => (each === kind && data[field] === id ? [data] : []));
+    logged.flatMap(({ kind: each, data }) => (each === kind && data[field] === id ? [data] : []));
   const trace = (seat: string, field: string, id: string) => ({
     turns: of(`${seat}.turn`, field, id).map(({ turn, text }) => ({ turn, text })),
     calls: of(`${seat}.call`, field, id).map(({ turn, tool, text }, at) => ({
@@ -273,7 +282,7 @@ describe("what a page says is what the log holds, in the tier that may see it", 
   });
 
   test("of a move", async () => {
-    const events = read(fixture.log);
+    const events = logged;
     for (const tier of ["default", "exam"] as const) {
       const exam = tier === "exam";
       const { moves } = (await ask("campaign", { key: KEY }, tier)).answer;
@@ -339,7 +348,7 @@ describe("what a page says is what the log holds, in the tier that may see it", 
   });
 
   test("of a solve", async () => {
-    const events = read(fixture.log);
+    const events = logged;
     const conditions = new Map(
       events.flatMap(({ kind, data }) =>
         kind === "condition.recorded" ? [[data.id, asRecord(data.condition)] as const] : [],
@@ -389,7 +398,7 @@ describe("what a page says is what the log holds, in the tier that may see it", 
   });
 
   test("of a task", async () => {
-    const events = read(fixture.log);
+    const events = logged;
     const released = new Set(
       events.flatMap(({ kind, data }) =>
         kind === "task.state" && data.state === "released" ? [data.version] : [],
@@ -467,40 +476,48 @@ describe("the rulings and the endings each tier may see", () => {
     expect(open.answer.nextMove?.line).toContain(open.answer.nextMove?.why ?? "missing reason");
     const openExam = (await ask("campaign", { key }, "exam", root)).answer.nextMove;
     expect([openExam?.why, openExam?.line].map((said) => said?.includes(marker))).toEqual([true, true]);
-    appendFileSync(
-      join(dir, "log.jsonl"),
-      event("2026-09-29T04:00:00.000Z", "campaign.ended", {
-        ending: "environment",
-        why: `${marker}: the provider refused`,
-        move: "examine",
-      }),
-    );
-    const ended = await ask("campaign", { key }, "default", root);
-    expect(ended.answer.row.ending).toEqual({ ending: "environment" });
-    expect(ended.text.includes(marker)).toBe(false);
-    expect((await ask("campaign", { key }, "exam", root)).answer.row.ending?.why).toContain(marker);
+    const why = `${marker}: the provider refused`;
+    for (const ending of ["exam", "environment"] as const) {
+      appendFileSync(
+        join(dir, "log.jsonl"),
+        event("2026-09-29T04:00:00.000Z", "campaign.move", { move: "accept", why }) +
+          event("2026-09-29T04:00:00.000Z", "campaign.ended", { ending, why, move: "examine" }),
+      );
+      const ended = await ask("campaign", { key }, "default", root);
+      expect(ended.answer.row.ending).toEqual({ ending });
+      expect(ended.text.includes(marker)).toBe(false);
+      const timeline = await ask("log", { key }, "default", root);
+      expect(timeline.answer.rows.at(-1)?.what).toBe(`Campaign ended: ${ending}`);
+      expect(timeline.text.includes(marker)).toBe(false);
+      expect((await ask("campaign", { key }, "exam", root)).answer.row.ending?.why).toContain(marker);
+    }
   });
 
-  test("renders flagged solve endings in both tiers while withholding the reason in the default tier", async () => {
+  test("renders flagged solve endings in both tiers while withholding the reason in the default tier, and names no ending it does not know", async () => {
     const { root, dir } = copy();
     const leak = "flagged-secret-7731";
     const key = `${root.split("/").at(-1) ?? ""}/${fixture.name}`;
-    const line = (at: string, kind: string, data: JsonObject) => `${JSON.stringify({ at, kind, data })}\n`;
+    const line = (kind: string, data: JsonObject) =>
+      `${JSON.stringify({ at: "2026-09-29T06:00:00.000Z", kind, data })}\n`;
+    const started = (solve: string) =>
+      line("solve.started", { solve, task: "t-flag", harness: "h-1", condition: "c-1" });
+    const unknown = [
+      { outcome: "fail", kind: "later" },
+      { outcome: "non-result", kind: "broken-harness" },
+      { outcome: "later", kind: "provider" },
+    ];
     appendFileSync(
       join(dir, "log.jsonl"),
       [
-        line("2026-09-29T06:00:00.000Z", "solve.started", {
-          solve: "s-flagged-1",
-          task: "t-flag",
-          harness: "h-1",
-          condition: "c-1",
-        }),
-        line("2026-09-29T06:00:05.000Z", "solve.finished", {
-          solve: "s-flagged-1",
-          ending: { outcome: "flagged", reason: `flagged because ${leak}` },
-        }),
+        started("s-open"),
+        ...[{ outcome: "flagged", reason: `flagged because ${leak}` }, ...unknown].flatMap((ending, at) => [
+          started(`s-flagged-${String(at + 1)}`),
+          line("solve.finished", { solve: `s-flagged-${String(at + 1)}`, ending }),
+        ]),
       ].join(""),
     );
+    for (const id of ["s-open", "s-flagged-2", "s-flagged-3", "s-flagged-4"])
+      expect((await ask("solve", { key, id }, "exam", root)).answer.solve.ending).toBeNull();
     const hidden = await ask("solve", { key, id: "s-flagged-1" }, "default", root);
     expect(hidden.answer.solve.ending).toMatchObject({ outcome: "flagged" });
     expect(hidden.text).not.toContain(leak);
@@ -779,9 +796,22 @@ describe("where each task and harness stands", () => {
         },
       })}\n`,
     );
+    const told = {
+      "referee.practice": "Practice audit · To builder",
+      "campaign.waited": "Waited 1 s for a reset",
+      "harness.reverted": "Reverted reference to e1f2a3b4c5d6",
+      "harness.imported": "Imported e1f2a3b4c5d6",
+    };
+    const said = {
+      at: "2026-12-19T22:00:01.000Z",
+      data: { to: "builder", ms: 1000, for: "a reset", harness: digest },
+    };
+    for (const kind of Object.keys(told))
+      appendFileSync(join(dir, "log.jsonl"), `${capturedJsonStringify({ ...said, kind })}\n`);
     const key = `${root.split("/").at(-1) ?? ""}/${fixture.name}`;
     const timeline = await ask("log", { key }, "default", root);
     expect(timeline.status).toBe(200);
+    expect(timeline.answer.rows.slice(-4).map(({ what }) => what)).toEqual(Object.values(told));
     const row = timeline.answer.rows.find(({ what }) => what === "Task checker admitted");
     expect(row).toBeDefined();
     expect(timeline.text.includes(secretSource)).toBe(false);
@@ -790,24 +820,6 @@ describe("where each task and harness stands", () => {
     const allowed = await ask("event", { key, index: String(row?.index ?? 0) }, "exam", root);
     expect(allowed.status).toBe(200);
     expect(allowed.answer.kind).toBe("checker.admitted");
-    appendFileSync(
-      join(dir, "log.jsonl"),
-      `${[
-        capturedJsonStringify({
-          at: "2026-12-19T22:00:30.000Z",
-          kind: "build.checkpoint",
-          data: { session: "b-1", incumbent: "a", harness: null, reason: "stalled" },
-        }),
-        capturedJsonStringify({
-          at: "2026-12-19T22:01:00.000Z",
-          kind: "comparison.reported",
-          data: { old: "a", fresh: "b", reading: "not-scored", abandoned: true },
-        }),
-      ].join("\n")}\n`,
-    );
-    const afterAbandon = await ask("log", { key }, "default", root);
-    expect(afterAbandon.answer.rows.some(({ what }) => what === "Pending checkpoint released")).toBe(true);
-    expect(afterAbandon.answer.rows.some(({ what }) => what === "Pending comparison abandoned")).toBe(true);
   });
 
   test("never caches a torn tail snapshot across a same-size commit", async () => {

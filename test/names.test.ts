@@ -27,5 +27,19 @@ describe("harness names", () => {
     ]);
     expect([starter, first, second].map((each) => before.get(each))).toEqual(["A", "B", "C"]);
     expect([starter, first, second, third].map((each) => after.get(each))).toEqual(["A", "B", "C", "D"]);
+    const many = Array.from({ length: 28 }, (_, nth) => String(nth).padStart(64, "0"));
+    const named = namesOf([
+      event("comparison.started", { session: "g-1", starter, old: "starter", fresh: 7 }),
+      ...many.map((harness) =>
+        event("harness.version", { session: "b-1", parent: harness, version: harness }),
+      ),
+    ]);
+    expect([named.size, ...[0, 24, 25, 26].map((nth) => named.get(many[nth] ?? ""))]).toEqual([
+      29,
+      "B",
+      "Z",
+      "AA",
+      "AB",
+    ]);
   });
 });

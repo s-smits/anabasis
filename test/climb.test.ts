@@ -440,10 +440,13 @@ describe("the starter comparison in an epoch's row", () => {
     const points = { validity: 4 };
     const steps = [
       { reading: "step", fresh: "h2", points },
-      { reading: "step", fresh: "S", points },
+      { reading: "step", fresh: "S", points, valid: { old: [1, 2, 6] } },
+      { reading: "step", fresh: "h3", points: { validity: 0 }, valid: { old: [0, 0, 4] } },
+      { reading: "step", fresh: "h5", points: { validity: 1 } },
+      { reading: "no-step", fresh: "h4", points, valid: null },
     ];
-    expect(validityOf(steps, [opened])).toMatchObject({ stepped: 1, onValidity: 1 });
-    expect(validityOf(steps, [promoted])).toMatchObject({ stepped: 2, onValidity: 2 });
+    expect(validityOf(steps, [opened])).toEqual({ scored: 13, room: 3, stepped: 3, onValidity: 2 });
+    expect(validityOf(steps, [promoted])).toMatchObject({ stepped: 4, onValidity: 3 });
   });
 
   it("shows awaiting Starter Pack check before a check reports, and omits it in epoch 1", () => {
@@ -668,6 +671,8 @@ describe("a campaign against its bars", () => {
       ...promoted,
       ...compared("g-2", "h1", "S", 2, { starter: apart, noise: [1, -1, 1, -1, 1, -1] }),
     ];
+    const { bySession } = climbReportData(poweredRefLog).splits;
+    expect([...bySession.values()].map(({ vetoed }) => vetoed)).toEqual([false]);
     expect(epochsOf(poweredRefLog)[0]?.falsePromotion).toMatchObject({
       controls: 1,
       errors: 0,
@@ -794,6 +799,8 @@ describe("a campaign against its bars", () => {
       confirmed: false,
       starter_tally: { wins: 3, losses: 0, ties: 3 },
     });
+    const back = [...underpowered, event("harness.reverted", { harness: "h2", from: "h2" })];
+    expect(epochsOf(back).at(-1)).toMatchObject({ reference: "h2", confirmed: false, reverted: true });
     const failedStarter = [...base, ...report("g-4", "h2", "S", "no-step", [1, 1, -1, -1, 0, 0])];
     const reverted = [...failedStarter, event("harness.reverted", { harness: "h1", from: "h2" })];
     const epochs = epochsOf(reverted);
@@ -830,8 +837,15 @@ describe("a campaign against its bars", () => {
           noise: { differences: [1, 1, 1, 1, 1, 1], flips: 0, judging: "omitted" },
           valid: { old: [0, 2, 0] },
         }),
-      ]).controls.map(({ slice }) => slice),
-    ).toEqual(["validity", "objective"]);
+        event(REPORTED, { session: "g-even", level: 0.1, noise: { differences: [0], flips: 0 } }),
+        event(REPORTED, { session: "g-none", level: 0.1, noise: { differences: [], flips: 0 } }),
+      ]).controls.map(({ slice, tied, vetoed }) => [slice, tied, vetoed]),
+    ).toEqual([
+      ["validity", false, false],
+      ["objective", false, false],
+      ["objective", true, false],
+      ["objective", false, false],
+    ]);
   });
 
   it("preserves family caps and aligns judged caps", () => {
@@ -911,6 +925,19 @@ describe("a campaign against its bars", () => {
     const unjudgedLog = [...promotedBase, ...billedSolve];
     expect(campaignState(unjudgedLog, planAt(80)).refused.has("cap-short")).toBe(false);
     expect(campaignState(unjudgedLog, planAt(79)).refused.has("cap-short")).toBe(true);
+    const rebuilt = event("build.checkpoint", { session: "b-9", harness: "h9" });
+    const reference = campaignState(unjudgedLog, planAt(80)).reference;
+    const against = (old: string | null, challenger: string) => {
+      const sides = { session: ["g", old, challenger].join("-"), old, fresh: challenger };
+      return [
+        event("comparison.started", { ...sides, starter: "S" }),
+        event("comparison.reported", { ...sides, reading: "no-step" }),
+      ];
+    };
+    const readOf = (...compared: LogEvent[][]) =>
+      campaignState([...unjudgedLog, rebuilt, ...compared.flat()], planAt(80)).read?.fresh;
+    expect(readOf(against("older", "h9"), against(reference, "h8"))).toBeUndefined();
+    expect(readOf(against(reference, "h9"), against(reference, "h8"))).toBe("h9");
     const drawUnjudged = drawLines(
       [
         event("campaign.opened", { patience: 2, budget: { dollars: 81, reserve: 1 } }),

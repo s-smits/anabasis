@@ -1,7 +1,8 @@
 import type { ModelUsage } from "@anthropic-ai/claude-agent-sdk";
 import type { Api, AssistantMessage, Model, Models, Usage } from "@earendil-works/pi-ai";
+import { calculateCost } from "@earendil-works/pi-ai/models";
 import type { UsageState } from "@earendil-works/pi-durable";
-import { asNumber, asString, isNumber, isString, memoByArray } from "../meta/json-shape.ts";
+import { asString, isNumber, isString, memoByArray, numberOf } from "../meta/json-shape.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { examinerSessions } from "./solves.ts";
 import { ownersOf, unfinished } from "./trace.ts";
@@ -160,27 +161,12 @@ export const durableSpend = (usage: Pick<UsageState, "models" | "tools">): Backe
   reported: null,
 });
 
-function tokenCostParts(
-  rates: Pick<Price, "input" | "output" | "cacheRead" | "cacheWrite">,
-  u: {
-    readonly input: number;
-    readonly output: number;
-    readonly cacheRead: number;
-    readonly cacheWrite: number;
-    readonly cacheWrite1h?: number;
-    readonly imageOutput?: number;
-  },
-  imageRate?: number,
-) {
-  const longWrite = u.cacheWrite1h ?? 0;
-  const imageTokens = imageRate === undefined ? 0 : Math.min(u.output, u.imageOutput ?? u.output);
-  const input = (rates.input * u.input) / 1_000_000;
-  const output = (rates.output * (u.output - imageTokens) + (imageRate ?? 0) * imageTokens) / 1_000_000;
-  const cacheRead = (rates.cacheRead * u.cacheRead) / 1_000_000;
-  const cacheWrite =
-    (rates.cacheWrite * (u.cacheWrite - longWrite) + rates.input * 2 * longWrite) / 1_000_000;
-  return { input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite };
-}
+const costOf = (price: Price, used: Tokens) =>
+  (price.input * (used.input + 2 * used.cacheWrite1h) +
+    price.output * used.output +
+    price.cacheRead * used.cacheRead +
+    price.cacheWrite * (used.cacheWrite - used.cacheWrite1h)) /
+  1_000_000;
 
 export function billOf(prices: PriceTable, ledger: Ledger): number {
   let total = 0;
@@ -189,7 +175,7 @@ export function billOf(prices: PriceTable, ledger: Ledger): number {
     total +=
       price === undefined || (price.tiered === true && spend.dollars > 0)
         ? spend.dollars
-        : tokenCostParts(price, spend).total;
+        : costOf(price, spend);
   }
   return total;
 }
@@ -199,16 +185,8 @@ export const sessionLedger = (backend: Ledger | null, filed: Ledger, served: Led
     ? served
     : sum([...signed(served, 1), ...signed(filed, -1), ...signed(backend, 1)]);
 
-function priceUsage(model: Model<Api>, usage: Usage): Usage["cost"] {
-  const inputTokens = usage.input + usage.cacheRead + usage.cacheWrite;
-  let rates: Pick<Model<Api>["cost"], "input" | "output" | "cacheRead" | "cacheWrite"> = model.cost;
-  let matched = -1;
-  for (const tier of model.cost.tiers ?? []) {
-    if (inputTokens > tier.inputTokensAbove && tier.inputTokensAbove > matched)
-      [rates, matched] = [tier, tier.inputTokensAbove];
-  }
-  return { ...tokenCostParts(rates, usage, model.cost.imageOutput), totalFromProvider: false };
-}
+const priceUsage = (model: Model<Api>, usage: Usage) =>
+  calculateCost(model, { ...usage, cost: { ...usage.cost } });
 
 const snapshotModel = (model: Model<Api>): Model<Api> => ({
   ...model,
@@ -276,32 +254,28 @@ export function sessionMeter(model: Model<Api>) {
 }
 
 export const roleOf = (kind: string): string | undefined => ROLES.get(kind.split(".")[0] ?? "");
-const billedOn = ({ kind, data }: LogEvent) => (kind === BUILD_STARTED ? null : asNumber(data.billed));
 
-function computeBilledAll(events: readonly LogEvent[], upTo: number): number {
-  if (upTo < 0) return 0;
+function computeBilledAll(events: readonly LogEvent[], upTo = events.length): number {
   let total = 0;
-  for (const { event } of eventsOf(events, BILLED_KINDS, upTo)) total += billedOn(event) ?? 0;
+  for (const { event } of eventsOf(events, BILLED_KINDS, upTo)) total += numberOf(event.data.billed);
   return unfinished(events, upTo).reduce((all, { dollars }) => all + dollars, total);
 }
 
-const fullBilledAll = memoByArray((events: readonly LogEvent[]) =>
-  computeBilledAll(events, events.length - 1),
-);
-export const billedAll = (events: readonly LogEvent[], upTo = events.length - 1): number =>
-  upTo >= events.length - 1 ? fullBilledAll(events) : computeBilledAll(events, upTo);
+const fullBilledAll = memoByArray((events: readonly LogEvent[]) => computeBilledAll(events));
+export const billedAll = (events: readonly LogEvent[], upTo?: number): number =>
+  upTo === undefined ? fullBilledAll(events) : computeBilledAll(events, upTo);
 export const reportedShare = (total: number | null, before: number | null): number | null =>
   total === null || before === null ? null : Math.max(0, total - before);
 export const billedBetween = (events: readonly LogEvent[], from: number, to = events.length): number => {
-  const prefix = (at: number) => billedAll(events, Math.min(at, events.length) - 1);
-  return from === 0 ? prefix(to) : prefix(to) - prefix(from);
+  const before = (at: number) => (at < events.length ? billedAll(events, at - 1) : billedAll(events));
+  return before(to) - before(from);
 };
 
 export function costLine(events: readonly LogEvent[]): string {
   let [records, covered, backend, billed] = [0, 0, 0, 0];
   for (const { event } of eventsOf(events, BILLED_KINDS)) {
-    const own = billedOn(event);
-    if (own === null) continue;
+    const own = event.data.billed;
+    if (!isNumber(own)) continue;
     records += 1;
     if (!isNumber(event.data.reportedCost)) continue;
     covered += 1;
@@ -327,9 +301,10 @@ const billedIndex = memoByArray((events: readonly LogEvent[]): Map<string, Parts
   };
   for (const { event } of eventsOf(events, BILL_SPAN_KINDS)) {
     const session = asString(event.data.session);
-    if (event.kind === BUILD_STARTED && session !== null) active.add(session);
-    const own = billedOn(event);
-    if (own !== null) {
+    const own = event.data.billed;
+    if (event.kind === BUILD_STARTED) {
+      if (session !== null) active.add(session);
+    } else if (isNumber(own)) {
       const of = isString(event.data.solve) ? event.data.solve : event.data.reader;
       const asked = isString(event.data.comparison) ? { by: event.data.comparison, asked: true } : undefined;
       const owner = (isString(of) ? owners.get(of) : undefined) ?? asked;
@@ -366,8 +341,7 @@ export function billedParts(events: readonly LogEvent[], id: string): Readonly<P
   return { ...(billedIndex(events).get(id) ?? { session: 0, span: 0, comparison: 0 }) };
 }
 
-export function spendOf(events: readonly LogEvent[], upTo = events.length - 1): [string, number][] {
-  if (upTo < 0) return [];
+export function spendOf(events: readonly LogEvent[], upTo = events.length): [string, number][] {
   const [sessions, owners, billed] = [
     examinerSessions(events, upTo),
     ownersOf(events),
@@ -380,7 +354,7 @@ export function spendOf(events: readonly LogEvent[], upTo = events.length - 1): 
     if (role !== undefined) billed.set(role, (billed.get(role) ?? 0) + dollars);
   };
   for (const { event } of eventsOf(events, BILLED_KINDS, upTo))
-    add(event.kind, event.data.solve, billedOn(event) ?? 0);
+    add(event.kind, event.data.solve, numberOf(event.data.billed));
   for (const { of, id, dollars } of unfinished(events, upTo)) add(of, id, dollars);
   return ROLE_ORDER.flatMap((role): [string, number][] => {
     const amount = billed.get(role);

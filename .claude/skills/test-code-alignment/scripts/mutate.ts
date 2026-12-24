@@ -16,45 +16,48 @@ import { gitMaybe } from "#src/meta/git.ts";
 import { hold, release } from "#src/meta/subprocess.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { isString, keyIfDefined, keysIf } from "#src/meta/json-shape.ts";
-import { availableParallelism, tmpdir } from "#src/meta/os.ts";
+import { availableParallelism, cpus, tmpdir } from "#src/meta/os.ts";
 import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
-import { dirname, join, resolve } from "#src/meta/path.ts";
+import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { boxOnly, inBox } from "./box.ts";
-import { isCompleteResult, type LocalBatchOutcome, runFleetMutants } from "./fleet.ts";
+import { type EnteredMap, testsOf } from "./entered.ts";
+import { collectMutantTasks, mutantIds } from "./faults.ts";
+import {
+  type FleetJob,
+  isCompleteResult,
+  type LocalBatchOutcome,
+  mutantsAtOnce,
+  runFleetMutants,
+  UNMUTATED_FAILURE,
+} from "./fleet.ts";
 import { report } from "./report.ts";
 import {
-  type BaselineStore,
-  loadBaselineStore,
+  type BatchStdinPayload,
+  type Health,
+  type HealthStore,
+  healthStore,
   mutationScratch,
   prepareClones,
   readBatchStdin,
   resetOwnedClone,
   runBunTest,
   runOrderedSuites,
-  saveBaselineStore,
 } from "./local-runner.ts";
-import { suiteSelector } from "./reach.ts";
+import { suiteSelector, suitesOf } from "./reach.ts";
 import {
   changedLines,
-  collectMutantTasks,
-  indexActiveSuites,
   learn,
   linesOf,
-  mutantIds,
   normRel,
   orderSuitesForMutant,
-  parseLcov,
   type Result,
   resultsOf,
-  spawnerGatesFor,
+  timingsOf,
   verdictOf,
   type Yields,
 } from "./shared.ts";
 
-export interface Job {
-  readonly file: string;
-  readonly out: string;
-  readonly suites: Readonly<Record<string, readonly string[]>>;
+export interface Job extends FleetJob {
   readonly ids?: ReadonlySet<string>;
 }
 interface Settings {
@@ -67,7 +70,8 @@ interface Settings {
   readonly deadline: number;
   readonly clones: string;
   readonly temporaryClones?: boolean;
-  readonly baselineCache?: string | undefined;
+  readonly healthCache?: string | undefined;
+  readonly timings?: Readonly<Record<string, number>> | undefined;
   readonly reuseCommit?: string | undefined;
   readonly stream?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -78,27 +82,18 @@ interface LocalContext {
   readonly realRoot: string;
   readonly clones: readonly string[];
   readonly maxConcurrency: number;
-  readonly staticReach: ReadonlyMap<string, ReadonlySet<string>>;
-  readonly spawners: ReadonlySet<string>;
-  readonly gates: ReadonlyMap<string, readonly unknown[]>;
   readonly originals: Map<string, string>;
   readonly yields: Yields;
-  readonly baselines: BaselineStore;
-  readonly inflight: Map<string, Promise<void>>;
-  // SAFETY: a suite in here was not run unmutated, so its failure counts only once that run passes.
-  readonly presumed: Set<string>;
+  readonly times: ReadonlyMap<string, number>;
+  readonly health: HealthStore;
 }
 
 const [SEED_SUITES, WAVE_SUITES] = [2, 6];
+const [QUICK_TRIES, QUICK_MS] = [SEED_SUITES + WAVE_SUITES, 5000];
 const TURN_MS = 5 * 60_000;
 
 const stopped = ({ deadline, signal }: Settings): boolean =>
   Date.now() >= deadline || signal?.aborted === true;
-
-function provenFirst({ yields }: LocalContext, { file, suites }: Job) {
-  const kills = (name: string) => yields.get(`${file}\0${name}`)?.kills ?? 0;
-  return Object.entries(suites).toSorted(([a], [b]) => kills(b) - kills(a));
-}
 
 function safeNorm(root: string, file: string, realRoot: string): string {
   const norm = normRel(root, file, realRoot);
@@ -106,179 +101,6 @@ function safeNorm(root: string, file: string, realRoot: string): string {
     throw new Error(`mutant file escapes worktree: ${file}`);
   }
   return norm;
-}
-
-async function runBaselineGroup(
-  ctx: LocalContext,
-  clone: string,
-  group: readonly (readonly [string, readonly string[]])[],
-  withCov: boolean,
-  settings: Settings,
-): Promise<void> {
-  if (group.length === 0 || stopped(settings)) return;
-  const solo = group.length === 1;
-  const coverage = withCov ? await mutationScratch("lcov") : null;
-  const covDir = coverage?.path ?? null;
-  const t0 = Date.now();
-  try {
-    const { said } = await runBunTest(
-      clone,
-      group,
-      {
-        maxConcurrency: ctx.maxConcurrency,
-        seconds: settings.seconds,
-        deadline: settings.deadline,
-        signal: settings.signal,
-      },
-      covDir,
-    );
-    if (said === false) {
-      const perSuite = Math.max(1, Math.ceil((Date.now() - t0) / group.length));
-      const info = covDir === null ? "" : join(covDir, "lcov.info");
-      const parsed = info !== "" && existsSync(info) ? parseLcov(clone, [readFileSync(info, "utf8")]) : null;
-      const covForSuite =
-        parsed === null || solo
-          ? parsed
-          : new Map(
-              [...parsed].map(([file, cov]) => [
-                file,
-                {
-                  lines: new Map([...cov.lines].filter(([, hits]) => hits === 0)),
-                  anyHit: false,
-                  allHit: false,
-                },
-              ]),
-            );
-      for (const [name] of group) {
-        ctx.baselines.times.set(name, perSuite);
-        if (covForSuite !== null) ctx.baselines.lcov.set(name, covForSuite);
-      }
-      return;
-    }
-    if (solo && group[0] !== undefined) {
-      ctx.baselines.failed.set(group[0][0], said === true ? "failed" : "no verdict");
-      return;
-    }
-  } finally {
-    await coverage?.release();
-  }
-  for (const entry of group) await runBaselineGroup(ctx, clone, [entry], withCov, settings);
-}
-
-async function baselineWave(
-  ctx: LocalContext,
-  clone: string,
-  wave: readonly (readonly [string, readonly string[]])[],
-  settings: Settings,
-  spawned: "measured" | "presumed" = "measured",
-): Promise<void> {
-  const waiting: Promise<void>[] = [];
-  const fresh: (readonly [string, readonly string[]])[] = [];
-  for (const entry of wave) {
-    const [name, paths] = entry;
-    if (ctx.baselines.times.has(name) || ctx.baselines.failed.has(name)) continue;
-    const active = ctx.inflight.get(name);
-    if (active !== undefined) waiting.push(active);
-    else if (!paths.every((p) => existsSync(join(clone, p)))) ctx.baselines.failed.set(name, "no verdict");
-    else if (spawned === "presumed" && ctx.spawners.has(name)) {
-      ctx.presumed.add(name);
-    } else fresh.push(entry);
-  }
-  if (fresh.length > 0) {
-    const nonSpawners = fresh.filter(([name]) => !ctx.spawners.has(name));
-    const spawners = fresh.filter(([name]) => ctx.spawners.has(name));
-    const work = (async () => {
-      try {
-        await runBaselineGroup(ctx, clone, nonSpawners, true, settings);
-        await runBaselineGroup(ctx, clone, spawners, false, settings);
-      } finally {
-        for (const [name] of fresh) ctx.inflight.delete(name);
-      }
-    })();
-    for (const [name] of fresh) ctx.inflight.set(name, work);
-    waiting.push(work);
-  }
-  await Promise.all(waiting);
-}
-
-async function ensureBaselines(
-  ctx: LocalContext,
-  suites: ReadonlyMap<string, readonly string[]>,
-  settings: Settings,
-): Promise<void> {
-  const missing = [...suites].filter(
-    ([name]) => !ctx.baselines.times.has(name) && !ctx.baselines.failed.has(name),
-  );
-  if (missing.length === 0) return;
-  let cursor = 0;
-  const settled = await Promise.allSettled(
-    ctx.clones.map(async (clone) => {
-      for (;;) {
-        if (stopped(settings)) return;
-        const entry = missing[cursor];
-        cursor += 1;
-        if (entry === undefined) return;
-        await baselineWave(ctx, clone, [entry], settings);
-      }
-    }),
-  );
-  saveBaselineStore(ctx.baselines);
-  const failed = settled.find((one): one is PromiseRejectedResult => one.status === "rejected");
-  if (failed !== undefined) throw failed.reason;
-}
-
-function suitePlanOf(
-  entries: readonly (readonly [string, readonly string[]])[],
-  norm: string,
-  mutant: { readonly line: number; readonly fnOnly: boolean },
-  ctx: LocalContext,
-  killed: Record<string, boolean | null>,
-) {
-  const runnable: (readonly [string, readonly string[]])[] = [];
-  for (const [name, paths] of entries) {
-    if (ctx.baselines.failed.has(name)) {
-      killed[name] = null;
-      continue;
-    }
-    if (!ctx.baselines.times.has(name) && !ctx.presumed.has(name)) continue;
-    const cov =
-      !ctx.spawners.has(name) &&
-      ctx.staticReach.get(name)?.has(norm) === true &&
-      (ctx.gates.get(norm)?.length ?? 0) === 0
-        ? ctx.baselines.lcov.get(name)?.get(norm)
-        : undefined;
-    if (cov?.lines.get(mutant.line) === 0) killed[name] = false;
-    else runnable.push([name, paths]);
-  }
-  return runnable;
-}
-
-function classifyBaselines(
-  activeJobs: ReadonlySet<Job>,
-  baselines: BaselineStore,
-  isolateFail: boolean,
-  stream: boolean,
-): Set<string> {
-  const failedFiles = new Set<string>();
-  for (const job of activeJobs) {
-    const names = Object.keys(job.suites);
-    if (!names.some((name) => baselines.times.has(name))) {
-      const first = names[0] ?? "unnamed";
-      const reason = baselines.failed.get(first) ?? "no verdict";
-      if (!isolateFail) throw new Error(`baseline suite "${first}" did not pass unmutated (${reason})`);
-      failedFiles.add(job.file);
-      if (stream) console.log(`@BASELINE_FAIL ${job.file}\t${first}:${reason}`);
-      continue;
-    }
-    for (const name of names) {
-      const reason = baselines.failed.get(name);
-      if (reason !== undefined && !baselines.warned.has(name)) {
-        baselines.warned.add(name);
-        console.error(`baseline suite "${name}" did not pass unmutated (${reason}); here skips it`);
-      }
-    }
-  }
-  return failedFiles;
 }
 
 function createLocalContext(
@@ -298,9 +120,6 @@ function createLocalContext(
       if (existing === undefined) allSuites.set(name, paths);
     }
   }
-  const { staticReach, spawners } = indexActiveSuites(root, realRoot, allSuites);
-  const mutantFiles = [...new Set(allTasks.map(({ mutant }) => safeNorm(root, mutant.file, realRoot)))];
-  const gates = spawnerGatesFor(realRoot, mutantFiles);
   const clones = prepareClones(
     root,
     settings.clones,
@@ -311,38 +130,16 @@ function createLocalContext(
     realRoot,
     clones,
     maxConcurrency: clones.length > 1 ? 2 : 4,
-    staticReach,
-    spawners,
-    gates,
     originals: new Map(),
     yields: settings.yields,
-    baselines: loadBaselineStore(settings.reuseCommit, settings.baselineCache, allSuites),
-    inflight: new Map(),
-    presumed: new Set(),
+    times: new Map(
+      [...allSuites].flatMap(([name, paths]) => {
+        const each = paths.flatMap((path) => settings.timings?.[path] ?? []);
+        return each.length === paths.length ? [[name, each.reduce((sum, ms) => sum + ms, 0)] as const] : [];
+      }),
+    ),
+    health: healthStore(settings.reuseCommit, settings.healthCache),
   };
-}
-
-async function seedJobBaselines(
-  ctx: LocalContext,
-  activeJobs: ReadonlySet<Job>,
-  settings: Settings,
-): Promise<void> {
-  const initial = new Map<string, readonly string[]>();
-  for (const job of activeJobs) {
-    const entries = provenFirst(ctx, job);
-    const pick = settings.stopAtKill ? entries.slice(0, SEED_SUITES) : entries;
-    for (const [name, paths] of pick) if (!initial.has(name)) initial.set(name, paths);
-  }
-  await ensureBaselines(ctx, initial, settings);
-  if (!settings.stopAtKill || stopped(settings)) return;
-  const fallback = new Map<string, readonly string[]>();
-  for (const { suites } of activeJobs) {
-    const names = Object.keys(suites);
-    if (!names.some((name) => ctx.baselines.times.has(name))) {
-      for (const [name, paths] of Object.entries(suites)) if (!fallback.has(name)) fallback.set(name, paths);
-    }
-  }
-  if (fallback.size > 0) await ensureBaselines(ctx, fallback, settings);
 }
 
 function restoreCloneTarget(
@@ -370,9 +167,23 @@ function restoreCloneTarget(
   const targetSt = lstatSync(targetPath, { throwIfNoEntry: false });
   if (targetSt !== undefined && !targetSt.isFile()) rmSync(targetPath, { recursive: true, force: true });
   writeFileSync(targetPath, original);
-  if (existsSync(join(clone, ".git")) && (gitMaybe(clone, "status", "--porcelain") ?? "") !== "") {
-    resetOwnedClone(clone);
-  }
+  if (existsSync(join(clone, ".git"))) resetOwnedClone(clone);
+}
+
+function quickest(
+  ordered: ReturnType<typeof orderSuitesForMutant>,
+  { times, yields }: Pick<LocalContext, "times" | "yields">,
+  { file, fn }: Pick<Result, "file" | "fn">,
+) {
+  const msOf = (name: string) => times.get(name) ?? 0;
+  const own = basename(file, ".ts");
+  const fast = ordered.filter(
+    ([name]) =>
+      msOf(name) <= QUICK_MS ||
+      basename(name) === own ||
+      (yields.get(`${file}\0${fn ?? ""}\0${name}`)?.kills ?? 0) > 0,
+  );
+  return fast.length > 0 ? fast : ordered.toSorted(([a], [b]) => msOf(a) - msOf(b)).slice(0, 1);
 }
 
 async function runMutantOnClone(req: {
@@ -383,77 +194,84 @@ async function runMutantOnClone(req: {
   readonly mutant: ReturnType<typeof collectMutantTasks<Job>>[number]["mutant"];
   readonly original: string;
   readonly settings: Settings;
-}): Promise<{ readonly killed: Record<string, boolean | null>; readonly hitDeadline: boolean }> {
+}) {
   const { clone, ctx, job, norm, mutant, original, settings } = req;
+  const who = testsOf(job.entered, mutant.fn);
+  const all = Object.entries(job.suites);
+  const entries = all.filter(([, paths]) => who === undefined || paths.some((path) => who.includes(path)));
   const targetPath = join(clone, norm);
   const realClone = realpathSync(clone);
-  const inClone = () => existsSync(targetPath) && containsPath(realpathSync(targetPath), realClone);
   const writeSafe = (content: string) => {
-    if (!inClone()) throw new Error(`mutant target escapes clone: ${mutant.file}`);
+    if (!existsSync(targetPath) || !containsPath(realpathSync(targetPath), realClone))
+      throw new Error(`mutant target escapes clone: ${mutant.file}`);
     writeFileSync(targetPath, content);
   };
   const mutated = original.slice(0, mutant.start) + mutant.text + original.slice(mutant.end);
-  const allEntries = Object.entries(job.suites);
-  const killed: Record<string, boolean | null> = Object.fromEntries(allEntries.map(([name]) => [name, null]));
-  const tested = new Set<string>();
-  const passesUnmutated = async (entry: readonly [string, readonly string[]]) => {
-    if (!ctx.baselines.times.has(entry[0])) {
-      writeSafe(original);
-      await baselineWave(ctx, clone, [entry], settings);
-      saveBaselineStore(ctx.baselines);
+  const killed: Record<string, boolean | null> = Object.fromEntries(all.map(([name]) => [name, false]));
+  for (const [name] of entries) killed[name] = null;
+  const limits = {
+    maxConcurrency: ctx.maxConcurrency,
+    seconds: settings.seconds,
+    deadline: settings.deadline,
+    signal: settings.signal,
+  };
+  const note = (name: string, paths: readonly string[], health: Health, said = "") => {
+    const why = /^\(fail\) .*/mu.exec(said)?.[0] ?? "";
+    if (ctx.health.of(paths) === undefined && health !== "passes")
+      console.error(`suite "${name}" ${UNMUTATED_FAILURE} (${health}); here skips it ${why}`.trim());
+    ctx.health.set(paths, health);
+  };
+  for (const [name, paths] of entries)
+    if (ctx.health.of(paths) === undefined && !paths.every((path) => existsSync(join(clone, path))))
+      note(name, paths, "no verdict");
+  const passesUnmutated = async ([name, paths]: readonly [string, readonly string[]]) => {
+    if (ctx.health.of(paths) === undefined && !stopped(settings)) {
+      restoreCloneTarget(clone, realClone, targetPath, original, mutant.file);
+      const { said, stderr } = await runBunTest(clone, [[name, paths]], limits);
+      if (stopped(settings)) return false;
+      note(name, paths, said === null ? "no verdict" : said ? "failed" : "passes", stderr);
       writeSafe(mutated);
     }
-    return ctx.baselines.times.has(entry[0]);
+    return ctx.health.of(paths) === "passes";
   };
-  const runWave = async (entries: readonly (readonly [string, readonly string[]])[], soloHead: number) => {
-    const runnable = suitePlanOf(entries, norm, mutant, ctx, killed);
-    const ordered = orderSuitesForMutant({
-      entries: runnable,
-      times: ctx.baselines.times,
-      yields: ctx.yields,
-      file: mutant.file,
-      fn: mutant.fn,
-      stopAtKill: settings.stopAtKill,
-    });
-    if (ordered.length === 0) return false;
-    return await runOrderedSuites({
+  const ordered = orderSuitesForMutant({
+    entries: entries.filter(([, paths]) => (ctx.health.of(paths) ?? "passes") === "passes"),
+    times: ctx.times,
+    yields: ctx.yields,
+    file: mutant.file,
+    fn: mutant.fn,
+    stopAtKill: settings.stopAtKill,
+  });
+  writeSafe(mutated);
+  try {
+    const hitDeadline = await runOrderedSuites({
+      ...limits,
       clone,
-      ordered,
+      ordered: job.tries === undefined ? ordered : quickest(ordered, ctx, mutant).slice(0, job.tries),
       killed,
-      times: ctx.baselines.times,
-      maxConcurrency: ctx.maxConcurrency,
+      times: ctx.times,
       stopAtKill: settings.stopAtKill,
-      seconds: settings.seconds,
-      deadline: settings.deadline,
-      signal: settings.signal,
-      soloHead,
+      soloHead: SEED_SUITES,
       waveSize: WAVE_SUITES,
       passesUnmutated,
     });
-  };
-  writeSafe(mutated);
-  try {
-    const initial = allEntries.filter(
-      ([name]) => ctx.baselines.times.has(name) || ctx.baselines.failed.has(name) || ctx.presumed.has(name),
-    );
-    for (const [name] of initial) tested.add(name);
-    if (await runWave(initial, SEED_SUITES)) return { killed, hitDeadline: true };
-    while (settings.stopAtKill && !Object.values(killed).includes(true)) {
-      const pending = provenFirst(ctx, job).filter(([name]) => !tested.has(name));
-      if (pending.length === 0) break;
-      const wave = pending.slice(0, WAVE_SUITES);
-      writeSafe(original);
-      await baselineWave(ctx, clone, wave, settings, "presumed");
-      saveBaselineStore(ctx.baselines);
-      if (stopped(settings)) return { killed, hitDeadline: true };
-      writeSafe(mutated);
-      for (const [name] of wave) tested.add(name);
-      if (await runWave(wave, 0)) return { killed, hitDeadline: true };
-    }
-    return { killed, hitDeadline: false };
+    const sick = entries.map(([, paths]) => ctx.health.of(paths) ?? "passes");
+    const unfit =
+      entries.length > 0 && !sick.includes("passes") ? `${entries[0]?.[0] ?? ""}:${sick[0] ?? ""}` : null;
+    return { killed, hitDeadline, unfit };
   } finally {
     restoreCloneTarget(clone, realClone, targetPath, original, mutant.file);
   }
+}
+
+async function isHalfIdle(): Promise<boolean> {
+  const lead = () =>
+    cpus()
+      .flatMap(({ times: { idle, ...busy } }) => [idle, ...Object.values(busy).map((spent) => -spent)])
+      .reduce((sum, each) => sum + each, 0);
+  const before = lead();
+  await Bun.sleep(1000);
+  return lead() > before;
 }
 
 async function runLocalBatch(req: {
@@ -472,34 +290,28 @@ async function runLocalBatch(req: {
   });
   if (stopped(settings)) return timedOutOutcome();
   const began = Date.now();
-  const activeJobs = new Set(batch.map(({ job }) => job));
-  await seedJobBaselines(ctx, activeJobs, settings);
-  if (stopped(settings)) return timedOutOutcome();
-  const baselineFailed = classifyBaselines(
-    activeJobs,
-    ctx.baselines,
-    isolateBaselineFail,
-    settings.stream === true,
-  );
-  const runnableTasks = batch.filter(({ job }) => !baselineFailed.has(job.file));
+  const [baselineFailed, reported] = [new Set<string>(), new Set<string>()];
   const completed = new Set<string>();
   let [cursor, timedOut] = [0, false];
   const settled = await Promise.allSettled(
-    ctx.clones.map(async (clone) => {
+    ctx.clones.map(async (clone, nth) => {
+      const waits = nth >= ctx.clones.length / 2;
       for (;;) {
         if (stopped(settings)) {
           timedOut = true;
           return;
         }
         if (settings.stream === true && completed.size > 0 && Date.now() - began >= TURN_MS) return;
-        const item = runnableTasks[cursor];
+        if (waits && cursor < batch.length && !(await isHalfIdle())) continue;
+        const item = batch[cursor];
         cursor += 1;
         if (item === undefined) return;
         const { mutant, job } = item;
+        if (baselineFailed.has(job.file)) continue;
         const norm = safeNorm(root, mutant.file, ctx.realRoot);
         const original = ctx.originals.get(norm) ?? readFileSync(join(ctx.realRoot, norm), "utf8");
         ctx.originals.set(norm, original);
-        const { killed, hitDeadline } = await runMutantOnClone({
+        const { killed, hitDeadline, unfit } = await runMutantOnClone({
           clone,
           ctx,
           job,
@@ -512,6 +324,14 @@ async function runLocalBatch(req: {
           timedOut = true;
           return;
         }
+        if (baselineFailed.has(job.file)) continue;
+        if (unfit !== null && !reported.has(job.file)) {
+          if (!isolateBaselineFail) throw new Error(`suite ${UNMUTATED_FAILURE}: ${unfit}`);
+          baselineFailed.add(job.file);
+          if (settings.stream === true) console.log(`@BASELINE_FAIL ${job.file}\t${unfit}`);
+          continue;
+        }
+        reported.add(job.file);
         recordResult(job, {
           id: mutant.id,
           file: mutant.file,
@@ -541,8 +361,9 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
   const selected = collectMutantTasks(root, jobs);
   const tasks = selected.filter(({ job, mutant }) => {
     const row = prior.get(job.out)?.get(mutant.id);
+    if (row === undefined) return true;
+    if (job.tries !== undefined || (settings.stopAtKill && verdictOf(row) === "killed")) return false;
     return (
-      row === undefined ||
       verdictOf(row) === "unread" ||
       (!settings.stopAtKill && Object.values(row.killed).includes(null)) ||
       !isCompleteResult(row, Object.keys(job.suites), settings.stopAtKill)
@@ -562,6 +383,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     if (settings.stream === true) console.log(`@RESULT ${line}`);
     else appendFileSync(job.out, `${line}\n`);
   };
+  const timings = settings.timings ?? Object.fromEntries(timingsOf(root));
   const cloneLock = `${settings.clones}.ana-mutate.lock`;
   const lockSt = lstatSync(cloneLock, { throwIfNoEntry: false });
   if (lockSt !== undefined && !lockSt.isSymbolicLink()) {
@@ -579,9 +401,9 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
   const openLocal = async (workers: number): Promise<LocalContext> => {
     if (settings.temporaryClones === true) scratch ??= await mutationScratch("workers");
     const clones = scratch === undefined ? settings.clones : join(scratch.path, "worker");
-    return createLocalContext(root, realRoot, tasks, workers, { ...settings, clones, yields });
+    return createLocalContext(root, realRoot, tasks, workers, { ...settings, clones, yields, timings });
   };
-  const defaultLocal = Math.min(4, Math.max(1, Math.floor(availableParallelism() / 2)));
+  const defaultLocal = mutantsAtOnce(availableParallelism());
   try {
     if (settings.fleet === true) {
       const localWorkers = settings.local ?? settings.jobs ?? defaultLocal;
@@ -601,6 +423,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
         deadline: settings.deadline,
         exclude: settings.exclude,
         yields,
+        timings,
         signal: stop.signal,
         recordResult,
         runLocal: async (batch) => {
@@ -646,9 +469,53 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
 
 const USAGE = [
   "usage: mutate.ts list <worktree> <file>... [--ids] [--diff <base>]",
-  "       mutate.ts run <worktree> <file>... --out <jsonl> --suites <json|auto> [--diff <base>] [--fleet] [--exclude <host>]... [--jobs N] [--local N] [--only <ids>] [--stop-at-kill] [--timeout s] [--until <time>] [--clones <prefix>]",
+  "       mutate.ts run <worktree> <file>... --out <jsonl> --suites <auto|quick|test.ts,...|json> [--diff <base>] [--fleet] [--exclude <host>]... [--jobs N] [--local N] [--only <ids>] [--entered <json>] [--stop-at-kill] [--timeout s] [--until <time>] [--clones <prefix>]",
   "       mutate.ts report <jsonl>... [--old <suite>] [--before <jsonl>] [--survivors | --clusters]",
 ].join("\n");
+
+function selectionOf(root: string, source: string): (file: string) => Job["suites"] {
+  if (source === "auto" || source === "quick") return suiteSelector(root).suitesFor;
+  const paths = source.split(",").map((path) => path.trim());
+  const suites = paths.every((path) => path.endsWith(".test.ts"))
+    ? suitesOf(paths.map((path) => safeNorm(root, path, realpathSync(root))))
+    : parseJsonAs<Job["suites"]>(readFileSync(source, "utf8"));
+  return () => suites;
+}
+
+function askedJobs(
+  args: CommandArgs,
+  root: string,
+  files: readonly string[],
+  out: string,
+  changedIds: ((file: string) => ReadonlySet<string>) | null,
+): Job[] {
+  const source = args.required("suites");
+  const suitesFor = selectionOf(root, source);
+  const tries = source === "quick" ? QUICK_TRIES : undefined;
+  const [only, map] = [args.value("only"), args.value("entered")];
+  const { commit, entered } =
+    map === null ? { commit: null, entered: {} } : parseJsonAs<EnteredMap>(readFileSync(map, "utf8"));
+  if (map !== null && commit !== gitMaybe(root, "rev-parse", "HEAD"))
+    return args.die(`--entered was made on commit ${String(commit)}, so it misses the tests written since`);
+  if (only !== null && !existsSync(only)) return args.die(`--only file does not exist: ${only}`);
+  const ids = only === null ? undefined : new Set(linesOf(only).map((id) => id.replace(/^(?:\.\/)+/u, "")));
+  return files.flatMap((file) => {
+    const selected = changedIds === null ? ids : changedIds(file);
+    if (selected?.size === 0 || mutantIds(root, file).size === 0) return [];
+    const suites = suitesFor(file);
+    if (Object.keys(suites).length === 0) return args.die(`no suites for ${file}`);
+    return [
+      {
+        file,
+        out,
+        suites,
+        ...keyIfDefined("tries", tries),
+        ...keyIfDefined("entered", entered[file]),
+        ...keyIfDefined("ids", selected),
+      },
+    ];
+  });
+}
 
 async function runCli(args: CommandArgs): Promise<number | undefined> {
   const [sub = "", first = "", ...rest] = args.positionals;
@@ -690,15 +557,17 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
   let runJobs: Job[];
   let reuseCommit: string | undefined;
   let clonesPrefix: string;
-  const baselineCache = args.value("baseline-cache");
+  const healthCache = args.value("health-cache");
   let signal: AbortSignal | undefined;
   let yields: Yields | undefined;
+  let timings: BatchStdinPayload["timings"];
   let stopWatch = () => {};
   if (batchStdin) {
     const read = await readBatchStdin();
     const batch = read.payload;
     signal = read.signal;
     yields = new Map(batch.yields);
+    timings = batch.timings;
     stopWatch = read.stopWatch;
     reuseCommit = isString(batch.commit) && batch.commit !== "" ? batch.commit : undefined;
     if (reuseCommit !== undefined && gitMaybe(first, "rev-parse", "HEAD") !== reuseCommit) {
@@ -712,25 +581,14 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
       file: safeNorm(first, j.file, real),
       out: "",
       suites: j.suites,
+      ...keyIfDefined("entered", j.entered),
+      ...keyIfDefined("tries", j.tries),
       ...keysIf(j.ids !== undefined, () => ({ ids: new Set(j.ids) })),
     }));
   } else {
     const out = args.required("out");
-    const source = args.required("suites");
-    const suites =
-      source === "auto" ? null : parseJsonAs<Record<string, string[]>>(readFileSync(source, "utf8"));
-    const suitesFor = suites === null ? suiteSelector(first).suitesFor : () => suites;
-    const only = args.value("only");
-    if (only !== null && !existsSync(only)) return args.die(`--only file does not exist: ${only}`);
-    const ids = only === null ? undefined : new Set(linesOf(only).map((id) => id.replace(/^(?:\.\/)+/u, "")));
     clonesPrefix = args.value("clones") ?? out;
-    runJobs = files.flatMap((file) => {
-      const selected = changed === null ? ids : selection(file);
-      if (selected?.size === 0) return [];
-      const named = suitesFor(file);
-      if (Object.keys(named).length === 0) return args.die(`no suites for ${file}`);
-      return [{ file, out, suites: named, ...keyIfDefined("ids", selected) }];
-    });
+    runJobs = askedJobs(args, first, files, out, changed === null ? null : selection);
   }
   let ran: Awaited<ReturnType<typeof runMutants>>;
   try {
@@ -744,7 +602,8 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
       deadline,
       clones: clonesPrefix,
       temporaryClones: runtimeProcess.platform === "linux" && args.value("clones") === null,
-      baselineCache: baselineCache === null ? undefined : resolve(baselineCache),
+      healthCache: healthCache === null ? undefined : resolve(healthCache),
+      timings,
       reuseCommit,
       stream,
       signal,
@@ -780,11 +639,12 @@ if (import.meta.main) {
         jobs: "int",
         local: "int",
         only: "text",
+        entered: "text",
         "stop-at-kill": "flag",
         timeout: "int",
         until: "time",
         clones: "text",
-        "baseline-cache": "text",
+        "health-cache": "text",
         "batch-stdin": "flag",
         stream: "flag",
         old: "text",

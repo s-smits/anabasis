@@ -3,34 +3,46 @@ import { compareCodeUnits } from "#src/meta/digest.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { join } from "#src/meta/path.ts";
 import { byFrequency, countBy } from "#src/meta/text.ts";
-import {
-  answeredBy,
-  functionsOf,
-  LEDGER,
-  linesOf,
-  mutantIds,
-  mutantsOf,
-  type Result,
-  resultsOf,
-  verdictOf,
-} from "./shared.ts";
+import { type Mutant, mutantsById } from "./faults.ts";
+import { suiteSelector } from "./reach.ts";
+import { answeredBy, functionsOf, LEDGER, linesOf, type Result, resultsOf, verdictOf } from "./shared.ts";
 
 const ANSWERED_SHARE = 0.1;
 type Site = Pick<Result, "id" | "file" | "line" | "label">;
 
+export const removes = ({ label }: Pick<Site, "label">) => label.startsWith("delete ");
+
+function leftOut(root: string, survivors: readonly Result[]): string[] {
+  const { suitesFor } = suiteSelector(root);
+  const isTest = (name: string) =>
+    ["", "test"].some((folder) => existsSync(join(root, folder, `${name}.test.ts`)));
+  const byTest = survivors.filter(({ killed }) => Object.keys(killed).some(isTest));
+  return [...Map.groupBy(byTest, ({ file }) => file)].flatMap(([file, rows]) => {
+    const reaching = Object.keys(suitesFor(file));
+    const short = rows.filter(({ killed }) => reaching.some((name) => !Object.hasOwn(killed, name)));
+    const names = reaching.filter((name) => short.some(({ killed }) => !Object.hasOwn(killed, name)));
+    return short.length === 0
+      ? []
+      : [
+          `${file}: ${String(short.length)} of ${String(rows.length)} missed without ${String(names.length)} of the ${String(reaching.length)} tests that reach it (${names.join(", ")}); run them with --suites auto --stop-at-kill`,
+        ];
+  });
+}
+
 export function clustersOf(
   root: string,
   survivors: readonly Site[],
-  ids = new Map<string, Map<string, Site>>(),
+  known = new Map<string, ReadonlyMap<string, Mutant>>(),
 ) {
   return [...Map.groupBy(survivors, (r) => r.file)]
     .flatMap(([file, rows]) => {
       const fns = existsSync(join(root, file)) ? functionsOf(root, file) : [];
-      const groups = Map.groupBy(rows, (row) => {
-        const offset = Number(row.id.slice(file.length + 1).split(":")[0]);
-        return fns.findLast((fn) => fn.start <= offset && offset < fn.end);
+      const mutants = known.get(file) ?? mutantsById(root, file);
+      const groups = Map.groupBy(rows, ({ id }) => {
+        const at = mutants.get(id)?.start ?? -1;
+        return fns.findLast((fn) => fn.start <= at && at < fn.end);
       });
-      const total = ids.get(file)?.size ?? (existsSync(join(root, file)) ? mutantIds(root, file).size : 0);
+      const total = mutants.size;
       const dense = rows.length >= 10 || (rows.length >= 2 && total > 0 && rows.length / total >= 0.2);
       return [...groups].map(([owner, group]) => ({
         file,
@@ -73,7 +85,7 @@ export function report(args: CommandArgs, results: readonly string[]): number {
     args.value("old"),
     resultsOf(...results),
     new Map<string, string[]>(),
-    new Map<string, Map<string, Site>>(),
+    new Map<string, ReadonlyMap<string, Mutant>>(),
   ];
   const sourceOf = (f: string) => {
     if (!sources.has(f)) sources.set(f, existsSync(f) ? readFileSync(f, "utf8").split("\n") : []);
@@ -84,7 +96,7 @@ export function report(args: CommandArgs, results: readonly string[]): number {
   const sitesOf = (file: string) => {
     const cached = ids.get(file);
     if (cached !== undefined) return cached;
-    const sites = new Map((existsSync(file) ? mutantsOf(".", file) : []).map((m) => [m.id, m]));
+    const sites = mutantsById(".", file);
     ids.set(file, sites);
     return sites;
   };
@@ -93,17 +105,16 @@ export function report(args: CommandArgs, results: readonly string[]): number {
     (f, l) => sourceOf(f)[l - 1] ?? "",
     (file) => sitesOf(file).values(),
   );
-  const current = ({ file, id, label, line }: Result) => {
-    const site = sitesOf(file).get(id);
-    if (site?.line === line && site.label === label) return true;
-    staleIds.add(id);
-    return false;
-  };
-  const classified = rows.map((row) => {
-    const verdict = old === null ? verdictOf(row) : comparison(row, old);
-    if (verdict === "O-" && !current(row)) return { row, verdict: "unread" };
-    if (verdict !== "survived") return { row, verdict };
-    return { row, verdict: !current(row) ? "unread" : answered(row) ? "answered" : verdict };
+  const classified = rows.map((measured) => {
+    const verdict = old === null ? verdictOf(measured) : comparison(measured, old);
+    if (verdict !== "survived" && verdict !== "O-") return { row: measured, verdict };
+    const line = sitesOf(measured.file).get(measured.id)?.line;
+    if (line === undefined) {
+      staleIds.add(measured.id);
+      return { row: measured, verdict: "unread" };
+    }
+    const row = { ...measured, line };
+    return { row, verdict: verdict === "survived" && answered(row) ? "answered" : verdict };
   });
   if (staleIds.size > 0)
     console.error(
@@ -120,15 +131,16 @@ export function report(args: CommandArgs, results: readonly string[]): number {
     );
   }
   const open = Number(unanswered.length > 0 || overAnswered);
+  const missed = unanswered.flatMap(({ row, verdict }) => (verdict === loss ? [row] : []));
+  if (old === null && missed.length > 0) for (const line of leftOut(".", missed)) console.error(line);
   if (args.flag("survivors")) {
     for (const { row } of unanswered) console.log(row.id);
     return open;
   }
   if (args.flag("clusters")) {
     const measured = classified.filter(({ verdict }) => verdict !== "unread").length;
-    const survived = unanswered.flatMap(({ row, verdict }) => (verdict === loss ? [row] : []));
     console.log("file  function  survived  route  file share  operators");
-    for (const c of clustersOf(".", survived, ids)) {
+    for (const c of clustersOf(".", missed, ids)) {
       console.log(
         `${c.file}  ${c.fn}:${String(c.line)}  ${String(c.count)}  ${c.route}  ${c.share}  ${c.operators}`,
       );
@@ -138,10 +150,14 @@ export function report(args: CommandArgs, results: readonly string[]): number {
         );
       }
     }
+    const spare = missed.filter(removes);
+    if (spare.length > 0) console.log("no test notices these going; delete them or name what they protect:");
+    for (const { file, line } of spare)
+      console.log(`  ${file}:${String(line)} ${sourceOf(file)[line - 1]?.trim() ?? ""}`);
     for (const { row, verdict } of unanswered)
       if (verdict === "unread") console.log(`${staleIds.has(row.id) ? "stale" : "unread"}  ${row.id}`);
     console.log(
-      `${String(survived.length)}/${String(measured)} ${loss}, ${String(rows.length - measured)} unread`,
+      `${String(missed.length)}/${String(measured)} ${loss}, ${String(rows.length - measured)} unread`,
     );
     return open;
   }

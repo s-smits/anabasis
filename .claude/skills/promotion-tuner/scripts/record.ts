@@ -46,7 +46,7 @@ export interface Comparison {
   readonly pack: string;
   readonly opened: number;
   readonly session: string;
-  readonly kind: "candidate" | "starter" | "noise";
+  readonly kind: "candidate" | "starter";
   readonly old: string;
   readonly fresh: string;
   readonly level: number;
@@ -115,8 +115,7 @@ function taskOf(
 export function selfTerms(events: readonly LogEvent[], { index, session, data }: ComparisonReport) {
   const { old, setting, solves } = data;
   const start = startOf(events, session);
-  const noise = start?.noise === true;
-  if (!isString(old) || !isString(setting) || !isNumber(solves) || (!noise && solves % 2 !== 0)) return null;
+  if (!isString(old) || !isString(setting) || !isNumber(solves) || solves % 2 !== 0) return null;
   return {
     sides: {
       old,
@@ -128,7 +127,7 @@ export function selfTerms(events: readonly LogEvent[], { index, session, data }:
       halves: "mirrored" as const,
       upTo: index,
     },
-    solves: noise ? solves : solves / 2,
+    solves: solves / 2,
   };
 }
 
@@ -159,7 +158,7 @@ function comparisonsIn(name: string, events: readonly LogEvent[]): Comparison[] 
   const opened = Date.parse(events[0]?.at ?? "");
   const reports = lastReports(events);
   const families = familiesOf(events);
-  const epochs = epochsOf(events, false);
+  const epochs = epochsOf(events);
   const promotions = eventsOf(events, "harness.promoted").flatMap(({ index, event: { data } }) =>
     isString(data.harness) ? [{ index, harness: data.harness }] : [],
   );
@@ -178,7 +177,7 @@ function comparisonsIn(name: string, events: readonly LogEvent[]): Comparison[] 
         pack: packOf(name),
         opened,
         session: report.session,
-        kind: readsStarter(events, report) ? "starter" : old === fresh ? "noise" : "candidate",
+        kind: readsStarter(events, report) ? "starter" : "candidate",
         old,
         fresh,
         level: numberOf(level),

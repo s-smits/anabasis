@@ -15,7 +15,9 @@ import {
   endedOf,
   endingOf,
   latestBuilt,
+  pendingDecision,
   poolOf,
+  publicDraw,
   referenceOf,
   releasedFamiliesOf,
   releaseOrder,
@@ -53,7 +55,7 @@ const PLAN: Plan = {
   promotions: null,
 };
 const READINGS: readonly [Reading, Reading, Reading, Reading, Reading] = [
-  { reading: "step", tally: [5, 0, 3], old: [2, 4, 2], fresh: [0, 4, 4] },
+  { reading: "step", tally: [8, 0, 0], old: [8, 0, 0], fresh: [0, 4, 4] },
   { reading: "no-step", tally: [2, 2, 4], old: [2, 4, 2], fresh: [2, 4, 2] },
   { reading: "no-step", tally: [0, 0, 8], old: [0, 0, 8], fresh: [0, 0, 8] },
   { reading: "no-step", tally: [0, 0, 8], old: [8, 0, 0], fresh: [8, 0, 0] },
@@ -507,6 +509,33 @@ describe("the decision table, searched", () => {
     ]);
   });
 
+  it("keeps a frozen pair waiting until its own comparison or a change of reference", () => {
+    const opened = event("campaign.opened", { starter: STARTER, freshIncumbent: true });
+    const frozen = event(CHECKPOINT_EVENT, { harness: "h1", incumbent: STARTER });
+    const report = (old: string, fresh: string) =>
+      event(REPORTED_EVENT, { session: "g-1", old, fresh, scored: null, versions: [] });
+    const until = [opened, ...heldOut("early"), frozen];
+    const pair = { after: 3, old: STARTER, fresh: "h1" };
+    for (const [later, waits] of [
+      [[], pair],
+      [[event(CHECKPOINT_EVENT, { harness: "h2" })], pair],
+      [[report(STARTER, "h2")], pair],
+      [[report("h0", "h1")], pair],
+      [[report(STARTER, "h1")], null],
+      [[event(PROMOTED_EVENT, { harness: "h2", from: STARTER })], null],
+      [[event(REVERTED_EVENT, { harness: STARTER, from: "h2" })], null],
+      [[event(CHECKPOINT_EVENT, { harness: null, incumbent: STARTER })], null],
+    ] as const) {
+      const events = [...until, ...later, ...heldOut("late")];
+      expect(pendingDecision(events)).toEqual(waits);
+      expect(poolOf(events).frontier).toEqual(waits === null ? ["early", "late"] : ["late"]);
+      expect(poolOf(events, pair.after).frontier).toEqual([]);
+    }
+    expect(pendingDecision([opened, report(STARTER, "h1")])).toBeNull();
+    expect(pendingDecision([report(STARTER, "h1"), frozen])).not.toBeNull();
+    expect(publicDraw(until, ["early", "early", "unknown"], "seed").toSorted()).toEqual(["early", "unknown"]);
+  });
+
   it("reaches every row, every kind of move and every ending the table names", () => {
     const rows = new Set(ALL.map(({ decided }) => decided.code));
     expect([...rows].toSorted()).toEqual(
@@ -531,6 +560,11 @@ describe("the decision table, searched", () => {
       "operator",
       "stop",
     ]);
+  });
+
+  it("promotes a step at once, though the comparison left the reference no room", () => {
+    const won = ALL.filter(({ events }) => events.at(-1)?.data.reading === "step");
+    expect(new Set(won.map(({ decided }) => decided.move))).toEqual(new Set(["promote"]));
   });
 
   it("never owes more practice in total after releasing the oldest or newest held task it owed", () => {
@@ -675,13 +709,7 @@ describe("the decision table, searched", () => {
       event("task.state", { version: "old-1", state: "released" }),
       event(PROMOTED_EVENT, { harness: "h1", from: STARTER, rests: [] }),
       ...epochTasks.flatMap(heldOut),
-      event("comparison.started", {
-        session: "g-2",
-        old: "h1",
-        fresh: STARTER,
-        starter: STARTER,
-        noise: true,
-      }),
+      event("comparison.started", { session: "g-2", old: "h1", fresh: STARTER, starter: STARTER }),
       ...g2Solves,
       event(REPORTED_EVENT, {
         session: "g-2",
@@ -689,7 +717,7 @@ describe("the decision table, searched", () => {
         fresh: STARTER,
         starter: STARTER,
         setting,
-        solves: 1,
+        solves: 2,
         versions: epochTasks,
         reading: "no-step",
         scored: { wins: 0, losses: 0, ties: 4, p: 1, unsolved: 4 },
@@ -734,9 +762,10 @@ describe("the decision table, searched", () => {
     expect(practiceDue(plusFive, 6, 0.02)?.to).toBe(3);
     const plusSeven = [...plusFive, ...["n-6", "n-7"].flatMap(heldOut)];
     expect(practiceDue(plusSeven, 6, 0.02)?.to).toBe(4);
+    const promoted = [...afterReport, event(PROMOTED_EVENT, { harness: "h1", from: STARTER, rests: [] })];
+    expect(practiceDue(promoted, 6, 0.02)).toBeNull();
     const afterPromo: LogEvent[] = [
-      ...afterReport,
-      event(PROMOTED_EVENT, { harness: "h1", from: STARTER, rests: [] }),
+      ...promoted,
       ...Array.from({ length: 16 }, (_, index) => `p-${String(index + 1)}`).flatMap(heldOut),
     ];
     expect(practiceDue(afterPromo, 6, 0.02)?.to).toBe(8);
@@ -1048,12 +1077,26 @@ describe("the decision table, searched", () => {
       event("exam.finished", { session: "x-2", ended: "finished", held: p1Tasks }),
     ];
     expect(nextAction(partialFrozen, freshPlan)).toMatchObject({ move: "examine", code: "decision" });
+    const frozen = [
+      ...partialFrozen,
+      event("exam.finished", { session: "x-3", ended: "finished", held: [] }),
+    ];
+    expect(nextAction(frozen, freshPlan)).toMatchObject({
+      move: "compare",
+      code: "decision",
+      fresh: "h1",
+      reference: STARTER,
+    });
     expect(
-      nextAction(
-        [...partialFrozen, event("exam.finished", { session: "x-3", ended: "finished", held: [] })],
-        freshPlan,
-      ),
-    ).toMatchObject({ move: "compare", code: "decision", fresh: "h1", reference: STARTER });
+      nextAction([...frozen, event("campaign.word", { word: "tasks", why: "more" })], freshPlan),
+    ).toMatchObject({ move: "examine", code: "decision", answers: [frozen.length] });
+    const underway = event("comparison.started", {
+      session: "g-open",
+      old: STARTER,
+      fresh: "h1",
+      starter: STARTER,
+    });
+    expect(nextAction([...frozen, underway], freshPlan)).toMatchObject({ move: "compare", id: "g-open" });
 
     const twoPromos: LogEvent[] = [
       ...base,
@@ -1097,7 +1140,7 @@ describe("the decision table, searched", () => {
     });
     expect(nextAction(twoPromos, freshPlan)).toMatchObject({ move: "build" });
     expect(tasksToAskFor(base, { ...freshPlan, practice: 4 })).toBe(0);
-    const closedComp = (id: string) => [
+    const closedComp = (id: string, over: JsonObject = {}) => [
       event("comparison.started", {
         session: id,
         old: "h2",
@@ -1114,8 +1157,19 @@ describe("the decision table, searched", () => {
         reading: "no-step",
         versions: ["v-1", "v-2"],
         valid: { old: [0, 0, 2], fresh: [0, 0, 2], informative: { old: 0, fresh: 0 } },
+        ...over,
       }),
     ];
+    const screened = [...twoPromos, ...closedComp("g-3", { screened: true }), ...closedComp("g-4")];
+    expect(nextAction(screened, { ...freshPlan, patience: 2 }).move).toBe("build");
+    const rebuilt = event("build.finished", {
+      session: "b-2",
+      harness: "c-g-4",
+      changed: true,
+      ended: "finished",
+    });
+    const writtenSince = [...screened, rebuilt, ...p1Tasks.flatMap(admitTask)];
+    expect(nextAction(writtenSince, { ...freshPlan, patience: 2 }).move).toBe("build");
     const saturated = [...twoPromos, ...closedComp("g-3"), ...closedComp("g-4"), ...closedComp("g-5")];
     expect(nextAction(saturated, { ...freshPlan, patience: 3 })).toMatchObject({
       move: "end",

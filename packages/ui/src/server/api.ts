@@ -1,7 +1,6 @@
 import { programsOf } from "#src/harness/programs.ts";
 import { type LogEvent, readEventAt, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { TraceRole } from "#src/kernel/trace.ts";
-import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import {
   closeSync,
@@ -48,7 +47,7 @@ import {
   TOKEN_HEADER,
 } from "../models.ts";
 import { money, seconds } from "../views/campaign-data.ts";
-import { campaignAnswer, campaignsAnswer, harnessesIn, readAll } from "./campaigns.ts";
+import { campaignAnswer, campaignsAnswer, harnessesIn, PUBLIC_ENDINGS, readAll } from "./campaigns.ts";
 import {
   campaignAt,
   type Found,
@@ -134,12 +133,14 @@ const FORMATTERS: Record<string, (d: LogEvent["data"], kind: string) => string> 
       when(asNumber(d.minutes), (n) => `${String(n)} min a solve`),
       when(asNumber(d.solves), (n) => `${plural(n, "rollout")} per arm`),
     ),
-  "campaign.move": (d) => joined(`Move: ${textOf(d.move, "?")}`, asString(d.why)),
+  "campaign.move": (d) =>
+    joined(`Move: ${textOf(d.move, "?")}`, d.move === "accept" ? null : asString(d.why)),
   "campaign.word": (d) => joined(`Operator signal: ${textOf(d.word, "?")}`, asString(d.why)),
   "campaign.ended": (d) =>
     joined(
       `Campaign ended: ${textOf(d.ending, "?")}`,
-      when(asString(d.successor), (s) => `successor ${s}`) ?? asString(d.why),
+      when(asString(d.successor), (s) => `successor ${s}`) ??
+        (PUBLIC_ENDINGS.has(textOf(d.ending)) ? asString(d.why) : null),
     ),
   "exam.revised": (d) =>
     joined(`Exam revised (${textOf(d.kind, "?")})`, asString(d.draftHash)?.slice(0, 12) ?? null),
@@ -158,8 +159,7 @@ const FORMATTERS: Record<string, (d: LogEvent["data"], kind: string) => string> 
   "harness.promoted": (d) => `Promoted ${digest(d)} to reference`,
   "harness.reverted": (d) => `Reverted reference to ${digest(d)}`,
   "harness.imported": (d) => `Imported ${digest(d)}`,
-  "build.checkpoint": (d) =>
-    d.harness === null ? "Pending checkpoint released" : "Harness kept before a comparison",
+  "build.checkpoint": () => "Harness kept before a comparison",
   "comparison.started": (d) =>
     joined(
       "Comparison started",
@@ -167,9 +167,7 @@ const FORMATTERS: Record<string, (d: LogEvent["data"], kind: string) => string> 
       when(asNumber(d.solves), (n) => `${plural(n, "rollout")} per arm`),
     ),
   "comparison.reported": (d) =>
-    d.abandoned === true
-      ? "Pending comparison abandoned"
-      : `Comparison read ${textOf(d.reading, "nothing")}${d.screened === true ? " (screened)" : ""}`,
+    `Comparison read ${textOf(d.reading, "nothing")}${d.screened === true ? " (screened)" : ""}`,
 };
 
 function handedOver(seat: string, d: LogEvent["data"]): string | null {
@@ -477,9 +475,7 @@ function rooted(reading: Reading, key: string, hash: string) {
 function harnessAnswer(reading: Reading, query: Query<"harness">): HarnessFiles {
   const { kept, issues } = rooted(reading, query.key, query.digest);
   if (kept === null) return { tier: reading.tier, issues, files: [] };
-  const about = new Map(
-    programsOf(join(kept.root, TOOL_TREE_DIR)).map(({ at, account }) => [relative(kept.root, at), account]),
-  );
+  const about = new Map(programsOf(kept.root).map(({ at, account }) => [relative(kept.root, at), account]));
   return {
     tier: reading.tier,
     issues,
@@ -571,7 +567,7 @@ export const HANDLERS: Handlers = {
   "harness-diff": harnessDiffAnswer,
 };
 
-const LOOPBACK: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "::1"]);
+const LOOPBACK = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/u;
 
 function json(status: number, body: AnswerOf<Endpoint> | ApiError): Response {
   return new Response(capturedJsonStringify(body), {
@@ -582,21 +578,7 @@ function json(status: number, body: AnswerOf<Endpoint> | ApiError): Response {
 
 const refusal = (refused: Refusal, error: string): Response => json(403, { error, refused });
 
-function loopbackHost(host: string | null): boolean {
-  if (host === null) return false;
-  const named = host.trim().toLowerCase();
-  const name = named.startsWith("[") ? named.slice(1, named.indexOf("]")) : named.replace(/:\d+$/u, "");
-  return LOOPBACK.has(name);
-}
-
-function sameToken(offered: string | null, token: string): boolean {
-  if (offered === null || offered.length !== token.length) return false;
-  let differs = 0;
-  for (let index = 0; index < token.length; index += 1) {
-    differs |= offered.charCodeAt(index) ^ token.charCodeAt(index);
-  }
-  return differs === 0;
-}
+const loopbackHost = (host: string | null): boolean => LOOPBACK.test((host ?? "").trim().toLowerCase());
 
 const isEndpoint = (name: string): name is Endpoint => Object.hasOwn(PARAMETERS, name);
 
@@ -637,7 +619,8 @@ export async function handleApiRequest(options: ServerOptions, request: Request)
   if (!loopbackHost(request.headers.get("host"))) {
     return refusal("host", "the API answers a loopback Host alone");
   }
-  if (!sameToken(request.headers.get(TOKEN_HEADER), options.token)) {
+  const offered = request.headers.get(TOKEN_HEADER);
+  if (offered === null || sha256(offered) !== sha256(options.token)) {
     return refusal("token", "the API needs the token the server printed at its start");
   }
   if (request.method !== "GET") return json(405, { error: "the API reads and writes nothing" });

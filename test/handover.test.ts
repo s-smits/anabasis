@@ -1,7 +1,7 @@
 import { type Condition, recordCondition, settingId } from "../src/kernel/solves.ts";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { supplyOf } from "../src/campaign/admission.ts";
-import { campaignOf, type CampaignStep, openSteps } from "../src/campaign/summary.ts";
+import { campaignOf, type CampaignStep, nextBound, openSteps } from "../src/campaign/summary.ts";
 import { formatComparisonHistory, formatPracticeFailures } from "../src/builder/prompt.ts";
 import { append, type EventKind, read } from "../src/kernel/log.ts";
 import { billedAll, billedFor } from "../src/kernel/meter.ts";
@@ -283,6 +283,9 @@ describe("a led Builder's lifetime and bill", () => {
     expect(steps(c, "comparison")).toMatchObject([{ id: "g-1", billed: 3.5 }]);
     const summed = campaignOf(events).steps.reduce((sum, step) => sum + step.billed, 0);
     expect(summed).toBe(billedAll(events));
+    const at = (kind: string) => events.findIndex((event) => event.kind === kind);
+    expect(nextBound(events, at("exam.started"))).toBe(at("exam.finished"));
+    expect(nextBound(events, at("build.finished"))).toBe(events.length);
     expect(billedFor(events, "b-1")).toBe(8);
   });
 });
@@ -414,6 +417,11 @@ describe("the Builder's filter over that reading", () => {
     const firstCmp = handoverSteps.find((s) => s.step === "comparison");
     if (firstCmp) {
       expect(formatComparisonHistory([{ ...firstCmp, reading: "step", tally: null }])).toEqual([]);
+      const repeating = [0, 1].map((tasks) => ({ ...firstCmp, repeat: { with: "g-again", tasks } }));
+      expect(formatComparisonHistory(repeating).map((line) => line.includes("g-again"))).toEqual([
+        false,
+        true,
+      ]);
     }
     const told = formatComparisonHistory(handoverSteps);
     expect(told).toHaveLength(6);
@@ -444,7 +452,7 @@ describe("the Builder's filter over that reading", () => {
     expect(formatComparisonHistory(campaignOf(c.events()).steps).at(-1)).toMatch(
       /bbbbbbbb.*aaaaaaaa.*4 tasks.*5 turns.*2 won.*0 lost.*2 tied.*inconclusive/u,
     );
-    expect(told.join("\n")).not.toMatch(/s[1-4]\b|0\.0625|valid|earned/u);
+    expect(told.join("\n")).not.toMatch(/s[1-4]\b|0\.0625|valid|earned|Decided by|Candidate fails/u);
     expect(told[0]).toContain(
       "Mean solve: $1.50 / 14.0 turns / 222.4s vs reference $1.50 / 14.0 turns / 222.4s.",
     );
@@ -503,6 +511,7 @@ describe("the Builder's filter over that reading", () => {
     });
     const [told] = formatComparisonHistory(campaignOf(c.events()).steps);
     expect(told).toContain("(inconclusive: behind).");
+    expect(told).not.toMatch(/Decided by|Candidate fails|also appeared/u);
     expect(told).toContain(
       `Mean solve: $2.40 / 18.0 turns / 37.0s / 1800 tokens written vs reference $1.20 / 10.0 turns / ${expected} / 1000 tokens written.`,
     );

@@ -1,4 +1,4 @@
-import { settingId } from "../src/kernel/solves.ts";
+import { recordCondition, settingId } from "../src/kernel/solves.ts";
 import { afterAll, beforeEach, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 import { hold, release } from "../src/meta/subprocess.ts";
 import { append, read } from "../src/kernel/log.ts";
@@ -28,7 +28,6 @@ import { JUDGE_PAIR_PRIOR_DOLLARS, refusals, Refused, stopRule } from "../src/ca
 import {
   codeOf,
   FOLLOWED,
-  LIMITS,
   openCampaign,
   resolveCheckpoint,
   settingAsked,
@@ -52,6 +51,7 @@ import { scoredSet } from "../src/campaign/round.ts";
 import { contractHash, publicContractHash } from "../src/kernel/contract.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { condition as testCondition } from "./helpers/examiner-seat.ts";
+import { conditionOf } from "./helpers/logged-round.ts";
 import { sessionCommand } from "../tools/campaign/session.ts";
 
 const REPO = resolve(import.meta.dir, "..");
@@ -201,6 +201,10 @@ describe("a campaign", () => {
     expect(read(campaign.log).map(({ kind }) => kind)).toEqual(["campaign.opened", "exam.drafted"]);
     expect(readFileSync(join(dirname(campaign.log), "package.json"), "utf8")).toBe("{}\n");
 
+    const seated = async () => campaign.seat(root, new AbortController().signal).getProviders().length > 0;
+    const fault = treeFault(REPO);
+    await (fault === null ? expect(seated()).resolves.toBe(true) : expect(seated()).rejects.toThrow(fault));
+
     const packageOf = packaged(campaign);
     const written = { taskId: "x-1-001", family: "fixture", publicInput: { base: 40 }, hidden: { seed: 1 } };
     const extra = taskVersion(campaign.pack(written));
@@ -237,6 +241,10 @@ describe("a campaign", () => {
     expect(packages.get(extra)).toMatchObject({ taskId: "x-1-001", hidden: { seed: 1 }, ruleIds: ["R1"] });
     expect(versions.every((version) => packages.has(version))).toBe(true);
     expect(packageOf(extra)).toMatchObject({ taskId: "x-1-001" });
+    const { pair, auditor } = campaign.reviewers(campaign.reader(campaign.test.model, "medium"));
+    await expect(auditor("s-none", packageOf(extra), new AbortController().signal)).rejects.toThrow("s-none");
+    const unsolved = { comparison: "g-1", first: "s-none", second: "s-none" };
+    await expect(pair(packageOf(extra), unsolved, new AbortController().signal)).rejects.toThrow("s-none");
     const events = read(campaign.log).length;
     expect(await prepare()).toBe(summary);
     expect(read(campaign.log)).toHaveLength(events);
@@ -598,9 +606,8 @@ describe("a campaign", () => {
 
   it("refuses a paid command's first record of another setting as it opens the campaign, and no rehearsal's", async () => {
     const campaign = await openCampaign({ ...ARGS, name: UNRECORDED });
-    const condition = { side: "test", model: SERVED, effort: "high", limits: { ...LIMITS, modelTurns: 15 } };
-    append(campaign.log, "condition.recorded", { id: "c-1", condition });
-    append(campaign.log, "solve.started", { condition: "c-1" });
+    const condition = recordCondition(campaign.log, conditionOf("v-1", "h-1", { modelTurns: 15 }));
+    append(campaign.log, "solve.started", { solve: "s-1", condition });
     const before = read(campaign.log).length;
     const flags = ["--name", UNRECORDED, "--cap", "100", "--reviewer", SERVED];
     const refusal = await sessionCommand([...flags, "--session", "u-1", "--builder", SERVED]).catch(

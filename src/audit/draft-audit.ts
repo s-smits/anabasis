@@ -1,10 +1,8 @@
 import { type Static, Type } from "typebox";
 import { draftContentDigest } from "../examiner/draft.ts";
 import { checkerDigest, type Control, liveChecker } from "../kernel/acceptance.ts";
-import type { AnswerFile } from "../kernel/answer-files.ts";
 import { gapBasis, objectiveScoreDelta, TIE_TOLERANCE } from "../kernel/compare.ts";
 import { codeObjective, type Contract, hasJudge, isWorkspaceContract } from "../kernel/contract.ts";
-import { extract } from "../kernel/extract.ts";
 import { append, CALL_KINDS, eventsOf, type LogEvent, readCompact } from "../kernel/log.ts";
 import {
   effectiveRulings,
@@ -29,10 +27,18 @@ import {
 import { boundText } from "../meta/text.ts";
 import { asArray, asString, isString, keyIfDefined, numberOf } from "../meta/json-shape.ts";
 import { basename, dirname, join } from "../meta/path.ts";
-import { ending, ENVIRONMENT_NOTES, environmentNotesOf, sendMessage, text, tool } from "../tools/answer.ts";
+import { ending, ENVIRONMENT_NOTES, sendMessage, text, tool } from "../tools/answer.ts";
 import { type ExaminerSandboxPolicy, linkInput } from "../tools/command.ts";
 import { type AuditorConfig, REASON_DISPLAY_BYTES, runWorkspaceAudit } from "./auditor.ts";
-import { conclusive, type DraftProbeRow, inRoleWorkspace, type SlotContent, throwsIn } from "./probe.ts";
+import {
+  AUDIT_LIMITS,
+  conclusive,
+  type DraftProbeRow,
+  inRoleWorkspace,
+  previewOf,
+  type SlotContent,
+  throwsIn,
+} from "./probe.ts";
 import { servedByAntigravity } from "../agent/backends/antigravity-auth.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "../agent/session.ts";
 import type { PracticeTask } from "../builder/session.ts";
@@ -106,10 +112,8 @@ export function persistedDraftDefects(events: readonly LogEvent[], session?: str
   let summary: string | null = null;
   const earlier = new Set<string>();
   let latest: readonly DraftDefect[] = [];
-  for (let i = reset + 1; i < reviews.length; i += 1) {
-    const row = reviews[i];
-    if (row === undefined) continue;
-    const { kind, data } = row.event;
+  for (const { event } of reviews.slice(reset + 1)) {
+    const { kind, data } = event;
     if (kind === "exam.drafted") standing = asString(data.session);
     if (kind !== "referee.draft" || (data.verdict !== "defects" && isString(data.error))) continue;
     if (data.session !== standing && (session === undefined || data.session === session)) sessionAudits += 1;
@@ -194,32 +198,18 @@ const ownScore = (verdict: VerifyResult, item: string): number | undefined => {
   return scores !== null && Object.hasOwn(scores, item) ? scores[item] : undefined;
 };
 
-const losesCredit = (row: DraftProbeRow, objective: Contract["objective"]): boolean => {
-  const [before, after] = [objectiveOf(row.original), objectiveOf(row.changed)];
-  return (
-    objective !== undefined &&
-    before !== null &&
-    after !== null &&
-    objectiveScoreDelta(objective, after, before) <= -TIE_TOLERANCE
-  );
-};
+const losesCredit = (row: DraftProbeRow, objective: Contract["objective"]): boolean =>
+  objective !== undefined &&
+  objectiveScoreDelta(objective, objectiveOf(row.changed), objectiveOf(row.original)) <= -TIE_TOLERANCE;
 
-function reproducesObjectiveDefect(
-  finding: DraftDefect,
-  row: DraftProbeRow,
-  objective: Contract["objective"],
-): boolean {
-  if (objective === undefined) return false;
-  const [before, after] = [objectiveOf(row.original), objectiveOf(row.changed)];
-  if (before === null || after === null || objectiveScoreDelta(objective, after, before) <= -TIE_TOLERANCE)
-    return false;
-  if (finding.item !== undefined) {
-    const [was, now] = [ownScore(row.original, finding.item), ownScore(row.changed, finding.item)];
-    return (
-      was !== undefined && now !== undefined && objectiveScoreDelta(UNIT_HIGHER, now, was) > -TIE_TOLERANCE
-    );
-  }
-  return true;
+function keepsCredit({ item }: DraftDefect, row: DraftProbeRow, objective: Contract["objective"]): boolean {
+  const scored = objectiveOf(row.original) !== null && objectiveOf(row.changed) !== null;
+  if (objective === undefined || !scored || losesCredit(row, objective)) return false;
+  if (item === undefined) return true;
+  const [was, now] = [ownScore(row.original, item), ownScore(row.changed, item)];
+  return (
+    was !== undefined && now !== undefined && objectiveScoreDelta(UNIT_HIGHER, now, was) > -TIE_TOLERANCE
+  );
 }
 
 function findingRefusal(
@@ -228,7 +218,6 @@ function findingRefusal(
   contract: Contract,
   tasks: ReadonlyMap<string, Task>,
 ): string | null {
-  if (f.reason.trim() === "") return "finding reason must be non-empty";
   if (f.kind === "coverage-defect") {
     if (!tasks.has(f.task)) return `unknown example task ${f.task}`;
     const shown = row?.task === f.task && conclusive(row) && row.changed.kind === "pass";
@@ -239,7 +228,7 @@ function findingRefusal(
   }
   if (f.probe === undefined) return `${f.kind} requires a verify_dir probe`;
   const p = String(f.probe);
-  if (row === undefined || (!conclusive(row) && !(f.kind === "check-defect" && throwsIn(row) !== null)))
+  if (row === undefined || !(conclusive(row) || throwsIn(row) !== null))
     return `probe ${p} is not a conclusive probe run in this review`;
   if (row.task !== f.task) return `probe ${p} ran on ${row.task}, not ${f.task}`;
   if (f.kind === "vacuous-pass") {
@@ -263,7 +252,7 @@ function findingRefusal(
     return hasScores
       ? `objective-defect on probe ${p} requires naming the score item that kept its score`
       : `objective-defect on probe ${p} has a single scalar objective with no named score items: omit item`;
-  return reproducesObjectiveDefect(f, row, codeObjective(contract.objective)) ? null : failed;
+  return keepsCredit(f, row, codeObjective(contract.objective)) ? null : failed;
 }
 
 function refusal(
@@ -314,14 +303,9 @@ function draftExamples({ tasks, controls, tried = [] }: DraftAuditCase) {
 
 function packet(target: DraftAuditCase, examples: ReturnType<typeof draftExamples>): string {
   const workspace = isWorkspaceContract(target.contract);
-  const section = (heading: string, rows?: readonly string[]) =>
-    rows !== undefined && rows.length > 0 ? [`${heading}:\n${rows.map((r) => `- ${r}`).join("\n")}`] : [];
+  const section = (heading: string, rows: readonly string[] = []) =>
+    rows.length > 0 ? [`${heading}:\n${rows.map((r) => `- ${r}`).join("\n")}`] : [];
   const judge = target.contract.objective?.items?.find((item) => item.kind === "judge");
-  const hasPreview = (f: AnswerFile) => {
-    if (f.text !== undefined) return false;
-    const ext = extract(f);
-    return ext.kind !== "binary" || ext.fault !== null;
-  };
   return [
     `Operator prompt: ${target.prompt}`,
     "`case/` holds local copies of contract.json, checks/ and each task’s task.json, input/ and answers. `verify_dir` always uses the original task and checker.",
@@ -329,7 +313,9 @@ function packet(target: DraftAuditCase, examples: ReturnType<typeof draftExample
     ...examples.map(({ slot, task, files, extras }) => {
       const paths = [
         ...Object.entries(extras).map(([n, { note }]) => (note === undefined ? n : `${n} (${note})`)),
-        ...(workspace && files.some(hasPreview) ? [`case/${slot}/original-extracted/`] : []),
+        ...(workspace && files.some((file) => previewOf(file) !== null)
+          ? [`case/${slot}/original-extracted/`]
+          : []),
       ];
       return `- case/${slot}/ (${task.family}) — ${["original", ...paths].join(", ")}`;
     }),
@@ -345,7 +331,7 @@ function packet(target: DraftAuditCase, examples: ReturnType<typeof draftExample
 function recordDraftTool(
   target: DraftAuditCase,
   rows: readonly DraftProbeRow[],
-  recorded: RecordedReview[],
+  recorded: { review?: RecordedReview },
   tasks: ReadonlyMap<string, Task>,
 ) {
   return tool({
@@ -364,15 +350,15 @@ function recordDraftTool(
         });
         throw new Error(problem);
       }
-      recorded.push({
+      recorded.review = {
         verdict: args.verdict,
         findings: args.findings.map(({ reason, ...rest }) => {
           const task = tasks.get(rest.task);
           return { ...rest, ...(task === undefined ? {} : { family: task.family }), reason: reason.trim() };
         }),
         summary: args.summary.trim(),
-        ...keyIfDefined("environmentNotes", environmentNotesOf(args.environment_notes)),
-      });
+        ...keyIfDefined("environmentNotes", args.environment_notes),
+      };
       return ending(text(`recorded ${args.verdict}`));
     },
   });
@@ -382,7 +368,7 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
   const examples = draftExamples(target);
   if (examples.length === 0)
     return { verdict: "skipped", findings: [], summary: "no example accept controls to audit", probes: [] };
-  const [rows, recorded]: [DraftProbeRow[], RecordedReview[]] = [[], []];
+  const [rows, recorded]: [DraftProbeRow[], { review?: RecordedReview }] = [[], {}];
   const { contract, checks, sandbox, session, log, pass = 1 } = target;
   const verifierTree: VerifierTree = sandbox?.engines ?? {
     checks,
@@ -410,17 +396,14 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
     onRow: (task, row) => {
       rows.push({ task: task.taskId, ...row });
     },
-    onReset: () => {
-      rows.length = 0;
-    },
-    used: () => rows.length,
+    rows,
     recordTool: recordDraftTool(target, rows, recorded, tasks),
     session: {
       reader,
       system: systemPromptOf(revision, contract.objective, probes, target.canJudge !== false),
       opening: packet(target, examples),
       log,
-      over: () => recorded.length > 0,
+      over: () => recorded.review !== undefined,
       most: BUDGET.turns,
       defaultSeconds: BUDGET.seconds,
       next: "Nothing is recorded until you call record_draft_review.",
@@ -429,7 +412,7 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
   const err = isString(meter.error) ? meter.error : undefined;
   const recordedDigest = draftInstrumentDigest(contract, verifierTree);
   const mutated = recordedDigest !== beforeDigest;
-  const verdict = recorded.at(-1);
+  const verdict = recorded.review;
   const review: RecordedReview = mutated
     ? { verdict: "skipped", findings: [], summary: "exam instrument changed during draft audit" }
     : ((verdict?.verdict === "sound" && err !== undefined ? undefined : verdict) ?? {
@@ -519,11 +502,7 @@ function practiceLines(
   const key = ({ under }: Ran, harness: string) =>
     capturedJsonStringify([under.task, settingId(under), harness]);
   const passing = new Map(
-    available.flatMap((s) =>
-      (s.under.harness === old || s.under.harness === fresh) && passed(s) === true
-        ? [[key(s, s.under.harness), s] as const]
-        : [],
-    ),
+    available.flatMap((s) => (passed(s) === true ? [[key(s, s.under.harness), s] as const] : [])),
   );
   const [names, againstFor, verdicts, rulings, calls] = [
     new Map(tasks.map(({ version, task }) => [version, task.taskId])),
@@ -594,7 +573,6 @@ export async function auditPractice(input: PracticeReview): Promise<void> {
   const send = sendMessage({
     recipients: ["both", "builder", "examiner"],
     description: "Finish this review and send a finding to the Builder, the Examiner, or both (default).",
-    finish: true,
     deliver: (to, message) => {
       if (messages.length > 0) throw new Error("This review already has a handover.");
       messages.push({ to, message });
@@ -614,7 +592,7 @@ export async function auditPractice(input: PracticeReview): Promise<void> {
           readAllowRoots: [input.sharedDir],
         },
         who: "the Practice Auditor",
-        limits: { shellDefaultSeconds: 60, shellMaxSeconds: 300 },
+        limits: AUDIT_LIMITS,
         directTools: CODING_TOOLS,
         sandboxTools: CODING_TOOLS,
         homeDir: durable ? join(dirname(log), "practice-auditor-work") : undefined,
@@ -639,23 +617,21 @@ export async function auditPractice(input: PracticeReview): Promise<void> {
           over: () => messages.length > 0 || !affords(log, 0),
         }),
     ),
-  ).catch((error: unknown) => ({ crash: errorMessage(error), cut: false, spent: null }));
-  const usage = unfinished(readCompact(log, CALL_KINDS)).find(
-    (entry) => entry.of === "referee" && entry.id === reader,
-  ) ?? { turns: 0, dollars: 0 };
+  ).catch((error: unknown) => ({ crash: errorMessage(error), spent: null }));
+  const usage = unfinished(readCompact(log, CALL_KINDS)).find(({ id }) => id === reader);
   const note = messages[0];
-  const cut = turn.cut || (note === undefined && turns.at(-1)?.stopReason !== "stop");
+  const finished = note !== undefined || turns.at(-1)?.stopReason === "stop";
   append(log, AUDIT, {
     reader,
     after: comparison.id,
     model: priceKey(reviewer.model),
-    turns: usage.turns,
+    turns: turns.length,
     seconds: elapsed(),
-    billed: (offset === 0 ? turn.spent?.billed : undefined) ?? usage.dollars,
+    billed: (offset === 0 ? turn.spent?.billed : undefined) ?? numberOf(usage?.dollars),
     solves: solves.length,
     crash: turn.crash,
-    cut,
-    ...(note !== undefined || (!cut && turn.crash === null) ? { through: solves.at(-1)?.id ?? null } : {}),
+    cut: !finished,
+    ...(finished ? { through: solves.at(-1)?.id ?? null } : {}),
     ...note,
   });
   if (note !== undefined && note.to !== "examiner" && !signal.aborted)

@@ -1,7 +1,7 @@
 import type { Limits } from "../kernel/solves.ts";
 import type { FileManifest } from "../kernel/answer-files.ts";
 import { isNumber, type JsonObject } from "../meta/json-shape.ts";
-import { clockText, mean, plural } from "../meta/text.ts";
+import { clockText, mean, plural, shortList } from "../meta/text.ts";
 import { gapBasis, type ObjectiveRule, TIE_TOLERANCE } from "../kernel/compare.ts";
 import { type Contract, objectiveLine } from "../kernel/contract.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
@@ -102,9 +102,7 @@ export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule
     "Keep the guide short. Include advice that changes a recurring decision. Omit assumptions about this exam’s grading, layout and limits.",
     `${GOAL} Released practice families are permanently closed to held-out evaluation. Never name a task, copy its text or embed its answer in harness/.`,
     `Validity comes first. Code gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, unanimous judgements in both orders break code ties or decide prose comparisons. A tied task counts for neither harness, so a change must show on several tasks to decide a comparison. Cost, turns and elapsed time are unscored; save time and tokens by removing repeated work without sacrificing accuracy or verification.`,
-    [modePrompts.closing, `Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`]
-      .filter((sentence) => sentence !== "")
-      .join(" "),
+    `${modePrompts.closing} Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`.trim(),
   ].join("\n\n");
 }
 
@@ -154,12 +152,15 @@ export function firstMessage(
     ...(contract.conventions === "" ? [] : [`Conventions: ${contract.conventions}`]),
     `Scope: ${contract.scope}`,
     ...(contract.objective === undefined ? [] : [`Objective: ${objectiveLine(contract.objective)}`]),
-    contract.answerFormat === undefined
-      ? "The solver works directly in its working directory and submits its created or modified files (no answer.json schema)."
-      : `The solver's answer follows this schema: ${capturedJsonStringify(contract.answerFormat)}`,
-    contract.answerFormat === undefined
-      ? "Any public domain resources in shared/resources.json are appended to INSTRUCTION.md in every solve's working directory."
-      : "The public resources every solve's home holds under public/resources/ are in shared/resources.json.",
+    ...(contract.answerFormat === undefined
+      ? [
+          "The solver works directly in its working directory and submits its created or modified files (no answer.json schema).",
+          "Any public domain resources in shared/resources.json are appended to INSTRUCTION.md in every solve's working directory.",
+        ]
+      : [
+          `The solver's answer follows this schema: ${capturedJsonStringify(contract.answerFormat)}`,
+          "The public resources every solve's home holds under public/resources/ are in shared/resources.json.",
+        ]),
     past.start,
     `Practice tasks, each one's public part in shared/practice/<task>.json:\n${listed.join("\n") || "(none)"}`,
     ...(past.fails.length === 0
@@ -229,15 +230,11 @@ export function formatComparisonHistory(
       step.modelTurns === null
         ? ""
         : `, each solve held to ${plural(step.modelTurns, "turn")} of the solver's`;
-    const valid =
-      step.valid === null ? null : { fresh: validTotals(step.valid.fresh), old: validTotals(step.valid.old) };
-    const decided =
-      step.carried === null
-        ? []
-        : (["validity", "code", "judge"] as const).flatMap((by) => {
-            const [w, l] = step.carried?.[by] ?? [0, 0];
-            return w > 0 || l > 0 ? [`${by} +${String(w)}/-${String(l)}`] : [];
-          });
+    const [fresh, old] = [validTotals(step.valid?.fresh ?? []), validTotals(step.valid?.old ?? [])];
+    const decided = (["validity", "code", "judge"] as const).flatMap((by) => {
+      const [w, l] = step.carried?.[by] ?? [0, 0];
+      return w + l > 0 ? [`${by} +${String(w)}/-${String(l)}`] : [];
+    });
     const fails = Object.entries(step.candidateFails)
       .toSorted(([a], [b]) => a.localeCompare(b))
       .map(([kind, count]) => `${String(count)} ${kind}`);
@@ -247,13 +244,10 @@ export function formatComparisonHistory(
         `- Candidate ${short(step.fresh)} against reference ${short(step.old)} over ${tasks}${held}: ${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied (${reading}${step.screened ? ", screened early after stage 1" : ""}).`,
         step.validity !== null &&
           `Validity differed on ${step.validity === 0 ? "none" : String(step.validity)} of the ${tasks}.`,
-        valid !== null &&
-          valid.fresh.total > 0 &&
-          valid.old.total > 0 &&
-          `Valid solves: candidate ${String(valid.fresh.passed)}/${String(valid.fresh.total)} vs reference ${String(valid.old.passed)}/${String(valid.old.total)}.`,
+        fresh.total > 0 &&
+          `Valid solves: candidate ${String(fresh.passed)}/${String(fresh.total)} vs reference ${String(old.passed)}/${String(old.total)}.`,
         step.repeat !== null &&
           step.repeat.tasks > 0 &&
-          step.tasks > 0 &&
           `${String(step.repeat.tasks)} of ${String(step.tasks)} drawn tasks also appeared in ${step.repeat.with}.`,
         decided.length > 0 && `Decided by: ${decided.join(", ")}.`,
         fails.length > 0 && `Candidate fails: ${fails.join(", ")}.`,
@@ -267,14 +261,10 @@ export function formatComparisonHistory(
   });
 }
 
-const cappedList = (items: readonly string[]): string =>
-  items.slice(0, 4).join(", ") + (items.length > 4 ? `, +${String(items.length - 4)} more` : "");
-
 export function replicateDivergence(
   replicates: readonly { readonly passed: boolean; readonly files: readonly FileManifest[] }[],
 ): string {
   const total = replicates.length;
-  if (total < 2) return "";
   const passed = replicates.filter((row) => row.passed).length;
   const byPath = Map.groupBy(
     replicates.flatMap((row) => [...new Set(row.files.map((file) => file.path))]),
@@ -286,7 +276,7 @@ export function replicateDivergence(
   });
   const parts = [
     ...(passed > 0 && passed < total ? [`outcome split (${String(passed)}/${String(total)} passed)`] : []),
-    ...(partial.length > 0 ? [`files omitted in some rollouts: ${cappedList(partial)}`] : []),
+    ...(partial.length > 0 ? [`files omitted in some rollouts: ${shortList(partial, 4)}`] : []),
   ];
   return parts.length === 0
     ? ""

@@ -117,12 +117,8 @@ function sharedOf(events: readonly LogEvent[]) {
 
 const listed = (value: unknown): number => (Array.isArray(value) ? value.length : 0);
 
-export function nextBound(events: readonly LogEvent[], index: number): number {
-  const next = Math.min(
-    ...BOUND_KINDS.map((kind) => eventsOf(events, kind).find(({ index: i }) => i > index)?.index ?? Infinity),
-  );
-  return Number.isFinite(next) ? next : -1;
-}
+export const nextBound = (events: readonly LogEvent[], index: number): number =>
+  eventsOf(events, BOUND_KINDS).find(({ index: at }) => at > index)?.index ?? events.length;
 
 function soFar(events: readonly LogEvent[], index: number, seat: "exam" | "build", shared: Shared) {
   const id = textOf(events[index]?.data.session);

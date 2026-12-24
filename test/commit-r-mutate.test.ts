@@ -1,13 +1,13 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { handleStreamLine, takeFleetBatch } from "../.claude/skills/test-code-alignment/scripts/fleet.ts";
 import { suiteSelector } from "../.claude/skills/test-code-alignment/scripts/reach.ts";
+import { mutantsOf } from "../.claude/skills/test-code-alignment/scripts/faults.ts";
 import { clustersOf } from "../.claude/skills/test-code-alignment/scripts/report.ts";
 import { parseBunVerdict } from "../.claude/skills/test-code-alignment/scripts/local-runner.ts";
 import {
   indexSuites,
   LEDGER,
-  mutantsOf,
-  spawnerGatesFor,
+  productionSpawners,
 } from "../.claude/skills/test-code-alignment/scripts/shared.ts";
 import {
   existsSync,
@@ -20,7 +20,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { gitText, gitTextInEnv } from "../src/meta/git.ts";
+import { gitMaybe, gitText, gitTextInEnv } from "../src/meta/git.ts";
 import { hold, release, runCaptured } from "../src/meta/subprocess.ts";
 import { capturedJsonParse } from "../src/meta/json-runtime.ts";
 import { asRecord } from "../src/meta/json-shape.ts";
@@ -28,6 +28,9 @@ import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { snapshotTree } from "../tools/runs/host-config.ts";
 import { localPipe, rowsOf, runReach, runScript, scratchRoot, SCRIPT } from "./helpers/mutation.ts";
+
+const idOf = (tree: string, file: string, label: string): string =>
+  mutantsOf(tree, file).find((mutant) => mutant.label === label)?.id ?? `no ${label} in ${file}`;
 
 const root = scratchRoot();
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -137,10 +140,12 @@ describe("the mutation oracle", () => {
     );
     const staleRead = reportIn("report", stale, "--survivors");
     expect([staleRead.exitCode, staleRead.stdout.toString().trim()]).toEqual([1, gone.id]);
-    writeFileSync(stale, JSON.stringify({ ...first, line: 3, killed: { t: false } }));
-    const moved = reportIn("report", stale, "--survivors");
-    expect([moved.exitCode, moved.stdout.toString().trim()]).toEqual([1, first.id]);
-    expect(moved.stderr.toString()).toContain("1 stale mutant ID");
+    expect(staleRead.stderr.toString()).toContain("1 stale mutant ID");
+    const code = readFileSync(join(tree, "a.ts"), "utf8");
+    writeFileSync(join(tree, "a.ts"), `const above = 1;\n${code}`);
+    const moved = reportIn("report", out);
+    expect([moved.exitCode, moved.stdout.toString()]).toEqual([0, answered.stdout.toString()]);
+    writeFileSync(join(tree, "a.ts"), code);
     const ledger = join(tree, LEDGER);
     const [header = "", ...answers] = readFileSync(ledger, "utf8").split("\n");
     writeFileSync(
@@ -174,12 +179,12 @@ describe("the mutation oracle", () => {
 
     writeFileSync(retry, JSON.stringify({ ...first, killed: { old: null, kept: true } }));
     expect(reportIn("report", retry, "--old", "old").exitCode).toBe(0);
-    writeFileSync(stale, JSON.stringify({ ...first, line: 3, killed: { old: true, kept: false } }));
+    writeFileSync(stale, JSON.stringify({ ...gone, killed: { old: true, kept: false } }));
     for (const flags of [[], ["--clusters"], ["--survivors"]]) {
       const lost = reportIn("report", stale, "--old", "old", ...flags);
       expect(lost.exitCode).toBe(1);
       expect(lost.stderr.toString()).toContain("1 stale mutant ID");
-      expect(lost.stdout.toString()).toContain(flags.length === 0 ? "a.ts  0  0  0  0  1" : first.id);
+      expect(lost.stdout.toString()).toContain(flags.length === 0 ? "a.ts  0  0  0  0  1" : gone.id);
     }
     const compared = reportIn("report", out, "--old", "t");
     expect(compared.exitCode).toBe(1);
@@ -188,10 +193,105 @@ describe("the mutation oracle", () => {
     );
   }, 60_000);
 
+  it("tries one named test before all of them, and lists the code no test would miss", () => {
+    const tree = join(root, "one-first");
+    const testOf = (name: string, body: string) =>
+      writeFileSync(
+        join(tree, "test", `${name}.test.ts`),
+        `import { expect, it } from "bun:test";\nimport { cap } from "../src/a.ts";\nit("caps", () => ${body});\n`,
+      );
+    for (const folder of ["src", "test"]) mkdirSync(join(tree, folder), { recursive: true });
+    writeFileSync(
+      join(tree, "src/a.ts"),
+      "export const cap = (x: number) => {\n  if (x === 7) return 7;\n  return x > 9 ? 0 : x;\n};\n",
+    );
+    testOf("weak", "expect(cap(12)).toBe(0)");
+    testOf("strong", "expect([7, 8, 9, 10].map(cap)).toEqual([7, 8, 9, 0])");
+    const out = join(root, "one-first.jsonl");
+    const readWith = (suites: string) => {
+      const run = runScript("run", tree, "src/a.ts", "--out", out, "--suites", suites, "--stop-at-kill");
+      expect(run.exitCode).toBe(0);
+      return Bun.spawnSync([capturedExecPath, SCRIPT, "report", out, "--clusters"], {
+        ...localPipe(),
+        cwd: tree,
+      });
+    };
+    expect(readWith("./test/weak.test.ts").stderr.toString()).toContain(
+      "missed without 1 of the 2 tests that reach it (strong)",
+    );
+    const all = readWith("auto");
+    expect(all.stderr.toString()).not.toContain("missed without");
+    expect(all.stdout.toString()).toContain(
+      "name what they protect:\n  src/a.ts:2 if (x === 7) return 7;\n1/",
+    );
+    const caught = () => rowsOf(out).filter(({ killed }) => Object.values(killed).includes(true)).length;
+    const [before, rows] = [caught(), rowsOf(out).length];
+    readWith("test/weak.test.ts");
+    expect([caught(), rowsOf(out).length - rows]).toEqual([before, 1]);
+    const quickly = (ms: Readonly<Record<string, number>>, seen = "") => {
+      const files = Object.fromEntries(Object.entries(ms).map(([name, at]) => [`test/${name}.test.ts`, at]));
+      writeFileSync(join(tree, "test/.test-timings.json"), JSON.stringify({ version: 1, files }));
+      writeFileSync(out, seen);
+      readWith("quick");
+      return rowsOf(out).map(({ killed }) =>
+        Object.entries(killed).flatMap(([name, said]) => (said === null ? [] : [name])),
+      );
+    };
+    const slow = { weak: 6000, strong: 7000 };
+    expect(new Set(quickly(slow).flat())).toEqual(new Set(["weak"]));
+    const earlier = { id: "src/a.ts:0:gone", file: "src/a.ts", line: 1, label: "gone", fn: "cap" };
+    const once = `${JSON.stringify({ ...earlier, killed: { strong: true } })}\n`;
+    expect(new Set(quickly(slow, once).slice(1).flat())).toEqual(new Set(["strong"]));
+    for (const name of ["a", ...Array.from({ length: 9 }, (_, nth) => `more-${String(nth)}`)])
+      testOf(name, "cap(1)");
+    const tried = quickly({ weak: 5001, strong: 5000, a: 5001 });
+    expect(new Set(tried.flat())).toContain("a");
+    expect(new Set(tried.flat())).not.toContain("weak");
+    expect(Math.max(...tried.map(({ length }) => length))).toBe(8);
+    readWith("quick");
+    expect(rowsOf(out)).toHaveLength(tried.length);
+  }, 60_000);
+
+  it("keeps a fault's name through edits elsewhere, and never gives it to another fault", () => {
+    const tree = join(root, "names");
+    mkdirSync(tree);
+    const namesOf = (...lines: string[]) => {
+      writeFileSync(join(tree, "a.ts"), lines.join("\n"));
+      return mutantsOf(tree, "a.ts").map(({ id }) => id);
+    };
+    const labelOf = (id: string) => id.split(":").slice(2).join(":");
+    const run = (name: string, ...body: string[]) => [
+      `class ${name} {`,
+      "  run(x: number) {",
+      ...body,
+      "  }",
+      "}",
+    ];
+    expect(namesOf("const f = (n?: number) => [n ?? -1, n ? -1 : 0, n === -1];").map(labelOf)).toEqual([
+      "?? -> &&",
+      "swap ?:",
+      "0 -> 1",
+      "=== -> !==",
+      "1 -> 2",
+    ]);
+    const [above, other, two] = ["    return x > 1;", "    return x > 2;", "    if (x > 1) x += 1;"];
+    const [a, b] = namesOf(...run("A", above), ...run("B", above)).filter((id) => id.includes("> -> >="));
+    expect(namesOf("", "const n = 4;", ...run("A", above))).toContain(a ?? "");
+    const edited = namesOf(...run("A", other), ...run("B", above));
+    expect([edited.includes(a ?? ""), edited.includes(b ?? "")]).toEqual([false, true]);
+    const once = namesOf(...run("A", two));
+    const twice = namesOf(...run("A", two, two));
+    expect(new Set(twice).size).toBe(2 * once.length);
+    expect(twice.filter((id) => once.includes(id))).toEqual([]);
+    const held = (name: string) => [`const ${name} = once((x: number) => {`, above, "});"];
+    const [, second] = namesOf(...held("f"), ...held("g")).filter((id) => id.includes("> -> >="));
+    expect(namesOf(...held("g"))).toContain(second ?? "");
+  });
+
   it("assigns same-line mutants to their local arrows and reports the unentered one through reach", () => {
     const tree = join(root, "nested");
-    mkdirSync(tree);
-    const file = "nested.ts";
+    mkdirSync(join(tree, "src"), { recursive: true });
+    const file = "src/nested.ts";
     writeFileSync(
       join(tree, file),
       [
@@ -207,11 +307,17 @@ describe("the mutation oracle", () => {
         "}",
       ].join("\n"),
     );
-    const lcov = join(root, "nested.lcov");
-    writeFileSync(lcov, "SF:nested.ts\nFNF:5\nFNH:4\nDA:2,1\nDA:4,0\nDA:6,1\nDA:9,1\nend_of_record\n");
-    const coverage = runReach(tree, file, "--lcov", lcov, "--json");
-    expect(capturedJsonParse(coverage.stdout.toString())).toMatchObject({
-      totals: { functions: 5, entered: 2, unentered: 1, "inline-arrow": 2 },
+    const entered = join(root, "nested.json");
+    const by = ["test/nested.test.ts"];
+    writeFileSync(
+      entered,
+      JSON.stringify({
+        entered: { [file]: { parent: by, "parent.left": by, "parent.right": by, independent: by } },
+      }),
+    );
+    const reached = runReach(tree, file, "--entered", entered, "--json");
+    expect(capturedJsonParse(reached.stdout.toString())).toMatchObject({
+      totals: { functions: 5, entered: 4, unentered: 1 },
       unentered: [{ file, line: 3, name: "parent.missed" }],
     });
     const sites = mutantsOf(tree, file).filter(({ line }) => line === 2);
@@ -325,6 +431,12 @@ describe("the mutation oracle", () => {
       2,
     );
     expect(runScript("run", tree, "m.ts", "--out", out, "--suites", suites, "--jobs", "0").exitCode).toBe(2);
+    writeFileSync(suites, "{}");
+    writeFileSync(join(tree, "types.ts"), "export type Name = string;\n");
+    const untested = ["m.ts", "types.ts"].map((file) =>
+      runScript("run", tree, file, "--out", out, "--suites", suites).stderr.toString(),
+    );
+    expect(untested.map((said) => said.includes("no suites for"))).toEqual([true, false]);
   }, 60_000);
 
   it("records a mutant that hangs past --timeout as unread, never as a kill, and ends what its test started", () => {
@@ -378,7 +490,7 @@ describe("the mutation oracle", () => {
     expect(alive.map((line) => Number.parseInt(line, 10))).toStrictEqual([control.pid]);
   }, 60_000);
 
-  it("refuses to run mutants when a baseline suite fails or gives no verdict unmutated", () => {
+  it("refuses to run mutants when a suite fails or gives no verdict unmutated", () => {
     const tree = join(root, "bad-tree");
     mkdirSync(tree);
     writeFileSync(join(tree, "b.ts"), "export const ok = (x: number) => x > 0;\n");
@@ -397,9 +509,7 @@ describe("the mutation oracle", () => {
       writeFileSync(suites, JSON.stringify({ [kind]: [testFile] }));
       const run = runScript("run", tree, "b.ts", "--out", out, "--suites", suites, "--jobs", "1");
       expect(run.exitCode).not.toBe(0);
-      expect(run.stderr.toString()).toContain(
-        `baseline suite "${kind}" did not pass unmutated (${expected})`,
-      );
+      expect(run.stderr.toString()).toContain(`suite "${kind}" did not pass unmutated (${expected})`);
       expect(existsSync(out)).toBe(false);
     }
   }, 60_000);
@@ -429,7 +539,8 @@ describe("the mutation oracle", () => {
       JSON.stringify({ pass: ["pass.test.ts"], fail: ["fail.test.ts"], spawned: ["spawned.test.ts"] }),
     );
     const only = join(root, "skip-only.txt");
-    writeFileSync(only, "m.ts:39:> -> >=\nm.ts:91:< -> <=\nm.ts:999:moved\n");
+    const [over, under] = [idOf(tree, "m.ts", "> -> >="), idOf(tree, "m.ts", "< -> <=")];
+    writeFileSync(only, `${over}\n${under}\nm.ts:999:moved\n`);
     const out = join(root, "skip-out.jsonl");
     const run = runScript(
       "run",
@@ -445,13 +556,34 @@ describe("the mutation oracle", () => {
       "1",
     );
     expect(run.exitCode).toBe(0);
-    expect(run.stderr.toString()).toContain(
-      'baseline suite "fail" did not pass unmutated (failed); here skips it',
-    );
+    expect(run.stderr.toString()).toContain('suite "fail" did not pass unmutated (failed); here skips it');
     expect(run.stderr.toString()).toContain("stale --only IDs in m.ts: 1/3 matched no current mutant");
     expect(rowsOf(out).map(({ id, killed }) => [id, killed])).toStrictEqual([
-      ["m.ts:39:> -> >=", { pass: true, fail: null, spawned: false }],
-      ["m.ts:91:< -> <=", { pass: false, fail: null, spawned: true }],
+      [over, { pass: true, fail: null, spawned: false }],
+      [under, { pass: false, fail: null, spawned: true }],
+    ]);
+    const entered = join(root, "entered.json");
+    const by = ["pass.test.ts"];
+    const known = join(root, "entered-out.jsonl");
+    const runKnown = (commit: string | null) => {
+      writeFileSync(entered, JSON.stringify({ commit, entered: { "m.ts": { direct: by, unused: by } } }));
+      return runScript(
+        "run",
+        tree,
+        "m.ts",
+        `--out=${known}`,
+        `--suites=${suites}`,
+        `--only=${only}`,
+        "--jobs=1",
+        `--entered=${entered}`,
+      );
+    };
+    expect(runKnown("0".repeat(40)).exitCode).toBe(2);
+    expect(existsSync(known)).toBe(false);
+    runKnown(gitMaybe(tree, "rev-parse", "HEAD"));
+    expect(rowsOf(known).map(({ killed }) => killed)).toStrictEqual([
+      { pass: true, fail: false, spawned: false },
+      { pass: false, fail: false, spawned: false },
     ]);
     writeFileSync(only, "m.ts:999:moved\n");
     const none = runScript("run", tree, "m.ts", "--out", out, "--suites", suites, "--only", only);
@@ -467,9 +599,9 @@ describe("the mutation oracle", () => {
     );
   }, 60_000);
 
-  it("collects batch LCOV past 4 suites without skipping non-importing suites, isolates missing files in baseline, and skips baselines of completed jobs", () => {
-    const tree = join(root, "lcov-batch-tree");
-    const runsLog = join(root, "lcov-batch-runs.txt");
+  it("tries every suite once, also one that only reads the file, names a missing one, and leaves completed jobs alone", () => {
+    const tree = join(root, "once-tree");
+    const runsLog = join(root, "once-runs.txt");
     mkdirSync(tree);
     writeFileSync(
       join(tree, "a.ts"),
@@ -490,11 +622,12 @@ describe("the mutation oracle", () => {
     );
     suitesMap.lit = ["lit.test.ts"];
     suitesMap.missing = ["missing.test.ts"];
-    const suites = join(root, "lcov-batch-suites.json");
+    const suites = join(root, "once-suites.json");
     writeFileSync(suites, JSON.stringify(suitesMap));
-    const only = join(root, "lcov-batch-only.txt");
-    writeFileSync(only, "a.ts:87:< -> <=\n");
-    const out = join(root, "lcov-batch-out.jsonl");
+    const only = join(root, "once-only.txt");
+    const below = idOf(tree, "a.ts", "< -> <=");
+    writeFileSync(only, `${below}\n`);
+    const out = join(root, "once-out.jsonl");
     const run = runScript(
       "run",
       tree,
@@ -510,7 +643,7 @@ describe("the mutation oracle", () => {
     );
     expect(run.exitCode).toBe(0);
     expect(run.stderr.toString()).toContain(
-      'baseline suite "missing" did not pass unmutated (no verdict); here skips it',
+      'suite "missing" did not pass unmutated (no verdict); here skips it',
     );
     expect(rowsOf(out).map(({ killed }) => killed)).toStrictEqual([
       { i1: false, i2: false, i3: false, i4: false, lit: true, missing: null },
@@ -529,7 +662,7 @@ describe("the mutation oracle", () => {
     const doneOut = join(root, "active-done.jsonl");
     writeFileSync(
       doneOut,
-      `${JSON.stringify({ id: "done.ts:37:> -> >=", file: "done.ts", line: 1, label: "> -> >=", killed: { broken: true } })}\n${JSON.stringify({ id: "done.ts:39:0 -> 1", file: "done.ts", line: 1, label: "0 -> 1", killed: { broken: true } })}\n`,
+      `${JSON.stringify({ id: idOf(tree, "done.ts", "> -> >="), file: "done.ts", line: 1, label: "> -> >=", killed: { broken: true } })}\n${JSON.stringify({ id: idOf(tree, "done.ts", "0 -> 1"), file: "done.ts", line: 1, label: "0 -> 1", killed: { broken: true } })}\n`,
     );
     const liveOut = join(root, "active-live.jsonl");
     const activeRun = Bun.spawnSync(
@@ -541,7 +674,7 @@ describe("the mutation oracle", () => {
            ${JSON.stringify(tree)},
            [
              { file: "done.ts", out: ${JSON.stringify(doneOut)}, suites: { broken: ["broken.test.ts"] } },
-             { file: "a.ts", out: ${JSON.stringify(liveOut)}, suites: { lit: ["lit.test.ts"] }, ids: new Set(["a.ts:87:< -> <="]) },
+             { file: "a.ts", out: ${JSON.stringify(liveOut)}, suites: { lit: ["lit.test.ts"] }, ids: new Set([${JSON.stringify(below)}]) },
            ],
            { fleet: false, jobs: 1, local: 1, stopAtKill: true, seconds: 30, deadline: Number.POSITIVE_INFINITY, clones: ${JSON.stringify(join(root, "active-clones"))} },
          );
@@ -581,6 +714,11 @@ describe("the mutation oracle", () => {
     spawning("blind", "/true$/u");
     spawning("broken", "/never/u");
     spawning("sharp", "/^false,false,true$/u");
+    writeFileSync(join(tree, ".gitignore"), "left\n");
+    writeFileSync(
+      join(tree, "sharp.test.ts"),
+      `import { mkdirSync } from "node:fs";\nmkdirSync("left");\n${readFileSync(join(tree, "sharp.test.ts"), "utf8")}`,
+    );
     gitText(tree, "init", "-q");
     gitText(tree, "add", ".");
     gitText(tree, "-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "-m", "init");
@@ -589,8 +727,8 @@ describe("the mutation oracle", () => {
     );
     const ids = mutantsOf(tree, "a.ts").flatMap(({ id, label }) => (label === "> -> >=" ? [id] : []));
     const payload = { commit: gitText(tree, "rev-parse", "HEAD"), jobs: [{ file: "a.ts", suites, ids }] };
-    const cache = join(root, "lazy-baselines.json");
-    const flags = ["--batch-stdin", "--stream", "--stop-at-kill", "--local", "1", "--baseline-cache", cache];
+    const cache = join(root, "lazy-health.json");
+    const flags = ["--batch-stdin", "--stream", "--stop-at-kill", "--local", "1", "--health-cache", cache];
     const batch = () => {
       const run = Bun.spawnSync(
         [capturedExecPath, SCRIPT, "run", tree, ...flags, "--clones", join(root, "lazy-clones")],
@@ -611,22 +749,23 @@ describe("the mutation oracle", () => {
     const kept = readFileSync(cache, "utf8");
     expect(["blind", "broken", "sharp"].map((name) => kept.includes(`${name}.test.ts`))).toEqual([
       false,
-      false,
+      true,
       true,
     ]);
     expect(batch()).toMatchObject({ killed: { broken: null, sharp: true } });
   }, 60_000);
 
-  it("gates fnOnly constants, snapshots dirty trees cleanly, detects spawner gates, and honours AbortSignal and --until", async () => {
+  it("leaves a constant's own value and the limits of an input form alone, snapshots dirty trees cleanly, detects spawner gates, and honours AbortSignal and --until", async () => {
     const tree = join(root, "fnonly-tree");
     mkdirSync(tree);
     writeFileSync(
       join(tree, "m.ts"),
       `${[
         "const CAP = 5;",
-        "export const PUBLIC_TAG = 1;",
+        "export const PUBLIC_TAG = [1, { most: 2 * 3 }] as const;",
         "export function above(x: number) { return x > CAP; }",
         "export function unused(x: number) { return x < 0; }",
+        "export const form = (Type: { Integer(limits: object): object }) => Type.Integer({ minimum: 1 });",
       ].join("\n")}\n`,
     );
     writeFileSync(
@@ -635,15 +774,14 @@ describe("the mutation oracle", () => {
     );
     writeFileSync(
       join(tree, "tag.test.ts"),
-      'import { expect, it } from "bun:test";\nimport { PUBLIC_TAG } from "./m.ts";\nit("reads public tag", () => expect(PUBLIC_TAG).toBe(1));\n',
+      'import { expect, it } from "bun:test";\nimport { PUBLIC_TAG } from "./m.ts";\nit("reads public tag", () => expect(PUBLIC_TAG[0]).toBe(1));\n',
     );
     const suites = join(root, "fnonly-suites.json");
     writeFileSync(suites, JSON.stringify({ order: ["order.test.ts"], tag: ["tag.test.ts"] }));
     const out = join(root, "fnonly.jsonl");
     expect(runScript("run", tree, "m.ts", "--out", out, "--suites", suites, "--jobs", "1").exitCode).toBe(0);
     const byLine = new Map(rowsOf(out).map((r) => [r.line, r.killed]));
-    expect(byLine.get(1)).toStrictEqual({ order: true, tag: false });
-    expect(byLine.get(2)).toStrictEqual({ order: false, tag: true });
+    expect(new Set(byLine.keys())).toEqual(new Set([3, 4]));
     expect(byLine.get(3)).toStrictEqual({ order: true, tag: false });
     expect(byLine.get(4)).toStrictEqual({ order: false, tag: false });
 
@@ -764,11 +902,9 @@ describe("the mutation oracle", () => {
       "test/hook.test.ts",
       "test/host.test.ts",
     ]);
-    expect(
-      spawnerGatesFor(spawnerTree, ["src/child.ts"])
-        .get("src/child.ts")
-        ?.map((g) => [g.host, [...g.lines]]),
-    ).toStrictEqual([["src/host.ts", [1]]]);
+    expect([...productionSpawners(spawnerTree, ["src/child.ts", "src/host.ts"])]).toStrictEqual([
+      ["src/child.ts", ["src/host.ts"]],
+    ]);
     writeFileSync(join(spawnerTree, "src", "tool.ts"), 'import { ok } from "./child.ts";\nok(1);\n');
     writeFileSync(
       join(spawnerTree, "test", "tool.test.ts"),
@@ -802,31 +938,27 @@ describe("the mutation oracle", () => {
       'import { expect, it } from "bun:test";\nimport { flag } from "./x.ts";\nit("prints pass then exits non-zero", () => { expect(true).toBe(true); if (!flag(2)) process.exitCode = 1; });\n',
     );
     writeFileSync(
-      join(errTree, "missing-lcov.test.ts"),
+      join(errTree, "reads.test.ts"),
       'import { readFileSync } from "node:fs";\nimport { expect, it } from "bun:test";\nit("static import unexecuted at baseline", async () => { if (Number("0") > 1) await import("./x.ts"); expect(readFileSync("./x.ts", "utf8")).toContain("n > 1"); });\n',
     );
     const errSuites = join(root, "err-suites.json");
     writeFileSync(
       errSuites,
-      JSON.stringify({
-        crash: ["crash.test.ts"],
-        exitcode: ["exitcode.test.ts"],
-        missingLcov: ["missing-lcov.test.ts"],
-      }),
+      JSON.stringify({ crash: ["crash.test.ts"], exitcode: ["exitcode.test.ts"], reads: ["reads.test.ts"] }),
     );
     const errOut = join(root, "err-out.jsonl");
     expect(
       runScript("run", errTree, "x.ts", "--out", errOut, "--suites", errSuites, "--local", "1").exitCode,
     ).toBe(0);
     const byMutant = Object.fromEntries(rowsOf(errOut).map(({ label, killed }) => [label, killed]));
-    expect(byMutant["1 -> 2"]).toStrictEqual({ crash: null, exitcode: null, missingLcov: true });
+    expect(byMutant["1 -> 2"]).toStrictEqual({ crash: null, exitcode: null, reads: true });
     const unreadOut = join(root, "retry-unread.jsonl");
     writeFileSync(
       unreadOut,
-      `${JSON.stringify({ id: "x.ts:39:1 -> 2", file: "x.ts", line: 1, label: "1 -> 2", killed: { missingLcov: null } })}\n`,
+      `${JSON.stringify({ id: idOf(errTree, "x.ts", "1 -> 2"), file: "x.ts", line: 1, label: "1 -> 2", killed: { reads: null } })}\n`,
     );
     const retrySuites = join(root, "retry-suites.json");
-    writeFileSync(retrySuites, JSON.stringify({ missingLcov: ["missing-lcov.test.ts"] }));
+    writeFileSync(retrySuites, JSON.stringify({ reads: ["reads.test.ts"] }));
     const retryRun = runScript(
       "run",
       errTree,
@@ -838,7 +970,7 @@ describe("the mutation oracle", () => {
       "--only",
       (() => {
         const p = join(root, "retry-only.txt");
-        writeFileSync(p, "x.ts:39:1 -> 2\n");
+        writeFileSync(p, `${idOf(errTree, "x.ts", "1 -> 2")}\n`);
         return p;
       })(),
       "--local",
@@ -850,7 +982,7 @@ describe("the mutation oracle", () => {
     );
   }, 60_000);
 
-  it("refuses unowned clones, symlink escapes, missing report files, incomplete LCOV pruning, and contradictory Bun summaries", () => {
+  it("refuses unowned clones, symlink escapes, missing report files, and contradictory Bun summaries", () => {
     const missing = runScript("report", join(root, "does-not-exist.jsonl"));
     expect(missing.exitCode).not.toBe(0);
     expect(missing.stderr.toString()).toContain("does not exist");
@@ -1064,7 +1196,7 @@ describe("the mutation oracle", () => {
     }
   });
 
-  it("streams batch-stdin results, isolates per-job baseline failures, reuses commit clones and LCOV baseline cache, schedules OS-affine fleet batches, and fails over unreachable hosts", async () => {
+  it("streams batch-stdin results, isolates per-job baseline failures, reuses commit clones and what it knows of healthy suites, schedules OS-affine fleet batches, and fails over unreachable hosts", async () => {
     const batchTree = join(root, "fleet-batch-tree");
     mkdirSync(batchTree, { recursive: true });
     const baseRuns = join(root, "fleet-baseline-runs.txt");
@@ -1091,7 +1223,7 @@ describe("the mutation oracle", () => {
     const commit = gitText(batchTree, "rev-parse", "HEAD");
     expect(commit).toMatch(/^[0-9a-f]{40}$/u);
 
-    const cacheFile = join(root, "fleet-baselines.json");
+    const cacheFile = join(root, "fleet-health.json");
     const clonesPrefix = join(root, "fleet-clones");
     const runBatch = (
       jobs: readonly { file: string; suites: Record<string, string[]>; ids?: string[] }[],
@@ -1110,19 +1242,20 @@ describe("the mutation oracle", () => {
           "1",
           "--clones",
           clonesPrefix,
-          "--baseline-cache",
+          "--health-cache",
           cacheFile,
         ],
         { ...localPipe(), stdin: new TextEncoder().encode(JSON.stringify({ commit, jobs, yields })) },
       );
+    const [over, one] = [idOf(batchTree, "good.ts", "> -> >="), idOf(batchTree, "good.ts", "1 -> 2")];
     const first = runBatch([
       { file: "bad.ts", suites: { bad: ["bad.test.ts"] } },
-      { file: "good.ts", suites: { good: ["good.test.ts"] }, ids: ["good.ts:35:> -> >="] },
+      { file: "good.ts", suites: { good: ["good.test.ts"] }, ids: [over] },
     ]);
     expect(first.exitCode).toBe(0);
     const firstLines = first.stdout.toString().trim().split("\n");
     expect(firstLines.some((l) => l.startsWith("@BASELINE_FAIL bad.ts\t"))).toBe(true);
-    expect(firstLines.some((l) => l.startsWith("@RESULT ") && l.includes('"good.ts:35:> -> >="'))).toBe(true);
+    expect(firstLines.some((l) => l.startsWith("@RESULT ") && l.includes(JSON.stringify(over)))).toBe(true);
     expect(firstLines.at(-1)).toMatch(/^@DONE 1 /u);
     expect(readFileSync(join(`${clonesPrefix}.clone-0`, ".ana-mutate-clone"), "utf8").trim()).toBe(
       `ana-mutate-clone:${commit}`,
@@ -1131,16 +1264,14 @@ describe("the mutation oracle", () => {
 
     writeFileSync(join(`${clonesPrefix}.clone-0`, "good.test.ts"), 'throw new Error("dirty");\n');
     gitText(`${clonesPrefix}.clone-0`, "add", "good.test.ts");
-    const second = runBatch([
-      { file: "good.ts", suites: { good: ["good.test.ts"] }, ids: ["good.ts:37:1 -> 2"] },
-    ]);
+    const second = runBatch([{ file: "good.ts", suites: { good: ["good.test.ts"] }, ids: [one] }]);
     expect(second.exitCode).toBe(0);
-    expect(second.stdout.toString()).toContain('"good.ts:37:1 -> 2"');
+    expect(second.stdout.toString()).toContain(JSON.stringify(one));
     const hitsAfterSecond = readFileSync(baseRuns, "utf8").trim().split("\n").length;
     expect(hitsAfterSecond - hitsAfterFirst).toBe(1);
     const cold = { a: ["a.test.ts"], b: ["b.test.ts"], c: ["c.test.ts"], proven: ["good.test.ts"] };
     const taught = runBatch(
-      [{ file: "good.ts", suites: cold, ids: ["good.ts:37:1 -> 2"] }],
+      [{ file: "good.ts", suites: cold, ids: [one] }],
       [["good.ts\0proven", { runs: 1, kills: 1 }]],
     );
     expect(taught.stdout.toString()).toContain('"killed":{"a":null,"b":null,"c":null,"proven":true}');
@@ -1169,6 +1300,14 @@ describe("the mutation oracle", () => {
     expect(hostBatch.map((x) => x.mutant.id)).toEqual(["gen-1"]);
     const boxBatch = takeFleetBatch(q, { name: "box", workers: 2 }, 4, new Set());
     expect(boxBatch.map((x) => x.mutant.id)).toEqual(["lin-1", "mac-1"]);
+    const taken = [8, 80, 8000].map((waiting) => {
+      const same = Array.from({ length: waiting }, () => ({
+        mutant: { id: "gen-1", file: "src/kernel/size.ts", line: 1, label: "a" },
+        job: jobOf("src/kernel/size.ts"),
+      }));
+      return takeFleetBatch(same, { name: "host", workers: 2 }, 8, new Set()).length;
+    });
+    expect(taken).toEqual([2, 10, 48]);
 
     const byFile = new Map([
       [
@@ -1288,10 +1427,10 @@ describe("the mutation oracle", () => {
     writeFileSync(partialSuites, JSON.stringify({ good: ["good.test.ts"], extra: ["good.test.ts"] }));
     writeFileSync(
       partialOut,
-      `${JSON.stringify({ id: "good.ts:35:> -> >=", file: "good.ts", line: 1, label: "> -> >=", killed: { good: false } })}\n`,
+      `${JSON.stringify({ id: over, file: "good.ts", line: 1, label: "> -> >=", killed: { good: false } })}\n`,
     );
     const partialOnly = join(root, "partial-only.txt");
-    writeFileSync(partialOnly, "good.ts:35:> -> >=\n");
+    writeFileSync(partialOnly, `${over}\n`);
     const partialRun = runScript(
       "run",
       batchTree,
@@ -1324,12 +1463,8 @@ describe("the mutation oracle", () => {
     expect(mismatch.stderr.toString()).toContain("batch commit mismatch");
 
     const cachedRaw = asRecord(capturedJsonParse(readFileSync(cacheFile, "utf8")));
-    const cachedSuites = asRecord(cachedRaw?.suites);
-    expect(Object.keys(cachedSuites ?? {}).some((k) => k.startsWith("bad\0"))).toBe(false);
-    expect(Object.keys(cachedSuites ?? {})).toContain("good\0good.test.ts");
-    const aliasRun = runBatch([
-      { file: "good.ts", suites: { good: ["bad.test.ts"] }, ids: ["good.ts:35:> -> >="] },
-    ]);
+    expect(cachedRaw?.suites).toMatchObject({ "bad.test.ts": "failed", "good.test.ts": "passes" });
+    const aliasRun = runBatch([{ file: "good.ts", suites: { good: ["bad.test.ts"] }, ids: [over] }]);
     expect(aliasRun.exitCode).toBe(0);
     expect(aliasRun.stdout.toString()).toContain("@BASELINE_FAIL good.ts\t");
 
@@ -1404,6 +1539,7 @@ esac
 `,
       { mode: 0o755 },
     );
+    writeFileSync(join(fakeBin, "getconf"), "#!/bin/sh\necho 8\n", { mode: 0o755 });
     const [dropped, mute] = [
       [dropOut, ""],
       [join(root, "mute.jsonl"), "mute"],
@@ -1432,17 +1568,13 @@ esac
       ),
     );
     const batchesAsked = readFileSync(join(fakeHome, "asked.txt"), "utf8").match(/'--local' '\d+'/gu);
-    expect(batchesAsked?.join(",")).toBe("'--local' '2','--local' '2','--local' '2'");
+    expect(batchesAsked?.join(",")).toBe("'--local' '4','--local' '4','--local' '4'");
     expect(mute?.exitCode).toBe(2);
     expect(String(mute?.stderr)).toContain("drop-box gave no verdict");
-    expect([1, 2, 3, 4].map((n) => readdirSync(join(slotsHeld, `slot-${String(n)}`)))).toEqual([
-      [],
-      [],
-      [],
-      [String(process.pid)],
-    ]);
+    const holders = readdirSync(slotsHeld).flatMap((slot) => readdirSync(join(slotsHeld, slot)));
+    expect(holders).toEqual([String(process.pid)]);
     expect(String(dropped?.stderr)).not.toContain("drop-box gave no verdict");
-    expect(String(dropped?.stderr).match(/drop-box: baseline suite "sour" did not pass/gu)).toHaveLength(1);
+    expect(String(dropped?.stderr).match(/drop-box: suite "sour" did not pass/gu)).toHaveLength(1);
     expect(rowsOf(dropOut).map((row) => row.killed)).toEqual([
       { good: true, sour: null },
       { good: true, sour: null },

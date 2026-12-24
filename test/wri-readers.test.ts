@@ -813,40 +813,31 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       `${leakDigest.slice(0, 8)} (promoted): guide 4L (host-only yes, portable 2L, above-leaks 2, above-keys 0, above-rules 0)`,
     );
 
+    const shared = "Report every reading in metres above datum.";
     const leakPhrase = "calibrating the western tidal gauge sensor array carefully";
     const leakStates = join(dir, "name-leak-states");
     const leakHarness = "d".repeat(64);
     mkdirSync(join(leakStates, leakHarness, "agent"), { recursive: true });
     writeFileSync(
       join(leakStates, leakHarness, "agent", "BUILT_AGENTS.md"),
-      `Handle unique_token_99 and follow ${leakPhrase} without base64.\n`,
+      `\n\nHandle unique_token_99 and follow ${leakPhrase} without base64.\n${shared}\n`,
     );
+    const proposed = (taskId: string, note: string): LogEvent => {
+      const publicInput = { note: `${note} ${shared}`, nested: ["extra"], base64: "ignored_base64_blob_99" };
+      const version = taskId.repeat(8);
+      const task = { taskId, family: "coastal", publicInput };
+      return { at: AT, kind: "task.proposed", data: { version, taskId, family: "coastal", task } };
+    };
     const leakedNames = nameRows(
       [
-        {
-          at: AT,
-          kind: "task.proposed",
-          data: {
-            version: "1".repeat(64),
-            taskId: "tidal-1",
-            family: "coastal",
-            task: {
-              taskId: "tidal-1",
-              family: "coastal",
-              publicInput: {
-                note: `Use ${leakPhrase} with unique_token_99.`,
-                nested: ["extra"],
-                base64: "ignored_base64_blob_99",
-              },
-            },
-          },
-        },
+        proposed("tidal-1", `Use ${leakPhrase} with unique_token_99.`),
+        proposed("tidal-2", "Use the other gauge."),
       ],
       leakStates,
     ).join("\n");
-    expect(leakedNames).toContain("public");
-    expect(leakedNames).toContain("phrase");
-    expect(leakedNames).toContain("tidal-1");
+    expect(leakedNames).toContain(":3  public  15  1  1  tidal-1");
+    expect(leakedNames).toContain(":3  phrase  8  1  1  tidal-1");
+    expect(leakedNames).toContain(", 2 hits");
     expect(leakedNames).not.toContain("ignored_base64_blob_99");
 
     const examsDir = join(dir, "exams");
@@ -1585,6 +1576,12 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(firedNames).not.toContain("PASSES AT A SMALL WALL SHARE");
     expect(firedNames).not.toContain("SHARED TEMPORARY FOLDER");
     expect(firedNames).not.toContain("EXAMINER NEVER FINISHED");
+    const wrote = cluster6Log.map((e) =>
+      e.kind === "build.call" ? { ...e, data: { ...e.data, text: "written" } } : e,
+    );
+    expect(overview(wrote).triggers.find(({ name }) => name === "SHARED TEMPORARY FOLDER")?.detail).toContain(
+      "b-1",
+    );
   });
 
   it("ignores Builder-created program names in own harness tools after creation while catching genuine leaks of the same name", () => {
@@ -2987,7 +2984,6 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
           frontier: { differences: [1000, 0], of: ["t-1", "t-2"] },
           scored: { wins: 1, losses: 0, ties: 1, p: 0.5 },
           noise: { wins: 0, losses: 0, ties: 2, p: 1, differences: [0, 0] },
-          budgets: [{ turns: 10, wins: 1, losses: 0, ties: 1, p: 0.5 }],
           ...r1.terms,
         },
       },

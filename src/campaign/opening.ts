@@ -5,7 +5,6 @@ import type { Limits } from "../kernel/solves.ts";
 import { codeObjective, hasJudge, type Objective } from "../kernel/contract.ts";
 import {
   CALL_KINDS,
-  eachEvent,
   type EventKind,
   eventsOf,
   type LogEvent,
@@ -26,7 +25,6 @@ import {
   isString,
   type JsonObject,
   keyIfDefined,
-  keyIfNotNull,
   textOf,
 } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
@@ -34,7 +32,7 @@ import { hashJsonValue } from "../meta/digest.ts";
 import type { Plan } from "./admission.ts";
 import { TRACE_ROLES, traceKind, unfinished } from "../kernel/trace.ts";
 import { plural } from "../meta/text.ts";
-import { epochsOf, starterIn } from "./climb.ts";
+import { epochSlices, starterIn } from "./climb.ts";
 
 export interface Recorded {
   readonly solver: { readonly model: string; readonly effort: string; readonly window?: number } | null;
@@ -136,27 +134,13 @@ export function stagedExamOf(log: string, events = read(log, (kind) => kind !== 
 }
 
 export function recordedSetting(events: readonly LogEvent[]): Recorded | null {
-  const { solver, minutes, turns, modelTurns, target, solves } =
-    eventsOf(events, SETTING).at(-1)?.event.data ?? {};
-  const by = asRecord(solver);
-  if (isNumber(turns) && turns !== LIMITS.turns)
-    throw new Error(
-      `the campaign's setting was recorded with ${String(turns)} prompts a solve, and this source gives every solve ${String(LIMITS.turns)}: no tally on record speaks for it. Run it from the commit it was recorded at`,
-    );
-  if (!isNumber(minutes) || !isNumber(target) || (modelTurns !== null && !isNumber(modelTurns))) return null;
-  const parsedSolver =
-    isString(by?.model) && isString(by.effort) && (by.window === undefined || isNumber(by.window))
-      ? { model: by.model, effort: by.effort, ...keyIfNotNull("window", asNumber(by.window)) }
-      : null;
-  if (solver !== null && parsedSolver === null) return null;
-  const lastSolves = eventsOf(events, "comparison.started").at(-1)?.event.data.solves;
-  return {
-    solver: parsedSolver,
-    minutes,
-    modelTurns,
-    target,
-    solves: isNumber(solves) ? solves : isNumber(lastSolves) ? lastSolves : SIZE.solves,
-  };
+  const data = eventsOf(events, SETTING).at(-1)?.event.data;
+  if (data === undefined) return null;
+  const { solver, minutes, modelTurns, target, solves } = parseJsonAs<
+    Omit<Recorded, "solves"> & Partial<Recorded>
+  >(data);
+  const lastSolves = asNumber(eventsOf(events, "comparison.started").at(-1)?.event.data.solves);
+  return { solver, minutes, modelTurns, target, solves: solves ?? lastSolves ?? SIZE.solves };
 }
 
 export const inFlight = (log: string): number => FLYING.get(log) ?? 0;
@@ -182,7 +166,7 @@ export async function flying<T>(log: string, run: () => Promise<T>): Promise<T> 
   }
 }
 
-export function openingOf(events: readonly LogEvent[], upTo = events.length - 1): Opening | null {
+export function openingOf(events: readonly LogEvent[], upTo = events.length): Opening | null {
   const data = eventsOf(events, "campaign.opened", upTo).at(-1)?.event.data;
   if (data === undefined) return null;
   const budget = asRecord(data.budget);
@@ -213,19 +197,6 @@ export function openingOf(events: readonly LogEvent[], upTo = events.length - 1)
       TERMS.flatMap((term) => (isString(terms?.[term]) ? [[term, terms[term]]] : [])),
     ),
   };
-}
-
-export function readOpeningProject(path: string): string | null {
-  let found: string | null = null;
-  eachEvent(
-    path,
-    (event) => {
-      found = asString(event.data.project);
-      if (found !== null) return false;
-    },
-    (k) => k !== "campaign.opened",
-  );
-  return found;
 }
 
 export const judgedModeOf = (objective: Objective | undefined): true | "tie-break" | undefined =>
@@ -282,11 +253,9 @@ export function pauseKindsOf(after: string): readonly EventKind[] {
 export const pauseCountOf = (
   events: readonly LogEvent[],
   kinds: readonly EventKind[],
-  upTo = events.length - 1,
+  upTo = events.length,
 ): number =>
   eventsOf(events, kinds, upTo).filter(({ index, event: { kind, data } }) => {
-    if (kind === "comparison.reported")
-      return data.abandoned !== true && (isString(data.session) || isString(data.comparison));
     if (kind !== "campaign.move") return true;
     return (
       data.move === "compare" &&
@@ -294,20 +263,19 @@ export const pauseCountOf = (
     );
   }).length;
 
-export function stepAwaitsPromotion(events: readonly LogEvent[], upTo = events.length - 1): boolean {
+export function stepAwaitsPromotion(events: readonly LogEvent[], upTo = events.length): boolean {
   const [reference, starter] = [referenceOf(events, upTo), starterIn(events, upTo)];
-  const since = epochsOf(events, false, upTo).at(-1)?.from ?? 0;
+  const epoch = epochSlices(events, lastReports(events, "current", upTo), upTo).at(-1);
   return (
     reference !== null &&
-    lastReports(events, "current", upTo).some(
-      ({ index, data }) =>
-        index >= since &&
+    epoch?.reports.some(
+      ({ data }) =>
         data.old === reference &&
         isString(data.fresh) &&
         data.fresh !== reference &&
         data.fresh !== starter &&
         data.reading === "step",
-    )
+    ) === true
   );
 }
 
@@ -315,19 +283,16 @@ export const pausePointReached = (
   events: readonly LogEvent[],
   after: string,
   base: number,
-  upTo = events.length - 1,
+  upTo = events.length,
 ): boolean =>
   pauseCountOf(events, pauseKindsOf(after), upTo) > base &&
   (after !== "reported" || !stepAwaitsPromotion(events, upTo));
 
+const asksAblation = ({ event: { kind, data } }: ReturnType<typeof eventsOf>[number]) =>
+  kind === "campaign.word" && data.word === PAUSE && data.after === ABLATION_AFTER;
+
 export function ablationPause(events: readonly LogEvent[]): string | null {
-  if (
-    eventsOf(events, "campaign.word").some(
-      ({ event: { data } }) => data.word === PAUSE && data.after === ABLATION_AFTER,
-    ) ||
-    stepAwaitsPromotion(events)
-  )
-    return null;
+  if (eventsOf(events, "campaign.word").some(asksAblation) || stepAwaitsPromotion(events)) return null;
   const reports = lastReports(events);
   const starter = starterIn(events);
   const candidates = reports.filter(({ data }) => starter === null || data.fresh !== starter).length;
@@ -335,12 +300,10 @@ export function ablationPause(events: readonly LogEvent[]): string | null {
 }
 
 export function isAblationPaused(events: readonly LogEvent[]): boolean {
-  const ablationAt =
-    eventsOf(events, "campaign.word").findLast(
-      ({ event: { data } }) => data.word === PAUSE && data.after === ABLATION_AFTER,
-    )?.index ?? -1;
-  if (ablationAt === -1 || eventsOf(events, RESUMED_KINDS).some(({ index }) => index > ablationAt))
-    return false;
+  const last = eventsOf(events, ["campaign.word", ...RESUMED_KINDS]).findLast(
+    (each) => each.event.kind !== "campaign.word" || asksAblation(each),
+  );
+  if (last?.event.kind !== "campaign.word") return false;
   const durable = eventsOf(events, "build.started")[0]?.event.data.durable === true;
   return !unfinished(events).some(({ of }) => of === "exam" || (of === "build" && !durable));
 }
@@ -349,7 +312,7 @@ function pauseReachedAt(
   events: readonly LogEvent[],
   event: LogEvent,
   index: number,
-  upTo = events.length - 1,
+  upTo = events.length,
 ): {
   readonly reached: number;
   readonly reachedIndex: number;
@@ -367,22 +330,19 @@ function pauseReachedAt(
     return { ...baseHit, bounded: true };
   }
   if (!pausePointReached(events, after, base, upTo)) return null;
-  let [reachedAt, reachedIndex] = [event.at, index];
   const affectKinds: readonly EventKind[] =
     after === "reported" ? [...kinds, "harness.promoted", "harness.reverted"] : kinds;
-  for (const step of eventsOf(events, affectKinds, upTo).toReversed()) {
-    if (step.index <= index) break;
-    if (!pausePointReached(events, after, base, step.index - 1)) {
-      [reachedAt, reachedIndex] = [step.event.at, step.index];
-      break;
-    }
-  }
-  return { reached: Date.parse(reachedAt), reachedIndex, bounded: true };
+  const step = eventsOf(events, affectKinds, upTo).findLast(
+    ({ index: at }) => at > index && !pausePointReached(events, after, base, at - 1),
+  );
+  return step === undefined
+    ? { ...baseHit, bounded: true }
+    : { reached: Date.parse(step.event.at), reachedIndex: step.index, bounded: true };
 }
 
 export const pauseWaitMs = (wallSeconds: number): number => wallSeconds * 1000 + 60_000;
 
-export function reachedPausesSince(events: readonly LogEvent[], since: number, upTo = events.length - 1) {
+export function reachedPausesSince(events: readonly LogEvent[], since: number, upTo = events.length) {
   const hits: ({ readonly event: LogEvent } & NonNullable<ReturnType<typeof pauseReachedAt>>)[] = [];
   for (const { event, index } of eventsOf(events, "campaign.word", upTo).toReversed()) {
     if (logIndexOf(event, index) < since) break;

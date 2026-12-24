@@ -8,11 +8,10 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { keyIfDefined, keyIfNotNull } from "../meta/json-shape.ts";
+import { isString, keyIfDefined, keyIfNotNull } from "../meta/json-shape.ts";
 import { availableParallelism, tmpdir } from "../meta/os.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { capturedExecPath, type RuntimePlatform, runtimeProcess } from "../meta/process.ts";
@@ -41,52 +40,28 @@ import {
 const DARWIN_SEATBELT_ID = "darwin-seatbelt/v1" as const;
 const DARWIN_SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 
-interface DarwinSeatbeltRuntime {
+interface OsIsolationRuntime extends LinuxBwrapRuntime {
   platform?: RuntimePlatform;
   sandboxExecPath?: string;
-  outerSandboxed?: boolean;
 }
 
-const SEATBELT_DIGESTS = new Map<string, string>();
-
-function darwinSeatbeltSupport(runtime: DarwinSeatbeltRuntime = {}): SandboxSupport {
-  const sandboxExecPath = runtime.sandboxExecPath ?? DARWIN_SANDBOX_EXEC;
-  const unavailable = (reason: string): SandboxSupport => ({
-    ok: false,
-    reason,
-    mechanismPath: sandboxExecPath,
-    mechanismDigest: null,
-  });
-  if ((runtime.platform ?? runtimeProcess.platform) !== "darwin") {
-    return unavailable("Darwin Seatbelt is unavailable on this platform");
-  }
+function darwinSeatbeltSupport(runtime: OsIsolationRuntime): SandboxSupport {
   if (runtime.outerSandboxed ?? surroundingSandbox(Bun.env)) {
-    return unavailable("a surrounding sandbox is not this wall and nested Seatbelt is unsupported");
+    return { unsupported: "a surrounding sandbox is not this wall and nested Seatbelt is unsupported" };
   }
   try {
-    const mechanismPath = realpathSync.native(sandboxExecPath);
-    if (!statSync(mechanismPath).isFile()) throw new Error("not a file");
-    const mechanismDigest = SEATBELT_DIGESTS.get(mechanismPath) ?? sha256OfFile(mechanismPath);
-    SEATBELT_DIGESTS.set(mechanismPath, mechanismDigest);
-    return { ok: true, reason: null, mechanismPath, mechanismDigest };
+    const mechanismPath = realpathSync.native(runtime.sandboxExecPath ?? DARWIN_SANDBOX_EXEC);
+    return { mechanismId: DARWIN_SEATBELT_ID, mechanismPath, mechanismDigest: sha256OfFile(mechanismPath) };
   } catch {
-    return unavailable("the Darwin Seatbelt executable is unavailable");
+    return { unsupported: "the Darwin Seatbelt executable is unavailable" };
   }
 }
 
-type OsIsolationRuntime = DarwinSeatbeltRuntime & LinuxBwrapRuntime;
-
-function osIsolationSupport(runtime: OsIsolationRuntime = {}) {
+function osIsolationSupport(runtime: OsIsolationRuntime = {}): SandboxSupport {
   const platform = runtime.platform ?? runtimeProcess.platform;
-  if (platform === "darwin") return { mechanismId: DARWIN_SEATBELT_ID, ...darwinSeatbeltSupport(runtime) };
-  if (platform === "linux") return { mechanismId: LINUX_BWRAP_ID, ...linuxBwrapSupport(runtime) };
-  return {
-    ok: false,
-    reason: "no OS isolation mechanism is available on this platform",
-    mechanismId: "none",
-    mechanismPath: "",
-    mechanismDigest: null,
-  };
+  if (platform === "darwin") return darwinSeatbeltSupport(runtime);
+  if (platform === "linux") return linuxBwrapSupport(runtime);
+  return { unsupported: "no OS isolation mechanism is available on this platform" };
 }
 
 export const HOST_SOLVE_ISOLATION_PROFILE_ID = "harness-host-solve-isolated";
@@ -110,9 +85,7 @@ export function solveIsolationPolicy(input: {
   network?: boolean;
 }): SolveIsolationPolicy | { unsupported: string } {
   const support = osIsolationSupport(input.runtime);
-  if (!support.ok || support.mechanismDigest === null) {
-    return { unsupported: support.reason ?? "the OS isolation mechanism is unavailable" };
-  }
+  if ("unsupported" in support) return support;
   const home = closedHome();
   if (home === undefined) {
     return { unsupported: "HOME is a relative path, so the wall cannot name the home it closes" };
@@ -183,25 +156,21 @@ const sbRule = (verb: string, form: "subpath" | "literal", paths: readonly strin
     ? []
     : [`(${verb}`, ...paths.map((path) => `  (${form} ${capturedJsonStringify(path)})`), ")"];
 
-const traversalMetadataRules = (paths: readonly string[]): string[] =>
-  [...new Set(paths.flatMap(ancestorDirectories))]
-    .filter((path) => path !== "/")
-    .toSorted(compareCodeUnits)
-    .map((path) => `(allow file-read-metadata file-test-existence (literal ${capturedJsonStringify(path)}))`);
+const foldersAbove = (paths: readonly string[]): string[] =>
+  [...new Set(paths.flatMap(ancestorDirectories))].filter((path) => path !== "/").toSorted(compareCodeUnits);
 
-function moveBlockingRules(protectedRoots: readonly string[]): string[] {
-  const roots = [...new Set(protectedRoots)].toSorted();
-  if (roots.length === 0) return [];
-  const ancestors = [...new Set(roots.flatMap(ancestorDirectories))]
-    .filter((path) => path !== "/")
-    .toSorted();
-  return MOVE_OPS.flatMap((op) => [
+const traversalMetadataRules = (paths: readonly string[]): string[] =>
+  foldersAbove(paths).map(
+    (path) => `(allow file-read-metadata file-test-existence (literal ${capturedJsonStringify(path)}))`,
+  );
+
+const moveBlockingRules = (roots: readonly string[]): string[] =>
+  MOVE_OPS.flatMap((op) => [
     `(deny ${op}`,
     ...roots.map((path) => `  (subpath ${capturedJsonStringify(path)})`),
-    ...ancestors.map((path) => `  (literal ${capturedJsonStringify(path)})`),
+    ...foldersAbove(roots).map((path) => `  (literal ${capturedJsonStringify(path)})`),
     ")",
   ]);
-}
 
 const SEATBELT_MACH_SERVICES = [
   "com.apple.audio.systemsoundserver",
@@ -347,7 +316,7 @@ function commandIsolationEnvironment(
     PYTHONPYCACHEPREFIX: join(dirs.temp, "pycache"),
     GIT_CEILING_DIRECTORIES: canonicalRoots([
       dirs.root,
-      ...(dirs.toolBuildWrite == null ? [] : [dirname(dirs.toolBuildWrite)]),
+      ...(dirs.toolBuildWrite === null ? [] : [dirname(dirs.toolBuildWrite)]),
     ]).join(":"),
     LANG: "en_US.UTF-8",
     MPLBACKEND: "Agg",
@@ -451,17 +420,11 @@ export function commandIsolationPolicy(
   base: SolveIsolationPolicy,
   dirs: CommandDirectories,
 ): CommandIsolationPolicy {
-  const writeRoots =
-    dirs.toolBuildWrite == null ? [dirs.home, dirs.temp] : [dirs.home, dirs.temp, dirs.toolBuildWrite];
-  const roStaged =
-    dirs.toolBuild == null || dirs.toolBuild === dirs.toolBuildWrite
-      ? [dirs.staged]
-      : [dirs.staged, dirs.toolBuild];
   const shared = {
     mechanismPath: base.mechanismPath,
     network: base.network,
-    scratchRoots: canonicalRoots(writeRoots),
-    stagedRoots: canonicalRoots(roStaged),
+    scratchRoots: canonicalRoots([dirs.home, dirs.temp, dirs.toolBuildWrite].filter(isString)),
+    stagedRoots: canonicalRoots([dirs.staged, dirs.toolBuild].filter(isString)),
     environment: commandIsolationEnvironment(dirs),
   };
   if (base.mechanismId !== LINUX_BWRAP_ID) {

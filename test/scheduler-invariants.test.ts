@@ -65,6 +65,15 @@ describe("scheduler decision boundaries", () => {
     const stopIdx = base.length;
     const stopped = nextAction([...base, ev("campaign.word", { word: "stop", why: "halt" })], PLAN);
     expect(stopped).toMatchObject({ move: "end", ending: "operator", answers: [stopIdx] });
+    const wants = ev("campaign.word", { word: "tasks", why: "more" });
+    expect(nextAction([...base, wants], PLAN)).toMatchObject({ move: "examine", answers: [stopIdx] });
+    const step = [
+      checkpoint("b-1", "h-1"),
+      ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
+    ];
+    expect(nextAction([...base, ...step, wants], PLAN)).toMatchObject({ move: "promote", harness: "h-1" });
+    const unprepared = [CHECKED, FROZEN, ...manyHeld("t", 14), ...step];
+    expect(nextAction(unprepared, { ...PLAN, practice: 3 }).move).toBe("prepare");
 
     expect(nextAction(base, { ...PLAN, left: { dollars: 3, reserve: 3 } }).move).not.toBe("end");
     expect(nextAction(base, { ...PLAN, left: { dollars: 2.99, reserve: 3 } })).toMatchObject({
@@ -123,6 +132,33 @@ describe("scheduler decision boundaries", () => {
       move: "compare",
       id: "g-open",
     });
+
+    const decidesOpen = [
+      ...base,
+      ev("build.checkpoint", { session: "b-1", harness: "h-1", incumbent: STARTER }),
+      ev("comparison.started", { session: "g-open", old: STARTER, fresh: "h-1", starter: STARTER }),
+    ];
+    expect(nextAction(decidesOpen, PLAN)).toMatchObject({
+      move: "compare",
+      id: "g-open",
+      code: "unfinished",
+    });
+
+    const full = { old: [0, 0, 2], fresh: [0, 0, 2], informative: { old: 0, fresh: 0 } };
+    const noRoomOverUnread = [
+      ...base,
+      checkpoint("b-1", "h-1"),
+      ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
+      promotedH1(),
+      ...manyHeld("e", 8),
+      checkpoint("b-2", "h-2"),
+      ...compared("g-2", "h-1", "h-2", "no-step", { valid: full }),
+      ...manyHeld("f", 8),
+    ];
+    expect(nextAction(noRoomOverUnread, PLAN)).toMatchObject({ move: "compare", code: "unread" });
+    expect(
+      nextAction([...noRoomOverUnread, ...compared("g-3", "h-1", STARTER, "no-step", { valid: full })], PLAN),
+    ).toMatchObject({ move: "examine", code: "no-room" });
 
     const stepOverRevert = [
       ...base,
@@ -293,6 +329,15 @@ describe("scheduler decision boundaries", () => {
     expect(
       nextAction([...draftedLog, ev("referee.draft", { session: "d-2", error: "rate limit" })], PLAN),
     ).toMatchObject({ move: "draft" });
+    const refused = ev("referee.draft", { session: "d-2", error: "rate limit" });
+    const otherDraft = ev("draft.finished", { session: "d-3", ended: "finished", tries: 1 });
+    const settled = ev("draft.finished", { session: "d-2", ended: "finished", tries: 1 });
+    expect(nextAction([...draftedLog, refused, settled, refused], PLAN)).toMatchObject({ move: "draft" });
+    expect(nextAction([refused, ...draftedLog, refused, refused], PLAN)).toMatchObject({ move: "draft" });
+    expect(nextAction([...draftedLog, refused, otherDraft, refused], PLAN)).toMatchObject({
+      move: "end",
+      ending: "exam",
+    });
 
     const draftPlan: Plan = { ...PLAN, prompted: true };
     expect(nextAction([], draftPlan).why).toContain("no exam yet");
@@ -301,7 +346,7 @@ describe("scheduler decision boundaries", () => {
       draftPlan,
     );
     expect(retryDraft.move).toBe("draft");
-    expect(retryDraft.why).toContain("8 drafts across 1 session failed validation (2 left)");
+    expect(retryDraft.why).toMatch(/(?<!-)\b8 drafts across 1 session failed validation \(2 left\)/u);
     expect(
       nextAction(
         [
@@ -354,15 +399,18 @@ describe("scheduler decision boundaries", () => {
     expect(recovery("Provider is not configured")).toMatchObject({ move: "end", ending: "exam" });
     const twoRetries = [
       stood,
+      ev("referee.draft", { session: "d-1", verdict: "defects" }),
       ev("draft.finished", { session: "d-1", ended: "stands", tries: 1 }),
       ev("referee.draft", { session: "d-1", error: "transient" }),
       ev("referee.draft", { session: "d-other", error: "transient" }),
       ev("referee.draft", { session: "d-1", verdict: "skipped" }),
     ];
     expect(nextAction(twoRetries, PLAN)).toMatchObject({ move: "draft" });
-    expect(
-      nextAction([...twoRetries, ev("draft.finished", { session: "d-2", ended: "killed", tries: 0 })], PLAN),
-    ).toMatchObject({ move: "end", ending: "exam" });
+    for (const third of [
+      ev("draft.finished", { session: "d-2", ended: "killed", tries: 0 }),
+      ev("referee.draft", { session: "d-1", verdict: "skipped" }),
+    ])
+      expect(nextAction([...twoRetries, third], PLAN)).toMatchObject({ move: "end", ending: "exam" });
     const tooWideFamilies = [
       CHECKED,
       FROZEN,
@@ -580,6 +628,8 @@ describe("scheduler decision boundaries", () => {
 
     expect(practiceDue([CHECKED, FROZEN, ...manyHeld("t", 8)], null, 0.1)).toBeNull();
     expect(practiceDue([CHECKED, FROZEN, ...manyHeld("t", 4)], 3, 0.1)?.to).toBe(1);
+    expect(practiceDue([CHECKED, FROZEN, ...manyHeld("t", 2)], 3, 0.1)?.picked).toHaveLength(1);
+    expect(practiceDue([CHECKED, FROZEN, ...manyHeld("t", 1)], 3, 0.1)).toBeNull();
     const disputedOpening = [
       CHECKED,
       FROZEN,
@@ -668,6 +718,16 @@ describe("scheduler decision boundaries", () => {
       code: "no-room",
       why: "harness starter- is the current reference and comparison g-2 left too little scoring headroom for it: waking Examiner to write harder tasks",
     });
+
+    const full = { old: [0, 0, 2], fresh: [0, 0, 2], informative: { old: 0, fresh: 0 } };
+    const writtenBeforeLastRead = [
+      ...base,
+      checkpoint("b-1", "h-1"),
+      ...compared("g-1", STARTER, "h-1", "no-step", { valid: full }),
+      ...manyHeld("e", 6),
+      ...compared("g-2", STARTER, "h-0", "no-step", { valid: full }),
+    ];
+    expect(nextAction(writtenBeforeLastRead, PLAN)).toMatchObject({ move: "examine", code: "no-room" });
 
     const revertedWithRoom = [
       ...base,
@@ -782,16 +842,17 @@ describe("scheduler decision boundaries", () => {
       released("c-0"),
     ];
     expect(practiceDue(releasedAfterReading, 3, 0.1)?.to).toBe(3);
-    const revertedToStarterZeroBaseline = [
+    const nothingWritten = [
       CHECKED,
       FROZEN,
       ...manyHeld("t", 8),
       checkpoint("b-1", "h-1"),
       ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
       promotedH1(),
-      ev("harness.reverted", { harness: STARTER, from: "h-1" }),
+      checkpoint("b-2", "h-2"),
+      ...compared("g-2", "h-1", "h-2", "no-step"),
     ];
-    expect(practiceDue(revertedToStarterZeroBaseline, 3, 0.1)).toBeNull();
+    expect(practiceDue(nothingWritten, 3, 0.1)).toBeNull();
     const revertedAfterWrittenEpoch = [
       CHECKED,
       FROZEN,
@@ -811,18 +872,6 @@ describe("scheduler decision boundaries", () => {
     expect(
       practiceDue([...revertedAfterWrittenEpoch, released("n-0"), released("n-1"), released("n-2")], 3, 0.1),
     ).toBeNull();
-    const releasedInsideRevertedEpoch = [
-      CHECKED,
-      FROZEN,
-      ...manyHeld("t", 8),
-      checkpoint("b-1", "h-1"),
-      ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
-      promotedH1(),
-      ...manyHeld("n", 4),
-      released("n-0"),
-      ev("harness.reverted", { harness: STARTER, from: "h-1" }),
-    ];
-    expect(practiceDue(releasedInsideRevertedEpoch, 3, 0.1)).toBeNull();
     const revertedToConfirmedH1 = [
       CHECKED,
       FROZEN,
@@ -893,7 +942,7 @@ describe("scheduler decision boundaries", () => {
     expect(
       nextAction([...defectLog, ...compared("g-1", STARTER, "h-1", "no-step", { valid: roomValid })], PLAN)
         .why,
-    ).toContain("showed no significant step");
+    ).toContain("comparison g-1 read no-step");
     const lowRoomAt002 = [
       ...defectLog,
       ...compared("g-1", STARTER, "h-1", "no-step", {

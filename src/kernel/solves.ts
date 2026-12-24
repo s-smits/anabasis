@@ -3,7 +3,6 @@ import {
   asRecord,
   asString,
   asStrings,
-  isNumber,
   isString,
   type JsonObject,
   type JsonValue,
@@ -34,39 +33,26 @@ export const OPENING = "the opening exam";
 export const contentOf = ({ family, publicInput, hidden }: Omit<Task, "taskId">): string =>
   hashJsonValue({ family, publicInput, hidden: hidden ?? null });
 
-const pastRubric = (rubric: unknown) =>
-  Array.isArray(rubric)
-    ? {
-        rubric: rubric.flatMap((row) => {
-          const { id, criterion } = asRecord(row) ?? {};
-          return isString(id) && isString(criterion) ? [{ id, criterion }] : [];
-        }),
-      }
-    : {};
-
 export function proposalsOf(events: readonly LogEvent[]) {
-  return eventsOf(events, "task.proposed").flatMap(({ event: { data } }) => {
-    if (!isString(data.version)) return [];
+  return eventsOf(events, "task.proposed").map(({ event: { data } }) => {
     const task = asRecord(data.task);
-    return [
-      {
-        version: data.version,
-        taskId: asString(data.taskId),
-        family: asString(task?.family ?? data.family),
-        session: asString(data.session),
-        task:
-          task !== null && isString(task.taskId) && isString(task.family)
-            ? ({
-                taskId: task.taskId,
-                family: task.family,
-                publicInput: task.publicInput ?? null,
-                hidden: task.hidden ?? null,
-                ...(isString(data.checker) ? { checker: data.checker } : {}),
-                ...pastRubric(task.rubric),
-              } satisfies Task)
-            : null,
-      },
-    ];
+    return {
+      version: textOf(data.version),
+      taskId: asString(data.taskId),
+      family: asString(task?.family ?? data.family),
+      session: asString(data.session),
+      task:
+        task !== null && isString(task.taskId) && isString(task.family)
+          ? ({
+              taskId: task.taskId,
+              family: task.family,
+              publicInput: task.publicInput ?? null,
+              hidden: task.hidden ?? null,
+              ...(isString(data.checker) ? { checker: data.checker } : {}),
+              ...keyIfNotNull("rubric", task.rubric ?? null),
+            } satisfies Task)
+          : null,
+    };
   });
 }
 
@@ -88,12 +74,8 @@ export function acceptedAnswers(
   version: string | undefined,
   log?: string,
 ): { readonly answer: JsonValue; readonly files: FileManifest[] }[] {
-  if (version === undefined) return [];
   const taskId = proposalsOf(events).findLast((proposal) => proposal.version === version)?.taskId ?? null;
-  const wrong =
-    taskId === null
-      ? new Set<string>()
-      : new Set([...wrongPassesIn(events), ...calibrationsOf(events).map(({ id }) => id)]);
+  const wrong = new Set<unknown>([...wrongPassesIn(events), ...calibrationsOf(events).map(({ id }) => id)]);
   const rows = eventsOf(events, ["task.feasible", "verdict"]).flatMap(({ index, event }) => {
     const { kind, data } = event;
     const matched =
@@ -102,21 +84,19 @@ export function acceptedAnswers(
         taskId !== null &&
         data.task === taskId &&
         data.kind === "pass" &&
-        !(isString(data.solve) && wrong.has(data.solve)));
+        !wrong.has(data.solve));
     return matched ? [{ logIndex: logIndexOf(event, index), data }] : [];
   });
   const missing = new Set(
     rows.flatMap(({ logIndex, data }) => (data.answer === undefined ? [logIndex] : [])),
   );
-  const recovered = new Map<number, JsonValue>();
+  const recovered = new Map<number, JsonValue | undefined>();
   if (missing.size > 0 && log !== undefined) {
     eachEvent(
       log,
       (event, index) => {
-        if (!missing.has(index)) return;
-        if (event.data.answer !== undefined) recovered.set(index, event.data.answer);
-        missing.delete(index);
-        if (missing.size === 0) return false;
+        if (missing.delete(index)) recovered.set(index, event.data.answer);
+        return missing.size > 0;
       },
       (kind) => kind !== "task.feasible" && kind !== "verdict",
     );
@@ -143,7 +123,7 @@ export function failWrongPasses(
   });
 }
 
-export function wrongPassesIn(events: readonly LogEvent[], upTo = events.length - 1): Set<string> {
+export function wrongPassesIn(events: readonly LogEvent[], upTo = events.length): Set<string> {
   return new Set(
     eventsOf(events, "comparison.reported", upTo).flatMap(({ event: { data } }) => [
       ...wrongPasses(asRecord(asRecord(data.settled)?.passes) ?? {}),
@@ -267,30 +247,13 @@ export function calibrationsOf(events: readonly LogEvent[]): Ran[] {
   return ranUnder(events, solvesIn(events)).filter(({ under }) => under.side === "calibrate");
 }
 
-export function practiceRan(events: readonly LogEvent[], upTo = events.length - 1): Ran[] {
+export function practiceRan(events: readonly LogEvent[], upTo = events.length): Ran[] {
   const uncompared = countedSolves(events, upTo).filter(({ start }) => start.comparison === undefined);
   return ranUnder(events, uncompared, upTo).filter(({ under }) => under.side === "test");
 }
 
-export function solverLast(
-  events: readonly LogEvent[],
-): { readonly model: string; readonly effort: string; readonly limits: Limits } | null {
-  const tested = new Map(
-    eventsOf(events, "condition.recorded").flatMap(({ event: { data } }) => {
-      const condition = asRecord(data.condition);
-      return isString(data.id) && condition?.side === "test" ? [[data.id, condition] as const] : [];
-    }),
-  );
-  const started = eventsOf(events, "solve.started").findLast(
-    ({ event: { data } }) => isString(data.condition) && tested.has(data.condition),
-  )?.event.data.condition;
-  const ran = isString(started) ? tested.get(started) : undefined;
-  if (ran === undefined) return null;
-  const limits = limitsIn(ran.limits);
-  return isString(ran.model) && isString(ran.effort) && limits !== null
-    ? { model: ran.model, effort: ran.effort, limits }
-    : null;
-}
+export const solverLast = (events: readonly LogEvent[]): Condition | null =>
+  ranUnder(events, solvesIn(events)).findLast(({ under }) => under.side === "test")?.under ?? null;
 
 export function ended<Each extends Solve>(solves: readonly Each[]): (Each & Ended)[] {
   return solves
@@ -334,7 +297,7 @@ export function auditErrorOf(events: readonly LogEvent[], solves: readonly strin
 export function labelsIn(
   events: readonly LogEvent[],
   field: "labels" | "passes" = "labels",
-  upTo = events.length - 1,
+  upTo = events.length,
 ): Map<string, string> {
   const last = new Map(
     eventsOf(events, "comparison.reported", upTo).flatMap(({ event: { data } }) =>
@@ -350,7 +313,7 @@ export function labelsIn(
 
 export function effectiveRulings(
   events: readonly LogEvent[],
-  upTo = events.length - 1,
+  upTo = events.length,
 ): Map<string, string | null> {
   return new Map([...rulingsOf(events, upTo), ...labelsIn(events, "labels", upTo)]);
 }
@@ -363,7 +326,7 @@ export function isExcludedRejection(
   return rejected(solve.ending) && (rulings ?? effectiveRulings(events)).get(solve.id) !== "solver-fail";
 }
 
-export function verdictsOf(events: readonly LogEvent[], upTo = events.length - 1): Map<string, Judged> {
+export function verdictsOf(events: readonly LogEvent[], upTo = events.length): Map<string, Judged> {
   const found = new Map<string, Judged>();
   for (const { index, event } of eventsOf(events, "verdict", upTo)) {
     const { data } = event;
@@ -452,26 +415,6 @@ export interface Condition {
 
 export type Setting = Omit<Condition, "task" | "harness" | "solverTools">;
 
-export function limitsIn(value: JsonValue | undefined): Limits | null {
-  const held = asRecord(value);
-  if (held === null) return null;
-  const { wallSeconds, turns, shellDefaultSeconds, shellMaxSeconds, concurrency, modelTurns } = held;
-  return isNumber(wallSeconds) &&
-    isNumber(turns) &&
-    isNumber(shellDefaultSeconds) &&
-    isNumber(shellMaxSeconds) &&
-    isNumber(concurrency)
-    ? {
-        wallSeconds,
-        turns,
-        shellDefaultSeconds,
-        shellMaxSeconds,
-        concurrency,
-        ...keyIfNotNull("modelTurns", asNumber(modelTurns)),
-      }
-    : null;
-}
-
 function conditionId(condition: Condition): string {
   if (condition.prices[condition.model] === undefined) {
     throw new Error(`the condition runs ${condition.model} but prices no such model`);
@@ -530,7 +473,7 @@ export function lastHost(events: readonly LogEvent[]): string | undefined {
 export function conditionsOf(
   events: readonly LogEvent[],
   ids: ReadonlySet<string> | null = null,
-  upTo = events.length - 1,
+  upTo = events.length,
 ): Map<string, Condition> {
   const conditions = new Map<string, Condition>();
   for (const { event } of eventsOf(events, RECORDED, upTo)) {

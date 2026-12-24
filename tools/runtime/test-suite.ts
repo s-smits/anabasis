@@ -41,7 +41,17 @@ const positive = (name: string, text: string): number => {
   return Number(text);
 };
 const IDLE_WALL_SECONDS = positive("ANA_TEST_IDLE_SECONDS", Bun.env.ANA_TEST_IDLE_SECONDS ?? "180");
-const AGENT_MARKERS = new Set(["CLAUDECODE", "AGENT", "REPL_ID", "GITHUB_ACTIONS"]);
+const NOT_FOR_TESTS = new Set([
+  "CLAUDECODE",
+  "AGENT",
+  "REPL_ID",
+  "GITHUB_ACTIONS",
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_COMMON_DIR",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+]);
 const GRACE_MS = 15_000;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 
@@ -54,11 +64,12 @@ export const TEST_COMMAND = [
   "--preload",
   join(import.meta.dir, "keep-orphans.ts"),
 ];
-const COMMON_FLAGS = [
+const NAMES_TESTS = /^(?:-t|--test-name-pattern)/u;
+const commonFlags = (requested: readonly string[]) => [
   "--max-concurrency=4",
   `--timeout=${String(PER_TEST_WALL_MS)}`,
   `--timings=${TIMINGS}`,
-  "--update-timings",
+  ...(requested.some((argument) => NAMES_TESTS.test(argument)) ? [] : ["--update-timings"]),
   ...(Bun.env.ANA_TEST_BAIL === "1" ? ["--bail"] : []),
 ];
 
@@ -137,7 +148,7 @@ function testCommand(requested: readonly string[], workers: string | undefined):
   requestedFiles(requested);
   const browsers = workers === undefined && requested.some((path) => path.includes("packages/ui/test"));
   const count = browsers ? Math.min(4, workerCount(workers)) : workerCount(workers);
-  const command = [...TEST_COMMAND, `--parallel=${String(count)}`, "--no-isolate", ...COMMON_FLAGS];
+  const command = [...TEST_COMMAND, `--parallel=${String(count)}`, "--no-isolate", ...commonFlags(requested)];
   return [...command, ...requested];
 }
 
@@ -270,7 +281,7 @@ async function runSandboxed(command: string[], temporaryRoot: string, cwd: strin
   const child = Bun.spawn(command, {
     cwd: REPO_ROOT,
     env: {
-      ...Object.fromEntries(Object.entries(Bun.env).filter(([name]) => !AGENT_MARKERS.has(name))),
+      ...Object.fromEntries(Object.entries(Bun.env).filter(([name]) => !NOT_FOR_TESTS.has(name))),
       ANA_TEST_TMPDIR: temporaryRoot,
     },
     stdin: "inherit",
@@ -371,7 +382,7 @@ async function main(): Promise<number> {
     const again = await runSandboxed(
       [
         ...TEST_COMMAND,
-        ...COMMON_FLAGS,
+        ...commonFlags([...requested, ...step.subject]),
         ...requested.filter((_, index) => !fileIndexes.includes(index)),
         ...step.subject,
       ],

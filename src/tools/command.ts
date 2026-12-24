@@ -21,7 +21,7 @@ import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { join, resolve } from "../meta/path.ts";
 import { errorMessage, runtimeProcess } from "../meta/process.ts";
 import { killProcessGroupId } from "../meta/subprocess.ts";
-import { claimRoot, endHolders, type SolveDirs } from "../sandbox/policy.ts";
+import { claimRoot, closedHome, endHolders, type SolveDirs } from "../sandbox/policy.ts";
 import {
   commandIsolationPolicy,
   shellQuote,
@@ -110,10 +110,8 @@ const activeRuns = new Map<string, number>();
 
 export const reserveSeconds = (wallSeconds: number): number => Math.min(60, Math.floor(wallSeconds / 8));
 
-export function usedSeconds(clock: SolveClock | undefined, now = performance.now()): number | null {
-  const started = clock?.started ?? null;
-  return started === null ? null : (now - started) / 1000;
-}
+export const usedSeconds = ({ started }: SolveClock, now = performance.now()): number =>
+  started === null ? 0 : (now - started) / 1000;
 
 export function heldSeconds(
   timeout: number | undefined,
@@ -122,9 +120,8 @@ export function heldSeconds(
 ): { asked: number; seconds: number; nearEnd: boolean } {
   const asked = Math.max(1, Math.floor(timeout ?? limits.shellDefaultSeconds));
   const seconds = Math.min(asked, limits.shellMaxSeconds);
-  const used = usedSeconds(clock, now);
-  if (clock === undefined || used === null) return { asked, seconds, nearEnd: false };
-  const left = Math.floor(clock.seconds - used - reserveSeconds(clock.seconds));
+  if (clock === undefined) return { asked, seconds, nearEnd: false };
+  const left = Math.floor(clock.seconds - usedSeconds(clock, now) - reserveSeconds(clock.seconds));
   return left > 0 && left < seconds
     ? { asked, seconds: left, nearEnd: true }
     : { asked, seconds, nearEnd: false };
@@ -200,6 +197,7 @@ export async function inExamSandbox<T>(
           ...engineReadRoots(
             engines.tools,
             pinned.map(({ path }) => path),
+            closedHome(),
           ),
         ];
   const tree = join(dirs.staged, "engines");

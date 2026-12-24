@@ -20,6 +20,7 @@ import { runCaptured, runSync } from "../src/meta/subprocess.ts";
 import { containing } from "./helpers/matchers.ts";
 import { derivedOf, folderOf } from "../tools/wri/derive.ts";
 import { debriefsSummaryOf, parseDebriefRoles, planDebriefs } from "../tools/wri/debrief.ts";
+import { checkedStepsOf } from "../tools/wri/findings.ts";
 
 const root = mkdtempSync(join(tmpdir(), "wri-debrief-"));
 const investigated: string[] = [];
@@ -514,6 +515,21 @@ describe("WRI agent self-debrief", () => {
         (some) => step("report", ...(some === "" ? [] : ["--lanes", some])).code,
       ),
     ).toEqual([1, 1, 0]);
+    expect(step("climb", "--log", log)).toMatchObject({ code: 0, said: containing("walk") });
+    expect(step("check", "--log", log).said).toContain("walk");
+    expect(step("regressions", "--log", log).said).toContain("walk");
+    expect(step("grade", "--log", log).code).not.toBe(0);
+    expect(step("findings", "--root", root).said).toContain("investigations with a vetting: 0");
+    const steps = checkedStepsOf(["walk"]);
+    const last = steps.find((words) => words.includes("--totals")) ?? [];
+    const done = steps.filter((words) => words !== last);
+    const record = join(out, "record.md");
+    writeFileSync(
+      record,
+      done.map((words) => `## \`bun ${words.join(" ")}\`\n\nread at noon, exit 0\n`).join("\n"),
+    );
+    expect(step("record").code).toBe(0);
+    expect(readFileSync(record, "utf8")).toContain(`## \`bun ${last.join(" ")}\`\n\nread at 2`);
   });
 
   it("separates campaigns, reports inactive roles, and publishes nothing over an edited log or a symlinked folder", async () => {

@@ -1,6 +1,7 @@
 import { campaignName } from "#skills/main/logs.ts";
 import { printed } from "#skills/main/cli.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
+import { readCompact } from "#src/kernel/log.ts";
 import { endingOf } from "#src/kernel/reports.ts";
 import { countBy, DAY_MS, plural, pushTo, textOr } from "#src/meta/text.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
@@ -8,7 +9,7 @@ import { capturedJsonParse, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asArray, asRecord, isString } from "#src/meta/json-shape.ts";
 import { basename, join, normalize } from "#src/meta/path.ts";
 import { compareCodeUnits } from "#src/meta/digest.ts";
-import { isCampaign, logEvents, packOf, type Run } from "../runs/registry.ts";
+import { isCampaign, packOf, type Run } from "../runs/registry.ts";
 import { tablesOf, VERDICTS, WRI } from "./findings.ts";
 
 export { WRI };
@@ -260,12 +261,12 @@ export function investigationIndex(
         .filter(({ campaigns }) => campaigns.includes(run.name))
         .map(({ folder }) => `\`${folder}\``);
       try {
-        const events = logEvents(run.path);
+        const events = readCompact(run.path);
         const last = events.at(-1);
         if (last === undefined || Date.parse(last.at) < since) {
           return [];
         }
-        const epochs = epochsOf(events, false);
+        const epochs = epochsOf(events);
         return [
           [
             last.at.slice(0, 10),

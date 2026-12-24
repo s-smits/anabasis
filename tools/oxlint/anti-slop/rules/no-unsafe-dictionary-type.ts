@@ -89,6 +89,25 @@ export const noUnsafeDictionaryTypeRule = defineRule({
           before: "interface Opening {\n  readonly limits: { [limit: string]: any };\n}",
           after: "interface Opening {\n  readonly limits: Readonly<Record<string, number>>;\n}",
         },
+        {
+          before: "interface Limits {\n  readonly [limit: string]: unknown;\n}",
+          after: "interface Limits {\n  readonly [limit: string]: number;\n}",
+        },
+        {
+          before:
+            "type Named<Value> = { [Key in string]: Value };\ntype Loose = Named<any>;\ntype Terms = Loose;",
+          after:
+            "type Named<Value> = { [Key in string]: Value };\ntype Counted = Named<number>;\ntype Terms = Counted;",
+        },
+        {
+          before: "interface Limit {\n  readonly held?: never;\n}\ntype Limits = Record<string, Limit>;",
+          after: "interface Limit {\n  readonly held?: number;\n}\ntype Limits = Record<string, Limit>;",
+        },
+        {
+          before:
+            "type Kept<List> = List extends readonly (infer Item)[] ? Record<string, Item | any> : never;",
+          after: "type Kept<List> = List extends readonly (infer Item)[] ? Record<string, Item> : never;",
+        },
       ] satisfies RuleExample[],
     },
     messages: {

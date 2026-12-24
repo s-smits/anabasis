@@ -4,10 +4,17 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../
 import { gitText } from "../src/meta/git.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
-import { join } from "../src/meta/path.ts";
+import { dirname, join } from "../src/meta/path.ts";
 import { runTextSyncOrThrow, terminateAndReapProcessGroupId } from "../src/meta/subprocess.ts";
 import { append, read, TRACE_KINDS } from "../src/kernel/log.ts";
-import { activePauseSince, launchOf, launchRun, ranWith, writeReceipt } from "../tools/runs/receipt.ts";
+import {
+  activePauseSince,
+  hostPython,
+  launchOf,
+  launchRun,
+  ranWith,
+  writeReceipt,
+} from "../tools/runs/receipt.ts";
 import { localCatalogue } from "../tools/runs/snapshots.ts";
 import { source } from "../tools/runs/view.ts";
 
@@ -111,6 +118,13 @@ describe("run provenance selectors", () => {
 });
 
 describe("a launched run", () => {
+  it("records the Python its checks would find, and none where a folder holds none", () => {
+    const python = Bun.which("python3") ?? "/usr/bin/python3";
+    const [, version] = /Python (\S+)/u.exec(runTextSyncOrThrow([python, "--version"])) ?? [];
+    expect(hostPython([root, dirname(python)])?.version).toBe(version ?? "");
+    expect(hostPython([root])).toBeNull();
+  });
+
   it("runs in a process group of its own, its output named for the log's next run", async () => {
     campaign("launched", ["c1"]);
     const log = join(repo, "data", "runs", "here", "launched", "log.jsonl");
@@ -126,24 +140,26 @@ describe("a launched run", () => {
     }
   });
 
-  it("aligns filtered pause indices after relaunch and preserves later historical openings", () => {
+  it("aligns filtered pause indices after relaunch and names the project of a run", () => {
     const dir = join(repo, "data", "runs", "here", "pause-align");
     mkdirSync(dir, { recursive: true });
     const log = join(dir, "log.jsonl");
     const row = (sec: number, kind: string, data: JsonObject) =>
       JSON.stringify({ at: `2026-12-20T00:00:${String(sec).padStart(2, "0")}.000Z`, kind, data });
     const lines = [
-      row(0, "campaign.opened", { brief: "b", checks: "c" }),
+      row(0, "campaign.opened", { brief: "b", checks: "c", project: "buffer" }),
       ...Array.from({ length: 6 }, (_, i) => row(i + 1, "solve.call", { solve: "s-1", tool: "bash" })),
       row(10, "campaign.word", { word: "pause", why: "before relaunch" }),
       row(15, "campaign.opened", { brief: "b", checks: "c", project: "buffer" }),
       row(25, "solve.call", { solve: "s-2", tool: "bash" }),
     ];
     writeFileSync(log, `${lines.join("\n")}\n`);
-    writeReceipt(log, "run-1", receiptFor(withMechanism, "2026-12-20T00:00:20.000Z"));
     const now = Date.parse("2026-12-20T00:00:30.000Z");
-    for (const ev of [read(log), read(log, TRACE_KINDS)])
-      expect(activePauseSince(ev, launchOf(log, ev).index, now)).toBeNull();
+    for (const second of ["26", "20"]) {
+      writeReceipt(log, "run-1", receiptFor(withMechanism, `2026-12-20T00:00:${second}.000Z`));
+      for (const ev of [read(log), read(log, TRACE_KINDS)])
+        expect(activePauseSince(ev, launchOf(log, ev).index, now)).toBeNull();
+    }
     append(log, "campaign.word", { word: "pause", why: "after relaunch" });
     for (const ev of [read(log), read(log, TRACE_KINDS)])
       expect(activePauseSince(ev, launchOf(log, ev).index, Date.now())?.event.data.why).toBe(

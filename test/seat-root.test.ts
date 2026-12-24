@@ -167,39 +167,55 @@ describe("a seat's root", () => {
     20_000,
   );
 
-  it.skipIf(!onDarwin)(
-    "ends a child no listing held until its parent read as gone",
-    async () => {
-      const { parent, root } = unclaimed();
-      await claimRoot(root);
-      const home = join(root, "home");
-      mkdirSync(home);
-      const working = () =>
-        Bun.spawn(["/bin/sleep", "60"], { cwd: home, stdio: ["ignore", "ignore", "ignore"] });
-      const first = working();
-      const child = working();
-      const reads = (pid: number, rows = processTable()) =>
-        rows.some((row) => row.pid === pid && row.cwd !== null);
-      let gone = false;
-      const listing = () => {
-        const rows = processTable();
-        const shown = gone ? rows : rows.filter(({ pid }) => pid !== child.pid);
-        gone ||= !reads(first.pid, rows);
-        return shown;
-      };
-      try {
-        await ready(() => reads(first.pid) && reads(child.pid));
-        endHolders(root, { table: listing });
-        await ready(() => first.signalCode === "SIGKILL" && child.signalCode === "SIGKILL");
-      } finally {
-        first.kill("SIGKILL");
-        child.kill("SIGKILL");
-        await releaseRoot(root);
-        rmSync(parent, { recursive: true, force: true });
-      }
-    },
-    20_000,
-  );
+  it.each([
+    ["everything in it", {}, [101, 102, 103, 104, 106, 110, 111, 112, 120, 130]],
+    ["a command's group too", { group: 120 }, [101, 102, 103, 104, 106, 110, 111, 112, 120, 121, 130]],
+    [
+      "none that this process started for itself",
+      { group: 120, spareOwn: true },
+      [101, 102, 103, 104, 106, 112, 120, 121, 130],
+    ],
+  ])("ends %s, and looks again until two listings in a row are empty", (_, options, expected) => {
+    const { parent, root } = unclaimed();
+    mkdirSync(root);
+    const [real, self] = [realpathSync(root), runtimeProcess.pid];
+    const row = (
+      pid: number,
+      ppid: number,
+      cwd: string | null,
+      pgid = pid,
+      program: string | null = null,
+    ) => ({ pid, ppid, pgid, cwd, program });
+    const first = [
+      row(1, 0, real),
+      row(self, 1, real),
+      row(103, 102, null),
+      row(102, 101, null),
+      row(101, 1, join(real, "home")),
+      row(104, 1, null, 104, join(real, "tool")),
+      row(105, 1, `${real}-beside`),
+      row(106, 1, real),
+      row(110, self, real),
+      row(111, 110, real),
+      row(112, self, null, 112, join(real, "tool")),
+      row(120, self, real, 0),
+      row(121, self, null, 120),
+    ];
+    const listings = [first, [], [row(130, 1, real)], [], []];
+    const ended: number[] = [];
+    const end = (pid: number) => {
+      ended.push(pid);
+      if (pid === 104) throw new Error("it is gone already");
+    };
+    endHolders(join(parent, "absent"), { group: 120, table: () => first, end });
+    const quiet = [[], []];
+    endHolders(root, { table: () => quiet.shift() ?? [], end });
+    expect([ended, quiet.length]).toEqual([[], 1]);
+    endHolders([root, join(parent, "absent")], { ...options, table: () => listings.shift() ?? first, end });
+    rmSync(parent, { recursive: true, force: true });
+    expect(ended.toSorted((a, b) => a - b)).toEqual(expected);
+    expect(listings).toEqual([]);
+  });
 
   it.skipIf(!onDarwin)(
     "ends a loop that forks children which live on, and every child it forked",
@@ -314,7 +330,8 @@ describe("what a seat left", () => {
     try {
       await ready(() => existsSync(join(root, "home")));
       aged(30, join(root, "home"), root, hostFolder(root));
-      expect(await releaseLeft([parent], Date.now() + DAY, "release")).toEqual([]);
+      for (const act of ["describe", "release"] as const)
+        expect(await releaseLeft([parent], Date.now() + DAY, act)).toEqual([]);
       expect(existsSync(join(root, "home"))).toBe(true);
       holder.kill("SIGKILL");
       await holder.exited;
@@ -331,7 +348,7 @@ describe("what a seat left", () => {
     }
   }, 20_000);
 
-  it("is released by the next claim of it once its claimant is gone, whatever cannot be deleted in it, and refused to it while that process lives", async () => {
+  it("is released by the next claim of it once its claimant is gone, whatever cannot be moved or deleted in it, and refused to it while that process lives", async () => {
     const { parent, root } = unclaimed();
     const holder = claimant(root);
     try {
@@ -342,7 +359,12 @@ describe("what a seat left", () => {
       await holder.exited;
       symlinkSync("half written", `${claimOf(root)}.next`);
       if (onDarwin) {
-        expect(Bun.spawnSync(["/usr/bin/chflags", "uchg", join(root, "home")]).exitCode).toBe(0);
+        const flag = (value: "uchg" | "nouchg", path: string) =>
+          expect(Bun.spawnSync(["/usr/bin/chflags", value, path]).exitCode).toBe(0);
+        flag("uchg", root);
+        await expect(claimRoot(root)).rejects.toThrow("EPERM");
+        flag("nouchg", root);
+        flag("uchg", join(root, "home"));
       }
       const raced = await Promise.allSettled([claimRoot(root), claimRoot(root)]);
       const won = raced.flatMap((each) => (each.status === "fulfilled" ? [each.value] : []));
@@ -486,7 +508,7 @@ describe("what a seat left", () => {
   it("takes an unclaimed root only once nothing has written it since the bound, and none it is told to spare", async () => {
     const parent = mkdtempSync(join(tmpdir(), "ana-seat-root-"));
     const at = (name: string) => join(parent, name);
-    for (const name of ["old", "fresh", "named", "written"]) {
+    for (const name of ["old", "fresh", "named", "written", "edge"]) {
       mkdirSync(join(at(name), "home"), { recursive: true });
     }
     mkdirSync(hostFolder(at("orphan")));
@@ -501,15 +523,18 @@ describe("what a seat left", () => {
     );
     aged(8, at("written"), hostFolder(at("written")));
     aged(1, join(at("written"), "home"));
+    const bound = new Date(Math.floor(Date.now() / 1000) * 1000 - 7 * DAY);
+    for (const path of [join(at("edge"), "home"), at("edge")]) utimesSync(path, bound, bound);
     const released = await releaseLeft(
       [parent, at("no-such-parent")],
-      Date.now() - 7 * DAY,
+      bound.getTime(),
       "release",
       new Set([at("named")]),
     );
     expect(released.toSorted()).toEqual([at("old"), at("orphan")]);
     expect([at("old"), hostFolder(at("orphan"))].map(there)).toEqual([false, false]);
-    expect(["fresh", "named", "written"].map((name) => there(at(name)))).toEqual([true, true, true]);
+    const kept = ["fresh", "named", "written", "edge"];
+    expect(kept.filter((name) => there(at(name)))).toEqual(kept);
     expect(there(hostFolder(at("written")))).toBe(true);
     rmSync(parent, { recursive: true, force: true });
   });

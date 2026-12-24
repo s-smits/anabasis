@@ -1,12 +1,5 @@
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "#src/sandbox/isolation.ts";
-import {
-  type Condition,
-  type Limits,
-  recordCondition,
-  type Setting,
-  settingId,
-  type solverLast,
-} from "#src/kernel/solves.ts";
+import { type Condition, type Limits, recordCondition, type Setting, settingId } from "#src/kernel/solves.ts";
 import {
   type Api,
   clampThinkingLevel,
@@ -692,7 +685,7 @@ export function firstRecord(
     readonly solver?: { readonly model: string; readonly effort: string } | undefined;
     readonly limits: Limits;
   },
-  ran: ReturnType<typeof solverLast>,
+  ran: Pick<Condition, "model" | "effort" | "limits"> | null,
 ): string | undefined {
   if (asked.record === null || ran === null) return undefined;
   const { solver, limits } = named;

@@ -20,7 +20,7 @@ import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { existsSync, lstatSync, readFileSync } from "#src/meta/filesystem.ts";
 import { asRecord, asString, asStrings, isString, textOf } from "#src/meta/json-shape.ts";
 import { basename, join } from "#src/meta/path.ts";
-import { countBy, plural } from "#src/meta/text.ts";
+import { countBy, plural, shortList } from "#src/meta/text.ts";
 import { draftAuditPasses, unverifiedFinalPasses } from "./components.ts";
 import {
   emitIf,
@@ -130,8 +130,8 @@ export function portabilityRows(events: readonly LogEvent[], statesDir: string):
       const split =
         inv === null
           ? ""
-          : ` · bin ${String(inv.programs.length)} (${String(inv.binLines)}L), lib ${String(inv.libFiles)}f/${String(inv.libLines)}L, docs ${String(inv.docs.length)} (${formatBytes(inv.docBytes)})`;
-      return `${d.slice(0, 8)} (${roleOf(d)}): guide ${String(guide)}L (host-only ${info.hasSplit ? "yes" : "no"}, portable ${String(info.keptLines)}L, above-leaks ${String(info.keptHostRefs)}, above-keys ${String(info.keptFormatKeys)}, above-rules ${String(info.keptRuleIds)}), own ${String(toolFiles)}f/${String(toolLines)}L (${ratio}), tree ${String(info.treeFiles)}f${split} · hazards ${String(hazards)} (host-paths ${String(info.hostPaths)}, bad-shebangs ${String(info.hostShebangs)}, non-exec-bins ${String(info.plainBins)}, broken-links ${String(info.brokenLinks)}) · ${exam}`;
+          : ` · tree ${String(inv.treeFiles)}f, bin ${String(inv.programs.length)} (${String(inv.binLines)}L), lib ${String(inv.libFiles)}f/${String(inv.libLines)}L, docs ${String(inv.docs.length)} (${formatBytes(inv.docBytes)})`;
+      return `${d.slice(0, 8)} (${roleOf(d)}): guide ${String(guide)}L (host-only ${info.hasSplit ? "yes" : "no"}, portable ${String(info.keptLines)}L, above-leaks ${String(info.keptHostRefs)}, above-keys ${String(info.keptFormatKeys)}, above-rules ${String(info.keptRuleIds)}), own ${String(toolFiles)}f/${String(toolLines)}L (${ratio})${split} · hazards ${String(hazards)} (host-paths ${String(info.hostPaths)}, bad-shebangs ${String(info.hostShebangs)}, non-exec-bins ${String(info.plainBins)}, broken-links ${String(info.brokenLinks)}) · ${exam}`;
     }),
   ];
 }
@@ -177,9 +177,7 @@ function webSearchRows(traces: Index["traces"]): string[] {
     ...exam.flatMap((call) => webSearchQuerySummary("exam", call) ?? []),
   ];
   const queryNote =
-    examQueries.length === 0
-      ? ""
-      : `; draft/exam queries: ${examQueries.slice(0, 6).join("; ")}${examQueries.length > 6 ? `, +${String(examQueries.length - 6)} more` : ""}`;
+    examQueries.length === 0 ? "" : `; draft/exam queries: ${shortList(examQueries, 6, "; ")}`;
   return [
     `  web-search: draft ${String(draft.length)}, exam ${String(exam.length)}, build ${String(build.length)}, solve ${String(solve.length)}${queryNote}`,
   ];

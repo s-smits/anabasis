@@ -113,7 +113,7 @@ Test files = `test/` or `*.test.*`.
 | --- | --- | --- |
 | Files / paths / OS | `filesystem.ts`, `path.ts`, `os.ts` | `node:fs` surface, `replaceFile`, `join`, `containsPath`, `isSafePathSegment`, `tmpdir`, `homedir`, `loadavg`, `availableParallelism` |
 | Process / subprocess / git | `process.ts`, `subprocess.ts`, `git.ts` | `runtimeProcess`, `parseArgs`, `capturedSpawn`, `runSync`, `runTextSyncOrThrow`, `killProcessGroup`, `terminateAndReapProcessGroupId`, `hostTool`, `gitOutput`, `gitText`, `gitMaybe`, `repoRoot`, `worktrees` |
-| JSON & hashing | `json-runtime.ts`, `json-shape.ts`, `digest.ts` | `capturedJsonParse`, `parseJsonAs<T>`, `capturedJsonStringify`, `JsonValue`, `JsonObject`, `OpenRecord`, `isString`/`isNumber`/`isBoolean`/`isRecord`/`asString`/`asNumber`/`asRecord`/`recordOf`/`isFunction`, `keyIfDefined`/`keyIfNotNull`/`keysIf`, `canonicalJson`, `sameJsonValue`, `hashJsonValue`, `compareCodeUnits`, `sha256`, `sha256OfFile` |
+| JSON & hashing | `json-runtime.ts`, `json-shape.ts`, `digest.ts` | `capturedJsonParse`, `parseJsonAs<T>`, `capturedJsonStringify`, `JsonValue`, `JsonObject`, `OpenRecord`, `isString`/`isNumber`/`isBoolean`/`isRecord`/`asString`/`asNumber`/`asRecord`/`recordOf`/`isFunction`, `keyIfDefined`/`keyIfNotNull`/`keysIf`, `sameJsonValue`, `hashJsonValue`, `compareCodeUnits`, `sha256`, `sha256OfFile` |
 | Errors, text, stats | `process.ts`, `text.ts`, `subprocess.ts` | `errorMessage`, `asError`, `errorCode`, `hasText`, `textOr`, `plural`, `boundText`, `countBy`, `median`, `pooled` |
 
 Owner-citing `ana` rules:

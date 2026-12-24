@@ -19,15 +19,7 @@ import { billedParts, priceKey } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { type Cap, INTERRUPTED, spent } from "../kernel/reports.ts";
 import { opened as openedInput, taskFiles, taskStates } from "../kernel/task.ts";
-import {
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  renameSync,
-  replaceFile,
-  rmSync,
-  writeFileSync,
-} from "../meta/filesystem.ts";
+import { lstatSync, mkdirSync, readdirSync, replaceFile, rmSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, asString, isString, keyIfDefined, numberOf } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
@@ -170,15 +162,11 @@ export async function keepPractised(log: string, id: string, states: string): Pr
 const practiceSlug = (task: PublicTask) => task.taskId.replaceAll(/[^A-Za-z0-9._-]+/gu, "-");
 
 export function practiceDocument(task: PublicTask) {
-  const files = taskFiles(task.publicInput);
-  const shown =
-    files.size === 0
-      ? task
-      : {
-          ...task,
-          publicInput: openedInput(task.publicInput, `shared/practice/${practiceSlug(task)}/files`),
-        };
-  return { files, json: capturedJsonStringify(publicView(shown), null, 2) };
+  const publicInput = openedInput(task.publicInput, `shared/practice/${practiceSlug(task)}/files`);
+  return {
+    files: taskFiles(task.publicInput),
+    json: capturedJsonStringify(publicView({ ...task, publicInput }), null, 2),
+  };
 }
 
 export function publishShared(
@@ -202,24 +190,19 @@ export function layPractice(
   mkdirSync(into, { recursive: true });
   const published = new Set(previous.map(({ version }) => version));
   const stale = new Set(readdirSync(into));
-  const next = join(dirname(sharedDir), ".practice-next");
   for (const { version, task } of tasks) {
     const slug = practiceSlug(task);
-    if (slug === "." || slug === ".." || slug === "") throw new Error("Missing practice file name");
+    if (/^\.*$/u.test(slug)) throw new Error(`${task.taskId} names no practice file`);
     stale.delete(`${slug}.json`);
     stale.delete(slug);
     if (published.has(version)) continue;
     const { files, json } = practiceDocument(task);
-    if (files.size > 0) {
-      rmSync(next, { recursive: true, force: true });
-      for (const [path, bytes] of files) {
-        const dest = join(next, "files", path);
-        mkdirSync(dirname(dest), { recursive: true });
-        writeFileSync(dest, bytes);
-      }
-    }
     rmSync(join(into, slug), { recursive: true, force: true });
-    if (files.size > 0) renameSync(next, join(into, slug));
+    for (const [path, bytes] of files) {
+      const dest = join(into, slug, "files", path);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, bytes);
+    }
     replaceFile(join(into, `${slug}.json`), `${json}\n`);
   }
   for (const name of stale) rmSync(join(into, name), { recursive: true, force: true });
@@ -344,8 +327,7 @@ export async function session(
     const args = asRecord(last.args);
     active.bench.note = asString(args?.note)?.trim() ?? null;
     const notes = args?.environment_notes;
-    if (Array.isArray(notes) && notes.length > 0 && notes.every(isString))
-      active.bench.environmentNotes = notes;
+    if (Array.isArray(notes) && notes.every(isString)) active.bench.environmentNotes = notes;
   }
   return await converse(active, dirs.host, persistence, (b) => [...walled(b), ...searchTools], env);
 }
@@ -543,10 +525,11 @@ async function converse(
     over: () => bench.note !== null || bench.fatal !== null,
     next: async () => {
       await bench.practising;
-      if (compacted) return joinSections(await refreshedOpening(), ...early.splice(0));
+      const waiting = early.splice(0);
+      if (compacted) return joinSections(await refreshedOpening(), ...waiting);
       const hook = campaign?.hook(true);
       const { line } = await practiceFeedback(bench, readCompact(log, TRACE_KINDS));
-      return joinSections(continuation(used(), limits, line, bench.modePrompts), hook, ...early.splice(0));
+      return joinSections(continuation(used(), limits, line, bench.modePrompts), hook, ...waiting);
     },
     onTurn: () => {
       footerSent = false;

@@ -37,7 +37,7 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify, jsonPathTokens } from "../meta/json-runtime.ts";
-import { asRecord, type JsonValue, textOf } from "../meta/json-shape.ts";
+import { asRecord, asStrings, isString, type JsonValue, keyIfDefined, textOf } from "../meta/json-shape.ts";
 import { dirname, join, resolve } from "../meta/path.ts";
 import { compareCodeUnits, requireJsonValue } from "../meta/digest.ts";
 import { plural } from "../meta/text.ts";
@@ -79,7 +79,7 @@ interface AuditCaseTarget extends SlotContent {
   readonly extras?: Readonly<Record<string, SlotContent>>;
 }
 
-interface PriorDraftSnapshot {
+export interface PriorDraftSnapshot {
   readonly checks: string;
   readonly contract: Contract;
   readonly tasks: readonly Task[];
@@ -100,6 +100,7 @@ export const FILE = "file:";
 const ANSWER_FILE = "answer.json";
 const PROBE_BUDGET = 16;
 const DIFF_MAX_CHARS = 24_000;
+export const AUDIT_LIMITS = { shellDefaultSeconds: 60, shellMaxSeconds: 300 };
 
 export const conclusive = (row: ProbeRow): boolean => decides(row.original) && decides(row.changed);
 export const throwsIn = (row: ProbeRow): string | null =>
@@ -125,7 +126,7 @@ const isRemoved = (value: string | null): boolean => value?.trim() === "null";
 const deliverableDir = (slotDir: string, workspace: boolean): string =>
   workspace ? slotDir : join(slotDir, DELIVERABLES.folder);
 const sizeOf = (content: string): TextSize => ({
-  lines: content === "" ? 0 : content.split("\n").length - (content.endsWith("\n") ? 1 : 0),
+  lines: content.split("\n").length - Number(content === "" || content.endsWith("\n")),
   bytes: Buffer.byteLength(content),
 });
 
@@ -179,26 +180,39 @@ function rowText(row: ProbeRow): string {
   return lines.join("\n");
 }
 
-export function writeSlot(dir: string, slot: SlotContent, workspace: boolean, withExtracts: boolean): void {
+export function previewOf(file: AnswerFile) {
+  const read = file.text === undefined ? extract(file) : null;
+  return read !== null && (read.kind !== "binary" || read.fault !== null) ? read : null;
+}
+
+export function writeSlot(dir: string, slot: SlotContent, workspace: boolean): void {
   const folder = deliverableDir(dir, workspace);
   mkdirSync(folder, { recursive: true });
   if (!workspace) writeFileSync(join(dir, ANSWER_FILE), `${capturedJsonStringify(slot.answer)}\n`);
-  const extractDir = !withExtracts ? null : workspace ? `${dir}-extracted` : dir;
   for (const file of slot.files) {
     const dest = join(folder, file.path);
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, Buffer.from(file.base64, "base64"));
-    if (extractDir !== null && file.text === undefined) {
-      const ext = extract(file);
-      if (ext.kind !== "binary" || ext.fault !== null) {
-        mkdirSync(extractDir, { recursive: true });
-        writeFileSync(
-          join(extractDir, `${file.path.replaceAll("/", "__")}.extracted.txt`),
-          [...headOf(ext), ext.text].join("\n"),
-        );
-      }
-    }
   }
+}
+
+function writeReferenceSlot(dir: string, slot: SlotContent, workspace: boolean): void {
+  writeSlot(dir, slot, workspace);
+  const extractDir = workspace ? `${dir}-extracted` : dir;
+  for (const file of slot.files) {
+    const preview = previewOf(file);
+    if (preview === null) continue;
+    mkdirSync(extractDir, { recursive: true });
+    writeFileSync(
+      join(extractDir, `${file.path.replaceAll("/", "__")}.extracted.txt`),
+      [...headOf(preview), preview.text].join("\n"),
+    );
+  }
+}
+
+function resetSlot(dir: string, slot: SlotContent, workspace: boolean): void {
+  rmSync(dir, { recursive: true, force: true });
+  writeSlot(dir, slot, workspace);
 }
 
 function unpackPublicInput(publicInput: JsonValue, inputDir: string): JsonValue {
@@ -230,20 +244,15 @@ function renderDraftDiff(prev: PriorDraftSnapshot, curr: Omit<PriorDraftSnapshot
   const currIds = new Set(curr.tasks.map((t) => t.taskId));
   const changed = curr.tasks.filter((t) => prevDigests.get(t.taskId) !== contentOf(t)).map((t) => t.taskId);
   const removed = prev.tasks.filter((t) => !currIds.has(t.taskId)).map((t) => t.taskId);
-  const notices = [
-    ...(prev.summary === null ? [] : [`Prior audit summary: ${prev.summary}`]),
-    ...(prev.toolsDigest !== undefined &&
-    curr.toolsDigest !== undefined &&
-    prev.toolsDigest !== curr.toolsDigest
-      ? ["Changed verifier tools or external pinned engines (inspect staged .toolchain/ and declared tools)"]
-      : []),
-    ...(changed.length > 0 ? [`Changed example tasks: ${changed.join(", ")}`] : []),
-    ...(removed.length > 0 ? [`Removed example tasks: ${removed.join(", ")}`] : []),
-  ];
-  const body =
-    patches.length === 0 && notices.length <= Number(prev.summary !== null)
-      ? "(no check, contract, verifier tool, or example task changes)\n"
-      : patches.join("\n");
+  const moves = [
+    new Set(asStrings([prev.toolsDigest, curr.toolsDigest])).size === 2 &&
+      "Changed verifier tools or external pinned engines (inspect staged .toolchain/ and declared tools)",
+    changed.length > 0 && `Changed example tasks: ${changed.join(", ")}`,
+    removed.length > 0 && `Removed example tasks: ${removed.join(", ")}`,
+  ].filter(isString);
+  const same = [...patches, ...moves].length === 0;
+  const notices = [...(prev.summary === null ? [] : [`Prior audit summary: ${prev.summary}`]), ...moves];
+  const body = same ? "(no check, contract, verifier tool, or example task changes)\n" : patches.join("\n");
   const full = `${notices.length === 0 ? "" : `${notices.join("\n")}\n\n`}${body}`;
   return full.length > DIFF_MAX_CHARS ? `${full.slice(0, DIFF_MAX_CHARS)}\n... (truncated)\n` : full;
 }
@@ -253,7 +262,7 @@ function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]
   const workspace = isWorkspaceContract(contract);
   const caseDir = join(cwd, "case");
   mkdirSync(join(caseDir, "checks"), { recursive: true });
-  mkdirSync(join(cwd, "probes"), { recursive: true });
+  mkdirSync(join(cwd, "probes"));
   for (const rel of checkProgramFiles(checks)) {
     const dest = join(caseDir, "checks", rel);
     mkdirSync(dirname(dest), { recursive: true });
@@ -280,9 +289,8 @@ function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]
         hidden: target.task.hidden,
       })}\n`,
     );
-    writeSlot(join(caseSlot, "original"), target, workspace, true);
-    for (const [name, extra] of Object.entries(target.extras ?? {})) {
-      writeSlot(join(caseSlot, name), extra, workspace, true);
+    for (const [name, slot] of Object.entries({ original: target, ...target.extras })) {
+      writeReferenceSlot(join(caseSlot, name), slot, workspace);
     }
   }
 }
@@ -299,22 +307,27 @@ function collectDeliverables(dir: string, prefix = ""): { readonly path: string;
     });
 }
 
-function diffJsonNodes(before: JsonValue, after: JsonValue, path: string): ProbeRow["changes"][number][] {
+const fieldsOf = (value: JsonValue | undefined) => {
+  const held = asRecord(value);
+  return held === null ? null : new Map(Object.entries(held));
+};
+
+function diffJsonNodes(
+  before: JsonValue | undefined,
+  after: JsonValue | undefined,
+  path: string,
+): ProbeRow["changes"][number][] {
   if (before === after) return [];
   if (Array.isArray(before) && Array.isArray(after) && before.length === after.length) {
-    return before.flatMap((one, index) =>
-      diffJsonNodes(one, after[index] ?? null, `${path}[${String(index)}]`),
-    );
+    return before.flatMap((one, index) => diffJsonNodes(one, after[index], `${path}[${String(index)}]`));
   }
-  const [left, right] = [asRecord(before), asRecord(after)];
-  if (left === null || right === null) return [{ path, value: capturedJsonStringify(after) }];
-  return [...new Set([...Object.keys(left), ...Object.keys(right)])].toSorted().flatMap((key) => {
+  const [left, right] = [fieldsOf(before), fieldsOf(after)];
+  if (left === null || right === null) return [{ path, value: capturedJsonStringify(after ?? null) }];
+  return [...new Set([...left.keys(), ...right.keys()])].toSorted().flatMap((key) => {
     const at = /^[A-Za-z_][A-Za-z0-9_-]*$/u.test(key)
       ? `${path}.${key}`
       : `${path}[${capturedJsonStringify(key)}]`;
-    if (!Object.hasOwn(left, key)) return [{ path: at, value: capturedJsonStringify(right[key] ?? null) }];
-    if (!Object.hasOwn(right, key)) return [{ path: at, value: "null" }];
-    return diffJsonNodes(left[key] ?? null, right[key] ?? null, at);
+    return diffJsonNodes(left.get(key), right.get(key), at);
   });
 }
 
@@ -341,13 +354,10 @@ function diffFiles(before: readonly AnswerFile[], after: readonly AnswerFile[]) 
   return { changes, texts };
 }
 
-const workspaceAnswer = (files: readonly AnswerFile[], original: JsonValue): JsonValue => {
-  const deleted = asRecord(original)?.deleted;
-  return {
-    files: files.map(({ path }) => path).toSorted(compareCodeUnits),
-    ...(Array.isArray(deleted) && deleted.length > 0 ? { deleted } : {}),
-  };
-};
+const workspaceAnswer = (files: readonly AnswerFile[], original: JsonValue): JsonValue => ({
+  files: files.map(({ path }) => path).toSorted(compareCodeUnits),
+  ...keyIfDefined("deleted", asRecord(original)?.deleted),
+});
 
 function readProbeSlot(given: {
   readonly cwd: string;
@@ -493,10 +503,7 @@ export function verifyDirTool(given: {
         };
         onRow(target.task, row);
         const kept = custom || args.keep === true;
-        if (!kept) {
-          rmSync(dir, { recursive: true, force: true });
-          writeSlot(dir, target, workspace, false);
-        }
+        if (!kept) resetSlot(dir, target, workspace);
         return text(
           [...head, rowText(row), budgetNote(), ...(kept ? [] : ["  work/ reset to original"])].join("\n"),
         );
@@ -527,7 +534,7 @@ export async function inRoleWorkspace<T>(
     mkdirSync(BUILT_COMMAND_SCRATCH_ROOT, { recursive: true });
     const root = mkdtempSync(join(BUILT_COMMAND_SCRATCH_ROOT, `${given.id}-`));
     const home = join(root, "home");
-    mkdirSync(home, { recursive: true });
+    mkdirSync(home);
     try {
       given.stage({ staged: join(root, "staged"), home });
       return await run({
@@ -536,12 +543,12 @@ export async function inRoleWorkspace<T>(
         tools: directCodingTools(given.directTools),
       });
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true });
     }
   }
   const scratch = solveDirs(given.id);
   const dirs = given.homeDir === undefined ? scratch : { ...scratch, home: given.homeDir };
-  if (given.homeDir !== undefined) endHolders(dirs.home);
+  endHolders(dirs.home);
   return inExamSandbox(
     { dirs, sandbox: given.sandbox, who: given.who, limits: given.limits },
     async ({ shell }) => {
@@ -552,9 +559,7 @@ export async function inRoleWorkspace<T>(
       try {
         return await run({ cwd: dirs.home, home: join(dirs.host, "model"), env, tools });
       } finally {
-        await env.cleanup(BACKGROUND_CONTEXT).finally(() => {
-          if (given.homeDir !== undefined) endHolders(dirs.home);
-        });
+        await env.cleanup(BACKGROUND_CONTEXT).finally(() => endHolders(dirs.home));
       }
     },
   );
@@ -578,17 +583,15 @@ export async function inAuditWorkspace<T>(
   const workspace = isWorkspaceContract(contract);
   const resetAll = (baseDir: string) => {
     for (const target of targets) {
-      const slot = singleSlot ? join(baseDir, "work") : join(baseDir, "work", target.slot);
-      rmSync(slot, { recursive: true, force: true });
-      writeSlot(slot, target, workspace, false);
+      resetSlot(join(baseDir, "work", singleSlot ? "" : target.slot), target, workspace);
     }
   };
   return inRoleWorkspace(
     {
-      id: sandbox === undefined ? `audit-${id}` : `audit-${id}-${crypto.randomUUID()}`,
+      id: `audit-${id}-${crypto.randomUUID()}`,
       sandbox,
       who: "an Auditor",
-      limits: { shellDefaultSeconds: 60, shellMaxSeconds: 300 },
+      limits: AUDIT_LIMITS,
       directTools: ["read", "edit", "write"],
       sandboxTools: CODING_TOOLS,
       stage: ({ home }) => {

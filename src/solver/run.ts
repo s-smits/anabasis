@@ -5,7 +5,7 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { type AnswerFile, DELIVERABLES, keepAnswerFiles } from "../kernel/answer-files.ts";
-import { append, CALL_KINDS, readCompact } from "../kernel/log.ts";
+import { append, CALL_KINDS, type LogEvent, readCompact } from "../kernel/log.ts";
 import { NOTHING_SPENT, priceKey } from "../kernel/meter.ts";
 import {
   Cancellation,
@@ -19,7 +19,7 @@ import {
 import type { Task, Verifier } from "../kernel/verify.ts";
 import { clockText } from "../meta/text.ts";
 import { lstatSync } from "../meta/filesystem.ts";
-import { asRecord, asStrings, isString, type JsonValue, keyIfDefined, numberOf } from "../meta/json-shape.ts";
+import { asRecord, asStrings, type JsonValue, keyIfDefined, numberOf } from "../meta/json-shape.ts";
 import { availableParallelism, loadavg } from "../meta/os.ts";
 import { errorMessage } from "../meta/process.ts";
 import { join } from "../meta/path.ts";
@@ -117,34 +117,25 @@ export async function waiting(
 
 const BARE_LIMIT_WAITS = [5 * 60_000, 10 * 60_000, 20 * 60_000] as const;
 
+const isEstimatedWait = ({ kind, data }: LogEvent): boolean =>
+  kind === "campaign.waited" && data.for === "provider" && data.estimated === true;
+const answeredAgain = (event: LogEvent): boolean => {
+  const { kind, data } = event;
+  return (
+    (kind === "campaign.waited" && data.for === "provider" && !isEstimatedWait(event)) ||
+    kind === "campaign.ended" ||
+    kind === "exam.drafted" ||
+    kind === "comparison.reported" ||
+    (kind === "referee.draft" && data.verdict !== "skipped") ||
+    (kind === "solve.finished" && asRecord(data.ending)?.outcome !== "non-result") ||
+    numberOf(data.billed) > 0 ||
+    numberOf(asRecord(data.usage)?.totalTokens) > 0
+  );
+};
+
 function consecutiveBareWaits(log: string): number {
-  let count = 0;
   const events = readCompact(log, CALL_KINDS);
-  for (let i = events.length - 1; i >= 0; i -= 1) {
-    const event = events[i];
-    if (event === undefined) continue;
-    const { kind, data } = event;
-    if (kind === "campaign.waited") {
-      if (data.for !== "provider") continue;
-      if (data.estimated === true) {
-        count += 1;
-        continue;
-      }
-      break;
-    }
-    if (
-      kind === "campaign.ended" ||
-      kind === "exam.drafted" ||
-      (kind === "comparison.reported" && isString(data.session)) ||
-      (kind === "referee.draft" && data.verdict !== "skipped") ||
-      (kind === "solve.finished" && asRecord(data.ending)?.outcome !== "non-result") ||
-      numberOf(data.billed) > 0 ||
-      numberOf(asRecord(data.usage)?.totalTokens) > 0
-    ) {
-      break;
-    }
-  }
-  return count;
+  return events.slice(events.findLastIndex(answeredAgain) + 1).filter(isEstimatedWait).length;
 }
 
 export type WaitingSeat = Partial<Readonly<Record<"solve" | "referee" | "exam" | "build", string>>>;
@@ -157,13 +148,14 @@ export async function waitOut(
   { kill, ...owner }: WaitingSeat & { readonly kill?: AbortSignal } = {},
 ): Promise<boolean> {
   const text = errorMessage(cause);
+  const stopped = () => kill?.aborted === true;
   const reset = resetOf(text, now);
   const bare = reset === null && isBareProviderLimit(text);
   const bareAttempt = bare ? consecutiveBareWaits(log) : 0;
   const bareMs = bare ? BARE_LIMIT_WAITS[bareAttempt] : undefined;
   const until = bareMs === undefined ? reset : new Date(now.getTime() + bareMs);
   const ms = bareMs ?? (until === null ? 0 : until.getTime() - now.getTime() + 60_000);
-  if (until === null || ms <= 0 || kill?.aborted === true) return false;
+  if (until === null || ms <= 0 || stopped()) return false;
   console.log(
     bareMs === undefined
       ? `the provider's limit resets at ${until.toISOString()}: the campaign waits for it, then goes on`
@@ -177,7 +169,7 @@ export async function waitOut(
     ...owner,
   });
   await waiting(ms, kill, wait);
-  return true;
+  return !stopped();
 }
 
 export async function solve(request: SolveRequest, wait?: (ms: number) => Promise<void>): Promise<Ending> {
@@ -193,10 +185,8 @@ export async function solve(request: SolveRequest, wait?: (ms: number) => Promis
         ...keyIfDefined("kill", request.kill),
         solve: attemptId,
       }))
-    ) {
-      if (request.kill?.aborted === true) return ending;
+    )
       continue;
-    }
     if (reruns === RERUNS || (ending.kind === "provider" && nonRetryableProvider(ending.reason))) {
       return ending;
     }
@@ -236,7 +226,7 @@ async function attemptSolve(
     responseModels: [
       ...new Set(
         run.turns.flatMap((turn) => [
-          ...(turn.responseModel === undefined ? [] : [turn.responseModel]),
+          ...asStrings([turn.responseModel]),
           ...(turn.diagnostics ?? []).flatMap((d) =>
             d.type === CLAUDE_RESPONSE_MODELS ? asStrings(asRecord(d.details)?.models) : [],
           ),
@@ -326,10 +316,7 @@ async function solverTools(
         beforeSubmitRunner(sandbox, env, workspace ? digests : undefined),
         {
           remainingTurns: () => (modelTurns === undefined ? undefined : modelTurns - turns.length),
-          remainingWallSeconds: () => {
-            const elapsed = usedSeconds(clock);
-            return elapsed === null ? undefined : clock.seconds - elapsed;
-          },
+          remainingWallSeconds: () => clock.seconds - usedSeconds(clock),
         },
       ),
     ])
@@ -463,18 +450,19 @@ export function startDeadline(seconds: number, clock: DeadlineClock = PROCESS_CL
   const controller = new AbortController();
   const startedAt = clock.now();
   let [lastActivity, running, silentSeconds] = [startedAt, 0, 0];
-  let cancel: () => void = () => {};
-  const arm = (ms: number): (() => void) =>
-    clock.after(ms, () => {
+  let cancel: (() => void) | null = null;
+  const arm = (ms: number) => {
+    cancel = clock.after(ms, () => {
       const left = seconds * 1000 - (clock.now() - startedAt);
       if (left > 0) {
-        cancel = arm(left);
+        arm(left);
         return;
       }
       if (running === 0) silentSeconds = (clock.now() - lastActivity) / 1000;
       controller.abort();
     });
-  cancel = arm(seconds * 1000);
+  };
+  arm(seconds * 1000);
   return {
     signal: controller.signal,
     onTurn: () => {
@@ -487,7 +475,7 @@ export function startDeadline(seconds: number, clock: DeadlineClock = PROCESS_CL
     get silentSeconds() {
       return silentSeconds;
     },
-    stop: () => cancel(),
+    stop: () => cancel?.(),
   };
 }
 
@@ -496,7 +484,7 @@ export function timed(
   { clock, turns, modelTurns }: { clock: SolveClock; turns: () => number; modelTurns: number | undefined },
 ): AgentTool {
   const line = () =>
-    `[Solve time used: ${clockText(usedSeconds(clock) ?? 0)} of ${clockText(clock.seconds)}${
+    `[Solve time used: ${clockText(usedSeconds(clock))} of ${clockText(clock.seconds)}${
       modelTurns === undefined ? "" : `. Turn ${String(turns())} of ${String(modelTurns)}`
     }]`;
   return {
@@ -518,21 +506,21 @@ export function timed(
 }
 
 export function initialFiles(home: string): Record<string, string> | undefined {
-  const inputs = new Map<string, string>();
-  let bytes = 0;
-  let entries = 0;
   try {
-    for (const path of new Bun.Glob("**").scanSync({ cwd: home, dot: true, onlyFiles: false })) {
-      if (path === ".git" || path.startsWith(".git/")) continue;
-      if (++entries > DELIVERABLES.count) return undefined;
+    const found = new Bun.Glob("**").scanSync({ cwd: home, dot: true, onlyFiles: false });
+    const paths = Iterator.from(found).filter((path) => !/^\.git(?:\/|$)/u.test(path));
+    const entries = [...paths.take(DELIVERABLES.count + 1)].map((path) => {
       const full = join(home, path);
-      const stat = lstatSync(full);
-      if (stat.isDirectory()) continue;
-      bytes += stat.size;
-      if (!stat.isFile() || bytes > DELIVERABLES.bytes) return undefined;
-      inputs.set(path, sha256OfFile(full));
-    }
-    return Object.fromEntries(inputs);
+      return { path, full, stat: lstatSync(full) };
+    });
+    const files = entries.filter(({ stat }) => !stat.isDirectory());
+    let bytes = 0;
+    for (const { stat } of files) bytes += stat.size;
+    return entries.length <= DELIVERABLES.count &&
+      bytes <= DELIVERABLES.bytes &&
+      files.every(({ stat }) => stat.isFile())
+      ? Object.fromEntries(files.map(({ path, full }) => [path, sha256OfFile(full)]))
+      : undefined;
   } catch {
     return undefined;
   }

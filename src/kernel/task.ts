@@ -3,6 +3,7 @@ import { hashJsonValue, sha256 } from "../meta/digest.ts";
 import { existsSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import {
+  asArray,
   asRecord,
   asString,
   isString,
@@ -54,10 +55,10 @@ const ONCE_HELD: ReadonlySet<string> = new Set([
 ]);
 
 function stateVersions(data: JsonObject): readonly string[] {
-  if (isString(data.version)) return [data.version];
-  if (!Array.isArray(data.versions) || data.versions.length === 0 || !data.versions.every(isString))
+  const versions = isString(data.version) ? [data.version] : asArray(data.versions);
+  if (versions.length === 0 || !versions.every(isString))
     throw new Error("A task state change needs task versions");
-  return data.versions;
+  return versions;
 }
 
 export const releasedVersions = (data: JsonObject): readonly string[] =>
@@ -127,19 +128,18 @@ function scanPublicFiles(publicInput: JsonValue) {
 export const taskFiles = (publicInput: JsonValue): Map<string, Buffer> => scanPublicFiles(publicInput).files;
 
 export function publicInputIdentity(input: JsonValue): string {
-  const rec = asRecord(input);
   const { files } = scanPublicFiles(input);
-  return rec === null || files.size === 0
+  return files.size === 0
     ? hashJsonValue(input)
     : hashJsonValue({
-        ...rec,
+        ...asRecord(input),
         files: Object.fromEntries([...files].map(([path, bytes]) => [path, sha256(bytes)])),
       });
 }
 
 function openedFrom(publicInput: JsonValue, byIndex: ReadonlyMap<number, Buffer>, filesDir = ""): JsonValue {
   const record = asRecord(publicInput);
-  if (record === null || !Array.isArray(record.files) || byIndex.size === 0) return publicInput;
+  if (!Array.isArray(record?.files)) return publicInput;
   return {
     ...record,
     files: record.files.map((row, index) => {
@@ -278,7 +278,7 @@ export const admissionsOf = (events: readonly LogEvent[]): Map<string, boolean> 
     ),
   );
 
-export function taskSets(events: readonly LogEvent[], upTo = events.length - 1) {
+export function taskSets(events: readonly LogEvent[], upTo = events.length) {
   const tasks = new Map<string, Folded>();
   for (const {
     index,
@@ -321,5 +321,5 @@ export function taskSets(events: readonly LogEvent[], upTo = events.length - 1) 
   return { states, held, released };
 }
 
-export const taskStates = (events: readonly LogEvent[], upTo = events.length - 1): Map<string, TaskState> =>
+export const taskStates = (events: readonly LogEvent[], upTo = events.length): Map<string, TaskState> =>
   taskSets(events, upTo).states;

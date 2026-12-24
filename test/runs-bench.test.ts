@@ -16,7 +16,7 @@ import {
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
-import { join } from "../src/meta/path.ts";
+import { dirname, join } from "../src/meta/path.ts";
 import { benchesOf } from "../tools/runs/host-config.ts";
 import { parseRolloutLog } from "../studies/harness2/runner.ts";
 import {
@@ -541,9 +541,13 @@ describe("runs bench", () => {
       expect(benchEligibilityOf(reverted, 2)).toMatchObject({ retained: ["h1"], eligible: false });
       append(log, "harness.reverted", { harness: "s", from: "h1" });
       expect(benchEligibilityOf(read(log), 1).retained).toEqual([]);
-      append(log, "harness.reverted", { harness: "unknown", from: "s" });
-      if (source === "none") expect(benchEligibilityOf(read(log), 1).retained).toEqual([]);
-      else expect(() => benchEligibilityOf(read(log), 1)).toThrow(/not in standing chain/u);
+      append(log, "harness.reverted", { harness: "h2", from: "s" });
+      expect(benchEligibilityOf(read(log), 1).retained).toEqual(["h2"]);
+      append(log, "harness.reverted", { harness: "unknown", from: "h2" });
+      expect(benchEligibilityOf(read(log), 1)).toMatchObject({ retained: [], eligible: false });
+      for (const harness of ["h4", "h5", "h6"]) append(log, "harness.promoted", { harness });
+      append(log, "harness.reverted", { harness: "h5", from: "h6" });
+      expect(benchEligibilityOf(read(log), 1).retained).toEqual(["h4", "h5"]);
     }
     const store = new Map([
       ["aaaaaaaa", DIGEST],
@@ -810,12 +814,14 @@ async function checkBenchPreview(dir: string) {
   writeFileSync(sitting, "#!/bin/sh\necho Python 3.12\n");
   chmodSync(sitting, 0o755);
   const repo = join(import.meta.dir, "..");
-  const preview = (entry: Partial<typeof STATS> & { minPromo?: number }, ...flags: string[]) =>
-    made.runScriptAsync("tools/runs/cli.ts", ["bench", RUN, ...flags], {
+  const runs = (entry: Partial<typeof STATS> & { minPromo?: number }, ...args: string[]) =>
+    made.runScriptAsync("tools/runs/cli.ts", args, {
       ANA_HOSTS: JSON.stringify([{ name: "bench", ssh: "you@bench", tree: repo, bun: capturedExecPath }]),
       EVAL_RUNNER: JSON.stringify([{ ...STATS, store: dir, sitting, ...entry }]),
       FAKE_EXECUTE: "1",
     });
+  const preview = (entry: Parameters<typeof runs>[0], ...flags: string[]) =>
+    runs(entry, "bench", RUN, ...flags);
   append(log, "campaign.opened", { starter: "s" });
   append(log, "comparison.started", { starter: "s" });
   append(log, "harness.promoted", { harness: DIGEST, from: "s" });
@@ -863,6 +869,20 @@ async function checkBenchPreview(dir: string) {
     if (reason.startsWith("escaping")) symlinkSync(made.root, join(refused, "outside"));
     expect(probeStore(dir).badExports).toEqual([`pi-refused: ${reason}`]);
   }
+  const link = join(refused, "outside");
+  symlinkSync(".", join(refused, "here"));
+  for (const [target, escapes] of [
+    ["not-made-yet", false],
+    ["here/real.json", false],
+    [join(refused, "real.json"), true],
+    ["../not-made-yet", true],
+    ["here/../pi-prog-nodigest", true],
+  ] as const) {
+    rmSync(link);
+    symlinkSync(target, link);
+    const { badExports } = probeStore(dir);
+    expect([target, badExports.some((each) => each.includes("escaping symlink"))]).toEqual([target, escapes]);
+  }
   rmSync(refused, { recursive: true });
   mkdirSync(join(dir, "trees", ".part-being-exported"));
   expect(made.runScript("tools/runs/bench-store.ts", ["probe", dir])).toMatchObject({
@@ -897,6 +917,13 @@ async function checkBenchPreview(dir: string) {
     mkdirSync(tree);
     writeFileSync(join(tree, "export.json"), JSON.stringify({ harness: DIGEST, mode: "pi" }));
   }
+  expect((await runs({}, "active")).out).toContain("bench statbench (bench): Python 3.12");
+  expect(await runs({}, "pause", RUN, "--after", "reported", "--eval")).toMatchObject({
+    code: 0,
+    out: containing(
+      "nothing is done without --yes\nstats-fresh-opus-builder: aaaaaaaa is read already as pi-q2",
+    ),
+  });
   const base = await preview({});
   expect(base.code).toBe(0);
   expect(base.out).toContain("aaaaaaaa is read already as pi-q2");
@@ -967,4 +994,11 @@ async function checkBenchPreview(dir: string) {
   expect(solved.out).toContain(
     "cap $250 --solver 'openai-codex/gpt-6.2-sol' --effort 'high' --external-web-search --judge-effort 'low'\n",
   );
+  const archive = join(made.main, "data", "runs", "here", RUN);
+  mkdirSync(dirname(archive), { recursive: true });
+  renameSync(run, archive);
+  const latest = () => preview({}, "--harness", "latest", "--as", "pi-fresh", "--judge-effort", "low");
+  expect((await latest()).err).toContain("bench: cannot locate a campaign without its answer");
+  mkdirSync(join(archive, "states", "b".repeat(64)), { recursive: true });
+  expect((await latest()).out).toBe(solved.out);
 }

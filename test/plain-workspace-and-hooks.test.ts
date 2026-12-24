@@ -9,13 +9,14 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { inAuditWorkspace, verifyDirTool } from "../src/audit/probe.ts";
-import { formatComparisonHistory, replicateDivergence } from "../src/builder/prompt.ts";
+import { firstMessage, formatComparisonHistory, replicateDivergence } from "../src/builder/prompt.ts";
 import { stopRule } from "../src/campaign/admission.ts";
 import { fixedIn } from "../src/campaign/comparison.ts";
 import { checkpoint, frontierOverlap, scoredSet, settleReading } from "../src/campaign/round.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import { type Draft, draftFaults, drafting, isPythonEvaluator } from "../src/examiner/draft.ts";
+import { firstMessage as examinerOpening } from "../src/examiner/prompt.ts";
 import { inExaminerSandbox } from "../src/examiner/shell.ts";
 import { writing } from "../src/examiner/write.ts";
 import { readHarnessFiles } from "../src/harness/files.ts";
@@ -554,7 +555,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
         if (calls === 2) writeFileSync(join(home, "formatted.txt"), "ok\n");
         return calls <= 2 ? `missing check #${String(calls)}` : null;
       });
-      expect(JSON.stringify(submit.parameters)).not.toContain("answer.json");
+      expect(JSON.stringify([submit.description, submit.parameters])).not.toContain("answer.json");
       // SAFETY: `submitTool` only reads `env` from `ToolExecutionApi`.
       const api = {
         env,
@@ -574,11 +575,59 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
         deleted: ["old.txt"],
       });
       expect(calls).toBe(2);
-      const repeat = submitTool(openDesk(), contract, {}, async () => "same warning");
+      const again = openDesk();
+      const repeat = submitTool(again, contract, {}, async () => "same warning");
       expect((await repeat.execute({}, api, BACKGROUND_CONTEXT)).control?.terminate).not.toBe(true);
       expect((await repeat.execute({}, api, BACKGROUND_CONTEXT)).control?.terminate).toBe(true);
+      expect(again.submitted).not.toHaveProperty("deleted");
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("tells the Builder and the Examiner the answer schema, or that the work is files, and never both", () => {
+    const limits = {
+      wallSeconds: 600,
+      turns: 5,
+      puts: 2,
+      practiceSolves: 4,
+      solve: { wallSeconds: 600 },
+      solver: { model: "m", effort: "low" },
+    };
+    const history = {
+      health: "",
+      latestComparison: null,
+      reviews: null,
+      groups: [],
+      promoted: null,
+      refused: [],
+      metrics: { activeFrontier: 0, turnBudget: null, summary: null, releasedFamilies: [], tasks: [] },
+    };
+    const past = { brief: null, start: "", fails: [], comparisons: [] };
+    const files: Contract = { conventions: "", rules: [], scope: "beams" };
+    const answerFormat = { type: "object", properties: { load: { type: "number" } } };
+    for (const contract of [files, { ...files, answerFormat }]) {
+      for (const told of [
+        firstMessage(contract, [], limits, past),
+        examinerOpening(contract, [], history, limits, { brief: null, budget: null }),
+      ]) {
+        const says = [told.includes(JSON.stringify(answerFormat)), told.includes("INSTRUCTION.md")];
+        expect(says).toEqual([contract !== files, contract === files]);
+      }
+    }
+    for (const given of ["", "GIVEN-TEXT"]) {
+      const [contract, text] = [{ ...files, conventions: given }, given === "" ? null : given];
+      const told = [
+        firstMessage(contract, [], limits, { ...past, brief: text }),
+        examinerOpening(contract, [], { ...history, reviews: text }, limits, { brief: text, budget: null }),
+      ];
+      const headings = told.map(
+        (message) => message.split(/conventions:|brief|review observations/iu).length,
+      );
+      expect(told.map((message) => message.split("GIVEN-TEXT").length)).toEqual(
+        given === "" ? [1, 1] : [3, 4],
+      );
+      expect(headings).toEqual(given === "" ? [1, 1] : [3, 4]);
     }
   });
 
@@ -603,6 +652,16 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
     expect(diff).toContain("outcome split (1/2 passed)");
     expect(diff).toContain("audit.sqlite (1/2)");
     expect(diff).not.toContain("memo.md");
+    const rollout = (...names: string[]) => ({
+      passed: true,
+      files: names.map((path) => ({ path, bytes: 1, sha256: path })),
+    });
+    const four = "a (1/2), b (1/2), c (1/2), d (1/2)";
+    expect(replicateDivergence([rollout("a", "b", "c", "d"), rollout()])).toContain(`${four}. `);
+    expect(replicateDivergence([rollout("a", "b", "c", "d", "e"), rollout()])).toContain(
+      `${four}, +1 more. `,
+    );
+    expect(replicateDivergence([1, 2].map(() => ({ passed: false, files: [] })))).toBe("");
   });
 });
 
@@ -1312,12 +1371,23 @@ CHECKS = {"check-paths": check_paths}
     wall = BEFORE_SUBMIT.seconds;
     expect(await pause(BACKGROUND_CONTEXT)).toBeNull();
     expect(calls).toBe(0);
+    remaining = 2;
     wall = BEFORE_SUBMIT.seconds + 5;
     const nudged = await pause(BACKGROUND_CONTEXT);
     expect(calls).toBe(1);
     expect(nudged?.output?.[0]).toMatchObject({ type: "text" });
-    const fakeEnv = (mode: "timeout" | "throw" | "fail"): Parameters<typeof BEFORE_SUBMIT.run>[0] => ({
-      exec: async () => {
+    const stop = new AbortController();
+    const stopped = BEFORE_SUBMIT.gate(async () => {
+      stop.abort();
+      return "fix report";
+    })({ ...BACKGROUND_CONTEXT, abortSignal: stop.signal });
+    await expect(stopped).rejects.toThrow("cancelled");
+    const fakeEnv = (
+      mode: "timeout" | "throw" | "fail" | "pass",
+      said = "",
+    ): Parameters<typeof BEFORE_SUBMIT.run>[0] => ({
+      exec: async (_, options, context) => {
+        for (const char of said) options?.onOutput?.(char, context, { stream: "stdout" });
         if (mode === "throw") throw new Error("spawn EACCES");
         if (mode === "timeout") {
           return {
@@ -1328,14 +1398,16 @@ CHECKS = {"check-paths": check_paths}
             }),
           };
         }
-        return { ok: true, value: { exitCode: 1, output: "", truncated: false } };
+        return { ok: true, value: { exitCode: mode === "pass" ? 0 : 1, output: "", truncated: false } };
       },
     });
-    expect(await BEFORE_SUBMIT.run(fakeEnv("timeout"), "hook", BACKGROUND_CONTEXT)).toBeNull();
-    expect(await BEFORE_SUBMIT.run(fakeEnv("throw"), "hook", BACKGROUND_CONTEXT)).toBeNull();
+    for (const quiet of ["timeout", "throw", "pass"] as const)
+      expect(await BEFORE_SUBMIT.run(fakeEnv(quiet), "hook", BACKGROUND_CONTEXT)).toBeNull();
     expect(await BEFORE_SUBMIT.run(fakeEnv("fail"), "hook", BACKGROUND_CONTEXT)).toContain(
       "exited with status 1",
     );
+    const long = await BEFORE_SUBMIT.run(fakeEnv("fail", "x".repeat(20_000)), "hook", BACKGROUND_CONTEXT);
+    expect(long).toBe(BEFORE_SUBMIT.format(1, "x".repeat(BEFORE_SUBMIT.bytes * 2)));
     const freshStaged = join(mkdtempSync(join(tmpdir(), "ana-hook-staged-")), "nested", "staged");
     const hookCmd = submitHookCommand(freshStaged, "/bin/true", { "input.csv": "abc" });
     expect(hookCmd).toContain("ANA_INPUTS=");

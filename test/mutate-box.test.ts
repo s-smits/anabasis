@@ -1,6 +1,13 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "../src/meta/filesystem.ts";
 import { gitText } from "../src/meta/git.ts";
-import { systemType, tmpdir } from "../src/meta/os.ts";
+import { homedir, systemType, tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, capturedSpawn, processAnswers } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
 import { afterAll, expect, it } from "bun:test";
@@ -184,7 +191,10 @@ it.skipIf(systemType() !== "Linux")("shuts a run in: it ends and deletes nothing
     expect(run(`echo mine >"${own}/made"`).exitCode).toBe(0);
     expect(readFileSync(join(own, "made"), "utf8")).toBe("mine\n");
     run(`rm -rf "${beside}"; kill -9 ${String(bystander.pid)}`);
-    expect(run(`[ -w "${import.meta.dir}" ]`).exitCode).toBe(1);
+    expect(run("[ -w /var/tmp ]").exitCode).toBe(1);
+    const left = join(homedir(), `.ana-box-test-${String(process.pid)}`);
+    expect(run(`echo gone >"${left}" && cat "${left}"`).stdout.toString()).toBe("gone\n");
+    expect(existsSync(left)).toBe(false);
     expect(await Promise.race([bystander.exited, Bun.sleep(200).then(() => "alive")])).toBe("alive");
     expect(readFileSync(join(beside, "kept"), "utf8")).toBe("kept");
     expect(run("ps -e | wc -l").stdout.toString().trim()).toMatch(/^[1-5]$/u);

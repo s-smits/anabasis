@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   AUTHOR,
   authoredFaults,
+  checkerDigest,
   type Control,
   departure,
   HOST_TOOL,
@@ -197,6 +198,15 @@ describe("control tallies, faults, and instruments", () => {
       matching(/span.*refused nothing/u),
     ]);
 
+    const unnamed = await reading({
+      tasks: [ROOF],
+      controls: [
+        { taskId: "roof-1", answer: { mass: 5 }, refusedBy: null },
+        { taskId: "roof-1", answer: { mass: 50, span: 1 }, refusedBy: "span" },
+      ],
+    });
+    expect(unnamed.faults).toEqual([matching(/mass.*no reject control/u)]);
+
     const unrun = await reading({
       tasks: [ROOF],
       width: 1,
@@ -316,12 +326,18 @@ describe("control tallies, faults, and instruments", () => {
       ),
     ).toEqual(["j"]);
 
-    const froze = (contract: string, checks: string): LogEvent => ({
+    const froze = (contract: string, checks: string, tools?: string): LogEvent => ({
       at: "2026-10-08T00:00:00.000Z",
       kind: "contract.frozen",
-      data: { contract, checks },
+      data: { contract, checks, ...keyIfDefined("tools", tools) },
     });
     const own = { contract: "c-1", checks: "p-1" };
+    const equipped = { ...own, tools: "t-1" };
+    expect(departure([froze("c-1", "p-1", "t-1")], own)).toBeNull();
+    expect(departure([froze("c-1", "p-1")], equipped)).toBeNull();
+    expect(departure([froze("c-1", "p-1", "t-0")], equipped)).toMatch(/another verifier tools/u);
+    const digests = [own, equipped, { ...own, tools: "t-2" }].map(checkerDigest);
+    expect(new Set(digests).size).toBe(digests.length);
     expect(departure([], own)).toBeNull();
     expect(departure([froze("c-1", "p-1")], own)).toBeNull();
     expect(departure([froze("c-1", "p-0")], own)).toMatch(/another check program/u);
@@ -1050,6 +1066,34 @@ describe("rubric sensitivity, baselines, and probe edges", () => {
     );
     expect(atFloor.faults.some((f) => f.includes("Swapping hidden values"))).toBe(false);
 
+    const plain = { quantity: "score", direction: "higher" } as const;
+    const partial = "fault baseline-interior ex-001";
+    for (const [objective, accept, baseline, kinds] of [
+      [oneItem, 1, 0.05, [partial]],
+      [oneItem, 1, 0.06, []],
+      [oneItem, 1, 0.94, []],
+      [oneItem, 1, 0.95, [partial]],
+      [plain, 1, 0.95, []],
+      [{ ...UNIT, direction: "lower" }, 0, 0.95, []],
+    ] as const) {
+      const read = await probeRead({
+        objective,
+        answerFormat: nFormat,
+        tasks: makeTasks(1),
+        controls: [
+          { taskId: "ex-001", answer: { n: accept }, refusedBy: null },
+          { taskId: "ex-001", answer: { n: baseline }, refusedBy: null, baseline: true },
+        ],
+        verify: async (_task, answer) => {
+          const n = asRecord(answer)?.n;
+          if (n !== accept && n !== baseline) return { kind: "fail", blocking: ["ok"] };
+          return { kind: "pass", objective: n, ...(n === accept ? { scores: { acc: n } } : {}) };
+        },
+      });
+      const found = kindsOf(read).filter((kind) => /baseline|flat/u.test(kind));
+      expect([objective, baseline, found]).toEqual([objective, baseline, [...kinds]]);
+    }
+
     const singleTask = await runEdge(
       makeTasks(1, (id) => ({ k: id })),
       async () => ({ kind: "pass", objective: 0.5, scores: { acc: 0.5 } }),
@@ -1414,8 +1458,9 @@ describe("seeded property invariants and deliverable lookup probes", () => {
     });
     expect(unequal.faults.filter((f) => f.startsWith("[unbound:"))).toEqual([]);
 
-    const csvOnly: Verifier = async (_t, _a, _s, files = []) =>
-      files.some(({ path }) => path === "summary.csv")
+    const csvOnly: Verifier = async (_t, answer, _s, files = []) =>
+      files.some(({ path }) => path === "summary.csv") &&
+      sameJsonValue(asRecord(answer)?.files, files.map(({ path }) => path).toSorted())
         ? { kind: "pass", objective: 1 }
         : { kind: "fail", blocking: ["ok"] };
     const mkFile = (path: string, text: string): AnswerFile => ({
@@ -1432,7 +1477,7 @@ describe("seeded property invariants and deliverable lookup probes", () => {
       hidden: null,
     };
     const signal = new AbortController().signal;
-    const verdict = { kind: "pass" as const, objective: 1 };
+    const verdict = { kind: "pass" as const, objective: 0.9 };
     const advised = await probeWitnessFiles({
       contract: emptyContract(undefined, UNIT),
       verify: csvOnly,
@@ -1456,14 +1501,20 @@ describe("seeded property invariants and deliverable lookup probes", () => {
       signal,
     });
     expect(emptyPass.fault).toContain("[files:t-req]");
-    const retryProbe = await probeWitnessFiles({
-      contract: emptyContract(undefined, UNIT),
-      verify: async () => ({ kind: "non-result", reason: "sandbox offline" }),
-      task: reqTask,
-      witness: { answer: { files: ["summary.csv"] }, files: [mkFile("summary.csv", "a,1")] },
-      verdict,
-      signal,
-    });
-    expect(retryProbe).toEqual({ fault: null, retry: "sandbox offline", notes: [] });
+    const offline = { kind: "non-result", reason: "sandbox offline" } as const;
+    const files = [mkFile("summary.csv", "a,1"), mkFile("note.md", "opt")];
+    for (const [contract, given, when, retry] of [
+      [emptyContract(undefined, UNIT), files, 0, offline.reason],
+      [emptyContract(undefined, UNIT), files, 1, offline.reason],
+      [emptyContract(undefined, UNIT), [], 0, null],
+      [emptyContract({ type: "object" }, UNIT), files, 0, null],
+    ] as const) {
+      const outage: Verifier = async (_t, _a, _s, held = []) =>
+        held.length === when ? offline : { kind: "fail", blocking: ["ok"] };
+      const witness = { answer: { files: given.map(({ path }) => path) }, files: given };
+      expect(
+        await probeWitnessFiles({ contract, verify: outage, task: reqTask, witness, verdict, signal }),
+      ).toEqual({ fault: null, retry, notes: [] });
+    }
   });
 });

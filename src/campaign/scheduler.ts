@@ -76,13 +76,7 @@ const ROWS: readonly {
             move: "build",
             why: `${WANTS_TASKS}: ${BUILDS_AND_ASKS}`,
           })
-        : {
-            move: "build",
-            why:
-              state.read?.report.reading === "not-scored" || state.read?.report.reading === "check-defects"
-                ? `comparison ${state.read.id} scored no tasks: ${BUILDS_AND_ASKS}`
-                : buildsOn(state),
-          },
+        : { move: "build", why: buildsOn(state) },
   },
 ];
 
@@ -102,7 +96,7 @@ export const unpromoted = (events: readonly LogEvent[], plan: Plan, harness: str
 
 function heldOutAfter(events: readonly LogEvent[], after: number): number {
   const held = new Set(poolOf(events).frontier);
-  return gatedSince(events, after + 1).filter((v) => held.has(v)).length;
+  return gatedSince(events, after).filter((v) => held.has(v)).length;
 }
 
 const enoughWrittenSince = (state: CampaignState, reading: Reading): boolean =>
@@ -177,10 +171,10 @@ function stop({ events, plan, signals }: CampaignState): Move | null {
 }
 
 function exam(state: CampaignState): Move | null {
-  const { events, plan, supply, refused } = state;
+  const { events, plan, supply } = state;
   if (plan.prompted && draftRecord(events) === null) return bound(state) ?? drafting(events);
   if (supply.frozen) return null;
-  const unread = refused.has("unread");
+  const unread = supply.faults === null;
   if (unread || supply.faults === 0) {
     const error = unaudited(events, plan.currentInstrument, openingOf(events)?.seats.reviewer != null);
     if (error !== null) {
@@ -199,13 +193,7 @@ function exam(state: CampaignState): Move | null {
             "exam",
             `the reviewer's audit of the frozen draft failed ${plural(retries, "recovery attempt")} (${error}): the exam is not frozen unaudited`,
           )
-        : {
-            move: "draft",
-            why:
-              error === INSTRUMENT_MISMATCH
-                ? "re-auditing the standing draft after exam instrument drift"
-                : "re-auditing the frozen draft after a retryable reviewer error",
-          };
+        : { move: "draft", why: `re-auditing the frozen draft: ${error}` };
     }
     if (!unread && plan.attended === true) {
       return end(
@@ -215,16 +203,11 @@ function exam(state: CampaignState): Move | null {
     }
     return {
       move: "accept",
-      why: unread
-        ? "checker has not been audited yet: running all control answers and the empty answer before spending on solves"
-        : "checker read passed without freezing: completing freeze before spending on solves",
+      why: "the exam is not frozen yet: auditing its checker with all control answers and the empty answer, then freezing it before spending on solves",
     };
   }
-  if (supply.faults === null) return null;
   const admittedBefore = eventsOf(events, "checker.read").at(-1)?.event.data.admitted;
-  const newlyAdmitted = plan.admits.filter(
-    (id) => !(Array.isArray(admittedBefore) && admittedBefore.includes(id)),
-  );
+  const newlyAdmitted = plan.admits.filter((id) => !asArray(admittedBefore).includes(id));
   if (newlyAdmitted.length > 0) {
     return { move: "accept", why: `operator admitted ${newlyAdmitted.join(", ")}: re-auditing the checker` };
   }
@@ -241,9 +224,8 @@ export function unaudited(
   requireAudit = false,
 ): string | null {
   const drafted = eventsOf(events, "exam.drafted").at(-1);
-  const session = drafted?.event.data.session;
-  if (drafted === undefined || !isString(session))
-    return requireAudit ? "missing drafted exam session" : null;
+  if (drafted === undefined) return requireAudit ? "missing drafted exam session" : null;
+  const { session } = drafted.event.data;
   const audit = eventsOf(events, "referee.draft").findLast(({ event }) => event.data.session === session);
   if (audit === undefined) return requireAudit ? "the drafted exam has no independent audit" : null;
   const last = audit.event.data;
@@ -258,14 +240,15 @@ export function unaudited(
 }
 
 function recoveryAttempts(events: readonly LogEvent[]): number {
-  const drafted = eventsOf(events, "exam.drafted").at(-1);
-  const [draftedAt, session] = [drafted?.index ?? -1, drafted?.event.data.session];
-  return eventsOf(events, ["draft.finished", "referee.draft"]).filter(
-    ({ index, event: { kind, data } }) =>
-      index > draftedAt &&
-      ((kind === "draft.finished" && data.session !== session) ||
-        (data.session === session && (isString(data.error) || data.verdict === "skipped"))),
-  ).length;
+  const at = events.findLastIndex(({ kind }) => kind === "exam.drafted");
+  const session = events[at]?.data.session;
+  return events
+    .slice(at + 1)
+    .filter(({ kind, data }) =>
+      data.session === session
+        ? kind === "referee.draft" && (isString(data.error) || data.verdict === "skipped")
+        : kind === "draft.finished",
+    ).length;
 }
 
 function drafting(events: readonly LogEvent[]): Move {
@@ -457,7 +440,7 @@ function readStep({ reports, reference, starter, fresh, refAt }: CampaignState, 
 }
 
 function pendingPromotion(state: CampaignState): Move | null {
-  const { reports, reference, waiting } = state;
+  const { reports, waiting } = state;
   if (waiting !== null && readStep(state, waiting)) {
     return {
       move: "promote",
@@ -465,9 +448,7 @@ function pendingPromotion(state: CampaignState): Move | null {
       why: `harness ${short(waiting)} cleared the promotion threshold`,
     };
   }
-  const pending = reports
-    .toReversed()
-    .find(({ old, fresh }) => old === reference && fresh !== waiting && readStep(state, fresh))?.fresh;
+  const pending = reports.findLast(({ fresh }) => readStep(state, fresh))?.fresh;
   return pending === undefined
     ? null
     : {
@@ -485,13 +466,10 @@ function noRoom(state: CampaignState): Move | null {
         at > refAt && (report.reading === "step" || report.reading === "no-step") && report.screened !== true,
     );
     const closed = scored.slice(scored.findLastIndex(({ report }) => headroomStatus(report) === "open") + 1);
-    const reason = closed.every(({ report }) => headroomStatus(report) === "unsolvable")
-      ? "recorded no valid reference answer"
-      : "left too little scoring headroom";
     return closed.length >= state.plan.patience
       ? end(
           "no-room",
-          `${plural(closed.length, "comparison")} in a row ${reason} (${closed.map(({ id }) => id).join(", ")}): Examiner could not create tasks with scoring headroom`,
+          `${plural(closed.length, "comparison")} in a row left no scoring headroom (${closed.map(({ id, report }) => `${id} ${headroomStatus(report)}`).join(", ")}): Examiner could not create tasks with scoring headroom`,
         )
       : null;
   }
@@ -522,7 +500,7 @@ function uncomparedTasks(state: CampaignState): Move | null {
 
 function buildsOn({ read, waiting }: CampaignState): string {
   if (read !== null) {
-    return `comparison ${read.id} showed no significant step despite available headroom: harness ${short(read.fresh)} did not beat the reference`;
+    return `comparison ${read.id} read ${textOf(read.report.reading)}, so harness ${short(read.fresh)} did not replace the reference: ${BUILDS_AND_ASKS}`;
   }
   return waiting === null
     ? "no candidate harness differs from the current reference"
@@ -565,34 +543,26 @@ export function practiceDue(
   }
   const releases = releasedSince(events, since, sets.released);
   const count = releases.length;
-  let nonFrontier = 0;
-  if (count !== 0) {
-    const [heldAtSince, frontierAtSince] = [
-      new Set(taskSets(events, since).held),
-      new Set(poolOf(events, since).frontier),
-    ];
-    nonFrontier = releases.filter((v) => heldAtSince.has(v) && !frontierAtSince.has(v)).length;
-  }
+  const heldBefore = taskSets(events, since).held;
+  const frontierBefore = poolOf(events, since).frontier;
+  const nonFrontier = releases.filter((v) => heldBefore.includes(v) && !frontierBefore.includes(v)).length;
   const { frontier } = poolOf(events);
   const reserve = target === undefined ? comparisonFloor(level) : poweredFloor(level, target);
   const allowance =
     sets.released.length === 0 && promotedAt === -1 && frontier.length < reserve
       ? 1
       : Math.max(0, frontier.length - reserve - nonFrontier);
-  const last =
-    eventsOf(events, [PROMOTED, "task.state"], since).findLast(
-      ({ event: { kind, data } }) => kind === PROMOTED || data.state === "released",
-    )?.index ?? -1;
-  const written = gatedSince(events, last + 1).filter(
+  const last = eventsOf(events, [PROMOTED, "task.state"], since).findLast(
+    ({ event: { kind, data } }) => kind === PROMOTED || data.state === "released",
+  )?.index;
+  const written = gatedSince(events, last).filter(
     (v) => sets.states.get(v) === "held" || sets.states.get(v) === "released",
   ).length;
-  const baseline = promotedAt >= Math.max(0, last) ? 0 : 1;
   const owed = Math.min(
     Math.max(0, practice - count),
     allowance,
-    Math.max(0, Math.max(baseline, Math.floor(written / 2)) - count),
+    Math.max(0, Math.max(1, Math.floor(written / 2)) - count),
   );
-  if (owed === 0) return null;
   const picked = releaseOrder(events, frontier, Math.min(owed, Math.floor(frontier.length / 2)), seed);
   return picked.length === 0
     ? null

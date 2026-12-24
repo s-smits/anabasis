@@ -357,11 +357,7 @@ export function callText(calls: readonly Call[], number: number): string {
   ].join("\n");
 }
 
-export function unfinished(
-  events: readonly LogEvent[],
-  upTo = events.length - 1,
-  minStart = 0,
-): Unfinished[] {
+export function unfinished(events: readonly LogEvent[], upTo = events.length, minStart = 0): Unfinished[] {
   const last = Math.min(upTo, events.length - 1);
   if (last < minStart) return [];
   let from = last + 1;
@@ -479,31 +475,28 @@ export function comparisonToolErrors(events: readonly LogEvent[], session: strin
   const started =
     eventsOf(events, "comparison.started").findLast(({ event: { data } }) => data.session === session)?.event
       .data ?? {};
-  const [oldHarness, freshHarness] = [asString(started.old), asString(started.fresh)];
-  const conditionHarness = new Map<string, string>();
-  for (const {
-    event: { data },
-  } of eventsOf(events, "condition.recorded")) {
-    const harness = asRecord(data.condition)?.harness;
-    if (isString(data.id) && isString(harness)) conditionHarness.set(data.id, harness);
-  }
+  const conditionHarness = new Map(
+    eventsOf(events, "condition.recorded").map(
+      ({ event: { data } }) => [data.id, asRecord(data.condition)?.harness] as const,
+    ),
+  );
   const [reference, candidate] = [
     { errors: 0, calls: 0 },
     { errors: 0, calls: 0 },
   ];
-  const bucketBySolve = new Map<string, { errors: number; calls: number }>();
+  const bucketBySolve = new Map<unknown, { errors: number; calls: number }>();
   for (const {
     event: { data },
   } of eventsOf(events, "solve.started")) {
-    if (data.comparison !== session || !isString(data.solve) || !isString(data.condition)) continue;
+    if (data.comparison !== session) continue;
     const harness = conditionHarness.get(data.condition);
-    if (harness === freshHarness) bucketBySolve.set(data.solve, candidate);
-    else if (harness === oldHarness) bucketBySolve.set(data.solve, reference);
+    if (harness === started.fresh) bucketBySolve.set(data.solve, candidate);
+    else if (harness === started.old) bucketBySolve.set(data.solve, reference);
   }
   for (const {
     event: { data },
   } of eventsOf(events, "solve.call")) {
-    const bucket = isString(data.solve) ? bucketBySolve.get(data.solve) : undefined;
+    const bucket = bucketBySolve.get(data.solve);
     if (bucket === undefined) continue;
     bucket.calls += 1;
     if (data.isError === true) bucket.errors += 1;

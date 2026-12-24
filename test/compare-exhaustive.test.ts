@@ -6,6 +6,7 @@ import {
   differenceOf,
   draw,
   EXAMINE_BATCH,
+  hasMaterialRegression,
   informative,
   isReferenceSaturated,
   isScreenLosing,
@@ -286,6 +287,7 @@ describe("the test's power", () => {
         expect(share === 0.5 || power(scores, below, level) < 0.8).toBe(true);
       }
     }
+    expect(minDetectableWinRate([1], 0.5)).toBe(0.8);
     expect(
       minDetectableWinRate(
         Array.from({ length: 25 }, () => 1),
@@ -961,6 +963,22 @@ describe("the protocol's measured constants", () => {
         reported("g-2", ["v1"]),
       ]).awaitingReview,
     ).toEqual([]);
+    const passedOnce = (passes: LogEvent["data"]) => {
+      const { data, ...rest } = reported("g-3", ["v2"]);
+      const [id, recorded] = condEv("v2", "h0");
+      const pool = poolOf([
+        ...base,
+        recorded,
+        ev("comparison.started", { session: "g-3", old: "h0", fresh: "h1" }),
+        ...solved("s4", "g-3", "v2", id, { outcome: "pass" }),
+        { ...rest, data: { ...data, settled: { labels: {}, passes } } },
+      ]);
+      return [pool.feasible.has("v2"), pool.referenceFeasible.has("v2")];
+    };
+    expect([passedOnce({}), passedOnce({ s4: "wrong" })]).toEqual([
+      [true, true],
+      [false, false],
+    ]);
 
     const tasks = ["f1", "f2", "f3", "f4", "p1", "p2"];
     const practiceLog: LogEvent[] = [
@@ -1023,6 +1041,7 @@ describe("the protocol's measured constants", () => {
         }
       }
     }
+    expect(objectiveScoreDelta({ direction: "higher" }, 1, 1 - 3e-13)).toBe(0);
     const edge = [0, 0.0099999995] as const;
     const perms = [edge, [edge[1], edge[0]] as const];
     const equalPairs: Paired[] = [];
@@ -1066,6 +1085,43 @@ describe("the protocol's measured constants", () => {
       1,
       false,
     ]);
+  });
+
+  it("vetoes a step where two more tasks were lost than won and the losses weigh more", () => {
+    const byValidity = (by: number): Paired => ({
+      task: "v",
+      old: [0, 1, 2].map((at) => at < -by),
+      fresh: [0, 1, 2].map((at) => at < by),
+    });
+    const byCode = (by: number, apart = 0): Paired => ({
+      task: "c",
+      old: [true, true],
+      fresh: [true, true],
+      objective: {
+        direction: "higher",
+        scale: "unit",
+        old: [0.5, 0.5],
+        fresh: [0.5 + by / 10 - apart, 0.5 + by / 10 + apart],
+      },
+    });
+    for (const of of [byValidity, byCode]) {
+      for (const [moves, vetoed] of [
+        [[-1], false],
+        [[1, -2], false],
+        [[-1, -1], true],
+        [[-1, -1, 0], true],
+        [[-1, -1, 2], false],
+        [[-1, -1, -1, 2], true],
+        [[-1, -1, -1, 3], false],
+      ] as const) {
+        expect([of.name, moves, hasMaterialRegression(moves.map((by) => of(by)))]).toEqual([
+          of.name,
+          moves,
+          vetoed,
+        ]);
+      }
+    }
+    expect(hasMaterialRegression([-1, -1].map((by) => byCode(by, 0.2)))).toBe(false);
   });
 
   it("keeps pre-registered sign vs wilcoxon invariant when an identical margin comes from code instead of Judge, and enforces unified step/veto semantics", () => {

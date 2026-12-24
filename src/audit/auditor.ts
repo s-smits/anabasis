@@ -1,7 +1,7 @@
 import type { Api, AssistantMessage, Model, ThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { type Static, Type } from "typebox";
-import { type AgentSpec, type AgentTool, runAgent } from "../agent/session.ts";
+import { type AgentSpec, type AgentTool, runAgent, sessionClock } from "../agent/session.ts";
 import { type AnswerFile, DELIVERABLES, manifestOf, readAnswerFiles } from "../kernel/answer-files.ts";
 import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import {
@@ -41,16 +41,14 @@ import {
   keyIfDefined,
   keyIfNotNull,
   keysIf,
+  textOf,
 } from "../meta/json-shape.ts";
 import { hashJsonValue } from "../meta/digest.ts";
 import { waitOut } from "../solver/run.ts";
-import { ending, endingWith, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
+import { ending, endingWith, ENVIRONMENT_NOTES, text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type Ruling, RULINGS } from "./agreement.ts";
 import { conclusive, FILE, inAuditWorkspace, type ProbeRow, reaches, verifyDirTool } from "./probe.ts";
-
-const inFile = (path: string, file: string): boolean =>
-  path === `${FILE}${file}` || path.startsWith(`${FILE}${file}/`);
 
 const formedOnly =
   (contract: Contract, verify: Verifier): Verifier =>
@@ -153,10 +151,13 @@ function hostRuling(verdict: LoggedVerdict, replay: VerifyResult | null): AuditF
     reason,
     probes: [],
   });
-  if (verdict.fault !== null) {
-    return ruled("solver-fail", null, `the answer does not follow the contract's format: ${verdict.fault}`);
+  if (replay === null) {
+    return ruled(
+      "solver-fail",
+      null,
+      `the answer does not follow the contract's format: ${String(verdict.fault)}`,
+    );
   }
-  if (replay === null) return null;
   if (!decides(replay)) return ruled(null, null, `the replay reached no verdict: ${replay.reason}`);
   const [moved] = [...new Set(verdict.blocking).symmetricDifference(new Set(blockingOf(replay)))].toSorted();
   return moved === undefined
@@ -178,68 +179,54 @@ function exactReplicateRuling(
   events: readonly LogEvent[],
   log: string,
   solve: string,
-  taskId: string,
 ): { readonly finding: AuditFinding; readonly from: string } | null {
-  const since = eventsOf(events, "checker.read").at(-1)?.index ?? -1;
-  const scoped = since === -1 ? events : events.slice(since);
+  const scoped = events.slice(eventsOf(events, "checker.read").at(-1)?.index);
   const ran = new Map(ranUnder(events, solvesIn(events)).map((each) => [each.id, each] as const));
   const current = ran.get(solve);
   if (current === undefined || !isString(current.start.comparison)) return null;
-  const [verdicts, digestCache] = [verdictsOf(scoped), new Map<string, string | null>()];
-  const digestOf = (id: string): string | null => {
-    if (digestCache.has(id)) return digestCache.get(id) ?? null;
+  const [verdicts, labels] = [verdictsOf(scoped), labelsIn(scoped)];
+  const digestOf = (id: string): string => {
     const entry = verdicts.get(id);
-    let digest: string | null = null;
-    if (entry?.checker?.kind === "fail") {
-      const answer = entry.answer ?? readEventAt(log, entry.index)?.data.answer;
-      if (answer !== undefined) {
-        digest = hashJsonValue({
+    if (entry?.checker?.kind !== "fail") return id;
+    const answer = entry.answer ?? readEventAt(log, entry.index)?.data.answer;
+    return answer === undefined
+      ? id
+      : hashJsonValue({
           blocking: [...entry.checker.blocking].toSorted(),
           answerBytes: capturedJsonStringify(answer),
           files: (entry.files ?? []).map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 })),
         });
-      }
-    }
-    digestCache.set(id, digest);
-    return digest;
   };
-  const targetDigest = digestOf(solve);
-  if (targetDigest === null) return null;
+  const wanted = digestOf(solve);
+  if (wanted === solve) return null;
   const sameReplicate = (prior: string) => {
     const m = ran.get(prior);
     return prior !== solve &&
       m !== undefined &&
-      m.started > since &&
       isString(m.start.comparison) &&
       m.under.task === current.under.task &&
       m.under.contract === current.under.contract &&
       m.under.verifierTools === current.under.verifierTools &&
       m.under.side === current.under.side &&
-      digestOf(prior) === targetDigest
+      digestOf(prior) === wanted
       ? m.start.comparison
       : null;
   };
-  const [labels, seen] = [labelsIn(scoped), new Set<string>()];
   for (const {
-    index,
     event: { data },
-  } of eventsOf(events, "referee.finding").toReversed()) {
-    if (index < since) break;
-    if (!isString(data.solve) || seen.has(data.solve)) continue;
-    seen.add(data.solve);
-    const ruled = data.task === taskId ? directRuling(data) : null;
-    if (ruled === null) continue;
-    const priorComp = sameReplicate(data.solve);
+  } of eventsOf(scoped, "referee.finding").toReversed()) {
+    const [from, ruled] = [textOf(data.solve), directRuling(data)];
+    const priorComp = ruled === null ? null : sameReplicate(from);
     if (priorComp === null) continue;
     if ([...labels].some(([id, label]) => label !== ruled && sameReplicate(id) !== null)) return null;
     return {
-      from: data.solve,
+      from,
       finding: {
         ruling: ruled,
         check: ruled === "check-defect" ? asString(data.check) : null,
         rule: ruled === "solver-fail" ? asString(data.rule) : null,
         field: ruled === "solver-fail" ? asString(data.field) : null,
-        reason: `reused exact-byte ${ruled} ruling from earlier solve ${data.solve} in comparison ${priorComp}`,
+        reason: `reused exact-byte ${ruled} ruling from earlier solve ${from} in comparison ${priorComp}`,
         probes: [],
       },
     };
@@ -262,11 +249,8 @@ function packet(given: {
   const workspace = isWorkspaceContract(fail.contract);
   const hasBinary = (files: readonly AnswerFile[]) => files.some((file) => file.text === undefined);
   const submitted =
-    verdict.files.length > 0
-      ? verdict.files
-          .map((file) => (workspace ? file.path : `${DELIVERABLES.folder}/${file.path}`))
-          .join(", ")
-      : "none";
+    verdict.files.map((file) => (workspace ? file.path : `${DELIVERABLES.folder}/${file.path}`)).join(", ") ||
+    "none";
   const originalStage = workspace
     ? `case/original/ (${submitted})${hasBinary(verdict.files) ? ", case/original-extracted/" : ""}`
     : `case/original/answer.json, case/original/${DELIVERABLES.folder}/ (${submitted})`;
@@ -303,13 +287,11 @@ function normalizeField(
   workspace: boolean,
 ): string {
   if (raw.startsWith(FILE)) {
-    if (workspace || !raw.startsWith(DELIVERABLE_FILE) || hasFile(answered, rows, raw)) return raw;
-    const bare = `${FILE}${raw.slice(DELIVERABLE_FILE.length)}`;
-    return hasFile(answered, rows, bare) ? bare : raw;
+    const bare = raw.replace(DELIVERABLE_FILE, FILE);
+    return !workspace && !hasFile(answered, rows, raw) && hasFile(answered, rows, bare) ? bare : raw;
   }
-  if (raw === "" || raw.startsWith("$") || resolveJsonPath(answered.answer, raw).found) return raw;
   const dotted = `$.${raw}`;
-  return resolveJsonPath(answered.answer, dotted).found ? dotted : raw;
+  return resolveJsonPath(answered.answer, dotted) === undefined ? raw : dotted;
 }
 
 const clearedCheck = (row: ProbeRow, check: string): boolean =>
@@ -341,7 +323,7 @@ function refusal(
   const field = args.field ?? "";
   const held = field.startsWith(FILE)
     ? hasFile(answered, rows, field)
-    : resolveJsonPath(answered.answer, field).found;
+    : resolveJsonPath(answered.answer, field) !== undefined;
   if (!held) {
     return "a solver-fail ruling names where the answer breaks the rule: `field`, a path that exists in the answer, a file the solve submitted or a member of one, or a file the answer lacks once a probe has added it";
   }
@@ -355,10 +337,7 @@ function refusal(
     (row) =>
       conclusive(row) &&
       args.probes.includes(row.id) &&
-      row.changes.some(
-        ({ path }) =>
-          reaches(path, [field]) || (path.startsWith(FILE) && inFile(field, path.slice(FILE.length))),
-      ) &&
+      row.changes.some(({ path }) => reaches(path, [field]) || field.startsWith(`${path}/`)) &&
       covering.some(([check]) => clearedCheck(row, check)),
   );
   return moved
@@ -372,7 +351,7 @@ function rulingTool(given: {
   readonly refusing: ReadonlyMap<string, Refusing>;
   readonly answered: Pick<LoggedVerdict, "answer" | "files">;
   readonly rows: readonly ProbeRow[];
-  readonly found: AuditFinding[];
+  readonly found: { ruling?: AuditFinding };
 }) {
   const { fail, refusing, answered, rows, found } = given;
   return tool({
@@ -405,15 +384,15 @@ function rulingTool(given: {
         });
         throw new Error(problem);
       }
-      found.push({
+      found.ruling = {
         ruling: args.ruling,
         check: args.ruling === "check-defect" ? (args.check ?? null) : null,
         rule: args.ruling === "solver-fail" ? (args.rule ?? null) : null,
         field: field ?? null,
         reason: boundText(args.reason, REASON_DISPLAY_BYTES).shown,
         probes: [...new Set(args.probes)].toSorted((a, b) => a - b),
-        ...keyIfDefined("environmentNotes", environmentNotesOf(args.environment_notes)),
-      });
+        ...keyIfDefined("environmentNotes", args.environment_notes),
+      };
       return ending(text("Recorded."));
     },
   });
@@ -438,14 +417,12 @@ export async function runAuditSession(given: {
 }) {
   const { id, reader, log, over, most, defaultSeconds } = given;
   const totals: Spent[] = [];
-  let waitedBilled = false;
+  const wallSeconds = reader.wallSeconds ?? defaultSeconds;
   for (;;) {
-    const wallSeconds = reader.wallSeconds ?? defaultSeconds;
-    const began = performance.now();
-    const deadline = AbortSignal.timeout(wallSeconds * 1000);
+    const clock = sessionClock(performance.now(), wallSeconds);
     const turns: AssistantMessage[] = [];
     let nudgedTurn: number | undefined;
-    const { spent, crash } = await runAgent({
+    const { spent, crash: error } = await runAgent({
       models: reader.models,
       ...keyIfDefined("cwd", given.cwd),
       ...keyIfDefined("home", given.home),
@@ -459,39 +436,34 @@ export async function runAuditSession(given: {
       tools: given.tools(() => {
         if (nudgedTurn === turns.length) return "";
         nudgedTurn = turns.length;
-        const elapsed = (performance.now() - began) / 1000;
-        const wrap = most - turns.length <= 2 || wallSeconds - elapsed <= Math.min(120, wallSeconds / 5);
-        return `[Turn ${String(turns.length)} of ${String(most)}, ${clockText(elapsed)} of ${clockText(wallSeconds)} used${wrap ? "; wrap up and record your verdict now" : ""}]`;
+        const wrap = clock.nearEnd(most - turns.length);
+        return `[Turn ${String(turns.length)} of ${String(most)}, ${clockText(clock.seconds())} of ${clockText(wallSeconds)} used${wrap ? "; wrap up and record your verdict now" : ""}]`;
       }),
       trace: { log, of: "referee" },
       over,
       turns,
       most,
       next: async () => given.next,
-      stops: [deadline, reader.kill],
-    });
+      stops: [clock.signal, reader.kill],
+    }).finally(clock.close);
     totals.push(spent);
-    const error = deadline.aborted ? null : (crash ?? turns.at(-1)?.errorMessage ?? null);
     if (
-      error === null ||
       over() ||
-      (spent.billed > 0 && waitedBilled) ||
+      totals.filter(({ billed }) => billed > 0).length > 1 ||
       !(await waitOut(log, error, reader.sleep, new Date(), {
         ...keyIfDefined("kill", reader.kill),
         referee: id,
-      })) ||
-      reader.kill?.aborted === true
+      }))
     ) {
       return {
         reader: id,
         model: priceKey(reader.model),
         effort: reader.effort,
-        walled: deadline.aborted,
+        walled: clock.signal.aborted,
         error,
         ...sumSpent(totals),
       };
     }
-    if (spent.billed > 0) waitedBilled = true;
     given.onRetry?.();
   }
 }
@@ -501,8 +473,7 @@ export async function runWorkspaceAudit(given: {
   readonly verify: Verifier;
   readonly probeBudget?: number;
   readonly onRow: (task: Task, row: ProbeRow) => void;
-  readonly onReset?: () => void;
-  readonly used: () => number;
+  readonly rows: unknown[];
   readonly recordTool: AgentTool;
   readonly session: Omit<Parameters<typeof runAuditSession>[0], "id" | "tools" | "cwd" | "env" | "home">;
 }) {
@@ -512,7 +483,7 @@ export async function runWorkspaceAudit(given: {
       id: given.workspace.id,
       onRetry: () => {
         ws.resetWork();
-        given.onReset?.();
+        given.rows.length = 0;
       },
       tools: (progress) =>
         [
@@ -525,7 +496,7 @@ export async function runWorkspaceAudit(given: {
             workspace: isWorkspaceContract(given.workspace.contract),
             ...keyIfDefined("budget", given.probeBudget),
             onRow: given.onRow,
-            used: given.used,
+            used: () => given.rows.length,
           }),
           given.recordTool,
         ].map((each) => endingWith(each, progress)),
@@ -545,11 +516,10 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
   const replay =
     verdict.fault === null ? await fail.verify(fail.task, verdict.answer, reader.kill, verdict.files) : null;
   const directHost = hostRuling(verdict, replay);
-  const reused =
-    directHost === null ? exactReplicateRuling(events, fail.log, fail.solve, fail.task.taskId) : null;
+  const reused = directHost === null ? exactReplicateRuling(events, fail.log, fail.solve) : null;
   const host = directHost ?? reused?.finding ?? null;
   const rows: ProbeRow[] = [];
-  const found: AuditFinding[] = [];
+  const found: { ruling?: AuditFinding } = {};
   const readerId = `reader-${crypto.randomUUID()}`;
   let meter: Awaited<ReturnType<typeof runWorkspaceAudit>> | null = null;
   if (host === null) {
@@ -584,23 +554,18 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
         sandbox: fail.sandbox,
       },
       verify: async (task, answer, signal, files) =>
-        replay !== null && answer === verdict.answer && files === verdict.files
-          ? replay
-          : fail.verify(task, answer, signal, files),
+        replay !== null && files === verdict.files ? replay : fail.verify(task, answer, signal, files),
       onRow: (_task, row) => {
         rows.push(row);
       },
-      onReset: () => {
-        rows.length = 0;
-      },
-      used: () => rows.length,
+      rows,
       recordTool: rulingTool({ readerId, fail, refusing, answered: verdict, rows, found }),
       session: {
         reader,
         system: SYSTEM_PROMPT,
         opening: packet({ fail, verdict, acceptedFiles: acceptedExtra?.accepted.files ?? null, refusing }),
         log: fail.log,
-        over: () => found.length > 0,
+        over: () => found.ruling !== undefined,
         most: MODEL_TURN_LIMIT,
         defaultSeconds: DEADLINE_SECONDS,
         next: "Nothing is recorded until you call the tool that records your answer.",
@@ -617,7 +582,7 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
               data.solve === fail.solve && data.walled === true && data.ruling === null,
           ))));
   const finding = host ??
-    found.at(-1) ?? {
+    found.ruling ?? {
       ruling: timedOutOrErrored ? null : "unclear",
       check: null,
       rule: null,

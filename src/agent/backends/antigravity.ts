@@ -206,6 +206,8 @@ export function antigravityProvider(options: AntigravityOptions = {}): Provider 
   return provider;
 }
 
+const failed = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
+
 async function executeDomainTool(
   run: AntigravitySeatContext,
   tool: ToolRegistration,
@@ -266,18 +268,13 @@ async function executeDomainTool(
     ];
     const content: (TextContent | ImageContent)[] =
       blocks.length > 0 ? blocks : [{ type: "text", text: streamed }];
-    const allDiagnostics = [...diagnostics, ...resDiags];
     const isError = result.isError === true;
-    run.sink?.afterTool(call, {
-      output: content,
-      ...keysIf(isError, () => ({ isError: true })),
-      ...keysIf(allDiagnostics.length > 0, () => ({ diagnostics: allDiagnostics })),
-    });
+    run.sink?.afterTool(call, { output: content, isError, diagnostics });
     return { content, isError };
   } catch (error) {
-    const text = errorMessage(error);
-    run.sink?.afterTool(call, { output: [{ type: "text", text }], isError: true });
-    return { content: [{ type: "text" as const, text }], isError: true };
+    const { content, isError } = failed(errorMessage(error));
+    run.sink?.afterTool(call, { output: content, isError });
+    return { content, isError };
   } finally {
     seat.onTool?.("end", callId, tool.name);
   }
@@ -302,7 +299,6 @@ async function startMcpBridge(run: AntigravitySeatContext, domainTools: readonly
       inputSchema: { type: "object" as const, ...asRecord(parameters) },
     })),
   };
-  let callIndex = 0;
   let queue: Promise<unknown> = Promise.resolve();
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -317,21 +313,14 @@ async function startMcpBridge(run: AntigravitySeatContext, domainTools: readonly
       mcp.server.setRequestHandler(ListToolsRequestSchema, () => listPayload);
       mcp.server.setRequestHandler(CallToolRequestSchema, async (req) => {
         const tool = byName.get(req.params.name);
-        if (tool === undefined)
-          return {
-            content: [{ type: "text" as const, text: `Unknown tool: ${req.params.name}` }],
-            isError: true,
-          };
+        if (tool === undefined) return failed(`Unknown tool: ${req.params.name}`);
         const next = queue.then(() =>
           run.shutdown.aborted
-            ? {
-                content: [{ type: "text" as const, text: "the Antigravity seat was aborted" }],
-                isError: true,
-              }
+            ? failed("the Antigravity seat was aborted")
             : executeDomainTool(
                 run,
                 tool,
-                `agy-mcp-${String((callIndex += 1))}`,
+                `agy-mcp-${crypto.randomUUID()}`,
                 asRecord(req.params.arguments) ?? {},
               ),
         );
@@ -471,7 +460,7 @@ function recordTurn(state: StreamState, message: AssistantMessage): void {
 
 async function handleStepUpdate(state: StreamState, update: JsonObject): Promise<boolean> {
   const { seat } = state.run;
-  const index = numberOf(update.step_index, -1);
+  const index = numberOf(update.step_index);
   const phase = textOf(update.state);
   const kind = textOf(update.step_type);
   if (kind === "tool") {

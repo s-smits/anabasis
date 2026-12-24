@@ -28,6 +28,7 @@ import { withReplacedField } from "../tools/wri/drafted.ts";
 import {
   type DraftProbeRow,
   inAuditWorkspace,
+  type PriorDraftSnapshot,
   type ProbeRow,
   reaches,
   verifyDirTool,
@@ -193,7 +194,7 @@ beforeAll(() => {
 });
 
 function setup(
-  responses: ReturnType<typeof fauxAssistantMessage>[],
+  responses: Parameters<typeof fauxReader>[0],
   key = JSON.stringify([SPAN]),
   seeded: "answer" | "empty" = "answer",
 ) {
@@ -245,6 +246,70 @@ function setup(
 }
 
 describe("verify_dir workspace probes", () => {
+  it("tells a revised draft from an unchanged one, and names each part of an answer that a probe moved", async () => {
+    const given = { id: "changes", checks: checksFor(), contract: CONTRACT, singleSlot: true };
+    const slot = { slot: TASK.taskId, task: TASK, answer: ANSWER, files: [] };
+    const told = (previous: Partial<PriorDraftSnapshot> = {}, toolsDigest?: string) =>
+      inAuditWorkspace(
+        {
+          ...given,
+          targets: [slot],
+          toolsDigest,
+          previous: { checks: given.checks, contract: CONTRACT, tasks: [TASK], summary: null, ...previous },
+        },
+        async ({ cwd }) => readFileSync(join(cwd, "case/changes.diff"), "utf8"),
+      );
+    const same = await told();
+    expect(await told({ toolsDigest: "a" })).toBe(same);
+    expect(await told({}, "a")).toBe(same);
+    expect(await told({ toolsDigest: "a" }, "a")).toBe(same);
+    expect(await told({ summary: "Read before." })).toEndWith(`Read before.\n\n${same}`);
+    for (const revised of [
+      await told({ toolsDigest: "a" }, "b"),
+      await told({ tasks: [] }),
+      await told({ tasks: [TASK, { ...TASK, taskId: "t-gone" }] }),
+    ])
+      expect(revised).not.toContain(same);
+
+    const seen: [ProbeRow["changes"], unknown][] = [];
+    const probe = async (contract: Contract, original: JsonObject, path: string, content: string) => {
+      const workspace = contract === WS_CONTRACT;
+      const targets = [{ ...slot, answer: original }];
+      await inAuditWorkspace({ ...given, contract, targets }, async ({ cwd }) => {
+        let answered: unknown;
+        const tool = verifyDirTool({
+          cwd,
+          workspace,
+          targets,
+          singleSlot: true,
+          verify: async (_task, answer) => {
+            answered = answer;
+            return { kind: "pass" };
+          },
+          onRow: (_task, { changes }) => {
+            seen.push([changes, answered]);
+          },
+          used: () => 0,
+        });
+        writeFileSync(join(cwd, "work", path), content);
+        await invoke(tool, {});
+      });
+    };
+    const now = { list: [1], kept: { a: [1, 3] }, "odd key": 2, added: { b: null }, kind: [] };
+    const was = { list: [1, 2], kept: { a: [1, 2] }, "odd key": 1, gone: { c: 1 }, kind: {} };
+    await probe(CONTRACT, was, "answer.json", JSON.stringify(now));
+    expect(seen[0]?.[0]).toEqual([
+      { path: "$.added", value: '{"b":null}' },
+      { path: "$.gone", value: "null" },
+      { path: "$.kept.a[1]", value: "3" },
+      { path: "$.kind", value: "[]" },
+      { path: "$.list", value: "[1]" },
+      { path: '$["odd key"]', value: "2" },
+    ]);
+    await probe(WS_CONTRACT, { files: [], deleted: ["old.csv"] }, "new.csv", "a\n");
+    expect(seen[1]?.[1]).toEqual({ files: ["new.csv"], deleted: ["old.csv"] });
+  });
+
   it("enforces JSON/file diffs, unchanged baselines, probes/ subdirs, work resets, 16-probe cap, and archive previews", async () => {
     const checks = checksFor();
     const rows: ProbeRow[] = [];
@@ -400,6 +465,20 @@ describe("verify_dir workspace probes", () => {
       expect(asRecord(deck)?.unlisted).toBe(count - length);
       if (expectedShown !== null) expect(length).toBe(expectedShown);
     }
+    const one = [{ path: "a.xml", text: "<a/>" }];
+    expect(
+      shownFiles(
+        "unread.jsonl",
+        [],
+        [
+          { path: "a.md", base64: "", text: "words" },
+          { path: "a.xlsx", base64: "", entries: one },
+        ],
+      ),
+    ).toEqual([
+      { path: "a.md", text: "words" },
+      { path: "a.xlsx", entries: one, unlisted: 0 },
+    ]);
   });
 });
 
@@ -520,6 +599,7 @@ describe("rejection adjudication and host shortcuts", () => {
     expect(ws.sent[0]).toContain("case/original/ (out.bin), case/original-extracted/");
     expect(ws.sent[0]).toContain("case/accepted/, case/accepted-extracted/");
     expect(ws.sent[0]).toContain("Edit work/ and call verify_dir.");
+    expect(ws.sent[0]).toContain("Verify work/ against original");
   });
 
   it("enforces evidence gates on solver-fail, check-defect, coupled edits, and answerFormat walls", async () => {
@@ -563,13 +643,14 @@ describe("rejection adjudication and host shortcuts", () => {
       ruling({ ruling: "check-defect", check: "depth", reason: "Wrong check.", probes: [3] }),
       ruling({ ruling: "check-defect", check: "span", reason: "Did not move.", probes: [1, 2] }),
       fauxAssistantMessage("Thinking aloud."),
-      ruling({ ruling: "check-defect", check: "span", reason: "R1 allows 12.", probes: [3] }),
+      ruling({ ruling: "check-defect", check: "span", reason: "R1 allows 12.", probes: [2, 3, 1, 3] }),
     ]);
     expect(await auditRejection(gate.reader, gate.fail({ verify: threw }))).toMatchObject({
       ruling: "check-defect",
       check: "span",
-      probes: [3],
+      probes: [1, 2, 3],
     });
+    expect(gate.sent[1]).toMatch(/\[Turn 1 of \d+, 0:\d\d of [\d:]+ used\]/u);
     expect(refusedIn(gate.log).map(({ data }) => data.why)).toEqual([
       matching(/solver-fail.*\$\.span.*R1.*refusal/u),
       matching(/refusing checks.*span/u),
@@ -924,6 +1005,25 @@ describe("rejection adjudication and host shortcuts", () => {
       probeRows: [objectWith({ id: 1, moved: ["span"] })],
     });
 
+    const refused = () => {
+      throw new Error(`limit resets at ${new Date(Date.now() + 60_000).toISOString()}`);
+    };
+    const paid = writeAnswer({ span: 11, members: [{ area: 3 }] });
+    for (const [turns, waited] of [
+      [[refused, refused], 2],
+      [[refused, paid, refused], 2],
+      [[paid, refused, refused], 2],
+      [[paid, refused, paid, refused], 1],
+    ] as const) {
+      const limited = setup([...turns, ruling(UNSETTLED)]);
+      let slept = 0;
+      const sleep = async () => {
+        slept += 1;
+      };
+      const { ruling: found } = await auditRejection({ ...limited.reader, sleep }, limited.fail());
+      expect([slept, found]).toEqual([waited, waited === 1 ? null : "unclear"]);
+    }
+
     const limit = "the account's session limit is reached";
     const errored = setup([fauxAssistantMessage("", { stopReason: "error", errorMessage: limit })]);
     expect((await auditRejection(errored.reader, errored.fail())).ruling).toBeNull();
@@ -1080,6 +1180,8 @@ describe("adversarial draft audit", () => {
     expect([unfinished(read(s.log)), billedBetween(read(s.log), 0) >= 0]).toEqual([[], true]);
     expect(s.sent[0]).toContain("note-1");
     expect(s.sent[0]).toContain("prior-finding-1");
+    expect(s.sent[0]).toContain("Verify work/<task>/");
+    expect(s.sent[0]).not.toContain("case/earlier.txt");
     expect(s.sent[1]).toContain(String.raw`a,b\n1,2\n`);
     expect(persistedDraftDefects(read(s.log)).attempts).toBe(1);
 
@@ -1154,7 +1256,11 @@ describe("adversarial draft audit", () => {
     );
     expect(pass2Res.verdict).toBe("sound");
     expect(refusedIn(pass2.log, "referee.draft.refused")).toHaveLength(0);
-    for (const needle of ["case/changes.diff", "reject-2 (expected refusal by span)"])
+    for (const needle of [
+      "case/changes.diff",
+      "reject-2 (expected refusal by span)",
+      "Earlier findings are in case/earlier.txt.",
+    ])
       expect(pass2.sent[0]).toContain(needle);
     for (const needle of ["baseline-only.txt", "earlier regression", bigTail])
       expect(pass2.sent[0]).not.toContain(needle);
@@ -1288,6 +1394,7 @@ describe("adversarial draft audit", () => {
       }),
     );
     expect(wsPathRes.verdict).toBe("defects");
+    expect(wsPathDefect.sent[0]).not.toContain("original-extracted/");
     expect(wsPathRes.findings).toMatchObject([
       { kind: "check-defect", task: "t-1", check: "span", probe: 1 },
     ]);
@@ -1368,7 +1475,7 @@ describe("adversarial draft audit", () => {
     expect(wsAudit.sent[0]).toContain("case/original-extracted/");
     expect(wsAudit.sent[0]).toContain("case/accepted-extracted/");
 
-    const emptyControls = setup([]);
+    const emptyControls = setup([reviewCall({ verdict: "sound", findings: [], summary: "nothing to read" })]);
     const skippedEmpty = await reviewDraft(
       emptyControls.reader,
       emptyControls.draftCase({ controls: [{ ...CONTROL, refusedBy: "c1" }] }),
@@ -1383,8 +1490,11 @@ describe("adversarial draft audit", () => {
       ],
     ] as const) {
       const open = setup([...msgs]);
-      const skipped = await reviewDraft(open.reader, open.draftCase());
+      const { pass: _none, ...unnumbered } = open.draftCase();
+      const skipped = await reviewDraft(open.reader, unnumbered);
       expect([skipped.verdict, skipped.summary, skipped.error]).toEqual(["skipped", wantSummary, wantErr]);
+      const logged = read(open.log).find(({ kind }) => kind === "referee.draft")?.data;
+      expect([logged?.pass, logged?.error]).toEqual([1, wantErr ?? null]);
     }
   });
 
@@ -1412,6 +1522,7 @@ describe("adversarial draft audit", () => {
       reviewCall({ verdict: "sound", findings: [], summary: "no conclusive probe yet" }),
       writeAnswer({ span: 11, members: [{ area: 3 }] }, "t-1"),
       verifyTask("t-1"),
+      badDefect({ kind: "objective-defect", probe: 2, reason: "no objective to keep" }, "unscored"),
       reviewCall({ verdict: "sound", findings: [], summary: "unreachable" }),
     ]);
     const formRes = await reviewDraft(
@@ -1428,17 +1539,17 @@ describe("adversarial draft audit", () => {
       formRes.verdict,
       formRes.findings.length,
       refusedIn(formThrow.log, "referee.draft.refused").length,
-    ]).toEqual(["sound", 0, 2]);
+    ]).toEqual(["sound", 0, 3]);
 
     const itemVerify: Verifier = async (_t, a) => ({
       kind: "pass",
       objective: 0.9,
-      scores: { accuracy: 0.9, report: asRecord(a)?.span === 12 ? 1 : 0.5 },
+      scores: { accuracy: 0.9, ...(asRecord(a)?.span === 12 ? { report: 1 } : { report: 0.5, late: 1 }) },
     });
     const itemRun = setup([
       writeAnswer({ span: 13, members: [{ area: 3 }] }, "t-1"),
       verifyTask("t-1"),
-      ...["report", "missing", "toString", "", undefined, "accuracy"].map((item) =>
+      ...["report", "missing", "late", "toString", "", undefined, "accuracy"].map((item) =>
         badDefect(
           { kind: "objective-defect", ...keyIfDefined("item", item), probe: 1, reason: "span=13" },
           item ?? "unnamed",
@@ -1453,7 +1564,7 @@ describe("adversarial draft audit", () => {
       }),
     );
     expect(itemRes.findings).toMatchObject([{ item: "accuracy" }]);
-    expect(refusedIn(itemRun.log, "referee.draft.refused")).toHaveLength(4);
+    expect(refusedIn(itemRun.log, "referee.draft.refused")).toHaveLength(5);
 
     const rubricTask2: Task = {
       taskId: "t-2",
@@ -1521,22 +1632,31 @@ describe("adversarial draft audit", () => {
       ...CONTRACT,
       objective: { quantity: "score", direction: "higher", scale: "unit", items: [{ id: "acc", weight: 1 }] },
     };
-    const boundary035Verify: Verifier = async (_t, a) => {
-      const val = asRecord(a)?.span === 12 ? 0.35 : 0.34;
-      return { kind: "pass", objective: val, scores: { acc: val } };
-    };
-    const boundarySeat = setup([
-      writeAnswer({ span: 13, members: [{ area: 3 }] }, "t-1"),
-      verifyTask("t-1"),
-      badDefect({ kind: "objective-defect", item: "acc", probe: 1, reason: "0.35 to 0.34" }, "exact edge"),
-      reviewCall({ verdict: "sound", findings: [], summary: "exact 0.35->0.34 drop" }),
-    ]);
-    const boundaryRes = await reviewDraft(
-      boundarySeat.reader,
-      boundarySeat.draftCase({ contract: unitContract, verify: boundary035Verify }),
-    );
-    expect(boundaryRes.verdict).toBe("sound");
-    expect(refusedIn(boundarySeat.log, "referee.draft.refused")).toHaveLength(1);
+    for (const [before, objective, acc, verdict, refused] of [
+      [{ objective: 0.35 }, 0.34, 0.35, "defects", 1],
+      [{ objective: 0.35 }, 0.35, 0.34, "sound", 2],
+      [{}, 0.35, 0.35, "sound", 2],
+    ] as const) {
+      const seat = setup([
+        writeAnswer({ span: 13, members: [{ area: 3 }] }, "t-1"),
+        verifyTask("t-1"),
+        badDefect({ kind: "objective-defect", item: "acc", probe: 1, reason: "keeps its score" }, "edge"),
+        badDefect({ kind: "coverage-defect", probe: 1, reason: "loses credit" }, "edge"),
+        reviewCall({ verdict: "sound", findings: [], summary: "a drop of 0.01" }),
+      ]);
+      const result = await reviewDraft(
+        seat.reader,
+        seat.draftCase({
+          contract: unitContract,
+          verify: async (_t, a) =>
+            asRecord(a)?.span === 12
+              ? { kind: "pass", ...before, scores: { acc: 0.35 } }
+              : { kind: "pass", objective, scores: { acc } },
+        }),
+      );
+      expect(result.verdict).toBe(verdict);
+      expect(refusedIn(seat.log, "referee.draft.refused")).toHaveLength(refused);
+    }
 
     const scalarPromptSeat = setup([
       writeAnswer({ span: 12.5, members: [{ area: 3 }] }, "t-1"),
@@ -1575,6 +1695,12 @@ describe("adversarial draft audit", () => {
       badDefect({ kind: "coverage-defect", task: "t-999", reason: "unknown task" }, "bad2"),
       badDefect({ kind: "coverage-defect", item: "acc", reason: "code item" }, "bad3"),
       badDefect({ kind: "vacuous-pass", rule: "R1", reason: "missing probe" }, "bad4"),
+      verifyTask("t-1"),
+      reviewCall({
+        verdict: "sound",
+        findings: [{ kind: "coverage-defect", task: "t-1", reason: "annex obligation unchecked" }],
+        summary: "sound, yet with a finding",
+      }),
       reviewCall({
         verdict: "defects",
         findings: [
@@ -1584,7 +1710,12 @@ describe("adversarial draft audit", () => {
         summary: "coverage holes",
       }),
     ]);
-    const covRes = await reviewDraft(covSeat.reader, covSeat.draftCase({ contract: mixedContract }));
+    const covRes = await reviewDraft(
+      covSeat.reader,
+      covSeat.draftCase({ contract: mixedContract, tried: [{ taskId: "t-9", answer: ANSWER }] }),
+    );
+    expect(covSeat.sent[0]).not.toContain("original, solver");
+    expect(covSeat.sent[0]).not.toContain("Host acceptance notes");
     expect(covSeat.sent[0]).toContain("The Judge sees only code ties");
     expect(covSeat.sent[0]).toContain("Judge criterion (memo): Assess decision consequence.");
     const direct = setup([
@@ -1610,7 +1741,7 @@ describe("adversarial draft audit", () => {
     expect(direct.sent[0]).toContain("Judge criterion (figure): Check that the chart supports the decision.");
     expect(direct.sent[0]).not.toContain("only code ties");
     expect([covRes.verdict, covRes.findings.length]).toEqual(["defects", 2]);
-    expect(refusedIn(covSeat.log, "referee.draft.refused")).toHaveLength(4);
+    expect(refusedIn(covSeat.log, "referee.draft.refused")).toHaveLength(5);
     expect(covRes.findings.map((f) => formatDraftFinding(f))).toEqual([
       "independent check audit (coverage-defect on t-1 [beam]): annex obligation unchecked",
       "independent check audit (coverage-defect on t-1 [beam], item memo): grades heading count",
@@ -1814,6 +1945,7 @@ describe("hand-label agreement", () => {
     expect([allUnclearDefects.caught, clears(allUnclearDefects, VERDICT_BAR)]).toEqual([0, false]);
     expect(agreement(events, new Map())).toMatchObject({ observed: null, kappa: null, pabak: null });
     expect(agreement(events, new Map([["c", "solver-fail"]] as const))).toMatchObject({
+      voided: 0,
       specific: { "solver-fail": 1, "check-defect": null, unclear: null },
       unclearEarned: null,
       observed: 1,
@@ -2456,7 +2588,7 @@ describe("audit deliverable staging, engine mounts, and exact-byte replicate reu
     recordSolve("s-after-reused-settled", "g-3", ["span"]);
     expect((await run("s-after-reused-settled", ["span"])).ruling).toBe("unclear");
     append(log, "checker.read", { checks: "reloaded" });
-    recordSolve("s-after-reload", "g-4", ["span"], cidV1);
+    recordSolve("s-after-reload", "g-4", ["span"], cidV2);
     expect((await run("s-after-reload", ["span"])).ruling).toBe("unclear");
     expect(llmCalls).toBe(14);
 

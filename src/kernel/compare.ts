@@ -1,4 +1,4 @@
-import { checkerVerdict, countedSolves, ended, passed, ranUnder, settingId } from "./solves.ts";
+import { countedSolves, ended, passed, ranUnder, settingId, verdictsOf } from "./solves.ts";
 import { compareCodeUnits, sha256 } from "../meta/digest.ts";
 import {
   asNumber,
@@ -81,7 +81,6 @@ const ZERO_FLOOR = 1e-12;
 const POINTS_SCALE = 1000;
 export const JUDGE_STEP = 0.15;
 export const TIE_BREAK_STEP = 0.05;
-const LEGACY_TIE_BREAK_STEP = 0.002;
 const BOUND_TAIL = 0.05;
 
 const sumOf = (values: Iterable<number>): number => {
@@ -89,18 +88,17 @@ const sumOf = (values: Iterable<number>): number => {
   for (const one of values) total += one;
   return total;
 };
-const validCount = (flags: readonly boolean[]) => flags.filter(Boolean).length;
+export const validCount = (flags: readonly boolean[]) => flags.filter(Boolean).length;
 const applyGapTolerance = (gain: number) => (Math.abs(gain) < TIE_TOLERANCE ? 0 : gain);
 const isZeroGain = (total: number) => Math.abs(total) <= ZERO_FLOOR;
 
 export function judgeIn(data: JsonObject): JudgeWeights | undefined {
   const { code, judge, step, tieBreak } = asRecord(asRecord(data.judge)?.weights) ?? {};
   if (!isNumber(code) || !isNumber(judge)) return undefined;
-  const resolvedStep = isNumber(step) ? step : tieBreak === true ? LEGACY_TIE_BREAK_STEP : undefined;
   return {
     code,
     judge,
-    ...keyIfDefined("step", resolvedStep),
+    ...keyIfDefined("step", asNumber(step) ?? undefined),
     ...keyIfDefined("tieBreak", tieBreak === true ? true : undefined),
   };
 }
@@ -137,24 +135,22 @@ function binomialAtMost(k: number, n: number, p: number): number {
 }
 
 function plusTotalChances(sizes: readonly number[], share: number): Float64Array {
-  const chances = new Float64Array(sumOf(sizes) + 1);
-  chances[0] = 1;
-  const keep = 1 - share;
-  let reached = 0;
+  let chances = Float64Array.of(1);
   for (const size of sizes) {
-    for (let at = reached; at >= 0; at -= 1) {
-      const mass = chances[at] ?? 0;
-      chances[at] = mass * keep;
-      chances[at + size] = (chances[at + size] ?? 0) + mass * share;
-    }
-    reached += size;
+    const before = chances;
+    const won = new Float64Array(before.length + size);
+    won.set(
+      before.map((mass) => mass * share),
+      size,
+    );
+    chances = won.map((mass, at) => mass + (before[at] ?? 0) * (1 - share));
   }
   return chances;
 }
 
 export function upperBound(hits: number, trials: number): number {
   let [lo, hi] = [0, 1];
-  for (let halving = 0; halving < 40; halving += 1) {
+  while (hi - lo > ZERO_FLOOR) {
     const mid = (lo + hi) / 2;
     if (binomialAtMost(hits, trials, mid) > BOUND_TAIL) lo = mid;
     else hi = mid;
@@ -164,7 +160,7 @@ export function upperBound(hits: number, trials: number): number {
 
 export function signedRanks(differences: readonly number[]): number[] {
   const untied = differences.filter((one) => one !== 0);
-  const sizes = untied.map(Math.abs).toSorted((one, other) => one - other);
+  const sizes = Float64Array.from(untied, Math.abs).toSorted();
   return untied.map((one) => {
     const size = Math.abs(one);
     return Math.sign(one) * (sizes.indexOf(size) + sizes.lastIndexOf(size) + 2);
@@ -185,9 +181,7 @@ export function signFlipP(differences: readonly number[]): number {
   const sizes = differences.flatMap((one) => (one === 0 ? [] : [Math.abs(one)]));
   const total = sumOf(sizes);
   const from = Math.ceil((sumOf(differences) + total) / 2);
-  return from === total
-    ? 0.5 ** sizes.length
-    : Math.min(1, sumOf(plusTotalChances(sizes, 0.5).subarray(from)));
+  return from === total ? 0.5 ** sizes.length : sumOf(plusTotalChances(sizes, 0.5).subarray(from));
 }
 
 export const signTestP = (differences: readonly number[]) =>
@@ -196,12 +190,12 @@ export const signTestP = (differences: readonly number[]) =>
     differences.filter((one) => one !== 0).length,
     0.5,
   );
+const ranksFor = (differences: readonly number[], method: StepTest) =>
+  method === "sign" ? differences.map(Math.sign).filter((one) => one !== 0) : signedRanks(differences);
 export const wilcoxonP = (differences: readonly number[]) => signFlipP(signedRanks(differences));
 export function isScreenLosing(differences: readonly number[], method: StepTest = "wilcoxon"): boolean {
-  const untied = differences.filter((one) => one !== 0);
-  return (
-    untied.length >= 2 && sumOf(method === "sign" ? untied.map(Math.sign) : signedRanks(differences)) < 0
-  );
+  const ranks = ranksFor(differences, method);
+  return ranks.length >= 2 && sumOf(ranks) < 0;
 }
 export const isSignificant = (scores: readonly number[], level: number, method: StepTest = "wilcoxon") =>
   (method === "sign" ? signTestP(scores) : wilcoxonP(scores)) <= level;
@@ -233,9 +227,7 @@ export const scoresIn = (test: unknown): number[] => {
 };
 
 const testSizes = (differences: readonly number[], method: StepTest) =>
-  method === "sign"
-    ? differences.flatMap((one) => (one === 0 ? [] : [1]))
-    : signedRanks(differences).map(Math.abs);
+  ranksFor(differences, method).map(Math.abs);
 
 export const power = (
   differences: readonly number[],
@@ -244,7 +236,7 @@ export const power = (
   method: StepTest = "wilcoxon",
 ) => {
   const sizes = testSizes(differences, method);
-  return Math.min(1, sumOf(plusTotalChances(sizes, share).subarray(stepThreshold(sizes, level))));
+  return sumOf(plusTotalChances(sizes, share).subarray(stepThreshold(sizes, level)));
 };
 
 export function minDetectableWinRate(
@@ -256,7 +248,7 @@ export function minDetectableWinRate(
   const threshold = stepThreshold(sizes, level);
   if (threshold > sumOf(sizes)) return null;
   let [lo, hi] = [50, 100];
-  for (let step = 0; step < 6; step += 1) {
+  while (lo < hi) {
     const mid = Math.floor((lo + hi) / 2);
     if (sumOf(plusTotalChances(sizes, mid / 100).subarray(threshold)) >= DETECTION_CHANCE) hi = mid;
     else lo = mid + 1;
@@ -299,7 +291,7 @@ function observedObjectiveCeiling(
   const bestOf = rule.direction === "lower" ? Math.min : Math.max;
   const peak = isNumber(best)
     ? bestOf(best, ...observed)
-    : fallbackToObserved && observed.length > 0
+    : fallbackToObserved
       ? bestOf(...observed)
       : undefined;
   return objectiveCeiling(rule, peak);
@@ -397,10 +389,10 @@ export function objectiveScoreDelta(
 
 function orderFreeSum(gains: readonly number[]): number {
   const sizes = (sign: number) =>
-    gains
-      .filter((gain) => Math.sign(gain) === sign)
-      .map(Math.abs)
-      .toSorted((one, other) => one - other);
+    Float64Array.from(
+      gains.filter((gain) => Math.sign(gain) === sign),
+      Math.abs,
+    ).toSorted();
   return sumOf(sizes(1)) - sumOf(sizes(-1));
 }
 
@@ -410,7 +402,6 @@ const codeGain = (pair: Paired, f: number, o: number): number =>
     : objectiveScoreDelta(pair.objective, pair.objective.fresh[f], pair.objective.old[o]);
 
 function codeGains(pair: Paired): number[] {
-  if (pair.objective === undefined) return [];
   const gains: number[] = [];
   for (const [f, okF] of pair.fresh.entries())
     for (const [o, okO] of pair.old.entries())
@@ -505,15 +496,19 @@ export function wholePoints(points: number): number {
   return rounded === 0 ? 0 : rounded;
 }
 export function hasMaterialRegression(pairs: readonly Paired[]): boolean {
-  const regressed = (diffs: readonly number[]) =>
-    diffs.filter((d) => d < 0).length - diffs.filter((d) => d > 0).length >= 2 &&
-    diffs.reduce((s, d) => s + d, 0) < 0;
+  const regressed = (diffs: readonly number[]) => {
+    const { wins, losses } = testOf(diffs, "sign");
+    return losses - wins >= 2 && sumOf(diffs) < 0;
+  };
   const [valid, code]: [number[], number[]] = [[], []];
   for (const { judged: _judged, ...pair } of pairs) {
     const { validity, objective } = pointsOf(pair);
     const delta = wholePoints(validity);
     if (delta !== 0) valid.push(delta);
-    else if (objective >= 0 || codeGains(pair).every((gain) => gain < 0)) code.push(wholePoints(objective));
+    else {
+      const agreed = codeGains(pair).every((gain) => gain < 0);
+      code.push(wholePoints(agreed ? objective : Math.max(0, objective)));
+    }
   }
   return regressed(valid) || regressed(code);
 }
@@ -595,17 +590,19 @@ export const splitMirroredAA = (
   solvesPerHalf: number,
 ) => collectPairs(events, versions, { ...rest, old: harness, fresh: harness, mirrored: true }, solvesPerHalf);
 
-export function pinComparisonBuilds<
-  T extends {
-    readonly started: number;
-    readonly under: { readonly harness: string; readonly solverTools?: string | undefined };
-  },
->(solves: readonly T[]): T[] {
-  const ordered = solves.toSorted((a, b) => a.started - b.started);
-  const pinned = new Map(
-    ordered.toReversed().map(({ under }) => [under.harness, under.solverTools ?? under.harness] as const),
-  );
-  return ordered.filter(({ under }) => (under.solverTools ?? under.harness) === pinned.get(under.harness));
+interface Built {
+  readonly under: { readonly harness: string; readonly solverTools?: string | undefined };
+}
+const buildOf = ({ harness, solverTools }: Built["under"]) => solverTools ?? harness;
+
+export const firstBuilds = (solves: readonly Built[]) =>
+  new Map(solves.toReversed().map(({ under }) => [under.harness, buildOf(under)]));
+
+export function pinComparisonBuilds<T extends Built>(
+  solves: readonly T[],
+  pinned: ReadonlyMap<string, string> = firstBuilds(solves),
+): T[] {
+  return solves.filter(({ under }) => (pinned.get(under.harness) ?? buildOf(under)) === buildOf(under));
 }
 
 function collectPairs(
@@ -619,21 +616,12 @@ function collectPairs(
   const heldOut = new Set(held);
   const ownSolves = countedSolves(events, upTo, comparison).filter((s) => passed(s) !== null);
   const counted = pinComparisonBuilds(
-    ended(ranUnder(events, ownSolves, upTo)).filter(
-      (s) => s.under.side === "test" && settingId(s.under) === setting,
-    ),
+    ended(ranUnder(events, ownSolves, upTo))
+      .filter((s) => s.under.side === "test" && settingId(s.under) === setting)
+      .toSorted((a, b) => a.started - b.started),
   );
   const byKey = Map.groupBy(counted, ({ under }) => `${under.task}\u0000${under.harness}`);
-  const countedIds = objective === undefined ? null : new Set(counted.map(({ id }) => id));
-  const measures = new Map(
-    countedIds === null
-      ? []
-      : eventsOf(events, "verdict", upTo).flatMap(({ event: { data } }) =>
-          isString(data.solve) && countedIds.has(data.solve)
-            ? [[data.solve, objectiveOf(checkerVerdict(data))] as const]
-            : [],
-        ),
-  );
+  const verdicts = objective === undefined ? null : verdictsOf(events, upTo);
   const [disputed, short]: [string[], string[]] = [[], []];
   const cast = judge === undefined ? null : votesIn(events, comparison, upTo);
   const pairs = versions.flatMap((task, place): Paired[] => {
@@ -681,7 +669,7 @@ function collectPairs(
           "objective",
           objective === undefined
             ? undefined
-            : { ...objective, ...side(({ id }) => measures.get(id) ?? null) },
+            : { ...objective, ...side(({ id }) => objectiveOf(verdicts?.get(id)?.checker)) },
         ),
       },
     ];

@@ -42,35 +42,28 @@ export function jsonPathTokens(path: string): string[] | null {
   return tokens.slice(1).map((token) => (QUOTED_STEP.test(token) ? `.${token.slice(2, -2)}` : token));
 }
 
-export function resolveJsonPath(
-  root: JsonValue,
-  path: string,
-): { found: boolean; value: JsonValue | undefined } {
+const fieldOf = (value: JsonValue | undefined, name: string): JsonValue | undefined =>
+  isRecord(value) && Object.hasOwn(value, name) ? value[name] : undefined;
+
+export function resolveJsonPath(root: JsonValue, path: string): JsonValue | undefined {
   const tokens = jsonPathTokens(path);
-  if (tokens === null) return { found: false, value: undefined };
+  if (tokens === null) return undefined;
   let value: JsonValue | undefined = root;
   for (const token of tokens) {
-    if (token.startsWith("[") && Array.isArray(value) && Object.hasOwn(value, token.slice(1, -1))) {
-      value = value[Number(token.slice(1, -1))];
-    } else if (token.startsWith(".") && isRecord(value) && Object.hasOwn(value, token.slice(1))) {
-      value = value[token.slice(1)];
-    } else return { found: false, value: undefined };
+    if (!token.startsWith("[")) value = fieldOf(value, token.slice(1));
+    else value = Array.isArray(value) ? value[Number(token.slice(1, -1))] : undefined;
   }
-  return { found: true, value };
+  return value;
 }
 
 export function resolveJsonPointer(root: JsonValue | undefined, pointer: string): JsonValue | undefined {
-  if (pointer === "") return root;
-  if (!pointer.startsWith("/")) return undefined;
-  let value: JsonValue | undefined = root;
-  for (const raw of pointer.slice(1).split("/")) {
-    const token = raw.replaceAll("~1", "/").replaceAll("~0", "~");
-    if (Array.isArray(value)) {
-      const idx = /^(?:0|[1-9]\d*)$/u.test(token) ? Number(token) : -1;
-      if (idx < 0 || idx >= value.length) return undefined;
-      value = value[idx];
-    } else if (isRecord(value) && Object.hasOwn(value, token)) value = value[token];
-    else return undefined;
+  const [before, ...names] = pointer.split("/");
+  if (before !== "") return undefined;
+  let value = root;
+  for (const name of names) {
+    value = Array.isArray(value)
+      ? value[Number(name)]
+      : fieldOf(value, name.replaceAll("~1", "/").replaceAll("~0", "~"));
   }
   return value;
 }

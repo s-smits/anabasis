@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { resetOf, waitableProviderReason } from "../src/kernel/solve.ts";
 import { crashedRun } from "../src/campaign/admission.ts";
 import { affords, BudgetExhausted, flying } from "../src/campaign/opening.ts";
-import { append, type LogEvent, read } from "../src/kernel/log.ts";
+import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import type { TaskPackage } from "../src/kernel/task.ts";
 import {
   cloneDirectory,
@@ -232,7 +232,7 @@ describe("load and reserve admission", () => {
     const held = gate(log, host);
     await expect(flying(log, () => held.solve(TASK, HARNESS, kill.signal))).rejects.toBe(reason);
     expect(host.slept).toHaveLength(3);
-    expect(held.calls).toEqual([]);
+    expect([held.calls, affords(log, 1)]).toEqual([[], true]);
     await held.solve(TASK, HARNESS, new AbortController().signal);
     expect(held.calls).toEqual([TASK.taskId]);
     expect(host.slept).toHaveLength(3);
@@ -397,7 +397,7 @@ describe("shared solve reserve", () => {
   it("counts the reserve over the solves in flight in this process, whoever started them", async () => {
     const log = logIn("reserve");
     expect(affords(log, 99)).toBe(true);
-    append(log, "campaign.opened", { budget: { dollars: 1, reserve: 0.4 } });
+    append(log, "campaign.opened", { budget: { dollars: 1, reserve: 0.5 } });
     append(log, "checker.admitted", { digest: "e".repeat(64), billed: 99 });
     expect([affords(log, 2), affords(log, 3)]).toEqual([true, false]);
     await flying(log, async () => {
@@ -504,6 +504,9 @@ describe("the provider's named reset", () => {
     expect(await waitOut(log, daily, host.sleep, NOW, { solve: "s1" })).toBe(true);
     const weekly = "Weekly limit reached|1792416600";
     expect(await waitOut(log, weekly, host.sleep, NOW, { kill: AbortSignal.abort() })).toBe(false);
+    const kill = new AbortController();
+    const stopping = async () => kill.abort();
+    expect(await waitOut(logIn("stopped"), weekly, stopping, NOW, { kill: kill.signal })).toBe(false);
     const owners = [{ referee: "r1" }, { exam: "e1" }];
     for (const owner of owners) expect(await waitOut(log, weekly, host.sleep, NOW, owner)).toBe(true);
     expect(await waitOut(log, "limit reached|1791811800", host.sleep, new Date("2026-10-12T14:00:00Z"))).toBe(
@@ -529,11 +532,28 @@ describe("the provider's named reset", () => {
       expect(await waitOut(bareLog, reason, bareHost.sleep, NOW)).toBe(true);
     }
     expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(false);
-    append(bareLog, "comparison.reported", { abandoned: true, reading: "not-scored" });
-    expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(false);
-    append(bareLog, "campaign.ended", { ending: "environment", why: "limit" });
-    expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(true);
-    expect(bareHost.slept).toEqual([5 * 60_000, 10 * 60_000, 20 * 60_000, 5 * 60_000]);
+    expect(bareHost.slept).toEqual([5, 10, 20].map((each) => each * 60_000));
+    const between: [EventKind, LogEvent["data"], number][] = [
+      ["comparison.reported", { session: "g-1", reading: "not-scored" }, 5],
+      ["campaign.ended", { ending: "environment", why: "limit" }, 5],
+      ["exam.drafted", {}, 5],
+      ["referee.draft", { verdict: "approve" }, 5],
+      ["referee.draft", { verdict: "skipped" }, 10],
+      ["solve.finished", { ending: { outcome: "pass" } }, 5],
+      ["solve.finished", { ending: { outcome: "non-result" } }, 10],
+      ["build.turn", { billed: 1 }, 5],
+      ["build.turn", { billed: 0, usage: { totalTokens: 0 } }, 10],
+      ["build.turn", { usage: { totalTokens: 1 } }, 5],
+      ["campaign.waited", { for: "provider" }, 5],
+      ["campaign.waited", { load: 99 }, 10],
+    ];
+    for (const [at, [kind, data, minutesNext]] of between.entries()) {
+      const [each, eachHost] = [logIn(`bare-${String(at)}`), hostOf(() => 0)];
+      await waitOut(each, bare, eachHost.sleep, NOW);
+      append(each, kind, data);
+      await waitOut(each, bare, eachHost.sleep, NOW);
+      expect([kind, data, ...eachHost.slept]).toEqual([kind, data, 5 * 60_000, minutesNext * 60_000]);
+    }
   });
 
   it("starts the crash rule's count again, as an ending does, and a wait on the load does not", () => {
@@ -573,6 +593,21 @@ describe("the provider's named reset", () => {
     expect(crashedRun([...two, turn("b-3"), beside, crashed]).count).toBe(4);
     const row = ["x-1", "x-2", "x-3"].flatMap((id) => [ending("exam.finished", id, "crashed"), turn("b-3")]);
     expect(crashedRun([turn("b-3"), ...row]).count).toBe(3);
+    for (const [changed, checkpointed, count] of [
+      [true, "b-2", 0],
+      [true, "b-1", 2],
+      [false, "b-2", 2],
+    ] as const) {
+      const kept: LogEvent = {
+        kind: "build.checkpoint",
+        at: NOW.toISOString(),
+        data: { session: checkpointed },
+      };
+      const last = ending("build.finished", "b-2", "crashed");
+      expect(crashedRun([...two.slice(0, 1), kept, { ...last, data: { ...last.data, changed } }]).count).toBe(
+        count,
+      );
+    }
   });
 
   it("is waited out after any seat's session crashed on it, a draft's as a Builder's", async () => {
@@ -635,7 +670,7 @@ describe("the wait after a session the network failed", () => {
     }
   });
 
-  it("clones directories via native clonefile and falls back atomically on EXDEV or ENOTSUP", () => {
+  it("clones directories via native clonefile and falls back to a copy that appears whole", () => {
     const dir = mkdtempSync(join(tmpdir(), "ana-clone-dir-"));
     try {
       const source = join(dir, "src");
@@ -648,20 +683,13 @@ describe("the wait after a session the network failed", () => {
       expect(readFileSync(join(nativeDest, "sub", "file.txt"), "utf8")).toBe("payload\n");
       expect(readlinkSync(join(nativeDest, "sub", "link.txt"))).toBe("file.txt");
 
-      for (const [label, errno] of [
-        ["exdev", 18],
-        ["enotsup", 45],
-      ] as const) {
-        const dest = join(dir, `${label}-dest`);
-        cloneDirectory(source, dest, () => errno);
-        expect(readFileSync(join(dest, "sub", "file.txt"), "utf8")).toBe("payload\n");
-        expect(readlinkSync(join(dest, "sub", "link.txt"))).toBe("file.txt");
-        expect(() => cloneDirectory(source, dest, () => errno)).toThrow("already exists");
-      }
-
-      const deniedDest = join(dir, "denied-dest");
-      expect(() => cloneDirectory(source, deniedDest, () => 13)).toThrow("errno 13");
-      expect(existsSync(deniedDest)).toBe(false);
+      const dest = join(dir, "later", "copied");
+      cloneDirectory(source, dest, () => false);
+      expect(readFileSync(join(dest, "sub", "file.txt"), "utf8")).toBe("payload\n");
+      expect(readlinkSync(join(dest, "sub", "link.txt"))).toBe("file.txt");
+      expect(() => cloneDirectory(source, dest)).toThrow("already exists");
+      expect(() => cloneDirectory(join(dir, "missing"), join(dir, "none"), () => false)).toThrow("ENOENT");
+      expect(existsSync(join(dir, "none"))).toBe(false);
       expect(readdirSync(dir).filter((name) => name.startsWith(".clone-"))).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });

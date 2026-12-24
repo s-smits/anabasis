@@ -6,7 +6,7 @@ import {
   type Plan,
   referenceRoom,
   type ScheduledAction,
-  sessionEnded,
+  SESSION_FINISHED_KINDS,
   short,
 } from "#src/campaign/admission.ts";
 import {
@@ -166,7 +166,9 @@ export function gated(
 }
 
 export function crashedSeat(events: readonly LogEvent[]): WaitingSeat {
-  const last = events.findLast((event) => sessionEnded(event) && event.data.ended === "crashed");
+  const last = eventsOf(events, SESSION_FINISHED_KINDS).findLast(
+    ({ event }) => event.data.ended === "crashed",
+  )?.event;
   const session = asString(last?.data.session);
   return session === null ? {} : { [last?.kind === "build.finished" ? "build" : "exam"]: session };
 }

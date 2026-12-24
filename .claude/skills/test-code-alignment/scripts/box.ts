@@ -1,14 +1,19 @@
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord } from "#src/meta/json-shape.ts";
+import { homedir, systemType } from "#src/meta/os.ts";
 import { join, resolve } from "#src/meta/path.ts";
 
-export const INSIDE = "/etc/ana-mutate-box";
-const MEMORY_EVENTS = "/sys/fs/cgroup/memory.events";
-const SHUT_IN =
-  "bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --unshare-user --unshare-pid --unshare-net --die-with-parent".split(
+const MEMORY_EVENTS = "/proc/vmstat";
+const SHUT_IN = [
+  ..."bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run --ro-bind-try /run/systemd/resolve /run/systemd/resolve --unshare-user --unshare-pid --unshare-net --die-with-parent".split(
     " ",
-  );
+  ),
+  "--overlay-src",
+  homedir(),
+  "--tmp-overlay",
+  homedir(),
+];
 const KILLED_FROM_INSIDE = 137;
 const ENDS_PROCESSES =
   /\bkill(?!ed\b)\w*\(|\b(?:p?pid|pgid)s?\b|stopProcessTree|\bSIG(?:KILL|TERM|INT|HUP)\b|\b(?:pkill|killall|bootout|launchctl)\b|\bkill -|"kill"|endHolders|\w+AndReap\w+/u;
@@ -17,7 +22,7 @@ const DELETES =
 
 const HANDS_ON = /^(?:src\/meta|tools\/runs|\.claude\/skills\/test-code-alignment\/scripts)\//u;
 
-export const inBox = (): boolean => existsSync(INSIDE);
+export const inBox = (): boolean => systemType() === "Linux" && Bun.which("bwrap") !== null;
 
 export function boxable(root: string): boolean {
   const manifest = join(root, "package.json");
@@ -36,7 +41,7 @@ export function boxOnly(root: string, files: readonly string[]): ReadonlySet<str
   );
 }
 
-// SAFETY: in the box a test run of this repository sees its own processes alone and writes in its own folders alone, so a mutant that ends or deletes everything harms that run and nothing beside it.
+// SAFETY: in the box a test run of this repository sees its own processes alone and writes in its own folders alone, or in a layer over the home folder that ends with it, so a mutant that ends or deletes everything harms that run and nothing beside it.
 export const shutIn = (
   argv: readonly string[],
   folders: readonly string[],

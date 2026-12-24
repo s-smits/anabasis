@@ -13,16 +13,18 @@ import {
 } from "#src/meta/filesystem.ts";
 import { addedLines, gitMaybe, gitText } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isString, keysIf } from "#src/meta/json-shape.ts";
+import { asRecord, isString, keyIfDefined, keysIf } from "#src/meta/json-shape.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/process.ts";
 import { compareCodeUnits } from "#src/meta/digest.ts";
 import { within } from "#tools/runtime/gate.ts";
 import { isCompleteResult } from "./fleet.ts";
-import { clustersOf } from "./report.ts";
+import { clustersOf, removes } from "./report.ts";
+import { type EnteredFiles, runMarked } from "./entered.ts";
 import { type Job, runMutants } from "./mutate.ts";
 import { alignmentScope, suiteSelector } from "./reach.ts";
-import { answeredBy, LEDGER, mutantIds, mutantsOf, type Result, resultsOf, verdictOf } from "./shared.ts";
+import { mutantIds, mutantsOf } from "./faults.ts";
+import { answeredBy, LEDGER, type Result, resultsOf, verdictOf } from "./shared.ts";
 
 const slug = (owner: string) => owner.replaceAll("/", "_").replace(/\.ts$/u, "");
 const stem = (owner: string, base: string | null) =>
@@ -225,7 +227,12 @@ function writeReport(pass: {
           "",
         ]
       : []),
-    ...openNow.map(({ detail }) => `- \`${detail}\``),
+    ...[...Map.groupBy(openNow, removes)].flatMap(([goes, rows]) => [
+      goes ? "## No test notices these going" : "## No test checks these decisions",
+      "",
+      ...rows.map(({ detail }) => `- \`${detail}\``),
+      "",
+    ]),
   ];
   writeFileSync(join(here, "report.md"), `${lines.join("\n")}\n`);
   return { total: now.length, survived: openNow.length, unread: tally(now, "unread") };
@@ -247,6 +254,29 @@ function restoreDirtyOutputs(preRun: ReadonlyMap<string, string | null>): void {
     if (prior === null) rmSync(outPath, { force: true });
     else writeFileSync(outPath, prior);
   }
+}
+
+const unfinishedOf = (jobs: ReturnType<typeof planOf>["jobs"]) =>
+  jobs.filter(({ out, ids, suites }) => {
+    const names = Object.keys(suites);
+    const read = resultsOf(out).filter(
+      (row) => verdictOf(row) !== "unread" && isCompleteResult(row, names, true),
+    );
+    return !ids.isSubsetOf(new Set(read.map(({ id }) => id)));
+  });
+
+async function withEntered(tree: string, jobs: ReturnType<typeof planOf>["jobs"]): Promise<readonly Job[]> {
+  const open = unfinishedOf(jobs);
+  if (open.length === 0) return jobs;
+  const suites = new Set(open.flatMap((job) => Object.values(job.suites).flat()));
+  const files = open.map(({ file }) => file);
+  const none: EnteredFiles = {};
+  const { entered, failed } = await runMarked(tree, files, [...suites], 1800).catch((error: unknown) => ({
+    entered: none,
+    failed: `every fault meets all its suites, as ${errorMessage(error)}`,
+  }));
+  if (failed !== null) console.error(`nightly: ${failed}`);
+  return jobs.map((job) => ({ ...job, ...keyIfDefined("entered", entered[job.file]) }));
 }
 
 async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
@@ -293,7 +323,7 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
   const deadline = deadlineOf(args.value("until"));
   if (jobs.length > 0 && Date.now() < deadline) {
     try {
-      await runMutants(tree, jobs, {
+      await runMutants(tree, await withEntered(tree, jobs), {
         fleet: true,
         local: localArg ?? undefined,
         stopAtKill: true,
@@ -314,15 +344,7 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
     console.error(`nightly: working tree or HEAD changed during run at ${tree}; discarding dirty rows`);
     return 3;
   }
-  const unfinished = jobs.flatMap(({ file, out, ids, suites }) => {
-    const suiteNames = Object.keys(suites);
-    const got = new Set(
-      resultsOf(out)
-        .filter((row) => verdictOf(row) !== "unread" && isCompleteResult(row, suiteNames, true))
-        .map(({ id }) => id),
-    );
-    return [...ids].some((id) => !got.has(id)) ? [file] : [];
-  });
+  const unfinished = unfinishedOf(jobs).map(({ file }) => file);
   const complete = unfinished.length === 0 && untested.length === 0;
   const stats = writeReport({ tree, here, head, base, jobs, untested, unfinished, survivors });
   if (complete && stats.unread === 0 && pinned === null) {

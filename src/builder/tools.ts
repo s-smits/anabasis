@@ -1,7 +1,6 @@
 import {
   effectiveRulings,
   isExcludedRejection,
-  limitsIn,
   practiceRan,
   rejected,
   type Solve,
@@ -59,7 +58,6 @@ import {
   codingTools,
   ending as endSession,
   ENVIRONMENT_NOTES,
-  environmentNotesOf,
   prepareImage,
   text,
   tool,
@@ -148,12 +146,12 @@ export function againstOf(
   if (rule === undefined) return () => null;
   const codeItems = (rule.items ?? []).map(({ id }) => id);
   const { bests, bestScores } = poolOf(events);
-  return (version) => {
-    const [author, itemAuthors] = [bests.get(version) ?? null, bestScores.get(version) ?? null];
-    return author === null && !(codeItems.length > 0 && rule.scale === "unit")
-      ? null
-      : { rule, author, itemAuthors, codeItems };
-  };
+  return (version) => ({
+    rule,
+    author: bests.get(version) ?? null,
+    itemAuthors: bestScores.get(version) ?? null,
+    codeItems,
+  });
 }
 
 const endingText = (ending: Ending): string =>
@@ -189,15 +187,15 @@ export function measuredText(verdicts: Verdicts, solve: string, against: Against
 export function usedText(solve: Solve | undefined): string {
   if (solve?.end == null) return "";
   const { start, end } = solve;
-  const limits = limitsIn(start.limits);
-  if (!isNumber(end.seconds) || !isNumber(end.turns) || limits === null) return "";
-  const given = limits.modelTurns === undefined ? "" : ` of ${String(limits.modelTurns)}`;
+  const { wallSeconds, modelTurns } = asRecord(start.limits) ?? {};
+  if (!isNumber(end.seconds) || !isNumber(end.turns) || !isNumber(wallSeconds)) return "";
+  const given = isNumber(modelTurns) ? ` of ${String(modelTurns)}` : "";
   const tokens = asRecord(end.tokens);
   const counted =
     tokens === null
       ? ""
       : `, and read ${String(numberOf(tokens.input) + numberOf(tokens.cacheRead) + numberOf(tokens.cacheWrite))} tokens and wrote ${String(numberOf(tokens.output))}`;
-  return ` It took ${clockText(end.seconds)} of ${clockText(limits.wallSeconds)} and ${plural(end.turns, "model turn")}${given}${counted}.`;
+  return ` It took ${clockText(end.seconds)} of ${clockText(wallSeconds)} and ${plural(end.turns, "model turn")}${given}${counted}.`;
 }
 
 function callsText(calls: readonly Call[], programs: readonly string[]): string {
@@ -319,17 +317,17 @@ function itemDeltaText(
       const value = ownScore(scoresOf(verdicts.get(id)?.checker), item);
       return value === undefined ? [] : [value];
     });
-  let weak = false;
+  let fewest = Infinity;
   const parts = codeItems.flatMap((item) => {
     const [oldVals, freshVals] = [valsFor(pair.old, item), valsFor(pair.fresh, item)];
     const [oldVal, freshVal] = [mean(oldVals), mean(freshVals)];
     if (oldVal === null || freshVal === null) return [];
-    if (oldVals.length < 2 || freshVals.length < 2) weak = true;
+    fewest = Math.min(fewest, oldVals.length, freshVals.length);
     return [`${item} ${dirOf(objectiveScoreDelta(UNIT_RULE, freshVal, oldVal))}`];
   });
   return parts.length === 0
     ? ""
-    : ` Items vs reference${pair.repeated && weak ? " (under 2 valid observations per arm; weak evidence)" : ""}: ${parts.join(", ")}.`;
+    : ` Items vs reference${pair.repeated && fewest < 2 ? " (under 2 valid observations per arm; weak evidence)" : ""}: ${parts.join(", ")}.`;
 }
 
 function practiceOutcome({ objective }: Contract, pair: Paired, diff: number): string {
@@ -337,14 +335,13 @@ function practiceOutcome({ objective }: Contract, pair: Paired, diff: number): s
   if (unsolved(pair)) return "Neither valid, quality unassessed";
   if (!validTied(pair)) return `Validity ${dirOf(diff)}, quality unassessed`;
   if (codeObjective(objective) !== undefined) return `Code ${dirOf(diff)}, qualitative work unassessed`;
-  return pair.old.every(Boolean) && pair.fresh.every(Boolean)
+  return pair.old.every(Boolean)
     ? "Both valid, quality unassessed"
     : "Equal validity rates, quality unassessed";
 }
 
 function pairedSummary(
   bench: Pick<Bench, "request" | "tasks" | "reference" | "faulty">,
-  events: readonly LogEvent[],
   folded: {
     readonly practice: ReturnType<typeof practiceRecords>;
     readonly verdicts: Verdicts;
@@ -352,12 +349,7 @@ function pairedSummary(
   },
   under: "harness" | "reference",
 ) {
-  const [refDigest, { practice }, digests, states] = [
-    bench.reference.harness.digest,
-    folded,
-    new Set<string>(),
-    taskStates(events),
-  ];
+  const [refDigest, { practice }, digests] = [bench.reference.harness.digest, folded, new Set<string>()];
   const { objective } = bench.request.contract;
   const rule = codeObjective(objective);
   const codeItems = (rule?.items ?? []).map(({ id }) => id);
@@ -374,7 +366,7 @@ function pairedSummary(
   const pairs = new Map<string, { old: string[]; fresh: string[]; result: string; repeated: boolean }>();
   const [repeatedDiffs, singleDiffs, aaDiffs]: [number[], number[], number[]] = [[], [], []];
   for (const { version } of bench.tasks) {
-    if (states.get(version) === "disputed" || bench.faulty.has(version)) continue;
+    if (bench.faulty.has(version)) continue;
     const candidate = practice.candidateFor(version, under === "reference");
     const old = practice.records.get(version)?.get(refDigest)?.solves ?? [];
     if (candidate === null || old.length === 0) continue;
@@ -516,7 +508,7 @@ async function formatPracticeResults(
   const folded = { practice: focused, solves, verdicts: verdictsOf(events) };
   const last = new Map(flat.map(({ task }, at) => [task.version, at]));
   const programs = installedPrograms(ran.harness.toolTree);
-  const { lineFor, summary } = pairedSummary(bench, events, folded, under);
+  const { lineFor, summary } = pairedSummary(bench, folded, under);
   const said = flat.map(({ task, solve, ending, lines }, at) => {
     const shown = isExcludedRejection(events, { id: solve, ending }, stands)
       ? "rejection set aside"
@@ -723,7 +715,6 @@ export function traceTool(bench: Bench): AgentTool {
         });
       const turns: Turn[] = [];
       const calls: Call[] = [];
-      const wantTurns = args.call === undefined;
       eachEvent(
         bench.request.log,
         (event, index) => {
@@ -732,7 +723,7 @@ export function traceTool(bench: Bench): AgentTool {
           if (found?.part === "turn") turns.push(found);
           else if (found?.part === "call") calls.push(found);
         },
-        (kind) => kind !== "solve.call" && (!wantTurns || kind !== "solve.turn"),
+        (kind) => kind !== "solve.call" && kind !== "solve.turn",
       );
       if (args.call !== undefined) return text(callText(calls, args.call));
       const answer =
@@ -791,7 +782,7 @@ export function finishTool(bench: Bench, unmeasured?: Unmeasured): AgentTool {
       const stands = await finishNotice(bench, unmeasured);
       if (stands !== null) throw new Error(`Not finished. ${stands}`);
       bench.note = args.note.trim();
-      const notes = environmentNotesOf(args.environment_notes);
+      const notes = args.environment_notes;
       if (notes !== undefined) bench.environmentNotes = notes;
       return endSession(text("Finished."));
     },

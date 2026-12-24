@@ -3,9 +3,11 @@ import { claimRoot, solveDirs } from "../src/sandbox/policy.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
+import { FileError } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { Contract } from "../src/kernel/contract.ts";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -16,7 +18,6 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import {
-  capturedFiles,
   DELIVERABLES,
   fileRowBytes,
   keepAnswerFiles,
@@ -27,9 +28,18 @@ import {
 import { append, read } from "../src/kernel/log.ts";
 import { verdictsOf } from "../src/kernel/solves.ts";
 import { hashJsonValue, sha256 } from "../src/meta/digest.ts";
+import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { type Desk, openDesk, submitTool, text, tool } from "../src/tools/answer.ts";
+import {
+  type Desk,
+  endingWith,
+  installToolCli,
+  openDesk,
+  submitTool,
+  text,
+  tool,
+} from "../src/tools/answer.ts";
 import { sandboxBase } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { zipOf } from "./helpers/zip.ts";
@@ -106,25 +116,55 @@ describe("submit", () => {
     expect(() => readAnswerFiles(s.log, manifest)).toThrow("does not match its manifest");
   });
 
-  it.each(["root", "file", "directory"])(
-    "refuses a %s symlink out of the deliverables folder, then permits a retry",
+  it.each(["root", "file", "directory", "backslash", "closed", "locked", "shut"])(
+    "refuses a %s symlink out of the deliverables folder, a backslash in a name or a closed file or folder, then permits a retry",
     async (kind) => {
       const s = solving();
       s.answer('{"span":4}');
       const folder = join(s.home, "deliverables");
-      if (kind === "root") symlinkSync(s.home, folder);
+      const outside = join(s.home, "outside");
+      mkdirSync(outside);
+      writeFileSync(join(outside, "memo.md"), "x");
+      if (kind === "root") symlinkSync(outside, folder);
       else {
-        mkdirSync(folder);
-        symlinkSync(kind === "file" ? join(s.home, "answer.json") : s.home, join(folder, "escape"));
+        const sub = join(folder, "sub");
+        mkdirSync(sub, { recursive: true });
+        if (kind === "backslash") writeFileSync(join(sub, String.raw`a\b`), "");
+        else if (kind === "closed") writeFileSync(join(sub, "closed"), "", { mode: 0 });
+        else if (kind === "locked") chmodSync(sub, 0);
+        else if (kind === "shut") chmodSync(folder, 0);
+        else symlinkSync(kind === "file" ? join(s.home, "answer.json") : s.home, join(folder, "escape"));
       }
       const result = await s.submit();
       expect(result.terminate).toBe(false);
-      expect(result.text).toMatch(/symlink|symbolic|directory/u);
+      expect(result.text).toMatch(/symlink|symbolic|directory|a\\b holds a backslash|permission denied/u);
       expect(s.desk.submitted).toBeUndefined();
+      if (kind === "shut") chmodSync(folder, 0o700);
+      if (kind === "locked") chmodSync(join(folder, "sub"), 0o700);
       rmSync(folder, { recursive: true, force: true });
       expect((await s.submit()).terminate).toBe(true);
     },
   );
+
+  it("refuses a file swapped for a link after the listing, and a folder it cannot look at", async () => {
+    const s = solving();
+    s.answer('{"span":4}');
+    mkdirSync(join(s.home, "deliverables"));
+    symlinkSync(join(s.home, "answer.json"), join(s.home, "deliverables", "swapped"));
+    const [listDir, fileInfo] = [s.env.listDir.bind(s.env), s.env.fileInfo.bind(s.env)];
+    s.env.listDir = async (path, context) => {
+      const listed = await listDir(path, context);
+      return listed.ok
+        ? { ...listed, value: listed.value.map((each) => ({ ...each, kind: "file" })) }
+        : listed;
+    };
+    expect((await s.submit()).text).toMatch(/symlink|symbolic/u);
+    s.env.listDir = listDir;
+    s.env.fileInfo = async () => ({ ok: false, error: new FileError("permission_denied", "no entry") });
+    expect((await s.submit()).text).toContain("no entry");
+    s.env.fileInfo = fileInfo;
+    expect(s.desk.submitted).toBeUndefined();
+  });
 
   it("reads an answer.json that links to the answer, as head -c read it", async () => {
     const s = solving();
@@ -135,10 +175,10 @@ describe("submit", () => {
     expect(s.desk.submitted).toEqual({ span: 5 });
   });
   it("refuses paths leaving the folder even in a malformed capture or manifest", () => {
-    expect(capturedFiles([{ path: "a".repeat(255), base64: "eA==" }])).toHaveLength(1);
+    expect(textFiles([{ path: "a".repeat(255), base64: "eA==" }])).toHaveLength(1);
     const full = (bytes: number) => [{ path: "full.bin", base64: Buffer.alloc(bytes).toString("base64") }];
-    expect(capturedFiles(full(DELIVERABLES.bytes))).toHaveLength(1);
-    expect(() => capturedFiles(full(DELIVERABLES.bytes + 1))).toThrow(/bounds/u);
+    expect(textFiles(full(DELIVERABLES.bytes))).toHaveLength(1);
+    expect(() => textFiles(full(DELIVERABLES.bytes + 1))).toThrow(/bounds/u);
     for (const path of [
       "../answer.json",
       "/answer.json",
@@ -149,7 +189,7 @@ describe("submit", () => {
       "a/./b",
       "a".repeat(256),
     ]) {
-      expect(() => capturedFiles([{ path, base64: "eA==" }])).toThrow();
+      expect(() => textFiles([{ path, base64: "eA==" }])).toThrow();
       expect(() => manifestOf([{ path, bytes: 1, sha256: "a".repeat(64) }])).toThrow();
     }
     expect(() => textFiles([{ path: "bad.bin", base64: "not-valid-base64!" }])).toThrow(
@@ -167,24 +207,24 @@ describe("submit", () => {
       ["[Content_Types].xml", "\u00EF\u00BB\u00BF<Types/>", false],
       ["xl/media/image1.png", "\u0089PNG\r\n", false],
     ]);
-    const [file] = capturedFiles([{ path: "report.xlsx", base64: book.toString("base64") }]);
+    const [file] = textFiles([{ path: "report.xlsx", base64: book.toString("base64") }]);
     expect(file?.text).toBeUndefined();
     expect(file?.entries).toEqual([
       { path: "xl/worksheets/sheet1.xml", text: sheet },
       { path: "[Content_Types].xml", text: "\uFEFF<Types/>" },
     ]);
     const cut = book.subarray(0, -30).toString("base64");
-    expect(capturedFiles([{ path: "cut.xlsx", base64: cut }])[0]?.entries).toBeUndefined();
+    expect(textFiles([{ path: "cut.xlsx", base64: cut }])[0]?.entries).toBeUndefined();
     const csv = Buffer.from("a,b").toString("base64");
-    expect(capturedFiles([{ path: "a.csv", base64: csv }])[0]?.entries).toBeUndefined();
-    const streamed = capturedFiles([{ path: "book.xlsx", base64: PYTHON_ZIP }])[0]?.entries;
+    expect(textFiles([{ path: "a.csv", base64: csv }])[0]?.entries).toBeUndefined();
+    const streamed = textFiles([{ path: "book.xlsx", base64: PYTHON_ZIP }])[0]?.entries;
     expect(streamed?.map(({ path }) => path)).toEqual(["xl/worksheets/sheet1.xml", "xl/empty.xml"]);
     expect(streamed?.[0]?.text).toContain("<f>SUM(A1:A9)</f><v>12.5</v>");
   });
 
   it("bounds what a set of archives inflates to, and gives a file past it none of its members", () => {
     const half = zipOf([["a.xml", "\0".repeat(9 * 1024 * 1024), true]]).toString("base64");
-    const [first, second] = capturedFiles([
+    const [first, second] = textFiles([
       { path: "one.xlsx", base64: half },
       { path: "two.xlsx", base64: half },
     ]);
@@ -194,14 +234,12 @@ describe("submit", () => {
       ["a.xml", "1", false],
       ["a.xml", "2", false],
     ]).toString("base64");
-    expect(capturedFiles([{ path: "twice.xlsx", base64: twice }])[0]?.entries).toBeUndefined();
+    expect(textFiles([{ path: "twice.xlsx", base64: twice }])[0]?.entries).toBeUndefined();
     const bomb = zipOf([
       ["small.xml", "<a/>", true],
       ["bomb.xml", "\0".repeat(16 * 1024 * 1024 + 1), true],
     ]);
-    expect(
-      capturedFiles([{ path: "bomb.xlsx", base64: bomb.toString("base64") }])[0]?.entries,
-    ).toBeUndefined();
+    expect(textFiles([{ path: "bomb.xlsx", base64: bomb.toString("base64") }])[0]?.entries).toBeUndefined();
   });
 
   it("gives a control's archive members to a check as a solver's would be", () => {
@@ -259,6 +297,9 @@ describe("submit", () => {
     expect(result.terminate).toBe(false);
     expect(result.text).toContain("larger");
     expect(s.desk.submitted).toBeUndefined();
+    const [name, size] = kind === "file" ? ["large.bin", 16] : ["second.bin", 8];
+    writeFileSync(join(folder, name), Buffer.alloc(size * 1024 * 1024));
+    expect((await s.submit()).terminate).toBe(true);
   });
 
   it("accepts exactly 64 files and refuses a 65th even when every file is empty", async () => {
@@ -312,9 +353,82 @@ describe("submit", () => {
       expect(result.text).toMatch(reason);
       expect(desk.submitted).toBeUndefined();
     }
-    answer('{"span": 4}');
+    answer('{"span": 4}'.padEnd(1024 * 1024));
     expect((await submit()).terminate).toBe(true);
     expect(desk.submitted).toEqual({ span: 4 });
+  });
+
+  it("shows a long result as its first and last lines, within what an agent may see", async () => {
+    const said = Array.from({ length: 3000 }, (_, at) => `line ${String(at)}`);
+    const long = tool({
+      name: "long",
+      description: "Long output.",
+      parameters: submitTool(openDesk(), CONTRACT).parameters,
+      execute: async () => text(said.join("\n")),
+    });
+    const api: Pick<ToolExecutionApi, "callId"> = { callId: "call" };
+    // SAFETY: a result without a place to spill reads nothing from the execution API.
+    const [part] = (await long.execute({}, api as ToolExecutionApi, BACKGROUND_CONTEXT)).output ?? [];
+    const lines = part?.type === "text" ? part.text.split("\n") : [];
+    expect([lines[0], lines.at(-1)]).toEqual([said[0], said.at(-1)]);
+    expect(lines.length).toBeGreaterThan(1990);
+    expect(lines.length).toBeLessThanOrEqual(2000);
+  });
+
+  it("gives every field of a tool an option name of its own", () => {
+    const { home } = solving();
+    const fields = ["fooBar", "foo_bar", "foo-bar-2", "help", "HTTPServer_"];
+    const properties = Object.fromEntries(fields.map((name) => [name, { type: "string" }]));
+    installToolCli(home, [
+      { name: "one", description: "One.", parameters: { type: "object", properties, required: ["help"] } },
+      { name: "two", description: "Two.", parameters: { type: "object", properties: { n: {} } } },
+    ]);
+    const kept = readdirSync(home, { recursive: true, encoding: "utf8" }).find((path) =>
+      path.endsWith("tools.json"),
+    );
+    const [one, two] = parseJsonAs<{ options: { cliName: string; required: boolean }[] }[]>(
+      readFileSync(join(home, kept ?? ""), "utf8"),
+    );
+    expect(one?.options.map(({ cliName, required }) => [cliName, required])).toEqual([
+      ["foo-bar", false],
+      ["foo-bar-3", false],
+      ["foo-bar-2", false],
+      ["help-2", true],
+      ["http-server", false],
+    ]);
+    expect(two?.options.map(({ required }) => required)).toEqual([false]);
+  });
+
+  it("leaves a result at the limit whole, and adds a closing note only where there is one", async () => {
+    // SAFETY: a result without a place to spill reads nothing from the execution API.
+    const api = { callId: "call" } as ToolExecutionApi;
+    const saying = (said: string) =>
+      tool({
+        name: "say",
+        description: "Says it.",
+        parameters: submitTool(openDesk(), CONTRACT).parameters,
+        execute: async () => {
+          if (said === "") throw new Error("nothing to say");
+          return text(said);
+        },
+      });
+    for (const [most, whole] of [
+      ["x".repeat(50 * 1024 - 512), true],
+      ["x".repeat(50 * 1024 - 511), false],
+      ["\n".repeat(1997), true],
+      ["\n".repeat(1998), false],
+    ] as const) {
+      const { output } = await saying(most).execute({}, api, BACKGROUND_CONTEXT);
+      expect(Bun.deepEquals(output, text(most).output)).toBe(whole);
+    }
+    for (const [note, noted, failed] of [
+      ["", ["said"], "nothing to say"],
+      ["2 left", ["said", "2 left"], "nothing to say\n\n2 left"],
+    ] as const) {
+      const run = (said: string) => endingWith(saying(said), () => note).execute({}, api, BACKGROUND_CONTEXT);
+      expect((await run("said")).output).toEqual(noted.map((part) => ({ type: "text", text: part })));
+      await expect(run("")).rejects.toThrow(new Error(failed));
+    }
   });
 
   it("reads literal shell metacharacters safely without invoking a shell", async () => {
@@ -338,7 +452,7 @@ describe("submit", () => {
     expect(desk.submitted).toBeUndefined();
   });
 
-  it("captures new and modified plain workspace files when deliverables/ is absent, skipping unchanged inputs and host metadata", async () => {
+  it("captures new and modified plain workspace files when deliverables/ is empty, skipping unchanged inputs, host metadata and what it may not read", async () => {
     const unchangedBytes = Buffer.from("a,b\n1,2\n");
     const editedBytes = Buffer.from("x,y\n3,4\n");
     const seeded = { "data/in.csv": sha256(unchangedBytes), "data/edit.csv": sha256(editedBytes) };
@@ -351,8 +465,12 @@ describe("submit", () => {
     writeFileSync(join(s.home, "report.md"), "# Summary\n");
     writeFileSync(join(s.home, "public", "task.json"), "{}");
     writeFileSync(join(s.home, ".cache", "tmp.txt"), "skip");
+    writeFileSync(join(s.home, "closed.txt"), "skip", { mode: 0 });
+    mkdirSync(join(s.home, "closed"), { mode: 0 });
+    mkdirSync(join(s.home, "deliverables"));
     s.answer('{"span":4}');
     expect((await s.submit()).terminate).toBe(true);
+    chmodSync(join(s.home, "closed"), 0o700);
     expect(s.desk.files?.map(({ path, text: body }) => [path, body])).toEqual([
       ["data/edit.csv", "x,y\n3,99\n"],
       ["report.md", "# Summary\n"],
@@ -363,6 +481,9 @@ describe("submit", () => {
     writeFileSync(join(large.home, "a-output.txt"), "x");
     writeFileSync(join(large.home, "z-input.bin"), fullSeeded);
     large.answer('{"span":4}');
+    writeFileSync(join(large.home, "z-input.bin"), Buffer.alloc(DELIVERABLES.bytes, 98));
+    expect((await large.submit()).text).toContain("z-input.bin is larger than");
+    writeFileSync(join(large.home, "z-input.bin"), fullSeeded);
     expect((await large.submit()).terminate).toBe(true);
     expect(large.desk.files?.map(({ path, text: body }) => [path, body])).toEqual([["a-output.txt", "x"]]);
   });
@@ -387,12 +508,14 @@ describe("submit", () => {
         writeFileSync(join(dirs.home, "~"), "tilde-file");
         const desk = openDesk();
         const api: Pick<ToolExecutionApi, "callId" | "env"> = { callId: "call", env };
-        // SAFETY: submit reads only `api.env` from the execution API.
-        const submitted = await submitTool(desk, CONTRACT).execute(
-          {},
-          api as ToolExecutionApi,
-          BACKGROUND_CONTEXT,
-        );
+        const submit = () =>
+          // SAFETY: submit reads only `api.env` from the execution API.
+          submitTool(desk, CONTRACT).execute({}, api as ToolExecutionApi, BACKGROUND_CONTEXT);
+        const large = join(dirs.home, "large.bin");
+        writeFileSync(large, Buffer.alloc(DELIVERABLES.bytes + 1));
+        expect(JSON.stringify((await submit()).output)).toContain("large.bin is larger than");
+        rmSync(large);
+        const submitted = await submit();
         expect(submitted.control?.terminate).toBe(true);
         expect(desk.submitted).toEqual({ span: 7 });
         expect(desk.files?.map(({ path, text: body }) => [path, body])).toEqual([
@@ -441,6 +564,13 @@ describe("submit", () => {
       submit.execute({}, execApi, BACKGROUND_CONTEXT),
       submit.execute({ malformed: "conflicting call" }, execApi, BACKGROUND_CONTEXT),
     ]);
+    const stopped = { ...BACKGROUND_CONTEXT, abortSignal: AbortSignal.abort() };
+    await expect(submit.execute({}, execApi, stopped)).rejects.toThrow("cancelled");
+    // SAFETY: a call without a place to work is refused before anything else is read.
+    const nowhere = { callId: "nowhere" } as ToolExecutionApi;
+    await expect(submitTool(openDesk(), CONTRACT).execute({}, nowhere, BACKGROUND_CONTEXT)).rejects.toThrow(
+      "environment",
+    );
     expect(maxHooks).toBe(1);
     expect(desk.submitted).toEqual({ span: 9 });
     expect(desk.flagged).toBeUndefined();

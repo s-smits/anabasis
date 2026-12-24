@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, storedZip } from "../src/meta/filesystem.ts";
+import { mkdtempSync, readFileSync, rmSync, storedZip, zipMembers } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { type AnswerFile, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
@@ -156,6 +156,7 @@ describe("the offline file extractor", () => {
     const bad = extract(plain("bad.ipynb", "{not json"));
     expect(bad.fault).toContain("could not read bad.ipynb");
     expect(bad.text).toBe("{not json");
+    expect(extract(plain("empty.ipynb", "{}")).fault).toContain("a notebook without cells");
     expect(
       extract({ path: "chart.png", base64: Buffer.from([0x89, 0x50]).toString("base64") }),
     ).toMatchObject({ kind: "binary", text: "", fault: null });
@@ -280,6 +281,38 @@ describe("the offline file extractor", () => {
     );
     expect(cappedSlides.fault).toBeNull();
     expect(cappedSlides.text).toEndWith("\n[truncated]");
+  });
+
+  it("reads an archive another program made, and nothing of one that contradicts itself", () => {
+    const made = Buffer.from(
+      "UEsDBBQAAAAAAAAAIVwAAAAAAAAAAAAAAAACAAAAYS9QSwMEFAAAAAgAAAAhXBfKy7oIAAAAFwAAAAkABgBhL29uZS50eHSZmQIAYWLLz0tVyMfEAFBLAwQUAAAACAAAACFcAAAAAAIAAAAAAAAABQAAAGVtcHR5AwBQSwMEFAAAAAAAAAAhXA2+1RoBAAAAAQAAAAMAAAB0d28yUEsBAhQDFAAAAAAAAAAhXAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAIABAAAAAGEvUEsBAhQDFAAAAAgAAAAhXBfKy7oIAAAAFwAAAAkABgAEAAAAAAAAAIABIAAAAGEvb25lLnR4dJmZAgBhYm5vdGVQSwECFAMUAAAACAAAACFcAAAAAAIAAAAAAAAABQAAAAAAAAAAAAAAgAFVAAAAZW1wdHlQSwECFAMUAAAAAAAAACFcDb7VGgEAAAABAAAAAwAAAAAAAAAAAAAAgAF6AAAAdHdvUEsFBgAAAAAEAAQA1QAAAJwAAAAOAG1hZGUgZWxzZXdoZXJl",
+      "base64",
+    );
+    const members = [
+      { path: "a/one.txt", data: Buffer.from("one one one one one one") },
+      { path: "empty", data: Buffer.alloc(0) },
+      { path: "two", data: Buffer.from("2") },
+    ];
+    expect(zipMembers(made, 24)).toEqual({ members, used: 24 });
+    const own = storedZip(members.map(({ path, data }) => ({ path, text: data })));
+    expect(zipMembers(own, 24)).toEqual({ members, used: 24 });
+    const noted = Buffer.concat([own, Buffer.from("PK\u0005\u0006!!")]);
+    noted.writeUInt16LE(6, own.length - 2);
+    expect(zipMembers(noted, 24)).toEqual({ members, used: 24 });
+    expect([storedZip([]).length, own.readUInt16LE(own.length - 14)]).toEqual([22, 3]);
+    const lying = Buffer.from(own);
+    lying.writeUInt32LE(22, own.indexOf("PK\u0001\u0002") + 24);
+    const unlisted = Buffer.from(own);
+    unlisted.write("XX", own.indexOf("PK\u0001\u0002"));
+    const twice = storedZip(["same", "same"].map((path) => ({ path, text: "x" })));
+    for (const [bytes, most] of [
+      [made, 23],
+      [lying, 24],
+      [twice, 24],
+      [unlisted, 24],
+      [own.subarray(0, -30), 24],
+    ] as const)
+      expect(zipMembers(bytes, most)).toEqual({ members: [], used: 0 });
   });
 
   it("refuses zip members above the 16 MB cap", () => {

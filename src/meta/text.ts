@@ -1,6 +1,5 @@
 const TOKEN_CHAR = /[A-Za-z0-9_-]/u;
 const NL = 0x0a;
-const UTF8_DECODER = new TextDecoder("utf-8", { ignoreBOM: true });
 
 export function hasText(value: string | null | undefined): value is string {
   return value != null && value !== "";
@@ -12,6 +11,10 @@ export const nonblankLines = (body: string): number =>
 export function plural(count: number, noun: string, many = `${noun}s`): string {
   return `${String(count)} ${count === 1 ? noun : many}`;
 }
+
+export const shortList = (items: readonly string[], limit: number, between = ", "): string =>
+  items.slice(0, limit).join(between) +
+  (items.length > limit ? `, +${String(items.length - limit)} more` : "");
 
 export const share = (part: number, whole: number): string => `${String(part)} of ${String(whole)}`;
 
@@ -90,45 +93,13 @@ export function addToSet<K, V>(map: Map<K, Set<V>>, key: K, value: V): boolean {
   return true;
 }
 
-function sliceBounded(bytes: Buffer, maxBytes: number, keep: "head" | "tail", maxLines: number): Buffer {
-  if (maxLines <= 0 || maxBytes <= 0) return Buffer.alloc(0);
-  if (keep === "head") {
-    let end = bytes.length;
-    for (let i = bytes.indexOf(NL), lines = 0; i !== -1; i = bytes.indexOf(NL, i + 1)) {
-      if (++lines === maxLines) {
-        end = i + 1;
-        break;
-      }
-    }
-    if (end > maxBytes) {
-      const nl = bytes.lastIndexOf(NL, maxBytes - 1);
-      if (nl !== -1) end = nl + 1;
-      else {
-        end = maxBytes;
-        while (end > 0 && ((bytes[end] ?? 0) & 0xc0) === 0x80) end -= 1;
-      }
-    }
-    return bytes.subarray(0, end);
-  }
-  const last = bytes.at(-1) === NL ? bytes.length - 2 : bytes.length - 1;
-  let start = 0;
-  for (let i = last < 0 ? -1 : bytes.lastIndexOf(NL, last), lines = 1; i !== -1; lines += 1) {
-    if (lines === maxLines) {
-      start = i + 1;
-      break;
-    }
-    i = i === 0 ? -1 : bytes.lastIndexOf(NL, i - 1);
-  }
-  if (bytes.length - start > maxBytes) {
-    const from = bytes.length - maxBytes;
-    const nl = bytes.indexOf(NL, from - 1);
-    if (nl !== -1 && nl + 1 < bytes.length) start = nl + 1;
-    else {
-      start = from;
-      while (start < bytes.length && ((bytes[start] ?? 0) & 0xc0) === 0x80) start += 1;
-    }
-  }
-  return bytes.subarray(start);
+function cutBytes(bytes: Buffer, most: number, head: boolean): Buffer {
+  if (bytes.length <= most) return bytes;
+  let at = head ? most : bytes.length - most;
+  const line = head ? bytes.subarray(0, at).lastIndexOf(NL) : bytes.indexOf(NL, at - 1);
+  if (line !== -1) at = line;
+  while (((bytes[at] ?? 0) & 0xc0) === 0x80) at += head ? -1 : 1;
+  return head ? bytes.subarray(0, at) : bytes.subarray(at);
 }
 
 export function boundText(
@@ -142,18 +113,19 @@ export function boundText(
   readonly totalBytes: number;
   readonly shown: string;
 } {
-  const whole = text.trim();
+  const whole = text.trim().toWellFormed();
   const bytes = Buffer.from(whole, "utf8");
   const totalBytes = bytes.length;
-  const slice = sliceBounded(bytes, maxBytes, keep, maxLines);
-  const kept = slice.length === totalBytes ? whole : UTF8_DECODER.decode(slice);
-  const bounded = keep === "head" ? kept.trimEnd() : kept.trimStart();
+  const head = keep === "head";
+  const lines = cutBytes(bytes, maxBytes, head).toString().split("\n");
+  const bounded = (head ? lines.slice(0, maxLines) : lines.slice(Math.max(0, lines.length - maxLines)))
+    .join("\n")
+    .trim();
   const truncated = bounded.length < whole.length;
   if (!truncated) return { text: bounded, truncated, totalBytes, shown: bounded };
   const left = totalBytes - Buffer.byteLength(bounded, "utf8");
   const omitted = `[…${plural(left, "byte")} omitted]`;
-  const shown =
-    bounded === "" ? omitted : keep === "head" ? `${bounded} ${omitted}` : `${omitted} ${bounded}`;
+  const shown = bounded === "" ? omitted : head ? `${bounded} ${omitted}` : `${omitted} ${bounded}`;
   return { text: bounded, truncated, totalBytes, shown };
 }
 

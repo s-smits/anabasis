@@ -3,6 +3,8 @@ import type { Usage } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import {
+  billedAll,
+  billedBetween,
   billedFor,
   billedParts,
   billOf,
@@ -50,6 +52,7 @@ const turn = (responseModel: string | undefined, tokens: Partial<typeof none>, d
   usage: usage(tokens, dollars),
   ...keyIfDefined("responseModel", responseModel),
 });
+const sum = (values: readonly number[]) => values.reduce((total, one) => total + one, 0);
 const event = (kind: EventKind, data: JsonObject): LogEvent => ({ at: "2026-11-01T00:00:00Z", kind, data });
 
 describe("prices", () => {
@@ -85,7 +88,9 @@ describe("prices", () => {
     expect(bill).toEqual(nearly(4 + 0.42 + 0.01, 10));
   });
 
-  it("refuses to freeze a model with no input or no output price", () => {
+  it("refuses to freeze a model with no input or no output price, and takes one of a few cents", () => {
+    const cents = freezePrices([{ ...opus, cost: { ...opus.cost, input: 0.1, output: 0.4 } }]);
+    expect(cents["claude/claude-opus-5-5"]).toMatchObject({ input: 0.1, output: 0.4 });
     expect(() => freezePrices([{ ...opus, cost: { ...opus.cost, input: 0 } }])).toThrow(/no list price/u);
     expect(() => freezePrices([{ ...opus, cost: { ...opus.cost, output: 0 } }])).toThrow(/no list price/u);
     expect(() =>
@@ -116,10 +121,11 @@ describe("prices", () => {
 
 describe("ledgers", () => {
   it("adds a backend's usages by the key they are filed under, with the dollars it reported", () => {
+    const { cacheWrite1h: _unreported, ...short } = usage({ input: 7, output: 1 }, 0.01);
     const ledger = ledgerOf([
       ["codex/a", usage({ input: 100, output: 20, cacheRead: 1000, cacheWrite: 50 }, 0.25)],
       ["codex/a", usage({ input: 300, output: 40, cacheWrite: 10, cacheWrite1h: 10 }, 0.5)],
-      ["codex/b", usage({ input: 7, output: 1 }, 0.01)],
+      ["codex/b", short],
     ]);
     expect(ledger).toEqual({
       "codex/a": { input: 400, output: 60, cacheRead: 1000, cacheWrite: 60, cacheWrite1h: 10, dollars: 0.75 },
@@ -218,6 +224,8 @@ describe("a session's ledger", () => {
   it("is the backend's where it files the turns as served and holds at least their tokens", () => {
     const backend = { "claude/claude-opus-5-5": spend(40_100, 0.3) };
     expect(sessionLedger(backend, turns, turns)).toEqual(backend);
+    const dearer = { "claude/claude-opus-5-5": spend(100, 0.3) };
+    expect(sessionLedger(dearer, turns, turns)).toEqual(dearer);
   });
 
   it("bills the turns at the model that served them, and only the backend's excess at the key it filed", () => {
@@ -238,6 +246,10 @@ describe("a session's ledger", () => {
       { "claude/claude-opus-5-5": spend(99, 0.1) },
     ]) {
       expect(sessionLedger(backend, turns, turns)).toEqual(turns);
+    }
+    for (const kind of ["input", "output", "cacheRead", "cacheWrite"] as const) {
+      const holding = (count: number) => ({ key: { ...none, [kind]: count, dollars: 1 } });
+      expect(sessionLedger(holding(8), holding(9), holding(9))).toEqual(holding(9));
     }
   });
 });
@@ -389,13 +401,15 @@ describe("what a log holds billed", () => {
       event("solve.finished", { solve: "s-1", billed: 2, reportedCost: 2.2 }),
       event("build.finished", { session: "b-1", billed: 1, reportedCost: 1.1 }),
       event("exam.finished", { session: "x-1", billed: 5 }),
+      event("exam.finished", { session: "x-2", billed: null }),
       event("solve.started", { solve: "s-2", billed: 7, reportedCost: 7 }),
     ]);
     expect(line).toMatch(/\$3\.30\D+2\D+3\D+\$3\.00\D+\+10\.0%/u);
+    expect(costLine([])).toEndWith("$0.00 on the same");
   });
 
   it("gives each ask of one conversation its own share of the backend's total, and none where a read gave no total", () => {
-    expect([reportedShare(5, 0), reportedShare(7, 5)]).toEqual([5, 2]);
+    expect([reportedShare(5, 0), reportedShare(7, 5), reportedShare(5, 5)]).toEqual([5, 2, 0]);
     expect([reportedShare(null, 5), reportedShare(9, null)]).toEqual([null, null]);
     const asks = (second: number | null) => [
       event("exam.finished", { session: "x-1", billed: 4, reportedCost: reportedShare(5, 0) }),
@@ -424,6 +438,22 @@ describe("what a log holds billed", () => {
       ["solver", 2],
       ["builder", 0.25],
       ["referee", 0.125],
+    ]);
+  });
+
+  it("bills any stretch of a log for the endings in it, and nothing before its first event", () => {
+    const bills = [1, 2, 4, 8, 16];
+    const events = bills.map((billed, i) => event("solve.finished", { solve: `s-${String(i)}`, billed }));
+    const points = Array.from({ length: bills.length + 2 }, (_, i) => i);
+    for (const from of points)
+      for (const to of points.slice(from))
+        expect(billedBetween(events, from, to)).toBe(sum(bills.slice(from, to)));
+    expect(billedBetween(events, 2)).toBe(28);
+    expect([billedAll(events, -1), billedAll(events, 1), billedAll(events), spendOf(events, -1)]).toEqual([
+      0,
+      3,
+      31,
+      [],
     ]);
   });
 

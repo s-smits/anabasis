@@ -8,6 +8,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { join } from "../src/meta/path.ts";
 import DOMAINS from "../tools/runs/domains.json" with { type: "json" };
 import { writeReceipt } from "../tools/runs/receipt.ts";
@@ -232,6 +233,40 @@ describe.concurrent("fleet workflows", () => {
     expect(refused.code).toBe(1);
     expect(refused.err).toContain("--after next can stop the run inside a comparison");
     expect(readFileSync(source.log, "utf8")).toBe(before);
+  });
+
+  it("pulse and alerts hear every peer, say once that one is silent, and a routed verb goes to its host", async () => {
+    const made = fixture();
+    const said = async (args: readonly string[], peer: JsonObject) => {
+      const quiet = { pulse: "", alerts: JSON.stringify({ rows: [], held: [], retired: [] }) };
+      const first = { ...quiet, pulse: "◆ reported step\nack abc1", holds: ["distant"] };
+      const result = await made.runScriptAsync(CLI, args, {
+        ANA_HOSTS: JSON.stringify([made.host, made.other]),
+        FAKE_FLEET: JSON.stringify({ [made.host.ssh]: first, [made.other.ssh]: { ...quiet, ...peer } }),
+      });
+      return [result.code, result.out + result.err] as const;
+    };
+    const asked = () =>
+      made
+        .recorded()
+        .filter(({ tool }) => tool === "ssh")
+        .map(({ args }) => args.at(-1) ?? "");
+    const silent = { offline: true };
+    const [, first] = await said(["pulse"], silent);
+    expect(first).toContain("reported step");
+    expect(first).toContain("peer is offline");
+    expect((await said(["pulse"], silent))[1]).not.toContain("peer is offline");
+    expect((await said(["pulse"], {}))[1]).toContain("peer is online again");
+    expect(asked().some((line) => line.includes("abc1"))).toBe(true);
+    expect((await said(["alerts"], silent))[1]).toContain("on 2 hosts");
+    expect((await said(["alerts"], {}))[1]).toBe("");
+    expect(await said(["on", "peer", "status"], {})).toEqual([0, "no local runs\n"]);
+    const at = ["continue", "distant", "--at", made.commit];
+    expect((await said(at, {}))[1]).toContain(
+      `runner: prepare a detached controller at ${made.commit.slice(0, 9)}`,
+    );
+    expect(asked().at(-1)).toContain(made.commit);
+    expect((await said([...at, "--at", made.commit], {}))[1]).toContain("name --at once");
   });
 
   it("connection sharing refuses a substituted control directory before contacting a host", async () => {

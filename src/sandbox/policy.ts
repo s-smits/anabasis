@@ -33,12 +33,9 @@ import type { ToolOverlay } from "./linux-bwrap.ts";
 
 export type OptionalEnvValues = Record<string, string | undefined>;
 
-export interface SandboxSupport {
-  ok: boolean;
-  reason: string | null;
-  mechanismPath: string;
-  mechanismDigest: string | null;
-}
+export type SandboxSupport =
+  | { readonly unsupported: string }
+  | { readonly mechanismId: string; readonly mechanismPath: string; readonly mechanismDigest: string };
 
 const darwinAnswers = new Map<string, string | undefined>();
 
@@ -75,13 +72,14 @@ export function canonicalForms(path: string): string[] {
 export const canonicalRoots = (paths: readonly string[]): string[] =>
   [...new Set(paths.flatMap(canonicalForms))].toSorted();
 
+const present = (path: string): boolean => isAbsolute(path) && existsSync(path);
+
 export function darwinToolchainInstallRoots(): string[] {
-  const home = closedHome();
-  const homeRoots =
-    home === undefined
-      ? []
-      : [...TOOLCHAIN_HOME_ROOTS.map((rel) => join(home, rel)), dirname(pinnedPythonDir(home))];
-  return ["/usr/local", ...homeRoots].filter(existsSync).toSorted(compareCodeUnits);
+  const home = homedir();
+  const homeRoots = TOOLCHAIN_HOME_ROOTS.map((rel) => join(home, rel));
+  return ["/usr/local", ...homeRoots, dirname(pinnedPythonDir(home))]
+    .filter(present)
+    .toSorted(compareCodeUnits);
 }
 
 export const toolchainBins = (root: string): string[] =>
@@ -118,17 +116,14 @@ export function userTempRules(): { roots: string[]; shared: string[]; rules: str
 }
 
 export function toolchainPathDirs(): string[] {
-  const home = closedHome();
-  const pinned = home === undefined ? [] : [pinnedPythonDir(home)];
   const user = ["/usr/local/bin", "/opt/homebrew/bin", "/opt/zerobrew/bin"];
   const installed = darwinToolchainInstallRoots().flatMap(toolchainBins);
   const system = [...activeDeveloperBinDirs(), "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
   const scan = { onlyFiles: false, absolute: true, followSymlinks: true };
   const glob = (cwd: string) => [...new Bun.Glob("opt/python*/libexec/bin").scanSync({ ...scan, cwd })];
   const brewed = user.map(dirname).filter(existsSync).flatMap(glob).toSorted(compareCodeUnits);
-  return [...new Set([...pinned, ...user, ...brewed.toReversed(), ...installed, ...system])].filter(
-    existsSync,
-  );
+  const pinned = pinnedPythonDir(homedir());
+  return [...new Set([pinned, ...user, ...brewed.toReversed(), ...installed, ...system])].filter(present);
 }
 
 export function closedHome(): string | undefined {
@@ -140,23 +135,18 @@ export function pinnedPythonDir(home: string): string {
 }
 
 export function hostToolchainEnv(): { RUSTUP_HOME?: string; SDKROOT?: string } {
-  const [sdk, home] = [darwinAnswer("/usr/bin/xcrun", "--show-sdk-path"), closedHome()];
-  const rustup = home === undefined ? undefined : join(home, ".rustup");
+  const rustup = join(homedir(), ".rustup");
   return {
-    ...keyIfDefined("SDKROOT", sdk),
-    ...keyIfDefined("RUSTUP_HOME", rustup !== undefined && existsSync(rustup) ? rustup : undefined),
+    ...keyIfDefined("SDKROOT", darwinAnswer("/usr/bin/xcrun", "--show-sdk-path")),
+    ...keyIfDefined("RUSTUP_HOME", present(rustup) ? rustup : undefined),
   };
 }
 
-export function ancestorDirectories(path: string): string[] {
-  const ancestors: string[] = [];
-  for (let current = dirname(path), parent = dirname(current); current !== "/" && current !== ".";) {
-    ancestors.push(current);
-    if (parent === current) break;
-    [current, parent] = [parent, dirname(parent)];
-  }
-  return ancestors.toReversed();
-}
+export const ancestorDirectories = (path: string): string[] =>
+  resolve(path)
+    .split("/")
+    .slice(1, -1)
+    .map((_, depth, names) => `/${names.slice(0, depth + 1).join("/")}`);
 
 export const surroundingSandbox = (env: OptionalEnvValues): boolean =>
   Object.hasOwn(env, "CODEX_SANDBOX") || Object.hasOwn(env, "HARNESS_INNER_UNSANDBOXED");
@@ -250,7 +240,7 @@ export function restoreHome(store: string, session: string, target: string): boo
   mkdirSync(target, { recursive: true });
   for (const entry of entries) {
     const dest = join(target, entry.path);
-    if (entry.kind === "dir") mkdirSync(dest, { recursive: true });
+    if (entry.kind === "dir") mkdirSync(dest);
     else if (entry.kind === "symlink") symlinkSync(entry.target, dest);
     else {
       cloneFile(join(store, OBJECTS, entry.sha256), dest);
@@ -280,7 +270,6 @@ async function clearAbandoned(root: string): Promise<void> {
       [hostFolder(root), hostFolder(aside)],
     ] as const
   ).filter(([from]) => there(from));
-  if (pairs.length === 0) return;
   endHolders(pairs.map(([from]) => from));
   claim(aside);
   try {
@@ -337,14 +326,11 @@ export async function releaseLeft(
       readdirSync(parent).map((name) => join(parent, name.replace(/\.(?:host|owner|owner\.next)$/u, ""))),
     );
     for (const root of roots) {
+      const idle = () => latestWrite(root) < unclaimedBefore;
       try {
         if (spared.has(root)) continue;
-        if (recordIn(claimOf(root)) === "" ? latestWrite(root) >= unclaimedBefore : claimed(root)) continue;
-        if (
-          act === "release" &&
-          take(claimOf(root), "", (was) => was !== "" || latestWrite(root) < unclaimedBefore) === null
-        )
-          continue;
+        if (recordIn(claimOf(root)) === "" ? !idle() : claimed(root)) continue;
+        if (act === "release" && take(claimOf(root), "", (was) => was !== "" || idle()) === null) continue;
         if (act === "release") await releaseRoot(root);
         left.push(root);
       } catch {
@@ -363,36 +349,37 @@ export function chmodDirsSync(dir: string): void {
 }
 
 export async function removeWhole(root: string): Promise<void> {
-  try {
-    await rm(root, { recursive: true, force: true });
-    return;
-  } catch {
+  const whole = { recursive: true, force: true };
+  await rm(root, whole).catch(() => {
     chmodDirsSync(root);
-  }
-  await rm(root, { recursive: true, force: true });
+    return rm(root, whole);
+  });
 }
 
 interface EndHoldersOptions {
   readonly group?: number | undefined;
   readonly spareOwn?: boolean;
   readonly table?: typeof processTable;
+  readonly end?: (pid: number) => void;
 }
 
+const kill = (pid: number) => runtimeProcess.kill(pid, "SIGKILL");
+
 export function endHolders(roots: string | readonly string[], options: EndHoldersOptions = {}): void {
-  const { group, spareOwn = false, table = processTable } = options;
-  if (runtimeProcess.platform !== "darwin") return;
+  const { group, spareOwn = false, table, end = kill } = options;
+  if (table === undefined && runtimeProcess.platform !== "darwin") return;
   const real = (Array.isArray(roots) ? roots : [roots])
     .filter(existsSync)
     .map((root) => realpathSync.native(root));
   if (real.length === 0) return;
   const until = performance.now() + 1000;
   for (let settled = true; performance.now() < until;) {
-    const holders = holdersOf(real, { group, spareOwn }, table());
-    if (holders.length === 0 && settled) return;
-    settled = holders.length === 0;
+    const holders = holdersOf(real, { group, spareOwn }, (table ?? processTable)());
+    if (holders.size === 0 && settled) return;
+    settled = holders.size === 0;
     for (const pid of holders) {
       try {
-        runtimeProcess.kill(pid, "SIGKILL");
+        end(pid);
       } catch {
         // Process exited between listing and `SIGKILL`.
       }
@@ -400,8 +387,10 @@ export function endHolders(roots: string | readonly string[], options: EndHolder
   }
 }
 
-function descendantsOf(table: ReturnType<typeof processTable>, seed: Iterable<number>): Set<number> {
-  const found = new Set(seed);
+type ProcessRow = ReturnType<typeof processTable>[number];
+
+function withDescendants(table: readonly ProcessRow[], seeds: (row: ProcessRow) => boolean): Set<number> {
+  const found = new Set(table.filter(seeds).map(({ pid }) => pid));
   for (let size = -1; size !== found.size;) {
     size = found.size;
     for (const { pid, ppid } of table) if (found.has(ppid)) found.add(pid);
@@ -412,32 +401,18 @@ function descendantsOf(table: ReturnType<typeof processTable>, seed: Iterable<nu
 function holdersOf(
   roots: readonly string[],
   { group, spareOwn }: { readonly group: number | undefined; readonly spareOwn: boolean },
-  rows: ReturnType<typeof processTable>,
-): number[] {
+  rows: readonly ProcessRow[],
+): Set<number> {
   const inRoot = (path: string | null) =>
     path !== null && roots.some((root) => path === root || path.startsWith(`${root}/`));
   const table = rows.filter(({ pid }) => pid > 1 && pid !== runtimeProcess.pid);
-  const spared = spareOwn
-    ? descendantsOf(
-        table,
-        table
-          .filter(
-            (row) =>
-              row.ppid === runtimeProcess.pid &&
-              row.pid !== group &&
-              row.pgid !== group &&
-              !inRoot(row.program),
-          )
-          .map(({ pid }) => pid),
-      )
-    : new Set<number>();
-  const active = spared.size === 0 ? table : table.filter(({ pid }) => !spared.has(pid));
-  return [
-    ...descendantsOf(
-      active,
-      active
-        .filter((row) => row.pgid === group || inRoot(row.cwd) || inRoot(row.program))
-        .map(({ pid }) => pid),
-    ),
-  ];
+  const spared = withDescendants(
+    table,
+    ({ pid, ppid, pgid, program }) =>
+      spareOwn && ppid === runtimeProcess.pid && pid !== group && pgid !== group && !inRoot(program),
+  );
+  return withDescendants(
+    table.filter(({ pid }) => !spared.has(pid)),
+    ({ pgid, cwd, program }) => pgid === group || inRoot(cwd) || inRoot(program),
+  );
 }

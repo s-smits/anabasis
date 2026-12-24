@@ -1,6 +1,13 @@
 path	name	kind	reason
-packages/ui/src/route.ts	navigate	spawn-boundary	mutates browser history.pushState/replaceState inside headless Chromium during packages/ui/test/browser-smoke.test.ts
-packages/ui/src/route.ts	subscribe	spawn-boundary	registers browser window popstate listener inside headless Chromium during packages/ui/test/browser-smoke.test.ts
-packages/ui/src/route.ts	useKept	spawn-boundary	React sessionStorage state hook rendered inside headless Chromium during packages/ui/test/browser-smoke.test.ts
-packages/ui/src/route.ts	useRoute	spawn-boundary	React useSyncExternalStore router hook rendered inside headless Chromium during packages/ui/test/browser-smoke.test.ts
 src/meta/json-runtime.ts	lockJsonGlobals	spawn-boundary	freezes global Array/JSON/Object irreversibly inside spawned check-child; executed on every verification in test/verify.test.ts
+src/kernel/check-child.ts	markRunning	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	parseOutcome	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	runTool	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	runTool.lapse	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	targetName	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	requestOf	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	requestOf.load	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	runTarget	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	runTarget.execute	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	invoke	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it
+src/kernel/check-child.ts	runTarget.execute.run	spawn-boundary	runs in the sandbox of a check, where no mark can be written; test/verify.test.ts sends its checks through it

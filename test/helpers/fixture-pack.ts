@@ -27,6 +27,7 @@ const SOLVER = { model: "claude/claude-opus-5-5", effort: "medium" };
 export type Step =
   | readonly [string, JsonObject]
   | { readonly error: string }
+  | { readonly together: readonly (readonly [string, JsonObject])[] }
   | { readonly wait: (context: TranscriptContext) => Promise<readonly [string, JsonObject]> };
 
 export interface FixtureTask {
@@ -61,12 +62,17 @@ export function scriptedModel(calls: readonly Step[], asked = 0) {
     ...calls.map((call) =>
       "error" in call
         ? fauxAssistantMessage("", { stopReason: "error", errorMessage: call.error })
-        : "wait" in call
-          ? async (context: TranscriptContext) => {
-              const [name, args] = await call.wait(context);
-              return fauxAssistantMessage(fauxToolCall(name, args), TOOL_USE);
-            }
-          : fauxAssistantMessage(fauxToolCall(call[0], call[1]), TOOL_USE),
+        : "together" in call
+          ? fauxAssistantMessage(
+              call.together.map(([name, args]) => fauxToolCall(name, args)),
+              TOOL_USE,
+            )
+          : "wait" in call
+            ? async (context: TranscriptContext) => {
+                const [name, args] = await call.wait(context);
+                return fauxAssistantMessage(fauxToolCall(name, args), TOOL_USE);
+              }
+            : fauxAssistantMessage(fauxToolCall(call[0], call[1]), TOOL_USE),
     ),
     ...Array.from({ length: asked }, () => fauxAssistantMessage("The script holds no further call.")),
   ]);

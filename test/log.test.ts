@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
+import { hashJsonValue } from "../src/meta/digest.ts";
 import { asRecord, type JsonObject } from "../src/meta/json-shape.ts";
 import {
   append,
@@ -48,6 +49,9 @@ describe("the log", () => {
     const path = fresh();
     appendFileSync(path, '{"at":"2026-10-07T00:00:00.000Z","kind":"solve.retried","data":{}}\n');
     expect(() => read(path)).toThrow(`${path}:1 is not a log event`);
+    const short = fresh();
+    writeFileSync(short, `${"x".repeat(30)}\n","kind":"solve.call","data":{}}\n`);
+    expect(() => read(short, TRACE_KINDS)).toThrow(`${short}:1 is not a log event`);
   });
 
   it("leaves out the kinds a reader names, and still refuses a line that is no event", () => {
@@ -67,8 +71,12 @@ describe("the log", () => {
       "solve.call",
       "solve.finished",
     ]);
+    for (const damage of ["", "x".repeat(300_000)])
+      appendFileSync(path, `{"at":"2026-10-30T00:00:00.000Z","kind":"solve.call","data":{${damage}\n`);
+    expect(read(path, calls)).toEqual([started, finished]);
+    expect(() => read(path)).toThrow(`${path}:5 is not a log event`);
     appendFileSync(path, '{"at":"2026-10-30T00:00:00.000Z","kind":"solve.retried","data":{}}\n');
-    expect(() => read(path, calls)).toThrow(`${path}:5 is not a log event`);
+    expect(() => read(path, calls)).toThrow(`${path}:7 is not a log event`);
   });
 
   it("reads to the last whole line, and an append cuts what a killed writer left after it", () => {
@@ -203,8 +211,11 @@ describe("the log", () => {
 
     const partialOnly = fresh();
     writeFileSync(partialOnly, '{"inFlight":true');
+    const { ino } = lstatSync(partialOnly);
     expect(truncatePartial(partialOnly)).toBe(0);
     expect(readFileSync(partialOnly, "utf8")).toBe("");
+    expect(lstatSync(partialOnly).ino).toBe(ino);
+    expect(() => truncatePartial(`${partialOnly}.absent`)).toThrow();
 
     const wholePath = fresh();
     append(wholePath, "verdict", { pass: true });
@@ -285,6 +296,16 @@ describe("the log", () => {
       extra: "keep",
     });
     expect(countLogLines(path)).toBe(6);
+    expect(countLogLines(`${path}.absent`)).toBe(0);
+    expect(readLog(path, null).events[4]?.data).toEqual({ tool: "bash" });
+
+    for (const kind of ["verdict", "task.feasible"] as const)
+      expect(readCompact(path, (one) => one !== kind).map((event) => event.kind)).toEqual([kind]);
+
+    const edge = fresh();
+    const frame = '{"at":"2026-12-20T00:00:00.000Z","kind":"verdict","data":{"pad":""}}';
+    writeFileSync(edge, `${frame.replace('""', `"${"x".repeat(1_048_576 - frame.length)}"`)}\n`);
+    expect([lstatSync(edge).size, readCompact(edge, null).length]).toEqual([1_048_577, 1]);
 
     const compactAll = readCompact(path, null);
     expect(compactAll).toHaveLength(6);
@@ -297,6 +318,15 @@ describe("the log", () => {
     });
     expect(readEventAt(path, 99)).toBeNull();
     expect(readFirstOfKind(path, "exam.drafted")?.kind).toBe("exam.drafted");
+    expect(readFirstOfKind(path, "task.proposed")?.data.version).toBe("v-big");
+    const drafting = fresh();
+    for (const tool of ["draft_exam", "bash"]) append(drafting, "draft.call", { tool, text: "t", args: {} });
+    append(drafting, "build.call", { tool: "draft_exam", text: "t" });
+    expect(readCompact(drafting, null).map(({ data }) => data)).toEqual([
+      { tool: "draft_exam", text: "t" },
+      { tool: "bash" },
+      { tool: "draft_exam" },
+    ]);
     expect(readFirstOfKind(path, "verdict")?.data).toEqual({
       solve: "s-1",
       valid: true,
@@ -368,7 +398,10 @@ describe("the log", () => {
     const [first] = compact;
     expect([Object.isFrozen(first), Object.isFrozen(first?.data)]).toEqual([true, true]);
     expect(() => Object.assign(first?.data ?? {}, { version: "mutated" })).toThrow();
-    expect(readCompact(path, TRACE_KINDS)[0]?.data.version).toBe("v1");
+    expect(readCompact(path, TRACE_KINDS)[0]).toBe(first);
+    appendFileSync(path, line(5, "campaign.word", { word: "stop" }));
+    const grown = readCompact(path, TRACE_KINDS);
+    expect([grown.length, grown[0] === first, grown[5]?.data.word]).toEqual([6, true, "stop"]);
 
     for (const [body, reader] of [
       [`publicInput":BROKEN${medium}`, (p: string) => readCompact(p, TRACE_KINDS)],
@@ -391,7 +424,7 @@ describe("the log", () => {
     const partial = '{"at":"2026-12-20T00:00:03.000Z","kind":"verdict","data":{"partial":';
     const nextLine = line(4, "campaign.word", { word: "tail2" });
     for (const [before, after] of [
-      [`${head}${midA}${tail}`, `${head}${midB}${tail}`],
+      [`${head}${midA}${tail}${tail}`, `${head}${midB}${tail}${tail}`],
       [`${head}${midA}${tail}${partial}`, `${head}${midB}${tail}${partial}`],
       [`${head}${midA}${tail}`, `${head}${midB}${tail}${nextLine}`],
     ] as const) {
@@ -420,6 +453,24 @@ describe("the log", () => {
       publicDraw(read(drawPath), versions, "seed"),
     );
 
+    const keyPath = fresh();
+    const [family, publicInput, hidden] = ["fam", { n: 1 }, { answer: 2 }];
+    const shapes: readonly (readonly [JsonObject, JsonObject | null])[] = [
+      [{ task: { taskId: "t", family, publicInput, hidden } }, { taskId: "t", family, publicInput }],
+      [{ task: { taskId: "t", publicInput } }, { taskId: "t", publicInput }],
+      [
+        { taskId: "t", family },
+        { taskId: "t", family },
+      ],
+      [{ family }, null],
+    ];
+    for (const [at, [data]] of shapes.entries())
+      append(keyPath, "task.proposed", { version: `v${String(at)}`, ...data });
+    for (const events of [read(keyPath), readCompact(keyPath)])
+      expect(events.map((event) => publicTaskKey(event, "v"))).toEqual(
+        shapes.map(([, kept]) => (kept === null ? "v" : hashJsonValue(kept))),
+      );
+
     append(drawPath, "comparison.reported", { session: "g-1" });
     append(drawPath, "solve.started", { solve: "s-1", task: "v-small-1", harness: "h-1" });
     const memoEvents = read(drawPath);
@@ -439,16 +490,5 @@ describe("the log", () => {
     writeFileSync(tornPath, `${base}${committed}`);
     const healed = readLog(tornPath, TRACE_KINDS);
     expect([healed.torn, healed.events.map(({ data }) => data.word)]).toEqual([false, ["pad", "ok"]]);
-
-    const spanPath = fresh();
-    append(spanPath, "task.proposed", {
-      version: "v-span",
-      task: { taskId: "ts", family: "f", publicInput: { pad: big } },
-    });
-    const [compactTask] = readCompact(spanPath, TRACE_KINDS);
-    expect(compactTask).toBeDefined();
-    writeFileSync(spanPath, line(99, "verdict", { version: "v-span", pad: big }));
-    if (compactTask !== undefined)
-      expect(() => publicTaskKey(compactTask, "v-span")).toThrow("cannot restore compact task.proposed");
   });
 });

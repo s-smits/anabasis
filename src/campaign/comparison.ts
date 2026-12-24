@@ -15,7 +15,9 @@ import {
 import {
   decidedBy,
   type DecidingFactor,
+  differenceOf,
   expectedVotes,
+  firstBuilds,
   hasMaterialRegression,
   informative,
   JUDGE_STEP,
@@ -40,6 +42,7 @@ import {
   TIE_BREAK_STEP,
   UNMEASURED,
   unsolved,
+  validCount,
   validTied,
   wholePoints,
 } from "../kernel/compare.ts";
@@ -184,7 +187,7 @@ const REPORT_KEYS = [
 ] satisfies readonly (keyof Report)[];
 
 const reportedUpTo = (events: readonly LogEvent[], id: string) =>
-  eventsOf(events, REPORTED).find(({ event }) => event.data.session === id)?.index ?? events.length - 1;
+  eventsOf(events, REPORTED).find(({ event }) => event.data.session === id)?.index ?? events.length;
 const isScreenedReport = (events: readonly LogEvent[], id: string) =>
   eventsOf(events, REPORTED).findLast(({ event }) => event.data.session === id)?.event.data.screened === true;
 export const effectiveFixed = (fixed: ComparisonSpec, screened: boolean): ComparisonSpec =>
@@ -216,15 +219,12 @@ function validOf(
     readonly scorable: (t: string) => boolean;
   },
 ): Valid {
-  const start =
-    eventsOf(events, STARTED, upTo).find(({ event: { data } }) => data.session === fixed.id)?.index ?? -1;
-  const { referenceFeasible, bests } = poolOf(events, start < 0 ? upTo : start - 1);
+  const start = eventsOf(events, STARTED, upTo).find(({ event: { data } }) => data.session === fixed.id);
+  const { referenceFeasible, bests } = poolOf(events, start?.index ?? upTo);
   const { objective, judge, solves } = fixed;
   const verdicts = objective === undefined ? undefined : verdictsOf(events, upTo);
   const live = fixed.tasks.filter((task) => held.has(task) && scorable(task));
-  const attempts = allSolves
-    .filter((s) => s.finished !== null && s.counts)
-    .toSorted((a, b) => a.started - b.started);
+  const attempts = allSolves.filter(({ counts }) => counts);
   const excluded = new Set(
     rejectedRows.flatMap(({ solve, ruling }) => (ruling === SOLVER_FAIL ? [] : [solve])),
   );
@@ -256,11 +256,10 @@ function validOf(
         objective === undefined
           ? []
           : list.map(({ id }, i) => (old[i] === true ? objectiveOf(verdicts?.get(id)?.checker) : null));
-      const vals = oldMeasures.filter(isNumber);
-      const taskBests =
-        objective !== undefined && objective.scale !== "unit" && !bests.has(task) && vals.length > 1
-          ? new Map([[task, (objective.direction === "lower" ? Math.min : Math.max)(...vals)]])
-          : bests;
+      const known =
+        objective === undefined || objective.scale === "unit" || bests.has(task)
+          ? bests
+          : new Map(oldMeasures.filter(isNumber).map((value) => [task, value]));
       return informative(
         {
           task,
@@ -273,18 +272,12 @@ function validOf(
         },
         "old",
         referenceFeasible,
-        taskBests,
+        known,
       );
     }).length;
   };
-  const census = (side: "old" | "fresh") => {
-    const counts = Array.from({ length: solves + 1 }, () => 0);
-    for (const p of pairs) {
-      const k = p[side].filter(Boolean).length;
-      counts[k] = (counts[k] ?? 0) + 1;
-    }
-    return counts;
-  };
+  const census = (side: "old" | "fresh") =>
+    Array.from({ length: solves + 1 }, (_, k) => pairs.filter((p) => validCount(p[side]) === k).length);
   return {
     old: census("old"),
     fresh: census("fresh"),
@@ -303,35 +296,32 @@ function turnsOf(solves: readonly Solve[], pairs: readonly Paired[]): NonNullabl
   return Object.fromEntries(pairs.map((p) => [p.task, { old: side(p, "old"), fresh: side(p, "fresh") }]));
 }
 
-export function reported(events: readonly LogEvent[], id: string): Report | null {
-  const found = eventsOf(events, REPORTED).findLast(({ event }) => event.data.session === id)?.event.data;
-  if (found === undefined) return null;
+export function reportIn(found: JsonObject): Report {
   const data: JsonObject = { ...NOTHING, ...found, counted: asRecord(found.counted) };
   return parseJsonAs<Report>(Object.fromEntries(REPORT_KEYS.map((key) => [key, data[key] ?? null])));
 }
 
+export function reported(events: readonly LogEvent[], id: string): Report | null {
+  const found = eventsOf(events, REPORTED).findLast(({ event }) => event.data.session === id);
+  return found === undefined ? null : reportIn(found.event.data);
+}
+
 export function comparisonToolsPinner(readEvents: () => readonly LogEvent[]) {
-  const [pinned, seeded] = [new Map<string, string>(), new Set<string>()];
+  const pinned = new Map<string, Map<string, string>>();
   return (comparison: string, harness: string, solverTools: string): void => {
-    if (!seeded.has(comparison)) {
-      seeded.add(comparison);
+    let builds = pinned.get(comparison);
+    if (builds === undefined) {
       const events = readEvents();
-      const prior = ranUnder(
-        events,
-        countedSolves(events, events.length, comparison).filter(
-          (s) => s.finished !== null && passed(s) !== null,
-        ),
-      ).filter(({ under }) => under.side === "test");
-      for (const { under } of pinComparisonBuilds(prior))
-        pinned.set(`${comparison}\u0000${under.harness}`, under.solverTools ?? under.harness);
+      const counted = countedSolves(events, events.length, comparison).filter((s) => passed(s) !== null);
+      builds = firstBuilds(ranUnder(events, counted));
+      pinned.set(comparison, builds);
     }
-    const key = `${comparison}\u0000${harness}`;
-    const expected = pinned.get(key);
-    if (expected !== undefined && expected !== solverTools)
+    const expected = builds.get(harness) ?? solverTools;
+    if (expected !== solverTools)
       throw new Error(
         `comparison ${comparison}: harness ${harness} build identity changed from ${expected} to ${solverTools}`,
       );
-    pinned.set(key, solverTools);
+    builds.set(harness, solverTools);
   };
 }
 
@@ -344,16 +334,7 @@ export function solvesUnder(events: readonly LogEvent[], fixed: ComparisonSpec, 
       ? [{ ...solve, counts: passed(solve) !== null }]
       : [],
   );
-  const pinnedTools = new Map(
-    pinComparisonBuilds(matched.filter(({ counts: c }) => c)).map(
-      ({ under }) => [under.harness, under.solverTools ?? under.harness] as const,
-    ),
-  );
-  return matched.filter(
-    ({ under }) =>
-      (pinnedTools.get(under.harness) ?? under.solverTools ?? under.harness) ===
-      (under.solverTools ?? under.harness),
-  );
+  return pinComparisonBuilds(matched, firstBuilds(matched.filter(({ counts }) => counts)));
 }
 
 const rejectionsFrom = (
@@ -374,7 +355,7 @@ export const rejections = (
   events: readonly LogEvent[],
   fixed: ComparisonSpec,
   labels: Labels,
-  upTo = events.length - 1,
+  upTo = events.length,
 ) => rejectionsFrom(events, solvesUnder(events, fixed, upTo), labels, upTo);
 
 const pairScope = ({ id, setting, objective, judge }: ComparisonSpec) => ({
@@ -406,15 +387,14 @@ function coverageData(all: readonly LogEvent[], fixed: ComparisonSpec, labels: L
     rejectedRows,
     short: first.short,
     aside: live.filter((task) => open.has(task)),
-    disputed: fixed.tasks.filter((task) => states.get(task) === "disputed"),
     withdrawn: scorable.filter((task) => !held.has(task)),
     pairs: first.pairs,
   };
 }
 
 export const coverageOf = (all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels = NO_LABELS) => {
-  const { short, aside, disputed, withdrawn, pairs } = coverageData(all, fixed, labels);
-  return { short, aside, disputed, withdrawn, pairs };
+  const { short, aside, withdrawn, pairs } = coverageData(all, fixed, labels);
+  return { short, aside, withdrawn, pairs };
 };
 
 function scoredPairs(all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels = NO_LABELS) {
@@ -479,7 +459,6 @@ export function judgingLeft(
   fixed: ComparisonSpec,
   labels: Labels | "cross-only" = NO_LABELS,
 ) {
-  if (fixed.judge === undefined) return [];
   const { pairs, halves } = scoredPairs(all, fixed, labels === "cross-only" ? NO_LABELS : labels);
   const crossOnly = labels === "cross-only" || isScreenedReport(all, fixed.id);
   return (crossOnly ? pairs : [...pairs, ...halves]).flatMap((pair) => missingVotes(fixed.id, pair));
@@ -521,23 +500,21 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
                 ? ("omitted" as const)
                 : ("measured" as const),
         };
-  const solves = pairs.length === 0 ? [] : solvesIn(all, upTo);
+  const solves = solvesIn(all, upTo);
   const flags = new Set(solves.flatMap((s) => (s.ending?.outcome === "flagged" ? [s.id] : [])));
   const named = familiesOf(all);
   const familyOf = (task: string) => named.get(task) ?? "unnamed";
-  const carried: Record<DecidingFactor, [number, number]> = { validity: [0, 0], code: [0, 0], judge: [0, 0] };
+  const carriedBy = (factor: DecidingFactor) => {
+    const { wins, losses } = testOf(pairs.filter((p) => decidedBy(p) === factor).map(differenceOf));
+    return [wins, losses] as const;
+  };
   const familyDiffs = new Map<string, number[]>();
   let [validitySum, objectiveSum] = [0, 0];
-  for (const [at, p] of pairs.entries()) {
+  for (const p of pairs) {
     const pts = pointsOf(p);
     validitySum += pts.validity;
     objectiveSum += pts.objective;
-    const diff = tested.differences[at] ?? 0;
-    pushTo(familyDiffs, familyOf(p.task), diff);
-    if (diff !== 0) {
-      const by = decidedBy(p);
-      if (by !== null) carried[by][diff > 0 ? 0 : 1] += 1;
-    }
+    pushTo(familyDiffs, familyOf(p.task), differenceOf(p));
   }
   const billedMean = (side: "old" | "fresh") =>
     mean(pairs.flatMap((p) => (p.used?.[side] ?? []).flatMap((u) => u.billed ?? [])));
@@ -577,11 +554,12 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
     reading,
     turns: turnsOf(solves, pairs),
     objective: fixed.objective ?? null,
-    points:
-      pairs.length === 0
-        ? null
-        : { validity: wholePoints(validitySum), objective: wholePoints(objectiveSum) },
-    carried: pairs.length === 0 ? null : carried,
+    ...(reading === "not-scored"
+      ? { points: null, carried: null }
+      : {
+          points: { validity: wholePoints(validitySum), objective: wholePoints(objectiveSum) },
+          carried: { validity: carriedBy("validity"), code: carriedBy("code"), judge: carriedBy("judge") },
+        }),
   };
 }
 
@@ -621,7 +599,7 @@ export function swapped(
   id: string,
 ): { decided: Reading; unlabelled: Reading; swapped: Reading; scored: Tested } | null {
   const upTo = reportedUpTo(events, id);
-  const own = upTo === events.length - 1 ? events : events.slice(0, upTo + 1);
+  const own = events.slice(0, upTo + 1);
   const [settled, fixed, original] = [
     reported(events, id)?.settled ?? null,
     fixedIn(events, id),

@@ -69,7 +69,11 @@ afterAll(() => {
   for (const dir of scratches) rmSync(dir, { recursive: true, force: true });
 });
 
-function fixture(outcomes: Outcomes = PREFIX, stop: "defect" | "cap" = "defect") {
+function fixture(
+  outcomes: Outcomes = PREFIX,
+  stop: "defect" | "cap" = "defect",
+  defects = stop === "cap" ? 100 : 0,
+) {
   const root = mkdtempSync(join(tmpdir(), "ana-stopped-"));
   scratches.push(root);
   const log = join(root, "log.jsonl");
@@ -87,7 +91,7 @@ function fixture(outcomes: Outcomes = PREFIX, stop: "defect" | "cap" = "defect")
     solves: 4,
     level: 0.02,
     concurrency: 1,
-    defects: stop === "cap" ? 100 : 0,
+    defects,
     cap,
     solve: () => {
       throw new Error("a reported comparison must start no further solve");
@@ -106,6 +110,7 @@ function fixture(outcomes: Outcomes = PREFIX, stop: "defect" | "cap" = "defect")
     tasks,
     solves: 4,
     level: 0.02,
+    defects,
     cap: cap ?? null,
   });
   const labels = new Map<string, Ruling>();
@@ -196,6 +201,7 @@ it("reviews a stopped draw with five short tasks and seventeen rejected answers 
   expect(passesIn(events, ID)).toHaveLength(25);
   const settled = settleReading(s.log, ID, s.labels, passes);
   unscored(settled);
+  expect(settled.aside).toEqual([]);
   expect(settled.short).toEqual(report.short);
   expect(settled.settled).toMatchObject({
     labelled: 17,
@@ -305,8 +311,8 @@ it("keeps ordinary settlement and swapped readings for a completed scored compar
 
 it("reads promotion tallies with restored, removed and wrong answers from the settled packet", async () => {
   for (const label of ["solver-fail", "unclear", "check-defect"] as const) {
-    const s = fixture({ restored: ["DDDD", "PPPP"], stable: ["LLLL", "PPPP"] });
-    const original = await checkpoint({ ...s.request, defects: 100 });
+    const s = fixture({ restored: ["DDDD", "PPPP"], stable: ["LLLL", "PPPP"] }, "defect", 100);
+    const original = await checkpoint(s.request);
     const passes = new Map([[present(passesIn(read(s.log), ID).at(-1)), "wrong"]] as const);
     const settled = settleReading(
       s.log,

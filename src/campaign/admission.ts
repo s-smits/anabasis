@@ -97,7 +97,11 @@ const UNREAD =
 const UNFROZEN =
   "exam checker is not frozen: freeze via tools/eval/accept.ts --freeze before spending on solves";
 const UNRELEASED = "no task is released: the Builder has nothing to practise on";
-const SESSION_FINISHED_KINDS: readonly EventKind[] = ["build.finished", "exam.finished", "draft.finished"];
+export const SESSION_FINISHED_KINDS: readonly EventKind[] = [
+  "build.finished",
+  "exam.finished",
+  "draft.finished",
+];
 const SESSION_TURN_KINDS: readonly EventKind[] = ["build.turn", "exam.turn", "draft.turn"];
 const MOVE_SAY: Readonly<Partial<Record<ScheduledAction["move"], string>>> = {
   draft: "Examiner drafts the exam",
@@ -108,7 +112,7 @@ const MOVE_SAY: Readonly<Partial<Record<ScheduledAction["move"], string>>> = {
 };
 const NAMING: readonly (readonly [EventKind, readonly string[]])[] = [
   ["build.started", ["parent"]],
-  ["harness.version", ["parent", "version"]],
+  ["harness.version", ["version"]],
   ["build.finished", ["harness"]],
   ["build.checkpoint", ["harness"]],
   ["harness.imported", ["harness"]],
@@ -234,11 +238,6 @@ export function refusals(supply: Supply, wanted: Omit<CompareRequest, "builds">)
   ];
 }
 
-const faultNote = (supply: Supply): readonly [boolean, string] => [
-  (supply.faults ?? 0) > 0 && !supply.frozen,
-  `checker audit found ${String(supply.faults)} fault(s) and the exam is not frozen: rejections may be checker bugs (tools/eval/accept.ts)`,
-];
-
 function admitStart(
   log: string,
   start: { readonly id: string; readonly kind: typeof STARTED | "build.started"; readonly own?: () => void },
@@ -285,7 +284,7 @@ export function admitComparison(
       notes: [
         `${String(supply.held)} held-out · ${String(supply.released)} practice · ${String(scored)} ready to score`,
         ...sizeLines(scored, wanted.level),
-        ...holding([[wanted.builds && supply.released === 0, UNRELEASED], faultNote(supply)]),
+        ...holding([[wanted.builds && supply.released === 0, UNRELEASED]]),
         ...(cap !== null && afforded < test
           ? [
               `The $${String(cap.dollars)} cap reserves $${String(cap.reserve)} per solve (${plural(afforded, "solve")} guaranteed${judging > 0 ? ` beside ~$${judging.toFixed(2)} for judging` : ""}) against ${String(test)} scheduled solves${wanted.builds ? " (after the Builder session shares the same cap)" : ""}; the comparison will finish unscorable unless solves bill well below reserve.`,
@@ -327,7 +326,7 @@ export function admitSession(
       ]),
       notes: [
         `${String(supply.released)} released for practice · no comparison follows this session: tools/campaign/checkpoint.ts compares what the campaign's sessions leave`,
-        ...holding([[supply.released === 0, UNRELEASED], faultNote(supply)]),
+        ...holding([[supply.released === 0, UNRELEASED]]),
         ...(cap !== null && afforded !== null && practiceSolves !== undefined && afforded < practiceSolves
           ? [
               `the cap of $${String(cap.dollars)} holds a reserve of $${String(cap.reserve)} for ${String(afforded)} practice solves, and the session's limit is ${String(practiceSolves)}: the Builder is told the fewer, which falls by less than one a solve while solves bill under their reserve`,
@@ -340,16 +339,11 @@ export function admitSession(
 
 export function comparisonsOf(events: readonly LogEvent[]): Compared[] {
   const reports = new Map(lastReports(events).map((report) => [report.session, report]));
-  const begun = new Map<string, Compared>();
-  for (const {
-    index: at,
-    event: {
-      data: { session, old, fresh, ladder },
-    },
-  } of eventsOf(events, STARTED)) {
-    if (!isString(session) || !isString(old) || !isString(fresh) || ladder === true) continue;
+  return eventsOf(events, STARTED).flatMap(({ index: at, event: { data } }) => {
+    const { session, old, fresh, ladder } = data;
+    if (!isString(session) || !isString(old) || !isString(fresh) || ladder === true) return [];
     const last = reports.get(session);
-    begun.set(session, {
+    return {
       id: session,
       at,
       old,
@@ -357,9 +351,8 @@ export function comparisonsOf(events: readonly LogEvent[]): Compared[] {
       ...(last === undefined
         ? { report: null, reported: null }
         : { report: last.data, reported: last.index }),
-    });
-  }
-  return [...begun.values()].toSorted((one, other) => one.at - other.at);
+    };
+  });
 }
 
 export function referenceRoom(reports: readonly Compared[], reference: string | null) {
@@ -372,48 +365,29 @@ export function referenceRoom(reports: readonly Compared[], reference: string | 
   return { last, side, status: headroomStatus(last.report, side) } as const;
 }
 
-export const sessionEnded = ({ kind, data }: LogEvent): boolean =>
-  kind.endsWith(".finished") && isString(data.session);
 export const heldOut = (data: JsonObject): boolean => asArray(data.held).length > 0;
-export const sessionInterrupted = (event: LogEvent): boolean =>
-  sessionEnded(event) && INTERRUPTED.has(event.data.ended) && !heldOut(event.data);
+export const sessionInterrupted = ({ data }: LogEvent): boolean =>
+  INTERRUPTED.has(data.ended) && !heldOut(data);
 
 export function crashedRun(events: readonly LogEvent[]) {
-  const since = Math.max(
-    eventsOf(events, "campaign.ended").at(-1)?.index ?? -1,
-    eventsOf(events, "campaign.waited").findLast(({ event: { data } }) => data.for === "provider")?.index ??
-      -1,
+  const cleared = events.findLastIndex(
+    ({ kind, data }) => kind === "campaign.ended" || (kind === "campaign.waited" && data.for === "provider"),
   );
-  const endedList = eventsOf(events, SESSION_FINISHED_KINDS).filter(
-    ({ index, event }) => index > since && sessionEnded(event),
-  );
+  const recent = events.slice(cleared + 1);
+  const finished = eventsOf(recent, SESSION_FINISHED_KINDS);
   const crashed = new Set(
-    endedList.flatMap(({ event: { data } }) => (data.ended === "crashed" ? [data.session] : [])),
+    finished.flatMap(({ event: { data } }) => (data.ended === "crashed" ? [data.session] : [])),
   );
-  if (crashed.size === 0) return { count: 0, crash: null };
-  const firstTurn = new Map<string, number>();
-  for (const {
-    index,
-    event: { data },
-  } of eventsOf(events, SESSION_TURN_KINDS)) {
-    if (
-      index > since &&
-      isString(data.session) &&
-      !isString(data.error) &&
-      !crashed.has(data.session) &&
-      !firstTurn.has(data.session)
-    )
-      firstTurn.set(data.session, index);
+  const working = new Map<unknown, number>();
+  for (const { index, event } of eventsOf(recent, SESSION_TURN_KINDS).toReversed()) {
+    const { session, error } = event.data;
+    if (!isString(error) && !crashed.has(session)) working.set(session, index);
   }
-  const back = Math.max(since, ...firstTurn.values());
-  const sessions = endedList
+  const back = Math.max(...working.values());
+  const sessions = finished
     .flatMap(({ index, event }) => (index > back && event.data.ended !== "stopped" ? [event] : []))
     .toReversed();
-  const kept = new Set(
-    eventsOf(events, "build.checkpoint").flatMap(({ index, event: { data } }) =>
-      index > since ? [data.session] : [],
-    ),
-  );
+  const kept = new Set(eventsOf(recent, "build.checkpoint").map(({ event }) => event.data.session));
   const whole = sessions.findIndex(
     ({ data }) =>
       data.ended !== "crashed" ||
@@ -470,11 +444,10 @@ export function campaignState(events: readonly LogEvent[], plan: Plan) {
 }
 
 export function decidedLine(decided: ScheduledAction): string {
-  const named = (harness: string) => (harness === "starter" ? "the Starter Pack" : short(harness));
   const what =
     MOVE_SAY[decided.move] ??
     (decided.move === "compare"
-      ? `compare ${named(decided.fresh)} against ${named(decided.reference)}`
+      ? `compare ${short(decided.fresh)} against ${short(decided.reference)}`
       : decided.move === "promote"
         ? `promote harness ${short(decided.harness)}`
         : `campaign ends (${decided.move === "end" ? decided.ending : ""})`);
@@ -496,7 +469,7 @@ export function namesOf(events: readonly LogEvent[]): ReadonlyMap<string, string
     for (const field of NAMING_FIELDS.get(kind) ?? []) {
       const digest = data[field];
       if (!isString(digest) || !DIGEST.test(digest) || names.has(digest)) continue;
-      if (field === "starter" || (kind === "build.started" && field === "parent")) names.set(digest, "A");
+      if (field === "starter" || field === "parent") names.set(digest, "A");
       else names.set(digest, letters(next++));
     }
   }
@@ -507,9 +480,5 @@ export const calledBy =
   (names: ReadonlyMap<string, string>): Called =>
   (harness) => {
     const letter = names.get(harness);
-    return letter !== undefined
-      ? `${letter} (${short(harness)})`
-      : DIGEST.test(harness)
-        ? short(harness)
-        : harness;
+    return letter === undefined ? short(harness) : `${letter} (${short(harness)})`;
   };

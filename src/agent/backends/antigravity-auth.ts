@@ -7,15 +7,7 @@ import {
   symlinkSync,
 } from "../../meta/filesystem.ts";
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
-import {
-  asArray,
-  asRecord,
-  isNumber,
-  isString,
-  type JsonObject,
-  numberOf,
-  textOf,
-} from "../../meta/json-shape.ts";
+import { asArray, asRecord, isNumber, isString, type JsonObject, textOf } from "../../meta/json-shape.ts";
 import { homedir, tmpdir } from "../../meta/os.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 import { dirname, join } from "../../meta/path.ts";
@@ -162,18 +154,15 @@ export function antigravityDepletedResetUnix(
   executable: string,
   env?: Parameters<typeof antigravityEnv>[0],
 ): number | null {
-  const read = readAntigravityUsage(executable, env);
-  if (read.state !== "ready") return null;
   const pattern = antigravityVendor(modelId) === "anthropic" ? /claude|gpt/iu : /gemini/iu;
-  const latest = read.groups
-    .filter((group) => pattern.test(textOf(group.name)))
-    .flatMap((group) => asArray(group.buckets))
-    .map(asRecord)
-    .filter((bucket): bucket is JsonObject => bucket !== null && numberOf(bucket.remaining_fraction, 1) <= 0)
-    .map((bucket) => Date.parse(textOf(bucket.reset_time)))
-    .filter(Number.isFinite)
-    .toSorted((a, b) => b - a)[0];
-  return latest === undefined ? null : Math.ceil(latest / 1000);
+  const resets = readAntigravityUsage(executable, env)
+    .groups.filter((group) => pattern.test(textOf(group.name)))
+    .flatMap((group) => asArray(group.buckets).map(asRecord))
+    .filter((bucket) => isNumber(bucket?.remaining_fraction) && bucket.remaining_fraction <= 0)
+    .map((bucket) => Date.parse(textOf(bucket?.reset_time)))
+    .filter(Number.isFinite);
+  const last = Math.max(...resets);
+  return Number.isFinite(last) ? Math.ceil(last / 1000) : null;
 }
 
 export function stageAntigravityHome(): { readonly home: string; readonly cleanup: () => void } {

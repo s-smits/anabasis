@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -18,27 +19,33 @@ import {
   linuxBwrapSupport,
   nodeRuntimeReadRoots,
 } from "../src/sandbox/linux-bwrap.ts";
+import { surroundingSandbox } from "../src/sandbox/policy.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-linux-bwrap-reuse-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("Linux bubblewrap support", () => {
+  it("sees either sign of a sandbox around this process", () => {
+    const signs = ["CODEX_SANDBOX", "HARNESS_INNER_UNSANDBOXED", "PATH"];
+    expect(signs.map((sign) => surroundingSandbox({ [sign]: "" }))).toEqual([true, true, false]);
+  });
+
   it("runs the canary once per unchanged bwrap binary and again after the binary is rewritten", () => {
     const bwrap = join(root, "bwrap");
     const log = join(root, "canary.log");
     const script = (marker: string) => `#!/bin/sh\n# ${marker}\necho ran >> "${log}"\nexit 0\n`;
     writeFileSync(bwrap, script("one"));
     chmodSync(bwrap, 0o755);
-    const runtime = { platform: "linux" as const, bwrapPath: bwrap, outerSandboxed: false };
+    const runtime = { bwrapPath: bwrap, outerSandboxed: false };
     const first = linuxBwrapSupport(runtime);
-    expect(first.ok).toBe(true);
+    expect(first).toMatchObject({ mechanismId: "linux-bwrap/v1", mechanismPath: bwrap });
     expect(linuxBwrapSupport(runtime)).toEqual(first);
     expect(readFileSync(log, "utf8")).toBe("ran\n");
 
     writeFileSync(bwrap, script("two-with-more-bytes"));
     const rewritten = linuxBwrapSupport(runtime);
-    expect(rewritten.ok).toBe(true);
-    expect(rewritten.mechanismDigest).not.toBe(first.mechanismDigest);
+    expect(rewritten).toHaveProperty("mechanismDigest");
+    expect(rewritten).not.toEqual(first);
     expect(readFileSync(log, "utf8")).toBe("ran\nran\n");
   });
 
@@ -71,22 +78,35 @@ exit 0
 `,
     );
     chmodSync(bwrapOk, 0o755);
-    const ok = linuxBwrapSupport({ platform: "linux", bwrapPath: bwrapOk, outerSandboxed: false });
-    expect(ok.ok).toBe(true);
+    const ok = linuxBwrapSupport({ bwrapPath: bwrapOk, outerSandboxed: false });
+    expect(ok).toHaveProperty("mechanismDigest");
     const seen = readFileSync(argsFile, "utf8").trim().split("\n");
     expect(seen).toContain("--overlay-src");
     expect(seen).toContain("--overlay");
     expect(seen).not.toContain("--tmp-overlay");
     const staged = readFileSync(probePath, "utf8").trim();
     expect(staged).toContain("bwrap-attest-");
-    expect(() => readFileSync(join(staged, "work"))).toThrow();
+    expect(existsSync(staged)).toBe(false);
+    expect(seen).toContain("--unshare-net");
 
     const bwrapFail = join(root, "bwrap-overlay-einval");
     writeFileSync(bwrapFail, '#!/bin/sh\necho "bwrap: Can\'t mount overlay: Invalid argument" >&2\nexit 1\n');
     chmodSync(bwrapFail, 0o755);
-    const refused = linuxBwrapSupport({ platform: "linux", bwrapPath: bwrapFail, outerSandboxed: false });
-    expect(refused.ok).toBe(false);
-    expect(refused.reason).toContain("Invalid argument");
+    const refused = linuxBwrapSupport({ bwrapPath: bwrapFail, outerSandboxed: false });
+    expect(refused).toHaveProperty("unsupported");
+    expect(JSON.stringify(refused)).toContain("Invalid argument");
+  });
+
+  it("refuses inside another sandbox, without bubblewrap, and with one that cannot start", () => {
+    const broken = join(root, "bwrap-not-executable");
+    writeFileSync(broken, "");
+    for (const [runtime, told] of [
+      [{ bwrapPath: broken, outerSandboxed: true }, "refuses to nest"],
+      [{ bwrapPath: join(root, "absent"), outerSandboxed: false }, "is not installed"],
+      [{ bwrapPath: broken, outerSandboxed: false }, "refused its baseline policy"],
+    ] as const) {
+      expect(JSON.stringify(linuxBwrapSupport(runtime))).toContain(told);
+    }
   });
 
   it("classifies unknown option, user-namespace, and generic bwrap canary refusals", () => {
@@ -114,10 +134,8 @@ exit 0
       const bwrap = join(root, `bwrap-${name}`);
       writeFileSync(bwrap, `#!/bin/sh\n${body}`);
       chmodSync(bwrap, 0o755);
-      const res = linuxBwrapSupport({ platform: "linux", bwrapPath: bwrap, outerSandboxed: false });
-      expect(res.ok).toBe(false);
-      expect(res.reason).toContain(wantA);
-      expect(res.reason).toContain(wantB);
+      const res = linuxBwrapSupport({ bwrapPath: bwrap, outerSandboxed: false });
+      for (const want of ["unsupported", wantA, wantB]) expect(JSON.stringify(res)).toContain(want);
     }
   });
 });

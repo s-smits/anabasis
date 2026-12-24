@@ -12,9 +12,9 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 describe("deterministic function reachability (reach.ts)", () => {
   it("finds every row of the repository's answered-reach ledger on a live named function", () => {
     const repoRoot = join(import.meta.dir, "..");
-    const emptyLcov = join(root, "repo-ledger-check.lcov");
-    writeFileSync(emptyLcov, "");
-    const scoped = runReach(repoRoot, "--lcov", emptyLcov, "--json");
+    const none = join(root, "none.json");
+    writeFileSync(none, JSON.stringify({ entered: {} }));
+    const scoped = runReach(repoRoot, "--entered", none, "--json");
     expect([0, 1]).toContain(scoped.exitCode ?? -1);
     expect(scoped.stderr.toString()).toBe("");
     expect(capturedJsonParse(scoped.stdout.toString())).toMatchObject({ stale: [] });
@@ -31,8 +31,8 @@ describe("deterministic function reachability (reach.ts)", () => {
     const prelude = 'import {test,it,describe,expect} from "bun:test";\n';
     put("src/main.ts", 'import "./live.ts"; import "../tools/task.ts"; import "../tools/cli.ts";');
     put("src/dead.ts", "export const lost = 42;");
-    put("src/live.ts", "export const value = 42;\n");
-    put("tools/task.ts", "export const answer = 42;\n");
+    put("src/live.ts", "const toString = () => 42;\nexport const value = toString();\n");
+    put("tools/task.ts", "const read = () => 42;\nexport const answer = read();\n");
     put("tools/cli.ts", 'import { value } from "../src/live.ts"; console.log(value);\n');
     put("test/helpers/shared.ts", 'export { value } from "../../src/live.ts";');
     put("test/helpers/runner.ts", 'import "../../src/live.ts";');
@@ -79,11 +79,11 @@ describe("deterministic function reachability (reach.ts)", () => {
       ],
       coverage: ["a", "b", "c", "d", "e", "f"].map((name) => ({
         suite: `test/${name}.test.ts`,
-        lines: Number(name === "a" || name === "b" || name === "d"),
+        functions: Number(name !== "f"),
         unique: Number(name === "d"),
       })),
     });
-    expect(runReach(tree, "--reverse", "--lcov", "merged").exitCode).toBe(2);
+    expect(runReach(tree, "--reverse", "--entered", "merged").exitCode).toBe(2);
 
     const escapeTree = join(root, "reverse-escape");
     const outsideDir = join(root, "reverse-outside");
@@ -102,7 +102,7 @@ describe("deterministic function reachability (reach.ts)", () => {
     expect(runReach(emptyTree, "--orphan-tests", "--json").exitCode).toBe(2);
   });
 
-  it("classifies function shapes, merges LCOV unions, scopes spawn-only, enforces answered-reach.tsv, and handles symlinks and CLI errors", () => {
+  it("classifies function shapes, merges saved runs, follows started programs, enforces answered-reach.tsv, and handles symlinks and CLI errors", () => {
     const tree = join(root, "reach-tree");
     const treeLink = join(root, "reach-tree-link");
     const put = (rel: string, content: string) => {
@@ -215,24 +215,20 @@ describe("deterministic function reachability (reach.ts)", () => {
     );
     const base = commit("initial");
 
-    const lcovA = join(root, "a.lcov");
-    const lcovB = join(root, "b.lcov");
-    const runA = runReach(treeLink, "--suites", "test/a.test.ts", "--save-lcov", lcovA, "--json");
+    const fromA = join(root, "a.json");
+    const fromB = join(root, "b.json");
+    const runA = runReach(treeLink, "--suites", "test/a.test.ts", "--save-entered", fromA, "--json");
     expect(runA.exitCode).toBe(1);
     expect(capturedJsonParse(runA.stdout.toString())).toMatchObject({
-      totals: { functions: 21, entered: 8, answered: 0, unentered: 8, "spawn-only": 3, "inline-arrow": 2 },
+      totals: { functions: 21, entered: 13, answered: 0, unentered: 8 },
       stale: [],
       redundant: [],
-      inlineArrows: [
-        { file: "src/shapes.ts", line: 13, name: "singleArrow" },
-        { file: "src/shapes.ts", line: 14, name: "braceLineArrow" },
-      ],
       unentered: [
         { file: "src/shapes.ts", line: 2, name: "oneLineMiss" },
         { file: "src/shapes.ts", line: 6, name: "blockArrowMiss" },
         { file: "src/shapes.ts", line: 11, name: "multiExprMiss" },
+        { file: "src/shapes.ts", line: 13, name: "singleArrow" },
         { file: "src/shapes.ts", line: 25, name: "Box.miss" },
-        { file: "src/untested-dep.ts", line: 1, name: "hiddenDep" },
         { file: "src/worker.ts", line: 2, name: "workerEntry" },
         { file: "tools/cli.ts", line: 2, name: "cliMain" },
         { file: "tools/orphan.ts", line: 1, name: "deadHelper" },
@@ -244,8 +240,8 @@ describe("deterministic function reachability (reach.ts)", () => {
       "src/shapes.ts",
       "--suites",
       "test/b.test.ts",
-      "--save-lcov",
-      lcovB,
+      "--save-entered",
+      fromB,
       "--unentered",
     );
     expect(runB.exitCode).toBe(1);
@@ -253,68 +249,80 @@ describe("deterministic function reachability (reach.ts)", () => {
       "src/shapes.ts:1\toneLineHit",
       "src/shapes.ts:3\tblockArrowHit",
       "src/shapes.ts:9\tmultiExprHit",
+      "src/shapes.ts:14\tbraceLineArrow",
       "src/shapes.ts:18\tBox.get val",
       "src/shapes.ts:21\tBox.set val",
       "src/shapes.ts:24\tBox.hit",
     ]);
 
-    const summaryA = runReach(treeLink, "--lcov", lcovA);
+    const times = asRecord(capturedJsonParse(readFileSync(join(tree, "test/.test-timings.json"), "utf8")));
+    expect(Object.keys(asRecord(times?.files) ?? {}).toSorted()).toEqual([
+      "test/a.test.ts",
+      "test/b.test.ts",
+    ]);
+
+    const summaryA = runReach(treeLink, "--entered", fromA);
     expect(summaryA.exitCode).toBe(1);
     const summaryText = summaryA.stdout.toString();
-    expect(summaryText).toContain("  src: 8/13 (61.5%)");
-    expect(summaryText).toContain("  tools: 0/2 (0.0%)");
-    expect(summaryText).toContain("spawn-only=4");
+    expect(summaryText).toContain("  src: 11/17 (64.7%)");
+    expect(summaryText).toContain("  tools: 2/4 (50.0%)");
     expect(summaryText).toContain(
-      "unentered clusters (7 across 4 files):\n  src/shapes.ts (4): oneLineMiss:2, blockArrowMiss:6, multiExprMiss:11, Box.miss:25",
+      "unentered clusters (8 across 4 files):\n  src/shapes.ts (5): oneLineMiss:2, blockArrowMiss:6, multiExprMiss:11, singleArrow:13, Box.miss:25",
     );
 
-    const scopedSubtree = runReach(treeLink, "tools/plug/rules", "--lcov", lcovA, "--json");
+    const loose = join(root, "loose.json");
+    writeFileSync(loose, JSON.stringify({ roots: ["src", "tools"], strict: ["tools"] }));
+    const partly = runReach(treeLink, "src/shapes.ts", "--entered", fromA, "--config", loose);
+    expect([partly.exitCode, partly.stdout.toString().includes("listed=5")]).toEqual([0, true]);
+    for (const untouched of ["src/worker.ts", "tools/cli.ts"])
+      expect(runReach(treeLink, untouched, "--entered", fromA, "--config", loose).exitCode).toBe(1);
+
+    const scopedSubtree = runReach(treeLink, "tools/plug/rules", "--entered", fromA, "--json");
     expect(scopedSubtree.exitCode).toBe(0);
     expect(capturedJsonParse(scopedSubtree.stdout.toString())).toMatchObject({
-      totals: { functions: 1, unentered: 0, "spawn-only": 1 },
+      totals: { functions: 1, entered: 1 },
     });
 
-    const scopedChild = runReach(treeLink, "src/child-worker.ts", "--lcov", lcovA);
+    const scopedChild = runReach(treeLink, "src/child-worker.ts", "--entered", fromA);
     expect(scopedChild.exitCode).toBe(0);
-    expect(scopedChild.stdout.toString()).toContain("spawn-only=1");
-    expect(scopedChild.stdout.toString()).toContain("0/0 (unmeasured)");
+    expect(scopedChild.stdout.toString()).toContain("1/1 (100.0%)");
 
     const merged = runReach(
       treeLink,
       "src/shapes.ts",
       "src/allhit.ts",
-      "--lcov",
-      lcovA,
-      "--lcov",
-      lcovB,
+      "--entered",
+      fromA,
+      "--entered",
+      fromB,
       "--suites-map",
     );
     expect(merged.exitCode).toBe(0);
-    expect(merged.stdout.toString()).toContain("11/11 (100.0%) checkable functions entered");
+    expect(merged.stdout.toString()).toContain("13/13 (100.0%) checkable functions entered");
     expect(merged.stdout.toString()).toContain("src/shapes.ts: test/a.test.ts, test/b.test.ts");
 
     put(
       ".claude/skills/test-code-alignment/answered-reach.tsv",
       [
         "path\tname\tkind\treason",
-        "src/untested-dep.ts\thiddenDep\tlive-only\texempted fixture boundary",
+        "src/worker.ts\tworkerEntry\tlive-only\texempted fixture boundary",
         "tools/cli.ts\tcliMain\tlive-only\texempted fixture boundary",
         "tools/orphan.ts\tdeadHelper\tlive-only\texempted fixture boundary",
         "src/allhit.ts\tfastDouble\tlive-only\talready hit to test redundancy failure",
-        "tools/plug/rules/rule-a.ts\truleA\tspawn-boundary\talready spawn-only to test redundancy failure",
+        "tools/plug/rules/rule-a.ts\truleA\tspawn-boundary\talready entered to test redundancy failure",
       ].join("\n"),
     );
-    const withRedundant = runReach(treeLink, "--lcov", lcovA, "--lcov", lcovB, "--json");
+    const withRedundant = runReach(treeLink, "--entered", fromA, "--entered", fromB, "--json");
     expect(withRedundant.exitCode).toBe(1);
     expect(capturedJsonParse(withRedundant.stdout.toString())).toMatchObject({
-      totals: { entered: 12, answered: 3, unentered: 0, "spawn-only": 4, "inline-arrow": 2 },
+      totals: { entered: 18, answered: 3, unentered: 0 },
       stale: [],
       redundant: [
         { file: "src/allhit.ts", name: "fastDouble" },
         { file: "tools/plug/rules/rule-a.ts", name: "ruleA" },
       ],
     });
-    const redundantUnentered = runReach(treeLink, "--lcov", lcovA, "--lcov", lcovB, "--unentered");
+    const redundantUnentered = runReach(treeLink, "--entered", fromA, "--entered", fromB, "--unentered");
     expect(redundantUnentered.exitCode).toBe(1);
     expect(redundantUnentered.stderr.toString()).toContain(
       "redundant answered-reach: src/allhit.ts\tfastDouble",
@@ -327,15 +335,15 @@ describe("deterministic function reachability (reach.ts)", () => {
       ".claude/skills/test-code-alignment/answered-reach.tsv",
       [
         "path\tname\tkind\treason",
-        "src/untested-dep.ts\thiddenDep\tlive-only\texempted fixture boundary",
+        "src/worker.ts\tworkerEntry\tlive-only\texempted fixture boundary",
         "tools/cli.ts\tcliMain\tlive-only\texempted fixture boundary",
         "tools/orphan.ts\tdeadHelper\tlive-only\texempted fixture boundary",
       ].join("\n"),
     );
-    const cleanLedger = runReach(treeLink, "--lcov", lcovA, "--lcov", lcovB, "--json");
+    const cleanLedger = runReach(treeLink, "--entered", fromA, "--entered", fromB, "--json");
     expect(cleanLedger.exitCode).toBe(0);
     expect(capturedJsonParse(cleanLedger.stdout.toString())).toMatchObject({
-      totals: { entered: 12, answered: 3, unentered: 0, "spawn-only": 4, "inline-arrow": 2 },
+      totals: { entered: 18, answered: 3, unentered: 0 },
       stale: [],
       redundant: [],
     });
@@ -348,7 +356,7 @@ describe("deterministic function reachability (reach.ts)", () => {
         "tools/orphan.ts\tdeadHelper\tlive-only\tb",
       ].join("\n"),
     );
-    expect(runReach(treeLink, "--lcov", lcovA, "--lcov", lcovB).exitCode).toBe(2);
+    expect(runReach(treeLink, "--entered", fromA, "--entered", fromB).exitCode).toBe(2);
 
     put(
       ".claude/skills/test-code-alignment/answered-reach.tsv",
@@ -358,7 +366,7 @@ describe("deterministic function reachability (reach.ts)", () => {
         "other/typo.ts\tnope\tlive-only\tout-of-root stale row",
       ].join("\n"),
     );
-    const staleFull = runReach(treeLink, "--lcov", lcovA, "--lcov", lcovB, "--json");
+    const staleFull = runReach(treeLink, "--entered", fromA, "--entered", fromB, "--json");
     expect(staleFull.exitCode).toBe(1);
     expect(capturedJsonParse(staleFull.stdout.toString())).toMatchObject({
       stale: [
@@ -389,13 +397,13 @@ describe("deterministic function reachability (reach.ts)", () => {
       "src/shapes.ts",
       readFileSync(join(tree, "src/shapes.ts"), "utf8").split("export function freshUncalled")[0] ?? "",
     );
-    const deletion = runReach(treeLink, "--diff", "HEAD", "--lcov", lcovA, "--unentered");
+    const deletion = runReach(treeLink, "--diff", "HEAD", "--entered", fromA, "--unentered");
     expect(deletion.stderr.toString()).toContain("stale answered-reach: src/shapes.ts\tvanishedFn");
     expect(runReach(join(treeLink, "src/shapes.ts")).exitCode).toBe(2);
     expect(runReach(treeLink, "src/nonexistent.ts").exitCode).toBe(2);
     expect(runReach(treeLink, "--suites", "test").exitCode).toBe(2);
     expect(runReach(treeLink, "--diff", "not-a-real-ref").exitCode).toBe(2);
-    expect(runReach(treeLink, "--lcov", lcovA, "--suites", "test/a.test.ts").exitCode).toBe(2);
+    expect(runReach(treeLink, "--entered", fromA, "--suites", "test/a.test.ts").exitCode).toBe(2);
 
     put(
       "src/edge-shapes.ts",
@@ -417,37 +425,21 @@ describe("deterministic function reachability (reach.ts)", () => {
         "    return 2;",
         "  }",
         "}",
+        "export const table = { row: () => 3 };",
       ].join("\n"),
     );
-    const edgeLcov = join(root, "edge.lcov");
+    const traced = join(root, "edge.json");
     writeFileSync(
-      edgeLcov,
-      [
-        `SF:${join(tree, "src/edge-shapes.ts")}`,
-        "DA:1,1",
-        "DA:2,1",
-        "DA:4,0",
-        "DA:8,1",
-        "DA:9,0",
-        "DA:10,1",
-        "DA:14,1",
-        "DA:15,0",
-        "end_of_record",
-      ].join("\n"),
+      traced,
+      JSON.stringify({ entered: { "src/edge-shapes.ts": { wrap: [], shortCircuitArrow: ["a"] } } }),
     );
-    const edgeRun = runReach(treeLink, "src/edge-shapes.ts", "--lcov", edgeLcov, "--json");
-    expect(edgeRun.exitCode).toBe(1);
-    expect(capturedJsonParse(edgeRun.stdout.toString())).toMatchObject({
-      inlineArrows: [
-        { file: "src/edge-shapes.ts", name: "wrap" },
-        { file: "src/edge-shapes.ts", name: "shortCircuitArrow" },
-        { file: "src/edge-shapes.ts", name: "emptyMultiArrow" },
-      ],
-      unentered: [
-        { file: "src/edge-shapes.ts", name: "innerHelper" },
-        { file: "src/edge-shapes.ts", name: "Computed.[KEY]" },
-      ],
-    });
+    const edgeRun = runReach(treeLink, "src/edge-shapes.ts", "--entered", traced, "--unentered");
+    expect(edgeRun.stdout.toString().trim().split("\n")).toEqual([
+      "src/edge-shapes.ts:3\twrapped.innerHelper",
+      "src/edge-shapes.ts:10\temptyMultiArrow",
+      "src/edge-shapes.ts:14\tComputed.[KEY]",
+      "src/edge-shapes.ts:18\ttable.row",
+    ]);
 
     put("packages/ui/src/server/ui-core.ts", "export function uiCore() {\n  return 1;\n}\n");
     put("packages/ui/src/live.ts", "export function browserOnly() {\n  return 2;\n}\n");
@@ -472,7 +464,16 @@ describe("deterministic function reachability (reach.ts)", () => {
         suites: ["test", "test", "empty-suites", "packages/ui/test/ui-core.test.ts"],
       }),
     );
-    const uiScoped = runReach(treeLink, "--config", uiConfig, "--lcov", lcovA, "--lcov", lcovB, "--json");
+    const uiScoped = runReach(
+      treeLink,
+      "--config",
+      uiConfig,
+      "--entered",
+      fromA,
+      "--entered",
+      fromB,
+      "--json",
+    );
     expect(uiScoped.exitCode).toBe(1);
     const uiJson = asRecord(capturedJsonParse(uiScoped.stdout.toString()));
     expect(Object.keys(asRecord(uiJson?.compartments) ?? {})).toContain("packages/ui/src/server");
@@ -490,7 +491,7 @@ describe("deterministic function reachability (reach.ts)", () => {
       }),
     ).toBe(false);
 
-    const uiText = runReach(treeLink, "--config", uiConfig, "--lcov", lcovA, "--lcov", lcovB);
+    const uiText = runReach(treeLink, "--config", uiConfig, "--entered", fromA, "--entered", fromB);
     expect(uiText.stdout.toString()).toContain("  packages/ui: 0/1 (0.0%)");
 
     const uiDirLive = runReach(treeLink, "packages/ui/src", "--config", uiConfig, "--json");
@@ -505,7 +506,7 @@ describe("deterministic function reachability (reach.ts)", () => {
     expect(runReach(treeLink, "--config", emptySuiteConfig, "--json").exitCode).toBe(1);
 
     rmSync(join(tree, ".claude/skills/test-code-alignment/reach-config.json"));
-    const fallbackRun = runReach(treeLink, "--lcov", lcovA, "--lcov", lcovB, "--json");
+    const fallbackRun = runReach(treeLink, "--entered", fromA, "--entered", fromB, "--json");
     expect(
       Object.keys(asRecord(capturedJsonParse(fallbackRun.stdout.toString()))?.compartments ?? {}),
     ).toEqual(["src"]);
@@ -527,13 +528,13 @@ describe("deterministic function reachability (reach.ts)", () => {
       { roots: ["src"], x: 1 },
     ]) {
       writeFileSync(badConfig, JSON.stringify(bad));
-      expect(runReach(treeLink, "--config", badConfig, "--lcov", lcovA).exitCode).toBe(2);
+      expect(runReach(treeLink, "--config", badConfig, "--entered", fromA).exitCode).toBe(2);
     }
     writeFileSync(badConfig, "{not-json");
-    expect(runReach(treeLink, "--config", badConfig, "--lcov", lcovA).exitCode).toBe(2);
-    expect(runReach(treeLink, "--config", "", "--lcov", lcovA).exitCode).toBe(2);
-    expect(runReach(treeLink, "--config", join(root, "missing-config.json"), "--lcov", lcovA).exitCode).toBe(
-      2,
-    );
+    expect(runReach(treeLink, "--config", badConfig, "--entered", fromA).exitCode).toBe(2);
+    expect(runReach(treeLink, "--config", "", "--entered", fromA).exitCode).toBe(2);
+    expect(
+      runReach(treeLink, "--config", join(root, "missing-config.json"), "--entered", fromA).exitCode,
+    ).toBe(2);
   }, 60_000);
 });

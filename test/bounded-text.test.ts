@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { boundText } from "../src/meta/text.ts";
+import { boundText, clockText } from "../src/meta/text.ts";
+
+it("tells a time in whole minutes and seconds, and names neither where it is nought", () => {
+  expect([0, 59.9, 60, 61, 120].map(clockText)).toEqual(["0 s", "59 s", "1 min", "1 min 1 s", "2 min"]);
+});
 
 describe("boundText", () => {
   it("returns a text within the bound trimmed and unmarked", () => {

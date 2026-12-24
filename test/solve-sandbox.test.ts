@@ -395,6 +395,9 @@ describe("the wall's probe", () => {
       expect(await probeSandbox(wall, exposed)).toContain("repository canary: read");
       rmSync(exposed, { recursive: true, force: true });
       const base = await sandboxBase(wall.dirs, { repoRoot, otherTrees: [sibling, bare] }, "a test");
+      await expect(sandboxBase(wall.dirs, { repoRoot: join(bare, "absent") }, "a test")).rejects.toThrow(
+        "does not hold on this host, so a test is not started",
+      );
       expect(base.policyHash).toBe(wall.base.policyHash);
       expect(readdirSync(sibling)).toEqual(["package.json"]);
       expect(readdirSync(bare)).toEqual([]);

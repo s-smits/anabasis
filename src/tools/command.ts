@@ -10,7 +10,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -36,10 +35,8 @@ import { keyIfDefined } from "../meta/json-shape.ts";
 
 export function linkInput(link: string, target: string | null): void {
   const prior = lstatSync(link, { throwIfNoEntry: false });
-  if (prior?.isSymbolicLink() === true) {
-    if (readlinkSync(link) === target) return;
-    rmSync(link);
-  } else if (prior !== undefined) renameSync(link, `${link}.local-${crypto.randomUUID()}`);
+  if (prior?.isSymbolicLink() === true) rmSync(link);
+  else if (prior !== undefined) renameSync(link, `${link}.local-${crypto.randomUUID()}`);
   if (target !== null) symlinkSync(target, link);
 }
 
@@ -208,7 +205,7 @@ export async function inExamSandbox<T>(
     for (const { name, path } of pinned) {
       const runs = join(tree, "bin", name);
       await Bun.write(runs, `#!/bin/sh\nexec ${shellQuote(path)} "$@"\n`);
-      chmodSync(runs, 0o755);
+      chmodSync(runs, 0o700);
     }
     const shell: CommandSandbox = { base, dirs, toolTree: pinned.length === 0 ? null : tree, limits };
     return await run({ shell, pinned });

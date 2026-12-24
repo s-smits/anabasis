@@ -44,7 +44,7 @@ const HERE = "here";
 const SERVE = ".claude/skills/test-code-alignment/scripts/serve.ts";
 const [ANSWER_MS, LATE_MS, SLOT_MS] = [25_000, 600_000, 1500];
 const WIND_DOWN_MS = 10_000;
-const [SILENT_MS, SILENT_TRIES] = [30_000, 30];
+const [SILENT_MS, SILENT_TRIES] = [30_000, 60];
 const [MARK_TRIES, LOOK_MS] = [2, 3000];
 const [TURN_MS, HELD_MS] = [300_000, 30_000];
 const PATIENT = { ms: null, signal: null, onAbort: "", onTimeout: "" };
@@ -245,7 +245,7 @@ export async function drain<T>(
         } finally {
           for (const one of taken) given.busy.delete(one);
         }
-        // SAFETY: a lost connection comes back, so a host that joined is asked again for fifteen minutes.
+        // SAFETY: a lost connection comes back, so a host that joined is asked again for about an hour.
         if (silent > 0 && places.has(place)) await Bun.sleep(SILENT_MS);
       }
     }),

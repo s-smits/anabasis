@@ -51,6 +51,7 @@ function osIsolationSupport(runtime: OsIsolationRuntime = {}): SandboxSupport {
 }
 
 export const HOST_SOLVE_ISOLATION_PROFILE_ID = "harness-host-solve-isolated";
+const SOLVES_PER_HOST = 4;
 
 export interface SolveIsolationPolicy {
   profileId: typeof HOST_SOLVE_ISOLATION_PROFILE_ID;
@@ -222,7 +223,7 @@ function commandIsolationEnvironment(
     NUMEXPR_NUM_THREADS: "1",
     BLIS_NUM_THREADS: "1",
     RAYON_NUM_THREADS: "1",
-    ANA_SOLVE_CPUS: String(Math.max(1, Math.floor(availableParallelism() / 4))),
+    ANA_SOLVE_CPUS: String(Math.max(1, Math.floor(availableParallelism() / SOLVES_PER_HOST))),
     ...keyIfNotNull("ANA_TOOLCHAIN", dirs.toolTree),
     ...keyIfNotNull("ANA_TOOLCHAIN_BUILD", dirs.toolBuildWrite ?? dirs.toolBuild),
     ...keyIfDefined("ANA_HARNESS_DOCS", dirs.toolTree === null ? undefined : join(dirs.toolTree, "docs")),

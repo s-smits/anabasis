@@ -41,3 +41,4 @@ src/kernel/verify.ts	true -> false	detached: true,	equivalent	Faults are planted
 src/campaign/admission.ts	> -> >=	sinceReference: reports.filter(({ at }) => at > refAt),	equivalent	at is the index of a comparison.started event and refAt that of a promotion or a revert, or -1, so they are never equal.
 src/meta/digest.ts	delete if	if (FILE_HASHES.size > FILE_HASH_CAP) FILE_HASHES.clear();	equivalent	The limit only bounds memory. A hash that is not kept is computed again, with the same result.
 src/meta/digest.ts	> -> >=	if (FILE_HASHES.size > FILE_HASH_CAP) FILE_HASHES.clear();	equivalent	One entry fewer before the kept hashes are dropped. Every hash stays the same.
+src/sandbox/policy.ts	swap ?:	release(claimOf(at), occupied(at) ? replaced : "");	equivalent	Faults are planted here on Linux only, where a folder its owner may not move cannot be made without root. On macOS the test that locks the folder and claims it again fails without the prior claim.

@@ -280,7 +280,7 @@ async function executeDomainTool(
     const output: ToolAnswer["content"] = (result.output ?? []).filter((part) => part.type !== "text");
     if (text !== "") output.push({ type: "text", text });
     const diagnostics: ToolDiagnostic[] = [...reported, ...(result.diagnostics ?? [])];
-    if (droppedBytes > 0)
+    if (droppedBytes !== 0)
       diagnostics.push({
         severity: "warn",
         code: "truncated",

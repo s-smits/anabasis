@@ -38,7 +38,6 @@ import {
   type StepTest,
   type Tally,
   testOf,
-  TIE_TOLERANCE,
   UNMEASURED,
   unsolved,
   validCount,
@@ -244,10 +243,7 @@ function validOf(
   const room = (harness: string) => {
     if (judge?.marks === true) {
       const side = harness === fixed.old ? "old" : "fresh";
-      return pairs.filter(
-        ({ objective: total }) =>
-          total?.[side].some((value) => value === null || value < 1 - TIE_TOLERANCE) === true,
-      ).length;
+      return pairs.filter((pair) => informative(pair, side, referenceFeasible)).length;
     }
     const own = Map.groupBy(
       attempts.filter(({ under }) => under.harness === harness),

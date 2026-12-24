@@ -478,7 +478,8 @@ interface PracticeReview {
 
 function stageScoring(home: string, log: string, exam: StagedExam, solves: readonly Ran[]): void {
   linkInput(join(home, "checks"), exam.checks);
-  const events = read(log, (kind) => kind !== "task.proposed" && kind !== "verdict");
+  const withheld = new Set(["task.proposed", "verdict", "referee.marks"]);
+  const events = read(log, (kind) => !withheld.has(kind));
   const opening = new Map(exam.draft.tasks.map(({ hidden }, at) => [exampleId(at), hidden]));
   const [verdicts, marked] = [verdictsOf(events), marksOf(events)];
   const tasks = proposalsOf(events).flatMap(({ version, taskId, task }) => {

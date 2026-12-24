@@ -391,9 +391,9 @@ export async function openCampaign(args: CampaignArgs) {
               sandbox: sandbox(task.checks),
             },
           ),
-        reviewTasks: (versions: readonly string[], mayReturn: boolean, kill: AbortSignal) =>
+        reviewTasks: (versions: readonly string[], mayReturn: boolean, kill: AbortSignal | undefined) =>
           reviewBatch(
-            { ...reader, kill },
+            { ...reader, ...keyIfDefined("kill", kill) },
             {
               log,
               contract,

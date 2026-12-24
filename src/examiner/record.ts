@@ -238,9 +238,10 @@ function formatOutcomeLine(
     meanByItem(pairStats.flatMap((s) => Object.entries(s.itemMeans))),
     (id, v) => `${id}=${measured(v)}`,
   );
+  const basis = pairs.some(({ marked }) => marked !== undefined) ? "score" : "code";
   const objParts = keep([
     avg !== null &&
-      `Ref code mean ${measured(avg)}${headroom === null ? "" : ` (headroom ${measured(headroom)})`}`,
+      `Ref ${basis} mean ${measured(avg)}${headroom === null ? "" : ` (headroom ${measured(headroom)})`}`,
     itemText !== "" && `${avg === null ? "Ref items" : "items"}: ${itemText}`,
   ]);
   const pace =
@@ -254,7 +255,7 @@ function formatOutcomeLine(
     refTotal !== 0 &&
       `Ref validity: ${ratio(refPassed, refTotal)} (${pct(refPassed, refTotal)}; ${ratio(refEvery, pairs.length)} all-pass).`,
     headrooms.length > 0 &&
-      `Ref code headroom: ${ratio(headrooms.filter((h) => h >= TIE_TOLERANCE).length, headrooms.length)}.`,
+      `Ref ${basis} headroom: ${ratio(headrooms.filter((h) => h >= TIE_TOLERANCE).length, headrooms.length)}.`,
     med !== null && `Ref median turns: ${measured(med)}${pace}.`,
     objParts.length > 0 && `${objParts.join("; ")}.`,
     report.data.reading === "check-defects" && "Stopped on check defects.",

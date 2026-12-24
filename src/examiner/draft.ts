@@ -16,6 +16,7 @@ import {
   type RubricItem,
 } from "../kernel/contract.ts";
 import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
+import { pointsFault } from "../kernel/points.ts";
 import { exampleId, instructionFault } from "../kernel/task.ts";
 import { PER_CHECK_MS, type Task } from "../kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
@@ -361,6 +362,11 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged"): string[]
     );
   if (draft.tasks.some((t) => t.hidden === null))
     faults.push("every example needs `hidden` values, since the evaluator scores later tasks from theirs");
+  else if (hasJudge(draft.objective))
+    for (const [i, { hidden }] of draft.tasks.entries()) {
+      const fault = pointsFault(hidden);
+      if (fault !== null) faults.push(`example ${String(i)}: ${fault}`);
+    }
   const seen = new Map<string, number>();
   for (const [i, { publicInput }] of draft.tasks.entries()) {
     if (publicInput === null) faults.push(`example ${String(i)} has no public input`);

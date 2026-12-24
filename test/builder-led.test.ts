@@ -1566,6 +1566,41 @@ describe.concurrent("a campaign's endings", () => {
     }
   });
 
+  it("attacks the tasks of a frozen pair first where a pause fell between writing and comparing them", async () => {
+    const name = `${STEM}-unread`;
+    const write = supplying(6);
+    const flags = await prepared(name);
+    const seated = builderScript(winning(), [CHANGE_GUIDE, COMPARE, ...IDLE]);
+    let now = Date.now();
+    const host = {
+      ...HOST,
+      now: () => now,
+      sleep: async () => {
+        now += 200_000;
+      },
+    };
+    await harnessBuilder(flags, {
+      seated,
+      host,
+      examine: async (request, wall) => {
+        append(logFile(name), "campaign.word", { word: "pause", after: "examined", base: 0 });
+        return write(request, wall);
+      },
+    });
+    expect([of(name, EXAMINED).length, of(name, "comparison.started").length]).toEqual([1, 0]);
+    const finish = ["finish_review", { report: "They hold." }] as const;
+    const reviewer = scripted([finish, finish]);
+    await harnessBuilder([...flags, "--moves", "2"], {
+      host,
+      seated: (campaign, given) => ({
+        ...seated(campaign, given),
+        practiceReviewer: { ...reviewer, effort: "medium" },
+      }),
+    });
+    const order = steps(name, [EXAMINED, "referee.batch", "comparison.started"]);
+    expect(order.slice(0, 4)).toEqual([EXAMINED, "referee.batch", "referee.batch", "comparison.started"]);
+  });
+
   it("waits for the Builder provider in the same transcript without repeating a tool", async () => {
     const name = `${STEM}-builder-reset`;
     const reset = Math.floor(Date.now() / 1000) + 60;

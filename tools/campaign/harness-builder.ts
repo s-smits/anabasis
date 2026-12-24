@@ -1,4 +1,5 @@
 import { backends } from "#src/agent/backends/models.ts";
+import { reviewWritten } from "#src/audit/batch.ts";
 import { nextAction } from "#src/campaign/scheduler.ts";
 import { decidedLine, type ScheduledAction } from "#src/campaign/admission.ts";
 import {
@@ -83,7 +84,7 @@ import {
   waitPaused,
 } from "./campaign-terms.ts";
 import { runClose } from "./close.ts";
-import { type Campaign, runCheckpoint, runSession, SESSION_OPTIONS, solved } from "./round.ts";
+import { type Campaign, runCheckpoint, runSession, SESSION_OPTIONS, solved, taskReviewOf } from "./round.ts";
 
 const ENDED = "campaign.ended";
 
@@ -162,9 +163,15 @@ async function make(decided: Made, turn: Turn, ctx: Making): Promise<void> {
     return;
   }
   const built = comparisonOf(decided, turn);
+  const { reference, reviewer } = built;
+  const campaign = await open();
+  if (decided.id === undefined) {
+    const { practiceReviewer } = turn.held(campaign, { builder: undefined, reference });
+    if (await reviewWritten(log, taskReviewOf(campaign, reviewer, practiceReviewer))) return;
+  }
   begin(built.moved);
   if (atPause(ctx)) return;
-  await runCheckpoint({ ...built, campaign: await open(), setting, seated: turn.held });
+  await runCheckpoint({ ...built, campaign, setting, seated: turn.held });
 }
 
 function examLines(

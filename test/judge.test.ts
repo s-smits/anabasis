@@ -360,7 +360,7 @@ describe("the Judge", () => {
     ];
     for (const [input, turns] of [
       [["text", "image"], 15],
-      [["text"], 10],
+      [["text"], 14],
     ] as const) {
       const { sent, error, data } = await marked(() => "No marks.", {
         input,

@@ -310,6 +310,8 @@ function needsJudgeVotes(pair: Paired): boolean {
   return votes.length < expectedVotes(pair) || !isZeroGain(judgedGainTotal(pair, weights, votes));
 }
 
+const topOf = (pair: Paired, best: number | null | undefined) => (pair.marked === undefined ? best : 1);
+
 function hasHeadroomAgainst(
   rule: NonNullable<Paired["objective"]>,
   side: "old" | "fresh",
@@ -335,7 +337,7 @@ export function informative(
   }
   const rule = pair.objective;
   if (rule === undefined) return false;
-  const best = bests.get(pair.task);
+  const best = topOf(pair, bests.get(pair.task));
   return hasHeadroomAgainst(rule, side, isNumber(best) ? observedObjectiveCeiling(rule, best) : null);
 }
 
@@ -348,7 +350,7 @@ export function isReferenceSaturated(
   const rule = pair.objective;
   if (rule === undefined) return true;
   if (rule[side].filter(isNumber).length !== pair[side].length) return false;
-  const ceiling = observedObjectiveCeiling(rule, best);
+  const ceiling = observedObjectiveCeiling(rule, topOf(pair, best));
   return ceiling !== null && !hasHeadroomAgainst(rule, side, ceiling);
 }
 
@@ -361,7 +363,7 @@ export function remainingCodeHeadroom(
   if (obj === undefined || side === null) return null;
   const avg = mean(obj[side].filter(isNumber));
   if (avg === null) return null;
-  const ceiling = observedObjectiveCeiling(obj, best, true);
+  const ceiling = observedObjectiveCeiling(obj, topOf(pair, best), true);
   return {
     mean: avg,
     headroom: ceiling === null ? null : Math.max(0, objectiveScoreDelta(obj, ceiling, avg)),

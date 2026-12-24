@@ -23,6 +23,7 @@ const PLAN: Plan = {
 
 const examFin = (session: string, heldIds: readonly string[] = [], ended = "finished") =>
   ev("exam.finished", { session, ended, held: [...heldIds] });
+const repaired = (from: string, to: string) => ev("referee.repair", { from, to });
 const promotedH1 = () => ev("harness.promoted", { harness: "h-1", from: STARTER, rests: [] });
 const released = (version: string) => ev("task.state", { version, state: "released" });
 const checkpoint = (session: string, harness: string) => ev("build.checkpoint", { session, harness });
@@ -432,6 +433,7 @@ describe("scheduler decision boundaries", () => {
       [[...pair, examFin("x-1"), examFin("x-2")], stopsOn],
       [[...start, examFin("x-1"), examFin("x-2"), FROZEN_PAIR], goesOn],
       [[...pair, examFin("x-1"), ...held("n-1"), examFin("x-2", ["n-1"]), examFin("x-3")], goesOn],
+      [[...pair, examFin("x-1"), ...held("n-2"), repaired("n-1", "n-2"), examFin("x-2", ["n-1"])], goesOn],
       [[...pair, examFin("x-1", [], "killed"), examFin("x-2", [], "killed")], goesOn],
       [[...pair, ...closed, ...["r-1", "r-2"].flatMap((id) => [...sibling(id), examFin(id, [id])])], stopsOn],
       [[CHECKED, FROZEN, examFin("x-1")], { move: "examine", code: "tasks" }],

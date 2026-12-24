@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { getCurrentTools, type TranscriptContext } from "@earendil-works/pi-ai";
-import { reviewBatch, toReview } from "../src/audit/batch.ts";
+import { reviewBatch, reviewWritten, toReview } from "../src/audit/batch.ts";
 import { practiceAdvice } from "../src/audit/draft-audit.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
@@ -70,7 +70,7 @@ const verify: Verifier = async (task, answer) =>
     ? { kind: "pass" }
     : { kind: "fail", blocking: ["span"] };
 
-type Step = readonly [string, JsonObject];
+type Step = readonly [string, JsonObject] | { readonly error: string };
 async function review(ids: readonly string[], steps: readonly Step[], mayReturn = true) {
   const log = join(mkdtempSync(join(root, "log-")), "log.jsonl");
   const versions = ids.map((id) => {
@@ -155,5 +155,34 @@ describe("the Auditor's review of new tasks", () => {
     expect([tools.has("repair_task"), tools.has("set_aside")]).toEqual([true, false]);
     expect(batch).toMatchObject({ reviewed: versions, repaired: 0, returned: 0 });
     expect(taskSets(events).held).toEqual(versions);
+  });
+
+  it("leaves unread what a lost provider kept from the Auditor, asks again, and stops after three tries", async () => {
+    const lost = Array.from({ length: 3 }, (): Step => ({ error: "529 overloaded_error" }));
+    const { log, batch, versions } = await review(["t-1", "t-2"], lost);
+    expect(batch).toMatchObject({ reviewed: [], repaired: 0, returned: 0 });
+    expect(batch.error).toContain("529");
+    expect(toReview(log)).toEqual(versions);
+
+    const asked: boolean[] = [];
+    const third = async (open: readonly string[], mayReturn: boolean) => {
+      asked.push(mayReturn);
+      append(log, "referee.batch", { reviewed: asked.length === 3 ? [...open] : [], returned: 0 });
+    };
+    expect(await reviewWritten(log, third)).toBe(true);
+    expect(asked).toEqual([true, true, true]);
+    expect([await reviewWritten(log, third), await reviewWritten(log, undefined)]).toEqual([false, false]);
+    append(log, "task.proposed", {
+      version: "v-new",
+      taskId: "t-3",
+      session: "x-1",
+      task: { ...taskOf("t-3") },
+    });
+    append(log, "task.gate", { version: "v-new", gate: 1, outcome: "passed" });
+    const never = async (_: readonly string[], mayReturn: boolean) => {
+      asked.push(mayReturn);
+    };
+    await expect(reviewWritten(log, never)).rejects.toThrow("could not read 1 new task in 3 tries");
+    expect(asked.slice(3)).toEqual([false, false, false]);
   });
 });

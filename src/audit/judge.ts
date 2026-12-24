@@ -24,7 +24,7 @@ import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type AuditorConfig, loggedVerdict, runAuditSession } from "./auditor.ts";
 import { inRoleWorkspace } from "./probe.ts";
 
-const [SECONDS, MIN_TURNS, MAX_TURNS, TURNS] = [300, 10, 18, 5];
+const [SECONDS, MIN_TURNS, MAX_TURNS, TURNS] = [420, 14, 20, 5];
 const [ANSWER_BYTES, INLINE_FILE_BYTES, PROMPT_BYTES] = [16_000, 4000, 4000];
 const [TASK_JSON_BYTES, FAMILY_BYTES, MAX_EMBEDDED_IMAGES] = [16_000, 200, 24];
 const SHELL_LIMITS = { shellDefaultSeconds: 30, shellMaxSeconds: 90 };
@@ -55,7 +55,7 @@ const HOW_TO_MARK = [
   "Read the whole delivery first. Then take the points one by one, and enjoy the detective work: find the place, or be sure that there is none.",
   "- Met: the work itself shows the point, correct and usable by its recipient, in any sound form and wherever it stands. Another method, order, wording or spelling of the same value counts in full.",
   "- Not met: it is absent, only announced, covered by a general caveat, wrong against the inputs or the reference data, or contradicted where the recipient acts. Where a point rests on a figure, recompute it.",
-  "Each point stands alone. Length, polish, extra checks and further material earn nothing and cost nothing. Call `record_marks` once, with every point.",
+  "The point itself decides, and what shows it only says where to look. Each point stands alone. Length, polish, extra checks and further material earn nothing and cost nothing. Call `record_marks` once, with every point.",
 ].join("\n");
 
 const MARKS = Type.Object({
@@ -295,7 +295,7 @@ function stageCase(
   if (given.task.hidden !== null)
     write(
       join(caseDir, "reference", "hidden.json"),
-      `${capturedJsonStringify(given.task.hidden, null, 2)}\n`,
+      `${capturedJsonStringify(withoutPoints(given.task.hidden), null, 2)}\n`,
     );
   utimesSync(caseDir, at, at);
   symlinkSync("../staged/case", join(homeDir, "case"));

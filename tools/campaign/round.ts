@@ -110,6 +110,8 @@ const reviewersNamed = (campaign: Campaign, seat: AgentConfig | null): Reviewers
   seat === null
     ? null
     : campaign.reviewers(campaign.reader(modelNamed(seat.model), effortNamed(seat.effort)));
+export const taskReviewOf = (campaign: Campaign, seat: AgentConfig | null, seated?: AuditorConfig) =>
+  (seated === undefined ? reviewersNamed(campaign, seat) : campaign.reviewers(seated))?.reviewTasks;
 
 export const solved: Seated = (campaign, { builder }) => ({
   builder: builder === undefined ? null : { model: modelNamed(builder), models: campaign.seat },
@@ -380,10 +382,7 @@ export async function runSession(input: {
     ...keyIfDefined("externalWebSearch", openingOf(events)?.externalWebSearch),
     otherTrees: campaign.trees,
     practiceReviewer: seats.practiceReviewer ?? reviewers?.practiceReviewer,
-    reviewTasks: (seats.practiceReviewer === undefined
-      ? reviewers
-      : campaign.reviewers(seats.practiceReviewer)
-    )?.reviewTasks,
+    reviewTasks: taskReviewOf(campaign, input.reviewer, seats.practiceReviewer),
     practise: (task, dir, digest, kill) => seats.solve(packageOf(task.version), { dir, digest }, kill),
     auditor:
       reviewers === null

@@ -74,6 +74,7 @@ import {
 import { present } from "./helpers/matchers.ts";
 import { scriptedModel } from "./helpers/fixture-pack.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
+import { withPoints } from "./helpers/points.ts";
 
 const OBJECTIVE = { quantity: "mass in kg", direction: "lower" } as const;
 const SOLVER = "claude/claude-opus-5-5";
@@ -248,11 +249,13 @@ describe("draft shape and session gate", () => {
     const mixedDraft: Draft = {
       ...RUBRIC_DRAFT,
       objective: { ...RUBRIC_OBJECTIVE, items: [...RUBRIC_OBJECTIVE.items, judgeItem] },
+      tasks: withPoints(RUBRIC_DRAFT.tasks),
     };
     const judgedBy = (rest: string): Draft => ({
       ...SOUND,
       evaluator: `${SOUND.evaluator}${rest}`,
       objective: { ...RUBRIC_OBJECTIVE, items: [judgeItem] },
+      tasks: withPoints(SOUND.tasks),
     });
     const multiRule: Draft = {
       ...SOUND,
@@ -327,9 +330,11 @@ describe("draft shape and session gate", () => {
       [judgedBy("objective = lambda request, runtime: 1\n"), "rather than `def objective`"],
       [{ ...SOUND, objective: { ...OBJECTIVE, items: [judgeItem] } }, 'requires direction "higher"'],
       [mixedDraft, "first-party judging reviewer", "code-only"],
+      [{ ...mixedDraft, tasks: RUBRIC_DRAFT.tasks }, "example 0: `hidden.points` holds 0 points"],
     ];
     const broken = draftFaults({
       ...MEASURED,
+      tasks: withPoints(MEASURED.tasks),
       evaluator: "def objective(:",
       objective: { ...RUBRIC_OBJECTIVE, items: [judgeItem] },
     });
@@ -384,8 +389,10 @@ describe("draft shape and session gate", () => {
         act(),
       );
       const put = toolOf(mode);
+      const base = code.length === 0 ? SOUND : RUBRIC_DRAFT;
       const draft = {
-        ...(code.length === 0 ? SOUND : RUBRIC_DRAFT),
+        ...base,
+        tasks: withPoints(base.tasks),
         objective: { ...RUBRIC_OBJECTIVE, items: [...code, judgeItem] },
       };
       const args = draftArgs(draft);
@@ -676,6 +683,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     const judgedName = `${STEM}-judged-cal`;
     const judgedDraft: Draft = {
       ...SOUND,
+      tasks: withPoints(SOUND.tasks),
       objective: {
         quantity: "clarity",
         direction: "higher",

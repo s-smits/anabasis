@@ -278,7 +278,9 @@ describe("the Practice Auditor", () => {
       event(call, { solve: "s-1", tool: "bash", isError: true }),
       event(call, { solve: "s-1", tool: "read" }),
     ];
+    const began = performance.now();
     const { events, views } = await reviewed([...seed, ...used], { after: true });
+    const took = (performance.now() - began) / 1000;
     expect(views).toHaveLength(1);
     expect(views[0]?.[0]).toMatch(
       /Comparison b-1 is over.*The Solver’s work:.*s-1 · task .* bash \(error\), read/u,
@@ -286,7 +288,7 @@ describe("the Practice Auditor", () => {
     const [{ reader, billed, seconds, solves: seen } = {}, ...rest] = notesIn(events);
     expect([reader, seen, rest]).toEqual(["practice-b-1-after-builder", 1, []]);
     expect(numberOf(billed)).toBeWithin(1e-6, 0.5);
-    expect(numberOf(seconds)).toBeWithin(0, 75);
+    expect(numberOf(seconds)).toBeWithin(0, took);
   });
 
   it("reads the same bytes whichever harness won and whatever a compared solve scored", async () => {

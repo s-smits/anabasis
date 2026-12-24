@@ -26,7 +26,7 @@ A fault is named by its function, its line, its text and its operator, so the na
 
 ## Where faults run
 
-- On every free host of the check runner and here. `--exclude <host>` leaves one out, `here` included, and `ANA_CHECK_HOST=<host>` asks one alone. Another host that a benchmark holds sits out, and one whose benchmark starts during a sweep stops within half a minute and leaves, and one with several slots keeps the last for checks. After five minutes a host hands its slot back and takes the next batch.
+- On every free host of the check runner and here. `--exclude <host>` leaves one out, `here` included, and `ANA_CHECK_HOST=<host>` asks one alone. Another host that a benchmark holds sits out, and one whose benchmark starts during a sweep stops within half a minute and leaves, and one with several slots keeps the last for checks. A sweep takes three quarters of a host's cores, at most six, and half of them on a host kept for some `packs`. Where the operator lets it run beside a benchmark, start it with `EVAL_RUNNER=` empty. After five minutes a host hands its slot back and takes the next batch.
 - **Shut in.** On Linux with bubblewrap each test run sees only its own processes, writes only in its own folders and has no network (`box.ts`). Code that ends processes or deletes folders runs nowhere else (`boxOnly`): such a fault once ended every program on four machines. Without such a host these faults stay `waiting`, and `status` says so.
 - **Macs alone** take the files whose name begins with `darwin`. No fault is planted in `src/meta/darwin.ts`, which only macOS runs and which hands process numbers to code that ends processes.
 - **A server outside** stands in `ANA_REMOTE_HOSTS`. It takes faults like any host, and never a campaign.

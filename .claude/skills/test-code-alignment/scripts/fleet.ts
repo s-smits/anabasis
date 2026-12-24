@@ -51,7 +51,7 @@ const LONGEST_LINE = 64 * 1024 * 1024;
 const ASK_HOST =
   "if [ `uname` != Linux ]; then echo mac; elif command -v bwrap >/dev/null; then echo box; else echo bare; fi; getconf _NPROCESSORS_ONLN";
 
-const atOnce = (cores: number): number => Math.min(6, Math.max(1, Math.floor((cores * 3) / 4)));
+const atOnce = (cores: number, share = 3 / 4): number => Math.min(6, Math.max(1, Math.floor(cores * share)));
 
 async function placesFor(root: string, exclude: ReadonlySet<string>): Promise<Place[]> {
   const asked = checkHost()?.trim() ?? "";
@@ -71,7 +71,8 @@ async function placesFor(root: string, exclude: ReadonlySet<string>): Promise<Pl
         });
         const [said, cores] = stdout.trim().split("\n");
         const is = hostKindOf(said);
-        if (is !== undefined) return [{ name, host, workers: atOnce(Number(cores) || 1), is, held }];
+        const workers = atOnce(Number(cores) || 1, host.packs === undefined ? undefined : 1 / 2);
+        if (is !== undefined) return [{ name, host, workers, is, held }];
         console.error(`${name} sits out: ${stderr.trim().split("\n")[0] ?? "no answer"}`);
         return [];
       }),

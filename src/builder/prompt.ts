@@ -60,7 +60,7 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
   },
   builder: {
     closing:
-      "Call `compare` when ready. Before it freezes your harness, a Practice Auditor reviews the campaign and `compare` may return its warnings once. It reviews again after the result. Your next version meets the harness compared last, unless that one lost more tasks than it won, was stopped early, cost too much or was blocked. Your edits stay in `harness/`, and `kept/` holds earlier versions to go back to.",
+      "Call `compare` when ready. Before it freezes your harness, a Practice Auditor reviews the campaign and `compare` may return its warnings once. It reviews again afterwards, and what it writes to you never rests on the scores or winners of a comparison, so try its advice on the deliveries first. Your next version meets the harness compared last, unless that one lost more tasks than it won, was stopped early, cost too much or was blocked. Your edits stay in `harness/`, and `kept/` holds earlier versions to go back to.",
     frozen: "frozen",
     finish:
       "End the campaign and freeze harness/ without comparing. Note what changed, what is unmeasured and why you stop. Call finish again to acknowledge any notice.",

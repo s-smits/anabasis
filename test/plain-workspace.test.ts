@@ -169,7 +169,7 @@ const WORKSPACE_DRAFT: Draft = {
 };
 
 describe("plain workspaces and the native Python verifier", () => {
-  it("runs a check under the python3 of a seat's shell, as the Examiner is told", async () => {
+  it("runs a check under the installed python3 that a seat's shell finds", async () => {
     const root = mkdtempSync(join(tmpdir(), "ana-same-python-"));
     try {
       const [checks, tools] = [join(root, "checks"), join(root, "tools")];

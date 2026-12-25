@@ -1,9 +1,3 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { textsOf } from "../src/agent/session.ts";
-import { sandboxedEnv } from "../src/tools/env.ts";
-import { submitHook } from "../src/tools/hooks.ts";
-import { sha256 } from "../src/meta/digest.ts";
-import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
@@ -170,61 +164,6 @@ describe("the solve isolation's policy", () => {
     expect(remounted).not.toContain("/tmp");
     expect(remounted).not.toContain("/var/tmp");
     expect(remounted.length).toBeGreaterThan(1);
-  });
-
-  it("snapshots nested standalone inputs before edits and omits an incomplete inventory", async () => {
-    const repo = workRepo();
-    const toolTree = join(repo, "tools");
-    lay(toolTree, {
-      "hooks/before_submit": [
-        `#!/bin/sh
-if test -n "$ANA_INPUTS"; then cat "$ANA_INPUTS"; else echo unknown; fi
-exit 1
-`,
-        0o755,
-      ],
-    });
-    await inSeat(repo, [], async (wall) => {
-      const sandbox = { ...wall, toolTree };
-      const { home } = wall.dirs;
-      mkdirSync(join(home, "inputs"));
-      const path = "inputs/original.txt";
-      writeFileSync(join(home, path), "seed");
-      const env = sandboxedEnv(sandbox);
-      const hookOf = (installed = true) =>
-        submitHook({
-          env,
-          installed,
-          home,
-          staged: wall.dirs.staged,
-          clock: { started: null, seconds: 600 },
-          turnsLeft: () => 9,
-        });
-      const said = async (hook: ReturnType<typeof hookOf>) =>
-        textsOf((await hook.beforeSubmit(BACKGROUND_CONTEXT))?.output ?? []).join("");
-      const listed = async () => (await said(hookOf())).split("\n")[1] ?? "";
-      const [hook, idle] = [hookOf(), hookOf()];
-      writeFileSync(join(home, path), "changed");
-      expect(await said(hook)).toContain(`\n${JSON.stringify({ [path]: sha256("seed") })}\n`);
-      lay(home, { ".git/HEAD": "ref", ".hidden": "dot" });
-      const known = { [path]: sha256("changed"), ".hidden": sha256("dot") };
-      expect(JSON.parse(await listed())).toEqual(known);
-      const added = join(home, "added");
-      symlinkSync(".hidden", added);
-      expect(await listed()).toBe("unknown");
-      rmSync(added);
-      const rest = Buffer.alloc(DELIVERABLES.bytes - "changed".length - "dot".length);
-      writeFileSync(added, rest);
-      expect(JSON.parse(await listed())).toEqual({ ...known, added: sha256(rest) });
-      writeFileSync(added, Buffer.concat([rest, Buffer.alloc(1)]));
-      expect(await listed()).toBe("unknown");
-      rmSync(join(toolTree, "hooks"), { recursive: true });
-      lay(toolTree, { "env.sh": "exit 1\n" });
-      expect(await said(idle)).toBe("");
-      expect(idle.figures()).toMatchObject({ before_submit: { ran: 1, spoke: 0, failed: 1 } });
-      expect(await said(hookOf(false))).toBe("");
-      await env.cleanup(BACKGROUND_CONTEXT);
-    });
   });
 
   it("refuses a command an ordinary home canary and reads only an explicit runtime inside a denied root", async () => {

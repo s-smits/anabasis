@@ -9,7 +9,7 @@ Audits campaigns read-only from append-only logs across **6 lanes (`1`–`6`)**,
 
 Follow the same revision and decision across the six lanes. Ask whether the Builder had an opportunity to improve the work, whether the exam could detect that improvement and whether it survived independent evaluation. Keep those conclusions separate. [Questions](references/questions.md) assign each answer to one lane. The synthesis joins their evidence.
 
-**Debrief the agents in every investigation.** The logs show what an agent did. Only the agent can say what held it back, which rule confused it and what it would drop. `wri debrief` asks each one from the context it ended with. It is paid, so ask the operator for the backend when you launch the lanes. Put the doubt you most want settled in `--question`. An answer is a lead: check it against the log before you use it. For a single doubt outside an investigation, name one agent: `--log <log> --roles builder`. To skip the step, say why in the synthesis.
+**A debrief is optional and paid.** The logs show what an agent did. Only the agent can say what held it back, which rule confused it and what it would drop. When the logs leave such a question open, ask the operator for the backend and run `wri debrief` with that doubt in `--question`. `--dry-run` is free. An answer is a lead: check it against the log before you use it. For a single doubt outside an investigation, name one agent: `--log <log> --roles builder`.
 
 ## Quick reads needing no lanes
 
@@ -19,7 +19,6 @@ Follow the same revision and decision across the six lanes. Ask whether the Buil
 | Overview (rows A–F & triggers) | `bun run wri read --log <log>` |
 | External eval readiness & regressions | `bun run wri check --log <log>` · `bun run wri regressions --log <log>` |
 | Side-by-side climb / version backtrack | `bun run wri climb --log <log>,<log>` · `bun run wri backtrack --log <log>` |
-| Progress by active hour | `bun run wri trajectory --log <log>,<log> [--hours 2,4,8]` |
 | Could the Builder see the difference the Judge rewarded? | `bun run wri reader practice --log <log>` and `bun run wri reader pairs --log <log>` |
 | Served-model degradations | `bun tools/runs/alerts.ts <name>` |
 | Cross-WRI index & recurring findings | `bun run wri index` · `bun run wri findings [--window 7]` |

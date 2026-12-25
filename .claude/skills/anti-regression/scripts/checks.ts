@@ -4,6 +4,7 @@ import { runFromEvents, totalActiveHours } from "#skills/main/runs.ts";
 import { summed } from "#skills/main/stats.ts";
 import { isAblationPaused } from "#src/campaign/opening.ts";
 import { eventsOf, LOG_FILE, read, readFirstOfKind } from "#src/kernel/log.ts";
+import { upperBound } from "#src/kernel/compare.ts";
 import { endingOf } from "#src/kernel/reports.ts";
 import { existsSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { asArray, asRecord, asString, isBoolean, isString } from "#src/meta/json-shape.ts";
@@ -130,13 +131,10 @@ export function resolveLocalLog(
   throw new Error(`"${arg}" not found locally; fetch it first or pass an explicit path`);
 }
 
-export function zeroAaBound(controls: number): string {
-  if (controls === 0) return "0/0";
-  const pct = (1 - 0.05 ** (1 / controls)) * 100;
-  if (pct < 0.1) return `0/${String(controls)} (< 0.1%)`;
-  const roundedUp = Math.min(100, Math.ceil(pct * 10 - 1e-12) / 10);
-  return `0/${String(controls)} (<= ${roundedUp.toFixed(1)}%)`;
-}
+export const aaBound = (steps: number, controls: number): string =>
+  controls === 0
+    ? "0/0"
+    : `${String(steps)}/${String(controls)} (<= ${(Math.ceil(upperBound(steps, controls) * 1000) / 10).toFixed(1)}%)`;
 
 export function originKeyOf(logPath: string): string | null {
   const open = readFirstOfKind(canonicalPath(logPath), "campaign.opened");
@@ -453,11 +451,11 @@ function validateBufferCanary(name: string, path: string, headSha: string) {
   if (scored === 0) return { ok: false as const, reason: "0 scored comparisons" };
   const after = summed(reads.map(({ cohorts }) => cohorts["post-promotion"].whole));
   const confirmed = reads.filter(({ confirmed: ok }) => ok).length;
-  const powered = controls.filter((c) => c.able).length;
+  const powered = controls.filter((c) => c.able);
   return {
     ok: true as const,
     family,
-    summary: `${name} (${String(scored)} comp, ${String(confirmed)}/${String(reads.length)} (${wilsonPct(confirmed, reads.length)}) confirmed, after ${formatTally(after)}, A/A ${zeroAaBound(powered)})`,
+    summary: `${name} (${String(scored)} comp, ${String(confirmed)}/${String(reads.length)} (${wilsonPct(confirmed, reads.length)}) confirmed, after ${formatTally(after)}, A/A ${aaBound(powered.filter((c) => c.step).length, powered.length)})`,
   };
 }
 

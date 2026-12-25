@@ -103,10 +103,10 @@ function examFault(events: readonly LogEvent[]): string | null {
   const at = eventsOf(events, "contract.frozen").at(-1)?.index ?? -1;
   const { faults, despite, admitted } = events[at]?.data ?? {};
   if (faults !== undefined || despite !== undefined) return "contract was frozen despite faults";
-  const later = eventsOf(events, "checker.read").flatMap(({ index, event: { data } }) =>
-    index >= at ? [data.faults] : [],
+  const later = eventsOf(events, "checker.read").some(
+    ({ index, event: { data } }) => index >= at && !(Array.isArray(data.faults) && data.faults.length === 0),
   );
-  if (later.length > 0) return "the frozen exam read faulty later";
+  if (later) return "the frozen exam read faulty later";
   const unsound = unaudited(events, checkerDigest(checker), true);
   if (unsound !== null) return unsound;
   const [before, kept] = [events.slice(0, at), asArray(admitted)];
@@ -175,25 +175,21 @@ export function inspectRunIntegrity(path: string, headSha: string) {
   if (opening === null) return fail("missing campaign.opened record");
   const seated = familyOf(events, opening);
   if ("reason" in seated) return fail(seated.reason);
-  const [unsound, reverts] = [examFault(events), eventsOf(events, "harness.reverted").length];
+  const unsound = examFault(events);
   if (unsound !== null) return fail(unsound);
-  if (reverts > 0) return fail(`recorded ${plural(reverts, "revert")}`);
   const { reports, controls, reads } = climbReportData(reread(events));
   const needsAA =
     eventsOf(events, "harness.promoted").length > 0 ||
     reports.some(({ data }) => data.reading !== "not-scored" && data.screened !== true);
   if (needsAA && !controls.some((o) => o.able)) return fail("no powered A/A control recorded");
-  const aaSteps = controls.filter((o) => o.step).length;
-  return aaSteps > 0
-    ? fail(`recorded ${plural(aaSteps, "A/A false step")}`)
-    : { log, events, opening, ...seated, reports, controls, reads };
+  return { log, events, opening, ...seated, reports, controls, reads };
 }
 
 function summarizeProof(
   checked: Exclude<ReturnType<typeof inspectRunIntegrity>, { readonly reason: string }>,
   headSha: string,
 ) {
-  const { log, events, opening, family, model, efforts, reports, reads } = checked;
+  const { log, events, opening, family, model, efforts, reports, controls, reads } = checked;
   const [steps, promotions, fresh] = [
     reports.filter(({ data }) => data.reading === "step"),
     eventsOf(events, "harness.promoted"),
@@ -255,7 +251,7 @@ function summarizeProof(
     key: opened === undefined ? log : hashJsonValue({ at: opened.at, data: opened.data }),
     promptDomain: (opening.prompt ?? project).trim().replaceAll(/\s+/gu, " "),
     projectDomain: domainOf(project),
-    summary: `${family} (${model} ${efforts}): ${plural(confirmed, fresh ? "fresh promotion" : "confirmed promotion")} at ${short(headSha)}`,
+    summary: `${family} (${model} ${efforts}): ${plural(confirmed, fresh ? "fresh promotion" : "confirmed promotion")} at ${short(headSha)}, ${String(controls.filter((o) => o.able && o.step).length)} of ${plural(controls.filter((o) => o.able).length, "powered A/A control")} stepped`,
   };
 }
 
@@ -342,7 +338,7 @@ export function checkReleaseProofs(input: {
   const [blocking, fams] = [bar.blocking && !met && !waived, RECOMMENDED_FAMILIES.join(" + ")];
   const header = !bar.blocking
     ? `release proof advisory for ${input.tag}: recommended bar ${met ? `met (${fams}, >= ${String(bar.minConfirmed)} confirmed/family)` : "not met (advisory only)"}:`
-    : `release proof gate for ${input.tag}: ${met ? `4-cell single-campaign bar met (${fams} x >= ${String(DOMAINS)} domains, >= ${String(bar.minConfirmed)} confirmed/campaign, 0 reverts)` : waived ? `4-cell bar not met, waived via --waive-proof (${waive})` : "4-cell single-campaign bar not met (blocking; pass --proof or --waive-proof <reason>)"}:`;
+    : `release proof gate for ${input.tag}: ${met ? `4-cell single-campaign bar met (${fams} x >= ${String(DOMAINS)} domains, >= ${String(bar.minConfirmed)} confirmed/campaign)` : waived ? `4-cell bar not met, waived via --waive-proof (${waive})` : "4-cell single-campaign bar not met (blocking; pass --proof or --waive-proof <reason>)"}:`;
   const spread =
     bar.minConfirmed >= 2
       ? [

@@ -38,7 +38,6 @@ import { billedParts } from "../kernel/meter.ts";
 import { objectiveOf, scoresOf } from "../kernel/verify.ts";
 import {
   differenceOf,
-  gapBasis,
   type ObjectiveRule,
   objectiveScoreDelta,
   type Paired,
@@ -59,7 +58,6 @@ import { asError, errorMessage } from "../meta/process.ts";
 import { codingTools, ending as endSession, ENVIRONMENT_NOTES, text, tool } from "../tools/answer.ts";
 import { CODING_TOOLS } from "../meta/bundle-layout.ts";
 import { type CommandSandbox, linkInput, type NetworkReach } from "../tools/command.ts";
-import { hookText } from "../tools/hooks.ts";
 import { installedPrograms } from "../harness/programs.ts";
 import { BudgetExhausted, budgetLeft } from "../campaign/opening.ts";
 import {
@@ -531,9 +529,8 @@ async function formatPracticeResults(
       : endingText(ending);
     const against = againstFor(task.version);
     const files = folded.verdicts.get(solve)?.files ?? [];
-    const hooks = hookText([solves.get(solve)?.end]);
     const delivered = files.length === 0 ? "" : ` Delivered: ${formatDeliveredFiles(request.log, files)}.`;
-    const header = `${task.task.taskId}${under === "reference" ? " under the reference harness" : ""}: ${shown}. Solve ${solve}.${usedText(solves.get(solve))}${callsText(calls.get(solve) ?? [], programs)}${hooks === "" ? "" : ` ${hooks}`}${delivered}${measuredText(folded.verdicts, solve, against, name)}`;
+    const header = `${task.task.taskId}${under === "reference" ? " under the reference harness" : ""}: ${shown}. Solve ${solve}.${usedText(solves.get(solve))}${callsText(calls.get(solve) ?? [], programs)}${delivered}${measuredText(folded.verdicts, solve, against, name)}`;
     const record =
       last.get(task.version) === at
         ? [
@@ -575,7 +572,7 @@ export function practiceTool(bench: Bench): AgentTool {
   let inFlight = 0;
   return tool({
     name: "practice",
-    description: `Run the solver on released tasks. Broken harnesses spend nothing. Returns solve IDs for read_trace, time, turns, tokens, calls, files, validity and any code bands vs author (level within ${percent(TIE_TOLERANCE)}%, or ${BAND_EDGES.map((_, at) => bandSize(at)).join(", ")} ${gapBasis(bench.request.contract.objective)}). A single solve is weak evidence. Each delivery lands in delivered/<task>/<name>/, and delivered/<task>/sides.json says which harness made it.`,
+    description: `Run the solver on released tasks. Broken harnesses spend nothing. Returns solve IDs for read_trace, time, turns, tokens, calls, files, validity and any code bands against the author’s answer. A single solve is weak evidence. Each delivery lands in delivered/<task>/<name>/, and delivered/<task>/sides.json says which harness made it.`,
     parameters: Type.Object({
       tasks: Type.Array(Type.String(), { minItems: 1, description: "Practice task ids." }),
       under: Type.Optional(

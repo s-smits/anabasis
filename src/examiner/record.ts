@@ -627,8 +627,7 @@ export function taskHistory(
     const reviews = keep([
       active && formatInventory(cut !== undefined),
       health,
-      releasedFamilies.length > 0 &&
-        `Practised families, closed for good: ${releasedFamilies.join(", ")}. The Builder prepares for these kinds of work. Let about half of the next exam ask for them again, each in a new family whose data, sources and decision make the practised answer useless, and the rest for kinds not practised.`,
+      releasedFamilies.length > 0 && `Practised families, closed for good: ${releasedFamilies.join(", ")}.`,
     ]).join("\n");
     let promoted: string | null = null;
     if (promotion !== undefined && (cut === undefined || promotion.index >= cut)) {

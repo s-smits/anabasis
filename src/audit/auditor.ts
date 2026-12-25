@@ -120,7 +120,7 @@ const RULING_PARAMETERS = Type.Object({
   field: Type.Optional(
     Type.String({
       description:
-        "For solver-fail: the field of the answer where the rule is broken, or a parent up to `$`, or `file:<path>`.",
+        "For solver-fail: where the rule is broken, as `file:<path>`, or as a field where the task declares an answer schema.",
     }),
   ),
   reason: Type.String({ minLength: 1 }),
@@ -342,18 +342,12 @@ function refusal(
   if (!held) {
     return "a solver-fail ruling names where the answer breaks the rule: `field`, a path that exists in the answer, a file the solve submitted or a member of one, or a file the answer lacks once a probe has added it";
   }
-  const covering = citing.filter(
-    ([, { fields }]) => reaches(field, fields) || fields.some((f) => reaches(f, [field])),
-  );
-  if (covering.length === 0) {
-    return `no refusing check that cites ${String(args.rule)} reads ${field}; name the field the rule is broken at, or rule unclear`;
-  }
   const moved = rows.some(
     (row) =>
       conclusive(row) &&
       args.probes.includes(row.id) &&
       row.changes.some(({ path }) => reaches(path, [field]) || field.startsWith(`${path}/`)) &&
-      covering.some(([check]) => clearedCheck(row, check)),
+      citing.some(([check]) => clearedCheck(row, check)),
   );
   return moved
     ? null

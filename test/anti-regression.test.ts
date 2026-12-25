@@ -2,6 +2,7 @@ import { hashJsonValue } from "../src/meta/digest.ts";
 import { type Condition, settingId } from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import {
+  aaBound,
   bufferCanaryStatus,
   jobBenchOverview,
   matchedActiveComparison,
@@ -9,7 +10,6 @@ import {
   recentSyntheses,
   resolveLocalLog,
   wilsonPct,
-  zeroAaBound,
 } from "#skills/anti-regression/scripts/checks.ts";
 import { canonicalPath, rawLocalLogs } from "#skills/main/logs.ts";
 import { loadRuns, runFromEvents } from "#skills/main/runs.ts";
@@ -97,7 +97,6 @@ interface FixtureOpts {
   readonly nullSettingSolver?: boolean;
   readonly zeroPromo?: boolean;
   readonly extraZeroComps?: number;
-  readonly reverted?: boolean;
   readonly saturatedCount?: number;
   readonly withShortProviderWaitAndLatePromo?: boolean;
   readonly withCallGapMinutes?: boolean;
@@ -294,7 +293,6 @@ function makeCampaignLog(dir: string, opts: FixtureOpts): string {
   }
   if (opts.zeroPromo !== true && opts.ablationPaused !== true) {
     emit(100, "harness.promoted", { harness: h1, from: STARTER, rests: [{ comparison: "g-1" }] });
-    if (opts.reverted === true) emit(105, "harness.reverted", { harness: STARTER });
   }
   if (opts.withShortProviderWaitAndLatePromo === true) {
     emit(115, "campaign.waited", { for: "provider", ms: 15 * 60_000 });
@@ -439,7 +437,6 @@ describe("resolution, active exposure, symlink containment, provenance, and popu
       saturatedCount: 0,
       withShortProviderWaitAndLatePromo: true,
     });
-    log("buffer-reverted", { commit: HEAD_SHA, reverted: true });
     const codexLog = log("buffer-codex", { commit: HEAD_SHA, family: "openai-codex", zeroPromo: true });
     const callGapLog = log("buffer-callgap", { commit: HEAD_SHA, withCallGapMinutes: true });
     const seededLog = log("buffer-seeded-pinned", { commit: HEAD_SHA, seed: true });
@@ -588,10 +585,11 @@ describe("resolution, active exposure, symlink containment, provenance, and popu
     ]) {
       expect(secCPlain).toContain(want);
     }
-    expect([wilsonPct(8, 10), zeroAaBound(700), zeroAaBound(4000)]).toEqual([
+    expect([wilsonPct(8, 10), aaBound(0, 0), aaBound(0, 700), aaBound(1, 9)]).toEqual([
       "80.0% [49–94%]",
+      "0/0",
       "0/700 (<= 0.5%)",
-      "0/4000 (< 0.1%)",
+      "1/9 (<= 43.0%)",
     ]);
   });
 });
@@ -813,8 +811,6 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
       c("buffer-spoof", { commit: HEAD_SHA, project: "truss-fresh" }),
       c("buffer-unsettled", { commit: HEAD_SHA, unsettled: true }),
       c("buffer-no-aa", { commit: HEAD_SHA, noPoweredAA: true }),
-      c("buffer-aa-bad", { commit: HEAD_SHA, aaFalseStep: true }),
-      c("buffer-reverted", { commit: HEAD_SHA, reverted: true }),
       badReceipt,
       missingCommit,
       corruptProof,
@@ -828,6 +824,11 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
       bufferCanaryStatus(HEAD_SHA, list).lines.find((l) => l.family === "claude")?.ok;
     for (const bad of invalids) expect(claudeOk([bad]), bad.name).toBe(false);
     expect(claudeOk([withPublicSeedDir])).toBe(true);
+    const stepped = bufferCanaryStatus(HEAD_SHA, [
+      c("buffer-aa-step", { commit: HEAD_SHA, aaFalseStep: true }),
+    ]).lines.find((l) => l.family === "claude");
+    expect(stepped?.ok).toBe(true);
+    expect(stepped?.line).toContain("A/A 1/1");
 
     const claudeOnly = bufferCanaryStatus(
       HEAD_SHA,

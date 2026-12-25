@@ -4,7 +4,6 @@ import {
   CODING_TOOLS,
   CORRECTNESS_MODEL_DIR,
   GUIDE_FILE,
-  SUBMIT_HOOK,
   TOOL_TREE_DIR,
   TOOLS_SPEC_FILE,
   WITHDRAWN_HOOKS,
@@ -29,6 +28,7 @@ import {
   type JsonObject,
   type JsonValue,
   keysIf,
+  textOf,
 } from "../meta/json-shape.ts";
 import { basename, join, relative, resolve } from "../meta/path.ts";
 import { nonblankLines, plural } from "../meta/text.ts";
@@ -62,6 +62,8 @@ const PARAMETER_TYPES = new Map<string, JsonObject>([
   ["string[]", { type: "array", items: { type: "string" } }],
 ]);
 const IDENTIFIER = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/u;
+const TOOL_NAME = /^[a-zA-Z][a-zA-Z0-9_-]{0,44}$/u;
+const PARAMETER_KEYS = new Set(["type", "description", "optional", "enum"]);
 
 const HEAD_BYTES = 4096;
 const NUL = String.fromCodePoint(0);
@@ -79,7 +81,6 @@ export interface HarnessCapabilities {
   readonly libraries: readonly string[];
   readonly envScript: boolean;
   readonly docs: readonly string[];
-  readonly hook: boolean;
   readonly hasBuild: boolean;
 }
 
@@ -88,7 +89,6 @@ export interface HarnessInventory {
   readonly binLines: number;
   readonly libFiles: number;
   readonly libLines: number;
-  readonly hook: boolean;
   readonly docs: readonly string[];
   readonly docBytes: number;
   readonly guideLines: number | null;
@@ -121,8 +121,6 @@ function programsAt(toolTree: string | null, toolBuild: string | null = null) {
 export const installedPrograms = (toolTree: string | null, toolBuild: string | null = null): string[] => [
   ...programsAt(toolTree, toolBuild).keys(),
 ];
-
-export const hasSubmitHook = (toolTree: string | null): boolean => executableIn(toolTree, SUBMIT_HOOK.path);
 
 function containedReal(path: string, root: string): string | null {
   try {
@@ -222,7 +220,7 @@ export function harnessCapabilities(
   toolBuild: string | null = null,
 ): HarnessCapabilities {
   if (toolTree === null || !existsSync(toolTree)) {
-    return { programs: [], libraries: [], envScript: false, docs: [], hook: false, hasBuild: false };
+    return { programs: [], libraries: [], envScript: false, docs: [], hasBuild: false };
   }
   const bash = presets.includes("bash");
   const own = bash ? installedPrograms(toolTree) : [];
@@ -234,7 +232,6 @@ export function harnessCapabilities(
     libraries: bash || presets.includes("read") ? ownFiles(stateDir).paths.filter(isLibraryPath) : [],
     envScript: toolTreeEnv(toolTree) !== undefined,
     docs: installedDocs(toolTree).map(({ name }) => name),
-    hook: hasSubmitHook(toolTree),
     hasBuild: toolBuild !== null,
   };
 }
@@ -269,7 +266,6 @@ export function harnessInventory(stateDir: string): HarnessInventory | null {
     binLines: linesOf(written.filter(({ path }) => isBinPath(path))),
     libFiles: libraries.length,
     libLines: linesOf(libraries),
-    hook: hasSubmitHook(tree),
     docs: docs.map(({ name }) => name),
     docBytes: docs.reduce((sum, { bytes }) => sum + bytes, 0),
     ...guideSize(stateDir),
@@ -314,7 +310,6 @@ export function formatHarnessInventory(inv: HarnessInventory): string {
   return [
     `${plural(inv.programs.length, "program")}${inv.binLines > 0 || names !== "" ? ` (${String(inv.binLines)}L${names})` : ""}`,
     inv.libFiles > 0 && `${String(inv.libFiles)} lib (${String(inv.libLines)}L)`,
-    inv.hook && "hook",
     inv.docs.length > 0 && `${plural(inv.docs.length, "doc")} (${formatBytes(inv.docBytes)})`,
     inv.guideLines === null
       ? "guide none"
@@ -325,25 +320,18 @@ export function formatHarnessInventory(inv: HarnessInventory): string {
 }
 
 function programTools(declared: readonly JsonValue[], tree: string | null): ProgramTool[] {
-  const names = new Set<string>([
-    ...CODING_TOOLS,
-    "ana-tool",
-    "submit",
-    "web_search",
-    "WebSearch",
-    "before_submit",
-  ]);
+  const names = new Set<string>([...CODING_TOOLS, "ana-tool", "submit", "web_search", "WebSearch"]);
   return declared.map((entry) => {
     const { name, description, parameters } = asRecord(entry) ?? {};
     if (
       !isString(name) ||
-      !IDENTIFIER.test(name) ||
+      !TOOL_NAME.test(name) ||
       name.startsWith("mcp__") ||
       names.has(name) ||
       Object.hasOwn(Object.prototype, name)
     )
       throw new Error(
-        `${TOOLS_SPEC_FILE} needs distinct tool names matching ${IDENTIFIER.source} without replacing built-ins`,
+        `${TOOLS_SPEC_FILE} needs distinct tool names of at most 45 letters, digits, _ or -, that start with a letter, not with mcp__, and replace no built-in: ${textOf(name)}`,
       );
     names.add(name);
     const fields = asRecord(parameters);
@@ -361,6 +349,11 @@ function programTools(declared: readonly JsonValue[], tree: string | null): Prog
         throw new Error(`${TOOLS_SPEC_FILE} has an invalid parameter ${field} for ${name}`);
       if (parameter === null) return [field, schema] as const;
       const { description: help, optional, enum: choices } = parameter;
+      const unknown = Object.keys(parameter).filter((key) => !PARAMETER_KEYS.has(key));
+      if (unknown.length > 0)
+        throw new Error(
+          `${TOOLS_SPEC_FILE} has unknown keys ${unknown.join(", ")} for ${name}.${field}: use ${[...PARAMETER_KEYS].join(", ")}`,
+        );
       if (!isString(help) || help.trim() === "" || !(optional === undefined || isBoolean(optional)))
         throw new Error(
           `${TOOLS_SPEC_FILE} has an invalid description or optional flag for ${name}.${field}`,

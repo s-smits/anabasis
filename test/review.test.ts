@@ -623,7 +623,7 @@ describe("rejection adjudication and host shortcuts", () => {
       [{}, /rule.*R1/u],
       [{ rule: "R9", field: SPAN }, /rule.*R1/u],
       [{ rule: "R1", field: "$.depth" }, /exists.*answer/u],
-      [{ rule: "R1", field: AREA }, /R1.*\$\.members\[0\]\.area/u],
+      [{ rule: "R1", field: AREA }, /\$\.members\[0\]\.area.*R1/u],
     ];
     const s = setup([
       ...badEarned.map(([row]) => earned(row)),
@@ -1153,6 +1153,14 @@ describe("adversarial draft audit", () => {
       reviewCall({
         verdict: "defects",
         findings: [
+          { kind: "vacuous-pass", task: "t-1", rule: "R99", probe: 3, reason: "unknown rule" },
+          { kind: "check-defect", task: "t-1", check: "other", probe: 2, reason: "wrong check" },
+        ],
+        summary: "two at once",
+      }),
+      reviewCall({
+        verdict: "defects",
+        findings: [
           { kind: "vacuous-pass", task: "t-1", rule: "R1", check: "span", probe: 3, reason: long },
           { kind: "check-defect", task: "t-1", check: "span", probe: 2, reason: "span=-1 blocked" },
           { kind: "objective-defect", task: "t-1", probe: 1, reason: "span=999 scored 10" },
@@ -1174,11 +1182,11 @@ describe("adversarial draft audit", () => {
       { path: "file:results.csv", was: { lines: 2, bytes: 8 }, now: { lines: 0, bytes: 0 } },
     ]);
     const refused = refusedIn(s.log, "referee.draft.refused");
-    expect(refused).toHaveLength(13);
+    expect(refused).toHaveLength(14);
     expect(refused.every(({ data }) => data.pass === 1)).toBe(true);
     for (const needle of [
       "published rule id from contract.rules",
-      "has a single scalar objective with no named score items: omit item",
+      "(R1)\nprobe 2's changed answer was neither refused by other",
       "probe 2's changed answer to pass and keep its report score",
     ]) {
       expect(refused.some(({ data }) => isString(data.why) && data.why.includes(needle))).toBe(true);
@@ -1594,25 +1602,27 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
       objective: 0.9,
       scores: { accuracy: 0.9, ...(asRecord(a)?.span === 12 ? { report: 1 } : { report: 0.5, late: 1 }) },
     });
-    const itemRun = setup([
-      writeAnswer({ span: 13, members: [{ area: 3 }] }, "t-1"),
-      verifyTask("t-1"),
-      ...["report", "missing", "late", "toString", "", undefined, "accuracy"].map((item) =>
-        badDefect(
-          { kind: "objective-defect", ...keyIfDefined("item", item), probe: 1, reason: "span=13" },
-          item ?? "unnamed",
+    for (const named of ["accuracy", undefined]) {
+      const itemRun = setup([
+        writeAnswer({ span: 13, members: [{ area: 3 }] }, "t-1"),
+        verifyTask("t-1"),
+        ...["report", "missing", "late", "toString", "", named].map((item) =>
+          badDefect(
+            { kind: "objective-defect", ...keyIfDefined("item", item), probe: 1, reason: "span=13" },
+            item ?? "unnamed",
+          ),
         ),
-      ),
-    ]);
-    const itemRes = await reviewDraft(
-      itemRun.reader,
-      itemRun.draftCase({
-        contract: { ...CONTRACT, objective: { quantity: "score", direction: "higher" } },
-        verify: itemVerify,
-      }),
-    );
-    expect(itemRes.findings).toMatchObject([{ item: "accuracy" }]);
-    expect(refusedIn(itemRun.log, "referee.draft.refused")).toHaveLength(5);
+      ]);
+      const itemRes = await reviewDraft(
+        itemRun.reader,
+        itemRun.draftCase({
+          contract: { ...CONTRACT, objective: { quantity: "score", direction: "higher" } },
+          verify: itemVerify,
+        }),
+      );
+      expect(itemRes.findings.map(({ item }) => item)).toEqual([named]);
+      expect(refusedIn(itemRun.log, "referee.draft.refused")).toHaveLength(4);
+    }
 
     const rubricTask2: Task = {
       taskId: "t-2",
@@ -1680,17 +1690,16 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
       ...CONTRACT,
       objective: { quantity: "score", direction: "higher", scale: "unit", items: [{ id: "acc", weight: 1 }] },
     };
-    for (const [before, objective, acc, verdict, refused] of [
-      [{ objective: 0.35 }, 0.34, 0.35, "defects", 1],
-      [{ objective: 0.35 }, 0.35, 0.34, "sound", 2],
-      [{}, 0.35, 0.35, "sound", 2],
+    for (const [before, objective, acc] of [
+      [{ objective: 0.35 }, 0.34, 0.35],
+      [{ objective: 0.35 }, 0.35, 0.34],
+      [{}, 0.35, 0.35],
     ] as const) {
       const seat = setup([
         writeAnswer({ span: 13, members: [{ area: 3 }] }, "t-1"),
         verifyTask("t-1"),
         badDefect({ kind: "objective-defect", item: "acc", probe: 1, reason: "keeps its score" }, "edge"),
-        badDefect({ kind: "coverage-defect", probe: 1, reason: "loses credit" }, "edge"),
-        reviewCall({ verdict: "sound", findings: [], summary: "a drop of 0.01" }),
+        badDefect({ kind: "coverage-defect", probe: 1, reason: "no score reads the change" }, "edge"),
       ]);
       const result = await reviewDraft(
         seat.reader,
@@ -1702,8 +1711,8 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
               : { kind: "pass", objective, scores: { acc } },
         }),
       );
-      expect(result.verdict).toBe(verdict);
-      expect(refusedIn(seat.log, "referee.draft.refused")).toHaveLength(refused);
+      expect(result.findings).toMatchObject([{ kind: "coverage-defect", probe: 1 }]);
+      expect(refusedIn(seat.log, "referee.draft.refused")).toHaveLength(1);
     }
 
     const scalarPromptSeat = setup([

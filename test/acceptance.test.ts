@@ -1059,7 +1059,7 @@ describe("rubric sensitivity, baselines, and probe edges", () => {
     expect(atFloor.faults.some((f) => f.includes("Swapping hidden values"))).toBe(false);
 
     const plain = { quantity: "score", direction: "higher" } as const;
-    const partial = "fault baseline-interior ex-001";
+    const partial = "note baseline-interior ex-001";
     for (const [objective, accept, baseline, kinds] of [
       [oneItem, 1, 0.05, [partial]],
       [oneItem, 1, 0.06, []],
@@ -1484,15 +1484,17 @@ describe("seeded property invariants and deliverable lookup probes", () => {
     expect(advised.fault).toBeNull();
     expect(advised.retry).toBeNull();
     expect(advised.notes.join("\n")).toContain("[unchecked-file:t-req:note.md]");
-    const emptyPass = await probeWitnessFiles({
-      contract: emptyContract(undefined, UNIT),
-      verify: async () => ({ kind: "pass", objective: 1 }),
-      task: reqTask,
-      witness: { answer: { files: ["summary.csv"] }, files: [mkFile("summary.csv", "a,1")] },
-      verdict,
-      signal,
-    });
-    expect(emptyPass.fault).toContain("[files:t-req]");
+    for (const objective of [1, 0]) {
+      const emptyPass = await probeWitnessFiles({
+        contract: emptyContract(undefined, UNIT),
+        verify: async () => ({ kind: "pass", objective }),
+        task: reqTask,
+        witness: { answer: { files: ["summary.csv"] }, files: [mkFile("summary.csv", "a,1")] },
+        verdict,
+        signal,
+      });
+      expect(emptyPass.fault).toContain("[files:t-req]");
+    }
     const offline = { kind: "non-result", reason: "sandbox offline" } as const;
     const files = [mkFile("summary.csv", "a,1"), mkFile("note.md", "opt")];
     for (const [contract, given, when, retry] of [

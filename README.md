@@ -11,20 +11,20 @@ Holding the solver model constant throughout isolates the causal effect of the h
 | Component | Contents |
 | --- | --- |
 | **Built Harness** | Content-addressed directory built on pi's coding agent (`agent/BUILT_AGENTS.md`, `agent/tools-spec.json`, `.toolchain/`) used by a fixed solver |
-| **Exam** | Public contract (cited rules, answer format, optional scalar objective), hidden per-rule verification checks, and tasks with hidden parameters, all authored by a separate Examiner |
-| **Run evidence** | Append-only JSONL log recording every solve trajectory, verifier verdict, Referee ruling, comparison specification, statistical reading, promotion and token cost |
+| **Exam** | Public contract (cited rules and an objective: one number or weighted items), hidden per-rule verification checks, and tasks with hidden parameters and, where a marker reads the work, private points, all authored by a separate Examiner |
+| **Run evidence** | Append-only JSONL log recording every solve trajectory, verifier verdict, Auditor ruling, comparison specification, statistical reading, promotion and token cost |
 | **Handover** | Standalone exported reference Harness alongside public rules and a closing report |
 
 ## How it works
 
 ```text
-PROMPT → EXAM → TASKS → BUILD → SOLVE BOTH → JUDGE → PAIRWISE TEST → CLIMB or REBUILD or STOP
+PROMPT → EXAM → BUILD → NEW TASKS → SOLVE BOTH → MARK → PAIRED TEST → CLIMB or REBUILD or STOP
 ```
 
-- **Examine**: The Examiner drafts public rules, answer format, checks, optional objective and control answers. Host code validates controls deterministically (replaying checks twice) and freezes the exam before any solve runs. The Examiner then authors tasks with hidden parameters; admission checks structure and rejects planted answers without solving at admission. At most half the held-out pool releases as unscored practice tasks.
+- **Examine**: The Examiner drafts public rules, checks and example tasks. The plain agent tries the first draft that passes its checks, and an Auditor attacks the draft before host code freezes the exam. For every comparison the Examiner writes new tasks with hidden parameters, and the Auditor answers, attacks and repairs them or sends them back before they are registered. After a comparison its tasks become unscored practice.
 - **Build**: Starting from the minimal Starter Pack (pi's coding agent as released), the Builder researches the domain, installs tools and iterates on practice tasks before freezing a candidate Harness. The wall is strict: the Builder never sees held-out tasks, check code or hidden parameters, receiving only aggregate tallies and readings.
-- **Measure**: Candidate and reference solve the same held-out tasks afresh (2 rollouts/arm by default). An offline sandboxed Verifier executes checks, and a Referee adjudicates every reproducible rejection. Validity comes first, then the agreed code or Judge comparison. The default one-sided paired signed-rank test registers a step at p ≤ 0.15 (for example 3–0, 5–1 or 9–4 at equal margins). An A/A control (reference vs itself) runs beside every comparison.
-- **Iterate**: A step promotes the candidate immediately, and the next comparison measures against it. Campaigns run unattended until one of seven terminal states (including budget, operator stop, or six eligible moves without gain).
+- **Measure**: Candidate and reference solve the same held-out tasks afresh (2 attempts a side by default). An offline sandboxed Verifier runs the checks, and the Auditor rules on every reproducible rejection. Validity comes first, then the score: what code computes and, in open work, the points a marker finds in each answer read alone. A one-sided paired test at p ≤ 0.15 registers a step, for example 3–0, or 9–4 where a marker reads the work. An A/A control (reference against itself) runs beside every comparison.
+- **Iterate**: A step promotes the candidate. The next one meets the harness compared last, unless that one lost more tasks than it won or was vetoed. Campaigns run unattended to a typed ending, such as the budget, the operator's stop or six eligible moves without a gain.
 
 *Note*: Drafted checks currently rely on the Examiner's own computation. Standard launches admit authored checks automatically; pass `--hitl` to require explicit operator approval for check admission, exam freeze and promotions.
 
@@ -32,7 +32,7 @@ PROMPT → EXAM → TASKS → BUILD → SOLVE BOTH → JUDGE → PAIRWISE TEST �
 
 <img alt="Performance on hard tasks: verified passes of the same 25 held-out hard tasks at cycles 1, 3, 5 and 7. Anabasis 6, 8, 11 and 12; Prime-agent 8, 9, 8 and 8." src="docs/assets/hard-tasks.svg" width="100%">
 
-After 7 cycles on 25 held-out hard tasks (Claude Opus 5 medium, same verifier), **Anabasis** solves 12 vs 8 for **Prime-agent** (120 min vs 45 min/task due to CPU time in its domain solver; cycle 7 includes one re-solve using the submit time-remaining response). These figures are from v1 (`v0.4.0`); v2 has not yet replicated them. [docs/plan.md](docs/plan.md) tracks v2's current record (as of 7 November 2026: 151 promotions, 12 confirmed against starter, at most 1 confirmed per campaign vs a milestone bar of 6).
+After 7 cycles on 25 held-out hard tasks (Claude Opus 5 medium, same verifier), **Anabasis** solves 12 vs 8 for **Prime-agent** (120 min vs 45 min/task due to CPU time in its domain solver; cycle 7 includes one re-solve using the submit time-remaining response). These figures are from v1 (`v0.4.0`); v2 has not replicated them. Its harnesses win inside a campaign and so far rarely outside one: [docs/plan.md](docs/plan.md) holds the current record.
 
 ## Run it
 
@@ -57,10 +57,10 @@ bun --env-file=../anabasis/.env tools/campaign/harness-builder.ts \
 ```
 
 - **Budget & reserve**: `--budget` caps list-price USD spend (`bun run runs view <name>`); new solves launch only while remaining budget covers `--reserve` (\$3 default) plus in-flight solves.
-- **Name, project & seats**: `--project` groups campaigns, `--name` identifies one (`--prompt-file` for longer prompts). Each seat independently targets Claude, Codex or OpenRouter with model and effort flags.
+- **Name, project & seats**: `--project` groups campaigns, `--name` identifies one (`--prompt-file` for longer prompts). Each seat takes its own model and effort from any backend in `src/agent/backends/models.ts`, such as Claude, Codex, Antigravity or OpenRouter.
 - **Defaults & dry runs**: 20 held-out tasks, 50 model turns, 30 min/solve (`--target`, `--solves`, `--solve-model-turns`, `--solve-minutes`). `--dry-run` prints the next move without spending.
 - **Resuming**: Re-run the identical command in the original checkout to resume from the append-only log without re-paying completed solves (cross-commit resumptions are refused).
-- **Credentials & monitoring**: Pass credentials via `bun --env-file=<file>` or env (`.env.example` lists variables). Monitor with `bun run runs view <name>` or the read-only web UI (`bun run ui:deps && bun run ui:dev`). Multi-host settings live in `.env.runs.example`; `bun run runs` lists subcommands (`runs search` requires `rg`).
+- **Credentials & monitoring**: Pass credentials via `bun --env-file=<file>` or env (`.env.example` lists variables). Monitor with `bun run runs view <name>` or the read-only web UI (`bun run ui:deps && bun run ui:dev`). Multi-host settings live in `.env.runs.example`; `bun run runs` lists subcommands.
 
 ## Take the Harness along
 
@@ -74,11 +74,11 @@ bun tools/campaign/close.ts --name your-campaign --to data/harnesses/your-campai
 
 - `--to` must be under `data/harnesses/` or outside the repo (`--harness <letter|digest>` picks another kept Harness; `.toolchain/` trees >100 MB deduplicate under `data/harnesses/.trees/`).
 - Prefer released practice tasks for `--solve` sanity checks (output writes to `handover/log.jsonl`, excluded from campaign stats; single rollouts are diagnostic only). Handovers omit checks, hidden values and task names.
-- For larger cross-system evaluations, use the `comparison-review` skill (`scripts/systems.ts`).
+- For outside evaluations use `bun run runs bench` ([studies/harness2/README.md](studies/harness2/README.md)).
 
 ## Contributing
 
-Read `AGENTS.md` before changing mechanisms, and run `bun run hooks:install`. Commit/push hooks verify formatting, lint and secrets (`ANA_PUSH_VERIFY=1 git push` adds `bun run gate -- --static`; `bun run land -- <top> --sanitize` validates every commit in a stack; `--merge`/`--whole` runs full `bun run gate`). Custom lint plugins (`anti-slop`, `ana`, `implicit-state`, `implicit-state-opinionated`) fail only under `bun run lint -- --strict` or `ANA_LINT_STRICT=1`. Optional `dcg` allowances live in `.dcg.toml`.
+Read `AGENTS.md` before changing mechanisms, and run `bun run hooks:install`. Commit/push hooks verify formatting, lint and secrets (`ANA_PUSH_VERIFY=1 git push` adds `bun run gate -- --static`; `bun run land -- <top> --sanitize` validates every commit in a stack; `--merge` runs the full `bun run gate`). Custom lint plugins (`anti-slop`, `ana`) fail only under `bun run lint -- --strict` or `ANA_LINT_STRICT=1`. Optional `dcg` allowances live in `.dcg.toml`.
 
 ## Licence
 

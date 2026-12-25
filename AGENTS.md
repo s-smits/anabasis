@@ -20,7 +20,7 @@ Watch for recurring errors in interpretation.
 - **Measurement illusion:** Zero promotions often come from the exam or scoring rule (compressed ceilings, improper loss scaling, `baseStarter` saturation, rollout noise, rank starvation) rather than a weak Builder—audit headroom and A/A spread first.
 - **Complexity illusion:** Regex nannies, keyword filters, wrapper tools, and shims treat symptoms; fix, delete, or rewrite the owning module from small primitives (`@earendil-works/chord`, `pi`, Bun, Seatbelt/Bubblewrap) and hold net prod complexity flat or falling (~80–90% gain at ~20–30% code).
 - **Single-slice illusion:** One run, model family (`Claude` vs `Codex`), OS (`macOS` vs `Linux` Bubblewrap), or layout (`./` vs exported subdirs) never proves generality.
-- **Check for delayed gains.** Specialised tools may slow solves or cause failures before the Builder learns from traces and repairs them. Across successive frozen revisions, compare time, turns, repeated work and held-out quality against a common reference on comparable tasks. Count recovered tool errors separately from failed solves. Include early stops and check whether `stopRule` or budget prevented a revision after feedback. Without a retry the hypothesis is untested. Persistent losses on fresh tasks weigh against it. Only observed held-out gains count towards promotion.
+- **Delayed gains:** A new tool can slow solves before the Builder has repaired it. Compare successive versions on fresh tasks, include early stops, and call a hypothesis without a retry untested.
 
 Start from primary sources (`HEAD`, raw logs, production folds), name the falsifying count before editing, brief reviews unanchored, verify findings at source, and drop refuted priors.
 
@@ -35,7 +35,7 @@ From a domain prompt alone—no external tasks or grades—Anabasis builds a por
 Tie changes to a factor and empirical count (`docs/plan.md`, `question-and-factors.md`):
 - **Task supply** *(precondition)*: informative held-out gradient (`src/kernel/compare.ts`); frontier clears `comparisonFloor` (`src/kernel/compare.ts`).
 - **1. Climb:** promotions/campaign (`src/campaign/climb.ts`) against the incumbent. Keep historical starter confirmations separate; never expose targets to seats.
-- **2. False-positive rate:** embedded A/A control; 95% exact bound `≤ 2×` level on powered A/As pooled per release.
+- **2. False-positive rate:** embedded A/A control; 95% exact bound `≤ 2×` the level, over all powered A/As of a release at that level. One step in a control condemns no run.
 - **3. Audit accuracy:** Auditor rulings (`src/audit/`); on `≥ 30` blind labels (`≥ 8` defects), `≥ 3/4` detection and `≤ 1/10` voided `solver-fail`.
 - **4. Economy:** list-price dollars and active hours/promotion (`tools/campaign/close.ts`, `src/kernel/meter.ts`).
 
@@ -58,7 +58,7 @@ The Practice Auditor reviews the campaign inside `compare`, before the pair is f
 Code and OS kernels own walls, limits, verification, pairing, swaps, weights, statistics, caps, and the log; models own domain content and judgement (`design-and-seats` `stance.md`).
 
 1. **Facts, not targets or rituals.** Frame prompts positively; never expose numeric pass-rate targets; generalise across families (`docs/model-families.md`) via effort; treat prompt edits as reversible experiments.
-2. **Rigid OS walls, unhobbled workspaces.** Prefer atomic home files and standard coding/shell tools over wrapper tools; hide only hidden values, credentials, and other seats' files (`src/tools/command.ts`). Builder's sole content ban is naming a task, copying its text, or embedding its answer.
+2. **Rigid OS walls, unhobbled workspaces.** Prefer atomic home files and standard coding/shell tools over wrapper tools; hide only hidden values, credentials, and other seats' files (`src/tools/command.ts`). The Builder may not name a task, copy its text or embed its answer, and its harness must run without this campaign: no campaign or home paths, nothing fetched during a solve (`src/builder/store.ts`).
 3. **Close gaming structurally.** Whole-family practice splits, `check_harness`, coarse bands (`TIE_TOLERANCE`), offline sandboxed verification, pre-freeze baseline/probe acceptance, the `Draft Audit`, the review of every new task, and marks against points fixed before the solving close gaming without nannies. The marker never sees which harness wrote an answer, nor another answer beside it.
 
 ## 3. The agents
@@ -74,11 +74,11 @@ A content-addressed **harness** (`.toolchain/`, optional `agent/BUILT_AGENTS.md`
 
 ### What waits for the operator
 
-Seven decisions belong strictly to the operator (`operator-and-harness.md`): (1) exam freeze/rejection or admitting authored checks, Examiner `.toolchain/` engines, or `judge` items; (2) blind verdict labels; (3) budget cap and payer/backend; (4) infeasible tasks; (5) manual promotion; (6) solver inputs/limits; (7) stopping a live run. Unattended launches pre-authorise fault-free freeze, `--admit-authored`, first-party `--admit-judge`, and rule promotions unless `--hitl` is set. Approval covers only what it names (`"keep going"` grants none); host says `"a person"` only for these seven.
+Seven decisions belong strictly to the operator (`operator-and-harness.md`): (1) exam freeze/rejection or admitting authored checks, Examiner `.toolchain/` engines, or `judge` items; (2) blind verdict labels; (3) budget cap and payer/backend; (4) infeasible tasks; (5) manual promotion; (6) solver inputs/limits; (7) stopping a live run. Unattended launches pre-authorise a fault-free freeze, authored checks, first-party judged items and rule promotions unless `--hitl` is set. Approval covers only what it names (`"keep going"` grants none); host says `"a person"` only for these seven.
 
 ## 4. The Harness Builder
 
-One persistent Builder (`tools/campaign/harness-builder.ts`) drives `compare`; host auto-runs one persistent Examiner (`tools/campaign/campaign-actions.ts`), pauses Builder's clock during host work, and owns stops, promotions, and hidden `nextAction` (`src/campaign/scheduler.ts`). Three invariants: comparisons test frozen digests promoted via `isSignificant`; unchanged harnesses re-compare only when `scheduler.ts` asks; refused moves append nothing except `build.checkpoint` frozen for `compare` (`campaign-mechanics`).
+One persistent Builder (`tools/campaign/harness-builder.ts`) drives `compare`; host auto-runs one persistent Examiner (`tools/campaign/campaign-actions.ts`), pauses Builder's clock during host work, and owns stops, promotions, and hidden `nextAction` (`src/campaign/scheduler.ts`). Two invariants: comparisons test distinct frozen digests and promote through `isSignificant`; refused moves append nothing except `build.checkpoint` frozen for `compare` (`campaign-mechanics`).
 
 ## 5. The log
 
@@ -86,11 +86,11 @@ One persistent Builder (`tools/campaign/harness-builder.ts`) drives `compare`; h
 
 ## 6. A campaign's commands
 
-`tools/campaign/harness-builder.ts` runs unattended to typed endings (`Ending`, `src/campaign/admission.ts`); steer via `tools/campaign/signal.ts`. In new Examiner campaigns, `update_taskset` admits additions, discards named tasks privately and releases whole families for practice. Only the Examiner chooses what to remove. Moves clear admission and stop rules before appending (`campaign-mechanics`).
+`tools/campaign/harness-builder.ts` runs unattended to typed endings (`Ending`, `src/campaign/admission.ts`); steer via `tools/campaign/signal.ts`. In new Examiner campaigns, `update_taskset` admits additions, discards named tasks privately and releases whole families for practice. The Auditor may return a new task before registration. Otherwise only the Examiner chooses what to remove. Moves clear admission and stop rules before appending (`campaign-mechanics`).
 
 ## 7. How a comparison is read
 
-New Examiner campaigns freeze the challenger and incumbent, register newly proposed tasks and solve both arms afresh. One test at the opening level (default 0.15) decides promotion. The next candidate meets the harness compared last, unless that one lost more tasks than it won or was vetoed (`opponentOf`). Starter re-checks and reverts occur only in older logs (`comparison-reading`). Outcomes (`src/kernel/solve.ts`) split into valid pass, failure, excluded (unruled/`check-defect`/`unclear`), and retried non-result (excluded from denominators). Scoring (`src/kernel/compare.ts`, unweighted, cost unscored) ranks validity first, then each solve’s score on `[0, 1]`: the code objective, or with a Judge item the mean of code and the weighted share of points met (points alone when nothing is computable). Older logs with `referee.pair` votes keep their own reading and continue only at their own commit. One exact one-sided paired test (`isSignificant`) yields the reading beside an embedded A/A control: the sign test where a marker reads the work, with a veto where the lead costs finished work, and signed ranks where code alone scores; stalled rounds with headroom trigger `stopRule`.
+New Examiner campaigns freeze the challenger and incumbent, register newly proposed tasks and solve both arms afresh. One test at the opening level (default 0.15) decides promotion. The next candidate meets the harness compared last, unless that one lost more tasks than it won or was vetoed (`opponentOf`). Starter re-checks and reverts occur only in older logs (`comparison-reading`). Outcomes (`src/kernel/solve.ts`) split into valid pass, failure, excluded (unruled/`check-defect`/`unclear`), and retried non-result (excluded from denominators). Scoring (`src/kernel/compare.ts`, unweighted, cost unscored) ranks validity first, then each solve’s score on `[0, 1]`: the code objective (a single number without items by its relative gain), or with a Judge item the mean of code and the weighted share of points met (points alone when nothing is computable). Older logs with `referee.pair` votes keep their own reading and continue only at their own commit. One exact one-sided paired test (`isSignificant`) yields the reading beside an embedded A/A control: the sign test where a marker reads the work, with a veto where the lead costs finished work, and signed ranks where code alone scores; stalled rounds with headroom trigger `stopRule`.
 
 ## 8. Rules
 
@@ -102,11 +102,11 @@ New Examiner campaigns freeze the challenger and incumbent, register newly propo
 6. **Single rollouts are weak evidence**; label any single solve shown to an agent.
 7. **Non-results are neither passes nor fails**; retry and exclude from denominators.
 8. **Rejections count only once adjudicated**; blind operator labels override Auditor rulings.
-9. **No reference answers, stronger solvers, or answer-finding agents** (generation params are task facts).
+9. **Grade by files and rules, never by likeness to one answer.** Answers of the author and the Auditor show whether a task can be done and how it is marked. Every sound method counts. No stronger solver filters tasks and no agent looks answers up.
 10. **No unadmitted agent-authored measurement instrument.** Unpinned checks, Examiner `.toolchain/` engines, and `judge` items fault unless admitted.
 11. **Host owns resource limits**; workspace files requesting extra time, turns, or disk have no effect.
-12. **One owner per decision, one reader per fact.** Add no new seat; delete duplicate owners/readers.
-13. **Add machinery only on empirical evidence** (`owner → live reader → decision → evidence → hostile test`). Collapse seams first, keep new diagnostics read-only until replay flips decisions, delete superseded code, and justify additions over ~50 prod lines.
+12. **One owner per decision, one reader per fact.** Delete duplicates.
+13. **Add machinery only on empirical evidence** (`owner → live reader → decision → evidence → hostile test`). Keep new diagnostics read-only until a replay flips decisions, and delete what they supersede. The same holds for rules: name the count that ends one, and drop it when that count arrives.
 14. **Stop when nothing can be learned** (refuse invalid launches; skip dead providers).
 15. **Credit and session limits are normal, not defects.** Wait out named resets or resume from the log at the same commit; investigate only non-limit 429s, timeouts, or crashes.
 
@@ -133,16 +133,15 @@ Live runs spend budget and require explicit operator approval per named run nami
 
 Use pinned Bun (`package.json`), keep `.githooks` on, run `bun run test -- <paths>` while iterating and `bun run gate` at top (`repository-practice`); `ci.yml` runs once per landing. Move towards the next phase or stacked PR while waiting on verifications and reviews. Read each result, and fix what it finds in the PR it belongs to before calling that PR done. **Never touch:** `.ana/` (except `.ana/wri/`), `data/runs/`, packs, checks, kept harnesses, `.env*`, credentials, deps, shell profiles, or SSH (`vendor/` needs verbatim provenance + documented edits). Keep operator infra (hosts, accounts, jobs, home paths, full run names) out of tracked files, commits, and PRs.
 
-Follow `stack-pr`: one worktree/PR, no `git stash`, every commit passes checks, stack via `land -- <top> --sanitize` (`--from` and merge/tag wait on operator), never edit another session's PR/worktree/run, push `--force-with-lease`, label category + `I0`–`I3` (no title prefixes). Releases consolidate at top (`consolidate-stack`), pair pre-tag canaries (`anti-regression`) with dual-family proofs (`0.x` advisory: patch `≥ 1`/family, minor `≥ 2`/family + reported factor moving past inter-run spread; `major ≥ 1` blocking unless `≥ 2` confirmed promos in one campaign per cell across `{claude, openai-codex} × {≥ 2 domains}`, `0` reverts, `0` A/A steps, or `--waive-proof <reason>`), and land via `land --merge --tag vX.Y.Z`. Upgrades delete superseded code and migrate renames in the same PR.
+Follow `stack-pr`: one worktree/PR, no `git stash`, every commit passes checks, stack via `land -- <top> --sanitize` (`--from` and merge/tag wait on operator), never edit another session's PR/worktree/run, push `--force-with-lease`, label category + `I0`–`I3` (no title prefixes). Releases consolidate at top (`consolidate-stack`), read their proof runs by `lifecycle-policy.md` (advisory on `0.x`, blocking from `1.0` unless met or waived with `--waive-proof <reason>`), and land via `land --merge --tag vX.Y.Z`. Upgrades delete superseded code and migrate renames in the same PR.
 
 ## 12. Code that passes the first time
 
 Run `bun run fmt <paths>` on edited files before staging. Let `bun fmt` (`bunfig.toml`) decide line breaks.
 
-Read `tools/oxlint/HABITS.md` before editing—it owns the lint checklist, `src/meta/` catalogue, and test rules. Hold three architectural invariants:
-- **Zero debt & leaf primitives:** Keep `bun run lint -- --strict`, `bun run simplify -- --gate`, and `ana/no-comments` at zero (never disable plugin rules; `bun run not-slop` for report-only sites; decisions live in `docs/adr/`). `src/meta/` is leaf-only for `node:` and captured JSON; reuse upstream primitives and rewrite brittle owners from scratch.
-- **Layer & helper walls (`tools/loc/source-policy.ts`, `tools/secrets`):** `≤ 800` nonblank lines/file (style sheets and Markdown aside), `≤ 115` lines/fn, `AGENTS.md ≤ 24,000` B; one-way production (`src/`, `vendor/`, `packages/`, `tools/` outside `tools/wri/`) `←` helpers (`tools/wri/`, `.claude/skills/main/` isolated from other helpers, skill `scripts/`, `studies/`, `test/`, `packages/*/test/`); `check-child.ts` uses runtime `src/meta/*` only; lower/build layers stay isolated from upper/exam layers.
-- **Space-based & wall tests:** Prefer bounded exhaustive, state-space/seeded-LCG, perturbation-wall, and table tests over examples; kill mutant survivors by deleting or simplifying code first (`commit-r`).
+Read `tools/oxlint/HABITS.md` before editing—it owns the lint checklist, `src/meta/` catalogue, and test rules. It also owns the size and layer walls that `tools/loc/source-policy.ts` enforces, with `AGENTS.md ≤ 24,000` B.
+- **Zero debt:** Keep `bun run lint -- --strict`, `bun run simplify -- --gate` and `ana/no-comments` at zero and never disable a plugin rule. Decisions live in `docs/adr/`. Reuse upstream primitives and rewrite brittle owners from scratch.
+- **Tests:** Prefer bounded exhaustive, state-space, perturbation-wall and table tests over examples. Try a check on sound work as much as on faulty work. Kill mutant survivors by deleting or simplifying code first (`commit-r`).
 
 ## 13. Writing
 
@@ -155,6 +154,6 @@ Plain, calm European English: principles, current behaviour, and rationale—nev
 ```text
 src/meta leaf owners   src/kernel log, verifier, scoring, folds   src/sandbox Seatbelt/bwrap   src/agent runtimes
 src/tools shared tools src/harness harness/starter  src/solver solves   src/builder, src/examiner, src/audit seats
-src/campaign round, admission, scheduler, state, climb, signal    tools/{campaign,eval,runs,wri,runtime,loc}
+src/campaign round, admission, comparison, opening, scheduler, climb   tools/{campaign,eval,runs,wri,runtime,oxlint,loc,secrets}
 packages/ui log UI     vendor upstream copies       .claude/skills procedures & main/
 ```

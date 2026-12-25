@@ -849,7 +849,6 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
         "harness/.toolchain/bin/portable-tool": ["#!/bin/sh\necho ok\n", 0o755],
         "harness/.toolchain/bin/audit": ["#!/bin/sh\necho portable-audit\n", 0o755],
         "harness/.toolchain/docs/methods.md": "# Domain methods\nDetails.\n",
-        "harness/.toolchain/hooks/before_submit": ['#!/bin/sh\npython3 -c "import campaign_helper"\n', 0o755],
         "harness/agent/tools-spec.json": JSON.stringify({
           presets: ["read"],
           tools: [{ name: "audit", description: "Inspect the draft.", parameters: {} }],
@@ -871,12 +870,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(instructionDry.prompt).not.toContain("link-campaign");
       expect(instructionDry.prompt).not.toContain("campaign_helper");
       expect(instructionDry.prompt).not.toContain("## What runs by itself");
-      for (const stripped of [
-        "bin/wrap-campaign",
-        "bin/link-campaign",
-        "lib/campaign_helper.py",
-        "hooks/before_submit",
-      ]) {
+      for (const stripped of ["bin/wrap-campaign", "bin/link-campaign", "lib/campaign_helper.py"]) {
         expect(existsSync(join(stagedInstruction, TOOL_TREE_DIR, stripped))).toBe(false);
       }
       expect(existsSync(join(stagedInstruction, TOOL_TREE_DIR, "bin", "portable-tool"))).toBe(true);
@@ -985,12 +979,6 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       '#!/usr/bin/env python3\nimport argparse\n# parse csv helper\nparser = argparse.ArgumentParser(description="parse csv")\nprint(parser.parse_args([]))\n',
       { mode: 0o755 },
     );
-    mkdirSync(join(linkedDir, TOOL_TREE_DIR, "hooks"), { recursive: true });
-    writeFileSync(
-      join(linkedDir, TOOL_TREE_DIR, "hooks", "before_submit"),
-      '#!/bin/sh\npython3 -c "import parse"\n',
-      { mode: 0o755 },
-    );
     writeFileSync(
       join(linkedDir, TOOL_TREE_DIR, "python", "coupled_release.py"),
       'import json\ndef run(): return json.loads(open("x").read())["study_payload"]\n',
@@ -1028,7 +1016,6 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       "bin/pkg-shim",
       "bin/release-shim",
       "bin/wrap",
-      "hooks/before_submit",
       "host/run-host",
       "lib/check_lib.sh",
       "lib/parse.py",

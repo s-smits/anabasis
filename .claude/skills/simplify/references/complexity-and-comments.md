@@ -34,7 +34,7 @@ Classify every audited comment against the code (`git grep` every cited symbol/f
 | --- | --- | --- |
 | **Tautology** | Repeats symbol name, type, or adjacent code | Delete |
 | **Stale** | Cites retired versions, v1 history, or deleted files | Delete |
-| **Excuse** | Justifies a hack, private mirror, or shim | Delete; log actionable item in `docs/backlog/comment-excuses.md` |
+| **Excuse** | Justifies a hack, private mirror, or shim | Delete; log actionable item in `docs/backlog/december-review.md` |
 | **Drifted** | Real non-code reason with stale symbol/flag names | Tighten accurately in place |
 | **Decision Record** | Non-obvious architectural, statistical, or wall constraint | Move to `docs/adr/NNNN-<slug>.md` (`docs/adr/README.md`) and delete inline |
 

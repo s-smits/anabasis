@@ -106,7 +106,7 @@ const CHECKED_AT_ONCE = 4;
 const SPELLED = {
   family: Type.String({ minLength: 1 }),
   public_input: Type.Unknown(),
-  hidden: Type.Unknown({ description: "Null when the task has none." }),
+  hidden: Type.Unknown({ description: "What this task is scored from. No Solver sees it." }),
 };
 const NAMED = Type.String({ description: "The instance reference returned by try_answer in this session." });
 const INLINE_WITNESS = {
@@ -438,7 +438,7 @@ function updateTaskset(desk: Desk): AgentTool {
   return tool(
     fromHome(desk.home, {
       name: "update_taskset",
-      description: `Edit the exam. add takes tasks with inline witnesses or try_answer references. remove discards task IDs privately. practice takes task IDs and shares their families' public inputs except those in remove. The whole family leaves evaluation. If additions fail, accepted ones stand and existing tasks stay unchanged. See metrics.json for IDs and reference outcomes. Tasks are added without a solve.`,
+      description: `Edit the exam. add takes tasks with inline witnesses or try_answer references. remove discards task IDs privately. practice takes task IDs and shares their families' public inputs except those in remove. The whole family leaves evaluation. If additions fail, accepted ones stand and existing tasks stay unchanged. See metrics.json for IDs and reference outcomes.`,
       parameters: Type.Object(
         { add: Type.Optional(Type.Array(GIVEN, { minItems: 1 })), remove: ids, practice: ids },
         { minProperties: 1, additionalProperties: false },
@@ -518,7 +518,7 @@ function tryTool(desk: Desk): AgentTool {
     fromHome(desk.home, {
       name: "try_answer",
       description:
-        "Run the checks on a candidate instance with your answer, returning check verdicts and an instance reference for update_taskset (you may call try_answer multiple times in one turn). A try enters no task in the exam; passing answers are kept for the Referee.",
+        "Run the checks on a candidate instance with your answer, returning check verdicts and an instance reference for update_taskset (you may call try_answer multiple times in one turn). A try enters no task in the exam; passing answers are kept for the Auditor.",
       parameters: Type.Object({
         ...SPELLED,
         answer: Type.Optional(
@@ -688,7 +688,7 @@ export function writing(
     enters: "Nothing in your home enters the exam: a task enters it through update_taskset alone",
     nudge: "Update the task set",
     finish:
-      "Finish when the target is met or you cannot write another sound task. In the private note to the operator, give the task ID and reproduction for any defect in admitted work.",
+      "Finish when the target is met and you would sign every held task, or when you cannot write another sound one. In the private note to the operator, give the task ID and reproduction for any defect in admitted work.",
     done: () => null,
     supplied: () => desk.request.wanted > 0 && desk.held.length >= desk.request.wanted,
     counted: () => ({ proposed: desk.proposed, held: desk.held, refused: desk.refused }),

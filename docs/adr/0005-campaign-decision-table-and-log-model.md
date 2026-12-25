@@ -20,7 +20,7 @@ Every campaign persists all state in a single append-only `log.jsonl` file (`AGE
    Rows evaluate in fixed priority order:
    1. `stop`: operator stop word or promotion cap ends the campaign unconditionally.
    2. `exam`: unsettled exam runs before bounds because reading an exam bills nothing; drafting checks bounds first because drafting bills.
-   3. `bound`: spent budget, consecutive provider crashes (`CRASHES_IN_A_ROW = 3`), improvement patience (`PATIENCE = 6`), or cap-short comparison. Under a spent budget, an already-read step promotes first because promotion bills nothing.
+   3. `bound`: spent budget, consecutive provider crashes (`CRASHES_IN_A_ROW = 3`), improvement patience (`MAX_STALLED_ROUNDS`), or cap-short comparison. Under a spent budget, an already-read step promotes first because promotion bills nothing.
    4. `unfinished`: resume an in-progress comparison before starting new work.
    5. `decision`: a frozen pair asks the Examiner for the tasks it still lacks, then compares the same two harnesses.
    6. `tasks`: pack intake, initial practice release, or the operator `tasks` word (after any waiting promotion so the Examiner writes for the new reference).

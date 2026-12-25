@@ -2,7 +2,6 @@ import {
   AGENT_DIR,
   CODING_TOOLS,
   GUIDE_FILE,
-  SUBMIT_HOOK,
   TOOL_HOST_DIR,
   TOOL_TREE_DIR,
   TOOLS_SPEC_FILE,
@@ -16,7 +15,7 @@ import {
   realpathSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asArray, asRecord, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
+import { asArray, asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "../meta/path.ts";
 import { hashJsonValue } from "../meta/digest.ts";
 import { addToSet, hasWholeToken, nonblankLines } from "../meta/text.ts";
@@ -94,7 +93,7 @@ export const isLibraryPath = (rel: string): boolean =>
 const isShellSource = (path: string, text: string, executable: boolean | undefined): boolean =>
   path.endsWith(".sh") ||
   SHELL_SHEBANG_RE.test(text) ||
-  (executable === true && (isBinPath(path) || path === SUBMIT_HOOK.path) && !text.startsWith("#!"));
+  (executable === true && isBinPath(path) && !text.startsWith("#!"));
 
 function segmentFetches(raw: string): boolean {
   const line = raw.trim().replace(SHELL_PREFIX_RE, "");
@@ -196,21 +195,6 @@ export function toolSpec(dir: string): JsonValue | undefined {
   return file === null ? undefined : capturedJsonParse(readFileSync(file, "utf8"));
 }
 
-const PARAMETER_KEYS = new Set(["type", "description", "optional", "enum"]);
-
-export function unknownToolSpecKeys(dir: string): string[] {
-  const tools = asRecord(toolSpec(dir))?.tools;
-  if (!Array.isArray(tools)) return [];
-  return tools.flatMap((entry) => {
-    const rec = asRecord(entry);
-    const name = textOf(rec?.name);
-    return Object.entries(asRecord(rec?.parameters) ?? {}).flatMap(([field, kind]) => {
-      const extra = Object.keys(asRecord(kind) ?? {}).filter((key) => !PARAMETER_KEYS.has(key));
-      return extra.length === 0 ? [] : [`${name}.${field}: ${extra.join(", ")}`];
-    });
-  });
-}
-
 export function formatKeys(node: JsonValue | undefined): string[] {
   const held = asRecord(node);
   if (held === null) return [];
@@ -253,12 +237,12 @@ export function readHarnessFiles(
     const hostOnly = path.startsWith(`${TOOL_HOST_DIR}/`);
     hostPaths += (text.match(HOST_PATH_RE) ?? []).length;
     hostShebangs += Number(HOST_SHEBANG_RE.test(text));
-    plainBins += Number((isBinPath(path) || hostOnly || path === SUBMIT_HOOK.path) && executable !== true);
+    plainBins += Number((isBinPath(path) || hostOnly) && executable !== true);
     if (hostOnly) continue;
     const codeFile = isBinPath(path) || isLibraryPath(path);
     if (path !== "guide" && text.match(CAMPAIGN_FILE_RE) !== null) campaignRefFiles.push(path);
     if (
-      (codeFile || path === SUBMIT_HOOK.path || path.endsWith(".sh")) &&
+      (codeFile || path.endsWith(".sh")) &&
       isShellSource(path, text, executable) &&
       hasUnvendoredFetch(text)
     ) {

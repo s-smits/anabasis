@@ -43,10 +43,10 @@ Read it in full before you ask anyone else, in this order:
 | Question | What to count |
 | --- | --- |
 | Was the work judged fairly? | Every refusal and the answer behind it. How far off was it, and would the recipient have cared? |
-| Could anyone lose? | Tasks where both sides score 0.99 or more by code. Only the Judge can still separate them |
-| What decided it? | Tasks won and lost by validity, by code and by the Judge, over scored tasks only. A Judge vote counts when both reading orders agree. Compare the margins with the A/A spread |
-| Why were answers alike? | The Judge's reasons. "Essentially the same" often means the brief took the decisions |
-| Was the harness used? | Solves that used each tool, its own pre-submit stops, turns and cost beside the reference. Count recovered tool errors apart from failed solves |
+| Could anyone lose? | Tasks where both sides score 0.99 or more by code, and the points that every answer met or none did |
+| What decided it? | Tasks won and lost by validity, by code and by points, over scored tasks only. Compare the margins with the A/A spread |
+| Why were answers alike? | The points both sides met. When these include the decision, the task was not hard |
+| Was the harness used? | Solves that used each tool, turns and cost beside the reference. Count recovered tool errors apart from failed solves |
 | Did each seat get what it needed? | Practice before the freeze, trials before the review, results a seat was never shown |
 
 These readers count most of it, so write no script for that:

@@ -21,8 +21,7 @@ import {
   wholePoints,
 } from "#src/kernel/compare.ts";
 import { programUsageLine } from "#src/builder/store.ts";
-import { hasSubmitHook, installedPrograms } from "#src/harness/programs.ts";
-import { BEFORE_SUBMIT_NUDGE_PREFIX } from "#src/kernel/answer-files.ts";
+import { installedPrograms } from "#src/harness/programs.ts";
 import { callPrograms, summarizeSolvePrograms } from "#src/kernel/call-programs.ts";
 import { familiesOf } from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
@@ -44,7 +43,6 @@ import {
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
-import { hookText } from "#src/tools/hooks.ts";
 import {
   AT_A_LIMIT,
   count,
@@ -602,11 +600,10 @@ function toolsetRows(index: Index, sideOf: (solve: Solve) => string, statesDir: 
     ({ id }) => id,
   );
   const callsIn = ({ id }: Solve) => calls.get(id) ?? [];
-  const ends = new Map(index.of("solve.finished").map((data) => [data.solve, data]));
   const rows = [...Map.groupBy(index.solves, ({ harness }) => harness)].flatMap(([harness, solves]) => {
     const tree = join(statesDir, harness, TOOL_TREE_DIR);
     const programs = installedPrograms(tree);
-    if (programs.length === 0 && !hasSubmitHook(tree)) return [];
+    if (programs.length === 0) return [];
     const scopes = Map.groupBy(solves, (s) => (COMPARED.has(sideOf(s)) ? "held-out" : sideOf(s)));
     return ["held-out", "practice"].flatMap((scope) => {
       const all = scopes.get(scope) ?? [];
@@ -616,12 +613,13 @@ function toolsetRows(index: Index, sideOf: (solve: Solve) => string, statesDir: 
       const solvesWith = (is: (call: Call) => boolean) =>
         `${String(tries.filter((own) => own.some(is)).length)}/${String(done.length)}`;
       const paused = solvesWith(
-        ({ tool, text: reply }) => tool === "submit" && reply.startsWith(BEFORE_SUBMIT_NUDGE_PREFIX),
+        ({ tool, text: reply }) =>
+          tool === "submit" && reply.startsWith("Submit paused by harness before_submit hook"),
       );
       const parts = [
         programUsageLine(tries, programs, "programs run"),
         programs.length > 0 && taskCoverage(done, programs, callsIn),
-        hookText(done.map(({ id }) => ends.get(id))) || `Submits paused: ${paused}.`,
+        `Submits paused: ${paused}.`,
         `Solves with a script of their own: ${solvesWith((c) => callPrograms(c).unshipped.length > 0)}.`,
       ];
       return [
@@ -632,7 +630,7 @@ function toolsetRows(index: Index, sideOf: (solve: Solve) => string, statesDir: 
   return rows.length === 0
     ? []
     : [
-        "toolset: per kept harness and scope, over measured solves: the solves that ran each shipped program with its failed calls, the tasks served by a call that did not fail, the hooks, and the solves that ran a script of their own",
+        "toolset: per kept harness and scope, over measured solves: the solves that ran each shipped program with its failed calls, the tasks served by a call that did not fail, the submits an earlier hook paused, and the solves that ran a script of their own",
         ...rows,
       ];
 }

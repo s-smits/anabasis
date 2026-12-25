@@ -19,7 +19,7 @@ Confined seats (Solver, Builder, Examiner) need host toolchains and optional pac
    - Because Seatbelt matches path strings rather than inodes, `canonicalForms` expands both lexical and canonical paths (e.g. `/var` and `/private/var`), and `moveBlockingRules` blocks `file-write-unlink` and `file-write-create` on every ancestor (excluding `/`) so a confined process cannot rename an ancestor directory out from under a denial rule.
    - `userTempRules` denies Darwin's shared `DARWIN_USER_TEMP_DIR` as a whole (which `mktemp` and `/usr/bin` shims reset `TMPDIR` to) and permits only top-level regular files plus random-named `mktemp` (`*.XXXXXXXXXX`) and Python `tempfile` (`tmpXXXXXXXX`) subdirectories. Character classes are repeated explicitly because Seatbelt regex syntax lacks counted quantifiers.
    - Active developer tool directories precede `/usr/bin` on `PATH` to bypass `xcrun` shims that reset `TMPDIR`.
-   - `PIP_BREAK_SYSTEM_PACKAGES=1` and `UV_LINK_MODE`/relocatable venv settings let confined seats install into their private `HOME` under PEP 668 while keeping frozen `.toolchain/` venvs relocatable.
+   - `PIP_BREAK_SYSTEM_PACKAGES` and `UV_VENV_RELOCATABLE` (`src/sandbox/isolation.ts`) let confined seats install into their private `HOME` under PEP 668 while keeping frozen `.toolchain/` venvs relocatable.
 
 3. **Linux Bubblewrap posture (`src/sandbox/linux-bwrap.ts`)**
    - Binds host `/` read-only with unprivileged user, IPC, UTS, cgroup, and PID namespaces, dropping all capabilities and mounting fresh `/proc` and `/dev`. Protected directories are overmounted with empty `tmpfs` and protected files (including symlink targets outside denied paths) with read-only `/dev/null`.

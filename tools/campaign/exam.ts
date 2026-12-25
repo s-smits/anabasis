@@ -5,11 +5,10 @@ import { canonicalFamily } from "#src/kernel/reports.ts";
 import { hashJsonValue } from "#src/meta/digest.ts";
 import { refuseNamingHome } from "#src/builder/store.ts";
 import { checkerFields, type CheckerSource, type Draft, isPythonEvaluator } from "#src/examiner/draft.ts";
-import { measured, referenceTrial } from "#src/examiner/record.ts";
+import { referenceTrial } from "#src/examiner/record.ts";
 import { PLAIN_ANSWERS } from "#src/examiner/shell.ts";
 import { type Control, liveChecker, readChecker, type ToolAvailability } from "#src/kernel/acceptance.ts";
 import { type ControlFile, readAnswerFiles, textFiles } from "#src/kernel/answer-files.ts";
-import { TIE_TOLERANCE } from "#src/kernel/compare.ts";
 import {
   type Contract,
   contractHash,
@@ -25,10 +24,7 @@ import {
   type Brief,
   CHECK_PROGRAM_CONTRACT,
   checkProgramVersion,
-  decides,
-  formatFailureDetails,
   HOST_TOOLS_FILE,
-  objectiveOf,
   openVerifier,
   readBrief,
   resolveVerifierTool,
@@ -351,9 +347,8 @@ interface PlainAnswer {
   readonly key: string;
   readonly task: Task;
   readonly plain: SlotContent;
-  valid: boolean;
-  measure: number | null;
-  said: string | undefined;
+  readonly valid: boolean;
+  readonly said: string | undefined;
 }
 
 export function plainAnswers(log: string) {
@@ -363,30 +358,19 @@ export function plainAnswers(log: string) {
   const keyOf = (contract: Contract, { publicInput }: Task) =>
     hashJsonValue({ contract: publicContractHash(contract), publicInput });
   return {
-    keep(
-      {
-        contract,
-        tasks,
-        reading,
-      }: PublicExam & { readonly reading: Awaited<ReturnType<typeof readChecker>> },
-      from: number,
-      home?: string,
-    ): string[] {
+    keep({ contract, tasks }: PublicExam, from: number, home?: string): string[] {
       const events = read(log, TRACE_KINDS);
       const { answers, lines } = referenceTrial(
         events,
         calibrationsOf(events).filter(({ started }) => started >= from),
       );
       for (const task of tasks)
-        for (const { answer, files, valid, measure } of answers.filter(
-          ({ taskId }) => taskId === task.taskId,
-        ))
+        for (const { answer, files, valid } of answers.filter(({ taskId }) => taskId === task.taskId))
           kept.unshift({
             key: keyOf(contract, task),
             task,
             plain: { answer, files: readAnswerFiles(log, files) },
             valid,
-            measure,
             said: valid ? undefined : lines.get(task.taskId),
           });
       clearShown(home);
@@ -395,42 +379,7 @@ export function plainAnswers(log: string) {
         for (const [taskId, answered] of latest)
           writeSlot(join(home, PLAIN_ANSWERS, taskId), answered, isWorkspaceContract(contract));
       if (lines.size === 0) return [];
-      const ordinary = reading.runs.flatMap(({ taskId, baseline, verdicts: [first] }) => {
-        const score = objectiveOf(first);
-        return baseline === true && score !== null ? [{ taskId, score: measured(score) }] : [];
-      });
-      return [
-        ...tasks.map(({ taskId }) => {
-          const own = ordinary.filter((one) => one.taskId === taskId).map(({ score }) => score);
-          const line = lines.get(taskId) ?? `${taskId}: not tried`;
-          return own.length === 0 ? line : `${line}; your ordinary answer measured ${own.join(" and ")}`;
-        }),
-        ...(ordinary.length === 0
-          ? []
-          : [
-              "Where the solver beats your ordinary answer, take its approach as the next one and make the decision harder.",
-            ]),
-      ];
-    },
-    async remark(
-      { contract, tasks, verify }: Pick<OpenExam, "contract" | "tasks" | "verify">,
-      signal?: AbortSignal,
-    ) {
-      const moved: string[] = [];
-      const shown = (valid: boolean, measure: number | null) =>
-        valid ? `valid${measure === null ? "" : ` at ${measured(measure)}`}` : "refused";
-      for (const one of kept) {
-        const task = tasks.find((each) => keyOf(contract, each) === one.key);
-        if (task === undefined) continue;
-        const verdict = await verify(task, one.plain.answer, signal, one.plain.files);
-        if (!decides(verdict)) continue;
-        const [valid, measure] = [verdict.kind === "pass", objectiveOf(verdict)];
-        if (valid === one.valid && Math.abs((measure ?? 0) - (one.measure ?? 0)) < TIE_TOLERANCE) continue;
-        const line = `${task.taskId}: the same answer was ${shown(one.valid, one.measure)} and is ${shown(valid, measure)} under the changed checker${formatFailureDetails(verdict)}`;
-        moved.push(line);
-        Object.assign(one, { valid, measure, said: valid ? undefined : line });
-      }
-      return moved;
+      return tasks.map(({ taskId }) => lines.get(taskId) ?? `${taskId}: not tried`);
     },
     of({ contract, tasks }: PublicExam) {
       const keys = tasks.map((task) => keyOf(contract, task));

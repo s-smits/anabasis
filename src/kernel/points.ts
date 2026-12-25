@@ -32,9 +32,7 @@ export function pointsFault(hidden: JsonValue): string | null {
 }
 
 export const withoutPoints = (hidden: JsonValue): JsonValue =>
-  isRecord(hidden)
-    ? Object.fromEntries(Object.entries(hidden).filter(([key]) => key !== "points" && key !== "unasked"))
-    : hidden;
+  isRecord(hidden) ? Object.fromEntries(Object.entries(hidden).filter(([key]) => key !== "points")) : hidden;
 
 export function shareMet(points: readonly RubricPoint[], met: ReadonlySet<number>): number {
   const worth = (list: readonly RubricPoint[]) => list.reduce((sum, { weight }) => sum + weight, 0);

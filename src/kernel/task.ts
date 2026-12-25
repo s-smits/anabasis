@@ -100,7 +100,7 @@ function scanPublicFiles(publicInput: JsonValue) {
       continue;
     }
     if (path.startsWith(`${TASK_FILES}/`))
-      fault ??= `file ${path} repeats ${TASK_FILES}/, the folder every task file is already written under`;
+      fault ??= `file ${path} lies under ${TASK_FILES}/, which the host keeps: name it as the solver should find it in its workspace`;
     if (isReservedWorkspacePath(path)) fault ??= `file ${path} collides with a reserved workspace host path`;
     if (!("text" in row || "base64" in row || "entries" in row)) {
       fault ??= `publicInput.files entry "${path}" must carry text, base64, or entries`;

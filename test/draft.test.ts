@@ -15,7 +15,7 @@ import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
 import { DIFFICULTY_SCALE } from "../src/examiner/difficulty.ts";
-import { ASKED, FULL_CREDIT, POINTED, systemPrompt } from "../src/examiner/prompt.ts";
+import { ASKED, POINTED, systemPrompt } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults, departure, frozenChecker } from "../src/kernel/acceptance.ts";
@@ -578,7 +578,7 @@ describe.concurrent("staging and offline verifier cell reading", () => {
     expect([
       rubricOk.read?.reading.notes.some((n) => n.startsWith("[flat:constant-item]")),
       keyRes.read?.reading.notes.some((n) => n.includes("[probe-faulty:hidden-swap:objective]")),
-      binaryBaseRes.faults.some((f) => f.startsWith("[baseline-interior:ex-001]")),
+      binaryBaseRes.read?.reading.notes.some((n) => n.startsWith("[baseline-interior:ex-001]")),
       tiedBaseRes.faults.some((f) => f.startsWith("[baseline:ex-001]")),
       laxRes.faults.length,
       unreadRes.faults[0]?.includes("Swapping hidden values across examples"),
@@ -819,7 +819,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       "ex-002: a check crashed on its answer; check check-product",
       "ex-003: no result, which says nothing about the exam",
     ];
-    for (const line of [...lines, FULL_CREDIT]) expect(told).toContain(line);
+    for (const line of lines) expect(told).toContain(line);
     const second = await trial.run("d-2");
     expect([second.ended, trial.audits, trial.started()]).toEqual(["stands", [3], 3]);
     for (const line of lines) expect(trial.openings[1]).toContain(line);
@@ -880,24 +880,6 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     const shown = join(dirname(campaignLog(ruled)), "examiner-home", "plain-answers");
     expect(readdirSync(shown).toSorted()).toEqual(["ex-001", "ex-002", "ex-003"]);
     expect(readFileSync(join(shown, "ex-002", HANDED), "utf8")).toContain("17");
-
-    const scored = `${STEM}-trial-scored`;
-    opened(scored, false, REVIEWER);
-    const answers = [answering("12"), answering("0018"), answering("x")];
-    const uneven = ["0012", "00018", "000024", "0000012"].map((given, at) => ({
-      task: at % 3,
-      ...control(given),
-    }));
-    await starting(scored, [{ ...MEASURED, baseline: uneven }], answers).run("d-1");
-    const [beside = ""] = callTexts(campaignLog(scored));
-    for (const line of [
-      "ex-001: valid; measured 2; 2 turns; your ordinary answer measured 4 and 7",
-      "ex-002: valid; measured 4; 2 turns; your ordinary answer measured 5",
-      "failed check-product; 2 turns; your ordinary answer measured 6",
-      "take its approach as the next one",
-    ])
-      expect(beside).toContain(line);
-    expect(told).not.toContain("ordinary answer");
 
     const poor = `${STEM}-trial-poor`;
     opened(poor, false, REVIEWER);

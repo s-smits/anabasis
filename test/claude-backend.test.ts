@@ -28,7 +28,6 @@ import { runAgent } from "../src/agent/session.ts";
 import { read } from "../src/kernel/log.ts";
 import type { Spent } from "../src/kernel/meter.ts";
 import { callsOf, tracesIn } from "../src/kernel/trace.ts";
-import { sha256 } from "../src/meta/digest.ts";
 import {
   existsSync,
   lstatSync,
@@ -1776,66 +1775,6 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
       expect(existsSync(join(dir, "tool-bad.jsonl"))).toBe(false);
     } finally {
       badBox.shutdown.abort();
-    }
-  });
-
-  it("wire-aliases historical MCP tool names over 45 chars to stay within 64 chars and maps calls back", async () => {
-    const longTool = `analyze_${"historical_metric_".repeat(2)}v1`;
-    expect(longTool.length).toBeGreaterThan(45);
-    const wire = `${longTool.slice(0, 36)}_${sha256(longTool).slice(0, 8)}`;
-    const fits = "f".repeat(45);
-    expect(`mcp__custom-tools__${wire}`.length).toBe(64);
-    const callReplay = [
-      JSON.stringify({
-        type: "assistant",
-        parent_tool_use_id: null,
-        message: {
-          model: haiku.id,
-          content: [
-            { type: "tool_use", id: "toolu_long", name: `mcp__custom-tools__${wire}`, input: { x: "1" } },
-            { type: "tool_use", id: "toolu_fits", name: `mcp__custom-tools__${fits}` },
-          ],
-          usage: { input_tokens: 4, output_tokens: 2 },
-        },
-      }),
-      JSON.stringify({
-        type: "stream_event",
-        event: { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 2 } },
-      }),
-      JSON.stringify({ type: "stream_event", event: { type: "message_stop" } }),
-    ].join("\n");
-    const box = sandbox(
-      { compaction: "off" },
-      "claude",
-      TEXT,
-      (raw) => `${[raw.split("\n")[0], callReplay].join("\n")}\n`,
-    );
-    try {
-      const turn = await box.provider
-        .streamSimple(
-          haiku,
-          normalizeContext({
-            systemPrompt: "You are a solver.",
-            messages: [OPENING],
-            tools: [longTool, fits].map((name) => ({
-              name,
-              description: "Historical tool",
-              parameters: Type.Object({ x: Type.String() }),
-            })),
-          }),
-          { sessionId: box.id, apiKey: "token", signal: box.signal.signal },
-        )
-        .result();
-      expect(turn.stopReason).toBe("toolUse");
-      expect(turn.content).toContainEqual({
-        type: "toolCall",
-        id: "toolu_long",
-        name: longTool,
-        arguments: { x: "1" },
-      });
-      expect(turn.content).toContainEqual({ type: "toolCall", id: "toolu_fits", name: fits, arguments: {} });
-    } finally {
-      box.shutdown.abort();
     }
   });
 });

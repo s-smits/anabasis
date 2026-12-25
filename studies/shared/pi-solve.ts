@@ -32,7 +32,6 @@ import {
   solverSandbox,
 } from "#src/tools/command.ts";
 import { sandboxedEnv } from "#src/tools/env.ts";
-import { submitHook } from "#src/tools/hooks.ts";
 import { CAMPAIGN_FILE_RE } from "#src/harness/files.ts";
 import { harnessCapabilities, openHarness } from "#src/harness/programs.ts";
 import { materializeToolchain } from "#src/harness/setup.ts";
@@ -142,17 +141,12 @@ function duty(ask: Asked, guide: string | null): string {
   ].join(" ");
 }
 
-function submitTool(
-  said: { submitted: boolean },
-  beforeSubmit: ReturnType<typeof submitHook>["beforeSubmit"],
-): AgentTool {
+function submitTool(said: { submitted: boolean }): AgentTool {
   return tool({
     name: "submit",
     description: "End the task: the working directory and the files the task names are graded as they stand.",
     parameters: Type.Object({}),
-    execute: async (_args, _api, context) => {
-      const paused = await beforeSubmit(context);
-      if (paused !== null) return paused;
+    execute: async () => {
       said.submitted = true;
       return ending(text("Submitted."));
     },
@@ -318,21 +312,12 @@ async function rollout(ask: Asked, root: string) {
           },
         })
       : sandboxedEnv(sandbox);
-  const hook = submitHook({
-    env,
-    installed: capabilities.hook,
-    home: cwd,
-    staged: dirs.staged,
-    clock,
-    turnsLeft: () => (ask.modelTurns ?? Number.POSITIVE_INFINITY) - turns.length,
-    prefix: sandbox === null ? prefix : undefined,
-  });
   const defined = [
     ...(sandbox === null
       ? directCodingTools(selected, prefix, harness.tools)
       : codingTools(sandbox, selected, harness.tools)),
     ...searchTools,
-    submitTool(said, hook.beforeSubmit),
+    submitTool(said),
   ];
   const started = performance.now();
   clock.started = started;
@@ -432,7 +417,6 @@ async function rollout(ask: Asked, root: string) {
     effort: ask.effort,
     sandboxed: ask.sandbox,
     prompts,
-    ...keyIfDefined("hooks", hook.figures()),
     seconds: (performance.now() - started) / 1000,
     ...spent,
   };

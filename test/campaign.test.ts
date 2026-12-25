@@ -7,6 +7,7 @@ import { text, tool } from "../src/tools/answer.ts";
 import { Type } from "typebox";
 import { DEFAULT_LEVEL, SCREEN_TASKS, sizeLines } from "../src/kernel/compare.ts";
 import { latestBuilt, opponentOf, promoted } from "../src/kernel/reports.ts";
+import { retainedPromotedDigests } from "../src/campaign/climb.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { GUIDE_FILE, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { fixtureDraft, fixtureTasks, layOutDraft, layOutPack } from "./helpers/fixture-pack.ts";
@@ -25,7 +26,7 @@ import {
 import { tmpdir } from "../src/meta/os.ts";
 import { errorMessage, runtimeProcess } from "../src/meta/process.ts";
 import { dirname, join, resolve } from "../src/meta/path.ts";
-import { isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { asArray, asRecord, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { openHarness } from "../src/harness/programs.ts";
 import { JUDGING_PRIOR_DOLLARS, refusals, stopRule } from "../src/campaign/admission.ts";
 import {
@@ -719,14 +720,27 @@ describe("a campaign", () => {
     compared("g-2", first, second, "no-step", 6);
     expect(opponentOf(read(campaign.log))).toBe(second);
     expect(await runPromote(campaign.log, second, "record")).toBe(1);
+    expect(await runPromote(campaign.log, first, "record")).toBe(1);
+    const byHand = join(root, "by-hand.jsonl");
+    cpSync(campaign.log, byHand);
     compared("g-3", second, first, "step", 0);
     expect(await runPromote(campaign.log, first, "record")).toBe(0);
+    expect(await runPromote(campaign.log, first, "record")).toBe(0);
     const promotions = read(campaign.log).filter(({ kind }) => kind === "harness.promoted");
-    expect(promotions.map(({ data }) => [data.harness, data.from])).toEqual([
-      [first, least.digest],
-      [first, second],
+    const supported = promotions.map(({ data }) => [
+      data.harness,
+      data.from,
+      asArray(data.rests).map((rest) => asRecord(rest)?.comparison),
+    ]);
+    expect(supported).toEqual([
+      [first, least.digest, ["g-1"]],
+      [first, second, ["g-3"]],
     ]);
     expect(opponentOf(read(campaign.log))).toBe(first);
+    expect(retainedPromotedDigests(read(campaign.log))).toEqual([first]);
+    cpSync(byHand, campaign.log);
+    expect(await runPromote(campaign.log, second, "record", "held its own twice")).toBe(0);
+    expect(read(campaign.log).at(-1)?.data).toMatchObject({ harness: second, from: first });
   });
 
   it("runs every command under the campaign's recorded setting, and refuses one that names another", async () => {

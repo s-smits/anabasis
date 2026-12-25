@@ -746,7 +746,7 @@ describe("the decision table, searched", () => {
       ...taskEv(`${kind}-0`, kind),
       event("task.state", { version: `${kind}-0`, state: "released" }),
     ]);
-    const returning = Array.from({ length: 10 }, (_, i) =>
+    const returning = Array.from({ length: 20 }, (_, i) =>
       taskEv(`back-${String(i)}`, `p${String((i % 3) + 1)}`),
     );
     const unseen = Array.from({ length: 10 }, (_, i) => taskEv(`new-${String(i)}`, `kind-${String(i)}`));

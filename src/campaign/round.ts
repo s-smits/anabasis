@@ -1,7 +1,7 @@
 import { isScreenLosing, type JudgeWeights, type ObjectiveRule } from "../kernel/compare.ts";
 import { auditErrorOf, familiesOf, passed, ranUnder, solvesIn } from "../kernel/solves.ts";
 import { append, CALL_KINDS, eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
-import { type Cap, capHolds, poolOf, publicDraw } from "../kernel/reports.ts";
+import { canonicalFamily, type Cap, capHolds, poolOf, publicDraw } from "../kernel/reports.ts";
 import { billedFor } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending, nonRetryableProvider } from "../kernel/solve.ts";
 import { taskSets, taskStates } from "../kernel/task.ts";
@@ -104,9 +104,8 @@ const screenSplit = ({ screen, tasks }: Pick<ComparisonSpec, "screen" | "tasks">
 export function scoredSet(events: readonly LogEvent[], target: number, contract: string) {
   const families = familiesOf(events);
   const inTurn = [
-    ...Map.groupBy(
-      publicDraw(events, poolOf(events).frontier, contract),
-      (version) => families.get(version) ?? version,
+    ...Map.groupBy(publicDraw(events, poolOf(events).frontier, contract), (version) =>
+      canonicalFamily(families.get(version) ?? version),
     ).values(),
   ].flatMap((family) => family.map((version, turn) => ({ version, turn })));
   const chosen = inTurn

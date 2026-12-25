@@ -60,10 +60,11 @@ export async function runPromote(
     );
     return 1;
   }
+  const from = kept.digest === now ? (promoted(events) ?? least.digest) : now;
   append(log, "harness.promoted", {
     harness: kept.digest,
-    from: kept.digest === now ? (rests.at(-1)?.against ?? least.digest) : now,
-    rests,
+    from,
+    rests: rests.filter(({ against }) => against === from),
     ...keyIfDefined("despite", why === null ? undefined : despite),
   });
   console.log(

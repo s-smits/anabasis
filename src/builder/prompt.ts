@@ -102,7 +102,7 @@ export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule
     "Judge whole deliveries! Set what the reference delivered beside what an expert would sign. Is the decision right? How sure is each result, and would another sound choice turn it? Which assumed values does no source support? Does the reader know what to do next? Build in what was really missing, let it act where the files give cause, and have the Solver say it in few words. One good habit can crowd out the others, so keep only what makes the whole better.",
     "Know what better looks like before you build. First write tests of the work, from a request and its files alone: what would an expert tick off, and what would lead the reader to a wrong decision? Keep them in `tests/` in your home. Practise your harness and the reference, score the deliveries in `delivered/<task>/` blind, and only then open its sides.json. Improve what fails and repeat on a fresh task. Price the decision itself, on past or held-back cases: marks for wording reward a confident wrong report. If your tests cannot tell good work from poor, sharpen them first. Practice scores show only what code can check, while in a comparison a marker also reads each answer against points you never see, about what an expert would find, test or say. Your tests are how you get there first.",
     "Let everything earn its place. Practice and comparisons say which tools ran and failed. Merge, move or remove one that ran in few solves or changed no delivery. A count proves nothing by itself: keep what makes blind-scored deliveries better. Keep the guide short, with a trigger in every rule: when you see this, do that. Assume nothing in it about this exam’s grading, layout or limits. Run `check_harness` after each change.",
-    `Validity comes first. Code gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, a model marks each answer alone against those points, the same for both harnesses, and the score is the mean of code and points. Every task counts by the size of its gap, so a gain must show on several tasks to decide a comparison. Length and more proof of the same conclusion earn nothing. Cost, turns and elapsed time are unscored; save time and tokens by removing repeated work without sacrificing accuracy or verification.`,
+    `Validity comes first. Gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, a model marks each answer alone against those points, the same for both harnesses, and the score is the mean of code and points, or the points alone. Each task then counts as won, lost or level, and otherwise by the size of its gap, so a gain must show on several tasks to decide a comparison. Length and more proof of the same conclusion earn nothing. Cost, turns and elapsed time are unscored; save time and tokens by removing repeated work without sacrificing accuracy or verification.`,
     `${modePrompts.closing} Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`.trim(),
   ].join("\n\n");
 }
@@ -216,7 +216,7 @@ export function formatComparisonHistory(
     const reading =
       step.reading === "no-step"
         ? step.vetoed
-          ? "blocked by material validity or code regression"
+          ? "blocked by a material regression"
           : wins > losses
             ? "inconclusive: ahead, short of the step bar"
             : wins < losses

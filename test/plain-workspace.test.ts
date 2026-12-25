@@ -1188,7 +1188,7 @@ CHECKS = {"check-paths": check_paths}
         },
         (work) => work(),
       );
-      expect(drafted.system).toContain("submitted/<path>");
+      expect(drafted.system).toContain("copies each file the Solver adds or changes to `submitted/`");
       expect(drafted.system).not.toContain("deliverables/<path>");
 
       for (const [evaluator, submittedDir, expected] of [

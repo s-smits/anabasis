@@ -369,7 +369,7 @@ export async function probeWitnessFiles(input: {
   if (empty.kind === "non-result") return { fault: null, retry: empty.reason, notes: [] };
   if (empty.kind === "pass")
     return {
-      fault: `[files:${task.taskId}] A submission without any file passes the checks. Name the required files, so that nothing handed in is refused.`,
+      fault: `[files:${task.taskId}] A submission without any file passes the checks. They are frozen, so give the hidden value the required files in the form they read.`,
       retry: null,
       notes: [],
     };

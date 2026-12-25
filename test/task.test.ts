@@ -144,7 +144,7 @@ describe("the shape check", () => {
             ],
           },
         },
-        /load\.csv repeats public\/files\//u,
+        /load\.csv lies under public\/files\//u,
       ],
       [
         { publicInput: { gapM: 4, files: [{ path: "in.csv", text: { from_file: "parts/in.csv" } }] } },

@@ -4391,8 +4391,8 @@ describe("harness file checks and practice task mentions", () => {
     const [checked, renamed] = s.of(BUILD_CALL).filter(({ tool: name }) => name === "check_harness");
     const practised = s.of(BUILD_CALL).find(({ tool: name }) => name === "practice");
     expect(practised?.isError).toBe(true);
-    for (const answer of [checked, practised])
-      expect(answer?.text).toContain("needs distinct tool names of at most 45 letters");
+    for (const needle of ["needs distinct tool names of at most 45 letters", over45])
+      for (const answer of [checked, practised]) expect(answer?.text).toContain(needle);
     expect(renamed?.text).toContain("harness/.toolchain/env.sh exited early when sourced");
   });
 });

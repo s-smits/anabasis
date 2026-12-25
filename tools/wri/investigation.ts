@@ -19,15 +19,13 @@ type SharedParts = {
   readonly owners: readonly string[];
   readonly derived?: string;
 };
-type PromptParts = SharedParts & {
+type PromptParts = Omit<SharedParts, "catalogue" | "owners"> & {
   readonly lane: Lane;
   readonly report: string;
   readonly common: string;
   readonly climb?: string;
 };
 
-const CAMPAIGN_HEADING = "Campaigns under review";
-const RULES_HEADING = "Hard rules";
 const TOOLS_HEADING = "Tools a lane runs";
 const VERDICTS = ["finding", "no finding", "could not read", "omitted"] as const;
 const PENDING = "pending";
@@ -130,23 +128,13 @@ export function selected(
   lanes: readonly Lane[],
   triggers: readonly Trigger[],
   named: readonly number[] | null,
-): { open: Lane[]; isolated: Lane[]; waiting: Lane[] } {
+): Lane[] {
   const started = new Set(triggers.map((t) => t.lane));
   const unknown = (named ?? []).filter((n) => !lanes.some((l) => l.number === n));
   if (unknown.length > 0) throw new Error(`no lane ${unknown.join(", ")} in the catalogue`);
-  const picked = lanes.filter((l) =>
-    named === null ? !l.isolated && (l.standing || started.has(l.number)) : named.includes(l.number),
+  return lanes.filter((l) =>
+    named === null ? l.standing || started.has(l.number) : named.includes(l.number),
   );
-  const idle = picked.filter((l) => l.isolated && !started.has(l.number));
-  if (idle.length > 0)
-    throw new Error(
-      `lane ${idle.map((l) => l.number).join(", ")} runs only on its trigger, and the log fired none`,
-    );
-  return {
-    open: picked.filter((l) => !l.isolated),
-    isolated: picked.filter((l) => l.isolated),
-    waiting: lanes.filter((l) => l.isolated && started.has(l.number) && !picked.includes(l)),
-  };
 }
 
 function packed(groups: readonly Lane[][], count: number): Lane[][] {
@@ -180,14 +168,10 @@ function packed(groups: readonly Lane[][], count: number): Lane[][] {
 }
 
 export function sessionsOf(lanes: readonly Lane[], count: number): Lane[][] {
-  const open = lanes.filter((l) => !l.isolated);
-  const labels = [...new Set(open.map((l) => l.label))].map((label) => open.filter((l) => l.label === label));
-  return [
-    ...packed(labels, count).map((g) =>
-      g.toSorted((a, b) => Number(b.blind) - Number(a.blind) || a.number - b.number),
-    ),
-    ...lanes.filter((l) => l.isolated).map((l) => [l]),
-  ];
+  const labels = [...new Set(lanes.map((l) => l.label))].map((label) =>
+    lanes.filter((l) => l.label === label),
+  );
+  return packed(labels, count).map((g) => g.toSorted((a, b) => a.number - b.number));
 }
 
 export function blankSections(shared: string): string[] {
@@ -237,9 +221,7 @@ function assignedOf(shared: string) {
 }
 
 const assignedTo = (lane: Lane, shared: string, kind: Assigned["kind"]) =>
-  lane.isolated || lane.blind
-    ? []
-    : assignedOf(shared).filter((e) => e.kind === kind && e.lanes.includes(lane.number));
+  assignedOf(shared).filter((e) => e.kind === kind && e.lanes.includes(lane.number));
 
 function asking(kind: Assigned["kind"], assigned: readonly Assigned[]): string[] {
   const [first] = assigned;
@@ -262,11 +244,11 @@ function asking(kind: Assigned["kind"], assigned: readonly Assigned[]): string[]
   ];
 }
 
-function form(heading: string, owners: readonly string[], names: readonly string[], open: boolean): string[] {
+function form(owners: readonly string[], names: readonly string[]): string[] {
   return [
     [
       "```",
-      heading,
+      "# Lane <number>: <the lane's title>",
       `Verdict: <${VERDICTS.join(" | ")}>, then one sentence`,
       "",
       "## Findings",
@@ -281,16 +263,12 @@ function form(heading: string, owners: readonly string[], names: readonly string
       "",
       "## Checked",
       "What you checked and found sound when Verdict is no finding.",
-      ...(open
-        ? [
-            "",
-            "## Predictions",
-            `${PREDICTION} <id>: <${RESOLUTIONS.join(" | ")}>, trigger and outcome counts (omit section if none assigned)`,
-            "",
-            "## Questions",
-            `${QUESTION} <id>: <${QUESTION_VERDICTS.join(" | ")}>, <count, denominator, source> (omit section if none assigned)`,
-          ]
-        : []),
+      "",
+      "## Predictions",
+      `${PREDICTION} <id>: <${RESOLUTIONS.join(" | ")}>, trigger and outcome counts (omit section if none assigned)`,
+      "",
+      "## Questions",
+      `${QUESTION} <id>: <${QUESTION_VERDICTS.join(" | ")}>, <count, denominator, source> (omit section if none assigned)`,
       "",
       "## Examples",
       "| problem | log line | potential solution |",
@@ -301,11 +279,7 @@ function form(heading: string, owners: readonly string[], names: readonly string
       "What you could not read, and why.",
       "```",
     ].join("\n"),
-    ...(open
-      ? [
-          "Write `Verdict: omitted` with a one-sentence reason if a lane does not arise or is settled elsewhere.",
-        ]
-      : []),
+    "Write `Verdict: omitted` with a one-sentence reason if a lane does not arise or is settled elsewhere.",
     `Each field starts its own line; \`<kind>\` is one lowercase word (\`lane<N>-<kind><k>\`). Owners: ${owners.map((o) => `\`${o}\``).join(", ")}. Write only your report; start no solve, session, round, or check run (\`wri.ts grade\` only where named).`,
   ];
 }
@@ -371,10 +345,8 @@ export function sharedPrompt({ shared, campaigns, catalogue, owners, derived = "
     section(catalogue, "Core rules"),
     "## Every lane's report",
     ...form(
-      "# Lane <number>: <the lane's title>",
       owners,
       campaigns.map(({ name }) => name),
-      true,
     ),
   ].join("\n\n");
 }
@@ -383,36 +355,16 @@ export function lanePrompt({
   lane,
   shared,
   campaigns,
-  catalogue,
-  owners,
   report,
   common,
   climb = "",
   derived = "",
 }: PromptParts): string {
-  const alone = lane.isolated || lane.blind;
-  const clean = shared.replaceAll(/<!--[\s\S]*?-->\n?/gu, "").trim();
   const mine = (t: Trigger) => t.lane === lane.number;
-  const fired = alone ? "" : holds(campaigns, mine, { rows: false, readers: derived.trim() !== "" });
+  const fired = holds(campaigns, mine, { rows: false, readers: derived.trim() !== "" });
   return [
     `# Lane ${String(lane.number)}: ${lane.title}`,
-    ...(alone
-      ? [
-          lane.isolated
-            ? `${sessionOf(campaigns)} Your lane runs alone: you are given no other lane's report and you open none.`
-            : `${sessionOf(campaigns)} Other sessions read other lanes; you read yours.`,
-          `## ${CAMPAIGN_HEADING}`,
-          section(clean, CAMPAIGN_HEADING),
-          `## ${RULES_HEADING}`,
-          section(clean, RULES_HEADING),
-          ...(lane.blind ? [] : ["## What the logs hold", holds(campaigns, mine)]),
-          ...equalsSection(campaigns),
-          "## Core rules",
-          section(catalogue, "Core rules"),
-        ]
-      : [
-          `${sessionOf(campaigns)} Shared instructions, hard rules, derived files, and report format live in \`${common}\`.`,
-        ]),
+    `${sessionOf(campaigns)} Shared instructions, hard rules, derived files, and report format live in \`${common}\`.`,
     "## Your lane",
     `**${String(lane.number)}. ${lane.title}.**`,
     lane.body,
@@ -426,21 +378,9 @@ export function lanePrompt({
       : []),
     "## Your report",
     `Write your report to \`${report}\`, starting with:\n\`\`\`\n# Lane ${String(lane.number)}: ${lane.title}\nVerdict: ${PENDING}\n\`\`\``,
-    ...(alone
-      ? [
-          "Once the lane is read, the report has this form:",
-          ...form(
-            `# Lane ${String(lane.number)}: ${lane.title}`,
-            owners,
-            campaigns.map(({ name }) => name),
-            false,
-          ),
-        ]
-      : [
-          ...asking(PREDICTION, assignedTo(lane, shared, PREDICTION)),
-          ...asking(QUESTION, assignedTo(lane, shared, QUESTION)),
-          "The report format, owner table, and omission criteria are in the shared instructions file.",
-        ]),
+    ...asking(PREDICTION, assignedTo(lane, shared, PREDICTION)),
+    ...asking(QUESTION, assignedTo(lane, shared, QUESTION)),
+    "The report format, owner table, and omission criteria are in the shared instructions file.",
   ].join("\n\n");
 }
 
@@ -551,7 +491,6 @@ export function reportOf(
       ? [`the findings are uneven: ${fields.map((f, i) => `${f} ${String(counts[i])}`).join(", ")}`]
       : []),
     ...(verdict === "finding" && findings === 0 ? ["the verdict is a finding and none is written"] : []),
-    ...(verdict === "omitted" && lane.isolated ? ["an isolated lane may not be omitted"] : []),
     ...(unfinished === undefined ? [] : [`the verdict is ${unfinished}: the session is still writing`]),
     ...(unresolved.length > 0
       ? [
@@ -590,7 +529,6 @@ export function reportIndex(
   pathOf: (lane: number) => string,
   campaigns: readonly Campaign[],
   shared = "",
-  unframed: ReadonlySet<number> = new Set(),
 ): string {
   const fired = new Set(campaigns.flatMap(({ overview }) => overview.triggers.map(({ lane }) => lane)));
   const lanes = reports.map(({ lane, state, verdict, faults, written }) => {
@@ -606,13 +544,12 @@ export function reportIndex(
   );
   const rows = assignedOf(shared);
   const predictions = rows.flatMap(({ kind, id, lanes: named }) => {
-    const open = kind === PREDICTION ? named.filter((l) => !unframed.has(l)) : [];
-    if (open.length === 0) return [];
+    if (kind !== PREDICTION || named.length === 0) return [];
     const notes = RESOLUTIONS.flatMap((how) => {
       const by = reports.filter(({ resolved }) => resolved[id] === how).map(({ lane }) => lane);
       return by.length === 0 ? [] : [`${how} by lane ${by.join(", ")}`];
     });
-    const silent = open.filter((l) => !reports.some((r) => r.lane === l && id in r.resolved));
+    const silent = named.filter((l) => !reports.some((r) => r.lane === l && id in r.resolved));
     return [
       `- ${id}: ${[...notes, ...(silent.length === 0 ? [] : [`no line from lane ${silent.join(", ")}`])].join("; ")}`,
     ];
@@ -620,15 +557,14 @@ export function reportIndex(
   const tally = { yes: 0, partial: 0, no: 0, unmeasured: 0, conflict: 0, incomplete: 0, unanswered: 0 };
   const okReports = reports.filter(({ state }) => state === "ok");
   const qItems = rows.flatMap(({ kind, id, lanes: named, question }) => {
-    const open = kind === QUESTION ? named.filter((l) => !unframed.has(l)) : [];
-    if (open.length === 0) return [];
+    if (kind !== QUESTION || named.length === 0) return [];
     const answers = okReports.flatMap(({ lane, answered }) =>
       answered[id] === undefined ? [] : [{ lane, ...answered[id] }],
     );
-    const silent = open.filter((l) =>
+    const silent = named.filter((l) =>
       reports.some((r) => r.lane === l && (r.state !== "ok" || !(id in r.answered))),
     );
-    const unopened = open.filter((l) => !reports.some((r) => r.lane === l));
+    const unopened = named.filter((l) => !reports.some((r) => r.lane === l));
     const verdicts = [...new Set(answers.map(({ verdict }) => verdict))];
     if (answers.length === 0) tally.unanswered += 1;
     else if (verdicts.length > 1) tally.conflict += 1;

@@ -13,13 +13,7 @@ import { gitMaybe, mainTree } from "#src/meta/git.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { compareCodeUnits } from "#src/meta/digest.ts";
-import {
-  everyRun,
-  isCampaign,
-  keepBestOrigin,
-  type Run as RegistryRun,
-  SEED_FILE,
-} from "#tools/runs/registry.ts";
+import { everyRun, keepBestOrigin, type Run as RegistryRun, SEED_FILE } from "#tools/runs/registry.ts";
 import { checkReleaseProofs } from "#tools/runtime/release-proof.ts";
 import { outsideOf, pendingOutsideReads } from "#tools/wri/findings.ts";
 import {
@@ -625,18 +619,13 @@ async function main(args: CommandArgs): Promise<number> {
   const { kept: uniqueRuns, dropped: dedupedCopies } = dedupeRunsByOrigin(full.runs);
   const regByPath = offline
     ? new Map<string, RegistryRun>()
-    : new Map(
-        everyRun(repo)
-          .filter(isCampaign)
-          .map((r) => [canonicalPath(r.path), r]),
-      );
+    : new Map(everyRun(repo).map((r) => [canonicalPath(r.path), r]));
   const knownRuns: RegistryRun[] = uniqueRuns.map(
     (run) =>
       regByPath.get(run.logPath) ?? {
         name: run.name,
         tree: dirname(dirname(run.logPath)),
         path: run.logPath,
-        end: "comparison.reported",
         seed: run.seeded || existsSync(join(dirname(run.logPath), SEED_FILE)),
         ...(run.host === "here" ? {} : { archived: run.host }),
       },

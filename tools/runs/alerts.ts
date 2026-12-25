@@ -13,7 +13,6 @@ import {
   archived,
   archiveOf,
   HERE,
-  isCampaign,
   keeperLogPath,
   logEvents,
   processes,
@@ -137,7 +136,7 @@ function rowOf(run: Run, running: readonly Running[], now: number): Row {
 
 function rowsHere(now: number): HostRows {
   const running = processes();
-  const held = runs().filter(isCampaign);
+  const held = runs();
   const rows = held.flatMap((run) => {
     const log = statSync(run.path, { throwIfNoEntry: false });
     if (log === undefined) return [];
@@ -297,7 +296,7 @@ const recordOf = (rows: readonly Degradation[]): string =>
 
 export function recordDegradations(brought: readonly string[], repo: string, now = Date.now()): string[] {
   const own = runs(repo)
-    .filter((run) => isCampaign(run) && existsSync(run.path) && now - statSync(run.path).mtimeMs < RECENT_MS)
+    .filter((run) => existsSync(run.path) && now - statSync(run.path).mtimeMs < RECENT_MS)
     .map((run) => run.path);
   return [...new Set([...brought, ...own])].flatMap((path) => {
     const rows = modelService(logEvents(path)).rows;

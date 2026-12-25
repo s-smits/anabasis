@@ -34,7 +34,7 @@ import { isString, numberOf } from "#src/meta/json-shape.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { askedIn, lastLaunch, lifeOf, ranWith, runReason, runState, sources } from "./receipt.ts";
-import { isCampaign, processes } from "./registry.ts";
+import { processes } from "./registry.ts";
 import { readableAcross, readAcross } from "./snapshots.ts";
 import { dollars } from "./summary.ts";
 import { Misused } from "./host-config.ts";
@@ -295,9 +295,7 @@ function replayed(path: string): string {
 export async function replay(args: readonly string[]): Promise<void> {
   const { asked: filter, names } = askedIn(args);
   const asks = filter.holds.length + filter.has.length > 0;
-  const logs = (await readableAcross(names)).filter(
-    (run) => isCampaign(run) && (!asks || ranWith(run.path, run.tree, filter)),
-  );
+  const logs = (await readableAcross(names)).filter((run) => !asks || ranWith(run.path, run.tree, filter));
   let refused = 0;
   for (const run of logs) {
     try {
@@ -324,9 +322,7 @@ export async function source(args: readonly string[]): Promise<void> {
     return;
   }
   if (!asks) throw new Misused();
-  for (const run of (await readableAcross()).filter(
-    (one) => isCampaign(one) && ranWith(one.path, one.tree, query),
-  )) {
+  for (const run of (await readableAcross()).filter((one) => ranWith(one.path, one.tree, query))) {
     console.log(run.name);
   }
 }

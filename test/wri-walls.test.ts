@@ -216,34 +216,7 @@ describe("the no-quote wall", () => {
   });
 });
 
-describe("the isolated-lane wall", () => {
-  const synthIsolated = {
-    number: 21,
-    title: "Isolated check",
-    label: "exam",
-    importance: 0.1,
-    standing: false,
-    isolated: true,
-    blind: false,
-    sideBySide: false,
-    body: "Synthetic isolated lane.",
-  };
-  const synthBlind = {
-    number: 22,
-    title: "Blind check",
-    label: "harness",
-    importance: 0.1,
-    standing: true,
-    isolated: false,
-    blind: true,
-    sideBySide: false,
-    body: "Synthetic blind lane.",
-  };
-  const ISOLATED = [synthIsolated];
-  const BLIND = [synthBlind];
-  const extended = [...lanes, synthIsolated, synthBlind];
-  const other: Trigger = { lane: 2, name: "RULINGS REFUSED", detail: "LEAD 3 of 3" };
-
+describe("what each lane is given", () => {
   it("shows each observed trigger and its reader only in the owning lane, with no idle inventory", () => {
     const input = parts(SECRETS[0], shared("What changed?", "none", "nothing"));
     // SAFETY: TRIGGERS is built exclusively from the closed list of trigger names.
@@ -276,75 +249,13 @@ describe("the isolated-lane wall", () => {
     }
   });
 
-  it("gives a lane that runs alone or grades blind the same prompt, whatever leads the others are given", () => {
-    const plain = parts(SECRETS[0], shared("Why the step.", "the gap floor", "nothing yet"));
-    const asked =
-      "## Operator questions\n\n| id | lanes | question |\n| --- | --- | --- |\n| Q1 | 21, 4, 22 | LEAD asked |";
-    const leading = parts(
-      SECRETS[1],
-      `${shared("LEAD the Builder won", "LEAD the level moved", "LEAD read")}\n\n${asked}`,
-      [other],
-    );
-    const led = (number: number) => ({
-      ...leading,
-      campaigns: leading.campaigns.map((campaign) => {
-        const triggers = campaign.overview.triggers.map((trigger) =>
-          trigger.lane === number ? trigger : { ...trigger, detail: `LEAD ${trigger.detail}` },
-        );
-        return { ...campaign, overview: { ...campaign.overview, triggers } };
-      }),
-    });
-    for (const each of [...ISOLATED, ...BLIND]) {
-      const prompt = lanePrompt({ ...plain, lane: each });
-      expect({ lane: each.number, prompt: lanePrompt({ ...led(each.number), lane: each }) }).toEqual({
-        lane: each.number,
-        prompt,
-      });
-      expect(prompt).toContain("buffer-a, read whole");
-      expect(prompt).toContain("quote nothing");
-      expect(prompt).not.toContain("Why the step.");
-      expect(prompt).not.toContain("the gap floor");
-    }
-    expect(sharedPrompt(leading)).toContain("LEAD the Builder won");
-    expect(sharedPrompt(leading)).toContain("LEAD 3 of 3");
-    expect(sharedPrompt(led(21))).toContain("REFUSED UNREAD (lane 2): LEAD ");
-    const open = lanes.find(({ number }) => number === 4);
-    expect(open === undefined ? "" : lanePrompt({ ...leading, lane: open })).toContain(
-      "| Q1 | 21, 4, 22 | LEAD asked |",
-    );
-  });
-
-  it("gives an isolated lane the campaign's rows and its own trigger, and a blind lane neither", () => {
-    const fired = campaigns(SECRETS[0])[0]?.overview.triggers ?? [];
-    const plain = parts(SECRETS[0], shared("o", "m", "r"), [
-      { lane: synthIsolated.number, name: "FAILS ON ONE CHECK", detail: "2 of 2" },
-    ]);
-    for (const each of ISOLATED) {
-      const prompt = lanePrompt({ ...plain, lane: each });
-      expect(prompt).toContain("A. campaign and log");
-      expect(prompt).toContain(`FAILS ON ONE CHECK (lane ${String(each.number)})`);
-      for (const trigger of fired) {
-        expect(prompt).not.toContain(`${trigger.name} (lane ${String(trigger.lane)})`);
-      }
-    }
-    for (const each of BLIND) {
-      const prompt = lanePrompt({ ...plain, lane: each });
-      expect(prompt).not.toContain("A. campaign and log");
-      for (const trigger of fired) expect(prompt).not.toContain(`${trigger.name} (lane`);
-    }
-  });
-
-  it("opens an isolated lane only on its trigger, and never among the lanes a build opens by default", () => {
-    for (const isolated of ISOLATED) {
-      const fired: Trigger[] = [{ lane: isolated.number, name: "FAILS ON ONE CHECK", detail: "2 of 2" }];
-      expect(() => selected(extended, [], [isolated.number])).toThrow(
-        `lane ${String(isolated.number)} runs only on its trigger, and the log fired none`,
-      );
-      expect(selected(extended, fired, [isolated.number]).isolated).toEqual([isolated]);
-      const opened = selected(extended, fired, null);
-      expect(opened.open.some(({ isolated: alone }) => alone)).toBe(false);
-      expect(opened.isolated).toEqual([]);
-      expect(opened.waiting).toEqual([isolated]);
-    }
+  it("opens the standing lanes and those with a trigger, or exactly the ones it is given", () => {
+    const quiet = lanes.slice(0, 1).map((lane) => ({ ...lane, number: 21, standing: false }));
+    const all = [...lanes, ...quiet];
+    const fired: Trigger[] = [{ lane: 21, name: "FAILS ON ONE CHECK", detail: "2 of 2" }];
+    expect(selected(all, [], null)).toEqual(lanes);
+    expect(selected(all, fired, null)).toEqual(all);
+    expect(selected(all, [], [21])).toEqual(quiet);
+    expect(() => selected(all, [], [99])).toThrow("no lane 99 in the catalogue");
   });
 });

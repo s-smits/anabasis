@@ -18,14 +18,7 @@ import { DELIVERABLES, fileRowBytes, isReservedWorkspacePath, TASK_FILES } from 
 import { type Contract, hasJudge, isWorkspaceContract } from "./contract.ts";
 import type { EventKind, LogEvent } from "./log.ts";
 import { pointsFault } from "./points.ts";
-import {
-  applicableTruthChecks,
-  checkEvaluationRequest,
-  checkProgramFiles,
-  checkProgramVersion,
-  readBrief,
-  type Task,
-} from "./verify.ts";
+import { checkProgramFiles, checkProgramVersion, readBrief, type Task } from "./verify.ts";
 
 export interface TaskPackage extends Task {
   readonly ruleIds: readonly string[];
@@ -227,13 +220,13 @@ function packageFault(contract: Contract, task: TaskPackage): string | null {
   const rules = new Set(contract.rules.map((rule) => rule.id));
   const unknown = task.ruleIds.find((id) => !rules.has(id));
   if (unknown !== undefined) return `rule ${unknown} is not in the contract`;
-  let checks: ReturnType<typeof applicableTruthChecks>;
+  let checks: ReturnType<typeof readBrief>["truthChecks"];
   try {
-    checks = applicableTruthChecks(readBrief(task.checks), task);
+    checks = readBrief(task.checks).truthChecks;
   } catch (error) {
     return `the check's brief does not read: ${errorMessage(error)}`;
   }
-  if (checks.length === 0) return `no check applies to family ${task.family}`;
+  if (checks.length === 0) return "the brief names no check";
   const listed = new Set(task.ruleIds);
   for (const check of checks) {
     const cited: unknown = check.citedDecisionIds;
@@ -241,11 +234,6 @@ function packageFault(contract: Contract, task: TaskPackage): string | null {
       return `check ${check.id} cites no rule by id`;
     const unlisted = cited.find((id) => !listed.has(id));
     if (unlisted !== undefined) return `check ${check.id} enforces ${unlisted}, which the task does not list`;
-    try {
-      checkEvaluationRequest(check, { publicTask: task, artifact: null, hidden: task.hidden });
-    } catch (error) {
-      return `the task gives check ${check.id} nothing to run on: ${errorMessage(error)}`;
-    }
   }
   return null;
 }

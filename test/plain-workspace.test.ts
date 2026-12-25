@@ -60,15 +60,7 @@ const writeExec = (path: string, body: string) => {
 const checkSpec = (id: string, extra: JsonObject = {}) => ({
   id,
   citedDecisionIds: ["R1"],
-  execution: {
-    families: "all",
-    artifactPaths: ["$"],
-    publicInputPaths: ["$"],
-    hidden: "whole",
-    requiredToolIds: [],
-    evidence: { kind: "direct" },
-    ...extra,
-  },
+  execution: { requiredToolIds: [], ...extra },
 });
 const writeBrief = (dir: string, truthChecks: readonly unknown[], extra: JsonObject = {}) => {
   lay(dir, {
@@ -250,7 +242,7 @@ describe("plain workspaces and the native Python verifier", () => {
           log: join(root, "exam.jsonl"),
           limits: { wallSeconds: 60, turns: 10, puts: 3 },
           contract,
-          checks: [{ id: "check-output", assertion: "result.txt valid", families: "all" }],
+          checks: [{ id: "check-output", assertion: "result.txt valid" }],
           tasks: [],
           wanted: 1,
           pack: (t) => packageOf(checks, t),
@@ -393,12 +385,7 @@ describe("plain workspaces and the native Python verifier", () => {
         join(killTools, "bin", "sig-check"),
         '#!/usr/bin/env python3\nimport signal\nprint("UNBLOCKED" if signal.SIGTERM not in signal.pthread_sigmask(signal.SIG_BLOCK, set()) else "BLOCKED")\n',
       );
-      writeBrief(killDir, [
-        checkSpec("check-sig", {
-          requiredToolIds: ["sig-check"],
-          evidence: { kind: "external", requiredToolIds: ["sig-check"] },
-        }),
-      ]);
+      writeBrief(killDir, [checkSpec("check-sig", { requiredToolIds: ["sig-check"] })]);
       writeFileSync(
         join(killDir, "evaluator.py"),
         'CHECKS = {"check-sig": lambda req, rt: rt.tools.run({"toolId": "sig-check"})["stdout"].strip() == "UNBLOCKED"}\n',
@@ -1065,15 +1052,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
           ["py", "evaluator.py", pySrc],
         ] as const) {
           const dir = join(root, `parity-${slug}-${lang}`);
-          writeBrief(dir, [
-            checkSpec("check-ok", {
-              publicInputPaths: [],
-              artifactPaths: [],
-              hidden: "none",
-              requiredToolIds: Object.keys(scripts),
-              evidence: { kind: "authored" },
-            }),
-          ]);
+          writeBrief(dir, [checkSpec("check-ok", { requiredToolIds: Object.keys(scripts) })]);
           writeFileSync(join(dir, file), src);
           const verifyFn = openVerifier({ checks: dir, tools: toolTree });
           const res = await verifyFn({ taskId: "t-1", family: "f", publicInput: {}, hidden: null }, {});
@@ -1124,11 +1103,7 @@ def check_paths(req, runtime):
     return True
 CHECKS = {"check-paths": check_paths}
 `;
-      const pathCheck = checkSpec("check-paths", {
-        publicInputPaths: [],
-        filePaths: ["X.txt", "reports/X.txt", "deliverables/X.txt", "deliverables/deliverables/X.txt"],
-        evidence: { kind: "authored" },
-      });
+      const pathCheck = checkSpec("check-paths");
       const layouts: readonly (readonly [string, Record<string, string>])[] = [
         ["flat", { "X.txt": "flat-only\n" }],
         ["reports", { "reports/X.txt": "nested-report\n" }],

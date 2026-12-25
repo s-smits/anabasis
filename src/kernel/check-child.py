@@ -45,14 +45,11 @@ def _write_all(fd, data):
     off = 0
     while off < len(data): off += os.write(fd, data[off:])
 
-def _read_json(path):
-    with open(path, "r", encoding="utf-8") as h: return json.loads(h.read())
-
 def _try(fn, *args):
     try: fn(*args)
     except Exception: pass
 
-def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared, pipe_w):
+def _run_child(program, item, kind, tools_map, ceil_ms, scale, req, pipe_w):
     _dumps, _close, _exit = json.dumps, os.close, os._exit
     cid, named, allowed, lapses, active = item["checkId"], _named(kind, item["checkId"]), set(item["tools"]), [], [None]
     send = lambda obj: (_write_all(pipe_w, _dumps(obj, allow_nan=False).encode("utf-8")), _close(pipe_w), _exit(0))
@@ -117,9 +114,6 @@ def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared
         spec = importlib.util.spec_from_file_location("ana_evaluator", program)
         if spec is None or spec.loader is None: raise RuntimeError(f"could not load {program}")
         mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
-        load = lambda k: shared[p] if (p := item["inputs"][k]) in shared else _read_json(p)
-        req = {"publicTask": load("input"), "artifact": load("answer"), "hidden": load("hidden"), "dir": item["dir"]}
-        if item.get("fileIndices") is not None: req["files"] = [dict(all_files[i]) for i in item["fileIndices"] if 0 <= i < len(all_files)]
         if kind == "check": ok, val = dispatch(mod, ("CHECKS", "checks"), "check", req, f"the check program has no check {cid}")
         elif kind == "score": ok, val = dispatch(mod, ("SCORES", "scores"), "score", req, f"score {cid} is missing from the check program")
         else: ok, val = (True, _call_fn(fn, req, rt)) if callable(fn := getattr(mod, "objective", None)) else (False, "the check program has no objective")
@@ -133,9 +127,7 @@ def _main():
     dn = os.open(os.devnull, os.O_RDONLY); os.dup2(dn, 0); os.close(dn)
     secret = [out_fd, cell.pop("sentinel")]; del out_fd
     prog, rdir, tmap, ceil_ms, check_ms = cell["program"], cell["running"], cell["tools"], float(cell["toolCeilingMs"]), int(cell["checkMs"])
-    width, scale, all_files, seq = max(1, int(cell.get("width", 4))), cell.get("objectiveScale"), cell["files"], 0
-    asked = [*cell["checks"], *filter(None, [cell["objective"]])]
-    shared = {p: _read_json(p) for p in {p for i in asked for p in i["inputs"].values() if os.path.dirname(p) != i["dir"]}}
+    width, scale, req, seq = max(1, int(cell.get("width", 4))), cell.get("objectiveScale"), cell["request"], 0
 
     def sig_child(pid, sig):
         try: os.killpg(pid, sig)
@@ -175,7 +167,7 @@ def _main():
                             _try(os.setsid); os.close(secret[0]); secret.clear(); os.close(r_fd)
                             for fd in active: _try(os.close, fd)
                             active.clear(); reaping.clear()
-                            _run_child(prog, item, kind, tmap, ceil_ms, scale, all_files, shared, w_fd)
+                            _run_child(prog, item, kind, tmap, ceil_ms, scale, req, w_fd)
                         finally: os._exit(1)
                     os.close(w_fd); w_fd = -1; os.set_blocking(r_fd, False)
                     with open(marker, "w", encoding="utf-8") as h: h.write(f"{seq}\n{'objective' if kind != 'check' else item['checkId']}")

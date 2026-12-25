@@ -478,19 +478,7 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     lay(checks, {
       "brief.json": JSON.stringify({
         correctnessContract: "check-program/v1",
-        truthChecks: [
-          {
-            id: "report",
-            execution: {
-              families: "all",
-              artifactPaths: ["$"],
-              publicInputPaths: [],
-              filePaths: ["report.txt"],
-              hidden: "none",
-              evidence: { kind: "authored" },
-            },
-          },
-        ],
+        truthChecks: [{ id: "report", execution: {} }],
       }),
       "evaluator.ts": `export const checks = { report: req => req.artifact.answer === "42" && (req.files.length === 0 || req.files[0].text === "good") };`,
     });

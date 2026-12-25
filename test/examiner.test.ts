@@ -585,7 +585,7 @@ describe("a session that writes tasks", () => {
     const opening = s.sent[0] ?? "";
     for (const said of [
       "R1: The answer is the base times six.",
-      "check-product (all): The answer is six times the base.",
+      "check-product: The answer is six times the base.",
       "- e-1 (fixture); no valid answer on record",
       "This session has 10 minutes, 12 turns and 4 proposals.",
     ]) {

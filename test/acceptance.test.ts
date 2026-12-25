@@ -19,14 +19,7 @@ import type { AnswerFile } from "../src/kernel/answer-files.ts";
 import { TIE_TOLERANCE } from "../src/kernel/compare.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
-import {
-  applicableTruthChecks,
-  type Brief,
-  decides,
-  type Task,
-  type Verifier,
-  type VerifyResult,
-} from "../src/kernel/verify.ts";
+import { type Brief, decides, type Task, type Verifier, type VerifyResult } from "../src/kernel/verify.ts";
 import {
   asRecord,
   isNumber,
@@ -42,41 +35,11 @@ import { logged as eventAt } from "./helpers/logged.ts";
 const BRIEF: Brief = {
   correctnessContract: "check-program/v1",
   truthChecks: [
-    {
-      id: "mass",
-      citedDecisionIds: ["r1"],
-      execution: {
-        families: "all",
-        artifactPaths: ["$"],
-        publicInputPaths: [],
-        hidden: "none",
-        evidence: { kind: "external", requiredToolIds: ["fe"] },
-      },
-    },
-    {
-      id: "span",
-      citedDecisionIds: ["r2"],
-      execution: {
-        families: ["roof"],
-        artifactPaths: ["$"],
-        publicInputPaths: [],
-        hidden: "none",
-        evidence: { kind: "authored" },
-      },
-    },
+    { id: "mass", citedDecisionIds: ["r1"], execution: { requiredToolIds: ["fe"] } },
+    { id: "span", citedDecisionIds: ["r2"], execution: {} },
   ],
 };
-const OK_CHECK: Brief["truthChecks"][number] = {
-  id: "ok",
-  citedDecisionIds: ["r1"],
-  execution: {
-    families: "all",
-    artifactPaths: ["$"],
-    publicInputPaths: [],
-    hidden: "whole",
-    evidence: { kind: "authored" },
-  },
-};
+const OK_CHECK: Brief["truthChecks"][number] = { id: "ok", citedDecisionIds: ["r1"], execution: {} };
 const ROOF: Task = { taskId: "roof-1", family: "roof", publicInput: null, hidden: null };
 const MAST: Task = { taskId: "mast-1", family: "mast", publicInput: null, hidden: null };
 const IDS = [1, 2, 3] as const;
@@ -170,7 +133,7 @@ describe("control tallies, faults, and instruments", () => {
     expect(clean.faults).toEqual([]);
     expect(clean.checks).toEqual([
       { id: "mass", instrument: "fe", missing: [], passed: 3, refused: 1, named: 1, caught: 1 },
-      { id: "span", instrument: "author", missing: [], passed: 2, refused: 1, named: 1, caught: 1 },
+      { id: "span", instrument: "author", missing: [], passed: 3, refused: 1, named: 1, caught: 1 },
     ]);
     await expect(
       reading({ tasks: [ROOF], controls: [{ taskId: "ghost-1", answer: { mass: 5 }, refusedBy: null }] }),
@@ -294,10 +257,7 @@ describe("control tallies, faults, and instruments", () => {
 
     const drafted: Brief = {
       ...BRIEF,
-      truthChecks: BRIEF.truthChecks.map((check) => ({
-        ...check,
-        execution: { ...check.execution, evidence: { kind: "authored" } },
-      })),
+      truthChecks: BRIEF.truthChecks.map((check) => ({ ...check, execution: {} })),
     };
     const { checks: none } = await reading({ brief: drafted, tasks: [ROOF, MAST], controls: SOUND });
     expect(none.map(({ instrument }) => instrument)).toEqual([AUTHOR, AUTHOR]);
@@ -1120,13 +1080,7 @@ describe("seeded property invariants and deliverable lookup probes", () => {
       const truthChecks: Brief["truthChecks"] = Array.from({ length: 1 + rng.int(4) }, (_, i) => ({
         id: `c${String(i)}`,
         citedDecisionIds: ["r1"],
-        execution: {
-          families: rng.int(2) === 0 ? "all" : [rng.pick(families)],
-          artifactPaths: ["$"],
-          publicInputPaths: [],
-          hidden: "none",
-          evidence: rng.int(2) === 0 ? { kind: "authored" } : { kind: "external", requiredToolIds: ["eng"] },
-        },
+        execution: {},
       }));
       const randBrief: Brief = { correctnessContract: "check-program/v1", truthChecks };
       const tasks: Task[] = Array.from({ length: 2 + rng.int(3) }, (_, i) => ({
@@ -1144,17 +1098,9 @@ describe("seeded property invariants and deliverable lookup probes", () => {
       for (const c of controls) {
         const key = `${c.taskId}:${JSON.stringify(c.answer)}`;
         if (!failMap.has(key)) {
-          const task = tasks.find((t) => t.taskId === c.taskId);
           failMap.set(
             key,
-            truthChecks
-              .filter(
-                (chk) =>
-                  task !== undefined &&
-                  applicableTruthChecks(randBrief, task).some((a) => a.id === chk.id) &&
-                  rng.int(3) === 0,
-              )
-              .map((chk) => chk.id),
+            truthChecks.filter(() => rng.int(3) === 0).map((chk) => chk.id),
           );
         }
       }
@@ -1163,15 +1109,8 @@ describe("seeded property invariants and deliverable lookup probes", () => {
         return blocking.length === 0 ? { kind: "pass" } : { kind: "fail", blocking };
       };
       const res = await reading({ brief: randBrief, tasks, controls, verify: detVerify });
-      const byId = new Map(tasks.map((t) => [t.taskId, t]));
       for (const row of res.checks) {
-        const applicableDecided = res.runs.filter(({ taskId, verdicts: [v] }) => {
-          const t = byId.get(taskId);
-          return (
-            t !== undefined && decides(v) && applicableTruthChecks(randBrief, t).some((c) => c.id === row.id)
-          );
-        }).length;
-        expect(row.passed + row.refused).toBe(applicableDecided);
+        expect(row.passed + row.refused).toBe(res.runs.filter(({ verdicts: [v] }) => decides(v)).length);
         expect(row.caught).toBeLessThanOrEqual(row.named);
         expect(row.caught).toBeLessThanOrEqual(row.refused);
       }

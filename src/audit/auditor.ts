@@ -24,7 +24,6 @@ import {
 } from "../kernel/log.ts";
 import { priceKey, type Spent, sumSpent } from "../kernel/meter.ts";
 import {
-  applicableTruthChecks,
   blockingOf,
   decides,
   readBrief,
@@ -92,11 +91,6 @@ export interface AuditFinding {
   readonly reason: string;
   readonly probes: readonly number[];
   readonly environmentNotes?: readonly string[];
-}
-
-interface Refusing {
-  readonly fields: readonly string[];
-  readonly rules: readonly string[];
 }
 
 interface LoggedVerdict {
@@ -239,7 +233,7 @@ function packet(given: {
   readonly fail: AuditCase;
   readonly verdict: LoggedVerdict;
   readonly acceptedFiles: readonly AnswerFile[] | null;
-  readonly refusing: ReadonlyMap<string, Refusing>;
+  readonly refusing: ReadonlyMap<string, readonly string[]>;
   readonly others: readonly string[];
   readonly replay: VerifyResult | null;
 }): string {
@@ -247,7 +241,7 @@ function packet(given: {
   const said = replay?.kind === "fail" ? (replay.details ?? {}) : {};
   const statements = new Map(fail.contract.rules.map((rule) => [rule.id, rule.statement]));
   const lines = [...refusing].map(
-    ([id, { rules }]) =>
+    ([id, rules]) =>
       `- ${id}, citing ${rules.map((rule) => `${rule} ("${statements.get(rule) ?? "not in the contract"}")`).join("; ") || "no rule"}${said[id] === undefined ? "" : `. It says: ${said[id]}`}`,
   );
   const workspace = isWorkspaceContract(fail.contract);
@@ -323,7 +317,7 @@ const clearedCheck = (row: ProbeRow, check: string): boolean =>
   blockingOf(row.original).includes(check) && !blockingOf(row.changed).includes(check);
 
 function refusal(
-  refusing: ReadonlyMap<string, Refusing>,
+  refusing: ReadonlyMap<string, readonly string[]>,
   answered: Pick<LoggedVerdict, "answer" | "files">,
   rows: readonly ProbeRow[],
   args: Static<typeof RULING_PARAMETERS>,
@@ -333,17 +327,17 @@ function refusal(
     if (!refusing.has(check)) {
       return `a check-defect names one of the refusing checks: ${[...refusing.keys()].join(", ") || "none refused"}`;
     }
-    const moved =
-      refusing.get(check)?.fields.length === 0 ||
-      rows.some((row) => conclusive(row) && args.probes.includes(row.id) && clearedCheck(row, check));
+    const moved = rows.some(
+      (row) => conclusive(row) && args.probes.includes(row.id) && clearedCheck(row, check),
+    );
     return moved
       ? null
       : `a check-defect cites a probe that moved ${check} off its refusal; a probe that left it refusing shows nothing of what it demands. Probe it, or rule unclear`;
   }
   if (args.ruling !== "solver-fail") return null;
-  const citing = [...refusing].filter(([, { rules }]) => rules.includes(args.rule ?? ""));
+  const citing = [...refusing].filter(([, rules]) => rules.includes(args.rule ?? ""));
   if (citing.length === 0) {
-    return `a solver-fail ruling names the public rule the answer breaks, one a refusing check cites: ${[...new Set([...refusing.values()].flatMap(({ rules }) => rules))].join(", ") || "none cited"}; name one of these, the rule whose check refused the answer`;
+    return `a solver-fail ruling names the public rule the answer breaks, one a refusing check cites: ${[...new Set([...refusing.values()].flat())].join(", ") || "none cited"}; name one of these, the rule whose check refused the answer`;
   }
   const field = args.field ?? "";
   const held = field.startsWith(FILE)
@@ -367,7 +361,7 @@ function refusal(
 function rulingTool(given: {
   readonly readerId: string;
   readonly fail: AuditCase;
-  readonly refusing: ReadonlyMap<string, Refusing>;
+  readonly refusing: ReadonlyMap<string, readonly string[]>;
   readonly answered: Pick<LoggedVerdict, "answer" | "files">;
   readonly rows: readonly ProbeRow[];
   readonly found: { ruling?: AuditFinding };
@@ -549,12 +543,9 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
     const version = proposalsOf(events).findLast(({ taskId }) => taskId === fail.task.taskId)?.version;
     const accepted = acceptedAnswers(events, version, fail.log).at(-1);
     const refusing = new Map(
-      applicableTruthChecks(readBrief(fail.checks), fail.task)
-        .filter(({ id }) => verdict.blocking.includes(id))
-        .map(({ id, execution: { artifactPaths, filePaths = [] }, citedDecisionIds: rules }) => [
-          id,
-          { fields: [...artifactPaths, ...filePaths.map((path) => `${FILE}${path}`)], rules },
-        ]),
+      readBrief(fail.checks)
+        .truthChecks.filter(({ id }) => verdict.blocking.includes(id))
+        .map(({ id, citedDecisionIds }) => [id, citedDecisionIds]),
     );
     const acceptedExtra =
       accepted === undefined

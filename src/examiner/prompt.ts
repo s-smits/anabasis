@@ -16,7 +16,6 @@ export interface SolveBudget {
 export interface CheckRow {
   readonly id: string;
   readonly assertion: string;
-  readonly families: "all" | readonly string[];
 }
 
 type SessionLimits = Parameters<typeof firstMessage>[3];
@@ -91,7 +90,6 @@ export function firstMessage(
   campaign: { readonly brief: string | null; readonly budget: SolveBudget | null },
 ): string {
   const { brief, budget } = campaign;
-  const families = (row: CheckRow) => (row.families === "all" ? "all" : row.families.join(", "));
   return [
     ...(brief === null ? [] : [`## Operator Brief (Frozen Contract Governs)\n${brief}`]),
     [
@@ -108,7 +106,7 @@ export function firstMessage(
             }`,
           ]),
       `**Rules:**\n${contract.rules.map((rule) => `- ${rule.id}: ${rule.statement}`).join("\n") || "(none)"}`,
-      `**Checks:**\n${checks.map((row) => `- ${row.id} (${families(row)}): ${row.assertion}`).join("\n") || "(none)"}`,
+      `**Checks:**\n${checks.map((row) => `- ${row.id}: ${row.assertion}`).join("\n") || "(none)"}`,
       contract.answerFormat === undefined
         ? "**Submission mode:** plain workspace (solvers read `INSTRUCTION.md` and the task files in `./`, write their work there and call `submit`)."
         : `**Answer schema:** ${capturedJsonStringify(contract.answerFormat)}`,

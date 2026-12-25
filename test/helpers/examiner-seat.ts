@@ -212,20 +212,13 @@ export function seat<M extends Mode>(mode: M, responses: readonly FauxResponseSt
   const program = join(scratch, "checks");
   const log = join(scratch, "log.jsonl");
   mkdirSync(program);
-  const execution = {
-    families: "all",
-    artifactPaths: ["$.answer"],
-    publicInputPaths: ["$.base"],
-    hidden: "none",
-    evidence: { kind: "authored" },
-  };
   writeFileSync(
     join(program, "brief.json"),
     JSON.stringify({
       correctnessContract: "check-program/v1",
       truthChecks: [
-        { id: "check-product", citedDecisionIds: ["R1"], execution },
-        { id: "check-unit", citedDecisionIds: ["R2"], execution },
+        { id: "check-product", citedDecisionIds: ["R1"], execution: {} },
+        { id: "check-unit", citedDecisionIds: ["R2"], execution: {} },
       ],
     }),
   );

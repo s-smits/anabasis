@@ -19,7 +19,6 @@ import {
 import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { exampleId, type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import {
-  applicableTruthChecks,
   type Brief,
   CHECK_PROGRAM_CONTRACT,
   checkProgramVersion,
@@ -132,7 +131,7 @@ export const contractOf = (brief: PackBrief, answerFormat: JsonValue | undefined
 });
 
 export function packageOf(checks: string, task: Task, brief = readBrief(checks)): TaskPackage {
-  const cited = applicableTruthChecks(brief, task).flatMap((check) => check.citedDecisionIds);
+  const cited = brief.truthChecks.flatMap((check) => check.citedDecisionIds);
   return { ...task, ruleIds: [...new Set(cited)], checks };
 }
 
@@ -156,7 +155,7 @@ export function sweepResources(brief: PackBrief): PublicResource[] {
       "public-rule-decisions",
       brief.ruleDecisions
         .filter((decision) => decision.visibility === "public")
-        .map((row) => pick(row, ["id", "visibility", "statement", "source", "families", "publicInputPaths"])),
+        .map((row) => pick(row, ["id", "visibility", "statement", "source"])),
     ],
   ];
   return named.flatMap(([name, content]) => (content.length > 0 ? [publicResource(name, content)] : []));
@@ -219,7 +218,6 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
   const model = join(bundle, "correctness-model");
   mkdirSync(model, { recursive: true });
   stageTools(bundle, draft, sourceHome);
-  const hidden = draft.tasks.some((task) => task.hidden !== null) ? "whole" : "none";
   const brief = {
     correctnessContract: CHECK_PROGRAM_CONTRACT,
     ...keyIfDefined("submittedDir", draft.submittedDir),
@@ -233,15 +231,7 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
         id,
         assertion,
         citedDecisionIds: [...new Set([rule, ...(rules ?? [])])],
-        execution: {
-          families: "all",
-          artifactPaths: ["$"],
-          filePaths: ["$"],
-          publicInputPaths: ["$"],
-          hidden,
-          ...keyIfDefined("requiredToolIds", safe.length > 0 ? safe : undefined),
-          evidence: { kind: "authored" },
-        },
+        execution: keyIfDefined("requiredToolIds", safe.length > 0 ? safe : undefined),
       };
     }),
     ...keyIfDefined("objective", draft.objective),

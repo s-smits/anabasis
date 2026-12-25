@@ -109,7 +109,7 @@ export const throwsIn = (row: ProbeRow): string | null =>
 
 export function reaches(path: string, declared: readonly string[]): boolean {
   if (path.startsWith(FILE)) {
-    return declared.some((field) => field === path || path.startsWith(`${field}/`) || field === `${FILE}$`);
+    return declared.some((field) => field === path || path.startsWith(`${field}/`));
   }
   const probed = jsonPathTokens(path);
   return (

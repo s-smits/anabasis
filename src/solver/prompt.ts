@@ -123,7 +123,7 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
       : [
           `Harness executables on PATH: ${listedInline(capabilities.programs)}. You can also use them in scripts and pipelines.${
             capabilities.registered === true
-              ? ` There a registered tool takes its parameters as one JSON argument: \`"$ANA_TOOLCHAIN/bin/NAME" '{"field": "value"}'\`.`
+              ? ` There a registered tool takes its parameters as one JSON argument, without the ones you leave unset: \`"$ANA_TOOLCHAIN/bin/NAME" '{"field": "value"}'\`.`
               : ""
           }`,
         ]),

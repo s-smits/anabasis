@@ -22,7 +22,7 @@ bun run wri regressions --log <run-or-log> [--min-promo N] [--bench <name>] [--a
 3. **Run the deterministic join (`wri regressions`):** inspect:
    - Internal starter confirmation (`overall` and `written-after`) beside external paired delta (`built - baseline`, W-L-T, spend, `CUT` counts).
    - Per-task regressions sorted worst-first with missed rubric indices, weights, and criteria counts (`R<n>(w<W>,<passed>/<total>)`).
-   - Toolchain transfer matrix: each `.toolchain/bin` executable's observed invocation rate inside campaign solves (`ranUnder`) versus external trajectories. Inspect native calls and generated CLI use in the traces before concluding that a capability went unused.
+   - Toolchain transfer matrix: each `.toolchain/bin` executable's observed invocation rate inside campaign solves (`ranUnder`) versus external trajectories. Inspect native calls and Bash calls in the traces before concluding that a capability went unused.
    - Cross-OS port vs workspace coupling: confirm OS-port failures (Mach-O, host paths, permissions, `.toolchain/env.sh`) are zero and `ModuleNotFoundError` counts are symmetric before attributing deficits to workspace coupling or guide drag ([stack-contracts.md](../../run-improvement-campaign/references/stack-contracts.md) stages 4–8).
    - Cross-version cohort backtrack stratified by `(runtime, baselineTier)`.
 4. **Automatic WRI synthesis join:** `wri start` writes `<out>/regressions.txt` automatically on benchmark-backed domains, and `wri synthesis` injects `{evalRegressions}` into `synthesis-prompt.md` under external benchmark regression analysis.

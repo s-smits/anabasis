@@ -28,6 +28,7 @@ export const TOOL_TREE_SETUP = "setup";
 
 export const AGENTS_MD = "AGENTS.md";
 
+export const WITHDRAWN_COMMAND = "ana-tool";
 export const WITHDRAWN_HOOKS = ["hooks/start", "hooks/after_command", "hooks/before_submit"] as const;
 
 export const CODING_TOOLS = ["read", "bash", "edit", "write"] as const;

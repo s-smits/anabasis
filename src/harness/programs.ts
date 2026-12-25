@@ -6,6 +6,7 @@ import {
   GUIDE_FILE,
   TOOL_TREE_DIR,
   TOOLS_SPEC_FILE,
+  WITHDRAWN_COMMAND,
   WITHDRAWN_HOOKS,
 } from "../meta/bundle-layout.ts";
 import { compareCodeUnits, entryContent, statEntries } from "../meta/digest.ts";
@@ -320,7 +321,7 @@ export function formatHarnessInventory(inv: HarnessInventory): string {
 }
 
 function programTools(declared: readonly JsonValue[], tree: string | null): ProgramTool[] {
-  const names = new Set<string>([...CODING_TOOLS, "submit", "web_search", "WebSearch"]);
+  const names = new Set<string>([...CODING_TOOLS, "submit", "web_search", "WebSearch", WITHDRAWN_COMMAND]);
   return declared.map((entry) => {
     const { name, description, parameters } = asRecord(entry) ?? {};
     if (
@@ -410,10 +411,13 @@ export async function openHarness(dir: string): Promise<Harness> {
     throw new Error(`${TOOLS_SPEC_FILE} needs presets and tools lists`);
   }
   const toolTree = snapshot.tree === null ? null : resolve(dir, TOOL_TREE_DIR);
-  const withdrawn = WITHDRAWN_HOOKS.filter((path) => executableIn(toolTree, path));
+  const withdrawn = [
+    ...WITHDRAWN_HOOKS.filter((path) => executableIn(toolTree, path)),
+    ...((snapshot.guide ?? "").includes(WITHDRAWN_COMMAND) ? [`${WITHDRAWN_COMMAND} in ${GUIDE_FILE}`] : []),
+  ];
   if (withdrawn.length > 0) {
     throw new Error(
-      `${withdrawn.join(" and ")}: no solve runs this hook any more. Remove it, or use the harness at the commit that built it`,
+      `${withdrawn.join(" and ")}: no solve runs this any more. Remove it, or use the harness at the commit that built it`,
     );
   }
   const read = portableGuide(snapshot.guide ?? "");

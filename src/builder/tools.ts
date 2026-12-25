@@ -379,12 +379,12 @@ function pairedSummary(
       );
     }
   }
-  const costOf = (ids: readonly string[]) => {
-    const bills = ids.map((id) => folded.solves.get(id)?.end?.billed);
-    return bills.every(isNumber) ? mean(bills) : null;
-  };
   const all = [...pairs.values()];
-  const [cost, against] = [costOf(all.flatMap((p) => p.fresh)), costOf(all.flatMap((p) => p.old))];
+  const costOf = (side: "fresh" | "old") => {
+    const bills = all.map((p) => p[side].map((id) => folded.solves.get(id)?.end?.billed));
+    return bills.every((task) => task.every(isNumber)) ? mean(bills.map((task) => mean(task) ?? 0)) : null;
+  };
+  const [cost, against] = [costOf("fresh"), costOf("old")];
   const prefix = "Paired vs reference";
   const scope = !hasJudge(objective)
     ? ""
@@ -518,7 +518,7 @@ async function formatPracticeResults(
   const names = [`the objective (${request.contract.objective?.quantity ?? ""})`];
   const name = () => names.shift() ?? "the objective";
   const [againstFor, stands] = [againstOf(events, request.contract), effectiveRulings(events)];
-  const solves = new Map(focused.finished.map((s) => [s.id, s]));
+  const solves = new Map(practiceRan(events).map((s) => [s.id, s]));
   const calls = readSolveCalls(
     request.log,
     flat.map(({ solve }) => solve),

@@ -1536,6 +1536,8 @@ describe.concurrent("a Builder session", () => {
         call("practice", { tasks: ["t-2"] }),
         call("practice", { tasks: ["t-2"], under: "reference" }),
         call("practice", { tasks: ["t-2"] }),
+        call("practice", { tasks: ["t-1"] }),
+        call("practice", { tasks: ["t-1"], under: "reference" }),
         finish,
       ],
       [],
@@ -1544,10 +1546,13 @@ describe.concurrent("a Builder session", () => {
       contract,
     );
     const { log } = s.request;
+    const unpriced = '"ending":{"outcome":"fail","kind":"rejected"}';
+    writeFileSync(log, readFileSync(log, "utf8").replace(unpriced, `"billed":0.2,${unpriced}`));
     let count = 0;
     await session(
       {
         ...s.request,
+        limits: { ...s.request.limits, practiceSolves: 5 },
         practise: async (task, _dir, harness) => {
           const reference = harness === s.digest;
           const solve = `p-${String(++count)}`;
@@ -1587,10 +1592,11 @@ describe.concurrent("a Builder session", () => {
       s,
       s.walled,
     );
-    const [first, second, third] = s
+    const [first, second, third, , fifth] = s
       .of(BUILD_CALL)
       .flatMap((row) => (row.tool === "practice" && isString(row.text) ? [row.text] : []));
     expect(first).not.toContain("mean cost");
+    expect(fifth).toContain("mean cost of a solve on these tasks $0.30 vs $0.35.");
     expect(second).toContain("mean cost of a solve on these tasks $0.10 vs $0.40.");
     expect(third).toContain("mean cost of a solve on these tasks $0.20 vs $0.40.");
     for (const result of [second, third]) {

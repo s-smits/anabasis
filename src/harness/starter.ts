@@ -69,6 +69,8 @@ if sys.argv[1:] == ["--spec"]:
 
 try:
     args = json.loads(sys.argv[1])
+    if unknown := args.keys() - spec["parameters"].keys():
+        raise ValueError(f"unknown {', '.join(sorted(unknown))}")
     limits = json.loads(Path(args["limits"]).read_text(), parse_float=Decimal)
     rotas = {name: plan(limits, rule) for name, rule in RULES.items()}
     if "draft" in args:
@@ -157,7 +159,7 @@ Use distinct names of up to 45 letters, digits, underscores or hyphens, starting
 ## Other components
 
 - Keep \`agent/BUILT_AGENTS.md\` short. Leave out what a tool already does by itself.
-- Solves run the \`python3\` that your shell finds, with its libraries. Vendor anything else under \`.toolchain/\` for offline use on Linux. Its \`bin/\` is on PATH. Resolve paths from \`$ANA_TOOLCHAIN\`. Bash sources \`.toolchain/env.sh\` automatically.
+- Vendor libraries and portable dependencies under \`.toolchain/\` for offline use on Linux. Its \`bin/\` is on PATH. Resolve paths from \`$ANA_TOOLCHAIN\`. Bash sources \`.toolchain/env.sh\` automatically.
 - Compile native dependencies with an executable \`.toolchain/setup\`. Write its outputs to \`$ANA_TOOLCHAIN_BUILD\`. They are cached per machine and read-only in solves, with \`$ANA_TOOLCHAIN_BUILD/bin\` on PATH. Keep \`.toolchain/\` itself free of compiled binaries. Your own shell has no build directory, so test programs that need it with \`check_harness\` and practice.
 
 ## Workspace layout & portability

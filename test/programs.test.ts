@@ -244,15 +244,18 @@ describe("the programs a harness installed", () => {
     expect(latestHarnessInventory(join(host, "no-states"))).toBeNull();
   });
 
-  it("refuses a harness with a withdrawn hook, which would otherwise be measured without it", async () => {
+  it("refuses a harness that rests on a withdrawn hook or command, which would otherwise be measured without it", async () => {
     for (const path of WITHDRAWN_HOOKS) {
       const dir = folder();
       program(join(dir, "agent", "tools-spec.json"), '{"presets":["bash"],"tools":[]}', 0o644);
       program(join(dir, ".toolchain", path), "#!/bin/sh\n", 0o644);
       expect((await openHarness(dir)).digest).toHaveLength(64);
       chmodSync(join(dir, ".toolchain", path), 0o755);
-      await expect(openHarness(dir)).rejects.toThrow(`${path}: no solve runs this hook any more`);
+      await expect(openHarness(dir)).rejects.toThrow(`${path}: no solve runs this any more`);
     }
+    const guided = folder();
+    program(join(guided, "agent", "BUILT_AGENTS.md"), "Call `ana-tool tidy --help`.\n", 0o644);
+    await expect(openHarness(guided)).rejects.toThrow("ana-tool in BUILT_AGENTS.md: no solve runs this");
   });
 
   it("composes grouped capabilities purely from existing harness primitives with symlink containment", () => {

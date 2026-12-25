@@ -441,7 +441,7 @@ async function composeBuilder(input: {
       "--parent",
       "parent" in parsed ? textOf(parsed.parent, "latest") : "latest",
     ),
-    campMod.resolveCheckpoint(campaign, "--reference", campMod.PROMOTED),
+    campMod.resolveCheckpoint(campaign, "--reference", campMod.REFERENCE),
   ]);
   const budget = pendingSignals(events).filter(({ kind }) => kind === "budget");
   const opening = led === null ? null : termsMod.opened(log, led, "scripted", budget);

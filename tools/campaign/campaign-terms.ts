@@ -42,7 +42,7 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
-import { type Cap, MAX_STALLED_ROUNDS } from "#src/kernel/reports.ts";
+import { type Cap, chained, MAX_STALLED_ROUNDS } from "#src/kernel/reports.ts";
 import { SIZE } from "#src/kernel/compare.ts";
 import { heldAtGate } from "#src/kernel/task.ts";
 import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
@@ -53,6 +53,7 @@ import {
   isString,
   type JsonObject,
   keyIfDefined,
+  keysIf,
   textOf,
 } from "#src/meta/json-shape.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
@@ -490,7 +491,10 @@ export function opened(
   const cap = opening.terms.promotions;
   if (cap !== undefined && cap !== "none")
     counted(Number(cap), `--promotions ${cap}: the promotions before the campaign ends`);
-  const record = openingRecord(opening);
+  const record = {
+    ...openingRecord(opening),
+    ...keysIf(eventsOf(events, OPENED).length === 0 || chained(events), () => ({ chained: true })),
+  };
   const { answers: _heard, led: _led, ...kept } = eventsOf(events, OPENED).at(-1)?.event.data ?? {};
   if (!values["dry-run"] && (heard.length > 0 || !sameJsonValue(kept, record))) {
     mkdirSync(dirname(log), { recursive: true });

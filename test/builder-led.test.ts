@@ -376,7 +376,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(untouched).toContain("harness/ is the reference harness: there is nothing to compare");
     expect(firstRun).toContain("reference 0/0, candidate 20/20 (100%)");
     expect(firstRun).not.toContain("private-missing-file");
-    expect(sameAgain).toContain("nothing in it has changed since: there is nothing new to compare");
+    expect(sameAgain).toContain("harness/ is the reference harness: there is nothing to compare");
     expect(secondRun).toContain("Compared harness");
     expect(secondRun).not.toContain("Solver tool-call errors");
     const round = [FROZEN, EXAM_STARTED, COMPARED, REPORTED];
@@ -1471,6 +1471,10 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     expect(same.told).toContain("2 won, 0 lost, 3 tied");
     expect(same.told).toMatch(/Validity differed on \w+ of the 5 tasks/u);
     expect(same.told).toContain("Comparison g-2 took 0 minutes and billed");
+    expect(same.told).toContain("held its own, so your next harness meets this one");
+    const [first, second] = of(`${STEM}-won-one`, COMPARED);
+    expect(first).toMatchObject({ old: first?.starter });
+    expect(second).toMatchObject({ old: first?.fresh });
     expect(same.told).toContain("written-9");
   });
 

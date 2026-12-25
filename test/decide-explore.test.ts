@@ -229,10 +229,13 @@ function broken(events: readonly LogEvent[], plan: Plan, decided: ScheduledActio
   return null;
 }
 
-function explore(start: readonly LogEvent[], plan: Plan, depth: number): State[] {
+function explore(start: readonly LogEvent[], plan: Plan, depth: number, chained: boolean): State[] {
   const seen: State[] = [];
   let frontier: (readonly LogEvent[])[] = [
-    [event("campaign.opened", { patience: plan.patience, starter: STARTER, freshIncumbent: true }), ...start],
+    [
+      event("campaign.opened", { patience: plan.patience, starter: STARTER, freshIncumbent: true, chained }),
+      ...start,
+    ],
   ];
   for (let step = 0; step <= depth; step += 1) {
     const layer = frontier.map((events) => ({ events, decided: nextAction(events, plan) }));
@@ -305,7 +308,7 @@ const SEARCHED = STARTS.map(({ name, start, plan, depth }) => ({
   name,
   plan,
   depth,
-  states: explore(start, plan, depth),
+  states: [false, true].flatMap((chained) => explore(start, plan, depth, chained)),
 }));
 const ALL = SEARCHED.flatMap(({ states }) => states);
 const SAMPLED = SEARCHED.flatMap(({ name, plan, states }) =>

@@ -67,7 +67,7 @@ export function nextAction(events: readonly LogEvent[], plan: Plan): ScheduledAc
 export const unpromoted = (events: readonly LogEvent[], plan: Plan, harness: string): string | null =>
   readStep(campaignState(events, plan), harness)
     ? null
-    : `harness ${short(harness)} has not beaten the reference harness in a comparison yet`;
+    : `harness ${short(harness)} has not beaten the harness it met in a comparison yet`;
 
 function idleSessions({ events }: CampaignState): number {
   const since = pendingDecision(events)?.after ?? -1;

@@ -35,6 +35,7 @@ describe("the Examiner command", () => {
       return finished();
     });
     let injectedWitness: boolean | undefined;
+    const puts: number[] = [];
     let explicitWitness: boolean | undefined;
     await runExamine({
       campaign: await openCampaign({ name: `${STEM}-home` }),
@@ -42,6 +43,7 @@ describe("the Examiner command", () => {
       id: "x-2",
       examiner: { model: "claude/claude-opus-5-5", effort: "high" },
       session: async (request) => {
+        puts.push(request.limits.puts);
         injectedWitness = request.requireWitness;
         return finished();
       },
@@ -52,11 +54,14 @@ describe("the Examiner command", () => {
       id: "x-3",
       examiner: { model: "claude/claude-opus-5-5", effort: "high" },
       requireWitness: true,
+      tasks: 40,
       session: async (request) => {
+        puts.push(request.limits.puts);
         explicitWitness = request.requireWitness;
         return finished();
       },
     });
+    expect(puts).toEqual([36, 72]);
     expect([home.includes("reference-harness"), cliWitness, injectedWitness, explicitWitness]).toEqual([
       false,
       false,

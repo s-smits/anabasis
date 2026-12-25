@@ -399,13 +399,13 @@ describe("notComparable, readAgainst, and formatCampaignStatus", () => {
       expect(
         turnOf({
           log,
-          values: vals({ name: "c", admit: "a, , b" }),
+          values: vals({ name: "c", admit: "a, , b", solves: "3" }),
           opening: first,
           seats: { seated: solved },
           held: solved,
           campaign: null,
         }).plan,
-      ).toMatchObject({ admits: ["a", "b"], unprepared: false });
+      ).toMatchObject({ admits: ["a", "b"], unprepared: false, wanted: { solves: 3 } });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

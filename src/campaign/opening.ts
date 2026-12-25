@@ -213,6 +213,7 @@ export function planOf(
     readonly unprepared: boolean;
     readonly level: number;
     readonly target?: number | undefined;
+    readonly solves?: number | undefined;
     readonly admits?: readonly string[] | undefined;
     readonly practice?: number | undefined;
     readonly currentInstrument?: string | undefined;
@@ -228,7 +229,7 @@ export function planOf(
     wanted: {
       target: isNumber(recorded.target) ? recorded.target : (beside.target ?? SIZE.tasks),
       level: beside.level,
-      solves: isNumber(recorded.solves) ? recorded.solves : SIZE.solves,
+      solves: isNumber(recorded.solves) ? recorded.solves : (beside.solves ?? SIZE.solves),
       judged: hasJudge(draftObjectiveOf(events)),
     },
     left: budgetLeft(events, opening),

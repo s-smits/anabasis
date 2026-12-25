@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   ABLATION_AFTER,
   ablationPause,
+  awaitingPromotion,
   boundedPause,
   isAblationPaused,
   PAUSE,
@@ -12,7 +13,6 @@ import {
   pendingSignals,
   reachedPausesSince,
   SIGNAL_KINDS,
-  stepAwaitsPromotion,
 } from "../src/campaign/opening.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
@@ -147,14 +147,14 @@ describe("an operator's word", () => {
       event("comparison.started", { session: "g-1", starter: "s" }, 2000),
       event("comparison.reported", { session: "g-1", old: "s", fresh: "h1", reading: "step" }, 300_000),
     ];
-    expect(stepAwaitsPromotion(preArmed)).toBe(true);
+    expect(awaitingPromotion(preArmed)).toEqual(["h1"]);
     expect(pausePointReached(preArmed, "reported", 0)).toBe(false);
     expect(paused(preArmed, 0, START + 301_000, minutes)).toBe(false);
 
     const promoted = [...preArmed, event("harness.promoted", { harness: "h1" }, 1_500_000)];
-    expect(stepAwaitsPromotion(promoted)).toBe(false);
-    expect(stepAwaitsPromotion([...promoted, event("harness.promoted", { harness: "s" }, 1_600_000)])).toBe(
-      false,
+    expect(awaitingPromotion(promoted)).toEqual([]);
+    expect(awaitingPromotion([...promoted, event("harness.promoted", { harness: "s" }, 1_600_000)])).toEqual(
+      [],
     );
     expect(pausePointReached(promoted, "reported", 0)).toBe(true);
     expect(paused(promoted, 0, START + 1_510_000, minutes)).toBe(true);

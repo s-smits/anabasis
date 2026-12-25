@@ -6,7 +6,7 @@ import { nonRetryableProvider } from "../kernel/solve.ts";
 import { taskSets } from "../kernel/task.ts";
 import { asArray, isString, numberOf, textOf } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
-import { draftRecord, openingOf } from "./opening.ts";
+import { awaitingPromotion, draftRecord, openingOf } from "./opening.ts";
 import {
   campaignState,
   crashedRun,
@@ -64,8 +64,8 @@ export function nextAction(events: readonly LogEvent[], plan: Plan): ScheduledAc
   throw new Error("the decision table's last row names a move for every log");
 }
 
-export const unpromoted = (events: readonly LogEvent[], plan: Plan, harness: string): string | null =>
-  readStep(campaignState(events, plan), harness)
+export const unpromoted = (events: readonly LogEvent[], harness: string): string | null =>
+  awaitingPromotion(events).includes(harness)
     ? null
     : `harness ${short(harness)} has not beaten the harness it met in a comparison yet`;
 
@@ -309,19 +309,8 @@ function unfinished({ all }: CampaignState): Move | null {
       };
 }
 
-function readStep({ sinceReference, reference, starter }: CampaignState, harness: string): boolean {
-  return (
-    harness !== reference &&
-    harness !== starter &&
-    reference !== null &&
-    sinceReference.some(
-      ({ fresh: cand, old, report }) => cand === harness && old === reference && report.reading === "step",
-    )
-  );
-}
-
-function pendingPromotion(state: CampaignState): Move | null {
-  const pending = state.sinceReference.findLast(({ fresh }) => readStep(state, fresh))?.fresh;
+function pendingPromotion({ events }: CampaignState): Move | null {
+  const pending = awaitingPromotion(events).at(-1);
   return pending === undefined
     ? null
     : {

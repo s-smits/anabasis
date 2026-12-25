@@ -269,19 +269,14 @@ export const pauseCountOf = (
     );
   }).length;
 
-export function stepAwaitsPromotion(events: readonly LogEvent[], upTo = events.length): boolean {
+export function awaitingPromotion(events: readonly LogEvent[], upTo = events.length): string[] {
   const [reference, starter] = [referenceOf(events, upTo), starterIn(events, upTo)];
+  if (reference === null) return [];
   const epoch = epochSlices(events, lastReports(events, "current", upTo), upTo).at(-1);
-  return (
-    reference !== null &&
-    epoch?.reports.some(
-      ({ data }) =>
-        data.old === reference &&
-        isString(data.fresh) &&
-        data.fresh !== reference &&
-        data.fresh !== starter &&
-        data.reading === "step",
-    ) === true
+  return (epoch?.reports ?? []).flatMap(({ data: { old, fresh, reading } }) =>
+    reading === "step" && old === reference && isString(fresh) && fresh !== reference && fresh !== starter
+      ? [fresh]
+      : [],
   );
 }
 
@@ -292,13 +287,14 @@ export const pausePointReached = (
   upTo = events.length,
 ): boolean =>
   pauseCountOf(events, pauseKindsOf(after), upTo) > base &&
-  (after !== "reported" || !stepAwaitsPromotion(events, upTo));
+  (after !== "reported" || awaitingPromotion(events, upTo).length === 0);
 
 const asksAblation = ({ event: { kind, data } }: ReturnType<typeof eventsOf>[number]) =>
   kind === "campaign.word" && data.word === PAUSE && data.after === ABLATION_AFTER;
 
 export function ablationPause(events: readonly LogEvent[]): string | null {
-  if (eventsOf(events, "campaign.word").some(asksAblation) || stepAwaitsPromotion(events)) return null;
+  if (eventsOf(events, "campaign.word").some(asksAblation) || awaitingPromotion(events).length > 0)
+    return null;
   const reports = lastReports(events);
   const starter = starterIn(events);
   const candidates = reports.filter(

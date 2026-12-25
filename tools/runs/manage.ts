@@ -2,6 +2,7 @@ import { examinerSessions, lastHost } from "#src/kernel/solves.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import {
+  awaitingPromotion,
   LIMITS,
   PAUSE,
   pauseCountOf,
@@ -10,7 +11,6 @@ import {
   pauseWaitMs,
   PRE_SOLVES,
   recordedSetting,
-  stepAwaitsPromotion,
 } from "#src/campaign/opening.ts";
 import { append, eventsOf, LOG_FILE, type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { endedData, lastReports, spent } from "#src/kernel/reports.ts";
@@ -312,7 +312,7 @@ export function heldBy(events: readonly LogEvent[], after: string, base: number)
   const ledStart = ledAt < 0 ? Math.max(0, events.length - 1) : ledAt;
   return [
     ...more,
-    ...held(after === "reported" && stepAwaitsPromotion(events), "the promotion of a reported step"),
+    ...held(after === "reported" && awaitingPromotion(events).length > 0, "the promotion of a reported step"),
     ...held(open.has("exam") || open.has("draft"), "the open Examiner session or draft"),
     ...held(openComparisons(events).length > 0, "the open comparison"),
     ...held(

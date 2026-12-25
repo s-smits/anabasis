@@ -9,6 +9,7 @@ import { scoredSet } from "../src/campaign/round.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { examine } from "../src/examiner/session.ts";
 import { type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
+import { referenceOf } from "../src/kernel/reports.ts";
 import { GUIDE_FILE } from "../src/meta/bundle-layout.ts";
 import {
   existsSync,
@@ -910,7 +911,7 @@ describe("a campaign against its bars", () => {
     expect(campaignState(unjudgedLog, planAt(80)).refused.has("cap-short")).toBe(false);
     expect(campaignState(unjudgedLog, planAt(79)).refused.has("cap-short")).toBe(true);
     const rebuilt = event("build.checkpoint", { session: "b-9", harness: "h9" });
-    const reference = campaignState(unjudgedLog, planAt(80)).reference;
+    const reference = referenceOf(unjudgedLog);
     const against = (old: string | null, challenger: string) => {
       const sides = { session: ["g", old, challenger].join("-"), old, fresh: challenger };
       return [

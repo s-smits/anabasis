@@ -198,7 +198,7 @@ export function standingOf(events: readonly LogEvent[], upTo = events.length): s
 export function referenceSideOf(events: readonly LogEvent[], upTo = events.length) {
   const [standing, meets] = [standingOf(events, upTo), chained(events)];
   return ({ data }: Pick<ComparisonReport, "data">): "old" | "fresh" | null =>
-    data.fresh === standing ? "fresh" : data.old === standing || meets ? "old" : null;
+    meets ? "old" : data.fresh === standing ? "fresh" : data.old === standing ? "old" : null;
 }
 
 export function comparedAs(

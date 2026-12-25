@@ -78,6 +78,11 @@ describe("the offline file extractor", () => {
       "\t7\t8",
       `${"\t".repeat(27)}far`,
     ]);
+    const styled = workbook([
+      [text("A1", "x"), cell("XFD1", ""), cell("", "")],
+      [cell("B2", ""), text("C2", "y")],
+    ]);
+    expect(extract(styled).text.split("\n").slice(1)).toEqual(["x", "\t\ty"]);
     const wide = Array.from({ length: 40 }, (_, at) => [cell(`XFD${String(at + 1)}`, "<v>1</v>")]);
     expect(extract(workbook(wide)).text.length).toBeLessThan(120_000);
   });

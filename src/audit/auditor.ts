@@ -48,7 +48,15 @@ import { rested, waitOut } from "../solver/run.ts";
 import { ending, endingWith, ENVIRONMENT_NOTES, text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type Ruling, RULINGS } from "./agreement.ts";
-import { conclusive, FILE, inAuditWorkspace, type ProbeRow, reaches, verifyDirTool } from "./probe.ts";
+import {
+  conclusive,
+  FILE,
+  inAuditWorkspace,
+  previewOf,
+  type ProbeRow,
+  reaches,
+  verifyDirTool,
+} from "./probe.ts";
 
 const formedOnly =
   (contract: Contract, verify: Verifier): Verifier =>
@@ -243,17 +251,17 @@ function packet(given: {
       `- ${id}, citing ${rules.map((rule) => `${rule} ("${statements.get(rule) ?? "not in the contract"}")`).join("; ") || "no rule"}${said[id] === undefined ? "" : `. It says: ${said[id]}`}`,
   );
   const workspace = isWorkspaceContract(fail.contract);
-  const hasBinary = (files: readonly AnswerFile[]) => files.some((file) => file.text === undefined);
+  const unpacked = (files: readonly AnswerFile[]) => files.some((file) => previewOf(file) !== null);
   const submitted =
     verdict.files.map((file) => (workspace ? file.path : `${DELIVERABLES.folder}/${file.path}`)).join(", ") ||
     "none";
   const originalStage = workspace
-    ? `case/original/ (${submitted})${hasBinary(verdict.files) ? ", case/original-extracted/" : ""}`
+    ? `case/original/ (${submitted})${unpacked(verdict.files) ? ", case/original-extracted/" : ""}`
     : `case/original/answer.json, case/original/${DELIVERABLES.folder}/ (${submitted})`;
   const acceptedStage =
     acceptedFiles === null
       ? ""
-      : `, case/accepted/${workspace && hasBinary(acceptedFiles) ? ", case/accepted-extracted/" : ""}`;
+      : `, case/accepted/${workspace && unpacked(acceptedFiles) ? ", case/accepted-extracted/" : ""}`;
   return [
     `Task: ${fail.task.taskId} (family ${fail.task.family})`,
     `Staged files: case/contract.json, case/checks/, case/task.json, case/input/, ${originalStage}${acceptedStage}`,

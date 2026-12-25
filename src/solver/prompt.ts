@@ -120,7 +120,7 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
       : []),
     ...(capabilities.toolCli === true
       ? [
-          "Call tools directly or from Bash with `ana-tool NAME --field value`. See `ana-tool --help` for tools or `ana-tool NAME --help` for flags. Reuse library functions in scripts when you need intermediate results.",
+          "Call tools directly or from Bash with `ana-tool NAME --field value`, which runs the same code. See `ana-tool --help` for tools or `ana-tool NAME --help` for flags. Reuse library functions in scripts when you need intermediate results.",
         ]
       : capabilities.programs.length > 0
         ? [
@@ -197,7 +197,7 @@ export const promptEnvelope = ({
   const guidance =
     guide === null && capBlock === null
       ? ""
-      : " The harness below was built on other tasks of related kinds. Use what helps and leave the rest. Read for yourself the files your conclusion rests on, and if a tool contradicts your own check of them, trust your check. The task’s deliverables, tool permissions, limits and submission rules come before the guide. Native and CLI calls run the same code.";
+      : " The harness below was built on other tasks of related kinds. Use what helps and leave the rest. Read for yourself the files your conclusion rests on, and if a tool contradicts your own check of them, trust your check. The task’s deliverables, tool permissions, limits and submission rules come before the guide.";
   return [
     "You are an expert coding assistant operating inside pi, a coding agent harness.",
     `<addendum>\n${addendum}${guidance}\n</addendum>`,

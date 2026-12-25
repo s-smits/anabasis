@@ -611,8 +611,8 @@ describe("rejection adjudication and host shortcuts", () => {
       }),
     );
     expect(ws.sent[0]).toContain("It says: 12 is over the limit");
-    expect(ws.sent[0]).toContain("case/original/ (out.bin), case/original-extracted/");
-    expect(ws.sent[0]).toContain("case/accepted/, case/accepted-extracted/");
+    expect(ws.sent[0]).toContain("case/original/ (out.bin), case/accepted/");
+    expect(ws.sent[0]).not.toContain("-extracted/");
     expect(ws.sent[0]).toContain("Edit work/ and call verify_dir.");
     expect(ws.sent[0]).toContain("Verify work/ against original");
   });

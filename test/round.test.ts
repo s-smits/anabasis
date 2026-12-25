@@ -2024,7 +2024,7 @@ describe("a judged comparison", () => {
     expect((await checkpoint(k.paired("g-kill", { judge: steady }))).reading).toBe("step");
   });
 
-  it("marks both sides alone at Stage 1 and the rest of the A/A only when Stage 2 runs", async () => {
+  it("marks every valid answer at each stage, also where only one side finished the task", async () => {
     const runTwenty = async (id: string, winner: "old" | "fresh") => {
       const s = await setup([], (version, side) =>
         version === twenty[0] && side === "fresh" ? { outcome: "fail", kind: "no-answer" } : PASS,
@@ -2042,11 +2042,11 @@ describe("a judged comparison", () => {
       report.noise?.judging,
       marksIn(log),
     ];
-    expect(said(stopped)).toEqual([NO_STEP, 10, "omitted", 9 * 4]);
+    expect(said(stopped)).toEqual([NO_STEP, 10, "measured", 9 * 4 + 2]);
     expect(said(advanced)).toEqual(["step", 20, "measured", 19 * 4 + 2]);
-    expect(climbReportData(read(stopped.log)).controls).toHaveLength(0);
+    expect(climbReportData(read(stopped.log)).controls).toHaveLength(1);
     const settled = settleReading(stopped.log, "g-s1-stop", new Map());
-    expect([settled.reading, settled.noise?.judging]).toEqual([NO_STEP, "omitted"]);
+    expect([settled.reading, settled.noise?.judging]).toEqual([NO_STEP, "measured"]);
     expect(settled.settled).not.toBe("unsettled");
   });
 

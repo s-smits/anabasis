@@ -64,11 +64,10 @@ def xlsx(zf, max_cells, max_empty, max_chars):
         cells, empty, rows = 0, 0, []
         for row in (n for n in parse_xml(read_member(zf, path)).iter() if tag(n) == "row"):
             if cells >= max_cells or empty >= max_empty: break
-            vals = []
+            vals, at = [], 0
             for c in (n for n in row if tag(n) == "c"):
-                gap = max(0, column(c.attrib.get("r", "")) - 1 - len(vals))
-                vals.extend([""] * gap)
-                cells += 1 + gap
+                at = max(at + 1, column(c.attrib.get("r", "")))
+                cells += 1
                 ctype, f, v = c.attrib.get("t"), next((n for n in c if tag(n) == "f"), None), next((n for n in c if tag(n) == "v"), None)
                 vtxt = None if v is None else (v.text or "")
                 shown = clean_cell(shared[int(vtxt)] if ctype == "s" and vtxt and vtxt.isascii() and vtxt.isdigit() and int(vtxt) < len(shared) else text_of(c, "t") if ctype == "inlineStr" else (vtxt or ""))
@@ -76,8 +75,10 @@ def xlsx(zf, max_cells, max_empty, max_chars):
                     uncached = v is None or (vtxt == "" and ctype not in ("str", "inlineStr", "s"))
                     if ctype == "e" or shown in ERRORS: counts["formulaError"] += 1
                     elif uncached: counts["uncachedFormula"] += 1
-                    vals.append(f"={clean_cell(f.text or '')}" if uncached else shown)
-                else: vals.append(shown)
+                    if uncached: shown = f"={clean_cell(f.text or '')}"
+                if shown == "": continue
+                cells += at - 1 - len(vals)
+                vals.extend([""] * (at - 1 - len(vals)) + [shown])
             empty = empty + 1 if not any(vals) else 0
             rows.append(esc_row("\t".join(vals)))
         out.append(f"## {clean_cell(title)}\n" + "\n".join(rows))

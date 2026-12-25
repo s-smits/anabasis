@@ -453,13 +453,11 @@ function unjudged(comparisonId: string, pair: Paired): Unjudged[] {
   const { task, fresh, old, solves, judged, marked } = pair;
   if (solves === undefined) return [];
   if (marked !== undefined)
-    return !validTied(pair)
-      ? []
-      : (["fresh", "old"] as const).flatMap((side) =>
-          solves[side].flatMap((solve, at) =>
-            pair[side][at] === true && marked.shares[side][at] === null ? [{ task, solve }] : [],
-          ),
-        );
+    return (["fresh", "old"] as const).flatMap((side) =>
+      solves[side].flatMap((solve, at) =>
+        pair[side][at] === true && marked.shares[side][at] === null ? [{ task, solve }] : [],
+      ),
+    );
   if (judged === undefined || !(judged.weights.tieBreak === true ? needsTieBreak(pair) : validTied(pair)))
     return [];
   const cast = new Set(judged.votes.map((vote) => `${String(vote.fresh)}:${String(vote.old)}`));
@@ -473,12 +471,11 @@ function unjudged(comparisonId: string, pair: Paired): Unjudged[] {
 export function judgingLeft(
   all: readonly LogEvent[],
   fixed: ComparisonSpec,
-  labels: Labels | "cross-only" = NO_LABELS,
+  labels: Labels = NO_LABELS,
 ): Map<string, Unjudged> {
-  const { pairs, halves } = scoredPairs(all, fixed, labels === "cross-only" ? NO_LABELS : labels);
-  const crossOnly = labels === "cross-only" || isScreenedReport(all, fixed.id);
+  const { pairs, halves } = scoredPairs(all, fixed, labels);
   return new Map(
-    (crossOnly ? pairs : [...pairs, ...halves])
+    (isScreenedReport(all, fixed.id) ? pairs : [...pairs, ...halves])
       .flatMap((pair) => unjudged(fixed.id, pair))
       .map((one) => [`${one.solve}:${one.against ?? ""}`, one] as const),
   );

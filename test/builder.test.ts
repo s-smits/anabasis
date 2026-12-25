@@ -3253,7 +3253,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         }),
         call("bash", {
           command:
-            'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py" && printf \'import base64\\n# DataFrame regression python3\\n\' > "$HOME/harness/.toolchain/lib/clean_mod.py" && printf \'#!/opt/homebrew/bin/python3\\n\' > "$HOME/harness/.toolchain/bin/plain" && ln -s nowhere "$HOME/harness/.toolchain/lib/gone.py" && printf \'Follow R1 and emit cohortSummary.\\n\' >> "$HOME/harness/agent/BUILT_AGENTS.md" && printf \'{"presets":["bash"],"tools":[{"name":"run","description":"Run helper.","parameters":{"mode":{"type":"string","description":"Mode","choices":["fast"]}}}]}\' > "$HOME/harness/agent/tools-spec.json"',
+            'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py" && printf \'import base64\\n# DataFrame regression python3\\n\' > "$HOME/harness/.toolchain/lib/clean_mod.py" && printf \'#!/opt/homebrew/bin/python3\\n\' > "$HOME/harness/.toolchain/bin/plain" && ln -s nowhere "$HOME/harness/.toolchain/lib/gone.py" && printf \'Follow R1 and emit cohortSummary.\\n\' >> "$HOME/harness/agent/BUILT_AGENTS.md" && printf \'{"presets":["bash"],"tools":[{"name":"run","description":"Run helper.","parameters":{"mode":{"type":"string","description":"Mode"}}}]}\' > "$HOME/harness/agent/tools-spec.json"',
         }),
         call("check_harness", {}),
         call("bash", {
@@ -3333,7 +3333,6 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       "Startup check (clean PYTHONPATH): bin/bad-import: ModuleNotFoundError: No module named 'no_such_dep_xyz'; bin/bad-interp:",
       "bin/offline-fetch: error: No solution found when resolving --with dependencies; bin/silent-126: exit 126; bin/silent-127: exit 127.",
       "Practice and comparisons refuse unvendored package fetchers (bin/offline-fetch):",
-      "Practice and comparisons refuse unknown parameter keys in agent/tools-spec.json (run.mode: choices): use type, description, optional, or enum.",
       "Advisory (non-blocking): guide names campaign rule ids (R1); keep BUILT_AGENTS.md portable to unseen domain tasks.",
       "Tree faults: 1 host-specific shebang, 2 non-executable files in bin/, 1 broken link.",
     ]) {
@@ -4361,7 +4360,7 @@ describe("harness file checks and practice task mentions", () => {
     expect(failRow).not.toHaveProperty("standing");
   });
 
-  it("warns in check_harness and refuses practice when a custom tool name exceeds the 45-character MCP limit", async () => {
+  it("refuses a custom tool name over 45 characters in check_harness and practice alike", async () => {
     const over45 = "a".repeat(46);
     const s = await setup(
       [
@@ -4375,20 +4374,25 @@ describe("harness file checks and practice task mentions", () => {
             tools: [{ name: over45, description: "Too long for MCP.", parameters: {} }],
           }),
         }),
-        call(WRITE_FILE, { path: "harness/.toolchain/env.sh", content: "exit 0\n" }),
         call("check_harness", {}),
         call("practice", { tasks: ["t-1"] }),
+        call(WRITE_FILE, {
+          path: "harness/agent/tools-spec.json",
+          content: JSON.stringify({ presets: ["bash"], tools: [] }),
+        }),
+        call(WRITE_FILE, { path: "harness/.toolchain/env.sh", content: "exit 0\n" }),
+        call("check_harness", {}),
         finish,
       ],
       [],
       true,
     );
     await build({ ...s.request, id: `b-mcp-${s.scratch.slice(-6)}` });
-    const checked = s.of(BUILD_CALL).find(({ tool: name }) => name === "check_harness");
+    const [checked, renamed] = s.of(BUILD_CALL).filter(({ tool: name }) => name === "check_harness");
     const practised = s.of(BUILD_CALL).find(({ tool: name }) => name === "practice");
-    expect(checked?.text).toContain("Practice and comparisons refuse tool names over 45 characters");
-    expect(checked?.text).toContain("harness/.toolchain/env.sh exited early when sourced");
     expect(practised?.isError).toBe(true);
-    expect(practised?.text).toContain("exceeds the 64-character MCP tool name limit");
+    for (const answer of [checked, practised])
+      expect(answer?.text).toContain("needs distinct tool names of at most 45 letters");
+    expect(renamed?.text).toContain("harness/.toolchain/env.sh exited early when sourced");
   });
 });

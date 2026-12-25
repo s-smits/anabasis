@@ -11,7 +11,7 @@ Holding the solver model constant throughout isolates the causal effect of the h
 | Component | Contents |
 | --- | --- |
 | **Built Harness** | Content-addressed directory built on pi's coding agent (`agent/BUILT_AGENTS.md`, `agent/tools-spec.json`, `.toolchain/`) used by a fixed solver |
-| **Exam** | Public contract (cited rules, answer format, optional scalar objective), hidden per-rule verification checks, and tasks with hidden parameters, all authored by a separate Examiner |
+| **Exam** | Public contract (cited rules and an objective: one number or weighted items), hidden per-rule verification checks, and tasks with hidden parameters and, where a marker reads the work, private points, all authored by a separate Examiner |
 | **Run evidence** | Append-only JSONL log recording every solve trajectory, verifier verdict, Auditor ruling, comparison specification, statistical reading, promotion and token cost |
 | **Handover** | Standalone exported reference Harness alongside public rules and a closing report |
 
@@ -21,10 +21,10 @@ Holding the solver model constant throughout isolates the causal effect of the h
 PROMPT → EXAM → BUILD → NEW TASKS → SOLVE BOTH → MARK → PAIRED TEST → CLIMB or REBUILD or STOP
 ```
 
-- **Examine**: The Examiner drafts public rules, answer format, checks and example tasks. The plain agent tries the examples and an Auditor attacks the draft before host code freezes the exam. For every comparison the Examiner writes new tasks with hidden parameters, and the Auditor answers, attacks and repairs them or sends them back before they are registered. After a comparison its tasks become unscored practice.
+- **Examine**: The Examiner drafts public rules, checks and example tasks. The plain agent tries the first draft that passes its checks, and an Auditor attacks the draft before host code freezes the exam. For every comparison the Examiner writes new tasks with hidden parameters, and the Auditor answers, attacks and repairs them or sends them back before they are registered. After a comparison its tasks become unscored practice.
 - **Build**: Starting from the minimal Starter Pack (pi's coding agent as released), the Builder researches the domain, installs tools and iterates on practice tasks before freezing a candidate Harness. The wall is strict: the Builder never sees held-out tasks, check code or hidden parameters, receiving only aggregate tallies and readings.
-- **Measure**: Candidate and reference solve the same held-out tasks afresh (2 attempts a side by default). An offline sandboxed Verifier runs the checks, and the Auditor rules on every reproducible rejection. Validity comes first, then the score: what code computes and, in open work, the points a marker finds in each answer read alone. A one-sided paired test at p ≤ 0.15 registers a step, for example 3–0 or 9–4. An A/A control (reference against itself) runs beside every comparison.
-- **Iterate**: A step promotes the candidate. The next one meets the harness compared last, unless that one lost more tasks than it won. Campaigns run unattended to a typed ending, such as the budget, the operator's stop or six eligible moves without a gain.
+- **Measure**: Candidate and reference solve the same held-out tasks afresh (2 attempts a side by default). An offline sandboxed Verifier runs the checks, and the Auditor rules on every reproducible rejection. Validity comes first, then the score: what code computes and, in open work, the points a marker finds in each answer read alone. A one-sided paired test at p ≤ 0.15 registers a step, for example 3–0, or 9–4 where a marker reads the work. An A/A control (reference against itself) runs beside every comparison.
+- **Iterate**: A step promotes the candidate. The next one meets the harness compared last, unless that one lost more tasks than it won or cost finished work. Campaigns run unattended to a typed ending, such as the budget, the operator's stop or six eligible moves without a gain.
 
 *Note*: Drafted checks currently rely on the Examiner's own computation. Standard launches admit authored checks automatically; pass `--hitl` to require explicit operator approval for check admission, exam freeze and promotions.
 

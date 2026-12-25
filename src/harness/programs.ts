@@ -28,6 +28,7 @@ import {
   type JsonObject,
   type JsonValue,
   keysIf,
+  textOf,
 } from "../meta/json-shape.ts";
 import { basename, join, relative, resolve } from "../meta/path.ts";
 import { nonblankLines, plural } from "../meta/text.ts";
@@ -330,7 +331,7 @@ function programTools(declared: readonly JsonValue[], tree: string | null): Prog
       Object.hasOwn(Object.prototype, name)
     )
       throw new Error(
-        `${TOOLS_SPEC_FILE} needs distinct tool names matching ${TOOL_NAME.source} without replacing built-ins`,
+        `${TOOLS_SPEC_FILE} needs distinct tool names of at most 45 letters, digits, _ or -, that start with a letter and replace no built-in: ${textOf(name)}`,
       );
     names.add(name);
     const fields = asRecord(parameters);

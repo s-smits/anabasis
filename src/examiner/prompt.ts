@@ -22,7 +22,7 @@ export interface CheckRow {
 type SessionLimits = Parameters<typeof firstMessage>[3];
 
 export const TASK =
-  "Solvers see only the public input. Checks and the marker also see hidden values. Name families by the underlying problem, cover distinct problem types rather than cloning one template, and deepen a held family by changing what breaks the old shortcut or decision.";
+  "Solvers see only the public input. The evaluator, and a marker where there is one, also see hidden values. Name families by the underlying problem, cover distinct problem types rather than cloning one template, and deepen a held family by changing what breaks the old shortcut or decision.";
 
 export const FAIR =
   "Author original tasks from domain principles (web search may verify standards or APIs; never fetch or copy public benchmarks). Name the deliverables once in the public brief and accept equivalent work, including ordinary rounding and another spelling of the same value (`4.0` for `4`), unless exact layouts are essential. Cross-check decisive results against public inputs and verify a complete answer. Never leak generating parameters, planted faults or solving recipes in publicInput or family names, and vary constants across tasks.";
@@ -75,7 +75,7 @@ const grouped = (groups: HistoryView["groups"]) =>
     .join("\n\n");
 
 export const FULL_CREDIT =
-  "Full or nearly full credit puts a task below the difficulty scale, however it reads: let another stage rest on what the solver found, or leave it a choice the files now make, instead of hiding more errors. Lost credit is room only when the key, recomputed from the public files, holds and another sound method keeps its credit. A marked point beside the decision that plain work already meets separates nobody: replace it.";
+  "Full or nearly full credit puts a task below the difficulty scale, however it reads: let another stage rest on what the solver found, or leave it a choice the files now make, instead of hiding more errors. Lost credit is room only when the key, recomputed from the public files, holds and another sound method keeps its credit. What plain work already meets, be it a marked point or a scored figure, separates nobody: replace it.";
 const comparisonFeedback = (report: string): string =>
   `${report}\n${FULL_CREDIT}\n\`plain-answers/\` holds the last comparison the solver worked without a harness, scored in \`scores.json\`. Open it before you write and compare the decision in each try with yours. Where both tries reach it, it was not hard, whatever the report: rest the next one on a condition that neither try tested. Build on work that fairly lost credit: let what the tries took for granted decide a new situation.`;
 

@@ -17,7 +17,7 @@ Expands `AGENTS.md` §14 (held-out task, practice task, valid answer, reference 
 | Hand label | Human label: rejection (`solver-fail` / `check-defect` / `unclear`) or pass (`sound`/`wrong`/`unclear`) |
 | Built Harness / Checkpoint | Builder-edited directory (`harness/`); frozen snapshot in `src/builder/store.ts` logged as `build.checkpoint` (`resolveCheckpoint`) |
 | System | Two states of the solver (§3): `baseStarter` === `bareSolver` (`src/harness/starter.ts`: raw `pi-durable` with its coding tools, no guide and no programs; with the Builder's `HARNESS.md` it is the Starter Pack), and `builtSolver` (the Builder's harness, promoted when it beats the reference harness) |
-| Comparison / Significant (`step`) | Paired held-out evaluation (standalone = no Builder session) / score vector clearing one-sided sign-flip test (`isSignificant`) |
+| Comparison / Significant (`step`) | Paired held-out evaluation (standalone = no Builder session) / clearing the registered one-sided test, sign or signed ranks (`isSignificant`) |
 | Setting / Condition / Trace | Fixed run parameters (§6) / content-addressed full solve parameters (§5) / logged agent turns & calls |
 
 **Sed**: copy upstream source verbatim (preserving identifiers/messages), cite path & commit, change only what repo rules strictly require, and document every local edit.
@@ -33,7 +33,7 @@ src/tools/      command (`runSandboxed`), coding (pi tools), answer (submit)
 src/harness/    starter harness, open, shim
 src/builder/    Builder session, tools, checkpoint `store.ts`
 src/examiner/   draft, `prompt.ts`, `record.ts` (`taskHistory`), shell (sandboxed Examiner home)
-src/campaign/   `scheduler.ts` (`nextAction`), `state.ts`, `summary.ts`, `signal.ts`, `climb.ts`, names
+src/campaign/   `scheduler.ts` (`nextAction`), `opening.ts`, `round.ts`, `comparison.ts`, `admission.ts`, `climb.ts`, `summary.ts`
 tools/eval/     accept, examine, draft
 tools/campaign/ campaign commands, solve queue (host)
 tools/runs/     registry, `summary.ts`, receipts, logins, hosts

@@ -106,7 +106,7 @@ const CHECKED_AT_ONCE = 4;
 const SPELLED = {
   family: Type.String({ minLength: 1 }),
   public_input: Type.Unknown(),
-  hidden: Type.Unknown({ description: "What the evaluator and the marker score this task from." }),
+  hidden: Type.Unknown({ description: "What this task is scored from. No Solver sees it." }),
 };
 const NAMED = Type.String({ description: "The instance reference returned by try_answer in this session." });
 const INLINE_WITNESS = {

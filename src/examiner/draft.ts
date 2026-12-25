@@ -108,14 +108,18 @@ const CONTROL = {
   files: TEXT_FILES,
 };
 const TOOLS_DESCRIPTION = "Host or `.toolchain/` binaries invoked on `PATH` or via `runtime.tools.run`.";
+const RUBRIC_ITEM_NAME = Type.String({
+  pattern: "^[a-z][a-z0-9-]*$",
+  description: "Any name but `holistic` and `objective`.",
+});
 const RUBRIC_ITEM_CODE = Type.Object({
-  id: Type.String({ pattern: "^[a-z][a-z0-9-]*$" }),
+  id: RUBRIC_ITEM_NAME,
   weight: Type.Number({ exclusiveMinimum: 0 }),
   kind: Type.Optional(Type.Literal("code")),
 });
 const RUBRIC_ITEM_JUDGE = Type.Object(
   {
-    id: Type.String({ pattern: "^[a-z][a-z0-9-]*$" }),
+    id: RUBRIC_ITEM_NAME,
     kind: Type.Literal("judge"),
     criterion: nonEmpty(
       "Name what the recipient must be able to decide, do or rely on across task families. Asking for checks, uncertainty or traceability as such rewards show.",

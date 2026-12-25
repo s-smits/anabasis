@@ -569,6 +569,16 @@ describe("rejection adjudication and host shortcuts", () => {
       replay: { kind: "fail", blocking: ["span"] },
     });
 
+    const noFields = setup(
+      [ruling({ ruling: "check-defect", check: "span", reason: "Independent.", probes: [] })],
+      JSON.stringify([]),
+    );
+    expect(await auditRejection(noFields.reader, noFields.fail())).toMatchObject({
+      ruling: "check-defect",
+      check: "span",
+      probes: [],
+    });
+
     const peer = setup([
       ruling(UNSETTLED),
       callTool("read", { path: "case/accepted/answer.json" }),
@@ -645,7 +655,7 @@ describe("rejection adjudication and host shortcuts", () => {
       verifySingle(),
       ruling({ ruling: "solver-fail", rule: "R1", field: SPAN, reason: "Inconclusive.", probes: [1] }),
       ruling({ ruling: "check-defect", check: "depth", reason: "Wrong check.", probes: [3] }),
-      ruling({ ruling: "check-defect", check: "span", reason: "It threw.", probes: [1] }),
+      ruling({ ruling: "check-defect", check: "span", reason: "Did not move.", probes: [1, 2] }),
       fauxAssistantMessage("Thinking aloud."),
       ruling({ ruling: "check-defect", check: "span", reason: "R1 allows 12.", probes: [2, 3, 1, 3] }),
     ]);
@@ -658,20 +668,8 @@ describe("rejection adjudication and host shortcuts", () => {
     expect(refusedIn(gate.log).map(({ data }) => data.why)).toEqual([
       matching(/solver-fail.*\$\.span.*R1.*refusal/u),
       matching(/refusing checks.*span/u),
-      matching(/conclusive probe.*span off its refusal/u),
+      matching(/probe that moved span off its refusal/u),
     ]);
-
-    const stuck = setup([
-      writeAnswer({ span: 9, members: [{ area: 3 }] }),
-      verifySingle(),
-      ruling({ ruling: "check-defect", check: "span", reason: "It refuses 9 as well.", probes: [1] }),
-    ]);
-    const refusesAll: Verifier = async () => ({ kind: "fail", blocking: ["span"] });
-    expect(await auditRejection(stuck.reader, stuck.fail({ verify: refusesAll }))).toMatchObject({
-      ruling: "check-defect",
-      check: "span",
-      probes: [1],
-    });
 
     const coupledAnswer = { left: `${"x".repeat(4001)}bad`, right: `${"x".repeat(4001)}bad` };
     const coupled = setup(
@@ -745,6 +743,7 @@ describe("rejection adjudication and host shortcuts", () => {
         writeAnswer({ span: 12, load: 4, extra: 2 }),
         verifySingle(),
         ruling({ ruling: "solver-fail", rule: "R1", field: SPAN, reason: "checkA unmoved", probes: [1] }),
+        ruling({ ruling: "check-defect", check: "checkA", reason: "checkA still blocking", probes: [1] }),
         writeAnswer({ span: 11, load: 4, extra: 0 }),
         verifySingle(),
         ruling({ ruling: "solver-fail", rule: "R1", field: SPAN, reason: "only checkB moved", probes: [2] }),
@@ -769,7 +768,7 @@ describe("rejection adjudication and host shortcuts", () => {
         dual.fail({ checks: dualChecks, contract: dualContract, verify: dualVerify }),
       ),
     ).toMatchObject({ ruling: "solver-fail", rule: "R1", field: SPAN, probes: [3] });
-    expect(refusedIn(dual.log)).toHaveLength(2);
+    expect(refusedIn(dual.log)).toHaveLength(3);
 
     expect(
       withReplacedField({ span: 12, members: [{ area: 3 }, { area: 4 }] }, "$.members[1].area", 7),

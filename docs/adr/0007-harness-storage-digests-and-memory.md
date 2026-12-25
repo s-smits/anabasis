@@ -22,7 +22,7 @@ Harnesses contain a guide, a tool-selection manifest, and an optional `.toolchai
 3. **Symlink safety and shared large tool trees (`src/builder/store.ts`, `src/harness/programs.ts`, `src/builder/session.ts`)**
    - `openHarness` verifies that `BUILT_AGENTS.md` and `tools-spec.json` resolve inside the harness root so a symlinked guide or spec cannot trick the host into reading host files outside the wall.
    - `keptTree` refuses a symlinked `.toolchain` directory for the same reason, and `refuseNamingHome` rejects symlinks or executable scripts in a frozen `.toolchain/` that embed the session's ephemeral home path.
-   - Tool trees larger than `LINKED_TREE_BYTES` (100 MiB) are deduplicated once under `trees/` and symlinked from `.toolchain` on handovers; unlinked trees from `check_harness` calls are cleaned up by `dropUnlinked`.
+   - Tool trees larger than `LINKED_TREE_BYTES` (100 MiB) are kept once, under `.kept-trees` for `kept/` and under `.trees/` for handovers, and symlinked from `.toolchain`; unlinked trees from `check_harness` calls are cleaned up by `dropUnlinked`.
    - `layPractice` writes each released task into `shared/practice/`, which seats can only read, and removes the folders of tasks that are no longer released.
 
 4. **Non-blocking Builder finish (`src/builder/session.ts`, `src/builder/tools.ts`)**

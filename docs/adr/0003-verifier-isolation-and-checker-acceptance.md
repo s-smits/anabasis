@@ -23,7 +23,7 @@ Check programs grade solver answers against hidden task values and optional deli
    A non-zero exit with empty stdout plus either a shell launch-failure signature on exit 126/127 (`SHELL_LAUNCH_FAILURE`) or CPython startup failure (`PYTHON_START_FAILURE`) is classified as a verifier non-result rather than a check failure, while permitting programs that legitimately exit 126 or 127 themselves.
 
 4. **Objective execution order and instrument provenance (`src/kernel/verify.ts`, `src/kernel/acceptance.ts`)**
-   - `OBJECTIVE` runs only after every validity check passes, receiving the full answer, deliverables, public task, and hidden values.
+   - `OBJECTIVE` runs only after every validity check passes, receiving the full answer, deliverables, public task, and the hidden values without `hidden.points`.
    - Under Rule 10, only binaries physically installed in an operator pack's `.toolchain/` qualify as independent instruments (`"pack"`). Binaries the Examiner stages resolve as `"draft"` and ambient host binaries named in `host-tools.json` as `"host"`. Both need admission. Lexical executable paths are preserved for Python PEP 405 venvs while hashing canonical `realpathSync` targets so binary updates invalidate digests.
 
 5. **Mechanical checker acceptance probes (`src/kernel/acceptance.ts`, `doNothingAnswer`, `probeReading`)**

@@ -944,6 +944,14 @@ describe("release proofs", () => {
         },
         "read faulty later",
       ],
+      "read again without a legible verdict after the freeze": [
+        {
+          tail: ({ emit }) => {
+            emit("checker.read", { ...CHECKER, rows: [], faults: "c0" });
+          },
+        },
+        "read faulty later",
+      ],
       "read again without a fault after the freeze": [
         {
           tail: ({ emit }) => {

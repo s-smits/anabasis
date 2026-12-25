@@ -824,7 +824,11 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
       bufferCanaryStatus(HEAD_SHA, list).lines.find((l) => l.family === "claude")?.ok;
     for (const bad of invalids) expect(claudeOk([bad]), bad.name).toBe(false);
     expect(claudeOk([withPublicSeedDir])).toBe(true);
-    expect(claudeOk([c("buffer-aa-step", { commit: HEAD_SHA, aaFalseStep: true })])).toBe(true);
+    const stepped = bufferCanaryStatus(HEAD_SHA, [
+      c("buffer-aa-step", { commit: HEAD_SHA, aaFalseStep: true }),
+    ]).lines.find((l) => l.family === "claude");
+    expect(stepped?.ok).toBe(true);
+    expect(stepped?.line).toContain("A/A 1/1");
 
     const claudeOnly = bufferCanaryStatus(
       HEAD_SHA,

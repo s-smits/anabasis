@@ -104,7 +104,7 @@ function examFault(events: readonly LogEvent[]): string | null {
   const { faults, despite, admitted } = events[at]?.data ?? {};
   if (faults !== undefined || despite !== undefined) return "contract was frozen despite faults";
   const later = eventsOf(events, "checker.read").some(
-    ({ index, event: { data } }) => index >= at && asArray(data.faults).length > 0,
+    ({ index, event: { data } }) => index >= at && !(Array.isArray(data.faults) && data.faults.length === 0),
   );
   if (later) return "the frozen exam read faulty later";
   const unsound = unaudited(events, checkerDigest(checker), true);

@@ -167,6 +167,19 @@ describe("the offline file extractor", () => {
         '<w:document><w:p><w:r><w:t>First</w:t></w:r><w:r><w:t xml:space="preserve"> line</w:t></w:r></w:p><w:p><w:r><w:t>Second</w:t></w:r></w:p></w:document>',
     });
     expect(extract(doc)).toMatchObject({ kind: "document", text: "First line\nSecond", fault: null });
+    const p = (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
+    const cellOf = (text: string) => `<w:tc>${p(text)}</w:tc>`;
+    const box = `<w:txbxContent>${p("Box 1")}${p("Box 2")}</w:txbxContent>`;
+    const framed = `<mc:AlternateContent><mc:Choice>${box}</mc:Choice><mc:Fallback>${box}</mc:Fallback></mc:AlternateContent>`;
+    const controlled = `<w:sdt><w:sdtContent>${cellOf("Held")}</w:sdtContent></w:sdt>`;
+    const body = `<w:p><w:r><w:t>Lead</w:t>${framed}</w:r></w:p><w:tbl><w:tr>${controlled}${cellOf("Open")}</w:tr></w:tbl>`;
+    const rich = {
+      "word/endnotes.xml": `<w:endnotes>${p("End")}</w:endnotes>`,
+      "word/footnotes.xml": `<w:footnotes>${p("Foot")}</w:footnotes>`,
+      "word/document.xml": `<w:document>${"<w:x>".repeat(1200)}${body}${"</w:x>".repeat(1200)}</w:document>`,
+    };
+    expect(extract(zipped("rich.docx", rich)).text).toBe("Lead\nBox 1\nBox 2\nHeld\tOpen\nFoot\nEnd");
+    expect(extract(zipped("hollow.docx", { "other.txt": "words" })).fault).toContain("word/document.xml");
     const deck = zipped("deck.pptx", {
       "ppt/slides/slide10.xml": "<p:sld><a:p><a:r><a:t>Ten</a:t></a:r></a:p></p:sld>",
       "ppt/slides/slide2.xml": "<p:sld><a:p><a:r><a:t>Two</a:t></a:r></a:p></p:sld>",

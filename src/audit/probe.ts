@@ -199,14 +199,16 @@ export function writeSlot(dir: string, slot: SlotContent, workspace: boolean): v
 }
 
 export function writeReadings(dir: string, files: readonly AnswerFile[]): void {
-  for (const file of files) {
+  const taken = new Set<string>();
+  for (const [nth, file] of files.entries()) {
     const preview = previewOf(file);
     if (preview === null) continue;
+    const flat = file.path.replaceAll("/", "__");
+    const name =
+      taken.has(flat.toLowerCase()) || Buffer.byteLength(flat) > 240 ? `file-${String(nth + 1)}` : flat;
+    taken.add(name.toLowerCase());
     mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      join(dir, `${file.path.replaceAll("/", "__")}.extracted.txt`),
-      [...headOf(preview), preview.text].join("\n"),
-    );
+    writeFileSync(join(dir, `${name}.extracted.txt`), [...headOf(preview), preview.text].join("\n"));
   }
 }
 

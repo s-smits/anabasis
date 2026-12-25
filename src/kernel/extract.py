@@ -30,13 +30,20 @@ def parse_xml(raw):
         decls = "".join(f' xmlns:{p}="urn:x:{p}"' for p in sorted(set(UNDECLARED_NS.findall(s)) - {"xml"}) if f"xmlns:{p}=" not in s)
         return ET.fromstring(re.sub(r"(<[A-Za-z_][\w.:-]*)", lambda m: m.group(1) + decls, s, count=1))
 
+def inside(node, name, but=("Fallback",)):
+    for el in node:
+        if tag(el) == name: yield el
+        elif tag(el) not in but: yield from inside(el, name, but)
+
 def lines_of(node):
     lines = []
     for el in node:
-        if (kind := tag(el)) == "p": lines += [line] if (line := text_of(el, "t")) else []
-        elif kind == "tr": lines += ["\t".join(cells)] if any(cells := [" ".join(lines_of(tc)).replace("\t", " ") for tc in el if tag(tc) == "tc"]) else []
-        else: lines += lines_of(el)
-    return lines
+        if (kind := tag(el)) == "p":
+            lines.append("".join(t.text or "" for t in inside(el, "t", ("Fallback", "txbxContent"))))
+            for box in inside(el, "txbxContent"): lines += lines_of(box)
+        elif kind == "tr": lines.append("\t".join(cells) if any(cells := [" ".join(lines_of(tc)).replace("\t", " ") for tc in inside(el, "tc")]) else "")
+        elif kind != "Fallback": lines += lines_of(el)
+    return [line for line in lines if line]
 
 def fair_cap(parts, budget):
     left, sizes = max(0, budget - 2 * max(0, len(parts) - 1)), sorted(map(len, parts))
@@ -123,8 +130,11 @@ else:
     with zipfile.ZipFile(io.BytesIO(raw)) as zf:
         if mode == "xlsx": res = xlsx(zf, max_cells, max_empty, max_chars)
         else:
-            wanted = r"^word/(document|footnotes|endnotes)\.xml$" if mode == "docx" else r"^ppt/slides/slide\d+\.xml$"
-            parts = [(num(p), "\n".join(lines_of(parse_xml(read_member(zf, p))))) for p in sorted(filter(re.compile(wanted).match, zf.namelist()), key=lambda p: (num(p), p))]
+            sys.setrecursionlimit(20_000)
+            names = set(zf.namelist())
+            notes = [p for p in ("word/footnotes.xml", "word/endnotes.xml") if p in names]
+            wanted = ["word/document.xml", *notes] if mode == "docx" else sorted((p for p in names if re.match(r"^ppt/slides/slide\d+\.xml$", p)), key=num)
+            parts = [(num(p), "\n".join(lines_of(parse_xml(read_member(zf, p))))) for p in wanted]
             text = "\n".join(part for _, part in parts if part) if mode == "docx" else "\n\n".join(f"## slide {n}\n{part}" for n, part in parts)
             res = {"text": text, "formulas": None}
 res["text"] = cap_text(res["text"], max_chars)

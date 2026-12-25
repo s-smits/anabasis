@@ -180,8 +180,6 @@ function answerOf(
     const bytes = Buffer.from(raw.base64, "base64");
     if (bytes.length === 0) empty += 1;
     const embedded = unpackEmbedded(raw, embeddedImages);
-    const workbook =
-      path.toLowerCase().endsWith(".xlsx") || (raw.entries ?? []).some((e) => e.path === "xl/workbook.xml");
     const reading = previewOf(raw);
     if (reading !== null && reading.fault !== null) faults += 1;
     else if (reading?.kind === "sheet")
@@ -192,7 +190,7 @@ function answerOf(
           .split(/\n\n(?=## )/u)
           .filter(Boolean),
       });
-    return { path, isImage: isSupportedImageBytes(bytes), workbook, embedded };
+    return { path, isImage: isSupportedImageBytes(bytes), workbook: reading?.kind === "sheet", embedded };
   });
   const answerClip = boundText(`answer: ${capturedJsonStringify(verdict.answer)}`, INLINE_FILE_BYTES);
   const renderManifest = () => {

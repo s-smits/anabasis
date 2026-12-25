@@ -244,15 +244,20 @@ describe("the programs a harness installed", () => {
     expect(latestHarnessInventory(join(host, "no-states"))).toBeNull();
   });
 
-  it("refuses a harness with a withdrawn hook, which would otherwise be measured without it", async () => {
+  it("refuses a harness that rests on a withdrawn hook or command, which would otherwise be measured without it", async () => {
     for (const path of WITHDRAWN_HOOKS) {
       const dir = folder();
       program(join(dir, "agent", "tools-spec.json"), '{"presets":["bash"],"tools":[]}', 0o644);
       program(join(dir, ".toolchain", path), "#!/bin/sh\n", 0o644);
       expect((await openHarness(dir)).digest).toHaveLength(64);
       chmodSync(join(dir, ".toolchain", path), 0o755);
-      await expect(openHarness(dir)).rejects.toThrow(`${path}: no solve runs this hook any more`);
+      await expect(openHarness(dir)).rejects.toThrow(`${path}: no solve runs this any more`);
     }
+    const guided = folder();
+    program(join(guided, "agent", "BUILT_AGENTS.md"), "Call `ana-tool tidy --help`.\n", 0o644);
+    await expect(openHarness(guided)).rejects.toThrow("ana-tool in BUILT_AGENTS.md: no solve runs this");
+    program(join(guided, "agent", "BUILT_AGENTS.md"), "Read the export of `grafana-tool` first.\n", 0o644);
+    expect((await openHarness(guided)).digest).toHaveLength(64);
   });
 
   it("composes grouped capabilities purely from existing harness primitives with symlink containment", () => {
@@ -270,7 +275,7 @@ describe("the programs a harness installed", () => {
     const harness = { presets: ["bash"], tools: [] };
     expect(harnessCapabilities(state, { ...harness, toolTree: tree })).toEqual({
       editable: true,
-      toolCli: false,
+      registered: false,
       programs: ["svy-est"],
       libraries: ["R/fit.R", "lib/anastat/__init__.py", "lib/anastat/survey.py"],
       envScript: true,
@@ -293,7 +298,7 @@ describe("the programs a harness installed", () => {
     );
     const plain = join(folder(), ".toolchain");
     mkdirSync(plain);
-    for (const [presets, tools, toolTree, editable, toolCli] of [
+    for (const [presets, tools, toolTree, editable, registered] of [
       [["edit"], [], tree, false, false],
       [["edit"], [withTool], plain, true, false],
       [["write"], [withTool], plain, true, false],
@@ -301,7 +306,10 @@ describe("the programs a harness installed", () => {
       [["bash"], [], plain, false, false],
       [["bash"], [withTool], plain, true, true],
     ] as const)
-      expect(harnessCapabilities(state, { presets, tools, toolTree })).toMatchObject({ editable, toolCli });
+      expect(harnessCapabilities(state, { presets, tools, toolTree })).toMatchObject({
+        editable,
+        registered,
+      });
     for (const absent of [null, join(state, "missing")]) {
       expect(harnessCapabilities(state, { ...harness, toolTree: absent })).toEqual({
         programs: [],

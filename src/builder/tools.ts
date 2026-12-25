@@ -50,8 +50,9 @@ import { poolOf, practiceRecords } from "../kernel/reports.ts";
 import { releasedVersions, taskStates } from "../kernel/task.ts";
 import { addToSet, clockText, mean, plural } from "../meta/text.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isString, numberOf, textOf } from "../meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, textOf } from "../meta/json-shape.ts";
 import { short } from "../campaign/admission.ts";
+import { tokensWritten } from "../campaign/summary.ts";
 import { join } from "../meta/path.ts";
 import { pooled } from "../meta/subprocess.ts";
 import { asError, errorMessage } from "../meta/process.ts";
@@ -74,7 +75,6 @@ import {
 import {
   measuredClause,
   type ModePrompts,
-  passingComparison,
   replicateDivergence,
   sandboxNotice,
   workingLine,
@@ -183,12 +183,10 @@ function usedText(solve: Solve | undefined): string {
   const { wallSeconds, modelTurns } = asRecord(start.limits) ?? {};
   if (!isNumber(end.seconds) || !isNumber(end.turns) || !isNumber(wallSeconds)) return "";
   const given = isNumber(modelTurns) ? ` of ${String(modelTurns)}` : "";
-  const tokens = asRecord(end.tokens);
-  const counted =
-    tokens === null
-      ? ""
-      : `, and read ${String(numberOf(tokens.input) + numberOf(tokens.cacheRead) + numberOf(tokens.cacheWrite))} tokens and wrote ${String(numberOf(tokens.output))}`;
-  return ` It took ${clockText(end.seconds)} of ${clockText(wallSeconds)} and ${plural(end.turns, "model turn")}${given}${counted}.`;
+  const written = tokensWritten(end);
+  const wrote = written === null ? "" : `, and wrote ${String(written)} tokens`;
+  const cost = isNumber(end.billed) ? ` It cost $${end.billed.toFixed(2)}.` : "";
+  return ` It took ${clockText(end.seconds)} of ${clockText(wallSeconds)} and ${plural(end.turns, "model turn")}${given}${wrote}.${cost}`;
 }
 
 function callsText(calls: readonly Call[], programs: readonly string[]): string {
@@ -381,8 +379,12 @@ function pairedSummary(
       );
     }
   }
-  const passing = (ids: readonly string[]) =>
-    ids.filter(passOf).map((id) => folded.solves.get(id)?.end ?? {});
+  const all = [...pairs.values()];
+  const costOf = (side: "fresh" | "old") => {
+    const bills = all.map((p) => p[side].map((id) => folded.solves.get(id)?.end?.billed));
+    return bills.every((task) => task.every(isNumber)) ? mean(bills.map((task) => mean(task) ?? 0)) : null;
+  };
+  const [cost, against] = [costOf("fresh"), costOf("old")];
   const prefix = "Paired vs reference";
   const scope = !hasJudge(objective)
     ? ""
@@ -404,13 +406,16 @@ function pairedSummary(
       ),
     aaDiffs.length > 0 &&
       tally(`reference against itself on ${plural(aaDiffs.length, "repeated task")}`, aaDiffs),
+    cost !== null &&
+      against !== null &&
+      `mean cost of a solve on these tasks $${cost.toFixed(2)} vs $${against.toFixed(2)}`,
   ].filter(Boolean);
   return {
     lineFor: (version: string) => {
       const entry = pairs.get(version);
       return entry === undefined
         ? ""
-        : `${prefix}: ${entry.result}${entry.repeated ? "" : " (under 2 solves per arm; weak evidence)"}.${itemDeltaText(folded.verdicts, entry, codeItems)}${passingComparison(passing(entry.fresh), passing(entry.old))}`;
+        : `${prefix}: ${entry.result}${entry.repeated ? "" : " (under 2 solves per arm; weak evidence)"}.${itemDeltaText(folded.verdicts, entry, codeItems)}`;
     },
     summary: digests.size === 1 ? `${scope}${summary.join("; ")}.` : scope.trim(),
   };
@@ -513,7 +518,7 @@ async function formatPracticeResults(
   const names = [`the objective (${request.contract.objective?.quantity ?? ""})`];
   const name = () => names.shift() ?? "the objective";
   const [againstFor, stands] = [againstOf(events, request.contract), effectiveRulings(events)];
-  const solves = new Map(focused.finished.map((s) => [s.id, s]));
+  const solves = new Map(practiceRan(events).map((s) => [s.id, s]));
   const calls = readSolveCalls(
     request.log,
     flat.map(({ solve }) => solve),
@@ -572,7 +577,7 @@ export function practiceTool(bench: Bench): AgentTool {
   let inFlight = 0;
   return tool({
     name: "practice",
-    description: `Run the solver on released tasks. Broken harnesses spend nothing. Returns solve IDs for read_trace, time, turns, tokens, calls, files, validity and, where code alone scores, bands against the author’s answer. A single solve is weak evidence. Each delivery lands in delivered/<task>/<name>/, and delivered/<task>/sides.json says which harness made it.`,
+    description: `Run the solver on released tasks. Broken harnesses spend nothing. Returns solve IDs for read_trace, cost, time, turns, calls, files, validity and, where code alone scores, bands against the author’s answer. A single solve is weak evidence. Each delivery lands in delivered/<task>/<name>/, and delivered/<task>/sides.json says which harness made it.`,
     parameters: Type.Object({
       tasks: Type.Array(Type.String(), { minItems: 1, description: "Practice task ids." }),
       under: Type.Optional(

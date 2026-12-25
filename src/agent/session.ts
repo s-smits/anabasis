@@ -70,7 +70,6 @@ export interface AgentSpec {
   readonly tools: readonly AgentTool[];
   readonly env?: ExecutionEnv;
   readonly toolTree?: string | ToolOverlay | null;
-  readonly toolCliStaging?: string | undefined;
   readonly toolBuild?: string | null | undefined;
   readonly trace?: { readonly log: string; readonly of: TraceRole; readonly as?: () => string };
   readonly before?: () => void | Promise<void>;

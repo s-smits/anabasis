@@ -31,7 +31,7 @@ import {
   keyIfDefined,
   textOf,
 } from "../meta/json-shape.ts";
-import { isSafePathSegment, join } from "../meta/path.ts";
+import { isSafePathSegment } from "../meta/path.ts";
 import { asError, errorMessage, runtimeProcess } from "../meta/process.ts";
 import type { Api, ImageContent, Model } from "@earendil-works/pi-ai";
 import {
@@ -45,9 +45,7 @@ import {
 } from "@earendil-works/pi-durable/tools";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { CODING_TOOLS } from "../meta/bundle-layout.ts";
-import { mkdirSync, replaceFile, writeFileSync } from "../meta/filesystem.ts";
-import CLI from "./ana-tool.py" with { type: "text" };
-import { shellQuote, toolCliDir } from "../sandbox/isolation.ts";
+import { shellQuote } from "../sandbox/isolation.ts";
 import { type CommandSandbox, heldSeconds } from "./command.ts";
 
 export interface PublicResource {
@@ -580,48 +578,11 @@ function assembleCodingTools(
   ];
 }
 
-const optionOf = (property: string) =>
-  property
-    .replaceAll(/([A-Z])([A-Z][a-z])/gu, "$1-$2")
-    .replaceAll(/([a-z0-9])([A-Z])/gu, "$1-$2")
-    .toLowerCase()
-    .replaceAll(/[_-]+/gu, "-")
-    .replaceAll(/^-|-$/gu, "");
-
-function extractOptions({ name, description, parameters }: ProgramTool) {
-  const schema = asRecord(parameters) ?? {};
-  const fields = Object.entries(asRecord(schema.properties) ?? {});
-  const required = new Set(Array.isArray(schema.required) ? schema.required : []);
-  const claimed = new Set(fields.map(([property]) => optionOf(property)));
-  const used = new Set(["help"]);
-  const options = fields.map(([property, field]) => {
-    const base = optionOf(property);
-    let cliName = base;
-    let suffix = 2;
-    while (used.has(cliName) || (cliName !== base && claimed.has(cliName))) {
-      cliName = `${base}-${String(suffix++)}`;
-    }
-    used.add(cliName);
-    const { type, description: help, enum: choices } = asRecord(field) ?? {};
-    return { property, cliName, required: required.has(property), type, description: help, choices };
-  });
-  return { name, description, options };
-}
-
-export function installToolCli(staged: string, tools: readonly ProgramTool[]): string {
-  const bin = toolCliDir(staged);
-  mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "ana-tool"), CLI, { mode: 0o755 });
-  replaceFile(join(bin, "tools.json"), capturedJsonStringify(tools.map(extractOptions)));
-  return bin;
-}
-
 export function codingTools(
   sandbox: CommandSandbox,
   selected: readonly CodingTool[],
   programs: readonly ProgramTool[] = [],
 ): AgentTool[] {
-  if (programs.length > 0 && selected.includes("bash")) installToolCli(sandbox.dirs.staged, programs);
   return assembleCodingTools(bashTool(sandbox), selected, programs);
 }
 

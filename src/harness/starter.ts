@@ -69,6 +69,8 @@ if sys.argv[1:] == ["--spec"]:
 
 try:
     args = json.loads(sys.argv[1])
+    if unknown := args.keys() - spec["parameters"].keys():
+        raise ValueError(f"unknown {', '.join(sorted(unknown))}")
     limits = json.loads(Path(args["limits"]).read_text(), parse_float=Decimal)
     rotas = {name: plan(limits, rule) for name, rule in RULES.items()}
     if "draft" in args:
@@ -83,7 +85,7 @@ try:
     out = Path(args["out"])
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(rotas[best]))
-except (OSError, ValueError, LookupError, TypeError) as error:
+except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
     print(f"No rota saved: {error}", file=sys.stderr)
     sys.exit(2)
 
@@ -111,9 +113,9 @@ Everything under \`harness/\` is yours, and it is there on every task! Each solv
 
 ## A few powerful tools
 
-Build few tools, each worth a whole stage that the solver would otherwise write, debug and wait for. Offer them: say what a tool does and when it helps, and leave the choice to the solver. One call runs every function that applies and says what it left out. Let a tool write its functions into the solver’s own script, so that the delivery also runs without your harness. Register what serves several kinds of task, or one that keeps coming back, and try it on several released ones. If the solver still writes the same code, the tool is too small, too rigid or comes at the wrong moment.
+Build few tools, each worth a whole stage that the solver would otherwise write, debug and wait for. Offer them: say what a tool does and when it helps, and leave the choice to the solver. One call runs every function that applies and says what it left out. Make a tool for what keeps coming back, and try it on several released tasks. If the solver still writes the same code, the tool is too small, too rigid or comes at the wrong moment.
 
-Thinking is a stage too. Take the solver’s calculation as a function, test what it takes for granted, and rerun it with other sound choices and values where the decision could turn on them. Time a small run first, use \`$ANA_SOLVE_CPUS\` workers and stop with what you have before a command would time out.
+A script that is part of a delivery must run without your harness, so let a tool write its functions into it. In a long calculation use \`$ANA_SOLVE_CPUS\` workers, and stop with what you have before a command would time out.
 
 The example tool below rests on this library, \`.toolchain/lib/rota.py\`:
 
@@ -127,11 +129,9 @@ Test imports from a fresh workspace, including package dependencies. For this ex
 
 Work from \`harness/\`. Each entry in \`agent/tools-spec.json\` names an executable at \`.toolchain/bin/<name>\`. It receives one JSON argument in the solver's workspace under shell limits.
 
-Every tool’s description and parameters load in every solve, so keep both short. Related tools can share a launcher. Keep build scripts outside \`bin/\`.
+A program in \`.toolchain/bin/\` is on PATH and costs the solver only its name. Registering it as well makes it a native tool, whose description and parameters load on every turn of every solve, so keep both short. Related tools can share a launcher. Keep build scripts outside \`bin/\`.
 
-Regenerate the manifest from the implementation’s schema or argument parser when it changes. Describe when to use each tool, its output, units and defaults. The example emits its definition with \`--spec\`.
-
-With Bash enabled, Anabasis generates \`ana-tool NAME --field value\` and help from the same parameters. Implement only the JSON entry point. For example, \`startDate\` becomes \`--start-date\`. Check \`--help\` for numbered flags when names collide. A boolean flag alone means true, or pass \`true\` or \`false\` explicitly. For a string list use one flag followed by several values. Omitted optional fields stay absent.
+Regenerate the manifest from the implementation’s schema or argument parser when it changes. Describe each tool’s output, units and defaults, and never tell the solver to call it first or last. The example emits its definition with \`--spec\`.
 
 Save this adapter as \`.toolchain/bin/${PLANNER}\`.
 
@@ -152,9 +152,9 @@ PY
 .toolchain/bin/${PLANNER} '{"limits":"data/limits.json","out":"results/rota.json"}'
 \`\`\`
 
-Run \`check_harness\` after changing the manifest to enable the CLI in your shell. Try \`ana-tool --help\`, \`ana-tool ${PLANNER} --help\` and \`ana-tool ${PLANNER} --limits data/limits.json --out results/rota.json --draft draft.json\` from the fixture directory. Remove fixtures before freezing.
+Run \`check_harness\` after changing the manifest, and remove fixtures before freezing.
 
-Use distinct names of up to 45 letters, digits, underscores or hyphens, starting with a letter. A type alone (e.g. \`"path": "string"\`) is a required argument. Use the object form above for descriptions and optional arguments. For a fixed choice use \`{"type":"string","enum":["hours","days"],"description":"Time unit"}\`. The native call and CLI reject other values. Check the same choices in the library for direct imports. Apply defaults only to omitted options. Use \`string\`, \`number\`, \`integer\`, \`boolean\` or \`string[]\`. For no arguments use \`{}\`. Check valid, misspelt and omitted options against known results, including combinations that take different code paths. Pass paths for large inputs. You can change the coding tools in \`presets\`. Without a spec the solver gets the four defaults.
+Use distinct names of up to 45 letters, digits, underscores or hyphens, starting with a letter. A type alone (e.g. \`"path": "string"\`) is a required argument. Use the object form above for descriptions and optional arguments. For a fixed choice use \`{"type":"string","enum":["hours","days"],"description":"Time unit"}\`. Types are \`string\`, \`number\`, \`integer\`, \`boolean\` and \`string[]\`. For no arguments use \`{}\`. A native call refuses a wrong type or choice. A call from Bash reaches the program unchecked, so let the program refuse them too. Pass paths for large inputs. You can change the coding tools in \`presets\`. Without a spec the solver gets the four defaults.
 
 ## Other components
 

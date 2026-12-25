@@ -542,7 +542,7 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
           fauxAssistantMessage(fauxToolCall("inspect", {}), toolUse),
           fauxAssistantMessage(
             fauxToolCall("bash", {
-              command: `ana-tool inspect && ! touch "$ANA_TOOLCHAIN_BUILD/bin/helper" && echo 'export SOLVE_MARK=visible' > "$ANA_TOOLCHAIN/env.sh" && echo 'import os; print("shell-edit", os.environ["SOLVE_MARK"])' >> "$ANA_TOOLCHAIN/lib/dispatch"`,
+              command: `"$ANA_TOOLCHAIN/bin/inspect" '{}' && ! touch "$ANA_TOOLCHAIN_BUILD/bin/helper" && echo 'export SOLVE_MARK=visible' > "$ANA_TOOLCHAIN/env.sh" && echo 'import os; print("shell-edit", os.environ["SOLVE_MARK"])' >> "$ANA_TOOLCHAIN/lib/dispatch"`,
             }),
             toolUse,
           ),
@@ -623,7 +623,7 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
       expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
       expect(sent[0]?.match(/Inspect batch \d+\./gu)).toHaveLength(tools.length);
       expect(sent[0]).not.toContain('"name":"bash"');
-      expect(sent[0]).not.toContain("ana-tool NAME");
+      expect(sent[0]).not.toContain("one JSON argument");
       expect(sent[0]).not.toContain("executables are on PATH");
       expect(sent[0]).not.toContain("Reusable files under");
       expect(sent[0]).not.toContain("## CLI programs");
@@ -634,15 +634,12 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
     },
   );
 
-  it("rejects unknown options before native or CLI dispatch while preserving defaults", async () => {
+  it("refuses a wrong choice in a native call and runs the same program by its path in Bash", async () => {
     const run = (name: string, args: JsonObject) => fauxAssistantMessage(fauxToolCall(name, args), toolUse);
-    const { request, events } = setup([
+    const { sent, request, events } = setup([
       run("convert", { unit: "hr" }),
-      run("bash", { command: "ana-tool convert --unit hr" }),
-      run("bash", { command: "test ! -f answer.json && ana-tool convert --help" }),
       run("convert", { unit: "hours" }),
-      run("bash", { command: "ana-tool convert --unit days" }),
-      run("bash", { command: "ana-tool convert" }),
+      run("bash", { command: `"$ANA_TOOLCHAIN/bin/convert" '{"unit": "days"}'` }),
       run("submit", {}),
     ]);
     const unit = { type: "string", description: "Time unit", enum: ["hours", "days"], optional: true };
@@ -657,11 +654,10 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
     const calls = events()
       .filter(({ kind }) => kind === "solve.call")
       .map(({ data }) => data);
-    expect(calls.map((call) => call.isError)).toEqual([true, true, false, false, false, false, false]);
-    expect(calls[2]?.text).toContain("hours,days");
-    expect(calls[3]?.text).toContain('convert {"unit":"hours"}');
-    expect(calls[4]?.text).toContain('convert {"unit": "days"}');
-    expect(calls[5]?.text).toContain("convert {}");
+    expect(calls.map((call) => call.isError)).toEqual([true, false, false, false]);
+    expect(calls[1]?.text).toContain('convert {"unit":"hours"}');
+    expect(calls[2]?.text).toContain('convert {"unit": "days"}');
+    expect(sent[0]).toContain("one JSON argument");
   });
 
   it("reports Solver time to the Builder before the private verifier runs", async () => {
@@ -683,77 +679,6 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
   it("is refused as practice under a condition that names another harness, or none", async () => {
     const { request } = setup(answer.slice(-2));
     await expect(practised(request)).rejects.toThrow("under a condition that names none");
-  });
-
-  it.concurrent("maps CLI flags to the original native keys without running the tool for help", async () => {
-    const { sent, request, events } = setup([
-      fauxAssistantMessage(
-        fauxToolCall("bash", {
-          command: "ana-tool --help && ana-tool echo_args --help && test ! -f answer.json",
-        }),
-        toolUse,
-      ),
-      fauxAssistantMessage(
-        fauxToolCall("bash", {
-          command: `ana-tool echo_args --start-date 'a b' --start-date-3 c --start-date-2 42 --help-2 --files 'one two' --files '$(echo three)' --rate 5 --input-csv sheet --group-id row --sql query`,
-        }),
-        toolUse,
-      ),
-      fauxAssistantMessage(
-        fauxToolCall("bash", {
-          command: `ana-tool echo_args --startDate 'a b' --start_date c --start-date-2 42 --help-2 false --files 'one two' --files '$(echo three)' --rate 5 --inputCSV sheet --groupID row --SQL query`,
-        }),
-        toolUse,
-      ),
-      fauxAssistantMessage(
-        fauxToolCall("bash", {
-          command: `for x in NaN inf -inf 1e500; do ana-tool echo_args --rate="$x" --start-date a --start-date-3 b --start-date-2 42 --help-2 false --files ok --input-csv sheet --group-id row --sql query 2>&1 || continue; exit 1; done; ! ana-tool echo_args --rate 1 --start-date a --start-date-3 b --start-date-2 42 --help-2 false --files --input-csv sheet --group-id row --sql query 2>&1; ! ana-tool echo_args --help-2 maybe 2>&1`,
-        }),
-        toolUse,
-      ),
-      fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
-    ]);
-    writeHarness(request.harness, {
-      spec: {
-        presets: ["bash"],
-        tools: [
-          {
-            name: "echo_args",
-            description: "Show arguments.",
-            parameters: {
-              start_date: "string",
-              startDate: { type: "string", description: "First date. 100% literal." },
-              "start-date-2": "integer",
-              help: "boolean",
-              files: "string[]",
-              rate: "number",
-              inputCSV: "string",
-              groupID: "string",
-              SQL: "string",
-            },
-          },
-        ],
-      },
-    });
-    linkLauncher(request.harness, ["echo_args"]);
-    expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
-    expect(sent[0]).toContain("ana-tool NAME --help");
-    expect(sent[0]?.match(/"name":"echo_args"/gu)).toHaveLength(1);
-    expect(sent[0]).not.toContain('"name":"ana-tool"');
-    expect(sent[0]).toContain("Reusable files under");
-    const calls = events().filter(({ kind }) => kind === "solve.call");
-    expect(calls[0]?.data.isError).toBe(false);
-    expect(calls[0]?.data.text).toContain("First date. 100% literal.");
-    expect(calls[0]?.data.text).toContain("--flag=value");
-    const invalid = calls[3]?.data.text;
-    if (!isString(invalid)) throw new Error("Missing CLI diagnostics");
-    expect(invalid.match(/expected a finite number/gu)).toHaveLength(4);
-    expect(invalid).not.toContain("Traceback");
-    const expectedJson =
-      'echo_args {"startDate": "a b", "start_date": "c", "start-date-2": 42, "help": false, "files": ["one two", "$(echo three)"], "rate": 5, "inputCSV": "sheet", "groupID": "row", "SQL": "query"}';
-    expect(invalid).toContain("expected true or false");
-    expect(calls[1]?.data.text).toContain(expectedJson.replace('"help": false', '"help": true'));
-    expect(calls[2]?.data.text).toContain(expectedJson);
   });
 
   it.concurrent(

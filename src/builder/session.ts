@@ -518,7 +518,6 @@ async function converse(
     tools,
     ...keyIfDefined("env", env),
     toolTree: join(bench.home, HOME_TOOL_TREE),
-    toolCliStaging: bench.staged,
     trace: { log, of: "build" },
     before: halted,
     afterTools: async () => (early.length === 0 ? null : early.splice(0).join("\n\n")),

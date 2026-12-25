@@ -18,7 +18,6 @@ import {
   codingTools,
   directCodingTools,
   ending,
-  installToolCli,
   selectedCodingTools,
   tavilySearchTools,
   text,
@@ -218,7 +217,6 @@ async function rollout(ask: Asked, root: string) {
   const envScript = toolTreeEnv(harness.toolTree);
   const said = { submitted: false };
   const capabilities = harnessCapabilities(ask.harness, harness, toolBuild);
-  const toolCli = capabilities.toolCli === true;
   const selected = selectedCodingTools(harness.presets);
   const visiblePrograms = capabilities.programs;
   const prompt = promptEnvelope({
@@ -257,7 +255,6 @@ async function rollout(ask: Asked, root: string) {
         clock,
       })
     : null;
-  if (sandbox === null && toolCli) path.unshift(installToolCli(dirs.staged, harness.tools));
   const prefix = path.length === 0 ? undefined : `export PATH=${shellQuote(path.join(":"))}:"$PATH"`;
   if (ask.dryRun) {
     const network = sandbox?.base.network ?? true;
@@ -360,7 +357,6 @@ async function rollout(ask: Asked, root: string) {
       tools,
       env,
       toolTree: sandbox?.dirs.overlay ?? sandbox?.toolTree ?? harness.toolTree,
-      toolCliStaging: toolCli ? dirs.staged : undefined,
       toolBuild,
       trace: { log, of: "solve" },
       turns,

@@ -1319,7 +1319,7 @@ describe.concurrent("a Builder session", () => {
       expect(ref).toContain(
         `${mode === "failed solve" ? "Working" : "Previous"} candidate ${candidate.slice(0, 8)}: passed ${mode === "failed solve" ? "0" : "1"} of 1`,
       );
-      expect(ref).toContain(mode === "failed solve" ? "vs reference: behind" : "Passing solves");
+      expect(textOf(ref).includes("vs reference: behind")).toBe(mode === "failed solve");
     },
   );
 
@@ -1536,6 +1536,8 @@ describe.concurrent("a Builder session", () => {
         call("practice", { tasks: ["t-2"] }),
         call("practice", { tasks: ["t-2"], under: "reference" }),
         call("practice", { tasks: ["t-2"] }),
+        call("practice", { tasks: ["t-1"] }),
+        call("practice", { tasks: ["t-1"], under: "reference" }),
         finish,
       ],
       [],
@@ -1544,10 +1546,13 @@ describe.concurrent("a Builder session", () => {
       contract,
     );
     const { log } = s.request;
+    const unpriced = '"ending":{"outcome":"fail","kind":"rejected"}';
+    writeFileSync(log, readFileSync(log, "utf8").replace(unpriced, `"billed":0.2,${unpriced}`));
     let count = 0;
     await session(
       {
         ...s.request,
+        limits: { ...s.request.limits, practiceSolves: 5 },
         practise: async (task, _dir, harness) => {
           const reference = harness === s.digest;
           const solve = `p-${String(++count)}`;
@@ -1563,7 +1568,7 @@ describe.concurrent("a Builder session", () => {
             solve,
             turn: 1,
             tool: "bash",
-            args: { command: "ana-tool inspect" },
+            args: { command: "$ANA_TOOLCHAIN/bin/inspect" },
             isError: count === 1,
             text: "",
           });
@@ -1578,6 +1583,7 @@ describe.concurrent("a Builder session", () => {
             ending: { outcome: "pass" },
             seconds: reference ? 60 : count * 10,
             turns: reference ? 8 : count + 1,
+            billed: reference ? 0.4 : count / 10,
             tokens: { output: reference ? 900 : count * 100 },
           });
           return { solve, ending: { outcome: "pass" } };
@@ -1586,16 +1592,13 @@ describe.concurrent("a Builder session", () => {
       s,
       s.walled,
     );
-    const [first, second, third] = s
+    const [first, second, third, , fifth] = s
       .of(BUILD_CALL)
       .flatMap((row) => (row.tool === "practice" && isString(row.text) ? [row.text] : []));
-    expect(first).not.toContain("Passing solves");
-    expect(second).toContain(
-      "Passing solves (candidate vs reference): 1 vs 1; mean turns 2.0 vs 8.0; mean seconds 10.0 vs 60.0; mean tokens written 100.0 vs 900.0.",
-    );
-    expect(third).toContain(
-      "Passing solves (candidate vs reference): 2 vs 1; mean turns 3.0 vs 8.0; mean seconds 20.0 vs 60.0; mean tokens written 200.0 vs 900.0.",
-    );
+    expect(first).not.toContain("mean cost");
+    expect(fifth).toContain("mean cost of a solve on these tasks $0.30 vs $0.35.");
+    expect(second).toContain("mean cost of a solve on these tasks $0.10 vs $0.40.");
+    expect(third).toContain("mean cost of a solve on these tasks $0.20 vs $0.40.");
     for (const result of [second, third]) {
       expect(result).toContain(
         "Code tied, qualitative work unassessed (under 2 solves per arm; weak evidence)",
@@ -1730,9 +1733,6 @@ describe.concurrent("a Builder session", () => {
       for (const [i, run] of runs.entries()) {
         expect(told[i]).toContain(run[2]);
         expect(told[i]).toContain(`${[scope, run[3]].filter(Boolean).join(" ")}\n`);
-        const valid = (arm: string) =>
-          runs.slice(0, i + 1).some(([under, passed]) => under === arm && passed);
-        expect(told[i]?.includes("Passing solves")).toBe(valid(ref) && valid(own));
       }
     }
   });
@@ -2731,7 +2731,7 @@ describe.concurrent("what crosses to the Builder", () => {
 });
 
 describe.concurrent("what a practice solve used", () => {
-  it("is its time of its limit, the model's turns, the tokens it read and wrote, its failed calls and the calls that ran each program, and nothing the log does not hold", async () => {
+  it("is its time of its limit, the model's turns, the tokens it wrote, its cost, its failed calls and the calls that ran each program, and nothing the log does not hold", async () => {
     const s = await setup([call("practice", { tasks: ["t-1", "t-2", "t-1", "t-2"] }), finish], [], true);
     const limits = { ...LIMITS, wallSeconds: 480 };
     const traced: readonly (readonly (readonly [string, string, boolean])[])[] = [
@@ -2755,6 +2755,7 @@ describe.concurrent("what a practice solve used", () => {
         finished: {
           turns: 2,
           seconds: 4.7,
+          billed: 0.284,
           tokens: { input: 4, cacheRead: 4105, cacheWrite: 4285, cacheWrite1h: 0, output: 131 },
         },
       },
@@ -2788,7 +2789,7 @@ describe.concurrent("what a practice solve used", () => {
     const line = (said: string) => JSON.stringify(`${said}\n`).slice(1, -1);
     expect(s.sent[1]).toContain(
       line(
-        "t-1: pass. Solve s-used-1. It took 4 s of 8 min and 2 model turns of 10, and read 8394 tokens and wrote 131. It made 8 tool calls; failed: #2 bash, #3 bash, #4 bash, #5 bash, #8 WebSearch. Harness programs run: hello 3 (1 failed, 1 multi-cmd failed).",
+        "t-1: pass. Solve s-used-1. It took 4 s of 8 min and 2 model turns of 10, and wrote 131 tokens. It cost $0.28. It made 8 tool calls; failed: #2 bash, #3 bash, #4 bash, #5 bash, #8 WebSearch. Harness programs run: hello 3 (1 failed, 1 multi-cmd failed).",
       ),
     );
     expect(s.sent[1]).toContain(
@@ -3163,7 +3164,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
           }),
         }),
         call("check_harness", {}),
-        call("bash", { command: "ana-tool greet --help && ana-tool greet" }),
+        call("bash", { command: `"$ANA_TOOLCHAIN/bin/greet" '{}'` }),
         call("bash", {
           command: String.raw`cp harness/.toolchain/env.sh env-save && printf 'echo one\necho no library$SOURCED\nexport SOURCED=1\nfalse\n' >> harness/.toolchain/env.sh && mv harness/.toolchain/bin/greet greet-save && printf '#!/bin/sh\n[ "$1$SOURCED" = "{}" ] && [ ! -e harness ] || exit 1\nexec ./missing-tool\n' > harness/.toolchain/bin/greet && chmod +x harness/.toolchain/bin/greet`,
         }),
@@ -3206,8 +3207,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[10]).toContain("Successfully replaced 1 block(s)");
     expect(calls[11]).toContain("Always multiply before you record.");
     expect(calls[12]).toContain("greet");
-    expect(calls[14]).toContain("ana-tool");
-    expect(calls[15]).toContain("Greet someone.");
+    expect(calls[14]).toContain("loaded on every turn");
     expect(calls[15]).toContain("installed-greeting");
     expect(calls[17]).toContain("Startup check (clean PYTHONPATH): bin/greet:");
     expect(calls[17]).toContain("env.sh returned status 1 when sourced: no library.");

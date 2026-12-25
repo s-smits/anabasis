@@ -531,7 +531,8 @@ describe("the Builder's filter over that reading", () => {
       tasks: null,
       target: 12,
     });
-    c.compared("g-6", { old: HA, fresh: HB }, tallied("no-step", 2, 2));
+    const priced = { ...tallied("no-step", 2, 2), billed: { old: 2, fresh: 1 } };
+    c.compared("g-6", { old: HA, fresh: HB }, priced);
     expect(formatComparisonHistory(campaignOf(c.events()).steps).at(-1)).toMatch(
       /bbbbbbbb.*aaaaaaaa.*4 tasks.*5 turns.*2 won.*0 lost.*2 tied.*inconclusive/u,
     );
@@ -539,8 +540,10 @@ describe("the Builder's filter over that reading", () => {
     expect(told[0]).toContain(
       "Mean solve: $1.50 / 14.0 turns / 222.4s vs reference $1.50 / 14.0 turns / 222.4s.",
     );
-    expect(formatComparisonHistory(campaignOf(c.events()).steps).at(-1)).toContain(
-      "(inconclusive: ahead, short of the step bar).",
+    const last = formatComparisonHistory(campaignOf(c.events()).steps).at(-1);
+    expect(last).toContain("(inconclusive: ahead, short of the step bar).");
+    expect(last).toContain(
+      "Mean solve: $1.00 / 14.0 turns / 222.4s vs reference $2.00 / 14.0 turns / 222.4s.",
     );
   });
 

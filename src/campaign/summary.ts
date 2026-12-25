@@ -253,7 +253,11 @@ function compared(events: readonly LogEvent[], id: string, shared: Shared, began
   const told = setting === undefined ? asRecord(solves[0]?.start.limits)?.modelTurns : setting.modelTurns;
   const pairs = last === undefined ? [] : pairsReported(events, last);
   const [old, fresh, ran] = [textOf(start.old), textOf(start.fresh), ranUnder(events, solves)];
-  const [oldMean, freshMean] = [sideMeanOf(ran, old), sideMeanOf(ran, fresh)];
+  const meanOf = (harness: string, side: "old" | "fresh") => {
+    const solve = sideMeanOf(ran, harness);
+    return solve && { ...solve, billed: report?.billed?.[side] ?? solve.billed };
+  };
+  const [oldMean, freshMean] = [meanOf(old, "old"), meanOf(fresh, "fresh")];
   const ruled = countBy(solves, ({ id: s }) => shared.rulings.get(s) ?? "");
   const outcome = reportOutcome(report, releasedFamiliesOf(events, undefined, began), numberOf(start.level));
   return {

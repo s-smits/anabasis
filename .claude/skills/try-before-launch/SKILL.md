@@ -73,14 +73,3 @@ Keep three things apart.
 - **Next step:** `advance`, `simplify`, `rework` or `drop`, with the simplest cause you found.
 
 Turn a confirmed defect into a test. Move finished seeds to Trash (`/usr/bin/trash .ana/d2/sim-<what>`).
-
-## When to combine or hand off
-
-| Scenario | Combine with / hand off to |
-| --- | --- |
-| Changing scoring or task draws | [promotion-tuner](../promotion-tuner/SKILL.md) (`replay.ts` over the archive) |
-| Changing what a seat can see | [design-and-seats](../design-and-seats/SKILL.md) (`seat-view.ts`) |
-| Rewriting a whole compartment | [commit-r](../commit-r/SKILL.md) |
-| Finding where archived runs failed | [whole-run-investigation](../whole-run-investigation/SKILL.md) + [campaign-checkup](../campaign-checkup/SKILL.md) |
-| Moving a cleared change to a fresh campaign | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) + [run-management](../run-management/SKILL.md) |
-| Finding a flaw in the design itself | [system-audit](../system-audit/SKILL.md) |

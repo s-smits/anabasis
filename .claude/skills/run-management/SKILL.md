@@ -53,14 +53,5 @@ Pin a published catalogue with `--at <commit>`. Use `launch` with `--prompt-file
 - **`continue`:** reuses latest receipt flags/login (`--budget` raises cap); refuses `--at` another commit while `openComparisons` is non-empty.
 - **`pause` vs `stop`:** `pause` appends a `PAUSE` word immediately (`reported`, `promoted`, `examined`, `finished`, `compacted`, or `|`-joined; `reported` waits until a step that was read is promoted) and is followed by WRI. `--pre-solves` (`--after pre-solves`) lets an open comparison report and both seats act on it, then stops with the candidate frozen, its tasks written and the next comparison named in the log, before any of that comparison’s solves. Practice solves still run. With an Examiner seated, `continue` compares the same pair on those tasks under a new number. A run on source without the word refuses it. `stop --yes` kills in-flight processes immediately and belongs solely to the operator (`AGENTS.md` §3).
 - **`keep` & signals:** `keep` rotates logins across waits (`ANA_KEEP=off` disables) and restarts after crashes (`<= 3` without a turn) until the campaign’s first `build.started`. After that it leaves the writer in place during waits. If the writer dies, `keep` can restart it only with an open durable Builder. A relaunch resumes that conversation and settles outstanding host work. `tools/campaign/signal.ts --name <name>` sends `--stop "<why>"`, `--budget N`, or `--tasks "<why>"` invisibly to seats. `sync` refuses solver-visible updates on busy hosts without `--force`.
+- **A quick look, free and read-only:** `runs pulse`, `runs alerts` and `wri2p2.ts due` for trouble, `reading.ts <name>` for the last comparison, `table.ts --rows harnesses` and `harness-versions.ts <name> --chain` for the size of the harness.
 - **Status reports:** always include per live run: phase/position, ETA from archived runs, armed pauses (`heldBy`), live smart hooks/waiters (and whether they survive session close), and sent signals.
-
-## When to combine or hand off
-
-| Scenario | Combine with / hand off to |
-| --- | --- |
-| Fast read-only mid-run health, harness size, climb, and A/A snapshot | [campaign-checkup](../campaign-checkup/SKILL.md) (`runs pulse`, `table.ts --rows harnesses`, `runs view`) |
-| Deciding whether to continue or pause, and what the next run should test | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) + [whole-run-investigation](../whole-run-investigation/SKILL.md) |
-| Debugging why a campaign refused a move, hit a stop counter, or ended | [campaign-mechanics](../campaign-mechanics/SKILL.md) |
-| Seeding or rehearsing a candidate fix before live fleet launch | [try-before-launch](../try-before-launch/SKILL.md) (`runs seed`, `runs rehearse`) |
-| Exporting traces, open PRs or pasteable briefs for external review | [oracle-handover](../oracle-handover/SKILL.md) (`grab-traces.ts`, `document.ts`) |

@@ -64,7 +64,7 @@ const CATEGORY_OF: readonly (readonly [RegExp, string])[] = [
   [/^src\/kernel\/(?:log|task|trace|reports)\.ts$|^packages\/ui\//u, "log"],
   [/^tools\/campaign\/(?:close|host)\.ts$|^src\/agent\/session\.ts$|^src\/kernel\/meter\.ts$/u, "economy"],
   [
-    /^src\/kernel\/(?:compare|size|condition)\.ts$|^src\/campaign\/(?:comparison|round|admission)\.ts$|^tools\/campaign\/checkpoint\.ts$|^\.claude\/skills\/(?:comparison-reading|comparison-review|promotion-tuner)\//u,
+    /^src\/kernel\/(?:compare|size|condition)\.ts$|^src\/campaign\/(?:comparison|round|admission)\.ts$|^tools\/campaign\/checkpoint\.ts$|^\.claude\/skills\/(?:comparison-reading|promotion-tuner)\//u,
     "comparison",
   ],
   [

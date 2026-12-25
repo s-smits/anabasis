@@ -75,14 +75,3 @@ bun run split -- <pr> --yes   # split stack prefix (operator approval)
 Before `--merge --tag vX.Y.Z`: (1) proof runs by [lifecycle-policy.md](../run-improvement-campaign/references/lifecycle-policy.md), with a settled `buffer` run as canary ([anti-regression](../anti-regression/SKILL.md)); (2) three read-only reviewers over `origin/main..<top>`: **Measurement** (`seat-view.ts --base origin/main`, wall tests, `runs replay`, rungs), **Run's life** (kill/stop/limit recovery, locks, dry runs), **Owner & shape** (`git complexity origin/main <top>`, rules 12–13, hostile tests, `"Not done"`); (3) optional fluid pre-proof alignment pass once at stack top after `--sanitize` and before launching proof runs or dispatching `ci.yml` ([test-code-alignment](../test-code-alignment/SKILL.md): full-diff `reach.ts --diff origin/main` + changed-line mutation across the same configured sources, stacking any alignment-fix PR before proof receipts pin `headSha`).
 
 Release notes (`gh release edit vX.Y.Z --notes-file <file>`): 550–800 words — opening sentences (what changed, small vs big release, proof run), `Includes **N PRs from #a to #b**, merged at \`<sha>\`.`, 3–4 subject groups with counts/PRs, and **Validation and limits** (zero host/login/account names). Open every stack status report with PR number/base/head, bodies read (`n of N`), proof status, ETA, armed hooks, and net prod lines for consolidations.
-
-## When to combine or hand off
-
-| Scenario | Combine with / hand off to |
-| --- | --- |
-| Folding or shrinking a multi-PR open stack before release | [consolidate-stack](../consolidate-stack/SKILL.md) (`analyze.ts`, `republish.ts`) |
-| Cleaning your working diff (`H1`–`H11`) or rewriting a compartment before push | [simplify](../simplify/SKILL.md) or [commit-r](../commit-r/SKILL.md) |
-| Checking preflight obligations, CI budget, and check placement | [repository-practice](../repository-practice/SKILL.md) (`preflight.ts`, `local-checks.md`) |
-| Running the optional pre-proof stack reach and mutation alignment pass | [test-code-alignment](../test-code-alignment/SKILL.md) (`reach.ts` and `mutate.ts sweep`, both with `--diff origin/main`) |
-| Verifying dual-family `--proof` runs, unseen `after` reads, and A/A bar before `--merge --tag` | [campaign-checkup](../campaign-checkup/SKILL.md) + [comparison-reading](../comparison-reading/SKILL.md) + [run-improvement-campaign](../run-improvement-campaign/SKILL.md) |
-| Exporting "open PRs in md format" for an external review | [oracle-handover](../oracle-handover/SKILL.md) (`open-pulls.ts --diffs`) |

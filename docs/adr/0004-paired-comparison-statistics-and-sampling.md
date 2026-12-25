@@ -23,7 +23,7 @@ Promotion decisions rest on paired comparisons of a candidate harness against th
    - Only tasks proposed after the pair was frozen can be drawn (`poolOf`, `src/kernel/reports.ts`). `scoredSet` takes up to `target` of them, one family after another, in an order fixed by the public contract. No task is scored in two comparisons.
 
 4. **Archived starter confirmations stay readable (`src/campaign/climb.ts`, `againstStarter`, `starterReads`)**
-   - No campaign re-tests a promotion against the starter or reverts it. One comparison against the frozen incumbent on newly written tasks decides.
+   - No campaign re-tests a promotion against the starter or reverts it. One comparison on newly written tasks decides, against the harness compared last or the incumbent (`opponentOf`).
    - Older logs hold starter comparisons and reverts. A promotion there counts as confirmed only by the epoch's first starter comparison that tallied at least one task. Scores are negated to orient them from the reference's perspective, and `starterReads` separates tasks written after the promotion from those that selected it.
    - `benchEligibilityOf` (`tools/runs/bench-store.ts`) refuses a paid benchmark of an older promotion that no starter comparison confirmed.
 

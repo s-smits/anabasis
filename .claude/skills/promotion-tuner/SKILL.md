@@ -71,13 +71,3 @@ The sweep ran at level `0.02` on code objectives and side-by-side votes. It says
 | `unit=family` / `unit=cap2` | `90` / `107` | `7/211` (`6.1%`) / `6/228` (`5.1%`) | sharp power loss (`-70` / `-53` net steps) |
 | Fixed net-win share (`>= 0.25N`, `>= 0.3N`) or win ratio `>= 0.65` (`2026-11-29` sweep) | `321`, `288`, `352` | `54/388`, `31/354`, `119/522` | false steps far above bar |
 | Validity only (`objective=0`, `2026-11-29` sweep) | `33` | `0/19` | objective carries most steps |
-
-## When to combine or hand off
-
-| Scenario | Combine with / hand off to |
-| --- | --- |
-| Fast mid-run fleet pulse combining `table.ts --rows recent,harnesses` with live checks | [campaign-checkup](../campaign-checkup/SKILL.md) |
-| Interpreting scoring math, power, or unseen `after` starter confirmations | [comparison-reading](../comparison-reading/SKILL.md) (`starter-reads.ts`, `size.ts`) |
-| Diagnosing why a benchmark or arm dropped in `trend.ts --bench` | [comparison-review](../comparison-review/SKILL.md) + [whole-run-investigation](../whole-run-investigation/SKILL.md) |
-| Turning a replay-proved rule simplification into a clean owner rewrite | [simplify](../simplify/SKILL.md) / [commit-r](../commit-r/SKILL.md) → [stack-pr](../stack-pr/SKILL.md) |
-| Launching and judging a live ablation after off-policy replay passes | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) |

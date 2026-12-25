@@ -53,7 +53,6 @@ const ROUTES: readonly Route[] = [
     also: [
       ["claims & transfer framing", "comparison-reading"],
       ["forecasts, continue or pause, repairs", "run-improvement-campaign"],
-      ["comparison, external-bench or cross-solver diagnosis", "comparison-review"],
       ["archiving a run or an external review bundle", "oracle-handover"],
     ],
   },
@@ -62,10 +61,7 @@ const ROUTES: readonly Route[] = [
     command: /\bbun run runs (?:rehearse|seed)\b|--dry-run\b/u,
     said: "Rehearsals prove code paths and log events, not model behaviour (Auditor is empty, so scripted rejections remain unruled).",
     skill: "try-before-launch",
-    also: [
-      ["archive scoring or decision replay", "promotion-tuner"],
-      ["cross-solver seed comparison", "comparison-review"],
-    ],
+    also: [["archive scoring or decision replay", "promotion-tuner"]],
   },
   {
     id: "suite",
@@ -92,10 +88,7 @@ const ROUTES: readonly Route[] = [
     path: /(?:^|\/)src\/kernel\/(?:compare|reports|size|solve)\.ts$|(?:^|\/)src\/campaign\/(?:comparison|round|scheduler|admission|climb|state)\.ts$/u,
     said: "Evaluation (AGENTS.md §7; rules 1, 4, 5, 12): pre-register terms, solve both arms afresh, keep one owner per decision. Verify reader changes with `bun run runs replay` and replay decision-rule changes over `data/runs/` before editing (`size.ts`, `reading.ts`, `starter-reads.ts`).",
     skill: "comparison-reading",
-    also: [
-      ["archive decision or scoring replay", "promotion-tuner"],
-      ["comparison diagnosis", "comparison-review"],
-    ],
+    also: [["archive decision or scoring replay", "promotion-tuner"]],
   },
   {
     id: "campaign",
@@ -130,8 +123,7 @@ const ROUTES: readonly Route[] = [
     id: "outside",
     path: /(?:^|\/)studies\/harness2\//u,
     said: "External benchmarks (AGENTS.md §1 & §10): measure out-of-distribution transfer rather than gating promotions; verify experimental conditions and Starter rollout variance before attributing deficits to a harness.",
-    skill: "comparison-review",
-    also: [["external evaluation", "run-improvement-campaign"]],
+    skill: "run-improvement-campaign",
   },
   {
     id: "code",

@@ -25,4 +25,4 @@ A campaign opened without `freshIncumbent` can be read but not continued (`asser
 - `--reserve`: sits above observed single-solve bills (gates launch; never interrupts running solves; inspect with `runs view` before changing).
 - Selectors default to `--parent latest`, `--reference reference`: the harness the next candidate meets (`opponentOf`). `promoted` names the last one promoted, which a handover and a benchmark take.
 - Campaign practice draws on the remaining budget. Standalone Builder sessions default to 24 `--practice-solves`, subject to their own cap (`practiceLeft`, `src/builder/tools.ts`).
-- The Examiner chooses when to call `finish` within 240 minutes, 400 turns and 36 proposals per request (`tools/eval/examine.ts`). After promotion the host can request further work until the fresh pool reaches the powered floor or patience runs out.
+- The Examiner chooses when to call `finish` within 240 minutes, 400 turns and 36 proposals per request, more in proportion above 20 tasks (`tools/eval/examine.ts`). After promotion the host can request further work until the fresh pool reaches the powered floor or patience runs out.

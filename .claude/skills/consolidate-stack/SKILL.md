@@ -54,12 +54,3 @@ Target 5–10 groups (`I0`/`I1` -> `I2` -> `I3`), enforcing four hard ordering e
    ```
    List `--head` bottom-to-top through the highest moved PR, rebase mid-stack side PRs separately (`stackHolding` walks one chain), resume interrupted runs via `.git/ana-republish.json` (`--resume`), and verify `gh api repos/{owner}/{repo}/stacks` shows one clean native stack (`gh stack link <bottom> ... <top>` if needed). Fold fixes into an earlier PR only when no live run is pinned to its head.
 5. Re-prove with `bun run land -- <top> --sanitize` (dispatch `ci.yml` `linux` job if `src/sandbox/linux-bwrap.ts` changed), optionally run the fluid pre-proof alignment pass at the settled top ([test-code-alignment](../test-code-alignment/SKILL.md)) before starting proof runs so any fix PR lands before proof receipts pin `headSha`, and report PR reduction, net prod lines vs `origin/main` and pre-consolidation top, per-group complexity, bodies read, invalidated passes, and open operator decisions.
-
-## When to combine or hand off
-
-| Scenario | Combine with / hand off to |
-| --- | --- |
-| Branching, pushing, restacking, or landing the consolidated stack | [stack-pr](../stack-pr/SKILL.md) (`republish.ts`, `land --sanitize`, release notes) |
-| Applying `H1`–`H11` cuts and complexity measurements inside Mode B groups | [simplify](../simplify/SKILL.md) (`stack-complexity.py`, `not-slop`) |
-| Rewriting a high-churn or multi-patch compartment cleanly from scratch | [commit-r](../commit-r/SKILL.md) → [test-code-alignment](../test-code-alignment/SKILL.md) (step 5) |
-| Choosing which changes the next run should measure | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) |

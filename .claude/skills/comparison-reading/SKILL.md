@@ -35,13 +35,3 @@ bun .claude/skills/comparison-reading/scripts/starter-reads.ts <log|dir|name>...
 ## Transfer-first claim bar (before claiming any gain or fix)
 
 An in-loop `step` alone proves no gain. Lead with the outside read, then the fresh pair, then what decided it. [references/attribution-and-proof.md](references/attribution-and-proof.md) §2 holds the bar and the report template.
-
-## When to combine or hand off
-
-| Scenario | Combine with / hand off to |
-| --- | --- |
-| Quick mid-run check of live climb, harness size, and unseen `after` split | [campaign-checkup](../campaign-checkup/SKILL.md) (`table.ts --rows recent,harnesses`, `starter-reads.ts`) |
-| Testing any scoring, draw, or A/A threshold edit off-policy first | [promotion-tuner](../promotion-tuner/SKILL.md) (`replay.ts`, `simulate-scoring.ts`) |
-| Explaining *why* one arm beat another (especially on external `runs bench`) | [comparison-review](../comparison-review/SKILL.md) (sealed split + blind reading) |
-| Auditing an ended/paused run's full causal chain across 6 lanes | [whole-run-investigation](../whole-run-investigation/SKILL.md) → [run-improvement-campaign](../run-improvement-campaign/SKILL.md) |
-| Checking admission refusals, log events, or stop counters behind a reading | [campaign-mechanics](../campaign-mechanics/SKILL.md) (`runs view`, `admission.ts`) |

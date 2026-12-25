@@ -9,7 +9,7 @@ import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asArray, asRecord, isString } from "#src/meta/json-shape.ts";
 import { basename, join, normalize } from "#src/meta/path.ts";
 import { compareCodeUnits } from "#src/meta/digest.ts";
-import { isCampaign, packOf, type Run } from "../runs/registry.ts";
+import { packOf, type Run } from "../runs/registry.ts";
 import { tablesOf, VERDICTS, WRI } from "./findings.ts";
 
 export { WRI };
@@ -227,11 +227,7 @@ export function investigationIndex(
   const since = now - RECENT_DAYS * DAY_MS;
   const moved = runs
     .flatMap((run) => {
-      if (
-        !isCampaign(run) ||
-        run.seed === true ||
-        (statSync(run.path, { throwIfNoEntry: false })?.mtimeMs ?? 0) < since
-      ) {
+      if (run.seed === true || (statSync(run.path, { throwIfNoEntry: false })?.mtimeMs ?? 0) < since) {
         return [];
       }
       const where =

@@ -334,11 +334,7 @@ function stretchOf(args: CommandArgs): { readonly log: string; readonly from: nu
 
 async function releaseSeed(tree: string, name: string, log: string): Promise<void> {
   if (!existsSync(tree) || !existsSync(log) || !existsSync(join(dirname(log), SEED_FILE))) return;
-  await release(
-    { name, tree: realpathSync(tree), path: log, end: "comparison.reported", seed: true },
-    processes(),
-    "release",
-  );
+  await release({ name, tree: realpathSync(tree), path: log, seed: true }, processes(), "release");
 }
 
 async function runPostStartDebrief(input: {

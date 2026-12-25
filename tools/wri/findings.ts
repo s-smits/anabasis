@@ -7,8 +7,6 @@ export interface Lane {
   readonly number: number;
   readonly title: string;
   readonly standing: boolean;
-  readonly isolated: boolean;
-  readonly blind: boolean;
   readonly sideBySide: boolean;
   readonly label: string;
   readonly importance: number;
@@ -31,7 +29,7 @@ const OWNER_ROW = /^\| (`[^|]+) \|/u;
 const LABEL = /^Label: `([a-z]+)`\.$/u;
 const IMPORTANCE_LINE = /^Importance: (0(?:\.\d+)?|1)\.$/u;
 const MARKS = /^Marks: (none|`[a-z-]+`(?:, `[a-z-]+`)*)\.$/u;
-const MARK_NAMES = new Set(["standing", "alone", "blind", "side-by-side"]);
+const MARK_NAMES = new Set(["standing", "side-by-side"]);
 const FATES = ["repair", "carry", "operator", "none"] as const;
 const COLUMNS = ["id", "finding", "lanes", "standing", "owner", "importance", "verdict", "fate"] as const;
 const IMPORTANCE = /^I[0-3]$/u;
@@ -96,8 +94,6 @@ export function lanesOf(markdown: string): Lane[] {
         number: Number(number),
         title,
         standing: marks.has("standing"),
-        isolated: marks.has("alone"),
-        blind: marks.has("blind"),
         sideBySide: marks.has("side-by-side"),
         label,
         importance: Number(weight),

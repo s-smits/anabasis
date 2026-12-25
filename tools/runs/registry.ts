@@ -34,7 +34,6 @@ export interface Run {
   readonly name: string;
   readonly tree: string;
   readonly path: string;
-  readonly end: "comparison.reported" | "solve.finished";
   readonly seed?: boolean;
   readonly archived?: string;
 }
@@ -60,7 +59,6 @@ export const REPO = resolve(import.meta.dir, "..", "..");
 export const NAMING: ReadonlySet<string> = new Set(["stop", "continue", "pause", "keep", "copy"]);
 const SWITCHES = new Set(["--yes", "--all", "--json", "--hold", "--here", "--pre-solves"]);
 const BY_HAND = [EXAMINE, "tools/campaign/checkpoint.ts", "tools/campaign/session.ts", DRAFT];
-const CAMPAIGN_END = "comparison.reported";
 const PACK_REVISION = /(?:-anabasis)?(?:-v\d+[a-z0-9]*)?$/u;
 const LEGACY_TOOL_DIR = /(^|\/)tools\/(d2|d1b)\//u;
 const PROMPT_HEAD_BYTES = 65_536;
@@ -112,7 +110,6 @@ const campaignIn = (dir: string, name: string, tree: string): Run => ({
   name,
   tree,
   path: join(dir, name, LOG_FILE),
-  end: CAMPAIGN_END,
   seed: existsSync(join(dir, name, SEED_FILE)),
 });
 export const campaignOf = (tree: string, name: string): Run => campaignIn(join(tree, CAMPAIGNS), name, tree);
@@ -120,7 +117,6 @@ export const campaignsIn = (dir: string, tree: string): Run[] =>
   listed(dir)
     .filter((name) => existsSync(join(dir, name, LOG_FILE)))
     .map((name) => campaignIn(dir, name, tree));
-export const isCampaign = (run: Run): boolean => run.end === CAMPAIGN_END;
 
 export function packOf(name: string): string {
   const fresh = name.indexOf("-fresh-");
@@ -155,17 +151,7 @@ const writesCampaign = (args: readonly string[]): boolean =>
   runsAs(args, [CLI]) ? args.includes("rehearse") : runsAs(args, [BUILDER, ...BY_HAND]);
 
 const runsIn = (trees: readonly string[]): Run[] =>
-  trees.flatMap((tree) => [
-    ...campaignsIn(join(tree, CAMPAIGNS), tree),
-    ...listed(join(tree, ".ana", "live"))
-      .filter((file) => file.endsWith(".jsonl"))
-      .map((file) => ({
-        name: basename(file, ".jsonl"),
-        tree,
-        path: join(tree, ".ana", "live", file),
-        end: "solve.finished" as const,
-      })),
-  ]);
+  trees.flatMap((tree) => campaignsIn(join(tree, CAMPAIGNS), tree));
 
 const archivedIn = (main: string): Run[] => {
   const root = join(main, ARCHIVE);
@@ -183,7 +169,7 @@ export const runs = (repo = runtimeProcess.cwd()): Run[] => runsIn(worktrees(rep
 export const archived = (repo = runtimeProcess.cwd()): Run[] => archivedIn(mainTree(repo));
 export const everyRun = (repo = runtimeProcess.cwd()): Run[] => allRuns(repo);
 export const originals = (repo = runtimeProcess.cwd()): Run[] =>
-  allRuns(repo).filter((run) => isCampaign(run) && (run.archived === undefined || run.archived === HERE));
+  allRuns(repo).filter((run) => run.archived === undefined || run.archived === HERE);
 
 export function readable(repo = runtimeProcess.cwd()): Run[] {
   const trees = worktrees(repo);
@@ -199,7 +185,7 @@ export function readable(repo = runtimeProcess.cwd()): Run[] {
 export function readNamed(name: string, repo = runtimeProcess.cwd()): Run {
   const trees = worktrees(repo);
   const held = runsIn(trees);
-  if (held.some((run) => run.name === name && isCampaign(run))) return runNamed(name, held);
+  if (held.some((run) => run.name === name)) return runNamed(name, held);
   const copies = archivedIn(trees[0] ?? repo).filter((run) => run.name === name);
   const own = copies.find((run) => run.archived === HERE);
   if (own !== undefined) return own;
@@ -212,7 +198,7 @@ export function readNamed(name: string, repo = runtimeProcess.cwd()): Run {
 }
 
 export function runNamed(name: string, among: readonly Run[] = runs()): Run {
-  const found = among.filter((run) => run.name === name && isCampaign(run));
+  const found = among.filter((run) => run.name === name);
   const [only, other] = found;
   if (only === undefined) {
     const back = archived().some((run) => run.name === name && run.archived === HERE)
@@ -348,10 +334,7 @@ export function writers(run: Run, running: readonly Running[]): Running[] {
     dirname(dirname(dirname(resolve(cwd, scriptOf(args) ?? ""))));
   return running.filter(
     ({ cwd, args }) =>
-      treeOf(cwd, args) === run.tree &&
-      isCampaign(run) &&
-      writesCampaign(args) &&
-      flagOf(args, "--name") === run.name,
+      treeOf(cwd, args) === run.tree && writesCampaign(args) && flagOf(args, "--name") === run.name,
   );
 }
 

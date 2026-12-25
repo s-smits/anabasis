@@ -212,7 +212,7 @@ describe("a domain's prompt", () => {
         ...(also.more ?? []),
       ];
       writeFileSync(path, events.map((each) => `${JSON.stringify(each)}\n`).join(""));
-      return { name, tree: folder, path, end: "comparison.reported" };
+      return { name, tree: folder, path };
     };
     const domains = new Set(["jobstat", "buffer", "truss"]);
     const drifted = [
@@ -316,7 +316,7 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
   it("surfaces every promotion 1..4 as a decision point and 5 as investigation due without re-firing", () => {
     const root = scratch();
     const log = join(root, "camp", "log.jsonl");
-    const run: Run = { name: "camp", path: log, tree: root, end: "comparison.reported" };
+    const run: Run = { name: "camp", path: log, tree: root };
     const life = { writing: true, kept: false };
 
     const e0 = [opening()];
@@ -356,7 +356,7 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
       mode: 0o755,
     });
     writeFileSync(join(runDir, "states", digest, ".toolchain", "docs", "guide.md"), "# guide\n");
-    const run: Run = { name: "camp-stage", path: log, tree: root, end: "comparison.reported" };
+    const run: Run = { name: "camp-stage", path: log, tree: root };
     const liveLife = { writing: true, kept: false };
 
     const draftEvents = [

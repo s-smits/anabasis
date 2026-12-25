@@ -19,7 +19,7 @@ describe("each login's live runs, on every host", () => {
   it("counts a kept run between two starts as live and unwritten, and not once its log has ended on its own terms", () => {
     const tree = mkdtempSync(join(tmpdir(), "live-kept-"));
     try {
-      const run: Run = { name: "kept", tree, path: join(tree, "log.jsonl"), end: "comparison.reported" };
+      const run: Run = { name: "kept", tree, path: join(tree, "log.jsonl") };
       const keeper = { pid: 101.5, cwd: tree, args: ["bun", "tools/runs/cli.ts", "keep", "kept", "--here"] };
       const held: Live[] = [{ name: "kept", login: null, host: "here", unwritten: true }];
       for (const [ending, live] of [
@@ -157,7 +157,7 @@ describe("each login's live runs, on every host", () => {
         const receipt = { at: "2026-11-13T00:00:00.000Z", pid: 1, flags: [], envFile: null, login };
         writeFileSync(join(dir, from, name, "launch-run-1.json"), JSON.stringify(receipt));
         const path = join(dir, from, name, "log.jsonl");
-        return { name, tree: dir, path, end: "comparison.reported" as const, archived: from };
+        return { name, tree: dir, path, archived: from };
       };
       const copies = [
         copy("open", "peer", { open: true, stderr: null }, "2"),
@@ -216,17 +216,11 @@ describe("a run's name", () => {
     name,
     tree,
     path: join(tree, ".ana", "d2", name, "log.jsonl"),
-    end: "comparison.reported",
   });
 
   it("names one campaign, whole, and refuses none or two", () => {
     const round = campaign("r1", "/wt");
-    const listed = [
-      round,
-      { ...round, path: "/wt/.ana/live/r1.jsonl", end: "solve.finished" as const },
-      campaign("r2", "/wt"),
-      campaign("r2", "/other"),
-    ];
+    const listed = [round, campaign("r2", "/wt"), campaign("r2", "/other")];
     expect(runNamed("r1", listed)).toBe(round);
     expect(() => runNamed("r", listed)).toThrow("no campaign log is named r in");
     expect(() => runNamed("r2", listed)).toThrow("r2 names a campaign in /wt and in /other");

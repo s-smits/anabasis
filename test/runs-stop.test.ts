@@ -159,7 +159,7 @@ describe("a stop", () => {
       const path = join(root, name, "log.jsonl");
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, "");
-      return { name, tree: root, path, end: "comparison.reported" };
+      return { name, tree: root, path };
     };
     const closed = { writing: false, kept: false };
     const now = Date.now();

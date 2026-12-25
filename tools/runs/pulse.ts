@@ -44,7 +44,6 @@ import {
   everyRun,
   fileStat,
   HERE,
-  isCampaign,
   logEvents,
   openComparisons,
   processes,
@@ -116,7 +115,11 @@ function standing(run: Run, log: readonly LogEvent[]) {
   const start = eventsOf(log, START_KINDS).at(-1)?.index ?? 0;
   const workStart = Math.max(start, eventsOf(log, "solve.started").at(-1)?.index ?? 0);
   const led = eventsOf(log, "campaign.opened").length > 0;
-  const end: EventKind = led ? ENDED : log[start]?.kind === "exam.started" ? "exam.finished" : run.end;
+  const end: EventKind = led
+    ? ENDED
+    : log[start]?.kind === "exam.started"
+      ? "exam.finished"
+      : "comparison.reported";
   const active = (list: readonly Solve[]) =>
     list.filter(({ finished, started }) => finished === null && started >= begun).length;
   const [running, runningCal] = [active(solves), active(calSolves)];
@@ -434,7 +437,7 @@ export function pulse(
         ]
       : []),
   ];
-  const read = isCampaign(run) && run.seed !== true;
+  const read = run.seed !== true;
   const due = read ? dueNotice(open || life.kept, log, before, now) : null;
   if (due?.line != null) lines.push(due.line);
   const waits = read && open && before?.heldOff !== true && eventsOf(log, BEGAN).length === 0;
@@ -595,7 +598,7 @@ export async function closedOnStatus(live: readonly { readonly name: string }[])
   const closed = await Promise.all(
     everyRun()
       .map((run) => ({ run, age: now - (fileStat(run.path)?.mtimeMs ?? 0) }))
-      .filter(({ run, age }) => isCampaign(run) && !names.has(run.name) && onStatus(run, "closed", age))
+      .filter(({ run, age }) => !names.has(run.name) && onStatus(run, "closed", age))
       .toSorted((a, b) => a.age - b.age)
       .map(async ({ run, age }) => {
         const log = logEvents(run.path);

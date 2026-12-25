@@ -1,4 +1,3 @@
-import { runCommand } from "#skills/main/cli.ts";
 import { DRAFT_NOTES_HEADING, draftOf, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
 import { type Draft, draftFaults } from "#src/examiner/draft.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
@@ -14,7 +13,6 @@ import {
   capturedJsonParse,
   capturedJsonStringify,
   jsonPathTokens,
-  parseJsonAs,
   resolveJsonPath,
 } from "#src/meta/json-runtime.ts";
 import {
@@ -30,7 +28,6 @@ import {
 import { join, sep } from "#src/meta/path.ts";
 import { plural } from "#src/meta/text.ts";
 import { taskCheckers } from "#tools/campaign/exam.ts";
-import { archiveOf } from "#tools/runs/registry.ts";
 import { WRI } from "./findings.ts";
 import { indexOf } from "./folds.ts";
 
@@ -130,29 +127,6 @@ export function draftRows(events: readonly LogEvent[]): string[] {
     `drafting calls: ${String(draftCalls.length)}, ${String(failed.length)} failed`,
     ...failed.map(({ id, turn, tool }) => `  ${id} turn ${String(turn ?? "?")} ${tool}`),
   ];
-}
-
-export function siblingRows(prompt: string, archive: string, own: string): string[] {
-  if (!existsSync(archive)) return [`siblings: no archive at ${archive}`];
-  const digest = digestOf(prompt);
-  const dirs = (dir: string) => readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory());
-  const logs = dirs(archive).flatMap(({ name: host }) =>
-    dirs(join(archive, host)).map(({ name }) => join(archive, host, name, "log.jsonl")),
-  );
-  const rows = logs.flatMap((log) => {
-    if (log === own || !existsSync(log)) return [];
-    const events = readFileSync(log, "utf8")
-      .split("\n")
-      .filter((l) => l.includes('"kind":"campaign.opened"') || l.includes('"kind":"exam.drafted"'))
-      .map((l) => parseJsonAs<LogEvent>(l));
-    const theirs = promptOf(events);
-    if (theirs === null || digestOf(theirs) !== digest) return [];
-    const draft = draftOf(events);
-    return [
-      `  ${log.slice(archive.length + 1, -"/log.jsonl".length)}: ${draft === null ? "no standing draft" : standingRow(draft, "last")}`,
-    ];
-  });
-  return [`siblings, drafted from the prompt of digest ${digest}: ${String(rows.length)}`, ...rows];
 }
 
 interface GradeOptions {
@@ -343,21 +317,4 @@ export async function grade(options: GradeOptions): Promise<number> {
   }
   emit(`repeat: ${graded[0]?.repeat.join(" ") ?? "nothing to grade"}`);
   return 0;
-}
-
-if (import.meta.main) {
-  await runCommand(
-    {
-      name: "drafted",
-      usage: "usage: bun tools/wri/drafted.ts <log.jsonl> [--siblings]",
-      options: { siblings: "flag" },
-      positionals: [1, 1],
-    },
-    ({ positionals: [log = ""], flag }) => {
-      const events = read(log);
-      const prompt = flag("siblings") ? promptOf(events) : null;
-      const siblings = prompt === null ? [] : siblingRows(prompt, archiveOf(import.meta.dir), log);
-      console.log([...draftRows(events), ...siblings].join("\n"));
-    },
-  );
 }

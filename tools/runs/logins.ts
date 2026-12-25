@@ -22,7 +22,7 @@ import { errorMessage, parseArgs, runtimeProcess, warn } from "#src/meta/process
 import { runSync, zeroExitText } from "#src/meta/subprocess.ts";
 import { type Bench, benchesOf, type Host, shellOn, shellPath } from "./host-config.ts";
 import { ANTIGRAVITY, CODEX, countedAgainst, type Live, liveHere, liveOf, seatFlagsOf } from "./receipt.ts";
-import { archived, HERE, isCampaign, remember } from "./registry.ts";
+import { archived, HERE, remember } from "./registry.ts";
 import { asked } from "./snapshots.ts";
 
 interface Window {
@@ -450,10 +450,7 @@ export function asGathered(
   { live, unasked }: { live: Live[]; unasked: string[] },
   copies = archived(),
 ): { live: Live[]; unasked: string[] } {
-  const gathered = unasked.map((host) => ({
-    host,
-    own: copies.filter((run) => run.archived === host && isCampaign(run)),
-  }));
+  const gathered = unasked.map((host) => ({ host, own: copies.filter((run) => run.archived === host) }));
   return {
     live: [...live, ...gathered.flatMap(({ host, own }) => liveHere(host, [], own))],
     unasked: gathered.flatMap(({ host, own }) => (own.length === 0 ? [host] : [])),

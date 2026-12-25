@@ -24,14 +24,7 @@ import {
 } from "#src/meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { compareCodeUnits } from "#src/meta/digest.ts";
-import {
-  campaignOriginKey,
-  CAMPAIGNS,
-  everyRun,
-  isCampaign,
-  type Run,
-  SEED_FILE,
-} from "#tools/runs/registry.ts";
+import { campaignOriginKey, CAMPAIGNS, everyRun, type Run, SEED_FILE } from "#tools/runs/registry.ts";
 import { logAcross, readableAcross } from "#tools/runs/snapshots.ts";
 
 export type Found = Pick<Run, "name" | "path" | "archived">;
@@ -295,7 +288,7 @@ export function rawLocalLogs(home: string | null, repo?: string): (Found & { rea
         ];
   const found: (Found & { readonly seed?: boolean })[] =
     dirs === null || canonHome === null
-      ? everyRun(repo).filter(isCampaign)
+      ? everyRun(repo)
       : dirs.flatMap((dir) => [
           ...containedCampaignsIn(dir, canonHome),
           ...containedCampaignsIn(join(dir, CAMPAIGNS), canonHome),

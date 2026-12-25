@@ -8,15 +8,7 @@ import { existsSync, statSync } from "#src/meta/filesystem.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { basename, join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/process.ts";
-import {
-  CAMPAIGNS,
-  campaignsIn,
-  isCampaign,
-  processes,
-  readable,
-  type Run,
-  writers,
-} from "#tools/runs/registry.ts";
+import { CAMPAIGNS, campaignsIn, processes, readable, type Run, writers } from "#tools/runs/registry.ts";
 import type { AnswerOf, Endpoint, Issue, Query, Rulings, Tier, Withheld } from "../models.ts";
 
 export interface Log {
@@ -136,7 +128,7 @@ function underDirectory(tree: string): Listed {
 
 function inWorktrees(repo: string): Listed {
   try {
-    return { runs: readable(repo).filter(isCampaign), issues: [] };
+    return { runs: readable(repo), issues: [] };
   } catch (error) {
     return {
       runs: [],

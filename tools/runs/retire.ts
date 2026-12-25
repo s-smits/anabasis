@@ -34,15 +34,14 @@ export async function archiveIdle(sweep: Sweep, open: Open): Promise<Set<string>
     }
     const left = (open.get(run.path) ?? []).filter(({ root }) => !claimed(root));
     await release(run, processes(), sweep.yes ? "release" : "describe", left);
-    const from = run.end === "solve.finished" ? run.path : dirname(run.path);
+    const from = dirname(run.path);
     if (unlaunchedSeed(run)) {
       say(sweep, `${from}: a seed, deleted`);
       moved.add(run.path);
       if (sweep.yes) rmSync(from, { recursive: true, force: true });
       continue;
     }
-    const name = run.end === "solve.finished" ? join(".live", basename(run.path)) : run.name;
-    const to = [name, `${name}.${basename(run.tree)}`]
+    const to = [run.name, `${run.name}.${basename(run.tree)}`]
       .map((each) => join(own, each))
       .find((path) => !existsSync(path) && !taken.has(path));
     if (to === undefined) {

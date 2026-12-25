@@ -1,5 +1,4 @@
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { campaignName } from "#skills/main/logs.ts";
 import { firstComparisonSaturation } from "#skills/main/runs.ts";
 import { epochsOf, starterIn } from "#src/campaign/climb.ts";
 import { draftOf } from "#src/campaign/opening.ts";
@@ -21,10 +20,8 @@ import {
   asRecord,
   asString,
   isNumber,
-  isRecord,
   isString,
   type JsonObject,
-  type JsonValue,
   textOf,
 } from "#src/meta/json-shape.ts";
 import { countBy, hasWholeToken, plural } from "#src/meta/text.ts";
@@ -36,7 +33,7 @@ import { judgeDecisions, testedOf } from "./promotion.ts";
 
 export const VALUE_BYTES = 1500;
 const TO_TARGETS = new Set(["both", "builder", "examiner"]);
-const USAGE = `usage:\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> [--shape | --rows]\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> --task <id | version prefix>`;
+const USAGE = `usage:\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name>\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> --task <id | version prefix>`;
 const REFERENCE_HOME = "reference-harness";
 const NOT_RECORDED = "not recorded";
 
@@ -113,45 +110,9 @@ const taskLines = (
     : `  public:\n${preview}`,
 ];
 
-export function inputPaths(publicInput: JsonValue | undefined): string {
-  const places = new Map<string, { kinds: Set<string>; min: number; max: number }>();
-  function visit(v: JsonValue | undefined, path: string) {
-    const place = places.get(path) ?? { kinds: new Set<string>(), min: Infinity, max: 0 };
-    places.set(path, place);
-    if (Array.isArray(v) || isString(v)) {
-      place.min = Math.min(place.min, v.length);
-      place.max = Math.max(place.max, v.length);
-      place.kinds.add(isString(v) ? "text" : "list");
-      if (Array.isArray(v)) for (const item of v) visit(item, `${path}[]`);
-    } else if (isRecord(v)) {
-      place.kinds.add("object");
-      for (const [k, item] of Object.entries(v)) visit(item, path === "" ? k : `${path}.${k}`);
-    } else place.kinds.add(v == null ? "null" : isNumber(v) ? "number" : "boolean");
-  }
-  visit(publicInput, "");
-  return [...places]
-    .flatMap(([path, { kinds, min, max }]) => {
-      if (kinds.size === 1 && kinds.has("object")) return [];
-      const size = min === max ? String(max) : `${String(min)}-${String(max)}`;
-      const kind = kinds.has("list")
-        ? `list(${size})`
-        : kinds.has("text")
-          ? `text(${size})`
-          : [...kinds].toSorted().join("|");
-      return [`${path || "(whole)"} ${kind}`];
-    })
-    .join("; ");
-}
-
-export function tasksLines(events: readonly LogEvent[], form: "shape" | "blocks" = "blocks"): string[] {
+export function tasksLines(events: readonly LogEvent[]): string[] {
   const tasks = Object.values(taskGroups(events)).flat();
-  const lines =
-    form === "shape"
-      ? tasks.map(
-          ({ task, where }) =>
-            `${task.version.slice(0, 8)}  ${task.taskId ?? "no id"}  ${where}  ${task.input === undefined ? "none in the log" : inputPaths(task.input.publicInput)}`,
-        )
-      : tasks.flatMap(({ task, where }) => taskLines(task, where));
+  const lines = tasks.flatMap(({ task, where }) => taskLines(task, where));
   return lines.length === 0 ? ["no comparison has scored a task"] : lines;
 }
 
@@ -758,19 +719,6 @@ async function main(args: CommandArgs): Promise<number> {
   const log = await logAcross(args.value("log") ?? args.positionals[0] ?? "");
   const events = read(log);
   const asked = args.value("task");
-  if (args.flag("rows")) {
-    const [starter, name] = [starterIn(events), campaignName(log)];
-    const versions = [
-      ...new Set(eventsOf(events, "comparison.started").map(({ event }) => event.data.fresh)),
-    ].filter((d): d is string => isString(d) && d !== starter);
-    console.log(
-      [
-        ...taskGroups(events).scored.map(({ task }) => `task\t${name}\t${task.taskId ?? task.version}\t`),
-        ...versions.map((d) => `version\t${name}\t${d}\t`),
-      ].join("\n"),
-    );
-    return 0;
-  }
   if (asked !== null) {
     const found = Object.values(taskGroups(events))
       .flat()
@@ -789,18 +737,13 @@ async function main(args: CommandArgs): Promise<number> {
     console.log(taskLines(found.task, found.where, whole).join("\n"));
     return 0;
   }
-  console.log(tasksLines(events, args.flag("shape") ? "shape" : "blocks").join("\n"));
+  console.log(tasksLines(events).join("\n"));
   return 0;
 }
 
 if (import.meta.main) {
   await runCommand(
-    {
-      name: "tasks",
-      usage: USAGE,
-      options: { log: "text", task: "text", shape: "flag", rows: "flag" },
-      positionals: [0, 1],
-    },
+    { name: "tasks", usage: USAGE, options: { log: "text", task: "text" }, positionals: [0, 1] },
     main,
   );
 }

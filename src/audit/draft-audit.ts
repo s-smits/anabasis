@@ -148,8 +148,12 @@ function systemPromptOf(revision: boolean, objective: Contract["objective"], can
     `A \`sound\` verdict needs a conclusive probe on every example.${revision ? " Use `case/changes.diff` to retest the last findings and check whether the fix broke ordinary work." : ""}`,
     "Record `sound` when the exam can tell good work from worse. Block only what changes the outcome on work a competent solver would really hand in: sound work is refused or loses credit, a likely mistake ties or wins, a required file or hard limit goes unchecked, or an essential part of the brief goes unscored. List them all at once. Rare cases go in `summary`.",
     "- `check-defect` — work that one fair reading of the public files allows is refused or makes a check throw.",
-    "- `vacuous-pass` — work passes without a required file, or with a decision that a stated limit forbids. Incomplete contents and wrong or contradicting figures belong to the score or the points. Report one that ties the original as `objective-defect`.",
-    `- \`objective-defect\` — worse work passes and ties or beats the original overall (tolerance ${threshold}).`,
+    "- `vacuous-pass` — work passes without a required file, or with a decision that a stated limit forbids. Incomplete contents and wrong or contradicting figures belong to the score or the points.",
+    ...(code === undefined
+      ? []
+      : [
+          `- \`objective-defect\` — worse work passes, with incomplete contents or wrong figures, and ties or beats the original by code (tolerance ${threshold}).`,
+        ]),
     `- \`coverage-defect\` — an essential part of the operator brief escapes evaluation, or a valid answer loses credit for its method or spelling, not its result, where the brief leaves that open. For lost credit, cite the probe whose changed answer passes and scores lower, or describe the run on your own task.${judge ? " So are points that a misleading answer collects or sound work loses. They need no probe: name the points and what the answer said." : ""}`,
     `You have ${String(BUDGET.turns)} turns and ${String(BUDGET.seconds / 60)} min. Finish with \`record_draft_review\`.`,
   ].join("\n");
@@ -173,7 +177,8 @@ const PARAMETERS = Type.Object({
       probe: Type.Optional(
         Type.Integer({
           minimum: 1,
-          description: "The verify_dir probe that shows it. Omit only for a coverage gap.",
+          description:
+            "The verify_dir probe that shows it. Leave it out for a coverage gap, a point or a run on your own task.",
         }),
       ),
       reason: Type.String({ minLength: 1 }),
@@ -205,10 +210,9 @@ function keepsCredit({ item }: DraftDefect, row: DraftProbeRow, objective: Contr
 function findingRefusal(f: DraftDefect, row: DraftProbeRow | undefined, contract: Contract): string | null {
   if (f.kind === "coverage-defect") {
     if (f.probe === undefined) return null;
-    const shown = row?.task === f.task && conclusive(row) && row.changed.kind === "pass";
-    return !(shown && losesCredit(row, contract.objective))
-      ? `probe ${String(f.probe)} does not show a passing changed answer that scores lower on ${f.task}`
-      : null;
+    return row?.task === f.task && conclusive(row) && row.changed.kind === "pass"
+      ? null
+      : `probe ${String(f.probe)} does not show a passing changed answer on ${f.task}`;
   }
   const p = String(f.probe);
   if (row === undefined || !(conclusive(row) || throwsIn(row) !== null))
@@ -230,11 +234,6 @@ function findingRefusal(f: DraftDefect, row: DraftProbeRow | undefined, contract
   }
   const failed = `objective-defect requires probe ${p}'s changed answer to pass and keep its ${f.item === undefined ? "overall score" : `${f.item} score and its overall score`}`;
   if (row.changed.kind !== "pass") return failed;
-  const hasScores = scoresOf(row.changed) !== null;
-  if (hasScores !== (f.item !== undefined))
-    return hasScores
-      ? `objective-defect on probe ${p} requires naming the score item that kept its score`
-      : `objective-defect on probe ${p} has a single scalar objective with no named score items: omit item`;
   return keepsCredit(f, row, codeObjective(contract.objective)) ? null : failed;
 }
 
@@ -255,11 +254,10 @@ function refusal(
   }
   if (args.findings.length === 0) return "a defects verdict must list at least one finding";
   const byId = new Map(rows.map((r) => [r.id, r]));
-  return (
-    args.findings
-      .map((f) => findingRefusal(f, f.probe === undefined ? undefined : byId.get(f.probe), target.contract))
-      .find((p) => p !== null) ?? null
+  const wrong = args.findings.flatMap(
+    (f) => findingRefusal(f, f.probe === undefined ? undefined : byId.get(f.probe), target.contract) ?? [],
   );
+  return wrong.length === 0 ? null : wrong.join("\n");
 }
 
 function draftExamples({ tasks, controls, tried = [] }: DraftAuditCase) {

@@ -224,7 +224,8 @@ export function startRefusal(
   name: string,
 ): string | null {
   if (payer === undefined) return null;
-  if (counted.unasked.length > 0) return uncounted(counted.unasked);
+  const unasked = HOST_PAYERS.has(payer) ? counted.unasked.filter((each) => each === host) : counted.unasked;
+  if (unasked.length > 0) return uncounted(unasked);
   const others = countedAgainst(counted.live, name);
   return atCap(env, [payer], others).size > 0
     ? `login ${payer} is at its live-run cap across the fleet (ANA_LOGIN_RUNS, ANA_LOGIN_SUBS)`

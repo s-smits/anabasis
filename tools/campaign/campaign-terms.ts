@@ -536,7 +536,8 @@ type CompareMove = Extract<ScheduledAction, { move: "compare" }>;
 
 export const readAgainst = (events: readonly LogEvent[], fresh: string, reference: string): boolean =>
   comparisonsOf(events).some(
-    (each) => each.fresh === fresh && each.old === reference && each.report?.scored !== null,
+    ({ fresh: compared, old, report }) =>
+      compared === fresh && old === reference && report !== null && report.scored !== null,
   );
 
 export function notComparable(
@@ -547,7 +548,7 @@ export function notComparable(
   if (working === reference)
     return "harness/ is the reference harness: there is nothing to compare until it changes.";
   if (working === starterIn(events))
-    return "The Starter Pack is the original baseline. Change harness/ before comparing.";
+    return "harness/ is still the harness you started with. Change it before comparing.";
   return readAgainst(events, working, reference)
     ? `harness/ is harness ${short(working)}, which a comparison has read against the reference, and nothing in it has changed since: there is nothing new to compare. Between equal harnesses one comparison reads a step as often as its level, and a harness changed in little draws that chance again.`
     : null;

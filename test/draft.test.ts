@@ -578,7 +578,7 @@ describe.concurrent("staging and offline verifier cell reading", () => {
     expect([
       rubricOk.read?.reading.notes.some((n) => n.startsWith("[flat:constant-item]")),
       keyRes.read?.reading.notes.some((n) => n.includes("[probe-faulty:hidden-swap:objective]")),
-      binaryBaseRes.faults.some((f) => f.startsWith("[baseline-interior:ex-001]")),
+      binaryBaseRes.read?.reading.notes.some((n) => n.startsWith("[baseline-interior:ex-001]")),
       tiedBaseRes.faults.some((f) => f.startsWith("[baseline:ex-001]")),
       laxRes.faults.length,
       unreadRes.faults[0]?.includes("Swapping hidden values across examples"),

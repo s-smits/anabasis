@@ -586,7 +586,7 @@ describe("a session that writes tasks", () => {
       "R1: The answer is the base times six.",
       "check-product (all): The answer is six times the base.",
       "- e-1 (fixture); no valid answer on record",
-      "This session has 10 minutes, 12 turns and 4 drafts to put to the gate.",
+      "This session has 10 minutes, 12 turns and 4 proposals.",
     ]) {
       expect(opening).toContain(said);
     }
@@ -946,7 +946,7 @@ describe("a session that writes tasks", () => {
     expect(s.of(EXAM_FINISHED)[0]).not.toHaveProperty("hostSeconds");
     const mode = writing({ ...s.request, id: "x-2", verify }, undefined);
     expect(mode.tools.map(({ name }) => name)).toEqual([PROPOSE, "try_answer"]);
-    expect(mode.tools[0]?.description).toContain("Tasks are added without a solve.");
+    expect(mode.tools[0]?.description).toContain("See metrics.json for IDs and reference outcomes.");
     for (const unsaid of [
       "try_task",
       "solved by the reference harness",

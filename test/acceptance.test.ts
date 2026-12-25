@@ -1059,7 +1059,7 @@ describe("rubric sensitivity, baselines, and probe edges", () => {
     expect(atFloor.faults.some((f) => f.includes("Swapping hidden values"))).toBe(false);
 
     const plain = { quantity: "score", direction: "higher" } as const;
-    const partial = "fault baseline-interior ex-001";
+    const partial = "note baseline-interior ex-001";
     for (const [objective, accept, baseline, kinds] of [
       [oneItem, 1, 0.05, [partial]],
       [oneItem, 1, 0.06, []],

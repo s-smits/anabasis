@@ -187,7 +187,7 @@ const draftParameters = (lane: RubricLane) => {
           Type.Array(judged ? Type.Union([RUBRIC_ITEM_CODE, RUBRIC_ITEM_JUDGE]) : RUBRIC_ITEM_CODE, {
             minItems: 1,
             description: judged
-              ? 'Set objective.quantity and objective.direction with items. Use "higher" for weighted code or a Judge alone. One unweighted judge item names the consequential distinction in a private, single-line criterion (20-220 characters). Reserve holistic and objective for the host.'
+              ? 'Set objective.quantity and direction: "higher" with items. Weighted `[0, 1]` code items map to `scores[id]`. One unweighted judge item names the consequential distinction in a private, single-line criterion (20-220 characters).'
               : 'Weighted `[0, 1]` `code` rubric items (`quantity` + `direction: "higher"` required), each mapped to `scores[id]`.',
           }),
         ),
@@ -219,11 +219,12 @@ const systemPromptOf = (lane: RubricLane): string =>
 - ${TASK}
 - Put each task's brief in \`INSTRUCTION.md\` with inputs under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<path>"}\`). Use contrasting examples of the full job. A required working file cannot be replaced by a summary.
 ${lane === "judged" ? `- ${ASKED}\n- ${POINTED}\n` : ""}- Require every file the recipient will use, and no other.
+- Check only published rules, scope, conventions and cited standards. Reserve validity for work the recipient could not use: a required file missing or unreadable, or a stated limit broken. Wrong or contradicting figures cost credit in the score, by how much they change for the recipient.
 - Open required files and verify the data behind figures. Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
 - Validity comes first; pairwise gaps below ${FLOOR} (of the larger magnitude or on [0, 1]) tie. ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
-- ${ORACLE_GROUNDING}`,
+- ${ORACLE_GROUNDING} Scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands).`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
 - Write \`evaluator.py\` in Python: \`check(check_id, request, runtime)\` and \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`. \`CHECKS\`/\`SCORES\` dicts take precedence.

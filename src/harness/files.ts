@@ -15,7 +15,7 @@ import {
   realpathSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asArray, asRecord, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
+import { asArray, asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "../meta/path.ts";
 import { hashJsonValue } from "../meta/digest.ts";
 import { addToSet, hasWholeToken, nonblankLines } from "../meta/text.ts";
@@ -193,21 +193,6 @@ export function agentPath(dir: string, name: string): string | null {
 export function toolSpec(dir: string): JsonValue | undefined {
   const file = agentPath(dir, TOOLS_SPEC_FILE);
   return file === null ? undefined : capturedJsonParse(readFileSync(file, "utf8"));
-}
-
-const PARAMETER_KEYS = new Set(["type", "description", "optional", "enum"]);
-
-export function unknownToolSpecKeys(dir: string): string[] {
-  const tools = asRecord(toolSpec(dir))?.tools;
-  if (!Array.isArray(tools)) return [];
-  return tools.flatMap((entry) => {
-    const rec = asRecord(entry);
-    const name = textOf(rec?.name);
-    return Object.entries(asRecord(rec?.parameters) ?? {}).flatMap(([field, kind]) => {
-      const extra = Object.keys(asRecord(kind) ?? {}).filter((key) => !PARAMETER_KEYS.has(key));
-      return extra.length === 0 ? [] : [`${name}.${field}: ${extra.join(", ")}`];
-    });
-  });
 }
 
 export function formatKeys(node: JsonValue | undefined): string[] {

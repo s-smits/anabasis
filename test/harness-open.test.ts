@@ -14,7 +14,6 @@ import {
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { unknownToolSpecKeys } from "../src/harness/files.ts";
 import { openHarness } from "../src/harness/programs.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
 import { lay } from "./helpers/lay.ts";
@@ -83,39 +82,31 @@ describe("opening a harness", () => {
         ],
       },
     });
-    expect((await openHarness(dir)).tools.map(({ name }) => name)).toEqual(["count_hours"]);
-    expect(unknownToolSpecKeys(dir)).toEqual(["count_hours.unit: choices"]);
+    await expect(openHarness(dir)).rejects.toThrow("unknown keys choices for count_hours.unit");
     writeHarness(dir, { spec: { presets: [], tools: [tool] } });
     const original = await openHarness(dir);
-    const long46 = `a${"b".repeat(45)}`;
+    const [most45, over45] = [`a${"b".repeat(44)}`, `a${"b".repeat(45)}`];
     const max64 = `a${"b".repeat(63)}`;
     const over65 = `a${"b".repeat(64)}`;
     const capDir = written("id-cap", {
       ...PLAIN,
-      programs: {
-        [long46]: "#!/bin/sh\nexit 0\n",
-        [max64]: "#!/bin/sh\nexit 0\n",
-        [over65]: "#!/bin/sh\nexit 0\n",
-      },
+      programs: { [most45]: "#!/bin/sh\nexit 0\n", [over45]: "#!/bin/sh\nexit 0\n" },
     });
     writeHarness(capDir, {
       spec: {
         presets: ["bash"],
-        tools: [
-          { name: long46, description: "Historical 46-char tool.", parameters: { [long46]: "string" } },
-          { name: max64, description: "Max 64-char tool.", parameters: { [max64]: "string" } },
-        ],
+        tools: [{ name: most45, description: "The longest name.", parameters: { [max64]: "string" } }],
       },
     });
-    expect((await openHarness(capDir)).tools.map(({ name }) => name)).toEqual([long46, max64]);
+    expect((await openHarness(capDir)).tools.map(({ name }) => name)).toEqual([most45]);
     writeHarness(capDir, {
-      spec: { presets: ["bash"], tools: [{ name: over65, description: "Over 64.", parameters: {} }] },
+      spec: { presets: ["bash"], tools: [{ name: over45, description: "One over.", parameters: {} }] },
     });
     await expect(openHarness(capDir)).rejects.toThrow("agent/tools-spec.json");
     writeHarness(capDir, {
       spec: {
         presets: ["bash"],
-        tools: [{ name: long46, description: "Over-64 param.", parameters: { [over65]: "string" } }],
+        tools: [{ name: most45, description: "Over-64 param.", parameters: { [over65]: "string" } }],
       },
     });
     await expect(openHarness(capDir)).rejects.toThrow("agent/tools-spec.json");

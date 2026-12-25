@@ -62,10 +62,10 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
   },
   builder: {
     closing:
-      "Call `compare` when ready. Before it freezes your harness, a Practice Auditor reviews the campaign and `compare` may return its warnings once. It reviews again after the result. After an inconclusive comparison, your edits remain in `harness/` to build on or revert.",
+      "Call `compare` when ready. Before it freezes your harness, a Practice Auditor reviews the campaign and `compare` may return its warnings once. It reviews again after the result. Your next version meets the harness compared last, unless that one lost more tasks than it won. Your edits stay in `harness/`, and `kept/` holds earlier versions to go back to.",
     frozen: "frozen",
     finish:
-      "End this conversation and freeze harness/ without comparing. Note what changed, what is unmeasured and next steps. Call finish again to acknowledge any notice.",
+      "End the campaign and freeze harness/ without comparing. Note what changed, what is unmeasured and why you stop. Call finish again to acknowledge any notice.",
     broken: {
       unpractised: "no harness of this session is kept",
       practised: "the harness your last practice solve ran is kept in its place",
@@ -101,8 +101,8 @@ export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule
     "Be bold, with a few powerful tools that each take a whole stage off the Solver’s hands. It seldom picks from a menu and forgets what it has to remember, so meet it in the work it does anyway: a tool can write its code into the Solver’s own script, which must still run without you. Let a warning rest on evidence from the workspace, and the Solver will listen. HARNESS.md shows how.",
     "Judge whole deliveries! Practise your harness and the reference, read what lies in `delivered/<task>/` blind, and only then open its sides.json. Is the decision right? How sure is each result, and would another sound choice turn it? Which assumed values does no source support? Does the reader know what to do next? Build in what was really missing, let it act where the files give cause, have the Solver say it in few words, and repeat on a fresh task. Practice scores show only what code can check. Where the exam has a marker, it also reads each answer of a comparison against points you never see, about what an expert would find, test or say.",
     "Spend your effort where it counts. In earlier campaigns a calculator for one kind of problem ran in 3 of 100 solves. A check of the finished delivery ran in nearly every solve, and no better answer could be traced to it. Where a harness cut short the Solver’s own reading of the files, its answers tended to suffer. So let the Solver read what its conclusion rests on, and give it more thought on the decision than it would have had alone.",
-    "Let everything earn its place. Practice and comparisons say which tools ran and failed. Merge, move or remove one that ran in few solves or changed no delivery. One good habit can crowd out the others, so keep only what makes the whole better. Keep the guide short. Assume nothing in it about this exam’s grading, layout or limits. Run `check_harness` after each change.",
-    `Validity comes first. Gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, a model marks each answer alone against those points, the same for both harnesses, and the score is the mean of code and points, or the points alone. Each task then counts as won, lost or level, and otherwise by the size of its gap, so a gain must show on several tasks to decide a comparison. Length and more proof of the same conclusion earn nothing. Cost, turns and elapsed time are unscored.`,
+    "Let everything earn its place. Practice and comparisons say which tools ran and failed. Merge, move or remove one that ran in few solves or changed no delivery. One good habit can crowd out the others, so keep only what makes the whole better. Keep the guide short. Assume nothing in it about this exam’s grading, layout or limits. Run `check_harness` before you practise or compare.",
+    `Validity comes first. Gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, a model marks each answer alone against those points, the same for both harnesses, and the score is the mean of code and points, or the points alone. Each task then counts as won, lost or level, and a lead that costs finished work does not count. Otherwise the size of each gap weighs. Either way a gain must show on several tasks to decide a comparison. Length and more proof of the same conclusion earn nothing. Cost, turns and elapsed time are unscored.`,
     `${modePrompts.closing} Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`.trim(),
   ].join("\n\n");
 }
@@ -155,7 +155,7 @@ export function firstMessage(
     ...(contract.objective === undefined ? [] : [`Objective: ${objectiveLine(contract.objective)}`]),
     ...(contract.answerFormat === undefined
       ? [
-          "The solver works directly in its working directory and submits its created or modified files (no answer.json schema).",
+          "The solver works directly in its working directory and submits its created or modified files.",
           "Any public domain resources in shared/resources.json are appended to INSTRUCTION.md in every solve's working directory.",
         ]
       : [

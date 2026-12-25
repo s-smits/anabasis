@@ -23,6 +23,7 @@ import {
 import { checkReleaseProofs } from "#tools/runtime/release-proof.ts";
 import { outsideOf, pendingOutsideReads } from "#tools/wri/findings.ts";
 import {
+  aaBound,
   bufferCanaryStatus,
   commitsOf,
   domainConflictOf,
@@ -35,7 +36,6 @@ import {
   recentSyntheses,
   resolveLocalLog,
   wilsonPct,
-  zeroAaBound,
 } from "./checks.ts";
 
 const [DEFAULT_DAYS, DEFAULT_LAST, QUOTE_LIMIT, SAT_ALERT_PP] = [14, 5, 120, 15];
@@ -103,12 +103,6 @@ const promoCell = (retained: number, reverts: number, compared: number): string 
 };
 const rateCell = (part: number, whole: number): string =>
   whole === 0 ? `0/0` : `${String(part)}/${String(whole)} (${wilsonPct(part, whole)})`;
-const aaCell = (steps: number, controls: number): string =>
-  controls === 0
-    ? "0/0"
-    : steps === 0
-      ? zeroAaBound(controls)
-      : `${String(steps)}/${String(controls)} (${wilsonPct(steps, controls)})`;
 const formatPart = (part: PartScore | null): string =>
   part === null
     ? MISSING
@@ -133,7 +127,7 @@ function campaignSection(input: SnapshotInput): string[] {
       rateCell(run.confirmed, run.reads),
       formatTally(run.after),
       sat.total === 0 ? MISSING : rateCell(sat.saturated, sat.total),
-      aaCell(run.aaSteps, run.controls),
+      aaBound(run.aaSteps, run.controls),
       run.compared === 0 ? MISSING : `$${(run.dollars / run.compared).toFixed(2)}`,
       run.live ? "live" : run.ending,
       run.name,
@@ -181,7 +175,7 @@ function campaignSection(input: SnapshotInput): string[] {
         `${String(run.confirmed)}/${String(run.reads)} (${wilsonPct(run.confirmed, run.reads)}; ${String(run.afterGains)} after-gain)`,
         `${formatTally(run.after)} (${wilsonPct(run.after.wins, run.after.wins + run.after.losses)})`,
         run.saturation.total === 0 ? MISSING : rateCell(run.saturation.saturated, run.saturation.total),
-        aaCell(run.aaSteps, run.controls),
+        aaBound(run.aaSteps, run.controls),
         `$${run.dollars.toFixed(2)}`,
       ];
       lines.push(

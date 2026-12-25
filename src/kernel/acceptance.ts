@@ -257,26 +257,25 @@ function rubricSensitivity(
   const pairs = baselines.flatMap((base) =>
     (acceptsByTask.get(base.taskId) ?? []).map((specialist) => ({ specialist, base })),
   );
-  const faults = [
-    ...pairs.flatMap(({ specialist, base }) => {
-      const [acceptObj, baseObj] = [objectiveOf(firstVerdict(specialist)), objectiveOf(firstVerdict(base))];
-      return when(
-        objectiveScoreDelta(coded, acceptObj, baseObj) < TIE_TOLERANCE,
-        `[baseline:${base.taskId}] Baseline control for ${base.taskId} scored within ${FLOOR} of (or above) the accept control (${String(baseObj)} vs ${String(acceptObj)}). Fix: leave the solver a decision on which specialist work clearly beats it, never a weaker baseline.`,
-      );
-    }),
-    ...(coded.scale === "unit" && coded.direction === "higher"
+  const faults = pairs.flatMap(({ specialist, base }) => {
+    const [acceptObj, baseObj] = [objectiveOf(firstVerdict(specialist)), objectiveOf(firstVerdict(base))];
+    return when(
+      objectiveScoreDelta(coded, acceptObj, baseObj) < TIE_TOLERANCE,
+      `[baseline:${base.taskId}] Baseline control for ${base.taskId} scored within ${FLOOR} of (or above) the accept control (${String(baseObj)} vs ${String(acceptObj)}). Fix: leave the solver a decision on which specialist work clearly beats it, never a weaker baseline.`,
+    );
+  });
+  const interior =
+    coded.scale === "unit" && coded.direction === "higher"
       ? [...baselinesByTask].flatMap(([taskId, candidates]) => {
           const vals = candidates.map((run) => objectiveOf(firstVerdict(run)));
           return when(
             !vals.some((v) => v !== null && v > 0.05 && v < 0.95),
-            `[baseline-interior:${taskId}] Baseline control for ${taskId} scored ${String(vals[0])}, outside 0.05 to 0.95. Above it, the strongest ordinary answer already solves the example: keep that answer and leave the solver a harder decision. Below it, replace tight cutoffs with smooth linear spans.`,
+            `[baseline-interior:${taskId}] Baseline control for ${taskId} scored ${String(vals[0])}, outside 0.05 to 0.95. Above it, the strongest ordinary answer already solves the example by code. Below it, a tight cutoff may hide how good the work is: consider a smooth linear span.`,
           );
         })
-      : []),
-  ];
+      : [];
   const items = coded.items ?? [];
-  if (items.length === 0 || accepted.length === 0) return { faults, notes: [] };
+  if (items.length === 0 || accepted.length === 0) return { faults, notes: interior };
   const unprobed = pairs.length === 0 && !verdicts.some(({ kind }) => kind === "pass");
   const pool = [...accepted.map(firstVerdict), ...baselines.map(firstVerdict), ...verdicts];
   const notes = items.flatMap(({ id }) => {
@@ -294,7 +293,7 @@ function rubricSensitivity(
     });
     return itemSensitivityNotes(id, seen, drops, pairs.length > 0, acceptScores);
   });
-  return { faults, notes };
+  return { faults, notes: [...interior, ...notes] };
 }
 
 type BaseProbe = {

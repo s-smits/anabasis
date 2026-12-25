@@ -927,15 +927,7 @@ describe("release proofs", () => {
         "unadmitted instrument(s): c1",
       ],
       "no powered control": [{ promoted: ["FF PP"] }, "no powered A/A control"],
-      "false control": [{ promoted: ["FP PP", "PF PP"] }, "A/A false step"],
-      reverted: [
-        {
-          tail: ({ emit }) => {
-            emit("harness.reverted", { harness: STARTER });
-          },
-        },
-        "recorded 1 revert",
-      ],
+      "a control that stepped": [{ promoted: ["FP PP", "PF PP"] }, sound],
       "promoted on the operator's word": [
         { edits: { "harness.promoted": more({ despite: "override" }) } },
         none,
@@ -951,6 +943,14 @@ describe("release proofs", () => {
           },
         },
         "read faulty later",
+      ],
+      "read again without a fault after the freeze": [
+        {
+          tail: ({ emit }) => {
+            emit("checker.read", { ...CHECKER, rows: [], faults: [] });
+          },
+        },
+        sound,
       ],
       "gain on the promotion's own tasks alone": [
         { after: { ...spelled("p-1", "PP FF"), ...spelled("c-1", "PP PP") } },
@@ -1021,6 +1021,8 @@ describe("release proofs", () => {
       const read = check("v0.15.1", [writeProofRun(name.replaceAll(/\W+/gu, "-"), run), codex]);
       expect(read.lines.join("\n"), name).toContain(said);
       expect(read.met, name).toBe(said === sound);
+      if (name === "a control that stepped")
+        expect(read.lines.join("\n")).toContain("1 of 1 powered A/A control stepped");
     }
   });
 

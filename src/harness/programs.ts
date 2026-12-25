@@ -61,6 +61,8 @@ const PARAMETER_TYPES = new Map<string, JsonObject>([
   ["string[]", { type: "array", items: { type: "string" } }],
 ]);
 const IDENTIFIER = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/u;
+const TOOL_NAME = /^[a-zA-Z][a-zA-Z0-9_-]{0,44}$/u;
+const PARAMETER_KEYS = new Set(["type", "description", "optional", "enum"]);
 
 const HEAD_BYTES = 4096;
 const NUL = String.fromCodePoint(0);
@@ -322,13 +324,13 @@ function programTools(declared: readonly JsonValue[], tree: string | null): Prog
     const { name, description, parameters } = asRecord(entry) ?? {};
     if (
       !isString(name) ||
-      !IDENTIFIER.test(name) ||
+      !TOOL_NAME.test(name) ||
       name.startsWith("mcp__") ||
       names.has(name) ||
       Object.hasOwn(Object.prototype, name)
     )
       throw new Error(
-        `${TOOLS_SPEC_FILE} needs distinct tool names matching ${IDENTIFIER.source} without replacing built-ins`,
+        `${TOOLS_SPEC_FILE} needs distinct tool names matching ${TOOL_NAME.source} without replacing built-ins`,
       );
     names.add(name);
     const fields = asRecord(parameters);
@@ -346,6 +348,11 @@ function programTools(declared: readonly JsonValue[], tree: string | null): Prog
         throw new Error(`${TOOLS_SPEC_FILE} has an invalid parameter ${field} for ${name}`);
       if (parameter === null) return [field, schema] as const;
       const { description: help, optional, enum: choices } = parameter;
+      const unknown = Object.keys(parameter).filter((key) => !PARAMETER_KEYS.has(key));
+      if (unknown.length > 0)
+        throw new Error(
+          `${TOOLS_SPEC_FILE} has unknown keys ${unknown.join(", ")} for ${name}.${field}: use ${[...PARAMETER_KEYS].join(", ")}`,
+        );
       if (!isString(help) || help.trim() === "" || !(optional === undefined || isBoolean(optional)))
         throw new Error(
           `${TOOLS_SPEC_FILE} has an invalid description or optional flag for ${name}.${field}`,

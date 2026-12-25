@@ -193,7 +193,7 @@ function homeFile(home: string | undefined, path: string, encoding: "raw" | "jso
     text = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(real));
   } catch (error) {
     throw new Error(
-      `from_file names ${path}, which is not valid UTF-8 (use encoding: "base64" for binary files)`,
+      `from_file names ${path}, which is not valid UTF-8: give a binary file as "base64": { "from_file": "${path}" }`,
       { cause: error },
     );
   }

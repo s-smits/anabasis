@@ -117,9 +117,10 @@ describe("each login's live runs, on every host", () => {
       if (refusal === null) expect(said).toBeNull();
       else expect(said).toContain(refusal);
     }
-    expect(startRefusal(env, "3", "here", { live, unasked: ["linux"] }, "c")).toContain(
-      "not counted on linux",
-    );
+    const asleep = { live, unasked: ["linux"] };
+    expect(startRefusal(env, "3", "here", asleep, "c")).toContain("not counted on linux");
+    expect(startRefusal(env, gpt, "linux", asleep, "c")).toContain("not counted on linux");
+    expect(startRefusal(env, gpt, "here", asleep, "c")).toBeNull();
   });
 
   it("starts the first kept runs by name where more wait on a login than its cap, and none over its writers", () => {

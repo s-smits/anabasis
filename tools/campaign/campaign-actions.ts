@@ -654,7 +654,7 @@ export function formatCampaignStatus(
     examinedLine(ev, writing, now),
     last &&
       `Comparison ${last.id} ${last.reported === null ? "has run" : "took"} ${elapsed(last)} and billed ${billedParts(ev, last.id).comparison.toFixed(2)} dollars.`,
-    `Moves without a gain since the last step: ${String(stopRule(ev).sinceStep)} of the patience's ${String(maxStalledRoundsOf(ev))}. A move here is a candidate harness compared with room left to gain, counted once however often it is compared.`,
+    `Moves without a gain since the last step: ${String(stopRule(ev).sinceStep)} of the patience's ${String(maxStalledRoundsOf(ev))}. A move here is a candidate harness compared with room left to gain.`,
     count > 0 &&
       `Sessions the provider failed in a row: ${String(count)} of the ${String(CRASHES_IN_A_ROW)} that end the campaign.`,
   ]

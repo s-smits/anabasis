@@ -40,13 +40,7 @@ import { pooled } from "../meta/subprocess.ts";
 import { asError, errorMessage } from "../meta/process.ts";
 import { hasText, nonblankLines, plural, pushTo, shortList } from "../meta/text.ts";
 import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
-import {
-  isLibraryPath,
-  namedTaskIds,
-  readHarnessFiles,
-  toolSpec,
-  unknownToolSpecKeys,
-} from "../harness/files.ts";
+import { isLibraryPath, namedTaskIds, readHarnessFiles, toolSpec } from "../harness/files.ts";
 import {
   formatBytes,
   type Harness,
@@ -268,14 +262,9 @@ function campaignTies(dir: string, files: ReturnType<typeof readHarnessFiles>): 
   ];
 }
 
-function portabilityIssues(dir: string, files: ReturnType<typeof readHarnessFiles>, tools: Harness["tools"]) {
+function portabilityIssues(dir: string, files: ReturnType<typeof readHarnessFiles>) {
   const ties = campaignTies(dir, files).join(", ");
   const fetchers = files.unvendoredFetchers.join(", ");
-  const longTools = tools
-    .filter((t) => t.name.length > 45)
-    .map((t) => t.name)
-    .join(", ");
-  const extraKeys = unknownToolSpecKeys(dir).join("; ");
   const rows: readonly (readonly [boolean, string, string])[] = [
     [
       ties !== "",
@@ -287,22 +276,12 @@ function portabilityIssues(dir: string, files: ReturnType<typeof readHarnessFile
       `harness/ runs unvendored package fetchers at solve time (${files.unvendoredFetchers.map((file) => `.toolchain/${file}`).join(", ")}): vendor packages into .toolchain/ (for example via a relocatable .venv) instead of invoking uv run --with, uvx, or online pip install inside tool scripts`,
       `Practice and comparisons refuse unvendored package fetchers (${fetchers}): vendor packages into .toolchain/ instead of running uv run --with, uvx, or online pip install at solve time.`,
     ],
-    [
-      longTools !== "",
-      `harness/ declares tool names over 45 characters (${longTools}), which exceeds the 64-character MCP tool name limit`,
-      `Practice and comparisons refuse tool names over 45 characters (${longTools}).`,
-    ],
-    [
-      extraKeys !== "",
-      `${TOOLS_SPEC_FILE} has unknown parameter keys (${extraKeys}); use type, description, optional, or enum`,
-      `Practice and comparisons refuse unknown parameter keys in ${TOOLS_SPEC_FILE} (${extraKeys}): use type, description, optional, or enum.`,
-    ],
   ];
   return rows.flatMap(([holds, refuse, summary]) => (holds ? [{ refuse, summary }] : []));
 }
 
-function refuseNonPortable(dir: string, tools: Harness["tools"]): void {
-  const [first] = portabilityIssues(dir, readHarnessFiles(dir, [], []), tools);
+function refuseNonPortable(dir: string): void {
+  const [first] = portabilityIssues(dir, readHarnessFiles(dir, [], []));
   if (first !== undefined) throw new Error(first.refuse);
 }
 
@@ -340,7 +319,7 @@ const buildToolchain = (bench: Freezing, toolTree: string | null, signal?: Abort
 
 export async function snapshot(bench: Freezing, signal?: AbortSignal): Promise<HarnessSnapshot> {
   return await frozen(bench, async ({ dir, harness }) => {
-    refuseNonPortable(dir, harness.tools);
+    refuseNonPortable(dir);
     await buildToolchain(bench, harness.toolTree, signal);
     const kept = join(dirname(dir), harness.digest);
     if (!existsSync(kept)) renameSync(dir, kept);
@@ -353,7 +332,7 @@ export async function snapshot(bench: Freezing, signal?: AbortSignal): Promise<H
 
 export async function harnessNow(bench: Freezing): Promise<string | Error> {
   return await frozen(bench, ({ dir, harness }) => {
-    refuseNonPortable(dir, harness.tools);
+    refuseNonPortable(dir);
     return harness.digest;
   }).catch(asError);
 }
@@ -491,7 +470,7 @@ function checkSummary(
     .toSorted();
   const envScript = toolTreeEnv(harness.toolTree) !== undefined;
   const events = readCompact(bench.request.log, TRACE_KINDS);
-  const portability = portabilityIssues(dir, info, harness.tools).map(({ summary }) => summary);
+  const portability = portabilityIssues(dir, info).map(({ summary }) => summary);
   const faults = [
     info.hostShebangs > 0 && plural(info.hostShebangs, "host-specific shebang"),
     info.plainBins > 0 && `${plural(info.plainBins, "non-executable file")} in bin/`,

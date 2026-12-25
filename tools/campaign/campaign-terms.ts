@@ -42,7 +42,7 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
-import { type Cap, chained, MAX_STALLED_ROUNDS } from "#src/kernel/reports.ts";
+import { type Cap, chained, MAX_STALLED_ROUNDS, opponentOf } from "#src/kernel/reports.ts";
 import { SIZE } from "#src/kernel/compare.ts";
 import { heldAtGate } from "#src/kernel/task.ts";
 import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
@@ -334,6 +334,8 @@ export async function promoteMade(
 ): Promise<void> {
   moved(log, owed, { harness: owed.harness });
   await runPromote(log, owed.harness, "record");
+  if (opponentOf(readCompact(log, TRACE_KINDS)) !== owed.harness)
+    throw new Error(`harness ${short(owed.harness)} won its comparison and did not become the reference`);
 }
 
 export const flagsOf = (args: readonly string[]) =>

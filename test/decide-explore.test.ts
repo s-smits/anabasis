@@ -741,6 +741,24 @@ describe("the decision table, searched", () => {
     const reauthored: LogEvent[] = [...released, ...taskEv("a3", "fam-a"), ...taskEv("c1", "fam-c")];
     expect(poolOf(reauthored).frontier).toEqual(["b1", "b2", "a3", "c1"]);
     expect(scoredSet(reauthored, 10, "c-hash").tasks).toContain("a3");
+
+    const practised = ["p1", "p2", "p3"].flatMap((kind) => [
+      ...taskEv(`${kind}-0`, kind),
+      event("task.state", { version: `${kind}-0`, state: "released" }),
+    ]);
+    const returning = Array.from({ length: 20 }, (_, i) =>
+      taskEv(`back-${String(i)}`, `p${String((i % 3) + 1)}`),
+    );
+    const unseen = Array.from({ length: 10 }, (_, i) => taskEv(`new-${String(i)}`, `kind-${String(i)}`));
+    const mixed: LogEvent[] = [...base.slice(0, 1), ...practised, ...returning.flat(), ...unseen.flat()];
+    const newFirst = Array.from({ length: 200 }, (_, seed) => {
+      const { tasks } = scoredSet(mixed, 20, `c-${String(seed)}`);
+      expect(new Set(tasks).size).toBe(20);
+      return tasks.slice(0, 10).filter((version) => version.startsWith("new-")).length;
+    });
+    const share = newFirst.reduce((sum, one) => sum + one, 0) / 2000;
+    expect(share).toBeGreaterThan(0.45);
+    expect(share).toBeLessThan(0.55);
     expect(
       poolOf([...reauthored, event("task.state", { version: "a3", state: "released" })]).frontier,
     ).toEqual(["b1", "b2", "c1"]);

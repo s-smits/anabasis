@@ -2129,13 +2129,20 @@ describe("a judged comparison", () => {
       ["g-overpaid", { late: half, price: times(1.3) }, lead],
       ["g-nothing", { late: () => true, price: times(1.01) }, { wins: 0, losses: 0, ties: 20 }],
     ];
+    const shown = (log: string) =>
+      campaignOf(read(log)).steps.flatMap((one) =>
+        one.step === "comparison" ? [[one.vetoed, one.dearer]] : [],
+      );
+    const level: ReturnType<typeof shown>[] = [];
     for (const [id, one, scored] of refused) {
-      const { report } = await run(id, one);
+      const { report, log } = await run(id, one);
       expect([id, report]).toMatchObject([
         id,
         { reading: NO_STEP, scored: { ...scored, vetoed: true, dearer: true } },
       ]);
+      level.push(shown(log));
     }
+    expect(level).toEqual([[[false, true]], [[false, true]]]);
     const led = await run("g-led", {});
     expect(led.report.scored?.p).toBeCloseTo(0.1334, 4);
     const dearer = await run("g-dearer", { price: times(1.01) });
@@ -2147,10 +2154,6 @@ describe("a judged comparison", () => {
       const { priced: _priced, ...terms } = one.data;
       return one.kind === "comparison.started" ? { ...one, data: terms } : one;
     });
-    const shown = (log: string) =>
-      campaignOf(read(log)).steps.flatMap((one) =>
-        one.step === "comparison" ? [[one.vetoed, one.dearer]] : [],
-      );
     expect(shown(dearer.log)).toEqual([[false, true]]);
     const behind = await run("g-behind", { price: times(1.01), leads: 4 });
     expect(behind.report.scored).toMatchObject({ wins: 4, losses: 9, vetoed: true, dearer: true });

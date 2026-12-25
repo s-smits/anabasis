@@ -442,7 +442,7 @@ export function verifyDirTool(given: {
     dir: Type.Optional(
       Type.String({
         minLength: 1,
-        description: `Optional probes/ subdir (e.g. "p1"); leaves ${slotPath} intact.`,
+        description: `A full copy in probes/ (e.g. "p1"); leaves ${slotPath} intact.`,
       }),
     ),
     keep: Type.Optional(

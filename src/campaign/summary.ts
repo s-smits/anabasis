@@ -232,7 +232,7 @@ function reportOutcome(
   return {
     reading: report.reading,
     vetoed: raw?.vetoed === true && raw.dearer !== true,
-    dearer: raw?.dearer === true && raw.p <= level,
+    dearer: raw?.dearer === true && (raw.p <= level || raw.wins >= raw.losses),
     practised: report.families == null ? null : talliesByPractice(report.families, practised),
     tally: scored === null ? null : { wins: scored.wins, losses: scored.losses, ties: scored.ties },
     valid: report.valid == null ? null : { old: report.valid.old, fresh: report.valid.fresh },

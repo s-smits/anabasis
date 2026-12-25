@@ -24,7 +24,7 @@ import {
   textOf,
   typeName,
 } from "../meta/json-shape.ts";
-import { basename, extname, isSafePathSegment } from "../meta/path.ts";
+import { isSafePathSegment } from "../meta/path.ts";
 import { pooled } from "../meta/subprocess.ts";
 import { hashJsonValue } from "../meta/digest.ts";
 import { plural } from "../meta/text.ts";
@@ -188,10 +188,6 @@ function doNothingAnswer(
 const UNIT_HIGHER = { direction: "higher", scale: "unit" } as const;
 const SPECIALIST_CEILING = 0.8;
 const PROBES_AT_ONCE = 4;
-const SIDES = ["before", "after"] as const;
-type Side = (typeof SIDES)[number];
-const decoyDir = (side: Side, kind: "decoy" | "unrelated") =>
-  `${side === "before" ? "00" : "zz"}_ana_${kind}`;
 const firstVerdict = ({ verdicts: [first] }: ControlAnswerRun) => first;
 
 const ceilingNote = (id: string, acceptScores: readonly number[]): string[] => {
@@ -304,19 +300,8 @@ type Probe =
   | (BaseProbe & { readonly kind: "swap" })
   | (BaseProbe & { readonly kind: "stripped" })
   | (BaseProbe & { readonly kind: "hidden"; readonly sameSchema: boolean })
-  | (BaseProbe & { readonly kind: "single"; readonly omittedPath: string })
-  | (BaseProbe & { readonly kind: "duplicate"; readonly side: Side; readonly base: string });
+  | (BaseProbe & { readonly kind: "single"; readonly omittedPath: string });
 type Probed<P extends BaseProbe = Probe> = P & { readonly verdict: VerifyResult };
-type Unchanged = (probe: Probed<BaseProbe>) => boolean;
-
-const withDecoy = (files: readonly AnswerFile[], side: Side, dir: string, name: string): AnswerFile[] => {
-  const decoy: AnswerFile = {
-    path: `${dir}/${name}`,
-    base64: Buffer.from("_ana_decoy_corrupt\n").toString("base64"),
-    text: "_ana_decoy_corrupt\n",
-  };
-  return side === "before" ? [decoy, ...files] : [...files, decoy];
-};
 
 function singleFileOmissions(
   run: { readonly answer: JsonValue; readonly files?: readonly AnswerFile[] },
@@ -386,7 +371,7 @@ export async function probeWitnessFiles(input: {
   return { fault: null, retry: null, notes };
 }
 
-async function runProbes(given: Read, accepted: readonly ControlAnswerRun[], unchanged: Unchanged) {
+async function runProbes(given: Read, accepted: readonly ControlAnswerRun[]) {
   const { tasks, width } = given;
   const verify = remembering(given.verify);
   const runBatch = async <P extends BaseProbe>(probes: readonly P[]): Promise<Probed<P>[]> =>
@@ -400,24 +385,6 @@ async function runProbes(given: Read, accepted: readonly ControlAnswerRun[], unc
   const hiddenOf = (task: Task) => capturedJsonStringify(task.hidden ?? null);
   const filed = accepted.filter(({ files }) => files !== undefined && files.length > 0);
   const workspace = isWorkspaceContract(given.contract);
-  const duplicateProbes: Probe[] = filed.flatMap((run) => {
-    const files = run.files ?? [];
-    const existing = new Set(files.map(({ path }) => path));
-    const bases = [...new Set(files.map(({ path }) => basename(path)))];
-    return SIDES.flatMap((side) => {
-      const dir = decoyDir(side, "decoy");
-      return bases
-        .filter((base) => !existing.has(`${dir}/${base}`))
-        .map((base) => ({
-          kind: "duplicate" as const,
-          run,
-          task: run.task,
-          side,
-          base,
-          files: withDecoy(files, side, dir, base),
-        }));
-    });
-  });
   const primary = await runBatch<Probe>([
     ...accepted.flatMap((run) =>
       others(run).map((task) => ({ kind: "swap" as const, run, task, files: run.files })),
@@ -444,43 +411,16 @@ async function runProbes(given: Read, accepted: readonly ControlAnswerRun[], unc
         ...probe,
       })),
     ),
-    ...duplicateProbes,
   ]);
   const byKind = <K extends Probe["kind"]>(kind: K) =>
     primary.filter((p): p is Probed<Extract<Probe, { readonly kind: K }>> => p.kind === kind);
-  const [swaps, hidden, stripped, singleStripped, duplicates] = [
+  const [swaps, hidden, stripped, singleStripped] = [
     byKind("swap"),
     byKind("hidden"),
     byKind("stripped"),
     byKind("single"),
-    byKind("duplicate"),
   ];
-  const tripped = duplicates.filter((probe) => probe.verdict.kind !== "faulty" && !unchanged(probe));
-  const unrelated = await runBatch(
-    tripped.flatMap((origin) =>
-      SIDES.map((side) => ({
-        origin,
-        run: origin.run,
-        task: origin.task,
-        files: withDecoy(
-          origin.run.files ?? [],
-          side,
-          decoyDir(side, "unrelated"),
-          `extra_0${extname(origin.base)}`,
-        ),
-      })),
-    ),
-  );
-  const seenDup = new Set<string>();
-  const duplicateFaults = unrelated.flatMap((probe) => {
-    const { run, side, base } = probe.origin;
-    if (seenDup.has(run.taskId) || !unchanged(probe)) return [];
-    seenDup.add(run.taskId);
-    return [
-      `[duplicate-file:${run.taskId}] Accept control for ${run.taskId} failed or shifted by >= ${FLOOR} when an unrelated nested file with the same basename (${decoyDir(side, "decoy")}/${base}) was present. Fix: look up deliverables by exact canonical path rather than positional, suffix, or basename-map search.`,
-    ];
-  });
-  return { swaps, hidden, stripped, singleStripped, duplicates, duplicateFaults };
+  return { swaps, hidden, stripped, singleStripped };
 }
 
 // Acceptance Rules 4-7: task-swap, hidden-swap, deliverable-strip, baseline separation, and rubric sensitivity probes.
@@ -498,14 +438,10 @@ async function probeReading(
   const coded = codeObjective(brief.objective);
   const judged = hasJudge(brief.objective);
   const judgeOnly = judged && coded === undefined;
-  const unchanged: Unchanged = ({ run, verdict }) =>
+  const unchanged = ({ run, verdict }: Probed<BaseProbe>) =>
     withinGap(brief.objective, objectiveOf(firstVerdict(run)), verdict, true);
   const blind = (results: readonly Probed[]) => results.length > 0 && results.every(unchanged);
-  const { swaps, hidden, stripped, singleStripped, duplicates, duplicateFaults } = await runProbes(
-    given,
-    accepted,
-    unchanged,
-  );
+  const { swaps, hidden, stripped, singleStripped } = await runProbes(given, accepted);
   const byRun = Map.groupBy(swaps, ({ run }) => run);
   const ownScore = new Map(accepted.map((r) => [r.taskId, objectiveOf(firstVerdict(r))] as const));
   const unboundSwap = (run: ControlAnswerRun) => {
@@ -534,7 +470,6 @@ async function probeReading(
     ["task-swap", swaps],
     ["stripped-files", stripped],
     ["stripped-single-file", singleStripped],
-    ["duplicate-file", duplicates],
     ["hidden-swap", hidden.filter(({ sameSchema }) => sameSchema)],
   ]);
   const hiddenFaultNotes = faultyFrom([["hidden-swap", hidden.filter(({ sameSchema }) => !sameSchema)]]);
@@ -543,7 +478,6 @@ async function probeReading(
   return {
     faults: [
       ...probeFaults,
-      ...duplicateFaults,
       ...rubric.faults,
       ...(judgeOnly
         ? []

@@ -5,7 +5,6 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Type } from "typebox";
 import { openrouter } from "#src/agent/backends/models.ts";
-import { read } from "#src/kernel/log.ts";
 import { unanswered } from "#src/kernel/solve.ts";
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { tmpdir } from "#src/meta/os.ts";
@@ -37,7 +36,6 @@ import { materializeToolchain } from "#src/harness/setup.ts";
 import { NUDGE, promptEnvelope, sandboxEnvironment } from "#src/solver/prompt.ts";
 import { startDeadline, timed } from "#src/solver/run.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
-import { trajectoryOf } from "./atif.ts";
 import { assertDisjointFromDenyRoots, assertExactHarnessEntries } from "./bundle.ts";
 import { shellQuote, toolchainSearchDirs, toolTreeEnv } from "#src/sandbox/isolation.ts";
 import { LIMITS, modelNamed, seatBackends, sweepOptions } from "#tools/campaign/campaign.ts";
@@ -385,12 +383,6 @@ async function rollout(ask: Asked, root: string) {
     deadline.stop();
     await env.cleanup?.(BACKGROUND_CONTEXT).catch(() => undefined);
   }
-  const trajectory = trajectoryOf(read(log), "solve", "pi-solve", {
-    name: "anabasis",
-    version: harness.digest,
-    model: named,
-  });
-  writeFileSync(join(ask.logs, "trajectory.json"), `${capturedJsonStringify(trajectory, null, 2)}\n`);
   const endingKind: Ending =
     crash !== null
       ? "crash"

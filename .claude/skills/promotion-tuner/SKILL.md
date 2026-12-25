@@ -1,6 +1,6 @@
 ---
 name: promotion-tuner
-description: "Replay archived comparisons off-policy before changing scoring/admission/promotion rules, tabulate runs/costs/releases, or test cohort trends (`replay`, `table`, `trend`, `simulate-scoring`)."
+description: "Replay archived comparisons off-policy before changing scoring/admission/promotion rules, tabulate runs/costs/releases, or test cohort trends (`replay`, `table`, `trend`)."
 ---
 
 # Promotion tuner
@@ -39,11 +39,6 @@ bun --env-file=.env.runs .claude/skills/promotion-tuner/scripts/table.ts \
 bun --env-file=.env.runs .claude/skills/promotion-tuner/scripts/trend.ts \
   [--window 7] [--back 2] [--until <date>] [--pack <pack>]... [--any-setting] \
   [--has <text>]... [--holds <commit>]... [--bench <store> [--bench-tasks <list>]] [--format md|tsv] [--runs <dir>]
-
-# 5. Judged-lane null and power rates on synthetic solves through production folds
-bun .claude/skills/promotion-tuner/scripts/simulate-scoring.ts \
-  [--trials 5000] [--tasks 24] [--solves 2] [--level 0.15] [--bias 0.3] \
-  [--mode tiebreak|weighted] [--test wilcoxon|sign] [--weights <c:j>] [--seed 1]
 ```
 
 `--holds` / `--has` filter by commit/source across all launches; `--runs <dir>` reads offline without the registry.

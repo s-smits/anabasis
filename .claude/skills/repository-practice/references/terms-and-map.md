@@ -13,10 +13,10 @@ Expands `AGENTS.md` §14 (held-out task, practice task, valid answer, reference 
 | Embedded A/A control / Replicate variance | Reference harness vs itself across time-mirrored halves (empirical Type I false-positive check; persisted under JSON key `noise`) / disagreement across repeat solves of the same harness on one task (`flips`, replicate spread) |
 | Starter read / Programs ablation | Starter vs reference harness on new tasks, in older logs only (`starterReads`) / Starter + candidate programs (`programs-of:<digest>`) |
 | Answer probe / OS sandbox | Auditor check replay on perturbed answer (`src/audit/`; logs retain historical `referee.*` event kinds for archive compatibility) / OS sandbox (`src/sandbox/`) & startup `probeSandbox` |
-| Deadline / Patience | Wall-clock timeout (`wallSeconds`) / improvement (`stopRule`) & supply (`roomless`) patience |
+| Deadline / Patience | Wall-clock timeout (`wallSeconds`) / improvement (`stopRule`) & supply (`noRoom`) patience |
 | Hand label | Human label: rejection (`solver-fail` / `check-defect` / `unclear`) or pass (`sound`/`wrong`/`unclear`) |
 | Built Harness / Checkpoint | Builder-edited directory (`harness/`); frozen snapshot in `src/builder/store.ts` logged as `build.checkpoint` (`resolveCheckpoint`) |
-| System | Three solver tiers (§3): `bareSolver` (raw `pi-durable` + coding tools, no guide/programs; external benchmark baseline), `baseStarter` (Starter, `src/harness/starter.ts`: + minimal `BUILT_AGENTS.md` template; + Builder-only `HARNESS.md` = Starter Pack), and `builtSolver` (Builder-evolved harness, promoted when it beats the reference harness) |
+| System | Two states of the solver (§3): `baseStarter` === `bareSolver` (`src/harness/starter.ts`: raw `pi-durable` with its coding tools, no guide and no programs; with the Builder's `HARNESS.md` it is the Starter Pack), and `builtSolver` (the Builder's harness, promoted when it beats the reference harness) |
 | Comparison / Significant (`step`) | Paired held-out evaluation (standalone = no Builder session) / score vector clearing one-sided sign-flip test (`isSignificant`) |
 | Setting / Condition / Trace | Fixed run parameters (§6) / content-addressed full solve parameters (§5) / logged agent turns & calls |
 

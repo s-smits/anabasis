@@ -6,7 +6,7 @@ The design target is **cross-family Pareto optimality**: every seat, prompt, or 
 
 ## 1. Paired empirical baseline (`buffer`, `truss`, `jobstat`)
 
-All counts below come directly from primary campaign logs (`data/runs/`) and paired `try-before-launch` cuts across `#1388`–`#1415`. Every rate carries its denominator; `built` program adoption measures held-out solves calling at least one `.toolchain/bin/` executable.
+A record of October and November 2026, before the level of `0.15`, marks against points and comparisons on new tasks alone. The differences between the families still hold, the readings do not carry over. All counts below come directly from primary campaign logs (`data/runs/`) and paired `try-before-launch` cuts across `#1388`–`#1415`. Every rate carries its denominator; `built` program adoption measures held-out solves calling at least one `.toolchain/bin/` executable.
 
 | Domain & family (commit) | `baseStarter` valid | `builtSolver` valid | `g-1` reading (`val / obj` pts) | `g-1` `$/solve` (`old -> new`) | `g-1` turns (`old -> new`) | `g-1` A/A flips | Examiner wakes: tasks (`families`) | Builder practice & guide |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -84,7 +84,7 @@ Whenever both Claude and Codex have quota headroom, evaluate substantive seat, p
    - **Shared structural defect** (wall, contract, billing, scheduler, thread contention) -> fix upstream at the single owner.
    - **Single-family-exposed latent defect** (GPT schema/DOA trap; Opus fragile CLI or family collapse) -> fix structurally so both families benefit.
    - **Genuine behavioural divergence** (wake throughput vs generator density; turn horizon vs early submit) -> resolve via neutral host mechanics, never provider-branched prompts.
-3. **Dual-family Keep-or-Revert parity and release proofs:** A PR keeps only if it improves at least one family on its target factor and meets no bar for withdrawal (`run-improvement-campaign` §8) on the other family. Tagged releases (`bun run land -- <top> --merge --tag vX.Y.Z [--proof <run>]...`) print an advisory release-proof summary on `0.x` tags (patch `>= 1` confirmed promo/family, minor `>= 2` confirmed promos/family) and block `major >= 1` tags unless the `4`-cell single-campaign `0`-revert bar (`>= 2` confirmed promos per cell across `{claude, openai-codex} x {>= 2 domains}`, `0` A/A false steps, `0` unadmitted instruments) passes or is explicitly waived (`--waive-proof <reason>`).
+3. **Dual-family Keep-or-Revert parity and release proofs:** A PR keeps only if it improves at least one family on its target factor and meets no bar for withdrawal (`run-improvement-campaign` §8) on the other family. Proof runs of a release follow [lifecycle-policy.md](../.claude/skills/run-improvement-campaign/references/lifecycle-policy.md).
 
 ### Mode B: Asymmetric propagation (intermediate draft PRs when one family is quota-capped)
 

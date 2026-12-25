@@ -14,28 +14,26 @@ Work that does not bear on this comes second.
 
 ## Next, without a new decision
 
-1. **Rule once per task and check.** The Auditor now rules after the last try of a task and reads how many tries the same check refused. It still rules each answer in a session of its own. Where all solves of a task were refused, the task was at fault in 49 of 52 rulings (reported). One ruling for all of them also lets `exactReplicateRuling` go.
-2. **Let the Examiner write while the Builder works.** They overlapped for 2 to 3 minutes per campaign since `v18`. Writing takes 17 to 126 of 193 minutes per round, and the code for the overlap is there, unused (reported).
-3. **Mark each answer when it is solved**, not after the last solve. About 10 minutes per comparison (reported).
-4. **Reopen a crashed Builder**, under the limit of three that the Examiner has. One crash ends the campaign today. First prove that reopening repeats no tool effect.
-5. **Count libraries as well as programs** in the line that tells the Builder what its solves used. A library that no solve imports is invisible to it now.
-6. **Let a comparison wait out a network failure**, as a session already does. Six minutes without network ended one after 12.9 hours (reported).
-7. **Let the Auditor change a new task only after an answer of its own shows the fault.** For 7 of 16 repairs in `v26a` no answer had been scored first (reported).
-8. **Compare the cost of two harnesses on the tasks both solved** in the figures the critic gets.
-9. **Let the wall audit read every kind of call.** It reads 14% of them, and reports cite its zero as proof. A wider scan of 138,388 calls found nothing either (reported).
-10. **Bring the version 1 bar up to date.** `system-audit`, `docs/plan.md` and `v1-bar.md` still name level `0.02`, pairwise votes and starter confirmations. `release-proof.ts` refuses a proof run with any A/A step, which at `0.15` refuses about half of all sound releases.
-11. **Lead the transfer claim with the outside read.** `comparison-reading` starts at a starter re-check that new campaigns no longer have.
-12. **Keep the Examiner's conversation over a login limit**, as the Builder and the Auditors do. Rare in December.
+1. **Let the Examiner write while the Builder works.** They overlapped for 2 to 3 minutes per campaign since `v18`. Writing takes 17 to 126 of 193 minutes per round, and the code for the overlap is there, unused (reported).
+2. **Mark each answer when it is solved**, not after the last solve. About 10 minutes per comparison (reported).
+3. **Reopen a crashed Builder**, under the limit of three that the Examiner has. One crash ends the campaign today. First prove that reopening repeats no tool effect.
+4. **Count libraries as well as programs** in the line that tells the Builder what its solves used. A library that no solve imports is invisible to it now.
+5. **Let a comparison wait out a network failure**, as a session already does. Six minutes without network ended one after 12.9 hours (reported).
+6. **Let the Auditor change a new task only after an answer of its own shows the fault.** For 7 of 16 repairs in `v26a` no answer had been scored first (reported).
+7. **Compare the cost of two harnesses on the tasks both solved** in the figures the critic gets.
+8. **Let the wall audit read every kind of call.** It reads 14% of them, and reports cite its zero as proof. A wider scan of 138,388 calls found nothing either (reported).
 
-## Waiting for the operator
+What waits for the operator stands in `docs/plan.md`. Two counts belong to it. Of 33 retries after a comparison that ended behind, 25 kept more than 80% of the losing guide and none dropped it (reported). The Examiner's message to the Builder was removed as never used, yet it was used 19 times in 11 runs (checked), and an earlier review called 4 of 4 messages leaks.
 
-- **Marks in practice.** Practice shows the code score alone, and 26 of 27 own practice solves in `v26e` had 0.99 or more. A coarse band of the marks costs about $0.12 a solve and changes a rule in `AGENTS.md` §1.
-- **The bar for false promotions.** It is twice the level, so it rose from 4% to 30% with the level.
-- **Which part loses outside.** The harness's programs without its guide (`programs-of:`) has never been solved outside.
-- **After a loss, start again from the reference.** Of 33 retries after a comparison that ended behind, 25 kept more than 80% of the losing guide and none dropped it (reported).
-- **Cost.** Harnesses promoted in December cost more than the plain start in 10 of 10 cases, at a median of 1.33 times (reported).
-- **Blind labels.** None exists, so audit accuracy has never been measured. Label 30 rulings or drop the factor.
-- **The Examiner's message to the Builder** was removed as never used. It was used 19 times in 11 runs (checked), and an earlier review called 4 of 4 messages leaks.
+## Small repairs in the code
+
+- **pi's limits for tool results** are copied as numbers in `src/tools/answer.ts` (`RESULT`). Take them from `@earendil-works/pi-durable`, or let `test/walled-env-conformance.test.ts` hold them equal.
+- **Claude Code's inner limits** (`WINDOW_BOUNDS`, `BARE_WINDOW` in `src/agent/backends/claude.ts`) were read from its bundled program. Let `test/claude-code.test.ts` cover the window and automatic compaction too.
+- **Arguments sent as JSON text** are decoded in the Examiner's tools alone (`decodedJsonText`). Decode once where a backend hands over a call.
+- **A child that fills its capture and exits with 0** needs a test of its own (`cappedAt` in `src/meta/subprocess.ts`).
+- **Two merged library interfaces** (`ObjectConstructor` in `src/meta/process.ts`, `ArrayConstructor` in `src/meta/json-shape.ts`) may be unnecessary under TypeScript 7.
+- **A check gets `runtime` twice,** on its request and as second argument (`src/kernel/check-child.ts`). Keep the second once no frozen exam reads the first.
+- **`studies/shared/foreign-python.ts`** can go once no harness we still solve outside predates `.toolchain/setup`, with the two installer settings in `src/sandbox/isolation.ts`.
 
 ## Tried often and refuted
 

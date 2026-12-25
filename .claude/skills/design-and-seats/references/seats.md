@@ -22,7 +22,7 @@ The Examiner's view is assembled in `src/examiner/record.ts` (`buildContext`, `f
   counts and objective measures of its valid answers, and how often the same reference passed on repeat appearances (`buildContext`). Cross-arm results stay in the log for investigation.
 - the last comparison in which the reference stood, including how often its own two rollouts
   disagreed in that A/A control (`formatOutcomeLine`), and the identifiers of checks faulted by a
-  `check-defect` ruling (`faultedOf`);
+  `check-defect` ruling;
 - on each subsequent invocation, only events reported since the Examiner was last informed (`taskHistory`
   with `after`, `wakeMessage`);
 - its sandboxed home directory, persisted across sessions.

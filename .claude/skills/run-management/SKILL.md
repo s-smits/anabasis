@@ -63,4 +63,4 @@ Pin a published catalogue with `--at <commit>`. Use `launch` with `--prompt-file
 | Deciding whether to continue or pause, and what the next run should test | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) + [whole-run-investigation](../whole-run-investigation/SKILL.md) |
 | Debugging why a campaign refused a move, hit a stop counter, or ended | [campaign-mechanics](../campaign-mechanics/SKILL.md) |
 | Seeding or rehearsing a candidate fix before live fleet launch | [try-before-launch](../try-before-launch/SKILL.md) (`runs seed`, `runs rehearse`) |
-| Exporting run zips, traces, or pasteable briefs for external review | [oracle-handover](../oracle-handover/SKILL.md) (`runs zip`, `grab-traces.ts`) |
+| Exporting traces, open PRs or pasteable briefs for external review | [oracle-handover](../oracle-handover/SKILL.md) (`grab-traces.ts`, `document.ts`) |

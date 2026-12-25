@@ -15,7 +15,7 @@ Run only the tiers needed for the question:
 | --- | --- | --- |
 | **1. Live pulse** | Are runs alive, progressing, stalling, or hitting alerts/dues? | `bun run runs pulse` · `bun run runs alerts` · `bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts due` |
 | **2. Harness footprint** | How expansive are built harnesses (`bin` CLIs, authored `lib` lines, `docs` KB, `BUILT_AGENTS.md` lines)? | `bun --env-file=.env.runs .claude/skills/promotion-tuner/scripts/table.ts --rows harnesses --since <date>` · `bun run runs view <name>` · `bun .claude/skills/design-and-seats/scripts/harness-versions.ts <name> --chain` |
-| **3. Climb & honesty** | Are promotions holding on unseen `after` tasks, is supply open, and is A/A clean? | `table.ts --rows recent\|runs\|releases --since <date>` · `bun .claude/skills/comparison-reading/scripts/starter-reads.ts <name> --tasks` · `bun .claude/skills/comparison-reading/scripts/reading.ts <name>` · `bun run wri read --log <name>` |
+| **3. Climb & honesty** | Does each version beat the one before it, is there room left, and how often did a control step? | `table.ts --rows recent\|runs\|releases --since <date>` · `bun .claude/skills/comparison-reading/scripts/starter-reads.ts <name> --tasks` · `bun .claude/skills/comparison-reading/scripts/reading.ts <name>` · `bun run wri read --log <name>` |
 | **4. Cohort trend** | Did a release or stack shift climb, economy, or external transfer over recent runs? | `bun --env-file=.env.runs .claude/skills/promotion-tuner/scripts/trend.ts [--pack <name>] [--bench <store>]` |
 
 `table.ts --rows harnesses` reads `src/harness/programs.ts:harnessInventory` on local worktrees and `--whole` archives (excluding installed `site-packages`/`.venv`/`__pycache__` from authored `lib` counts) and falls back cleanly to the latest `check_harness` log call on log-only remote snapshots.
@@ -23,7 +23,7 @@ Run only the tiers needed for the question:
 ## Reading the checkup
 
 - **State exact denominators and commit provenance (`AGENTS.md` §9):** quote `n/N` counts, `bun run runs source <name>` commit SHAs, active hours, and armed pauses/hooks before any conclusion.
-- **Separate instrument health from product outcome:** check `0` powered A/A false steps, low non-results (`< 5%`), and clean draft/exam flow before interpreting climb or harness diffs.
+- **Separate instrument health from product outcome:** check powered A/A steps against their level, low non-results (`< 5%`), and clean draft/exam flow before interpreting climb or harness diffs.
 - **Judge harness size against actual solver use:** a compact `2–4`-CLI `.toolchain/` with `>= 85%` solver adoption and wide `lib/` reuse beats a bloated guide or uncalled scripts; confirm usage via `wri read --log <name>` or `harness-versions.ts --diff`.
 
 ## When to combine or hand off
@@ -38,4 +38,4 @@ Run only the tiers needed for the question:
 | Run paused/ended, aborted on `check-defects`, or stalled with `0` promos | [whole-run-investigation](../whole-run-investigation/SKILL.md) (6-lane audit) → [run-improvement-campaign](../run-improvement-campaign/SKILL.md) (from finding to repair) |
 | Scoring, draw, or A/A honesty bar drifts across archived runs | [promotion-tuner](../promotion-tuner/SKILL.md) (`replay.ts` off-policy sweep before editing rules) |
 | Mid-run anomaly points to a specific seat/code bug | [try-before-launch](../try-before-launch/SKILL.md) (`live-seat.ts` paired counterfactual before live spend) |
-| Operator asks for an external second opinion or trace bundle | [oracle-handover](../oracle-handover/SKILL.md) (`document.ts`, `grab-traces.ts`, `runs zip`) |
+| Operator asks for an external second opinion or trace bundle | [oracle-handover](../oracle-handover/SKILL.md) (`document.ts`, `grab-traces.ts`) |

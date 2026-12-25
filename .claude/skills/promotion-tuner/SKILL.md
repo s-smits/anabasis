@@ -13,8 +13,8 @@ Evaluates scoring and promotion rules off-policy against archived solves (`AGENT
 | --- | --- | --- |
 | Validity & objective weights | unweighted sum in `differenceOf` / `pointsOf`, `src/kernel/compare.ts` | `validity=`, `objective=` |
 | Objective gap floor & gain curve | `TIE_TOLERANCE`, `objectiveScoreDelta`, `pointsOf` (`unit` scale on `[0, 1]` or relative ratio) | `room=`, `gain=` (`share`\|`sign`\|`log`) |
-| Judged rubric mode | `judgedGain` (`TIE_BREAK_STEP = 0.05`, `tieBreak: true` on mixed; unanimous swapped `holistic` vote `±1` on judged-only; legacy `JUDGE_STEP = 0.15`) | `judge=` (`tree`\|`off`\|`tiebreak`\|`weighted`) |
-| Test, screening, unit & inclusion | `wilcoxonP` / `signTestP` (`stepTestIn`), one-sided `isSignificant`, `splitMirroredAA`, Stage-1 screen (`SCREEN_TASKS = 8`, `SCREEN_MIN_TASKS = 12` in `src/campaign/round.ts`) | `test=` (`rank`\|`flip`\|`sign`), `screen=`, `untied=`, `level=`, `unit=` (`task`\|`family`\|`first`\|`cap2`\|`cap3`), `retained=` (`in`\|`out`) |
+| Judged work | marks against points (`marks: true`, `src/campaign/comparison.ts`). `judge=` reaches only the votes in older logs (`judgedGain`, `TIE_BREAK_STEP`, `JUDGE_STEP`) | `judge=` (`tree`\|`off`\|`tiebreak`\|`weighted`) |
+| Test, screening, unit & inclusion | `wilcoxonP` / `signTestP` (`stepTestIn`), one-sided `isSignificant`, `splitMirroredAA`, the sign test and `hasMaterialRegression` on marked exams, Stage-1 screen (`SCREEN_TASKS = 10`, `SCREEN_MIN_TASKS = 12` in `src/kernel/compare.ts`) | `test=` (`rank`\|`flip`\|`sign`), `screen=`, `untied=`, `level=`, `unit=` (`task`\|`family`\|`first`\|`cap2`\|`cap3`), `retained=` (`in`\|`out`) |
 | Resource metric as gain or guard | none in production | `bill=`, `turns=`, `seconds=` (`when=`, `side=`, `lead=`, `floor=`); `mostBill=`, `mostTurns=`, `mostSeconds=` |
 | Custom rule or worktree | — | `--mechanism <file>`, `--against <worktree>` |
 
@@ -57,11 +57,11 @@ bun .claude/skills/promotion-tuner/scripts/simulate-scoring.ts \
 
 ## Rules already swept (`2026-12-11`, `--from v0.8.0`: `495` comparisons / `385` candidates, `16,652` tasks, baseline `160` steps, `7/297` powered A/As, bound `4.4%`)
 
-Re-propose only with evidence the sweep lacked:
+The sweep ran at level `0.02` on code objectives and side-by-side votes. It says nothing against the sign test at `0.15` on marked exams, which the operator set on 24 December. Propose a swept rule again only with evidence the sweep lacked:
 
 | Rule | Steps | Powered A/A (95% bound) | Verdict |
 | --- | ---: | --- | --- |
-| `screen=8` (production Stage-1 screen) | `160` (`-0`) | `7/297` (`4.4%`) | screens `38/385`, saves `7.7%` spend (`$537.4`, `64.4 h`), `0` steps lost |
+| `screen=8` (production now screens at `10`) | `160` (`-0`) | `7/297` (`4.4%`) | screens `38/385`, saves `7.7%` spend (`$537.4`, `64.4 h`), `0` steps lost |
 | `screen=6` / `screen=10` | `160` / `159` | `7/297` (`4.4%`) | `screen=6` saves `9.2%` (`0` lost); `screen=10` saves `6.7%` and drops `1` step |
 | `test=sign` instead of signed ranks | `132` (`+3/-31`) | `5/297` (`3.5%`) | drops `28` net steps on continuous objectives (simulation: `-24.6 pp` power) |
 | `test=flip` (legacy raw sign-flip) | `157` (`+3/-6`) | `7/297` (`4.4%`) | slightly fewer steps at same A/A bound |

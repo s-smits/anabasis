@@ -49,7 +49,7 @@ Use the following headings verbatim. The investigation index reads the first sen
 
 ## 0. Progress and transfer
 
-At matched active hours and conditions, how many distinct candidates reached comparison, promotion, a subsequent starter read and confirmation on work written afterwards? Separate inherited gains. Give spend and observed external gains, losses and ties for matched arms. Distinguish an owed test from an observed loss.
+At matched active hours and conditions, how many distinct candidates reached comparison and promotion, and in older logs a starter read and confirmation on work written afterwards? Separate inherited gains. Give spend and observed external gains, losses and ties for matched arms. Distinguish an owed test from an observed loss.
 
 ## 1. What decided each round
 

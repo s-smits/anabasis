@@ -53,20 +53,24 @@ export interface ExaminerRuntime {
   readonly keep: (sessionId: string) => void;
 }
 
+const linked = (shell: CommandSandbox, name: string): boolean =>
+  lstatSync(join(shell.dirs.home, name), { throwIfNoEntry: false })?.isSymbolicLink() === true;
+
 export async function examinerShell(shell: CommandSandbox | undefined, enters: string): Promise<AgentTool[]> {
   if (shell === undefined) return [];
   const network = await networkReach(shell);
   const engines = installedPrograms(shell.toolTree);
   const hasSeeds = existsSync(join(shell.dirs.home, "seeds"));
-  const hasShared = lstatSync(join(shell.dirs.home, "shared"), { throwIfNoEntry: false })?.isSymbolicLink();
   const seedNote = hasSeeds
     ? " seeds/ holds read-only unlabeled public workspaces for domain realism (author original tasks; never copy tasks verbatim)."
     : "";
-  const sharedNote =
-    hasShared === true
-      ? " shared/ holds the read-only public contract, resources and released practice tasks."
-      : "";
-  const sandboxNote = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; try_answer and update_taskset (with an inline witness) run the checks on an answer.`}${seedNote}${sharedNote} Nothing a command starts runs on after it returns. ${enters}.`;
+  const sharedNote = linked(shell, "shared")
+    ? " shared/ holds the read-only public contract, resources and released practice tasks."
+    : "";
+  const checksNote = linked(shell, "checks")
+    ? " checks/ holds the frozen check program, read-only: run it on answers of your own before you hand a task in."
+    : "";
+  const sandboxNote = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; update_taskset runs the checks on the answer you send with a task.`}${checksNote}${seedNote}${sharedNote} Nothing a command starts runs on after it returns. ${enters}.`;
   return codingTools(shell, ["bash", "read", "write"]).map((each) =>
     each.name === "bash" ? { ...each, description: `${each.description}${sandboxNote}` } : each,
   );
@@ -79,8 +83,9 @@ export async function inExaminerSandbox<T>(
 ): Promise<T> {
   const began = performance.now();
   const dirs = examinerDirs(log, id);
-  const { keep, seedDir, sharedDir } = sandbox;
+  const { keep, seedDir, sharedDir, engines } = sandbox;
   const readonlyLinks = [
+    ...(engines?.checks === undefined ? [] : ([["checks", realpathSync(engines.checks)]] as const)),
     ...(seedDir === undefined ? [] : ([["seeds", realpathSync(seedDir)]] as const)),
     ...(sharedDir === undefined ? [] : ([["shared", realpathSync(sharedDir)]] as const)),
   ];

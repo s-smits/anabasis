@@ -64,14 +64,6 @@ export function turnBefore(
   }
   const reached = traceOf(events, use.seat, use.id).turns.findIndex(({ turn }) => turn === use.turn);
   const atTurn = resumableTurns(folder, events, use.id).findLast((turn) => turn <= reached);
-  if (
-    tool === "update_taskset" &&
-    calls.some((c) => c.id === use.id && c.tool === "try_answer" && c.index < use.index)
-  ) {
-    throw new Error(
-      `${use.id} tried answers before this ${tool}, and a resumed seat forgets their references: cut before try_answer#1 instead`,
-    );
-  }
   if (atTurn === undefined) {
     throw new Error(`nothing to resume before ${use.id} calls ${tool}: use --before ${use.id} instead`);
   }

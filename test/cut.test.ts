@@ -95,13 +95,6 @@ describe("cutting a session right before a moment", () => {
     expect(() => before("finish", "x-9")).toThrow("x-9 made 0 finish calls");
     expect(() => before("write")).toThrow("use --before x-1 instead");
     expect(() => before("Send Message")).toThrow("name a tool");
-    const tried = campaign("tried", [
-      ["try_answer", {}],
-      ["update_taskset", {}],
-    ]);
-    expect(() => turnBefore(tried.source, tried.events, "update_taskset")).toThrow(
-      "forgets their references",
-    );
     const torn = campaign("torn", STEPS, [3]);
     expect(turnBefore(torn.source, torn.events, "send_message")).toMatchObject({ atTurn: 2 });
   });

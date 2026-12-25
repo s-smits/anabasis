@@ -66,7 +66,7 @@ import {
   WALL,
   withFirstTurnCompaction,
 } from "./helpers/examiner-seat.ts";
-import { containing, present } from "./helpers/matchers.ts";
+import { present } from "./helpers/matchers.ts";
 import { lay } from "./helpers/lay.ts";
 
 const CALLED = "exam.call";
@@ -90,8 +90,12 @@ const ENTERS = {
 const verify: Verifier = async (_task, answer) =>
   asRecord(answer)?.answer === "42" ? { kind: "pass" } : { kind: "fail", blocking: ["check-product"] };
 const DEFAULT_HIDDEN: JsonValue = { seed: 1 };
-const tried = (base: number, answer: JsonValue = GOOD, hidden: JsonValue = DEFAULT_HIDDEN) =>
-  call("try_answer", { family: "fixture", public_input: { base }, hidden, answer });
+const proving = (base: number, answer: JsonValue = GOOD, hidden: JsonValue = DEFAULT_HIDDEN) => ({
+  family: "fixture",
+  public_input: { base },
+  hidden,
+  answer,
+});
 
 setDefaultTimeout(120_000);
 afterAll(sweep);
@@ -126,7 +130,7 @@ function billing(models: ReturnType<ReturnType<typeof seat>["request"]["models"]
 describe("a session of any mode", () => {
   it("records and bills its first turn before its draft reader or its checks of an answer run", async () => {
     for (const mode of MODES) {
-      const put = mode === "draft" ? PUT.draft : tried(7);
+      const put = mode === "draft" ? PUT.draft : call(PROPOSE, { add: [proving(7)] });
       const s = seat(mode, [put, finish, finish]);
       const observed: JsonObject[] = [];
       const record = () => {
@@ -482,87 +486,30 @@ function admissionSaid(text: JsonValue | undefined): (string | number | null)[][
 }
 
 describe("a session that writes tasks", () => {
-  it("holds the same task version by checked reference as by content", async () => {
-    const results: JsonObject[][] = [];
-    for (const byReference of [false, true]) {
-      const s = seat("write", []);
-      const mode = writing({ ...s.request, verify }, undefined);
-      const checked = await invoke(toolOf(mode, "try_answer"), "check", {
-        ...instance(7),
-        hidden: JSON.stringify({ seed: 1 }),
-        answer: GOOD,
-      });
-      const said = checked.output?.[0];
-      const reference =
-        said?.type === "text" ? /Instance reference: (\w+)\./u.exec(said.text)?.[1] : undefined;
-      expect(reference).toBeDefined();
-      const put = toolOf(mode, PROPOSE);
-      const unknown = await invoke(put, "unknown", { add: [{ reference: "missing" }] });
-      expect(unknown.output).toEqual([
-        { type: "text", text: containing(`Known references: ${String(reference)}`) },
-      ]);
-      expect(mode.result().puts).toBe(0);
-      expect(s.of(PROPOSED)).toHaveLength(0);
-      await invoke(put, "propose", { add: [byReference ? { reference: String(reference) } : instance(7)] });
-      expect(mode.result().held).toHaveLength(1);
-      expect(s.of("task.feasible")).toMatchObject([{ answer: GOOD }]);
-      results.push(s.of(PROPOSED));
-      await invoke(put, "duplicate", { add: [instance(7), { reference: String(reference) }] });
-      expect(mode.result().puts).toBe(1);
-      const next = writing({ ...s.request, id: "x-2", verify }, undefined);
-      const expired = await invoke(toolOf(next), "expired", { add: [{ reference: String(reference) }] });
-      expect(expired.output).toEqual([{ type: "text", text: containing("Known references: none") }]);
-    }
-    expect(results[0]).toEqual(results[1]);
-  });
-
-  it("proves a task whose check reads files through a try that carries them, and rechecks it with them", async () => {
+  it("takes a task once by its content, and proves it on the answer and the files that come with it", async () => {
     const reads: Verifier = async (_task, answer, _signal, files) =>
       asRecord(answer)?.answer === "42" && files?.[0]?.text === "ok"
-        ? { kind: "pass" }
+        ? { kind: "pass", objective: 0.75, scores: { cost: 0.5, fit: 1 } }
         : { kind: "fail", blocking: ["check-product"] };
-    const s = seat("write", []);
-    const mode = writing({ ...s.request, verify: reads }, undefined);
-    const tool = toolOf(mode, "try_answer");
-    const bare = await invoke(tool, "bare", { ...instance(7), answer: GOOD });
-    expect(JSON.stringify(bare.output)).toContain("check-product");
-    const carried = await invoke(tool, "files", {
-      ...instance(7),
-      answer: GOOD,
-      files: [
-        { path: "report.md", text: "ok" },
-        { path: "empty.md", text: " " },
-      ],
-    });
-    expect(JSON.stringify(carried.output)).toContain("empty.md (empty extract)");
-    await invoke(toolOf(mode, PROPOSE), "propose", { add: [instance(7)] });
-    expect(mode.result().held).toHaveLength(1);
-    expect(s.of("task.feasible")).toMatchObject([{ answer: GOOD }]);
-
-    for (const [direction, best, worse] of [
-      ["higher", 0.9, 0.3],
-      ["lower", 0.2, 0.8],
+    for (const [scored, said] of [
+      [false, "x-1-002: held out.\\n"],
+      [true, "x-1-002: held out. Your answer measures 0.75 (cost=0.5, fit=1).\\n"],
     ] as const) {
-      const scoredSeat = seat("write", []);
-      const scoredMode = writing(
-        {
-          ...scoredSeat.request,
-          contract: { ...scoredSeat.request.contract, objective: { quantity: "score", direction } },
-          verify: async (_task, answer) => ({
-            kind: "pass",
-            objective: asRecord(answer)?.answer === "best" ? best : worse,
-          }),
-        },
-        undefined,
+      const s = seat("write", []);
+      const objective = { objective: { quantity: "score", direction: "higher" as const } };
+      const contract = { ...s.request.contract, ...(scored ? objective : {}) };
+      const mode = writing({ ...s.request, contract, verify: reads }, undefined);
+      expect(mode.tools.map(({ name }) => name)).toEqual([PROPOSE]);
+      const put = async (...add: JsonObject[]) =>
+        JSON.stringify((await invoke(toolOf(mode, PROPOSE), "put", { add })).output);
+      const files = [{ path: "report.md", text: "ok" }];
+      expect(await put({ ...instance(7), answer: GOOD })).toContain(
+        "x-1-001: refused: author witness failed",
       );
-      const tryFn = toolOf(scoredMode, "try_answer");
-      await invoke(tryFn, "earlier", { ...instance(7), answer: { answer: "best", unit: "kN" } });
-      await invoke(tryFn, "specialist", { ...instance(7), answer: { answer: "best", unit: "N" } });
-      await invoke(tryFn, "naive", { ...instance(7), answer: { answer: "worse", unit: "N" } });
-      await invoke(toolOf(scoredMode, PROPOSE), "propose", { add: [instance(7)] });
-      expect(scoredSeat.of("task.feasible")).toMatchObject([
-        { answer: { answer: "best", unit: "N" }, objective: { measure: best } },
-      ]);
+      expect(await put({ ...instance(8), hidden: '{"seed": 1}', answer: GOOD, files })).toContain(said);
+      expect(await put({ ...instance(8), answer: GOOD, files })).toContain("was not taken again");
+      expect(mode.result()).toMatchObject({ puts: 2, held: [s.versionOf("x-1-002", 8)] });
+      expect(s.of("task.feasible")).toMatchObject([{ answer: GOOD }]);
     }
   });
 
@@ -599,7 +546,6 @@ describe("a session that writes tasks", () => {
       "stronger solver",
       "said at its finish",
       "Counted from the same comparisons",
-      '{"name":"try_answer"',
     ]) {
       expect(opening).not.toContain(unsaid);
     }
@@ -655,13 +601,16 @@ describe("a session that writes tasks", () => {
     expect(full.of(CALLED)[0]?.text).toContain("Draft limit reached.");
   });
 
-  it("runs the checks on an instance with an answer of its own, and keeps of a pass only that the instance has a valid answer", async () => {
+  it("runs the checks on the answer that comes with an instance, and keeps of a pass only that the instance has a valid answer", async () => {
     const s = seat("write", [
-      tried(7),
-      tried(8, { answer: "1", unit: "N" }),
-      tried(9, GOOD, '{"seed": 1}'),
-      tried(10),
-      call(PROPOSE, { add: [...[7, 8, 9].map(instance), { ...instance(10), hidden: '{"seed": 1}' }] }),
+      call(PROPOSE, {
+        add: [
+          proving(7),
+          proving(8, { answer: "1", unit: "N" }),
+          proving(9, GOOD, '{"seed": 1}'),
+          instance(10),
+        ],
+      }),
       finish,
       finish,
     ]);
@@ -673,17 +622,11 @@ describe("a session that writes tasks", () => {
         return verify(task, answer);
       },
     });
-    expect(s.sent[0]).toContain('{"name":"try_answer"');
-    expect(asked).toEqual(
-      ["try", "try", "try", "try", "x-1-001", "x-1-003", "x-1-004"].map((id) => [id, { seed: 1 }]),
+    expect(asked).toEqual(["x-1-001", "x-1-002", "x-1-003"].map((id) => [id, { seed: 1 }]));
+    expect(s.of(CALLED)[0]?.text).toContain(
+      "x-1-002: refused: author witness failed under x-1-002: Refused by check-product",
     );
-    expect(
-      s
-        .of(CALLED)
-        .slice(0, 2)
-        .map(({ text }) => text),
-    ).toEqual([containing("Every applicable check passed"), containing("Refused by check-product")]);
-    const proved = [s.versionOf("x-1-001", 7), s.versionOf("x-1-003", 9), s.versionOf("x-1-004", 10)];
+    const proved = [s.versionOf("x-1-001", 7), s.versionOf("x-1-003", 9)];
     expect(s.of("task.feasible")).toEqual(
       proved.map((version) => ({ version, session: "x-1", answer: GOOD })),
     );
@@ -693,11 +636,8 @@ describe("a session that writes tasks", () => {
   });
 
   it("keeps the objective's measure of its author's valid answer where the contract declares one, and none where it declares none", async () => {
-    const steps = [tried(7), propose(7), tried(7), tried(7, { answer: "1", unit: "N" }), finish, finish];
-    const measures = [3.5, 3.25, 2.25];
     const run = async (declared: boolean) => {
-      const s = seat("write", steps);
-      const taken = [...measures];
+      const s = seat("write", [call(PROPOSE, { add: [proving(7)] }), finish, finish]);
       await examine({
         ...s.request,
         contract: declared
@@ -705,37 +645,35 @@ describe("a session that writes tasks", () => {
           : s.request.contract,
         verify: async (task, answer) => {
           const verdict = await verify(task, answer);
-          return verdict.kind === "pass" ? { kind: "pass", objective: taken.shift() ?? 0 } : verdict;
+          return verdict.kind === "pass" ? { kind: "pass", objective: 3.25 } : verdict;
         },
       });
       return s;
     };
     const declared = await run(true);
     const version = declared.versionOf("x-1-001", 7);
-    const kept = (measure: number) => ({
-      version,
-      session: "x-1",
-      answer: GOOD,
-      objective: { quantity: "mass", direction: "lower", measure },
-    });
-    expect(declared.of("task.feasible")).toEqual([kept(3.25), kept(2.25)]);
+    expect(declared.of("task.feasible")).toEqual([
+      {
+        version,
+        session: "x-1",
+        answer: GOOD,
+        objective: { quantity: "mass", direction: "lower", measure: 3.25 },
+      },
+    ]);
     const undeclared = await run(false);
     expect(undeclared.of("task.feasible")).toEqual([{ version, session: "x-1", answer: GOOD }]);
-    const told = (s: typeof declared) => s.of(CALLED).flatMap(({ text }) => (isString(text) ? [text] : []));
-    expect(told(declared).filter((line) => line.includes("By the objective it measures"))).toHaveLength(2);
-    expect(told(undeclared).join("\n")).not.toContain("By the objective");
+    expect(declared.of(CALLED)[0]?.text).toContain("x-1-001: held out. Your answer measures 3.25.\n");
+    expect(undeclared.of(CALLED)[0]?.text).toContain("x-1-001: held out.\n");
   });
 
   it("refuses a task that carries a planted answer whole, in its public input or its hidden values", async () => {
     const planted = { answer: "42", unit: "N" };
     const s = seat("write", [
-      tried(2),
-      tried(2, { answer: "42.0", unit: "N" }),
       call(PROPOSE, {
         add: [
           { family: "fixture", public_input: { base: 2 }, hidden: { seed: 1, witness: planted } },
           { family: "fixture", public_input: { base: 3, given: [planted] }, hidden: { seed: 1 } },
-          instance(2),
+          proving(2),
         ],
       }),
       finish,
@@ -750,7 +688,7 @@ describe("a session that writes tasks", () => {
       append(s.log, TASK_ADMISSION, { version, gate: 1, ...admission });
     }
     const examined = await examine({ ...s.request, verify });
-    expect(admissionSaid(s.of(CALLED)[2]?.text)).toEqual([
+    expect(admissionSaid(s.of(CALLED)[0]?.text)).toEqual([
       ["x-1-001", "refused", null],
       ["x-1-002", "refused", null],
       ["x-1-003", "held out", null],
@@ -760,12 +698,6 @@ describe("a session that writes tasks", () => {
 
   it("lets a practised family return on new files and says so to the Examiner", async () => {
     const s = seat("write", [
-      call("try_answer", {
-        family: "closed-fam",
-        public_input: { base: 2 },
-        hidden: { seed: 1 },
-        answer: GOOD,
-      }),
       call(PROPOSE, {
         add: [
           { family: "closed-fam", public_input: { base: 2 }, hidden: { seed: 1 } },
@@ -783,7 +715,6 @@ describe("a session that writes tasks", () => {
     append(s.log, TASK_ADMISSION, { version: "v-prac", gate: 1, outcome: "passed" });
     append(s.log, "task.state", { version: "v-prac", state: "released" });
     const examined = await examine({ ...s.request, verify });
-    expect(s.of(CALLED)[0]?.text).not.toContain("would refuse");
     expect(examined.refused).toHaveLength(0);
     expect(examined.held).toHaveLength(2);
     const events = read(s.log);
@@ -963,7 +894,7 @@ describe("a session that writes tasks", () => {
     expect(solvesIn(read(s.log))).toEqual([]);
     expect(s.of(EXAM_FINISHED)[0]).not.toHaveProperty("hostSeconds");
     const mode = writing({ ...s.request, id: "x-2", verify }, undefined);
-    expect(mode.tools.map(({ name }) => name)).toEqual([PROPOSE, "try_answer"]);
+    expect(mode.tools.map(({ name }) => name)).toEqual([PROPOSE]);
     expect(mode.tools[0]?.description).toContain("See metrics.json for IDs and reference outcomes.");
     for (const unsaid of [
       "try_task",
@@ -1013,6 +944,8 @@ describe("a session that writes tasks", () => {
       bash("command -v solver-x || echo absent"),
       () => bash(`cat ${join(pack, "hidden.json")} 2>/dev/null || echo refused`),
       bash(`(echo x > "$(command -v fixeng)") 2>/dev/null && echo written || echo refused`),
+      bash("grep -o fixeng checks/brief.json | head -1"),
+      bash("(echo x > checks/brief.json) 2>/dev/null && echo written || echo refused"),
       finish,
       finish,
     ]);
@@ -1038,13 +971,14 @@ describe("a session that writes tasks", () => {
     expect(
       s
         .of(CALLED)
-        .slice(0, 4)
+        .slice(0, 6)
         .map(({ text }) => text),
-    ).toEqual(["engine data", "absent", "refused", "refused"]);
+    ).toEqual(["engine data", "absent", "refused", "refused", "fixeng", "refused"]);
     expect(s.of("exam.started")).toMatchObject([
       { engines: [{ name: "fixeng", sha256: sha256OfFile(join(tools, "bin", "fixeng")) }] },
     ]);
     expect(s.sent[0]).toContain("run by name: fixeng.");
+    expect(s.sent[0]).toContain("checks/ holds the frozen check program, read-only");
     expect(s.sent[0]).not.toContain("solver-x");
   });
 
@@ -1082,7 +1016,7 @@ describe("a session that writes tasks", () => {
     expect([
       batchText.includes("does not follow the answer format"),
       batchText.includes(`${legacy.request.id}-001: held out.`),
-      batchText.includes("Run a passing try_answer on this task before calling update_taskset."),
+      batchText.includes("Add your own complete answer to this task as its witness"),
       batchText.includes("1 proposed in this session (room for 3 more)."),
       batchText.includes("of 5"),
     ]).toEqual([true, true, true, true, false]);
@@ -1234,7 +1168,7 @@ describe("a session that writes tasks", () => {
       }),
     );
     expect([
-      wsReply.includes("-001: refused: it carries, whole, an answer that passed try_answer"),
+      wsReply.includes("-001: refused: it carries, whole, an answer that passes"),
       wsReply.includes("-002: held out."),
       wsReply.includes("-003: held out."),
     ]).toEqual([true, true, true]);
@@ -1656,19 +1590,18 @@ describe("one Examiner conversation across the host's asks", () => {
       writeFileSync(join(outside, "task.json"), JSON.stringify(large));
       symlinkSync(join(outside, "task.json"), join(home, "linked.json"));
 
-      const trying = (at: string | null = home) =>
-        toolOf(
-          writing(
-            { ...seat("write", []).request, verify: async () => ({ kind: "pass" as const }) },
-            undefined,
-            { home: at ?? undefined },
-          ),
-          "try_answer",
-        );
-      const prepared = (args: JsonObject, at: string | null = home) => trying(at).prepareArguments?.(args);
-      const tool = trying();
+      const handing = (at: string | null = home) =>
+        toolOf(writing(seat("write", []).request, undefined, { home: at ?? undefined }));
+      const prepared = (args: JsonObject, at: string | null = home) =>
+        asArray(asRecord(handing(at).prepareArguments?.({ add: [args] }))?.add)?.[0];
+      const tool = handing();
       const check = (args: JsonObject): void => {
-        validateToolArguments(tool, { type: "toolCall", id: "", name: tool.name, arguments: args });
+        validateToolArguments(tool, {
+          type: "toolCall",
+          id: "",
+          name: tool.name,
+          arguments: { add: [args] },
+        });
       };
 
       const byFile = { ...large, answer, files: { from_file: "files.json" } };
@@ -1726,8 +1659,8 @@ describe("one Examiner conversation across the host's asks", () => {
       }
       expect(() => prepared({ ...large, answer: { from_file: "task.json" } }, null)).toThrow("no home");
       expect([
-        trying().description.includes("from_file"),
-        trying(null).description.includes("from_file"),
+        handing().description.includes("from_file"),
+        handing(null).description.includes("from_file"),
       ]).toEqual([true, false]);
     } finally {
       for (const dir of [home, outside]) rmSync(dir, { recursive: true, force: true });
@@ -1736,22 +1669,28 @@ describe("one Examiner conversation across the host's asks", () => {
     const s = seat("write", []);
     const { answerFormat: _ws, ...wsContract } = s.request.contract;
     const mode = writing(
-      { ...s.request, contract: wsContract, verify: async () => ({ kind: "pass" as const }) },
+      {
+        ...s.request,
+        contract: wsContract,
+        verify: async (_task, _answer, _signal, delivered = []) =>
+          delivered.length > 0
+            ? { kind: "pass" as const }
+            : { kind: "fail" as const, blocking: ["check-product"] },
+      },
       undefined,
     );
     const shortText = "short-ok";
     const longText = "planted-solution-payload-".repeat(4);
     const longBin = Buffer.alloc(72, 0xab).toString("base64");
-    const preview = await invoke(toolOf(mode, "try_answer"), "t1", {
-      ...briefed(spelled(11)),
-      hidden: { reference: longText },
-      files: [
-        { path: "small.txt", text: shortText },
-        { path: "full.txt", text: longText },
-        { path: "blob.bin", base64: longBin },
-      ],
-    });
-    expect(JSON.stringify(preview.output)).toContain("The gate would refuse this instance: it carries");
+    const witness = [
+      { path: "small.txt", text: shortText },
+      { path: "full.txt", text: longText },
+      { path: "blob.bin", base64: longBin },
+    ];
+    const own = { ...briefed(spelled(11)), hidden: { reference: longText }, files: witness };
+    expect(JSON.stringify(await invoke(toolOf(mode, PROPOSE), "p0", { add: [own] }))).toContain(
+      "-001: refused: it carries, whole, an answer that passes",
+    );
     const reply = JSON.stringify(
       await invoke(toolOf(mode, PROPOSE), "p1", {
         add: [
@@ -1762,9 +1701,9 @@ describe("one Examiner conversation across the host's asks", () => {
       }),
     );
     expect([
-      reply.includes("-001: held out."),
-      reply.includes("-002: refused: it carries, whole, an answer that passed try_answer"),
-      reply.includes("-003: refused: it carries, whole, an answer that passed try_answer"),
+      reply.includes("-002: held out."),
+      reply.includes("-003: refused: it carries, whole, an answer that passes"),
+      reply.includes("-004: refused: it carries, whole, an answer that passes"),
     ]).toEqual([true, true, true]);
 
     let [verifyCalls, transient] = [0, true];
@@ -1787,16 +1726,16 @@ describe("one Examiner conversation across the host's asks", () => {
       },
       undefined,
     );
-    const [wTry, wPropose] = [toolOf(witnessed, "try_answer"), toolOf(witnessed, PROPOSE)];
+    const wPropose = toolOf(witnessed, PROPOSE);
     expect(JSON.stringify(await invoke(wPropose, "p-raw", { add: [briefed(spelled(20))] }))).toContain(
-      "Run a passing try_answer on this task before calling update_taskset.",
+      "Add your own complete answer to this task as its witness",
     );
     expect(witnessed.counted().proposed).toBe(0);
 
     const taskOk = { family: "fixture", public_input: { brief: BRIEF, base: 22 }, hidden: { target: 1.4 } };
     const sampleFiles = [{ path: "summary.csv", text: "model,est\nprimary,1.42\n" }];
-    await invoke(wTry, "t-ok", { ...taskOk, files: sampleFiles });
-    const dupBatch = JSON.stringify(await invoke(wPropose, "p-dup-retry", { add: [taskOk, taskOk] }));
+    const withFiles = { ...taskOk, files: sampleFiles };
+    const dupBatch = JSON.stringify(await invoke(wPropose, "p-dup-retry", { add: [withFiles, withFiles] }));
     expect([
       dupBatch.includes("verifier unavailable (busy); retry update_taskset"),
       dupBatch.includes("An instance proposed before was not taken again."),
@@ -1813,14 +1752,15 @@ describe("one Examiner conversation across the host's asks", () => {
     ]).toEqual([true, 1, 1, 1]);
 
     const taskBad = { family: "fixture", public_input: { brief: BRIEF, base: 23 }, hidden: { target: 2 } };
-    await invoke(wTry, "t-bad", { ...taskBad, files: sampleFiles });
-    const failedFinal = JSON.stringify(await invoke(wPropose, "p-bad", { add: [taskBad] }));
+    const failedFinal = JSON.stringify(
+      await invoke(wPropose, "p-bad", { add: [{ ...taskBad, files: sampleFiles }] }),
+    );
     expect([
       failedFinal.includes(`${strictSeat.request.id}-002: refused: author witness failed`),
       witnessed.counted().held.length,
       witnessed.counted().refused.length,
-      verifyCalls >= 5,
-    ]).toEqual([true, 1, 1, true]);
+      verifyCalls,
+    ]).toEqual([true, 1, 1, 4]);
   });
 
   it("mounts optional sharedDir read-only in the Examiner sandbox and excludes it from home snapshots", async () => {

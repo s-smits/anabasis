@@ -343,34 +343,24 @@ function scriptedExaminer(
       });
     }
     const all = [...own, ...copied];
-    const pairs = all.map((task) => ({
-      task,
-      instance: { family: task.family, public_input: task.publicInput, hidden: task.hidden ?? null },
-    }));
+    const add = all.map((task): JsonObject => {
+      const instance = { family: task.family, public_input: task.publicInput, hidden: task.hidden ?? null };
+      const source = asRecord(asRecord(task.publicInput)?.[COPY])?.of;
+      const answer =
+        answers.get(contentOf(task))?.pass ?? (isString(source) ? answers.get(source)?.pass : undefined);
+      if (answer === undefined) return instance;
+      const files = (answer.files ?? []).map((f) =>
+        f.text !== undefined ? { path: f.path, text: f.text } : { path: f.path, base64: f.base64 },
+      );
+      return workspace
+        ? { ...instance, files }
+        : { ...instance, answer: answer.answer, ...(files.length === 0 ? {} : { files }) };
+    });
     return [
-      ...pairs.flatMap(({ task, instance }): (readonly [string, JsonObject])[] => {
-        const source = asRecord(asRecord(task.publicInput)?.[COPY])?.of;
-        const answer =
-          answers.get(contentOf(task))?.pass ?? (isString(source) ? answers.get(source)?.pass : undefined);
-        if (answer === undefined) return [];
-        const files = (answer.files ?? []).map((f) =>
-          f.text !== undefined ? { path: f.path, text: f.text } : { path: f.path, base64: f.base64 },
-        );
-        return [
-          [
-            "try_answer",
-            workspace
-              ? { ...instance, files }
-              : { ...instance, answer: answer.answer, ...(files.length === 0 ? {} : { files }) },
-          ],
-        ];
-      }),
-      ...(pairs.length === 0
-        ? []
-        : [["update_taskset", { add: pairs.map(({ instance }) => instance) }] as const]),
+      ...(add.length === 0 ? [] : [["update_taskset", { add }] as const]),
       [
         "finish",
-        { note: pairs.length === 0 ? "The source holds no further task." : "The source's next tasks." },
+        { note: add.length === 0 ? "The source holds no further task." : "The source's next tasks." },
       ] as const,
     ];
   };

@@ -39,7 +39,7 @@ import { CLAUDE_SESSIONS_DIR } from "../agent/backends/claude-transcript.ts";
 import { type AgentSpec, type AgentTool, runAgent, sessionClock } from "../agent/session.ts";
 import { solveLines } from "../builder/tools.ts";
 import { affords, flying, openingOf, stagedExamOf } from "../campaign/opening.ts";
-import { starterIn } from "../campaign/climb.ts";
+import { byReference } from "../campaign/climb.ts";
 import { waitOut } from "../solver/run.ts";
 import { short } from "../campaign/admission.ts";
 import { priceKey } from "../kernel/meter.ts";
@@ -442,7 +442,7 @@ A harness whose solves cost more on average than the reference’s cannot win, u
 ## For the Examiner
 Which kind of work would bring a real difference to light, and which teaches nothing, because plain work already does it or nobody could? Its tasks have to measure every harness alike, so never tell it what a harness holds or lacks, not even in a message to both.`;
 const EXAM_OPENS =
-  "Now the exam opens to you as well, and from here on your messages reach the Examiner alone. Judge it with everything you have just seen! You find the work of the Solver without a harness. checks/ holds the scorer, which stays as it is. plain-answers/ holds the private values of each released task in hidden.json and, where the Solver worked on it, what each try delivered with its score in scores.json. The list of solves withholds the result of a compared try, so take it from there. The aim is tasks that reward sound work in any fair form. A required field that names the hidden difficulty gives it away. New kinds of work must leave a capable generalist something real to lose. Half of the exam returns to practised kinds as whole ordinary jobs, which plain work may do well: they show whether a harness spoils it. A key that the public files contradict, or sound work marked down for its spelling (`4.0` for `4`), is a fault of the exam and no room to win. The Examiner can change the scope, files, private values and points of new tasks, but not the scorer, the weights or who tries a task beforehand. If plain work clears the new kinds, say so plainly, name the points that separated nobody and describe larger jobs in their place, whose later stages rest on earlier choices, rather than one more textbook trap.";
+  "Now the exam opens to you as well, and from here on your messages reach the Examiner alone. Judge it with everything you have just seen, and leave out what a harness holds or lacks! You find the work of the reference that each candidate met, at first the Solver without a harness. checks/ holds the scorer, which stays as it is. plain-answers/ holds the private values of each released task in hidden.json and, where the Solver worked on it, what each try delivered with its score in scores.json. The list of solves withholds the result of a compared try, so take it from there. The aim is tasks that reward sound work in any fair form. A required field that names the hidden difficulty gives it away. New kinds of work must leave a capable generalist something real to lose. Half of the exam returns to practised kinds as whole ordinary jobs, which plain work may do well: they show whether a harness spoils it. A key that the public files contradict, or sound work marked down for its spelling (`4.0` for `4`), is a fault of the exam and no room to win. The Examiner can change the scope, files, private values and points of new tasks, but not the scorer, the weights or who tries a task beforehand. If plain work clears the new kinds, say so plainly, name the points that separated nobody and describe larger jobs in their place, whose later stages rest on earlier choices, rather than one more textbook trap.";
 const POINTS =
   "hidden.json also holds the `points` a compared answer is marked on, and scores.json its marks. The share of the points it meets is half of its score, or all of it where nothing is computed. Practice is scored by code alone, so its tries have no marks. A point that is only taste, that nothing in the request or files calls for, or, on a new kind of work and beside the decision, that plain work always meets, separates nobody.";
 const isPart = (part: Part) => (reader: JsonValue | undefined) =>
@@ -623,7 +623,7 @@ function creditFigures(
     .filter(([, value]) => value < 1 - TIE_TOLERANCE)
     .map(([item, value]) => `${item} ${value.toFixed(2)}`);
   return [
-    `The Solver without a harness: ${plural(seen.length, "try", "tries")} on ${plural(tasks.length, "released task")}, ${String(seen.filter((each) => each?.kind === "fail").length)} refused.`,
+    `The reference: ${plural(seen.length, "try", "tries")} on ${plural(tasks.length, "released task")}, ${String(seen.filter((each) => each?.kind === "fail").length)} refused.`,
     ...(scores.length === 0
       ? []
       : [
@@ -673,13 +673,13 @@ async function audit(input: PracticeReview, part: Part): Promise<void> {
   const before = eventsOf(events, "referee.turn").filter(({ event }) => event.data.reader === reader).length;
   let kept = { offset: 0, paid: 0 };
   const open = new Set(taskSets(events).released);
-  const starter = starterIn(events) ?? input.old;
+  const owned = byReference(events);
   const solves = ended(ranUnder(events)).filter(
     (s) =>
       s.under.side === "test" &&
       open.has(s.under.task) &&
       passed(s) !== null &&
-      (part === "work" || s.under.harness === starter),
+      (part === "work" || owned(s)),
   );
   const run = async () => {
     if (!servedByAntigravity(reviewer.model.provider))

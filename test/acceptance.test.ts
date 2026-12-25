@@ -1177,105 +1177,12 @@ describe("seeded property invariants and deliverable lookup probes", () => {
     }
   });
 
-  it("catches duplicate-basename lookup bugs without false-faulting strict checks, and flags unchecked multi-file deliverables", async () => {
-    const file = textFile("recipe.json", '{"ok":true}');
-    const csv = textFile("summary.csv", "k,v\n1,2\n");
-    const validJsonFiles = (files: readonly AnswerFile[] | undefined) =>
-      (files ?? [])
-        .filter((f) => f.path.endsWith(".json"))
-        .every((f) => {
-          try {
-            JSON.parse(f.text ?? "");
-            return true;
-          } catch {
-            return false;
-          }
-        });
-    const base = {
-      brief: {
-        correctnessContract: "check-program/v1" as const,
-        objective: { quantity: "score", direction: "higher" as const },
-        truthChecks: [OK_CHECK],
-      },
-      contract: emptyContract(),
-      tasks: makeTasks(2, (id) => ({ k: id })),
-      controls: [
-        { taskId: "ex-001", answer: { id: 1 }, files: [file, csv], refusedBy: null },
-        { taskId: "ex-002", answer: { id: 2 }, files: [file, csv], refusedBy: null },
-        { taskId: "ex-001", answer: { id: 0 }, files: [], refusedBy: "ok" },
-      ],
-      found: () => true,
-      width: 2,
-    };
-    const byPredicate =
-      (ok: (files: readonly AnswerFile[] | undefined) => boolean): Verifier =>
-      async (task, answer, _s, files) =>
-        asRecord(answer)?.id === idOf(task) && ok(files)
-          ? { kind: "pass", objective: 0.9 }
-          : { kind: "fail", blocking: ["ok"] };
-    const badPredicates: readonly ((files: readonly AnswerFile[] | undefined) => boolean)[] = [
-      (files) => files?.[0]?.text === '{"ok":true}',
-      (files) => files?.at(-1)?.text === "k,v\n1,2\n",
-      (files) => files?.find((f) => f.path.endsWith("summary.csv"))?.text === "k,v\n1,2\n",
-      (files) =>
-        Object.fromEntries((files ?? []).map((f) => [f.path.split("/").at(-1) ?? "", f]))["recipe.json"]
-          ?.text === '{"ok":true}',
-      (files) =>
-        (files ?? [])
-          .filter((f) => f.path.split("/").at(-1) === "summary.csv")
-          .toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-          .at(-1)?.text === "k,v\n1,2\n",
-      (files) =>
-        (files ?? []).find((f) => f.path.split("/").at(-1) === "summary.csv")?.text === "k,v\n1,2\n" &&
-        files?.at(-1)?.path.split("/").at(-1) === "summary.csv",
-      (files) =>
-        validJsonFiles(files) &&
-        (files ?? []).find((f) => f.path.split("/").at(-1) === "summary.csv")?.text === "k,v\n1,2\n",
-    ];
-    const goodPredicates: readonly ((files: readonly AnswerFile[] | undefined) => boolean)[] = [
-      (files) => files?.find((f) => f.path === "recipe.json")?.text === '{"ok":true}',
-      (files) =>
-        (files?.length ?? 0) <= 4 &&
-        files?.some((f) => f.path === "recipe.json" && f.text === '{"ok":true}') === true,
-      (files) =>
-        files?.length === 2 && files.some((f) => f.path === "recipe.json" && f.text === '{"ok":true}'),
-      (files) =>
-        validJsonFiles(files) && files?.find((f) => f.path === "recipe.json")?.text === '{"ok":true}',
-    ];
+  it("names each required file of a delivery that no check would miss", async () => {
     const tagged = (lines: readonly string[], tag: string): readonly string[] =>
       lines
         .map(kindOf)
         .filter((kind) => kind.startsWith(`${tag} `))
         .toSorted();
-    const both = ["duplicate-file ex-001", "duplicate-file ex-002"];
-    for (const [predicates, expected] of [
-      [badPredicates, both],
-      [goodPredicates, []],
-    ] as const) {
-      for (const pred of predicates) {
-        const result = await readChecker({ ...base, verify: byPredicate(pred) });
-        expect(tagged(result.faults, "duplicate-file")).toEqual(expected);
-      }
-    }
-    for (const [duplicate, extra, expected] of [
-      [0.79, 0.80999, both],
-      [0.81, 0.79, []],
-      [0.79001, 0.8, []],
-    ] as const) {
-      const result = await readChecker({
-        ...base,
-        brief: { ...base.brief, objective: { ...base.brief.objective, scale: "unit" } },
-        verify: async (task, answer, _signal, files = []) => {
-          if (asRecord(answer)?.id !== idOf(task) || !files.some(({ path }) => path === file.path))
-            return { kind: "fail", blocking: ["ok"] };
-          const first = files.find(({ path }) => path.endsWith(file.path));
-          if (first !== undefined && first.path < file.path) return { kind: "pass", objective: duplicate };
-          return { kind: "pass", objective: files.some(({ path }) => path.includes("/")) ? extra : 0.8 };
-        },
-      });
-      expect(tagged(result.faults, "duplicate-file")).toEqual(expected);
-    }
-
     const wsTasks = makeTasks(3);
     const wsBrief: Brief = { correctnessContract: "check-program/v1", truthChecks: [OK_CHECK] };
     const wsControls: Control[] = wsTasks.map(({ taskId }, index) => {

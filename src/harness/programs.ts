@@ -32,7 +32,7 @@ import {
   textOf,
 } from "../meta/json-shape.ts";
 import { basename, join, relative, resolve } from "../meta/path.ts";
-import { nonblankLines, plural } from "../meta/text.ts";
+import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
 import { toolchainSearchDirs, toolTreeEnv } from "../sandbox/isolation.ts";
 import type { ProgramTool } from "../tools/answer.ts";
 import {
@@ -413,7 +413,9 @@ export async function openHarness(dir: string): Promise<Harness> {
   const toolTree = snapshot.tree === null ? null : resolve(dir, TOOL_TREE_DIR);
   const withdrawn = [
     ...WITHDRAWN_HOOKS.filter((path) => executableIn(toolTree, path)),
-    ...((snapshot.guide ?? "").includes(WITHDRAWN_COMMAND) ? [`${WITHDRAWN_COMMAND} in ${GUIDE_FILE}`] : []),
+    ...(hasWholeToken(snapshot.guide ?? "", WITHDRAWN_COMMAND)
+      ? [`${WITHDRAWN_COMMAND} in ${GUIDE_FILE}`]
+      : []),
   ];
   if (withdrawn.length > 0) {
     throw new Error(

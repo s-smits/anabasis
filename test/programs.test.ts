@@ -256,6 +256,8 @@ describe("the programs a harness installed", () => {
     const guided = folder();
     program(join(guided, "agent", "BUILT_AGENTS.md"), "Call `ana-tool tidy --help`.\n", 0o644);
     await expect(openHarness(guided)).rejects.toThrow("ana-tool in BUILT_AGENTS.md: no solve runs this");
+    program(join(guided, "agent", "BUILT_AGENTS.md"), "Read the export of `grafana-tool` first.\n", 0o644);
+    expect((await openHarness(guided)).digest).toHaveLength(64);
   });
 
   it("composes grouped capabilities purely from existing harness primitives with symlink containment", () => {

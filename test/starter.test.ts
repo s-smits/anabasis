@@ -216,7 +216,8 @@ PY`,
           ],
         });
         expect(said(await run())).toContain("Equally good rotas differ on: b, c.");
-        expect(said(await execute(shell, { command: "plan-rota" }))).toEndWith("Command exited with code 2");
+        for (const command of ["plan-rota", "plan-rota '[]'"])
+          expect(said(await execute(shell, { command }))).toEndWith("Command exited with code 2");
         limitsAre({
           staff: staff(3.3, 1),
           shifts: [

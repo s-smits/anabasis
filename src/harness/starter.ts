@@ -85,7 +85,7 @@ try:
     out = Path(args["out"])
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(rotas[best]))
-except (OSError, ValueError, LookupError, TypeError) as error:
+except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
     print(f"No rota saved: {error}", file=sys.stderr)
     sys.exit(2)
 

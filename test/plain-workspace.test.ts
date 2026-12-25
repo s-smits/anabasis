@@ -1075,10 +1075,15 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
             }),
           ]);
           writeFileSync(join(dir, file), src);
-          const verifyFn = openVerifier({ checks: dir, tools: toolTree, checkMs: 3000 });
+          const verifyFn = openVerifier({ checks: dir, tools: toolTree });
           const res = await verifyFn({ taskId: "t-1", family: "f", publicInput: {}, hidden: null }, {});
-          expect([slug, lang, res.kind]).toEqual([slug, lang, wantKind]);
-          expect("reason" in res ? res.reason : "").toMatch(pattern);
+          const reason = "reason" in res ? res.reason : "";
+          expect([slug, lang, res.kind, pattern.test(reason) ? "" : reason]).toEqual([
+            slug,
+            lang,
+            wantKind,
+            "",
+          ]);
         }
       }
     } finally {

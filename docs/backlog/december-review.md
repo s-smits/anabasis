@@ -7,7 +7,7 @@ A review on 24 December 2026 read the run logs, investigation notes, forecasts, 
 Built harnesses win inside a campaign and do not carry over outside.
 
 - Inside, a promoted harness holds its lead when solved again: 84 comparisons ahead, 9 behind, of 124 (reported).
-- On JobBench it is ahead of the plain agent in 1 of 9 full native pairs and behind in 8, by 22.9 points of 518 on average (checked).
+- On JobBench it is ahead of the plain agent in 1 of 10 full native pairs and behind in 9, by 21.6 points of 518 on average (checked).
 - More promotions do not help: -11, -15 and -12 points after 1, 2 and 3 of them, over 19 pairs (reported).
 
 Work that does not bear on this comes second.

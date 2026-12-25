@@ -45,7 +45,7 @@ Pass `--runs <dir>` for fully isolated offline reads (omits host WRI/JobBench st
 
 | Moment | Action |
 | --- | --- |
-| **Mid-run anomaly** ([campaign-checkup](../campaign-checkup/SKILL.md)) | Run default `snapshot.ts` to place live saturation, A/A, and alerts beside the last 5 WRIs. |
+| **Mid-run anomaly** | Run default `snapshot.ts` to place live saturation, A/A, and alerts beside the last 5 WRIs. |
 | **After a pause, before a change is kept or withdrawn** ([run-improvement-campaign](../run-improvement-campaign/SKILL.md) §8) | Run `snapshot.ts --log <run> --baseline <locked-baseline>`. Reconcile the matched active-hour table (with 95% Wilson CIs; incompatible or seeded pairs are marked ineligible), retained promotions, unseen `written-after` split (older logs), last 5 WRI `I0`/`I1` carry/operator items, and external pairs before applying the bars in §8. |
 | **Before a fresh launch** ([run-improvement-campaign](../run-improvement-campaign/SKILL.md) §3) | Reread `snapshot.ts` alongside `wri2p2.ts due` to check for prompt drift, and record the regression falsifier in predictions. |
 | **Before every release tag** (release pipeline) | Run `snapshot.ts --head <full-sha> --tag v<x.y.z> --proof <claude-run> --proof <codex-run> --log <buffer-canary> --baseline <locked-buffer-baseline>` immediately before `land --merge --tag` (and before tagging an already-merged commit). Any change to `headSha` invalidates earlier sign-off. |

@@ -29,13 +29,3 @@ Declare mode, compartment importance, and complexity budget (`git complexity --p
 ## Empirical prior triage
 
 For **behavioural rewrites** (prompts, verifier/acceptance gates, scoring/decision rules, redesigned high-importance invariants), pair mechanical oracles with archive triage against `data/runs/` and coupled files ([references/prior-triage.md](references/prior-triage.md)). Skip for pure refolds whose observable outputs stay identical and for low-importance suite amputations. When subagents are authorised, launch one persistent read-only subagent on the operator's reviewer (no write tools, no `.env`, no `advisor`), brief initial priors for refutation via `k/N` counts, and keep the same subagent alive across iterations (`VALIDATED` | `REQUIRES CO-TUNING` | `CONFLICT / REVISED`). When subagents are off, run the checklist inline.
-
-## When to combine or hand off
-
-| Scenario | Combine with / hand off to |
-| --- | --- |
-| Deciding whether a diff needs a local cut or a full `commit-r` rewrite | [simplify](../simplify/SKILL.md) (shapes `H1`–`H11`, `git complexity`) |
-| Step 5 verification after deleting/replacing high-importance tests | [test-code-alignment](../test-code-alignment/SKILL.md) (`mutate.ts sweep` before and after, `0` unexplained `lost`; `reach.ts`) |
-| Proving a behavioural compartment rewrite before live spend | [try-before-launch](../try-before-launch/SKILL.md) (paired before/after + regression control) |
-| Publishing the squashed rewrite commit or folding a multi-PR stack | [stack-pr](../stack-pr/SKILL.md) (`land --sanitize`) or [consolidate-stack](../consolidate-stack/SKILL.md) |
-| Choosing what to repair after a pause | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) §6 |

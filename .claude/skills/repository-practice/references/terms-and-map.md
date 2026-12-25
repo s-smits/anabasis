@@ -40,5 +40,5 @@ tools/runs/     registry, `summary.ts`, receipts, logins, hosts
 tools/runtime/  test, lint, commit check, gate, pre-push, land, moments
 packages/ui/    loopback fold server (src/server), four panes (src/views); DESIGN.md
 studies/        standalone studies (studies/README.md)
-.claude/skills/ procedures & scripts; main/ = shared library (cli, logs, runs, print, stats)
+.claude/skills/ procedures & scripts; main/ = shared library (cli, logs, runs, stats)
 ```

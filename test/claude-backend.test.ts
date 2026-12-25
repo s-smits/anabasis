@@ -1068,7 +1068,7 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
         ].join("\n"),
       );
       writeFileSync(join(home, "delayed.jsonl"), `${JSON.stringify(call)}\n`);
-      const send = sendMessage("both", "Finish the audit", (message) => {
+      const send = sendMessage(["both"], "Finish the audit", (message) => {
         delivered.push(message);
       });
       const result = await runAgent({

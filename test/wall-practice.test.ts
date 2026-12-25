@@ -171,6 +171,7 @@ async function reviewed(
     halt = false,
     retry = false,
     limit = false,
+    twice = false,
     key = 0,
   } = {},
 ) {
@@ -190,6 +191,7 @@ async function reviewed(
     append(log, kind, key > 0 && kind === "task.proposed" ? { ...data, task } : data);
   }
   const views: string[][] = [];
+  const contexts: [string[], string[]] = [[], []];
   const seats = new Set<string | undefined>();
   const halted = new AbortController();
   const reset = Math.floor(Date.now() / 1000) + 3600;
@@ -197,13 +199,15 @@ async function reviewed(
   const reviewer = scriptedModel(
     crash
       ? [{ error: "the provider is gone" }, { error: "the provider is gone" }]
-      : Array.from({ length: retry ? 24 : 12 }, () => ({
+      : Array.from({ length: retry || twice ? 24 : 12 }, () => ({
           wait: async (ctx: TranscriptContext) => {
-            const [opening = "", ...results] = ctx.messages.flatMap(({ role, content }) =>
+            const asked = ctx.messages.slice(ctx.messages.findLastIndex(({ role }) => role === "user"));
+            const [opening = "", ...results] = asked.flatMap(({ role, content }) =>
               role === "user" || role === "toolResult" ? [JSON.stringify(content)] : [],
             );
             const role = JSON.stringify(getCurrentSystemPrompt(ctx.messages));
-            const besides = role.includes("the Examiner beside you") ? 0 : 1;
+            const besides = opening.includes("Now the exam opens to you") ? 0 : 1;
+            contexts[besides].push(JSON.stringify(ctx));
             if (fault !== null && besides === 1) {
               const error = fault;
               fault = null;
@@ -250,11 +254,12 @@ async function reviewed(
   try {
     await review(aborted ? AbortSignal.abort() : halted.signal);
     if (again) await review();
+    if (twice) await review(undefined, "b-2");
     if (retry) {
       fault = "WebSocket closed 1000";
       await review(undefined, "b-2");
     }
-    return { events: read(log), views: views.filter(() => true), seats };
+    return { events: read(log), views: views.filter(() => true), seats, contexts };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -269,18 +274,19 @@ describe("the Practice Auditor", () => {
     return [...logOf({ ...CAMPAIGN, ...campaign }), RELEASED];
   };
   const notesIn = (events: readonly LogEvent[]) =>
-    events.flatMap(({ kind, data }) => (kind === "referee.practice" ? [data] : []));
+    events.flatMap(({ kind, data }) => (kind === "referee.practice" && isString(data.reader) ? [data] : []));
 
-  it("reads released work, withholds compared results and shows the Examiner’s critic no built harness", async () => {
-    const earlier = event("referee.practice", { reader: "earlier", to: "builder", message: "Check units." });
-    const { events, views, seats } = await reviewed([...seedOf({}), earlier], { again: true });
-    expect(seats).toEqual(new Set(["critic-builder", "critic-examiner"]));
-    const notes = notesIn(events)
-      .slice(1)
-      .map(({ reader, to, message, crash, cut }) => JSON.stringify([reader, to, message, crash, cut]));
-    expect(notes.toSorted((a, b) => a.localeCompare(b))).toEqual([
-      '["practice-b-1-after-builder","builder","Seen 8.",null,false]',
-      '["practice-b-1-after-examiner","examiner","Seen 4.",null,false]',
+  it("reads released work, withholds compared results, writes to both seats and opens the exam without a built harness", async () => {
+    const earlier = event("referee.practice", {
+      from: "practice-b-0-before-work",
+      to: "builder",
+      message: "Check units.",
+    });
+    const { events, views, seats, contexts } = await reviewed([...seedOf({}), earlier], { again: true });
+    expect(seats).toEqual(new Set(["practice-auditor", "practice-auditor-exam"]));
+    expect(notesIn(events).map(({ reader, crash, cut }) => [reader, crash, cut])).toEqual([
+      ["practice-b-1-after-work", null, false],
+      ["practice-b-1-after-exam", null, false],
     ]);
     const [forExaminer = [], forBuilder = []] = views;
     for (const [opening = "", ...calls] of views) {
@@ -300,19 +306,40 @@ describe("the Practice Auditor", () => {
       false,
       true,
     ]);
+    expect(contexts[0][0]).toContain("Check units.");
     for (const own of ["nbin", '\\"harness\\": \\"h2\\"'])
       expect([forExaminer, forBuilder].map((view) => view[4]?.includes(own))).toEqual([false, true]);
     expect(practiceAdvice(events, "builder")).toBe("Check units.\n\nSeen 8.");
     expect(practiceAdvice([...events, event("build.turn", {})], "builder")).toBe("");
     const written = [...events, event("exam.started", { session: "x-1" }), event("exam.turn", {})];
-    expect(practiceAdvice(written, "examiner")).toBe("Seen 4.");
+    expect(practiceAdvice(written, "examiner")).toBe("Seen 8.\n\nSeen 4.");
     const next = [...written, event("comparison.started", { session: "g-2" })];
     expect(practiceAdvice(next, "examiner")).toBe("");
     const later = event("referee.practice", { to: "both", message: "Later." });
     expect(practiceAdvice([...next, later], "examiner")).toBe("Later.");
   });
 
-  it("shows answer keys and points to the Examiner’s critic alone", async () => {
+  it("lets nothing of an open exam return to a review that may write to the Builder", async () => {
+    const [first, second] = await Promise.all(
+      [41, 42].map(async (key) => (await reviewed(seedOf({}), { key, twice: true })).contexts),
+    );
+    const plain = (seen: readonly string[] = []) =>
+      seen.map((each) =>
+        each.replaceAll(
+          /"(?:timestamp|durationMs)":\d+|(?:tool|faux):\d+:\w+|ana-practice-review-\w+|[0-9a-f-]{36}/gu,
+          "",
+        ),
+      );
+    expect(first?.[1]).toHaveLength(12);
+    expect(first?.[1].at(-1)).toContain("Comparison b-2 is over");
+    expect(first?.[1].at(-1)).toContain("Comparison b-1 is over");
+    expect(plain(second?.[1])).toEqual(plain(first?.[1]));
+    expect(first?.[1].join("")).not.toMatch(/Now the exam opens|key[^0-9a-z]*4[12]/u);
+    expect(first?.[0].at(-1)).toMatch(/Comparison b-2 is over.*Now the exam opens.*key[^0-9a-z]*41/u);
+    expect(first?.[0].at(-1)).toContain("To examiner: Seen 4.");
+  });
+
+  it("shows answer keys and points only once the exam is open", async () => {
     const [first = [], second = []] = await Promise.all(
       [41, 42].map(async (key) => (await reviewed(seedOf({}), { key })).views),
     );
@@ -324,7 +351,7 @@ describe("the Practice Auditor", () => {
     expect(forBuilder.join("")).not.toMatch(/key|valid/u);
   });
 
-  it("has both critics read a comparison that is over and only the Builder's the pair about to freeze", async () => {
+  it("opens the exam after a comparison that is over and not before a pair that is about to freeze", async () => {
     solves = 0;
     const [released, call] = [
       event("task.state", { version: "p0", state: "released" }),
@@ -343,27 +370,26 @@ describe("the Practice Auditor", () => {
       /asks for a comparison.*The Solver’s work:.*s-1 · task .* bash \(error\), read/u,
     );
     const [{ reader, billed, seconds, solves: seen } = {}, ...rest] = notesIn(events);
-    expect([reader, seen, rest]).toEqual(["practice-b-1-before-builder", 1, []]);
+    expect([reader, seen, rest]).toEqual(["practice-b-1-before-work", 1, []]);
     expect(numberOf(billed)).toBeWithin(1e-6, 0.5);
     expect(numberOf(seconds)).toBeWithin(0, took);
     const over = await reviewed([...seed, ...used]);
-    expect(over.views.map(([opening]) => opening?.includes("Comparison b-1 is over"))).toEqual([true, true]);
+    expect(over.views.map(([opening]) => opening?.includes("Comparison b-1 is over"))).toEqual([false, true]);
+    expect(over.contexts[0].at(-1)).toContain("Comparison b-1 is over");
   });
 
-  it("delivers a warning sent just before the host died", async () => {
-    const sent = (isError: boolean, message: string) =>
-      event("referee.call", {
-        reader: "practice-b-1-after-builder",
-        tool: "send_message",
-        args: { message },
-        isError,
-      });
-    const { events } = await reviewed([...seedOf({}), sent(true, "Refused."), sent(false, "Too easy.")]);
-    const told = notesIn(events).filter(({ to }) => to === "builder");
-    expect(told.map(({ message }) => message)).toEqual(["Too easy.\n\nSeen 8."]);
+  it("delivers a warning sent just before the host died, and goes on with that review", async () => {
+    const sent = event("referee.practice", {
+      from: "practice-b-1-after-work",
+      to: "builder",
+      message: "Too easy.",
+    });
+    const { events } = await reviewed([...seedOf({}), sent]);
+    expect(practiceAdvice(events, "builder")).toBe("Too easy.\n\nSeen 8.");
+    expect(notesIn(events)).toHaveLength(2);
   });
 
-  it("keeps compared results from the Builder’s critic and the other harness’s from the Examiner’s", async () => {
+  it("keeps compared results from the work part and the other harness’s from the open exam", async () => {
     const kinds = (seen: readonly (readonly string[] | undefined)[]) =>
       new Set(seen.map((view) => JSON.stringify(view))).size;
     const measured = (a: number, b: number) => ({
@@ -409,9 +435,10 @@ describe("the Practice Auditor", () => {
       const answers = own.map(({ data }) => numberOf(asRecord(asRecord(data.usage)?.cost)?.total));
       return numberOf(own.at(-1)?.data.billed) - answers.reduce((sum, cost) => sum + cost, 0);
     };
-    expect(ownOf("practice-b-1-after-builder")).toBeCloseTo(0, 9);
-    expect(ownOf("practice-b-2-after-examiner")).toBeCloseTo(0, 9);
-    expect(ownOf("practice-b-2-after-builder")).toBeGreaterThan(0.0001);
+    expect(ownOf("practice-b-1-after-work")).toBeCloseTo(0, 9);
+    expect(ownOf("practice-b-1-after-exam")).toBeCloseTo(0, 9);
+    expect(ownOf("practice-b-2-after-exam")).toBeCloseTo(0, 9);
+    expect(ownOf("practice-b-2-after-work")).toBeGreaterThan(0.0001);
   });
 
   it("waits out the login's limit within the same review", async () => {
@@ -422,7 +449,7 @@ describe("the Practice Auditor", () => {
     ]);
     const waits = events.filter(({ kind }) => kind === "campaign.waited");
     expect(waits.map(({ data }) => [data.for, data.referee])).toEqual([
-      ["provider", "practice-b-1-after-builder"],
+      ["provider", "practice-b-1-after-work"],
     ]);
   });
 
@@ -430,14 +457,14 @@ describe("the Practice Auditor", () => {
     const crashed = notesIn((await reviewed(seedOf({}), { crash: true, again: true })).events);
     expect(crashed).toHaveLength(2);
     for (const note of crashed) expect(note).toMatchObject({ crash: "the provider is gone", cut: true });
-    expect(notesIn((await reviewed(seedOf({}), { dollars: 1 })).events)).toHaveLength(0);
+    expect(notesIn((await reviewed(seedOf({}), { dollars: 0.5 })).events)).toHaveLength(0);
     expect(notesIn((await reviewed(seedOf({}), { aborted: true })).events)).toHaveLength(0);
     expect(notesIn((await reviewed(seedOf({}), { halt: true })).events)).toHaveLength(0);
-    const older = event("referee.practice", { reader: "practice-b-0-before-builder", crash: "gone" });
+    const older = event("referee.practice", { reader: "practice-b-0-before-work", crash: "gone" });
     const { events } = await reviewed([...seedOf({}), older], { halt: true, again: true });
     const [, ...resumed] = notesIn(events);
     expect(resumed.map(({ crash }) => crash)).toEqual([null, null]);
-    const reader = "practice-b-1-after-builder";
+    const reader = "practice-b-1-after-work";
     const taken = events.flatMap(({ kind, data }) =>
       kind === "referee.turn" && data.reader === reader ? [data] : [],
     );

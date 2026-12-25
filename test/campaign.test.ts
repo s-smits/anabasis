@@ -255,7 +255,7 @@ describe("a campaign", () => {
     expect(await prepare("--target", "3")).toBe(summary);
   });
 
-  it("lets each critic go on in its own Claude conversation, review after review", async () => {
+  it("lets the Practice Auditor go on in one Claude conversation, review after review", async () => {
     const campaign = await openCampaign(ARGS);
     const executable = join(root, "claude");
     const fake = join(import.meta.dir, "fixtures", "fake-claude-cli.ts");
@@ -268,9 +268,9 @@ describe("a campaign", () => {
     );
     const token = Bun.env.CLAUDE_CODE_OAUTH_TOKEN;
     Bun.env.CLAUDE_CODE_OAUTH_TOKEN = "token";
-    const dir = join(root, "critics");
-    lay(dir, { "log.jsonl": "", "shared/contract.json": "{}", "states/a/HARNESS.md": "a" });
-    const log = join(dir, "log.jsonl");
+    const dir = dirname(campaign.log);
+    lay(dir, { "audits.jsonl": "", "audited/contract.json": "{}", "states/a/HARNESS.md": "a" });
+    const log = join(dir, "audits.jsonl");
     const { practiceReviewer } = campaign.reviewers(campaign.reader(campaign.test.model, "medium"));
     const sid = "11111111-2222-3333-4444-555555555555";
     const homes: string[] = [];
@@ -279,7 +279,7 @@ describe("a campaign", () => {
         await auditPractice({
           log,
           repoRoot: REPO,
-          sharedDir: join(dir, "shared"),
+          sharedDir: join(dir, "audited"),
           contract: { objective: { quantity: "score", direction: "higher" } },
           place: last === null ? "before" : "after",
           last,

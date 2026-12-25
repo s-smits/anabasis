@@ -68,7 +68,7 @@ const systemOf = (judged: boolean, mayReturn: boolean): string =>
       : []),
     `You hold the pen for precise repairs. Edit \`hidden\` in \`case/<task>/task.json\` with your ordinary tools, then call \`repair_task\`. Correct a key or tolerance that the files contradict${judged ? ", sharpen what shows a point, split one that asks two things, drop one that is taste, a duplicate or, beside the decision, won by any tidy answer, and add one whose absence would cost the recipient" : ""}. The host keeps your version once the author's answer still passes. Change a point or a tolerance only where one of your answers shows the fault.`,
     mayReturn
-      ? "Larger faults go back to the Examiner, who owns the request and its files: a request that is unclear or cannot be answered, a task that every capable generalist finishes in full, a decision the files give away. Use `set_aside`, say what you saw and what would make the task great. A new one is then written, so return only what no repair can save."
+      ? "Larger faults go back to the Examiner, who owns the request and its files: a request that is unclear or cannot be answered, a task that every capable generalist finishes in full, a decision the files give away, points that all hang on one key. Use `set_aside`, say what you saw and what would make the task great. A new one is then written, so return only what no repair can save."
       : "The Examiner has already replaced what you returned, so these tasks count next. Repair what you can and name the rest in your closing report.",
     `You have ${String(BUDGET.turns)} turns, ${String(BUDGET.seconds / 60)} minutes and ${String(BUDGET.probes)} probes. Use them with appetite, and finish with \`finish_review\`.`,
   ].join("\n\n");

@@ -13,12 +13,12 @@ This file holds the present: what each factor measures now, the changes on trial
 | `wall` | The landing of `v0.17.0` passed `ci.yml` on macOS and Linux. The open stack passes both suites | The same for the release that claims it |
 | `supply` | In the last opening exam of `jobstat` the unaided Solver met `89` of `96` points in a median `145` seconds, right by code in `9` of `9` solves | Work that leaves a capable Solver room. This is the main problem inside |
 | `climb` | `266` promotions. `60` of the last `118` starter checks confirmed one. Campaigns since 22 December have no such check: a promotion is one win on tasks written after the freeze | Two promotions in one campaign of the open stack |
-| `outside` | On JobBench the built harness is ahead of the plain agent in `1` of `10` full native pairs and behind in `9`, by `21.6` of `518` points on average | A harness that wins outside. This is the main problem altogether |
+| `outside` | On JobBench the built harness is ahead of the plain agent in `1` of `10` full native pairs and behind in `9`, by `21.6` of `518` points on average. The tools of one of them without its guide are behind too, `264` against `314` | A harness that wins outside. This is the main problem altogether |
 | `false-positives` | The reference against itself, by the level the comparison ran at: `9/483` at `0.02` (95% bound `3.2%`, bar `4%`: met), `1/14` at `0.05` and `1/9` at `0.15` (bound `42.9%`, bar `30%`: open) | Some `15` more controls at `0.15`: `3` steps in `24` would meet the bar |
 | `audit` | No blind label exists, so accuracy has never been measured | `30` rejections and `20` passes labelled by the operator |
 | `grounding` | `77` of `1,698` drafted checks in `351` drafts declare a tool (`PHREEQC` on `buffer`, `GCC` with `ASan` on `kernel`) | One domain where removing the engine changes a verdict |
 | `economy` | With Opus 5.5 medium, paired by task: `buffer` falls from `$0.32` and `7.0` minutes to `$0.11` and `0.8`, `jobstat` rises from `$0.26` and `1.7` minutes to `$0.33` and `1.9`. Against the harness it beat, a harness promoted in December cost more in `12` of `12` cases on `jobstat` and less in `16` of `16` on `buffer` and `truss` | Cost beside every claim of a gain |
-| `systems` | The tools of one harness without its guide run outside for the first time on 25 December | That reading, then a cheaper solver with a harness against a dearer one without |
+| `systems` | One reading: tools without their guide lose outside by `50` of `518` points, `12%` cheaper and no faster. The guide alone is not the cause | A cheaper solver with a harness against a dearer one without |
 
 ## On trial
 

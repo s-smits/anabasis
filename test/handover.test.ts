@@ -548,7 +548,7 @@ describe("the Builder's filter over that reading", () => {
     [0, 81, "40.5s"],
     [81, 0, "40.5s"],
     [0, null, "time unavailable"],
-  ] as const)("averages pass/fail durations %s and %s", (pass, fail, expected) => {
+  ] as const)("averages durations %s and %s over the scored pairs alone", (pass, fail, expected) => {
     const c = campaign();
     const setting = settingId(conditionOf("any", "any"));
     c.record("comparison.started", {
@@ -559,13 +559,15 @@ describe("the Builder's filter over that reading", () => {
       setting,
       solves: 1,
       level: 0.1,
-      tasks: ["s1", "s2"],
+      tasks: ["s1", "s2", "s3"],
     });
     for (const { solve, task, harness, outcome, ...usage } of [
       { solve: "m-1", task: "s1", harness: HA, outcome: "pass", billed: 1, turns: 8, seconds: pass },
       { solve: "m-2", task: "s2", harness: HA, outcome: "fail", billed: 1.4, turns: 12, seconds: fail },
       { solve: "m-3", task: "s1", harness: HB, outcome: "pass", billed: 2.4, turns: 18, seconds: 37 },
-      { solve: "m-4", task: "s2", harness: HB, outcome: "non-result", billed: 99, turns: 50, seconds: 999 },
+      { solve: "m-4", task: "s2", harness: HB, outcome: "pass", billed: 2.4, turns: 18, seconds: 37 },
+      { solve: "m-5", task: "s3", harness: HA, outcome: "pass", billed: 50, turns: 40, seconds: 500 },
+      { solve: "m-6", task: "s3", harness: HB, outcome: "non-result", billed: 99, turns: 50, seconds: 999 },
     ]) {
       c.record("solve.started", {
         solve,
@@ -590,7 +592,7 @@ describe("the Builder's filter over that reading", () => {
       versions: ["s1", "s2"],
       reading: "no-step",
       scored: { wins: 0, losses: 1, ties: 1, p: 0.75, unsolved: 0 },
-      aside: [],
+      aside: ["s3"],
     });
     const [told] = formatComparisonHistory(campaignOf(c.events()).steps);
     expect(told).toContain("(inconclusive: behind).");

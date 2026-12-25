@@ -102,7 +102,7 @@ export function firstMessage(
             `**Objective:** ${objectiveLine(contract.objective, "exam")}${
               contract.objective.items === undefined
                 ? ""
-                : " Put task-specific reference facts in `hidden` and make clear in the public task what a check or score reads."
+                : " Put task-specific reference facts in `hidden` and make clear in the public task what a check or score reads. The Solver sees neither items nor weights, so its request says what the recipient wants most where goals pull apart."
             }`,
           ]),
       `**Rules:**\n${contract.rules.map((rule) => `- ${rule.id}: ${rule.statement}`).join("\n") || "(none)"}`,

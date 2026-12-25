@@ -522,7 +522,7 @@ async function launchRunKeeper(
 ): Promise<void> {
   const started = await start(run, flags, { login, at, guard: null });
   if (started === "writing") throw new Error(`${run.name} is already being written in ${run.tree}`);
-  if (started === "running" && keepsItself(runtimeProcess.env, login))
+  if (started === "running" && keepsItself(runtimeProcess.env, login, flags))
     leaveKeeper(run, undefined, WAIT_HOURS);
 }
 

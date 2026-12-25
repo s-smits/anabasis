@@ -1,4 +1,5 @@
 import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
+import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { recordCondition, settingId } from "../src/kernel/solves.ts";
 import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { describe, expect, it } from "bun:test";
@@ -168,6 +169,36 @@ const WORKSPACE_DRAFT: Draft = {
 };
 
 describe("plain workspaces and the native Python verifier", () => {
+  it("runs a check under the installed python3 that a seat's shell finds", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ana-same-python-"));
+    try {
+      const [checks, tools] = [join(root, "checks"), join(root, "tools")];
+      mkdirSync(tools);
+      writeBrief(checks, [checkSpec("same")]);
+      const which = "' '.join((sys.prefix, sys.version))";
+      lay(checks, {
+        "evaluator.py": `import sys\nCHECKS = {'same': lambda req: ${which} == req['hidden']['python']}\n`,
+      });
+      const shell = Bun.spawnSync(
+        [
+          process.execPath,
+          join(import.meta.dir, "helpers", "walled-commands.ts"),
+          root,
+          `python3 -c "import sys; print(${which})"`,
+        ],
+        { cwd: REPO },
+      );
+      const [python = ""] = parseJsonAs<string[]>(shell.stdout.toString());
+      const verdict = await openVerifier({ checks, tools })(
+        { taskId: "same", family: "f1", publicInput: {}, hidden: { python } },
+        { files: [] },
+      );
+      expect([python === "", verdict.kind]).toEqual([false, "pass"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("runs native Python evaluator.py in the sandboxed verifier cell with acceptance Rules 1-7 and tamper-resistant transport", async () => {
     expect(isPythonEvaluator(WORKSPACE_DRAFT)).toBe(true);
     expect(isPythonEvaluator({})).toBe(false);

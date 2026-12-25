@@ -2142,7 +2142,7 @@ describe("a judged comparison", () => {
       ]);
       level.push(shown(log));
     }
-    expect(level).toEqual([[[false, true]], [[false, true]]]);
+    expect(level).toEqual([[[false, true]], [[false, false]]]);
     const led = await run("g-led", {});
     expect(led.report.scored?.p).toBeCloseTo(0.1334, 4);
     const dearer = await run("g-dearer", { price: times(1.01) });

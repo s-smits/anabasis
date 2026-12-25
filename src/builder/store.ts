@@ -58,7 +58,7 @@ import {
   solverToolsIdentity,
 } from "../harness/setup.ts";
 import { writeStarter } from "../harness/starter.ts";
-import { installToolCli, selectedCodingTools, text, tool } from "../tools/answer.ts";
+import { selectedCodingTools, text, tool } from "../tools/answer.ts";
 import { captureSandboxed, type CommandSandbox } from "../tools/command.ts";
 import { namesOf, short } from "../campaign/admission.ts";
 
@@ -491,7 +491,7 @@ function checkSummary(
   return [
     "The harness opens.",
     harness.tools.length > 0 &&
-      `Solver tools: ${harness.tools.map(({ name }) => name).join(", ")}. Definitions: ${formatBytes(toolBytes)} of JSON. Check ana-tool <name> --help against the current implementation.`,
+      `Solver tools: ${harness.tools.map(({ name }) => name).join(", ")}. Definitions: ${formatBytes(toolBytes)} of JSON, loaded on every turn.`,
     `Programs: ${programs.join(", ") || "none"}.`,
     (libraries.length > 0 || envScript) &&
       `Libraries: ${shortList(libraries, 8) || "none"}${envScript ? " (env.sh auto-sourced)" : ""}.`,
@@ -629,7 +629,6 @@ export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool 
     parameters: Type.Object({}),
     execute: async (_args, _api, context) =>
       await frozen(bench, async ({ dir, harness }) => {
-        installToolCli(sandbox.dirs.staged, harness.tools);
         const built = await buildToolchain(bench, harness.toolTree, context.abortSignal);
         const checkSandbox =
           built?.buildDir != null

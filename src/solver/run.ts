@@ -386,7 +386,6 @@ async function executeSolve(
       tools: defined.map((tool) => timed(tool, used)),
       env,
       toolTree: sandbox.dirs.overlay ?? sandbox.toolTree,
-      toolCliStaging: dirs.staged,
       toolBuild: built.buildDir,
       trace: { log: request.log, of: "solve" },
       turns,

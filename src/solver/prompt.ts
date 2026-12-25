@@ -118,15 +118,15 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
           "You may edit tools under `$ANA_TOOLCHAIN` for this task. Calls use your edits immediately. Registered names and parameters stay fixed.",
         ]
       : []),
-    ...(capabilities.toolCli === true
-      ? [
-          "Call tools directly or from Bash with `ana-tool NAME --field value`, which runs the same code. See `ana-tool --help` for tools or `ana-tool NAME --help` for flags. Reuse library functions in scripts when you need intermediate results.",
-        ]
-      : capabilities.programs.length > 0
-        ? [
-            `Harness executables on PATH: ${listedInline(capabilities.programs)}. You can also use them in scripts and pipelines.`,
-          ]
-        : []),
+    ...(capabilities.programs.length === 0
+      ? []
+      : [
+          `Harness executables on PATH: ${listedInline(capabilities.programs)}. You can also use them in scripts and pipelines.${
+            capabilities.registered === true
+              ? ` There a registered tool takes its parameters as one JSON argument: \`"$ANA_TOOLCHAIN/bin/NAME" '{"field": "value"}'\`.`
+              : ""
+          }`,
+        ]),
     ...(capabilities.libraries.length === 0 && !capabilities.envScript && !capabilities.hasBuild
       ? []
       : [

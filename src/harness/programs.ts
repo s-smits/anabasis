@@ -75,7 +75,7 @@ const MAX_NAMED_PROGRAMS = 8;
 const DIGEST_DIR = /^[0-9a-f]{64}$/u;
 
 export interface HarnessCapabilities {
-  readonly toolCli?: boolean;
+  readonly registered?: boolean;
   readonly editable?: boolean;
   readonly programs: readonly string[];
   readonly libraries: readonly string[];
@@ -227,7 +227,7 @@ export function harnessCapabilities(
   return {
     editable:
       (bash || presets.includes("edit") || presets.includes("write")) && tools.length + own.length > 0,
-    toolCli: bash && tools.length > 0,
+    registered: bash && tools.length > 0,
     programs: bash ? installedPrograms(toolTree, toolBuild) : [],
     libraries: bash || presets.includes("read") ? ownFiles(stateDir).paths.filter(isLibraryPath) : [],
     envScript: toolTreeEnv(toolTree) !== undefined,
@@ -320,7 +320,7 @@ export function formatHarnessInventory(inv: HarnessInventory): string {
 }
 
 function programTools(declared: readonly JsonValue[], tree: string | null): ProgramTool[] {
-  const names = new Set<string>([...CODING_TOOLS, "ana-tool", "submit", "web_search", "WebSearch"]);
+  const names = new Set<string>([...CODING_TOOLS, "submit", "web_search", "WebSearch"]);
   return declared.map((entry) => {
     const { name, description, parameters } = asRecord(entry) ?? {};
     if (

@@ -70,7 +70,6 @@ describe("the Starter and its worked harness", () => {
     expect(HARNESS_ACCOUNT).toContain(EXAMPLE.programs["plan-rota"]);
     expect(HARNESS_ACCOUNT).toContain(EXAMPLE.libraries["rota.py"]);
     expect(HARNESS_ACCOUNT).toContain(EXAMPLE.env);
-    expect(HARNESS_ACCOUNT).toContain("ana-tool plan-rota --help");
     expect(HARNESS_ACCOUNT).toContain("chmod +x .toolchain/bin/plan-rota");
     expect(HARNESS_ACCOUNT).not.toMatch(/## Checking the delivery|`\.toolchain\/docs\/`|hook/iu);
     expect(HARNESS_ACCOUNT).not.toMatch(/task_folder|TASK_INSTRUCTIONS|JobBench/u);
@@ -119,9 +118,7 @@ describe("the Starter and its worked harness", () => {
             (result.output ?? []).map((part) => (part.type === "text" ? part.text : "")).join(""),
             ...(result.diagnostics ?? []).map(({ message }) => message),
           ].join("\n\n");
-        codingTools(wall, ["bash"]);
         const [planner] = codingTools(wall, [], (await openHarness(example)).tools);
-        expect(existsSync(join(dirs.staged, "tool-cli"))).toBe(false);
         if (planner?.name !== "plan-rota") throw new Error("Missing the worked tool");
         expect(planner.parameters).toMatchObject({
           required: ["limits", "out"],
@@ -150,9 +147,8 @@ describe("the Starter and its worked harness", () => {
         };
         const [shell] = codingTools(wall, ["bash"], (await openHarness(example)).tools);
         if (shell === undefined) throw new Error("Missing bash");
-        const cli = async (flags: string) =>
-          said(await execute(shell, { command: `ana-tool plan-rota ${flags}` }));
-        expect(await cli("--help")).toContain("Path to a rota of your own");
+        const byPath = async (args: Record<string, string>) =>
+          said(await execute(shell, { command: `"$ANA_TOOLCHAIN/bin/plan-rota" '${JSON.stringify(args)}'` }));
         expect(JSON.parse(said(await execute(shell, { command: "plan-rota --spec" })))).toEqual(
           EXAMPLE.spec.tools[0],
         );
@@ -182,15 +178,14 @@ PY`,
           expect(said(await run({ draft }))).toEndWith("Command exited with code 2");
           expect(existsSync(join(dirs.home, "new"))).toBe(false);
         }
-        expect(await cli("--limits limits.json --out new/best.json --draft gap.json")).toContain(
-          "uncovered shifts",
-        );
+        const asked = { limits: "limits.json", out: "new/best.json" };
+        expect(await byPath({ ...asked, draft: "gap.json" })).toContain("uncovered shifts");
         const compared = said(await run({ draft: "over.json" }));
         expect(compared).toContain("your draft: 2 hours over the limits (ann 14 of 12, bo 6 of 8)");
         expect(compared).toContain(
           "Saved 'as listed' to new/best.json. Equally good rotas differ on: nothing.",
         );
-        expect(await cli("--limits limits.json --out new/best.json --draft over.json")).toBe(compared);
+        expect(await byPath({ ...asked, draft: "over.json" })).toBe(compared);
         expect(readFileSync(join(dirs.home, "new", "best.json"), "utf8").replaceAll(" ", "")).toBe(
           JSON.stringify(WITHIN),
         );

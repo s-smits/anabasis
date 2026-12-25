@@ -270,7 +270,7 @@ describe("the programs a harness installed", () => {
     const harness = { presets: ["bash"], tools: [] };
     expect(harnessCapabilities(state, { ...harness, toolTree: tree })).toEqual({
       editable: true,
-      toolCli: false,
+      registered: false,
       programs: ["svy-est"],
       libraries: ["R/fit.R", "lib/anastat/__init__.py", "lib/anastat/survey.py"],
       envScript: true,
@@ -293,7 +293,7 @@ describe("the programs a harness installed", () => {
     );
     const plain = join(folder(), ".toolchain");
     mkdirSync(plain);
-    for (const [presets, tools, toolTree, editable, toolCli] of [
+    for (const [presets, tools, toolTree, editable, registered] of [
       [["edit"], [], tree, false, false],
       [["edit"], [withTool], plain, true, false],
       [["write"], [withTool], plain, true, false],
@@ -301,7 +301,10 @@ describe("the programs a harness installed", () => {
       [["bash"], [], plain, false, false],
       [["bash"], [withTool], plain, true, true],
     ] as const)
-      expect(harnessCapabilities(state, { presets, tools, toolTree })).toMatchObject({ editable, toolCli });
+      expect(harnessCapabilities(state, { presets, tools, toolTree })).toMatchObject({
+        editable,
+        registered,
+      });
     for (const absent of [null, join(state, "missing")]) {
       expect(harnessCapabilities(state, { ...harness, toolTree: absent })).toEqual({
         programs: [],

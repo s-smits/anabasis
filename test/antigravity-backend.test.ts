@@ -9,7 +9,7 @@ import { claudeExecutable } from "../src/agent/backends/claude.ts";
 import { resetOf } from "../src/kernel/solve.ts";
 import { backends } from "../src/agent/backends/models.ts";
 import { runAgent } from "../src/agent/session.ts";
-import { directCodingTools, installToolCli } from "../src/tools/answer.ts";
+import { directCodingTools } from "../src/tools/answer.ts";
 import { fromHome } from "../src/examiner/shell.ts";
 import { read } from "../src/kernel/log.ts";
 import { traceOf } from "../src/kernel/trace.ts";
@@ -158,11 +158,9 @@ describe("the Antigravity CLI backend", () => {
     const workDir = mkdtempSync(join(root, "work-"));
     const toolTree = mkdtempSync(join(root, "tools-"));
     lay(toolTree, { "bin": null, "env.sh": "export TOOL_ENV=1\n" });
-    const staging = mkdtempSync(join(root, "staging-"));
     const programs = [
       { name: "echo_args", description: "Show arguments.", parameters: Type.Object({ n: Type.Integer() }) },
     ];
-    const cli = installToolCli(staging, programs);
     writeFileSync(join(toolTree, "bin", "echo_args"), '#!/bin/sh\nprintf "%s" "$1"\n', { mode: 0o755 });
     const logPath = join(workDir, "log.jsonl");
     const recordPath = join(root, "captured-run.json");
@@ -332,7 +330,7 @@ writeFileSync(
     build: process.env.ANA_TOOLCHAIN_BUILD ?? null,
     eager: bridge.eager,
     path: process.env.PATH ?? "",
-    viaCli: args.includes(${JSON.stringify(cli)}) ? Bun.spawnSync(["ana-tool", "echo_args", "--n", "42"]).stdout.toString() : null,
+    byName: args.includes(${JSON.stringify(toolTree)}) ? Bun.spawnSync(["echo_args", '{"n": 42}']).stdout.toString() : null,
     bashEnv: process.env.BASH_ENV ?? "",
     agentMd,
     existingKept: mcpCfg.mcpServers.existing?.serverUrl ?? null,
@@ -360,7 +358,6 @@ writeFileSync(
       opening: "First prompt",
       cwd: workDir,
       toolTree: overlay ? { target: toolTree, lower: "frozen", upper: "private", work: "work" } : toolTree,
-      toolCliStaging: staging,
       ...keyIfDefined("toolBuild", overlay ? undefined : toolBuild),
       trace: { log: logPath, of: "solve" },
       turns,
@@ -430,13 +427,11 @@ writeFileSync(
     const isolatedHome = asString(captured?.home) ?? "";
     expect(isolatedHome).toContain("ana-agy-home-");
     expect(existsSync(isolatedHome)).toBe(false);
-    expect(args.includes(cli)).toBe(!overlay);
-    expect(args).not.toContain(staging);
     expect([captured?.build, args.includes(toolBuild)]).toEqual(overlay ? [null, false] : [toolBuild, true]);
-    if (overlay) expect(captured?.viaCli).toBeNull();
+    if (overlay) expect(captured?.byName).toBeNull();
     else {
-      expect((asString(captured?.path) ?? "").split(":").slice(0, 2)).toEqual([cli, join(toolTree, "bin")]);
-      expect(captured?.viaCli).toBe('{"n": 42}');
+      expect((asString(captured?.path) ?? "").split(":")[0]).toBe(join(toolTree, "bin"));
+      expect(captured?.byName).toBe('{"n": 42}');
       expect(captured?.bashEnv).toBe(join(toolTree, "env.sh"));
     }
     expect(captured?.agentMd).not.toContain("echo_args");
@@ -497,7 +492,6 @@ writeFileSync(
     expect(asRecord(audit?.image)?.content).toMatchObject([{ type: "image", data: DOT }, { type: "text" }]);
     const noWebArgs = audit?.args;
     const noWebList = Array.isArray(noWebArgs) ? noWebArgs.filter(isString) : [];
-    expect(noWebList).not.toContain(cli);
     expect(noWebList).toContain("gemini-4-neon-low");
     expect(asRecord(permissionsOf("seat-full"))?.deny).toEqual(
       ["command", "write_file", "read_file", "read_url", "execute_url", "download_url"].map((n) => `${n}(*)`),

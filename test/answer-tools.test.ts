@@ -29,18 +29,9 @@ import {
 import { append, read } from "../src/kernel/log.ts";
 import { verdictsOf } from "../src/kernel/solves.ts";
 import { hashJsonValue, sha256 } from "../src/meta/digest.ts";
-import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import {
-  type Desk,
-  endingWith,
-  installToolCli,
-  openDesk,
-  submitTool,
-  text,
-  tool,
-} from "../src/tools/answer.ts";
+import { type Desk, endingWith, openDesk, submitTool, text, tool } from "../src/tools/answer.ts";
 import { sandboxBase } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { zipOf } from "./helpers/zip.ts";
@@ -383,30 +374,6 @@ describe("submit", () => {
     expect([lines[0], lines.at(-1)]).toEqual([said[0], said.at(-1)]);
     expect(lines.length).toBeGreaterThan(1990);
     expect(lines.length).toBeLessThanOrEqual(2000);
-  });
-
-  it("gives every field of a tool an option name of its own", () => {
-    const { home } = solving();
-    const fields = ["fooBar", "foo_bar", "foo-bar-2", "help", "HTTPServer_"];
-    const properties = Object.fromEntries(fields.map((name) => [name, { type: "string" }]));
-    installToolCli(home, [
-      { name: "one", description: "One.", parameters: { type: "object", properties, required: ["help"] } },
-      { name: "two", description: "Two.", parameters: { type: "object", properties: { n: {} } } },
-    ]);
-    const kept = readdirSync(home, { recursive: true, encoding: "utf8" }).find((path) =>
-      path.endsWith("tools.json"),
-    );
-    const [one, two] = parseJsonAs<{ options: { cliName: string; required: boolean }[] }[]>(
-      readFileSync(join(home, kept ?? ""), "utf8"),
-    );
-    expect(one?.options.map(({ cliName, required }) => [cliName, required])).toEqual([
-      ["foo-bar", false],
-      ["foo-bar-3", false],
-      ["foo-bar-2", false],
-      ["help-2", true],
-      ["http-server", false],
-    ]);
-    expect(two?.options.map(({ required }) => required)).toEqual([false]);
   });
 
   it("leaves a result at the limit whole, and adds a closing note only where there is one", async () => {

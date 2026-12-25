@@ -12,7 +12,6 @@ src/kernel/meter.ts	< -> <=	const before = (at: number) => (at < events.length ?
 src/campaign/opening.ts	> -> >=	({ index: at }) => at > index && !pausePointReached(events, after, base, at - 1),	equivalent	index is that of the operator's word and at that of an event a pause waits for, which is never a word.
 src/kernel/reports.ts	< -> <=	return (started: number) => changes.findLast(({ index }) => index < started)?.harness ?? undefined;	equivalent	started is the index of a solve's start and index that of a build's start, a change of the reference or a comparison's report, so they are never equal.
 src/kernel/solves.ts	> -> >=	if (started !== undefined && index > started.started) {	equivalent	A solve's end and its start are different events, so they never share a position in the log.
-src/tools/answer.ts	493 -> 986	writeFileSync(join(bin, "ana-tool"), CLI, { mode: 0o755 });	equivalent	0o1732 also lets the owner read, write and run the file, and only the owner runs it.
 src/builder/tools.ts	> -> >=	const dirOf = (gain: number) => (Math.abs(gain) < TIE_TOLERANCE ? "tied" : gain > 0 ? "ahead" : "behind");	equivalent	A gain of zero lies within the tolerance and has already read as tied.
 src/audit/judge.ts	> -> >=	if (used + size > ANSWER_BYTES - 96) {	unit-only	One byte of a listing that leaves 96 for its own closing line.
 src/audit/judge.ts	0 -> 1	imageCount: given.vision ? entries.filter(({ isImage }) => isImage).length + embeddedImages.length : 0,	equivalent	Three turns and one for each answer stay under the fewest turns a judge gets.

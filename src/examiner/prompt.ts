@@ -128,7 +128,7 @@ export function firstMessage(
 export function wakeMessage(tasks: HistoryView, limits: SessionLimits): string {
   return [
     tasks.latestComparison === null
-      ? "New request. No comparison has reported since the previous request."
+      ? "New request. There are no new outcomes since the previous request."
       : comparisonFeedback(tasks.latestComparison),
     tasks.reviews,
     tasks.groups.length === 0 ? null : `Newly compared tasks:\n${grouped(tasks.groups)}`,

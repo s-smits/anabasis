@@ -8,6 +8,7 @@ import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.t
 import type { Ending } from "../src/kernel/solve.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "../src/meta/filesystem.ts";
+import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
@@ -831,7 +832,7 @@ describe("a task the reference passed every attempt on", () => {
     });
   });
 
-  it("lays out what the starter delivered in its last comparison, each try with its own score, and no other harness's work", () => {
+  it("lays out what the starter delivered on the examples and then in its last comparison, each try with its own score, and no other harness's work", () => {
     const s = seat("write", [finish]);
     const { answerFormat: _, ...contract } = s.request.contract;
     const asked = { ...s.request, contract };
@@ -865,6 +866,45 @@ describe("a task the reference passed every attempt on", () => {
     const laidText = (path: string) => readFileSync(join(home, "plain-answers", path), "utf8");
     const memo = (path: string) => laidText(path.replace("<files>", "out/memo.md"));
     try {
+      const trial = { ...condition("v-ex", "h1"), side: "calibrate" as const };
+      log.add("condition.recorded", { id: hashJsonValue(trial), condition: requireJsonValue(trial) });
+      for (const taskId of ["ex-001", "ex-002"])
+        log.add("task.proposed", { version: `v-${taskId}`, taskId, family: taskId });
+      for (const [solve, objective, task] of [
+        ["c-1", 0.2, "ex-001"],
+        ["c-2", 0.6, "ex-001"],
+        ["c-3", null, "ex-002"],
+        ["c-4", null, "ex-001"],
+        ["c-5", 0.7, "ex-withdrawn"],
+      ] as const) {
+        log.add("solve.started", { solve, task, condition: hashJsonValue(trial) });
+        const files = keepAnswerFiles(s.log, textFiles([{ path: "out/memo.md", text: solve }]));
+        if (objective !== null)
+          log.add("verdict", {
+            solve,
+            task,
+            kind: "pass",
+            answer: null,
+            objective,
+            files: files.map((file) => ({ ...file })),
+          });
+        if (objective !== null) log.add("solve.finished", { solve, ending: { outcome: "pass" } });
+      }
+      log.add("referee.marks", {
+        solve: "c-2",
+        share: 0.75,
+        marks: [{ point: 1, met: true, place: "memo" }],
+      });
+      record();
+      writing(asked, undefined, { home });
+      expect([laid(), memo("ex-001/1/<files>")]).toEqual([
+        ["ex-001/1/out/memo.md", "ex-001/scores.json"],
+        "c-2",
+      ]);
+      expect(parseJsonAs<JsonObject[]>(laidText("ex-001/scores.json"))).toMatchObject([
+        { valid: true, computed: 0.6, points: { share: 0.75, marks: [] } },
+      ]);
+
       log.hold(["a", "b"]);
       log.add("comparison.started", { session: "g-1", starter: "h1", old: "h1", fresh: "h-built" });
       solved("g-1", "a", "h1", [0.4, 0.9]);
@@ -874,7 +914,7 @@ describe("a task the reference passed every attempt on", () => {
       const mode = writing(asked, undefined, { home });
       expect(laid()).toHaveLength(3);
       expect([memo("a/1/<files>"), memo("a/2/<files>")]).toEqual(["g-1 h1 0", "g-1 h1 1"]);
-      expect(laidText("a/scores.json")).toMatch(/"score": 0\.4[^]*"score": 0\.9/u);
+      expect(laidText("a/scores.json")).toMatch(/"computed": 0\.4[^]*"computed": 0\.9/u);
 
       solved("g-2", "b", "h1", [0.7, 0.7]);
       solved("g-2", "b", "h-next", [1, 1]);
@@ -898,7 +938,7 @@ describe("a task the reference passed every attempt on", () => {
         ["a/scores.json"],
       ]);
       expect(laidText("a/scores.json")).toMatch(
-        /"valid": false,\s+"handedIn": false[^]*"valid": true,\s+"score"/u,
+        /"valid": false,\s+"handedIn": false[^]*"valid": true,\s+"computed"/u,
       );
     } finally {
       rmSync(home, { recursive: true, force: true });

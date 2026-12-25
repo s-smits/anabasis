@@ -14,6 +14,7 @@ import {
   familySizes,
   type MarkedAnswer,
   marksOf,
+  passed,
   proposalsOf,
   ranUnder,
   solvesIn,
@@ -275,7 +276,7 @@ function tracesAndFaults(
   verdicts: ReturnType<typeof verdictsOf>,
 ) {
   const stands = effectiveRulings(events);
-  const passed = (id: string) => verdicts.get(id)?.checker?.kind === "pass";
+  const accepted = (id: string) => verdicts.get(id)?.checker?.kind === "pass";
   const tried = new Set(calibrationsOf(events).map(({ id }) => id));
   const flagged = new Map<string, string>();
   const chosen = new Map<string, ReturnType<typeof ranUnder>[number]>();
@@ -287,7 +288,7 @@ function tracesAndFaults(
       if (reason !== "") flagged.set(solve.under.task, reason);
     }
     const held = chosen.get(solve.under.task);
-    if (solve.end !== null && (held === undefined || passed(solve.id) || !passed(held.id)))
+    if (solve.end !== null && (held === undefined || accepted(solve.id) || !accepted(held.id)))
       chosen.set(solve.under.task, solve);
   }
   const faulted = new Map<string, Set<string>>();
@@ -318,7 +319,7 @@ function tracesAndFaults(
       return [
         task,
         {
-          valid: passed(solve.id),
+          valid: accepted(solve.id),
           turns: asNumber(solve.end?.turns),
           ...keyIfDefined("deliveredFiles", files.length > 0 ? files.length : undefined),
           ...keyIfDefined("emptyDeliverables", empty > 0 ? empty : undefined),
@@ -354,10 +355,22 @@ export function plainWork(events: readonly LogEvent[]) {
     ({ data }) =>
       starter !== null && data.scored !== null && (data.old === starter || data.fresh === starter),
   );
-  if (report === undefined) return null;
-  const side = report.data.old === starter ? "old" : "fresh";
-  const names = new Map(proposalsOf(events).map(({ version, taskId }) => [version, taskId]));
   const tryOf = triesIn(events);
+  const names = new Map(proposalsOf(events).map(({ version, taskId }) => [version, taskId]));
+  if (report === undefined) {
+    const kept = new Set(names.values());
+    const last = new Map(
+      calibrationsOf(events)
+        .filter((solve) => passed(solve) !== null && kept.has(textOf(solve.start.task)))
+        .map(({ id, start }) => [textOf(start.task), tryOf(id)] as const),
+    );
+    const tasks = [...last].map(([taskId, one]) => ({
+      taskId,
+      tries: [{ ...one, marked: one.marked && { ...one.marked, marks: [] } }],
+    }));
+    return tasks.length === 0 ? null : { session: "opening", tasks };
+  }
+  const side = report.data.old === starter ? "old" : "fresh";
   const tasks = pairsReported(events, report).flatMap(({ task, solves }) => {
     const taskId = names.get(task);
     const tries = (solves?.[side] ?? []).map(tryOf);

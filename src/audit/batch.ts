@@ -207,9 +207,11 @@ export async function reviewWritten(
   if (reviewTasks === undefined) return false;
   const events = readCompact(log, TRACE_KINDS);
   const frozen = eventsOf(events, "build.checkpoint").at(-1)?.index ?? -1;
-  const wrote = eventsOf(events, "exam.finished").at(-1)?.index ?? -1;
-  const mayReturn = eventsOf(events, REVIEWED).every(
-    ({ index, event: { data } }) => index < frozen || index > wrote || numberOf(data.returned) === 0,
+  const returned = eventsOf(events, REVIEWED).find(
+    ({ index, event: { data } }) => index > frozen && numberOf(data.returned) > 0,
+  );
+  const first = new Set(
+    eventsOf(events, "task.proposed", returned?.index).map(({ event: { data } }) => textOf(data.version)),
   );
   const attack = (open: readonly string[], size: number) =>
     pooled(
@@ -217,7 +219,14 @@ export async function reviewWritten(
         open.slice(at * size, (at + 1) * size),
       ),
       BATCH.atOnce,
-      (batch) => flying(log, () => reviewTasks(batch, mayReturn, kill)),
+      (batch) =>
+        flying(log, () =>
+          reviewTasks(
+            batch,
+            batch.some((version) => first.has(version)),
+            kill,
+          ),
+        ),
     );
   for (let tries = 0; ; tries += 1) {
     const open = toReview(log);

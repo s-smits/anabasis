@@ -449,7 +449,9 @@ const isPart = (part: Part) => (reader: JsonValue | undefined) =>
   isString(reader) && reader.startsWith("practice-") && reader.endsWith(`-${part}`);
 
 export function practiceAdvice(events: readonly LogEvent[], to: "builder" | "examiner"): string {
-  const answered = eventsOf(events, "exam.finished").findLast(({ event }) => event.data.ended !== "crashed");
+  const answered = eventsOf(events, "exam.finished").findLast(
+    ({ event: { data } }) => data.ended === "supplied" || data.ended === "finished",
+  );
   const heard =
     to === "examiner"
       ? eventsOf(events, "exam.started", answered?.index ?? 0).at(-1)
@@ -670,7 +672,8 @@ async function audit(input: PracticeReview, part: Part): Promise<void> {
     unfinished(seen).find(({ id }) => id === reader)?.dollars ?? 0;
   const clock = sessionClock(performance.now(), reviewer.wallSeconds ?? BUDGET.seconds);
   const turns: AgentSpec["turns"] = [];
-  const before = eventsOf(events, "referee.turn").filter(({ event }) => event.data.reader === reader).length;
+  const earlier = eventsOf(events, "referee.turn").filter(({ event }) => event.data.reader === reader);
+  const before = earlier.some(({ event }) => event.data.stopReason !== "error") ? earlier.length : 0;
   let kept = { offset: 0, paid: 0 };
   const open = new Set(taskSets(events).released);
   const owned = byReference(events, starterIn(events) ?? input.old);
@@ -746,7 +749,7 @@ async function audit(input: PracticeReview, part: Part): Promise<void> {
               waitOut(log, reason, reviewer.sleep, new Date(), { kill: signal, referee: reader }),
             ),
           over: () => !affords(log, 0),
-          most: BUDGET.turns - before,
+          most: BUDGET.turns - earlier.length,
         }),
     );
   };

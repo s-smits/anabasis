@@ -210,6 +210,15 @@ describe("the Auditor's review of new tasks", () => {
     append(log, "referee.batch", { reviewed: [], returned: 1 });
     await unread(true);
     append(log, "exam.finished", { session: "x-2" });
+    await unread(true);
+    append(log, "referee.batch", { reviewed: ["v-new"], returned: 0 });
+    append(log, "task.proposed", {
+      version: "v-later",
+      taskId: "t-4",
+      session: "x-2",
+      task: { ...taskOf("t-4") },
+    });
+    append(log, "task.gate", { version: "v-later", gate: 1, outcome: "passed" });
     await unread(false);
     append(log, "build.checkpoint", { session: "b-2", harness: "h-2" });
     await unread(true);

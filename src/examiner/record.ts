@@ -404,7 +404,6 @@ export function referenceTrial(events: readonly LogEvent[], tried = calibrations
   return {
     lines: new Map(trials.map(({ line }) => line)),
     answers: trials.flatMap(({ answers }) => answers),
-    whole: tried[0] !== undefined && tried.every(({ ending }) => ending !== null && ending.kind !== "killed"),
   };
 }
 

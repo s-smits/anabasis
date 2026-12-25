@@ -769,7 +769,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       const tried: (readonly [string, unknown])[] = [];
       const [openings, audits, left]: [string[], number[], (typeof solves)[number][]] = [[], [], [...solves]];
       const started = () => read(log).filter(({ kind }) => kind === "solve.started").length;
-      const run = async (id: string) =>
+      const run = async (id: string, times = puts) =>
         await runDraft({
           name,
           id,
@@ -785,7 +785,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
           }),
           scripted: {
             examiner: scriptedModel([
-              ...Array.from({ length: puts }, () => ({
+              ...Array.from({ length: times }, () => ({
                 wait: async (context: { readonly messages: unknown }) => {
                   openings.push(JSON.stringify(context.messages));
                   return ["draft_exam", draftArgs(drafts[openings.length - 1] ?? SOUND)] as const;
@@ -806,8 +806,15 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     opened(name, false, REVIEWER);
     const trial = starting(
       name,
-      [{ ...SOUND, evaluator: repaired }, SOUND],
-      [answering("12"), answering("17"), [{ error: "authentication token is expired" }]],
+      [{ ...SOUND, evaluator: repaired }, SOUND, SOUND],
+      [
+        answering("12"),
+        answering("17"),
+        [{ error: "authentication token is expired" }],
+        answering("12"),
+        answering("18"),
+        answering("24"),
+      ],
     );
     const first = await trial.run("d-1");
     expect([first.ended, first.puts, trial.audits, trial.started()]).toEqual(["finished", 0, [], 3]);
@@ -818,8 +825,9 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       "ex-003: no result, which says nothing about the exam",
     ];
     for (const line of lines) expect(told).toContain(line);
-    const second = await trial.run("d-2");
-    expect([second.ended, trial.audits, trial.started()]).toEqual(["stands", [3], 3]);
+    const second = await trial.run("d-2", 2);
+    expect([second.ended, trial.audits, trial.started()]).toEqual(["stands", [6], 6]);
+    expect(trial.tried.map(([taskId]) => taskId)).toEqual(["ex-001", "ex-002", "ex-003"]);
     for (const line of lines) expect(trial.openings[1]).toContain(line);
     expect([told, ...trial.openings].join("")).not.toContain("17-secret");
     expect(callTexts(trial.log).at(-1)).toContain("The draft stands");
@@ -835,15 +843,14 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     const billed = events.flatMap(({ kind, data }) =>
       kind === "solve.finished" ? [Number(data.billed)] : [],
     );
-    expect(billed).toHaveLength(3);
+    expect(billed).toHaveLength(6);
     expect(billedAll(events)).toBeGreaterThanOrEqual(billed.reduce((sum, one) => sum + one, 0));
     expect([countedSolves(events).length, practiceRan(events).length]).toEqual([0, 0]);
 
     const cut = `${STEM}-trial-cut`;
     opened(cut, false, REVIEWER);
-    const seeded = read(trial.log).filter(({ kind, data }) =>
-      kind === "condition.recorded" ? true : kind === "solve.started" && data.task === "ex-001",
-    );
+    const begun = events.find(({ kind, data }) => kind === "solve.started" && data.task === "ex-001");
+    const seeded = events.filter((each) => each.kind === "condition.recorded" || each === begun);
     append(campaignLog(cut), "draft.started", { session: "d-1" });
     for (const { kind, data } of seeded) append(campaignLog(cut), kind, data);
     expect(cutSessions(read(campaignLog(cut)))).toMatchObject([{ session: "d-1", tries: 0 }]);

@@ -18,7 +18,7 @@ This file holds the present: what each factor measures now, the changes on trial
 | `audit` | No blind label exists, so accuracy has never been measured | `30` rejections and `20` passes labelled by the operator |
 | `grounding` | `77` of `1,698` drafted checks in `351` drafts declare a tool (`PHREEQC` on `buffer`, `GCC` with `ASan` on `kernel`) | One domain where removing the engine changes a verdict |
 | `economy` | With Opus 5.5 medium, paired by task: `buffer` falls from `$0.32` and `7.0` minutes to `$0.11` and `0.8`, `jobstat` rises from `$0.26` and `1.7` minutes to `$0.33` and `1.9`. Against the harness it beat, a harness promoted in December cost more in `12` of `12` cases on `jobstat` and less in `16` of `16` on `buffer` and `truss` | Cost beside every claim of a gain |
-| `systems` | One reading: tools without their guide lose outside by `50` of `518` points, `12%` cheaper and no faster. The guide alone is not the cause | A cheaper solver with a harness against a dearer one without |
+| `systems` | One reading: tools without their guide lose outside by `50` of `518` points, `12%` cheaper and no faster. Their descriptions still asked for a first and a last call. The guide alone is not the cause | A cheaper solver with a harness against a dearer one without |
 
 ## On trial
 
@@ -51,7 +51,7 @@ Each line says what holds and what would open it again.
 - **One conversation for the Builder and one for the Examiner,** over compaction, pauses and login limits. A Builder that crashes in the middle of a tool call still ends the campaign (`docs/backlog/december-review.md`).
 - **The Solver may edit its tools during a solve.** The edits end with the attempt.
 - **Any sound method earns full credit where the brief leaves it open.** Checks read what sound methods share.
-- **Withdrawn on their own counts.** Hooks of a harness (`525` pauses, `124` followed by any action, valid work `97%`, `98%` and `97%` after a used, an ignored and no pause), side-by-side votes of a Judge, a score for the author's own ordinary answer, rescoring kept answers after a changed check, the request to make examples harder after the trial, half of the next exam on practised kinds, a missing or contradicted fact in a third of the tasks, striking hints from the request, tests first and a trigger in every rule for the Builder, a second look at the finished work (`-2.0` of 100 points, 95% interval `-5.9` to `1.0`). Bring one back only when a paired trial on fresh tasks shows better deliveries with it than without. A gain in use, length or obedience is no such trial.
+- **Withdrawn on their own counts.** Hooks of a harness (`525` pauses, `124` followed by any action, valid work `97%`, `98%` and `97%` after a used, an ignored and no pause), side-by-side votes of a Judge, a score for the author's own ordinary answer, rescoring kept answers after a changed check, the request to make examples harder after the trial, a missing or contradicted fact in a third of the tasks, striking hints from the request, tests first and a trigger in every rule for the Builder, a second look at the finished work (`-2.0` of 100 points, 95% interval `-5.9` to `1.0`). Bring one back only when a paired trial on fresh tasks shows better deliveries with it than without. A gain in use, length or obedience is no such trial.
 
 ## Settings at `HEAD`
 
@@ -66,6 +66,7 @@ Each line says what holds and what would open it again.
 ## Decisions for the operator
 
 - **The domain.** On `jobstat` nothing built so far beats the plain agent outside, and the last exam left it little room. A harness has paid where the same kind of work returns.
+- **Work that returns.** No released family has been scored since 12 December (`releasedFamilyFault`). Before that a comparison could hold both, and per task a harness then did better on practised families than on new ones, by `0.21` net wins on `jobstat` (95% interval `0.08` to `0.34`, `34` campaigns) and `0.16` on `buffer` (`0.05` to `0.28`, `36` campaigns). Half of the exam on practised kinds under new families ran from 23 to 25 December and was withdrawn because specialised tools ran in few solves. That count does not answer whether practised work pays. Bringing it back, with new data and a separate reading for each half, changes what a promotion proves.
 - **The bar for false promotions.** It is twice the level, so it rose from `4%` to `30%` with the level.
 - **Cost in a promotion.** Cost never enters today. A limit that a promoted harness may cost no more than the one it beats keeps all `14` December steps on `buffer` and `truss` and refuses all `12` on `jobstat` (replay of `127` candidate comparisons). It would show sooner that a domain has nothing to gain.
 - **Marks in practice.** Practice shows the code score alone, and `26` of `27` practice solves of one campaign had at least `0.99`. A coarse band of the marks costs about `$0.12` a solve and changes `AGENTS.md` §1.

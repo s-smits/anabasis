@@ -315,7 +315,7 @@ export async function rollout(
     while (solverAttempts < ROLLOUT_ATTEMPTS && refusals < maxRefusals) {
       if (place.maxTaskBudgetUsd !== undefined && place.maxTaskBudgetUsd - billed < attemptBudget) {
         log(`BUDGET CAP REACHED ${place.task}; stopping before truncated attempt`);
-        break;
+        return billed;
       }
       runSeq += 1;
       rmSync(join(workspace, TASK_FOLDER), { recursive: true, force: true });

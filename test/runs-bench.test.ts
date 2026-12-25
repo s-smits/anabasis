@@ -1,7 +1,7 @@
 import DOMAINS from "../tools/runs/domains.json" with { type: "json" };
 import { domainOf } from "../tools/runs/registry.ts";
 import { afterAll, describe, expect, test } from "bun:test";
-import { hashJsonValue, treeContent } from "../src/meta/digest.ts";
+import { carriedTreeDigest } from "../src/meta/digest.ts";
 import {
   chmodSync,
   existsSync,
@@ -669,7 +669,7 @@ describe("runs bench", () => {
 
     const extTree = join(dir, "external-tree");
     lay(extTree, { "harness/agent/tools-spec.json": '{"presets":["bash"],"tools":[]}\n' });
-    const extDigest = hashJsonValue(treeContent(join(extTree, "harness")));
+    const extDigest = carriedTreeDigest(join(extTree, "harness"));
     writeFileSync(
       join(extTree, "export.json"),
       JSON.stringify({ harness: DIGEST, mode: "pi", exportDigest: extDigest }),
@@ -940,17 +940,16 @@ async function checkBenchPreview(dir: string) {
   expect(await runs({}, "pause", RUN, "--after", "reported", "--eval")).toMatchObject({
     code: 0,
     out: containing(
-      "nothing is done without --yes\nstats-fresh-opus-builder: aaaaaaaa is read already as pi-q2",
+      "nothing is done without --yes\nstats-fresh-opus-builder: aaaaaaaa is read already as pi-aaaaaaaa, pi-q2",
     ),
   });
   const base = await preview({});
   expect(base.code).toBe(0);
-  expect(base.out).toContain("aaaaaaaa is read already as pi-q2");
+  expect(base.out).toContain("aaaaaaaa is read already as pi-aaaaaaaa, pi-q2");
   expect(sittingCalls().at(-1)?.args.at(-1)).toContain(STATS.name);
-  expect(base.out).not.toContain("pi-aaaaaaaa");
   expect(await preview({}, "--baseline", "starter")).toMatchObject({
     code: 0,
-    out: containing("pi-aaaaaaaa"),
+    out: containing("aaaaaaaa is read already as pi-aaaaaaaa, pi-q2; --as reads it again"),
   });
   await expect(bench([RUN, "--max-usd", "0"])).rejects.toThrow("--max-usd takes a positive number");
   expect(await preview({}, "--harness", DIGEST, "--as", "base-x")).toMatchObject({

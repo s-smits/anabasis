@@ -7,7 +7,7 @@ import { toolchainSearchDirs } from "#src/sandbox/isolation.ts";
 import { read } from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
 import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
-import { hashJsonValue, sha256, sha256OfFile, treeContent } from "#src/meta/digest.ts";
+import { carriedTreeDigest, sha256, sha256OfFile } from "#src/meta/digest.ts";
 import {
   appendFileSync,
   assertContainedNoSymlink,
@@ -64,7 +64,6 @@ import {
   answerKeysOfSource,
   assertExactHarnessEntries,
   HARNESS_DIR,
-  harnessExportDigest,
   HERE,
   ownPython,
   placeHarness,
@@ -443,8 +442,8 @@ async function exportPiTree(
   if (hasTools) await foreignPrograms(toolTree, place);
   assertExactHarnessEntries(hDir);
   const portableHarness = (await openHarness(hDir)).digest;
-  const toolchainDigest = hasTools ? harnessExportDigest(toolTree) : null;
-  const exportDigest = harnessExportDigest(hDir);
+  const toolchainDigest = hasTools ? carriedTreeDigest(toolTree) : null;
+  const exportDigest = carriedTreeDigest(hDir);
   writeFileSync(
     join(part, "export.json"),
     `${capturedJsonStringify(
@@ -482,7 +481,7 @@ async function validateExportedTree(
     );
   const hDir = join(into, HARNESS_DIR);
   assertExactHarnessEntries(hDir);
-  const actualDigest = harnessExportDigest(hDir);
+  const actualDigest = carriedTreeDigest(hDir);
   const exportDigest = isString(record.exportDigest) ? record.exportDigest : undefined;
   if (exportDigest !== undefined && actualDigest !== exportDigest)
     throw new Error(
@@ -737,7 +736,7 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<string | null
     runtimeProcess.exitCode = 1;
     return ctx.blinded ? `ERROR: COULD NOT JUDGE (${task})` : `${task}: ${note}`;
   }
-  const outputHash = existsSync(output) ? hashJsonValue(treeContent(output)) : sha256("empty");
+  const outputHash = existsSync(output) ? carriedTreeDigest(output) : sha256("empty");
   const criteria = criteriaFromRubrics(got.details.rubrics);
   const judgeMeta = {
     rubricHash: rubric.hash,

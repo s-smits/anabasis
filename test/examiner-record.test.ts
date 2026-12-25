@@ -8,7 +8,7 @@ import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.t
 import type { Ending } from "../src/kernel/solve.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "../src/meta/filesystem.ts";
-import { isNumber, isString, type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
@@ -251,7 +251,7 @@ describe("the last comparison the reference stood in", () => {
     });
     const tasks = ["a", "b", "c"].map(fixture);
     const told = taskHistory(log.events, tasks);
-    for (const fact of ["c-1", "scored 3 tasks", "Ref validity: 3/6", "Ref A/A: 2/3 differed, max 600."]) {
+    for (const fact of ["c-1", "scored 3 tasks", "Ref validity: 3/6", "Ref A/A: 2/3 differed."]) {
       expect(told.latestComparison).toContain(fact);
     }
     const first = log.events.length;
@@ -292,7 +292,9 @@ describe("the last comparison the reference stood in", () => {
         differences,
         noise: { differences: [0, 600, -120] },
       });
-      expect(taskHistory(log.events, ["a", "b", "c"].map(fixture)).latestComparison).toContain("max 600.");
+      expect(taskHistory(log.events, ["a", "b", "c"].map(fixture)).latestComparison).toContain(
+        "Ref A/A: 2/3 differed.",
+      );
     }
   });
 });
@@ -514,6 +516,30 @@ describe("a wake", () => {
     expect(opening).not.toContain("g-3");
   });
 
+  it("tells every comparison of a chained campaign, by the harness its candidate met and whoever wins", () => {
+    const view = (chained: boolean, second: boolean) => {
+      const log = logged();
+      log.add("campaign.opened", { starter: "h1", freshIncumbent: true, chained });
+      log.hold(["run", "mixed"]);
+      const since = log.events.length;
+      log.solved("g-1", "run", "h1", [true, false]);
+      log.solved("g-1", "run", "h2", [true, second]);
+      log.reported("g-1", ["h1", "h2"], ["run"]);
+      log.solved("g-2", "mixed", "h2", [true, true], [9, 9]);
+      log.solved("g-2", "mixed", "h3", [second, second], [4, 4]);
+      log.reported("g-2", ["h2", "h3"], ["mixed"]);
+      return wokenHistory(log.events, ["run", "mixed"].map(fixture), since);
+    };
+    const told = view(true, true);
+    expect(told).toEqual(view(true, false));
+    expect(told.latestComparison).toContain("Comparison g-1 scored 1 task. ");
+    expect(told.latestComparison).toContain("Ref validity: 1/2");
+    expect(told.latestComparison).toContain("Comparison g-2 scored 1 task. ");
+    expect(told.latestComparison).toContain("Ref median turns: 9");
+    expect(told.metrics.tasks.map(({ referenceTrace }) => asRecord(referenceTrace)?.turns)).toEqual([11, 9]);
+    expect(view(false, true).latestComparison).not.toContain("g-2");
+  });
+
   it("tells only the comparisons reported after the conversation was last told, and the tasks they scored", () => {
     const log = logged();
     log.hold(["run", "mixed"]);
@@ -614,7 +640,7 @@ describe("the author's answer to a task", () => {
     expect(block(told, "Passed some").half).toContain("measured 0.7; author 0.8");
     expect(JSON.stringify(told)).not.toContain("measured 0.5");
     expect(told.latestComparison).toBe(
-      "Latest comparison (c-1) scored 3 tasks. Named families seen once in this draw: 0/1. Largest family: 3. Ref validity: 3/6 (50%; 1/3 all-pass). Ref code headroom: 2/2. Ref median turns: 9. Ref code mean 0.82 (headroom 0.0677632). Ref A/A: 1/1 differed, max 0.25.",
+      "Latest comparison (c-1) scored 3 tasks. Named families seen once in this draw: 0/1. Largest family: 3. Ref validity: 3/6 (50%; 1/3 all-pass). Ref code headroom: 2/2. Ref median turns: 9. Ref code mean 0.82 (headroom 0.0677632). Ref A/A: 1/1 differed.",
     );
   });
 });
@@ -852,7 +878,14 @@ describe("a task the reference passed every attempt on", () => {
 
       solved("g-2", "b", "h1", [0.7, 0.7]);
       solved("g-2", "b", "h-next", [1, 1]);
-      log.reported("g-2", ["h1", "h-next"], ["b"]);
+      log.solved("g-2", "a", "h1", [false, true]);
+      log.solved("g-2", "a", "h-next", [true, true]);
+      const [lost, whole] = log.events.flatMap(({ kind, data }, at) =>
+        kind === "verdict" && data.task === "a" && at > told ? [at] : [],
+      );
+      expect(whole).toBeGreaterThan(lost ?? 0);
+      log.events.splice(lost ?? 0, 1);
+      log.reported("g-2", ["h1", "h-next"], ["b", "a"]);
       log.add("harness.promoted", { harness: "h-next", from: "h1", rests: [{ comparison: "g-2" }] });
       solved("g-3", "a", "h-next", [1, 1]);
       solved("g-3", "a", "h-last", [1, 1]);
@@ -860,7 +893,13 @@ describe("a task the reference passed every attempt on", () => {
       log.add("comparison.reported", { session: "g-4", old: "h1", fresh: "h-last", scored: null });
       record();
       mode.ask(asked);
-      expect([memo("b/1/<files>"), laid().some((path) => path.startsWith("a"))]).toEqual(["g-2 h1 0", false]);
+      expect([memo("b/1/<files>"), laid().filter((path) => path.startsWith("a"))]).toEqual([
+        "g-2 h1 0",
+        ["a/scores.json"],
+      ]);
+      expect(laidText("a/scores.json")).toMatch(
+        /"valid": false,\s+"handedIn": false[^]*"valid": true,\s+"score"/u,
+      );
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

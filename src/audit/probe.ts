@@ -247,7 +247,7 @@ function renderDraftDiff(prev: PriorDraftSnapshot, curr: Omit<PriorDraftSnapshot
   const removed = prev.tasks.filter((t) => !currIds.has(t.taskId)).map((t) => t.taskId);
   const moves = [
     new Set(asStrings([prev.toolsDigest, curr.toolsDigest])).size === 2 &&
-      "Changed verifier tools or external pinned engines (inspect staged .toolchain/ and declared tools)",
+      "Changed verifier tools or external pinned engines (case/checks/brief.json names the declared tools)",
     changed.length > 0 && `Changed example tasks: ${changed.join(", ")}`,
     removed.length > 0 && `Removed example tasks: ${removed.join(", ")}`,
   ].filter(isString);
@@ -442,7 +442,7 @@ export function verifyDirTool(given: {
     dir: Type.Optional(
       Type.String({
         minLength: 1,
-        description: `Optional probes/ subdir (e.g. "p1"); leaves ${slotPath} intact.`,
+        description: `A full copy in probes/ (e.g. "p1"); leaves ${slotPath} intact.`,
       }),
     ),
     keep: Type.Optional(

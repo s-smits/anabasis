@@ -557,7 +557,7 @@ describe("rejection adjudication and host shortcuts", () => {
     expect(refusedIn(s.log)).toHaveLength(0);
     expect(s.sent[1]).toContain("// span <= 10");
     expect(s.sent[2]).toContain(CANARY);
-    for (const fact of ["span", "R1", "A span is at most 12 m.", SPAN, "30 minutes"]) {
+    for (const fact of ["span", "R1", "A span is at most 12 m.", "30 minutes"]) {
       expect(s.sent[0]).toContain(fact);
     }
     expect(read(s.log).findLast((e) => e.kind === FINDING)?.data).toMatchObject({
@@ -607,11 +607,12 @@ describe("rejection adjudication and host shortcuts", () => {
       ws.fail({
         solve: "s-ws",
         contract: WS_CONTRACT,
-        verify: async () => ({ kind: "fail", blocking: ["span"] }),
+        verify: async () => ({ kind: "fail", blocking: ["span"], details: { span: "12 is over the limit" } }),
       }),
     );
-    expect(ws.sent[0]).toContain("case/original/ (out.bin), case/original-extracted/");
-    expect(ws.sent[0]).toContain("case/accepted/, case/accepted-extracted/");
+    expect(ws.sent[0]).toContain("It says: 12 is over the limit");
+    expect(ws.sent[0]).toContain("case/original/ (out.bin), case/accepted/");
+    expect(ws.sent[0]).not.toContain("-extracted/");
     expect(ws.sent[0]).toContain("Edit work/ and call verify_dir.");
     expect(ws.sent[0]).toContain("Verify work/ against original");
   });
@@ -809,7 +810,6 @@ describe("rejection adjudication and host shortcuts", () => {
     ).toMatchObject({ ruling: "solver-fail", field: "file:report.txt", probes: [2] });
     expect(refusedIn(s.log)).toHaveLength(1);
     expect(seen.slice(0, 2)).toEqual([textFile, textFile]);
-    expect(s.sent[0]).toContain("reads file:$");
     expect(s.sent[0]).not.toContain("YmFk");
 
     const nested = setup(
@@ -1773,8 +1773,10 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
     );
     expect(covSeat.sent[0]).not.toContain("original, solver");
     expect(covSeat.sent[0]).not.toContain("Host acceptance notes");
-    expect(covSeat.sent[0]).toContain("ranked by the mean of its code score and its share of the points");
-    expect(covSeat.sent[0]).toContain("Judge criterion (memo): Assess decision consequence.");
+    expect(covSeat.sent[0]).toContain(
+      "ranked by the mean of its code score and its weighted share of the points",
+    );
+    expect(covSeat.sent[0]).not.toContain("Assess decision consequence.");
     const direct = setup([
       verifyTask("t-1"),
       reviewCall({ verdict: "sound", findings: [], summary: "ready" }),
@@ -1794,8 +1796,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
         },
       }),
     );
-    expect(direct.sent[0]).toContain("Valid work is ranked by its share of the points");
-    expect(direct.sent[0]).toContain("Judge criterion (figure): Check that the chart supports the decision.");
+    expect(direct.sent[0]).toContain("Valid work is ranked by its weighted share of the points");
     expect([covRes.verdict, covRes.findings.length]).toEqual(["defects", 3]);
     expect(refusedIn(covSeat.log, "referee.draft.refused")).toHaveLength(3);
     expect(covRes.findings.map((f) => formatDraftFinding(f))).toEqual([

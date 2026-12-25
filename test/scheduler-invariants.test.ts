@@ -499,6 +499,7 @@ describe("scheduler decision boundaries", () => {
       [first("no-step", tally(0, 0)), "h-1"],
       [first("no-step", tally(4, 5)), STARTER],
       [first("no-step", { scored: { wins: 9, losses: 8, ties: 3, vetoed: true } }), STARTER],
+      [first("no-step", { ...tally(5, 2), screened: true }), STARTER],
       [first("not-scored", {}), STARTER],
       [first("check-defects", {}), STARTER],
       [first("step", tally(9, 2)), STARTER],

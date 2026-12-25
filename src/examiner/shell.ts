@@ -19,7 +19,7 @@ import {
   statSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
-import { isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
+import { isRecord, isString, type JsonObject, type JsonValue, keyIfDefined } from "../meta/json-shape.ts";
 import { dirname, join, resolve } from "../meta/path.ts";
 import { errorMessage, warn } from "../meta/process.ts";
 import { EXAMINER_HOMES, examinerDirs, snapshotHome } from "../sandbox/policy.ts";
@@ -217,7 +217,8 @@ export function showPlainWork(
   const into = join(home, PLAIN_ANSWERS);
   rmSync(into, { recursive: true, force: true });
   for (const { taskId, tries } of tasks) {
-    for (const [nth, { files = [] }] of tries.entries())
+    mkdirSync(join(into, taskId), { recursive: true });
+    for (const [nth, { files }] of tries.entries())
       writeSlot(
         join(into, taskId, String(nth + 1)),
         { answer: null, files: readAnswerFiles(log, files) },
@@ -225,6 +226,7 @@ export function showPlainWork(
       );
     const scores = tries.map(({ kind, checker, marked }) => ({
       valid: kind === "pass",
+      ...keyIfDefined("handedIn", kind === null ? false : undefined),
       score: objectiveOf(checker),
       items: scoresOf(checker),
       ...(marked === undefined

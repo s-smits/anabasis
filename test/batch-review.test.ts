@@ -131,7 +131,7 @@ describe("the Auditor's review of new tasks", () => {
     expect(said[1]).toContain("has not changed");
     expect(said[3]).toContain("holds 5 points");
     expect(said[5]).toContain("no longer passes");
-    expect(said[7]).toContain("7 points");
+    expect(said[7]).toContain("verify_dir now scores t-1 your way");
     expect(said[9]).toContain("unknown task t-9; choose one of t-1, t-2, t-3");
     const repaired = taskVersion(pack(taskOf("t-1", better)));
     const [old = "", returned = "", stands = "", bare = ""] = versions;
@@ -203,7 +203,17 @@ describe("the Auditor's review of new tasks", () => {
     const never = async (_: readonly string[], mayReturn: boolean) => {
       asked.push(mayReturn);
     };
-    await expect(reviewWritten(log, never)).rejects.toThrow("could not read 1 new task in 3 tries");
-    expect(asked.slice(4)).toEqual([false, false, false]);
+    const unread = async (mayReturn: boolean) => {
+      await expect(reviewWritten(log, never)).rejects.toThrow("could not read 1 new task in 3 tries");
+      expect(asked.splice(0)).toEqual([mayReturn, mayReturn, mayReturn]);
+    };
+    asked.splice(0);
+    await unread(true);
+    append(log, "referee.batch", { reviewed: [], returned: 1 });
+    await unread(true);
+    append(log, "exam.finished", { session: "x-2" });
+    await unread(false);
+    append(log, "build.checkpoint", { session: "b-2", harness: "h-2" });
+    await unread(true);
   });
 });

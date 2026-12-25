@@ -148,8 +148,11 @@ describe("an operator's word", () => {
       event("comparison.reported", { session: "g-1", old: "s", fresh: "h1", reading: "step" }, 300_000),
     ];
     expect(awaitingPromotion(preArmed)).toEqual(["h1"]);
-    expect(pausePointReached(preArmed, "reported", 0)).toBe(false);
+    for (const after of ["reported", "reported|examined"])
+      expect(pausePointReached(preArmed, after, 0)).toBe(false);
     expect(paused(preArmed, 0, START + 301_000, minutes)).toBe(false);
+    const byHand = [event("campaign.opened", { attended: true }, 0), ...preArmed.slice(1)];
+    expect(pausePointReached(byHand, "reported|examined", 0)).toBe(true);
 
     const promoted = [...preArmed, event("harness.promoted", { harness: "h1" }, 1_500_000)];
     expect(awaitingPromotion(promoted)).toEqual([]);

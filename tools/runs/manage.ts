@@ -2,7 +2,8 @@ import { examinerSessions, lastHost } from "#src/kernel/solves.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import {
-  awaitingPromotion,
+  awaitsReport,
+  isAblationPaused,
   LIMITS,
   PAUSE,
   pauseCountOf,
@@ -10,6 +11,7 @@ import {
   pausePointReached,
   pauseWaitMs,
   PRE_SOLVES,
+  promotesSoon,
   recordedSetting,
 } from "#src/campaign/opening.ts";
 import { append, eventsOf, LOG_FILE, type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
@@ -312,7 +314,7 @@ export function heldBy(events: readonly LogEvent[], after: string, base: number)
   const ledStart = ledAt < 0 ? Math.max(0, events.length - 1) : ledAt;
   return [
     ...more,
-    ...held(after === "reported" && awaitingPromotion(events).length > 0, "the promotion of a reported step"),
+    ...held(awaitsReport(after) && promotesSoon(events), "the promotion of a reported step"),
     ...held(open.has("exam") || open.has("draft"), "the open Examiner session or draft"),
     ...held(openComparisons(events).length > 0, "the open comparison"),
     ...held(
@@ -344,7 +346,7 @@ async function pauseAt(
   console.log(
     after === "next"
       ? `${run.name}: starting no further solve, and letting its open ones finish, ${String(allowed / 60_000)} minutes at most`
-      : `${run.name}: waiting for ${awaited(after).join(", ")} past ${String(base)}, with nothing but the Builder's conversation open${after === "reported" ? " and no reported step awaiting promotion" : ""}`,
+      : `${run.name}: waiting for ${awaited(after).join(", ")} past ${String(base)}, with nothing but the Builder's conversation open${awaitsReport(after) ? " and no reported step awaiting promotion" : ""}`,
   );
   const preArm = after === "next" || ready === null;
   let armedFor = "";
@@ -552,6 +554,13 @@ export async function launch(args: readonly string[]): Promise<void> {
   await launchRunKeeper(run, flags, { login: values.login, at: undefined });
 }
 
+export const overInWait = (events: readonly LogEvent[], ending: string): string | null =>
+  ending !== GOES_ON
+    ? `ended on ${ending} during the wait`
+    : isAblationPaused(events)
+      ? "reached its --ablation pause"
+      : null;
+
 export async function continueRun(args: readonly string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args: [...args],
@@ -594,7 +603,8 @@ export async function continueRun(args: readonly string[]): Promise<void> {
       const [events, running, kept] = [logEvents(run.path), processes(), lastLaunch(run.path)];
       const state = runState(run, events, running);
       const ending = state.kind === "ended" ? state.ending : GOES_ON;
-      if (ending !== GOES_ON && events.length > armed) return `ended on ${ending} during the wait`;
+      const over = events.length > armed ? overInWait(events, ending) : null;
+      if (over !== null) return over;
       return kept?.commit === (target ?? commit) &&
         kept.login === login &&
         rerun(kept.flags, undefined).join(" ") === flags.join(" ") &&

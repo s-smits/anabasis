@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { nextAction, tasksToAskFor, unaudited } from "../src/campaign/scheduler.ts";
 import type { Plan } from "../src/campaign/admission.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
-import { poweredFloor } from "../src/kernel/compare.ts";
+import { poweredFloor, screenOf } from "../src/kernel/compare.ts";
 import { pendingDecision, poolOf, promoted, referenceOf, standingOf } from "../src/kernel/reports.ts";
 import { notComparable } from "../tools/campaign/campaign-terms.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
@@ -326,7 +326,8 @@ describe("scheduler decision boundaries", () => {
         PLAN,
       ),
     ).toMatchObject({ move: "draft" });
-    expect([poweredFloor(0.02, 20), poweredFloor(0.02, 12), poweredFloor(0.02, 6)]).toEqual([15, 12, 8]);
+    expect([40, 28, 20, 12, 6].map((target) => poweredFloor(0.02, target))).toEqual([30, 21, 15, 12, 8]);
+    expect([40, 28, 20, 12, 11].map((tasks) => screenOf(tasks, 2))).toEqual([20, 14, 10, 10, undefined]);
     expect(
       nextAction(
         [...draftedLog, ev("referee.draft", { session: "d-2", error: "Provider is not configured" })],

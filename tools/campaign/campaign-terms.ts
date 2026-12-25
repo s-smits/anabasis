@@ -608,6 +608,7 @@ export function turnOf({ log, values, opening, seats, held, campaign }: TurnSour
         unprepared: campaign !== null && ungated(campaign, events).length > 0,
         level: Number(values.level),
         target: values.target === undefined ? undefined : Number(values.target),
+        solves: values.solves === undefined ? undefined : Number(values.solves),
         admits,
         practice: values.practice === undefined ? PRACTICE : Number(values.practice),
         currentInstrument: campaign === null ? undefined : checkerDigest(campaign.checker),

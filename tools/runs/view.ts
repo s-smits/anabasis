@@ -223,7 +223,7 @@ function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number 
     else if (kind === "task.gate" && data.outcome !== "refused") gates += 1;
     else if (kind === "campaign.opened") level = safeLevel(openingOf([event])?.terms.level ?? "");
     else if (kind === "campaign.setting" && numberOf(data.target) > 0) target = numberOf(data.target);
-    const floor = poweredFloor(level, target);
+    const floor = poweredFloor(level, Math.min(target, SIZE.tasks));
     if (!checkerRead || gates < floor) continue;
     const prefix = events.slice(0, at + 1);
     const supply = supplyOf(prefix);

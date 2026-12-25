@@ -13,8 +13,7 @@ import {
   DEFAULT_LEVEL,
   poweredFloor,
   scoresIn,
-  SCREEN_MIN_TASKS,
-  SCREEN_TASKS,
+  screenOf,
   type StepTest,
   stepTestIn,
   testedSet,
@@ -252,7 +251,7 @@ export async function runCheckpoint(input: {
       { level: input.level, target: setting.target, tasks: tasks.length },
       { old: old.digest, fresh: candidate.digest, starter: starterKept.digest },
     );
-  const screen = tasks.length >= SCREEN_MIN_TASKS && setting.solves >= 2 ? SCREEN_TASKS : undefined;
+  const screen = screenOf(tasks.length, setting.solves);
   const briefObj = codeObjective(campaign.contract.objective);
   const judgeWeights = judgeWeightsFor(campaign.contract.objective);
   const request: CheckpointRequest = {

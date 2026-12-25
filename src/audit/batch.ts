@@ -257,6 +257,18 @@ function targetsOf(log: string, versions: readonly string[]): Target[] {
   });
 }
 
+const lastExam = (events: readonly LogEvent[]): string[] => {
+  const since = eventsOf(events, "comparison.reported").at(-1)?.index ?? -1;
+  const said = eventsOf(events, "referee.practice").flatMap(({ index, event: { data } }) =>
+    index > since && textOf(data.from).endsWith("-exam") ? [textOf(data.message)] : [],
+  );
+  return said.length === 0
+    ? []
+    : [
+        `The Examiner wrote these tasks after hearing this about the earlier ones. Look whether the same faults return:\n${said.join("\n\n")}`,
+      ];
+};
+
 export async function reviewBatch(
   reader: AuditorConfig,
   given: BatchReview,
@@ -301,6 +313,7 @@ export async function reviewBatch(
             opening: [
               `The operator's brief:\n${given.prompt}`,
               `The tasks:\n${targets.map(({ slot, task, returns }) => `- case/${slot}/ (${task.family}${returns ? ", returns to practised work" : ""})`).join("\n")}`,
+              ...lastExam(readCompact(log, TRACE_KINDS)),
               "Test edited copies of an answer in work/<task>/ or your own answers in probes/<name>/ with `verify_dir`.",
             ].join("\n\n"),
             log,

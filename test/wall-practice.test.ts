@@ -324,6 +324,17 @@ describe("the Practice Auditor", () => {
     expect(practiceAdvice([...next, later], "examiner")).toBe("Later.");
   });
 
+  it("compares cost on the work both harnesses did", async () => {
+    const alone = solved(undefined, "p9", OTHER, "P", [1]).map((each) =>
+      each.kind === "solve.finished" ? event(each.kind, { ...each.data, billed: 0.5, seconds: 9 }) : each,
+    );
+    const released = event("task.state", { version: "p9", state: "released" });
+    const { views } = await reviewed([...seedOf({}), ...heldOut("p9"), released, ...alone]);
+    const cost = "on average 0 s and $0.00 on the 2 tasks both worked";
+    expect(views[1]?.[0]).toContain(`Candidate: 5 solves, ${cost}`);
+    expect(views[1]?.[0]).toContain(`Reference: 4 solves, ${cost}`);
+  });
+
   it("lets nothing of an open exam return to a review that may write to the Builder", async () => {
     const [first, second] = await Promise.all(
       [41, 42].map(async (key) => (await reviewed(seedOf({}), { key, twice: true })).contexts),

@@ -10,7 +10,7 @@ import {
 import { JUDGE, unadmitted } from "#src/kernel/acceptance.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { unsolved as noneAnswered, type StepTest, stepTestIn, testOf } from "#src/kernel/compare.ts";
-import { lastReports, pairsReported, poolOf, referenceOf } from "#src/kernel/reports.ts";
+import { lastReports, pairsReported, poolOf, standingOf } from "#src/kernel/reports.ts";
 import { type Traced, tracesIn, unfinished } from "#src/kernel/trace.ts";
 import { spendOf } from "#src/kernel/meter.ts";
 import { heldAtGate, releasedVersions, taskSets } from "#src/kernel/task.ts";
@@ -602,7 +602,7 @@ export function taskTriggers(log: Index): Trigger[] {
     log.compared.flatMap((c) => c.pairs().map((p) => [p.task, noneAnswered(p)] as const)),
   );
   const unanswered = [...scored.values()].filter(Boolean).length;
-  const [{ outcomes }, by] = [poolOf(log.events), short(referenceOf(log.events) ?? "none")];
+  const [{ outcomes }, by] = [poolOf(log.events), short(standingOf(log.events) ?? "none")];
   const done = log.solves.filter((s) => s.side === TEST && s.outcome === "pass");
   const quick = done.filter(
     (s) =>

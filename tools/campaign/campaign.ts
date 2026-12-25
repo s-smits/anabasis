@@ -46,7 +46,7 @@ import {
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
 import { freezePrices, priceKey } from "#src/kernel/meter.ts";
-import { latestBuilt, promoted } from "#src/kernel/reports.ts";
+import { latestBuilt, opponentOf, promoted } from "#src/kernel/reports.ts";
 import { SIZE } from "#src/kernel/compare.ts";
 import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import { traceOf } from "#src/kernel/trace.ts";
@@ -90,6 +90,12 @@ type Solver = {
 };
 
 export const PROMOTED = "promoted";
+export const REFERENCE = "reference";
+const STANDING = new Map([
+  ["latest", latestBuilt],
+  [PROMOTED, promoted],
+  [REFERENCE, opponentOf],
+]);
 export { campaignLog, CODE_TREES, codeOf, FOLLOWED, LIMITS, type Recorded, recordedSetting, REPO, treeFault };
 export const PACK_OPTIONS = { name: { type: "string" } } as const;
 export const FORK_OPTIONS = {
@@ -452,9 +458,9 @@ export async function resolveCheckpoint(
     );
   }
   const events = readCompact(campaign.log, TRACE_KINDS);
-  const built = asked === "latest" ? latestBuilt(events) : asked === PROMOTED ? promoted(events) : null;
-  if (asked === "starter" || ((asked === "latest" || asked === PROMOTED) && built === null))
-    return await starter(campaign);
+  const standing = STANDING.get(asked);
+  const built = standing?.(events) ?? null;
+  if (asked === "starter" || (standing !== undefined && built === null)) return await starter(campaign);
   const lettered = [...namesOf(events)].flatMap(([each, letter]) => (letter === asked ? [each] : []));
   const digest = built ?? (lettered.length === 1 ? (lettered[0] ?? asked) : asked);
   const kept = existsSync(campaign.states)
@@ -465,7 +471,7 @@ export async function resolveCheckpoint(
   if (!kept.includes(digest)) {
     const begun = kept.filter((each) => digest !== "" && each.startsWith(digest));
     const named =
-      "It also takes starter, for the harness every campaign starts from, promoted, for the reference harness, latest, for the last a session left, and a letter the view prints";
+      "It also takes starter, for the harness every campaign starts from, reference, for the harness the next candidate meets, promoted, for the last one promoted, latest, for the last a session left, and a letter the view prints";
     throw new Error(
       kept.length === 0
         ? `${flag} ${asked} is no harness this campaign keeps: no session has kept one under ${campaign.states} yet. ${named}`

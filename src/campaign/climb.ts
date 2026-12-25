@@ -22,7 +22,13 @@ import {
   type LogEvent,
   REFERENCE_KINDS,
 } from "../kernel/log.ts";
-import { type ComparisonReport, freshIncumbent, lastReports, pairsReported } from "../kernel/reports.ts";
+import {
+  chained,
+  type ComparisonReport,
+  freshIncumbent,
+  lastReports,
+  pairsReported,
+} from "../kernel/reports.ts";
 import { heldAtGate } from "../kernel/task.ts";
 import {
   asArray,
@@ -213,7 +219,10 @@ function epochsWithReports(
       ...starterCheck,
       ...keysIf(isFresh && !isStarter, () => ({ incumbentOnly: true as const })),
       ...keysIf(reverted, () => ({ reverted: true })),
-      falsePromotion: falsePromotionOf(own, controls, { reference: referenceDigest, starter }),
+      falsePromotion: falsePromotionOf(own, controls, {
+        reference: chained(events) ? null : referenceDigest,
+        starter,
+      }),
     };
     return { epoch, reports: own, starter: starterHit };
   });
@@ -349,7 +358,7 @@ function falsePromotionOf(
 ): FalsePromotion {
   const attempts = reports.filter(
     ({ data }) =>
-      data.old === harnesses.reference &&
+      (harnesses.reference === null || data.old === harnesses.reference) &&
       data.fresh !== harnesses.starter &&
       asRecord(data.frontier) !== null,
   );

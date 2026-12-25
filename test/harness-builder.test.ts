@@ -482,8 +482,8 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
       const starterHandover = await closeCommand([...pack, "--to", inside, "--harness", "starter"]);
       expect(starterHandover.harness).not.toBe(handover.harness);
       const selected = readFileSync(join(inside, "REPORT.md"), "utf8");
-      expect(selected).toContain("which is not the reference harness");
-      expect(selected).toContain(`The current reference is B (${handover.harness.slice(0, 8)})`);
+      expect(selected).toContain("which is not the one that stands");
+      expect(selected).toContain(`stands: here B (${handover.harness.slice(0, 8)})`);
     } finally {
       rmSync(inside, { recursive: true, force: true });
     }
@@ -516,7 +516,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     const reverted = await closeCommand([...pack, "--to", restored]);
     expect(first?.starter).toBe(reverted.harness);
     expect(readFileSync(join(restored, "REPORT.md"), "utf8")).toContain(
-      "The current reference is the Starter Built Harness",
+      "stands: here the Starter Built Harness",
     );
   });
 
@@ -724,9 +724,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     const pack = ["--name", name];
     const to = join(root, "handover-linked");
     await closeCommand([...pack, "--to", to, "--harness", "starter"]);
-    expect(readFileSync(join(to, "REPORT.md"), "utf8")).toContain(
-      "The current reference is the Starter Built Harness",
-    );
+    expect(readFileSync(join(to, "REPORT.md"), "utf8")).toContain("stands: here the Starter Built Harness");
     const host = join(root, "host-file.txt");
     writeFileSync(host, "HOST-FILE-CANARY\n");
     const built = join(root, "linked", "harness");
@@ -735,7 +733,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     symlinkSync(host, join(built, ".toolchain", "bin", "leak"));
     const kept = await importCommand(["--name", name, "--harness", built]);
     await closeCommand([...pack, "--to", to, "--harness", kept.digest]);
-    expect(readFileSync(join(to, "REPORT.md"), "utf8")).toContain("which is not the reference harness");
+    expect(readFileSync(join(to, "REPORT.md"), "utf8")).toContain("which is not the one that stands");
     append(join(REPO, ".ana", "d2", name, LOG_FILE), "harness.promoted", { harness: kept.digest });
     expect(await closeCommand([...pack, "--to", to])).toMatchObject({ harness: kept.digest });
     expect(lstatSync(join(to, "harness", ".toolchain")).isDirectory()).toBe(true);

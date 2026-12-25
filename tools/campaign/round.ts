@@ -36,8 +36,8 @@ import {
   modelNamed,
   openCampaign,
   PACK_OPTIONS,
-  PROMOTED,
   recordedSetting,
+  REFERENCE,
   resolveCheckpoint,
   SETTING_OPTIONS,
   settingAsked,
@@ -68,7 +68,7 @@ export type Seated = (
 ) => Seats;
 
 export const COMPARISON_OPTIONS = {
-  reference: { type: "string", default: PROMOTED },
+  reference: { type: "string", default: REFERENCE },
   reviewer: { type: "string" },
   "reviewer-effort": { type: "string", default: "high" },
   target: { type: "string" },
@@ -335,7 +335,7 @@ export async function runSession(input: {
   const limits = asRecord(prior?.limits);
   const [parent, reference] = await Promise.all([
     resolveCheckpoint(campaign, "--parent", textOf(began, input.parent ?? "latest")),
-    resolveCheckpoint(campaign, "--reference", PROMOTED),
+    resolveCheckpoint(campaign, "--reference", REFERENCE),
   ]);
   const seats = seated(campaign, { builder: input.builder?.model, reference: reference.dir });
   if (seats.builder === null) throw new Error("name --builder");

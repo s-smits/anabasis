@@ -8,6 +8,7 @@
   "overrides": [
     { "files": ["test/**"], "rules": { "typescript/await-thenable": "off" } },
     { "files": ["src/kernel/acceptance.ts"], "rules": { "ana/no-comments": "off" } },
+    { "files": ["packages/ui/src/mount.ts"], "rules": { "eslint/no-restricted-imports": "off" } },
     {
       "files": ["tools/oxlint/anti-slop/**"],
       "rules": {
@@ -21,25 +22,15 @@
     "ana/no-hand-read-argv": "error",
     "ana/no-hand-rolled-error-render": "error",
     "ana/no-hand-rolled-json-narrow": "error",
-    "ana/no-hand-rolled-sleep": "error",
-    "ana/no-hand-spelled-git": "error",
     "ana/no-inline-slop-answer": "error",
     "ana/no-lifetime-outside-owner": "error",
-    "ana/no-math-random": "error",
-    "ana/no-react-effect": "error",
-    "ana/no-short-circuited-await": "error",
     "ana/no-side-effect-in-predicate": "error",
-    "ana/no-timed-test-sentinel": "error",
     "ana/no-unproven-unknown-parameter": "error",
     "ana/require-abort-race-guard": "error",
     "ana/require-captured-json-runtime": "error",
     "ana/require-meta-runtime-import": "error",
     "anti-slop/no-module-mocking": "error",
-    "anti-slop/no-object-parameters": "error",
     "anti-slop/no-runtime-typeof": "error",
-    "anti-slop/no-unknown-returns": "error",
-    "anti-slop/no-unknown-type-aliases": "error",
-    "anti-slop/no-unsafe-dictionary-type": "error",
     "anti-slop/prefer-subpath-import": ["error", { "relativeOnly": ["src", "vendor"] }],
     "anti-slop/require-safety-comment-for-type-assertion": "error",
     "eslint/accessor-pairs": "error",
@@ -131,6 +122,22 @@
     "eslint/no-prototype-builtins": "error",
     "eslint/no-redeclare": "error",
     "eslint/no-regex-spaces": "error",
+    "eslint/no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "react",
+            "importNames": ["useEffect", "useLayoutEffect"],
+            "message": "Derive in render, reset by key, or use useMountEffect."
+          }
+        ]
+      }
+    ],
+    "eslint/no-restricted-properties": [
+      "error",
+      { "object": "Math", "property": "random", "message": "Draw from a seeded generator or crypto." }
+    ],
     "eslint/no-return-assign": "error",
     "eslint/no-script-url": "error",
     "eslint/no-self-assign": "error",

@@ -8,13 +8,7 @@
   "overrides": [
     { "files": ["test/**"], "rules": { "typescript/await-thenable": "off" } },
     { "files": ["src/kernel/acceptance.ts"], "rules": { "ana/no-comments": "off" } },
-    { "files": ["packages/ui/src/mount.ts"], "rules": { "eslint/no-restricted-imports": "off" } },
-    {
-      "files": ["tools/oxlint/anti-slop/**"],
-      "rules": {
-        "typescript/switch-exhaustiveness-check": ["error", { "considerDefaultExhaustiveForUnions": true }]
-      }
-    }
+    { "files": ["packages/ui/src/mount.ts"], "rules": { "eslint/no-restricted-imports": "off" } }
   ],
   "rules": {
     "ana/no-comments": "error",
@@ -128,7 +122,7 @@
         "paths": [
           {
             "name": "react",
-            "importNames": ["useEffect", "useLayoutEffect"],
+            "importNames": ["default", "useEffect", "useInsertionEffect", "useLayoutEffect"],
             "message": "Derive in render, reset by key, or use useMountEffect."
           }
         ]

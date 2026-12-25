@@ -137,7 +137,7 @@ If a rule cites a moved owner, update the rule in the same change.
 
 ## 12.10 Per-path overrides
 
-`.oxlintrc.json` has three narrow overrides only: `test/**` (`await-thenable`, see `tools/oxlint/rules-off.tsv`), `src/kernel/acceptance.ts` (`ana/no-comments` for explicit numbered exam acceptance rules, see `tools/oxlint/rules-off.tsv`), and `tools/oxlint/anti-slop/**` (`default` in exhaustive switches). Never add or widen overrides without explicit operator approval.
+`.oxlintrc.json` has three narrow overrides only: `test/**` (`await-thenable`, see `tools/oxlint/rules-off.tsv`), `src/kernel/acceptance.ts` (`ana/no-comments` for explicit numbered exam acceptance rules) and `packages/ui/src/mount.ts` (`no-restricted-imports`, as the one owner of React effects), each with its row in `tools/oxlint/rules-off.tsv`. Never add or widen overrides without explicit operator approval.
 
 ## 12.11 Tests
 

@@ -137,7 +137,7 @@ function againstOf(
   contract: Pick<Contract, "objective">,
 ): (version: string) => Against | null {
   const rule = codeObjective(contract.objective);
-  if (rule === undefined) return () => null;
+  if (rule === undefined || hasJudge(contract.objective)) return () => null;
   const codeItems = (rule.items ?? []).map(({ id }) => id);
   const { bests, bestScores } = poolOf(events);
   return (version) => ({
@@ -572,7 +572,7 @@ export function practiceTool(bench: Bench): AgentTool {
   let inFlight = 0;
   return tool({
     name: "practice",
-    description: `Run the solver on released tasks. Broken harnesses spend nothing. Returns solve IDs for read_trace, time, turns, tokens, calls, files, validity and any code bands against the author’s answer. A single solve is weak evidence. Each delivery lands in delivered/<task>/<name>/, and delivered/<task>/sides.json says which harness made it.`,
+    description: `Run the solver on released tasks. Broken harnesses spend nothing. Returns solve IDs for read_trace, time, turns, tokens, calls, files, validity and, where code alone scores, bands against the author’s answer. A single solve is weak evidence. Each delivery lands in delivered/<task>/<name>/, and delivered/<task>/sides.json says which harness made it.`,
     parameters: Type.Object({
       tasks: Type.Array(Type.String(), { minItems: 1, description: "Practice task ids." }),
       under: Type.Optional(

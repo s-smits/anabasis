@@ -24,4 +24,4 @@ Good practice work therefore has dependent stages, a delivery its reader can use
 - **`false-positives`.** The control pools every powered comparison of a release, also those of campaigns where the control stepped. Leaving those out would choose on the outcome. A step in the control is expected at up to the rate of the level, so it does not spoil a proof run. The proof reports it.
 - **`audit`.** The Auditor's rulings decide which failures count, so a person has to have checked some of them blind.
 - **`grounding`.** An engine that changes no verdict when it is removed grounds nothing.
-- **`economy` and `systems`.** A harness may cost more if it wins more, but the price is stated beside the gain. That a cheaper solver with a harness replaces a dearer one is a claim of its own.
+- **`economy` and `systems`.** Inside a campaign a harness that costs more than the one it beats is not promoted. Outside, the price is stated beside the gain. That a cheaper solver with a harness replaces a dearer one is a claim of its own.

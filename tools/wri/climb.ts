@@ -27,7 +27,7 @@ import { familiesOf } from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { billedAll, billedBetween, billedFor, costLine, spendOf } from "#src/kernel/meter.ts";
 import { releasedVersions } from "#src/kernel/task.ts";
-import { activePromotionAt, lastReports, releasedFamiliesOf } from "#src/kernel/reports.ts";
+import { activePromotionAt, canonicalFamily, lastReports, releasedFamiliesOf } from "#src/kernel/reports.ts";
 import { type Call, callsOf, type Traced } from "#src/kernel/trace.ts";
 import {
   countBy,
@@ -316,7 +316,7 @@ export function transferRows(events: readonly LogEvent[]): string[] {
       const rows = read.rows.filter((r) => r.cohort === cohort);
       const isPrac = (t: string) => {
         const f = families.get(t);
-        return isString(f) && practised.has(f);
+        return isString(f) && practised.has(canonicalFamily(f));
       };
       const [k, n] = [
         testOf(rows.filter((r) => isPrac(r.task)).map((r) => r.margin)),

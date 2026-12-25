@@ -12,7 +12,15 @@ import {
   solvesIn,
 } from "../kernel/solves.ts";
 import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
-import { INTERRUPTED, lastReports, latestBuilt, opponentOf, pairsReported } from "../kernel/reports.ts";
+import {
+  canonicalFamily,
+  INTERRUPTED,
+  lastReports,
+  latestBuilt,
+  opponentOf,
+  pairsReported,
+  releasedFamiliesOf,
+} from "../kernel/reports.ts";
 import { ownedBy, ownersOf, traceKind } from "../kernel/trace.ts";
 import { billedAll, billedParts } from "../kernel/meter.ts";
 import { admissionsOf, taskSets } from "../kernel/task.ts";
@@ -172,7 +180,9 @@ function sideMeanOf(solves: readonly Ran[], harness: string): SideMean | null {
 interface ComparedOutcome {
   readonly reading: string | null;
   readonly vetoed: boolean;
+  readonly dearer: boolean;
   readonly tally: Tally | null;
+  readonly practised: { readonly returning: Tally; readonly fresh: Tally } | null;
   readonly valid: { readonly old: readonly number[]; readonly fresh: readonly number[] } | null;
   readonly points: ReturnType<typeof pointsOf> | null;
   readonly carried: NonNullable<ReturnType<typeof reported>>["carried"];
@@ -182,7 +192,9 @@ interface ComparedOutcome {
 const EMPTY_OUTCOME: ComparedOutcome = {
   reading: null,
   vetoed: false,
+  dearer: false,
   tally: null,
+  practised: null,
   valid: null,
   points: null,
   carried: null,
@@ -190,7 +202,26 @@ const EMPTY_OUTCOME: ComparedOutcome = {
   grain: null,
 };
 
-function reportOutcome(report: ReturnType<typeof reported>): ComparedOutcome {
+function talliesByPractice(
+  families: NonNullable<NonNullable<ReturnType<typeof reported>>["families"]>,
+  practised: ReadonlyMap<string, number>,
+) {
+  const tallies = { returning: { wins: 0, losses: 0, ties: 0 }, fresh: { wins: 0, losses: 0, ties: 0 } };
+  for (const [family, { frontier }] of Object.entries(families)) {
+    const side = practised.has(canonicalFamily(family)) ? tallies.returning : tallies.fresh;
+    side.wins += frontier.wins;
+    side.losses += frontier.losses;
+    side.ties += frontier.ties;
+  }
+  const { wins, losses, ties } = tallies.returning;
+  return wins + losses + ties === 0 ? null : tallies;
+}
+
+function reportOutcome(
+  report: ReturnType<typeof reported>,
+  practised: ReadonlyMap<string, number>,
+  level: number,
+): ComparedOutcome {
   if (report === null) return EMPTY_OUTCOME;
   const raw = report.scored;
   const scored = raw !== null && "unbilled" in raw ? testOf(scoresIn(raw)) : raw;
@@ -200,7 +231,9 @@ function reportOutcome(report: ReturnType<typeof reported>): ComparedOutcome {
       : Object.values(report.families).map(({ frontier: f }) => f.wins + f.losses + f.ties);
   return {
     reading: report.reading,
-    vetoed: raw?.vetoed === true,
+    vetoed: raw?.vetoed === true && raw.dearer !== true,
+    dearer: raw?.dearer === true && raw.p <= level,
+    practised: report.families == null ? null : talliesByPractice(report.families, practised),
     tally: scored === null ? null : { wins: scored.wins, losses: scored.losses, ties: scored.ties },
     valid: report.valid == null ? null : { old: report.valid.old, fresh: report.valid.fresh },
     points: report.points,
@@ -222,7 +255,7 @@ function compared(events: readonly LogEvent[], id: string, shared: Shared, began
   const [old, fresh, ran] = [textOf(start.old), textOf(start.fresh), ranUnder(events, solves)];
   const [oldMean, freshMean] = [sideMeanOf(ran, old), sideMeanOf(ran, fresh)];
   const ruled = countBy(solves, ({ id: s }) => shared.rulings.get(s) ?? "");
-  const outcome = reportOutcome(report);
+  const outcome = reportOutcome(report, releasedFamiliesOf(events, undefined, began), numberOf(start.level));
   return {
     step: "comparison" as const,
     id,

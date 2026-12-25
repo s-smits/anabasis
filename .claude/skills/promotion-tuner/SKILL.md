@@ -15,7 +15,7 @@ Evaluates scoring and promotion rules off-policy against archived solves (`AGENT
 | Objective gap floor & gain curve | `TIE_TOLERANCE`, `objectiveScoreDelta`, `pointsOf` (`unit` scale on `[0, 1]` or relative ratio) | `room=`, `gain=` (`share`\|`sign`\|`log`) |
 | Judged work | marks against points (`marks: true`, `src/campaign/comparison.ts`). `judge=` reaches only the votes in older logs (`judgedGain`, `TIE_BREAK_STEP`, `JUDGE_STEP`) | `judge=` (`tree`\|`off`\|`tiebreak`\|`weighted`) |
 | Test, screening, unit & inclusion | `wilcoxonP` / `signTestP` (`stepTestIn`), one-sided `isSignificant`, `splitMirroredAA`, the sign test and `hasMaterialRegression` on marked exams, Stage-1 screen (`SCREEN_TASKS = 10`, `SCREEN_MIN_TASKS = 12` in `src/kernel/compare.ts`) | `test=` (`rank`\|`flip`\|`sign`), `screen=`, `untied=`, `level=`, `unit=` (`task`\|`family`\|`first`\|`cap2`\|`cap3`), `retained=` (`in`\|`out`) |
-| Resource metric as gain or guard | none in production | `bill=`, `turns=`, `seconds=` (`when=`, `side=`, `lead=`, `floor=`); `mostBill=`, `mostTurns=`, `mostSeconds=` |
+| Resource metric as gain or guard | cost as a guard only: `costsMore`, `src/campaign/comparison.ts` | `bill=`, `turns=`, `seconds=` (`when=`, `side=`, `lead=`, `floor=`); `mostBill=`, `mostTurns=`, `mostSeconds=` |
 | Custom rule or worktree | — | `--mechanism <file>`, `--against <worktree>` |
 
 ## Commands

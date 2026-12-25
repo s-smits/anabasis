@@ -337,6 +337,8 @@ export const barsIn = once((log): ComparisonBar[] => {
       level: move.level,
       tasks: move.tasks,
       tally: move.tally,
+      practised: move.practised,
+      dearer: move.dearer,
       reading: move.reading,
       ...reportFieldsOf(move, report, pairs.get(move.id) ?? [], { main: method, base: baseMethod }),
       load: records.get(`comparison ${move.id}`)?.load ?? null,

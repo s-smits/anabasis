@@ -6,7 +6,7 @@ import { type Contract, hasJudge } from "../kernel/contract.ts";
 import { append, eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { rubricPoints } from "../kernel/points.ts";
 import { acceptedAnswers, contentOf, proposalsOf } from "../kernel/solves.ts";
-import { poolOf } from "../kernel/reports.ts";
+import { canonicalFamily, poolOf, releasedFamiliesOf } from "../kernel/reports.ts";
 import { packageGate, type TaskPackage, taskVersion } from "../kernel/task.ts";
 import {
   formatFailureDetails,
@@ -43,6 +43,7 @@ interface Target {
   readonly session: string | null;
   readonly answer: JsonValue;
   readonly files: readonly AnswerFile[];
+  readonly returns: boolean;
   task: Task;
   repair?: { readonly why: string; readonly verdict: VerifyResult };
   returned?: string;
@@ -61,6 +62,7 @@ const systemOf = (judged: boolean, mayReturn: boolean): string =>
 - Reach a sound answer by the method a sceptical colleague would prefer, in other words and another order, and score it beside the hurried one. Whatever it loses is a fault of the task, never of the answer. Where the hurried one scores higher, repair that first.
 - Recompute the decisive keys${judged ? " and points" : ""} from the public files in a script of your own.
 - Find the fact and the assumption that the decision rests on. Does silence about them cost anything? If a sound reader could reject the assumption and decide otherwise, the task accepts either once the answer shows why, or the files must settle it.`,
+    "Where the list says that a task returns to practised work, it is an ordinary whole job on new files. It needs no hidden step, and its points may name what plain work meets. Attack whether its keys hold and whether a careless delivery loses something.",
     ...(judged
       ? [
           "An answer’s score is the mean of what the scorer gives it, where code scores, and its share of the points. A marker reads each answer alone against `hidden.points`: `point` says what must be true of the work, `shown` where or how anyone can see it, `source` why it holds, and `weight` is 2 where a miss sinks or reverses the decision, else 1. A great point names one consequence, can be checked in the delivery alone, admits every sound method and separates strong work from ordinary work. Two markers would agree on it.",
@@ -68,7 +70,7 @@ const systemOf = (judged: boolean, mayReturn: boolean): string =>
       : []),
     `You hold the pen for precise repairs. Edit \`hidden\` in \`case/<task>/task.json\` with your ordinary tools, then call \`repair_task\`. Correct a key or tolerance that the files contradict${judged ? ", sharpen what shows a point, split one that asks two things, drop one that is taste, a duplicate or, beside the decision, won by any tidy answer, and add one whose absence would cost the recipient" : ""}. The host keeps your version once the author's answer still passes. Change a point or a tolerance only where one of your answers shows the fault.`,
     mayReturn
-      ? "Larger faults go back to the Examiner, who owns the request and its files: a request that is unclear or cannot be answered, a task that every capable generalist finishes in full, a decision the files give away, points that all hang on one key. Use `set_aside`, say what you saw and what would make the task great. A new one is then written, so return only what no repair can save."
+      ? "Larger faults go back to the Examiner, who owns the request and its files: a request that is unclear or cannot be answered, a task of a new kind that every capable generalist finishes in full, returning work that a careless delivery passes, a decision the files give away, points that all hang on one key. Use `set_aside`, say what you saw and what would make the task great. A new one is then written, so return only what no repair can save."
       : "The Examiner has already replaced what you returned, so these tasks count next. Repair what you can and name the rest in your closing report.",
     `You have ${String(BUDGET.turns)} turns, ${String(BUDGET.seconds / 60)} minutes and ${String(BUDGET.probes)} probes. Use them with appetite, and finish with \`finish_review\`.`,
   ].join("\n\n");
@@ -238,6 +240,7 @@ export async function reviewWritten(
 function targetsOf(log: string, versions: readonly string[]): Target[] {
   const events = read(log, TRACE_KINDS);
   const rows = new Map(proposalsOf(events).map((row) => [row.version, row] as const));
+  const practised = releasedFamiliesOf(events);
   return versions.flatMap((version) => {
     const { task, session = null } = rows.get(version) ?? {};
     const witness = acceptedAnswers(events, version, log).at(-1);
@@ -251,6 +254,7 @@ function targetsOf(log: string, versions: readonly string[]): Target[] {
             task,
             answer: witness.answer,
             files: readAnswerFiles(log, witness.files),
+            returns: practised.has(canonicalFamily(task.family)),
           },
         ];
   });
@@ -299,7 +303,7 @@ export async function reviewBatch(
             system: systemOf(judged, mayReturn),
             opening: [
               `The operator's brief:\n${given.prompt}`,
-              `The tasks:\n${targets.map(({ slot, task }) => `- case/${slot}/ (${task.family})`).join("\n")}`,
+              `The tasks:\n${targets.map(({ slot, task, returns }) => `- case/${slot}/ (${task.family}${returns ? ", returns to practised work" : ""})`).join("\n")}`,
               "Test edited copies of an answer in work/<task>/ or your own answers in probes/<name>/ with `verify_dir`.",
             ].join("\n\n"),
             log,

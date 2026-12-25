@@ -1,5 +1,5 @@
 import { hashJsonValue } from "../src/meta/digest.ts";
-import { settingId } from "../src/kernel/solves.ts";
+import { familiesOf, settingId } from "../src/kernel/solves.ts";
 import { describe, expect, it } from "bun:test";
 import { type Plan, type ScheduledAction, stopRule } from "../src/campaign/admission.ts";
 import { epochsOf } from "../src/campaign/climb.ts";
@@ -714,7 +714,7 @@ describe("the decision table, searched", () => {
     expect(stopRule(threeReverts)).toEqual({ sinceStep: 3, stop: true });
   });
 
-  it("enforces permanent whole-family practice separation across release, re-authoring, retirement, promotion, and reversion", () => {
+  it("closes what a family held at its release and counts what is written for it later, across retirement, promotion, and reversion", () => {
     const taskEv = (version: string, family: string): LogEvent[] => [
       event("task.proposed", { version, taskId: version, family }),
       event("task.gate", { version, gate: 1, outcome: "passed" }),
@@ -723,19 +723,27 @@ describe("the decision table, searched", () => {
       event("campaign.opened", { starter: STARTER }),
       ...taskEv("a1", "fam-a"),
       ...taskEv("a2", "fam-a"),
+      ...taskEv("a0", "Fam-A"),
       ...taskEv("b1", "fam-b"),
       ...taskEv("b2", "fam-b"),
     ];
+    expect(poolOf(base).frontier).toContain("a0");
     const released: LogEvent[] = [
       ...base,
       event("task.state", { version: "a1", state: "released" }),
       event("task.state", { version: "a2", state: "released" }),
     ];
-    expect([...releasedFamiliesOf(released)]).toEqual(["fam-a"]);
+    expect([...releasedFamiliesOf(released).keys()]).toEqual(["fam-a"]);
+    const respelled = new Map([...familiesOf(released)].map(([task]) => [task, " Fam-A"] as const));
+    expect([...releasedFamiliesOf(released, respelled).keys()]).toEqual(["fam-a"]);
+    expect(poolOf(released).frontier).toEqual(["b1", "b2"]);
 
     const reauthored: LogEvent[] = [...released, ...taskEv("a3", "fam-a"), ...taskEv("c1", "fam-c")];
-    expect(poolOf(reauthored).frontier).toEqual(["b1", "b2", "c1"]);
-    expect(scoredSet(reauthored, 10, "c-hash").tasks).not.toContain("a3");
+    expect(poolOf(reauthored).frontier).toEqual(["b1", "b2", "a3", "c1"]);
+    expect(scoredSet(reauthored, 10, "c-hash").tasks).toContain("a3");
+    expect(
+      poolOf([...reauthored, event("task.state", { version: "a3", state: "released" })]).frontier,
+    ).toEqual(["b1", "b2", "c1"]);
     const hist = taskHistory(reauthored, [
       { taskId: "a1", family: "fam-a" },
       { taskId: "b1", family: "fam-b" },
@@ -751,8 +759,8 @@ describe("the decision table, searched", () => {
       ...taskEv("a4", "fam-a"),
       ...taskEv("d1", "fam-d"),
     ];
-    expect([...releasedFamiliesOf(retiredAndPromoted)]).toEqual(["fam-a"]);
-    expect(poolOf(retiredAndPromoted).frontier).toEqual(["d1"]);
+    expect([...releasedFamiliesOf(retiredAndPromoted).keys()]).toEqual(["fam-a"]);
+    expect(poolOf(retiredAndPromoted).frontier).toEqual(["a4", "d1"]);
 
     const reverted: LogEvent[] = [
       ...retiredAndPromoted,
@@ -760,11 +768,8 @@ describe("the decision table, searched", () => {
       ...taskEv("a5", "fam-a"),
       ...taskEv("e1", "fam-e"),
     ];
-    expect([...releasedFamiliesOf(reverted)]).toEqual(["fam-a"]);
-    expect(poolOf(reverted).frontier).not.toContain("a3");
-    expect(poolOf(reverted).frontier).not.toContain("a4");
-    expect(poolOf(reverted).frontier).not.toContain("a5");
-    expect(poolOf(reverted).frontier).toContain("e1");
+    expect([...releasedFamiliesOf(reverted).keys()]).toEqual(["fam-a"]);
+    expect(poolOf(reverted).frontier).toEqual(["b1", "b2", "a3", "c1", "a4", "d1", "a5", "e1"]);
   });
 
   it("compares a frozen pair once >= floor tasks exist and keeps incumbentOnly promotions free of automatic starter reversion", () => {

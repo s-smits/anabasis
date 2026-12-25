@@ -15,7 +15,7 @@ first solve launches; resuming a comparison refuses any change to these terms.
 
 `build.checkpoint` pins the challenger and incumbent. The Examiner
 writes the next draw under the frozen contract. Only admitted tasks proposed after that checkpoint
-count, without closed practice families and tasks awaiting review. `scoredSet` takes up to `--target`
+count, without tasks awaiting review and those proposed before their family was released. `scoredSet` takes up to `--target`
 of them, one family after another, in an order hashed from the public contract. Checkpoint order establishes when a proposal entered the system. It cannot establish when
 the Examiner first conceived it or independence from earlier families.
 

@@ -99,7 +99,7 @@ sys.exit(over[best] > 0)
   },
   guide: `# Operating Guide
 
-- When a request holds staff limits and shifts, call \`plan-rota\` first. It saves the best rota.
+- \`plan-rota\` turns staff limits and shifts into the best rota in one call.
 - When it says equally good rotas differ, find what in the request should decide and say so in the delivery.
 - When the request adds a rule of its own, \`from rota import assess, plan\` and pass \`plan(limits, rule)\` your rule.
 `,
@@ -111,7 +111,7 @@ Everything under \`harness/\` is yours, and it is there on every task! Each solv
 
 ## A few powerful tools
 
-Build few tools and let each take over a whole stage that the solver would otherwise write, debug and wait for. One call runs every function that applies and says what it left out. Let a tool write its functions into the solver’s own script, so that the delivery also runs without your harness. Register only what serves most kinds of task and try it on several released ones. If the solver still writes the same code, the tool is too small, too rigid or comes at the wrong moment.
+Build few tools, each worth a whole stage that the solver would otherwise write, debug and wait for. Offer them: say what a tool does and when it helps, and leave the choice to the solver. One call runs every function that applies and says what it left out. Let a tool write its functions into the solver’s own script, so that the delivery also runs without your harness. Register what serves several kinds of task, or one that keeps coming back, and try it on several released ones. If the solver still writes the same code, the tool is too small, too rigid or comes at the wrong moment.
 
 Thinking is a stage too. Take the solver’s calculation as a function, test what it takes for granted, and rerun it with other sound choices and values where the decision could turn on them. Time a small run first, use \`$ANA_SOLVE_CPUS\` workers and stop with what you have before a command would time out.
 

@@ -33,7 +33,7 @@ import {
   treeMechanism,
   won,
 } from "./panel.ts";
-import { readsStarter, selfTerms } from "./record.ts";
+import { isDearer, readsStarter, selfTerms } from "./record.ts";
 
 const USAGE = `usage:
   bun --env-file=.env.runs .claude/skills/promotion-tuner/scripts/replay.ts [--tree <worktree>]
@@ -206,10 +206,11 @@ function readingsOf(tree: Tree, events: readonly LogEvent[], totals: Totals): Re
       : null;
     const scoredPairs = sets.flatMap((set) => set.pairs);
     const vetoed =
-      method === "sign" &&
-      start !== undefined &&
-      judgeIn(start) !== undefined &&
-      tree.hasMaterialRegression?.(scoredPairs) === true;
+      isDearer(report.data) ||
+      (method === "sign" &&
+        start !== undefined &&
+        judgeIn(start) !== undefined &&
+        tree.hasMaterialRegression?.(scoredPairs) === true);
     const step = !vetoed && tree.isSignificant(differences, unbilled, level, method);
     const pts = asRecord(points);
     const weighted = isNumber(pts?.validity) && isNumber(pts?.objective);

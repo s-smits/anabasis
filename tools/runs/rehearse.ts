@@ -13,6 +13,7 @@ import { isWorkspaceContract } from "#src/kernel/contract.ts";
 import { ANSWER_FILE, DELIVERABLES, readAnswerFiles } from "#src/kernel/answer-files.ts";
 import { calibrationsOf, examinerSessions, proposalsOf, verdictsOf } from "#src/kernel/solves.ts";
 import { LOG_FILE, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { taskSets } from "#src/kernel/task.ts";
 import type { Task } from "#src/kernel/verify.ts";
 import { hashJsonValue, sha256 } from "#src/meta/digest.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
@@ -293,6 +294,8 @@ function draftedSource(name: string) {
       : [];
   });
   const held = new Set(proposalsOf(logEvents).map(({ version }) => version));
+  const sets = taskSets(source);
+  const sound = new Set([...sets.held, ...sets.released]);
   const passed = new Set(passes.map(({ taskId }) => taskId));
   const controls = packControls(staged.bundle);
   const accepted = new Set(controls.flatMap((one) => (one.refusedBy === null ? [one.taskId] : [])));
@@ -300,12 +303,20 @@ function draftedSource(name: string) {
   return {
     graded: [...controls, ...passes],
     later: proposals.flatMap(({ version, task, session }) =>
-      task !== null && task.checker === undefined && session !== null && !held.has(version) ? [task] : [],
+      task !== null &&
+      task.checker === undefined &&
+      session !== null &&
+      !held.has(version) &&
+      sound.has(version)
+        ? [task]
+        : [],
     ),
     answered: [
       ...opening,
-      ...proposals.flatMap(({ task }) =>
-        task !== null && task.checker === undefined && passed.has(contentOf(task)) ? [task] : [],
+      ...proposals.flatMap(({ version, task }) =>
+        task !== null && task.checker === undefined && sound.has(version) && passed.has(contentOf(task))
+          ? [task]
+          : [],
       ),
     ],
   };
@@ -328,7 +339,6 @@ function scriptedExaminer(
       copies += 1;
       copied.push({
         ...source,
-        family: `${source.family} (copy ${String(copies)})`,
         publicInput: { ...asRecord(source.publicInput), [COPY]: { of: source.taskId, n: copies } },
       });
     }

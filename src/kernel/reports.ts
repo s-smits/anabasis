@@ -265,12 +265,12 @@ export function releasedFamiliesOf(
   events: readonly LogEvent[],
   families: ReadonlyMap<string, string | null> = familiesOf(events),
   upTo = events.length,
-): Set<string> {
-  const released = new Set<string>();
-  for (const { event } of eventsOf(events, "task.state", upTo)) {
+): Map<string, number> {
+  const released = new Map<string, number>();
+  for (const { index, event } of eventsOf(events, "task.state", upTo)) {
     for (const version of releasedVersions(event.data)) {
       const family = families.get(version);
-      if (hasText(family)) released.add(family);
+      if (hasText(family)) released.set(canonicalFamily(family), index);
     }
   }
   return released;
@@ -380,14 +380,13 @@ function computePool(events: readonly LogEvent[], upTo = events.length) {
   }
   const awaitingReview = [...awaiting].filter((v) => heldSet.has(v));
   const families = familiesOf(events);
-  const releasedFamilies = new Set([...releasedFamiliesOf(events, families, upTo)].map(canonicalFamily));
+  const releases = releasedFamiliesOf(events, families, upTo);
+  const proposed = new Map(
+    eventsOf(events, "task.proposed", upTo).map(({ index, event }) => [event.data.version, index]),
+  );
   const frontier = held.filter((task) => {
-    const family = families.get(task);
-    return (
-      !awaiting.has(task) &&
-      !prior.has(task) &&
-      !(isString(family) && releasedFamilies.has(canonicalFamily(family)))
-    );
+    const closed = releases.get(canonicalFamily(families.get(task) ?? "")) ?? -1;
+    return !awaiting.has(task) && !prior.has(task) && closed < (proposed.get(task) ?? 0);
   });
   return {
     held: held.length,

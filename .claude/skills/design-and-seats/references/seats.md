@@ -36,7 +36,8 @@ discover and install real OSS domain engines into `.toolchain/`, which `stageToo
 ### Tools
 
 `update_taskset` accepts a JSON edit inline or via `from_file`. Use `add` for witnessed
-instances, `remove` for private discard by ID and `practice` for whole-family release by ID.
+instances, `remove` for private discard by ID and `practice` for whole-family release by ID. A new task
+may return to a released family in a later call.
 Omission keeps a task. Each successful addition stands. A failed addition prevents the removal
 and release parts of that edit. The response reports supply, family concentration and reference
 outcomes. The host alone validates and records the changes.

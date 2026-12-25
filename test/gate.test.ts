@@ -346,8 +346,9 @@ describe.concurrent("proveCommits", () => {
     expect(result.status).toBe(0);
     expect(result.stderr).toContain("alpha gave no verdict, so takes no more; proving it elsewhere");
     const ran = wherePassesRan(log);
-    expect(ran.slice(0, 2).toSorted()).toEqual([`${source} alpha`, `${second} alpha`].toSorted());
-    expect(ran.slice(2).toSorted()).toEqual([`${source} beta`, `${second} beta`].toSorted());
+    expect(ran).toHaveLength(4);
+    for (const commit of [source, second])
+      expect(ran.filter((line) => line.startsWith(commit))).toEqual([`${commit} alpha`, `${commit} beta`]);
     rmSync(log, { force: true });
     expect((await prove(pairs)).status).toBe(0);
     expect(gatesRun(log)).toEqual([]);

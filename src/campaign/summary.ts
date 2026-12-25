@@ -38,7 +38,7 @@ import {
 import { countBy, mean } from "../meta/text.ts";
 import { type Supply, supplyOf } from "./admission.ts";
 import type { Ruling } from "../audit/agreement.ts";
-import { executedTasks, reported, STARTED } from "./comparison.ts";
+import { executedTasks, type Report, reportIn, STARTED } from "./comparison.ts";
 
 export type PracticeFail = {
   readonly solve: string;
@@ -185,7 +185,7 @@ interface ComparedOutcome {
   readonly practised: { readonly returning: Tally; readonly fresh: Tally } | null;
   readonly valid: { readonly old: readonly number[]; readonly fresh: readonly number[] } | null;
   readonly points: ReturnType<typeof pointsOf> | null;
-  readonly carried: NonNullable<ReturnType<typeof reported>>["carried"];
+  readonly carried: Report["carried"];
   readonly aside: number;
   readonly grain: { readonly largest: number; readonly of: number } | null;
 }
@@ -203,7 +203,7 @@ const EMPTY_OUTCOME: ComparedOutcome = {
 };
 
 function talliesByPractice(
-  families: NonNullable<NonNullable<ReturnType<typeof reported>>["families"]>,
+  families: NonNullable<Report["families"]>,
   practised: ReadonlyMap<string, number>,
 ) {
   const tallies = { returning: { wins: 0, losses: 0, ties: 0 }, fresh: { wins: 0, losses: 0, ties: 0 } };
@@ -218,7 +218,7 @@ function talliesByPractice(
 }
 
 function reportOutcome(
-  report: ReturnType<typeof reported>,
+  report: Report | null,
   practised: ReadonlyMap<string, number>,
   level: number,
 ): ComparedOutcome {
@@ -244,8 +244,9 @@ function reportOutcome(
 }
 
 function compared(events: readonly LogEvent[], id: string, shared: Shared, began: number) {
-  const [report, last] = [reported(events, id), shared.reports.get(id)];
+  const last = shared.reports.get(id);
   const lastData = last?.data;
+  const report = lastData === undefined ? null : reportIn(lastData);
   const screened = lastData?.screened === true;
   const start = events[began]?.data ?? lastData ?? {};
   const solves = shared.solves.get(id) ?? [];

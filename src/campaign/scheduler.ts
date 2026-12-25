@@ -315,8 +315,7 @@ function readStep({ sinceReference, reference, starter }: CampaignState, harness
     harness !== starter &&
     reference !== null &&
     sinceReference.some(
-      ({ fresh: cand, old, report }) =>
-        cand === harness && old === reference && report.reading === "step" && report.capped !== true,
+      ({ fresh: cand, old, report }) => cand === harness && old === reference && report.reading === "step",
     )
   );
 }

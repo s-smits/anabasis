@@ -17,7 +17,7 @@ This file holds the present: what each factor measures now, the changes on trial
 | `false-positives` | The reference against itself, by the level the comparison ran at: `9/483` at `0.02` (95% bound `3.2%`, bar `4%`: met), `1/14` at `0.05` and `1/9` at `0.15` (bound `42.9%`, bar `30%`: open) | Some `15` more controls at `0.15`: `3` steps in `24` would meet the bar |
 | `audit` | No blind label exists, so accuracy has never been measured | `30` rejections and `20` passes labelled by the operator |
 | `grounding` | `77` of `1,698` drafted checks in `351` drafts declare a tool (`PHREEQC` on `buffer`, `GCC` with `ASan` on `kernel`) | One domain where removing the engine changes a verdict |
-| `economy` | With Opus 5.5 medium, paired by task: `buffer` falls from `$0.32` and `7.0` minutes to `$0.11` and `0.8`, `jobstat` rises from `$0.26` and `1.7` minutes to `$0.33` and `1.9`. Harnesses promoted in December cost more than the plain start in `10` of `10` cases | Cost beside every claim of a gain |
+| `economy` | With Opus 5.5 medium, paired by task: `buffer` falls from `$0.32` and `7.0` minutes to `$0.11` and `0.8`, `jobstat` rises from `$0.26` and `1.7` minutes to `$0.33` and `1.9`. Against the harness it beat, a harness promoted in December cost more in `12` of `12` cases on `jobstat` and less in `16` of `16` on `buffer` and `truss` | Cost beside every claim of a gain |
 | `systems` | The tools of one harness without its guide run outside for the first time on 25 December | That reading, then a cheaper solver with a harness against a dearer one without |
 
 ## On trial
@@ -67,6 +67,7 @@ Each line says what holds and what would open it again.
 
 - **The domain.** On `jobstat` nothing built so far beats the plain agent outside, and the last exam left it little room. A harness has paid where the same kind of work returns.
 - **The bar for false promotions.** It is twice the level, so it rose from `4%` to `30%` with the level.
+- **Cost in a promotion.** Cost never enters today. A limit that a promoted harness may cost no more than the one it beats keeps all `14` December steps on `buffer` and `truss` and refuses all `12` on `jobstat` (replay of `127` candidate comparisons). It would show sooner that a domain has nothing to gain.
 - **Marks in practice.** Practice shows the code score alone, and `26` of `27` practice solves of one campaign had at least `0.99`. A coarse band of the marks costs about `$0.12` a solve and changes `AGENTS.md` §1.
 - **What the Solver reads about marking.** Under every campaign task of some `375` words stand some `540` more on scope, marking and rules, about `110` of them on the marking. Outside work says nothing of the kind. Leaving out the marking changes a solver input.
 - **Blind labels.** Label `30` rejections and `20` passes (`tools/campaign/settle.ts`), or drop the factor.

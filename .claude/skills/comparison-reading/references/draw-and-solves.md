@@ -16,7 +16,8 @@ first solve launches; resuming a comparison refuses any change to these terms.
 `build.checkpoint` pins the challenger and incumbent. The Examiner
 writes the next draw under the frozen contract. Only admitted tasks proposed after that checkpoint
 count, without tasks awaiting review and those proposed before their family was released. `scoredSet` takes up to `--target`
-of them, one family after another, in an order hashed from the public contract. Checkpoint order establishes when a proposal entered the system. It cannot establish when
+of them, one family after another, and then draws their order again, both hashed from the public contract. So the first
+10 hold practised and new kinds in the same proportion as the whole draw. Checkpoint order establishes when a proposal entered the system. It cannot establish when
 the Examiner first conceived it or independence from earlier families.
 
 Both arms run afresh. One completed test decides promotion. The default one-sided level is 0.15.

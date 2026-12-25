@@ -109,12 +109,11 @@ export function scoredSet(events: readonly LogEvent[], target: number, contract:
       (version) => families.get(version) ?? version,
     ).values(),
   ].flatMap((family) => family.map((version, turn) => ({ version, turn })));
-  return {
-    tasks: inTurn
-      .toSorted((a, b) => a.turn - b.turn)
-      .slice(0, target)
-      .map(({ version }) => version),
-  };
+  const chosen = inTurn
+    .toSorted((a, b) => a.turn - b.turn)
+    .slice(0, target)
+    .map(({ version }) => version);
+  return { tasks: publicDraw(events, chosen, `${contract}:order`) };
 }
 
 function unsolvedJobs(

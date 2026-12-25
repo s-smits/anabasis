@@ -1,12 +1,12 @@
 import { settingId } from "../src/kernel/solves.ts";
 import { afterAll, beforeEach, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 import { hold, release } from "../src/meta/subprocess.ts";
-import { append, eventsOf, read } from "../src/kernel/log.ts";
+import { append, eventsOf, LOG_FILE, read } from "../src/kernel/log.ts";
 import { auditPractice } from "../src/audit/draft-audit.ts";
 import { text, tool } from "../src/tools/answer.ts";
 import { Type } from "typebox";
 import { DEFAULT_LEVEL, SCREEN_TASKS, sizeLines } from "../src/kernel/compare.ts";
-import { latestBuilt, promoted } from "../src/kernel/reports.ts";
+import { latestBuilt, opponentOf, promoted } from "../src/kernel/reports.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { GUIDE_FILE, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { fixtureDraft, fixtureTasks, layOutDraft, layOutPack } from "./helpers/fixture-pack.ts";
@@ -41,7 +41,7 @@ import { gitText } from "../src/meta/git.ts";
 import { checkpointCommand } from "../tools/campaign/checkpoint.ts";
 import { importCommand } from "../tools/campaign/import.ts";
 import { prepareCommand, runPrepare, ungated } from "../tools/campaign/prepare.ts";
-import { promoteCommand } from "../tools/campaign/promote.ts";
+import { promoteCommand, runPromote } from "../tools/campaign/promote.ts";
 import {
   capNamed,
   COMPARISON_OPTIONS,
@@ -687,6 +687,46 @@ describe("a campaign", () => {
     expect(against).toEqual([join(campaign.states, digest), least.dir]);
     await promote("--harness", "starter", "--yes");
     expect(await resolveCheckpoint(campaign, "--reference", "promoted")).toEqual(least);
+  });
+
+  it("promotes a harness again when it wins its place back from the one that held its own against it", async () => {
+    const folder = join(root, "returning");
+    layOutPack(folder, TASKS, 1);
+    const campaign = { log: join(folder, LOG_FILE), states: join(folder, "states") };
+    const least = await starter(campaign);
+    const kept = async (guide: string) => {
+      const made = join(root, `made-${guide}`);
+      cpSync(least.dir, made, { recursive: true });
+      writeFileSync(join(made, "agent", "BUILT_AGENTS.md"), `Multiply the base ${guide}.\n`);
+      const { digest } = await openHarness(made);
+      cpSync(made, join(campaign.states, digest), { recursive: true });
+      return digest;
+    };
+    const [first, second] = [await kept("once"), await kept("twice")];
+    const compared = (session: string, old: string, fresh: string, reading: string, losses: number) => {
+      const sides = { session, old, fresh, starter: least.digest };
+      append(campaign.log, "comparison.started", { ...sides, tasks: [] });
+      append(campaign.log, "comparison.reported", {
+        ...sides,
+        level: 0.15,
+        versions: [],
+        reading,
+        scored: { wins: 6, losses, ties: 0, p: losses === 0 ? 0.016 : 0.61, unsolved: 0 },
+      });
+    };
+    compared("g-1", least.digest, first, "step", 0);
+    expect(await runPromote(campaign.log, first, "record")).toBe(0);
+    compared("g-2", first, second, "no-step", 6);
+    expect(opponentOf(read(campaign.log))).toBe(second);
+    expect(await runPromote(campaign.log, second, "record")).toBe(1);
+    compared("g-3", second, first, "step", 0);
+    expect(await runPromote(campaign.log, first, "record")).toBe(0);
+    const promotions = read(campaign.log).filter(({ kind }) => kind === "harness.promoted");
+    expect(promotions.map(({ data }) => [data.harness, data.from])).toEqual([
+      [first, least.digest],
+      [first, second],
+    ]);
+    expect(opponentOf(read(campaign.log))).toBe(first);
   });
 
   it("runs every command under the campaign's recorded setting, and refuses one that names another", async () => {

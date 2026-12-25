@@ -29,7 +29,7 @@ export async function runPromote(
   const names = namesOf(events);
   const said = (digest: string) =>
     digest === least.digest ? "the starter" : `${names.get(digest) ?? "harness"} ${digest}`;
-  if (kept.digest === (promoted(events) ?? least.digest)) {
+  if (kept.digest === now && now === (promoted(events) ?? least.digest)) {
     console.log(`${said(kept.digest)} stands already: no other harness is promoted over it`);
     return 0;
   }

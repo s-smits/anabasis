@@ -239,7 +239,7 @@ describe.concurrent("fleet workflows", () => {
     expect(readFileSync(source.log, "utf8")).toBe(before);
   });
 
-  it("pulse and alerts hear every peer, say once that one is silent, and a routed verb goes to its host", async () => {
+  it("pulse and alerts hear every peer, pulse passes over a silent one, and a routed verb goes to its host", async () => {
     const made = fixture();
     const said = async (args: readonly string[], peer: JsonObject) => {
       const quiet = { pulse: "", alerts: JSON.stringify({ rows: [], held: [], retired: [] }) };
@@ -258,9 +258,8 @@ describe.concurrent("fleet workflows", () => {
     const silent = { offline: true };
     const [, first] = await said(["pulse"], silent);
     expect(first).toContain("reported step");
-    expect(first).toContain("peer is offline");
-    expect((await said(["pulse"], silent))[1]).not.toContain("peer is offline");
-    expect((await said(["pulse"], {}))[1]).toContain("peer is online again");
+    expect(first).not.toContain("⚠ peer");
+    expect((await said(["pulse"], {}))[1]).not.toContain("peer");
     expect(asked().some((line) => line.includes("abc1"))).toBe(true);
     expect((await said(["alerts"], silent))[1]).toContain("on 2 hosts");
     expect((await said(["alerts"], {}))[1]).toBe("");

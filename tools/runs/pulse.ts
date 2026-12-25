@@ -94,7 +94,6 @@ interface Memory {
   readonly freeGiB: number | null;
   readonly logs: Record<string, Seen>;
   readonly acks?: Readonly<Record<string, string>>;
-  readonly down?: readonly string[];
 }
 
 const RECENT_MS = DAY_MS;
@@ -507,10 +506,9 @@ function settle(state: string, ack: string): void {
 async function pollPeerHosts(
   away: readonly { name: string; ask: ReturnType<typeof asked> }[],
   started: number,
-  { acks = {}, down = [] }: Pick<Memory, "acks" | "down">,
-): Promise<{ acks: Record<string, string>; down: string[]; unanswered: boolean }> {
+  acks: Memory["acks"] = {},
+): Promise<{ acks: Record<string, string>; unanswered: boolean }> {
   const tokens = new Map(Object.entries(acks));
-  const silent: string[] = [];
   let unanswered = false;
   for (const { name, ask } of away) {
     const [answer] = (await withinDeadline(ask, PEERS_MS - (performance.now() - started))) ?? [];
@@ -518,19 +516,15 @@ async function pollPeerHosts(
     const lines = answer?.lines ?? null;
     if (lines === null) {
       unanswered = answer === undefined || unanswered;
-      silent.push(name);
-      if (!down.includes(name))
-        console.log(`⚠ ${name} is offline: no answer in ${elapsed} s, said again once it answers`);
       continue;
     }
-    if (down.includes(name)) console.log(`⚠ ${name} is online again`);
     const token = ACK_LINE.exec(lines.at(-1) ?? "")?.[1];
     const said = token === undefined ? lines : lines.slice(0, -1);
     if (token === undefined) tokens.delete(name);
     else tokens.set(name, token);
     if (said.some((l) => l.trim() !== "")) console.log(`── ${name} (${elapsed} s)\n${said.join("\n")}`);
   }
-  return { acks: Object.fromEntries(tokens), down: silent, unanswered };
+  return { acks: Object.fromEntries(tokens), unanswered };
 }
 
 export async function watch(args: readonly string[]): Promise<void> {
@@ -585,7 +579,7 @@ export async function watch(args: readonly string[]): Promise<void> {
       }
       remember(state, capturedJsonStringify(here.memory));
     }
-    const { unanswered, ...peers } = await pollPeerHosts(away, started, memory);
+    const { unanswered, ...peers } = await pollPeerHosts(away, started, memory.acks);
     if (away.length > 0) remember(state, capturedJsonStringify({ ...here.memory, ...peers }));
     if (every === null && unanswered) runtimeProcess.exit(0);
     if (every === null) break;

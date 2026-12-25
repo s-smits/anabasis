@@ -8,6 +8,7 @@ import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.t
 import type { Ending } from "../src/kernel/solve.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "../src/meta/filesystem.ts";
+import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
@@ -867,12 +868,15 @@ describe("a task the reference passed every attempt on", () => {
     try {
       const trial = { ...condition("v-ex", "h1"), side: "calibrate" as const };
       log.add("condition.recorded", { id: hashJsonValue(trial), condition: requireJsonValue(trial) });
-      for (const [solve, objective] of [
-        ["c-1", 0.2],
-        ["c-2", 0.6],
-        ["c-3", null],
+      for (const taskId of ["ex-001", "ex-002"])
+        log.add("task.proposed", { version: `v-${taskId}`, taskId, family: taskId });
+      for (const [solve, objective, task] of [
+        ["c-1", 0.2, "ex-001"],
+        ["c-2", 0.6, "ex-001"],
+        ["c-3", null, "ex-002"],
+        ["c-4", null, "ex-001"],
+        ["c-5", 0.7, "ex-withdrawn"],
       ] as const) {
-        const task = objective === null ? "ex-002" : "ex-001";
         log.add("solve.started", { solve, task, condition: hashJsonValue(trial) });
         const files = keepAnswerFiles(s.log, textFiles([{ path: "out/memo.md", text: solve }]));
         if (objective !== null)
@@ -884,14 +888,22 @@ describe("a task the reference passed every attempt on", () => {
             objective,
             files: files.map((file) => ({ ...file })),
           });
+        if (objective !== null) log.add("solve.finished", { solve, ending: { outcome: "pass" } });
       }
+      log.add("referee.marks", {
+        solve: "c-2",
+        share: 0.75,
+        marks: [{ point: 1, met: true, place: "memo" }],
+      });
       record();
       writing(asked, undefined, { home });
       expect([laid(), memo("ex-001/1/<files>")]).toEqual([
         ["ex-001/1/out/memo.md", "ex-001/scores.json"],
         "c-2",
       ]);
-      expect(laidText("ex-001/scores.json")).toContain('"computed": 0.6');
+      expect(parseJsonAs<JsonObject[]>(laidText("ex-001/scores.json"))).toMatchObject([
+        { valid: true, computed: 0.6, points: { share: 0.75, marks: [] } },
+      ]);
 
       log.hold(["a", "b"]);
       log.add("comparison.started", { session: "g-1", starter: "h1", old: "h1", fresh: "h-built" });

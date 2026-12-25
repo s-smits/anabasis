@@ -12,6 +12,7 @@ import { type ControlFile, readAnswerFiles, textFiles } from "#src/kernel/answer
 import {
   type Contract,
   contractHash,
+  hasJudge,
   isWorkspaceContract,
   objectiveLine,
   publicContractHash,
@@ -382,7 +383,7 @@ export function plainAnswers(log: string) {
         const when =
           same === undefined
             ? "when tried on an earlier version of these files"
-            : "when tried, by the keys and points of that version";
+            : `when tried, by the keys${hasJudge(contract.objective) ? " and points" : ""} of that version`;
         return [
           { ...plain, taskId: task.taskId, ...(said === undefined ? {} : { said: `${when}, ${said}` }) },
         ];

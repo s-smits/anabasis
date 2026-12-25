@@ -18,7 +18,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../src/meta/json-runtime.ts";
@@ -516,8 +518,10 @@ describe("a derived tree", () => {
   it("derives native pi exported trees by replacing harness/agent/BUILT_AGENTS.md", () => {
     const piFrom = join(root, "pi-tree");
     lay(piFrom, { "harness/agent/BUILT_AGENTS.md": "# Built pi guide\n" });
+    symlinkSync("BUILT_AGENTS.md", join(piFrom, "harness", "agent", "alias"));
     const piInto = join(root, "pi-derived");
     deriveTree(piFrom, guide, piInto);
+    expect(readlinkSync(join(piInto, "harness", "agent", "alias"))).toBe("BUILT_AGENTS.md");
     expect(readFileSync(join(piInto, "harness", "agent", "BUILT_AGENTS.md"), "utf8")).toBe(
       "the starter's guide",
     );

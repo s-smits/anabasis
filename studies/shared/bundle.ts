@@ -25,7 +25,6 @@ import {
   TOOL_TREE_DIR,
   TOOLS_SPEC_FILE,
 } from "#src/meta/bundle-layout.ts";
-import { hashJsonValue, treeContent } from "#src/meta/digest.ts";
 import {
   containsPath,
   existsSync,
@@ -143,8 +142,6 @@ export function stripBytecodeDirs(dir: string): boolean {
   }
   return changed;
 }
-
-export const harnessExportDigest = (dir: string): string => hashJsonValue(treeContent(dir));
 
 export function sourceNamed(from: string, harness: string | undefined): "base" | "starter" | Source {
   if (from !== "starter" && from !== "base")

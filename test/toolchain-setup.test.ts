@@ -16,7 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { asRecord, isString } from "../src/meta/json-shape.ts";
-import { hashJsonValue } from "../src/meta/digest.ts";
+import { carriedTreeDigest, hashJsonValue } from "../src/meta/digest.ts";
 import {
   harnessCapabilities,
   installedPrograms,
@@ -38,7 +38,6 @@ import { networkReach, runSandboxed, sandboxBase } from "../src/tools/command.ts
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { writeConditionLock } from "../tools/runs/bench-contract.ts";
 import { isTerminalSolverOutcome } from "../tools/runs/bench-store.ts";
-import { harnessExportDigest } from "../studies/shared/bundle.ts";
 import { parseRolloutLog, rollout } from "../studies/harness2/runner.ts";
 import { piAgent, piDry, provisionTree } from "../studies/harness2/score.ts";
 import { lay } from "./helpers/lay.ts";
@@ -400,7 +399,7 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
         JSON.stringify({
           mode: "pi",
           harness: benchOpened.digest,
-          exportDigest: harnessExportDigest(benchHarness),
+          exportDigest: carriedTreeDigest(benchHarness),
           toolchain: "harness/.toolchain",
         }),
       );

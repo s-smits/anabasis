@@ -1,4 +1,4 @@
-import { compareCodeUnits, hashJsonValue, sha256, treeContent } from "#src/meta/digest.ts";
+import { carriedTreeDigest, compareCodeUnits, sha256 } from "#src/meta/digest.ts";
 import {
   assertContainedNoSymlink,
   hasEscapingSymlinkInTree,
@@ -312,7 +312,7 @@ export function verifyLocalExport(
     !isContainedRealDir(treeDir, join(harnessDir, "agent"));
   if (wantDigest !== undefined && !isSyncedPartial) {
     if (!isContainedRealDir(treeDir, harnessDir)) return "missing harness/ for exportDigest";
-    const actual = hashJsonValue(treeContent(harnessDir));
+    const actual = carriedTreeDigest(harnessDir);
     if (actual !== wantDigest) return `exportDigest mismatch (${actual.slice(0, 8)})`;
   }
   return null;

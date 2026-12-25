@@ -20,6 +20,7 @@ import {
   containsPath,
   copyTree,
   existsSync,
+  hasEscapingSymlinkInTree,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -196,6 +197,8 @@ function keptTree(bench: Freezing): string | null {
   try {
     copyTree(real, dir);
     refuseNamingHome(dir, bench.home, HOME_TOOL_TREE);
+    if (hasEscapingSymlinkInTree(dir))
+      throw new Error(`${HOME_TOOL_TREE} holds a link that points outside it: copy the file in instead`);
     const envFile = join(dir, TOOL_TREE_ENV);
     const envStat = lstatSync(envFile, { throwIfNoEntry: false });
     if (envStat !== undefined) {

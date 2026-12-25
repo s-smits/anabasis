@@ -651,10 +651,7 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
 
   it("never shows a check what only the Judge weighs", async () => {
     const built = { ...task("plain", { mode: "keys" }), hidden: { truth: 10 } };
-    for (const hidden of [
-      built.hidden,
-      { ...built.hidden, points: sixPoints(), unasked: ["an older point"] },
-    ])
+    for (const hidden of [built.hidden, { ...built.hidden, points: sixPoints() }])
       expect(await measured({ ...built, hidden }, { value: 7 })).toEqual({ kind: "pass", objective: 1 });
   });
 

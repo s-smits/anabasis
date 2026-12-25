@@ -59,7 +59,6 @@ import { asError, errorMessage } from "../meta/process.ts";
 import { codingTools, ending as endSession, ENVIRONMENT_NOTES, text, tool } from "../tools/answer.ts";
 import { CODING_TOOLS } from "../meta/bundle-layout.ts";
 import { type CommandSandbox, linkInput, type NetworkReach } from "../tools/command.ts";
-import { hookText } from "../tools/hooks.ts";
 import { installedPrograms } from "../harness/programs.ts";
 import { BudgetExhausted, budgetLeft } from "../campaign/opening.ts";
 import {
@@ -531,9 +530,8 @@ async function formatPracticeResults(
       : endingText(ending);
     const against = againstFor(task.version);
     const files = folded.verdicts.get(solve)?.files ?? [];
-    const hooks = hookText([solves.get(solve)?.end]);
     const delivered = files.length === 0 ? "" : ` Delivered: ${formatDeliveredFiles(request.log, files)}.`;
-    const header = `${task.task.taskId}${under === "reference" ? " under the reference harness" : ""}: ${shown}. Solve ${solve}.${usedText(solves.get(solve))}${callsText(calls.get(solve) ?? [], programs)}${hooks === "" ? "" : ` ${hooks}`}${delivered}${measuredText(folded.verdicts, solve, against, name)}`;
+    const header = `${task.task.taskId}${under === "reference" ? " under the reference harness" : ""}: ${shown}. Solve ${solve}.${usedText(solves.get(solve))}${callsText(calls.get(solve) ?? [], programs)}${delivered}${measuredText(folded.verdicts, solve, against, name)}`;
     const record =
       last.get(task.version) === at
         ? [

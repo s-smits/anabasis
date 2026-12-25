@@ -158,7 +158,7 @@ Use distinct names of up to 45 letters, digits, underscores or hyphens, starting
 
 ## Other components
 
-- Keep \`agent/BUILT_AGENTS.md\` short. Every rule names its trigger: when you see this, do that. Leave out what a tool already does by itself.
+- Keep \`agent/BUILT_AGENTS.md\` short. Leave out what a tool already does by itself.
 - Vendor libraries and portable dependencies under \`.toolchain/\` for offline use on Linux. Its \`bin/\` is on PATH. Resolve paths from \`$ANA_TOOLCHAIN\`. Bash sources \`.toolchain/env.sh\` automatically.
 - Compile native dependencies with an executable \`.toolchain/setup\`. Write its outputs to \`$ANA_TOOLCHAIN_BUILD\`. They are cached per machine and read-only in solves, with \`$ANA_TOOLCHAIN_BUILD/bin\` on PATH. Keep \`.toolchain/\` itself free of compiled binaries. Your own shell has no build directory, so test programs that need it with \`check_harness\` and practice.
 

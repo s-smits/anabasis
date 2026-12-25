@@ -2,7 +2,7 @@ import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
 import { recordCondition, settingId } from "../src/kernel/solves.ts";
 import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -19,8 +19,6 @@ import { type Draft, draftFaults, drafting, isPythonEvaluator } from "../src/exa
 import { firstMessage as examinerOpening } from "../src/examiner/prompt.ts";
 import { examinerShell, inExaminerSandbox } from "../src/examiner/shell.ts";
 import { writing } from "../src/examiner/write.ts";
-import { readHarnessFiles } from "../src/harness/files.ts";
-import { hasSubmitHook } from "../src/harness/programs.ts";
 import { readChecker } from "../src/kernel/acceptance.ts";
 import { isSignificant, SCREEN_TASKS, signTestP, testOf } from "../src/kernel/compare.ts";
 import { lastReports, pairsReported, publicDraw } from "../src/kernel/reports.ts";
@@ -35,7 +33,7 @@ import { EXAMINER_HOMES, restoreHome } from "../src/sandbox/policy.ts";
 import { openVerifier, readBrief } from "../src/kernel/verify.ts";
 import { packageGate } from "../src/kernel/task.ts";
 import { firstTurn, seededDigests, seedHome, systemPrompt } from "../src/solver/prompt.ts";
-import { openDesk, submitTool, text as toolText } from "../src/tools/answer.ts";
+import { openDesk, submitTool } from "../src/tools/answer.ts";
 import {
   contractOf,
   packageOf,
@@ -177,7 +175,7 @@ const WORKSPACE_DRAFT: Draft = {
   ],
 };
 
-describe("plain workspaces, native Python verifier, and before_submit hooks", () => {
+describe("plain workspaces and the native Python verifier", () => {
   it("runs native Python evaluator.py in the sandboxed verifier cell with acceptance Rules 1-7 and tamper-resistant transport", async () => {
     expect(isPythonEvaluator(WORKSPACE_DRAFT)).toBe(true);
     expect(isPythonEvaluator({})).toBe(false);
@@ -442,28 +440,10 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
     }
   });
 
-  it("submits plain workspaces without answer.json, tracks deleted seeded files, and enforces before_submit hook nudges", async () => {
+  it("submits plain workspaces without answer.json and tracks deleted seeded files", async () => {
     const root = mkdtempSync(join(tmpdir(), "ana-ws-submit-"));
     try {
       const home = join(root, "home");
-      const toolTree = join(root, ".toolchain");
-      mkdirSync(join(toolTree, "hooks"), { recursive: true });
-      const hookPath = join(toolTree, "hooks", "before_submit");
-      writeFileSync(hookPath, "#!/bin/sh\nexit 0\n");
-      chmodSync(hookPath, 0o644);
-      expect(hasSubmitHook(toolTree)).toBe(false);
-      expect(readHarnessFiles(root, [], []).plainBins).toBe(1);
-      chmodSync(hookPath, 0o755);
-      expect(hasSubmitHook(toolTree)).toBe(true);
-      expect(readHarnessFiles(root, [], []).plainBins).toBe(0);
-
-      const escaped = join(root, "outside");
-      writeFileSync(escaped, "#!/bin/sh\nexit 0\n");
-      chmodSync(escaped, 0o755);
-      rmSync(hookPath);
-      symlinkSync(escaped, hookPath);
-      expect(hasSubmitHook(toolTree)).toBe(false);
-
       const contract: Contract = {
         conventions: "",
         rules: [{ id: "R1", statement: "Produce report.txt." }],
@@ -519,15 +499,10 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       });
       const env = new NodeExecutionEnv({ cwd: home, shellPath: "/bin/sh", shellEnv: {} });
       const desk = openDesk();
-      let calls = 0;
       const given = { files: ["public/note.txt", "a.csv"].map((path) => ({ path, text: "hi" })) };
       expect(Object.keys(seededDigests(given, [], true))).toContain("public/files/public/note.txt");
       expect(Object.keys(seededDigests(given, [], false))).toEqual(["a.csv"]);
-      const submit = submitTool(desk, contract, seededDigests(task.publicInput, [], true), async () => {
-        calls += 1;
-        if (calls === 2) writeFileSync(join(home, "formatted.txt"), "ok\n");
-        return calls <= 2 ? toolText(`missing check #${String(calls)}`) : null;
-      });
+      const submit = submitTool(desk, contract, seededDigests(task.publicInput, [], true));
       expect(JSON.stringify([submit.description, submit.parameters])).not.toContain("answer.json");
       // SAFETY: `submitTool` only reads `env` from `ToolExecutionApi`.
       const api = {
@@ -535,19 +510,11 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
         output: () => undefined,
         retainedOutput: () => ({ text: "", truncated: false }),
       } as unknown as ToolExecutionApi;
-      const first = await submit.execute({}, api, BACKGROUND_CONTEXT);
-      expect(desk.submitted).toBeUndefined();
-      expect(first.output?.[0]?.type === "text" ? first.output[0].text : "").toContain("missing check #1");
-      const second = await submit.execute({}, api, BACKGROUND_CONTEXT);
-      expect(desk.submitted).toBeUndefined();
-      expect(second.output?.[0]?.type === "text" ? second.output[0].text : "").toContain("missing check #2");
-      const third = await submit.execute({}, api, BACKGROUND_CONTEXT);
-      expect(third.control?.terminate).toBe(true);
+      expect((await submit.execute({}, api, BACKGROUND_CONTEXT)).control?.terminate).toBe(true);
       expect(desk.submitted).toEqual({
-        files: [".github/workflows/ci.yml", ".gitignore", "formatted.txt", "report.txt"],
+        files: [".github/workflows/ci.yml", ".gitignore", "report.txt"],
         deleted: ["old.txt"],
       });
-      expect(calls).toBe(3);
       const again = openDesk();
       const plain = submitTool(again, contract, {});
       expect((await plain.execute({}, api, BACKGROUND_CONTEXT)).control?.terminate).toBe(true);

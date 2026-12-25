@@ -149,11 +149,6 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
     ...(capabilities.docs.length === 0
       ? []
       : [`## Reference docs (\`$ANA_HARNESS_DOCS\`)\nInstalled docs: ${listedInline(capabilities.docs)}.`]),
-    ...(capabilities.hook
-      ? [
-          "## What runs by itself\n`submit` looks at your work once. If it finds something it pauses you a single time, so submit when you believe the work is right.",
-        ]
-      : []),
   ];
   return groups.length === 0
     ? null

@@ -24,7 +24,7 @@ import {
   publicDraw,
 } from "../src/kernel/reports.ts";
 import { taskVersion } from "../src/kernel/task.ts";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "../src/meta/filesystem.ts";
 import {
   asRecord,
   isString,
@@ -158,7 +158,7 @@ function groups(campaigns: readonly Campaign[]) {
 }
 
 const LOOK =
-  "exec 2>&1; ls harnesses harnesses/candidate/.toolchain/; ls -d checks; cat plain-answers/*/*.json delivered/*/sides.json tests/*";
+  "exec 2>&1; ls harnesses harnesses/candidate/.toolchain/; ls -d checks; cat plain-answers/*/*.json delivered/*/sides.json";
 
 async function reviewed(
   seed: readonly LogEvent[],
@@ -176,9 +176,8 @@ async function reviewed(
 ) {
   const dir = mkdtempSync(join(tmpdir(), "ana-practice-review-"));
   const [log, sharedDir] = [join(dir, "log.jsonl"), join(dir, "shared")];
-  for (const each of ["shared", "tests", "states/h1", "states/h2", "states/tree-1/bin"])
+  for (const each of ["shared", "states/h1", "states/h2", "states/tree-1/bin"])
     mkdirSync(join(dir, each), { recursive: true });
-  writeFileSync(join(dir, "tests", "score.py"), "EXPERT_TICKS = 5\n");
   symlinkSync("../tree-1", join(dir, "states/h2/.toolchain"));
   append(log, "campaign.opened", { prompt: "Build a harness.", budget: { dollars, reserve: 1 } });
   const draft = { tasks: [], evaluator: "" };
@@ -229,7 +228,6 @@ async function reviewed(
       log,
       repoRoot: join(import.meta.dir, ".."),
       sharedDir,
-      tests: join(dir, "tests"),
       contract: { objective: { quantity: "loss", direction: "lower" } },
       place: before ? "before" : "after",
       last,
@@ -302,7 +300,7 @@ describe("the Practice Auditor", () => {
       false,
       true,
     ]);
-    for (const own of ["nbin", "EXPERT_TICKS", '\\"harness\\": \\"h2\\"'])
+    for (const own of ["nbin", '\\"harness\\": \\"h2\\"'])
       expect([forExaminer, forBuilder].map((view) => view[4]?.includes(own))).toEqual([false, true]);
     expect(practiceAdvice(events, "builder")).toBe("Check units.\n\nSeen 8.");
     expect(practiceAdvice([...events, event("build.turn", {})], "builder")).toBe("");

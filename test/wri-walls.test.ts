@@ -3,7 +3,6 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src
 import type { JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { BEFORE_SUBMIT_NUDGE_PREFIX } from "../src/kernel/answer-files.ts";
 import { catalogueText, lanesOf, ownersOf } from "../tools/wri/findings.ts";
 import { readerOutput, READERS, sourceOf } from "../tools/wri/derive.ts";
 import { type Trigger, TRIGGERS } from "../tools/wri/folds.ts";
@@ -67,7 +66,10 @@ async function derived(secret: (tag: string) => string, at: string) {
     event.kind === "solve.call" && event.data.tool === "submit"
       ? {
           ...event,
-          data: { ...event.data, text: `${BEFORE_SUBMIT_NUDGE_PREFIX}:\n${secret("hook feedback")}` },
+          data: {
+            ...event.data,
+            text: `Submit paused by harness before_submit hook:\n${secret("hook feedback")}`,
+          },
         }
       : event,
   );

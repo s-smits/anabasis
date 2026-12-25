@@ -2,7 +2,6 @@ import {
   AGENT_DIR,
   CODING_TOOLS,
   GUIDE_FILE,
-  SUBMIT_HOOK,
   TOOL_HOST_DIR,
   TOOL_TREE_DIR,
   TOOLS_SPEC_FILE,
@@ -94,7 +93,7 @@ export const isLibraryPath = (rel: string): boolean =>
 const isShellSource = (path: string, text: string, executable: boolean | undefined): boolean =>
   path.endsWith(".sh") ||
   SHELL_SHEBANG_RE.test(text) ||
-  (executable === true && (isBinPath(path) || path === SUBMIT_HOOK.path) && !text.startsWith("#!"));
+  (executable === true && isBinPath(path) && !text.startsWith("#!"));
 
 function segmentFetches(raw: string): boolean {
   const line = raw.trim().replace(SHELL_PREFIX_RE, "");
@@ -253,12 +252,12 @@ export function readHarnessFiles(
     const hostOnly = path.startsWith(`${TOOL_HOST_DIR}/`);
     hostPaths += (text.match(HOST_PATH_RE) ?? []).length;
     hostShebangs += Number(HOST_SHEBANG_RE.test(text));
-    plainBins += Number((isBinPath(path) || hostOnly || path === SUBMIT_HOOK.path) && executable !== true);
+    plainBins += Number((isBinPath(path) || hostOnly) && executable !== true);
     if (hostOnly) continue;
     const codeFile = isBinPath(path) || isLibraryPath(path);
     if (path !== "guide" && text.match(CAMPAIGN_FILE_RE) !== null) campaignRefFiles.push(path);
     if (
-      (codeFile || path === SUBMIT_HOOK.path || path.endsWith(".sh")) &&
+      (codeFile || path.endsWith(".sh")) &&
       isShellSource(path, text, executable) &&
       hasUnvendoredFetch(text)
     ) {

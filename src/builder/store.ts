@@ -10,7 +10,6 @@ import type { PublicTask } from "../solver/prompt.ts";
 import {
   CODING_TOOLS,
   CORRECTNESS_MODEL_DIR,
-  SUBMIT_HOOK,
   TOOL_HOST_DIR,
   TOOL_TREE_DIR,
   TOOL_TREE_ENV,
@@ -51,7 +50,6 @@ import {
 import {
   formatBytes,
   type Harness,
-  hasSubmitHook,
   installedDocs,
   installedPrograms,
   openHarness,
@@ -68,7 +66,6 @@ import {
 import { writeStarter } from "../harness/starter.ts";
 import { installToolCli, selectedCodingTools, text, tool } from "../tools/answer.ts";
 import { captureSandboxed, type CommandSandbox } from "../tools/command.ts";
-import { hookText } from "../tools/hooks.ts";
 import { namesOf, short } from "../campaign/admission.ts";
 
 export interface HarnessSnapshot {
@@ -467,11 +464,8 @@ export function comparisonProgramUsageMap(
   return new Map(
     runs.flatMap(({ id, programs, solves }) => {
       const tries = solves.map((solve) => calls.get(solve.id) ?? []);
-      const usage = [
-        programUsageLine(tries, programs, "Programs run"),
-        hookText(solves.map(({ end }) => end)),
-      ].filter(Boolean);
-      return usage.length === 0 ? [] : [[id, usage.join(" ")] as const];
+      const usage = programUsageLine(tries, programs, "Programs run");
+      return usage === null ? [] : [[id, usage] as const];
     }),
   );
 }
@@ -522,7 +516,6 @@ function checkSummary(
     `Programs: ${programs.join(", ") || "none"}.`,
     (libraries.length > 0 || envScript) &&
       `Libraries: ${shortList(libraries, 8) || "none"}${envScript ? " (env.sh auto-sourced)" : ""}.`,
-    listed("Hook", hasSubmitHook(harness.toolTree) ? ["before_submit"] : []),
     listed("Docs", docs),
     programUsageLine(tries, programs),
     harness.guide === null
@@ -600,12 +593,7 @@ async function checkBinSmoke(
         arg: native.some((entry) => entry.name === name) ? "{}" : "--help",
       }));
   };
-  const hooks =
-    toolTree !== null && hasSubmitHook(toolTree)
-      ? [{ label: SUBMIT_HOOK.path, path: join(toolTree, SUBMIT_HOOK.path), arg: "{}" }]
-      : [];
-  const bins = [...binsIn(toolTree, "", tools), ...binsIn(build, "build/", [])];
-  const targets = [...hooks, ...bins].slice(0, BIN_SMOKE_CAP);
+  const targets = [...binsIn(toolTree, "", tools), ...binsIn(build, "build/", [])].slice(0, BIN_SMOKE_CAP);
   const issues = await pooled(targets, BINS_AT_ONCE, async (target): Promise<string | null> => {
     try {
       const cmd = `w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$w"' EXIT && mkdir "$w/cache" "$w/home" && (cd "$w/home" && env ${build === null ? "-u PYTHONPATH " : ""}UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$w/cache" ${shellQuote(target.path)} ${target.arg}) </dev/null >/dev/null`;

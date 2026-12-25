@@ -51,7 +51,7 @@ describe("the points of a task", () => {
     expect(shareMet(points, new Set([1, 2, 3, 4, 5]))).toBeCloseTo(6 / 7, 12);
     expect(shareMet(points, new Set())).toBe(0);
     expect(withoutPoints(hidden)).toEqual({ span: 12 });
-    expect(withoutPoints({ span: 12, unasked: ["old"] })).toEqual({ span: 12 });
+    expect(withoutPoints({ span: 12 })).toEqual({ span: 12 });
     expect(withoutPoints([1])).toEqual([1]);
   });
 

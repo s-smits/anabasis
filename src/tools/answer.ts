@@ -273,7 +273,6 @@ export function submitTool(
   desk: Desk,
   contract: Contract,
   seeded: Readonly<Record<string, string>> = {},
-  beforeSubmit: (context: Context) => Promise<ToolExecutionResult | null> = async () => null,
 ): AgentTool {
   const workspace = isWorkspaceContract(contract);
   let pending: Promise<unknown> = Promise.resolve();
@@ -292,8 +291,6 @@ export function submitTool(
     if (desk.flagged !== undefined) return ending(text("Flagged."));
     const { env } = api;
     if (env === undefined) throw new Error("submit requires an execution environment");
-    const paused = await beforeSubmit(context);
-    if (paused !== null) return paused;
     const prepared = await readSubmittedAnswer(env, contract, seeded, context);
     if ("blocked" in prepared) return text(prepared.blocked);
     if (prepared.files.length > 0) desk.files = prepared.files;

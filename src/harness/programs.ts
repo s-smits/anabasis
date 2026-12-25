@@ -4,7 +4,6 @@ import {
   CODING_TOOLS,
   CORRECTNESS_MODEL_DIR,
   GUIDE_FILE,
-  SUBMIT_HOOK,
   TOOL_TREE_DIR,
   TOOLS_SPEC_FILE,
   WITHDRAWN_HOOKS,
@@ -79,7 +78,6 @@ export interface HarnessCapabilities {
   readonly libraries: readonly string[];
   readonly envScript: boolean;
   readonly docs: readonly string[];
-  readonly hook: boolean;
   readonly hasBuild: boolean;
 }
 
@@ -88,7 +86,6 @@ export interface HarnessInventory {
   readonly binLines: number;
   readonly libFiles: number;
   readonly libLines: number;
-  readonly hook: boolean;
   readonly docs: readonly string[];
   readonly docBytes: number;
   readonly guideLines: number | null;
@@ -121,8 +118,6 @@ function programsAt(toolTree: string | null, toolBuild: string | null = null) {
 export const installedPrograms = (toolTree: string | null, toolBuild: string | null = null): string[] => [
   ...programsAt(toolTree, toolBuild).keys(),
 ];
-
-export const hasSubmitHook = (toolTree: string | null): boolean => executableIn(toolTree, SUBMIT_HOOK.path);
 
 function containedReal(path: string, root: string): string | null {
   try {
@@ -222,7 +217,7 @@ export function harnessCapabilities(
   toolBuild: string | null = null,
 ): HarnessCapabilities {
   if (toolTree === null || !existsSync(toolTree)) {
-    return { programs: [], libraries: [], envScript: false, docs: [], hook: false, hasBuild: false };
+    return { programs: [], libraries: [], envScript: false, docs: [], hasBuild: false };
   }
   const bash = presets.includes("bash");
   const own = bash ? installedPrograms(toolTree) : [];
@@ -234,7 +229,6 @@ export function harnessCapabilities(
     libraries: bash || presets.includes("read") ? ownFiles(stateDir).paths.filter(isLibraryPath) : [],
     envScript: toolTreeEnv(toolTree) !== undefined,
     docs: installedDocs(toolTree).map(({ name }) => name),
-    hook: hasSubmitHook(toolTree),
     hasBuild: toolBuild !== null,
   };
 }
@@ -269,7 +263,6 @@ export function harnessInventory(stateDir: string): HarnessInventory | null {
     binLines: linesOf(written.filter(({ path }) => isBinPath(path))),
     libFiles: libraries.length,
     libLines: linesOf(libraries),
-    hook: hasSubmitHook(tree),
     docs: docs.map(({ name }) => name),
     docBytes: docs.reduce((sum, { bytes }) => sum + bytes, 0),
     ...guideSize(stateDir),
@@ -314,7 +307,6 @@ export function formatHarnessInventory(inv: HarnessInventory): string {
   return [
     `${plural(inv.programs.length, "program")}${inv.binLines > 0 || names !== "" ? ` (${String(inv.binLines)}L${names})` : ""}`,
     inv.libFiles > 0 && `${String(inv.libFiles)} lib (${String(inv.libLines)}L)`,
-    inv.hook && "hook",
     inv.docs.length > 0 && `${plural(inv.docs.length, "doc")} (${formatBytes(inv.docBytes)})`,
     inv.guideLines === null
       ? "guide none"
@@ -325,14 +317,7 @@ export function formatHarnessInventory(inv: HarnessInventory): string {
 }
 
 function programTools(declared: readonly JsonValue[], tree: string | null): ProgramTool[] {
-  const names = new Set<string>([
-    ...CODING_TOOLS,
-    "ana-tool",
-    "submit",
-    "web_search",
-    "WebSearch",
-    "before_submit",
-  ]);
+  const names = new Set<string>([...CODING_TOOLS, "ana-tool", "submit", "web_search", "WebSearch"]);
   return declared.map((entry) => {
     const { name, description, parameters } = asRecord(entry) ?? {};
     if (

@@ -2018,7 +2018,7 @@ describe.concurrent("a Builder session", () => {
     const opening = calls.find(({ tool: name }) => name === READ_FILE)?.text;
     expect(opening).toContain("narrative (a model marks each answer against private points)");
     expect(s.sent.join("\n")).not.toContain(criterion);
-    expect(s.sent.join("\n")).toContain("Released practice tasks never count");
+    expect(s.sent.join("\n")).toContain("released practice tasks never count");
   });
 
   it("is not given the correctness model a v1 state carries, whose exam holds hidden values", async () => {
@@ -3669,14 +3669,11 @@ describe("harness file checks and practice task mentions", () => {
         expect((await snapEnv()).harness.digest).toHaveLength(64);
       }
       rmSync(join(envDir, "bin", "pyrun"));
-      mkdirSync(join(envDir, "hooks"));
-      for (const path of ["hooks/before_submit", "setup.sh"]) {
-        writeFileSync(join(envDir, path), "uv run --with numpy python3 check.py\n", { mode: 0o755 });
-        await expect(snapEnv()).rejects.toThrow(
-          `unvendored package fetchers at solve time (.toolchain/${path})`,
-        );
-        rmSync(join(envDir, path));
-      }
+      writeFileSync(join(envDir, "setup.sh"), "uv run --with numpy python3 check.py\n", { mode: 0o755 });
+      await expect(snapEnv()).rejects.toThrow(
+        "unvendored package fetchers at solve time (.toolchain/setup.sh)",
+      );
+      rmSync(join(envDir, "setup.sh"));
       rmSync(join(envDir, "env.sh"));
       writeFileSync(join(envDir, "real-env.sh"), "export X=1\n");
       symlinkSync("real-env.sh", join(envDir, "env.sh"));

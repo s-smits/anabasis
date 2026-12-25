@@ -1450,7 +1450,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     const told = taskHistory(log.events, ["t-1", "t-skip", "prac"].map(fixture));
     expect(told.latestComparison).toBe("Latest comparison (c-1) scored 0 tasks. Stopped on check defects.");
     expect(told.reviews).toStartWith(
-      `reviews.json (newest first): 1 finding (1 check-defect), 1 draft audit.\n${told.health}\nPractised families, closed for good: fixture. `,
+      `reviews.json (newest first): 1 finding (1 check-defect), 1 draft audit.\n${told.health}\nPractised families, closed for good: fixture.`,
     );
     const empty = taskHistory([], []);
     expect(empty.reviews).toBe(empty.health);

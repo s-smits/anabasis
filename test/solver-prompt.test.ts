@@ -34,7 +34,6 @@ const caps = (
   libraries: [],
   envScript: false,
   docs: [],
-  hook: false,
   hasBuild: false,
   ...over,
 });
@@ -121,13 +120,6 @@ describe("the solver's system prompt", () => {
       expect(listed.split("`fit.R`")).toHaveLength(9);
       expect(/and (\d+) more/u.exec(listed)?.[1]).toBe(rest === 0 ? undefined : String(rest));
     }
-
-    for (const hook of [true, false])
-      expect(
-        systemPrompt({ ...TOLD, capabilities: caps({ hook }) }).includes(
-          "## What runs by itself\n`submit` looks",
-        ),
-      ).toBe(hook);
   });
 });
 

@@ -17,7 +17,6 @@ import { openVerifier, type VerifyResult } from "../src/kernel/verify.ts";
 import { manifestOf, readAnswerFiles } from "../src/kernel/answer-files.ts";
 import {
   cpSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -28,10 +27,9 @@ import {
   utimesSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { asString, isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
-import { solveDirs } from "../src/sandbox/policy.ts";
 import { join } from "../src/meta/path.ts";
 import { NUDGE } from "../src/solver/prompt.ts";
 import {
@@ -699,115 +697,6 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
     await expect(practised(request)).rejects.toThrow("under a condition that names none");
   });
 
-  it("accepts a complete answer on the last turn when the optional hook times out", async () => {
-    const { request, events } = setup(answer.slice(-2), {
-      limits: { ...LIMITS, modelTurns: 2, shellMaxSeconds: 1, shellDefaultSeconds: 1 },
-    });
-    const hooks = join(request.harness, ".toolchain/hooks");
-    lay(hooks, { "before_submit": ["#!/bin/sh\nsleep 10\nexit 1\n", 0o755] });
-    const ending = await solve(request, noWait);
-    const calls = events().filter(({ kind }) => kind === "solve.call");
-    expect(calls.at(-1)?.data.text).toContain("Submitted.");
-    expect(ending).toEqual({ outcome: "pass" });
-    expect(existsSync(solveDirs(asString(calls.at(-1)?.data.solve) ?? "").root)).toBe(false);
-  });
-
-  it("gives a sandboxed hook immutable public hashes even for immediate, backdated edits", async () => {
-    const submit = fauxAssistantMessage(fauxToolCall("submit", {}), toolUse);
-    const { request, events } = setup(
-      [
-        fauxAssistantMessage(
-          fauxToolCall("bash", { command: "printf damaged > 'a b.txt'; touch -r INSTRUCTION.md 'a b.txt'" }),
-          toolUse,
-        ),
-        submit,
-        fauxAssistantMessage(fauxToolCall("bash", { command: "printf repaired > 'a b.txt'" }), toolUse),
-        submit,
-      ],
-      {
-        contract: { conventions: "", rules: [], scope: "Edit the supplied text file." },
-        task: {
-          taskId: "t-1",
-          family: "fixture",
-          publicInput: { instruction: "Edit a b.txt", files: [{ path: "a b.txt", text: "initial" }] },
-          hidden: { expect: CANARY },
-        },
-        verify: async () => ({ kind: "pass" }),
-      },
-    );
-    const hooks = join(request.harness, ".toolchain/hooks");
-    lay(hooks, {
-      "before_submit": [
-        `#!/usr/bin/env python3
-from pathlib import Path
-import hashlib, json, os
-manifest = Path(os.environ["ANA_INPUTS"])
-inputs = json.loads(manifest.read_text())
-assert sorted(inputs) == ["INSTRUCTION.md", "a b.txt"]
-assert inputs["a b.txt"] == hashlib.sha256(b"initial").hexdigest()
-try:
-    manifest.write_text("{}")
-except OSError:
-    pass
-else:
-    raise AssertionError("writable inputs")
-if Path("a b.txt").read_text() == "damaged":
-    print("damaged output")
-    raise SystemExit(1)
-`,
-        0o755,
-      ],
-    });
-    expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
-    const submits = events().filter(({ kind, data }) => kind === "solve.call" && data.tool === "submit");
-    expect(submits).toHaveLength(2);
-    expect(submits[0]?.data.text).toContain("damaged output");
-    expect(submits[1]?.data.text).toContain("Submitted.");
-  });
-
-  it.concurrent(
-    "pauses the submission of a kept harness with its hook once and survives one that crashes",
-    async () => {
-      const write = (name: string) =>
-        fauxAssistantMessage(fauxToolCall("write", { path: name, content: '{"answer":"42"}' }), toolUse);
-      const submit = fauxAssistantMessage(fauxToolCall("submit", {}), toolUse);
-      const script = (body: string): [string, number] => [`#!/bin/sh\n${body}\n`, 0o755];
-      const helpful = setup([write("answer.json"), submit, submit]);
-      const spec = JSON.stringify({ presets: ["bash", "write"], tools: [] });
-      lay(helpful.request.harness, {
-        "agent/tools-spec.json": spec,
-        ".toolchain/lib/word.txt": "from-the-toolchain",
-        ".toolchain/hooks/before_submit": script('cat "$ANA_TOOLCHAIN/lib/word.txt"; exit 1'),
-      });
-      expect(await solve(helpful.request, noWait)).toEqual({ outcome: "pass" });
-      const results = helpful
-        .events()
-        .flatMap(({ kind, data }) => (kind === "solve.call" ? [data.text] : []));
-      expect(results[1]).toContain("from-the-toolchain");
-      expect(results[2]).toContain("Submitted.");
-      const ended = (from: typeof helpful) =>
-        from.events().find(({ kind }) => kind === "solve.finished")?.data.hooks;
-      expect(ended(helpful)).toMatchObject({ before_submit: { ran: 1, spoke: 1, failed: 0 } });
-
-      const broken = setup([write("answer.json"), submit]);
-      lay(broken.request.harness, {
-        "agent/tools-spec.json": spec,
-        ".toolchain/hooks/before_submit": script("echo half; kill -9 $$"),
-      });
-      expect(await solve(broken.request, noWait)).toEqual({ outcome: "pass" });
-      expect(broken.sent.join("\n")).not.toContain("half");
-      expect(ended(broken)).toMatchObject({ before_submit: { ran: 1, spoke: 0, failed: 1 } });
-
-      const plain = setup([write("answer.json"), submit]);
-      rmSync(plain.request.harness, { recursive: true });
-      writeStarter(plain.request.harness);
-      expect(await solve(plain.request, noWait)).toEqual({ outcome: "pass" });
-      expect(ended(plain)).toBeUndefined();
-      expect(plain.sent.join("\n")).not.toMatch(/runs by itself|built for this kind/u);
-    },
-    60_000,
-  );
-
   it.concurrent("maps CLI flags to the original native keys without running the tool for help", async () => {
     const { sent, request, events } = setup([
       fauxAssistantMessage(
@@ -1360,81 +1249,6 @@ if Path("a b.txt").read_text() == "damaged":
       });
       expect(await solve(request, noWait)).toMatchObject({ outcome: "non-result", kind: "killed" });
       expect(seenSignal).toBe(halt.signal);
-    },
-    120_000,
-  );
-
-  it.concurrent(
-    "bypasses before_submit on the last turn or in the last half minute, warns on hook timeout, and reads live $ANA_TOOLCHAIN hook edits",
-    async () => {
-      for (const last of [{ modelTurns: 1 }, { wallSeconds: 31 }]) {
-        const ending = setup(
-          [
-            fauxAssistantMessage(
-              [
-                fauxToolCall("bash", { command: `sleep 1; printf '{"answer":"42"}\\n' > answer.json` }),
-                fauxToolCall("submit", {}),
-              ],
-              toolUse,
-            ),
-          ],
-          { limits: { ...LIMITS, ...last } },
-        );
-        const hooks = join(ending.request.harness, ".toolchain", "hooks");
-        lay(hooks, { "before_submit": ["#!/bin/sh\necho always-refuse\nexit 1\n", 0o755] });
-        expect(await solve(ending.request, noWait)).toEqual({ outcome: "pass" });
-      }
-
-      const timedOut = setup(
-        [
-          fauxAssistantMessage(
-            fauxToolCall("bash", { command: `printf '{"answer":"42"}\\n' > answer.json` }),
-            toolUse,
-          ),
-          fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
-        ],
-        { limits: { ...LIMITS, shellDefaultSeconds: 1, shellMaxSeconds: 1, modelTurns: 4 } },
-      );
-      lay(timedOut.request.harness, {
-        ".toolchain/hooks/before_submit": ["#!/bin/sh\necho half\nsleep 5\n", 0o755],
-      });
-      expect(await solve(timedOut.request, noWait)).toEqual({ outcome: "pass" });
-      const timedSubmits = timedOut
-        .events()
-        .filter(({ kind, data }) => kind === "solve.call" && data.tool === "submit")
-        .map(({ data }) => (isString(data.text) ? data.text : ""));
-      expect(timedSubmits).toHaveLength(1);
-      expect(timedSubmits[0]).toContain("Submitted.");
-      expect(timedSubmits[0]).not.toContain("half");
-      expect(timedOut.events().find(({ kind }) => kind === "solve.finished")?.data.hooks).toMatchObject({
-        before_submit: { ran: 1, spoke: 0, failed: 1 },
-      });
-
-      const liveHook = setup(
-        [
-          fauxAssistantMessage(
-            fauxToolCall("bash", {
-              command: [
-                `printf '{"answer":"42"}\\n' > answer.json`,
-                `printf '#!/bin/sh\\ntest -f ready.flag || { echo missing ready.flag; exit 1; }\\n' > "$ANA_TOOLCHAIN/hooks/before_submit"`,
-              ].join(" && "),
-            }),
-            toolUse,
-          ),
-          fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
-          fauxAssistantMessage(fauxToolCall("bash", { command: "touch ready.flag" }), toolUse),
-          fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
-        ],
-        { limits: { ...LIMITS, modelTurns: 6 } },
-      );
-      lay(liveHook.request.harness, { ".toolchain/hooks/before_submit": ["#!/bin/sh\nexit 0\n", 0o755] });
-      expect(await solve(liveHook.request, noWait)).toEqual({ outcome: "pass" });
-      const liveSubmits = liveHook
-        .events()
-        .filter(({ kind, data }) => kind === "solve.call" && data.tool === "submit")
-        .map(({ data }) => (isString(data.text) ? data.text : ""));
-      expect(liveSubmits[0]).toContain("missing ready.flag");
-      expect(liveSubmits[1]).toContain("Submitted.");
     },
     120_000,
   );

@@ -214,13 +214,10 @@ function validOf(
   fixed: ComparisonSpec,
   {
     coverage: { held, solves: allSolves, rejectedRows, upTo },
+    first,
     pairs,
     scorable,
-  }: {
-    readonly coverage: ReturnType<typeof coverageData>;
-    readonly pairs: readonly Paired[];
-    readonly scorable: (t: string) => boolean;
-  },
+  }: Pick<ReturnType<typeof scoredPairs>, "coverage" | "first" | "pairs" | "scorable">,
 ): Valid {
   const start = eventsOf(events, STARTED, upTo).find(({ event: { data } }) => data.session === fixed.id);
   const { referenceFeasible, bests } = poolOf(events, start?.index ?? upTo);
@@ -248,7 +245,11 @@ function validOf(
   const room = (harness: string) => {
     if (judge?.marks === true) {
       const side = harness === fixed.old ? "old" : "fresh";
-      return pairs.filter((pair) => informative(pair, side, referenceFeasible)).length;
+      return first.filter(
+        (pair) =>
+          !(pair.solves?.[side] ?? []).some((solve) => excluded.has(solve)) &&
+          informative(pair, side, referenceFeasible),
+      ).length;
     }
     const own = Map.groupBy(
       attempts.filter(({ under }) => under.harness === harness),
@@ -473,9 +474,10 @@ export function judgingLeft(
   fixed: ComparisonSpec,
   labels: Labels = NO_LABELS,
 ): Map<string, Unjudged> {
+  const { first, pairs } = scoredPairs(all, fixed, labels);
   return new Map(
-    scoredPairs(all, fixed, labels)
-      .pairs.flatMap((pair) => unjudged(fixed.id, pair))
+    (fixed.judge?.marks === true ? first : pairs)
+      .flatMap((pair) => unjudged(fixed.id, pair))
       .map((one) => [`${one.solve}:${one.against ?? ""}`, one] as const),
   );
 }
@@ -570,7 +572,7 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
       }),
     ),
     overlap: null,
-    valid: validOf(all, fixed, { coverage, pairs, scorable }),
+    valid: validOf(all, fixed, { coverage, first, pairs, scorable }),
     billed: billedIn(pairs),
     noise,
     counted: pairs.length === first.length ? null : evaluate(first, fixed.priced),

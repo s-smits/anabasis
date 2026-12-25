@@ -832,7 +832,7 @@ describe("a task the reference passed every attempt on", () => {
     });
   });
 
-  it("lays out what the starter delivered on the examples and then in its last comparison, each try with its own score, and no other harness's work", () => {
+  it("lays out what the reference delivered on the examples and then in the last comparison, each try with its own score, and no candidate's work", () => {
     const s = seat("write", [finish]);
     const { answerFormat: _, ...contract } = s.request.contract;
     const asked = { ...s.request, contract };
@@ -926,11 +926,6 @@ describe("a task the reference passed every attempt on", () => {
       expect(whole).toBeGreaterThan(lost ?? 0);
       log.events.splice(lost ?? 0, 1);
       log.reported("g-2", ["h1", "h-next"], ["b", "a"]);
-      log.add("harness.promoted", { harness: "h-next", from: "h1", rests: [{ comparison: "g-2" }] });
-      solved("g-3", "a", "h-next", [1, 1]);
-      solved("g-3", "a", "h-last", [1, 1]);
-      log.reported("g-3", ["h-next", "h-last"], ["a"]);
-      log.add("comparison.reported", { session: "g-4", old: "h1", fresh: "h-last", scored: null });
       record();
       mode.ask(asked);
       expect([memo("b/1/<files>"), laid().filter((path) => path.startsWith("a"))]).toEqual([
@@ -940,6 +935,17 @@ describe("a task the reference passed every attempt on", () => {
       expect(laidText("a/scores.json")).toMatch(
         /"valid": false,\s+"handedIn": false[^]*"valid": true,\s+"computed"/u,
       );
+      log.add("harness.promoted", { harness: "h-next", from: "h1", rests: [{ comparison: "g-2" }] });
+      solved("g-3", "a", "h-next", [1, 1]);
+      solved("g-3", "a", "h-last", [1, 1]);
+      log.reported("g-3", ["h-next", "h-last"], ["a"]);
+      log.add("comparison.reported", { session: "g-4", old: "h1", fresh: "h-last", scored: null });
+      record();
+      mode.ask(asked);
+      expect([laid(), memo("a/1/<files>")]).toEqual([
+        ["a/1/out/memo.md", "a/2/out/memo.md", "a/scores.json"],
+        "g-3 h-next 0",
+      ]);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
@@ -1396,6 +1402,25 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
         .map(({ text }) => text)
         .join("\n"),
     ).not.toContain("check-orphan");
+  });
+
+  it("shows the rulings on the harness that each candidate met, and none on a candidate", () => {
+    const log = logged();
+    log.hold(["t-1"]);
+    log.add("comparison.started", { session: "c-1", starter: HARNESS_OLD });
+    for (const [comparison, met, candidate] of [
+      ["c-1", HARNESS_OLD, HARNESS_FRESH],
+      ["c-2", HARNESS_FRESH, "h-next"],
+    ] as const) {
+      for (const harness of [met, candidate]) {
+        const solve = `${comparison}-${harness}`;
+        solveFor(log, solve, "t-1", harness, { comparison, pass: false });
+        log.add("referee.finding", { solve, task: "t-1", ruling: "solver-fail", reason: `on ${solve}.` });
+      }
+      log.reported(comparison, [met, candidate], ["t-1"]);
+    }
+    const told = reviewsOf(log.events).map(({ text }) => /on (c-\d-[\w-]+)\./u.exec(text)?.[1]);
+    expect(told).toEqual([`c-2-${HARNESS_FRESH}`, `c-1-${HARNESS_OLD}`]);
   });
 
   it("is byte-identical under stripped-identifier/payload/sign perturbations, summarizes review telemetry, and writes reviews.json", async () => {

@@ -440,9 +440,9 @@ Send each finding worth acting on with send_message, the most serious first, to 
 What a seat: break its harness before the next comparison does! harnesses/ holds the candidate and the reference, and delivered/<task>/<name>/ what each solve handed in.
 A harness whose solves cost more on average than the reference’s cannot win, unless its valid solves rise at least as much. Start there: where the candidate costs more for the same work, name the tool, the guide text or the extra step that can go. Then run its tools as the Solver meets them, on inputs you have changed: another layout, a missing column, other units, two sources that disagree. \`export ANA_TOOLCHAIN=$PWD/harnesses/candidate/.toolchain; PATH=$ANA_TOOLCHAIN/bin:$PATH; [ -f $ANA_TOOLCHAIN/env.sh ] && . $ANA_TOOLCHAIN/env.sh; <name> '<json>'\`. Repairs pay! Over four campaigns 12 of 26 repairs of a faulty tool helped and none did harm. Of 31 new checks and rules of judgement 1 helped and 6 did harm, so ask for one only where several solves failed for lack of it. What did the harness make worse: a finding the plain work had and this lost, a claim firmer than its files allow, a habit in every delivery that nobody asked for? Hunt for the tool nobody ran, the one that breaks or changes its input and the one that complains about sound work. Keep your advice general, with no task IDs or answers.
 ## For the Examiner
-Which kind of work would bring a real difference to light, and which teaches nothing, because plain work already does it or nobody could? Its tasks have to measure every harness alike, so never tell it what a harness holds or lacks.`;
+Which kind of work would bring a real difference to light, and which teaches nothing, because plain work already does it or nobody could? Its tasks have to measure every harness alike, so never tell it what a harness holds or lacks, not even in a message to both.`;
 const EXAM_OPENS =
-  "Now the exam opens to you as well, and from here on your messages reach the Examiner alone. Judge it with everything you have just seen! You find the work of the Solver without a harness. checks/ holds the scorer, which stays as it is. plain-answers/ holds the private values of each released task in hidden.json and, where the Solver worked on it, what each try delivered with its score in scores.json. The list of solves withholds the result of a compared try, so take it from there. The aim is tasks that reward sound work in any fair form. New kinds of work must leave a capable generalist something real to lose. Half of the exam returns to practised kinds as whole ordinary jobs, which plain work may do well: they show whether a harness spoils it. A key that the public files contradict, or sound work marked down for its spelling (`4.0` for `4`), is a fault of the exam and no room to win. The Examiner can change the scope, files, private values and points of new tasks, but not the scorer, the weights or who tries a task beforehand. If plain work clears the new kinds, say so plainly, name the points that separated nobody and describe larger jobs in their place, whose later stages rest on earlier choices, rather than one more textbook trap.";
+  "Now the exam opens to you as well, and from here on your messages reach the Examiner alone. Judge it with everything you have just seen! You find the work of the Solver without a harness. checks/ holds the scorer, which stays as it is. plain-answers/ holds the private values of each released task in hidden.json and, where the Solver worked on it, what each try delivered with its score in scores.json. The list of solves withholds the result of a compared try, so take it from there. The aim is tasks that reward sound work in any fair form. A required field that names the hidden difficulty gives it away. New kinds of work must leave a capable generalist something real to lose. Half of the exam returns to practised kinds as whole ordinary jobs, which plain work may do well: they show whether a harness spoils it. A key that the public files contradict, or sound work marked down for its spelling (`4.0` for `4`), is a fault of the exam and no room to win. The Examiner can change the scope, files, private values and points of new tasks, but not the scorer, the weights or who tries a task beforehand. If plain work clears the new kinds, say so plainly, name the points that separated nobody and describe larger jobs in their place, whose later stages rest on earlier choices, rather than one more textbook trap.";
 const POINTS =
   "hidden.json also holds the `points` a compared answer is marked on, and scores.json its marks. The share of the points it meets is half of its score, or all of it where nothing is computed. Practice is scored by code alone, so its tries have no marks. A point that is only taste, that nothing in the request or files calls for, or, on a new kind of work and beside the decision, that plain work always meets, separates nobody.";
 const isPart = (part: Part) => (reader: JsonValue | undefined) =>
@@ -562,13 +562,20 @@ function copyForExam(log: string, events: readonly LogEvent[], turns: number) {
   return work;
 }
 
-const typical = (solves: readonly Ran[], field: "seconds" | "billed") =>
-  mean(solves.map(({ end }) => numberOf(end?.[field]))) ?? 0;
+const perTask = (solves: readonly Ran[], field: "seconds" | "billed") =>
+  mean(
+    [...Map.groupBy(solves, ({ under }) => under.task).values()].map(
+      (tries) => mean(tries.map(({ end }) => numberOf(end?.[field]))) ?? 0,
+    ),
+  ) ?? 0;
 
 function toolFigures({ log, old, fresh }: PracticeReview, solves: readonly Ran[]): string[] {
   if (solves.length === 0) return [];
+  const worked = (digest: string) => solves.filter(({ under }) => under.harness === digest);
+  const tasksOf = (digest: string) => new Set(worked(digest).map(({ under }) => under.task));
+  const both = tasksOf(fresh).intersection(tasksOf(old));
   return [["Candidate", fresh] as const, ["Reference", old] as const].flatMap(([role, digest]) => {
-    const own = solves.filter(({ under }) => under.harness === digest);
+    const own = worked(digest);
     if (own.length === 0) return [`${role}: no solves on released tasks yet.`];
     const calls = readSolveCalls(
       log,
@@ -580,8 +587,12 @@ function toolFigures({ log, old, fresh }: PracticeReview, solves: readonly Ran[]
       programs,
       "Solves that ran each program",
     );
-    const each = `${clockText(typical(own, "seconds"))} and $${typical(own, "billed").toFixed(2)} on average`;
-    return [`${role}: ${plural(own.length, "solve")}, ${each}. ${used ?? "It has no programs."}`];
+    const shared = own.filter(({ under }) => both.has(under.task));
+    const each =
+      both.size === 0
+        ? ""
+        : `, on average ${clockText(perTask(shared, "seconds"))} and $${perTask(shared, "billed").toFixed(2)} on the ${plural(both.size, "task")} both worked`;
+    return [`${role}: ${plural(own.length, "solve")}${each}. ${used ?? "It has no programs."}`];
   });
 }
 

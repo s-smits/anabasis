@@ -59,8 +59,16 @@ const verify: Verifier = async (task, answer) =>
     : { kind: "fail", blocking: ["span"] };
 
 type Step = readonly [string, JsonObject] | { readonly error: string };
+const HEARD = [
+  ["referee.practice", { from: "practice-g-1-after-exam", to: "examiner", message: "An old fault." }],
+  ["comparison.reported", { session: "g-1" }],
+  ["referee.practice", { from: "practice-g-1-after-work", to: "both", message: "A slow tool." }],
+  ["referee.practice", { from: "practice-g-1-after-exam", to: "examiner", message: "Keys give it away." }],
+  ["comparison.reported", { session: "g-1" }],
+] as const;
 async function review(ids: readonly string[], steps: readonly Step[], mayReturn = true, idle = 8) {
   const log = join(mkdtempSync(join(root, "log-")), "log.jsonl");
+  for (const [kind, data] of HEARD) append(log, kind, data);
   const versions = ids.map((id) => {
     const version = taskVersion(pack(taskOf(id)));
     append(log, "task.proposed", { version, taskId: id, session: "x-1", task: { ...taskOf(id) } });
@@ -116,6 +124,8 @@ describe("the Auditor's review of new tasks", () => {
         FINISH,
       ],
     );
+    expect(said[0]).toContain("Keys give it away.");
+    expect(said[0]).not.toMatch(/An old fault|A slow tool/u);
     expect(said[1]).toContain("has not changed");
     expect(said[3]).toContain("holds 2 points");
     expect(said[5]).toContain("no longer passes");
@@ -135,7 +145,7 @@ describe("the Auditor's review of new tasks", () => {
     expect(batch.reviewed).toEqual([repaired, stands, bare]);
     expect(toReview(log)).toEqual([]);
     expect(practiceAdvice(events, "examiner")).toContain("Returned t-2 (family-t-2): The files give");
-    expect(practiceAdvice(events, "builder")).toBe("");
+    expect(practiceAdvice(events, "builder")).toBe("A slow tool.");
   });
 
   it("offers no return once the Examiner has replaced tasks", async () => {

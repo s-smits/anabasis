@@ -182,8 +182,9 @@ function rowText(row: ProbeRow): string {
 }
 
 export function previewOf(file: AnswerFile) {
-  const read = file.text === undefined ? extract(file) : null;
-  return read !== null && (read.kind !== "binary" || read.fault !== null) ? read : null;
+  const read = extract(file);
+  const plain = read.kind === "text" || read.kind === "notebook" || read.kind === "binary";
+  return plain && read.fault === null ? null : read;
 }
 
 export function writeSlot(dir: string, slot: SlotContent, workspace: boolean): void {
@@ -197,18 +198,21 @@ export function writeSlot(dir: string, slot: SlotContent, workspace: boolean): v
   }
 }
 
-function writeReferenceSlot(dir: string, slot: SlotContent, workspace: boolean): void {
-  writeSlot(dir, slot, workspace);
-  const extractDir = workspace ? `${dir}-extracted` : dir;
-  for (const file of slot.files) {
+export function writeReadings(dir: string, files: readonly AnswerFile[]): void {
+  for (const file of files) {
     const preview = previewOf(file);
     if (preview === null) continue;
-    mkdirSync(extractDir, { recursive: true });
+    mkdirSync(dir, { recursive: true });
     writeFileSync(
-      join(extractDir, `${file.path.replaceAll("/", "__")}.extracted.txt`),
+      join(dir, `${file.path.replaceAll("/", "__")}.extracted.txt`),
       [...headOf(preview), preview.text].join("\n"),
     );
   }
+}
+
+function writeReferenceSlot(dir: string, slot: SlotContent, workspace: boolean): void {
+  writeSlot(dir, slot, workspace);
+  writeReadings(workspace ? `${dir}-extracted` : dir, slot.files);
 }
 
 function resetSlot(dir: string, slot: SlotContent, workspace: boolean): void {

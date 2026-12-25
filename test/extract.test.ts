@@ -394,11 +394,13 @@ describe("the offline file extractor", () => {
   it("extracts docx tables and embedded images from Office archives and notebooks", () => {
     const doc = zipped("report.docx", {
       "word/document.xml":
-        "<w:document><w:body><w:p><w:r><w:t>Summary</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Metric</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Value</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>N</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>42</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>",
+        "<w:document><w:body><w:p><w:r><w:t>Summary</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Metric</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Value</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>N</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>42</w:t></w:r></w:p><w:p><w:r><w:t>kg</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:sdt><w:sdtContent><w:p><w:r><w:t>In a control</w:t></w:r></w:p></w:sdtContent></w:sdt></w:body></w:document>",
+      "word/footnotes.xml":
+        "<w:footnotes><w:footnote><w:p><w:r><w:t>Only above 5 m</w:t></w:r></w:p></w:footnote></w:footnotes>",
       "word/media/image1.png": "x",
       "word/media/vector.svg": "<svg/>",
     });
-    expect(extract(doc).text).toBe("Summary\nMetric\tValue\nN\t42");
+    expect(extract(doc).text).toBe("Summary\nMetric\tValue\nN\t42 kg\nIn a control\nOnly above 5 m");
     expect(answerImages(doc).map(({ path }) => path)).toEqual(["report.docx#word/media/image1.png"]);
 
     const nb = {

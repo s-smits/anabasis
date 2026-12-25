@@ -436,7 +436,17 @@ describe("the Judge", () => {
       { input: ["text", "image"], files },
     );
     expect([sent.length, error]).toEqual([2, null]);
-    expect(data?.extracts).toEqual({ files: files.length, empty: 0, faults: 0, truncated: 0 });
+    expect(data?.extracts).toEqual({ files: files.length, empty: 0, faults: 1, truncated: 0 });
+    const reading = await marked(
+      (seen) =>
+        seen.includes("Extraction incomplete")
+          ? marking(ALL)
+          : ["bash", { command: "cat case/answer-extracted/*" }],
+      { files: [...files, { path: "ascii.pdf", base64: btoa("%PDF-1.4 torn") }] },
+    );
+    expect(reading.sent).toHaveLength(2);
+    for (const part of ["report.docx (document)\\nChart", "bad.docx (binary)\\n", "ascii.pdf (pdf)\\n"])
+      expect(reading.sent[1]).toContain(part);
     const [shown = ""] = sent;
     expect(kinds.filter(({ path }) => shown.includes(`${path}\\n  [image: read`))).toEqual(
       kinds.slice(0, IMAGES.length),

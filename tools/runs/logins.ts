@@ -22,7 +22,7 @@ import { errorMessage, parseArgs, runtimeProcess, warn } from "#src/meta/process
 import { runSync, zeroExitText } from "#src/meta/subprocess.ts";
 import { type Bench, benchesOf, type Host, shellOn, shellPath } from "./host-config.ts";
 import { ANTIGRAVITY, CODEX, countedAgainst, type Live, liveHere, liveOf, seatFlagsOf } from "./receipt.ts";
-import { archived, HERE, remember } from "./registry.ts";
+import { archived, flagOf, HERE, remember } from "./registry.ts";
 import { asked } from "./snapshots.ts";
 
 interface Window {
@@ -145,8 +145,11 @@ export const allowedLogins = (env: Env): string[] => {
   );
 };
 
-export const keepsItself = (env: Env, login: string | undefined): boolean =>
-  env.ANA_KEEP !== "off" && login !== undefined && allowedLogins(env).some((other) => other !== login);
+export const keepsItself = (env: Env, login: string | undefined, flags: readonly string[]): boolean =>
+  env.ANA_KEEP !== "off" &&
+  flagOf(flags, "--moves") === undefined &&
+  login !== undefined &&
+  allowedLogins(env).some((other) => other !== login);
 
 export const plainOnly = (env: Env): boolean => allowedLogins(env).length === 0 && hasText(env[TOKEN]);
 

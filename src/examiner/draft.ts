@@ -191,8 +191,8 @@ const draftParameters = (lane: RubricLane) => {
           Type.Array(judged ? Type.Union([RUBRIC_ITEM_CODE, RUBRIC_ITEM_JUDGE]) : RUBRIC_ITEM_CODE, {
             minItems: 1,
             description: judged
-              ? 'Set objective.quantity and direction: "higher" with items. Weighted `[0, 1]` code items map to `scores[id]`. One unweighted judge item names the consequential distinction in a private, single-line criterion (20-220 characters).'
-              : 'Weighted `[0, 1]` `code` rubric items (`quantity` + `direction: "higher"` required), each mapped to `scores[id]`.',
+              ? 'Set objective.quantity and direction: "higher" with items. Weighted `[0, 1]` code items map to `scores[id]`. One unweighted judge item names the consequential distinction in a private, single-line criterion (20-220 characters). The Solver sees neither items nor weights, so say in each request what the recipient wants most where goals pull apart.'
+              : 'Weighted `[0, 1]` `code` rubric items (`quantity` + `direction: "higher"` required), each mapped to `scores[id]`. The Solver sees neither items nor weights, so say in each request what the recipient wants most where goals pull apart.',
           }),
         ),
       },

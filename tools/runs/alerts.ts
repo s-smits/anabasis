@@ -120,12 +120,13 @@ function rowOf(run: Run, running: readonly Running[], now: number): Row {
   const events = logEvents(run.path);
   const file = keeperLogPath(run);
   const state = runState(run, events, running, now);
+  const launched = lastLaunch(run.path);
   const lastEvent = events.findLast(({ kind }) => kind !== "campaign.word") ?? events.at(-1);
   return {
     name: run.name,
     promotions: promotionsOf(events),
     state,
-    owed: keepsItself(runtimeProcess.env, lastLaunch(run.path)?.login),
+    owed: keepsItself(runtimeProcess.env, launched?.login, launched?.flags ?? []),
     lastAt: lastEvent?.at ?? null,
     kept: existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(keeperActed) : [],
     paused: state.kind === "stopped" && state.pause !== undefined,

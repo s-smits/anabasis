@@ -78,7 +78,7 @@ function duty({ wallSeconds, limits, resources, files, workspace }: SolvePromptC
           ...(files === 0
             ? []
             : [`Task files are in your working directory, ${plural(files, "file")}, at their paths.`]),
-          `Write your answer to ${ANSWER_FILE} matching ${ANSWER_FORMAT_FILE}; submit sends only that file.`,
+          `Write your answer to ${ANSWER_FILE} matching ${ANSWER_FORMAT_FILE}.`,
         ];
   return [
     "Complete the task with the available tools and submit one answer meeting every requirement; write complete working files, not fragments.",

@@ -66,7 +66,7 @@ const ANSWER_MAX_BYTES = 1024 * 1024;
 const RESULT = { bytes: 50 * 1024 - 512, lines: 2000 - 2 };
 const KEPT = RESULT.lines - 2;
 const SKIP_DIRS = new Set(
-  "node_modules __pycache__ venv .git .venv .cache .npm .bun .local .config .pi .codex .claude .tmp .pytest_cache .mypy_cache .ruff_cache".split(
+  "node_modules __pycache__ venv .git .venv .cache .npm .bun .local .config .pi .agents .codex .claude .tmp .pytest_cache .mypy_cache .ruff_cache".split(
     " ",
   ),
 );

@@ -195,6 +195,12 @@ export function standingOf(events: readonly LogEvent[], upTo = events.length): s
   return asString(reports.map(({ data }) => data.starter).find(isString) ?? reports[0]?.data.old);
 }
 
+export function referenceSideOf(events: readonly LogEvent[], upTo = events.length) {
+  const [standing, meets] = [standingOf(events, upTo), chained(events)];
+  return ({ data }: Pick<ComparisonReport, "data">): "old" | "fresh" | null =>
+    data.fresh === standing ? "fresh" : data.old === standing || meets ? "old" : null;
+}
+
 export function comparedAs(
   events: readonly LogEvent[],
   harness: string,
@@ -325,8 +331,8 @@ function computePool(events: readonly LogEvent[], upTo = events.length) {
     }
   }
   const reportAt = new Map(lastReports(events, "all", upTo).map((report) => [report.index, report]));
-  const [reference, rulings, awaiting] = [
-    standingOf(events, upTo),
+  const [sideOf, rulings, awaiting] = [
+    referenceSideOf(events, upTo),
     effectiveRulings(events, upTo),
     new Set<string>(),
   ];
@@ -337,7 +343,7 @@ function computePool(events: readonly LogEvent[], upTo = events.length) {
     if (kind === REPORTED) {
       const report = reportAt.get(index);
       if (report === undefined) continue;
-      const side = report.data.fresh === reference ? "fresh" : report.data.old === reference ? "old" : null;
+      const side = sideOf(report);
       for (const task of asStrings(report.data.aside)) {
         outcomes.set(task, "awaiting-review");
         const own = rejectedIn.get(solveKey(report.session, task, textOf(report.data.old))) ?? [];

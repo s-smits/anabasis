@@ -107,11 +107,11 @@ export function objectiveLine(objective: Objective, reader: "exam" | "build" = "
     .map((item) =>
       item.kind === "judge"
         ? `${item.id} (a model marks each answer against private points${hasCode ? ", for half of the total" : ""}${reader === "exam" ? `: ${item.criterion}` : ""})`
-        : `${item.id} (${String(item.weight)})`,
+        : `${item.id}${reader === "exam" ? ` (${String(item.weight)})` : ""}`,
     )
     .join(", ");
   return hasCode
-    ? `${base} Code scores on [0, 1] use the weights shown${items.some(({ kind }) => kind === "judge") ? " for the other half" : ""}. ${listed}.`
+    ? `${base} Code scores on [0, 1]${reader === "exam" ? " use the weights shown" : " make up the total"}${items.some(({ kind }) => kind === "judge") ? " for the other half" : ""}. ${listed}.`
     : `A valid answer beats any invalid one. Compare valid answers on ${quantity} using ${listed}.`;
 }
 

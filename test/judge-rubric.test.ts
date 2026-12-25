@@ -48,6 +48,8 @@ describe("the unified rubric", () => {
       objectiveLine(unit([code("a"), judge("j", criterion)])),
     );
     expect(new Set(lines).size).toBe(1);
+    expect(lines[0]).toContain("Code scores on [0, 1] make up the total for the other half. a, j (");
+    expect(objectiveLine(unit([code("a")]), "exam")).toContain("use the weights shown. a (1).");
     expect(lines[0]).toContain("j (a model marks each answer against private points, for half of the total)");
     const pure = unit([judge("j")]);
     expect(objectiveLine(pure)).not.toMatch(/weight|half/iu);

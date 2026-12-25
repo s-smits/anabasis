@@ -2050,6 +2050,11 @@ describe.concurrent("a Builder session", () => {
         () => {
           writeFileSync(join(bin(s), "greet"), '#!/bin/sh\nexec "$(dirname "$0")/hello"\n');
           rmSync(join(bin(s), "linked"));
+          symlinkSync("../../../log.jsonl", join(bin(s), "linked"));
+          return call("practice", { tasks: ["t-1"] });
+        },
+        () => {
+          rmSync(join(bin(s), "linked"));
           symlinkSync("hello", join(bin(s), "linked"));
           return call("practice", { tasks: ["t-1"] });
         },
@@ -2063,6 +2068,7 @@ describe.concurrent("a Builder session", () => {
     expect(JSON.stringify(s.of(BUILD_CALL)[1])).toContain(
       "harness/.toolchain/bin/greet, harness/.toolchain/bin/linked name your home",
     );
+    expect(JSON.stringify(s.of(BUILD_CALL)[2])).toContain("a link that points outside it");
     expect(s.ran).toHaveLength(2);
     expect(s.ran[1]?.digest).not.toBe(s.digest);
     const greet = Bun.spawnSync([join(s.ran[1]?.dir ?? "", ".toolchain", "bin", "greet")]);
@@ -3406,6 +3412,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(contractJson).toContain('"id": "prose"');
     expect(contractJson).toContain('"kind": "judge"');
     expect(contractJson).not.toContain(secretCriterion);
+    expect(contractJson).not.toContain("weight");
     expect(taskJson).toContain('"taskId": "t-1"');
     expect(writeChecks.trim().split("\n").slice(0, 5)).toEqual([
       "p-denied",

@@ -590,6 +590,30 @@ describe("a keeper's looks, scripted", () => {
     expect(transient.state.acted).toEqual(["start 2"]);
   });
 
+  it("lets a run go whose marker or Auditor keeps ending without a result, and stays with one that gets results", async () => {
+    for (const [kind, result, starts] of [
+      ["referee.marks", { solve: "s-1", share: null }, 3],
+      ["referee.marks", { solve: "s-1", share: 0.5 }, 6],
+      ["referee.batch", { reviewed: [], error: "overloaded" }, 3],
+      ["referee.batch", { reviewed: ["v-1"] }, 6],
+      ["referee.finding", { solve: "s-1", ruling: "solver-fail" }, 6],
+    ] as const) {
+      const { state, look } = scripted();
+      state.open = false;
+      for (let round = 0; round < 6; round += 1) {
+        state.events = [
+          ...state.events,
+          event("referee.turn", { reader: "r-1", stopReason: "toolUse" }),
+          event(kind, result),
+          event(ENDED, { ending: "environment", why: "the judge marked no point of 1 answer" }),
+        ];
+        if (await look(NOW + round * HOUR)) break;
+        state.open = false;
+      }
+      expect(state.acted).toHaveLength(starts);
+    }
+  });
+
   it("exits immediately instead of rotating Claude logins when a non-Claude seat permanently refuses", async () => {
     const opening = (reviewer: string) =>
       event("campaign.opened", {

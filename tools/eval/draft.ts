@@ -307,7 +307,6 @@ export async function runDraft(input: {
   const solves = session === examine && (setting.named.solver ?? opening?.solver ?? null) !== null;
   const marker = auditor === reviewDraft ? auditReader : null;
   const trial = solves ? referenceTrialOf(log, id, setting, input.scripted?.solver, marker) : null;
-  const tried = () => [...referenceTrial(readCompact(log, TRACE_KINDS)).lines.values()];
   let offered = false;
   let last: DraftSeen | undefined;
   const plain = plainAnswers(log);
@@ -345,7 +344,7 @@ export async function runDraft(input: {
       prompt,
       previousFindings: () =>
         persistedDraftDefects(readCompact(log, TRACE_KINDS)).latest.map((f) => formatDraftFinding(f)),
-      trial: tried,
+      trial: () => [...referenceTrial(readCompact(log, TRACE_KINDS)).lines.values()],
       lane: review.lane,
       budget: { modelTurns: modelTurns ?? null, minutes: wallSeconds / 60, solves: setting.solves },
       reading,

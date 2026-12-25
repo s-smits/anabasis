@@ -1605,6 +1605,37 @@ describe.concurrent("a campaign's endings", () => {
     expect(order.slice(0, 4)).toEqual([EXAMINED, "referee.batch", "referee.batch", "comparison.started"]);
   });
 
+  it("has the missing tasks of a frozen pair written and compared before a restart wakes its Builder", async () => {
+    const name = `${STEM}-restarted`;
+    const flags = await prepared(name);
+    const seated = builderScript(winning(), [CHANGE_GUIDE, COMPARE, ...IDLE]);
+    let now = Date.now();
+    const host = {
+      ...HOST,
+      now: () => now,
+      sleep: async () => {
+        now += 200_000;
+      },
+    };
+    const write = supplying(1);
+    await harnessBuilder(flags, {
+      seated,
+      host,
+      examine: async (request, wall) => {
+        append(logFile(name), "campaign.word", { word: "pause", after: "examined", base: 0 });
+        return write(request, wall);
+      },
+    });
+    const before = logOf(name).length;
+    expect([of(name, FROZEN).length, of(name, COMPARED).length]).toEqual([1, 0]);
+    await harnessBuilder([...flags, "--moves", "3"], { seated, host, examine: supplying(7) });
+    const woken = logOf(name)
+      .slice(before)
+      .map(({ kind }) => kind)
+      .filter((kind) => ["build.turn", EXAM_STARTED, COMPARED].includes(kind));
+    expect(woken.slice(0, 2)).toEqual([EXAM_STARTED, COMPARED]);
+  });
+
   it("waits for the Builder provider in the same transcript without repeating a tool", async () => {
     const name = `${STEM}-builder-reset`;
     const reset = Math.floor(Date.now() / 1000) + 60;

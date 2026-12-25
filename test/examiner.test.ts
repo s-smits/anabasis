@@ -218,6 +218,28 @@ describe("a session of any mode", () => {
         { ended: "crashed", crash: limit, note: null },
       ]);
 
+      const worked = mode === "draft" ? [] : [PUT[mode]];
+      const limited = seat(mode, [
+        ...worked,
+        failed(`${limit} (limit reached|${String(Math.floor(Date.now() / 1000) + 60)})`),
+        finish,
+        finish,
+      ]);
+      const slept: number[] = [];
+      const sleep = async (ms: number) => {
+        slept.push(ms);
+      };
+      await examine({ ...limited.request, sleep });
+      expect(limited.of(`${KIND[mode]}.finished`)).toMatchObject([{ crash: null }]);
+      expect(slept).toHaveLength(1);
+      expect(limited.of("campaign.waited")).toMatchObject([{ for: "provider", exam: limited.request.id }]);
+      expect(limited.of(`${KIND[mode]}.started`)).toHaveLength(1);
+      const [cut = [], resumed = []] = limited.sent
+        .slice(worked.length)
+        .map((sent) => asArray(asRecord(JSON.parse(sent))?.messages));
+      expect(cut.length).toBeGreaterThan(worked.length);
+      expect(resumed.slice(0, cut.length)).toEqual([...cut]);
+
       const spent = seat(mode, [fauxAssistantMessage("One turn."), fauxAssistantMessage("Never asked for.")]);
       append(spent.log, "campaign.opened", { budget: { dollars: 0.1, reserve: 0.1 } });
       const metered = billing(spent.request.models(), 0.15);
@@ -1264,7 +1286,7 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(opening).toContain("## Frozen Contract");
     expect(woken).toContain("## Frozen Contract");
     expect(told).toContain("The reference harness was promoted on the step of comparison c-1");
-    expect(told).toContain("New request. No comparison has reported since the previous request.");
+    expect(told).toContain("New request. There are no new outcomes since the previous request.");
     for (const unsaid of ["17", "harder", "wanted"]) expect(told).not.toContain(unsaid);
   });
 

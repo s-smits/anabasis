@@ -22,7 +22,7 @@ Write `.ana/wri/predictions/<run>.md` before the launch, in plain sentences. One
 
 - the commit, what changes against the previous run, and what this run cannot show because changes arrive together
 - the strongest objection to your own expectation
-- a few forecasts as `**f1.** ...`, each with a number, how sure you are, the previous run's value, what would prove it wrong and `Outcome: pending` on its own line. A table works too, with `id` as its first column and an `outcome` column. Cover the work, the exam, the harness and what the Builder could learn
+- at most three forecasts as `**f1.** ...`, each on a number that would make you withdraw a change or stop the run, with how sure you are, the previous run's value, what would prove it wrong and `Outcome: pending` on its own line. A table works too, with `id` as its first column and an `outcome` column. That a seat does as it is asked is no forecast
 - for each forecast that could fail, the change you would then withdraw
 
 After the launch you may add forecasts with the time and what you knew. At the pause, first note what nobody predicted. Then set each outcome (`confirmed`, `refuted`, `inconclusive`, `not-observed`) with its count and add `Log events at resolution: <n>`. A forecast that only a test outside the campaign can settle carries `Outcome (outside): pending` until that test.

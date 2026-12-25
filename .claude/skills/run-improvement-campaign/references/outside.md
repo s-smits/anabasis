@@ -13,13 +13,14 @@ bun run runs pause <campaign> --after reported --eval --yes
 
 `bun run wri regressions --log <log>` exits `1` while an eligible run has no complete paired read. Below `minPromo` nothing is owed.
 
-## Try the moved tools first
+## The Transfer Check comes first
 
-A harness is built on one machine and read on another. Before the pair, `runs bench` therefore starts one solve on the benchmark's machine that asks the Solver itself: your tools were moved here, do they all work? It tries every tool, stage and option on small data of its own, sees no benchmark task and reports in `<store>/exercised/<digest>/report.md`. It costs about one solve.
+A harness is built on one machine and read on another. Before the pair, `runs bench` therefore starts one solve on the benchmark's machine that asks the Solver itself: your tools were moved here, do they all work? It tries every tool, stage and option on small data of its own, sees no benchmark task and reports in `<store>/exercised/<digest>/report.md`. This is the Transfer Check. It costs about one solve.
 
 - The pair starts only when every native tool ran without an error at least once and the report opens with `Broken by the move: none`.
-- Repair a fault of the move in its owner: the export (`score.ts tree`), the provisioning or the machine. Never edit the harness. The new export is tried again.
-- A fault the tool has on every machine belongs to the harness. Leave it and name it beside the score.
+- Repair a fault of the move in its owner: the export (`score.ts tree`), the provisioning or the machine. The new export is tried again.
+- A fault the tool has on every machine belongs to the harness. The kept harness stays as it was built: name the fault beside its score.
+- When the operator asks for a repair, make it in a copy with its own name. Test it on sound work as well as on the faults, and have somebody else try to break it. The copy may earn a reading of its own, which says what its tools can do and nothing about what Anabasis builds.
 - Running `runs bench` again after reading the report goes on as it stands.
 
 ## When a task fails
@@ -28,7 +29,7 @@ One failed task does not end the pair. The plain solver still gets its half once
 
 ## The eight tasks
 
-Pass `--tasks` explicitly to `studies/harness2/score.ts`.
+Together they are the 8-query benchmark. Pass `--tasks` explicitly to `studies/harness2/score.ts`.
 
 | Group | Tasks | Use |
 | --- | --- | --- |

@@ -23,7 +23,7 @@ A wake is never the operator. It gives no permission to launch, continue, stop, 
 | **Log silent** | Look at the process, the last event and the provider's message. A named limit is no fault | the same wait again if the run is alive, a reminder for the reset, or a report of the fault |
 | **Run waits on the operator** (labels, a served model that changed) | Say which decision is theirs and what it costs to wait | a reminder, and the next wait once they have acted |
 | **Pause or move asked** | Read back when it takes effect | a wait on the command, then confirm on the host |
-| **Benchmark started** | Look whether the trial of the moved tools stopped the pair. If so, read its report | a wait on the runner's process |
+| **Benchmark started** | Look whether the Transfer Check stopped the pair. If so, read its report | a wait on the runner's process |
 | **Benchmark ended** | Count the marked tasks on both sides before you read a score | a late marking or the missing half, then the verdict |
 | **Review or investigation ready** | Check each finding at source, repair or say why not | a wait on the checks |
 | **Checks ready** | Read the counts, not the exit code | the step that waited on them |

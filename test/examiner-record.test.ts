@@ -831,7 +831,7 @@ describe("a task the reference passed every attempt on", () => {
     });
   });
 
-  it("lays out what the starter delivered in its last comparison, each try with its own score, and no other harness's work", () => {
+  it("lays out what the starter delivered on the examples and then in its last comparison, each try with its own score, and no other harness's work", () => {
     const s = seat("write", [finish]);
     const { answerFormat: _, ...contract } = s.request.contract;
     const asked = { ...s.request, contract };
@@ -865,6 +865,34 @@ describe("a task the reference passed every attempt on", () => {
     const laidText = (path: string) => readFileSync(join(home, "plain-answers", path), "utf8");
     const memo = (path: string) => laidText(path.replace("<files>", "out/memo.md"));
     try {
+      const trial = { ...condition("v-ex", "h1"), side: "calibrate" as const };
+      log.add("condition.recorded", { id: hashJsonValue(trial), condition: requireJsonValue(trial) });
+      for (const [solve, objective] of [
+        ["c-1", 0.2],
+        ["c-2", 0.6],
+        ["c-3", null],
+      ] as const) {
+        const task = objective === null ? "ex-002" : "ex-001";
+        log.add("solve.started", { solve, task, condition: hashJsonValue(trial) });
+        const files = keepAnswerFiles(s.log, textFiles([{ path: "out/memo.md", text: solve }]));
+        if (objective !== null)
+          log.add("verdict", {
+            solve,
+            task,
+            kind: "pass",
+            answer: null,
+            objective,
+            files: files.map((file) => ({ ...file })),
+          });
+      }
+      record();
+      writing(asked, undefined, { home });
+      expect([laid(), memo("ex-001/1/<files>")]).toEqual([
+        ["ex-001/1/out/memo.md", "ex-001/scores.json"],
+        "c-2",
+      ]);
+      expect(laidText("ex-001/scores.json")).toContain('"computed": 0.6');
+
       log.hold(["a", "b"]);
       log.add("comparison.started", { session: "g-1", starter: "h1", old: "h1", fresh: "h-built" });
       solved("g-1", "a", "h1", [0.4, 0.9]);
@@ -874,7 +902,7 @@ describe("a task the reference passed every attempt on", () => {
       const mode = writing(asked, undefined, { home });
       expect(laid()).toHaveLength(3);
       expect([memo("a/1/<files>"), memo("a/2/<files>")]).toEqual(["g-1 h1 0", "g-1 h1 1"]);
-      expect(laidText("a/scores.json")).toMatch(/"score": 0\.4[^]*"score": 0\.9/u);
+      expect(laidText("a/scores.json")).toMatch(/"computed": 0\.4[^]*"computed": 0\.9/u);
 
       solved("g-2", "b", "h1", [0.7, 0.7]);
       solved("g-2", "b", "h-next", [1, 1]);
@@ -898,7 +926,7 @@ describe("a task the reference passed every attempt on", () => {
         ["a/scores.json"],
       ]);
       expect(laidText("a/scores.json")).toMatch(
-        /"valid": false,\s+"handedIn": false[^]*"valid": true,\s+"score"/u,
+        /"valid": false,\s+"handedIn": false[^]*"valid": true,\s+"computed"/u,
       );
     } finally {
       rmSync(home, { recursive: true, force: true });

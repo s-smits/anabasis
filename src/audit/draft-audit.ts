@@ -136,7 +136,7 @@ function systemPromptOf(revision: boolean, objective: Contract["objective"], can
     "Read the evaluator line by line. Wherever it parses, normalises or compares a value, try sound work as pandas or openpyxl writes it (`4.0` for `4`) and as a professional rounds it. Where code reads free wording, ask for that reader to go, not for a synonym. Probe likely mistakes, and small changes within tolerance that reverse a decision.",
     ...(judge
       ? [
-          "A marker reads each answer alone against `hidden.points`, and what a point covers needs no code. It never sees a point’s source or weight. Attack them with work: write the tidy answer that misleads its recipient and a sound one by another route, and mark both. A point that the first collects, the second loses, the files contradict or two markers read differently is faulty, and so is a missing one that would have caught the first. Points for checks, uncertainty or traceability as such reward show.",
+          "A marker reads each answer alone against `hidden.points`, and what a point covers needs no code. It never sees a point’s source or weight. Attack them with work: write the tidy answer that misleads its recipient and a sound one by another route, and mark both. A point that the first collects, the second loses, the files contradict or two markers read differently is faulty, and so is a missing one that would have caught the first. Points for checks, uncertainty or traceability as such reward show, and an extra that nothing in the request or files calls for separates nobody.",
         ]
       : []),
     "Challenge any grading formula, even in the brief, that rewards worse work.",

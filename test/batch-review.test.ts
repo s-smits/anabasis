@@ -105,7 +105,7 @@ describe("the Auditor's review of new tasks", () => {
       ["t-1", "t-2", "t-3", "bare"],
       [
         repair,
-        edited("t-1", { span: 12, points: pointsOf(5) }),
+        edited("t-1", { span: 12, points: pointsOf(2) }),
         repair,
         edited("t-1", { span: 13, points: pointsOf(6) }),
         repair,
@@ -117,7 +117,7 @@ describe("the Auditor's review of new tasks", () => {
       ],
     );
     expect(said[1]).toContain("has not changed");
-    expect(said[3]).toContain("holds 5 points");
+    expect(said[3]).toContain("holds 2 points");
     expect(said[5]).toContain("no longer passes");
     expect(said[7]).toContain("verify_dir now scores t-1 your way");
     expect(said[9]).toContain("unknown task t-9; choose one of t-1, t-2, t-3");

@@ -354,10 +354,14 @@ export function plainWork(events: readonly LogEvent[]) {
     ({ data }) =>
       starter !== null && data.scored !== null && (data.old === starter || data.fresh === starter),
   );
-  if (report === undefined) return null;
+  const tryOf = triesIn(events);
+  if (report === undefined) {
+    const last = new Map(calibrationsOf(events).map(({ id, start }) => [textOf(start.task), tryOf(id)]));
+    const tasks = [...last].flatMap(([taskId, one]) => (one.kind === null ? [] : [{ taskId, tries: [one] }]));
+    return tasks.length === 0 ? null : { session: "opening", tasks };
+  }
   const side = report.data.old === starter ? "old" : "fresh";
   const names = new Map(proposalsOf(events).map(({ version, taskId }) => [version, taskId]));
-  const tryOf = triesIn(events);
   const tasks = pairsReported(events, report).flatMap(({ task, solves }) => {
     const taskId = names.get(task);
     const tries = (solves?.[side] ?? []).map(tryOf);

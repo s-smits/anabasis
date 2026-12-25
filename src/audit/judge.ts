@@ -54,7 +54,7 @@ const SYSTEM = [
 const HOW_TO_MARK = [
   "Read the whole delivery first. Then take the points one by one, and enjoy the detective work: find the place, or be sure that there is none.",
   "- Met: the work itself shows the point, correct and usable by its recipient, in any sound form and wherever it stands. Another method, order, wording or spelling of the same value counts in full.",
-  "- Not met: it is absent, only announced, covered by a general caveat, wrong against the inputs or the reference data, or contradicted where the recipient acts. Where a point rests on a figure, recompute it.",
+  "- Not met: it is absent or only partly there, only announced, covered by a general caveat, wrong against the inputs or the reference data, or contradicted where the recipient acts. Where a point rests on a figure, recompute it.",
   "The point itself decides, and what shows it only says where to look. Each point stands alone. Length, polish, extra checks and further material earn nothing and cost nothing. Call `record_marks` once, with every point.",
 ].join("\n");
 

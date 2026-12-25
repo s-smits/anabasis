@@ -227,7 +227,7 @@ export function showPlainWork(
     const scores = tries.map(({ kind, checker, marked }) => ({
       valid: kind === "pass",
       ...keyIfDefined("handedIn", kind === null ? false : undefined),
-      score: objectiveOf(checker),
+      computed: objectiveOf(checker),
       items: scoresOf(checker),
       ...(marked === undefined
         ? {}

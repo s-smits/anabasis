@@ -360,7 +360,7 @@ export function plainAnswers(log: string) {
             task,
             plain: { answer, files: readAnswerFiles(log, files) },
             valid,
-            said: valid ? undefined : lines.get(task.taskId),
+            said: lines.get(task.taskId),
           });
       clearShown(home);
       const latest = new Map(kept.map(({ task, plain }) => [task.taskId, plain] as const).toReversed());
@@ -379,7 +379,10 @@ export function plainAnswers(log: string) {
           same ?? refused.find((one) => one.task.taskId === task.taskId && sameFamily(one.task, task));
         if (found === undefined) return [];
         const { said, plain } = found;
-        const when = same === undefined ? "when tried on an earlier version of these files" : "when tried";
+        const when =
+          same === undefined
+            ? "when tried on an earlier version of these files"
+            : "when tried, by the keys and points of that version";
         return [
           { ...plain, taskId: task.taskId, ...(said === undefined ? {} : { said: `${when}, ${said}` }) },
         ];

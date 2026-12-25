@@ -779,8 +779,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
           audit: referee((target) => {
             audits.push(started());
             for (const { taskId, files, said } of target.tried ?? []) {
-              const answer = files?.[0]?.text;
-              tried.push([taskId, said === undefined ? answer : { answer, said }]);
+              tried.push([taskId, { answer: files?.[0]?.text, said }]);
             }
             return SOUND_AUDIT;
           }),
@@ -862,7 +861,12 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     const kept = starting(same, [SOUND], [answering("12"), answering("18"), answering("24")], 2);
     expect((await kept.run("d-1")).ended).toBe("stands");
     expect(kept.audits).toEqual([3]);
-    expect(kept.tried).toEqual(["12", "18", "24"].map((answer, at) => [`ex-00${String(at + 1)}`, answer]));
+    expect(kept.tried).toEqual(
+      ["12", "18", "24"].map((answer, at) => {
+        const said: unknown = expect.stringContaining(`ex-00${String(at + 1)}: valid`);
+        return [`ex-00${String(at + 1)}`, { answer, said }];
+      }),
+    );
 
     const ruled = `${STEM}-trial-ruled`;
     opened(ruled, false, REVIEWER);

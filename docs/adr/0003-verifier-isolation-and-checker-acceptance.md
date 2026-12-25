@@ -6,12 +6,12 @@ Accepted
 
 ## Context
 
-Check programs grade solver answers against hidden task values and optional deliverables. Checks must see only what their brief declares, run offline in isolation, distinguish check faults from host/verifier non-results, and be calibrated mechanically before an exam is frozen.
+Check programs grade solver answers against hidden task values and optional deliverables. Checks must run offline in isolation, keep hidden values out of reach of the programs they run, distinguish check faults from host/verifier non-results, and be calibrated mechanically before an exam is frozen.
 
 ## Decisions
 
-1. **Per-check declared input projection (`src/kernel/verify.ts`, `checkEvaluationRequest`)**
-   Each check receives a freshly projected request containing only its declared public paths, declared deliverable paths, and its own hidden operand (`none`, `required`, or `whole`). Declaring a parent path grants its subtree. A `required` hidden operand that is absent throws immediately rather than silently skipping, distinguishing a broken task from a non-applicable check.
+1. **One frozen request for every check (`src/kernel/verify.ts`, `src/kernel/check-child.ts`)**
+   The cell gets the public task, the answer, the delivered files and `hidden` without its `points` over standard input, and every check reads the same frozen request. Only the task's files and the delivered files stand on disk, so a delivered program that a check runs cannot read a hidden value there. Checks once declared the paths, families and hidden operands they read. None of 1,114 stored exams of October to December 2026 narrowed anything with it, so the declarations were removed.
 
 2. **Offline verifier cell and file integrity (`src/kernel/verify.ts`, `src/kernel/check-child.ts`)**
    - Checks execute inside a dedicated offline command wall (`network: false`) under `HOST_SCRATCH_ROOT`. The check program is copied under read-only `kept/program` so no check file can masquerade as `result.json`, and results are written to `result.json` rather than stdout because checks may print arbitrary output.

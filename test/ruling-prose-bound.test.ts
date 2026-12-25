@@ -35,19 +35,7 @@ beforeAll(() => {
   lay(checks, {
     "brief.json": JSON.stringify({
       correctnessContract: "check-program/v1",
-      truthChecks: [
-        {
-          id: "span",
-          citedDecisionIds: ["R1"],
-          execution: {
-            families: "all",
-            artifactPaths: ["$.span"],
-            publicInputPaths: [],
-            hidden: "none",
-            evidence: { kind: "authored" },
-          },
-        },
-      ],
+      truthChecks: [{ id: "span", citedDecisionIds: ["R1"], execution: {} }],
     }),
   });
 });

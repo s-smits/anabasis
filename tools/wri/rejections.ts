@@ -271,7 +271,6 @@ export function checkRows(events: readonly LogEvent[], disk: OnDisk): string[] {
       id,
       row === undefined ? "not in the reading" : text(row.instrument) || NOT_RECORDED,
       declared === undefined ? NOT_RECORDED : declared.citedDecisionIds.join(",") || "none",
-      declared?.execution.evidence?.kind ?? NOT_RECORDED,
       row === undefined ? "-" : `${String(count(row.caught))}/${String(count(row.named))}`,
       String(totals[id] ?? 0),
       `${String(bySide.reference ?? 0)}/${String(bySide.new ?? 0)}`,
@@ -304,7 +303,7 @@ export function checkRows(events: readonly LogEvent[], disk: OnDisk): string[] {
   const [at, idle] = [text(reading?.checks), asRecord(reading?.doNothing)];
   return [
     `checks: rows of the check program read at ${shortDigest(at || null)}, ${frozen === null ? "none frozen" : at === frozen ? "the frozen one" : `not the frozen ${shortDigest(frozen)}`}; on disk ${disk.version === null ? disk.where : `${disk.where} at ${shortDigest(disk.version)}${disk.version === at ? ", the same" : ", another"}`}; ${String(eventsOf(events, "exam.drafted").length)} exam.drafted, ${String(readings.length)} checker.read`,
-    "id  instrument  rules  evidence  controls caught/named  refused in all  scored ref/new  examiner  practice  under another program  scored stands earned/defect/unclear/unread  labelled  every control passed/refused",
+    "id  instrument  rules  controls caught/named  refused in all  scored ref/new  examiner  practice  under another program  scored stands earned/defect/unclear/unread  labelled  every control passed/refused",
     ...lines,
     `verdicts under ${shortDigest(program)}: ${verdicts.join(", ")}; scored pass rate ${scoredJudged.length === 0 ? "none" : `${String(scoredPasses)}/${String(scoredJudged.length)} (${String(Math.round((100 * scoredPasses) / scoredJudged.length))}%)`}; under another program or before any reading: ${elsewhere}`,
     pass.total === 0

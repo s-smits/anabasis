@@ -304,7 +304,6 @@ suite("rehearsal over a drafted exam", () => {
 it("runs the checks still queued when the last one in flight times out", () => {
   const dir = mkdtempSync(join(tmpdir(), "ana-check-batch-"));
   try {
-    for (const name of ["input", "answer", "hidden"]) writeFileSync(join(dir, `${name}.json`), "{}");
     mkdirSync(join(dir, "running"));
     const mark = join(dir, "mark");
     writeFileSync(mark, `#!/bin/sh\ntouch '${dir}/late'\n`, { mode: 0o755 });
@@ -333,18 +332,8 @@ export const checks = { c0, c1: () => true, c2: () => true, c3: () => Bun.sleep(
         checkMs: 1000,
         width: 1,
         sentinel: "SENTINEL",
-        files: [],
-        checks: Array.from({ length: 4 }, (_, i) => ({
-          checkId: `c${String(i)}`,
-          dir,
-          tools: ["mark"],
-          fileIndices: null,
-          inputs: {
-            input: join(dir, "input.json"),
-            answer: join(dir, "answer.json"),
-            hidden: join(dir, "hidden.json"),
-          },
-        })),
+        request: { publicTask: {}, artifact: {}, hidden: [], files: [], dir },
+        checks: Array.from({ length: 4 }, (_, i) => ({ checkId: `c${String(i)}`, tools: ["mark"] })),
         objective: null,
         rubricItems: [],
       };
@@ -352,6 +341,52 @@ export const checks = { c0, c1: () => true, c2: () => true, c3: () => Bun.sleep(
       const told: unknown = JSON.parse(ran.stdout.toString().split("SENTINEL\n")[1] ?? "null");
       expect([file, told]).toEqual([file, { results: [timedOut, passed, passed, passed], measured: null }]);
       expect(existsSync(join(dir, "late"))).toBe(false);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("leaves no hidden value on the input that a delivered program inherits", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ana-check-input-"));
+  try {
+    mkdirSync(join(dir, "running"));
+    const reread =
+      "import os\ntry: os.lseek(0, 0, 0)\nexcept OSError: pass\nprint(os.read(0, 1000000).decode())\n";
+    for (const [child, file, program] of [
+      [
+        ["python3", "-B", join(REPO, "src/kernel/check-child.py")],
+        "evaluator.py",
+        "import subprocess\ndef check(cid, req):\n    return subprocess.run(['python3', req['dir'] + '/reread.py'], capture_output=True, text=True).stdout.strip() or True\n",
+      ],
+      [
+        [capturedExecPath, join(REPO, "src/kernel/check-child.ts")],
+        "evaluator.mjs",
+        `export const checks = { c0: (req) => {
+  const ran = Bun.spawnSync(["python3", req.dir + "/reread.py"], { stdin: "inherit" });
+  return ran.stdout.toString().trim() || true;
+} };
+`,
+      ],
+    ] as const) {
+      writeFileSync(join(dir, file), program);
+      writeFileSync(join(dir, "reread.py"), reread);
+      const cell = {
+        program: join(dir, file),
+        running: join(dir, "running"),
+        tools: {},
+        toolCeilingMs: 5000,
+        checkMs: 5000,
+        width: 1,
+        sentinel: "SENTINEL",
+        request: { publicTask: {}, artifact: {}, hidden: ["PRIVATE"], files: [], dir },
+        checks: [{ checkId: "c0", tools: [] }],
+        objective: null,
+        rubricItems: [],
+      };
+      const ran = Bun.spawnSync([...child], { cwd: dir, stdin: Buffer.from(JSON.stringify(cell)) });
+      const told: unknown = JSON.parse(ran.stdout.toString().split("SENTINEL\n")[1] ?? "null");
+      expect([file, told]).toEqual([file, { results: [{ passed: true }], measured: null }]);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

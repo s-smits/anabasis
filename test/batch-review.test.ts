@@ -21,19 +21,7 @@ writeFileSync(
   join(checks, "brief.json"),
   JSON.stringify({
     correctnessContract: "check-program/v1",
-    truthChecks: [
-      {
-        id: "span",
-        citedDecisionIds: ["R1"],
-        execution: {
-          families: "all",
-          artifactPaths: [],
-          publicInputPaths: [],
-          hidden: "none",
-          evidence: { kind: "authored" },
-        },
-      },
-    ],
+    truthChecks: [{ id: "span", citedDecisionIds: ["R1"], execution: {} }],
   }),
 );
 writeFileSync(join(checks, "evaluator.ts"), "export const checks = {};\n");

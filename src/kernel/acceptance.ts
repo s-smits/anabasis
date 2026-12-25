@@ -41,7 +41,6 @@ import {
 import { deliverableAnomalies } from "./extract.ts";
 import { eventsOf, type LogEvent } from "./log.ts";
 import {
-  applicableTruthChecks,
   type Brief,
   checkProgramVersion,
   decided,
@@ -51,7 +50,6 @@ import {
   OBJECTIVE,
   objectiveOf,
   remembering,
-  requiredToolsOf,
   scoresOf,
   spelled,
   type Task,
@@ -609,11 +607,10 @@ function controlFault({
 // Acceptance Rule 2: every check passes and refuses controls, catches its named rejects, and resolves declared tools.
 function acceptance(
   brief: Brief,
-  byId: ReadonlyMap<string, Task>,
   runs: readonly ControlAnswerRun[],
   found: (toolId: string) => ToolAvailability,
 ): { readonly checks: readonly CheckReading[]; readonly faults: readonly string[] } {
-  const graded = runs.map(({ task, verdicts: [verdict] }) => ({ task, verdict }));
+  const graded = runs.map(firstVerdict);
   const toolInfo = (tools: readonly string[]) => {
     const missing: string[] = [];
     const byKind: Record<"pack" | "draft" | "host", string[]> = { pack: [], draft: [], host: [] };
@@ -631,22 +628,14 @@ function acceptance(
   const blocked = (verdict: VerifyResult, id: string) =>
     verdict.kind === "fail" && verdict.blocking.includes(id);
   const zero = { refused: 0, named: 0, caught: 0 } as const;
-  const applicable = new Map(
-    [...byId.values()].map((task) => [
-      task.taskId,
-      new Set(applicableTruthChecks(brief, task).map(({ id }) => id)),
-    ]),
-  );
   const checks: CheckReading[] = [
     ...brief.truthChecks.map(({ id, execution }) => {
-      const seen = graded.filter(
-        ({ task, verdict }) => decides(verdict) && applicable.get(task.taskId)?.has(id) === true,
-      );
-      const refused = seen.filter(({ verdict }) => blocked(verdict, id));
+      const seen = graded.filter((verdict) => decides(verdict));
+      const refused = seen.filter((verdict) => blocked(verdict, id));
       const naming = runs.filter((run) => run.refusedBy === id);
       return {
         id,
-        ...toolInfo(requiredToolsOf(execution)),
+        ...toolInfo(execution.requiredToolIds ?? []),
         passed: seen.length - refused.length,
         refused: refused.length,
         named: naming.length,
@@ -656,12 +645,12 @@ function acceptance(
     ...when(codeObjective(brief.objective) !== undefined, {
       id: OBJECTIVE.id,
       ...toolInfo(brief.objectiveTools ?? []),
-      passed: graded.filter(({ verdict }) => objectiveOf(verdict) !== null).length,
+      passed: graded.filter((verdict) => objectiveOf(verdict) !== null).length,
       ...zero,
     }),
   ];
   const unrun = new Map<string, string>();
-  for (const { verdict } of graded) {
+  for (const verdict of graded) {
     const fault = faultyOf(verdict);
     if (fault !== null && !unrun.has(fault.check)) unrun.set(fault.check, fault.reason);
   }
@@ -722,7 +711,7 @@ export async function readChecker(given: Read) {
       `Minimal schema-valid answer was not rejected on ${taskId} (${spelled(verdict)}). Fix: tighten checks so a trivial/empty answer fails every task.`,
     ),
   );
-  const { checks, faults } = acceptance(brief, byId, runs, given.found);
+  const { checks, faults } = acceptance(brief, runs, given.found);
   const probed = given.probes === false ? { faults: [], notes: [] } : await probeReading(given, runs);
   // Acceptance Rule 6: inspect specialist accept deliverables for mechanical anomalies.
   const deliverableNotes = runs

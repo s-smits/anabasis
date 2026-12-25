@@ -5,7 +5,7 @@ import { type AnswerFile, readAnswerFiles } from "../kernel/answer-files.ts";
 import { type Contract, hasJudge } from "../kernel/contract.ts";
 import { append, eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { acceptedAnswers, contentOf, proposalsOf } from "../kernel/solves.ts";
-import { canonicalFamily, poolOf, releasedFamiliesOf } from "../kernel/reports.ts";
+import { canonicalFamily, lastReports, poolOf, releasedFamiliesOf } from "../kernel/reports.ts";
 import { packageGate, type TaskPackage, taskVersion } from "../kernel/task.ts";
 import {
   formatFailureDetails,
@@ -258,7 +258,7 @@ function targetsOf(log: string, versions: readonly string[]): Target[] {
 }
 
 const lastExam = (events: readonly LogEvent[]): string[] => {
-  const since = eventsOf(events, "comparison.reported").at(-1)?.index ?? -1;
+  const since = lastReports(events).at(-1)?.index ?? -1;
   const said = eventsOf(events, "referee.practice").flatMap(({ index, event: { data } }) =>
     index > since && textOf(data.from).endsWith("-exam") ? [textOf(data.message)] : [],
   );

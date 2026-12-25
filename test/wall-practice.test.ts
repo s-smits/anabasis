@@ -325,14 +325,23 @@ describe("the Practice Auditor", () => {
   });
 
   it("compares cost on the work both harnesses did", async () => {
-    const alone = solved(undefined, "p9", OTHER, "P", [1]).map((each) =>
-      each.kind === "solve.finished" ? event(each.kind, { ...each.data, billed: 0.5, seconds: 9 }) : each,
-    );
-    const released = event("task.state", { version: "p9", state: "released" });
-    const { views } = await reviewed([...seedOf({}), ...heldOut("p9"), released, ...alone]);
-    const cost = "on average 0 s and $0.00 on the 2 tasks both worked";
-    expect(views[1]?.[0]).toContain(`Candidate: 5 solves, ${cost}`);
-    expect(views[1]?.[0]).toContain(`Reference: 4 solves, ${cost}`);
+    const priced = (task: string, harness: string, outcome: string, billed: number, seconds: number) =>
+      solved(undefined, task, harness, outcome, [1]).map((each) =>
+        each.kind === "solve.finished" ? event(each.kind, { ...each.data, billed, seconds }) : each,
+      );
+    const released = ["p8", "p9"].map((version) => event("task.state", { version, state: "released" }));
+    const { views } = await reviewed([
+      ...seedOf({}),
+      ...heldOut("p8"),
+      ...heldOut("p9"),
+      ...released,
+      ...priced("p8", OTHER, "PPP", 0.6, 12),
+      ...priced("p8", REFERENCE, "P", 0.3, 6),
+      ...priced("p9", OTHER, "P", 0.5, 9),
+    ]);
+    const shared = "on the 3 tasks both worked";
+    expect(views[1]?.[0]).toContain(`Candidate: 8 solves, on average 4 s and $0.20 ${shared}`);
+    expect(views[1]?.[0]).toContain(`Reference: 5 solves, on average 2 s and $0.10 ${shared}`);
   });
 
   it("lets nothing of an open exam return to a review that may write to the Builder", async () => {

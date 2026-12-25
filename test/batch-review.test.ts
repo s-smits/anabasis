@@ -64,6 +64,7 @@ const HEARD = [
   ["comparison.reported", { session: "g-1" }],
   ["referee.practice", { from: "practice-g-1-after-work", to: "both", message: "A slow tool." }],
   ["referee.practice", { from: "practice-g-1-after-exam", to: "examiner", message: "Keys give it away." }],
+  ["comparison.reported", { session: "g-1" }],
 ] as const;
 async function review(ids: readonly string[], steps: readonly Step[], mayReturn = true, idle = 8) {
   const log = join(mkdtempSync(join(root, "log-")), "log.jsonl");

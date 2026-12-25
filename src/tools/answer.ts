@@ -422,15 +422,10 @@ export const sendMessage = <To extends string>(
     name: "send_message",
     description,
     parameters: Type.Object({
-      to: Type.Optional(
-        Type.Union(
-          recipients.map((each) => Type.Literal(each)),
-          { default: recipients[0] },
-        ),
-      ),
+      to: Type.Union(recipients.map((each) => Type.Literal(each))),
       message: Type.String({ pattern: "\\S" }),
     }),
-    execute: async ({ to = recipients[0], message }) => {
+    execute: async ({ to, message }) => {
       deliver(message.trim(), to);
       return text("Message submitted.");
     },

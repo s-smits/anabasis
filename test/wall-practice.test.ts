@@ -220,7 +220,8 @@ async function reviewed(
             if (solve !== undefined) return ["read_trace", { solve }];
             if (results.length === 3) return ["bash", { command: LOOK }];
             views[besides] = [`${role}\n${opening}`, ...results];
-            return ["send_message", { message: `Seen ${String(listed.length)}.` }];
+            const to = besides === 1 ? "both" : "examiner";
+            return ["send_message", { to, message: `Seen ${String(listed.length)}.` }];
           },
         })),
     4,
@@ -244,7 +245,9 @@ async function reviewed(
         ...reviewer,
         effort: "medium",
         wallSeconds: 75,
-        sleep: async () => {},
+        sleep: async () => {
+          if (halt) halted.abort();
+        },
         models: (_home, _shutdown, _cwd, id) => {
           seats.add(id);
           return reviewer.models();
@@ -313,7 +316,9 @@ describe("the Practice Auditor", () => {
     expect(practiceAdvice([...events, event("build.turn", {})], "builder")).toBe("");
     const written = [...events, event("exam.started", { session: "x-1" }), event("exam.turn", {})];
     expect(practiceAdvice(written, "examiner")).toBe("Seen 8.\n\nSeen 4.");
-    const next = [...written, event("comparison.started", { session: "g-2" })];
+    const ended = (how: string) => [...written, event("exam.finished", { session: "x-1", ended: how })];
+    expect(practiceAdvice(ended("crashed"), "examiner")).toBe("Seen 8.\n\nSeen 4.");
+    const next = ended("supplied");
     expect(practiceAdvice(next, "examiner")).toBe("");
     const later = event("referee.practice", { to: "both", message: "Later." });
     expect(practiceAdvice([...next, later], "examiner")).toBe("Later.");
@@ -348,7 +353,7 @@ describe("the Practice Auditor", () => {
     expect(changed.slice(0, 4)).toEqual(forExaminer.slice(0, 4));
     expect(forExaminer[4]).toMatch(/checks.*key[^0-9]*41.*valid/u);
     expect(changed[4]).toMatch(/checks.*key[^0-9]*42.*valid/u);
-    expect(forBuilder.join("")).not.toMatch(/key|valid/u);
+    expect(forBuilder.join("")).not.toMatch(/key|valid(?! solves)/u);
   });
 
   it("opens the exam after a comparison that is over and not before a pair that is about to freeze", async () => {
@@ -451,6 +456,14 @@ describe("the Practice Auditor", () => {
     expect(waits.map(({ data }) => [data.for, data.referee])).toEqual([
       ["provider", "practice-b-1-after-work"],
     ]);
+  });
+
+  it("opens afresh when it was stopped before the first answer", async () => {
+    const { events, contexts } = await reviewed(seedOf({}), { limit: true, halt: true, again: true });
+    const answers = events.flatMap(({ kind, data }) => (kind === "referee.turn" ? [data.stopReason] : []));
+    expect(answers[0]).toBe("error");
+    expect(notesIn(events).map(({ crash }) => crash)).toEqual([null, null]);
+    expect(contexts[1][1]?.match(/"role":"user"/gu)).toHaveLength(1);
   });
 
   it("records a crash as the review it was, repeats a stopped one, and spends nothing without budget", async () => {

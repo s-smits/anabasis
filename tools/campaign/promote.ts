@@ -60,7 +60,7 @@ export async function runPromote(
     );
     return 1;
   }
-  const from = kept.digest === now ? (promoted(events) ?? least.digest) : now;
+  const from = kept.digest === now ? (rests.at(-1)?.against ?? least.digest) : now;
   append(log, "harness.promoted", {
     harness: kept.digest,
     from,

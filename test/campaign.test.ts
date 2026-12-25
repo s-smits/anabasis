@@ -739,8 +739,14 @@ describe("a campaign", () => {
     expect(opponentOf(read(campaign.log))).toBe(first);
     expect(retainedPromotedDigests(read(campaign.log))).toEqual([first]);
     cpSync(byHand, campaign.log);
-    expect(await runPromote(campaign.log, second, "record", "held its own twice")).toBe(0);
-    expect(read(campaign.log).at(-1)?.data).toMatchObject({ harness: second, from: first });
+    const third = await kept("thrice");
+    compared("g-3", second, third, "no-step", 6);
+    expect(await runPromote(campaign.log, third, "record", "held its own twice")).toBe(0);
+    expect(read(campaign.log).at(-1)?.data).toMatchObject({
+      harness: third,
+      from: second,
+      rests: [{ comparison: "g-3" }],
+    });
   });
 
   it("runs every command under the campaign's recorded setting, and refuses one that names another", async () => {

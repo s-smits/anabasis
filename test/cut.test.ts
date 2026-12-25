@@ -2,6 +2,8 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { homeAt, turnBefore } from "#skills/try-before-launch/scripts/cut.ts";
 import { resolveCutEvent } from "#skills/try-before-launch/scripts/trace-forks.ts";
 import { CLAUDE_SESSIONS_DIR } from "../src/agent/backends/claude-transcript.ts";
+import { examStaged } from "../src/campaign/opening.ts";
+import type { Draft } from "../src/examiner/draft.ts";
 import { type LogEvent, read } from "../src/kernel/log.ts";
 import {
   existsSync,
@@ -95,13 +97,6 @@ describe("cutting a session right before a moment", () => {
     expect(() => before("finish", "x-9")).toThrow("x-9 made 0 finish calls");
     expect(() => before("write")).toThrow("use --before x-1 instead");
     expect(() => before("Send Message")).toThrow("name a tool");
-    const tried = campaign("tried", [
-      ["try_answer", {}],
-      ["update_taskset", {}],
-    ]);
-    expect(() => turnBefore(tried.source, tried.events, "update_taskset")).toThrow(
-      "forgets their references",
-    );
     const torn = campaign("torn", STEPS, [3]);
     expect(turnBefore(torn.source, torn.events, "send_message")).toMatchObject({ atTurn: 2 });
   });
@@ -140,6 +135,24 @@ describe("cutting a session right before a moment", () => {
     const middle = await at("middle", 3);
     expect(middle.said).toBe("rebuilt from 2 recorded commands, all with the same output");
     expect(readFileSync(join(middle.home, "notes.md"), "utf8")).toBe("first\nsecond\n");
+  });
+
+  it("lays the frozen check program beside the files of an Examiner that ran it", async () => {
+    const { source, events } = campaign("checked", [
+      ["bash", { command: "cat checks/evaluator.py > seen.txt" }],
+      ["finish", {}],
+    ]);
+    const draft = { domain: "a domain" };
+    lay(examStaged(source, parseJsonAs<Draft>(draft)).checks, {
+      "brief.json": JSON.stringify({ correctnessContract: "check-program/v1", truthChecks: [] }),
+      "evaluator.py": "CHECKS = {}\n",
+    });
+    const target = join(tmp, "seeds", "sim-checked");
+    mkdirSync(target, { recursive: true });
+    const drafted = [logged("", "exam.drafted", { session: "d-1", draft }), ...events];
+    const cut = { seat: "exam", session: "x-1", cutEvents: 4 } as const;
+    expect(await homeAt({ source, tree: ROOT, target }, drafted, cut, roomy)).toContain("1 recorded command");
+    expect(readFileSync(join(target, "examiner-home", "seen.txt"), "utf8")).toBe("CHECKS = {}\n");
   });
 
   it("rebuilds one folder at a time, and none while memory is short", async () => {

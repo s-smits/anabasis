@@ -1037,7 +1037,7 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
     for (const offset of [0, 1, 2, 3]) {
       const home = mkdtempSync(join(dir, "model-"));
       const id = `note-${String(offset)}`;
-      const input = { message: id };
+      const input = { to: "both", message: id };
       const silent = offset === 2;
       const block = silent
         ? { type: "text", text: "No further findings." }
@@ -1068,7 +1068,7 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
         ].join("\n"),
       );
       writeFileSync(join(home, "delayed.jsonl"), `${JSON.stringify(call)}\n`);
-      const send = sendMessage("both", "Finish the audit", (message) => {
+      const send = sendMessage(["both"], "Finish the audit", (message) => {
         delivered.push(message);
       });
       const result = await runAgent({

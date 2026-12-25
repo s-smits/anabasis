@@ -15,18 +15,21 @@ examples for practice and, after each comparison, every task of it.
 The same Builder conversation receives the result and continues across promotions.
 
 **The Practice Auditor reviews the campaign at two fixed places inside `compare`.** `compare` first
-waits for outstanding work. Before the freeze, one critic advises the Builder and one the Examiner.
-`compare` returns the Builder’s warnings once, in the same notice as practice or releases that
-arrived meanwhile. The next call goes ahead, whether or not the harness changed. The Examiner reads
-its warnings at the top of its next writing request. After the report and the release, the Builder’s
-critic reviews again and its warnings come with the result. At a pause it waits, since nobody would
-read it. A review that a pause or a restart prevented runs when the conversation opens again.
+waits for outstanding work. Before the freeze the Auditor reads the harness and the work and may write
+to the Builder, the Examiner or both. `compare` returns the Builder’s warnings once, in the same
+notice as practice or releases that arrived meanwhile. The next call goes ahead, whether or not the
+harness changed. The Examiner reads its warnings at the top of its next writing request. After the
+report and the release the Auditor reviews again, and its warnings come with the result. At a pause it
+waits, since nobody would read it. A review that a pause or a restart prevented runs when the
+conversation opens again.
 
-Each critic keeps one conversation for the campaign, saved under `auditor/` beside the log, and can
-send several messages within an hour. A copy without that folder, or a seat on `agy`, starts afresh
-with its earlier messages. Its reader name in `referee.practice` holds the last comparison, the place and the
-recipient, and a review recorded under that name does not run again. A crash, a limit or a spent
-budget ends the review and never the comparison.
+After each comparison, and before the first freeze, the review has a second part: the exam opens, and
+from there every message goes to the Examiner. The conversation lasts the whole campaign. It is saved
+under `auditor/work` beside the log, and the second part goes on in a copy, `auditor/exam`. A copy of
+the campaign without that folder, or a seat on `agy`, starts afresh with its earlier messages. Each
+message is a `referee.practice` event of its own as soon as it is sent. The event that closes a part
+has a reader name with the last comparison, the place and the part, and a part recorded under that
+name does not run again. A crash, a limit or a spent budget ends the review and never the comparison.
 
 **The Examiner conversation rests between requests.** An explicit `finish` records `exam.finished`
 and suspends the conversation even if no task was added. The clock stops until the next request.

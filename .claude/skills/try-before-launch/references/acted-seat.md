@@ -35,4 +35,4 @@ Check its answer against what it did. An account of its own reasons is a lead, n
 
 ## A changed reviewer
 
-Before changing what the Draft Auditor, a critic or the Judge is told, give the old and the new text blind to fresh models on the same saved work: one piece it should accept and one with a known fault, at least two tries each. Keep the text that accepts the first and finds the fault in the second. Fewer findings alone prove nothing, because a text can name fewer faults by missing the real one.
+Before changing what an Auditor or the marker is told, give the old and the new text blind to fresh models on the same saved work: one piece it should accept and one with a known fault, at least two tries each. Keep the text that accepts the first and finds the fault in the second. Fewer findings alone prove nothing, because a text can name fewer faults by missing the real one.

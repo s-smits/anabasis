@@ -20,7 +20,7 @@ Work that does not bear on this comes second.
 4. **Count libraries as well as programs** in the line that tells the Builder what its solves used. A library that no solve imports is invisible to it now.
 5. **Let a comparison wait out a network failure**, as a session already does. Six minutes without network ended one after 12.9 hours (reported).
 6. **Let the Auditor change a new task only after an answer of its own shows the fault.** For 7 of 16 repairs in `v26a` no answer had been scored first (reported).
-7. **Compare the cost of two harnesses on the tasks both solved** in the figures the critic gets.
+7. **Compare the cost of two harnesses on the tasks both solved** in the figures the Practice Auditor gets.
 8. **Let the wall audit read every kind of call.** It reads 14% of them, and reports cite its zero as proof. A wider scan of 138,388 calls found nothing either (reported).
 
 What waits for the operator stands in `docs/plan.md`. Two counts belong to it. Of 33 retries after a comparison that ended behind, 25 kept more than 80% of the losing guide and none dropped it (reported). The Examiner's message to the Builder was removed as never used, yet it was used 19 times in 11 runs (checked), and an earlier review called 4 of 4 messages leaks.

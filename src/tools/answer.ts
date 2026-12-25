@@ -413,16 +413,20 @@ export function endingWith(each: AgentTool, line: (id: string) => string | Promi
   };
 }
 
-export const sendMessage = (to: string, description: string, deliver: (message: string) => void): AgentTool =>
+export const sendMessage = <To extends string>(
+  recipients: readonly [To, ...To[]],
+  description: string,
+  deliver: (message: string, to: To) => void,
+): AgentTool =>
   tool({
     name: "send_message",
     description,
     parameters: Type.Object({
-      to: Type.Optional(Type.Union([Type.Literal(to)], { default: to })),
+      to: Type.Union(recipients.map((each) => Type.Literal(each))),
       message: Type.String({ pattern: "\\S" }),
     }),
-    execute: async ({ message }) => {
-      deliver(message.trim());
+    execute: async ({ to, message }) => {
+      deliver(message.trim(), to);
       return text("Message submitted.");
     },
   });

@@ -1,10 +1,11 @@
-import io, json, posixpath, re, sys, xml.etree.ElementTree as ET, zipfile
+import functools, io, json, posixpath, re, sys, xml.etree.ElementTree as ET, zipfile
 
 ERRORS = {"#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!", "#NULL!"}
 UNDECLARED_NS = re.compile(r"</?([A-Za-z_][\w.-]*):")
 MAX_MEMBER_BYTES, MAX_TOTAL_BYTES, MAX_DB_CELL_CHARS, MAX_SQLITE_LENGTH = 16 << 20, 32 << 20, 2000, 16 << 20
 total_read = 0
 tag = lambda el: el.tag.rsplit("}", 1)[-1].rsplit(":", 1)[-1]
+column = lambda ref: functools.reduce(lambda n, ch: n * 26 + ord(ch) - 64, re.match(r"[A-Z]{0,3}", ref).group(), 0)
 num = lambda path: int(m.group(1)) if (m := re.search(r"(\d+)\.xml$", path)) else 0
 text_of = lambda el, name: "".join(n.text or "" for n in el.iter() if tag(n) == name)
 clean_cell = lambda val: re.sub(r"\r\n|[\r\n\t]", " ", val)
@@ -65,7 +66,9 @@ def xlsx(zf, max_cells, max_empty, max_chars):
             if cells >= max_cells or empty >= max_empty: break
             vals = []
             for c in (n for n in row if tag(n) == "c"):
-                cells += 1
+                gap = max(0, column(c.attrib.get("r", "")) - 1 - len(vals))
+                vals.extend([""] * gap)
+                cells += 1 + gap
                 ctype, f, v = c.attrib.get("t"), next((n for n in c if tag(n) == "f"), None), next((n for n in c if tag(n) == "v"), None)
                 vtxt = None if v is None else (v.text or "")
                 shown = clean_cell(shared[int(vtxt)] if ctype == "s" and vtxt and vtxt.isascii() and vtxt.isdigit() and int(vtxt) < len(shared) else text_of(c, "t") if ctype == "inlineStr" else (vtxt or ""))

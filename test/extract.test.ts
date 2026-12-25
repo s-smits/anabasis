@@ -64,6 +64,24 @@ describe("the offline file extractor", () => {
       expect(fairCapLengths(sizes, budget)).toBe(cap);
   });
 
+  it("keeps each value under its own column when a row skips cells, and counts the skipped ones", () => {
+    const text = (ref: string, said: string) => cell(ref, `<is><t>${said}</t></is>`, "inlineStr");
+    const sparse = workbook([
+      [text("A1", "item"), text("B1", "2024"), text("C1", "2025"), text("D1", "2026")],
+      [text("A2", "capex"), cell("D2", "<v>100</v>")],
+      [cell("B3", "<v>7</v>"), cell("", "<v>8</v>")],
+      [text("AB4", "far")],
+    ]);
+    expect(extract(sparse).text.split("\n").slice(1)).toEqual([
+      "item\t2024\t2025\t2026",
+      "capex\t\t\t100",
+      "\t7\t8",
+      `${"\t".repeat(27)}far`,
+    ]);
+    const wide = Array.from({ length: 40 }, (_, at) => [cell(`XFD${String(at + 1)}`, "<v>1</v>")]);
+    expect(extract(workbook(wide)).text.length).toBeLessThan(120_000);
+  });
+
   it("classifies uncached and error formula cells while accepting evaluated table, column-range, and constant formulas cleanly", () => {
     const cases: [string, string[]][] = [
       [cell("A1", "<f>SUM(B1:B3)</f><v>6</v>"), []],

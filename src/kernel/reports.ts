@@ -125,10 +125,11 @@ export function latestBuilt(events: readonly LogEvent[]): string | null {
 export const promoted = (events: readonly LogEvent[], upTo = events.length): string | null =>
   asString(eventsOf(events, REFERENCE_KINDS, upTo).at(-1)?.event.data.harness);
 
-const heldItsOwn = ({ reading, scored }: JsonObject): boolean => {
+const heldItsOwn = ({ reading, scored, screened }: JsonObject): boolean => {
   const tally = asRecord(scored);
   return (
     reading === "no-step" &&
+    screened !== true &&
     tally !== null &&
     tally.vetoed !== true &&
     numberOf(tally.wins) >= numberOf(tally.losses)

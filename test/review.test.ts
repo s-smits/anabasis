@@ -1773,8 +1773,10 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
     );
     expect(covSeat.sent[0]).not.toContain("original, solver");
     expect(covSeat.sent[0]).not.toContain("Host acceptance notes");
-    expect(covSeat.sent[0]).toContain("ranked by the mean of its code score and its share of the points");
-    expect(covSeat.sent[0]).toContain("Judge criterion (memo): Assess decision consequence.");
+    expect(covSeat.sent[0]).toContain(
+      "ranked by the mean of its code score and its weighted share of the points",
+    );
+    expect(covSeat.sent[0]).not.toContain("Assess decision consequence.");
     const direct = setup([
       verifyTask("t-1"),
       reviewCall({ verdict: "sound", findings: [], summary: "ready" }),
@@ -1794,8 +1796,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
         },
       }),
     );
-    expect(direct.sent[0]).toContain("Valid work is ranked by its share of the points");
-    expect(direct.sent[0]).toContain("Judge criterion (figure): Check that the chart supports the decision.");
+    expect(direct.sent[0]).toContain("Valid work is ranked by its weighted share of the points");
     expect([covRes.verdict, covRes.findings.length]).toEqual(["defects", 3]);
     expect(refusedIn(covSeat.log, "referee.draft.refused")).toHaveLength(3);
     expect(covRes.findings.map((f) => formatDraftFinding(f))).toEqual([

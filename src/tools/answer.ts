@@ -21,9 +21,10 @@ import {
 import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { boundText, hasText, plural } from "../meta/text.ts";
 import { compareCodeUnits, hashJsonValue, sha256 } from "../meta/digest.ts";
-import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
+import { capturedJsonParse, capturedJsonStringify, decodedJsonText } from "../meta/json-runtime.ts";
 import {
   asRecord,
+  isRecord,
   isString,
   type JsonObject,
   type JsonValue,
@@ -311,9 +312,29 @@ export function submitTool(
   });
 }
 
+function readLists(parameters: TSchema, args: JsonObject): JsonObject {
+  const fields = asRecord(asRecord(parameters)?.properties) ?? {};
+  return Object.fromEntries(
+    Object.entries(args).map(([name, value]) => {
+      const type = asRecord(fields[name])?.type;
+      const read = type === "array" || type === "object" ? decodedJsonText(value) : value;
+      return [name, isRecord(read) || Array.isArray(read) ? read : value];
+    }),
+  );
+}
+
 export function tool<Parameters extends TSchema>(definition: ToolRegistration<Parameters>): AgentTool {
   return defineTool({
     ...definition,
+    prepareArguments: (given) => {
+      const record = asRecord(given);
+      const args = record === null ? given : readLists(definition.parameters, record);
+      // SAFETY: the caller checks these arguments against the tool's schema before it runs the tool.
+      return (
+        definition.prepareArguments?.(args) ??
+        (args as ReturnType<NonNullable<typeof definition.prepareArguments>>)
+      );
+    },
     execute: async (args, api, context) => {
       const result = await definition.execute(args, api, context);
       if (result.kind !== undefined) return result;

@@ -231,7 +231,7 @@ ${lane === "judged" ? `- ${ASKED}\n- ${POINTED}\n` : ""}- Require every file the
 - Read deliverables at \`submitted/<path>\` inside read-only \`request["dir"]\`; install OSS engines into \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Return \`{"pass": False, "detail": ...}\` for invalid submissions.`,
     `## Examples, Controls & Acceptance
 - Supply >= ${plural(EXAMPLES, "distinct example task")} (each with \`hidden\`), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid \`baseline_controls\` entry with the strongest ordinary answer, which must score below accept beyond ${FLOOR}.
-- \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference first tries each example once. You see how it did, with each point marked, before the review and may revise. The trial refuses nothing.`,
+- \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference first tries each example once. You see how it did${lane === "judged" ? ", with each point marked," : ""} before the review and may revise. The trial refuses nothing.`,
   ].join("\n\n");
 
 const twice = (ids: readonly string[]): string | undefined => ids.find((id, i) => ids.indexOf(id) !== i);

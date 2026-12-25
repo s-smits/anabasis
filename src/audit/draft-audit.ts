@@ -138,7 +138,6 @@ function systemPromptOf(revision: boolean, objective: Contract["objective"], can
           "A marker reads each answer alone against `hidden.points`, and what a point covers needs no code. Attack them with work: write the tidy answer that misleads its recipient and a sound one by another route, and mark both. A point that the first collects, the second loses, the files contradict or two markers read differently is faulty, and so is a missing one that would have caught the first. Points for checks, uncertainty or traceability as such reward show.",
         ]
       : []),
-    "Earlier exams failed here:",
     "Challenge any grading formula, even in the brief, that rewards worse work.",
     "The evaluator also scores later tasks from new families, so score a sound and a mistaken answer to a small task of your own. A reader that fits only these examples is a `coverage-defect`, and one that no example uses is better removed than repaired.",
     !judge

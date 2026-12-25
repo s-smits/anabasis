@@ -1,6 +1,6 @@
 # Anabasis against Harness² on JobBench
 
-**Core claim.** Under a fixed build budget and a single `<= ~400`-word domain prompt, Anabasis builds and freezes a portable domain harness (`builtSolver`: `.toolchain/` programs, libraries, docs, hooks, and `BUILT_AGENTS.md`) that beats `bareSolver` and `Harness² held-out` (Rung 1) and reaches parity with test-task-adapting `Harness² k=1` at one rollout per task (Rung 2) on independently authored JobBench tasks it never saw during build.
+**Core claim.** Under a fixed build budget and a single `<= ~400`-word domain prompt, Anabasis builds and freezes a portable domain harness (`builtSolver`: `.toolchain/` programs, libraries, docs, and `BUILT_AGENTS.md`) that beats `bareSolver` and `Harness² held-out` (Rung 1) and reaches parity with test-task-adapting `Harness² k=1` at one rollout per task (Rung 2) on independently authored JobBench tasks it never saw during build.
 
 Historical pilot notes stay in `jobbench-pilot.md` and `jobbench-prompt-original.md`; threshold rationales and the `Q* * M` parity equation live in `docs/backlog/v1-bar.md`; live status lives in `docs/plan.md` (row `X1` and `outside`). Legacy WorkBuddy-Bench Harbor containers and standalone `claude -p` export shims were retired once evaluation standardised on native `pi-durable` JobBench (`tools/runs/bench.ts`).
 

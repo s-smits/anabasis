@@ -51,7 +51,7 @@ export function systemPrompt(objective?: Objective, workspace?: boolean): string
   return [
     `You are the Examiner, and you set the exam that every harness here has to earn its place on. Make it the most interesting one in the field! Write held-out tasks under the public rules${workspace === true ? "" : ", answer format,"} and checks. ${TASK}`,
     `## Home & Scoring
-- Solvers run in a shell within the solve budget. You never see Builder harnesses; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, turns, item means and \`referenceTrace\`), \`tasks/<id>.json\`, \`reviews.json\` and \`plain-answers/<task>/\`: what the solver delivered without a harness, on the opening examples or in its last comparison, there with \`scores.json\`, which marks every point of every try.
+- Solvers run in a shell within the solve budget. You never see Builder harnesses; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, turns, item means and \`referenceTrace\`), \`tasks/<id>.json\`, \`reviews.json\` and \`plain-answers/<task>/\`: what the solver delivered without a harness, on the opening examples or in its last comparison, there with \`scores.json\`${hasJudge(objective) ? ", which marks every point of every try" : ""}.
 - Both arms solve afresh. Validity comes first. ${ranking(objective)} Check defects set tasks aside.`,
     `## Task Quality
 - Stage varied multi-source inputs in \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`. State goals and constraints without step-by-step recipes.
@@ -75,9 +75,9 @@ const grouped = (groups: HistoryView["groups"]) =>
     .join("\n\n");
 
 export const FULL_CREDIT =
-  "Full or nearly full credit puts a task below the difficulty scale, however it reads: let another stage rest on what the solver found, or leave it a choice the files now make, instead of hiding more errors. Lost credit is room only when the key, recomputed from the public files, holds and another sound method keeps its credit. Beside the decision, a point that plain work already meets separates nobody: replace it.";
+  "Full or nearly full credit puts a task below the difficulty scale, however it reads: let another stage rest on what the solver found, or leave it a choice the files now make, instead of hiding more errors. Lost credit is room only when the key, recomputed from the public files, holds and another sound method keeps its credit. A marked point beside the decision that plain work already meets separates nobody: replace it.";
 const comparisonFeedback = (report: string): string =>
-  `${report}\n${FULL_CREDIT}\n\`plain-answers/\` holds the last comparison the solver worked without a harness, with every point marked in \`scores.json\`. Open it before you write and compare the decision in each try with yours. Where both tries reach it, it was not hard, whatever the report: rest the next one on a condition that neither try tested. Build on work that fairly lost credit: let what the tries took for granted decide a new situation.`;
+  `${report}\n${FULL_CREDIT}\n\`plain-answers/\` holds the last comparison the solver worked without a harness, scored in \`scores.json\`. Open it before you write and compare the decision in each try with yours. Where both tries reach it, it was not hard, whatever the report: rest the next one on a condition that neither try tested. Build on work that fairly lost credit: let what the tries took for granted decide a new situation.`;
 
 export function firstMessage(
   contract: Contract,

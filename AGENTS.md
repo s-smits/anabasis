@@ -47,7 +47,7 @@ Tie changes to a factor and empirical count (`docs/plan.md`, `question-and-facto
 
 ### Two sides and the isolation boundary
 
-The host publishes the public contract, resources and released practice under read-only `shared/` for the Builder, task-writing Examiner and Practice Auditor. Each writes in its own workspace. The Examiner sees per-task reference outcomes. Practice feedback includes outcomes, failure kinds, traces, coarse objective bands and paired signs, never raw values. Held-out feedback is aggregate only. The host also supplies the operator’s brief, limits, budget and task counts.
+The host publishes the public contract, resources and released practice under read-only `shared/` for the Builder, task-writing Examiner and Practice Auditor. Each writes in its own workspace. The Examiner sees per-task reference outcomes. Practice feedback includes outcomes, failure kinds, traces and paired signs, with coarse objective bands only where code alone scores, and never raw values. Held-out feedback is aggregate only. The host also supplies the operator’s brief, limits, budget and task counts.
 
 The Auditor is the exam’s adversary and holds a pen. Before new tasks are registered it answers them, attacks their keys and points, and repairs small faults itself (`src/audit/batch.ts`). The host keeps a repair only when the author’s answer still passes. Larger faults go back to the Examiner, who owns the request, its files and the scorer’s design. A comparison that has begun fixes its tasks.
 
@@ -86,11 +86,11 @@ One persistent Builder (`tools/campaign/harness-builder.ts`) drives `compare`; h
 
 ## 6. A campaign's commands
 
-`tools/campaign/harness-builder.ts` runs unattended to typed endings (`Ending`, `src/campaign/admission.ts`); steer via `tools/campaign/signal.ts`. In new Examiner campaigns, `update_taskset` admits additions, discards named tasks privately and releases whole families for practice. The Auditor may return a new task before registration. Otherwise only the Examiner chooses what to remove. Moves clear admission and stop rules before appending (`campaign-mechanics`).
+`tools/campaign/harness-builder.ts` runs unattended to typed endings (`Ending`, `src/campaign/admission.ts`); steer via `tools/campaign/signal.ts`. In new Examiner campaigns, `update_taskset` admits additions, discards named tasks privately and releases whole families for practice. A practised family may return in a task written later, and the reading shows practised and new kinds apart. The Auditor may return a new task before registration. Otherwise only the Examiner chooses what to remove. Moves clear admission and stop rules before appending (`campaign-mechanics`).
 
 ## 7. How a comparison is read
 
-New Examiner campaigns freeze the challenger and incumbent, register newly proposed tasks and solve both arms afresh. One test at the opening level (default 0.15) decides promotion. The next candidate meets the harness compared last, unless that one lost more tasks than it won or was vetoed (`opponentOf`). Starter re-checks and reverts occur only in older logs (`comparison-reading`). Outcomes (`src/kernel/solve.ts`) split into valid pass, failure, excluded (unruled/`check-defect`/`unclear`), and retried non-result (excluded from denominators). Scoring (`src/kernel/compare.ts`, unweighted, cost unscored) ranks validity first, then each solve’s score on `[0, 1]`: the code objective (a single number without items by its relative gain), or with a Judge item the mean of code and the weighted share of points met (points alone when nothing is computable). Older logs with `referee.pair` votes keep their own reading and continue only at their own commit. One exact one-sided paired test (`isSignificant`) yields the reading beside an embedded A/A control: the sign test where a marker reads the work, with a veto where the lead costs finished work, and signed ranks where code alone scores; stalled rounds with headroom trigger `stopRule`.
+New Examiner campaigns freeze the challenger and incumbent, register newly proposed tasks and solve both arms afresh. One test at the opening level (default 0.15) decides promotion. The next candidate meets the harness compared last, unless that one lost more tasks than it won or was vetoed (`opponentOf`). Starter re-checks and reverts occur only in older logs (`comparison-reading`). Outcomes (`src/kernel/solve.ts`) split into valid pass, failure, excluded (unruled/`check-defect`/`unclear`), and retried non-result (excluded from denominators). Scoring (`src/kernel/compare.ts`, unweighted) ranks validity first, then each solve’s score on `[0, 1]`: the code objective (a single number without items by its relative gain), or with a Judge item the mean of code and the weighted share of points met (points alone when nothing is computable). Older logs with `referee.pair` votes keep their own reading and continue only at their own commit. One exact one-sided paired test (`isSignificant`) yields the reading beside an embedded A/A control: the sign test where a marker reads the work, with a veto where the lead costs finished work, and signed ranks where code alone scores. Cost stays out of the score, but a harness whose solves cost more on average than the reference’s is vetoed, unless its valid solves rise at least in proportion; stalled rounds with headroom trigger `stopRule`.
 
 ## 8. Rules
 
@@ -149,7 +149,7 @@ Plain, calm European English: principles, current behaviour, and rationale—nev
 
 ## 14. Terms and map
 
-**Held-out:** scored, hidden from Builder. **Practice:** released whole-family tasks, unscored. **Valid:** passes checks in limits. **Reference harness:** the one the next candidate meets, `baseStarter` at first. **Round:** Builder + comparison. **Scrub:** stop, no WRI. **Pause:** clean stop → WRI → repairs → draft PR (`terms-and-map.md`).
+**Held-out:** scored, hidden from Builder. **Practice:** released tasks, unscored; their families may return with new data. **Valid:** passes checks in limits. **Reference harness:** the one the next candidate meets, `baseStarter` at first. **Round:** Builder + comparison. **Scrub:** stop, no WRI. **Pause:** clean stop → WRI → repairs → draft PR (`terms-and-map.md`).
 
 ```text
 src/meta leaf owners   src/kernel log, verifier, scoring, folds   src/sandbox Seatbelt/bwrap   src/agent runtimes

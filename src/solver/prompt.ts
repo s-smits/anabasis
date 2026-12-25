@@ -197,7 +197,7 @@ export const promptEnvelope = ({
   const guidance =
     guide === null && capBlock === null
       ? ""
-      : " The harness below was built on other tasks of related kinds. Let its tools take over the stages they fit. Read for yourself the files your conclusion rests on, and if a tool contradicts your own check of them, trust your check. The task’s deliverables, tool permissions, limits and submission rules come before the guide. Native and CLI calls run the same code.";
+      : " The harness below was built on other tasks of related kinds. Use what helps and leave the rest. Read for yourself the files your conclusion rests on, and if a tool contradicts your own check of them, trust your check. The task’s deliverables, tool permissions, limits and submission rules come before the guide. Native and CLI calls run the same code.";
   return [
     "You are an expert coding assistant operating inside pi, a coding agent harness.",
     `<addendum>\n${addendum}${guidance}\n</addendum>`,

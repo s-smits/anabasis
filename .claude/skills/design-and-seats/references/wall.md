@@ -6,11 +6,13 @@ required by any diff.
 
 ### Two sides and one wall
 
-Practice families are permanently excluded from held-out evaluation. Their kind of work may return
-in a new family with other data, sources and another decision. The Builder sees released
-practice tasks, their outcomes and traces. The host gives it a coarse band against the author
-and a paired sign or tally against the reference. Exact scores could allow reconstruction of
-hidden values. Held-out feedback stays aggregate, so the host never names which tasks a candidate won.
+A released task never counts again. Its family may return in a task written after the release, with
+other files and results of its own (`computePool`, `src/kernel/reports.ts`). The Builder sees released
+practice tasks, their outcomes and traces. The host gives it a paired sign or tally against the
+reference, and a coarse band against the author only where code alone scores. Where a marker reads the
+work, that band would teach one author's taste. Exact scores could allow reconstruction of
+hidden values. Held-out feedback stays one tally, never which tasks a candidate won. The split
+into practised and new kinds is for the operator, because it changes with the task that was won.
 
 The Examiner has no channel to the Builder. Older versions offered one, and the five campaigns read
 for this on 24 December 2026 never used it. The Practice Auditor has `send_message`, with one

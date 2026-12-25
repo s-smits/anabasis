@@ -29,7 +29,7 @@ It takes the usual flags except models and `--cap`, and keeps the settings the c
 
 - **Builder** adds one line to the guide, so each harness has a predictable digest.
 - **Solver** follows `--held old:new`. `pass` submits an answer that was accepted before, `fail` one that was rejected, and `none` submits nothing. `--starter` sets the same for the starting harness.
-- **Examiner** proposes the source campaign's later tasks, then up to `--supply N` copies.
+- **Examiner** proposes the source campaign's later tasks, then up to `--supply N` copies. A copy keeps its family, so practised work returns in the next round.
 - **Marker** decides each point from the answer's digest, so equal answers get equal marks.
 
 ## What to expect

@@ -15,7 +15,6 @@ import {
   isWorkspaceContract,
   objectiveLine,
   publicContractHash,
-  publicObjective,
 } from "#src/kernel/contract.ts";
 import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { exampleId, type TaskPackage, taskVersion } from "#src/kernel/task.ts";
@@ -149,9 +148,9 @@ export function sweepResources(brief: PackBrief): PublicResource[] {
     ],
     [
       "public-objective",
-      brief.objective === undefined
+      brief.objective === undefined || brief.objective.items !== undefined
         ? []
-        : [{ ...publicObjective(brief.objective), statement: objectiveLine(brief.objective) }],
+        : [{ ...brief.objective, statement: objectiveLine(brief.objective) }],
     ],
     [
       "public-rule-decisions",

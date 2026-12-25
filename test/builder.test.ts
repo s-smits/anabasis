@@ -2018,7 +2018,7 @@ describe.concurrent("a Builder session", () => {
     const opening = calls.find(({ tool: name }) => name === READ_FILE)?.text;
     expect(opening).toContain("narrative (a model marks each answer against private points)");
     expect(s.sent.join("\n")).not.toContain(criterion);
-    expect(s.sent.join("\n")).toContain("released practice tasks never count");
+    expect(s.sent.join("\n")).toContain("released practice tasks themselves never count");
   });
 
   it("is not given the correctness model a v1 state carries, whose exam holds hidden values", async () => {

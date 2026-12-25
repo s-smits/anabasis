@@ -20,7 +20,7 @@ import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults, departure, frozenChecker } from "../src/kernel/acceptance.ts";
 import { TIE_TOLERANCE } from "../src/kernel/compare.ts";
-import { codeObjective, objectiveLine, publicObjective } from "../src/kernel/contract.ts";
+import { codeObjective, type Objective, objectiveLine, publicObjective } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { billedAll } from "../src/kernel/meter.ts";
 import { HOST_TOOLS_FILE, pinnedEngines, readBrief, verifierToolsDigest } from "../src/kernel/verify.ts";
@@ -541,11 +541,10 @@ describe.concurrent("staging and offline verifier cell reading", () => {
     const first = sweptWith("Every figure carries its unit and source.");
     const second = sweptWith("Answer B is always the better one.");
     expect([second, capturedJsonStringify(first).includes("unit and source")]).toEqual([first, false]);
-    const unjudged = { ...OBJECTIVE, items: [{ id: "a", weight: 1 }] };
-    expect(
-      sweepResources({ ...brief, objective: unjudged }).find(({ name }) => name === "public-objective")
-        ?.content,
-    ).toEqual([{ ...unjudged, statement: objectiveLine(unjudged) }]);
+    const aimOf = (objective: Objective) =>
+      sweepResources({ ...brief, objective }).find(({ name }) => name === "public-objective")?.content;
+    expect(aimOf({ ...OBJECTIVE, items: [{ id: "a", weight: 1 }] })).toBeUndefined();
+    expect(aimOf(OBJECTIVE)).toEqual([{ ...OBJECTIVE, statement: objectiveLine(OBJECTIVE) }]);
   });
 
   it("evaluates Python hidden-target interpreters, interior unit baselines, custom evaluators, and hidden/deliverable probes inside the verifier cell", async () => {

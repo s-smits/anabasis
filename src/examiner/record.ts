@@ -10,6 +10,7 @@ import {
 import {
   calibrationsOf,
   effectiveRulings,
+  familiesOf,
   familySizes,
   type MarkedAnswer,
   marksOf,
@@ -20,6 +21,7 @@ import {
 } from "../kernel/solves.ts";
 import { eventsOf, type LogEvent, REFERENCE_KINDS } from "../kernel/log.ts";
 import {
+  canonicalFamily,
   type ComparisonReport,
   familyConcentration,
   lastReports,
@@ -558,7 +560,7 @@ function supplyHealthLines(
   const request =
     ready < target
       ? "Write fresh tasks for the frozen candidate. Where a kind of work leaves the reference room, write several tasks of it, each with other data and another decision."
-      : "Target met, and now the best part! Read all tasks again as a quick, capable colleague would. Which could they finish in full without one hard thought? Replace the weakest with `update_taskset` while proposals are left, then call `finish`.";
+      : "Target met, and now the best part! Read all tasks again as a quick, capable colleague would. Which new kind of work could they finish in full without one hard thought, and which returning job could they hand in carelessly without a loss? Replace the weakest with `update_taskset` while proposals are left, then call `finish`.";
   const highVariance = [...heldIdByVersion].flatMap(([v, id]) =>
     pool.outcomes.get(v) === "reference-all" && ctx.answered.get(v)?.spread === true ? [id] : [],
   );
@@ -586,7 +588,11 @@ export function taskHistory(
   const { drafts, pool, reference, reports: currentReports, pairsOf, budget } = ctx;
   const promotion = eventsOf(events, REFERENCE_KINDS).at(-1);
   const { wakeAfter, reviews: reviewList = reviewsOf(events) } = opts;
-  const releasedFamilies = [...releasedFamiliesOf(events)].toSorted();
+  const [released, families] = [releasedFamiliesOf(events), familiesOf(events)];
+  const releasedFamilies = [...released.keys()].toSorted();
+  const returning = pool.frontier.filter((version) =>
+    released.has(canonicalFamily(families.get(version) ?? "")),
+  ).length;
   const full = collectTaskRows(ctx, tasks, null);
   const ofReference = ({ data }: (typeof currentReports)[number]) =>
     data.old === reference || data.fresh === reference;
@@ -627,7 +633,8 @@ export function taskHistory(
     const reviews = keep([
       active && formatInventory(cut !== undefined),
       health,
-      releasedFamilies.length > 0 && `Practised families, closed for good: ${releasedFamilies.join(", ")}.`,
+      releasedFamilies.length > 0 &&
+        `Practised families: ${releasedFamilies.join(", ")}. Tasks in the pool that return to one: ${ratio(returning, pool.frontier.length)}.`,
     ]).join("\n");
     let promoted: string | null = null;
     if (promotion !== undefined && (cut === undefined || promotion.index >= cut)) {

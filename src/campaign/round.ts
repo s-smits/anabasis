@@ -92,6 +92,7 @@ const UNCOMPARED: ReadonlySet<string> = new Set([
   "retained",
   "screen",
   "test",
+  "priced",
   "scoring",
 ]);
 
@@ -451,6 +452,7 @@ function begin(request: CheckpointRequest): ComparisonSpec {
     ...keyIfDefined("prediction", request.prediction),
     ...keyIfDefined("screen", request.screen),
     ...keyIfDefined("test", request.judge?.weights.marks === true ? "sign" : undefined),
+    priced: true,
     ...keyIfDefined("objective", request.objective === undefined ? undefined : { ...request.objective }),
     ...keyIfDefined(
       "judge",

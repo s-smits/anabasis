@@ -139,7 +139,7 @@ function systemPromptOf(revision: boolean, objective: Contract["objective"], can
         ]
       : []),
     "Challenge any grading formula, even in the brief, that rewards worse work.",
-    "The evaluator also scores later tasks from new families, so score a sound and a mistaken answer to a small task of your own. A reader that fits only these examples is a `coverage-defect`, and one that no example uses is better removed than repaired.",
+    "The evaluator also scores later tasks, of these kinds and of new ones, so score a sound and a mistaken answer to a small task of your own. A reader that fits only these examples is a `coverage-defect`, and one that no example uses is better removed.",
     !judge
       ? canJudge
         ? "This exam has no Judge. If an essential judgement was lost in drafting, show how a misleading answer could earn full credit."

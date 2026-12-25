@@ -21,6 +21,7 @@ import {
 } from "../src/campaign/comparison.ts";
 import type { PassLabel, Ruling } from "../src/audit/agreement.ts";
 import { climbReportData } from "../src/campaign/climb.ts";
+import { campaignOf } from "../src/campaign/summary.ts";
 import { reportLine } from "../tools/runs/summary.ts";
 import {
   checkpoint,
@@ -73,6 +74,7 @@ interface Used {
   readonly ending: Ending;
   readonly turns?: number;
   readonly objective?: number;
+  readonly billed?: number | null;
 }
 type Table = (version: string, side: Side, nth: number, digest: string) => Ending | Used;
 
@@ -175,7 +177,12 @@ async function setup(responses: FauxResponseStep[], table: Table, from?: string)
     counts.set(key, nth + 1);
     asked.push({ version, side });
     const ended = table(version, side, nth, digest);
-    const { ending, turns = 10, objective }: Used = "ending" in ended ? ended : { ending: ended };
+    const {
+      ending,
+      turns = 10,
+      objective,
+      billed = BILLED,
+    }: Used = "ending" in ended ? ended : { ending: ended };
     const id = `r-${String(asked.length)}-${String(read(log).length)}`;
     record("solve.started", {
       solve: id,
@@ -196,7 +203,7 @@ async function setup(responses: FauxResponseStep[], table: Table, from?: string)
       record("verdict", { solve: id, task: version, kind: "fail", answer, blocking: ["check-a"] });
     }
     const output = ending.outcome === "non-result" && ending.reason === SESSION_LIMIT ? 0 : 900;
-    record("solve.finished", { solve: id, ending, tokens: { output }, turns, billed: BILLED, seconds: 60 });
+    record("solve.finished", { solve: id, ending, tokens: { output }, turns, billed, seconds: 60 });
     return { solve: id, ending };
   };
   const faux = fauxProvider({
@@ -692,6 +699,7 @@ describe("a round", () => {
         level: 0.1,
         defects: 3,
         cap: null,
+        priced: true,
         tasks: HELD,
       },
     ]);
@@ -2042,9 +2050,27 @@ describe("a judged comparison", () => {
     expect(settled.settled).not.toBe("unsettled");
   });
 
-  it("promotes nine small leads over four large losses, unless they cost finished work", async () => {
-    const run = async (id: string, late: (at: number, side: string) => boolean) => {
-      const s = await setup([], (version, side) => (late(twenty.indexOf(version), side) ? LATE : PASS));
+  it("promotes nine small leads over four large losses, unless they cost finished work or more money", async () => {
+    type Price = (at: number, nth: number) => number | null;
+    interface Case {
+      readonly late?: (at: number, side: string, nth: number) => boolean;
+      readonly price?: Price;
+      readonly reference?: Price;
+      readonly leads?: number;
+    }
+    const usual: Price = () => BILLED;
+    const times =
+      (factor: number): Price =>
+      () =>
+        BILLED * factor;
+    const run = async (id: string, { late, price = usual, reference = usual, leads = 9 }: Case) => {
+      const s = await setup([], (version, side, nth) => {
+        const at = twenty.indexOf(version);
+        return {
+          ending: late?.(at, side, nth) === true ? LATE : PASS,
+          billed: (side === "fresh" ? price : reference)(at, nth),
+        };
+      });
       admitTasks(s.log, twenty);
       const fresh = s.paired(id).fresh.digest;
       const report = await checkpoint(
@@ -2056,7 +2082,7 @@ describe("a judged comparison", () => {
             mark: async (version, { comparison, solve }) => {
               const at = twenty.indexOf(version);
               const mine = ranUnder(read(s.log)).find((one) => one.id === solve)?.under.harness === fresh;
-              const share = mine && at < 13 ? (at < 9 ? 0.6 : 0.1) : 0.5;
+              const share = mine && at < 13 ? (at < leads ? 0.6 : 0.1) : 0.5;
               append(s.log, "referee.marks", {
                 comparison,
                 task: version,
@@ -2072,13 +2098,65 @@ describe("a judged comparison", () => {
       return { log: s.log, report };
     };
     const lead = { wins: 9, losses: 4, ties: 7, test: "sign" };
-    const led = await run("g-led", () => false);
-    expect(led.report).toMatchObject({ reading: "step", scored: lead });
-    expect(led.report.scored?.p).toBeCloseTo(0.1334, 4);
-    const finished = await run("g-finished", (at, side) => at < 9 && side === "old");
-    expect(finished.report).toMatchObject({ reading: "step", scored: lead });
-    const costly = await run("g-costly", (at, side) => at >= 9 && at < 13 && side === "fresh");
+    const half = (at: number, side: string, nth: number) => side === "old" && at < 9 && nth === 0;
+    const none = (_at: number, side: string) => side === "old";
+    const once =
+      (nth: number): Price =>
+      (at, one) =>
+        at === 0 && one === nth ? BILLED * 50 : BILLED;
+    const steps: readonly (readonly [string, Case, JsonObject])[] = [
+      ["g-cheaper", { price: times(0.5) }, lead],
+      ["g-unknown-new", { price: (at) => (at === 0 ? null : BILLED * 2) }, lead],
+      ["g-unknown-old", { price: times(2), reference: (at) => (at === 0 ? null : BILLED) }, lead],
+      ["g-in-proportion", { late: half, price: times(1.29) }, lead],
+      ["g-alone", { late: none, price: times(2) }, { wins: 20, losses: 0 }],
+      ["g-one-fewer", { late: (at, side) => side === "fresh" && at === 9 }, lead],
+      ["g-control-first", { reference: once(0) }, lead],
+      ["g-control-second", { reference: once(1) }, lead],
+    ];
+    for (const [id, one, scored] of steps) {
+      const { report } = await run(id, one);
+      expect([id, report.reading, report.scored]).toMatchObject([id, "step", scored]);
+      expect([id, report.scored?.vetoed, report.noise?.vetoed]).toEqual([id, undefined, undefined]);
+    }
+    const costly = await run("g-costly", {
+      late: (at, side) => side === "fresh" && at >= 9 && at < 13,
+      price: times(2),
+    });
     expect(costly.report).toMatchObject({ reading: NO_STEP, scored: { ...lead, vetoed: true } });
+    expect(costly.report.scored?.dearer).toBeUndefined();
+    const refused: readonly (readonly [string, Case, JsonObject])[] = [
+      ["g-overpaid", { late: half, price: times(1.3) }, lead],
+      ["g-nothing", { late: () => true, price: times(1.01) }, { wins: 0, losses: 0, ties: 20 }],
+    ];
+    for (const [id, one, scored] of refused) {
+      const { report } = await run(id, one);
+      expect([id, report]).toMatchObject([
+        id,
+        { reading: NO_STEP, scored: { ...scored, vetoed: true, dearer: true } },
+      ]);
+    }
+    const led = await run("g-led", {});
+    expect(led.report.scored?.p).toBeCloseTo(0.1334, 4);
+    const dearer = await run("g-dearer", { price: times(1.01) });
+    expect(dearer.report).toMatchObject({
+      reading: NO_STEP,
+      scored: { ...lead, vetoed: true, dearer: true },
+    });
+    const before = read(dearer.log).map((one) => {
+      const { priced: _priced, ...terms } = one.data;
+      return one.kind === "comparison.started" ? { ...one, data: terms } : one;
+    });
+    const shown = (log: string) =>
+      campaignOf(read(log)).steps.flatMap((one) =>
+        one.step === "comparison" ? [[one.vetoed, one.dearer]] : [],
+      );
+    expect(shown(dearer.log)).toEqual([[false, true]]);
+    const behind = await run("g-behind", { price: times(1.01), leads: 4 });
+    expect(behind.report.scored).toMatchObject({ wins: 4, losses: 9, vetoed: true, dearer: true });
+    expect(shown(behind.log)).toEqual([[false, false]]);
+    const free = fixedIn(before, "g-dearer");
+    expect(free === null ? null : compareLog(before, free, NO_LABELS).reading).toBe("step");
     const older = read(led.log).map((one) => {
       const { test: _sign, ...terms } = one.data;
       return one.kind === "comparison.started" ? { ...one, data: terms } : one;

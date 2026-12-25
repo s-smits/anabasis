@@ -513,9 +513,9 @@ function readOf(mechanism: Mechanism, tasks: readonly Task[], level: number, met
 
 const stepsUnder = (mechanism: Mechanism, candidates: readonly Comparison[]) =>
   new Set(
-    candidates.filter(({ tasks, level, test }) => {
+    candidates.filter(({ tasks, level, test, dearer }) => {
       const read = readOf(mechanism, tasks, level, test);
-      return !read.screened && read.up && (mechanism.guard?.(tasks) ?? true);
+      return dearer !== true && !read.screened && read.up && (mechanism.guard?.(tasks) ?? true);
     }),
   );
 
@@ -775,8 +775,9 @@ export async function panelMain(args: CommandArgs, tree: Tree, base: Mechanism):
   const allTasks = comparisons.flatMap(({ tasks, aa }) => [...tasks, ...aa]);
   const differ = allTasks.filter((t) => knobs.score(t) !== base.score(t)).length;
   const otherwise = comparisons.filter(
-    ({ kind, tasks, level, test, reading }) =>
-      kind === "candidate" && readOf(base, tasks, level, test).up !== (reading === "step"),
+    ({ kind, tasks, level, test, dearer, reading }) =>
+      kind === "candidate" &&
+      (dearer !== true && readOf(base, tasks, level, test).up) !== (reading === "step"),
   ).length;
   const split = args.value("split");
   const named = args.flag("named")

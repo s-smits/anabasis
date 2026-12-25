@@ -376,7 +376,8 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(untouched).toContain("harness/ is the reference harness: there is nothing to compare");
     expect(firstRun).toContain("reference 0/0, candidate 20/20 (100%)");
     expect(firstRun).not.toContain("private-missing-file");
-    expect(sameAgain).toContain("harness/ is the reference harness: there is nothing to compare");
+    expect(sameAgain).toContain("which a comparison has read against the reference, and nothing in it has");
+    expect(sameAgain).toContain("5 tied (inconclusive)");
     expect(secondRun).toContain("Compared harness");
     expect(secondRun).not.toContain("Solver tool-call errors");
     const round = [FROZEN, EXAM_STARTED, COMPARED, REPORTED];

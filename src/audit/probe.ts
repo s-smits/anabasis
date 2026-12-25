@@ -203,9 +203,9 @@ export function writeReadings(dir: string, files: readonly AnswerFile[]): void {
   for (const [nth, file] of files.entries()) {
     const preview = previewOf(file);
     if (preview === null) continue;
-    const flat = file.path.replaceAll("/", "__");
-    const name =
-      taken.has(flat.toLowerCase()) || Buffer.byteLength(flat) > 240 ? `file-${String(nth + 1)}` : flat;
+    let name = file.path.replaceAll("/", "__");
+    for (let n = nth + 1; taken.has(name.toLowerCase()) || Buffer.byteLength(name) > 240; n += 1)
+      name = `file-${String(n)}`;
     taken.add(name.toLowerCase());
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, `${name}.extracted.txt`), [...headOf(preview), preview.text].join("\n"));

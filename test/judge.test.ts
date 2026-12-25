@@ -437,7 +437,7 @@ describe("the Judge", () => {
     );
     expect([sent.length, error]).toEqual([2, null]);
     expect(data?.extracts).toEqual({ files: files.length, empty: 0, faults: 1, truncated: 0 });
-    const long = `${"n".repeat(245)}.docx`;
+    const [long, taken] = [`${"n".repeat(245)}.docx`, `file-${String(files.length + 3)}`];
     const reading = await marked(
       (seen) =>
         seen.includes("Extraction incomplete")
@@ -446,14 +446,14 @@ describe("the Judge", () => {
       {
         files: [
           ...files,
-          ...["a/b.docx", "a__b.docx", long].map((path) => ({ path, base64: docx })),
+          ...[taken, "a/b.docx", "a__b.docx", long].map((path) => ({ path, base64: docx })),
           { path: "ascii.pdf", base64: btoa("%PDF-1.4 torn") },
         ],
       },
     );
     expect(reading.sent).toHaveLength(2);
     const texts = ["report.docx", "a/b.docx", "a__b.docx", long].map((path) => `${path} (document)\\nChart`);
-    for (const part of [...texts, "bad.docx (binary)\\n", "ascii.pdf (pdf)\\n"])
+    for (const part of [...texts, `${taken} (`, "bad.docx (binary)\\n", "ascii.pdf (pdf)\\n"])
       expect(reading.sent[1]).toContain(part);
     const [shown = ""] = sent;
     expect(kinds.filter(({ path }) => shown.includes(`${path}\\n  [image: read`))).toEqual(

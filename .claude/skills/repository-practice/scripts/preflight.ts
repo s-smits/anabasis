@@ -61,16 +61,13 @@ const SHOWN = 5;
 const CATEGORY_OF: readonly (readonly [RegExp, string])[] = [
   [/^tools\/wri\/|^\.claude\/skills\/whole-run-investigation\//u, "investigation"],
   [/^(?:AGENTS\.md|README\.md|docs\/)|\.md$/u, "docs"],
-  [/^src\/kernel\/(?:log|task|trace|reports)\.ts$|^packages\/ui\//u, "log"],
+  [/^src\/kernel\/(?:log|task|solves|trace|reports)\.ts$|^packages\/ui\//u, "log"],
   [/^tools\/campaign\/(?:close|host)\.ts$|^src\/agent\/session\.ts$|^src\/kernel\/meter\.ts$/u, "economy"],
   [
-    /^src\/kernel\/(?:compare|size|condition)\.ts$|^src\/campaign\/(?:comparison|round|admission)\.ts$|^tools\/campaign\/checkpoint\.ts$|^\.claude\/skills\/(?:comparison-reading|promotion-tuner)\//u,
+    /^src\/kernel\/(?:compare|points)\.ts$|^src\/campaign\/(?:comparison|round|admission)\.ts$|^tools\/campaign\/checkpoint\.ts$|^\.claude\/skills\/(?:comparison-reading|promotion-tuner)\//u,
     "comparison",
   ],
-  [
-    /^src\/campaign\/(?:climb|scheduler|state)\.ts$|^tools\/campaign\/(?:promote|campaign-actions)\.ts$/u,
-    "climb",
-  ],
+  [/^src\/campaign\/(?:climb|scheduler)\.ts$|^tools\/campaign\/(?:promote|campaign-actions)\.ts$/u, "climb"],
   [
     /^src\/(?:builder|harness)\/|^\.claude\/skills\/design-and-seats\/scripts\/harness-versions\.ts$/u,
     "harness",

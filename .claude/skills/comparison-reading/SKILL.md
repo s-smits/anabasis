@@ -34,4 +34,4 @@ bun .claude/skills/comparison-reading/scripts/starter-reads.ts <log|dir|name>...
 
 ## Transfer-first claim bar (before claiming any gain or fix)
 
-An in-loop `step` alone proves no gain. Lead with the outside read, then the fresh pair, then what decided it. [references/attribution-and-proof.md](references/attribution-and-proof.md) §2 holds the bar and the report template.
+An in-loop `step` alone proves no gain. Lead with the outside read, then the fresh pair, then what decided it. [references/attribution-and-proof.md](references/attribution-and-proof.md) §2 holds the bar and the report template. Before you open a task to learn why two outside arms differ, seal half of them ([outside.md](../run-improvement-campaign/references/outside.md)).

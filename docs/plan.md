@@ -66,7 +66,7 @@ Each line says what holds and what would open it again.
 | Scored set | `SIZE = { tasks: 20, solves: 2 }`, `MIN_POWERED_TASKS = 15` (`src/kernel/compare.ts`). With a larger `--target` the start waits for three quarters of it, the early stop reads half of the tasks and the Examiner may propose `1.8` tasks for each one asked |
 | Score | Validity first, then `[0, 1]`: the code objective (`TIE_TOLERANCE = 0.01`, a single number without items by its relative gain), averaged with the weighted share of points met, or that share alone where nothing is computable. Cost stays out of the score and can only refuse a step |
 | Solve budget and effort | `50` model turns and `30` minutes (`LIMITS`, `src/campaign/opening.ts`). Default effort `hhmm` on `opus` and `gpt`, `mmll` on `astra` (`tools/runs/fresh.ts`) |
-| Network in a solve | Open for both sides of a campaign alike, closed for the verifier. Outside runs audit the hosts a solve reached (`studies/shared/pi-solve.ts`) |
+| Network in a solve | Open for both sides of a campaign alike, closed for the verifier. Outside runs keep search away from the benchmark's own sites and look in each trace for its sources (`studies/harness2/score.ts`) |
 
 ## Decisions for the operator
 

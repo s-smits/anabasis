@@ -38,11 +38,6 @@ export const USED =
   /(?:^|\s*\n)Turn \d+ of \d+; \d+ of \d+ minutes? used; \d+ (?:drafts?|proposals?) left\.$/u;
 export const WALL: ExaminerSandbox = { repoRoot: REPO, packRoots: [] };
 export const CONTRACT: Contract = {
-  answerFormat: {
-    type: "object",
-    properties: { answer: { type: "string" }, unit: { type: "string" } },
-    required: ["answer", "unit"],
-  },
   conventions: "SI units.",
   rules: [
     { id: "R1", statement: "The answer is the base times six." },
@@ -54,12 +49,12 @@ export const CHECKS = [
   { id: "check-product", assertion: "The answer is six times the base.", families: "all" as const },
   { id: "check-unit", assertion: "The unit is N.", families: "all" as const },
 ];
-export const EXAMPLE: Task = {
-  taskId: "e-1",
-  family: "fixture",
-  publicInput: { base: 2 },
-  hidden: { seed: 5 },
-};
+export const posed = (base: number, rest: JsonObject = {}): JsonObject => ({
+  instruction: "Report six times the base.",
+  base,
+  ...rest,
+});
+export const EXAMPLE: Task = { taskId: "e-1", family: "fixture", publicInput: posed(2), hidden: { seed: 5 } };
 const BASES = [2, 3, 4];
 export const HANDED = "answer.txt";
 export const handed = (text: string) => ({ files: [{ path: HANDED, text }] });
@@ -106,7 +101,7 @@ export const failed = (said: string) => fauxAssistantMessage("", { stopReason: "
 export const bash = (command: string) => call("bash", { command });
 export const instance = (base: number | null) => ({
   family: "fixture",
-  public_input: base === null ? null : { base },
+  public_input: base === null ? null : posed(base),
   hidden: { seed: 1 },
 });
 export const propose = (...bases: (number | null)[]) => call("update_taskset", { add: bases.map(instance) });
@@ -222,10 +217,7 @@ export function seat<M extends Mode>(mode: M, responses: readonly FauxResponseSt
       ],
     }),
   );
-  writeFileSync(
-    join(program, "evaluator.ts"),
-    `export const checks = { "check-product": (r) => r.artifact.answer === String(r.publicTask.publicInput.base * 7) };\n`,
-  );
+  writeFileSync(join(program, "evaluator.py"), pythonCheck('given == str(public["base"] * 6)'));
   const sent: string[] = [];
   const faux = fauxProvider({
     models: [
@@ -287,6 +279,6 @@ export function seat<M extends Mode>(mode: M, responses: readonly FauxResponseSt
         .filter((event) => event.kind === kind)
         .map(({ data }) => (isString(data.text) ? { ...data, text: data.text.replace(USED, "") } : data)),
     versionOf: (taskId: string, base: number) =>
-      taskVersion(pack({ taskId, family: "fixture", publicInput: { base }, hidden: { seed: 1 } })),
+      taskVersion(pack({ taskId, family: "fixture", publicInput: posed(base), hidden: { seed: 1 } })),
   };
 }

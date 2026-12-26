@@ -1,6 +1,6 @@
 import { copyHarness, writeProgramsControl } from "#src/builder/store.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
-import { draftOf } from "#src/campaign/opening.ts";
+import { draftRecord } from "#src/campaign/opening.ts";
 import {
   BARE_HARNESS_DIGEST,
   formatKeys,
@@ -198,7 +198,7 @@ export async function placeHarness(dir: string, source: "base" | "starter" | Sou
 export async function answerKeysOfSource(source: "base" | "starter" | Source): Promise<string[]> {
   if (isString(source)) return [];
   const log = await logAcross(source.campaign);
-  const format = asRecord(draftOf(read(log, TRACE_KINDS))?.answerFormat);
+  const format = asRecord(draftRecord(read(log, TRACE_KINDS))?.answerFormat);
   return format === null ? [] : [...new Set(formatKeys(format))];
 }
 

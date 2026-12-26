@@ -99,7 +99,6 @@ const CHECK = "check-canary-51c2";
 const REASON = "reason-canary-9d07";
 const SETUP_CLAIM = "claim-setup-3e8";
 const CONTRACT: Contract = {
-  answerFormat: { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] },
   conventions: "SI units.",
   rules: [{ id: "R1", statement: "The answer is the base times six." }],
   scope: "Fixture.",
@@ -750,8 +749,8 @@ describe.concurrent("a Builder session", () => {
     await session({ ...s.request, campaign: () => ({ hook: () => "", tools: [] }) }, s, s.walled);
     const opening = s.of(BUILD_CALL)[2]?.text;
     expect(opening).toContain("Public rules of the domain:");
-    expect(opening).toContain(JSON.stringify(s.request.contract.answerFormat));
-    expect(opening).toContain("public/resources/");
+    expect(opening).toContain("submits its created or modified files");
+    expect(opening).toContain("shared/resources.json are appended to INSTRUCTION.md");
     expect(opening).not.toContain(note);
     const turns = s
       .of(BUILD_CALL)

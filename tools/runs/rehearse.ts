@@ -9,8 +9,7 @@ import type { AuditorConfig } from "#src/audit/auditor.ts";
 import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/programs.ts";
 import type { Control } from "#src/kernel/acceptance.ts";
-import { isWorkspaceContract } from "#src/kernel/contract.ts";
-import { ANSWER_FILE, DELIVERABLES, readAnswerFiles } from "#src/kernel/answer-files.ts";
+import { readAnswerFiles } from "#src/kernel/answer-files.ts";
 import { calibrationsOf, examinerSessions, proposalsOf, verdictsOf } from "#src/kernel/solves.ts";
 import { LOG_FILE, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { taskSets } from "#src/kernel/task.ts";
@@ -228,9 +227,7 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
           bash
             ? ["bash", { command: `printf %s ${shellQuote(content)} > ${path}` }]
             : ["write", { path, content }];
-        const workspace = isWorkspaceContract(campaign.contract);
-        const delivered = (control?.files ?? []).flatMap(({ path, text, base64 }) => {
-          const at = workspace ? path : `${DELIVERABLES.folder}/${path}`;
+        const delivered = (control?.files ?? []).flatMap(({ path: at, text, base64 }) => {
           if (!bash) return text === undefined ? [] : [put(at, text)];
           const chunks = (base64.match(/.{1,65536}/gsu) ?? []).map(
             (chunk) => `printf %s ${shellQuote(chunk)} | base64 -d >> ${shellQuote(at)}`,
@@ -240,14 +237,7 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
           );
         });
         const by = scripted(
-          [
-            ...(answer === null
-              ? []
-              : workspace
-                ? delivered
-                : [...delivered, put(ANSWER_FILE, JSON.stringify(answer))]),
-            ...(wanted === "none" ? [] : [["submit", {}] as const]),
-          ],
+          [...(answer === null ? [] : delivered), ...(wanted === "none" ? [] : [["submit", {}] as const])],
           campaign.limits.turns + 1,
         );
         const done = await campaign.solveOnce(task, harness, { ...campaign.test, ...by }, kill, comparison);
@@ -330,7 +320,7 @@ function scriptedExaminer(
 ): Session<"write"> {
   const answers = answersOf(graded, null);
   let copies = 0;
-  const callsFor = (wanted: number, workspace: boolean): (readonly [string, JsonObject])[] => {
+  const callsFor = (wanted: number): (readonly [string, JsonObject])[] => {
     const own = later.splice(0, wanted);
     const copied: Task[] = [];
     while (own.length + copied.length < wanted && copies < supply && answered.length > 0) {
@@ -352,9 +342,7 @@ function scriptedExaminer(
       const files = (answer.files ?? []).map((f) =>
         f.text !== undefined ? { path: f.path, text: f.text } : { path: f.path, base64: f.base64 },
       );
-      return workspace
-        ? { ...instance, files }
-        : { ...instance, answer: answer.answer, ...(files.length === 0 ? {} : { files }) };
+      return { ...instance, files };
     });
     return [
       ...(add.length === 0 ? [] : [["update_taskset", { add }] as const]),
@@ -365,7 +353,7 @@ function scriptedExaminer(
     ];
   };
   return (request, wall) => {
-    const queue = callsFor(request.wanted, isWorkspaceContract(request.contract));
+    const queue = callsFor(request.wanted);
     const pull: FauxResponseFactory = () => {
       const call = queue.shift();
       if (call === undefined) throw new Error("No more faux responses queued");
@@ -379,7 +367,7 @@ function scriptedExaminer(
         : async (examined: Examined) => {
             const ask = await rest(examined);
             if (ask !== null) {
-              queue.splice(0, queue.length, ...callsFor(ask.wanted, isWorkspaceContract(ask.contract)));
+              queue.splice(0, queue.length, ...callsFor(ask.wanted));
               turns.push(...queue.map(() => pull));
             }
             return ask;

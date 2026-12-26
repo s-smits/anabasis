@@ -3,9 +3,7 @@ import { claimRoot, solveDirs } from "../src/sandbox/policy.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
-import { FileError } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import type { Contract } from "../src/kernel/contract.ts";
 import {
   chmodSync,
   mkdirSync,
@@ -40,18 +38,6 @@ import { lay } from "./helpers/lay.ts";
 const PYTHON_ZIP =
   "UEsDBBQACAAIAKyMcl0AAAAAAAAAAAAAAAAYAAAAeGwvd29ya3NoZWV0cy9zaGVldDEueG1ssynOSE0tcUksSbSzKcovVyiyVTJSsrNJBjGcQKw0u+BQXw1HQytHS00b/TQ7mzI7QyM9Uxv9Mjsb/WQgBuoCkghjAFBLBwgiyBpNQwAAAFIAAABQSwMEFAAIAAgArIxyXQAAAAAAAAAAAAAAAAwAAAB4bC9lbXB0eS54bWwDAFBLBwgAAAAAAgAAAAAAAABQSwMEFAAIAAAAAAAhAAAAAAAAAAAAAAAAAAkAAAB4bC9tZWRpYS9QSwcIAAAAAAAAAAAAAAAAUEsBAhQDFAAIAAgArIxyXSLIGk1DAAAAUgAAABgAAAAAAAAAAAAAAIABAAAAAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbFBLAQIUAxQACAAIAKyMcl0AAAAAAgAAAAAAAAAMAAAAAAAAAAAAAACAAYkAAAB4bC9lbXB0eS54bWxQSwECFAMUAAgAAAAAACEAAAAAAAAAAAAAAAAACQAAAAAAAAAAAAAAgAHFAAAAeGwvbWVkaWEvUEsFBgAAAAADAAMAtwAAAPwAAAAAAA==";
 
-const CONTRACT: Contract = {
-  answerFormat: {
-    type: "object",
-    additionalProperties: false,
-    properties: { span: { type: "number" }, note: { type: "string" } },
-    required: ["span"],
-  },
-  conventions: "",
-  rules: [],
-  scope: "Beams.",
-};
-
 const homes: string[] = [];
 afterAll(() => {
   for (const home of homes) rmSync(home, { recursive: true, force: true });
@@ -62,7 +48,7 @@ function solving(desk: Desk = openDesk(), seeded: Readonly<Record<string, string
   homes.push(home);
   const env = new NodeExecutionEnv({ cwd: home });
   const log = join(home, "log.jsonl");
-  const registered = submitTool(desk, CONTRACT, seeded);
+  const registered = submitTool(desk, seeded);
   const submit = async (params: { malformed?: string } = {}) => {
     const api: Pick<ToolExecutionApi, "callId" | "env"> = { callId: "call", env };
     // SAFETY: submit reads only `api.env` from the execution API.
@@ -74,18 +60,16 @@ function solving(desk: Desk = openDesk(), seeded: Readonly<Record<string, string
       details: result.details,
     };
   };
-  const answer = (content: string) => writeFileSync(join(home, "answer.json"), content);
-  return { home, log, desk, env, submit, answer };
+  return { home, log, desk, env, submit };
 }
 
 describe("submit", () => {
   it("captures nested text and binary bytes once and logs only their manifest", async () => {
     const s = solving();
-    s.answer('{"span":4}');
     lay(s.home, {
-      "deliverables/reports/a.txt": "résultat\n",
-      "deliverables/copy.txt": "résultat\n",
-      "deliverables/book.bin": Buffer.from([0xff, 0, 0xfe]),
+      "reports/a.txt": "résultat\n",
+      "copy.txt": "résultat\n",
+      "book.bin": Buffer.from([0xff, 0, 0xfe]),
     });
     expect((await s.submit()).terminate).toBe(true);
     expect(s.desk.files?.find((file) => file.path === "reports/a.txt")?.text).toBe("résultat\n");
@@ -102,7 +86,7 @@ describe("submit", () => {
     expect(readFileSync(s.log, "utf8")).not.toContain("base64");
     expect(readFileSync(s.log, "utf8")).not.toContain("résultat");
     const manifest = verdictsOf(read(s.log)).get("s")?.files ?? [];
-    writeFileSync(join(s.home, "deliverables", "reports", "a.txt"), "changed after submit");
+    writeFileSync(join(s.home, "reports", "a.txt"), "changed after submit");
     expect(readAnswerFiles(s.log, manifest)).toEqual(files);
     const first = manifest[0];
     if (first === undefined) throw new Error("missing manifest");
@@ -110,62 +94,41 @@ describe("submit", () => {
     expect(() => readAnswerFiles(s.log, manifest)).toThrow("does not match its manifest");
   });
 
-  it.each(["root", "file", "directory", "backslash", "closed", "locked", "shut"])(
-    "refuses a %s symlink out of the deliverables folder, a backslash in a name or a closed file or folder, then permits a retry",
-    async (kind) => {
-      const s = solving();
-      s.answer('{"span":4}');
-      const folder = join(s.home, "deliverables");
-      const outside = join(s.home, "outside");
-      lay(outside, { "memo.md": "x" });
-      if (kind === "root") symlinkSync(outside, folder);
-      else {
-        const sub = join(folder, "sub");
-        mkdirSync(sub, { recursive: true });
-        if (kind === "backslash") writeFileSync(join(sub, String.raw`a\b`), "");
-        else if (kind === "closed") writeFileSync(join(sub, "closed"), "", { mode: 0 });
-        else if (kind === "locked") chmodSync(sub, 0);
-        else if (kind === "shut") chmodSync(folder, 0);
-        else symlinkSync(kind === "file" ? join(s.home, "answer.json") : s.home, join(folder, "escape"));
-      }
-      const result = await s.submit();
-      expect(result.terminate).toBe(false);
-      expect(result.text).toMatch(/symlink|symbolic|directory|a\\b holds a backslash|permission denied/u);
-      expect(s.desk.submitted).toBeUndefined();
-      if (kind === "shut") chmodSync(folder, 0o700);
-      if (kind === "locked") chmodSync(join(folder, "sub"), 0o700);
-      rmSync(folder, { recursive: true, force: true });
-      expect((await s.submit()).terminate).toBe(true);
-    },
-  );
-
-  it("refuses a file swapped for a link after the listing, and a folder it cannot look at", async () => {
+  it("leaves out links and what it may not read, and refuses a backslash in a name, then permits a retry", async () => {
     const s = solving();
-    s.answer('{"span":4}');
-    mkdirSync(join(s.home, "deliverables"));
-    symlinkSync(join(s.home, "answer.json"), join(s.home, "deliverables", "swapped"));
-    const [listDir, fileInfo] = [s.env.listDir.bind(s.env), s.env.fileInfo.bind(s.env)];
+    const outside = join(s.home, "node_modules");
+    lay(s.home, { "node_modules/memo.md": "x", "sub/kept.txt": "kept", "locked/a.txt": "x" });
+    writeFileSync(join(s.home, "sub", "closed"), "", { mode: 0 });
+    chmodSync(join(s.home, "locked"), 0);
+    symlinkSync(outside, join(s.home, "folder-link"));
+    symlinkSync(join(outside, "memo.md"), join(s.home, "sub", "file-link"));
+    const odd = join(s.home, "sub", String.raw`a\b`);
+    writeFileSync(odd, "");
+    const refused = await s.submit();
+    expect(refused.terminate).toBe(false);
+    expect(refused.text).toContain(String.raw`a\b holds a backslash`);
+    expect(s.desk.submitted).toBeUndefined();
+    rmSync(odd);
+    expect((await s.submit()).terminate).toBe(true);
+    chmodSync(join(s.home, "locked"), 0o700);
+    expect(s.desk.submitted).toEqual({ files: ["sub/kept.txt"] });
+  });
+
+  it("refuses a file swapped for a link after the listing", async () => {
+    const s = solving();
+    symlinkSync(s.log, join(s.home, "swapped"));
+    const listDir = s.env.listDir.bind(s.env);
     s.env.listDir = async (path, context) => {
       const listed = await listDir(path, context);
       return listed.ok
         ? { ...listed, value: listed.value.map((each) => ({ ...each, kind: "file" })) }
         : listed;
     };
+    writeFileSync(s.log, "");
     expect((await s.submit()).text).toMatch(/symlink|symbolic/u);
-    s.env.listDir = listDir;
-    s.env.fileInfo = async () => ({ ok: false, error: new FileError("permission_denied", "no entry") });
-    expect((await s.submit()).text).toContain("no entry");
-    s.env.fileInfo = fileInfo;
     expect(s.desk.submitted).toBeUndefined();
   });
 
-  it("reads an answer.json that links to the answer, as head -c read it", async () => {
-    const s = solving();
-    lay(s.home, { "out/answer.json": '{"span": 5}' });
-    symlinkSync(join(s.home, "out", "answer.json"), join(s.home, "answer.json"));
-    expect((await s.submit()).text).toBe("Submitted.");
-    expect(s.desk.submitted).toEqual({ span: 5 });
-  });
   it("refuses paths leaving the folder even in a malformed capture or manifest", () => {
     expect(textFiles([{ path: "a".repeat(255), base64: "eA==" }])).toHaveLength(1);
     const full = (bytes: number) => [{ path: "full.bin", base64: Buffer.alloc(bytes).toString("base64") }];
@@ -284,8 +247,7 @@ describe("submit", () => {
 
   it.each(["file", "total"])("refuses bytes over the %s bound", async (kind) => {
     const s = solving();
-    s.answer('{"span":4}');
-    const folder = join(s.home, "deliverables");
+    const folder = join(s.home, "out");
     mkdirSync(folder);
     if (kind === "file") writeFileSync(join(folder, "large.bin"), Buffer.alloc(16 * 1024 * 1024 + 1));
     else {
@@ -305,12 +267,10 @@ describe("submit", () => {
 
   it("accepts exactly 64 files and refuses a 65th even when every file is empty", async () => {
     const s = solving();
-    s.answer('{"span":4}');
-    mkdirSync(join(s.home, "deliverables"));
-    for (let index = 0; index < 65; index++) writeFileSync(join(s.home, "deliverables", String(index)), "");
+    for (let index = 0; index < 65; index++) writeFileSync(join(s.home, String(index)), "");
     expect((await s.submit()).text).toContain("64 files");
     expect(s.desk.submitted).toBeUndefined();
-    rmSync(join(s.home, "deliverables", "64"));
+    rmSync(join(s.home, "64"));
     expect((await s.submit()).terminate).toBe(true);
     expect(s.desk.files).toHaveLength(64);
   });
@@ -325,38 +285,16 @@ describe("submit", () => {
   });
 
   it("keeps the accepted answer's digest in durable details and ends the round", async () => {
-    const { answer, desk, submit } = solving();
-    answer('{"span":4}');
+    const { home, desk, submit } = solving();
+    writeFileSync(join(home, "a.txt"), "4");
     expect(await submit()).toMatchObject({
-      details: { answerDigest: hashJsonValue({ span: 4 }) },
+      details: { answerDigest: hashJsonValue({ files: ["a.txt"] }) },
       terminate: true,
     });
-    expect(desk.submitted).toEqual({ span: 4 });
-    expect(desk.files).toBeUndefined();
-    answer('{"span":8}');
+    writeFileSync(join(home, "b.txt"), "8");
     expect((await submit()).terminate).toBe(true);
-    expect(desk.submitted).toEqual({ span: 4 });
-  });
-
-  it("refuses invalid files without ending the task, then accepts a valid retry", async () => {
-    const { desk, submit, answer } = solving();
-    for (const [content, reason] of [
-      [null, /no answer\.json/u],
-      ['{"span": 4,', /not JSON/u],
-      ['{"span": "wide"}', /answer format/u],
-      ['{"span": "4"}', /answer format/u],
-      ['{"span": 4, "depth": 1}', /answer format/u],
-      [JSON.stringify({ span: 1, note: "x".repeat(1024 * 1024) }), /larger.*1048576/u],
-    ] as const) {
-      if (content !== null) answer(content);
-      const result = await submit();
-      expect(result.terminate).toBe(false);
-      expect(result.text).toMatch(reason);
-      expect(desk.submitted).toBeUndefined();
-    }
-    answer('{"span": 4}'.padEnd(1024 * 1024));
-    expect((await submit()).terminate).toBe(true);
-    expect(desk.submitted).toEqual({ span: 4 });
+    expect(desk.submitted).toEqual({ files: ["a.txt"] });
+    expect(desk.files).toEqual(textFiles([{ path: "a.txt", text: "4" }]));
   });
 
   it("shows a long result as its first and last lines, within what an agent may see", async () => {
@@ -364,7 +302,7 @@ describe("submit", () => {
     const long = tool({
       name: "long",
       description: "Long output.",
-      parameters: submitTool(openDesk(), CONTRACT).parameters,
+      parameters: submitTool(openDesk()).parameters,
       execute: async () => text(said.join("\n")),
     });
     const api: Pick<ToolExecutionApi, "callId"> = { callId: "call" };
@@ -383,7 +321,7 @@ describe("submit", () => {
       tool({
         name: "say",
         description: "Says it.",
-        parameters: submitTool(openDesk(), CONTRACT).parameters,
+        parameters: submitTool(openDesk()).parameters,
         execute: async () => {
           if (said === "") throw new Error("nothing to say");
           return text(said);
@@ -408,28 +346,19 @@ describe("submit", () => {
     }
   });
 
-  it("reads literal shell metacharacters safely without invoking a shell", async () => {
-    const { desk, submit, answer } = solving();
-    answer('{"span": 4, "note": "$(touch ran); `id`"}');
-    expect((await submit()).terminate).toBe(true);
-    expect(desk.submitted).toEqual({ span: 4, note: "$(touch ran); `id`" });
-  });
-
   it("ends the task flagged where the solver says it is malformed, and reads no file", async () => {
-    const { desk, submit, answer } = solving();
-    answer('{"span": 4}');
+    const { home, desk, submit } = solving();
+    writeFileSync(join(home, "a.txt"), "4");
     const blank = solving();
-    const refused = await blank.submit({ malformed: "  " });
-    expect(refused.terminate).toBe(false);
-    expect(refused.text).toMatch(/no answer\.json/u);
-    expect(blank.desk.flagged).toBeUndefined();
+    expect((await blank.submit({ malformed: "  " })).text).toBe("Submitted.");
+    expect(blank.desk).toEqual({ submitted: { files: [] }, flagged: undefined });
     expect((await submit({ malformed: " The span is given twice, as 4 m and 5 m. " })).terminate).toBe(true);
     expect(desk).toEqual({ submitted: undefined, flagged: "The span is given twice, as 4 m and 5 m." });
     expect((await submit()).terminate).toBe(true);
     expect(desk.submitted).toBeUndefined();
   });
 
-  it("captures new and modified plain workspace files when deliverables/ is empty, skipping unchanged inputs, host metadata and what it may not read", async () => {
+  it("captures new and modified workspace files, skipping unchanged inputs and host metadata", async () => {
     const unchangedBytes = Buffer.from("a,b\n1,2\n");
     const editedBytes = Buffer.from("x,y\n3,4\n");
     const seeded = { "data/in.csv": sha256(unchangedBytes), "data/edit.csv": sha256(editedBytes) };
@@ -438,15 +367,9 @@ describe("submit", () => {
       "data/in.csv": unchangedBytes,
       "data/edit.csv": "x,y\n3,99\n",
       "report.md": "# Summary\n",
-      "public/task.json": "{}",
       ".cache/tmp.txt": "skip",
     });
-    writeFileSync(join(s.home, "closed.txt"), "skip", { mode: 0 });
-    mkdirSync(join(s.home, "closed"), { mode: 0 });
-    mkdirSync(join(s.home, "deliverables"));
-    s.answer('{"span":4}');
     expect((await s.submit()).terminate).toBe(true);
-    chmodSync(join(s.home, "closed"), 0o700);
     expect(s.desk.files?.map(({ path, text: body }) => [path, body])).toEqual([
       ["data/edit.csv", "x,y\n3,99\n"],
       ["report.md", "# Summary\n"],
@@ -455,7 +378,6 @@ describe("submit", () => {
     const fullSeeded = Buffer.alloc(16 * 1024 * 1024, 97);
     const large = solving(openDesk(), { "z-input.bin": sha256(fullSeeded) });
     lay(large.home, { "a-output.txt": "x", "z-input.bin": fullSeeded });
-    large.answer('{"span":4}');
     writeFileSync(join(large.home, "z-input.bin"), Buffer.alloc(DELIVERABLES.bytes, 98));
     expect((await large.submit()).text).toContain("z-input.bin is larger than");
     writeFileSync(join(large.home, "z-input.bin"), fullSeeded);
@@ -478,19 +400,19 @@ describe("submit", () => {
           toolTree: null,
           limits: { shellDefaultSeconds: 10, shellMaxSeconds: 20 },
         });
-        lay(dirs.home, { "answer.json": '{"span":7}', "note.txt": "walled-output", "~": "tilde-file" });
+        lay(dirs.home, { "note.txt": "walled-output", "~": "tilde-file" });
         const desk = openDesk();
         const api: Pick<ToolExecutionApi, "callId" | "env"> = { callId: "call", env };
         const submit = () =>
           // SAFETY: submit reads only `api.env` from the execution API.
-          submitTool(desk, CONTRACT).execute({}, api as ToolExecutionApi, BACKGROUND_CONTEXT);
+          submitTool(desk).execute({}, api as ToolExecutionApi, BACKGROUND_CONTEXT);
         const large = join(dirs.home, "large.bin");
         writeFileSync(large, Buffer.alloc(DELIVERABLES.bytes + 1));
         expect(JSON.stringify((await submit()).output)).toContain("large.bin is larger than");
         rmSync(large);
         const submitted = await submit();
         expect(submitted.control?.terminate).toBe(true);
-        expect(desk.submitted).toEqual({ span: 7 });
+        expect(desk.submitted).toEqual({ files: ["note.txt", "~"] });
         expect(desk.files?.map(({ path, text: body }) => [path, body])).toEqual([
           ["note.txt", "walled-output"],
           ["~", "tilde-file"],
@@ -498,7 +420,7 @@ describe("submit", () => {
         const big = tool({
           name: "big",
           description: "Large output.",
-          parameters: submitTool(desk, CONTRACT).parameters,
+          parameters: submitTool(desk).parameters,
           execute: async () => text("x".repeat(60_000)),
         });
         // SAFETY: spill reads only `api.env` from the execution API.
@@ -519,9 +441,9 @@ describe("submit", () => {
   );
 
   it("serializes concurrent submit calls so desk is never both submitted and flagged", async () => {
-    const { desk, env, answer } = solving();
-    answer('{"span": 9}');
-    const submit = submitTool(desk, CONTRACT);
+    const { home, desk, env } = solving();
+    writeFileSync(join(home, "a.txt"), "9");
+    const submit = submitTool(desk);
     const api: Pick<ToolExecutionApi, "callId" | "env"> = { callId: "concurrent", env };
     // SAFETY: submit reads only `api.env` from the execution API.
     const execApi = api as ToolExecutionApi;
@@ -533,10 +455,10 @@ describe("submit", () => {
     await expect(submit.execute({}, execApi, stopped)).rejects.toThrow("cancelled");
     // SAFETY: a call without a place to work is refused before anything else is read.
     const nowhere = { callId: "nowhere" } as ToolExecutionApi;
-    await expect(submitTool(openDesk(), CONTRACT).execute({}, nowhere, BACKGROUND_CONTEXT)).rejects.toThrow(
+    await expect(submitTool(openDesk()).execute({}, nowhere, BACKGROUND_CONTEXT)).rejects.toThrow(
       "environment",
     );
-    expect(desk.submitted).toEqual({ span: 9 });
+    expect(desk.submitted).toEqual({ files: ["a.txt"] });
     expect(desk.flagged).toBeUndefined();
   });
 });

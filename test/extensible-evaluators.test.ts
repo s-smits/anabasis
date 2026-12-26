@@ -7,7 +7,7 @@ import { poolOf } from "../src/kernel/reports.ts";
 import { proposalsOf } from "../src/kernel/solves.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import type { Task, Verifier } from "../src/kernel/verify.ts";
-import { EVALUATOR_PY_FILE } from "../src/meta/bundle-layout.ts";
+import { EVALUATOR_FILE } from "../src/meta/bundle-layout.ts";
 import { requireJsonValue } from "../src/meta/digest.ts";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
@@ -90,7 +90,7 @@ function fixture() {
   const log = join(dir, "log.jsonl");
   const staged = stageExam(dir, draft);
   const { brief, tasks } = readPack(staged.bundle, staged.checks);
-  const contract = contractOf(brief, draft.answerFormat);
+  const contract = contractOf(brief);
   append(log, "campaign.opened", { attended: false, prompt: draft.scope });
   append(log, "exam.drafted", { session: "d-1", draft: requireJsonValue(draft) });
   append(log, "contract.frozen", {
@@ -122,7 +122,7 @@ function admitLater(log: string, values: readonly number[]): Task {
   const later = { ...draft, ...checkerFields(extension) };
   const staged = stageExam(dirname(log), later);
   const { brief } = readPack(staged.bundle, staged.checks);
-  const contract = contractOf(brief, later.answerFormat);
+  const contract = contractOf(brief);
   const checker = liveChecker(contract, { checks: staged.checks, tools: join(staged.bundle, ".toolchain") });
   append(log, "checker.admitted", { digest: checker.checks, source: requireJsonValue(extension) });
   const written = values.map((n, i): Task => {
@@ -218,7 +218,7 @@ it("refuses a task of an earlier log whose scoring program is unknown or changed
   expect(() => unknown.pack(task)).toThrow("Unknown");
   expect(() => unknown.packages()).toThrow("Unknown");
   expect(() => reopen(admitted({ digest: "0".repeat(64) }))).toThrow("changed");
-  const file = join(route.pack(task).checks, EVALUATOR_PY_FILE);
+  const file = join(route.pack(task).checks, EVALUATOR_FILE);
   writeFileSync(file, `${extension.evaluator} `);
   expect(() => route.pack(task)).toThrow("changed");
   expect(() => route.packages()).toThrow("changed");

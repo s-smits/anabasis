@@ -3,41 +3,22 @@
 // and across campaign admissions/continuity (Rules 8-9):
 //   Rule 1  Control determinism & expected verdict (`controlFault`)
 //   Rule 2  Check, objective & declared-tool coverage (`acceptance`)
-//   Rule 3  Do-nothing schema rejection (`doNothingAnswer`, `readChecker`)
+//   Rule 3  Rejection of a delivery without files (`IDLE`, `readChecker`)
 //   Rule 4  Task-swap binding (`probeReading` -> `[unbound:<taskId>]`)
 //   Rule 5  Hidden-value sensitivity (`probeReading` -> `[hidden]`)
 //   Rule 6  Deliverable binding & integrity (`probeReading` -> `[files]`, `[unchecked-file:*]`, `readChecker` -> `[deliverable:*]`)
 //   Rule 7  Baseline validity & rubric sensitivity (`rubricSensitivity` -> `[baseline:*]`, `[flat:*]`, `[baseline-item:*]`, `[binary:*]`, `[ceiling:*]`, `[unprobed:*]`)
 //   Rule 8  Instrument & judge admission (`authoredFaults`, `unadmitted`)
 //   Rule 9  Frozen contract & checker continuity (`frozenChecker`, `departure`)
-import { capturedJsonStringify, resolveJsonPointer } from "../meta/json-runtime.ts";
-import {
-  asRecord,
-  asString,
-  asStrings,
-  isNumber,
-  isString,
-  type JsonObject,
-  type JsonValue,
-  keyIfDefined,
-  numberOf,
-  textOf,
-  typeName,
-} from "../meta/json-shape.ts";
+import { capturedJsonStringify } from "../meta/json-runtime.ts";
+import { asRecord, asString, isString, type JsonValue, keyIfDefined, typeName } from "../meta/json-shape.ts";
 import { isSafePathSegment } from "../meta/path.ts";
 import { pooled } from "../meta/subprocess.ts";
 import { hashJsonValue } from "../meta/digest.ts";
 import { plural } from "../meta/text.ts";
 import type { AnswerFile } from "./answer-files.ts";
 import { objectiveScoreDelta, TIE_TOLERANCE } from "./compare.ts";
-import {
-  answerFormatFault,
-  codeObjective,
-  type Contract,
-  contractHash,
-  hasJudge,
-  isWorkspaceContract,
-} from "./contract.ts";
+import { codeObjective, type Contract, contractHash, hasJudge } from "./contract.ts";
 import { deliverableAnomalies } from "./extract.ts";
 import { eventsOf, type LogEvent } from "./log.ts";
 import {
@@ -143,47 +124,9 @@ function sameHiddenSchema(left: JsonValue | undefined, right: JsonValue | undefi
 }
 
 const NO_FILES: readonly AnswerFile[] = [];
+// Acceptance Rule 3: a delivery without files must fail every task.
+const IDLE = { files: [] };
 const when = <T>(holds: boolean, one: T): T[] => (holds ? [one] : []);
-
-type SmallestFn = (inner: JsonValue | undefined) => JsonValue;
-const DO_NOTHING_BY_TYPE: Readonly<Record<string, (held: JsonObject, smallest: SmallestFn) => JsonValue>> = {
-  object: (held, smallest) => {
-    const props = asRecord(held.properties) ?? {};
-    const req = asStrings(held.required);
-    return Object.fromEntries(req.map((name) => [name, smallest(props[name])]));
-  },
-  array: (held, smallest) => Array.from({ length: numberOf(held.minItems) }, () => smallest(held.items)),
-  string: (held) => "x".repeat(numberOf(held.minLength)),
-  number: (held) =>
-    isNumber(held.minimum) ? held.minimum : isNumber(held.exclusiveMinimum) ? held.exclusiveMinimum + 1 : 0,
-  boolean: () => false,
-};
-
-// Acceptance Rule 3: synthesise the minimal schema-valid answer so checks must reject empty work.
-function doNothingAnswer(
-  schema: JsonValue | undefined,
-  root: JsonValue | undefined = schema,
-  following: readonly string[] = [],
-): JsonValue {
-  const held = asRecord(schema);
-  if (held === null) return null;
-  const smallest: SmallestFn = (inner) => doNothingAnswer(inner, root, following);
-  if (isString(held.$ref) && held.$ref.startsWith("#")) {
-    return following.includes(held.$ref)
-      ? null
-      : doNothingAnswer(asRecord(resolveJsonPointer(root, held.$ref.slice(1))), root, [
-          ...following,
-          held.$ref,
-        ]);
-  }
-  if (held.const !== undefined) return held.const;
-  if (Array.isArray(held.enum)) return held.enum[0] ?? null;
-  const choice = [held.anyOf, held.oneOf].find((options) => Array.isArray(options));
-  if (Array.isArray(choice)) return smallest(choice[0]);
-  const rawType = Array.isArray(held.type) ? held.type[0] : held.type;
-  const kind = rawType === "integer" ? "number" : textOf(rawType);
-  return DO_NOTHING_BY_TYPE[kind]?.(held, smallest) ?? null;
-}
 
 const UNIT_HIGHER = { direction: "higher", scale: "unit" } as const;
 const SPECIALIST_CEILING = 0.8;
@@ -303,19 +246,18 @@ type Probe =
   | (BaseProbe & { readonly kind: "single"; readonly omittedPath: string });
 type Probed<P extends BaseProbe = Probe> = P & { readonly verdict: VerifyResult };
 
-function singleFileOmissions(
-  run: { readonly answer: JsonValue; readonly files?: readonly AnswerFile[] },
-  workspace: boolean,
-): { readonly files: readonly AnswerFile[]; readonly answer?: JsonValue; readonly omittedPath: string }[] {
+function singleFileOmissions(run: {
+  readonly answer: JsonValue;
+  readonly files?: readonly AnswerFile[];
+}): { readonly files: readonly AnswerFile[]; readonly answer?: JsonValue; readonly omittedPath: string }[] {
   const files = run.files ?? [];
   if (files.length <= 1) return [];
   const rec = asRecord(run.answer);
   return files.map((target, at) => {
     const next = files.filter((_, i) => i !== at);
-    const nextAnswer =
-      workspace && Array.isArray(rec?.files)
-        ? { ...rec, files: next.map(({ path }) => path).toSorted() }
-        : undefined;
+    const nextAnswer = Array.isArray(rec?.files)
+      ? { ...rec, files: next.map(({ path }) => path).toSorted() }
+      : undefined;
     return { files: next, ...keyIfDefined("answer", nextAnswer), omittedPath: target.path };
   });
 }
@@ -344,11 +286,10 @@ export async function probeWitnessFiles(input: {
   readonly notes: readonly string[];
 }> {
   const { contract, verify, task, witness, verdict, signal } = input;
-  if (!isWorkspaceContract(contract) || (witness.files ?? []).length === 0)
-    return { fault: null, retry: null, notes: [] };
+  if ((witness.files ?? []).length === 0) return { fault: null, retry: null, notes: [] };
   const coded = codeObjective(contract.objective);
   const stillPasses = (other: VerifyResult) => withinGap(coded, objectiveOf(verdict), other);
-  const empty = await verify(task, { files: [] }, signal, []);
+  const empty = await verify(task, IDLE, signal, []);
   if (empty.kind === "non-result") return { fault: null, retry: empty.reason, notes: [] };
   if (empty.kind === "pass")
     return {
@@ -356,7 +297,7 @@ export async function probeWitnessFiles(input: {
       retry: null,
       notes: [],
     };
-  const probed = await pooled(singleFileOmissions(witness, true), PROBES_AT_ONCE, async (probe) => ({
+  const probed = await pooled(singleFileOmissions(witness), PROBES_AT_ONCE, async (probe) => ({
     probe,
     res: await verify(task, probe.answer ?? witness.answer, signal, probe.files),
   }));
@@ -384,7 +325,6 @@ async function runProbes(given: Read, accepted: readonly ControlAnswerRun[]) {
   const others = (run: ControlAnswerRun) => tasks.filter((other) => other.taskId !== run.taskId);
   const hiddenOf = (task: Task) => capturedJsonStringify(task.hidden ?? null);
   const filed = accepted.filter(({ files }) => files !== undefined && files.length > 0);
-  const workspace = isWorkspaceContract(given.contract);
   const primary = await runBatch<Probe>([
     ...accepted.flatMap((run) =>
       others(run).map((task) => ({ kind: "swap" as const, run, task, files: run.files })),
@@ -404,12 +344,7 @@ async function runProbes(given: Read, accepted: readonly ControlAnswerRun[]) {
       : []),
     ...filed.map((run) => ({ kind: "stripped" as const, run, task: run.task, files: NO_FILES })),
     ...filed.flatMap((run) =>
-      singleFileOmissions(run, workspace).map((probe) => ({
-        kind: "single" as const,
-        run,
-        task: run.task,
-        ...probe,
-      })),
+      singleFileOmissions(run).map((probe) => ({ kind: "single" as const, run, task: run.task, ...probe })),
     ),
   ]);
   const byKind = <K extends Probe["kind"]>(kind: K) =>
@@ -629,20 +564,14 @@ export async function readChecker(given: Read) {
     const run = () => decided(verify, task, control.answer, control.files);
     return { ...control, task, verdicts: [await run(), await run()] };
   });
-  const { answerFormat } = given.contract;
-  const idle: JsonValue = isWorkspaceContract(given.contract) ? { files: [] } : doNothingAnswer(answerFormat);
-  const unformed = answerFormat === undefined ? null : answerFormatFault(answerFormat, idle);
-  const rejected =
-    unformed === null
-      ? await pooled(tasks, width, async (task) => ({
-          taskId: task.taskId,
-          verdict: await decided(verify, task, idle),
-        }))
-      : [];
+  const rejected = await pooled(tasks, width, async (task) => ({
+    taskId: task.taskId,
+    verdict: await decided(verify, task, IDLE),
+  }));
   const idleFaults = rejected.flatMap(({ taskId, verdict }) =>
     when(
       verdict.kind !== "fail",
-      `Minimal schema-valid answer was not rejected on ${taskId} (${spelled(verdict)}). Fix: tighten checks so a trivial/empty answer fails every task.`,
+      `A delivery without files was not rejected on ${taskId} (${spelled(verdict)}). Fix: tighten checks so an empty delivery fails every task.`,
     ),
   );
   const { checks, faults } = acceptance(brief, runs, given.found);
@@ -663,16 +592,8 @@ export async function readChecker(given: Read) {
     runs,
     checks,
     faults: [...faults, ...idleFaults, ...probed.faults],
-    notes: [
-      ...when(
-        unformed !== null,
-        `the do-nothing answer ${capturedJsonStringify(idle)} does not follow the answer format (${String(unformed)}), so the format refuses it before any check reads it: the host builds it from the schema's types, required properties, minimums, least lengths and counts, first enumerated or constant values, first choices and local references, and reads no other keyword`,
-      ),
-      ...probed.notes,
-      ...deliverableNotes,
-    ],
-    idle,
-    unformed,
+    notes: [...probed.notes, ...deliverableNotes],
+    idle: IDLE,
     rejected,
     idleRejections: rejected.length - idleFaults.length,
   };

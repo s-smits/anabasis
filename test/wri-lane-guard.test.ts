@@ -31,7 +31,7 @@ describe("the lane guard", () => {
   it("lets every reader and grade run, and refuses a spend, a run's life and a change to the tree", () => {
     for (const ok of [
       "bun tools/wri/wri.ts read --log /a/log.jsonl",
-      "bun tools/wri/wri.ts grade --log /a/log.jsonl --task t-1 --answer /tmp/a.json",
+      "bun tools/wri/wri.ts grade --log /a/log.jsonl --answers /tmp/answers",
       "bun run runs view jobstat-fresh",
       "git log --oneline -5",
       "grep -c solve.finished /a/.ana/d2/run/log.jsonl",

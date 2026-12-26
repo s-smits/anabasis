@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { JsonObject as PiJsonObject, JsonValue as PiJsonValue } from "@earendil-works/pi-ai";
-import { decodedJsonText, resolveJsonPath, resolveJsonPointer } from "../src/meta/json-runtime.ts";
+import { decodedJsonText } from "../src/meta/json-runtime.ts";
 import { compareCodeUnits } from "../src/meta/digest.ts";
 import { asRecord, type JsonValue, memoByArray, typeName, unitScore } from "../src/meta/json-shape.ts";
 
@@ -31,30 +31,7 @@ describe("the JSON shape this repository names and the one pi names", () => {
     ]);
   });
 
-  it("finds what a path or a pointer names, and nothing else", () => {
-    const root = { rows: ["a", { "x/y": null }], 1: "one" };
-    for (const [path, found] of [
-      ["$", root],
-      ["$.rows[0]", "a"],
-      ["$.rows[1]['x/y']", null],
-      ["$.rows[2]", undefined],
-      ["$.toString", undefined],
-      ["$[1]", undefined],
-      ["$.rows['1']", undefined],
-      ["rows", undefined],
-    ] as const)
-      expect([path, resolveJsonPath(root, path)]).toEqual([path, found]);
-    for (const [pointer, found] of [
-      ["", root],
-      ["/rows/0", "a"],
-      ["/rows/1/x~1y", null],
-      ["/rows/2/0", undefined],
-      ["/rows/2", undefined],
-      ["/1", "one"],
-      ["/toString", undefined],
-      ["rows", undefined],
-    ] as const)
-      expect([pointer, resolveJsonPointer(root, pointer)]).toEqual([pointer, found]);
+  it("reads JSON text as its value and leaves other text and values alone", () => {
     expect(['{"a":1}', "{a", ["1"]].map(decodedJsonText)).toEqual([{ a: 1 }, "{a", ["1"]]);
   });
 

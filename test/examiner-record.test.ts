@@ -829,8 +829,7 @@ describe("a task the reference passed every attempt on", () => {
 
   it("lays out what the reference delivered on the examples and then in the last comparison, each try with its own score, and no candidate's work", () => {
     const s = seat("write", [finish]);
-    const { answerFormat: _, ...contract } = s.request.contract;
-    const asked = { ...s.request, contract };
+    const asked = s.request;
     const home = mkdtempSync(join(tmpdir(), "ana-exam-plain-home-"));
     const log = logged();
     let told = 0;

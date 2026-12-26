@@ -41,9 +41,9 @@ def _call_fn(fn, *args):
     pos = sum(p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD) for p in ps)
     return fn(*args[:len(args) if any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in ps) else min(len(args), pos)])
 
-def _write_all(fd, data):
+def _write_all(fd, data, write=os.write):
     off = 0
-    while off < len(data): off += os.write(fd, data[off:])
+    while off < len(data): off += write(fd, data[off:])
 
 def _try(fn, *args):
     try: fn(*args)

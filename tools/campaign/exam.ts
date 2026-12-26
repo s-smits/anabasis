@@ -4,7 +4,7 @@ import { calibrationsOf, writtenTasks } from "#src/kernel/solves.ts";
 import { canonicalFamily } from "#src/kernel/reports.ts";
 import { hashJsonValue } from "#src/meta/digest.ts";
 import { refuseNamingHome } from "#src/builder/store.ts";
-import { checkerFields, type CheckerSource, type Draft, isPythonEvaluator } from "#src/examiner/draft.ts";
+import { checkerFields, type CheckerSource, type Draft } from "#src/examiner/draft.ts";
 import { referenceTrial } from "#src/examiner/record.ts";
 import { PLAIN_ANSWERS } from "#src/examiner/shell.ts";
 import { type Control, liveChecker, readChecker, type ToolAvailability } from "#src/kernel/acceptance.ts";
@@ -13,7 +13,6 @@ import {
   type Contract,
   contractHash,
   hasJudge,
-  isWorkspaceContract,
   objectiveLine,
   publicContractHash,
 } from "#src/kernel/contract.ts";
@@ -35,7 +34,6 @@ import {
   CHECK_BRIEF,
   CONTROLS_FILE,
   EVALUATOR_FILE,
-  EVALUATOR_PY_FILE,
   TASKS_FILE,
   TOOL_TREE_DIR,
 } from "#src/meta/bundle-layout.ts";
@@ -123,8 +121,7 @@ export function packControls(bundle: string): Control[] {
   ];
 }
 
-export const contractOf = (brief: PackBrief, answerFormat: JsonValue | undefined): Contract => ({
-  ...keyIfDefined("answerFormat", answerFormat),
+export const contractOf = (brief: PackBrief): Contract => ({
   conventions: brief.conventions ?? "",
   rules: brief.ruleDecisions.filter((rule) => rule.visibility === "public"),
   scope: brief.scope ?? brief.domain,
@@ -268,7 +265,7 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
   ] as const) {
     writeFileSync(join(model, file), `${capturedJsonStringify(value, null, 2)}\n`);
   }
-  writeFileSync(join(model, isPythonEvaluator(draft) ? EVALUATOR_PY_FILE : EVALUATOR_FILE), draft.evaluator);
+  writeFileSync(join(model, EVALUATOR_FILE), draft.evaluator);
   checkProgram(bundle, checks);
   return { bundle, checks };
 }
@@ -283,13 +280,13 @@ type Exam = Staged & {
 
 type ExamEnv = Pick<Exam, "bundle" | "otherTrees" | "packRoots">;
 
-function openExam(staged: Staged, draft: Draft, environment: ExamEnv = staged) {
+function openExam(staged: Staged, environment: ExamEnv = staged) {
   const { bundle, checks } = staged;
   const { otherTrees, packRoots } = environment;
   const tools = join(environment.bundle, TOOL_TREE_DIR);
   const verify = openVerifier({ checks, tools, otherTrees, packRoots });
   const pack = readPack(bundle, checks);
-  const contract = contractOf(pack.brief, draft.answerFormat);
+  const contract = contractOf(pack.brief);
   const program = checkProgramVersion(checks);
   if (verify.identity?.checks !== hashJsonValue(program))
     throw new Error("check program changed while opening verifier");
@@ -319,7 +316,7 @@ async function controlsOf(seen: OpenExam, width: number) {
 
 export async function draftReading(dir: string, draft: Draft, width: number, sourceHome?: string) {
   try {
-    const exam = openExam(stageExam(dir, draft, sourceHome), draft);
+    const exam = openExam(stageExam(dir, draft, sourceHome));
     const result = await controlsOf(exam, width);
     return { faults: result.reading.faults, read: { ...result, bundle: exam.bundle, checker: exam.checker } };
   } catch (error) {
@@ -366,8 +363,7 @@ export function plainAnswers(log: string) {
       clearShown(home);
       const latest = new Map(kept.map(({ task, plain }) => [task.taskId, plain] as const).toReversed());
       if (home !== undefined)
-        for (const [taskId, answered] of latest)
-          writeSlot(join(home, PLAIN_ANSWERS, taskId), answered, isWorkspaceContract(contract));
+        for (const [taskId, answered] of latest) writeSlot(join(home, PLAIN_ANSWERS, taskId), answered);
       if (lines.size === 0) return [];
       return tasks.map(({ taskId }) => lines.get(taskId) ?? `${taskId}: not tried`);
     },
@@ -394,7 +390,7 @@ export function plainAnswers(log: string) {
 
 export function taskCheckers(exam: Exam) {
   const { log, events } = exam;
-  const base = openExam(exam, exam.draft, exam);
+  const base = openExam(exam);
   const known = new Map<string | undefined, OpenExam>([
     [undefined, base],
     [base.checker.checks, base],
@@ -411,7 +407,7 @@ export function taskCheckers(exam: Exam) {
     const source = parseJsonAs<CheckerSource>(asRecord(data.source) ?? {});
     const { baseline: _baseline, ...shared } = exam.draft;
     const later = { ...shared, ...checkerFields(source) };
-    const seen = openExam(stageExam(dirname(log), later), later, exam);
+    const seen = openExam(stageExam(dirname(log), later), exam);
     if (data.digest !== seen.checker.checks) throw new Error("Invalid or changed checker");
     known.set(seen.checker.checks, seen);
   }

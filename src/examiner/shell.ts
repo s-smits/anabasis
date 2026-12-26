@@ -224,11 +224,7 @@ export function showPlainWork(
   for (const { taskId, tries } of tasks) {
     mkdirSync(join(into, taskId), { recursive: true });
     for (const [nth, { files }] of tries.entries())
-      writeSlot(
-        join(into, taskId, String(nth + 1)),
-        { answer: null, files: readAnswerFiles(log, files) },
-        true,
-      );
+      writeSlot(join(into, taskId, String(nth + 1)), { files: readAnswerFiles(log, files) });
     const scores = tries.map(({ kind, checker, marked }) => ({
       valid: kind === "pass",
       ...keyIfDefined("handedIn", kind === null ? false : undefined),

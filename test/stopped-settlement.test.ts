@@ -421,9 +421,7 @@ it("draws and settles the stopped comparison through the blind packet command", 
     }>(readFileSync(join(dir, `${solve}.json`), "utf8"));
     expect(Object.keys(evidence).toSorted()).toEqual(["answer", "contract", "refusedBy", "solve", "task"]);
     expect(evidence.task.publicInput.base).toBeGreaterThan(0);
-    expect(Object.keys(evidence.contract)).toEqual(
-      arrayWith(["scope", "conventions", "rules", "answerFormat"]),
-    );
+    expect(Object.keys(evidence.contract)).toEqual(arrayWith(["scope", "conventions", "rules"]));
     expect(evidence.answer).toEqual({ answer: "42" });
     expect(evidence.refusedBy).toEqual(s.labels.has(solve) ? ["check-a"] : []);
   }

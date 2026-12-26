@@ -291,8 +291,6 @@ describe("draft shape and session gate", () => {
       [{ ...SOUND, checks: [...SOUND.checks, ...SOUND.checks] }, "check-product is named twice"],
       [{ ...SOUND, tasks: SOUND.tasks.slice(1) }, "example tasks, and at least"],
       [{ ...SOUND, tasks: SOUND.tasks.map((task) => ({ ...task, hidden: null })) }, "needs `hidden`"],
-      [{ ...SOUND, evaluatorLanguage: "typescript" }, "supply `evaluator` source in Python"],
-      [{ ...SOUND, answerFormat: { type: "object" } }, "answered in plain files"],
       [{ ...PY_HIDDEN_DRAFT, evaluator: "def broken(:\n" }, "Python check program did not parse"],
       [{ ...SOUND, evaluator: "other = {}\n" }, "does not define `CHECKS`"],
       [{ ...MEASURED, evaluator: SOUND.evaluator }, "does not define `def objective"],
@@ -1166,7 +1164,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     mkdirSync(dirname(toolPath), { recursive: true });
     writeFileSync(toolPath, "#!/bin/sh\necho v1\n");
     chmodSync(toolPath, 0o755);
-    const contract = contractOf(readPack(staged.bundle).brief, SOUND.answerFormat);
+    const contract = contractOf(readPack(staged.bundle).brief);
     const toolsDir = join(staged.bundle, TOOL_TREE_DIR);
     const digestV1 = draftInstrumentDigest(contract, { checks: staged.checks, tools: toolsDir });
     const asJson = (d: Draft) => parseJsonAs<JsonObject>(capturedJsonStringify(d));
@@ -1245,7 +1243,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       opened(target, false, REVIEWER);
       const tLog = campaignLog(target);
       const st = stageExam(dirname(tLog), draft);
-      const c = contractOf(readPack(st.bundle).brief, draft.answerFormat);
+      const c = contractOf(readPack(st.bundle).brief);
       append(tLog, "exam.drafted", { session: "d-1", draft: asJson(draft) });
       logAudit(
         tLog,

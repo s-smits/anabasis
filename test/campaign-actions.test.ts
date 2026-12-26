@@ -248,40 +248,18 @@ describe("notComparable, readAgainst, and formatCampaignStatus", () => {
     ];
     const status = formatCampaignStatus({ events, plan: PLAN }, undefined, AT);
     expect(status).toContain("Deliverables: drafted exam expects files, but 0 of 1 practice verdict");
-    const jsonSchemaBase = events.map((entry) =>
-      entry.kind === "exam.drafted"
-        ? ev("exam.drafted", {
-            session: "d-1",
-            draft: {
-              domain: "fixture",
-              answerFormat: { type: "object" },
-              evaluator: "return true;",
-              accept: [{ task: 0, answer: {} }],
-              reject: [{ task: 0, answer: {}, check: "c1" }],
-            },
-          })
-        : entry,
-    );
-    const jsonSchemaPerturbed = events.map((entry) =>
-      entry.kind === "exam.drafted"
-        ? ev("exam.drafted", {
-            session: "d-1",
-            draft: {
-              domain: "fixture",
-              answerFormat: { type: "object" },
-              evaluator: "// workspace\nreturn req.files.length > 0;",
-              accept: [{ task: 0, answer: {}, files: [{ path: "out.csv", text: "a\n" }] }],
-              reject: [{ task: 0, answer: {}, files: [{ path: "bad.csv", text: "b\n" }], check: "c1" }],
-            },
-          })
-        : entry,
-    );
-    expect(formatCampaignStatus({ events: jsonSchemaPerturbed, plan: PLAN }, undefined, AT)).toBe(
-      formatCampaignStatus({ events: jsonSchemaBase, plan: PLAN }, undefined, AT),
-    );
-    expect(formatCampaignStatus({ events: jsonSchemaPerturbed, plan: PLAN }, undefined, AT)).not.toContain(
-      "Deliverables:",
-    );
+    const drafts = [
+      { evaluator: "CHECKS = {}", accept: [{ task: 0 }], reject: [{ task: 0, check: "c1" }] },
+      {
+        evaluator: "def check(check_id, request, runtime): return len(request['files']) > 0",
+        accept: [{ task: 0, files: [{ path: "out.csv", text: "a\n" }] }],
+        reject: [{ task: 0, files: [{ path: "bad.csv", text: "b\n" }], check: "c1" }],
+      },
+    ].map((hidden) => ev("exam.drafted", { session: "d-1", draft: { domain: "fixture", ...hidden } }));
+    for (const drafted of drafts)
+      expect(formatCampaignStatus({ events: [drafted, ...events.slice(1)], plan: PLAN }, undefined, AT)).toBe(
+        status,
+      );
     expect(formatCampaignStatus({ events: events.slice(0, 5), plan: PLAN }, undefined, AT)).not.toContain(
       "Deliverables:",
     );

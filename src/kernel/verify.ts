@@ -1,4 +1,4 @@
-import { CHECK_BRIEF, EVALUATOR_FILE, EVALUATOR_PY_FILE } from "../meta/bundle-layout.ts";
+import { CHECK_BRIEF, EVALUATOR_FILE } from "../meta/bundle-layout.ts";
 import { boundText } from "../meta/text.ts";
 import {
   containsPath,
@@ -24,7 +24,7 @@ import {
 } from "../meta/json-shape.ts";
 import { dirname, isSafePathSegment, join, resolve } from "../meta/path.ts";
 import { withoutPoints } from "./points.ts";
-import { capturedExecPath, capturedSpawn, errorMessage } from "../meta/process.ts";
+import { capturedSpawn, errorMessage } from "../meta/process.ts";
 import { terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
 import {
   commandIsolationPolicy,
@@ -35,7 +35,6 @@ import {
 } from "../sandbox/isolation.ts";
 import { hostScratch, releaseRoot, solveDirsAt } from "../sandbox/policy.ts";
 import { closedHome, toolchainPathDirs } from "../sandbox/toolchain.ts";
-import type { CellInput, CellResult, CheckInput, CheckResult } from "./check-child.ts";
 import { codeObjective, type Objective, rubricFaults, type RubricItem } from "./contract.ts";
 import { type AnswerFile, publicInputFiles } from "./answer-files.ts";
 
@@ -58,7 +57,7 @@ interface PublicTask<PublicInput> {
   family: string;
   publicInput: PublicInput;
 }
-export interface EvaluationRequest {
+interface EvaluationRequest {
   publicTask: PublicTask<JsonValue>;
   artifact: JsonValue;
   hidden: JsonValue;
@@ -98,6 +97,32 @@ export type Verifier = ((
   files?: readonly AnswerFile[],
 ) => Promise<VerifyResult>) & { readonly identity?: VerifierTree };
 
+interface CheckInput {
+  readonly checkId: string;
+  readonly tools: readonly string[];
+}
+interface CellInput {
+  readonly program: string;
+  readonly sentinel: string;
+  readonly tools: Readonly<Record<string, string>>;
+  readonly toolCeilingMs: number;
+  readonly checkMs: number;
+  readonly width: number;
+  readonly request: EvaluationRequest;
+  readonly checks: readonly CheckInput[];
+  readonly objective: CheckInput | null;
+  readonly objectiveScale?: "unit";
+  readonly rubricItems: readonly RubricItem[];
+  readonly running: string;
+}
+type Undecided = { readonly nonResult: string } | { readonly faulty: string };
+type CheckResult = { readonly passed: boolean; readonly detail?: string } | Undecided;
+type Measure = { readonly value: number; readonly scores?: Readonly<Record<string, number>> } | Undecided;
+interface CellResult {
+  readonly results: readonly CheckResult[];
+  readonly measured: Measure | null;
+}
+
 interface VerifySandbox {
   readonly tree: VerifierTree;
   readonly brief: Brief;
@@ -111,14 +136,12 @@ interface VerifySandbox {
 
 export const OBJECTIVE: BriefTruthCheck = { id: "objective", citedDecisionIds: [], execution: {} };
 export const [HOST_TOOLS_FILE, PER_CHECK_MS] = ["host-tools.json", 120_000] as const;
-const [CHECK_CHILD, PYTHON_CHILD, REPO, CHECKS_AT_ONCE, DETAIL_MAX_BYTES] = [
-  join(import.meta.dir, "check-child.ts"),
-  ["-B", "-X", "pycache_prefix=", join(import.meta.dir, "check-child.py")],
+const [CHECK_CHILD, REPO, CHECKS_AT_ONCE, DETAIL_MAX_BYTES] = [
+  join(import.meta.dir, "check-child.py"),
   resolve(import.meta.dir, "..", ".."),
   4,
   500,
 ] as const;
-const CHECK_CHILD_SOURCES = [import.meta.dir, resolve(import.meta.dir, "..", "meta")];
 
 export const objectiveOf = (verdict: VerifyResult | null | undefined): number | null =>
   verdict?.kind === "pass" ? (verdict.objective ?? null) : null;
@@ -278,10 +301,7 @@ export function engineReadRoots(tools: string, paths: readonly string[], home: s
   ];
 }
 
-const stopVerdict = (
-  id: string,
-  outcome: CheckResult | NonNullable<CellResult["measured"]>,
-): VerifyResult | null =>
+const stopVerdict = (id: string, outcome: CheckResult | Measure): VerifyResult | null =>
   "nonResult" in outcome
     ? { kind: "non-result", reason: `${id}: ${outcome.nonResult}` }
     : "faulty" in outcome
@@ -293,6 +313,8 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
   const program = checkProgramFiles(tree.checks).map((f) => [f, readFileSync(join(tree.checks, f))] as const);
   const briefEntry = program.find(([f]) => f === CHECK_BRIEF);
   if (briefEntry === undefined) throw new Error(`check program missing ${CHECK_BRIEF}`);
+  if (!program.some(([f]) => f === EVALUATOR_FILE))
+    throw new Error(`check program missing ${EVALUATOR_FILE}`);
   const brief = parseBrief(briefEntry[1].toString("utf8"));
   const checksDigest = hashJsonValue(Object.fromEntries(program.map(([f, bytes]) => [f, sha256(bytes)])));
   const scored = codeObjective(brief.objective);
@@ -313,7 +335,7 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
       ...keyIfDefined("otherTrees", given.otherTrees),
       ...keyIfDefined("packRoots", given.packRoots),
       readAllowRoots: [
-        ...CHECK_CHILD_SOURCES,
+        CHECK_CHILD,
         ...engineReadRoots(
           tree.tools,
           engines.map(({ path }) => path),
@@ -480,9 +502,8 @@ async function runCell(
       (request.files ?? []).map(({ path, base64 }) => [path, Buffer.from(base64, "base64")] as const),
     );
     const sentinel = `ANA_CELL_${crypto.randomUUID()}_${crypto.randomUUID()}`;
-    const isPython = sandbox.program.some(([f]) => f === EVALUATOR_PY_FILE);
     const input: CellInput = {
-      program: join(copy, isPython ? EVALUATOR_PY_FILE : EVALUATOR_FILE),
+      program: join(copy, EVALUATOR_FILE),
       sentinel,
       tools: sandbox.toolMap,
       toolCeilingMs: sandbox.checkMs,
@@ -501,7 +522,7 @@ async function runCell(
       toolBuild: null,
       toolBuildWrite: null,
     });
-    const runner = isPython ? ["python3", ...PYTHON_CHILD] : [capturedExecPath, CHECK_CHILD];
+    const runner = ["python3", "-B", "-X", "pycache_prefix=", CHECK_CHILD];
     const process = capturedSpawn({
       cmd: isolatedArgv(policy, join(dirs.host, "check.sb"), runner),
       cwd: dirs.home,
@@ -540,7 +561,7 @@ async function runCell(
       rubricItems,
     });
     if (parsed !== null) return parsed;
-    const held = isPython ? heldCheck(input.running) : null;
+    const held = heldCheck(input.running);
     const tail = `exited ${String(outcome.exitCode)} without a result: ${outcome.stderr.slice(held !== null ? -500 : -2000).trim()}`;
     return held !== null ? { held, reason: `the check ${tail}` } : { nonResult: `the cell ${tail}` };
   } catch (error) {

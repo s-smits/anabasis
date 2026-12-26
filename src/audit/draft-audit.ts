@@ -6,7 +6,7 @@ import { triesIn } from "../examiner/record.ts";
 import { PLAIN_ANSWERS, showPlainWork } from "../examiner/shell.ts";
 import { checkerDigest, type Control, liveChecker } from "../kernel/acceptance.ts";
 import { gapBasis, objectiveCeiling, objectiveScoreDelta, TIE_TOLERANCE } from "../kernel/compare.ts";
-import { codeObjective, type Contract, hasJudge, isWorkspaceContract } from "../kernel/contract.ts";
+import { codeObjective, type Contract, hasJudge } from "../kernel/contract.ts";
 import { append, CALL_KINDS, eventsOf, type LogEvent, read, readCompact } from "../kernel/log.ts";
 import { ended, marksOf, passed, proposalsOf, type Ran, ranUnder, verdictsOf } from "../kernel/solves.ts";
 import {
@@ -282,20 +282,17 @@ function draftExamples({ tasks, controls, tried = [] }: DraftAuditCase) {
 }
 
 function packet(target: DraftAuditCase, examples: ReturnType<typeof draftExamples>): string {
-  const workspace = isWorkspaceContract(target.contract);
   const section = (heading: string, rows: readonly string[] = []) =>
     rows.length > 0 ? [`${heading}:\n${rows.map((r) => `- ${r}`).join("\n")}`] : [];
   return [
     `Operator prompt: ${target.prompt}`,
     "`case/` holds copies of contract.json, checks/ and each task’s task.json, input/ and answers. `verify_dir` always uses the original task and checker.",
     "The Solver reads input/ and contract.json’s scope, conventions and rules, not its scored items. A check finds what it made or changed in `submitted/`, the task’s files in `workspace/`, and `hidden` without points.",
-    `Test edits in work/<task>/ or separate answers in probes/<name>/.${workspace ? "" : " Each answer has answer.json and deliverables/."}`,
+    "Test edits in work/<task>/ or separate answers in probes/<name>/.",
     ...examples.map(({ slot, task, files, extras }) => {
       const paths = [
         ...Object.entries(extras).map(([n, { note }]) => (note === undefined ? n : `${n} (${note})`)),
-        ...(workspace && files.some((file) => previewOf(file) !== null)
-          ? [`case/${slot}/original-extracted/`]
-          : []),
+        ...(files.some((file) => previewOf(file) !== null) ? [`case/${slot}/original-extracted/`] : []),
       ];
       return `- case/${slot}/ (${task.family}) — ${["original", ...paths].join(", ")}`;
     }),

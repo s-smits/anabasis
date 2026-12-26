@@ -7,27 +7,22 @@ import { isString, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
+import { control } from "./helpers/examiner-seat.ts";
 import { fixtureDraft, fixtureTasks, layOutDraft } from "./helpers/fixture-pack.ts";
 import { anyOf, matching, objectWith } from "./helpers/matchers.ts";
 
 const REPO = resolve(import.meta.dir, "..");
 const LOG = "log.jsonl";
 const ADMIT = { admit: "check-product" };
-const DIGITS = {
-  type: "object",
-  properties: { answer: { type: "string", pattern: "^[0-9]+$" } },
-  required: ["answer"],
-};
 const NAME = `test-check-${String(runtimeProcess.pid)}`;
 const TASKS = fixtureTasks(2);
 const ACCEPTED = `${NAME}-accepted`;
 const MISLABELLED = `${NAME}-mislabelled`;
 const STALE = `${NAME}-stale`;
-const UNFORMED = `${NAME}-unformed`;
 const SOURCE = `${NAME}-source`;
 const SEED = `sim-${NAME}`;
 const WHOLE = `${SEED}-whole`;
-const NAMES = [ACCEPTED, MISLABELLED, STALE, UNFORMED, SOURCE, SEED, WHOLE];
+const NAMES = [ACCEPTED, MISLABELLED, STALE, SOURCE, SEED, WHOLE];
 const folder = (name: string) => join(REPO, ".ana", "d2", name);
 
 const suite = describe.skipIf(!osIsolationSupport().ok);
@@ -42,13 +37,12 @@ const DRAFT = fixtureDraft(TASKS);
 layOutDraft(folder(ACCEPTED), DRAFT);
 layOutDraft(folder(MISLABELLED), {
   ...DRAFT,
-  reject: [{ task: 0, answer: { answer: "12" }, check: "check-product" }],
+  reject: [{ task: 0, ...control("12"), check: "check-product" }],
 });
 layOutDraft(folder(STALE), {
   ...DRAFT,
-  accept: [DRAFT.accept[0] ?? { task: 0, answer: {} }, { task: 1, answer: { answer: "19" } }],
+  accept: [...DRAFT.accept.slice(0, 1), { task: 1, ...control("19") }],
 });
-layOutDraft(folder(UNFORMED), { ...DRAFT, answerFormat: DIGITS });
 layOutDraft(folder(SOURCE), DRAFT);
 
 async function command(file: string, flags: Record<string, string>, ...bare: string[]) {
@@ -80,13 +74,13 @@ suite("acceptance and freezing over a drafted exam", () => {
         accept(MISLABELLED, ADMIT, "--freeze"),
       ]);
       expect(sound.said).toContain("check-product\tauthor\t2\t1\t1 of 1");
-      expect(sound.said).toMatch(/\{"answer":""\}.*rejected.*2 of 2/u);
+      expect(sound.said).toMatch(/delivery without files.*rejected.*2 of 2/u);
       expect(sound.code).toBe(0);
       expect(held(ACCEPTED, "checker.read")).toMatchObject([
         {
           controls: 3,
           rows: [objectWith({ passed: 2, refused: 1 })],
-          doNothing: { answer: { answer: "" }, tasks: 2, rejected: 2 },
+          doNothing: { answer: { files: [] }, tasks: 2, rejected: 2 },
           admitted: ["check-product"],
           faults: [],
         },
@@ -138,14 +132,7 @@ suite("acceptance and freezing over a drafted exam", () => {
     },
   );
 
-  it.concurrent("notes a do-nothing answer the format refuses, and freezes over it", async () => {
-    const unformed = await accept(UNFORMED, ADMIT, "--freeze");
-    expect(unformed.said).toMatch(/note:.*do-nothing.*\{"answer":""\}.*answer format/u);
-    expect(unformed.said).toContain("no fault");
-    expect(unformed.code).toBe(0);
-    expect(held(UNFORMED, "contract.frozen")).toHaveLength(1);
-    expect(held(UNFORMED, "checker.read").map(({ faults }) => faults)).toEqual([[]]);
-
+  it.concurrent("admits a judging model only of a known family, and only where someone solves", async () => {
     const judgedDraft = {
       ...DRAFT,
       objective: {
@@ -301,47 +288,57 @@ suite("rehearsal over a drafted exam", () => {
   });
 });
 
+function runCheckChild(
+  dir: string,
+  {
+    program,
+    hidden,
+    ...cell
+  }: {
+    readonly program: string;
+    readonly hidden: readonly string[];
+    readonly tools: Readonly<Record<string, string>>;
+    readonly checkMs: number;
+    readonly checks: readonly { readonly checkId: string; readonly tools: readonly string[] }[];
+  },
+): unknown {
+  const file = join(dir, "evaluator.py");
+  writeFileSync(file, program);
+  mkdirSync(join(dir, "running"));
+  const input = {
+    ...cell,
+    program: file,
+    running: join(dir, "running"),
+    toolCeilingMs: 5000,
+    width: 1,
+    sentinel: "SENTINEL",
+    request: { publicTask: {}, artifact: {}, hidden, files: [], dir },
+    objective: null,
+    rubricItems: [],
+  };
+  const ran = Bun.spawnSync(["python3", "-B", join(REPO, "src/kernel/check-child.py")], {
+    cwd: dir,
+    stdin: Buffer.from(JSON.stringify(input)),
+  });
+  return JSON.parse(ran.stdout.toString().split("SENTINEL\n")[1] ?? "null");
+}
+
 it("runs the checks still queued when the last one in flight times out", () => {
   const dir = mkdtempSync(join(tmpdir(), "ana-check-batch-"));
   try {
-    mkdirSync(join(dir, "running"));
     const mark = join(dir, "mark");
     writeFileSync(mark, `#!/bin/sh\ntouch '${dir}/late'\n`, { mode: 0o755 });
     const passed = { passed: true };
     const timedOut = { faulty: "the check timed out after 1000 ms" };
-    for (const [child, file, program] of [
-      [
-        ["python3", "-B", join(REPO, "src/kernel/check-child.py")],
-        "evaluator.py",
-        "import time\ndef check(cid, req):\n    if cid == 'c0': time.sleep(30)\n    return True\n",
-      ],
-      [
-        [capturedExecPath, join(REPO, "src/kernel/check-child.ts")],
-        "evaluator.mjs",
-        `const c0 = async (_req, rt) => { await Bun.sleep(1200); await rt.tools.run({ toolId: "mark" }); };
-export const checks = { c0, c1: () => true, c2: () => true, c3: () => Bun.sleep(600).then(() => true) };
-`,
-      ],
-    ] as const) {
-      writeFileSync(join(dir, file), program);
-      const cell = {
-        program: join(dir, file),
-        running: join(dir, "running"),
-        tools: { mark },
-        toolCeilingMs: 5000,
-        checkMs: 1000,
-        width: 1,
-        sentinel: "SENTINEL",
-        request: { publicTask: {}, artifact: {}, hidden: [], files: [], dir },
-        checks: Array.from({ length: 4 }, (_, i) => ({ checkId: `c${String(i)}`, tools: ["mark"] })),
-        objective: null,
-        rubricItems: [],
-      };
-      const ran = Bun.spawnSync([...child], { cwd: dir, stdin: Buffer.from(JSON.stringify(cell)) });
-      const told: unknown = JSON.parse(ran.stdout.toString().split("SENTINEL\n")[1] ?? "null");
-      expect([file, told]).toEqual([file, { results: [timedOut, passed, passed, passed], measured: null }]);
-      expect(existsSync(join(dir, "late"))).toBe(false);
-    }
+    const told = runCheckChild(dir, {
+      program: "import time\ndef check(cid, req):\n    if cid == 'c0': time.sleep(30)\n    return True\n",
+      tools: { mark },
+      checkMs: 1000,
+      hidden: [],
+      checks: Array.from({ length: 4 }, (_, i) => ({ checkId: `c${String(i)}`, tools: ["mark"] })),
+    });
+    expect(told).toEqual({ results: [timedOut, passed, passed, passed], measured: null });
+    expect(existsSync(join(dir, "late"))).toBe(false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -350,44 +347,18 @@ export const checks = { c0, c1: () => true, c2: () => true, c3: () => Bun.sleep(
 it("leaves no hidden value on the input that a delivered program inherits", () => {
   const dir = mkdtempSync(join(tmpdir(), "ana-check-input-"));
   try {
-    mkdirSync(join(dir, "running"));
     const reread =
       "import os\ntry: os.lseek(0, 0, 0)\nexcept OSError: pass\nprint(os.read(0, 1000000).decode())\n";
-    for (const [child, file, program] of [
-      [
-        ["python3", "-B", join(REPO, "src/kernel/check-child.py")],
-        "evaluator.py",
+    writeFileSync(join(dir, "reread.py"), reread);
+    const told = runCheckChild(dir, {
+      program:
         "import subprocess\ndef check(cid, req):\n    return subprocess.run(['python3', req['dir'] + '/reread.py'], capture_output=True, text=True).stdout.strip() or True\n",
-      ],
-      [
-        [capturedExecPath, join(REPO, "src/kernel/check-child.ts")],
-        "evaluator.mjs",
-        `export const checks = { c0: (req) => {
-  const ran = Bun.spawnSync(["python3", req.dir + "/reread.py"], { stdin: "inherit" });
-  return ran.stdout.toString().trim() || true;
-} };
-`,
-      ],
-    ] as const) {
-      writeFileSync(join(dir, file), program);
-      writeFileSync(join(dir, "reread.py"), reread);
-      const cell = {
-        program: join(dir, file),
-        running: join(dir, "running"),
-        tools: {},
-        toolCeilingMs: 5000,
-        checkMs: 5000,
-        width: 1,
-        sentinel: "SENTINEL",
-        request: { publicTask: {}, artifact: {}, hidden: ["PRIVATE"], files: [], dir },
-        checks: [{ checkId: "c0", tools: [] }],
-        objective: null,
-        rubricItems: [],
-      };
-      const ran = Bun.spawnSync([...child], { cwd: dir, stdin: Buffer.from(JSON.stringify(cell)) });
-      const told: unknown = JSON.parse(ran.stdout.toString().split("SENTINEL\n")[1] ?? "null");
-      expect([file, told]).toEqual([file, { results: [{ passed: true }], measured: null }]);
-    }
+      tools: {},
+      checkMs: 5000,
+      hidden: ["PRIVATE"],
+      checks: [{ checkId: "c0", tools: [] }],
+    });
+    expect(told).toEqual({ results: [{ passed: true }], measured: null });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -16,19 +16,14 @@ import { swapped } from "../src/campaign/comparison.ts";
 import { checkpoint, settleReading } from "../src/campaign/round.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
-import { type Draft, draftFaults, drafting, isPythonEvaluator } from "../src/examiner/draft.ts";
+import { type Draft, draftFaults, drafting } from "../src/examiner/draft.ts";
 import { firstMessage as examinerOpening } from "../src/examiner/prompt.ts";
 import { examinerShell, inExaminerSandbox } from "../src/examiner/shell.ts";
 import { writing } from "../src/examiner/write.ts";
 import { readChecker } from "../src/kernel/acceptance.ts";
 import { isSignificant, SCREEN_TASKS, signTestP, testOf } from "../src/kernel/compare.ts";
 import { lastReports, pairsReported, publicDraw } from "../src/kernel/reports.ts";
-import {
-  answerFormatFault,
-  type Contract,
-  contractHash,
-  isWorkspaceContract,
-} from "../src/kernel/contract.ts";
+import { type Contract, contractHash } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { EXAMINER_HOMES, restoreHome } from "../src/sandbox/policy.ts";
 import { openVerifier, readBrief } from "../src/kernel/verify.ts";
@@ -200,8 +195,6 @@ describe("plain workspaces and the native Python verifier", () => {
   });
 
   it("runs native Python evaluator.py in the sandboxed verifier cell with acceptance Rules 1-7 and tamper-resistant transport", async () => {
-    expect(isPythonEvaluator(WORKSPACE_DRAFT)).toBe(true);
-    expect(isPythonEvaluator({})).toBe(false);
     expect(draftFaults(WORKSPACE_DRAFT, "code-only")).toEqual([]);
     const badSyntax = draftFaults({ ...WORKSPACE_DRAFT, evaluator: "def check_output(:\n" }, "code-only");
     expect(badSyntax.some((fault) => fault.includes("did not parse"))).toBe(true);
@@ -210,16 +203,11 @@ describe("plain workspaces and the native Python verifier", () => {
       const { bundle, checks } = stageExam(root, WORKSPACE_DRAFT);
       expect(existsSync(join(checks, "evaluator.py"))).toBe(true);
       const pack = readPack(bundle);
-      const contract = contractOf(pack.brief, WORKSPACE_DRAFT.answerFormat);
-      expect(isWorkspaceContract(contract)).toBe(true);
-      expect(answerFormatFault(contract.answerFormat, { files: [] })).toBeNull();
+      const contract = contractOf(pack.brief);
       const firstTask = pack.tasks[0];
       expect(firstTask).toBeDefined();
       if (firstTask === undefined) throw new Error("expected first task");
       expect(contractHash(contract)).toMatch(/^[0-9a-f]{64}$/u);
-      expect(() => contractHash({ ...contract, answerFormat: {} })).toThrow(
-        "answer format is not a JSON Schema",
-      );
       expect(() => contractHash({ ...contract, rules: [...contract.rules, ...contract.rules] })).toThrow(
         "twice",
       );
@@ -263,7 +251,7 @@ describe("plain workspaces and the native Python verifier", () => {
     try {
       const { bundle, checks } = stageExam(root, WORKSPACE_DRAFT);
       const pack = readPack(bundle);
-      const contract = contractOf(pack.brief, WORKSPACE_DRAFT.answerFormat);
+      const contract = contractOf(pack.brief);
       const firstTask = pack.tasks[0];
       if (firstTask === undefined) throw new Error("expected first task");
       const verify = openVerifier({ checks, tools: join(bundle, ".toolchain") });
@@ -434,7 +422,6 @@ describe("plain workspaces and the native Python verifier", () => {
         },
         targets: [{ slot: "s", task: firstTask, answer: { files: [], deleted: ["old.tmp"] }, files: [] }],
         singleSlot: true,
-        workspace: true,
         onRow: () => undefined,
         used: () => 0,
       });
@@ -451,18 +438,11 @@ describe("plain workspaces and the native Python verifier", () => {
     }
   });
 
-  it("submits plain workspaces without answer.json and tracks deleted seeded files", async () => {
+  it("tracks what a solver made, changed and deleted in its workspace", async () => {
     const root = mkdtempSync(join(tmpdir(), "ana-ws-submit-"));
     try {
       const home = join(root, "home");
-      const contract: Contract = {
-        conventions: "",
-        rules: [{ id: "R1", statement: "Produce report.txt." }],
-        scope: "plain workspace",
-      };
       const task = {
-        taskId: "t-1",
-        family: "f1",
         publicInput: {
           files: [
             { path: "INSTRUCTION.md", text: "Write report.txt" },
@@ -470,36 +450,24 @@ describe("plain workspaces and the native Python verifier", () => {
           ],
         },
       };
-      const seededInfo = seedHome(home, task, [], contract.answerFormat);
+      const seededInfo = seedHome(home, task, []);
       expect(seededInfo.files).toBe(2);
       expect(existsSync(join(home, "INSTRUCTION.md"))).toBe(true);
-      expect(existsSync(join(home, "public/task.json"))).toBe(false);
-      expect(existsSync(join(home, "public/answer-format.json"))).toBe(false);
       const renderedPrompt = systemPrompt({
         home,
         guide: null,
         wallSeconds: 600,
         limits: { shellDefaultSeconds: 60, shellMaxSeconds: 120 },
         ...seededInfo,
-        workspace: true,
         network: "unreached",
       });
-      expect(renderedPrompt).not.toContain("answer.json");
-      expect(renderedPrompt).not.toContain("public/task.json");
       expect(renderedPrompt).toContain("INSTRUCTION.md");
-      expect(firstTurn(task, [], true)).toBe("Write report.txt");
+      expect(firstTurn(task)).toBe("Write report.txt");
       expect(
-        firstTurn(
-          {
-            taskId: "t-2",
-            family: "f1",
-            publicInput: { amount: 17, files: [{ path: "INSTRUCTION.md", text: "Use the amount." }] },
-          },
-          [],
-          true,
-        ),
+        firstTurn({
+          publicInput: { amount: 17, files: [{ path: "INSTRUCTION.md", text: "Use the amount." }] },
+        }),
       ).toContain('"amount": 17');
-      expect(isPythonEvaluator({})).toBe(false);
 
       rmSync(join(home, "old.txt"));
       lay(home, {
@@ -510,11 +478,7 @@ describe("plain workspaces and the native Python verifier", () => {
       });
       const env = new NodeExecutionEnv({ cwd: home, shellPath: "/bin/sh", shellEnv: {} });
       const desk = openDesk();
-      const given = { files: ["public/note.txt", "a.csv"].map((path) => ({ path, text: "hi" })) };
-      expect(Object.keys(seededDigests(given, [], true))).toContain("public/files/public/note.txt");
-      expect(Object.keys(seededDigests(given, [], false))).toEqual(["a.csv"]);
-      const submit = submitTool(desk, contract, seededDigests(task.publicInput, [], true));
-      expect(JSON.stringify([submit.description, submit.parameters])).not.toContain("answer.json");
+      const submit = submitTool(desk, seededDigests(task.publicInput, []));
       // SAFETY: `submitTool` only reads `env` from `ToolExecutionApi`.
       const api = {
         env,
@@ -527,7 +491,7 @@ describe("plain workspaces and the native Python verifier", () => {
         deleted: ["old.txt"],
       });
       const again = openDesk();
-      const plain = submitTool(again, contract, {});
+      const plain = submitTool(again);
       expect((await plain.execute({}, api, BACKGROUND_CONTEXT)).control?.terminate).toBe(true);
       expect(again.submitted).not.toHaveProperty("deleted");
     } finally {
@@ -535,7 +499,7 @@ describe("plain workspaces and the native Python verifier", () => {
     }
   });
 
-  it("tells the Builder and the Examiner the answer schema, or that the work is files, and never both", () => {
+  it("tells the Builder and the Examiner that the work is files, and heads nothing that is empty", () => {
     const limits = {
       wallSeconds: 600,
       turns: 5,
@@ -555,16 +519,11 @@ describe("plain workspaces and the native Python verifier", () => {
     };
     const past = { brief: null, start: "", fails: [], comparisons: [] };
     const files: Contract = { conventions: "", rules: [], scope: "beams" };
-    const answerFormat = { type: "object", properties: { load: { type: "number" } } };
-    for (const contract of [files, { ...files, answerFormat }]) {
-      for (const told of [
-        firstMessage(contract, [], limits, past),
-        examinerOpening(contract, [], history, limits, { brief: null, budget: null }),
-      ]) {
-        const says = [told.includes(JSON.stringify(answerFormat)), told.includes("INSTRUCTION.md")];
-        expect(says).toEqual([contract !== files, contract === files]);
-      }
-    }
+    for (const told of [
+      firstMessage(files, [], limits, past),
+      examinerOpening(files, [], history, limits, { brief: null, budget: null }),
+    ])
+      expect(told).toContain("INSTRUCTION.md");
     for (const given of ["", "GIVEN-TEXT"]) {
       const [contract, text] = [{ ...files, conventions: given }, given === "" ? null : given];
       const told = [
@@ -1016,8 +975,8 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
       for (const [name, script] of Object.entries(scripts))
         writeExec(join(toolTree, "bin", name), `#!/bin/sh\n${script}\n`);
       writeExec(join(toolTree, "bin", "unnamed"), "#!/bin/sh\n");
-      type ParityCase = readonly [string, string, string, "fail" | "faulty" | "non-result" | "pass", RegExp];
-      const toolCalls: readonly (readonly [JsonObject, ParityCase[3], RegExp])[] = [
+      type ToolCase = readonly [string, string, "fail" | "faulty" | "non-result" | "pass", RegExp];
+      const toolCalls: readonly (readonly [JsonObject, ToolCase[2], RegExp])[] = [
         [{ toolId: "bad-launch", files: { "a.txt": 123 } }, "faulty", /non-string content for tool file/u],
         ...["../x", ".config", "a..b", "x y.txt", "a".repeat(129)].map(
           (name) => [{ toolId: "bad-launch", files: { [name]: "hi" } }, "faulty", /tool file/u] as const,
@@ -1037,12 +996,11 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         [{ toolId: "own-3" }, "fail", /^$/u],
         [{ toolId: "warned" }, "pass", /^$/u],
       ];
-      const parityCases: readonly ParityCase[] = [
-        ...toolCalls.map(([given, kind, reason], at): ParityCase => {
+      const toolCases: readonly ToolCase[] = [
+        ...toolCalls.map(([given, kind, reason], at): ToolCase => {
           const json = JSON.stringify(given);
           return [
             `call-${String(at)}`,
-            `export const checks = { "check-ok": async (_req, rt) => (await rt.tools.run(${json})).exitCode === 0 };\n`,
             `import json\nCHECKS = {"check-ok": lambda req, rt: rt.tools.run(json.loads(${JSON.stringify(json)}))["exitCode"] == 0}\n`,
             kind,
             reason,
@@ -1050,72 +1008,40 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         }),
         [
           "crlf-raw",
-          `export const checks = { "check-ok": async (_req, rt) => { const r = await rt.tools.run({ toolId: "emit-crlf" }); return r.stdout === "a\\r\\nb\\r\\n"; } };\n`,
           `def _c(req, rt):\n    r = rt.tools.run({"toolId": "emit-crlf"})\n    return r["stdout"] == "a\\r\\nb\\r\\n"\nCHECKS = {"check-ok": _c}\n`,
           "pass",
           /^$/u,
         ],
         [
           "utf8-bom",
-          `export const checks = { "check-ok": async (_req, rt) => { const r = await rt.tools.run({ toolId: "emit-bom" }); return r.stdout === "A\\r\\n"; } };\n`,
           `def _c(req, rt):\n    r = rt.tools.run({"toolId": "emit-bom"})\n    return r["stdout"] == "A\\r\\n"\nCHECKS = {"check-ok": _c}\n`,
           "pass",
           /^$/u,
         ],
         [
           "wrapped-1arg",
-          `export const checks = { "check-ok": (_req) => true };\n`,
           `import functools\ndef _one(req):\n    return True\n@functools.wraps(_one)\ndef _wrapped(*args, **kwargs):\n    return _one(*args, **kwargs)\nCHECKS = {"check-ok": _wrapped}\n`,
           "pass",
           /^$/u,
         ],
       ];
-      for (const [slug, tsSrc, pySrc, wantKind, pattern] of parityCases) {
-        for (const [lang, file, src] of [
-          ["ts", "evaluator.ts", tsSrc],
-          ["py", "evaluator.py", pySrc],
-        ] as const) {
-          const dir = join(root, `parity-${slug}-${lang}`);
-          writeBrief(dir, [checkSpec("check-ok", { requiredToolIds: Object.keys(scripts) })]);
-          writeFileSync(join(dir, file), src);
-          const verifyFn = openVerifier({ checks: dir, tools: toolTree });
-          const res = await verifyFn({ taskId: "t-1", family: "f", publicInput: {}, hidden: null }, {});
-          const reason = "reason" in res ? res.reason : "";
-          expect([slug, lang, res.kind, pattern.test(reason) ? "" : reason]).toEqual([
-            slug,
-            lang,
-            wantKind,
-            "",
-          ]);
-        }
+      for (const [slug, source, wantKind, pattern] of toolCases) {
+        const dir = join(root, `tool-${slug}`);
+        writeBrief(dir, [checkSpec("check-ok", { requiredToolIds: Object.keys(scripts) })]);
+        writeFileSync(join(dir, "evaluator.py"), source);
+        const verifyFn = openVerifier({ checks: dir, tools: toolTree });
+        const res = await verifyFn({ taskId: "t-1", family: "f", publicInput: {}, hidden: null }, {});
+        const reason = "reason" in res ? res.reason : "";
+        expect([slug, res.kind, pattern.test(reason) ? "" : reason]).toEqual([slug, wantKind, ""]);
       }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("stages workspace submissions under request.dir/submitted/<path> verbatim across Python and TypeScript verifiers", async () => {
+  it("stages workspace submissions verbatim under request.dir/submitted/<path>", async () => {
     const root = mkdtempSync(join(tmpdir(), "ana-ws-paths-"));
     try {
-      const wsContract: Contract = {
-        conventions: "Write requested outputs at the stated paths.",
-        rules: [{ id: "R1", statement: "Match required workspace paths and contents." }],
-        scope: "Path round-trip.",
-      };
-      const tsEval = `import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-export const checks = {
-  "check-paths": (req) => {
-    if (existsSync(join(req.dir, "deliverables"))) return { pass: false, detail: "unexpected deliverables mount" };
-    const expected = req.hidden.expected;
-    for (const [rel, want] of Object.entries(expected)) {
-      const got = readFileSync(join(req.dir, "submitted", rel), "utf8");
-      if (got !== want) return { pass: false, detail: rel + " mismatch" };
-    }
-    return true;
-  },
-};
-`;
       const pyEval = `import pathlib
 def check_paths(req, runtime):
     if (pathlib.Path(req["dir"]) / "deliverables").exists():
@@ -1137,41 +1063,32 @@ CHECKS = {"check-paths": check_paths}
       ];
       const emptyTools = join(root, "tools");
       mkdirSync(emptyTools, { recursive: true });
-      for (const [lang, file, src] of [
-        ["ts", "evaluator.ts", tsEval],
-        ["py", "evaluator.py", pyEval],
-      ] as const) {
-        const checksDir = join(root, `checks-${lang}`);
-        writeBrief(checksDir, [pathCheck], { submittedDir: "submitted" });
-        writeFileSync(join(checksDir, file), src);
-        const verifyFn = openVerifier({ checks: checksDir, tools: emptyTools });
-        for (const [label, expected] of layouts) {
-          const home = join(root, `solve-${lang}-${label}`);
-          mkdirSync(home, { recursive: true });
-          for (const [rel, body] of Object.entries(expected)) {
-            const full = join(home, rel);
-            mkdirSync(join(full, ".."), { recursive: true });
-            writeFileSync(full, body);
-          }
-          const desk = openDesk();
-          const env = new NodeExecutionEnv({ cwd: home });
-          const api: Pick<ToolExecutionApi, "callId" | "env"> = { callId: `c-${label}`, env };
-          // SAFETY: submit reads only `api.env` from the execution API.
-          const sub = await submitTool(desk, wsContract).execute(
-            {},
-            api as ToolExecutionApi,
-            BACKGROUND_CONTEXT,
-          );
-          expect(sub.control?.terminate).toBe(true);
-          expect(desk.files?.map(({ path }) => path)).toEqual(Object.keys(expected).toSorted());
-          const res = await verifyFn(
-            { taskId: `t-${label}`, family: "f", publicInput: {}, hidden: { expected } },
-            desk.submitted ?? {},
-            undefined,
-            desk.files,
-          );
-          expect([lang, label, res]).toEqual([lang, label, { kind: "pass" }]);
+      const checksDir = join(root, "checks");
+      writeBrief(checksDir, [pathCheck], { submittedDir: "submitted" });
+      writeFileSync(join(checksDir, "evaluator.py"), pyEval);
+      const verifyFn = openVerifier({ checks: checksDir, tools: emptyTools });
+      for (const [label, expected] of layouts) {
+        const home = join(root, `solve-${label}`);
+        mkdirSync(home, { recursive: true });
+        for (const [rel, body] of Object.entries(expected)) {
+          const full = join(home, rel);
+          mkdirSync(join(full, ".."), { recursive: true });
+          writeFileSync(full, body);
         }
+        const desk = openDesk();
+        const env = new NodeExecutionEnv({ cwd: home });
+        const api: Pick<ToolExecutionApi, "callId" | "env"> = { callId: `c-${label}`, env };
+        // SAFETY: submit reads only `api.env` from the execution API.
+        const sub = await submitTool(desk).execute({}, api as ToolExecutionApi, BACKGROUND_CONTEXT);
+        expect(sub.control?.terminate).toBe(true);
+        expect(desk.files?.map(({ path }) => path)).toEqual(Object.keys(expected).toSorted());
+        const res = await verifyFn(
+          { taskId: `t-${label}`, family: "f", publicInput: {}, hidden: { expected } },
+          desk.submitted ?? {},
+          undefined,
+          desk.files,
+        );
+        expect([label, res]).toEqual([label, { kind: "pass" }]);
       }
 
       const log = join(root, "examiner.jsonl");
@@ -1254,6 +1171,7 @@ CHECKS = {"check-paths": check_paths}
             submittedDir: badValue,
             truthChecks: [],
           }),
+          "evaluator.py": "CHECKS = {}\n",
         });
         expect(() => openVerifier({ checks: badDir, tools: emptyTools })).toThrow(wantMsg);
       }

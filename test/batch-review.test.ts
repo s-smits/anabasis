@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { getCurrentTools, type TranscriptContext } from "@earendil-works/pi-ai";
 import { reviewBatch, reviewWritten, toReview } from "../src/audit/batch.ts";
 import { practiceAdvice } from "../src/audit/draft-audit.ts";
+import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { proposalsOf } from "../src/kernel/solves.ts";
@@ -24,10 +25,9 @@ writeFileSync(
     truthChecks: [{ id: "span", citedDecisionIds: ["R1"], execution: {} }],
   }),
 );
-writeFileSync(join(checks, "evaluator.ts"), "export const checks = {};\n");
+writeFileSync(join(checks, "evaluator.py"), "CHECKS = {}\n");
 
 const CONTRACT: Contract = {
-  answerFormat: {},
   conventions: "",
   rules: [{ id: "R1", statement: "Name the span." }],
   scope: "Spans.",
@@ -49,12 +49,12 @@ const HIDDEN = { span: 12, points: pointsOf(6) };
 const taskOf = (taskId: string, hidden: JsonObject = HIDDEN): Task => ({
   taskId,
   family: `family-${taskId}`,
-  publicInput: { load: taskId },
+  publicInput: { brief: "Name the span.", load: taskId },
   hidden,
 });
 const pack = (task: Task) => ({ ...task, ruleIds: ["R1"], checks });
-const verify: Verifier = async (task, answer) =>
-  asRecord(answer)?.span === asRecord(task.hidden)?.span
+const verify: Verifier = async (task, _answer, _signal, files) =>
+  files?.[0]?.text === JSON.stringify(asRecord(task.hidden)?.span)
     ? { kind: "pass" }
     : { kind: "fail", blocking: ["span"] };
 
@@ -73,7 +73,15 @@ async function review(ids: readonly string[], steps: readonly Step[], mayReturn 
     const version = taskVersion(pack(taskOf(id)));
     append(log, "task.proposed", { version, taskId: id, session: "x-1", task: { ...taskOf(id) } });
     if (id !== "bare")
-      append(log, "task.feasible", { version, session: "x-1", answer: { span: 12 }, objective: 1 });
+      append(log, "task.feasible", {
+        version,
+        session: "x-1",
+        answer: { files: ["span.txt"] },
+        files: keepAnswerFiles(log, textFiles([{ path: "span.txt", text: "12" }])).map((file) => ({
+          ...file,
+        })),
+        objective: 1,
+      });
     append(log, "task.gate", { version, gate: 1, outcome: "passed" });
     return version;
   });

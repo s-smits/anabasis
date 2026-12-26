@@ -80,7 +80,6 @@ type Table = (version: string, side: Side, nth: number, digest: string) => Endin
 
 const FIXTURE = new URL("./fixtures/harness-min", import.meta.url).pathname;
 const CONTRACT: Contract = {
-  answerFormat: { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] },
   conventions: "",
   rules: [{ id: "R1", statement: "The answer is the base times six." }],
   scope: "Fixture.",

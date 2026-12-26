@@ -1,5 +1,4 @@
 import { settingId } from "../src/kernel/solves.ts";
-import { ANSWER_FILE } from "../src/kernel/answer-files.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { drawLines } from "#skills/comparison-reading/scripts/size.ts";
 import { campaignState, type Plan, stopRule } from "../src/campaign/admission.ts";
@@ -26,8 +25,8 @@ import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import type { Seats } from "../tools/campaign/campaign-terms.ts";
 import { barLines, epochLine, promotionCosts, riskLines, validityOf } from "../tools/campaign/close.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
-import { condition } from "./helpers/examiner-seat.ts";
-import { fixtureTasks, layOutPack, OPENED_FROM, scriptedModel } from "./helpers/fixture-pack.ts";
+import { condition, HANDED, handed } from "./helpers/examiner-seat.ts";
+import { fixtureTasks, INSTRUCTION, layOutPack, OPENED_FROM, scriptedModel } from "./helpers/fixture-pack.ts";
 import { present } from "./helpers/matchers.ts";
 import { objectiveLog } from "./helpers/starter-chain.ts";
 
@@ -115,12 +114,13 @@ describe("the climb", () => {
             tried.set(key, nth + 1);
             const strength = strengthOf(harness.dir);
             const passes = isNumber(base) && (base <= strength || (base === strength + 1 && nth % 2 === 0));
-            const answer = JSON.stringify({ answer: String(Number(base) * 6) });
             const by = scriptedModel(
-              [
-                ...(passes ? [["bash", { command: `printf %s '${answer}' > ${ANSWER_FILE}` }] as const] : []),
-                ["submit", {}],
-              ],
+              passes
+                ? [
+                    ["bash", { command: `printf ${String(base * 6)} > ${HANDED}` }],
+                    ["submit", {}],
+                  ]
+                : [],
               campaign.limits.turns + 1,
             );
             return campaign.solveOnce(task, harness, { ...campaign.test, ...by }, kill, comparison);
@@ -133,8 +133,9 @@ describe("the climb", () => {
           written += 1;
           const tasks = ABOVE.map((above, index) => ({
             family: `written-${String(written)}`,
-            public_input: { base: strength + above, n: written * 100 + index },
+            public_input: { instruction: INSTRUCTION, base: strength + above, n: written * 100 + index },
             hidden: null,
+            ...handed(String((strength + above) * 6)),
           }));
           return examine({
             ...request,

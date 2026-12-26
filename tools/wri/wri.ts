@@ -82,10 +82,7 @@ const { values, positionals } = parseArgs({
     bench: STR,
     arm: STR,
     "with-evals": BOOL,
-    task: STR,
-    answer: STR,
     solve: STR,
-    set: { type: "string", multiple: true },
     answers: STR,
     roles: STR,
     model: STR,
@@ -567,14 +564,7 @@ async function main(): Promise<number> {
       return ok ? 0 : 1;
     },
     grade: async () =>
-      (await import("./drafted.ts")).grade({
-        log: oneLog(),
-        task: values.task,
-        answer: values.answer,
-        solve: values.solve,
-        set: values.set ?? [],
-        answers: values.answers,
-      }),
+      (await import("./drafted.ts")).grade({ log: oneLog(), solve: values.solve, answers: values.answers }),
     derive: async () => {
       const logs =
         values.all === true

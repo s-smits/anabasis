@@ -1,8 +1,5 @@
-import type { TSchema } from "typebox";
-import { Compile } from "typebox/compile";
-import { asRecord, isNumber, isString, type JsonValue, keyIfDefined, textOf } from "../meta/json-shape.ts";
+import { isNumber, isString, keyIfDefined, textOf } from "../meta/json-shape.ts";
 import { hashJsonValue } from "../meta/digest.ts";
-import { errorMessage } from "../meta/process.ts";
 
 const RUBRIC_ITEM_ID = /^[a-z][a-z0-9-]*$/u;
 
@@ -23,15 +20,11 @@ export interface Objective {
 }
 
 export interface Contract {
-  readonly answerFormat?: JsonValue;
   readonly objective?: Objective;
   readonly conventions: string;
   readonly rules: readonly Rule[];
   readonly scope: string;
 }
-
-export const isWorkspaceContract = (contract: Pick<Contract, "answerFormat">): boolean =>
-  contract.answerFormat === undefined;
 
 export const CRITERION = { least: 20, most: 220, perContract: 1 };
 const RESERVED_RUBRIC_IDS = new Set(["holistic", "objective"]);
@@ -115,36 +108,7 @@ export function objectiveLine(objective: Objective, reader: "exam" | "build" = "
     : `A valid answer beats any invalid one. Compare valid answers on ${quantity} using ${listed}.`;
 }
 
-const COMPILED = new WeakMap<object, ReturnType<typeof Compile>>();
-
-function answerSchema(answerFormat: Contract["answerFormat"]): TSchema {
-  if (!isString(asRecord(answerFormat)?.type))
-    throw new Error("the contract's answer format is not a JSON Schema with a type");
-  // SAFETY: a JSON Schema, which TypeBox's checker reads as it does its own.
-  return answerFormat as TSchema;
-}
-
-export function answerFormatFault(answerFormat: Contract["answerFormat"], answer: JsonValue): string | null {
-  if (answerFormat === undefined) return null;
-  const schema = answerSchema(answerFormat);
-  try {
-    let format = COMPILED.get(schema);
-    if (format === undefined) {
-      format = Compile(schema);
-      COMPILED.set(schema, format);
-    }
-    if (format.Check(answer)) return null;
-    return format
-      .Errors(answer)
-      .map((fault) => `${fault.instancePath || "/"}: ${fault.message}`)
-      .join("; ");
-  } catch (error) {
-    return errorMessage(error);
-  }
-}
-
 function validateContractIdentity(contract: Contract): void {
-  if (contract.answerFormat !== undefined) answerSchema(contract.answerFormat);
   const ids = contract.rules.map((rule) => rule.id);
   const twice = ids.find((id, index) => ids.indexOf(id) !== index);
   if (twice !== undefined) throw new Error(`the contract names rule ${twice} twice`);

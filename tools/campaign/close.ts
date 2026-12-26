@@ -42,7 +42,6 @@ import {
   rmSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
-import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
@@ -397,9 +396,7 @@ function rulesOf({ contract }: Pick<Campaign, "contract">): string {
     `Scope: ${contract.scope}`,
     ...(contract.conventions === "" ? [] : [`Conventions: ${contract.conventions}`]),
     contract.rules.map((rule) => `- ${rule.id}: ${rule.statement}`).join("\n"),
-    contract.answerFormat === undefined
-      ? "Solvers work directly in their working directory and submit created or modified workspace files."
-      : `An answer is one JSON value that follows this schema:\n\n\`\`\`json\n${capturedJsonStringify(contract.answerFormat, null, 2)}\n\`\`\``,
+    "Solvers work directly in their working directory and submit created or modified workspace files.",
     "",
   ].join("\n\n");
 }

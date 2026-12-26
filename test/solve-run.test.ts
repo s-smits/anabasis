@@ -47,21 +47,12 @@ import { openHarness } from "../src/harness/programs.ts";
 import { practised } from "../src/builder/session.ts";
 import { materializeToolchain } from "../src/harness/setup.ts";
 import { writeStarter } from "../src/harness/starter.ts";
+import { answered, HANDED } from "./helpers/examiner-seat.ts";
 import { lay } from "./helpers/lay.ts";
 
 const FIXTURE = new URL("./fixtures/harness-min", import.meta.url).pathname;
 const CANARY = "hidden-canary-7f3a";
-const CONTRACT: Contract = {
-  answerFormat: {
-    type: "object",
-    additionalProperties: false,
-    properties: { answer: { type: "string" } },
-    required: ["answer"],
-  },
-  conventions: "",
-  rules: [],
-  scope: "Fixture.",
-};
+const CONTRACT: Contract = { conventions: "", rules: [], scope: "Fixture." };
 const LIMITS = { wallSeconds: 600, turns: 20, shellDefaultSeconds: 30, shellMaxSeconds: 60, concurrency: 1 };
 const walled = osIsolationSupport().ok;
 const toolUse = { stopReason: "toolUse" } as const;
@@ -76,7 +67,7 @@ function linkLauncher(harness: string, names: string[]): void {
 from pathlib import Path
 import sys
 print(Path(sys.argv[0]).name, sys.argv[1])
-Path("answer.json").write_text('{"answer":"42"}')
+Path("${HANDED}").write_text("42")
 `,
       0o755,
     ],
@@ -98,6 +89,8 @@ const RUN: SolveRun = {
   moved: false,
   homeBytes: 0,
 };
+const { answer: submitted, files } = answered("42");
+const HELD = { submitted, files };
 const providerStop = (text: string, errorMessage?: string) =>
   fauxAssistantMessage(text, errorMessage === undefined ? {} : { stopReason: "error", errorMessage });
 
@@ -136,7 +129,12 @@ function setup(responses: FauxResponseStep[], overrides: Partial<SolveRequest> =
   const request: SolveRequest = {
     id: `run-${String(runtimeProcess.pid)}-${scratch.slice(-6)}`,
     condition: "c-fixture",
-    task: { taskId: "t-1", family: "fixture", publicInput: { base: 7 }, hidden: { expect: CANARY } },
+    task: {
+      taskId: "t-1",
+      family: "fixture",
+      publicInput: { instruction: `Write the answer to ${HANDED}.`, base: 7 },
+      hidden: { expect: CANARY },
+    },
     contract: CONTRACT,
     harness: join(scratch, "harness"),
     resources: [],
@@ -144,8 +142,10 @@ function setup(responses: FauxResponseStep[], overrides: Partial<SolveRequest> =
     effort: "medium",
     limits: LIMITS,
     models: () => models,
-    verify: async (_task, answer): Promise<VerifyResult> =>
-      JSON.stringify(answer) === '{"answer":"42"}' ? { kind: "pass" } : { kind: "fail", blocking: ["value"] },
+    verify: async (_task, _answer, _signal, given): Promise<VerifyResult> =>
+      given?.find(({ path }) => path === HANDED)?.text === "42"
+        ? { kind: "pass" }
+        : { kind: "fail", blocking: ["value"] },
     log,
     repoRoot: scratch,
     ...overrides,
@@ -161,14 +161,11 @@ function attemptEnding(run: Partial<SolveRun>, overrides: Partial<SolveRequest> 
   return judge({ ...judgement.request, ...overrides }, "t-1-1", { ...RUN, ...run });
 }
 
-const written = fauxAssistantMessage(
-  fauxToolCall("bash", { command: `printf %s '{"answer":"42"}' > answer.json` }),
-  toolUse,
-);
-const look = fauxAssistantMessage(fauxToolCall("bash", { command: "cat public/task.json" }), toolUse);
+const written = fauxAssistantMessage(fauxToolCall("bash", { command: `printf 42 > ${HANDED}` }), toolUse);
+const look = fauxAssistantMessage(fauxToolCall("bash", { command: "cat INSTRUCTION.md" }), toolUse);
 const answer = [
   look,
-  fauxAssistantMessage(fauxToolCall("bash", { command: "ls public" }), toolUse),
+  fauxAssistantMessage(fauxToolCall("bash", { command: "ls" }), toolUse),
   written,
   fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
 ];
@@ -354,13 +351,13 @@ describe("a solve's deadline across a host's sleep", () => {
 describe.concurrent("a solve's ending precedence", () => {
   it("is a kill, then moved files, then a held answer, before the sandbox's crash", async () => {
     const kill = AbortSignal.abort();
-    const all = { crash: "the model process died", moved: true, submitted: { answer: "42" } };
+    const all = { crash: "the model process died", moved: true, ...HELD };
     expect(await attemptEnding(all, { kill })).toMatchObject({ kind: "killed" });
     expect(await attemptEnding(all)).toMatchObject({ kind: "moved-files" });
     expect(await attemptEnding({ ...all, moved: false })).toEqual({ outcome: "pass" });
-    expect(
-      await attemptEnding({ submitted: { answer: "42" }, wallEnded: true, flagged: "malformed" }),
-    ).toEqual({ outcome: "pass" });
+    expect(await attemptEnding({ ...HELD, wallEnded: true, flagged: "malformed" })).toEqual({
+      outcome: "pass",
+    });
     expect(await attemptEnding({ flagged: "malformed", crash: "died" })).toEqual({
       outcome: "flagged",
       reason: "malformed",
@@ -374,7 +371,7 @@ describe.concurrent("a solve's ending precedence", () => {
 
   it("counts no answer that another model wrote or helped to write, and takes a dated name for the same model", async () => {
     const by = (responseModel: string, models: string[] = []) => ({
-      submitted: { answer: "42" },
+      ...HELD,
       turns: [
         {
           ...providerStop("done"),
@@ -422,7 +419,7 @@ describe.concurrent("a solve's ending precedence", () => {
         { turnsEnded: true, turns: [providerStop("", "API Error: 529 overloaded")] },
         { outcome: "non-result", kind: "provider", reason: "API Error: 529 overloaded" },
       ],
-      [{ turnsEnded: true, submitted: { answer: "42" } }, { outcome: "pass" }],
+      [{ turnsEnded: true, ...HELD }, { outcome: "pass" }],
       [{ turns: [overflow] }, { outcome: "fail", kind: "context-ended" }],
       [{ turns: [length] }, { outcome: "fail", kind: "context-ended" }],
       [
@@ -463,9 +460,8 @@ describe.concurrent("a solve's ending precedence", () => {
 });
 
 describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
-  it("rejects a captured file's broken rule even when its JSON answer alone passes", async () => {
+  it("rejects a captured file's broken rule, and keeps the file for a later reading", async () => {
     const s = setup([
-      written,
       fauxAssistantMessage(
         fauxToolCall("bash", { command: "mkdir deliverables; printf bad > deliverables/report.txt" }),
         toolUse,
@@ -480,18 +476,19 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
         correctnessContract: "check-program/v1",
         truthChecks: [{ id: "report", execution: {} }],
       }),
-      "evaluator.ts": `export const checks = { report: req => req.artifact.answer === "42" && (req.files.length === 0 || req.files[0].text === "good") };`,
+      "evaluator.py":
+        'def check(check_id, request, runtime):\n    return all(f["text"] == "good" for f in request["files"])\n',
     });
     const verify = openVerifier({ checks, tools: join(s.scratch, "tools") });
-    expect(await verify(s.request.task, { answer: "42" })).toEqual({ kind: "pass" });
+    expect(await verify(s.request.task, { files: [] })).toEqual({ kind: "pass" });
     expect(await solve({ ...s.request, verify })).toEqual({ outcome: "fail", kind: "rejected" });
     const verdict = s.events().find(({ kind }) => kind === "verdict")?.data;
     const manifest = manifestOf(verdict?.files);
     expect(manifest).toHaveLength(1);
     expect(verdict?.blocking).toEqual(["report"]);
-    const files = readAnswerFiles(s.request.log, manifest);
-    expect(files[0]?.text).toBe("bad");
-    expect(await verify(s.request.task, verdict?.answer, undefined, files)).toEqual({
+    const kept = readAnswerFiles(s.request.log, manifest);
+    expect(kept[0]?.text).toBe("bad");
+    expect(await verify(s.request.task, verdict?.answer, undefined, kept)).toEqual({
       kind: "fail",
       blocking: ["report"],
     });
@@ -705,7 +702,7 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
       expect(calls[0]?.text).toContain("found:1");
       const looked = calls[1]?.text;
       if (!isString(looked)) throw new Error("Missing the task's text");
-      for (const fact of ["t-1", "fixture", "base"]) expect(looked).toContain(fact);
+      for (const fact of [HANDED, '"base": 7']) expect(looked).toContain(fact);
       expect(looked).toMatch(/used: \d+ s of 10 min/u);
       const [done] = finished();
       expect(done?.data.turns).toBe(5);
@@ -716,11 +713,10 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
       const record = (kind: string) => events().find((event) => event.kind === kind)?.data;
       expect(record("solve.started")?.condition).toBe("c-fixture");
       expect(record("solve.started")).not.toHaveProperty("comparison");
-      expect(record("verdict")?.answer).toEqual({ answer: "42" });
+      expect(record("verdict")?.answer).toEqual(submitted);
 
       expect(sent.join("\n")).not.toContain(CANARY);
       expect(sent[0]).not.toContain("Role: ");
-      expect(sent[0]).toContain("answer.json");
       expect(sent[0]).toContain('"name":"bash"');
       expect(sent[0]).not.toContain("Use read");
     },
@@ -734,13 +730,11 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
         fauxAssistantMessage(fauxToolCall(name, args), toolUse);
       const { scratch, sent, request, events } = setup(
         [
-          call("read", { path: "public/task.json" }),
-          call("read", { path: "public/answer-format.json" }),
-          call("write", { path: "work/answer.py", content: 'print(\'{"answer": "41"}\')\n' }),
+          call("read", { path: "INSTRUCTION.md" }),
+          call("write", { path: "work/answer.py", content: "print(41, end='')\n" }),
           call("edit", { path: "work/answer.py", edits: [{ oldText: "41", newText: "42" }] }),
           call("bash", {
-            command:
-              'python3 work/answer.py > answer.json 2>/dev/null || printf %s \'{"answer":"42"}\' > answer.json; pwd',
+            command: `python3 work/answer.py > ${HANDED} 2>/dev/null || printf 42 > ${HANDED}; pwd`,
           }),
           call("submit", {}),
         ],
@@ -754,19 +748,16 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
         .map(({ data }) => data);
       expect(calls.map(({ tool, isError }) => [tool, isError])).toEqual([
         ["read", false],
-        ["read", false],
         ["write", false],
         ["edit", false],
         ["bash", false],
         ["submit", false],
       ]);
       expect(calls[0]?.text).toContain('"base": 7');
-      expect(calls[1]?.text).toContain('"additionalProperties": false');
-      expect(calls[4]?.text).toMatch(/\/home\n+\[Solve time used: \d+ s of 10 min\]$/u);
+      expect(calls[0]?.text).toContain("## public rules");
+      expect(calls[3]?.text).toMatch(/\/home\n+\[Solve time used: \d+ s of 10 min\]$/u);
       expect(sent[0]).toContain('"name":"submit"');
-      expect(sent[0]).toContain("answer.json");
-      expect(sent[0]).toContain("1 file");
-      expect(sent[0]).toContain("public/resources/");
+      expect(sent[0]).toContain("INSTRUCTION.md");
       for (const seconds of [30, 60]) expect(sent[0]).toContain(`${String(seconds)} seconds`);
       expect(sent[0]).not.toContain("<project_context>");
     },
@@ -849,7 +840,7 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
   it.each(["after shell", "before shell"])(
     "ends on submit %s in the same turn",
     async (order) => {
-      const shell = fauxToolCall("bash", { command: `printf %s '{"answer":"42"}' > answer.json` });
+      const shell = fauxToolCall("bash", { command: `printf 42 > ${HANDED}` });
       const submit = fauxToolCall("submit", {});
       const responses =
         order === "after shell"
@@ -1173,10 +1164,7 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
       const t0 = Date.now();
       const slow = setup(
         [
-          fauxAssistantMessage(
-            fauxToolCall("bash", { command: 'printf %s \'{"answer":"42"}\' > answer.json' }),
-            toolUse,
-          ),
+          fauxAssistantMessage(fauxToolCall("bash", { command: `printf 42 > ${HANDED}` }), toolUse),
           fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
         ],
         {

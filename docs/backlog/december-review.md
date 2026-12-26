@@ -32,7 +32,7 @@ What waits for the operator stands in `docs/plan.md`. Two counts belong to it. O
 - **Arguments sent as JSON text** are decoded in the Examiner's tools alone (`decodedJsonText`). Decode once where a backend hands over a call.
 - **A child that fills its capture and exits with 0** needs a test of its own (`cappedAt` in `src/meta/subprocess.ts`).
 - **Two merged library interfaces** (`ObjectConstructor` in `src/meta/process.ts`, `ArrayConstructor` in `src/meta/json-shape.ts`) may be unnecessary under TypeScript 7.
-- **A check gets `runtime` twice,** on its request and as second argument (`src/kernel/check-child.ts`). Keep the second once no frozen exam reads the first.
+- **A check gets `runtime` twice,** on its request and as second argument (`src/kernel/check-child.py`). Keep the second once no frozen exam reads the first.
 - **`studies/shared/foreign-python.ts`** can go once no harness we still solve outside predates `.toolchain/setup`, with the two installer settings in `src/sandbox/isolation.ts`.
 
 ## Tried often and refuted

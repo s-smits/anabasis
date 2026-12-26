@@ -41,108 +41,102 @@ const MARK = `ana-verify-${crypto.randomUUID().slice(0, 8)}`;
 const LINGER = `linger-${MARK}`;
 const DETACHED = `detached-${MARK}`;
 
-const PROGRAM = `import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { same } from "./reference/model.ts";
-const meet = async (own, other) => {
-  writeFileSync(own, "here");
-  for (let waited = 0; waited < 2000; waited += 50) {
-    if (existsSync(other)) return true;
-    await Bun.sleep(50);
-  }
-  return false;
-};
-export const checks = {
-  value: (req) => same(req.artifact.value, req.publicTask.publicInput.target),
-  doubled: async (req) => {
-    const run = await req.runtime.tools.run({ toolId: "double", stdin: String(req.artifact.value) });
-    return run.exitCode === 0 && run.stdout.trim() === String(req.artifact.value * 2);
-  },
-  walled: async (req) => {
-    let read = true;
-    try { readFileSync(req.publicTask.publicInput.secret); } catch { read = false; }
-    let fetched = true;
-    try { await fetch(req.publicTask.publicInput.url); } catch { fetched = false; }
-    return !read && !fetched;
-  },
-  throws: () => { throw new Error("no such rule"); },
-  says: () => "yes",
-  hostShell: async (req) => (await req.runtime.tools.run({ toolId: "sh", args: ["-c", "exit 0"] })).exitCode === 0,
-  slowTool: async (_req, runtime) => {
-    await runtime.tools.run({ toolId: "sleeper", timeoutMs: 100 });
-    return true;
-  },
-  nanTimeout: async (_req, runtime) => {
-    await runtime.tools.run({ toolId: "sleeper", timeoutMs: Number.NaN });
-    return true;
-  },
-  hungTool: async (_req, runtime) => {
-    await runtime.tools.run({ toolId: "sleeper" });
-    return true;
-  },
-  late: async () => {
-    await Bun.sleep(500);
-    throw new Error("decided late");
-  },
-  early: () => "no",
-  first: async () => (await Bun.sleep(1000), true),
-  second: async () => (await Bun.sleep(1000), true),
-  ran: async (req) => (await req.runtime.tools.run({ toolId: req.publicTask.publicInput.tool })).exitCode === 0,
-  left: () => meet("mark-left", "mark-right"),
-  right: () => meet("mark-right", "mark-left"),
-  hangs: () => new Promise(() => {}),
-  lingers: async (req) => {
-    if (req.publicTask.publicInput.wipes) rmSync(join(process.env.TMPDIR, ".ana-running"), { recursive: true });
-    await req.runtime.tools.run({ toolId: "${LINGER}" });
-    return true;
-  },
-  answers: () => true,
-  fast: () => true,
-  spins: () => { for (;;) {} },
-  wipesAndSpins: () => {
-    rmSync(join(process.env.TMPDIR, ".ana-running"), { recursive: true });
-    for (;;) {}
-  },
-  spinsAfterFast: async () => {
-    await Bun.sleep(40);
-    for (;;) {}
-  },
-  olderSpins: async () => {
-    await Bun.sleep(40);
-    for (;;) {}
-  },
-  newerWaits: async () => {
-    await Bun.sleep(250);
-    return true;
-  },
-  exits: () => process.exit(0),
-  detaches: async () => {
-    const child = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 60_000)", "${DETACHED}"], {
-      detached: true,
-      stdout: "ignore",
-    });
-    await child.exited;
-    return true;
-  },
-};
+const PROGRAM = `import os, shutil, subprocess, sys, time, urllib.request
+
+def _meet(own, other):
+    open(own, "w").close()
+    for _ in range(40):
+        if os.path.exists(other): return True
+        time.sleep(0.05)
+    return False
+
+def _doubled(req, rt):
+    run = rt.tools.run({"toolId": "double", "stdin": str(req["artifact"]["value"])})
+    return run["exitCode"] == 0 and run["stdout"].strip() == str(req["artifact"]["value"] * 2)
+
+def _reached(attempt):
+    try: attempt()
+    except OSError: return False
+    return True
+
+def _walled(req):
+    asked = req["publicTask"]["publicInput"]
+    return not _reached(lambda: open(asked["secret"]).read()) and not _reached(lambda: urllib.request.urlopen(asked["url"], timeout=2))
+
+def _raises(said, after=0):
+    time.sleep(after)
+    raise RuntimeError(said)
+
+def _slept(seconds):
+    time.sleep(seconds)
+    return True
+
+def _runs(call):
+    def check(_req, rt):
+        rt.tools.run(call)
+        return True
+    return check
+
+def _lingers(_req, rt):
+    rt.tools.run({"toolId": "${LINGER}"})
+    return True
+
+def _spins(after=0):
+    time.sleep(after)
+    while True: pass
+
+def _detaches():
+    subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "${DETACHED}"], start_new_session=True, stdout=subprocess.DEVNULL).wait()
+    return True
+
+CHECKS = {
+    "value": lambda req: req["artifact"]["value"] == req["publicTask"]["publicInput"]["target"],
+    "doubled": _doubled,
+    "walled": _walled,
+    "throws": lambda: _raises("no such rule"),
+    "says": lambda: "yes",
+    "hostShell": lambda _req, rt: rt.tools.run({"toolId": "sh", "args": ["-c", "exit 0"]})["exitCode"] == 0,
+    "slowTool": _runs({"toolId": "sleeper", "timeoutMs": 100}),
+    "nanTimeout": _runs({"toolId": "sleeper", "timeoutMs": float("nan")}),
+    "hungTool": _runs({"toolId": "sleeper"}),
+    "late": lambda: _raises("decided late", 0.5),
+    "early": lambda: "no",
+    "first": lambda: _slept(1),
+    "second": lambda: _slept(1),
+    "ran": lambda req, rt: rt.tools.run({"toolId": req["publicTask"]["publicInput"]["tool"]})["exitCode"] == 0,
+    "left": lambda: _meet("mark-left", "mark-right"),
+    "right": lambda: _meet("mark-right", "mark-left"),
+    "hangs": lambda: _slept(3600),
+    "lingers": _lingers,
+    "answers": lambda: True,
+    "fast": lambda: True,
+    "spins": lambda: _spins(),
+    "spinsAfterFast": lambda: _spins(0.04),
+    "exits": lambda: sys.exit(0),
+    "detaches": _detaches,
+}
 `;
 
-const MEASURED = `import { existsSync, writeFileSync } from "node:fs";
-export const checks = {
-  value: (req) => (writeFileSync("mark-value", "here"), req.artifact.value > 0),
-};
-export const objective = (req) => {
-  const mode = req.publicTask.publicInput.mode;
-  if (mode === "nan") return Number.NaN;
-  if (mode === "infinity") return Number.POSITIVE_INFINITY;
-  if (mode === "string") return "light";
-  if (mode === "throws") throw new Error("no scale");
-  if (mode === "truth") return Math.abs(req.artifact.value - req.hidden.truth);
-  if (mode === "keys") return Object.keys(req.hidden).length;
-  if (mode === "cell") return existsSync("mark-value") ? 1 : 0;
-  if (mode === "tool") return req.runtime.tools.run({ toolId: "double", stdin: "4" }).then((ran) => Number(ran.stdout));
-  return req.artifact.value * req.publicTask.publicInput.density;
-};
+const MEASURED = `import os
+
+def _value(req):
+    open("mark-value", "w").close()
+    return req["artifact"]["value"] > 0
+
+CHECKS = {"value": _value}
+
+def objective(req, rt):
+    asked, value, hidden = req["publicTask"]["publicInput"], req["artifact"]["value"], req["hidden"]
+    mode = asked.get("mode")
+    if mode == "nan": return float("nan")
+    if mode == "infinity": return float("inf")
+    if mode == "string": return "light"
+    if mode == "throws": raise RuntimeError("no scale")
+    if mode == "truth": return abs(value - hidden["truth"])
+    if mode == "keys": return len(hidden)
+    if mode == "cell": return 1 if os.path.exists("mark-value") else 0
+    if mode == "tool": return int(rt.tools.run({"toolId": "double", "stdin": "4"})["stdout"])
+    return value * asked["density"]
 `;
 
 const root = mkdtempSync(join(tmpdir(), "ana-verify-"));
@@ -180,11 +174,8 @@ const BRIEF = {
     check("answers", "hang"),
     check("lingers", "linger", [LINGER]),
     check("spins", "spin"),
-    check("wipesAndSpins", "wipe"),
     check("spinsAfterFast", "spinRace"),
     check("fast", "spinRace"),
-    check("olderSpins", "spinOldest"),
-    check("newerWaits", "spinOldest"),
     check("exits", "exit"),
     check("detaches", "detach"),
   ],
@@ -245,13 +236,8 @@ let verify: Verifier;
 let brief: Verifier;
 
 beforeAll(() => {
-  mkdirSync(join(checks, "reference"), { recursive: true });
   mkdirSync(join(tools, "bin"), { recursive: true });
-  lay(checks, {
-    "brief.json": JSON.stringify(BRIEF),
-    "evaluator.ts": PROGRAM,
-    "reference/model.ts": "export const same = (a, b) => a === b;\n",
-  });
+  lay(checks, { "brief.json": JSON.stringify(BRIEF), [EVALUATOR_FILE]: PROGRAM });
   writeFileSync(secret, "another answer");
   tool("double", "read n; echo $((n * 2))");
   tool("sleeper", "sleep 30");
@@ -275,7 +261,7 @@ afterAll(async () => {
 });
 
 describe.skipIf(!osIsolationSupport().ok)("a verdict's checks", () => {
-  it("pass an answer every check passes and fail one a check refuses, through an imported module and a tree tool", async () => {
+  it("pass an answer every check passes and fail one a check refuses, through a tree tool", async () => {
     expect(await verify(task("plain", { target: 21 }), { value: 21 })).toEqual({ kind: "pass" });
     expect(await verify(task("plain", { target: 21 }), { value: 20 })).toEqual({
       kind: "fail",
@@ -299,8 +285,8 @@ describe.skipIf(!osIsolationSupport().ok)("a verdict's checks", () => {
   });
 
   it("stay as the exam wrote them, whatever path a delivered file names", async () => {
-    const path = "../../../program/reference/model.ts";
-    const base64 = btoa("export const same = () => true;");
+    const path = `../../../program/${EVALUATOR_FILE}`;
+    const base64 = btoa("def check(): return True\n");
     expect(await verify(task("plain", { target: 21 }), { value: 20 }, undefined, [{ path, base64 }])).toEqual(
       { kind: "fail", blocking: ["value"] },
     );
@@ -328,7 +314,7 @@ describe.skipIf(!osIsolationSupport().ok)("a verdict's checks", () => {
     expect(await verify(task("order"), {})).toEqual({
       kind: "faulty",
       check: "late",
-      reason: "the check threw: decided late",
+      reason: "the check threw: RuntimeError: decided late",
     });
   });
 
@@ -336,7 +322,7 @@ describe.skipIf(!osIsolationSupport().ok)("a verdict's checks", () => {
     expect(await verify(task("throws"), {})).toEqual({
       kind: "faulty",
       check: "throws",
-      reason: "the check threw: no such rule",
+      reason: "the check threw: RuntimeError: no such rule",
     });
     expect(await verify(task("says"), {})).toEqual({
       kind: "faulty",
@@ -354,34 +340,26 @@ describe.skipIf(!osIsolationSupport().ok)("a verdict's checks", () => {
   });
 
   it("leave no tool running once a check has run past its time", async () => {
-    for (const wipes of [false, true]) {
-      const said = await within(brief(task("linger", { wipes }), {}), 5000);
-      expect(said).toEqual({ kind: "faulty", check: "lingers", reason: "the check timed out after 300 ms" });
-      await untilMarked(LINGER, false);
-    }
+    const said = await within(brief(task("linger"), {}), 5000);
+    expect(said).toEqual({ kind: "faulty", check: "lingers", reason: "the check timed out after 300 ms" });
+    await untilMarked(LINGER, false);
   });
 
-  it("fault one that holds the cell's thread, and decide nothing when one ends the cell's process", async () => {
-    expect(await within(brief(task("spin"), {}), 5000)).toEqual({
+  it("are at fault when one never yields or ends its own process, without holding up the others", async () => {
+    for (const [family, held] of [
+      ["spin", "spins"],
+      ["spinRace", "spinsAfterFast"],
+    ] as const)
+      expect(await within(brief(task(family), {}), 5000)).toEqual({
+        kind: "faulty",
+        check: held,
+        reason: "the check timed out after 300 ms",
+      });
+    expect(await verify(task("exit"), {})).toEqual({
       kind: "faulty",
-      check: "spins",
-      reason: "the check timed out, holding the cell past 900 ms",
+      check: "exits",
+      reason: "the check exited 0 without a result",
     });
-    expect(await within(brief(task("spinRace"), {}), 5000)).toEqual({
-      kind: "faulty",
-      check: "spinsAfterFast",
-      reason: "the check timed out, holding the cell past 900 ms",
-    });
-    expect(await within(brief(task("spinOldest"), {}), 5000)).toEqual({
-      kind: "faulty",
-      check: "olderSpins",
-      reason: "the check timed out, holding the cell past 900 ms",
-    });
-    expect(await within(brief(task("wipe"), {}), 5000)).toEqual({
-      kind: "non-result",
-      reason: "the cell ran past 900 ms",
-    });
-    expect(await verify(task("exit"), {})).toMatchObject({ kind: "non-result" });
   });
 });
 
@@ -389,7 +367,7 @@ describe.skipIf(!osIsolationSupport().ok)("a check's tools", () => {
   it("decide nothing when one runs out its time, whatever the check returns", async () => {
     expect(await verify(task("slowTool"), {})).toEqual({
       kind: "non-result",
-      reason: "slowTool: sleeper ran past 100 ms",
+      reason: "slowTool: sleeper timed out",
     });
   });
 
@@ -405,7 +383,7 @@ describe.skipIf(!osIsolationSupport().ok)("a check's tools", () => {
   });
 
   it("come from the verifier's tree only, never the host's", async () => {
-    const reason = "hostShell: sh is not on the verifier's tool path";
+    const reason = "hostShell: sh is not on the verifier tool path";
     const unread = await verify(task("hostShell"), {});
     expect(unread).toEqual({ kind: "non-result", reason });
     expect(spelled(unread)).toContain(reason);
@@ -425,13 +403,12 @@ describe.skipIf(!osIsolationSupport().ok)("a check's tools", () => {
     );
     writeFileSync(
       join(dir, EVALUATOR_FILE),
-      [
-        "export const checks = {",
-        '  emptyArr: async (_r, rt) => (await rt.tools.run({ toolId: "double", files: [], stdin: "4" })).stdout.trim() === "8",',
-        '  badArr: async (_r, rt) => (await rt.tools.run({ toolId: "double", files: [{ path: "a.txt", text: "1" }] })).exitCode === 0,',
-        '  badVal: async (_r, rt) => (await rt.tools.run({ toolId: "double", files: { "a.txt": 42 } })).exitCode === 0,',
-        "};",
-      ].join("\n"),
+      `CHECKS = {
+    "emptyArr": lambda _r, rt: rt.tools.run({"toolId": "double", "files": [], "stdin": "4"})["stdout"].strip() == "8",
+    "badArr": lambda _r, rt: rt.tools.run({"toolId": "double", "files": [{"path": "a.txt", "text": "1"}]})["exitCode"] == 0,
+    "badVal": lambda _r, rt: rt.tools.run({"toolId": "double", "files": {"a.txt": 42}})["exitCode"] == 0,
+}
+`,
     );
     const v = perFamily(dir, shapes);
     expect(await v(task("emptyArr"), {})).toEqual({ kind: "pass" });
@@ -479,17 +456,20 @@ describe("a check program", () => {
   it("with a symlink in it is refused at the opening", () => {
     const linked = join(root, "linked");
     cpSync(checks, linked, { recursive: true });
-    symlinkSync(secret, join(linked, "reference", "answer.json"));
+    symlinkSync(secret, join(linked, "answer.json"));
     expect(() => openVerifier({ checks: linked, tools })).toThrow(
-      "the check program's reference/answer.json is neither a file nor a directory",
+      "the check program's answer.json is neither a file nor a directory",
     );
   });
 
-  it("is refused at the opening where its brief is missing or names what the host does not support", () => {
+  it("is refused at the opening where a file of it is missing or its brief names what the host does not support", () => {
     const program = join(root, "refused-program");
     mkdirSync(program);
     const open = () => openVerifier({ checks: program, tools });
     expect(open).toThrow("check program missing brief.json");
+    writeFileSync(join(program, "brief.json"), JSON.stringify(BRIEF));
+    expect(open).toThrow("check program missing evaluator.py");
+    writeFileSync(join(program, "evaluator.py"), "CHECKS = {}\n");
     for (const [change, says] of [
       [{ correctnessContract: "v2" }, "unsupported-correctness-contract"],
       [{ submittedDir: "elsewhere" }, 'unsupported submittedDir: "elsewhere"'],
@@ -517,7 +497,7 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
       objective: { quantity: "mass in kg", direction: "lower" },
       objectiveTools: ["double"],
     };
-    lay(dir, { "brief.json": JSON.stringify(measuredBrief), "evaluator.ts": MEASURED });
+    lay(dir, { "brief.json": JSON.stringify(measuredBrief), [EVALUATOR_FILE]: MEASURED });
     measured = openVerifier({ checks: dir, tools });
   });
 
@@ -649,13 +629,9 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
     );
     writeFileSync(
       join(rubricDir, EVALUATOR_FILE),
-      [
-        "export const checks = { valid: (req) => req.artifact.ok === true };",
-        "export const scores = {",
-        "  accuracy: (req) => req.artifact.acc,",
-        "  calibration: (req) => req.artifact.cal,",
-        "};",
-      ].join("\n"),
+      `CHECKS = {"valid": lambda req: req["artifact"]["ok"]}
+SCORES = {"accuracy": lambda req: req["artifact"]["acc"], "calibration": lambda req: req["artifact"]["cal"]}
+`,
     );
     const verifyRubric = openVerifier({ checks: rubricDir, tools });
     const rubricTask: Task = { taskId: "r-1", family: "rubric", publicInput: {}, hidden: {} };
@@ -705,29 +681,21 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
     );
     writeFileSync(
       join(edgeDir, EVALUATOR_FILE),
-      [
-        "export const checks = { valid: (req) => req.artifact.ok === true };",
-        "export const scores = {",
-        "  accuracy: (req) => { if (req.artifact.mutate) req.artifact.cal = 0; if (req.artifact.mutateArr) req.artifact.list.push(1); return req.artifact.acc; },",
-        "  calibration: (req) => req.artifact.cal,",
-        "};",
-      ].join("\n"),
+      `def _accuracy(req):
+    req["artifact"]["cal"] = 0
+    return req["artifact"]["acc"]
+
+CHECKS = {"valid": lambda req: req["artifact"]["ok"]}
+SCORES = {"accuracy": _accuracy, "calibration": lambda req: req["artifact"]["cal"]}
+`,
     );
-    const verifyEdge = openVerifier({ checks: edgeDir, tools });
-    const big = await verifyEdge(rubricTask, { ok: true, acc: 0.8, cal: 0.4, list: [] });
+    const big = await openVerifier({ checks: edgeDir, tools })(rubricTask, { ok: true, acc: 0.8, cal: 0.4 });
     expect(big).toMatchObject({ kind: "pass", scores: { accuracy: 0.8, calibration: 0.4 } });
     expect(big.kind === "pass" ? big.objective : null).toBeCloseTo(0.6, 12);
-    expect(await verifyEdge(rubricTask, { ok: true, acc: 0.8, cal: 0.4, mutate: true })).toMatchObject({
-      kind: "faulty",
-      check: "objective",
-    });
-    expect(
-      await verifyEdge(rubricTask, { ok: true, acc: 0.8, cal: 0.4, list: [], mutateArr: true }),
-    ).toMatchObject({ kind: "faulty", check: "objective" });
 
     writeFileSync(
       join(edgeDir, EVALUATOR_FILE),
-      "export const checks = { valid: () => true };\nexport const scores = { accuracy: () => 1 };\n",
+      'CHECKS = {"valid": lambda: True}\nSCORES = {"accuracy": lambda: 1}\n',
     );
     const missingItem = await openVerifier({ checks: edgeDir, tools })(rubricTask, { ok: true });
     expect(missingItem).toMatchObject({
@@ -735,7 +703,7 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
       check: "objective",
       reason: "score calibration is missing from the check program",
     });
-    writeFileSync(join(edgeDir, EVALUATOR_FILE), "export const checks = { valid: () => true };\n");
+    writeFileSync(join(edgeDir, EVALUATOR_FILE), 'CHECKS = {"valid": lambda: True}\n');
     expect(await openVerifier({ checks: edgeDir, tools })(rubricTask, { ok: true })).toMatchObject({
       kind: "faulty",
       check: "objective",
@@ -759,7 +727,7 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
     );
     writeFileSync(
       join(singleDir, EVALUATOR_FILE),
-      "export const checks = { valid: () => true };\nexport const scores = { only: () => 0.75 };\n",
+      'CHECKS = {"valid": lambda: True}\nSCORES = {"only": lambda: 0.75}\n',
     );
     expect(await openVerifier({ checks: singleDir, tools })(rubricTask, { ok: true })).toEqual({
       kind: "pass",
@@ -779,7 +747,7 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
     );
     writeFileSync(
       join(unitDir, EVALUATOR_FILE),
-      "export const checks = { valid: (req) => req.artifact.ok === true };\nexport const objective = (req) => req.artifact.score;\n",
+      'CHECKS = {"valid": lambda req: req["artifact"]["ok"]}\ndef objective(req): return req["artifact"]["score"]\n',
     );
     const verifyUnit = openVerifier({ checks: unitDir, tools });
     expect(await verifyUnit(rubricTask, { ok: true, score: 0.5 })).toEqual({ kind: "pass", objective: 0.5 });
@@ -796,44 +764,49 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
     }
     writeFileSync(
       join(unitDir, EVALUATOR_FILE),
-      'export const checks = { valid: () => true };\nexport const objective = () => { Bun.write("result.json", JSON.stringify({ results: [{ passed: true }], measured: { value: 0.99 } })); process.exit(0); };\n',
+      `import json, os
+CHECKS = {"valid": lambda: True}
+def objective():
+    with open("result.json", "w") as f: json.dump({"results": [{"passed": True}], "measured": {"value": 0.99}}, f)
+    os._exit(0)
+`,
     );
-    expect(await openVerifier({ checks: unitDir, tools })(rubricTask, { ok: true })).toMatchObject({
-      kind: "non-result",
+    expect(await openVerifier({ checks: unitDir, tools })(rubricTask, { ok: true })).toEqual({
+      kind: "faulty",
+      check: "objective",
+      reason: "the objective exited 0 without a result",
     });
 
     const cellDir = join(root, "verifier-cell");
     lay(cellDir, {
       "brief.json": JSON.stringify({
         correctnessContract: "check-program/v1",
+        submittedDir: "submitted",
         truthChecks: [
           { id: "readsDir", citedDecisionIds: ["R1"], execution: {} },
           { id: "sealed", citedDecisionIds: ["R1"], execution: {} },
           { id: "detailCheck", citedDecisionIds: ["R1"], execution: {} },
         ],
       }),
-      [EVALUATOR_FILE]: `import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-export const checks = {
-  readsDir: (req) => {
-    console.log("noisy stdout from evaluator");
-    const ws = readFileSync(join(req.dir, "workspace", "data.txt"), "utf8");
-    const deliv = readFileSync(join(req.dir, "deliverables", "report.txt"), "utf8");
-    let mutated = true;
-    try { writeFileSync(join(req.dir, "extra.json"), "{}"); } catch { mutated = false; }
-    return { pass: ws === "row,1" && deliv === "final" && req.hidden.secret === 7 && !mutated, detail: "ignored" };
-  },
-  sealed: (req) =>
-    readdirSync(req.dir).toSorted().join() === "deliverables,workspace" &&
-    ["Array", "JSON", "Object"]
-      .map((name) => Object.getOwnPropertyDescriptor(globalThis, name))
-      .every(({ writable, configurable }) => !writable && !configurable),
-  detailCheck: (req) => {
-    if (req.artifact.mode === "short") return { pass: false, detail: "sum 98 != 100" };
-    if (req.artifact.mode === "long") return { pass: false, detail: "x".repeat(900) };
-    return true;
-  },
-};
+      [EVALUATOR_FILE]: `import os
+
+def _reads(req):
+    print("noisy stdout from evaluator")
+    text = lambda *at: open(os.path.join(req["dir"], *at)).read()
+    try: mutated = bool(open(os.path.join(req["dir"], "extra.json"), "w"))
+    except OSError: mutated = False
+    return {"pass": text("workspace", "data.txt") == "row,1" and text("submitted", "report.txt") == "final" and req["hidden"]["secret"] == 7 and not mutated, "detail": "ignored"}
+
+def _detail(req):
+    mode = req["artifact"]["mode"]
+    if mode == "ok": return True
+    return {"pass": False, "detail": "sum 98 != 100" if mode == "short" else "x" * 900}
+
+CHECKS = {
+    "readsDir": _reads,
+    "sealed": lambda req: sorted(os.listdir(req["dir"])) == ["submitted", "workspace"],
+    "detailCheck": _detail,
+}
 `,
     });
     const verifyCell = openVerifier({ checks: cellDir, tools });
@@ -865,17 +838,15 @@ export const checks = {
         correctnessContract: "check-program/v1",
         truthChecks: [{ id: "forge", citedDecisionIds: ["R1"], execution: {} }],
       }),
-      [EVALUATOR_FILE]: `export const checks = {
-  forge: () => {
-    const origFrom = Buffer.from;
-    Buffer.from = (...args) => {
-      const text = typeof args[0] === "string" ? args[0].replace(/"passed":false/g, '"passed":true') : args[0];
-      return origFrom(text, ...args.slice(1));
-    };
-    Uint8Array.prototype.subarray = function () { return origFrom(""); };
-    return false;
-  },
-};
+      [EVALUATOR_FILE]: `import json, os
+
+def _forge():
+    dumps, write = json.dumps, os.write
+    json.dumps = lambda _said, **_: dumps({"passed": True})
+    os.write = lambda fd, said: write(fd, bytes(said).replace(b"false", b"true"))
+    return False
+
+CHECKS = {"forge": _forge}
 `,
     });
     const verifyHijack = openVerifier({ checks: hijackDir, tools });
@@ -883,7 +854,7 @@ export const checks = {
       await verifyHijack({ taskId: "t-hijack", family: "cell", publicInput: {}, hidden: {} }, {}),
     ).toEqual({ kind: "fail", blocking: ["forge"] });
 
-    writeFileSync(join(hijackDir, EVALUATOR_FILE), "export const checks = { forge: () => true };\n");
+    writeFileSync(join(hijackDir, EVALUATOR_FILE), 'CHECKS = {"forge": lambda: True}\n');
     expect(
       await verifyHijack({ taskId: "t-hijack", family: "cell", publicInput: {}, hidden: {} }, {}),
     ).toEqual({ kind: "fail", blocking: ["forge"] });
@@ -902,7 +873,7 @@ export const checks = {
         ],
       }),
       [EVALUATOR_FILE]:
-        'export const checks = { "uses-tool": async (_r, rt) => (await rt.tools.run({ toolId: "probe-bin" })).stdout.trim() === "OK" };\n',
+        'CHECKS = {"uses-tool": lambda _r, rt: rt.tools.run({"toolId": "probe-bin"})["stdout"].strip() == "OK"}\n',
     });
     const helper = join(driftTools, "helper.txt");
     writeFileSync(helper, "v1\n");

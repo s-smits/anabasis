@@ -1,34 +1,18 @@
 import { DRAFT_NOTES_HEADING, draftOf, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
-import { type Draft, draftFaults } from "#src/examiner/draft.ts";
+import { type Draft, draftFaults, type Witness, witnessOf } from "#src/examiner/draft.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
-import { type AnswerFile, readAnswerFiles, textFiles } from "#src/kernel/answer-files.ts";
-import { answerFormatFault } from "#src/kernel/contract.ts";
-import { ranUnder, solvesIn, verdictsOf, writtenTasks } from "#src/kernel/solves.ts";
+import { readAnswerFiles } from "#src/kernel/answer-files.ts";
+import { verdictsOf, writtenTasks } from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { spelled, type Task } from "#src/kernel/verify.ts";
 import { sha256 } from "#src/meta/digest.ts";
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
-import {
-  capturedJsonParse,
-  capturedJsonStringify,
-  jsonPathTokens,
-  resolveJsonPath,
-} from "#src/meta/json-runtime.ts";
-import {
-  asArray,
-  asRecord,
-  asString,
-  isNumber,
-  isString,
-  type JsonValue,
-  textOf,
-  typeName,
-} from "#src/meta/json-shape.ts";
+import { lstatSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
+import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
+import { asArray, asString, isNumber, isString, textOf } from "#src/meta/json-shape.ts";
 import { join, sep } from "#src/meta/path.ts";
 import { plural } from "#src/meta/text.ts";
 import { taskCheckers } from "#tools/campaign/exam.ts";
-import { WRI } from "./findings.ts";
 import { indexOf } from "./folds.ts";
 
 const NOT_RECORDED = "not recorded";
@@ -36,7 +20,6 @@ const CLIP = 140;
 const clip = (t: string) => (t.length <= CLIP ? t : `${t.slice(0, CLIP)}...`);
 const words = (t: string) => t.split(/\s+/u).filter(Boolean).length;
 const digestOf = (p: string) => sha256(p).slice(0, 12);
-const quoted = (w: string) => `'${w.replaceAll("'", String.raw`'\''`)}'`;
 
 function promptOf(events: readonly LogEvent[]): string | null {
   const p = openingOf(events)?.prompt ?? eventsOf(events, "draft.started")[0]?.event.data.prompt;
@@ -48,13 +31,12 @@ function standingRow(draft: Draft, session: string): string {
     draft.objective === undefined
       ? `none (reason given: ${Object.hasOwn(draft, "unmeasured") ? "yes" : NOT_RECORDED})`
       : `${draft.objective.direction}, a quantity of ${plural(words(draft.objective.quantity), "word")}`;
-  const fields = Object.keys(asRecord(asRecord(draft.answerFormat)?.properties) ?? {}).length;
   const fams = new Set(draft.tasks.map(({ family }) => family)).size;
   const base =
     draft.baseline === undefined || draft.baseline.length === 0
       ? ""
       : `, ${String(draft.baseline.length)} baseline`;
-  return `standing draft (${session}): ${plural(draft.rules.length, "rule")} (${draft.rules.map(({ id }) => id).join(", ")}), ${plural(draft.checks.length, "check")}, objective ${obj}, ${plural(fields, "answer field")}, ${plural(draft.tasks.length, "example")} in ${String(fams)} ${fams === 1 ? "family" : "families"}, controls ${String(draft.accept.length)} accepted${base} and ${String(draft.reject.length)} refused`;
+  return `standing draft (${session}): ${plural(draft.rules.length, "rule")} (${draft.rules.map(({ id }) => id).join(", ")}), ${plural(draft.checks.length, "check")}, objective ${obj}, ${plural(draft.tasks.length, "example")} in ${String(fams)} ${fams === 1 ? "family" : "families"}, controls ${String(draft.accept.length)} accepted${base} and ${String(draft.reject.length)} refused`;
 }
 
 export function draftRows(events: readonly LogEvent[]): string[] {
@@ -116,7 +98,9 @@ export function draftRows(events: readonly LogEvent[]): string[] {
       ? ["standing draft: none"]
       : [
           standingRow(draft, textOf(drafted, "?")),
-          `shape faults in the standing draft (under current rules): ${draftFaults(draft).map(clip).join("; ") || "none"}`,
+          draft.evaluatorLanguage === "python" && !Object.hasOwn(draft, "answerFormat")
+            ? `shape faults in the standing draft (under current rules): ${draftFaults(draft).map(clip).join("; ") || "none"}`
+            : "shape faults in the standing draft: not read, because it has the form that exams had until December 2026",
         ]),
     checkLine,
     ...(extensions.length === 0
@@ -131,190 +115,75 @@ export function draftRows(events: readonly LogEvent[]): string[] {
 
 interface GradeOptions {
   readonly log: string;
-  readonly task: string | undefined;
-  readonly answer: string | undefined;
   readonly solve: string | undefined;
-  readonly set: readonly string[];
   readonly answers: string | undefined;
   readonly emit?: (line: string) => void;
 }
 
-const clipped = (v: JsonValue | undefined) => {
-  const s = String(capturedJsonStringify(v));
-  return s.length > 80 ? `${s.slice(0, 80)}... (${String(s.length)} characters)` : s;
-};
-
-function withSet(answer: JsonValue, sets: readonly string[]) {
-  let changed = answer;
-  const said = sets.map((each) => {
-    const at = each.indexOf("=");
-    const given = at === -1 ? each : each.slice(0, at);
-    const path = given.startsWith("$") ? given : `$.${given}`;
-    const held = resolveJsonPath(changed, path);
-    if (at === -1 || held === undefined)
-      throw new Error(
-        `--set ${each}: ${path} is no field of the answer (an index goes in brackets: items[2].limit)`,
-      );
-    let value: JsonValue;
-    try {
-      value = capturedJsonParse(each.slice(at + 1));
-    } catch (error) {
-      throw new Error(`--set ${each}: the value is not JSON (a string is quoted: '"text"')`, {
-        cause: error,
-      });
-    }
-    if (typeName(value) !== typeName(held))
-      throw new Error(
-        `--set ${each}: ${path} holds a ${typeName(held)} and the value is a ${typeName(value)}`,
-      );
-    changed = withReplacedField(changed, path, value);
-    return `set ${path}: ${clipped(held)} -> ${clipped(value)}`;
-  });
-  return { answer: changed, said };
-}
-
-function patchJsonPath(
-  current: JsonValue | undefined,
-  tokens: readonly string[],
-  value: JsonValue,
-): JsonValue {
-  const [head, ...rest] = tokens;
-  if (head === undefined) return structuredClone(value);
-  if (Array.isArray(current)) {
-    const index = Number(head.slice(1, -1));
-    return current.with(index, patchJsonPath(current[index], rest, value));
-  }
-  const record = asRecord(current) ?? {};
-  return { ...record, [head.slice(1)]: patchJsonPath(record[head.slice(1)], rest, value) };
-}
-
-export function withReplacedField(answer: JsonValue, path: string, value: JsonValue): JsonValue {
-  const tokens = jsonPathTokens(path);
-  if (tokens === null || resolveJsonPath(answer, path) === undefined) {
-    throw new Error(`${path} is not an existing field of the answer`);
-  }
-  return patchJsonPath(answer, tokens, value);
-}
-
-type Graded = {
+interface Graded extends Witness {
   readonly task: string;
-  readonly version?: string | null;
-  readonly answer: JsonValue;
-  readonly files?: readonly AnswerFile[];
-  readonly label: string | null;
+  readonly label: string;
   readonly recorded: string | null;
-  readonly repeat: readonly string[];
-};
-
-function answersOf(options: GradeOptions, events: ReturnType<typeof read>): Graded[] {
-  const base = ["bun", WRI, "grade", "--log", quoted(options.log)];
-  if (options.answers !== undefined) {
-    const dir = options.answers;
-    return readdirSync(dir)
-      .filter((f) => f.endsWith(".json"))
-      .toSorted()
-      .map((file) => {
-        const [bytes, stem] = [readFileSync(join(dir, file), "utf8"), file.slice(0, -".json".length)];
-        const folder = join(dir, stem);
-        const files =
-          existsSync(folder) && statSync(folder).isDirectory()
-            ? readdirSync(folder, { recursive: true, encoding: "utf8" })
-                .filter(
-                  (p) =>
-                    !p.split(sep).some((part) => part.startsWith(".")) && lstatSync(join(folder, p)).isFile(),
-                )
-                .toSorted()
-                .map((path) => ({ path, base64: readFileSync(join(folder, path)).toString("base64") }))
-            : [];
-        return {
-          task: stem.split("--")[0] ?? "",
-          answer: capturedJsonParse(bytes),
-          files: textFiles(files),
-          label: `${file}  ${sha256(bytes + capturedJsonStringify(files)).slice(0, 8)}${files.length > 0 ? ` + ${String(files.length)} files` : ""}`,
-          recorded: null,
-          repeat: [...base, "--answers", quoted(dir)],
-        };
-      });
-  }
-  const sets = options.set.flatMap((e) => ["--set", quoted(e)]);
-  if (options.solve !== undefined) {
-    const v = [...verdictsOf(events).values()].find(
-      ({ solve }) => solve === options.solve || solve.endsWith(`-${options.solve ?? ""}`),
-    );
-    if (v === undefined) throw new Error(`the log holds no verdict of solve ${options.solve}`);
-    if (v.task === null || v.answer === undefined)
-      throw new Error(`solve ${v.solve}'s verdict names no task or holds no answer (${v.kind})`);
-    const version = ranUnder(events, solvesIn(events)).find(({ id }) => id === v.solve)?.under.task ?? null;
-    const recorded =
-      v.checker === null ? `${v.kind}${v.fault === null ? "" : ` format: ${v.fault}`}` : spelled(v.checker);
-    return [
-      {
-        task: v.task,
-        version,
-        answer: v.answer,
-        files: readAnswerFiles(options.log, v.files ?? []),
-        label: null,
-        recorded,
-        repeat: [...base, "--solve", v.solve, ...sets],
-      },
-    ];
-  }
-  if (options.task === undefined || options.answer === undefined)
-    throw new Error("name --task and --answer, or --solve, or --answers");
-  return [
-    {
-      task: options.task,
-      answer: capturedJsonParse(readFileSync(options.answer, "utf8")),
-      label: null,
-      recorded: null,
-      repeat: [...base, "--task", quoted(options.task), "--answer", quoted(options.answer), ...sets],
-    },
-  ];
 }
 
-export async function grade(options: GradeOptions): Promise<number> {
-  const events = read(options.log);
-  const staged = stagedExamOf(options.log, events);
-  if (staged === null) throw new Error("the campaign drafted no exam of its own");
-  if (options.answers !== undefined && options.set.length > 0)
-    throw new Error("--set changes one answer, not a folder");
-  const { answerFormat } = staged.draft;
-  const { verify, tasks: examples } = taskCheckers({
-    ...staged,
-    log: options.log,
-    events,
-    packRoots: [staged.bundle],
-  });
-  const byTaskId = new Map<string, Task>([...writtenTasks(events), ...examples].map((t) => [t.taskId, t]));
-  const judged = async (task: Task, answer: JsonValue, files?: readonly AnswerFile[]) => {
-    const fault = answerFormatFault(answerFormat, answer);
-    return fault === null ? spelled(await verify(task, answer, undefined, files)) : `fail format: ${fault}`;
+function folderAnswers(dir: string): Graded[] {
+  const names = (under: string, recursive: boolean) =>
+    readdirSync(under, { recursive, encoding: "utf8" })
+      .filter((path) => !path.split(sep).some((part) => part.startsWith(".")))
+      .toSorted();
+  return names(dir, false)
+    .filter((name) => lstatSync(join(dir, name)).isDirectory())
+    .map((name) => {
+      const folder = join(dir, name);
+      const files = names(folder, true)
+        .filter((path) => lstatSync(join(folder, path)).isFile())
+        .map((path) => ({ path, base64: readFileSync(join(folder, path)).toString("base64") }));
+      return {
+        task: name.split("--")[0] ?? "",
+        ...witnessOf(files),
+        label: `${name}  ${sha256(capturedJsonStringify(files)).slice(0, 8)}  ${plural(files.length, "file")}`,
+        recorded: null,
+      };
+    });
+}
+
+function solveAnswer(log: string, events: readonly LogEvent[], named: string): Graded {
+  const verdict = [...verdictsOf(events).values()].find(
+    ({ solve }) => solve === named || solve.endsWith(`-${named}`),
+  );
+  if (verdict === undefined) throw new Error(`the log holds no verdict of solve ${named}`);
+  const { solve, task, answer, kind, checker, files } = verdict;
+  if (task === null || answer === undefined)
+    throw new Error(`solve ${solve}'s verdict names no task or holds no answer (${kind})`);
+  return {
+    task,
+    answer,
+    files: readAnswerFiles(log, files ?? []),
+    label: solve,
+    recorded: checker === null ? kind : spelled(checker),
   };
-  const emit = options.emit ?? console.log;
-  const graded = answersOf(options, events);
-  const many = options.answers !== undefined;
+}
+
+export async function grade({ log, solve, answers, emit = console.log }: GradeOptions): Promise<number> {
+  const events = read(log);
+  const staged = stagedExamOf(log, events);
+  if (staged === null) throw new Error("the campaign drafted no exam of its own");
+  const { verify, tasks } = taskCheckers({ ...staged, log, events, packRoots: [staged.bundle] });
+  const byTaskId = new Map<string, Task>([...writtenTasks(events), ...tasks].map((t) => [t.taskId, t]));
+  const graded =
+    solve !== undefined
+      ? [solveAnswer(log, events, solve)]
+      : answers !== undefined
+        ? folderAnswers(answers)
+        : null;
+  if (graded === null) throw new Error("name --solve, or --answers");
   for (const { task: taskId, answer, files, label, recorded } of graded) {
     const task = byTaskId.get(taskId);
-    if (task === undefined) {
-      if (!many) throw new Error(`neither the log nor the pack holds task ${taskId}`);
-      emit(`${label ?? ""}  ${taskId}  no such task in the log or the pack`);
-      continue;
-    }
-    if (many) {
-      emit(`${label ?? ""}  ${taskId}  ${await judged(task, answer, files)}`);
-      continue;
-    }
-    const { answer: changed, said } = withSet(answer, options.set);
-    for (const line of said) emit(line);
-    const now = await judged(task, answer, files);
-    emit(
-      [
-        ...(recorded === null && said.length === 0 ? [now] : []),
-        ...(recorded === null ? [] : [`recorded: ${recorded}`, `regraded: ${now}`]),
-        ...(said.length === 0 ? [] : [`with the change: ${await judged(task, changed, files)}`]),
-      ].join("\n"),
-    );
+    const now =
+      task === undefined
+        ? "no such task in the log or the pack"
+        : spelled(await verify(task, answer, undefined, files));
+    emit(`${label}  ${taskId}  ${recorded === null ? "" : `recorded: ${recorded}, regraded: `}${now}`);
   }
-  emit(`repeat: ${graded[0]?.repeat.join(" ") ?? "nothing to grade"}`);
   return 0;
 }

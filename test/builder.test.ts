@@ -99,7 +99,6 @@ const CHECK = "check-canary-51c2";
 const REASON = "reason-canary-9d07";
 const SETUP_CLAIM = "claim-setup-3e8";
 const CONTRACT: Contract = {
-  answerFormat: { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] },
   conventions: "SI units.",
   rules: [{ id: "R1", statement: "The answer is the base times six." }],
   scope: "Fixture.",
@@ -750,8 +749,8 @@ describe.concurrent("a Builder session", () => {
     await session({ ...s.request, campaign: () => ({ hook: () => "", tools: [] }) }, s, s.walled);
     const opening = s.of(BUILD_CALL)[2]?.text;
     expect(opening).toContain("Public rules of the domain:");
-    expect(opening).toContain(JSON.stringify(s.request.contract.answerFormat));
-    expect(opening).toContain("public/resources/");
+    expect(opening).toContain("submits its created or modified files");
+    expect(opening).toContain("shared/resources.json are appended to INSTRUCTION.md");
     expect(opening).not.toContain(note);
     const turns = s
       .of(BUILD_CALL)
@@ -3693,12 +3692,7 @@ describe("harness file checks and practice task mentions", () => {
     const pictures = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 255, 128]);
     const laid = async (secret: string) => {
       const s = await setup([finish]);
-      const solvedAs = (
-        solve: string,
-        version: string,
-        comparison: string | null,
-        files: ControlFile[] | null,
-      ) => {
+      const solvedAs = (solve: string, version: string, comparison: string | null, files: ControlFile[]) => {
         const condition = recordCondition(s.request.log, s.condition(version, s.digest));
         append(s.request.log, SOLVE_STARTED, {
           solve,
@@ -3712,9 +3706,7 @@ describe("harness file checks and practice task mentions", () => {
           kind: "pass",
           objective: Number(secret),
           scores: { [`item-${secret}`]: 1 },
-          ...keysIf(files !== null, () => ({
-            files: keepAnswerFiles(s.request.log, textFiles(files ?? [])).map((file) => ({ ...file })),
-          })),
+          files: keepAnswerFiles(s.request.log, textFiles(files)).map((file) => ({ ...file })),
         });
         append(s.request.log, SOLVE_FINISHED, { solve, ending: { outcome: "pass" } });
       };
@@ -3723,7 +3715,6 @@ describe("harness file checks and practice task mentions", () => {
         { path: "out/plot.png", base64: pictures.toString("base64") },
         memo("report.md", "sound"),
       ]);
-      solvedAs("s-answer", "v2", null, null);
       solvedAs("s-compared", "v2", "g-1", [memo("report.md", `compared ${secret}`)]);
       solvedAs("s-held", "v3", null, [memo("report.md", `held ${secret}`)]);
       await session(s.request, s, s.walled);
@@ -3749,7 +3740,6 @@ describe("harness file checks and practice task mentions", () => {
         .map(([path, body]) => [path.replace(/^t-2\/[0-9a-f]{8}\//u, ""), body])
         .toSorted(([a = ""], [b = ""]) => a.localeCompare(b)),
     ).toEqual([
-      ["answer.json", '{\n  "answer": "42"\n}\n'],
       ["out/plot.png", pictures.toString("latin1")],
       ["report.md", "sound"],
     ]);

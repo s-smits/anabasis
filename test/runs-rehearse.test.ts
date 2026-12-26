@@ -58,7 +58,7 @@ describe("a seed", () => {
     from = campaignAt("source", LINES, '{"at":"2026');
     for (const [path, content] of [
       ["checks/brief.json", "{}"],
-      ["exams/f32e9cd8/checks/evaluator.ts", "export const checks = {};\n"],
+      ["exams/f32e9cd8/checks/evaluator.py", "CHECKS = {}\n"],
       ["states/abc/agent/BUILT_AGENTS.md", "guide\n"],
       ["launch-b-1.json", "{}"],
     ] as const) {
@@ -221,7 +221,7 @@ describe("scripted solves", () => {
     };
     for (const [solve, memo] of Object.entries({ "s-1": "one", "s-2": "two", "s-3": "one" }))
       append(log, "verdict", { solve, task: "t-1", kind: "pass", answer: { memo } });
-    const contract = { answerFormat: {}, conventions: "", rules: [], scope: "Memos." };
+    const contract = { conventions: "", rules: [], scope: "Memos." };
     for (const solve of ["s-1", "s-2", "s-3"])
       await markAnswer(judge, { log, comparison: "g-1", task, contract, solve });
     const [one, two, same] = read(log).flatMap(({ kind, data }) =>

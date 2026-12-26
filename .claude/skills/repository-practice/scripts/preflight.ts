@@ -73,7 +73,7 @@ const CATEGORY_OF: readonly (readonly [RegExp, string])[] = [
     "harness",
   ],
   [
-    /^src\/examiner\/draft\.ts$|^src\/kernel\/(?:verify|acceptance|contract|check-child)\.ts$|^tools\/eval\/accept\.ts$/u,
+    /^src\/examiner\/draft\.ts$|^src\/kernel\/(?:(?:verify|acceptance|contract)\.ts|check-child\.py)$|^tools\/eval\/accept\.ts$/u,
     "exam",
   ],
   [/^src\/examiner\/|^tools\/eval\/|^tools\/campaign\/(?:prepare|exam)\.ts$/u, "supply"],

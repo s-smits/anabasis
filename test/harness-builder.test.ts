@@ -80,11 +80,7 @@ function draftedOf(tasks: readonly FixtureTask[]) {
     ],
     checks: [{ id: "check-product", rule: "R1", assertion: "The answer is six times the base." }],
     evaluator: pythonCheck('given == str(public["base"] * 6)'),
-    tasks: tasks.map(({ family, publicInput, hidden }) => ({
-      family,
-      public_input: { instruction: `Write six times the base to ${HANDED}.`, ...publicInput },
-      hidden,
-    })),
+    tasks: tasks.map(({ family, publicInput, hidden }) => ({ family, public_input: publicInput, hidden })),
     accept_controls: tasks.map(({ publicInput }, task) => ({
       task,
       ...handed(String(publicInput.base * 6)),
@@ -439,7 +435,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     expect(Object.keys(packet().passes)).toEqual(drawn);
     const shown = readFileSync(join(folder, `${drawn[0]}.json`), "utf8");
     expect(Object.keys(parseJsonAs<{ contract: JsonObject }>(shown).contract)).toEqual(
-      arrayWith(["scope", "conventions", "rules", "answerFormat"]),
+      arrayWith(["scope", "conventions", "rules"]),
     );
     expect(shown).not.toContain(first?.fresh ?? "");
     const [a = "", b = "", c = ""] = drawn;
@@ -1020,7 +1016,7 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
     const replacedTasks = SMALL.map((task, idx) => ({
       ...task,
       family: `replaced-${String(idx + 1)}`,
-      publicInput: { base: 101 + idx },
+      publicInput: { ...task.publicInput, base: 101 + idx },
     }));
     const { exam: examB, examples: examplesB } = draftedOf(replacedTasks);
     const baseFlags = [

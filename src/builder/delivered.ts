@@ -1,5 +1,5 @@
-import { ANSWER_FILE, readAnswerFiles } from "../kernel/answer-files.ts";
-import { type LogEvent, readEventAt } from "../kernel/log.ts";
+import { readAnswerFiles } from "../kernel/answer-files.ts";
+import type { LogEvent } from "../kernel/log.ts";
 import { type Ran, verdictsOf } from "../kernel/solves.ts";
 import { compareCodeUnits, sha256 } from "../meta/digest.ts";
 import { existsSync, mkdirSync, replaceFile, writeFileSync } from "../meta/filesystem.ts";
@@ -33,10 +33,6 @@ export function layDelivered(
     const work = join(into, folder, name);
     if (existsSync(work)) continue;
     mkdirSync(work, { recursive: true });
-    if (judged.files === undefined) {
-      const answer = judged.answer ?? readEventAt(log, judged.index)?.data.answer ?? null;
-      writeFileSync(join(work, ANSWER_FILE), `${capturedJsonStringify(answer, null, 2)}\n`);
-    }
     for (const { path, base64 } of readAnswerFiles(log, judged.files ?? [])) {
       mkdirSync(dirname(join(work, path)), { recursive: true });
       writeFileSync(join(work, path), Buffer.from(base64, "base64"));

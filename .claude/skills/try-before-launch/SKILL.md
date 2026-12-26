@@ -15,7 +15,7 @@ Find out what a change does before a full campaign or a merge depends on it. Sta
 
 To test one decision, resume a real Examiner conversation [right before it](references/live-seat.md#start-right-before-the-moment-you-want-to-test), with an optional steering prompt, instead of paying for its research again.
 
-Use [stack-contracts](../run-improvement-campaign/references/stack-contracts.md) to list what the change touches. Any prompt, tool or home-file change deserves method 2 before method 3. A change to `src/sandbox/`, `check-child.ts` or `verify.ts` needs its wall tests on macOS and Linux.
+Use [stack-contracts](../run-improvement-campaign/references/stack-contracts.md) to list what the change touches. Any prompt, tool or home-file change deserves method 2 before method 3. A change to `src/sandbox/`, `check-child.py` or `verify.ts` needs its wall tests on macOS and Linux.
 
 ## Write the prediction first
 

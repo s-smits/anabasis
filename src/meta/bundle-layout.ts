@@ -2,8 +2,7 @@ export const CORRECTNESS_MODEL_DIR = "correctness-model/";
 
 export const AGENT_DIR = "agent/";
 
-export const EVALUATOR_FILE = "evaluator.ts";
-export const EVALUATOR_PY_FILE = "evaluator.py";
+export const EVALUATOR_FILE = "evaluator.py";
 
 export const INSTRUCTION_FILE = "INSTRUCTION.md";
 

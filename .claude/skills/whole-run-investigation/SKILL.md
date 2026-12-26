@@ -39,7 +39,7 @@ Run via `bun run wri <verb>` (standalone; only the debrief calls a paid model):
 | 6. Collect | `collect --out <dir>` | Validates reports, computes `Q1`–`Q8` scorecard, flags conflicts, writes `reports.md` |
 | 7. Synthesise | `synthesis --out <dir>` | Renders `synthesis-prompt.md` with history, external comparisons and debriefs; synthesis writes `synthesis.md` |
 
-Other verbs: `derive (--log <log>... | --all) [--verbose] [--force]`, `reader <name> --log <log>`, and `grade --log <log> (--solve <id> | --task <id> --answer <f> | --answers <dir>) [--set <path>=<json>]...`.
+Other verbs: `derive (--log <log>... | --all) [--verbose] [--force]`, `reader <name> --log <log>`, and `grade --log <log> (--solve <id> | --answers <dir>)`.
 
 ## Hard rules
 

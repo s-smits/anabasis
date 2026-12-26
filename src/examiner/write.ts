@@ -3,7 +3,7 @@ import type { AgentTool } from "../agent/session.ts";
 import { openingOf } from "../campaign/opening.ts";
 import { probeWitnessFiles } from "../kernel/acceptance.ts";
 import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
-import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import type { Contract } from "../kernel/contract.ts";
 import { contentOf, proposalsOf, writtenTasks } from "../kernel/solves.ts";
 import {
   append,
@@ -47,7 +47,7 @@ import { pooled } from "../meta/subprocess.ts";
 import { errorMessage } from "../meta/process.ts";
 import { hashJsonValue } from "../meta/digest.ts";
 import { text, tool } from "../tools/answer.ts";
-import { normalizeWitness, TEXT_FILES, type Witness, witnessFingerprints } from "./draft.ts";
+import { TEXT_FILES, type Witness, witnessFingerprints, witnessOf } from "./draft.ts";
 import { type CheckRow, firstMessage, type SolveBudget, systemPrompt, wakeMessage } from "./prompt.ts";
 import { measured, plainWork, reviewsOf, taskHistory } from "./record.ts";
 import { type ExaminerRuntime, fromHome, showPlainWork, syncExamHome } from "./shell.ts";
@@ -104,13 +104,7 @@ const SPELLED = {
   hidden: Type.Unknown({ description: "What this task is scored from. No Solver sees it." }),
 };
 const INSTANCE = Type.Object(
-  {
-    ...SPELLED,
-    answer: Type.Optional(
-      Type.Unknown({ description: "Your own answer as JSON, only when answer_format is declared." }),
-    ),
-    files: TEXT_FILES,
-  },
+  { ...SPELLED, files: TEXT_FILES },
   {
     description:
       "An instance in the shape of the existing tasks, with your own complete answer beside it as the witness.",
@@ -250,7 +244,7 @@ function commitEvaluatedBatch(desk: Desk, evaluated: readonly EvaluatedDraft[]):
   const { log, id: session, contract } = desk.request;
   for (const entry of evaluated) {
     if (entry.kind === "passed" && entry.verified !== undefined) {
-      for (const digest of witnessFingerprints(contract, entry.verified.witness)) desk.planted.add(digest);
+      for (const digest of witnessFingerprints(entry.verified.witness)) desk.planted.add(digest);
     }
   }
   return evaluated.map((raw) => {
@@ -297,21 +291,20 @@ function commitEvaluatedBatch(desk: Desk, evaluated: readonly EvaluatedDraft[]):
 const room = (desk: Desk): number => desk.request.limits.puts - desk.proposed;
 
 function prepareInline(
-  desk: Desk,
   given: Static<typeof INSTANCE>,
 ): string | { readonly base: Omit<Task, "taskId">; readonly content: string; readonly witness?: Witness } {
   let witness: Witness | undefined;
-  if (given.answer !== undefined || given.files !== undefined) {
-    const prepared = normalizeWitness(desk.request.contract, given.answer, given.files);
-    if (!prepared.ok) return prepared.reason;
-    witness = prepared.witness;
+  try {
+    witness = given.files === undefined ? undefined : witnessOf(given.files);
+  } catch (error) {
+    return errorMessage(error);
   }
   const base = instanceOf("", given);
   return { base, content: contentOf(base), ...keyIfDefined("witness", witness) };
 }
 
 function resolvedEntry(desk: Desk, given: Static<typeof INSTANCE>, releasedInputs: ReadonlySet<string>) {
-  const checked = prepareInline(desk, given);
+  const checked = prepareInline(given);
   if (isString(checked)) return checked;
   const { base, content, witness } = checked;
   if (releasedInputs.has(publicInputIdentity(base.publicInput)))
@@ -332,7 +325,7 @@ function takeProposed(
   const { base, content, witness, pending } = ready;
   const carried = keyIfDefined("witness", witness ?? pending?.witness);
   if (desk.request.requireWitness === true && carried.witness === undefined)
-    return "Add your own complete answer to this task as its witness: `files`, or `answer` where answer_format is declared.";
+    return "Add your own complete answer to this task as its witness, under `files`.";
   if (pending === undefined && room(desk) === 0)
     return "An instance was not taken: this session can propose no further task.";
   desk.seen.set(content, "now");
@@ -501,7 +494,7 @@ export function writing(
     });
     syncExamHome(home, tasks, { metrics: history.metrics, reviews, opening, shown });
     shown = tasks;
-    const plain = home !== undefined && isWorkspaceContract(asked.contract) ? plainWork(events) : null;
+    const plain = home === undefined ? null : plainWork(events);
     if (home !== undefined && plain !== null && plain.session !== plainShown) {
       showPlainWork(home, asked.log, plain);
       plainShown = plain.session;
@@ -534,7 +527,7 @@ export function writing(
   };
   return {
     kind: "exam" as const,
-    system: systemPrompt(request.contract.objective, isWorkspaceContract(request.contract)),
+    system: systemPrompt(request.contract.objective),
     get opening(): string {
       return told;
     },

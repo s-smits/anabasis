@@ -3,7 +3,6 @@ import type { FileManifest } from "../kernel/answer-files.ts";
 import { clockText, plural, shortList } from "../meta/text.ts";
 import { gapBasis, type ObjectiveRule, TIE_TOLERANCE } from "../kernel/compare.ts";
 import { type Contract, objectiveLine } from "../kernel/contract.ts";
-import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { compareCodeUnits } from "../meta/digest.ts";
 import { short } from "../campaign/admission.ts";
 import { validTotals } from "../campaign/comparison.ts";
@@ -151,15 +150,8 @@ export function firstMessage(
     ...(contract.conventions === "" ? [] : [`Conventions: ${contract.conventions}`]),
     `Scope: ${contract.scope}`,
     ...(contract.objective === undefined ? [] : [`Objective: ${objectiveLine(contract.objective)}`]),
-    ...(contract.answerFormat === undefined
-      ? [
-          "The solver works directly in its working directory and submits its created or modified files.",
-          "Any public domain resources in shared/resources.json are appended to INSTRUCTION.md in every solve's working directory.",
-        ]
-      : [
-          `The solver's answer follows this schema: ${capturedJsonStringify(contract.answerFormat)}`,
-          "The public resources every solve's home holds under public/resources/ are in shared/resources.json.",
-        ]),
+    "The solver works directly in its working directory and submits its created or modified files.",
+    "Any public domain resources in shared/resources.json are appended to INSTRUCTION.md in every solve's working directory.",
     past.start,
     `Practice tasks, each one's public part in shared/practice/<task>.json:\n${listed.join("\n") || "(none)"}`,
     ...(past.fails.length === 0

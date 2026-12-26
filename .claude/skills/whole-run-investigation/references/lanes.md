@@ -24,7 +24,7 @@ Run read-only as `bun <path> ...`:
 - `.claude/skills/oracle-handover/scripts/grab-traces.ts <log> '<Role>:<id>'` (`--count`, `--whole`)
 - `tools/wri/rejections.ts <log> --solve <id>` · `tools/wri/tasks.ts <log> --task <id>` · `tools/wri/wri.ts reader calls --log <log>`
 - `.claude/skills/design-and-seats/scripts/harness-versions.ts <log> --diff <d>` · `.claude/skills/comparison-reading/scripts/starter-reads.ts <log> --tasks`
-- `tools/wri/wri.ts grade --log <log> (--solve <id> | --task <id> --answer <f> | --answers <dir>) [--set <path>=<json>]...` (lane 2)
+- `tools/wri/wri.ts grade --log <log> (--solve <id> | --answers <dir>)`, where `<dir>` holds one folder of files per answer, named `<task>` or `<task>--<label>` (lane 2)
 - `tools/wri/wri.ts report --out <dir> --lanes <N>` (validate own report before finishing)
 
 ## Labels
@@ -71,7 +71,7 @@ Marks: `standing`.
 
 Choose a consequential decision from the public commission before inspecting the checks. What could a competent person get wrong, and what would the recipient do differently? Trace that decision through the requested deliverables, data, frozen checks and any Judge criterion. Identify requirements lost at freeze and those left to later tasks. Verify the provenance and actual use of domain engines. Two checks that repeat the author's calculation can agree on the same mistake.
 
-Use `drafted.txt`, `draft-audit.txt`, `grounding.txt`, `deliverables.txt` and `checks.txt`. Compare a sound answer, a plausible mistake with the same presentation and a different but equally sound answer. Which contrasts did the Draft Auditor actually test? Where feasible, use `wri grade` on a passing solve and vary one thing at a time. Try an equivalent label, row order or additional summary only where the public contract permits it. Preserve mandatory keys and distinguish extra evidence from conflicting claims.
+Use `drafted.txt`, `draft-audit.txt`, `grounding.txt`, `deliverables.txt` and `checks.txt`. Compare a sound answer, a plausible mistake with the same presentation and a different but equally sound answer. Which contrasts did the Draft Auditor actually test? Where feasible, copy a passing solve's files, vary one thing at a time and put each copy to `wri grade`. Try an equivalent label, row order or additional summary only where the public contract permits it. Preserve mandatory keys and distinguish extra evidence from conflicting claims.
 
 Report item and total changes where measurable, whether validity or the route to a Judge changed, and which observed decisions this could affect. An uncast ballot is unknown. A nominal item weight says little if the item rarely varies. Record the probes tried, including null results.
 

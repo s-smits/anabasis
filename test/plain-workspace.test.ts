@@ -258,7 +258,7 @@ describe("plain workspaces and the native Python verifier", () => {
     }
   });
 
-  it("avoids false planted refusals in plain workspace try_answer, treats killed Python tools as non-result, and preserves deleted files in verify_dir", async () => {
+  it("avoids false planted refusals in a plain workspace, treats killed Python tools as non-result, and preserves deleted files in verify_dir", async () => {
     const root = mkdtempSync(join(tmpdir(), "ana-edge-regs-"));
     try {
       const { bundle, checks } = stageExam(root, WORKSPACE_DRAFT);
@@ -282,24 +282,17 @@ describe("plain workspaces and the native Python verifier", () => {
         },
         undefined,
       );
-      const tryTool = writer.tools.find((t) => t.name === "try_answer");
-      const proposeTool = writer.tools.find((t) => t.name === "update_taskset");
-      const tried = await tryTool?.execute(
+      const proposed = await writer.tools[0]?.execute(
         {
-          family: "f1",
-          public_input: { lo: 5, hi: 15, files: [{ path: "INSTRUCTION.md", text: "Solve f1." }] },
-          hidden: { target: 10, expected: { files: ["result.txt"] } },
-          files: [{ path: "result.txt", text: "10.0\n" }],
+          add: [
+            {
+              family: "f1",
+              public_input: { lo: 5, hi: 15, files: [{ path: "INSTRUCTION.md", text: "Solve f1." }] },
+              hidden: { target: 10, expected: { files: ["result.txt"] } },
+              files: [{ path: "result.txt", text: "10.0\n" }],
+            },
+          ],
         },
-        DUMMY_API,
-        BACKGROUND_CONTEXT,
-      );
-      const ref = /Instance reference: ([a-f0-9]+)\./u.exec(
-        tried?.output?.[0]?.type === "text" ? tried.output[0].text : "",
-      )?.[1];
-      expect(ref).toBeDefined();
-      const proposed = await proposeTool?.execute(
-        { add: [{ reference: ref }] },
         DUMMY_API,
         BACKGROUND_CONTEXT,
       );

@@ -20,6 +20,7 @@ import {
   containsPath,
   copyTree,
   existsSync,
+  hasEscapingSymlinkInTree,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -196,6 +197,8 @@ function keptTree(bench: Freezing): string | null {
   try {
     copyTree(real, dir);
     refuseNamingHome(dir, bench.home, HOME_TOOL_TREE);
+    if (hasEscapingSymlinkInTree(dir))
+      throw new Error(`${HOME_TOOL_TREE} holds a link that points outside it: copy the file in instead`);
     const envFile = join(dir, TOOL_TREE_ENV);
     const envStat = lstatSync(envFile, { throwIfNoEntry: false });
     if (envStat !== undefined) {
@@ -273,7 +276,7 @@ function portabilityIssues(dir: string, files: ReturnType<typeof readHarnessFile
     ],
     [
       fetchers !== "",
-      `harness/ runs unvendored package fetchers at solve time (${files.unvendoredFetchers.map((file) => `.toolchain/${file}`).join(", ")}): vendor packages into .toolchain/ (for example via a relocatable .venv) instead of invoking uv run --with, uvx, or online pip install inside tool scripts`,
+      `harness/ runs unvendored package fetchers at solve time (${files.unvendoredFetchers.map((file) => `.toolchain/${file}`).join(", ")}): vendor packages into .toolchain/ (for example with uv pip install --target .toolchain/lib) instead of invoking uv run --with, uvx, or online pip install inside tool scripts`,
       `Practice and comparisons refuse unvendored package fetchers (${fetchers}): vendor packages into .toolchain/ instead of running uv run --with, uvx, or online pip install at solve time.`,
     ],
   ];

@@ -53,7 +53,7 @@ export function systemPrompt(objective?: Objective, workspace?: boolean): string
   return [
     `You are the Examiner, and you set the exam that every harness here has to earn its place on. Make it the most interesting one in the field! Write held-out tasks under the public rules${workspace === true ? "" : ", answer format,"} and checks. ${TASK}`,
     `## Home & Scoring
-- Solvers run in a shell within the solve budget. You never see Builder harnesses; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, turns, item means and \`referenceTrace\`), \`tasks/<id>.json\`, \`reviews.json\` and \`plain-answers/<task>/\`: what the solver delivered without a harness, on the opening examples as first drafted or in its last comparison, with \`scores.json\`${hasJudge(objective) ? ", which names every point marked in a comparison" : ""}.
+- Solvers run in a shell within the solve budget. You never see Builder harnesses; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, turns, item means and \`referenceTrace\`), \`tasks/<id>.json\`, \`reviews.json\` and \`plain-answers/<task>/\`: what the reference delivered, on the opening examples as first drafted or in the last comparison, with \`scores.json\`${hasJudge(objective) ? ", which names every point marked in a comparison" : ""}.
 - Both arms solve afresh. Validity comes first. ${ranking(objective)} Check defects set tasks aside.`,
     `## Task Quality
 - Stage varied multi-source inputs in \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`. State goals and constraints without step-by-step recipes.
@@ -80,7 +80,7 @@ const grouped = (groups: HistoryView["groups"]) =>
 export const FULL_CREDIT =
   "On a new kind of work, full or nearly full credit puts a task below the difficulty scale, however it reads: let another stage rest on what the solver found, or leave it a choice the files now make, instead of hiding more errors. On work that returns, ask for more of the real job: another period, site or reader whose figures must agree. Lost credit is room only when the key, recomputed from the public files, holds and another sound method keeps its credit. What plain work already meets beside the decision, be it a marked point or a scored figure, separates nobody: replace it, except on work that returns, where it shows whether a harness spoils what already went well.";
 const comparisonFeedback = (report: string): string =>
-  `${report}\n${FULL_CREDIT}\n\`plain-answers/\` holds the last comparison the solver worked without a harness, scored in \`scores.json\`. Open it before you write, compare the decision in each try with yours and see what cost it credit. Where both tries reach it, it was not hard, whatever the report. Rest a new kind of work on a condition that neither try tested, or let what the tries took for granted decide a new situation.`;
+  `${report}\n${FULL_CREDIT}\n\`plain-answers/\` holds what the reference delivered in the last comparison, at first the solver without a harness, scored in \`scores.json\`. Open it before you write, compare the decision in each try with yours and see what cost it credit. Where both tries reach it, it was not hard, whatever the report. Rest a new kind of work on a condition that neither try tested, or let what the tries took for granted decide a new situation.`;
 
 export function firstMessage(
   contract: Contract,

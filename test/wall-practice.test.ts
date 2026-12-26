@@ -269,12 +269,13 @@ async function reviewed(
 }
 
 describe("the Practice Auditor", () => {
+  const BUILDING = event("build.started", { session: "b-0", reference: REFERENCE });
   const RELEASED = event("task.state", { version: "a", state: "released" });
   const CAMPAIGN = { reference: ["PP", "PF", "PP"], other: ["PP", "PP", "FF"], comparisons: 1, extra: 0 };
 
   const seedOf = (campaign: Partial<Campaign>) => {
     solves = 0;
-    return [...logOf({ ...CAMPAIGN, ...campaign }), RELEASED];
+    return [BUILDING, ...logOf({ ...CAMPAIGN, ...campaign }), RELEASED];
   };
   const notesIn = (events: readonly LogEvent[]) =>
     events.flatMap(({ kind, data }) => (kind === "referee.practice" && isString(data.reader) ? [data] : []));
@@ -303,7 +304,6 @@ describe("the Practice Auditor", () => {
       expect(calls[1]).not.toContain("ending:");
       expect(calls[2]).toContain("is not a solve of one of this session's practice tasks");
     }
-    expect(forExaminer.join("\n")).not.toContain("h2");
     expect(forBuilder[0]).toContain("candidate h2 · compared");
     expect([forExaminer, forBuilder].map(([opening]) => opening?.includes("Check units."))).toEqual([
       false,
@@ -342,6 +342,16 @@ describe("the Practice Auditor", () => {
     const shared = "on the 3 tasks both worked";
     expect(views[1]?.[0]).toContain(`Candidate: 8 solves, on average 4 s and $0.20 ${shared}`);
     expect(views[1]?.[0]).toContain(`Reference: 5 solves, on average 2 s and $0.10 ${shared}`);
+  });
+
+  it("opens the work of the harness that each candidate met, also once that is a built one", async () => {
+    const turned = seedOf({}).map((each) =>
+      each.kind === "comparison.reported"
+        ? event(each.kind, { ...each.data, old: OTHER, fresh: REFERENCE })
+        : each,
+    );
+    const { views } = await reviewed(turned);
+    expect(views[0]?.[0]?.match(/h[12] · compared/gu)).toEqual(["h2 · compared", "h2 · compared"]);
   });
 
   it("lets nothing of an open exam return to a review that may write to the Builder", async () => {

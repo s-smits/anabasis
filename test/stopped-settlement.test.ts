@@ -446,7 +446,7 @@ it("draws and settles the stopped comparison through the blind packet command", 
   expect(settled.settled).toMatchObject({ labelled: 17, restored: [] });
 });
 
-function judgedLog(weights: JsonObject): string {
+function judgedLog(weights: JsonObject, ruling = "solver-fail"): string {
   const root = mkdtempSync(join(tmpdir(), "ana-settle-judge-aa-"));
   scratches.push(root);
   const log = join(root, "log.jsonl");
@@ -493,7 +493,7 @@ function judgedLog(weights: JsonObject): string {
           billed: 1,
         });
         if (tIdx === 0 && side === "fresh" && slot === 0) {
-          append(log, "referee.finding", { solve, ruling: "solver-fail" });
+          append(log, "referee.finding", { solve, ruling });
         }
       }
     }
@@ -534,6 +534,26 @@ it("refuses settlement when a label leaves an unjudged pair in an older log with
     ),
   ).toThrow("cannot settle: relabelling leaves 1 answer unjudged");
   expect(taskStates(read(log)).get("t-0")).not.toBe("disputed");
+});
+
+it("marks a task that an open rejection sets aside, so a person can still settle it", () => {
+  const log = judgedLog({ code: 0, judge: 1, marks: true }, "unclear");
+  const events = read(log);
+  const fixed = present(fixedIn(events, ID));
+  const pending = [...judgingLeft(events, fixed).values()];
+  expect(pending).toHaveLength(7 * 4 + 3);
+  for (const { task, solve } of pending)
+    append(log, "referee.marks", { comparison: ID, task, solve, share: 0.5, marks: [] });
+  const reading = compared(read(log), fixed, new Map());
+  expect(reading.aside).toEqual(["t-0"]);
+  expect(reading.valid.informative).toEqual({ old: 8, fresh: 7 });
+  reportJudged(log, reading);
+  const refused = solveNamed(log, "fresh-0-0");
+  expect(settleReading(log, ID, new Map([[refused, "solver-fail"]]))).toMatchObject({
+    aside: [],
+    scored: { wins: 0, losses: 1 },
+    settled: { labels: { [refused]: "solver-fail" } },
+  });
 });
 
 it("marks every valid answer, and preserves A/A parity across disputed tasks", () => {

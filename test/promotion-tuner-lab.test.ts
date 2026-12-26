@@ -8,7 +8,7 @@ import {
   TODAY,
 } from "#skills/promotion-tuner/scripts/panel.ts";
 import { paired, type Solve, type Task } from "#skills/promotion-tuner/scripts/record.ts";
-import { differenceOf, TIE_BREAK_STEP, wilcoxonP } from "../src/kernel/compare.ts";
+import { differenceOf, wilcoxonP } from "../src/kernel/compare.ts";
 
 const LEVEL = 0.02;
 const solve = (billed: number, measure: number | null = null, valid = true): Solve => ({
@@ -73,6 +73,39 @@ describe("knobs at today's values", () => {
     expect(knobbed(TODAY, "today").score(half)).toBe(3);
   });
 
+  it("keeps the campaign's own test and veto, and lets validity outrank a changed margin", () => {
+    const fail = (why: string): never => {
+      throw new Error(why);
+    };
+    const marked = (points: number, valid = true): Task => {
+      const shares = { old: [0.5, 0.5], fresh: [points, points] };
+      const side = (each: readonly number[], is: boolean) => each.map((one) => solve(1, one, is));
+      return {
+        ...task(side(shares.old, true), side(shares.fresh, valid), "higher"),
+        scale: "unit",
+        marked: { code: null, shares },
+      };
+    };
+    const reads = (spec: string | null, tasks: readonly Task[]) => {
+      const rule = spec === null ? knobbed(TODAY, "today") : knobbed(knobsOf(spec, fail), spec);
+      return rule.test?.(tasks.map(rule.score), 0.15, tasks, "sign");
+    };
+    const won = (count: number) => Array.from({ length: count }, () => marked(0.9));
+    for (const spec of [null, "room=0", "test=sign", "test=rank"]) {
+      expect([spec, reads(spec, [...won(6), marked(0.5, false), marked(0.5, false)])]).toEqual([spec, false]);
+      expect([spec, reads(spec, won(6))]).toEqual([spec, true]);
+    }
+    const close = [...won(4), marked(0.45)];
+    expect([reads(null, close), reads("room=0", close), reads("test=rank", close)]).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    const half = task([solve(1, 0.9), solve(1, null, false)], [solve(1, 0.2), solve(1, 0.2)], "higher");
+    for (const spec of ["room=0", "gain=sign"])
+      expect(knobbed(knobsOf(spec, fail), spec).score({ ...half, scale: "unit" })).toBe(500);
+  });
+
   it("read a step where the sign-flip test does, and nowhere else", () => {
     const today = knobbed(TODAY, "today");
     const won = Array.from({ length: 6 }, () => validOnlyNew(1));
@@ -117,7 +150,7 @@ describe("knobs at today's values", () => {
     expect(noRetained.score({ ...validOnlyNew(1), retained: false })).toBe(1000);
   });
 
-  it("applies stage-1 screening and hierarchical tiebreak vs off judge knobs accurately", () => {
+  it("stops at the first stage only a comparison that is losing there", () => {
     const fail = (why: string): never => {
       throw new Error(why);
     };
@@ -145,35 +178,5 @@ describe("knobs at today's values", () => {
         [500, -50, -50, -50, -50, -50, 0, 0, 0, 0, 0, 0],
       ),
     ).toBe(true);
-
-    const scaleAttack: Task = {
-      task: "attack",
-      family: null,
-      direction: "higher",
-      scale: "unit",
-      retained: false,
-      old: [solve(1, 0.5), solve(1, 0.5)],
-      fresh: [solve(1, 0.4), solve(1, 0.4)],
-      judged: {
-        weights: { code: 1, judge: 1, step: 0.5 },
-        votes: [
-          { fresh: 0, old: 0, judge: 1, holistic: 1 },
-          { fresh: 1, old: 1, judge: 1, holistic: 1 },
-        ],
-      },
-    };
-    const codeTied: Task = { ...scaleAttack, fresh: [solve(1, 0.5), solve(1, 0.5)] };
-    const [off, tiebreak, weighted] = [
-      knobbed(knobsOf("judge=off", fail), "off"),
-      knobbed(knobsOf("judge=tiebreak", fail), "tb"),
-      knobbed(knobsOf("judge=weighted", fail), "w"),
-    ];
-    expect([off.score(scaleAttack), tiebreak.score(scaleAttack)]).toEqual([-100, -100]);
-    expect(weighted.score(scaleAttack)).toBeGreaterThan(-100);
-    expect([off.score(codeTied), tiebreak.score(codeTied), weighted.score(codeTied)]).toEqual([
-      0,
-      Math.round(TIE_BREAK_STEP * 1000),
-      75,
-    ]);
   });
 });

@@ -13,8 +13,8 @@ Evaluates scoring and promotion rules off-policy against archived solves (`AGENT
 | --- | --- | --- |
 | Validity & objective weights | unweighted sum in `differenceOf` / `pointsOf`, `src/kernel/compare.ts` | `validity=`, `objective=` |
 | Objective gap floor & gain curve | `TIE_TOLERANCE`, `objectiveScoreDelta`, `pointsOf` (`unit` scale on `[0, 1]` or relative ratio) | `room=`, `gain=` (`share`\|`sign`\|`log`) |
-| Judged work | marks against points (`marks: true`, `src/campaign/comparison.ts`). `judge=` reaches only the votes in older logs (`judgedGain`, `TIE_BREAK_STEP`, `JUDGE_STEP`) | `judge=` (`tree`\|`off`\|`tiebreak`\|`weighted`) |
-| Test, screening, unit & inclusion | `wilcoxonP` / `signTestP` (`stepTestIn`), one-sided `isSignificant`, `splitMirroredAA`, the sign test and `hasMaterialRegression` on marked exams, Stage-1 screen (`SCREEN_TASKS = 10`, `SCREEN_MIN_TASKS = 12` in `src/kernel/compare.ts`) | `test=` (`rank`\|`flip`\|`sign`), `screen=`, `untied=`, `level=`, `unit=` (`task`\|`family`\|`first`\|`cap2`\|`cap3`), `retained=` (`in`\|`out`) |
+| Judged work | marks against points (`marks: true`, `src/campaign/comparison.ts`). The votes in older logs are read as they were cast | — |
+| Test, screening, unit & inclusion | `wilcoxonP` / `signTestP` (`stepTestIn`), one-sided `isSignificant`, `splitMirroredAA`, the sign test and `hasMaterialRegression` on marked exams, Stage-1 screen (`SCREEN_TASKS = 10`, `SCREEN_MIN_TASKS = 12` in `src/kernel/compare.ts`) | `test=` (`own`, today's value: the comparison's own test\|`rank`\|`flip`\|`sign`), `screen=`, `untied=`, `level=`, `unit=` (`task`\|`family`\|`first`\|`cap2`\|`cap3`), `retained=` (`in`\|`out`) |
 | Resource metric as gain or guard | cost as a guard only: `costsMore`, `src/campaign/comparison.ts` | `bill=`, `turns=`, `seconds=` (`when=`, `side=`, `lead=`, `floor=`); `mostBill=`, `mostTurns=`, `mostSeconds=` |
 | Custom rule or worktree | — | `--mechanism <file>`, `--against <worktree>` |
 
@@ -24,11 +24,11 @@ Evaluates scoring and promotion rules off-policy against archived solves (`AGENT
 # 1. Multi-rule panel (--record caches exam-side data under data/derived/)
 bun --env-file=.env.runs .claude/skills/promotion-tuner/scripts/replay.ts \
   [--try <knobs>|standard]... [--mechanism <file>]... [--against <worktree>]... [--tree <worktree>] \
-  [--from <tag|date>] [--logs <dir>] [--name <campaign>]... [--record <file>] [--refresh] [--split <tag|date>] [--named]
+  [--from <tag|date>] [--logs <dir>] [--name <whole name>]... [--record <file>] [--refresh] [--split <tag|date>] [--named]
 
 # 2. Single-tree archive reconciliation
 bun --env-file=.env.runs .claude/skills/promotion-tuner/scripts/replay.ts \
-  [--tree <worktree>] [--logs <dir>] [--since <date>] [--name <campaign>]... [--totals]
+  [--tree <worktree>] [--logs <dir>] [--since <date>] [--name <whole name>]... [--totals]
 
 # 3. Per-run, per-promotion, repriced-cost, per-release honesty or harness-inventory tables
 bun --env-file=.env.runs .claude/skills/promotion-tuner/scripts/table.ts \
@@ -60,7 +60,7 @@ The sweep ran at level `0.02` on code objectives and side-by-side votes. It says
 | `screen=6` / `screen=10` | `160` / `159` | `7/297` (`4.4%`) | `screen=6` saves `9.2%` (`0` lost); `screen=10` saves `6.7%` and drops `1` step |
 | `test=sign` instead of signed ranks | `132` (`+3/-31`) | `5/297` (`3.5%`) | drops `28` net steps on continuous objectives (simulation: `-24.6 pp` power) |
 | `test=flip` (legacy raw sign-flip) | `157` (`+3/-6`) | `7/297` (`4.4%`) | slightly fewer steps at same A/A bound |
-| `judge=tiebreak` / `judge=off` | `150` / `146` | `5/269` (`3.9%`) / `5/268` (`3.9%`) | archive predates single-holistic votes; simulation (`2000` trials): `tiebreak` gives `0.00%` scale-attack false steps vs `11.55%` for legacy `weighted` (`step 0.15`), and `100.00%` detection on code-saturated wins (`0.20%` A/A) |
+| Votes as a tie-break only / left out (knobs withdrawn with the votes) | `150` / `146` | `5/269` (`3.9%`) / `5/268` (`3.9%`) | archive predates single-holistic votes; simulation (`2000` trials): `tiebreak` gives `0.00%` scale-attack false steps vs `11.55%` for legacy `weighted` (`step 0.15`), and `100.00%` detection on code-saturated wins (`0.20%` A/A) |
 | `TIE_TOLERANCE` `0` / `0.05` (`room=`) | `169` / `134` | `8/337` (`4.2%`) / `4/174` (`5.2%`) | `room=0` lowers repeat agreement (`0.80 -> 0.77`); `0.05` loses `26` net steps |
 | `level=0.01` / `untied=8` | `135` / `134` | `5/251` (`4.1%`) / `6/211` (`5.5%`) | loses `25`–`26` steps |
 | `unit=family` / `unit=cap2` | `90` / `107` | `7/211` (`6.1%`) / `6/228` (`5.1%`) | sharp power loss (`-70` / `-53` net steps) |

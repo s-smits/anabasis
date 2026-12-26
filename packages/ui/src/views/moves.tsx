@@ -399,7 +399,7 @@ function Readings({
     ["Rollouts per arm", String(terms.solves)],
     ["Dollar cap", money(terms.cap)],
     ["Model turns", terms.modelTurns === null ? "unlimited" : String(terms.modelTurns)],
-    ["Objective", terms.objective === null ? "none" : `${terms.objective.direction} is better`],
+    ["Code objective", terms.objective === null ? "none" : `${terms.objective.direction} is better`],
     ["Starter Pack", harnessLabel(reading, terms.starter)],
     ["Host load", bar.load === null ? "not recorded" : bar.load.toFixed(1)],
     [WIDE, bar.named === null ? "not recorded" : `${bar.named.code} · ${bar.named.why}`],

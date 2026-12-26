@@ -2249,7 +2249,7 @@ describe("the hours between two events", () => {
       "x-1, h-built: 1 tasks, 2 valid (0), >=best 0/0, within 0.01 0/0, median vs best none",
     );
     expect(aim).toContain(
-      "first-comparison saturation (reference valid on all solves, no code headroom): 1/1 (100.0%); by writer: x-1 1/1",
+      "first-comparison saturation (reference valid on all solves, no headroom): 1/1 (100.0%); by writer: x-1 1/1",
     );
     expect(aim).toContain("saturated redraws: 1/2 draws (50.0%), billed $1.20 (solves $0.60, judge $0.60)");
     const crossRefEvents = logEvents.map((event) =>

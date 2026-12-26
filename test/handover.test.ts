@@ -709,6 +709,9 @@ describe("the Builder's filter over that reading", () => {
       expect(
         formatComparisonHistory([{ ...first, vetoed: true, tally: { wins: 12, losses: 2, ties: 6 } }])[0],
       ).toContain("blocked by a material regression");
+      expect(
+        formatComparisonHistory([{ ...first, screened: true, tally: { wins: 5, losses: 4, ties: 1 } }])[0],
+      ).toContain("(inconclusive: behind on score, screened early after stage 1).");
     }
   });
 });

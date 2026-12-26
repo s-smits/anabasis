@@ -13,7 +13,6 @@ import {
   signTestP,
   type StepTest,
   TIE_TOLERANCE,
-  UNMEASURED,
   upperBound,
   wholePoints,
   wilcoxonP,
@@ -182,7 +181,7 @@ export async function loadTree(path: string): Promise<Tree> {
       }
       try {
         const frontier = unbilled === null ? { differences } : { differences, unbilled };
-        return Reflect.apply(stepOf, undefined, [{ frontier, retained: UNMEASURED }, level]) === "step";
+        return Reflect.apply(stepOf, undefined, [{ frontier, retained: "unmeasured" }, level]) === "step";
       } catch {
         return false;
       }

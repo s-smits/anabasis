@@ -1,10 +1,9 @@
 import { type Static, Type } from "typebox";
-import { type AnswerFile, mapPublicInputFiles, publicInputFiles, safePaths } from "../kernel/answer-files.ts";
+import { type AnswerFile, mapPublicInputFiles, safePaths, scanPublicFiles } from "../kernel/answer-files.ts";
 import type { Contract } from "../kernel/contract.ts";
 import { answerImages, fairCapLengths } from "../kernel/extract.ts";
 import { append, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { pointsFault, type RubricPoint, rubricPoints, shareMet, withoutPoints } from "../kernel/points.ts";
-import { taskFiles } from "../kernel/task.ts";
 import type { Task } from "../kernel/verify.ts";
 import { boundText } from "../meta/text.ts";
 import { INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
@@ -16,7 +15,7 @@ import { dirname, join } from "../meta/path.ts";
 import { text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type AuditorConfig, loggedVerdict, runAuditSession } from "./auditor.ts";
-import { inRoleWorkspace, previewOf, writeReadings } from "./probe.ts";
+import { inRoleWorkspace, previewOf, writeReadings, writeSlot } from "./probe.ts";
 
 const [SECONDS, MIN_TURNS, MAX_TURNS, TURNS] = [420, 14, 20, 5];
 const [ANSWER_BYTES, INLINE_FILE_BYTES, PROMPT_BYTES] = [16_000, 4000, 4000];
@@ -91,29 +90,38 @@ function isSupportedImageBytes(bytes: Uint8Array): boolean {
   );
 }
 
-const summarizePublicInput = (publicInput: JsonValue): JsonValue =>
-  mapPublicInputFiles(publicInput, ({ text: _t, base64: _b, entries: _e, ...rest }, path, bytes) =>
-    bytes === null
-      ? { ...rest, path, omitted: true }
-      : { ...rest, path, bytes: bytes.length, unpacked: `case/task/files/${path}` },
+const summarizePublicInput = (publicInput: JsonValue, byIndex: ReadonlyMap<number, Buffer>): JsonValue =>
+  mapPublicInputFiles(
+    publicInput,
+    ({ text: _t, base64: _b, entries: _e, ...rest }, path, bytes) =>
+      bytes === null
+        ? { ...rest, path, omitted: true }
+        : { ...rest, path, bytes: bytes.length, unpacked: `case/task/files/${path}` },
+    byIndex,
   );
 
-function taskLines({ task, contract }: MarkCase, points: readonly RubricPoint[]): string[] {
+function systemForTask(
+  { task, contract }: MarkCase,
+  points: readonly RubricPoint[],
+  scanned: ReturnType<typeof scanPublicFiles>,
+  summary: JsonValue,
+): string {
   const clip = (v: string, bytes: number) => boundText(v, bytes).shown;
-  const brief = taskFiles(task.publicInput).get(INSTRUCTION_FILE)?.toString("utf8").trim();
+  const brief = scanned.files.get(INSTRUCTION_FILE)?.toString("utf8").trim();
   const sections: readonly [string, string, number][] = [
-    [`Public brief (case/task/files/${INSTRUCTION_FILE}):\n`, brief ?? "", TASK_JSON_BYTES],
     ["Scope of the exam: ", contract.scope.trim(), PROMPT_BYTES],
     ["Rules:\n", contract.rules.map(({ id, statement }) => `- ${id}: ${statement}`).join("\n"), PROMPT_BYTES],
     ["Conventions: ", contract.conventions.trim(), PROMPT_BYTES],
+    [`Public brief (case/task/files/${INSTRUCTION_FILE}):\n`, brief ?? "", TASK_JSON_BYTES],
   ];
   return [
+    SYSTEM,
+    HOW_TO_MARK,
     ...sections.flatMap(([head, body, bytes]) => (body === "" ? [] : [`${head}${clip(body, bytes)}`])),
-    `The task (${boundText(task.family, FAMILY_BYTES).text}, full copy in case/task/spec.json): ${clip(capturedJsonStringify(summarizePublicInput(task.publicInput)), TASK_JSON_BYTES)}`,
+    `The task (${boundText(task.family, FAMILY_BYTES).text}, full copy in case/task/spec.json): ${clip(capturedJsonStringify(summary), TASK_JSON_BYTES)}`,
     `Private reference data (full copy in case/reference/hidden.json). Use it to check claims: it adds nothing to the points.\n${clip(capturedJsonStringify(withoutPoints(task.hidden)), TASK_JSON_BYTES)}`,
     `The points:\n${points.map(({ point, shown }, at) => `${String(at + 1)}. ${point}\n   Shown by: ${shown}`).join("\n")}`,
-    HOW_TO_MARK,
-  ];
+  ].join("\n\n");
 }
 
 function unpackEmbedded(raw: AnswerFile, unpacked: EmbeddedImage[]): EmbeddedImage[] {
@@ -236,36 +244,41 @@ function normalizeMtimes(dir: string, at: Date): void {
   utimesSync(dir, at, at);
 }
 
-function stageCase(
-  stagedDir: string,
-  homeDir: string,
-  given: Pick<MarkCase, "task">,
-  answer: ReturnType<typeof answerOf>,
-): void {
+function stageCase({
+  stagedDir,
+  homeDir,
+  task,
+  answer,
+  files,
+  summary,
+}: {
+  readonly stagedDir: string;
+  readonly homeDir: string;
+  readonly task: Task;
+  readonly answer: ReturnType<typeof answerOf>;
+  readonly files: ReadonlyMap<string, Buffer>;
+  readonly summary: JsonValue;
+}): void {
   const caseDir = join(stagedDir, "case");
   const at = new Date();
   const write = (dest: string, bytes: string | Buffer) => {
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, bytes);
   };
-  const dir = join(caseDir, "answer");
-  mkdirSync(dir, { recursive: true });
+  writeSlot(join(caseDir, "answer"), { files: answer.files });
   write(join(caseDir, "answer.json"), `${capturedJsonStringify(answer.answer, null, 2)}\n`);
-  for (const { path, base64 } of answer.files) write(join(dir, path), Buffer.from(base64, "base64"));
   writeReadings(join(caseDir, "answer-extracted"), answer.files);
   for (const { relPath, bytes } of answer.embeddedImages)
     write(join(caseDir, "answer-embedded", relPath), bytes);
   const taskDir = join(caseDir, "task");
-  for (const [path, bytes] of publicInputFiles(given.task.publicInput)) {
-    write(join(taskDir, "files", path), bytes);
-  }
+  for (const [path, bytes] of files) write(join(taskDir, "files", path), bytes);
   write(
     join(taskDir, "spec.json"),
-    `${capturedJsonStringify({ taskId: given.task.taskId, family: given.task.family, publicInput: summarizePublicInput(given.task.publicInput) }, null, 2)}\n`,
+    `${capturedJsonStringify({ taskId: task.taskId, family: task.family, publicInput: summary }, null, 2)}\n`,
   );
   write(
     join(caseDir, "reference", "hidden.json"),
-    `${capturedJsonStringify(withoutPoints(given.task.hidden), null, 2)}\n`,
+    `${capturedJsonStringify(withoutPoints(task.hidden), null, 2)}\n`,
   );
   normalizeMtimes(caseDir, at);
   symlinkSync("../staged/case", join(homeDir, "case"));
@@ -274,7 +287,8 @@ function stageCase(
 function marksTool(points: readonly RubricPoint[], keep: (marks: Static<typeof MARKS>["marks"]) => void) {
   return tool({
     name: "record_marks",
-    description: `Record your marks once: every point from 1 to ${String(points.length)}, each with its place first and then whether it is met.`,
+    description:
+      "Record your marks once: every numbered point in the rubric, each with its place first and then whether it is met.",
     parameters: MARKS,
     execute: async ({ marks }) => {
       const numbers = marks.map(({ point }) => point).toSorted((a, b) => a - b);
@@ -293,6 +307,8 @@ export async function markAnswer(reader: AuditorConfig, given: MarkCase): Promis
   const points = rubricPoints(task.hidden);
   const vision = reader.model.input.includes("image");
   const answer = answerOf(readCompact(log, TRACE_KINDS), solve, { ...given, vision });
+  const scanned = scanPublicFiles(task.publicInput);
+  const summary = summarizePublicInput(task.publicInput, scanned.byIndex);
   const id = `judge-${crypto.randomUUID()}`;
   const fence = `=== ${crypto.randomUUID()} ===`;
   const most = Math.min(MAX_TURNS, Math.max(MIN_TURNS, TURNS + answer.imageCount));
@@ -313,7 +329,8 @@ export async function markAnswer(reader: AuditorConfig, given: MarkCase): Promis
       limits: SHELL_LIMITS,
       directTools: ["read", "bash"],
       sandboxTools: ["read", "bash"],
-      stage: ({ staged, home }) => stageCase(staged, home, given, answer),
+      stage: ({ staged, home }) =>
+        stageCase({ stagedDir: staged, homeDir: home, task, answer, files: scanned.files, summary }),
     },
     (ws) =>
       runAuditSession({
@@ -323,9 +340,8 @@ export async function markAnswer(reader: AuditorConfig, given: MarkCase): Promis
         cwd: ws.cwd,
         ...keyIfDefined("home", ws.home),
         env: ws.env,
-        system: SYSTEM,
+        system: systemForTask(given, points, scanned, summary),
         opening: [
-          ...taskLines(given, points),
           `The answer:\n${fence}\n${answer.text}\n${fence}`,
           `You have ${String(most)} turns and ${String((reader.wallSeconds ?? SECONDS) / 60)} minutes. Only marks you record count.`,
         ].join("\n\n"),

@@ -656,12 +656,11 @@ describe("a round", () => {
           falseRate: 1 / 16,
         },
         frontier: { ...tested, tasks: HELD, aside: [], differences: [1000, 1000, 1000, 1000], of: HELD },
-        retained: "unmeasured",
+        retained: null,
         families: {
           f1: { frontier: { wins: 2, losses: 0, ties: 0 } },
           f2: { frontier: { wins: 2, losses: 0, ties: 0 } },
         },
-        overlap: null,
         valid: { old: [4, 0, 0], fresh: [0, 0, 4], informative: { old: 0, fresh: 0 } },
         billed: { old: BILLED, fresh: BILLED },
         noise: objectWith({ wins: 0, losses: 0, ties: 4, flips: 0 }),
@@ -788,8 +787,6 @@ describe("a round", () => {
     const asked = toLabel(read(s.log), "b-1");
     expect(asked.aside).toHaveLength(8);
     expect(asked.others).toEqual([]);
-    const overlap = { with: "g-0", tasks: HELD.slice(0, 1) };
-    append(s.log, COMPARISON_REPORTED, { ...s.of(COMPARISON_REPORTED)[0], overlap });
     const settled = settleReading(
       s.log,
       "b-1",
@@ -798,7 +795,6 @@ describe("a round", () => {
     expect(settled).toMatchObject({
       scored: { wins: 4, losses: 0 },
       counted: null,
-      overlap,
       versions: HELD,
       aside: [],
       reading: "step",
@@ -1956,10 +1952,10 @@ describe("a judged comparison", () => {
     expect(asked).toEqual([6, 1, 16 + 11]);
   });
 
-  it("asks for a full lane of marks while the price of earlier ones and their retries leaves room, else for one", async () => {
+  it("marks answers of the same task sequentially while running as many task lanes as the remaining budget fits", async () => {
     for (const [room, marks, atOnce] of [
       [2.5, 1, 1],
-      [6, 3, 1],
+      [6, 3, 3],
       [10, 5, 4],
     ] as const) {
       const s = await setup([], () => PASS);
@@ -1971,19 +1967,23 @@ describe("a judged comparison", () => {
       }
       const id = "g-lanes";
       const judge = judging(s.log, s.paired(id).fresh.digest);
-      let [open, most] = [0, 0];
+      const activeTasks = new Set<string>();
+      let [open, most, sameTaskOverlap] = [0, 0, false];
       const mark: Judging["mark"] = async (version, asked, kill) => {
+        if (activeTasks.has(version)) sameTaskOverlap = true;
+        activeTasks.add(version);
         open += 1;
         most = Math.max(most, open);
         await Bun.sleep(1);
         await judge.mark(version, asked, kill);
         append(s.log, "referee.brief", { comparison: id, task: version, reader: "j", billed: 2 });
         open -= 1;
+        activeTasks.delete(version);
       };
       const cap = { dollars: HELD.length * 4 * BILLED + room, reserve: 1 };
       const report = await checkpoint(s.paired(id, { judge: { ...judge, mark }, concurrency: 4, cap }));
       expect(report.capped).toBe(true);
-      expect([marksIn(s.log) - 2, most]).toEqual([marks, atOnce]);
+      expect([marksIn(s.log) - 2, most, sameTaskOverlap]).toEqual([marks, atOnce, false]);
     }
   });
 

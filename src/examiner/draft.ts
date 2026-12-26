@@ -186,7 +186,7 @@ const draftParameters = (lane: RubricLane) => {
           Type.Array(judged ? Type.Union([RUBRIC_ITEM_CODE, RUBRIC_ITEM_JUDGE]) : RUBRIC_ITEM_CODE, {
             minItems: 1,
             description: judged
-              ? 'Set objective.quantity and direction: "higher" with items. Weighted `[0, 1]` code items map to `scores[id]`. One unweighted judge item names the consequential distinction in a private, single-line criterion (20-220 characters). The Solver sees neither items nor weights, so say in each request what the recipient wants most where goals pull apart.'
+              ? 'Set objective.quantity and direction: "higher" with items. Declare one unweighted judge item naming the consequential distinction in a private, single-line criterion (20-220 characters); only add weighted `[0, 1]` code items (`scores[id]`) when a continuous quantity rewards a better method. The Solver sees neither items nor weights, so say in each request what the recipient wants most where goals pull apart.'
               : 'Weighted `[0, 1]` `code` rubric items (`quantity` + `direction: "higher"` required), each mapped to `scores[id]`. The Solver sees neither items nor weights, so say in each request what the recipient wants most where goals pull apart.',
           }),
         ),
@@ -202,7 +202,7 @@ const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 const LANE_CHOICE = `Rank valid work by what able solvers still do differently, because whatever they all get right ranks nobody!
 - Points alone suit work where the figures follow from standard methods and judgement decides, as in most analysis, reporting and advice. Declare one unweighted \`judge\` item, whose criterion says what the points of every task establish together. The checks then only keep out what nobody could use, and a wrong figure that matters is a point.
 - Code alone suits work where measurable quantities under hard limits decide, as in much engineering and planning. Numerical ties then stand.
-- Both suit work whose judgement needs a reader while one quantity keeps rewarding a better method, such as expected cost. Add weighted \`code\` items for that quantity alone. Valid work is then ranked by the mean of both.`;
+- Both suit work whose judgement needs a reader while one continuous optimisation quantity keeps rewarding a better method, never a discrete choice or formula a weight-2 point already covers. Add weighted \`code\` items for that quantity alone. Valid work is then ranked by the mean of both.`;
 const LANE_CODE =
   'This campaign has no judging reviewer. Score only verifiable consequences of a choice. Leave open judgements unscored and never enforce one preferred explanation. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
 
@@ -214,7 +214,7 @@ const systemPromptOf = (lane: RubricLane): string =>
     "You are the Examiner, and this exam sets the bar for everything that follows. Make it the most interesting one in the field! Draft it from the operator's prompt: public rules, scope, conventions, checks, objective, example tasks, and controls.",
     `## What the recipient needs
 - Before choosing examples or checks, ask what the operator expects the Solver to decide. Respect choices fixed by standards or instructions. Where selecting sources, choosing a method or interpreting evidence is part of the job, leave that work to the Solver. Give enough public evidence to justify a choice in the requested work.
-- For each essential question, take a good answer and remove or reverse only that conclusion. Could it still win, even with a small numerical lead? If so, score the verifiable consequence or, where available, make it a point.`,
+- For each essential question, take a good answer and remove or reverse only that conclusion. Could it still win, even with a small numerical lead? If so, make it a point where available, or score its verifiable consequence where code scores.`,
     `## Workspace & Contract
 - ${TASK}
 - Put each task's brief in \`INSTRUCTION.md\` with inputs under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<path>"}\`). Use contrasting examples of the full job. A required working file cannot be replaced by a summary.
@@ -224,10 +224,10 @@ ${lane === "judged" ? `- ${ASKED}\n- Where points rank the work, this is how the
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
 - Validity comes first; pairwise gaps below ${FLOOR} (of the larger magnitude or on [0, 1]) tie. ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
-- ${ORACLE_GROUNDING} Scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands), and leave room above your own answer, since a better one may exist.`,
+- ${ORACLE_GROUNDING} Where code scores, scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands), and leave room above your own answer, since a better one may exist.`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
-- Write \`evaluator.py\` in Python: \`check(check_id, request, runtime)\` and \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`. \`CHECKS\`/\`SCORES\` dicts take precedence.
+- Write \`evaluator.py\` in Python: \`check(check_id, request, runtime)\`, and where code scores, \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`. \`CHECKS\`/\`SCORES\` dicts take precedence.
 - This one evaluator scores every task of the campaign, and none can be added later, so keep it small and sure! A few plain readers that each do one thing well carry every kind of work the commission calls for. Later tasks ask for other files than these examples do, so the check that a required file is there passes a workbook, a Word report, slides and a PDF as readily as text. Where code scores, let it read figures, dates, identifiers and a choice whose exact words the request gives.${lane === "judged" ? " What it asks for in free words or a free layout needs no code: make a point of the mistake that would matter there, since a marker reads it far better." : ""} Read each task's file names and field names, requested results, references, options, payoffs, limits and tolerances from \`hidden\`, never from a family name. Answer an audit finding with a simpler reader or none, never with one more special case. What a removed reader covered ${lane === "judged" ? "becomes a point" : "leaves the request too"}. Every required file is read by code${lane === "judged" ? " or by a point" : ""}, and no tolerance rests on a reference that can be zero.
 - Checks run offline under the installed \`python3\` of your shell, with its libraries but without anything you add to it. Where \`openpyxl\` is there, a check opens a workbook as easily as a CSV file. Let the reader of a delivery decide its form, never the scorer.
 - The host copies each file the Solver adds or changes to \`submitted/\` inside read-only \`request["dir"]\`, and the task's own files stand in \`workspace/\`. So a file that the request and your controls call \`memo.docx\` is read at \`submitted/memo.docx\`, and no request names either folder. Install OSS engines into \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Return \`{"pass": False, "detail": ...}\` for invalid submissions.`,
@@ -432,7 +432,7 @@ export function drafting(
         const { faults, auditsLeft, trial } = reading;
         if (trial !== undefined)
           return text(
-            `${trialText(trial)}\n${hasJudge(draft.objective) ? "What this try earns in full ranks nobody and shrinks the gaps in the rest: drop such a point or scored part, unless leaving that work out should lose." : "Where this try already scores nearly full, no harness can show that it works better: let the quantity reward a better method further, or choose work with more to decide."} Revise the exam where this shows a problem, or put the same draft again to go on to the review. This one is not counted.`,
+            `${trialText(trial)}\n${hasJudge(draft.objective) ? "What this try earns in full ranks nobody and shrinks the gaps in the rest: drop any code item the trial nearly saturates (a weight-2 point already makes a wrong decision lose), and drop any point beside the decision that plain work already meets." : "Where this try already scores nearly full, no harness can show that it works better: let the quantity reward a better method further, or choose work with more to decide."} Revise the exam where this shows a problem, or put the same draft again to go on to the review. This one is not counted.`,
           );
         if (unformed.length === 0) tries += 1;
         if (faults.length === 0) {

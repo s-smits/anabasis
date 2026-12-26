@@ -6,7 +6,6 @@ import {
   eventsOf,
   type LogEvent,
   readCompact,
-  REFERENCE_KINDS,
   TRACE_KINDS,
 } from "../kernel/log.ts";
 import {
@@ -408,7 +407,6 @@ export function campaignState(events: readonly LogEvent[], plan: Plan) {
     waiting === null
       ? null
       : (reports.findLast(({ fresh: cand, old }) => cand === waiting && old === reference) ?? null);
-  const refAt = eventsOf(events, REFERENCE_KINDS).at(-1)?.index ?? -1;
   return {
     events,
     plan,
@@ -417,7 +415,6 @@ export function campaignState(events: readonly LogEvent[], plan: Plan) {
     refused: new Set<string>(refusals(supply, compareRequestOf(plan)).map(({ code }) => code)),
     all,
     reports,
-    sinceReference: reports.filter(({ at }) => at > refAt),
     waiting,
     read,
   };

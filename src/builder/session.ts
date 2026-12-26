@@ -18,7 +18,8 @@ import {
 import { billedParts, priceKey } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { type Cap, INTERRUPTED, spent } from "../kernel/reports.ts";
-import { opened as openedInput, taskFiles, taskStates } from "../kernel/task.ts";
+import { opened as openedInput, taskFiles } from "../kernel/answer-files.ts";
+import { taskStates } from "../kernel/task.ts";
 import { lstatSync, mkdirSync, readdirSync, replaceFile, rmSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, asString, isString, keyIfDefined, numberOf } from "../meta/json-shape.ts";

@@ -286,11 +286,11 @@ function reportFieldsOf(
     carried: carriedIn(pairs),
     rulings: move.rulings,
     sets:
-      frontier == null || retained === null
+      frontier == null
         ? null
         : {
             frontier: steppedOf(frontier, methods.main),
-            retained: retained === "unmeasured" ? retained : steppedOf(retained, methods.main).tally,
+            retained: retained === null ? null : steppedOf(retained, methods.main).tally,
           },
   };
 }

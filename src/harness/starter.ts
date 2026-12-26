@@ -113,7 +113,7 @@ Everything under \`harness/\` is yours, and it is there on every task! Each solv
 
 ## A few powerful tools
 
-Build few tools, each worth a whole stage that the solver would otherwise write, debug and wait for. Offer them: say what a tool does and when it helps, and leave the choice to the solver. One call runs every function that applies and says what it left out. Make a tool for what keeps coming back, and try it on several released tasks. If the solver still writes the same code, the tool is too small, too rigid or comes at the wrong moment.
+Build few tools, each worth a whole stage that the solver would otherwise write, debug and wait for. Offer them: say what a tool does and when it helps, and leave the choice to the solver. Keep domain algorithms in an importable library under \`.toolchain/lib/\` and wrap them in a thin CLI that takes explicit paths and parameters and fails clearly on unexpected columns or units. Make a tool for what keeps coming back, and try it on several released tasks. If the solver still writes the same code, the tool is too small, too rigid or comes at the wrong moment.
 
 A script that is part of a delivery must run without your harness, so let a tool write its functions into it. In a long calculation use \`$ANA_SOLVE_CPUS\` workers, and stop with what you have before a command would time out.
 

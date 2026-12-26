@@ -3,7 +3,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { layPractice, publishShared } from "#src/builder/session.ts";
 import { type AgentConfig, assertContinuable, openingOf } from "#src/campaign/opening.ts";
 import { examine, type Session } from "#src/examiner/session.ts";
-import { eventsOf, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { CALL_KINDS, eventsOf, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { EXAMINE_BATCH } from "#src/kernel/compare.ts";
 import { taskSets, taskStates } from "#src/kernel/task.ts";
 import { mkdtempSync, rmSync } from "#src/meta/filesystem.ts";
@@ -81,7 +81,7 @@ export async function runExamine(input: {
     {
       id,
       mode: "write",
-      practiceAdvice: () => practiceAdvice(read(campaign.log), "examiner"),
+      practiceAdvice: () => practiceAdvice(readCompact(campaign.log, CALL_KINDS), "examiner"),
       verify: campaign.verify,
       requireWitness,
       budget: {

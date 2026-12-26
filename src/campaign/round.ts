@@ -268,13 +268,13 @@ async function judgeAll(
   within: {
     readonly kill: AbortSignal;
     readonly faults: string[];
-    readonly open: (laneSize: number) => number;
+    readonly claim: (running: number) => boolean;
     readonly going: () => boolean;
   },
 ): Promise<void> {
   const { judge, log, id, concurrency } = request;
-  const { kill, faults, open, going } = within;
-  let silent = 0;
+  const { kill, faults, claim, going } = within;
+  let [silent, running] = [0, 0];
   let fatal: string | null = null;
   const left = () => [...judgingLeft(readCompact(log, TRACE_KINDS), fixed).values()];
   if (left().some(({ against }) => against !== undefined))
@@ -290,14 +290,27 @@ async function judgeAll(
       if (nonRetryableProvider(message)) fatal ??= message;
     }
   };
+  const drainQueue = async (queue: ReturnType<typeof left>[]) => {
+    for (let group = queue.shift(); group !== undefined; group = queue.shift()) {
+      for (const [at, item] of group.entries()) {
+        if (fatal !== null || silent >= SILENT * concurrency || !going()) return;
+        if (!claim(running)) {
+          queue.unshift(group.slice(at));
+          return;
+        }
+        running += 1;
+        try {
+          await ask(item);
+        } finally {
+          running -= 1;
+        }
+      }
+    }
+  };
   for (let tries = 0; tries < 2; tries += 1) {
     silent = 0;
-    for (let rest = left(); rest.length > 0;) {
-      if (fatal !== null || silent >= SILENT * concurrency || !going()) break;
-      const size = open(rest.slice(0, concurrency).length);
-      await Promise.all(rest.slice(0, size).map(ask));
-      rest = rest.slice(size);
-    }
+    const queue = [...Map.groupBy(left(), ({ task }) => task).values()];
+    await Promise.all(Array.from({ length: concurrency }, () => drainQueue(queue)));
   }
   const still = going() ? left() : [];
   if (still.length > 0) {
@@ -409,13 +422,11 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
     };
     await Promise.all(Array.from({ length: request.concurrency }, worker));
   };
-  const openJudge = (laneSize: number) => {
+  const claimJudge = (active: number): boolean => {
     const now = readCompact(log, CALL_KINDS);
-    const cost = judgingCost(now);
-    const fits = (size: number) => !capReached(now, id, cap, size - 1, cost);
-    if (fits(laneSize)) return laneSize;
-    capped = !fits(1);
-    return capped ? 0 : 1;
+    if (!capReached(now, id, cap, active, judgingCost(now))) return true;
+    capped = active === 0;
+    return false;
   };
   const killed = () => {
     if (kill.aborted) throw new Error("the comparison was killed; run it again and it goes on from its log");
@@ -427,7 +438,7 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
     killed();
     quiet.tail();
     await ruleAll(request, stageFixed, { going, rule });
-    await judgeAll(request, stageFixed, { kill, faults, open: openJudge, going });
+    await judgeAll(request, stageFixed, { kill, faults, claim: claimJudge, going });
     killed();
     return going();
   };
@@ -624,7 +635,6 @@ export function settleReading(
     fresh: report.fresh,
     starter: report.starter,
     ...found,
-    overlap: report.overlap,
     disputed: [...new Set([...report.disputed, ...disputed])],
     capped: report.capped,
     settled: {

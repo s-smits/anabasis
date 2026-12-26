@@ -259,24 +259,34 @@ export async function probeWitnessFiles(input: {
   if ((witness.files ?? []).length === 0) return { fault: null, retry: null, notes: [] };
   const coded = codeObjective(contract.objective);
   const stillPasses = (other: VerifyResult) => withinGap(coded, objectiveOf(verdict), other);
-  const empty = await verify(task, IDLE, signal, []);
-  if (empty.kind === "non-result") return { fault: null, retry: empty.reason, notes: [] };
-  if (empty.kind === "pass")
+  const omissions = singleFileOmissions(witness);
+  const emptyFiles: readonly AnswerFile[] = [];
+  const results = await pooled(
+    [
+      { omittedPath: null, answer: IDLE, files: emptyFiles },
+      ...omissions.map((probe) => ({
+        omittedPath: probe.omittedPath,
+        answer: probe.answer ?? witness.answer,
+        files: probe.files,
+      })),
+    ],
+    PROBES_AT_ONCE,
+    async (probe) => ({ probe, res: await verify(task, probe.answer, signal, probe.files) }),
+  );
+  const [empty, ...probed] = results;
+  if (empty?.res.kind === "non-result") return { fault: null, retry: empty.res.reason, notes: [] };
+  if (empty?.res.kind === "pass")
     return {
       fault: `[files:${task.taskId}] A submission without any file passes the checks. They are frozen, so give the hidden value the required files in the form they read.`,
       retry: null,
       notes: [],
     };
-  const probed = await pooled(singleFileOmissions(witness), PROBES_AT_ONCE, async (probe) => ({
-    probe,
-    res: await verify(task, probe.answer ?? witness.answer, signal, probe.files),
-  }));
   const nonResult = probed.find(({ res }) => res.kind === "non-result");
   if (nonResult?.res.kind === "non-result") return { fault: null, retry: nonResult.res.reason, notes: [] };
   const notes = probed.flatMap(({ probe, res }) =>
     when(
-      stillPasses(res),
-      `[unchecked-file:${task.taskId}:${probe.omittedPath}] Removing ${probe.omittedPath} left checks passing without losing ${FLOOR}; if this file is required, check its presence and non-empty content.`,
+      probe.omittedPath !== null && stillPasses(res),
+      `[unchecked-file:${task.taskId}:${probe.omittedPath ?? ""}] Removing ${probe.omittedPath ?? ""} left checks passing without losing ${FLOOR}; if this file is required, check its presence and non-empty content.`,
     ),
   );
   return { fault: null, retry: null, notes };

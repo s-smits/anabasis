@@ -4,6 +4,8 @@ import {
   fauxAssistantMessage,
   fauxProvider,
   fauxToolCall,
+  getCurrentSystemPrompt,
+  getCurrentTools,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { markAnswer } from "../src/audit/judge.ts";
@@ -509,5 +511,37 @@ describe("the Judge", () => {
       expect(out).toContain(part);
     expect(out).not.toMatch(/WRITE_ALLOWED|REF_ABSENT|NET_ALLOWED/u);
     expect(out.match(/\[Turn [^\]]+\]/gu)).toEqual([marker]);
+  });
+
+  it("shares identical system prompt and tool schema across answers of the same task for prompt caching", async () => {
+    const capture = async (answer: JsonObject, points = sixPoints({ 1: 2 })) => {
+      let system = "";
+      let tools = "";
+      let opening = "";
+      await marked(
+        (_shown, ctx) => {
+          system = JSON.stringify(getCurrentSystemPrompt(ctx.messages));
+          tools = JSON.stringify(getCurrentTools(ctx.messages) ?? []);
+          opening = JSON.stringify(ctx.messages.find(({ role }) => role === "user")?.content ?? "");
+          return marking(
+            points.map((_, at) => at + 1),
+            points.map((_, at) => at + 1),
+          );
+        },
+        { answer, task: { hidden: { must: CANARY, points } } },
+      );
+      return { system, tools, opening };
+    };
+    const [first, second, shorter] = await Promise.all([
+      capture({ memo: "first answer" }),
+      capture({ memo: "second answer" }),
+      capture({ memo: "third answer" }, sixPoints().slice(0, 4)),
+    ]);
+    expect(second.system).toBe(first.system);
+    expect(second.tools).toBe(first.tools);
+    expect(shorter.tools).toBe(first.tools);
+    expect(first.system).toContain(CANARY);
+    expect(first.opening).toContain("first answer");
+    expect(first.opening).not.toContain(CANARY);
   });
 });

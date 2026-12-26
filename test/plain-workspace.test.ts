@@ -450,15 +450,13 @@ describe("plain workspaces and the native Python verifier", () => {
           ],
         },
       };
-      const seededInfo = seedHome(home, task, []);
-      expect(seededInfo.files).toBe(2);
+      seedHome(home, task, []);
       expect(existsSync(join(home, "INSTRUCTION.md"))).toBe(true);
+      expect(existsSync(join(home, "old.txt"))).toBe(true);
       const renderedPrompt = systemPrompt({
-        home,
         guide: null,
         wallSeconds: 600,
         limits: { shellDefaultSeconds: 60, shellMaxSeconds: 120 },
-        ...seededInfo,
         network: "unreached",
       });
       expect(renderedPrompt).toContain("INSTRUCTION.md");

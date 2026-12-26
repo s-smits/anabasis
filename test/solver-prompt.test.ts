@@ -11,18 +11,13 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { publicResource } from "../src/tools/answer.ts";
 import type { NetworkReach } from "../src/tools/command.ts";
-import { taskFiles } from "../src/kernel/task.ts";
 import { firstTurn, seedHome, type SolvePromptContext, systemPrompt } from "../src/solver/prompt.ts";
-import { DELIVERABLES } from "../src/kernel/answer-files.ts";
-
-const HOME = "/scratch/solve-s1/home";
+import { DELIVERABLES, taskFiles } from "../src/kernel/answer-files.ts";
 
 const TOLD: SolvePromptContext = {
-  home: HOME,
   guide: null,
   wallSeconds: 7200,
   limits: { shellDefaultSeconds: 300, shellMaxSeconds: 900 },
-  files: 0,
   network: "uv",
 };
 
@@ -62,7 +57,7 @@ describe("the solver's system prompt", () => {
     for (const fact of ["Requirements are in INSTRUCTION.md.", "call submit", "120 minutes"]) {
       expect(prompt).toContain(fact);
     }
-    expect(prompt).toContain(`<cwd>\n${HOME}\n</cwd>`);
+    expect(prompt).not.toContain("<cwd>");
     expect(prompt).toContain("$TMPDIR");
     expect(prompt).toContain("Commands have network access");
     expect(commandLimits(prompt)).toEqual([300, 900, 60]);
@@ -138,7 +133,7 @@ describe("what a solve opens with", () => {
     expect(firstTurn(changed)).toBe(firstTurn(task));
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-prompt-home-")));
     try {
-      expect(seedHome(home, task, [rules])).toEqual({ files: 0 });
+      seedHome(home, task, [rules]);
       expect(readdirSync(home)).toEqual(["INSTRUCTION.md"]);
       expect(readFileSync(join(home, "INSTRUCTION.md"), "utf8")).toBe(`${firstTurn(task, [rules])}\n`);
     } finally {
@@ -175,7 +170,7 @@ describe("what a solve opens with", () => {
     };
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-prompt-files-")));
     try {
-      expect(seedHome(home, listed, [])).toEqual({ files: 5 });
+      seedHome(home, listed, []);
       expect(readFileSync(join(home, "public", "spec.json"), "utf8")).toBe('{"ok":true}');
       expect(readFileSync(join(home, "data", "sales.csv"), "utf8")).toBe("region,units\nnorth,3\n");
       expect(readFileSync(join(home, "notes", "memo.md"), "utf8")).toBe("# Memo\n");
@@ -211,7 +206,7 @@ describe("what a solve opens with", () => {
       const other = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-prompt-files-")));
       try {
         const none = { ...listed, publicInput: { files: { "a.csv": "x" } } };
-        expect(seedHome(other, none, [])).toEqual({ files: 0 });
+        seedHome(other, none, []);
         expect(readdirSync(other)).toEqual(["INSTRUCTION.md"]);
       } finally {
         rmSync(other, { recursive: true, force: true });
@@ -221,10 +216,9 @@ describe("what a solve opens with", () => {
     }
   });
 
-  it("tells the solver where those files are only where a task has them", () => {
+  it("keeps the solver system prompt free of per-task file counts and scratch paths for prompt caching", () => {
     expect(systemPrompt(TOLD)).not.toContain("task file");
-    expect(systemPrompt({ ...TOLD, files: 2 })).toContain("with 2 task files in your working directory");
-    expect(systemPrompt({ ...TOLD, files: 1 })).toContain("with 1 task file in your working directory");
+    expect(systemPrompt(TOLD)).not.toContain("<cwd>");
   });
 
   it("caps taskFiles at exact DELIVERABLES.bytes without spilling past the byte ceiling", () => {

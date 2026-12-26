@@ -1,6 +1,6 @@
 import { unadmitted } from "../kernel/acceptance.ts";
 import { poweredFloor } from "../kernel/compare.ts";
-import { eventsOf, type LogEvent } from "../kernel/log.ts";
+import { eventsOf, type LogEvent, REFERENCE_KINDS } from "../kernel/log.ts";
 import { freshPractice, headroomStatus, INTERRUPTED, pendingDecision, poolOf } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
 import { taskSets } from "../kernel/task.ts";
@@ -63,11 +63,6 @@ export function nextAction(events: readonly LogEvent[], plan: Plan): ScheduledAc
   }
   throw new Error("the decision table's last row names a move for every log");
 }
-
-export const unpromoted = (events: readonly LogEvent[], harness: string): string | null =>
-  awaitingPromotion(events).includes(harness)
-    ? null
-    : `harness ${short(harness)} has not beaten the harness it met in a comparison yet`;
 
 function idleSessions({ events }: CampaignState): number {
   const since = pendingDecision(events)?.after ?? -1;
@@ -320,9 +315,11 @@ function pendingPromotion({ events }: CampaignState): Move | null {
       };
 }
 
-function noRoom({ sinceReference, plan }: CampaignState): Move | null {
-  const scored = sinceReference.filter(
-    ({ report }) => (report.reading === "step" || report.reading === "no-step") && report.screened !== true,
+function noRoom({ events, reports, plan }: CampaignState): Move | null {
+  const refAt = eventsOf(events, REFERENCE_KINDS).at(-1)?.index ?? -1;
+  const scored = reports.filter(
+    ({ at, report }) =>
+      at > refAt && (report.reading === "step" || report.reading === "no-step") && report.screened !== true,
   );
   const closed = scored.slice(scored.findLastIndex(({ report }) => headroomStatus(report) === "open") + 1);
   return closed.length >= plan.patience

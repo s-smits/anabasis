@@ -133,7 +133,7 @@ export interface ComparisonBar {
   readonly load: number | null;
   readonly sets: {
     readonly frontier: { readonly tally: Tally; readonly p: number };
-    readonly retained: Tally | "unmeasured";
+    readonly retained: Tally | null;
   } | null;
   readonly named: Named | null;
   readonly cut: boolean;
@@ -303,7 +303,6 @@ export interface Sensitivity {
   readonly unsolved: number;
   readonly flagged: number;
   readonly points: { readonly validity: number; readonly objective: number } | null;
-  readonly overlap: { readonly with: string; readonly tasks: number } | null;
   readonly billed: { readonly old: number | null; readonly fresh: number | null } | null;
   readonly noise: { readonly flips: number | null; readonly detectable: number | null } | null;
   readonly families: { readonly count: number; readonly largest: number } | null;

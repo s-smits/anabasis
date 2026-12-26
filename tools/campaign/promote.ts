@@ -1,10 +1,10 @@
-import { unpromoted } from "#src/campaign/scheduler.ts";
+import { awaitingPromotion } from "#src/campaign/opening.ts";
 import { append, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { comparedAs, opponentOf, promoted } from "#src/kernel/reports.ts";
 import { keyIfDefined } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { namesOf } from "#src/campaign/admission.ts";
+import { namesOf, short } from "#src/campaign/admission.ts";
 import { harnessNamed, resolveCheckpoint, starter } from "./campaign.ts";
 
 const OPTIONS = {
@@ -41,7 +41,10 @@ export async function runPromote(
   for (const { comparison, against, reading } of rests) {
     console.log(`  ${comparison}: against ${said(against)}, read ${reading}`);
   }
-  const why = kept.digest === least.digest ? null : unpromoted(events, kept.digest);
+  const why =
+    kept.digest === least.digest || awaitingPromotion(events).includes(kept.digest)
+      ? null
+      : `harness ${short(kept.digest)} has not beaten the harness it met in a comparison yet`;
   if (why !== null) console.log(`the plan would not promote it now: ${why}`);
   if (mode !== "record") {
     console.log("nothing is recorded without --yes");

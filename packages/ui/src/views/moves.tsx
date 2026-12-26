@@ -383,12 +383,7 @@ function Readings({
       "Active eval tasks",
       `${tallyText(bar.sets.frontier.tally)} · ${pText(bar.sets.frontier.p)}`,
     ],
-    bar.sets !== null && [
-      "Older regression tasks",
-      bar.sets.retained === "unmeasured"
-        ? "unmeasured (no older regression tasks were scored)"
-        : tallyText(bar.sets.retained),
-    ],
+    bar.sets?.retained != null && ["Older regression tasks", tallyText(bar.sets.retained)],
     ["Rulings", rulingsText(bar)],
     bar.noise !== null && [
       "Reference A/A control",
@@ -416,7 +411,7 @@ function Readings({
 }
 
 function sensitivityFacts(seen: Sensitivity): FactRow[] {
-  const { frontier, informative, overlap, billed, noise, families } = seen;
+  const { frontier, informative, billed, noise, families } = seen;
   const detectable = (rate: number | null, lead: string) =>
     rate === null ? "none: too few untied tasks" : `${lead} ${percent(rate)}`;
   return keepFacts([
@@ -443,7 +438,6 @@ function sensitivityFacts(seen: Sensitivity): FactRow[] {
       "Net points (candidate)",
       `validity ${String(seen.points.validity)}, objective ${String(seen.points.objective)}`,
     ],
-    overlap !== null && [`Shared with ${overlap.with}`, `${plural(overlap.tasks, "task")} both scored`],
     billed !== null && [
       "Mean cost per solve",
       `${money(billed.old)} reference, ${money(billed.fresh)} candidate`,

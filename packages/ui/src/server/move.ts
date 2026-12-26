@@ -261,7 +261,7 @@ function scoredTasks(log: Log, move: ComparisonMove, tier: Tier): ScoredTask[] {
 const untiedOf = ({ wins, losses }: { readonly wins: number; readonly losses: number }) => wins + losses;
 
 function sensitivityOf(report: Report): Sensitivity | null {
-  const { scored, frontier, valid, noise, families, overlap } = report;
+  const { scored, frontier, valid, noise, families } = report;
   if (scored === null) return null;
   const untied = Object.values(families ?? {}).map((family) => untiedOf(family.frontier));
   const test = testedSet(scored, frontier);
@@ -278,7 +278,6 @@ function sensitivityOf(report: Report): Sensitivity | null {
     unsolved: scored.unsolved,
     flagged: report.flagged.length,
     points: report.points ?? null,
-    overlap: overlap === null ? null : { with: overlap.with, tasks: overlap.tasks.length },
     billed: report.billed,
     noise: noise === null ? null : { flips: noise.flips, detectable: noise.detectable ?? null },
     families:

@@ -218,7 +218,6 @@ async function rollout(ask: Asked, root: string) {
   const selected = selectedCodingTools(harness.presets);
   const visiblePrograms = capabilities.programs;
   const prompt = promptEnvelope({
-    home: cwd,
     guide: harness.guide,
     capabilities: ask.sandbox ? capabilities : { ...capabilities, editable: false },
     addendum: duty(ask, harness.guide),

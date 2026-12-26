@@ -206,6 +206,32 @@ export function wriCampaign(secret: (tag: string) => string): LogEvent[] {
   });
   ruling(defect, "v1", "r-1", "check-defect");
   ruling(earned, "v2", "r-2", "solver-fail");
+  put("referee.marks", {
+    solve: defect,
+    task: "v1",
+    share: 0.5,
+    marks: [{ point: 1, met: true, place: secret("mark place") }],
+  });
+  put("referee.practice", {
+    from: "practice-b-1-after-exam",
+    to: "examiner",
+    message: secret("exam advice"),
+  });
+  put("referee.batch", {
+    reader: "batch-1",
+    reviewed: ["v3", "v4"],
+    repaired: 1,
+    returned: 0,
+    to: "examiner",
+    message: secret("batch report"),
+  });
+  put("referee.repair", {
+    reader: "batch-1",
+    task: "x-1-004",
+    from: "v3",
+    to: "v3",
+    why: secret("repair why"),
+  });
   report(first, { wins: 2, losses: 0, ties: 0, p: 0.25, unsolved: 0 }, "no-step", ["v3", "v4"], ["v1"]);
 
   build("b-2", "hp", "hd", "hc");

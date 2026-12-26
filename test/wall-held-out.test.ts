@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { practiceAdvice } from "../src/audit/draft-audit.ts";
 import { formatComparisonHistory, formatPracticeFailures } from "../src/builder/prompt.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
@@ -102,6 +103,7 @@ function builderView(events: readonly LogEvent[]): string {
       pool: poolOf(events),
       owed: freshPractice(events, 1000),
       spent: ["b-1", "b-2"].map((session) => spent(events, session)),
+      advice: practiceAdvice(events, "builder"),
     },
     null,
     1,

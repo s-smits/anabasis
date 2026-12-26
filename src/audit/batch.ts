@@ -43,6 +43,7 @@ interface Target {
   readonly answer: JsonValue;
   readonly files: readonly AnswerFile[];
   readonly returns: boolean;
+  readonly originalTask: Task;
   task: Task;
   repair?: { readonly why: string; readonly verdict: VerifyResult };
   returned?: string;
@@ -247,7 +248,7 @@ function targetsOf(log: string, versions: readonly string[]): Target[] {
   const practised = releasedFamiliesOf(events);
   return versions.flatMap((version) => {
     const { task, session = null } = rows.get(version) ?? {};
-    const witness = acceptedAnswers(events, version, log).at(-1);
+    const witness = acceptedAnswers(events, version, log, () => false).at(0);
     return task == null || witness === undefined
       ? []
       : [
@@ -255,6 +256,7 @@ function targetsOf(log: string, versions: readonly string[]): Target[] {
             slot: task.taskId,
             version,
             session,
+            originalTask: task,
             task,
             answer: witness.answer,
             files: readAnswerFiles(log, witness.files),
@@ -329,7 +331,11 @@ export async function reviewBatch(
             defaultSeconds: BUDGET.seconds,
             next: "Go on with the attack, and call finish_review when every task has had its turn.",
             onRetry: () => {
-              for (const target of targets) delete target.returned;
+              for (const target of targets) {
+                target.task = target.originalTask;
+                delete target.repair;
+                delete target.returned;
+              }
             },
           },
         });

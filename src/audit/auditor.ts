@@ -484,7 +484,13 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
   let meter: Awaited<ReturnType<typeof runWorkspaceAudit>> | null = null;
   if (host === null) {
     const version = proposalsOf(events).findLast(({ taskId }) => taskId === fail.task.taskId)?.version;
-    const accepted = acceptedAnswers(events, version, fail.log).at(-1);
+    const ran = new Map(ranUnder(events, solvesIn(events)).map((each) => [each.id, each] as const));
+    const current = ran.get(fail.solve);
+    const allow =
+      current === undefined
+        ? undefined
+        : (id: string) => ran.get(id)?.under.harness === current.under.harness;
+    const accepted = acceptedAnswers(events, version, fail.log, allow).at(0);
     const refusing = new Map(
       readBrief(fail.checks)
         .truthChecks.filter(({ id }) => verdict.blocking.includes(id))

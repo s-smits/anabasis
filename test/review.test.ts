@@ -486,6 +486,61 @@ describe("rejection adjudication and host shortcuts", () => {
     expect(peer.sent[2]).toContain(String.raw`\"span\":9`);
     expect(peer.sent[2]).not.toContain(String.raw`\"span\":1`);
 
+    const isolated = setup([callTool("read", { path: `case/accepted/${REPORT}` }), ruling(UNSETTLED)]);
+    const recordCond = (harness: string) => {
+      const cond = conditionOf("v-1", harness);
+      const id = hashJsonValue(cond);
+      isolated.record("condition.recorded", { id, condition: requireJsonValue(cond) });
+      return id;
+    };
+    const [refCond, candCond] = [recordCond("h-ref"), recordCond("h-cand")];
+    isolated.record("solve.started", { solve: "s-1", condition: refCond, comparison: "g-1" });
+    isolated.record("solve.started", { solve: "s-cand", condition: candCond, comparison: "g-1" });
+    isolated.record("task.feasible", {
+      version: "v-1",
+      session: "x-1",
+      answer: ANSWER,
+      files: storedFiles(isolated.log, filed({ span: 8, note: "AUTHOR_WITNESS" })),
+    });
+    isolated.recordFileVerdict(filed({ span: 7, note: "CAND_DELIV" }), { solve: "s-cand", kind: "pass" });
+    await auditRejection(isolated.reader, isolated.fail());
+    expect(isolated.sent[1]).toContain("AUTHOR_WITNESS");
+    expect(isolated.sent[1]).not.toContain("CAND_DELIV");
+
+    const noWitness = setup([
+      ruling(UNSETTLED),
+      callTool("read", { path: `case/accepted/${REPORT}` }),
+      ruling(UNSETTLED),
+    ]);
+    const [nwRef, nwCand] = [
+      (() => {
+        const c = conditionOf("v-1", "h-ref");
+        const id = hashJsonValue(c);
+        noWitness.record("condition.recorded", { id, condition: requireJsonValue(c) });
+        return id;
+      })(),
+      (() => {
+        const c = conditionOf("v-1", "h-cand");
+        const id = hashJsonValue(c);
+        noWitness.record("condition.recorded", { id, condition: requireJsonValue(c) });
+        return id;
+      })(),
+    ];
+    noWitness.record("solve.started", { solve: "s-1", condition: nwRef, comparison: "g-1" });
+    noWitness.record("solve.started", { solve: "s-cand", condition: nwCand, comparison: "g-1" });
+    noWitness.recordFileVerdict(filed({ span: 7, note: "CAND_ONLY" }), { solve: "s-cand", kind: "pass" });
+    noWitness.recordFileVerdict(filed({ span: 5, note: "UNRECORDED_SOLVE" }), {
+      solve: "s-orphan",
+      kind: "pass",
+    });
+    await auditRejection(noWitness.reader, noWitness.fail());
+    expect(noWitness.sent[0]).not.toContain(", case/accepted/");
+    noWitness.record("solve.started", { solve: "s-ref-ok", condition: nwRef, comparison: "g-1" });
+    noWitness.recordFileVerdict(filed({ span: 6, note: "REF_PASS" }), { solve: "s-ref-ok", kind: "pass" });
+    await auditRejection(noWitness.reader, noWitness.fail());
+    expect(noWitness.sent[2]).toContain("REF_PASS");
+    expect(noWitness.sent[2]).not.toContain("CAND_ONLY");
+
     const ws = setup([ruling(UNSETTLED)]);
     ws.recordFileVerdict(
       [{ path: "out.bin", base64: Buffer.from([0xff, 0xfe, 0x00, 0x01]).toString("base64") }],

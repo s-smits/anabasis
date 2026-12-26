@@ -82,6 +82,16 @@ async function review(ids: readonly string[], steps: readonly Step[], mayReturn 
         })),
         objective: 1,
       });
+    else
+      append(log, "verdict", {
+        solve: "s-bare",
+        task: id,
+        kind: "pass",
+        answer: { files: ["span.txt"] },
+        files: keepAnswerFiles(log, textFiles([{ path: "span.txt", text: "12" }])).map((file) => ({
+          ...file,
+        })),
+      });
     append(log, "task.gate", { version, gate: 1, outcome: "passed" });
     return version;
   });
@@ -153,6 +163,7 @@ describe("the Auditor's review of new tasks", () => {
     expect(batch.reviewed).toEqual([repaired, stands, bare]);
     expect(toReview(log)).toEqual([]);
     expect(practiceAdvice(events, "examiner")).toContain("Returned t-2 (family-t-2): The files give");
+    expect(practiceAdvice(events, "examiner")).not.toContain("A slow tool.");
     expect(practiceAdvice(events, "builder")).toBe("A slow tool.");
   });
 
@@ -190,6 +201,18 @@ describe("the Auditor's review of new tasks", () => {
     );
     expect(again.said.at(-1)).toContain("has not changed");
     expect(again.batch).toMatchObject({ reviewed: again.versions, repaired: 0, returned: 0 });
+
+    const repairedThenLost = await review(
+      ["t-1", "t-2"],
+      [edited("t-1", better), repair, { error: "529" }, repair, FINISH],
+    );
+    expect(repairedThenLost.said.at(-1)).toContain("has not changed");
+    expect(repairedThenLost.batch).toMatchObject({
+      reviewed: repairedThenLost.versions,
+      repaired: 0,
+      returned: 0,
+    });
+    expect(taskSets(repairedThenLost.events).held).toEqual(repairedThenLost.versions);
 
     const asked: boolean[] = [];
     const third = async (open: readonly string[], mayReturn: boolean) => {

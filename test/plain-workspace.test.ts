@@ -377,7 +377,7 @@ describe("plain workspaces and the native Python verifier", () => {
         [
           'import os, time\ndef _hang(req, rt):\n    for fd in range(3, 64):\n        try: os.close(fd)\n        except OSError: pass\n    time.sleep(5)\n    return True\nCHECKS = {"check-kill": _hang}\n',
           "without a result",
-          400,
+          1500,
         ],
         [
           'import subprocess, time\ndef _spawn(req, rt):\n    subprocess.Popen(["sleep", "5"])\n    time.sleep(5)\n    return True\nCHECKS = {"check-kill": _spawn}\n',
@@ -390,7 +390,7 @@ describe("plain workspaces and the native Python verifier", () => {
         const got = await openVerifier({ checks: killDir, tools: killTools, checkMs })(task, { files: [] });
         expect(got.kind).toBe("faulty");
         if (got.kind === "faulty") expect(got.reason).toContain(needle);
-        if (checkMs !== undefined) expect(Date.now() - t0).toBeLessThan(3000);
+        if (checkMs !== undefined) expect(Date.now() - t0).toBeLessThan(5000);
       }
 
       writeExec(

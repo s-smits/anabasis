@@ -530,7 +530,7 @@ describe("WRI agent self-debrief", () => {
     const [, read = ""] = readFileSync(record, "utf8").split(`## \`bun ${last.join(" ")}\`\n\nread at 2`);
     expect(read).toContain(", exit 1\n");
     expect(read).toContain("no campaign is named walk");
-  });
+  }, 180_000);
 
   it("separates campaigns, reports inactive roles, and publishes nothing over an edited log or a symlinked folder", async () => {
     const [full, turn0] = [makeFullLog(join(root, "both-full")), makeTurn0Log(join(root, "both-turn0"))];

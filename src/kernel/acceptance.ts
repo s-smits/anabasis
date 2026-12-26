@@ -190,7 +190,6 @@ function rubricSensitivity(
   const coded = codeObjective(brief.objective);
   if (coded === undefined) return { faults: [], notes: [] };
   const acceptsByTask = Map.groupBy(accepted, ({ taskId }) => taskId);
-  const baselinesByTask = Map.groupBy(baselines, ({ taskId }) => taskId);
   const pairs = baselines.flatMap((base) =>
     (acceptsByTask.get(base.taskId) ?? []).map((specialist) => ({ specialist, base })),
   );
@@ -198,21 +197,11 @@ function rubricSensitivity(
     const [acceptObj, baseObj] = [objectiveOf(firstVerdict(specialist)), objectiveOf(firstVerdict(base))];
     return when(
       objectiveScoreDelta(coded, acceptObj, baseObj) < TIE_TOLERANCE,
-      `[baseline:${base.taskId}] Baseline control for ${base.taskId} scored within ${FLOOR} of (or above) the accept control (${String(baseObj)} vs ${String(acceptObj)}). Fix: leave the solver a decision on which specialist work clearly beats it, never a weaker baseline.`,
+      `[baseline:${base.taskId}] Baseline control for ${base.taskId} scored within ${FLOOR} of (or above) the accept control (${String(baseObj)} vs ${String(acceptObj)}). Fix: let the score fall where the answer is worse.`,
     );
   });
-  const interior =
-    coded.scale === "unit" && coded.direction === "higher"
-      ? [...baselinesByTask].flatMap(([taskId, candidates]) => {
-          const vals = candidates.map((run) => objectiveOf(firstVerdict(run)));
-          return when(
-            !vals.some((v) => v !== null && v > 0.05 && v < 0.95),
-            `[baseline-interior:${taskId}] Baseline control for ${taskId} scored ${String(vals[0])}, outside 0.05 to 0.95. Above it, the strongest ordinary answer already solves the example by code. Below it, a tight cutoff may hide how good the work is: consider a smooth linear span.`,
-          );
-        })
-      : [];
   const items = coded.items ?? [];
-  if (items.length === 0 || accepted.length === 0) return { faults, notes: interior };
+  if (items.length === 0 || accepted.length === 0) return { faults, notes: [] };
   const unprobed = pairs.length === 0 && !verdicts.some(({ kind }) => kind === "pass");
   const pool = [...accepted.map(firstVerdict), ...baselines.map(firstVerdict), ...verdicts];
   const notes = items.flatMap(({ id }) => {
@@ -230,7 +219,7 @@ function rubricSensitivity(
     });
     return itemSensitivityNotes(id, seen, drops, pairs.length > 0, acceptScores);
   });
-  return { faults, notes: [...interior, ...notes] };
+  return { faults, notes };
 }
 
 type BaseProbe = {

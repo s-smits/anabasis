@@ -927,33 +927,6 @@ describe("rubric sensitivity, baselines, and probe edges", () => {
     );
     expect(atFloor.faults.some((f) => f.includes("Swapping hidden values"))).toBe(false);
 
-    const plain = { quantity: "score", direction: "higher" } as const;
-    const partial = "note baseline-interior ex-001";
-    for (const [objective, accept, baseline, kinds] of [
-      [oneItem, 1, 0.05, [partial]],
-      [oneItem, 1, 0.06, []],
-      [oneItem, 1, 0.94, []],
-      [oneItem, 1, 0.95, [partial]],
-      [plain, 1, 0.95, []],
-      [{ ...UNIT, direction: "lower" }, 0, 0.95, []],
-    ] as const) {
-      const read = await probeRead({
-        objective,
-        tasks: makeTasks(1),
-        controls: [
-          { taskId: "ex-001", answer: { n: accept }, refusedBy: null },
-          { taskId: "ex-001", answer: { n: baseline }, refusedBy: null, baseline: true },
-        ],
-        verify: async (_task, answer) => {
-          const n = asRecord(answer)?.n;
-          if (n !== accept && n !== baseline) return { kind: "fail", blocking: ["ok"] };
-          return { kind: "pass", objective: n, ...(n === accept ? { scores: { acc: n } } : {}) };
-        },
-      });
-      const found = kindsOf(read).filter((kind) => /baseline|flat/u.test(kind));
-      expect([objective, baseline, found]).toEqual([objective, baseline, [...kinds]]);
-    }
-
     const singleTask = await runEdge(
       makeTasks(1, (id) => ({ k: id })),
       async () => ({ kind: "pass", objective: 0.5, scores: { acc: 0.5 } }),

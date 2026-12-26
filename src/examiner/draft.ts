@@ -128,7 +128,7 @@ const CHECKER_FIELDS = {
   baseline_controls: Type.Optional(
     Type.Array(Type.Object(CONTROL, CLOSED), {
       description:
-        "For quantitative objectives, supply the strongest ordinary answer: clean data, a standard method and one computed result the files contradict.",
+        "For quantitative objectives, supply a valid but lesser answer, with one computed result the files contradict. It shows that the score moves.",
     }),
   ),
   reject_controls: Type.Array(
@@ -199,9 +199,10 @@ type DraftArgs = Static<ReturnType<typeof draftParameters>>;
 export type CheckerSource = Pick<DraftArgs, keyof typeof CHECKER_FIELDS | "tasks">;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
-const LANE_CHOICE = `By default, let code score the computed work and let marked points carry judgement: valid work is ranked by the mean of both. Pair weighted \`code\` items with one unweighted \`judge\` item, whose criterion says what the points of every task establish together.
-- Use points without a scoring function where a misleading conclusion or figure should outweigh a numerical lead.
-- Score by code alone where measurable quantities under hard limits decide the job, as in much engineering and planning. Numerical ties then stand.`;
+const LANE_CHOICE = `Rank valid work by what able solvers still do differently, because whatever they all get right ranks nobody!
+- Points alone suit work where the figures follow from standard methods and judgement decides, as in most analysis, reporting and advice. Declare one unweighted \`judge\` item, whose criterion says what the points of every task establish together. The checks then only keep out what nobody could use, and a wrong figure that matters is a point.
+- Code alone suits work where measurable quantities under hard limits decide, as in much engineering and planning. Numerical ties then stand.
+- Both suit work whose judgement needs a reader while one quantity keeps rewarding a better method, such as expected cost. Add weighted \`code\` items for that quantity alone. Valid work is then ranked by the mean of both.`;
 const LANE_CODE =
   'This campaign has no judging reviewer. Score only verifiable consequences of a choice. Leave open judgements unscored and never enforce one preferred explanation. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
 
@@ -232,7 +233,7 @@ ${lane === "judged" ? `- ${ASKED}\n- ${POINTED}\n` : ""}- Require every file the
 - The host copies each file the Solver adds or changes to \`submitted/\` inside read-only \`request["dir"]\`, and the task's own files stand in \`workspace/\`. So a file that the request and your controls call \`memo.docx\` is read at \`submitted/memo.docx\`, and no request names either folder. Install OSS engines into \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Return \`{"pass": False, "detail": ...}\` for invalid submissions.`,
     `## Examples, Controls & Acceptance
 - Your examples go to practice, and their kinds of work return in half of the exam on new files. So choose work that comes back in this profession, month after month. Here it is still new, so set it as high on the difficulty scale as you can.
-- Supply >= ${plural(EXAMPLES, "distinct example task")} (each with \`hidden\`), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid \`baseline_controls\` entry with the strongest ordinary answer, which must score below accept beyond ${FLOOR}.
+- Supply >= ${plural(EXAMPLES, "distinct example task")} (each with \`hidden\`), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid but lesser \`baseline_controls\` entry, which must score below accept beyond ${FLOOR}. It shows that the score moves. How much room the task leaves shows in the reference's own try.
 - \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference first tries each example once. You see how it did${lane === "judged" ? ", with each point marked," : ""} before the review and may revise. The trial refuses nothing.`,
   ].join("\n\n");
 
@@ -267,7 +268,7 @@ function controlFaults(draft: Draft): string[] {
       faults.push(`a reject control names ${check}, and the draft holds no such check`);
   if (codeObjective(draft.objective) !== undefined && (draft.baseline ?? []).length === 0)
     faults.push(
-      "the draft declares a quantitative objective and supplies no baseline_controls entry: supply the strongest ordinary answer, which passes checks and scores worse than the corresponding accept control",
+      "the draft declares a quantitative objective and supplies no baseline_controls entry: supply a lesser answer, which passes checks and scores worse than the corresponding accept control",
     );
   return faults;
 }

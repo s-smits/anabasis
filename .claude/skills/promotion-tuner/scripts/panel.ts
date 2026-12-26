@@ -3,7 +3,6 @@ import {
   hasMaterialRegression,
   isScreenLosing,
   isSignificant,
-  JUDGE_STEP,
   type JudgeWeights,
   type ObjectiveRule,
   objectiveScoreDelta,
@@ -13,7 +12,6 @@ import {
   signFlipP,
   signTestP,
   type StepTest,
-  TIE_BREAK_STEP,
   TIE_TOLERANCE,
   UNMEASURED,
   upperBound,
@@ -234,7 +232,6 @@ const CHOICES = {
   side: ["both", "cheaper", "dearer"],
   lead: ["any", "answers"],
   test: ["flip", "sign", "rank"],
-  judge: ["tree", "off", "tiebreak", "weighted"],
   retained: ["in", "out"],
   unit: ["task", "family", "first", "cap2", "cap3"],
 } as const;
@@ -265,7 +262,6 @@ export const TODAY: Knobs = {
   side: "both",
   lead: "any",
   test: "rank",
-  judge: "tree",
   retained: "in",
   unit: "task",
 };
@@ -276,9 +272,6 @@ export const STANDARD = [
   "screen=6",
   "screen=8",
   "screen=10",
-  "judge=off",
-  "judge=tiebreak",
-  "judge=weighted",
   "room=0",
   "room=0.05",
   "level=0.01",
@@ -335,22 +328,6 @@ function resourceGain(knobs: Knobs, fresh: number | null, old: number | null): n
   return Math.max(-1, Math.min(1, ratio));
 }
 
-function pairedForJudge(task: Task, mode: Knobs["judge"]): Paired {
-  const base = paired(task);
-  if (mode === "tree" || base.judged === undefined) return base;
-  if (mode === "off") {
-    const { judged: _dropped, ...plain } = base;
-    return plain;
-  }
-  const { weights, votes } = base.judged;
-  if (weights.code === 0) return base;
-  const next: JudgeWeights =
-    mode === "tiebreak"
-      ? { code: weights.code, judge: weights.judge, step: TIE_BREAK_STEP, tieBreak: true }
-      : { code: weights.code, judge: weights.judge, step: JUDGE_STEP };
-  return { ...base, judged: { weights: next, votes } };
-}
-
 function partsOf(task: Task, knobs: Knobs) {
   const sums = { objective: 0, bill: 0, turns: 0, seconds: 0 };
   for (const fresh of task.fresh) {
@@ -364,9 +341,8 @@ function partsOf(task: Task, knobs: Knobs) {
     }
   }
   const each = POINTS / Math.max(1, task.fresh.length * task.old.length);
-  const pair = pairedForJudge(task, knobs.judge);
-  const { validity, objective } = pointsOf(pair);
-  const curved = pair.judged === undefined && (knobs.room !== TIE_TOLERANCE || knobs.gain !== "share");
+  const { validity, objective } = pointsOf(paired(task));
+  const curved = task.judged === undefined && (knobs.room !== TIE_TOLERANCE || knobs.gain !== "share");
   return {
     answers:
       validity * knobs.validity +
@@ -473,7 +449,7 @@ export function treeMechanism(tree: Tree, name: string): Mechanism {
       !(
         veto &&
         method === "sign" &&
-        tasks.some((t) => t.judged !== undefined) &&
+        tasks.some((t) => t.judged !== undefined || t.marked !== undefined) &&
         tree.hasMaterialRegression?.(tasks.map(paired)) === true
       ) && tree.isSignificant(scores, tasks.map(answers), level, method),
   };

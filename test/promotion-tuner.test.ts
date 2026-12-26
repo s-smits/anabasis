@@ -1,7 +1,8 @@
 import { settingId } from "../src/kernel/solves.ts";
 import { expect, it } from "bun:test";
+import { campaignLogs } from "#skills/main/logs.ts";
 import { loadTree, type Tree, treeMechanism } from "#skills/promotion-tuner/scripts/panel.ts";
-import { paired, type Task } from "#skills/promotion-tuner/scripts/record.ts";
+import { paired, swapped, type Task } from "#skills/promotion-tuner/scripts/record.ts";
 import { campaignLines, emptyTotals, epochLines } from "#skills/promotion-tuner/scripts/replay.ts";
 import { type Paired, scored } from "../src/kernel/compare.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
@@ -328,6 +329,13 @@ it("scores judged unit-scale tasks through treeMechanism and reconciles via repl
     ]);
     expect(out).toContain("0 tasks, 0 differ");
     expect(out).toContain("test=flip");
+    lay(logsDir, { "sim-one/log.jsonl": "{}\n" });
+    const named = async (names: readonly string[]) =>
+      (await campaignLogs(logsDir, names, "")).map(({ name }) => name);
+    expect([await named([]), await named(["sim-one"])]).toEqual([["empty-run"], ["sim-one"]]);
+    await expect(named(["empty-run", "empty"])).rejects.toThrow(
+      "no campaign is named empty: give the whole name",
+    );
   } finally {
     rmSync(logsDir, { recursive: true, force: true });
   }
@@ -564,4 +572,30 @@ it("enforces the sign-test material regression veto on judged comparisons and A/
   const panelScores = panelTasks.map(mechanism.score);
   expect(mechanism.test?.(panelScores, 0.05, panelTasks, "sign")).toBe(false);
   expect(mechanism.test?.(panelScores, 0.05, panelTasks, "sign", false)).toBe(true);
+});
+
+it("reads a lead on marks that costs finished work as production does, with its veto", async () => {
+  const mechanism = treeMechanism(await loadTree(ROOT), "tree");
+  const solved = (share: number, valid = true) =>
+    [0, 1].map(() => ({ valid, measure: valid ? share : null, billed: 1, turns: 1, seconds: 1 }));
+  const marked = (at: number, fresh: number, valid = true): Task => ({
+    task: `m-${String(at)}`,
+    family: "fam",
+    direction: "higher",
+    scale: "unit",
+    marked: { code: null, shares: { old: [0.6, 0.6], fresh: valid ? [fresh, fresh] : [null, null] } },
+    retained: false,
+    old: solved(0.6),
+    fresh: solved(fresh, valid),
+  });
+  const reads = (tasks: readonly Task[], veto = true) =>
+    mechanism.test?.(tasks.map(mechanism.score), 0.15, tasks, "sign", veto);
+  const won = Array.from({ length: 9 }, (_, at) => marked(at, 0.9));
+  const unfinished = [marked(9, 0, false), marked(10, 0, false), marked(11, 0, false)];
+  const weaker = [marked(9, 0.3), marked(10, 0.3), marked(11, 0.3)];
+  expect([reads([...won, ...unfinished]), reads([...won, ...unfinished], false)]).toEqual([false, true]);
+  expect(reads([...won, ...weaker])).toBe(true);
+  const turned = [...won, ...unfinished].map(swapped);
+  expect(turned[0]?.marked).toEqual({ code: null, shares: { old: [0.9, 0.9], fresh: [0.6, 0.6] } });
+  expect([reads(turned), turned.map(swapped)]).toEqual([false, [...won, ...unfinished]]);
 });

@@ -8,7 +8,7 @@ import {
   TODAY,
 } from "#skills/promotion-tuner/scripts/panel.ts";
 import { paired, type Solve, type Task } from "#skills/promotion-tuner/scripts/record.ts";
-import { differenceOf, TIE_BREAK_STEP, wilcoxonP } from "../src/kernel/compare.ts";
+import { differenceOf, wilcoxonP } from "../src/kernel/compare.ts";
 
 const LEVEL = 0.02;
 const solve = (billed: number, measure: number | null = null, valid = true): Solve => ({
@@ -117,7 +117,7 @@ describe("knobs at today's values", () => {
     expect(noRetained.score({ ...validOnlyNew(1), retained: false })).toBe(1000);
   });
 
-  it("applies stage-1 screening and hierarchical tiebreak vs off judge knobs accurately", () => {
+  it("stops at the first stage only a comparison that is losing there", () => {
     const fail = (why: string): never => {
       throw new Error(why);
     };
@@ -145,35 +145,5 @@ describe("knobs at today's values", () => {
         [500, -50, -50, -50, -50, -50, 0, 0, 0, 0, 0, 0],
       ),
     ).toBe(true);
-
-    const scaleAttack: Task = {
-      task: "attack",
-      family: null,
-      direction: "higher",
-      scale: "unit",
-      retained: false,
-      old: [solve(1, 0.5), solve(1, 0.5)],
-      fresh: [solve(1, 0.4), solve(1, 0.4)],
-      judged: {
-        weights: { code: 1, judge: 1, step: 0.5 },
-        votes: [
-          { fresh: 0, old: 0, judge: 1, holistic: 1 },
-          { fresh: 1, old: 1, judge: 1, holistic: 1 },
-        ],
-      },
-    };
-    const codeTied: Task = { ...scaleAttack, fresh: [solve(1, 0.5), solve(1, 0.5)] };
-    const [off, tiebreak, weighted] = [
-      knobbed(knobsOf("judge=off", fail), "off"),
-      knobbed(knobsOf("judge=tiebreak", fail), "tb"),
-      knobbed(knobsOf("judge=weighted", fail), "w"),
-    ];
-    expect([off.score(scaleAttack), tiebreak.score(scaleAttack)]).toEqual([-100, -100]);
-    expect(weighted.score(scaleAttack)).toBeGreaterThan(-100);
-    expect([off.score(codeTied), tiebreak.score(codeTied), weighted.score(codeTied)]).toEqual([
-      0,
-      Math.round(TIE_BREAK_STEP * 1000),
-      75,
-    ]);
   });
 });

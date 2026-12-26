@@ -7,7 +7,7 @@
 //   Rule 4  Task-swap binding (`probeReading` -> `[unbound:<taskId>]`)
 //   Rule 5  Hidden-value sensitivity (`probeReading` -> `[hidden]`)
 //   Rule 6  Deliverable binding & integrity (`probeReading` -> `[files]`, `[unchecked-file:*]`, `readChecker` -> `[deliverable:*]`)
-//   Rule 7  Baseline validity & rubric sensitivity (`rubricSensitivity` -> `[baseline:*]`, `[flat:*]`, `[baseline-item:*]`, `[binary:*]`, `[ceiling:*]`, `[unprobed:*]`)
+//   Rule 7  Baseline validity & rubric sensitivity (`rubricSensitivity` -> `[baseline:*]`, `[flat:*]`, `[binary:*]`, `[ceiling:*]`, `[unprobed:*]`)
 //   Rule 8  Instrument & judge admission (`authoredFaults`, `unadmitted`)
 //   Rule 9  Frozen contract & checker continuity (`frozenChecker`, `departure`)
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
@@ -15,7 +15,6 @@ import { asRecord, asString, isString, type JsonValue, keyIfDefined, typeName } 
 import { isSafePathSegment } from "../meta/path.ts";
 import { pooled } from "../meta/subprocess.ts";
 import { hashJsonValue } from "../meta/digest.ts";
-import { plural } from "../meta/text.ts";
 import type { AnswerFile } from "./answer-files.ts";
 import { objectiveScoreDelta, TIE_TOLERANCE } from "./compare.ts";
 import { codeObjective, type Contract, contractHash, hasJudge } from "./contract.ts";
@@ -144,31 +143,17 @@ const ceilingNote = (id: string, acceptScores: readonly number[]): string[] => {
 function itemSensitivityNotes(
   id: string,
   seen: readonly number[],
-  drops: readonly number[],
-  hasPairs: boolean,
   acceptScores: readonly number[],
 ): string[] {
   const span = objectiveScoreDelta(UNIT_HIGHER, Math.max(...seen), Math.min(...seen));
-  const [pairSpan, maxDrop] = [Math.max(...drops.map(Math.abs)), Math.max(...drops)];
-  const flatDetail = hasPairs
-    ? pairSpan >= 0 && pairSpan < TIE_TOLERANCE
-      ? `(max ${String(pairSpan)}) across ${plural(drops.length, "paired control")}`
-      : null
-    : seen.length >= 2 && span < TIE_TOLERANCE
-      ? `(near ${String(Math.min(...seen))}) across ${String(seen.length)} probes`
-      : null;
   const binaryOnly =
     seen.length >= 4 &&
     span >= TIE_TOLERANCE &&
     seen.every((value) => value <= TIE_TOLERANCE || value >= 1 - TIE_TOLERANCE);
   return [
     ...when(
-      flatDetail !== null,
-      `[flat:${id}] Code rubric item ${id} varied by < ${FLOOR} ${flatDetail ?? ""}. Fix: ensure ${id} discriminates quality across controls and perturbations.`,
-    ),
-    ...when(
-      hasPairs && pairSpan >= TIE_TOLERANCE && maxDrop < TIE_TOLERANCE,
-      `[baseline-item:${id}] Code rubric item ${id} never favoured specialist over baseline by >= ${FLOOR} across ${plural(drops.length, "paired control")} (max drop ${String(maxDrop)}). Verify whether ${id} reflects a trade-off or an inverted item.`,
+      seen.length >= 2 && span < TIE_TOLERANCE,
+      `[flat:${id}] Code rubric item ${id} varied by < ${FLOOR} (near ${String(Math.min(...seen))}) across ${String(seen.length)} probes. Fix: ensure ${id} discriminates quality across controls and perturbations.`,
     ),
     ...when(
       binaryOnly,
@@ -179,7 +164,7 @@ function itemSensitivityNotes(
 }
 
 // Acceptance Rule 7: enforce aggregate baseline separation (allowing per-item trade-offs) and flag
-// code rubric items that stay flat, never favour specialist across paired controls, collapse to 0/1 cliffs,
+// code rubric items that stay flat, collapse to 0/1 cliffs,
 // cap specialist controls below SPECIALIST_CEILING, or go unprobed.
 function rubricSensitivity(
   brief: Brief,
@@ -190,7 +175,6 @@ function rubricSensitivity(
   const coded = codeObjective(brief.objective);
   if (coded === undefined) return { faults: [], notes: [] };
   const acceptsByTask = Map.groupBy(accepted, ({ taskId }) => taskId);
-  const baselinesByTask = Map.groupBy(baselines, ({ taskId }) => taskId);
   const pairs = baselines.flatMap((base) =>
     (acceptsByTask.get(base.taskId) ?? []).map((specialist) => ({ specialist, base })),
   );
@@ -198,21 +182,11 @@ function rubricSensitivity(
     const [acceptObj, baseObj] = [objectiveOf(firstVerdict(specialist)), objectiveOf(firstVerdict(base))];
     return when(
       objectiveScoreDelta(coded, acceptObj, baseObj) < TIE_TOLERANCE,
-      `[baseline:${base.taskId}] Baseline control for ${base.taskId} scored within ${FLOOR} of (or above) the accept control (${String(baseObj)} vs ${String(acceptObj)}). Fix: leave the solver a decision on which specialist work clearly beats it, never a weaker baseline.`,
+      `[baseline:${base.taskId}] Baseline control for ${base.taskId} scored within ${FLOOR} of (or above) the accept control (${String(baseObj)} vs ${String(acceptObj)}). Fix: let the score fall where the answer is worse.`,
     );
   });
-  const interior =
-    coded.scale === "unit" && coded.direction === "higher"
-      ? [...baselinesByTask].flatMap(([taskId, candidates]) => {
-          const vals = candidates.map((run) => objectiveOf(firstVerdict(run)));
-          return when(
-            !vals.some((v) => v !== null && v > 0.05 && v < 0.95),
-            `[baseline-interior:${taskId}] Baseline control for ${taskId} scored ${String(vals[0])}, outside 0.05 to 0.95. Above it, the strongest ordinary answer already solves the example by code. Below it, a tight cutoff may hide how good the work is: consider a smooth linear span.`,
-          );
-        })
-      : [];
   const items = coded.items ?? [];
-  if (items.length === 0 || accepted.length === 0) return { faults, notes: interior };
+  if (items.length === 0 || accepted.length === 0) return { faults, notes: [] };
   const unprobed = pairs.length === 0 && !verdicts.some(({ kind }) => kind === "pass");
   const pool = [...accepted.map(firstVerdict), ...baselines.map(firstVerdict), ...verdicts];
   const notes = items.flatMap(({ id }) => {
@@ -224,13 +198,9 @@ function rubricSensitivity(
       ];
     }
     const seen = pool.flatMap((verdict) => scoresOf(verdict)?.[id] ?? []);
-    const drops = pairs.flatMap(({ specialist, base }) => {
-      const [s, b] = [scoresOf(firstVerdict(specialist))?.[id], scoresOf(firstVerdict(base))?.[id]];
-      return s === undefined || b === undefined ? [] : [objectiveScoreDelta(UNIT_HIGHER, s, b)];
-    });
-    return itemSensitivityNotes(id, seen, drops, pairs.length > 0, acceptScores);
+    return itemSensitivityNotes(id, seen, acceptScores);
   });
-  return { faults, notes: [...interior, ...notes] };
+  return { faults, notes };
 }
 
 type BaseProbe = {

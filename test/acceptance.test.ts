@@ -688,7 +688,7 @@ describe("rubric sensitivity, baselines, and probe edges", () => {
     };
     const distinctBase = await baselineRead("ex-001:baseline");
     expect(distinctBase.faults).toEqual([]);
-    expect(distinctBase.notes).toEqual([matching(/^\[flat:flat-item\]/u)]);
+    expect(distinctBase.notes).toEqual([]);
     expect((await baselineRead("ex-001:exact")).faults).toEqual([]);
     expect((await baselineRead("ex-001:baseline", { unmeasured: true })).faults).toEqual([]);
     const reorderedBase = await baselineRead("ex-001:baseline", { baselineFirst: true });
@@ -744,32 +744,7 @@ describe("rubric sensitivity, baselines, and probe edges", () => {
       { "ex-001": { spec: { ph: 0.8, cost: 0.95, stuck: 0.7 }, base: { ph: 0.81, cost: 0.3, stuck: 0.69 } } },
       [1],
     );
-    expect(kindsOf(singlePair)).toEqual(["note baseline-item ph", "note ceiling stuck"]);
-
-    const staggeredRows = {
-      "ex-001": { spec: { ph: 0.85, cost: 0.95, stuck: 0.6 }, base: { ph: 0.9, cost: 0.4, stuck: 0.6 } },
-      "ex-002": { spec: { ph: 0.92, cost: 0.8, stuck: 0.7 }, base: { ph: 0.7, cost: 0.8, stuck: 0.7 } },
-      "ex-003": { spec: { ph: 0.9, cost: 0.85, stuck: 0.8 }, base: { ph: 0.9, cost: 0.6, stuck: 0.8 } },
-    };
-    const staggered = await runMulti(staggeredRows);
-    expect(kindsOf(staggered)).toEqual(["note flat stuck"]);
-    expect((await runMulti(staggeredRows, [3, 1, 2])).notes).toEqual(staggered.notes);
-
-    const tradeoffOnly = await runMulti({
-      "ex-001": { spec: { ph: 0.8, cost: 0.95, stuck: 0.9 }, base: { ph: 0.85, cost: 0.3, stuck: 0.6 } },
-      "ex-002": { spec: { ph: 0.80999, cost: 0.95, stuck: 0.9 }, base: { ph: 0.8, cost: 0.3, stuck: 0.6 } },
-      "ex-003": { spec: { ph: 0.8, cost: 0.95, stuck: 0.9 }, base: { ph: 0.82, cost: 0.3, stuck: 0.6 } },
-    });
-    expect(kindsOf(tradeoffOnly)).toEqual(["note baseline-item ph"]);
-    expect(tradeoffOnly.notes[0]).toContain("max drop 0.00999");
-
-    const nearFlat = await runMulti({
-      "ex-001": { spec: { ph: 0.9, cost: 0.95, stuck: 0.50999 }, base: { ph: 0.5, cost: 0.3, stuck: 0.5 } },
-      "ex-002": { spec: { ph: 0.9, cost: 0.95, stuck: 0.6 }, base: { ph: 0.5, cost: 0.3, stuck: 0.6 } },
-      "ex-003": { spec: { ph: 0.9, cost: 0.95, stuck: 0.7 }, base: { ph: 0.5, cost: 0.3, stuck: 0.7 } },
-    });
-    expect(kindsOf(nearFlat)).toEqual(["note ceiling stuck", "note flat stuck"]);
-    expect(nearFlat.notes.join("\n")).toContain("max 0.00999");
+    expect(kindsOf(singlePair)).toEqual(["note ceiling stuck"]);
 
     const lowerRead = (baseMass: number) =>
       probeRead({
@@ -820,12 +795,7 @@ describe("rubric sensitivity, baselines, and probe edges", () => {
         return { kind: "pass", objective: (cliff + steady + moving) / 3, scores: { cliff, steady, moving } };
       },
     });
-    expect([pairedFlatBinary.faults, kindsOf(pairedFlatBinary)]).toEqual([
-      [],
-      ["note binary cliff", "note flat cliff", "note flat steady"],
-    ]);
-    expect(pairedFlatBinary.notes.find((n) => n.startsWith("[flat:steady]"))).toContain("3 paired controls");
-    expect(pairedFlatBinary.notes.find((n) => n.startsWith("[flat:steady]"))).not.toContain("probes.");
+    expect([pairedFlatBinary.faults, kindsOf(pairedFlatBinary)]).toEqual([[], ["note binary cliff"]]);
 
     const dupSpecRead = (scores: readonly [number, number]) =>
       probeRead({
@@ -926,33 +896,6 @@ describe("rubric sensitivity, baselines, and probe edges", () => {
       },
     );
     expect(atFloor.faults.some((f) => f.includes("Swapping hidden values"))).toBe(false);
-
-    const plain = { quantity: "score", direction: "higher" } as const;
-    const partial = "note baseline-interior ex-001";
-    for (const [objective, accept, baseline, kinds] of [
-      [oneItem, 1, 0.05, [partial]],
-      [oneItem, 1, 0.06, []],
-      [oneItem, 1, 0.94, []],
-      [oneItem, 1, 0.95, [partial]],
-      [plain, 1, 0.95, []],
-      [{ ...UNIT, direction: "lower" }, 0, 0.95, []],
-    ] as const) {
-      const read = await probeRead({
-        objective,
-        tasks: makeTasks(1),
-        controls: [
-          { taskId: "ex-001", answer: { n: accept }, refusedBy: null },
-          { taskId: "ex-001", answer: { n: baseline }, refusedBy: null, baseline: true },
-        ],
-        verify: async (_task, answer) => {
-          const n = asRecord(answer)?.n;
-          if (n !== accept && n !== baseline) return { kind: "fail", blocking: ["ok"] };
-          return { kind: "pass", objective: n, ...(n === accept ? { scores: { acc: n } } : {}) };
-        },
-      });
-      const found = kindsOf(read).filter((kind) => /baseline|flat/u.test(kind));
-      expect([objective, baseline, found]).toEqual([objective, baseline, [...kinds]]);
-    }
 
     const singleTask = await runEdge(
       makeTasks(1, (id) => ({ k: id })),

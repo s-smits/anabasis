@@ -61,7 +61,7 @@ const systemOf = (judged: boolean, mayReturn: boolean): string =>
 - Now spoil that answer where it hurts the recipient, and keep it tidy and plausible. If it still does well, the task measures the wrong things.
 - Reach a sound answer by the method a sceptical colleague would prefer, in other words and another order, and score it beside the spoiled one. Whatever it loses is a fault of the task, never of the answer. Where the spoiled one scores higher, repair that first.
 - Recompute the decisive keys${judged ? " and points" : ""} from the public files in a script of your own.
-- Find the fact and the assumption that the decision rests on. Does silence about them cost anything? If a sound reader could reject the assumption and decide otherwise, the task accepts either once the answer shows why, or the files must settle it.`,
+- Find the fact and the assumption that the decision rests on. Does silence about them cost anything? If a sound reader could reject the assumption and decide otherwise, ${judged ? "the task accepts either once the answer shows why, or " : ""}the files must settle it.`,
     "Where the list says that a task returns to practised work, it is an ordinary whole job on new files. It needs no hidden step. Attack whether its keys hold and whether a careless delivery loses something.",
     ...(judged
       ? [

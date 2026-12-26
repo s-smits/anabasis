@@ -360,7 +360,11 @@ describe("draft shape and session gate", () => {
       expect(mode.opening.split("\n\n")).toHaveLength(4 + 2 * extra.length);
       expect(mode.opening).toContain(prompt);
       expect(mode.system).toContain("treat any grading formula in the brief as a proposal");
-      for (const text of ["score the computed work and let marked points carry judgement", ASKED, POINTED])
+      for (const text of [
+        "Points alone suit work where the figures follow from standard methods",
+        ASKED,
+        POINTED,
+      ])
         expect(mode.system.includes(text)).toBe(lane === "judged");
       const put = toolOf(mode);
       expect(/judge/iu.test(JSON.stringify(put.parameters))).toBe(lane === "judged");
@@ -545,8 +549,7 @@ describe.concurrent("staging and offline verifier cell reading", () => {
     expect(aimOf(OBJECTIVE)).toEqual([{ ...OBJECTIVE, statement: objectiveLine(OBJECTIVE) }]);
   });
 
-  it("evaluates Python hidden-target interpreters, interior unit baselines, custom evaluators, and hidden/deliverable probes inside the verifier cell", async () => {
-    const binaryBaseDraft: Draft = { ...RUBRIC_DRAFT, evaluator: scoring(0, 0, 0) };
+  it("evaluates Python hidden-target interpreters, tied baselines, custom evaluators, and hidden/deliverable probes inside the verifier cell", async () => {
     const keyChecked: Draft = {
       ...MEASURED,
       tasks: SOUND.tasks.map((t, i) => ({ ...t, hidden: { [`k${String(i)}`]: i + 1 } })),
@@ -562,10 +565,9 @@ describe.concurrent("staging and offline verifier cell reading", () => {
       i === 0 ? { task: 0, ...control("12") } : c,
     );
     const cell = (tag: string, draft: Draft) => draftReading(join(root, tag), draft, 2);
-    const [pyOk, rubricOk, binaryBaseRes, tiedBaseRes, laxRes, unreadRes, keyRes] = await Promise.all([
+    const [pyOk, rubricOk, tiedBaseRes, laxRes, unreadRes, keyRes] = await Promise.all([
       cell("cell-py-hidden", PY_HIDDEN_DRAFT),
       cell("cell-rubric", RUBRIC_DRAFT),
-      cell("cell-binary-base", binaryBaseDraft),
       cell("cell-tied-base", { ...MEASURED, baseline: tiedBaseline }),
       cell("cell-lax", { ...SOUND, evaluator: pythonCheck("True") }),
       cell("cell-unread", { ...SOUND, tasks: SOUND.tasks.map((t, seed) => ({ ...t, hidden: { seed } })) }),
@@ -575,11 +577,10 @@ describe.concurrent("staging and offline verifier cell reading", () => {
     expect([
       rubricOk.read?.reading.notes.some((n) => n.startsWith("[flat:constant-item]")),
       keyRes.read?.reading.notes.some((n) => n.includes("[probe-faulty:hidden-swap:objective]")),
-      binaryBaseRes.read?.reading.notes.some((n) => n.startsWith("[baseline-interior:ex-001]")),
       tiedBaseRes.faults.some((f) => f.startsWith("[baseline:ex-001]")),
       laxRes.faults.length,
       unreadRes.faults[0]?.includes("Swapping hidden values across examples"),
-    ]).toEqual([true, true, true, true, 9, true]);
+    ]).toEqual([true, true, true, 9, true]);
   });
 
   it("pins host and Examiner .toolchain/ engines under Rule 10 and refuses hostile tool trees", async () => {

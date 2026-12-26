@@ -9,7 +9,6 @@ import { type AnswerFile, DELIVERABLES, type FileManifest, readAnswerFiles } fro
 import EXTRACT_PY from "./extract.py" with { type: "text" };
 
 interface Formulas {
-  readonly uncachedFormula: number;
   readonly formulaError: number;
 }
 
@@ -226,10 +225,7 @@ export function answerImages(file: AnswerFile): { readonly path: string; readonl
   return file.base64 === "" ? [] : [{ path: file.path, bytes }];
 }
 
-const FORMULA_ANOMALIES = [
-  ["formulaError", "formula error"],
-  ["uncachedFormula", "uncached formula"],
-] as const;
+const FORMULA_ANOMALIES = [["formulaError", "formula error"]] as const;
 
 export function deliverableAnomalies(file: AnswerFile, limits = EXTRACT): string[] {
   const extracted = extract(file, limits);

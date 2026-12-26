@@ -25,7 +25,7 @@ src/audit/draft-audit.ts	> -> >=	index > (heard?.index ?? -1) && !blocked(data.f
 src/kernel/log.ts	0 -> 1	Buffer.concat([0, end >>> 1, end - Math.min(end, FP_BYTES)].map((from) => sliceAt(fd, from, FP_BYTES)));	equivalent	Every line of a log opens with a brace, so its first byte never differs.
 src/kernel/log.ts	< -> <=	return n < want;	equivalent	The wanted line is found, so reading on changes nothing but the time it takes.
 src/kernel/compare.ts	>= -> >	if (sumOf(plusTotalChances(sizes, mid / 100).subarray(threshold)) >= DETECTION_CHANCE) hi = mid;	equivalent	No chance on this grid equals the wanted one to its last bit.
-src/audit/judge.ts	< -> <=	return room < HEADING_ROOM ? "" : book.heading + book.sheets.map(clip).join("\n\n");	unit-only	How little room is worth a heading is a choice.
+src/audit/judge.ts	< -> <=	if (room < HEADING_ROOM) return "";	unit-only	How little room is worth a heading is a choice.
 src/harness/setup.ts	delete if	if (warm !== null) return warm;	equivalent	The same marker is read again under the lock, only later.
 src/campaign/summary.ts	< -> <=	const setting = shared.settings.findLast(({ at }) => at < began)?.data;	equivalent	at is the index of a campaign.setting event and began that of the comparison's start, so they are never equal.
 src/campaign/summary.ts	> -> >=	const within = ({ started }: { readonly started: number }) => started > index && started < until;	equivalent	index is the build's own start and started a comparison's or practice's, so they are never equal.

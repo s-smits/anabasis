@@ -473,10 +473,9 @@ export function judgingLeft(
   fixed: ComparisonSpec,
   labels: Labels = NO_LABELS,
 ): Map<string, Unjudged> {
-  const { pairs, halves } = scoredPairs(all, fixed, labels);
   return new Map(
-    (isScreenedReport(all, fixed.id) ? pairs : [...pairs, ...halves])
-      .flatMap((pair) => unjudged(fixed.id, pair))
+    scoredPairs(all, fixed, labels)
+      .pairs.flatMap((pair) => unjudged(fixed.id, pair))
       .map((one) => [`${one.solve}:${one.against ?? ""}`, one] as const),
   );
 }

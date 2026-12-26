@@ -145,13 +145,8 @@ function referenceChanges(events: readonly LogEvent[], upTo = events.length) {
     harness: asString(data.harness),
   }));
   if (!chained(events)) return installed;
-  const read = new Map(
-    eventsOf(events, REPORTED, upTo)
-      .toReversed()
-      .map(({ index, event: { data } }) => [data.session, index]),
-  );
-  const held = lastReports(events, "current", upTo).flatMap(({ index, session, data }) =>
-    heldItsOwn(data) ? [{ index: read.get(session) ?? index, harness: asString(data.fresh) }] : [],
+  const held = lastReports(events, "current", upTo).flatMap(({ index, data }) =>
+    heldItsOwn(data) ? [{ index, harness: asString(data.fresh) }] : [],
   );
   return [...installed, ...held].toSorted((a, b) => a.index - b.index);
 }

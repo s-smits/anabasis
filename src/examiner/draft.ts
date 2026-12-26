@@ -201,7 +201,7 @@ export type CheckerSource = Pick<DraftArgs, keyof typeof CHECKER_FIELDS | "tasks
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 const LANE_CHOICE = `Rank valid work by what able solvers still do differently, because whatever they all get right ranks nobody!
 - Points alone suit work where the figures follow from standard methods and judgement decides, as in most analysis, reporting and advice. Declare one unweighted \`judge\` item, whose criterion says what the points of every task establish together. The checks then only keep out what nobody could use, and a wrong figure that matters is a point.
-- Code alone suits work where measurable quantities under hard limits decide, as in much engineering and planning. Numerical ties then stand.
+- Code alone suits work where measurable quantities under hard limits decide, as in much engineering and planning. Where one quantity with a true zero settles it, such as spend, mass or time, declare it in its own unit without items and return it from \`objective(request, runtime)\`; the host compares answers by their relative gap, so no best value has to be guessed. Numerical ties then stand.
 - Both suit work whose judgement needs a reader while one continuous optimisation quantity keeps rewarding a better method, never a discrete choice or formula a weight-2 point already covers. Add weighted \`code\` items for that quantity alone. Valid work is then ranked by the mean of both.`;
 const LANE_CODE =
   'This campaign has no judging reviewer. Score only verifiable consequences of a choice. Leave open judgements unscored and never enforce one preferred explanation. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
@@ -224,7 +224,7 @@ ${lane === "judged" ? `- ${ASKED}\n- Where points rank the work, this is how the
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
 - Validity comes first; pairwise gaps below ${FLOOR} (of the larger magnitude or on [0, 1]) tie. ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
-- ${ORACLE_GROUNDING} Where code scores, scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands), and leave room above your own answer, since a better one may exist.`,
+- ${ORACLE_GROUNDING} Where \`[0, 1]\` code items score, scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands), and leave room above your own answer, since a better one may exist.`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
 - Write \`evaluator.py\` in Python: \`check(check_id, request, runtime)\`, and where code scores, \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`. \`CHECKS\`/\`SCORES\` dicts take precedence.

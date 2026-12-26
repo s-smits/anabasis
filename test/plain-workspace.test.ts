@@ -10,7 +10,12 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { inAuditWorkspace, verifyDirTool } from "../src/audit/probe.ts";
-import { firstMessage, formatComparisonHistory, replicateDivergence } from "../src/builder/prompt.ts";
+import {
+  systemPrompt as builderSystemPrompt,
+  firstMessage,
+  formatComparisonHistory,
+  MODE_PROMPTS,
+} from "../src/builder/prompt.ts";
 import { stopRule } from "../src/campaign/admission.ts";
 import { swapped } from "../src/campaign/comparison.ts";
 import { checkpoint, settleReading } from "../src/campaign/round.ts";
@@ -538,37 +543,33 @@ describe("plain workspaces and the native Python verifier", () => {
     }
   });
 
-  it("reports replicate divergence for outcome splits and omitted files without treating file length as quality", () => {
-    expect(replicateDivergence([{ passed: true, files: [] }])).toBe("");
-    expect(
-      replicateDivergence([
-        { passed: true, files: [{ path: "a.csv", bytes: 500, sha256: "1" }] },
-        { passed: true, files: [{ path: "a.csv", bytes: 520, sha256: "2" }] },
-      ]),
-    ).toBe("");
-    const diff = replicateDivergence([
-      {
-        passed: true,
-        files: [
-          { path: "memo.md", bytes: 4000, sha256: "1" },
-          { path: "audit.sqlite", bytes: 1000, sha256: "2" },
-        ],
-      },
-      { passed: false, files: [{ path: "memo.md", bytes: 1000, sha256: "3" }] },
-    ]);
-    expect(diff).toContain("outcome split (1/2 passed)");
-    expect(diff).toContain("audit.sqlite (1/2)");
-    expect(diff).not.toContain("memo.md");
-    const rollout = (...names: string[]) => ({
-      passed: true,
-      files: names.map((path) => ({ path, bytes: 1, sha256: path })),
+  it("matches Builder practice and marker guidance to each contract objective shape", () => {
+    const judgeItem = { id: "use", kind: "judge" as const, criterion: "The recipient can act on the work." };
+    const codeItem = { id: "fit", weight: 1, kind: "code" as const };
+    const validityOnly = builderSystemPrompt(MODE_PROMPTS.builder, undefined);
+    expect(validityOnly).toContain("carries no quality score");
+    expect(validityOnly).not.toContain("marker");
+    expect(validityOnly).not.toContain("those points");
+    const codeOnly = builderSystemPrompt(MODE_PROMPTS.builder, { quantity: "cost", direction: "lower" });
+    expect(codeOnly).toContain("Practice scores show only what code can check");
+    expect(codeOnly).not.toContain("marker");
+    expect(codeOnly).not.toContain("those points");
+    const judgeOnly = builderSystemPrompt(MODE_PROMPTS.builder, {
+      quantity: "quality",
+      direction: "higher",
+      scale: "unit",
+      items: [judgeItem],
     });
-    const four = "a (1/2), b (1/2), c (1/2), d (1/2)";
-    expect(replicateDivergence([rollout("a", "b", "c", "d"), rollout()])).toContain(`${four}. `);
-    expect(replicateDivergence([rollout("a", "b", "c", "d", "e"), rollout()])).toContain(
-      `${four}, +1 more. `,
-    );
-    expect(replicateDivergence([1, 2].map(() => ({ passed: false, files: [] })))).toBe("");
+    expect(judgeOnly).toContain("carries no quality score");
+    expect(judgeOnly).toContain("the score is the points alone");
+    const mixed = builderSystemPrompt(MODE_PROMPTS.builder, {
+      quantity: "quality",
+      direction: "higher",
+      scale: "unit",
+      items: [codeItem, judgeItem],
+    });
+    expect(mixed).toContain("Practice scores show only what code can check");
+    expect(mixed).toContain("the score is the mean of code and points");
   });
 });
 

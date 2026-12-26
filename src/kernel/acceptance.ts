@@ -7,7 +7,7 @@
 //   Rule 4  Task-swap binding (`probeReading` -> `[unbound:<taskId>]`)
 //   Rule 5  Hidden-value sensitivity (`probeReading` -> `[hidden]`)
 //   Rule 6  Deliverable binding & integrity (`probeReading` -> `[files]`, `[unchecked-file:*]`, `readChecker` -> `[deliverable:*]`)
-//   Rule 7  Baseline validity & rubric sensitivity (`rubricSensitivity` -> `[baseline:*]`, `[flat:*]`, `[binary:*]`, `[ceiling:*]`, `[unprobed:*]`)
+//   Rule 7  Baseline validity & rubric sensitivity (`rubricSensitivity` -> `[baseline:*]`, `[flat:*]`, `[binary:*]`, `[unprobed:*]`)
 //   Rule 8  Instrument & judge admission (`authoredFaults`, `unadmitted`)
 //   Rule 9  Frozen contract & checker continuity (`frozenChecker`, `departure`)
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
@@ -128,23 +128,10 @@ const IDLE = { files: [] };
 const when = <T>(holds: boolean, one: T): T[] => (holds ? [one] : []);
 
 const UNIT_HIGHER = { direction: "higher", scale: "unit" } as const;
-const SPECIALIST_CEILING = 0.8;
 const PROBES_AT_ONCE = 4;
 const firstVerdict = ({ verdicts: [first] }: ControlAnswerRun) => first;
 
-const ceilingNote = (id: string, acceptScores: readonly number[]): string[] => {
-  const peak = acceptScores.length === 0 ? null : Math.max(...acceptScores);
-  return when(
-    peak !== null && peak < SPECIALIST_CEILING,
-    `[ceiling:${id}] Code rubric item ${id} peaked at ${String(peak)} across specialist accept controls (< ${String(SPECIALIST_CEILING)} on [0, 1]). Verify that nonlinear scaling (such as 1/(1+r)) or irreducible single-draw noise is not compressing reachable headroom.`,
-  );
-};
-
-function itemSensitivityNotes(
-  id: string,
-  seen: readonly number[],
-  acceptScores: readonly number[],
-): string[] {
+function itemSensitivityNotes(id: string, seen: readonly number[]): string[] {
   const span = objectiveScoreDelta(UNIT_HIGHER, Math.max(...seen), Math.min(...seen));
   const binaryOnly =
     seen.length >= 4 &&
@@ -159,13 +146,11 @@ function itemSensitivityNotes(
       binaryOnly,
       `[binary:${id}] Code rubric item ${id} stayed within ${FLOOR} of 0 or 1 across ${String(seen.length)} probes. Fix: use smooth partial credit on [0, 1] instead of a binary cliff.`,
     ),
-    ...ceilingNote(id, acceptScores),
   ];
 }
 
 // Acceptance Rule 7: enforce aggregate baseline separation (allowing per-item trade-offs) and flag
-// code rubric items that stay flat, collapse to 0/1 cliffs,
-// cap specialist controls below SPECIALIST_CEILING, or go unprobed.
+// code rubric items that stay flat, collapse to 0/1 cliffs, or go unprobed.
 function rubricSensitivity(
   brief: Brief,
   accepted: readonly ControlAnswerRun[],
@@ -190,15 +175,13 @@ function rubricSensitivity(
   const unprobed = pairs.length === 0 && !verdicts.some(({ kind }) => kind === "pass");
   const pool = [...accepted.map(firstVerdict), ...baselines.map(firstVerdict), ...verdicts];
   const notes = items.flatMap(({ id }) => {
-    const acceptScores = accepted.flatMap((run) => scoresOf(firstVerdict(run))?.[id] ?? []);
     if (unprobed) {
       return [
         `[unprobed:${id}] No perturbation probe passed validity to test whether code rubric item ${id} varies across valid answers. Supply a baseline control or probe realistic within-tolerance variations before freezing.`,
-        ...ceilingNote(id, acceptScores),
       ];
     }
     const seen = pool.flatMap((verdict) => scoresOf(verdict)?.[id] ?? []);
-    return itemSensitivityNotes(id, seen, acceptScores);
+    return itemSensitivityNotes(id, seen);
   });
   return { faults, notes };
 }

@@ -18,7 +18,6 @@ import {
   hasMaterialRegression,
   informative,
   isReferenceSaturated,
-  JUDGE_STEP,
   judgedGain,
   judgedPairs,
   judgeIn,
@@ -26,12 +25,12 @@ import {
   needsTieBreak,
   type Paired,
   pointsOf,
-  TIE_BREAK_STEP,
   validTied,
 } from "../src/kernel/compare.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { assertKnownReviewer, knownReviewer, modelVendor, rubricLaneOf } from "../tools/campaign/round.ts";
 
+const [JUDGE_STEP, TIE_BREAK_STEP] = [0.15, 0.05];
 const LINE = "Names each figure's source table and the year it covers.";
 const unit = (items: readonly RubricItem[]): Objective => ({
   quantity: "rubric",

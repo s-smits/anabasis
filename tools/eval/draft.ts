@@ -317,13 +317,7 @@ export async function runDraft(input: {
     if (faults.length > 0 || seen === undefined) return { faults, notes: seen?.reading.notes ?? [] };
     const { notes } = seen.reading;
     const halted = () => signal?.aborted === true;
-    if (
-      trial !== null &&
-      !halted() &&
-      !offered &&
-      !referenceTrial(readCompact(log, TRACE_KINDS)).whole &&
-      affords(log, seen.tasks.length)
-    ) {
+    if (trial !== null && !halted() && !offered && affords(log, seen.tasks.length)) {
       offered = true;
       const from = read(log, TRACE_KINDS).length;
       await trial(seen, signal);

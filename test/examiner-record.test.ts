@@ -1,7 +1,7 @@
-import { ranUnder, settingId, solvesIn } from "../src/kernel/solves.ts";
+import { settingId } from "../src/kernel/solves.ts";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { FULL_CREDIT, wakeMessage } from "../src/examiner/prompt.ts";
-import { referenceTrial, reviewsOf, taskHistory } from "../src/examiner/record.ts";
+import { reviewsOf, taskHistory } from "../src/examiner/record.ts";
 import { examine } from "../src/examiner/session.ts";
 import { writing } from "../src/examiner/write.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
@@ -431,11 +431,6 @@ describe("a draft a pre-v0.14 session tried on the reference", () => {
     log.add("verdict", { solve: "x-1-p1", task: "tried", kind: "pass", answer: { answer: SOLVER } });
     log.add("solve.finished", { solve: "x-1-p1", ending: PASS, turns: 4, billed: 1 });
     expect(taskHistory(log.events, [fixture("tried")])).toEqual(before);
-    log.solved("x-1", "tried", "h1", [true]);
-    const whole = [[], ranUnder(log.events, solvesIn(log.events))].map(
-      (tried) => referenceTrial(log.events, tried).whole,
-    );
-    expect(whole).toEqual([false, true]);
   });
 });
 

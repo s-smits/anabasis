@@ -4,7 +4,7 @@ import { mkdirSync, rmSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn } from "../src/meta/process.ts";
-import { heldBy, loginEnv } from "../tools/runs/manage.ts";
+import { heldBy, loginEnv, overInWait } from "../tools/runs/manage.ts";
 import { fakeHosts, fakeNice, reapKeepers, startsOf } from "./helpers/fake-hosts.ts";
 import { lay } from "./helpers/lay.ts";
 
@@ -134,6 +134,15 @@ describe("going on with a campaign", () => {
       expect(restsAfter(events, after, base)).toBe(rests);
     }
     expect(heldBy(promoted, "promoted", 1)).toEqual(["one more harness.promoted, past 1"]);
+    expect(heldBy(promoted.slice(0, -1), "reported|examined", 0)).toEqual([
+      "the promotion of a reported step",
+    ]);
+    const rests = [...promoted.slice(1), event("campaign.word", { word: "pause", after: "ablation" })];
+    expect([
+      overInWait(promoted, "environment"),
+      overInWait(promoted, "budget"),
+      overInWait(rests, "environment"),
+    ]).toEqual([null, "ended on budget during the wait", "reached its --ablation pause"]);
     expect(heldBy(promoted.slice(0, -1), "reported", 1)).toEqual([
       "one more comparison.reported, past 1",
       "the promotion of a reported step",

@@ -170,7 +170,7 @@ async function reviewed(
     before = false,
     halt = false,
     retry = false,
-    limit = false,
+    limit = "",
     twice = false,
     key = 0,
   } = {},
@@ -195,7 +195,7 @@ async function reviewed(
   const seats = new Set<string | undefined>();
   const halted = new AbortController();
   const reset = Math.floor(Date.now() / 1000) + 3600;
-  let fault = limit ? `Claude AI usage limit reached|${String(reset)}` : null;
+  let fault = limit === "" ? null : `Claude AI usage limit reached|${String(reset)}`;
   const reviewer = scriptedModel(
     crash
       ? [{ error: "the provider is gone" }, { error: "the provider is gone" }]
@@ -208,12 +208,12 @@ async function reviewed(
             const role = JSON.stringify(getCurrentSystemPrompt(ctx.messages));
             const besides = opening.includes("Now the exam opens to you") ? 0 : 1;
             contexts[besides].push(JSON.stringify(ctx));
-            if (fault !== null && besides === 1) {
+            if (fault !== null && besides === (limit === "exam" ? 0 : 1)) {
               const error = fault;
               fault = null;
               return { error };
             }
-            if (halt && besides === 1 && results.length > 0) halted.abort();
+            if (halt && limit === "" && besides === 1 && results.length > 0) halted.abort();
             const listed = [...opening.matchAll(/(s-\d+) · task/gu)].map(([, id]) => id ?? "");
             if (results.length > 4) return null;
             const solve = [listed.at(0), listed.at(-1), "s-9"][results.length];
@@ -317,7 +317,8 @@ describe("the Practice Auditor", () => {
     const written = [...events, event("exam.started", { session: "x-1" }), event("exam.turn", {})];
     expect(practiceAdvice(written, "examiner")).toBe("Seen 8.\n\nSeen 4.");
     const ended = (how: string) => [...written, event("exam.finished", { session: "x-1", ended: how })];
-    expect(practiceAdvice(ended("crashed"), "examiner")).toBe("Seen 8.\n\nSeen 4.");
+    for (const how of ["crashed", "killed", "stopped", "wall", "turns"])
+      expect(practiceAdvice(ended(how), "examiner")).toBe("Seen 8.\n\nSeen 4.");
     const next = ended("supplied");
     expect(practiceAdvice(next, "examiner")).toBe("");
     const later = event("referee.practice", { to: "both", message: "Later." });
@@ -477,7 +478,7 @@ describe("the Practice Auditor", () => {
   });
 
   it("waits out the login's limit within the same review", async () => {
-    const { events } = await reviewed(seedOf({}), { limit: true });
+    const { events } = await reviewed(seedOf({}), { limit: "work" });
     expect(notesIn(events).map(({ crash, cut }) => [crash, cut])).toEqual([
       [null, false],
       [null, false],
@@ -488,12 +489,19 @@ describe("the Practice Auditor", () => {
     ]);
   });
 
-  it("opens afresh when it was stopped before the first answer", async () => {
-    const { events, contexts } = await reviewed(seedOf({}), { limit: true, halt: true, again: true });
-    const answers = events.flatMap(({ kind, data }) => (kind === "referee.turn" ? [data.stopReason] : []));
-    expect(answers[0]).toBe("error");
-    expect(notesIn(events).map(({ crash }) => crash)).toEqual([null, null]);
-    expect(contexts[1][1]?.match(/"role":"user"/gu)).toHaveLength(1);
+  it("opens afresh when either part was stopped before the first answer", async () => {
+    for (const [limit, besides, asked] of [
+      ["work", 1, 1],
+      ["exam", 0, 2],
+    ] as const) {
+      const { events, contexts } = await reviewed(seedOf({}), { limit, halt: true, again: true });
+      const answers = events.flatMap(({ kind, data }) =>
+        kind === "referee.turn" && data.reader === `practice-b-1-after-${limit}` ? [data.stopReason] : [],
+      );
+      expect(answers[0]).toBe("error");
+      expect(notesIn(events).map(({ crash }) => crash)).toEqual([null, null]);
+      expect(contexts[besides][1]?.match(/"role":"user"/gu)).toHaveLength(asked);
+    }
   });
 
   it("records a crash as the review it was, repeats a stopped one, and spends nothing without budget", async () => {

@@ -43,7 +43,7 @@ import type { Seated } from "../tools/campaign/round.ts";
 import { settleCommand } from "../tools/campaign/settle.ts";
 import { wordCommand } from "../tools/campaign/signal.ts";
 import { scriptedSeats } from "../tools/runs/rehearse.ts";
-import { withFirstTurnCompaction } from "./helpers/examiner-seat.ts";
+import { answered, withFirstTurnCompaction } from "./helpers/examiner-seat.ts";
 import {
   FINISH_IDLE,
   fixtureTasks,
@@ -74,7 +74,7 @@ const EXAM_STARTED = "exam.started";
 const TASKS = fixtureTasks(7);
 const GRADED = [
   ...gradedOf(TASKS),
-  ...TASKS.map(({ taskId }) => ({ taskId, answer: { answer: "wrong" }, refusedBy: "check-product" })),
+  ...TASKS.map(({ taskId }) => ({ taskId, ...answered("wrong"), refusedBy: "check-product" })),
 ];
 const scripted = scriptedModel;
 const CHANGE_GUIDE: readonly [string, JsonObject] = [
@@ -470,7 +470,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
                 {
                   wait: async (ctx: TranscriptContext) => {
                     examiner.push(capturedJsonStringify(ctx.messages));
-                    return proposing(12, from);
+                    return proposing(12, from, {}, {});
                   },
                 },
                 FINISH_IDLE,
@@ -1348,11 +1348,11 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     const events = logOf(waitTasksName);
     const word = events.findIndex(({ kind }) => kind === "campaign.word");
     const promoted = events.findIndex(({ kind }) => kind === "harness.promoted");
-    const answered = events.findIndex(
+    const examined = events.findIndex(
       ({ kind, data }) => kind === MOVED && data.move === "examine" && Array.isArray(data.answers),
     );
     expect(promoted).toBeGreaterThan(word);
-    expect(answered).toBeGreaterThan(promoted);
+    expect(examined).toBeGreaterThan(promoted);
     expect(pendingSignals(events)).toEqual([]);
 
     const pauseName = `${STEM}-pause-reached`;

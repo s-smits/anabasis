@@ -3,7 +3,7 @@ import { claimRoot, solveDirs } from "../sandbox/policy.ts";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import type { Contract } from "../kernel/contract.ts";
 import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
 import { append, CALL_KINDS, type LogEvent, readCompact } from "../kernel/log.ts";
 import { NOTHING_SPENT, priceKey } from "../kernel/meter.ts";
@@ -310,13 +310,12 @@ async function solverTools(
   },
 ): Promise<AgentTool[]> {
   const { desk, sandbox, searchTools } = seat;
-  const workspace = isWorkspaceContract(request.contract);
-  const digests = seededDigests(request.task.publicInput, request.resources, workspace);
+  const digests = seededDigests(request.task.publicInput, request.resources);
   return await Promise.resolve()
     .then(() => [
       ...codingTools(sandbox, selectedCodingTools(harness.presets), harness.tools),
       ...searchTools,
-      submitTool(desk, request.contract, digests),
+      submitTool(desk, digests),
     ])
     .catch(rethrowAs(BrokenHarness));
 }
@@ -349,13 +348,12 @@ async function executeSolve(
       { repoRoot: request.repoRoot, otherTrees: request.otherTrees, packRoots: request.packRoots },
       "a solve",
     );
-    const seeded = seedHome(dirs.home, request.task, request.resources, request.contract.answerFormat);
+    const seeded = seedHome(dirs.home, request.task, request.resources);
     const clock: SolveClock = { started: null, seconds: limits.wallSeconds };
     const harness = await openHarness(request.harness).catch(rethrowAs(BrokenHarness));
     digest = harness.digest;
     runtime = await openSolverRuntime(request, harness, { base, dirs, clock });
     const { built, sandbox, capabilities, env } = runtime;
-    const workspace = isWorkspaceContract(request.contract);
     const defined = await solverTools(request, harness, { desk, sandbox, searchTools });
     network = await networkReach(sandbox, keyIfDefined("comparison", request.comparison));
     const prompt = systemPrompt({
@@ -365,7 +363,6 @@ async function executeSolve(
       limits,
       ...seeded,
       capabilities,
-      workspace,
       network,
     });
     prompts = 1;
@@ -382,7 +379,7 @@ async function executeSolve(
       model: request.model,
       effort: request.effort,
       system: prompt,
-      opening: firstTurn(request.task, request.resources, workspace),
+      opening: firstTurn(request.task, request.resources),
       tools: defined.map((tool) => timed(tool, used)),
       env,
       toolTree: sandbox.dirs.overlay ?? sandbox.toolTree,
@@ -522,10 +519,8 @@ export async function judge(request: SolveRequest, id: string, run: SolveRun): P
       reason: `${other} answered in place of ${request.model.id}`,
     };
   if (run.submitted !== undefined) {
-    const fault = answerFormatFault(request.contract.answerFormat, run.submitted);
-    const verdict =
-      fault === null ? await request.verify(request.task, run.submitted, request.kill, run.files) : null;
-    if (verdict?.kind === "non-result" && isAborted(request.kill)) return cancelledEnding(request.kill);
+    const verdict = await request.verify(request.task, run.submitted, request.kill, run.files);
+    if (verdict.kind === "non-result" && isAborted(request.kill)) return cancelledEnding(request.kill);
     append(request.log, "verdict", {
       solve: id,
       task: request.task.taskId,
@@ -536,13 +531,13 @@ export async function judge(request: SolveRequest, id: string, run: SolveRun): P
           ? undefined
           : keepAnswerFiles(request.log, run.files).map((file) => ({ ...file })),
       ),
-      ...(verdict ?? { kind: "fail", fault }),
+      ...verdict,
     });
-    if (verdict?.kind === "non-result")
+    if (verdict.kind === "non-result")
       return { outcome: "non-result", kind: "verifier", reason: verdict.reason };
-    if (verdict?.kind === "faulty")
+    if (verdict.kind === "faulty")
       return { outcome: "non-result", kind: "check", reason: `${verdict.check}: ${verdict.reason}` };
-    return verdict?.kind === "pass" ? { outcome: "pass" } : { outcome: "fail", kind: "rejected" };
+    return verdict.kind === "pass" ? { outcome: "pass" } : { outcome: "fail", kind: "rejected" };
   }
   if (run.flagged !== undefined) return { outcome: "flagged", reason: run.flagged };
   if (run.crash !== null) return { outcome: "non-result", kind: "sandbox-crash", reason: run.crash };

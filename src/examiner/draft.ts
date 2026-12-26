@@ -5,11 +5,8 @@ import type { Control } from "../kernel/acceptance.ts";
 import { type AnswerFile, type ControlFile, textFiles } from "../kernel/answer-files.ts";
 import { TIE_TOLERANCE } from "../kernel/compare.ts";
 import {
-  answerFormatFault,
   codeObjective,
-  type Contract,
   hasJudge,
-  isWorkspaceContract,
   type Objective,
   rubricFaults,
   type RubricItem,
@@ -22,7 +19,6 @@ import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
 import { isString, type JsonObject, type JsonValue, keyIfDefined, textOf } from "../meta/json-shape.ts";
 import { isSafePathSegment, join } from "../meta/path.ts";
-import { errorMessage } from "../meta/process.ts";
 import { compareCodeUnits, hashJsonValue } from "../meta/digest.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
@@ -41,7 +37,6 @@ export interface Draft {
   readonly scope: string;
   readonly conventions: string;
   readonly rules: readonly { readonly id: string; readonly statement: string; readonly source: string }[];
-  readonly answerFormat?: JsonValue;
   readonly evaluatorLanguage?: "python" | "typescript";
   readonly submittedDir?: "submitted";
   readonly checks: readonly {
@@ -277,12 +272,8 @@ function controlFaults(draft: Draft): string[] {
   return faults;
 }
 
-export const isPythonEvaluator = (draft: Pick<Draft, "evaluatorLanguage">): boolean =>
-  draft.evaluatorLanguage === "python";
-
 function evaluatorFaults(draft: Draft): string[] {
-  if (draft.evaluator.trim() === "" || !isPythonEvaluator(draft) || !isWorkspaceContract(draft))
-    return ["supply `evaluator` source in Python, for an exam answered in plain files"];
+  if (draft.evaluator.trim() === "") return ["supply `evaluator` source in Python"];
   const parsed = runSync(
     [
       "python3",
@@ -363,7 +354,7 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged"): string[]
   for (const [i, { publicInput }] of draft.tasks.entries()) {
     if (publicInput === null) faults.push(`example ${String(i)} has no public input`);
     else {
-      const unbriefed = instructionFault(draft, publicInput);
+      const unbriefed = instructionFault(publicInput);
       if (unbriefed !== null) faults.push(`example ${String(i)} has ${unbriefed}`);
       const key = hashJsonValue(publicInput);
       const first = seen.get(key);
@@ -508,56 +499,24 @@ export interface Witness {
   readonly files?: readonly AnswerFile[];
 }
 
-type PreparedWitness =
-  { readonly ok: true; readonly witness: Witness } | { readonly ok: false; readonly reason: string };
+const deliveryOf = <F extends { readonly path: string }>(files: readonly F[] | undefined) => ({
+  answer: { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) },
+  ...keyIfDefined("files", files),
+});
 
-export function normalizeWitness(
-  contract: Contract,
-  rawAnswer: unknown,
-  rawFiles: Parameters<typeof textFiles>[0] | undefined,
-): PreparedWitness {
-  let files: AnswerFile[] | undefined;
-  if (rawFiles !== undefined) {
-    try {
-      files = textFiles(rawFiles);
-    } catch (error) {
-      return { ok: false, reason: errorMessage(error) };
-    }
-  }
-  if (isWorkspaceContract(contract) && rawAnswer !== undefined) {
-    return {
-      ok: false,
-      reason:
-        "Plain workspace exams submit files only (no answer JSON payload). Omit `answer` and pass your deliverable files under `files`.",
-    };
-  }
-  const answer: JsonValue = isWorkspaceContract(contract)
-    ? { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) }
-    : // SAFETY: a tool's arguments are JSON the provider parsed.
-      ((rawAnswer ?? null) as JsonValue);
-  const unformed = answerFormatFault(contract.answerFormat, answer);
-  return unformed === null
-    ? { ok: true, witness: { answer, ...keyIfDefined("files", files) } }
-    : {
-        ok: false,
-        reason: `This answer does not follow the answer format, so a solver's answer like it is refused before any check reads it, and no check was run: ${unformed}`,
-      };
-}
+export const witnessOf = (files: Parameters<typeof textFiles>[0]): Witness => deliveryOf(textFiles(files));
 
-export function witnessFingerprints(contract: Contract, witness: Witness): string[] {
-  if (!isWorkspaceContract(contract)) return [hashJsonValue(witness.answer)];
-  return (witness.files ?? []).flatMap((file) => {
+export const witnessFingerprints = ({ files = [] }: Witness): string[] =>
+  files.flatMap((file) => {
     const bytes =
       file.text !== undefined ? Buffer.byteLength(file.text) : Buffer.from(file.base64, "base64").length;
     return bytes >= PLANTED_TEXT_MIN_BYTES ? [hashJsonValue(file.text ?? file.base64)] : [];
   });
-}
 
 export function checkerFields(args: CheckerSource) {
   const controlOf = ({ task, files }: CheckerSource["accept_controls"][number]) => ({
     task,
-    answer: { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) },
-    ...keyIfDefined("files", files),
+    ...deliveryOf(files),
   });
   return {
     evaluator: textOf(args.evaluator),

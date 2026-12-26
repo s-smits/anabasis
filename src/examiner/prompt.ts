@@ -1,6 +1,5 @@
 import { gapBasis, TIE_TOLERANCE } from "../kernel/compare.ts";
 import { codeObjective, type Contract, hasJudge, type Objective, objectiveLine } from "../kernel/contract.ts";
-import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { isString } from "../meta/json-shape.ts";
 import { POINTS } from "../kernel/points.ts";
 import { plural } from "../meta/text.ts";
@@ -49,9 +48,9 @@ function ranking(objective?: Objective): string {
     : rule;
 }
 
-export function systemPrompt(objective?: Objective, workspace?: boolean): string {
+export function systemPrompt(objective?: Objective): string {
   return [
-    `You are the Examiner, and you set the exam that every harness here has to earn its place on. Make it the most interesting one in the field! Write held-out tasks under the public rules${workspace === true ? "" : ", answer format,"} and checks. ${TASK}`,
+    `You are the Examiner, and you set the exam that every harness here has to earn its place on. Make it the most interesting one in the field! Write held-out tasks under the public rules and checks. ${TASK}`,
     `## Home & Scoring
 - Solvers run in a shell within the solve budget. You never see Builder harnesses; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, turns, item means and \`referenceTrace\`), \`tasks/<id>.json\`, \`reviews.json\` and \`plain-answers/<task>/\`: what the reference delivered, on the opening examples as first drafted or in the last comparison, with \`scores.json\`${hasJudge(objective) ? ", which names every point marked in a comparison" : ""}.
 - Both arms solve afresh. Validity comes first. ${ranking(objective)} Check defects set tasks aside.`,
@@ -107,9 +106,7 @@ export function firstMessage(
           ]),
       `**Rules:**\n${contract.rules.map((rule) => `- ${rule.id}: ${rule.statement}`).join("\n") || "(none)"}`,
       `**Checks:**\n${checks.map((row) => `- ${row.id}: ${row.assertion}`).join("\n") || "(none)"}`,
-      contract.answerFormat === undefined
-        ? "**Submission mode:** plain workspace (solvers read `INSTRUCTION.md` and the task files in `./`, write their work there and call `submit`)."
-        : `**Answer schema:** ${capturedJsonStringify(contract.answerFormat)}`,
+      "**Submission mode:** plain workspace (solvers read `INSTRUCTION.md` and the task files in `./`, write their work there and call `submit`).",
       ...(budget === null ? [] : [budgetLine(budget)]),
     ].join("\n"),
     ...(tasks.latestComparison === null

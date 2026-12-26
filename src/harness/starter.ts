@@ -166,7 +166,7 @@ Use distinct names of up to 45 letters, digits, underscores or hyphens, starting
 
 Campaign solves seed \`INSTRUCTION.md\` and inputs in \`./\`; solvers write deliverables in \`./\` and call \`submit\` (created/modified/deleted files). Exported workspaces run standalone on unseen tasks with their own filenames, formats, instruction file, criteria, and subdirectories. Never hardcode campaign filenames, schemas, or rubric weights.
 
-Practice and comparisons refuse any file naming campaign-only paths literally (\`INSTRUCTION.md\`, \`public/task.json\`, \`public/files/\`, \`public/resources/\`, \`answer-format.json\`, \`answer.json\`, \`publicInput\`): pass paths as tool arguments.
+Practice and comparisons refuse any file naming campaign-only paths literally (\`INSTRUCTION.md\`, \`publicInput\`): pass paths as tool arguments.
 
 Example guide
 

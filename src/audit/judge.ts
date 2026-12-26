@@ -1,12 +1,6 @@
 import { type Static, Type } from "typebox";
-import {
-  type AnswerFile,
-  DELIVERABLES,
-  mapPublicInputFiles,
-  publicInputFiles,
-  safePaths,
-} from "../kernel/answer-files.ts";
-import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { type AnswerFile, mapPublicInputFiles, publicInputFiles, safePaths } from "../kernel/answer-files.ts";
+import type { Contract } from "../kernel/contract.ts";
 import { answerImages, fairCapLengths } from "../kernel/extract.ts";
 import { append, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { pointsFault, type RubricPoint, rubricPoints, shareMet, withoutPoints } from "../kernel/points.ts";
@@ -106,9 +100,7 @@ const summarizePublicInput = (publicInput: JsonValue): JsonValue =>
 
 function taskLines({ task, contract }: MarkCase, points: readonly RubricPoint[]): string[] {
   const clip = (v: string, bytes: number) => boundText(v, bytes).shown;
-  const brief = isWorkspaceContract(contract)
-    ? taskFiles(task.publicInput).get(INSTRUCTION_FILE)?.toString("utf8").trim()
-    : undefined;
+  const brief = taskFiles(task.publicInput).get(INSTRUCTION_FILE)?.toString("utf8").trim();
   const sections: readonly [string, string, number][] = [
     [`Public brief (case/task/files/${INSTRUCTION_FILE}):\n`, brief ?? "", TASK_JSON_BYTES],
     ["Scope of the exam: ", contract.scope.trim(), PROMPT_BYTES],
@@ -167,11 +159,10 @@ function buildWorkbookSummaries(
 function answerOf(
   events: readonly LogEvent[],
   solve: string,
-  given: Pick<MarkCase, "log" | "contract"> & { readonly vision: boolean },
+  given: Pick<MarkCase, "log"> & { readonly vision: boolean },
 ) {
   const verdict = loggedVerdict(events, solve, given.log);
   if (verdict === null) throw new Error(`solve ${solve} has no answer on record to judge`);
-  const workspace = isWorkspaceContract(given.contract);
   const embeddedImages: EmbeddedImage[] = [];
   const workbooks: { readonly path: string; readonly sheets: readonly string[] }[] = [];
   let [empty, faults] = [0, 0];
@@ -194,18 +185,15 @@ function answerOf(
   });
   const answerClip = boundText(`answer: ${capturedJsonStringify(verdict.answer)}`, INLINE_FILE_BYTES);
   const renderManifest = () => {
-    const [slotBase, answerFile] = workspace
-      ? ["case/answer", "case/answer.json"]
-      : [`case/answer/${DELIVERABLES.folder}`, "case/answer/answer.json"];
     const head = answerClip.truncated
-      ? `${answerClip.text} … (truncated; full copy in ${answerFile})`
+      ? `${answerClip.text} … (truncated; full copy in case/answer.json)`
       : answerClip.text;
     if (entries.length === 0) return { text: head, overflow: 0 };
     const prefix = `${head}\n\nStaged files:\n`;
     const kept: string[] = [];
     let [used, overflow] = [Buffer.byteLength(prefix), 0];
     for (const [i, { path, isImage, workbook, embedded }] of entries.entries()) {
-      const staged = `${slotBase}/${path}`;
+      const staged = `case/answer/${path}`;
       const lineParts = [`- ${path} — ${staged}`];
       if (given.vision && isImage) lineParts.push(`  [image: read ${staged}]`);
       const label = given.vision ? "embedded image: read" : "embedded media:";
@@ -215,7 +203,7 @@ function answerOf(
       const size = Buffer.byteLength(line) + 1;
       if (used + size > ANSWER_BYTES - 96) {
         overflow = entries.length - i;
-        kept.push(`- (…${String(overflow)} more staged files under ${slotBase}/)`);
+        kept.push(`- (…${String(overflow)} more staged files under case/answer/)`);
         break;
       }
       kept.push(line);
@@ -251,21 +239,19 @@ function normalizeMtimes(dir: string, at: Date): void {
 function stageCase(
   stagedDir: string,
   homeDir: string,
-  given: Pick<MarkCase, "task" | "contract">,
+  given: Pick<MarkCase, "task">,
   answer: ReturnType<typeof answerOf>,
 ): void {
   const caseDir = join(stagedDir, "case");
   const at = new Date();
-  const workspace = isWorkspaceContract(given.contract);
   const write = (dest: string, bytes: string | Buffer) => {
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, bytes);
   };
   const dir = join(caseDir, "answer");
   mkdirSync(dir, { recursive: true });
-  write(join(workspace ? caseDir : dir, "answer.json"), `${capturedJsonStringify(answer.answer, null, 2)}\n`);
-  const folder = workspace ? dir : join(dir, DELIVERABLES.folder);
-  for (const { path, base64 } of answer.files) write(join(folder, path), Buffer.from(base64, "base64"));
+  write(join(caseDir, "answer.json"), `${capturedJsonStringify(answer.answer, null, 2)}\n`);
+  for (const { path, base64 } of answer.files) write(join(dir, path), Buffer.from(base64, "base64"));
   writeReadings(join(caseDir, "answer-extracted"), answer.files);
   for (const { relPath, bytes } of answer.embeddedImages)
     write(join(caseDir, "answer-embedded", relPath), bytes);

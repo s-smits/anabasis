@@ -102,7 +102,7 @@ it("refuses continuation for historical later-admitted checkers while keeping ba
   expect(() => route.packages()).toThrow("Unknown or changed");
 });
 
-it("applies canonical family release and decoded text/base64 input identity", async () => {
+it("blocks re-adding released public inputs across text and base64 encodings", async () => {
   const { log, ask } = fixture();
   const textPayload = {
     ...asked("sum", [2, 4, 6]),
@@ -117,8 +117,8 @@ it("applies canonical family release and decoded text/base64 input identity", as
       { family: " survey ", public_input: asked("sum", [3, 4, 5]), hidden: null, ...handed("12") },
     ],
   });
-  const firstId = present(proposalsOf(read(log))[0]?.taskId);
-  await ask({ practice: [firstId] });
+  const versions = proposalsOf(read(log)).map(({ version }) => version);
+  append(log, "task.state", { versions, state: "released" });
   expect(taskSets(read(log)).held).toHaveLength(0);
   expect(taskSets(read(log)).released).toHaveLength(2);
   const b64Dup = await ask({

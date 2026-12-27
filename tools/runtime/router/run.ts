@@ -135,12 +135,18 @@ async function linuxHosts(
   waitMs: number,
 ): Promise<Host[]> {
   const found = order
-    .flatMap(({ host, share, system }) =>
+    .flatMap(({ host, share, system, campaigns }) =>
       host === undefined || system !== "Linux"
         ? []
-        : [{ host, turn: remote.includes(host) ? 1 : share < COOL ? 0 : 2 }],
+        : [
+            {
+              host: campaigns > 0 && host.checks !== 1 ? { ...host, checks: 1 } : host,
+              campaigns,
+              turn: remote.includes(host) ? 1 : share < COOL ? 0 : 2,
+            },
+          ],
     )
-    .toSorted((a, b) => a.turn - b.turn);
+    .toSorted((a, b) => a.campaigns - b.campaigns || a.turn - b.turn);
   const held = await Promise.all(
     found.map(({ host }) => armHolds(host, benches, "no Linux check goes there now", waitMs)),
   );
@@ -166,14 +172,16 @@ async function placesFor(
   if (ANY_HOST.has(choice)) {
     const started = performance.now();
     const benched = new Set(benches.flatMap((b) => (b.host === undefined ? [] : [b.host.name])));
-    const { order: read, silent } = await minuteLoads(
+    const { order: rawRead, silent } = await minuteLoads(
       [undefined, ...hosts.filter((host) => shards || !benched.has(host.name)), ...(shards ? remote : [])],
       waitMs,
     );
+    const read = rawRead.map((row) =>
+      row.host && row.campaigns > 0 ? { ...row, host: { ...row.host, checks: 1 } } : row,
+    );
     const ranked = read
       .filter(({ host }) => host === undefined || !(benched.has(host.name) || remote.includes(host)))
-      .map(({ label, host: listedHost, share, campaigns }) => {
-        const host = listedHost && campaigns > 0 ? { ...listedHost, checks: 1 } : listedHost;
+      .map(({ label, host, share, campaigns }) => {
         const slots = slotCapacity(host);
         const busy = busyCount(slotFolder(host), slots);
         return { label, host, share, campaigns, busy, slots, score: share + busy / slots };
@@ -496,24 +504,34 @@ async function sharded(
     return false;
   };
   const queues = places.map(queueOf);
+  const refusal: { code?: number } = {};
   const [linuxRead, { unrun }] = await Promise.all([
     readOnLinux(),
     spread([{ slots }], chunks, {
       run: async (chunk) => {
-        while (queues.some(({ place }) => live.has(place))) {
-          const seat = await slotAmong(queues, live, true);
-          if (!NO_VERDICT.has(await once(seat, chunk.files))) return "done";
-          live.delete(seat.place);
+        try {
+          while (queues.some(({ place }) => live.has(place))) {
+            const seat = await slotAmong(queues, live, true);
+            if (!NO_VERDICT.has(await once(seat, chunk.files))) return "done";
+            live.delete(seat.place);
+          }
+        } catch (error) {
+          if (!(error instanceof Refusal) || !NO_VERDICT.has(error.code)) throw error;
+          refusal.code ??= error.code;
+          say(error.message);
         }
         return "elsewhere";
       },
     }),
   ]);
+  const failed = exits.find((status) => status !== 0);
+  if (failed !== undefined) return failed;
+  if (refusal.code !== undefined) return refusal.code;
   if (unrun.length > 0) {
     say(`all: ${String(unrun.length)} chunks found no place that gave a verdict`);
     return EXIT.noVerdict;
   }
-  return exits.find((status) => status !== 0) ?? (linuxRead ? 0 : EXIT.noVerdict);
+  return linuxRead ? 0 : EXIT.noVerdict;
 }
 
 const lacksOf = async (place: Place, needs: readonly Need[], timeoutMs: number): Promise<string[]> => {

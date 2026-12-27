@@ -35,7 +35,16 @@ import {
 import { loginPresent, roomToStart } from "./logins.ts";
 import { continueRun, pause, said } from "./manage.ts";
 import { lastLaunch, payerOf, stillRunning } from "./receipt.ts";
-import { archiveOf, CAMPAIGNS, HERE, preparedHost, processes, publishedAt, readNamed } from "./registry.ts";
+import {
+  archiveOf,
+  CAMPAIGNS,
+  HERE,
+  preparedHost,
+  processes,
+  publishedAt,
+  readNamed,
+  writers,
+} from "./registry.ts";
 import { fetchBenches, syncRuns, verbOn } from "./snapshots.ts";
 import { outOfStep } from "./sync.ts";
 
@@ -227,8 +236,12 @@ export async function move(args: readonly string[]): Promise<void> {
   const controller = to.host === undefined ? undefined : await preparedHost(to.host, commit);
   if (to.host === undefined) publishedAt(to.repo, commit);
   const paused = ["pause", name, "--after", values.after, "--yes"];
-  if (from.host === undefined) await pause(paused.slice(1));
-  else if ((await verbOn(from.host, paused)) !== 0) throw new Error(`${name} did not pause at ${from.name}`);
+  if (from.host === undefined) {
+    await pause(paused.slice(1));
+    if (writers({ name, tree: source, path: join(folder(source), LOG_FILE) }, processes()).length > 0)
+      throw new Error(`${name} still has a live writer at ${from.name}: nothing was moved`);
+  } else if ((await verbOn(from.host, paused)) !== 0)
+    throw new Error(`${name} did not pause at ${from.name}`);
   const worktree = `git -C ${quoted(to.repo)} worktree add -q --detach ${quoted(tree)} ${quoted(commit)} && `;
   at(to, `${resumed ? "" : worktree}mkdir -p ${quoted(folder(tree))}`);
   await relayCopy(from, to, folder(source), folder(tree));

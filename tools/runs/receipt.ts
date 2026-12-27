@@ -10,6 +10,7 @@ import {
 import { effectiveEndedOf } from "#src/kernel/reports.ts";
 import { boundText, hasText } from "#src/meta/text.ts";
 import {
+  closeSync,
   containsPath,
   existsSync,
   lstatSync,
@@ -17,16 +18,20 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { gitMaybe } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, asString, isNumber, isString, keysIf, numberOf, textOf } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { capturedSpawn, parseArgs } from "#src/meta/process.ts";
+import { parseArgs } from "#src/meta/process.ts";
 import { argsOf } from "./host-config.ts";
 import { compareCodeUnits, hashJsonValue } from "#src/meta/digest.ts";
-import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
+import {
+  decodeOutput,
+  runSync,
+  SECRET_STDIN_FLAG,
+  spawnDetachedWithSecretStdin,
+} from "#src/meta/subprocess.ts";
 import { PYTHON_PROBE, toolchainPathDirs } from "#src/sandbox/toolchain.ts";
 import {
   flagOf,
@@ -199,7 +204,7 @@ const pythonLines = ({ python }: Receipt): string[] =>
         ];
 
 export function writeReceipt(log: string, session: string, receipt: Receipt): void {
-  writeFileSync(join(dirname(log), `launch-${session}.json`), `${capturedJsonStringify(receipt, null, 2)}\n`);
+  remember(join(dirname(log), `launch-${session}.json`), `${capturedJsonStringify(receipt, null, 2)}\n`);
 }
 
 const ISO_UTC = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?Z$/u;
@@ -240,22 +245,36 @@ export const unlaunchedSeed = (run: Pick<Run, "path" | "seed">): boolean =>
 export const nextRun = (log: string): string =>
   `run-${String(receipts(log).filter(({ session }) => session.startsWith("run-")).length + 1)}`;
 
-export function launchRun(
+export function supportsSecretStdin(tree: string): boolean {
+  const file = join(tree, "src", "meta", "subprocess.ts");
+  return existsSync(file) && readFileSync(file, "utf8").includes(SECRET_STDIN_FLAG);
+}
+
+export async function launchRun(
   command: readonly string[],
   log: string,
-  { cwd, env }: { cwd: string; env: Readonly<Record<string, string | undefined>> },
-): { pid: number; err: string } {
-  const out = join(dirname(log), `launch-${nextRun(log)}`);
-  const child = capturedSpawn([...command], {
+  {
     cwd,
     env,
-    detached: true,
-    stdin: "ignore",
-    stdout: openSync(`${out}.out`, "a"),
-    stderr: openSync(`${out}.err`, "a"),
-  });
-  child.unref();
-  return { pid: child.pid, err: `${out}.err` };
+    secretStdin = false,
+  }: { cwd: string; env: Readonly<Record<string, string | undefined>>; secretStdin?: boolean },
+): Promise<{ pid: number; err: string }> {
+  const out = join(dirname(log), `launch-${nextRun(log)}`);
+  const stdout = openSync(`${out}.out`, "a");
+  const stderr = openSync(`${out}.err`, "a");
+  try {
+    const pid = await spawnDetachedWithSecretStdin(command, {
+      cwd,
+      env,
+      stdout,
+      stderr,
+      useSecretStdin: secretStdin,
+    });
+    return { pid, err: `${out}.err` };
+  } finally {
+    closeSync(stdout);
+    closeSync(stderr);
+  }
 }
 
 export function sources(log: string, repo: string, fixes: readonly string[]): string[] {

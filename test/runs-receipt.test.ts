@@ -1,6 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import type { JsonObject } from "../src/meta/json-shape.ts";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "../src/meta/filesystem.ts";
 import { gitText } from "../src/meta/git.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
@@ -127,7 +135,7 @@ describe("a launched run", () => {
   it("runs in a process group of its own, its output named for the log's next run", async () => {
     campaign("launched", ["c1"]);
     const log = join(repo, "data", "runs", "here", "launched", "log.jsonl");
-    const { pid, err } = launchRun([capturedExecPath, "--eval=setTimeout(()=>{},3e4)"], log, {
+    const { pid, err } = await launchRun([capturedExecPath, "--eval=setTimeout(()=>{},3e4)"], log, {
       cwd: root,
       env: runtimeProcess.env,
     });
@@ -137,6 +145,48 @@ describe("a launched run", () => {
     } finally {
       expect(await terminateAndReapProcessGroupId(pid)).toBe(true);
     }
+
+    const secretDir = join(repo, "data", "runs", "here", "secret-stdin");
+    mkdirSync(secretDir, { recursive: true });
+    const secretLog = join(secretDir, "log.jsonl");
+    const delivered = join(secretDir, "seen.json");
+    const token = "fake-oauth-stdin-canary";
+    const secondFake = "fake-login2-stdin-canary";
+    const codexJson = '{"refresh":"fake-codex-json-canary"}';
+    const script = `import { writeFileSync } from "node:fs";
+import { loadSecretStdin } from ${JSON.stringify(join(import.meta.dir, "..", "src", "meta", "subprocess.ts"))};
+const before = [process.env.CLAUDE_CODE_OAUTH_TOKEN ?? null, process.env.CLAUDE_CODE_OAUTH_TOKEN2 ?? null, process.env.CODEX_AUTH_TOKEN_JSON ?? null];
+loadSecretStdin();
+writeFileSync(${JSON.stringify(delivered)}, JSON.stringify({ before, after: [process.env.CLAUDE_CODE_OAUTH_TOKEN ?? null, process.env.CLAUDE_CODE_OAUTH_TOKEN2 ?? null, process.env.CODEX_AUTH_TOKEN_JSON ?? null], keep: process.env.ANA_LOGIN ?? null }));
+`;
+    const launched = await launchRun([capturedExecPath, "-e", script], secretLog, {
+      cwd: root,
+      env: {
+        PATH: runtimeProcess.env.PATH,
+        ANA_LOGIN: "2",
+        ANA_SECRET_STDIN: "1",
+        CLAUDE_CODE_OAUTH_TOKEN: token,
+        CLAUDE_CODE_OAUTH_TOKEN2: secondFake,
+        CODEX_AUTH_TOKEN_JSON: codexJson,
+      },
+      secretStdin: true,
+    });
+    const deadline = performance.now() + 5000;
+    while (!existsSync(delivered) && performance.now() < deadline) await Bun.sleep(20);
+    expect(existsSync(delivered)).toBe(true);
+    expect(JSON.parse(readFileSync(delivered, "utf8"))).toEqual({
+      before: [null, null, null],
+      after: [token, secondFake, codexJson],
+      keep: "2",
+    });
+    await terminateAndReapProcessGroupId(launched.pid);
+    await expect(
+      launchRun(["/nonexistent-anabasis-binary"], secretLog, {
+        cwd: root,
+        env: { PATH: runtimeProcess.env.PATH },
+        secretStdin: true,
+      }),
+    ).rejects.toThrow();
   });
 
   it("aligns filtered pause indices after relaunch and names the project of a run", () => {

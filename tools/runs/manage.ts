@@ -19,6 +19,7 @@ import { endedData, lastReports, spent } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { unfinished } from "#src/kernel/trace.ts";
 import {
+  closeSync,
   containsPath,
   copyTree,
   cpSync,
@@ -34,13 +35,7 @@ import { gitMaybe, mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, isString, keysIf } from "#src/meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import {
-  capturedExecPath,
-  capturedSpawn,
-  errorMessage,
-  parseArgs,
-  runtimeProcess,
-} from "#src/meta/process.ts";
+import { capturedExecPath, errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { compareCodeUnits } from "#src/meta/digest.ts";
 import { pushTo } from "#src/meta/text.ts";
 import {
@@ -48,6 +43,9 @@ import {
   processGroupExists,
   runSync,
   runTextSyncOrThrow,
+  SECRET_STDIN_FLAG,
+  spawnDetachedWithSecretStdin,
+  splitSecretEnv,
   terminateAndReapProcessGroupId,
 } from "#src/meta/subprocess.ts";
 import {
@@ -72,6 +70,7 @@ import {
   payerOf,
   receipts,
   runState,
+  supportsSecretStdin,
 } from "./receipt.ts";
 import {
   BUILDER,
@@ -166,22 +165,27 @@ async function endWriters(
   running: readonly Running[],
   yes: boolean,
   onlyPids: readonly number[] | null = null,
-): Promise<{ readonly count: number; readonly controller: boolean }> {
+): Promise<{ readonly count: number; readonly controller: boolean; readonly survivors: number }> {
   const table = runTextSyncOrThrow(["ps", "-axo", "pid=,ppid="]);
   const allowed = onlyPids === null ? null : new Set(onlyPids);
   const found = writers(run, running).filter(({ pid }) => allowed === null || allowed.has(pid));
   let controller = false;
+  let survivors = 0;
   for (const { pid, args } of found) {
     console.log(
       `${run.name} in ${run.tree}: pid ${String(pid)} and the ${String(family(table, pid).length - 1)} it started`,
     );
     if (!yes) continue;
     const left = await stopProcessTree(pid, table);
-    if (left > 0) console.log(`  ⚠ ${String(left)} of them would not end`);
-    console.log(`  stopped. ${afterStop(run, args)}`);
+    if (left > 0) {
+      survivors += left;
+      console.log(`  ⚠ ${String(left)} of them would not end`);
+    } else {
+      console.log(`  stopped. ${afterStop(run, args)}`);
+    }
     controller ||= runsAs(args, [BUILDER]);
   }
-  return { count: found.length, controller };
+  return { count: found.length, controller, survivors };
 }
 
 export function recordStop(run: Run, now = Date.now()): boolean {
@@ -235,14 +239,22 @@ export async function stop(
   const named = names.map((name) => runNamed(name));
   const running = processes();
   let acted = false;
+  let survivors = 0;
   if (pids === null) {
     for (const run of named) {
       for (const pid of keepers(run.name, running)) {
         acted = true;
-        if (values.yes) {
-          await terminateAndReapProcessGroupId(pid);
-          console.log(`  its keeper, pid ${String(pid)}, ended`);
-        } else console.log(`${run.name} in ${run.tree}: keeper pid ${String(pid)}`);
+        if (!values.yes) {
+          console.log(`${run.name} in ${run.tree}: keeper pid ${String(pid)}`);
+          continue;
+        }
+        const ended = await terminateAndReapProcessGroupId(pid);
+        if (!ended) survivors += 1;
+        console.log(
+          ended
+            ? `  its keeper, pid ${String(pid)}, ended`
+            : `  ⚠ its keeper, pid ${String(pid)}, would not end`,
+        );
       }
     }
   }
@@ -250,6 +262,7 @@ export async function stop(
   for (const run of named) {
     const ended = await endWriters(run, running, values.yes, pids);
     acted ||= ended.count > 0;
+    survivors += ended.survivors;
     if (record && values.yes && ended.controller) stoppedControllers.add(run.name);
   }
   if (!acted) console.log("none of these is running");
@@ -261,6 +274,7 @@ export async function stop(
     acted ||= released > 0;
   }
   if (acted && !values.yes) console.log("nothing is ended or released without --yes");
+  if (values.yes && survivors > 0) throw new Error(`${String(survivors)} process(es) did not end`);
 }
 
 export function rerun(flags: readonly string[], budget: string | undefined): string[] {
@@ -459,9 +473,10 @@ export async function start(
           ANA_EXPECTED_LAUNCH: guard.expectedLaunchAt ?? "",
           ...(guard.afterMove ? { ANA_AFTER_MOVE: "1" } : {}),
         };
-  const { pid, err } = launchRun(["nice", "-n", "19", ...command], run.path, {
+  const { pid, err } = await launchRun(["nice", "-n", "19", ...command], run.path, {
     cwd: run.tree,
     env: childEnv,
+    secretStdin: supportsSecretStdin(run.tree),
   });
   await Bun.sleep(3000);
   const alive = processGroupExists(pid);
@@ -477,7 +492,15 @@ function dryRun(run: Run, flags: readonly string[], env: ReturnType<typeof login
   const script =
     [BUILDER, "tools/d2/harness-builder.ts"].find((s) => existsSync(join(run.tree, s))) ?? BUILDER;
   const command = [capturedExecPath, script, "--name", run.name, ...flags];
-  const dry = runSync([...command, "--dry-run"], { cwd: run.tree, env });
+  const { clean, secrets } = supportsSecretStdin(run.tree)
+    ? splitSecretEnv(env)
+    : { clean: env, secrets: {} };
+  const hasSecrets = Object.keys(secrets).length > 0;
+  const dry = runSync([...command, "--dry-run"], {
+    cwd: run.tree,
+    env: hasSecrets ? { ...clean, [SECRET_STDIN_FLAG]: "1" } : clean,
+    ...(hasSecrets ? { input: `${capturedJsonStringify(secrets)}\n` } : {}),
+  });
   console.log(decodeOutput(dry.stdout).trim().split("\n").slice(-4).join("\n"));
   if (dry.exitCode !== 0) {
     console.error(decodeOutput(dry.stderr).trimEnd());
@@ -486,31 +509,38 @@ function dryRun(run: Run, flags: readonly string[], env: ReturnType<typeof login
   return command;
 }
 
-export function leaveKeeper(run: Run, logins: readonly string[] | undefined, waitHours: string): void {
+export async function leaveKeeper(
+  run: Run,
+  logins: readonly string[] | undefined,
+  waitHours: string,
+): Promise<void> {
   if (keepers(run.name).length > 0) return;
   const out = keeperLogPath(run);
-  const child = capturedSpawn(
-    [
-      capturedExecPath,
-      join(import.meta.dir, "cli.ts"),
-      "keep",
-      run.name,
-      ...(logins === undefined ? [] : ["--logins", logins.join(",")]),
-      "--wait-hours",
-      waitHours,
-      KEEPING,
-    ],
-    {
-      cwd: run.tree,
-      env: { ...runtimeProcess.env, ANA_HOP: undefined },
-      detached: true,
-      stdin: "ignore",
-      stdout: openSync(out, "a"),
-      stderr: openSync(out, "a"),
-    },
-  );
-  child.unref();
-  console.log(`${run.name}: kept by pid ${String(child.pid)}; ${out}`);
+  const fd = openSync(out, "a");
+  try {
+    const pid = await spawnDetachedWithSecretStdin(
+      [
+        capturedExecPath,
+        join(import.meta.dir, "cli.ts"),
+        "keep",
+        run.name,
+        ...(logins === undefined ? [] : ["--logins", logins.join(",")]),
+        "--wait-hours",
+        waitHours,
+        KEEPING,
+      ],
+      {
+        cwd: run.tree,
+        env: { ...runtimeProcess.env, ANA_HOP: undefined },
+        stdout: fd,
+        stderr: fd,
+        useSecretStdin: true,
+      },
+    );
+    console.log(`${run.name}: kept by pid ${String(pid)}; ${out}`);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 async function launchRunKeeper(
@@ -521,7 +551,7 @@ async function launchRunKeeper(
   const started = await start(run, flags, { login, at, guard: null });
   if (started === "writing") throw new Error(`${run.name} is already being written in ${run.tree}`);
   if (started === "running" && keepsItself(runtimeProcess.env, login, flags))
-    leaveKeeper(run, undefined, WAIT_HOURS);
+    await leaveKeeper(run, undefined, WAIT_HOURS);
 }
 
 export function lastRun(run: Run) {

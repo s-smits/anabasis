@@ -28,6 +28,7 @@ import { existsSync, mkdirSync } from "#src/meta/filesystem.ts";
 import { asString, asStrings, type JsonObject, keyIfDefined } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { asError, errorMessage, runtimeProcess } from "#src/meta/process.ts";
+import { loadSecretStdin } from "#src/meta/subprocess.ts";
 import { tavilySearchTools } from "#src/tools/answer.ts";
 import { waitOut } from "#src/solver/run.ts";
 import { runAccept } from "../eval/accept.ts";
@@ -536,6 +537,7 @@ export async function harnessBuilder(
 }
 
 if (import.meta.main) {
+  loadSecretStdin();
   if (Bun.argv.includes("--help")) {
     console.log(`bun tools/campaign/harness-builder.ts --name <name> ...\n${flagsHelp()}`);
   } else {

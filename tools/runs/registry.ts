@@ -9,9 +9,8 @@ import {
   readFileSync,
   readHeadSync,
   readlinkSync,
-  renameSync,
+  replaceFile,
   statSync,
-  writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, mainTree, worktrees } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
@@ -90,9 +89,7 @@ export const fileStat = (path: string) => statSync(path, { throwIfNoEntry: false
 
 export function remember(file: string, text: string): void {
   mkdirSync(dirname(file), { recursive: true });
-  const beside = `${file}.${String(runtimeProcess.pid)}.tmp`;
-  writeFileSync(beside, text);
-  renameSync(beside, file);
+  replaceFile(file, text);
 }
 
 export async function withinDeadline<T>(ask: Promise<T>, ms: number): Promise<T | null> {

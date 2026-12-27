@@ -487,5 +487,5 @@ export async function keep(args: readonly string[]): Promise<void> {
   }
   if (keepers(name).length > 0) throw new Error(`${name} is kept already`);
   if (!values.yes) return said(run, `would be kept going on logins ${logins.join(", ")}`);
-  leaveKeeper(run, named, values["wait-hours"]);
+  await leaveKeeper(run, named, values["wait-hours"]);
 }

@@ -173,12 +173,7 @@ function stage(log: readonly LogEvent[], stand: Standing, state: RunState, open:
   return report !== undefined ? `reported ${word(report.data.reading)}` : running > 0 ? "solving" : "working";
 }
 
-export function armedPauseLabel(
-  log: readonly LogEvent[],
-  begun: number,
-  open: boolean,
-  now: number,
-): string | null {
+function armedPauseLabel(log: readonly LogEvent[], begun: number, open: boolean, now: number): string | null {
   if (isAblationPaused(log)) return "ablation paused";
   if (!open) return null;
   const windowMs = pauseDrainWindowMs(log);
@@ -518,7 +513,10 @@ async function pollPeerHosts(
     const elapsed = ((answer?.elapsedMs ?? performance.now() - started) / 1000).toFixed(1);
     const lines = answer?.lines ?? null;
     if (lines === null) {
-      unanswered = answer === undefined || unanswered;
+      if (answer === undefined) {
+        unanswered = true;
+        console.log(`── ${name} (${elapsed} s): no answer`);
+      }
       continue;
     }
     const token = ACK_LINE.exec(lines.at(-1) ?? "")?.[1];

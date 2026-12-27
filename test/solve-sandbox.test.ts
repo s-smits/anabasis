@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
+  closeSync,
   containsPath,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   statSync,
@@ -14,7 +17,11 @@ import {
 } from "../src/meta/filesystem.ts";
 import { homedir, tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, processAnswers, runtimeProcess } from "../src/meta/process.ts";
-import { spawnWithSecretFd } from "../src/meta/subprocess.ts";
+import {
+  spawnDetachedWithSecretStdin,
+  spawnWithSecretFd,
+  terminateAndReapProcessGroupId,
+} from "../src/meta/subprocess.ts";
 import { join } from "../src/meta/path.ts";
 import {
   type CommandSandbox,
@@ -486,6 +493,7 @@ describe.skipIf(!onDarwin)("the Darwin wall's edges", () => {
   it("delivers secrets via fd 3 out of KERN_PROCARGS2 and reaps detached children in an external home", async () => {
     const envCanary = `ENV-CANARY-${String(runtimeProcess.pid)}`;
     const fdCanary = `FD3-CANARY-${String(runtimeProcess.pid)}`;
+    const stdinCanary = `STDIN-CANARY-${String(runtimeProcess.pid)}`;
     const envChild = Bun.spawn(
       [capturedExecPath, "-e", 'console.log("ready"); setTimeout(() => {}, 30000)'],
       { env: { PATH: "/usr/bin:/bin", LEAKED_ENV_CANARY: envCanary }, stdout: "pipe" },
@@ -495,6 +503,32 @@ describe.skipIf(!onDarwin)("the Darwin wall's edges", () => {
       ["-e", 'console.log(require("node:fs").readFileSync(3, "utf8").trim()); setTimeout(() => {}, 30000)'],
       { env: { PATH: "/usr/bin:/bin", CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR: "3" }, secret: fdCanary },
     );
+    const stdinOut = join(tmpdir(), `ana-stdin-out-${String(runtimeProcess.pid)}.txt`);
+    const stdinFd = openSync(stdinOut, "w");
+    let stdinPid: number;
+    try {
+      stdinPid = await spawnDetachedWithSecretStdin(
+        [
+          capturedExecPath,
+          "-e",
+          `import { loadSecretStdin } from ${JSON.stringify(join(import.meta.dir, "..", "src", "meta", "subprocess.ts"))}; loadSecretStdin(); console.log([process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "", process.env.CLAUDE_CODE_OAUTH_TOKEN2 ?? ""].join("|")); setTimeout(() => {}, 30000);`,
+        ],
+        {
+          cwd: tmpdir(),
+          env: {
+            PATH: "/usr/bin:/bin",
+            CLAUDE_CODE_OAUTH_TOKEN: stdinCanary,
+            CLAUDE_CODE_OAUTH_TOKEN2: `${stdinCanary}-2`,
+          },
+          stdout: stdinFd,
+          stderr: stdinFd,
+          useSecretStdin: true,
+        },
+      );
+    } finally {
+      closeSync(stdinFd);
+    }
+    made.push(stdinOut);
     const envReady = envChild.stdout.getReader().read();
     const received = new Promise<string>((resolve) => {
       fdChild.stdout.once("data", (chunk: Buffer) => resolve(chunk.toString("utf8").trim()));
@@ -505,6 +539,11 @@ describe.skipIf(!onDarwin)("the Darwin wall's edges", () => {
     try {
       await envReady;
       expect(await received).toBe(fdCanary);
+      const waitStdin = performance.now() + 5000;
+      const expectedStdin = `${stdinCanary}|${stdinCanary}-2`;
+      while (readFileSync(stdinOut, "utf8").trim() !== expectedStdin && performance.now() < waitStdin)
+        await Bun.sleep(20);
+      expect(readFileSync(stdinOut, "utf8").trim()).toBe(expectedStdin);
       const sysctlProbe = `python3 -I -c '
 import ctypes, sys
 libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
@@ -514,11 +553,12 @@ for pid in map(int, sys.argv[1:]):
     sz = ctypes.c_size_t(65536)
     rc = libc.sysctl(mib, 3, buf, ctypes.byref(sz), None, 0)
     print(pid, rc, buf.raw[:sz.value].decode("latin1", "replace"))
-' ${String(envChild.pid)} ${String(fdChild.pid)}`;
+' ${String(envChild.pid)} ${String(fdChild.pid)} ${String(stdinPid)}`;
       await inSeat(workRepo(), [], async (_wall, run) => {
         const out = await run(sysctlProbe);
         expect(out).toContain(envCanary);
         expect(out).not.toContain(fdCanary);
+        expect(out).not.toContain(stdinCanary);
       });
 
       const extDirs = {
@@ -551,6 +591,7 @@ for pid in map(int, sys.argv[1:]):
     } finally {
       envChild.kill();
       fdChild.kill("SIGKILL");
+      await terminateAndReapProcessGroupId(stdinPid);
     }
   }, 60_000);
 

@@ -1,5 +1,6 @@
 import { asRecord, textOf } from "#src/meta/json-shape.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
+import { loadSecretStdin } from "#src/meta/subprocess.ts";
 import { hasText } from "#src/meta/text.ts";
 import { type Host, Misused, rawLocalForRoot } from "./host-config.ts";
 import { HERE, KEEPING, NAMING, ownArgs } from "./registry.ts";
@@ -260,6 +261,7 @@ const misuse = (error: Error): boolean =>
 const refusal = (error: unknown): error is Error =>
   error instanceof Error && (error.constructor === Error || misuse(error));
 
+loadSecretStdin();
 const argv = Bun.argv.slice(2);
 const onHere = argv[0] === "on" && argv[1] === HERE;
 if (onHere) runtimeProcess.env.ANA_HOP = "1";

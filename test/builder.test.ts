@@ -3221,7 +3221,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[5]).toContain("installed-greeting");
     expect(calls[6]).toContain("harness/.toolchain/bin/named name your home");
     expect(calls[8]).toMatch(
-      /The harness opens\.\\nPrograms: greet, hello, real\.\\nLibraries: lib\/helper\.py, lib\/inspect\.py \(env\.sh auto-sourced\)\.\\nGuide: 2 lines \(\d+ B\)\.\\nOpening overhead: ~\d+ tokens\/turn \(guide \+ tool schemas\)\.\\nPractice and comparisons refuse it: it ties \.toolchain\/lib\/inspect\.py to this campaign\./u,
+      /The harness opens\.\\nPrograms: greet, hello, real\.\\nLibraries: lib\/helper\.py, lib\/inspect\.py \(env\.sh auto-sourced\)\.\\nNo summary: greet, hello, real, module helper, module inspect\.\\nGuide: 2 lines \(\d+ B\)\.\\nOpening overhead: ~\d+ tokens\/turn \(guide \+ tool schemas\)\.\\nLibrary import faults: inspect: FileNotFoundError: \[Errno 2\] No such file or directory: 'public\/task\.json'\.\\nPractice and comparisons refuse it: it ties \.toolchain\/lib\/inspect\.py to this campaign\./u,
     );
     expect(calls[8]).toMatch(/Digest: [0-9a-f]{8} \(0 practice solves on these exact bytes\)\./u);
     expect(calls[8]).not.toContain("Names a practice task id:");
@@ -4298,7 +4298,7 @@ describe("harness file checks and practice task mentions", () => {
         logged(at, "solve.finished" as const, { solve: "c-old", ending: { outcome: "pass" } }),
       ];
       const expectedLine =
-        "Programs run: pyrun 1/1 (1 multi-cmd failed call). Help-only: extra-est 1/1. No direct call observed: did-est 0/1.";
+        "Programs run: pyrun 1/1 (1 multi-cmd failed call). Help-only: extra-est 1/1. No direct call observed: did-est 0/1. Handwork totals: code written 0.0 KB/solve; failed calls 1/4.";
       const usageOf = (rows: typeof compLog, id: string, fresh: string) => {
         const path = join(compStates, "log.jsonl");
         writeFileSync(path, rows.map((row) => `${JSON.stringify(row)}\n`).join(""));
@@ -4455,5 +4455,174 @@ describe("harness file checks and practice task mentions", () => {
       "first calc call: calc --spec bad.json | tail -n 5 -> usage: calc --limits PATH",
     );
     expect(allText).toContain("mean cost of a solve on these tasks $0.45 vs $0.70 (dearer on 1 of 2: t-2)");
+  });
+
+  it("reports handwork gaps, checks module imports and missing summaries, and runs one-shot sealed fresh readings without leaking marks", async () => {
+    let n = 0;
+    const sealed = {
+      version: "v-sealed-1",
+      task: { taskId: "t-sealed", family: "fam-sealed", publicInput: { prompt: "Unseen work." } },
+    };
+    const sealedRetry = {
+      version: "v-sealed-2",
+      task: { taskId: "t-sealed-2", family: "fam-sealed-2", publicInput: { prompt: "Flaky work." } },
+    };
+    const s = await setup(
+      [
+        call("bash", {
+          command: [
+            'mkdir -p "$HOME/harness/.toolchain/bin" "$HOME/harness/.toolchain/lib/pkg"',
+            "printf '#!/bin/sh\\necho ok\\n' > \"$HOME/harness/.toolchain/bin/bare-cli\"",
+            'chmod +x "$HOME/harness/.toolchain/bin/bare-cli"',
+            "printf 'import nonexistent_pkg_xyz\\n' > \"$HOME/harness/.toolchain/lib/broken_mod.py\"",
+            "printf 'def alpha(): return 1\\n' > \"$HOME/harness/.toolchain/lib/pkg/a.py\"",
+            "printf 'def beta(): return 2\\n' > \"$HOME/harness/.toolchain/lib/pkg/b.py\"",
+            "printf '' > \"$HOME/harness/.toolchain/lib/pkg/__init__.py\"",
+          ].join(" && "),
+        }),
+        call("check_harness", {}),
+        call("bash", {
+          command: [
+            'rm -f "$HOME/harness/.toolchain/lib/broken_mod.py"',
+            'printf \'export PYTHONPATH="$ANA_TOOLCHAIN/lib${PYTHONPATH:+:$PYTHONPATH}"\\n\' > "$HOME/harness/.toolchain/env.sh"',
+            'printf \'"""Good summary."""\\ndef calc(x): return x + 1\\n\' > "$HOME/harness/.toolchain/lib/good_mod.py"',
+          ].join(" && "),
+        }),
+        call("check_harness", {}),
+        call("practice", { tasks: ["t-1", "t-2"], under: "reference" }),
+        call("practice", { tasks: ["t-1", "t-2"] }),
+        call("read_trace", { solve: "s-pre-sealed" }),
+        call("practice", { fresh: true }),
+        call("read_trace", { solve: "s-fresh-6" }),
+        call("read_trace", { solve: "s-fresh-8" }),
+        finish,
+      ],
+      [],
+      true,
+    );
+    for (const one of [sealed, sealedRetry]) {
+      append(s.request.log, "task.proposed", {
+        version: one.version,
+        taskId: one.task.taskId,
+        task: { ...one.task, hidden: { points: [{ point: "secret-point", weight: 1 }] } },
+      });
+      append(s.request.log, "task.gate", { version: one.version, gate: 1, outcome: "passed" });
+      append(s.request.log, "task.state", { version: one.version, state: "released" });
+    }
+    const preCid = recordCondition(s.request.log, s.condition(sealed.version, s.digest));
+    append(s.request.log, "solve.started", { solve: "s-pre-sealed", condition: preCid });
+    append(s.request.log, "solve.finished", { solve: "s-pre-sealed", ending: { outcome: "pass" } });
+    await build({
+      ...s.request,
+      id: `b-ws4-${s.scratch.slice(-6)}`,
+      sealedTasks: [sealed, sealedRetry],
+      contract: {
+        ...s.request.contract,
+        objective: {
+          quantity: "quality",
+          direction: "higher",
+          scale: "unit",
+          items: [{ id: "judge", kind: "judge", weight: 1, criterion: "hidden-criterion" }],
+        },
+      },
+      limits: { ...LIMITS, practiceSolves: 12, turns: 24 },
+      practise: async (task, _dir, digest) => {
+        n += 1;
+        const solve = `s-fresh-${String(n)}`;
+        const isRef = digest === s.digest;
+        const cid = recordCondition(s.request.log, s.condition(task.version, digest));
+        append(s.request.log, "solve.started", { solve, condition: cid, task: task.task.taskId });
+        if (task.version === sealedRetry.version && !isRef) {
+          append(s.request.log, SOLVE_FINISHED, {
+            solve,
+            ending: { outcome: "non-result", kind: "provider" },
+            seconds: 5,
+            billed: 0.1,
+            turns: 1,
+          });
+          return { solve, ending: { outcome: "non-result", kind: "provider", reason: "timeout" } };
+        }
+        append(s.request.log, "solve.call", {
+          solve,
+          turn: 1,
+          tool: "write",
+          args: {
+            path: "work.py",
+            content: isRef
+              ? "def repeat_calc(rows):\n    return sum(rows)\n"
+              : "from good_mod import calc\ndef repeat_calc(rows):\n    return calc(len(rows))\n",
+          },
+          isError: false,
+          ms: 100,
+        });
+        if (!isRef) {
+          append(s.request.log, "solve.call", {
+            solve,
+            turn: 2,
+            tool: "edit",
+            args: { path: "work.py", edits: [{ oldText: "", newText: "from pkg import a\n" }] },
+            isError: false,
+            ms: 20,
+          });
+        }
+        append(s.request.log, "solve.call", {
+          solve,
+          turn: 3,
+          tool: "write",
+          args: { path: "report.md", content: "x".repeat(40_000) },
+          isError: false,
+          ms: 10,
+        });
+        append(s.request.log, "verdict", { solve, kind: "pass", files: [] });
+        append(s.request.log, "referee.marks", {
+          task: task.version,
+          solve,
+          share: isRef ? 0.4 : 0.9,
+          marks: [],
+        });
+        append(s.request.log, SOLVE_FINISHED, {
+          solve,
+          ending: { outcome: "pass" },
+          seconds: isRef ? 20 : 12,
+          billed: isRef ? 0.5 : 0.3,
+          turns: 3,
+          tokens: { output: isRef ? 1000 : 600 },
+        });
+        return { solve, ending: { outcome: "pass" } };
+      },
+    });
+    const calls = s.of(BUILD_CALL);
+    const [checkBad, checkGood] = calls.filter(({ tool: name }) => name === "check_harness");
+    expect(checkBad?.text).toContain("No summary: bare-cli, hello, module broken_mod");
+    expect(checkBad?.text).toContain(
+      "Library import faults: broken_mod: ModuleNotFoundError: No module named 'nonexistent_pkg_xyz'",
+    );
+    expect(checkGood?.text).toContain("No summary: bare-cli, hello");
+    expect(checkGood?.text).not.toContain("Library import faults");
+    const [traceBlocked, traceOpened, traceStillSealed] = calls.filter(
+      ({ tool: name }) => name === "read_trace",
+    );
+    expect(traceBlocked?.isError).toBe(true);
+    expect(traceOpened?.isError).toBe(false);
+    expect(traceStillSealed?.isError).toBe(true);
+    const [, openCand, freshCall] = calls.filter(({ tool: name }) => name === "practice");
+    expect(openCand?.text).toContain("written again on several tasks: repeat_calc (2 tasks)");
+    expect(openCand?.text).toContain("module good_mod imported in 2 of 2");
+    expect(openCand?.text).toContain("module pkg.a imported in 2 of 2");
+    expect(openCand?.text).toContain("module pkg.b imported in 0 of 2");
+    expect(openCand?.text).not.toContain("solves using pkg.b");
+    expect(openCand?.text).not.toContain("40 KB");
+    expect(openCand?.text).toContain("solves using good_mod wrote x0.60 the reference's tokens");
+    expect(freshCall?.text).toContain("Fresh reading of");
+    expect(freshCall?.text).toContain("on 1 task you had not seen, one solve per side:");
+    expect(freshCall?.text).toContain("valid 1/1 against 1/1");
+    expect(freshCall?.text).toContain("1 sealed task ended without a usable result and stayed sealed.");
+    expect(freshCall?.text).toContain("tokens x0.60");
+    expect(freshCall?.text).toContain("On open tasks the same harness wrote x0.60 tokens.");
+    expect(freshCall?.text).toContain("module good_mod imported in 1 of 1");
+    expect(freshCall?.text).toContain("These tasks are now open in shared/practice/.");
+    expect(freshCall?.text).not.toContain("secret-point");
+    expect(freshCall?.text).not.toContain("hidden-criterion");
+    expect(freshCall?.text).not.toContain("Code vs reference");
   });
 });

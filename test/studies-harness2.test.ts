@@ -879,14 +879,14 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       const { argv: instructionArgv, result: instructionDry } = dryRun("instruction", instructionTree);
       const stagedInstruction = instructionArgv[instructionArgv.indexOf("--harness") + 1] ?? "";
       expect(instructionDry.prompt).toContain("This task has no input.json, public/ folder, or answer.json");
-      expect(instructionDry.prompt).toContain("<harness_capabilities>");
+      expect(instructionDry.prompt).toContain("<harness_toolkit>");
       expect(instructionDry.tools).toEqual(["read", "audit", "submit"]);
       expect(instructionDry.prompt).not.toContain("portable-tool");
       expect(instructionDry.prompt).not.toContain("## CLI programs");
       expect(instructionDry.prompt).not.toContain("one JSON argument");
-      expect(instructionDry.prompt).toContain("portable_stats.py");
+      expect(instructionDry.prompt).toContain("`portable_stats`");
       expect(existsSync(join(stagedInstruction, TOOL_TREE_DIR, "lib", "portable_stats.py"))).toBe(true);
-      expect(instructionDry.prompt).toContain("Installed docs: `methods.md`.");
+      expect(instructionDry.prompt).toContain("Reference docs (`$ANA_HARNESS_DOCS`): `methods.md`.");
       expect(instructionDry.prompt).not.toContain(stagedInstruction);
       expect(instructionDry.prompt).not.toContain("wrap-campaign");
       expect(instructionDry.prompt).not.toContain("link-campaign");
@@ -909,13 +909,13 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(unsandboxedDry.sandboxed).toBe(false);
       expect(unsandboxedDry.prompt).toContain("cd does not persist between commands");
       expect(unsandboxedDry.prompt).not.toContain("a path under /tmp is not");
-      expect(unsandboxedDry.prompt).not.toContain("<harness_capabilities>");
+      expect(unsandboxedDry.prompt).not.toContain("<harness_toolkit>");
       const bare = dryRun("bare", bareTree).result;
       expect(bare.tools).toStrictEqual(["read", "bash", "edit", "write", "submit"]);
       expect(bare.prompt).toContain("<addendum>");
       expect(bare.prompt).not.toContain("<tools>");
       expect(bare.prompt).not.toContain("<project_context>");
-      expect(bare.prompt).not.toContain("<harness_capabilities>");
+      expect(bare.prompt).not.toContain("<harness_toolkit>");
       expect(bare.prompt).not.toContain("built on other tasks of related kinds");
       expect(bare.prompt).not.toContain("This task has no input.json, public/ folder, or answer.json");
       const codexDefault = dryRun(

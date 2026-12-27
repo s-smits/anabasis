@@ -66,10 +66,14 @@ describe("the Starter and its worked harness", () => {
     expect(starter.toolTree).toBeNull();
     expect(starter.guide).toBeNull();
     expect(HARNESS_ACCOUNT).toContain(`\`\`\`markdown\n${EXAMPLE.guide.trimEnd()}\n\`\`\``);
+    expect(HARNESS_ACCOUNT).toContain(EXAMPLE.env.trimEnd());
     expect(HARNESS_ACCOUNT).toContain(EXAMPLE.programs["plan-rota"]);
     expect(HARNESS_ACCOUNT).toContain(EXAMPLE.libraries["rota.py"]);
     expect(HARNESS_ACCOUNT).toContain("chmod +x .toolchain/bin/plan-rota");
-    expect(HARNESS_ACCOUNT).not.toMatch(/## Checking the delivery|`\.toolchain\/docs\/`|hook/iu);
+    expect(HARNESS_ACCOUNT).toContain("## A toolkit that grows");
+    expect(HARNESS_ACCOUNT).not.toMatch(
+      /## Checking the delivery|`\.toolchain\/docs\/`|hook|Build few tools/iu,
+    );
     expect(HARNESS_ACCOUNT).not.toMatch(/task_folder|TASK_INSTRUCTIONS|JobBench/u);
     expect(existsSync(join(dir, "agent", "tools.ts"))).toBe(false);
     expect(existsSync(join(dir, "agent", "tools-spec.json"))).toBe(false);
@@ -155,14 +159,12 @@ describe("the Starter and its worked harness", () => {
           writeFileSync(join(dirs.home, "limits.json"), JSON.stringify(value));
         const imported = await execute(shell, {
           command: `cd public && python3 - <<'PY'
-import json, os, sys
-sys.path.insert(0, os.path.join(os.environ["ANA_TOOLCHAIN"], "lib"))
-from rota import assess, plan
-from pathlib import Path
-load = lambda name: json.loads(Path("..", name).read_text())
-limits = load("limits.json")
-print(sum(hours for hours, cap in assess(load("rota.json"), limits).values()))
+from rota import assess, improve, load, plan
+limits = load("../limits.json")
+print(sum(hours for hours, cap in assess(load("../rota.json"), limits).values()))
 print(plan(limits) == plan(limits, lambda shift: -shift["hours"]))
+res = improve(limits, start={"assignments": [{"staff": "bo", "shift": "early"}, {"staff": "bo", "shift": "late"}]})
+print(res["over"], res["lower_bound"])
 for bad, want in [({"assignments": []}, "uncovered shifts"), ({"assignments": [{"staff": "nope", "shift": "early"}]}, "unknown staff")]:
     try:
         assess(bad, limits)
@@ -171,7 +173,7 @@ for bad, want in [({"assignments": []}, "uncovered shifts"), ({"assignments": [{
         assert want in str(err)
 PY`,
         });
-        expect(said(imported).trim()).toBe("14\nTrue");
+        expect(said(imported).trim()).toBe("14\nTrue\n0 0");
         writeFileSync(join(dirs.home, "public", "unrelated.json"), "{");
         expect(readHarnessFiles(example, [], []).campaignRefFiles).toEqual([]);
         expect(said(await run({ limits: "absent.json" }))).toEndWith("Command exited with code 2");
@@ -183,12 +185,12 @@ PY`,
         const asked = { limits: "limits.json", out: "new/best.json" };
         const planned = said(await run());
         expect(planned).toContain(
-          "Saved heuristic (longest-first greedy) rota to new/best.json: 0 hours over the limits (ann 8 of 12, bo 6 of 8). A better schedule may exist.",
+          "Saved rota to new/best.json: 0 hours over the limits (ann 8 of 12, bo 6 of 8). Matches lower bound.",
         );
         expect(await byPath(asked)).toBe(planned);
         expect(
           said(await execute(shell, { command: "plan-rota --limits limits.json --out new/flags.json" })),
-        ).toContain("Saved heuristic (longest-first greedy) rota to new/flags.json: 0 hours over the limits");
+        ).toContain("Saved rota to new/flags.json: 0 hours over the limits");
         writeFileSync(
           join(dirs.home, "bad-limits.json"),
           JSON.stringify({ staff: [{ id: "a" }], shifts: [] }),

@@ -223,6 +223,7 @@ function commandIsolationEnvironment(
     ...keyIfNotNull("ANA_TOOLCHAIN", dirs.toolTree),
     ...keyIfNotNull("ANA_TOOLCHAIN_BUILD", dirs.toolBuildWrite ?? dirs.toolBuild),
     ...keyIfDefined("ANA_HARNESS_DOCS", dirs.toolTree === null ? undefined : join(dirs.toolTree, "docs")),
+    ...keyIfDefined("PYTHONPATH", dirs.toolTree === null ? undefined : join(dirs.toolTree, "lib")),
   };
 }
 

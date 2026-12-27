@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
-import { summarizeSolvePrograms } from "../kernel/call-programs.ts";
+import { handworkOf, summarizeSolvePrograms } from "../kernel/call-programs.ts";
 import type { Contract } from "../kernel/contract.ts";
 import { eachEvent, eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { practiceRecords, referenceAtStart } from "../kernel/reports.ts";
@@ -35,18 +35,21 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
-import { capturedJsonStringify } from "../meta/json-runtime.ts";
+import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, keyIfDefined } from "../meta/json-shape.ts";
 import { asError, errorMessage } from "../meta/process.ts";
-import { hasText, nonblankLines, plural, pushTo, shortList } from "../meta/text.ts";
+import { hasText, mean, nonblankLines, plural, pushTo, shortList } from "../meta/text.ts";
 import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
 import { isLibraryPath, namedTaskIds, readHarnessFiles, toolSpec } from "../harness/files.ts";
 import {
+  firstSummaryLine,
   formatBytes,
   type Harness,
   installedDocs,
   installedPrograms,
+  modulesOf,
   openHarness,
+  programsOf,
 } from "../harness/programs.ts";
 import { pathsUnder, treeStamp } from "../meta/digest.ts";
 import {
@@ -454,20 +457,45 @@ export function comparisonProgramUsageMap(
   const ran = ranUnder(events, solvesIn(events)).filter(
     (solve) => solve.under.side === "test" && passed(solve) !== null,
   );
-  const runs = steps.map(({ id, fresh }) => ({
-    id,
-    programs: installedPrograms(join(states, fresh, TOOL_TREE_DIR)),
-    solves: ran.filter(({ start, under }) => start.comparison === id && under.harness === fresh),
-  }));
+  const runs = steps.map(({ id, fresh }) => {
+    const stateDir = join(states, fresh);
+    return {
+      id,
+      programs: installedPrograms(join(stateDir, TOOL_TREE_DIR)),
+      modules: modulesOf(stateDir).map(({ name }) => name),
+      solves: ran.filter(({ start, under }) => start.comparison === id && under.harness === fresh),
+    };
+  });
   const calls = readSolveCalls(
     log,
     runs.flatMap(({ solves }) => solves.map((solve) => solve.id)),
   );
   return new Map(
-    runs.flatMap(({ id, programs, solves }) => {
+    runs.flatMap(({ id, programs, modules, solves }) => {
       const tries = solves.map((solve) => calls.get(solve.id) ?? []);
       const usage = programUsageLine(tries, programs, "Programs run");
-      return usage === null ? [] : [[id, usage] as const];
+      const works = tries.map((list) => handworkOf(list, modules));
+      const writtenKb = mean(works.map((w) => w.writtenBytes));
+      const failed = works.reduce((sum, w) => sum + w.failedCalls, 0);
+      const total = works.reduce((sum, w) => sum + w.totalCalls, 0);
+      const modUsage = modules.flatMap((mod) => {
+        const hit = works.filter((w) => w.importedModules.includes(mod)).length;
+        return hit > 0 ? [`${mod} ${String(hit)}/${String(tries.length)}`] : [];
+      });
+      const totals =
+        tries.length === 0
+          ? null
+          : [
+              writtenKb !== null && `code written ${((writtenKb ?? 0) / 1024).toFixed(1)} KB/solve`,
+              total > 0 && `failed calls ${String(failed)}/${String(total)}`,
+              modUsage.length > 0 && `modules imported: ${modUsage.join(", ")}`,
+            ]
+              .filter(isString)
+              .join("; ");
+      const line = [usage, totals === "" || totals === null ? null : `Handwork totals: ${totals}.`]
+        .filter(isString)
+        .join(" ");
+      return line === "" ? [] : [[id, line] as const];
     }),
   );
 }
@@ -479,9 +507,10 @@ function checkSummary(
     readonly dir: string;
     readonly toolBuild: string | null;
     readonly env: string | null;
+    readonly moduleCheck: string | null;
   },
 ): string {
-  const { harness, dir, env } = checked;
+  const { harness, dir, env, moduleCheck } = checked;
   const programs = installedPrograms(harness.toolTree, checked.toolBuild);
   const docs = installedDocs(harness.toolTree).map(({ name }) => name);
   const ruleIds = [...new Set(bench.request.contract.rules.map(({ id }) => id).filter((id) => id !== ""))];
@@ -491,6 +520,20 @@ function checkSummary(
     .map(({ path }) => path)
     .toSorted();
   const envScript = toolTreeEnv(harness.toolTree) !== undefined;
+  const ownMods = modulesOf(dir);
+  const registered = new Set(harness.tools.map(({ name }) => name));
+  const ownBinNames = new Set(
+    info.written.filter(({ path }) => path.startsWith("bin/")).map(({ path }) => basename(path)),
+  );
+  const noSummary = [
+    ...programsOf(dir)
+      .filter(
+        ({ name, account }) =>
+          ownBinNames.has(name) && !registered.has(name) && firstSummaryLine(account) === null,
+      )
+      .map(({ name }) => name),
+    ...ownMods.filter(({ summary }) => summary === null).map(({ name }) => `module ${name}`),
+  ];
   const events = readCompact(bench.request.log, TRACE_KINDS);
   const portability = portabilityIssues(dir, info).map(({ summary }) => summary);
   const faults = [
@@ -517,6 +560,7 @@ function checkSummary(
     `Programs: ${programs.join(", ") || "none"}.`,
     (libraries.length > 0 || envScript) &&
       `Libraries: ${shortList(libraries, 8) || "none"}${envScript ? " (env.sh auto-sourced)" : ""}.`,
+    listed("No summary", noSummary),
     listed("Docs", docs),
     programUsageLine(tries, programs),
     harness.guide === null
@@ -524,6 +568,7 @@ function checkSummary(
       : `Guide: ${plural(nonblankLines(harness.guide), "line")} (${formatBytes(guideBytes)})${info.hasSplit ? ` (text after "Validity and score" is ignored)` : ""}.`,
     opening !== 0 && `Opening overhead: ~${String(opening)} tokens/turn (guide + tool schemas).`,
     env,
+    moduleCheck,
     formatForeignFiles(harness.toolTree),
     listed("Tree faults", faults),
     ...portability,
@@ -567,6 +612,29 @@ export function exactPracticeSummary(
 }
 
 const ENV_CHECK_SECONDS = 15;
+const MOD_IMPORT_SCRIPT =
+  "import importlib, json, sys; bad = []\nfor m in json.loads(sys.argv[1]):\n try: importlib.import_module(m)\n except Exception as e: bad.append(f'{m}: {type(e).__name__}: {e}')\nprint(json.dumps(bad))";
+
+async function checkModuleImports(
+  sandbox: CommandSandbox,
+  dir: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  const mods = modulesOf(dir).map(({ name }) => name);
+  if (mods.length === 0) return null;
+  const cmd = `cd "$TMPDIR" && python3 -c ${shellQuote(MOD_IMPORT_SCRIPT)} ${shellQuote(capturedJsonStringify(mods))}`;
+  try {
+    const { output, exitCode } = await captureSandboxed(sandbox, cmd, { timeout: ENV_CHECK_SECONDS, signal });
+    if (exitCode !== 0)
+      return `Module import check failed (exit ${String(exitCode)}): ${output.trim().slice(0, 200)}`;
+    const lastLine = output.trim().split("\n").at(-1) ?? "[]";
+    const parsed: unknown = capturedJsonParse(lastLine);
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+    return `Library import faults: ${parsed.map(String).join("; ")}.`;
+  } catch (error) {
+    return `Module import check failed: ${errorMessage(error)}.`;
+  }
+}
 
 async function checkEnvScript(
   sandbox: CommandSandbox,
@@ -608,8 +676,12 @@ export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool 
             ? { ...sandbox, toolTree: harness.toolTree, toolBuild: built.buildDir }
             : sandbox;
         const env = await checkEnvScript(checkSandbox, harness.toolTree, context.abortSignal);
+        const moduleCheck =
+          harness.toolTree === null ? null : await checkModuleImports(checkSandbox, dir, context.abortSignal);
         context.abortSignal?.throwIfAborted();
-        return text(checkSummary(bench, { harness, dir, toolBuild: built?.buildDir ?? null, env }));
+        return text(
+          checkSummary(bench, { harness, dir, toolBuild: built?.buildDir ?? null, env, moduleCheck }),
+        );
       }),
   });
 }

@@ -691,7 +691,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
         }),
     });
     expect(said(name, "steer")[0]).toContain("Campaign facts: 0 held-out tasks, 13 practice tasks.");
-    expect(said(name, "bash")[0]).toMatch(/^\s*13\b/u);
+    expect(said(name, "bash")[0]).toMatch(/^\s*9\b/u);
     expect(of(name, MOVED).filter(({ move }) => move === "examine")).toMatchObject([
       { code: "tasks", session: "x-1" },
     ]);

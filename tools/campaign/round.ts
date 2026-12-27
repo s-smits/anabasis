@@ -19,10 +19,10 @@ import {
   testedSet,
   testOf,
 } from "#src/kernel/compare.ts";
-import { codeObjective, hasJudge, publicContractHash } from "#src/kernel/contract.ts";
+import { codeObjective, hasJudge, publicContractHash, sharedContractHash } from "#src/kernel/contract.ts";
 import { eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
-import { type Cap, capHolds, pendingDecision, referenceOf } from "#src/kernel/reports.ts";
+import { type Cap, capHolds, pendingDecision, practiceSplit, referenceOf } from "#src/kernel/reports.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
 import { asRecord, keyIfDefined, numberOf, textOf } from "#src/meta/json-shape.ts";
 import { hasText, median, percent, plural } from "#src/meta/text.ts";
@@ -130,6 +130,17 @@ export function packaged(campaign: Campaign): (version: string) => TaskPackage {
 
 export const releasedPractice = (events: readonly LogEvent[], packageOf: (version: string) => TaskPackage) =>
   taskSets(events).released.map((version) => ({ version, task: publicView(packageOf(version)) }));
+
+export function splitReleasedPractice(
+  events: readonly LogEvent[],
+  packageOf: (version: string) => TaskPackage,
+  seed: string,
+) {
+  const { open, sealed } = practiceSplit(events, seed);
+  const pack = (versions: readonly string[]) =>
+    versions.map((version) => ({ version, task: publicView(packageOf(version)) }));
+  return { open: pack(open), sealed: pack(sealed) };
+}
 
 export function capRead(cap: string, reserve: string): Cap {
   const named = { dollars: Number(cap), reserve: Number(reserve) };
@@ -341,12 +352,14 @@ export async function runSession(input: {
   const packageOf = packaged(campaign);
   const reviewers = reviewersNamed(campaign, input.reviewer);
   const seconds = numberOf(limits?.wallSeconds, input.minutes * 60);
+  const { open, sealed } = splitReleasedPractice(events, packageOf, sharedContractHash(campaign.contract));
   const request: BuildRequest = {
     id: session,
     parent: parent.dir,
     reference: reference.dir,
     states: campaign.states,
-    tasks: releasedPractice(events, packageOf),
+    tasks: open,
+    sealedTasks: sealed,
     contract: campaign.contract,
     resources: campaign.resources,
     ...seats.builder,

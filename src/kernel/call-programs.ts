@@ -1,5 +1,6 @@
 import { WITHDRAWN_COMMAND } from "../meta/bundle-layout.ts";
-import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
+import { extname } from "../meta/path.ts";
 
 const SHELL_WORDS: ReadonlySet<string> = new Set([
   "if",
@@ -278,4 +279,156 @@ export function summarizeSolvePrograms(
     }
   }
   return [...counts.values()];
+}
+
+const PY_DEF_RE = /^\s*def\s+([A-Za-z][A-Za-z0-9_]{2,})\s*\(/gmu;
+const PY_IMPORT_RE = /^\s*(?:from\s+([A-Za-z_][A-Za-z0-9_.]*)\s+import\s+([^\n;#]+)|import\s+([^\n;#]+))/gmu;
+const INLINE_CODE_RE = /(?:python[\d.]*\s+[^\n]*?-c|bun\s+-e|node\s+-e)\s+(['"])([\s\S]*?)\1/gu;
+const HEREDOC_BODY = /(?<!<)<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)(?:\n[ \t]*\2[ \t]*(?=\n|$)|$)/gu;
+const WAIT_FLOOR_MS = 5000;
+const SKIP_DEFS: ReadonlySet<string> = new Set(["main", "run", "test", "helper", "wrapper"]);
+const CODE_EXTS: ReadonlySet<string> = new Set([
+  ".py",
+  ".sh",
+  ".bash",
+  ".ts",
+  ".tsx",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".r",
+  ".sql",
+  ".c",
+  ".cc",
+  ".cpp",
+  ".h",
+  ".hpp",
+  ".rs",
+  ".go",
+  ".java",
+  ".rb",
+  ".pl",
+  ".awk",
+  ".m",
+  ".jl",
+  ".ipynb",
+]);
+
+interface Handwork {
+  readonly writtenBytes: number;
+  readonly defs: readonly string[];
+  readonly longestWait: { readonly ms: number; readonly label: string } | null;
+  readonly failedCalls: number;
+  readonly totalCalls: number;
+  readonly importedModules: readonly string[];
+}
+
+const isCodePath = (path: unknown): boolean => isString(path) && CODE_EXTS.has(extname(path).toLowerCase());
+
+function codeBodiesOf(call: { readonly tool: string; readonly args: JsonValue }): string[] {
+  const args = asRecord(call.args);
+  if (args === null) return [];
+  if (call.tool === "write") {
+    const content = args.content;
+    return isCodePath(args.path ?? args.file_path) && isString(content) ? [content] : [];
+  }
+  if (call.tool === "edit") {
+    if (!isCodePath(args.path ?? args.file_path)) return [];
+    if (Array.isArray(args.edits)) {
+      return args.edits.flatMap((entry) => {
+        const rec = asRecord(entry);
+        const text = rec?.newText ?? rec?.new_string ?? rec?.replacement;
+        return isString(text) ? [text] : [];
+      });
+    }
+    const body = args.newText ?? args.new_string ?? args.replacement;
+    return isString(body) ? [body] : [];
+  }
+  if (call.tool !== "bash" || !isString(args.command)) return [];
+  const bodies: string[] = [];
+  for (const match of args.command.matchAll(HEREDOC_BODY)) {
+    if (isString(match[3])) bodies.push(match[3]);
+  }
+  for (const match of args.command.matchAll(INLINE_CODE_RE)) {
+    if (isString(match[2])) bodies.push(match[2]);
+  }
+  return bodies;
+}
+
+function matchedModules(body: string, modules: readonly string[]): string[] {
+  if (modules.length === 0) return [];
+  const known = new Set(modules);
+  const hit = new Set<string>();
+  const addPrefix = (name: string) => {
+    if (known.has(name)) {
+      hit.add(name);
+      return;
+    }
+    const prefix = `${name}.`;
+    for (const mod of modules) if (mod.startsWith(prefix)) hit.add(mod);
+  };
+  const addFrom = (pkg: string, rawNames: string) => {
+    if (known.has(pkg)) {
+      hit.add(pkg);
+      return;
+    }
+    let matchedSub = false;
+    for (const raw of rawNames.replaceAll(/[()]/gu, "").split(",")) {
+      const sym = raw.trim().split(/\s+/u)[0] ?? "";
+      if (sym === "" || !known.has(`${pkg}.${sym}`)) continue;
+      hit.add(`${pkg}.${sym}`);
+      matchedSub = true;
+    }
+    if (!matchedSub) addPrefix(pkg);
+  };
+  for (const match of body.matchAll(PY_IMPORT_RE)) {
+    if (isString(match[1])) addFrom(match[1], match[2] ?? "");
+    if (!isString(match[3])) continue;
+    for (const raw of match[3].split(",")) {
+      const modName = raw.trim().split(/\s+/u)[0] ?? "";
+      if (modName !== "") addPrefix(modName);
+    }
+  }
+  return [...hit];
+}
+
+export function handworkOf(
+  calls: readonly {
+    readonly tool: string;
+    readonly args: JsonValue;
+    readonly isError: boolean;
+    readonly ms?: number | null;
+  }[],
+  modules: readonly string[] = [],
+): Handwork {
+  let writtenBytes = 0;
+  let failedCalls = 0;
+  let longestWait: { readonly ms: number; readonly label: string } | null = null;
+  const defs = new Set<string>();
+  const imported = new Set<string>();
+  for (const call of calls) {
+    if (call.isError) failedCalls += 1;
+    if (isNumber(call.ms) && call.ms >= WAIT_FLOOR_MS && (longestWait === null || call.ms > longestWait.ms)) {
+      const parsed = callPrograms(call);
+      const label = parsed.interpreted[0] ?? parsed.programs[0] ?? call.tool;
+      longestWait = { ms: call.ms, label };
+    }
+    for (const body of codeBodiesOf(call)) {
+      writtenBytes += Buffer.byteLength(body, "utf8");
+      for (const match of body.matchAll(PY_DEF_RE)) {
+        const name = match[1];
+        if (isString(name) && !SKIP_DEFS.has(name) && !name.startsWith("test_")) defs.add(name);
+      }
+      for (const mod of matchedModules(body, modules)) imported.add(mod);
+    }
+  }
+  return {
+    writtenBytes,
+    defs: [...defs].toSorted(),
+    longestWait,
+    failedCalls,
+    totalCalls: calls.length,
+    importedModules: [...imported].toSorted(),
+  };
 }

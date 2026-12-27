@@ -1,7 +1,7 @@
-import { gapBasis, TIE_TOLERANCE } from "../kernel/compare.ts";
+import { gapBasis, TIE_FLOOR } from "../kernel/compare.ts";
 import { codeObjective, type Contract, hasJudge, type Objective, objectiveLine } from "../kernel/contract.ts";
-import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { isString } from "../meta/json-shape.ts";
+import { POINTS } from "../kernel/points.ts";
 import { plural } from "../meta/text.ts";
 import { DIFFICULTY_SCALE } from "./difficulty.ts";
 import type { HistoryView } from "./record.ts";
@@ -15,44 +15,58 @@ export interface SolveBudget {
 export interface CheckRow {
   readonly id: string;
   readonly assertion: string;
-  readonly families: "all" | readonly string[];
 }
 
 type SessionLimits = Parameters<typeof firstMessage>[3];
 
 export const TASK =
-  "Solvers see the family and public input; checks and judged criteria also see hidden values. Name families by the underlying problem, cover distinct problem types rather than cloning one template, and deepen a held family by changing what breaks the old shortcut or decision.";
+  "Solvers see only the public input. The evaluator, and a marker where there is one, also see hidden values. Name families by the underlying problem and cover distinct problem types rather than cloning one template.";
 
 export const FAIR =
-  "Author original tasks from domain principles (web search may verify standards or APIs; never fetch or copy public benchmarks). Check only published rules, scope, conventions and cited standards. Reserve validity for work the recipient could not use: a required file missing or unreadable, or a stated limit broken. Wrong or contradicting figures cost credit in the score, by how much they change for the recipient. Define required outputs once in the public brief and accept equivalent work, including ordinary rounding and another spelling of the same value (`4.0` for `4`), unless exact layouts are essential. Cross-check decisive results against public inputs and verify a minimal complete answer. Never leak generating parameters, planted faults or solving recipes in publicInput or family names, and vary constants across tasks.";
+  "Author original tasks from domain principles (web search may verify standards or APIs; never fetch or copy public benchmarks). Name the deliverables once in the public brief and accept equivalent work, including ordinary rounding and another spelling of the same value (`4.0` for `4`), unless exact layouts are essential. Cross-check decisive results against public inputs and verify a complete answer. Never leak generating parameters, planted faults or solving recipes in publicInput or family names, and vary constants across tasks.";
+
+export const ASKED =
+  "Set whole commissions, the kind of work a specialist clears a day for! Ask as the person who needs it would, in as many words as the job takes: the decision, who acts on it, the files, the facts no file holds, the hard limits and the deliverables by name, each in the form its reader works in, such as a workbook, a Word report or slides, with a fixed layout only where a program reads it. A long payoff table or layout stands in a file the message names. Let the work run through stages that rest on one another: what these files can bear, the analysis, what follows from it and what each reader has to do.";
+
+const RETURNING =
+  "Half of the exam is work that comes back, as it does in every profession! Return to the practised families your messages list, each time with new files in another form (names, formats, columns and units, as another sender would have them), a delivery under other names and in another layout as far as the evaluator reads it, other circumstances and results of its own, so that neither a practised answer nor a program built for one layout fits. Set the whole ordinary job there, large and without a trap: what makes it hard is that every figure and file, and any advice, has to be right and has to agree. Such a task needs no grade on the difficulty scale, and ordinary work may earn what a careless delivery loses. The other half sets kinds of work nobody has practised, as high on the difficulty scale as you can reach.";
+
+const RETURNING_JUDGED =
+  "Practised families your messages list may return on new files in another form (names, formats, columns and units, as another sender would have them), a delivery under other names and in another layout as far as the evaluator reads it, other circumstances and results of its own, so that neither a practised answer nor a program built for one layout fits. Keep most of the exam on kinds of work nobody has practised, as high on the difficulty scale as you can reach; where a practised family returns, set the whole ordinary job without a trap.";
+
+const FROZEN_FAIR =
+  "Author original tasks from domain principles (web search may verify standards or APIs; never fetch or copy public benchmarks). The evaluator is frozen: where it reads an exact form, state that form once in the public brief. Cross-check decisive results against public inputs and verify a complete answer. Never leak generating parameters, planted faults or solving recipes in publicInput or family names, and vary constants across tasks.";
+
+export const POINTED = `A marker reads each answer on its own against the points in \`hidden.points\`, with the request, its files, the delivery and the rest of \`hidden\` at hand, so these points decide what this exam rewards. Make them superb! Each is \`{ point, shown, source, weight }\`: what must be true of the work, where or how anyone sees it in the delivery, what in the files or in established practice makes it so, and weight 2 where a miss sinks or reverses the decision, else 1. The marker sees only the first two, at most ${String(POINTS.characters)} characters each. Keep the ${String(POINTS.least)} to ${String(POINTS.most)} that matter most, with enough weight on the decision itself that a wrong one cannot win. A great point is something that the request or its files give an able specialist reason to deliver and that changes what the recipient decides, avoids or does. One point asks one thing that can be met or missed on its own. Keep together only what cannot stand apart, such as a table and the totals its rows must add up to. Cut what repeats another, insists on one of several sound methods, reads two ways or is only taste, what you happened to think of yourself and nobody asked for, the size of an error that the work has already avoided and, on a new kind of work and beside the decision, anything that plain work meets. Credit either of two choices only where sound methods split between them and the answer shows what tips it. The request never hints at a point.`;
 
 export const ORACLE_GROUNDING =
-  "Generate verifiable facts forward from exact ground truth (never an LLM-solved sample). Allow different conclusions where the evidence supports them. Where the brief leaves the method open, check what sound methods share rather than agreement with yours, so sound work you did not list loses nothing for its method and wrong work loses. Fix a method only where the job itself does, never to make grading easier. Every result the brief asks for counts: omitting one, or a polished consequential mistake in it, must lose. Where the job ends in a forecast, plan or choice, state the payoff in the brief and score its expected value over what the files leave uncertain, such as many simulated futures. Never score against one noisy draw of a hidden truth, since worse work can win by luck. Score an estimate from one sample against the best estimate its files support. Where every careful answer matches it, let the decision that rests on it carry the difference. An answer chosen without the data must lose clearly and a better method should beat a merely careful one. Scale averaged excess losses linearly (clipped affine, never `1 / (1 + r)`, `exp(-c * r)`, or flat-top deadbands). Keep reference values, invariants, partial-credit scales and Judge evidence in `hidden`, and submit complete answers separately as witnesses.";
+  "Generate verifiable facts forward from exact ground truth (never an LLM-solved sample). Allow different conclusions where the evidence supports them. Where the brief leaves the method open, check what sound methods share rather than agreement with yours, so sound work you did not list loses nothing for its method and wrong work loses. Fix a method only where the job itself does, never to make grading easier. Every result the brief asks for counts: omitting one, or a polished consequential mistake in it, must lose. Where the job ends in a forecast, plan or choice, state the payoff in the brief or a file it names; where code scores, score its expected value over what the files leave uncertain by a formula or a fixed set of cases that runs in seconds, and where no code scores, put that value for the main alternative answers in `hidden`. Check that each task's constraints can be met before searching, spend at most a few minutes of computing per task, stop at a strong valid answer, and leave room above your own answer since a better one may exist. Never score against one noisy draw of a hidden truth, since worse work can win by luck. Score an estimate against the best one sound methods find in the files, never against the value that generated the data, and make a point’s range as wide as those methods differ. An answer chosen without the data must lose clearly and on a new kind of work a better method should beat a merely careful one. Keep reference values, invariants and partial-credit scales in `hidden`, and submit complete answers separately.";
 
 function ranking(objective?: Objective): string {
   if (!objective) return "Without an objective, valid answers always tie.";
   const code = codeObjective(objective);
   const scope =
     "In `hidden`, identify the evidence that supports a decision and where a different conclusion would be defensible.";
-  if (!code) return `The Judge compares valid work directly. ${scope}`;
-  const rule = `The numerical comparison ignores gaps below ${String(TIE_TOLERANCE * 100)}% ${gapBasis(code)}.`;
+  if (!code) return `Valid work is ranked by its share of the points. ${scope}`;
+  const rule = `Gaps below ${TIE_FLOOR} ${gapBasis(code)} tie.`;
   return hasJudge(objective)
-    ? `${rule} The Judge decides unless code favours one harness in every pair of solves. ${scope}`
-    : `${rule} Ties stand.`;
+    ? `Valid work is ranked by the mean of its code score and its share of the points. ${rule} ${scope}`
+    : rule;
 }
 
-export function systemPrompt(objective?: Objective, workspace?: boolean): string {
+export function systemPrompt(objective?: Objective): string {
   return [
-    `You are the Examiner. Write held-out tasks under the public rules${workspace === true ? "" : ", answer format,"} and checks. ${TASK}`,
+    `You are the Examiner, and you set the exam that every harness here has to earn its place on. Make it the most interesting one in the field! Write held-out tasks under the public rules and checks. ${TASK}`,
     `## Home & Scoring
-- Solvers run in a shell within the solve budget. You never see Builder harnesses; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, turns, item means and \`referenceTrace\`), \`tasks/<id>.json\`, \`reviews.json\` and \`plain-answers/<task>/\`: what the solver delivered without a harness, on the opening examples or in its last comparison, there with \`scores.json\`.
+- Solvers run in a shell within the solve budget. You never see Builder harnesses; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, turns, item means and \`referenceTrace\`), \`tasks/<id>.json\`, \`reviews.json\` and \`plain-answers/<task>/\`: what the reference delivered, on the opening examples as last tried or in the last comparison, with \`scores.json\`${hasJudge(objective) ? ", which names every point marked in a comparison" : ""}.
 - Both arms solve afresh. Validity comes first. ${ranking(objective)} Check defects set tasks aside.`,
     `## Task Quality
-- Stage varied multi-source inputs in \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`. State goals and constraints without step-by-step recipes.
-- Revisit the operator's purpose as you add families. Test consequences the frozen rules can distinguish. Ask for reasoning in the work itself when the brief or criterion calls for it.
+- Stage varied multi-source inputs in \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`.
+${hasJudge(objective) ? `- ${ASKED}\n- ${POINTED}\n- ${RETURNING_JUDGED}` : `- ${RETURNING}`}
+- Revisit the operator's purpose as you add families.
 - ${ORACLE_GROUNDING} Exercise installed reference engines.
-- ${FAIR}`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nThe opening evaluator scores every task of the campaign. Vary the data, the circumstances and the decision through each task's files and \`hidden\`, and ask for work it can score in full. Strike each line, heading and requested field that shows the solver where to look: a \`corrected total\` or “anything unusual in the data” gives the fault away. Ask for the results the recipient uses, not the steps towards them, and keep the meaning, unit and scope of each result clear. Give \`try_answer\` a second sound analysis, which should keep its credit on the decision, then pass the reference or inline witness to \`update_taskset\`. Retire flawed tasks. After a promotion, test decisions the new reference has yet to face.`,
+- ${FROZEN_FAIR}`,
+    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nThe opening evaluator scores every task of the campaign${hasJudge(objective) ? " and sets no bound on the work: what it does not read, the points do" : ""}. Vary the data, the circumstances and the decision through each task's files and \`hidden\`. For a new kind of work, spend most of your time on the idea: sketch several commissions, ask of each what a capable colleague would get wrong without noticing, and build only the best. Ask for the results the recipient uses, not the steps towards them, and keep the meaning, unit and scope of each result clear. Hand each task to \`update_taskset\` with your own complete answer beside it. Retire flawed tasks. After a promotion, test decisions the new reference has yet to face. Next the Auditor attacks your tasks, repairs small faults itself and returns weak ones, so send it work you are proud of.`,
   ].join("\n\n");
 }
 
@@ -61,7 +75,7 @@ export function budgetLine({ modelTurns, minutes, solves }: SolveBudget): string
 }
 
 const limitsLine = (limits: SessionLimits, lead: string) =>
-  `${lead} ${plural(Math.round(limits.wallSeconds / 60), "minute")}, ${plural(limits.turns, "turn")} and ${plural(limits.puts, "draft")} to put to the gate.`;
+  `${lead} ${plural(Math.round(limits.wallSeconds / 60), "minute")}, ${plural(limits.turns, "turn")} and ${plural(limits.puts, "proposal")}.`;
 
 const grouped = (groups: HistoryView["groups"]) =>
   groups
@@ -69,9 +83,9 @@ const grouped = (groups: HistoryView["groups"]) =>
     .join("\n\n");
 
 export const FULL_CREDIT =
-  "Full or nearly full credit puts a task below the difficulty scale, however it reads: leave the solver a choice the files now make, instead of hiding more errors. Lost credit is room only when the key, recomputed from the public files, holds and another sound method keeps its credit.";
+  "On a new kind of work, full or nearly full credit puts a task below the difficulty scale, however it reads: let another stage rest on what the solver found, or leave it a choice the files now make, instead of hiding more errors. On work that returns, ask for more of the real job: another period, site or reader whose figures must agree. Lost credit is room only when the key, recomputed from the public files, holds and another sound method keeps its credit. What plain work already meets beside the decision, be it a marked point or a scored figure, separates nobody: replace it, except on work that returns, where it shows whether a harness spoils what already went well.";
 const comparisonFeedback = (report: string): string =>
-  `${report}\n${FULL_CREDIT}\n\`plain-answers/\` holds the last comparison the solver worked without a harness. Open it before you write and compare the decision in each try with yours. Where both tries reach it, it was not hard, whatever the report: rest the next one on a condition that neither try tested. Where a try loses credit, read the value it delivered and recompute your key in a new script before you trust the loss. Build on work that fairly lost credit: let what the tries took for granted decide a new situation.`;
+  `${report}\n${FULL_CREDIT}\n\`plain-answers/\` holds what the reference delivered in the last comparison, at first the solver without a harness, scored in \`scores.json\`. Open it before you write, compare the decision in each try with yours and see what cost it credit. Where both tries reach it, it was not hard, whatever the report. Rest a new kind of work on a condition that neither try tested, or let what the tries took for granted decide a new situation.`;
 
 export function firstMessage(
   contract: Contract,
@@ -81,7 +95,6 @@ export function firstMessage(
   campaign: { readonly brief: string | null; readonly budget: SolveBudget | null },
 ): string {
   const { brief, budget } = campaign;
-  const families = (row: CheckRow) => (row.families === "all" ? "all" : row.families.join(", "));
   return [
     ...(brief === null ? [] : [`## Operator Brief (Frozen Contract Governs)\n${brief}`]),
     [
@@ -94,20 +107,18 @@ export function firstMessage(
             `**Objective:** ${objectiveLine(contract.objective, "exam")}${
               contract.objective.items === undefined
                 ? ""
-                : " Put task-specific reference facts in `hidden` and make every required outcome clear in the public task."
+                : " Put task-specific reference facts in `hidden` and make clear in the public task what a check or score reads. The Solver sees neither items nor weights, so its request says what the recipient wants most where goals pull apart."
             }`,
           ]),
       `**Rules:**\n${contract.rules.map((rule) => `- ${rule.id}: ${rule.statement}`).join("\n") || "(none)"}`,
-      `**Checks:**\n${checks.map((row) => `- ${row.id} (${families(row)}): ${row.assertion}`).join("\n") || "(none)"}`,
-      contract.answerFormat === undefined
-        ? "**Submission mode:** plain workspace (solvers see `INSTRUCTION.md` and task files directly in `./` with no `public/task.json` or `answer.json`, edit files in `./`, and call `submit`)."
-        : `**Answer schema:** ${capturedJsonStringify(contract.answerFormat)}`,
+      `**Checks:**\n${checks.map((row) => `- ${row.id}: ${row.assertion}`).join("\n") || "(none)"}`,
+      "**Submission mode:** plain workspace (solvers read `INSTRUCTION.md` and the task files in `./`, write their work there and call `submit`).",
       ...(budget === null ? [] : [budgetLine(budget)]),
     ].join("\n"),
     ...(tasks.latestComparison === null
       ? []
       : [`## Latest Comparison\n${comparisonFeedback(tasks.latestComparison)}`]),
-    ...(tasks.reviews === null ? [] : [`## Review Observations\n${tasks.reviews}`]),
+    `## Review Observations\n${tasks.reviews}`,
     tasks.groups.length === 0
       ? "## Current Exam\nNo tasks yet."
       : `## Current Exam (Reference Measurements — Context Only)\n${grouped(tasks.groups)}`,
@@ -122,7 +133,7 @@ export function firstMessage(
 export function wakeMessage(tasks: HistoryView, limits: SessionLimits): string {
   return [
     tasks.latestComparison === null
-      ? "New request. No comparison has reported since the previous request."
+      ? "New request. There are no new outcomes since the previous request."
       : comparisonFeedback(tasks.latestComparison),
     tasks.reviews,
     tasks.groups.length === 0 ? null : `Newly compared tasks:\n${grouped(tasks.groups)}`,

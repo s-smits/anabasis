@@ -6,6 +6,8 @@ import {
   GUIDE_FILE,
   TOOL_TREE_DIR,
   TOOLS_SPEC_FILE,
+  WITHDRAWN_COMMAND,
+  WITHDRAWN_HOOKS,
 } from "../meta/bundle-layout.ts";
 import { compareCodeUnits, entryContent, statEntries } from "../meta/digest.ts";
 import {
@@ -27,9 +29,10 @@ import {
   type JsonObject,
   type JsonValue,
   keysIf,
+  textOf,
 } from "../meta/json-shape.ts";
-import { basename, join, relative, resolve } from "../meta/path.ts";
-import { nonblankLines, plural } from "../meta/text.ts";
+import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
+import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
 import { toolchainSearchDirs, toolTreeEnv } from "../sandbox/isolation.ts";
 import type { ProgramTool } from "../tools/answer.ts";
 import {
@@ -60,6 +63,8 @@ const PARAMETER_TYPES = new Map<string, JsonObject>([
   ["string[]", { type: "array", items: { type: "string" } }],
 ]);
 const IDENTIFIER = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/u;
+const TOOL_NAME = /^[a-zA-Z][a-zA-Z0-9_-]{0,44}$/u;
+const PARAMETER_KEYS = new Set(["type", "description", "optional", "enum"]);
 
 const HEAD_BYTES = 4096;
 const NUL = String.fromCodePoint(0);
@@ -71,13 +76,12 @@ const MAX_NAMED_PROGRAMS = 8;
 const DIGEST_DIR = /^[0-9a-f]{64}$/u;
 
 export interface HarnessCapabilities {
-  readonly toolCli?: boolean;
+  readonly registered?: boolean;
   readonly editable?: boolean;
   readonly programs: readonly string[];
   readonly libraries: readonly string[];
   readonly envScript: boolean;
   readonly docs: readonly string[];
-  readonly hook: boolean;
   readonly hasBuild: boolean;
 }
 
@@ -86,7 +90,6 @@ export interface HarnessInventory {
   readonly binLines: number;
   readonly libFiles: number;
   readonly libLines: number;
-  readonly hook: boolean;
   readonly docs: readonly string[];
   readonly docBytes: number;
   readonly guideLines: number | null;
@@ -105,9 +108,26 @@ function canRun(path: string): boolean {
   }
 }
 
+const isFolder = (path: string) => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+
+const isPythonBin = (dir: string): boolean => {
+  try {
+    const resolved = realpathSync(dir);
+    return existsSync(join(dirname(resolved), "pyvenv.cfg")) || existsSync(join(resolved, "python3"));
+  } catch {
+    return false;
+  }
+};
+
 function programsAt(toolTree: string | null, toolBuild: string | null = null) {
   const found = new Map<string, string>();
-  for (const dir of toolchainSearchDirs(toolTree, toolBuild)) {
+  const dirs = [
+    ...(toolTree === null ? [] : toolchainSearchDirs(toolTree)),
+    ...(toolBuild === null
+      ? []
+      : toolchainSearchDirs(null, toolBuild).filter((dir) => isFolder(dir) && !isPythonBin(dir))),
+  ];
+  for (const dir of dirs) {
     for (const name of readdirSync(dir).toSorted(compareCodeUnits)) {
       const path = join(dir, name);
       if (!found.has(name) && canRun(path)) found.set(name, path);
@@ -120,9 +140,6 @@ export const installedPrograms = (toolTree: string | null, toolBuild: string | n
   ...programsAt(toolTree, toolBuild).keys(),
 ];
 
-export const beforeSubmitHook = (toolTree: string | null): string | null =>
-  executableIn(toolTree, "hooks/before_submit");
-
 function containedReal(path: string, root: string): string | null {
   try {
     const real = realpathSync(path);
@@ -132,14 +149,13 @@ function containedReal(path: string, root: string): string | null {
   }
 }
 
-function executableIn(toolTree: string | null, path: string): string | null {
-  if (toolTree === null) return null;
-  const candidate = join(toolTree, path);
+function executableIn(toolTree: string | null, path: string): boolean {
+  if (toolTree === null) return false;
   try {
-    const real = realpathSync(candidate);
-    return containsPath(real, realpathSync(toolTree)) && canRun(real) ? candidate : null;
+    const real = realpathSync(join(toolTree, path));
+    return containsPath(real, realpathSync(toolTree)) && canRun(real);
   } catch {
-    return null;
+    return false;
   }
 }
 
@@ -222,19 +238,18 @@ export function harnessCapabilities(
   toolBuild: string | null = null,
 ): HarnessCapabilities {
   if (toolTree === null || !existsSync(toolTree)) {
-    return { programs: [], libraries: [], envScript: false, docs: [], hook: false, hasBuild: false };
+    return { programs: [], libraries: [], envScript: false, docs: [], hasBuild: false };
   }
   const bash = presets.includes("bash");
   const own = bash ? installedPrograms(toolTree) : [];
   return {
     editable:
       (bash || presets.includes("edit") || presets.includes("write")) && tools.length + own.length > 0,
-    toolCli: bash && tools.length > 0,
+    registered: bash && tools.length > 0,
     programs: bash ? installedPrograms(toolTree, toolBuild) : [],
     libraries: bash || presets.includes("read") ? ownFiles(stateDir).paths.filter(isLibraryPath) : [],
     envScript: toolTreeEnv(toolTree) !== undefined,
     docs: installedDocs(toolTree).map(({ name }) => name),
-    hook: beforeSubmitHook(toolTree) !== null,
     hasBuild: toolBuild !== null,
   };
 }
@@ -246,8 +261,6 @@ function guideSize(stateDir: string): Pick<HarnessInventory, "guideLines" | "gui
     ? { guideLines: nonblankLines(readFileSync(guide, "utf8")), guideBytes: stat.size }
     : { guideLines: null, guideBytes: 0 };
 }
-
-const isFolder = (path: string) => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
 
 function linesOf(files: readonly { readonly full: string }[]): number {
   const texts = files.filter(({ full }) => !readHeadSync(full, HEAD_BYTES).includes(0));
@@ -269,7 +282,6 @@ export function harnessInventory(stateDir: string): HarnessInventory | null {
     binLines: linesOf(written.filter(({ path }) => isBinPath(path))),
     libFiles: libraries.length,
     libLines: linesOf(libraries),
-    hook: beforeSubmitHook(tree) !== null,
     docs: docs.map(({ name }) => name),
     docBytes: docs.reduce((sum, { bytes }) => sum + bytes, 0),
     ...guideSize(stateDir),
@@ -314,7 +326,6 @@ export function formatHarnessInventory(inv: HarnessInventory): string {
   return [
     `${plural(inv.programs.length, "program")}${inv.binLines > 0 || names !== "" ? ` (${String(inv.binLines)}L${names})` : ""}`,
     inv.libFiles > 0 && `${String(inv.libFiles)} lib (${String(inv.libLines)}L)`,
-    inv.hook && "hook",
     inv.docs.length > 0 && `${plural(inv.docs.length, "doc")} (${formatBytes(inv.docBytes)})`,
     inv.guideLines === null
       ? "guide none"
@@ -325,31 +336,24 @@ export function formatHarnessInventory(inv: HarnessInventory): string {
 }
 
 function programTools(declared: readonly JsonValue[], tree: string | null): ProgramTool[] {
-  const names = new Set<string>([
-    ...CODING_TOOLS,
-    "ana-tool",
-    "submit",
-    "web_search",
-    "WebSearch",
-    "before_submit",
-  ]);
+  const names = new Set<string>([...CODING_TOOLS, "submit", "web_search", "WebSearch", WITHDRAWN_COMMAND]);
   return declared.map((entry) => {
     const { name, description, parameters } = asRecord(entry) ?? {};
     if (
       !isString(name) ||
-      !IDENTIFIER.test(name) ||
+      !TOOL_NAME.test(name) ||
       name.startsWith("mcp__") ||
       names.has(name) ||
       Object.hasOwn(Object.prototype, name)
     )
       throw new Error(
-        `${TOOLS_SPEC_FILE} needs distinct tool names matching ${IDENTIFIER.source} without replacing built-ins`,
+        `${TOOLS_SPEC_FILE} needs distinct tool names of at most 45 letters, digits, _ or -, that start with a letter, not with mcp__, and replace no built-in: ${textOf(name)}`,
       );
     names.add(name);
     const fields = asRecord(parameters);
     if (!isString(description) || description.trim() === "" || fields === null)
       throw new Error(`${TOOLS_SPEC_FILE} needs a description and parameters for ${name}`);
-    if (executableIn(tree, `bin/${name}`) === null)
+    if (!executableIn(tree, `bin/${name}`))
       throw new Error(`${TOOLS_SPEC_FILE} needs an executable at ${TOOL_TREE_DIR}/bin/${name}`);
     const keys = Object.keys(fields).toSorted(compareCodeUnits);
     const properties = keys.map((field) => {
@@ -361,6 +365,11 @@ function programTools(declared: readonly JsonValue[], tree: string | null): Prog
         throw new Error(`${TOOLS_SPEC_FILE} has an invalid parameter ${field} for ${name}`);
       if (parameter === null) return [field, schema] as const;
       const { description: help, optional, enum: choices } = parameter;
+      const unknown = Object.keys(parameter).filter((key) => !PARAMETER_KEYS.has(key));
+      if (unknown.length > 0)
+        throw new Error(
+          `${TOOLS_SPEC_FILE} has unknown keys ${unknown.join(", ")} for ${name}.${field}: use ${[...PARAMETER_KEYS].join(", ")}`,
+        );
       if (!isString(help) || help.trim() === "" || !(optional === undefined || isBoolean(optional)))
         throw new Error(
           `${TOOLS_SPEC_FILE} has an invalid description or optional flag for ${name}.${field}`,
@@ -417,6 +426,17 @@ export async function openHarness(dir: string): Promise<Harness> {
     throw new Error(`${TOOLS_SPEC_FILE} needs presets and tools lists`);
   }
   const toolTree = snapshot.tree === null ? null : resolve(dir, TOOL_TREE_DIR);
+  const withdrawn = [
+    ...WITHDRAWN_HOOKS.filter((path) => executableIn(toolTree, path)),
+    ...(hasWholeToken(snapshot.guide ?? "", WITHDRAWN_COMMAND)
+      ? [`${WITHDRAWN_COMMAND} in ${GUIDE_FILE}`]
+      : []),
+  ];
+  if (withdrawn.length > 0) {
+    throw new Error(
+      `${withdrawn.join(" and ")}: no solve runs this any more. Remove it, or use the harness at the commit that built it`,
+    );
+  }
   const read = portableGuide(snapshot.guide ?? "");
   return {
     guide: read.trim() === "" ? null : read,

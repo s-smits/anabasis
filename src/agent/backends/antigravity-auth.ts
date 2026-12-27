@@ -4,7 +4,7 @@ import { asArray, asRecord, isNumber, isString, type JsonObject, textOf } from "
 import { homedir, tmpdir } from "../../meta/os.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 import { dirname, join } from "../../meta/path.ts";
-import { decodeOutput, runSync } from "../../meta/subprocess.ts";
+import { decodeOutput, runSync, SECRET_ENV_NAME, splitSecretEnv } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
 
 export const CODEX = "openai-codex";
@@ -63,7 +63,6 @@ export const ANTIGRAVITY_PROVIDER = "antigravity";
 const CLI_ENV = "ANA_ANTIGRAVITY_CLI";
 const USAGE_TIMEOUT_MS = 10_000;
 const LOGIN_FOLDERS = [".gemini/antigravity-cli", "Library/Keychains", ".local/share/keyrings"];
-const LOGIN_VARIABLE = /_(?:KEY|OAUTH_TOKEN\d*|AUTH_TOKEN_JSON)$/u;
 
 export type AntigravityAuthState = "ready" | "unauthenticated" | "missing" | "invalid";
 
@@ -93,14 +92,14 @@ export function parseJsonObject(text: string): JsonObject | null {
   }
 }
 
-export const isLoginVariable = (name: string): boolean => LOGIN_VARIABLE.test(name);
+export const isLoginVariable = (name: string): boolean => SECRET_ENV_NAME.test(name);
 
 export function antigravityEnv(
   overrides?: Readonly<Record<string, string | undefined>>,
 ): Record<string, string> {
-  const inherited = Object.entries(runtimeProcess.env).filter(([name]) => !isLoginVariable(name));
+  const { clean } = splitSecretEnv(runtimeProcess.env);
   return Object.fromEntries(
-    Object.entries({ ...Object.fromEntries(inherited), ...overrides }).filter(
+    Object.entries({ ...clean, ...overrides }).filter(
       (entry): entry is [string, string] => entry[1] !== undefined,
     ),
   );

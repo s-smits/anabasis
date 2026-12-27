@@ -20,6 +20,7 @@ import { asRecord, isNumber, isString, type JsonObject } from "../src/meta/json-
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";
+import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import { reportLines } from "../tools/campaign/round.ts";
 import { stageExam } from "../tools/campaign/exam.ts";
 import { HOST_TOOLS_FILE } from "../src/kernel/verify.ts";
@@ -100,6 +101,7 @@ import { activeClockOf as clockOf } from "#skills/main/logs.ts";
 import { conditionOf, roundSolves } from "./helpers/logged-round.ts";
 import { wriCampaign } from "./helpers/wri-campaign.ts";
 import { lay } from "./helpers/lay.ts";
+import { matching } from "./helpers/matchers.ts";
 import { logged } from "./helpers/logged.ts";
 
 const [SOLVE_STARTED, SOLVE_FINISHED, SOLVE_CALL] = [
@@ -445,8 +447,7 @@ describe("a lane's report, as the synthesis collects it", () => {
         return [each, [...fault.matchAll(/Q\d+/gu)].map(([id]) => id)];
       }),
     );
-    const open = lanes.filter((each) => !each.blind && !each.isolated);
-    expect(open.filter((each) => (owedBy.get(each) ?? []).length === 0).map(({ number }) => number)).toEqual(
+    expect(lanes.filter((each) => (owedBy.get(each) ?? []).length === 0).map(({ number }) => number)).toEqual(
       [],
     );
     expect(new Set([...owedBy.values()].flat())).toEqual(new Set([...ids, "Q99", "Q98"]));
@@ -479,13 +480,11 @@ describe("a lane's report, as the synthesis collects it", () => {
     );
     expect(invalid6.state).toBe("invalid");
 
-    const unframed = new Set(lanes.filter((each) => each.blind || each.isolated).map(({ number }) => number));
     const index = reportIndex(
       [answered4, answered5, invalid6],
       (number) => `/r/${String(number)}.md`,
       [],
       text,
-      unframed,
     );
     expect(index).toContain("- p1: confirmed by lane 4");
     const scorecardLine = index.split("\n").find((line) => line.includes("Scorecard:")) ?? "";
@@ -2199,7 +2198,7 @@ describe("the hours between two events", () => {
       }),
     ];
     expect(scoreRows(logEvents).join("\n")).toContain(
-      "cross-arm unanimous 1/2 (50.0%), larger wins by total bytes 1/1 (100.0%), by single .md bytes 1/1 (100.0%); new arm wins when its .md is longer 1/1 (100.0%), shorter 0/0",
+      "cross-arm unanimous 1/2 (50.0%) (1 for the new arm, 0 against), larger wins by total bytes 1/1 (100.0%), by single .md bytes 1/1 (100.0%); new arm wins when its .md is longer 1/1 (100.0%), shorter 0/0",
     );
     expect(pairRows(logEvents).join("\n")).toContain("== g-1 judge preferences (1 completed pairs");
     const sizes = logEvents.map(({ at, kind, data }) => {
@@ -2219,8 +2218,14 @@ describe("the hours between two events", () => {
         : e,
     );
     expect(scoreRows(split).join("\n")).toContain(
-      "cross-arm unanimous 0/2 (0.0%), larger wins by total bytes 0/0, by single .md bytes 0/0",
+      "cross-arm unanimous 0/2 (0.0%) (0 for the new arm, 0 against), larger wins by total bytes 0/0, by single .md bytes 0/0",
     );
+    const lost = logEvents.map((e) =>
+      e.kind === "referee.pair" && e.data.comparison === "g-1"
+        ? { ...e, data: { ...e.data, judge: -1, holistic: -1 } }
+        : e,
+    );
+    expect(scoreRows(lost).join("\n")).toContain("1/2 (50.0%) (0 for the new arm, 1 against)");
     const withSkipped: LogEvent[] = [
       ...logEvents,
       logged(t1, "referee.pair", {
@@ -2244,7 +2249,7 @@ describe("the hours between two events", () => {
       "x-1, h-built: 1 tasks, 2 valid (0), >=best 0/0, within 0.01 0/0, median vs best none",
     );
     expect(aim).toContain(
-      "first-comparison saturation (reference valid on all solves, no code headroom): 1/1 (100.0%); by writer: x-1 1/1",
+      "first-comparison saturation (reference valid on all solves, no headroom): 1/1 (100.0%); by writer: x-1 1/1",
     );
     expect(aim).toContain("saturated redraws: 1/2 draws (50.0%), billed $1.20 (solves $0.60, judge $0.60)");
     const crossRefEvents = logEvents.map((event) =>
@@ -2829,26 +2834,27 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
     try {
       const examDir = join(work, "exam-run");
       mkdirSync(examDir, { recursive: true });
+      const handedIn = (v: string) => ({
+        answer: { files: ["v.txt"] },
+        files: [{ path: "v.txt", text: `${v}\n` }],
+      });
       const draft = {
         domain: "demo",
         scope: "check positive numbers",
         conventions: "return v",
         rules: [{ id: "R1", statement: "v must be positive", source: "demo" }],
-        answerFormat: {
-          type: "object",
-          properties: { v: { type: "number" } },
-          required: ["v"],
-          additionalProperties: false,
-        },
         checks: [{ id: "positive", rule: "R1", assertion: "v > 0" }],
+        submittedDir: "submitted" as const,
+        evaluatorLanguage: "python" as const,
         evaluator:
-          'export const checks = { positive: ({ artifact }) => typeof artifact?.v === "number" && artifact.v > 0 };',
+          "def check(check_id, request, runtime):\n    return any(f['path'] == 'v.txt' and float(f['text']) > 0 for f in request['files'])\n",
         tasks: [{ family: "f1", publicInput: { x: 1 }, hidden: null }],
-        accept: [{ task: 0, answer: { v: 1 } }],
-        reject: [{ task: 0, answer: { v: 0 }, rule: "R1", check: "positive" }],
+        accept: [{ task: 0, ...handedIn("1") }],
+        reject: [{ task: 0, ...handedIn("0"), rule: "R1", check: "positive" }],
       };
       const { checks: stagedChecks } = stageExam(examDir, draft);
       const examLogPath = join(examDir, "log.jsonl");
+      const refused = handedIn("0");
       const examEvents: LogEvent[] = [
         logged(at, "campaign.opened", { prompt: "demo", starter: h0 }),
         logged(at, "exam.drafted", { session: "d-1", draft }),
@@ -2867,8 +2873,10 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
           solve: "s-grade",
           task: "t-grade",
           kind: "fail",
-          answer: { v: 0 },
-          checker: { kind: "rejected", blocking: ["positive"], detail: "v <= 0" },
+          answer: refused.answer,
+          files: keepAnswerFiles(examLogPath, textFiles(refused.files)).map((file) => ({ ...file })),
+          blocking: ["positive"],
+          details: { positive: "v <= 0" },
         }),
         logged(at, SOLVE_FINISHED, { solve: "s-grade", ending: "rejected" }),
         logged(at, "referee.finding", {
@@ -2876,7 +2884,7 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
           ruling: "solver-fail",
           check: "positive",
           rule: "R1",
-          field: "$.v",
+          field: "file:v.txt",
           reason: "zero fails positive",
           probes: [1],
           probeRows: [
@@ -2885,7 +2893,7 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
               original: { kind: "rejected", blocking: ["positive"] },
               changed: { kind: "passed" },
               moved: ["positive"],
-              changes: [{ path: "$.v", value: "1" }],
+              changes: [{ path: "file:v.txt", value: "1" }],
             },
           ],
         }),
@@ -2894,51 +2902,23 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       expect(checkRows(examEvents, programOnDisk(examLogPath))[0]).toMatch(
         new RegExp(`on disk ${RegExp.escape(stagedChecks)} at [0-9a-f]{8}`, "u"),
       );
-      const ansFile = join(work, "ans.json");
-      writeFileSync(ansFile, JSON.stringify({ v: 1 }));
-      const ansDir = join(work, "answers");
-      lay(ansDir, { "t-grade--1.json": JSON.stringify({ v: 1 }) });
+      const answers = join(work, "answers");
+      lay(answers, { "t-grade/v.txt": "2\n", "t-grade--low/v.txt": "-1\n", "t-none/v.txt": "1\n" });
       const gradeLines: string[] = [];
       const emit = (line: string) => {
         gradeLines.push(line);
       };
-      for (const opts of [
-        {
-          log: examLogPath,
-          task: "t-grade",
-          answer: ansFile,
-          solve: undefined,
-          set: ["v=2"],
-          answers: undefined,
-          emit,
-        },
-        {
-          log: examLogPath,
-          task: undefined,
-          answer: undefined,
-          solve: "s-grade",
-          set: [],
-          answers: undefined,
-          emit,
-        },
-        {
-          log: examLogPath,
-          task: undefined,
-          answer: undefined,
-          solve: undefined,
-          set: [],
-          answers: ansDir,
-          emit,
-        },
-      ]) {
-        expect(await grade(opts)).toBe(0);
-      }
-      const gradedText = gradeLines.join("\n");
-      expect(gradedText).toContain("set $.v: 1 -> 2");
-      expect(gradedText).toContain("with the change: pass");
-      expect(gradedText).toContain("recorded: fail");
-      expect(gradedText).toContain("regraded: fail positive");
-      expect(gradedText).toMatch(/t-grade--1\.json\s+[0-9a-f]{8}\s+t-grade\s+pass/u);
+      for (const named of [
+        { solve: "s-grade", answers: undefined },
+        { solve: undefined, answers },
+      ])
+        expect(await grade({ log: examLogPath, ...named, emit })).toBe(0);
+      expect(gradeLines).toEqual([
+        "s-grade  t-grade  recorded: fail positive, regraded: fail positive",
+        matching(/^t-grade +[0-9a-f]{8} +1 file +t-grade +pass$/u),
+        matching(/^t-grade--low +[0-9a-f]{8} +1 file +t-grade +fail positive$/u),
+        matching(/^t-none +[0-9a-f]{8} +1 file +t-none +no such task in the log or the pack$/u),
+      ]);
 
       const repoRoot = resolve(import.meta.dirname, "..");
       const spawn = (rel: string, ...args: string[]) =>
@@ -2950,10 +2930,6 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       const wriRead = spawn("tools/wri/wri.ts", "read", "--log", examLogPath);
       expect(wriRead.exitCode).toBe(0);
       expect(wriRead.stdout.toString()).toContain("A. campaign and log");
-      const drafts = ["--siblings", "--public"].map((flag) =>
-        spawn("tools/wri/drafted.ts", examLogPath, flag),
-      );
-      expect(drafts.map(({ exitCode }) => exitCode)).toEqual([0, 2]);
       const rejOut = spawn("tools/wri/rejections.ts", examLogPath, "--solve", "s-grade");
       expect(rejOut.exitCode).toBe(0);
       expect(rejOut.stdout.toString()).toContain("probe 1 (cited):");

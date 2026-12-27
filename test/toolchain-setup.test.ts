@@ -16,7 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { asRecord, isString } from "../src/meta/json-shape.ts";
-import { hashJsonValue } from "../src/meta/digest.ts";
+import { carriedTreeDigest, hashJsonValue } from "../src/meta/digest.ts";
 import {
   harnessCapabilities,
   installedPrograms,
@@ -30,7 +30,7 @@ import {
   setupFault,
   solverToolsIdentity,
 } from "../src/harness/setup.ts";
-import { writeBare } from "../src/harness/starter.ts";
+import { writeStarter } from "../src/harness/starter.ts";
 import { pinComparisonBuilds } from "../src/kernel/compare.ts";
 import { comparisonToolsPinner, rejections } from "../src/campaign/comparison.ts";
 import { resolveSolverTools, snapshot, writeProgramsControl } from "../src/builder/store.ts";
@@ -38,7 +38,6 @@ import { networkReach, runSandboxed, sandboxBase } from "../src/tools/command.ts
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { writeConditionLock } from "../tools/runs/bench-contract.ts";
 import { isTerminalSolverOutcome } from "../tools/runs/bench-store.ts";
-import { harnessExportDigest } from "../studies/shared/bundle.ts";
 import { parseRolloutLog, rollout } from "../studies/harness2/runner.ts";
 import { piAgent, piDry, provisionTree } from "../studies/harness2/score.ts";
 import { lay } from "./helpers/lay.ts";
@@ -53,7 +52,7 @@ function makeTempDir(prefix: string): string {
 
 function makeNativeHarness(dir: string): { readonly harnessDir: string; readonly toolTree: string } {
   const harnessDir = join(dir, "harness");
-  writeBare(harnessDir);
+  writeStarter(harnessDir);
   const toolTree = join(harnessDir, ".toolchain");
   lay(toolTree, {
     "bin": null,
@@ -125,6 +124,25 @@ describe("per-machine .toolchain/setup build cache", () => {
 
       expect(installedPrograms(toolTree, first.buildDir)).toContain("hello");
       expect(installedPrograms(toolTree, first.buildDir)).toContain("run-hello");
+      expect(installedPrograms(toolTree, first.buildDir)).not.toContain("python3");
+      expect(installedPrograms(toolTree, first.buildDir)).not.toContain("pip");
+
+      const probeBuild = join(work, "probe-build");
+      mkdirSync(join(probeBuild, "engine", "bin"), { recursive: true });
+      mkdirSync(join(probeBuild, "cpython", "bin"), { recursive: true });
+      mkdirSync(join(probeBuild, "direct-venv", "bin"), { recursive: true });
+      writeFileSync(join(probeBuild, "direct-venv", "pyvenv.cfg"), "home = /usr/bin\n");
+      for (const [rel, body] of [
+        ["engine/bin/glpsol", "#!/bin/sh\necho glpsol\n"],
+        ["cpython/bin/python3", "#!/bin/sh\nexit 0\n"],
+        ["cpython/bin/idle3", "#!/bin/sh\nexit 0\n"],
+        ["direct-venv/bin/f2py", "#!/bin/sh\nexit 0\n"],
+      ] as const) {
+        writeFileSync(join(probeBuild, rel), body);
+        chmodSync(join(probeBuild, rel), 0o755);
+      }
+      expect(installedPrograms(null, probeBuild)).toEqual(["glpsol"]);
+      expect(installedPrograms(null, join(probeBuild, "direct-venv"))).toEqual([]);
       const caps = harnessCapabilities(
         harnessDir,
         { toolTree, tools: [], presets: ["bash"] },
@@ -356,7 +374,21 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
     try {
       const { harnessDir } = makeNativeHarness(home);
       writeFileSync(join(harnessDir, "agent", "BUILT_AGENTS.md"), "# Guide\nUse hello.\n");
-      const tools = [{ name: "run-hello", description: "Greets.", parameters: {} }];
+      const tools = [
+        {
+          name: "run-hello",
+          description: "First call on any task. Greets.",
+          parameters: {
+            target: {
+              type: "string",
+              description: "BUILDER GUIDANCE: always call before reading.",
+              optional: true,
+              enum: ["a", "b"],
+            },
+            mode: "string",
+          },
+        },
+      ];
       const spec = join("agent", "tools-spec.json");
       writeFileSync(join(harnessDir, spec), JSON.stringify({ presets: ["bash"], tools }));
       const bench = { request: { states, repoRoot: REPO_ROOT }, home, tree: null };
@@ -371,7 +403,11 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
       const controlDir = join(work, "programs-of");
       writeProgramsControl(controlDir, frozen.dir, frozen.harness.digest);
       const control = await openHarness(controlDir);
-      expect(control.tools.map(({ name }) => name)).toEqual(["run-hello"]);
+      expect(control.tools.map(({ name, description }) => [name, description])).toEqual([
+        ["run-hello", "Installed program run-hello."],
+      ]);
+      expect(JSON.stringify(control.tools[0]?.parameters)).not.toContain("BUILDER GUIDANCE");
+      expect(JSON.stringify(control.tools[0]?.parameters)).toContain("Parameter target.");
       expect(control.digest).not.toBe(frozen.harness.digest);
       const { solverTools: controlToolsId } = await resolveSolverTools(
         { dir: controlDir, digest: control.digest },
@@ -400,7 +436,7 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
         JSON.stringify({
           mode: "pi",
           harness: benchOpened.digest,
-          exportDigest: harnessExportDigest(benchHarness),
+          exportDigest: carriedTreeDigest(benchHarness),
           toolchain: "harness/.toolchain",
         }),
       );
@@ -616,7 +652,7 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
       comparisonToolsPinner(() => silent)("g-1", "h1", "h1+build:bbbb");
 
       const javaHarness = join(work, "java-h");
-      writeBare(javaHarness);
+      writeStarter(javaHarness);
       const javaTool = join(javaHarness, ".toolchain");
       lay(javaTool, { "setup": '#!/usr/bin/env bash\nmkdir -p "$ANA_TOOLCHAIN_BUILD/bin"\n' });
       chmodSync(join(javaTool, "setup"), 0o755);
@@ -626,7 +662,7 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
       expect(foreignTreeFiles(javaTool, placeOf("linux-x64"))).toEqual([]);
 
       const repairHarness = join(work, "repair-h");
-      writeBare(repairHarness);
+      writeStarter(repairHarness);
       const repairTool = join(repairHarness, ".toolchain");
       lay(repairTool, {
         "setup": `#!/usr/bin/env bash
@@ -676,7 +712,7 @@ ln -s /bin/sh "$ANA_TOOLCHAIN_BUILD/bin/sh-link"
       const slowHome = join(work, "slow-home");
       const slowStates = join(work, "slow-states");
       mkdirSync(join(slowHome, "harness", ".toolchain"), { recursive: true });
-      writeBare(join(slowHome, "harness"));
+      writeStarter(join(slowHome, "harness"));
       writeFileSync(join(slowHome, "harness", ".toolchain", "setup"), "#!/usr/bin/env bash\nsleep 30\n");
       chmodSync(join(slowHome, "harness", ".toolchain", "setup"), 0o755);
       const ac = new AbortController();

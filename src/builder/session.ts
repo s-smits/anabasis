@@ -18,13 +18,15 @@ import {
 import { billedParts, priceKey } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { type Cap, INTERRUPTED, spent } from "../kernel/reports.ts";
-import { opened as openedInput, taskFiles, taskStates } from "../kernel/task.ts";
+import { opened as openedInput, taskFiles } from "../kernel/answer-files.ts";
+import { taskStates } from "../kernel/task.ts";
 import { lstatSync, mkdirSync, readdirSync, replaceFile, rmSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, asString, isString, keyIfDefined, numberOf } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
 import type { AuditFinding, AuditorConfig } from "../audit/auditor.ts";
+import type { TaskReview } from "../audit/batch.ts";
 import { type CommandSandbox, linkInput, networkReach, sandboxBase } from "../tools/command.ts";
 import { endingWith, type PublicResource, tavilySearchTools } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
@@ -37,6 +39,7 @@ import { type AgentRun, type AgentSpec, type AgentTool, runAgent, sessionClock }
 import { budgetLeft, COMPACTED_OPENING_CUE, type Opening, openingOf } from "../campaign/opening.ts";
 import { short } from "../campaign/admission.ts";
 import { campaignOf } from "../campaign/summary.ts";
+import { taskFolder } from "./delivered.ts";
 import {
   comparisonProgramUsageMap,
   copyHarness,
@@ -63,6 +66,7 @@ import {
 import {
   type Bench,
   finishTool,
+  layWork,
   listedPractice,
   practiceFeedback,
   practiceLeft,
@@ -109,7 +113,6 @@ export interface BuildRequest {
   readonly repoRoot: string;
   readonly externalWebSearch?: boolean | undefined;
   readonly otherTrees?: readonly string[] | undefined;
-  readonly packRoots?: readonly string[] | undefined;
   readonly practise: (
     task: PracticeTask,
     harness: string,
@@ -117,6 +120,7 @@ export interface BuildRequest {
     kill: AbortSignal,
   ) => Promise<Practised>;
   readonly practiceReviewer?: AuditorConfig | undefined;
+  readonly reviewTasks?: TaskReview | undefined;
   readonly auditor?:
     ((solve: string, task: PracticeTask, kill: AbortSignal) => Promise<AuditFinding>) | undefined;
   readonly cap?: Cap | undefined;
@@ -161,10 +165,8 @@ export async function keepPractised(log: string, id: string, states: string): Pr
     append(log, "build.checkpoint", { session: id, harness: opened.harness.digest });
 }
 
-const practiceSlug = (task: PublicTask) => task.taskId.replaceAll(/[^A-Za-z0-9._-]+/gu, "-");
-
 export function practiceDocument(task: PublicTask) {
-  const publicInput = openedInput(task.publicInput, `shared/practice/${practiceSlug(task)}/files`);
+  const publicInput = openedInput(task.publicInput, `shared/practice/${taskFolder(task.taskId)}/files`);
   return {
     files: taskFiles(task.publicInput),
     json: capturedJsonStringify(publicView({ ...task, publicInput }), null, 2),
@@ -177,9 +179,12 @@ export function publishShared(
   resources: readonly PublicResource[],
 ): void {
   mkdirSync(sharedDir, { recursive: true });
+  const { objective, ...shown } = publicContract(contract);
+  const items = objective?.items?.map(({ id, kind }) => ({ id, ...keyIfDefined("kind", kind) }));
+  const unweighed = { ...objective, ...keyIfDefined("items", items) };
   replaceFile(
     join(sharedDir, "contract.json"),
-    `${capturedJsonStringify(publicContract(contract), null, 2)}\n`,
+    `${capturedJsonStringify({ ...shown, ...keyIfDefined("objective", objective && unweighed) }, null, 2)}\n`,
   );
   replaceFile(join(sharedDir, "resources.json"), `${capturedJsonStringify(resources, null, 2)}\n`);
 }
@@ -193,8 +198,7 @@ export function layPractice(
   const published = new Set(previous.map(({ version }) => version));
   const stale = new Set(readdirSync(into));
   for (const { version, task } of tasks) {
-    const slug = practiceSlug(task);
-    if (/^\.*$/u.test(slug)) throw new Error(`${task.taskId} names no practice file`);
+    const slug = taskFolder(task.taskId);
     stale.delete(`${slug}.json`);
     stale.delete(slug);
     if (published.has(version)) continue;
@@ -228,6 +232,7 @@ async function makeBench(request: BuildRequest, parent: string, began: number, s
     tree: null,
     shown: new Map(),
     spent: 0,
+    inFlight: 0,
     faulty: new Set(),
     faults: [],
     halt,
@@ -286,11 +291,20 @@ export async function session(
   const { practiceSolves, ...sessionLimits } = limits;
   const boundedByBudget = request.campaign !== undefined && openingOf(before)?.budget != null;
   let last: LogEvent["data"] | undefined;
+  let hasSucceededTurn = false;
   if (prior !== undefined) {
     eachEvent(
       log,
       (event) => {
         if (event.data.activeSeconds !== undefined) last = event.data;
+        if (
+          (event.kind === "build.call" && event.data.tool !== "steer") ||
+          (event.kind === "build.turn" &&
+            event.data.stopReason !== "error" &&
+            event.data.stopReason !== "aborted" &&
+            !isString(event.data.error))
+        )
+          hasSucceededTurn = true;
       },
       (kind) => kind !== "build.turn" && kind !== "build.call",
     );
@@ -304,6 +318,7 @@ export async function session(
   );
   publishShared(active.bench.sharedDir, request.contract, request.resources);
   layPractice(active.bench);
+  layWork(active.bench);
   if (prior === undefined) {
     append(log, BUILD_STARTED, {
       ...keyIfDefined("durable", store === undefined ? undefined : true),
@@ -326,7 +341,7 @@ export async function session(
   const persistence =
     store === undefined
       ? undefined
-      : { dir: store, offset: numberOf(last?.turn), elapsed: active.clock.seconds };
+      : { dir: store, offset: hasSucceededTurn ? numberOf(last?.turn) : 0, elapsed: active.clock.seconds };
   if (last?.tool === "finish" && last.isError === false) {
     const args = asRecord(last.args);
     active.bench.note = asString(args?.note)?.trim() ?? null;
@@ -516,7 +531,6 @@ async function converse(
     tools,
     ...keyIfDefined("env", env),
     toolTree: join(bench.home, HOME_TOOL_TREE),
-    toolCliStaging: bench.staged,
     trace: { log, of: "build" },
     before: halted,
     afterTools: async () => (early.length === 0 ? null : early.splice(0).join("\n\n")),
@@ -704,7 +718,7 @@ export async function build(request: BuildRequest): Promise<Built> {
     const sandbox: CommandSandbox = {
       base: await sandboxBase(
         dirs,
-        { repoRoot: request.repoRoot, otherTrees: request.otherTrees, packRoots: request.packRoots },
+        { repoRoot: request.repoRoot, otherTrees: request.otherTrees },
         "a Builder",
       ),
       dirs,

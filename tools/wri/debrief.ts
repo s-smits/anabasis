@@ -205,7 +205,11 @@ function discoverJudgeTarget(
   role: "draft-judge" | "pairwise-judge" | "rejection-judge",
 ): DiscoveredTarget | null {
   const kind =
-    role === "draft-judge" ? "referee.draft" : role === "pairwise-judge" ? "referee.pair" : "referee.finding";
+    role === "draft-judge"
+      ? "referee.draft"
+      : role === "rejection-judge"
+        ? "referee.finding"
+        : (["referee.pair", "referee.marks"] as const);
   const all = eventsOf(events, kind).map(({ event }) => event);
   const session = asString(all.at(-1)?.data.session);
   const active = all.filter((event) => judgeReaders(event).length > 0);

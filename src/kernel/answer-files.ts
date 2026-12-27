@@ -10,6 +10,7 @@ import {
 } from "../meta/filesystem.ts";
 import {
   asRecord,
+  asString,
   isNumber,
   isString,
   type JsonObject,
@@ -42,18 +43,9 @@ export interface FileManifest {
 }
 
 const SHOWN_BYTES = 4096;
-export const ANSWER_FORMAT_FILE = "public/answer-format.json";
-export const BEFORE_SUBMIT_NUDGE_PREFIX = "Submit paused by harness before_submit hook";
 const NAME_BYTES = 255;
 
-export const ANSWER_FILE = "answer.json";
 export const DELIVERABLES = { folder: "deliverables", count: 64, bytes: 16 * 1024 * 1024 };
-const RESERVED_ROOTS = ["public", DELIVERABLES.folder, ANSWER_FILE] as const;
-export function isReservedWorkspacePath(path: string): boolean {
-  const lower = path.toLowerCase();
-  return RESERVED_ROOTS.some((root) => lower === root || lower.startsWith(`${root}/`));
-}
-export const TASK_FILES = "public/files";
 
 function filing(): (path: string, bytes: Buffer) => AnswerFile {
   let left = DELIVERABLES.bytes;
@@ -104,12 +96,6 @@ export function manifestOf(value: JsonValue | undefined): FileManifest[] {
   return manifest;
 }
 
-function checkCaptureBounds(count: number, totalBytes: number): void {
-  if (count > DELIVERABLES.count || totalBytes > DELIVERABLES.bytes) {
-    throw new Error("answer files exceed the capture's bounds");
-  }
-}
-
 export function capturedBuffers(
   rows: readonly { readonly path: string; readonly bytes: Uint8Array }[],
 ): AnswerFile[] {
@@ -120,7 +106,10 @@ export function capturedBuffers(
     total += buf.length;
     return filed(path, buf);
   });
-  checkCaptureBounds(files.length, total);
+  if (files.length > DELIVERABLES.count || total > DELIVERABLES.bytes) {
+    throw new Error("answer files exceed the capture's bounds");
+  }
+  if (!safePaths(files.map((file) => file.path))) throw new Error("invalid answer file path");
   return files;
 }
 
@@ -154,29 +143,86 @@ export function textFiles(rows: readonly ControlFile[]): AnswerFile[] {
   );
 }
 
+export function scanPublicFiles(publicInput: JsonValue) {
+  const [files, byIndex] = [new Map<string, Buffer>(), new Map<number, Buffer>()];
+  const raw = asRecord(publicInput)?.files;
+  if (raw === undefined) return { files, byIndex, fault: null };
+  if (!Array.isArray(raw))
+    return {
+      files,
+      byIndex,
+      fault: "publicInput.files must be an array of { path, text | base64 | entries } file entries",
+    };
+  let [fault, total]: [string | null, number] = [null, 0];
+  for (const [index, each] of raw.entries()) {
+    const row = asRecord(each);
+    const path = asString(row?.path);
+    if (path === null || row === null) {
+      fault ??= "publicInput.files entry (unnamed) has an invalid path or unreadable content";
+      continue;
+    }
+    if (!("text" in row || "base64" in row || "entries" in row)) {
+      fault ??= `publicInput.files entry "${path}" must carry text, base64, or entries`;
+      continue;
+    }
+    const bytes = fileRowBytes(row);
+    if (bytes === null) {
+      fault ??= `publicInput.files entry "${path}" has an invalid path or unreadable content`;
+      continue;
+    }
+    if ([...files.keys()].some((o) => o === path || o.startsWith(`${path}/`) || path.startsWith(`${o}/`))) {
+      fault ??= `publicInput.files path "${path}" duplicates or overlaps another file path`;
+      continue;
+    }
+    if (total + bytes.length > DELIVERABLES.bytes) {
+      fault ??= `publicInput.files exceeds the ${String(DELIVERABLES.bytes)}-byte total limit`;
+      continue;
+    }
+    files.set(path, bytes);
+    byIndex.set(index, bytes);
+    total += bytes.length;
+  }
+  return { files, byIndex, fault };
+}
+
+export const taskFiles = (publicInput: JsonValue): Map<string, Buffer> => scanPublicFiles(publicInput).files;
+
 export function mapPublicInputFiles(
   publicInput: JsonValue,
   onFile: (row: JsonObject, path: string, bytes: Buffer | null) => JsonValue,
+  byIndex?: ReadonlyMap<number, Buffer>,
 ): JsonValue {
   const record = asRecord(publicInput);
   if (record === null || !Array.isArray(record.files)) return publicInput;
   return {
     ...record,
-    files: record.files.map((entry) => {
+    files: record.files.map((entry, index) => {
       const row = asRecord(entry);
-      return row === null || !isString(row.path) ? entry : onFile(row, row.path, fileRowBytes(row));
+      if (row === null || !isString(row.path)) return entry;
+      return onFile(row, row.path, byIndex === undefined ? fileRowBytes(row) : (byIndex.get(index) ?? null));
     }),
   };
 }
 
-export function publicInputFiles(publicInput: JsonValue): (readonly [string, Buffer])[] {
-  const out: (readonly [string, Buffer])[] = [];
-  mapPublicInputFiles(publicInput, (_row, path, bytes) => {
-    if (bytes !== null) out.push([path, bytes]);
-    return null;
-  });
-  return out;
-}
+export const opened = (
+  publicInput: JsonValue,
+  filesDir = "",
+  byIndex: ReadonlyMap<number, Buffer> = scanPublicFiles(publicInput).byIndex,
+): JsonValue =>
+  mapPublicInputFiles(
+    publicInput,
+    (row, path, bytes) => {
+      if (bytes === null) return row;
+      const { text: _t, base64: _b, entries: _e, ...rest } = row;
+      return {
+        ...rest,
+        path,
+        ...keyIfDefined("file", filesDir === "" ? undefined : `${filesDir}/${path}`),
+        bytes: bytes.length,
+      };
+    },
+    byIndex,
+  );
 
 const storeOf = (log: string) => join(dirname(log), "states", DELIVERABLES.folder);
 

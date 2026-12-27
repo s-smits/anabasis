@@ -3,8 +3,8 @@ import { nonRetryableProvider } from "#src/kernel/solve.ts";
 import { requestedModels, traced, type TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/text.ts";
 import { isNumber, isString } from "#src/meta/json-shape.ts";
-import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { envRunsFile, Misused } from "./host-config.ts";
+import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
+import { argsOf, envRunsFile, Misused } from "./host-config.ts";
 import {
   allowedLogins,
   asGathered,
@@ -133,9 +133,22 @@ function refusalOnClaudeLogin(events: readonly LogEvent[], why: string, flags: r
   return false;
 }
 
-const turnsIn = (events: readonly LogEvent[]): number =>
-  eventsOf(events, ["build.turn", "exam.turn", "draft.turn", "solve.turn", "referee.turn"]).filter(
-    ({ event }) => event.data.stopReason !== "error",
+const WORK = [
+  "build.turn",
+  "exam.turn",
+  "draft.turn",
+  "solve.turn",
+  "referee.batch",
+  "referee.draft",
+  "referee.finding",
+  "referee.marks",
+  "referee.pair",
+  "referee.practice",
+] as const;
+
+const workIn = (events: readonly LogEvent[]): number =>
+  eventsOf(events, WORK).filter(
+    ({ event: { data } }) => data.stopReason !== "error" && !isString(data.error) && data.share !== null,
   ).length;
 
 function claudeWaitUntil({ events, flags, launched, now, waitMs }: TurnContext): number | null {
@@ -379,9 +392,9 @@ export function keeperOf(name: string, pool: () => Promise<readonly string[]>, w
       return false;
     }
     [waitedOn, askAt] = ["", 0];
-    const turns = turnsIn(latest);
-    barren = turn === "continue" && turns === worked ? barren + 1 : 0;
-    worked = turns;
+    const work = workIn(latest);
+    barren = turn === "continue" && work === worked ? barren + 1 : 0;
+    worked = work;
     if (barren >= BARREN) {
       act(freshNow, `went on ${String(BARREN)} times and no seat took a model turn: kept no longer`);
       return true;
@@ -450,15 +463,11 @@ async function keepGoing(run: Run, pool: () => Promise<readonly string[]>, waitM
 }
 
 export async function keep(args: readonly string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: {
-      logins: { type: "string" },
-      "wait-hours": { type: "string", default: WAIT_HOURS },
-      yes: { type: "boolean", default: false },
-      here: { type: "boolean", default: false },
-    },
+  const { values, positionals } = argsOf(args, {
+    logins: { type: "string" },
+    "wait-hours": { type: "string", default: WAIT_HOURS },
+    yes: { type: "boolean", default: false },
+    here: { type: "boolean", default: false },
   });
   const [name] = positionals;
   if (name === undefined) throw new Misused();
@@ -478,5 +487,5 @@ export async function keep(args: readonly string[]): Promise<void> {
   }
   if (keepers(name).length > 0) throw new Error(`${name} is kept already`);
   if (!values.yes) return said(run, `would be kept going on logins ${logins.join(", ")}`);
-  leaveKeeper(run, named, values["wait-hours"]);
+  await leaveKeeper(run, named, values["wait-hours"]);
 }

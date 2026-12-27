@@ -1,3 +1,4 @@
+import { WITHDRAWN_COMMAND } from "../meta/bundle-layout.ts";
 import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 
 const SHELL_WORDS: ReadonlySet<string> = new Set([
@@ -112,7 +113,9 @@ function segmentsOf(command: string): Word[][] {
     else if (inside === "'") word += char;
     else if (char === "\\") word += command[(at += 1)] ?? "";
     else if (inside !== "") word += char;
-    else if (char === "'" || char === '"') [inside, quoted] = [char, true];
+    else if (char === "#" && word === "" && !quoted) {
+      while (command[at + 1] !== undefined && command[at + 1] !== "\n") at += 1;
+    } else if (char === "'" || char === '"') [inside, quoted] = [char, true];
     else if (SPACE_CHARS.has(char)) end();
     else if (char === "&" && (/[<>]$/u.test(word) || command[at + 1] === ">")) word += char;
     else if (BREAK_CHARS.has(char) || (char === "$" && command[at + 1] === "(")) flush();
@@ -180,7 +183,7 @@ function segmentPrograms(all: readonly Word[]): SegmentResult | null {
   const program = base(first.text);
   if (NO_PROGRAM.has(program)) return EMPTY_SEGMENT;
   if (!NAME.test(program)) return null;
-  if (first.text === "ana-tool") {
+  if (first.text === WITHDRAWN_COMMAND) {
     const target = rest[0]?.text;
     return target !== undefined && NAME.test(target)
       ? targetSeg(target, hasHelpFlag(rest), [], false)

@@ -1,5 +1,6 @@
+import { isAblationPaused } from "#src/campaign/opening.ts";
 import { foreignTreeFiles, placeOf, UNAME_PLACES } from "#src/harness/setup.ts";
-import { LOG_FILE } from "#src/kernel/log.ts";
+import { CALL_KINDS, LOG_FILE, readCompact } from "#src/kernel/log.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import {
   copyTree,
@@ -14,11 +15,12 @@ import {
 import { mainTree, worktrees } from "#src/meta/git.ts";
 import { keyIfDefined } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
-import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
 import { dirname, isSafePathSegment, join, resolve } from "#src/meta/path.ts";
 import { runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { recordDegradations } from "./alerts.ts";
 import {
+  argsOf,
   type Host,
   hostNamed,
   hostsOf,
@@ -33,7 +35,16 @@ import {
 import { loginPresent, roomToStart } from "./logins.ts";
 import { continueRun, pause, said } from "./manage.ts";
 import { lastLaunch, payerOf, stillRunning } from "./receipt.ts";
-import { archiveOf, CAMPAIGNS, HERE, preparedHost, processes, publishedAt, readNamed } from "./registry.ts";
+import {
+  archiveOf,
+  CAMPAIGNS,
+  HERE,
+  preparedHost,
+  processes,
+  publishedAt,
+  readNamed,
+  writers,
+} from "./registry.ts";
 import { fetchBenches, syncRuns, verbOn } from "./snapshots.ts";
 import { outOfStep } from "./sync.ts";
 
@@ -146,18 +157,22 @@ async function relayCopy(from: End, to: End, src: string, dst: string): Promise<
   }
 }
 
+async function movedAblationPaused(from: End, to: End, sourceDir: string, treeDir: string): Promise<boolean> {
+  if (from.host === undefined) return isAblationPaused(readCompact(join(sourceDir, LOG_FILE), CALL_KINDS));
+  if (to.host === undefined) return isAblationPaused(readCompact(join(treeDir, LOG_FILE), CALL_KINDS));
+  return await readAt(from, sourceDir, ["--include=/log.jsonl", "--exclude=/*"], (here) =>
+    isAblationPaused(readCompact(join(here, LOG_FILE), CALL_KINDS)),
+  );
+}
+
 export async function move(args: readonly string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: {
-      to: { type: "string" },
-      from: { type: "string", default: HERE },
-      login: { type: "string" },
-      after: { type: "string", default: "finished" },
-      hold: { type: "boolean", default: false },
-      yes: { type: "boolean", default: false },
-    },
+  const { values, positionals } = argsOf(args, {
+    to: { type: "string" },
+    from: { type: "string", default: HERE },
+    login: { type: "string" },
+    after: { type: "string", default: "finished" },
+    hold: { type: "boolean", default: false },
+    yes: { type: "boolean", default: false },
   });
   const [name, ...given] = positionals;
   const own = ownName();
@@ -221,14 +236,21 @@ export async function move(args: readonly string[]): Promise<void> {
   const controller = to.host === undefined ? undefined : await preparedHost(to.host, commit);
   if (to.host === undefined) publishedAt(to.repo, commit);
   const paused = ["pause", name, "--after", values.after, "--yes"];
-  if (from.host === undefined) await pause(paused.slice(1));
-  else if ((await verbOn(from.host, paused)) !== 0) throw new Error(`${name} did not pause at ${from.name}`);
+  if (from.host === undefined) {
+    await pause(paused.slice(1));
+    if (writers({ name, tree: source, path: join(folder(source), LOG_FILE) }, processes()).length > 0)
+      throw new Error(`${name} still has a live writer at ${from.name}: nothing was moved`);
+  } else if ((await verbOn(from.host, paused)) !== 0)
+    throw new Error(`${name} did not pause at ${from.name}`);
   const worktree = `git -C ${quoted(to.repo)} worktree add -q --detach ${quoted(tree)} ${quoted(commit)} && `;
   at(to, `${resumed ? "" : worktree}mkdir -p ${quoted(folder(tree))}`);
   await relayCopy(from, to, folder(source), folder(tree));
   if (size(from, source) !== size(to, tree)) {
     throw new Error(`the log did not arrive whole in ${folder(tree)}: ${folder(source)} is left as it was`);
   }
+  const ablationPaused = values.hold
+    ? false
+    : await movedAblationPaused(from, to, folder(source), folder(tree));
   const aside = backupPathFor(source, name);
   if (from.host === undefined) setAside(folder(source), aside);
   else at(from, `mkdir -p ${quoted(dirname(aside))} && mv ${quoted(folder(source))} ${quoted(aside)}`);
@@ -245,9 +267,10 @@ export async function move(args: readonly string[]): Promise<void> {
     "--",
     ...flags,
   ];
-  if (values.hold) {
+  if (values.hold || ablationPaused) {
+    const why = ablationPaused ? "held (reached --ablation pause)" : "held";
     console.log(
-      `held: go on with bun run runs ${to.host === undefined ? "" : `on ${to.name} `}${going.join(" ")}`,
+      `${why}: go on with bun run runs ${to.host === undefined ? "" : `on ${to.name} `}${going.join(" ")}`,
     );
     if (kept === null) console.log("no launch receipt: supply campaign flags after -- to continue");
     return;
@@ -259,10 +282,9 @@ export async function move(args: readonly string[]): Promise<void> {
 }
 
 export async function fetch(args: readonly string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: { from: { type: "string" }, whole: { type: "boolean", default: false } },
+  const { values, positionals } = argsOf(args, {
+    from: { type: "string" },
+    whole: { type: "boolean", default: false },
   });
   const [name, ...rest] = positionals;
   if (rest.length > 0) throw new Misused();
@@ -283,10 +305,9 @@ export async function fetch(args: readonly string[]): Promise<void> {
 }
 
 export function copy(args: readonly string[]): void {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: { to: { type: "string" }, yes: { type: "boolean", default: false } },
+  const { values, positionals } = argsOf(args, {
+    to: { type: "string" },
+    yes: { type: "boolean", default: false },
   });
   const [name] = positionals;
   const trees = worktrees(runtimeProcess.cwd());

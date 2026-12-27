@@ -13,6 +13,11 @@
 | The same helper or reader in neighbouring files | One owner |
 | `for (...; i < n && going(); ...)`, where a fault hangs the loop | Bound in the header, `if (!going()) break` in the body, so a fault fails fast |
 | A function no test enters and nothing calls | Delete it, or fold it into its caller |
+| A made-up number for "none" between two places in a log | `findLastIndex` with a type that says so |
+| Two branches that differ only in the sentence they log | One sentence that carries the differing fact |
+| A limit or a wait written inside a function | A named setting at the top of the file, which is not planted |
+
+**Before a guard goes, ask what follows when its assumption fails.** Two guards that no test missed were needed after all: `force` when removing a marker another process may already have removed, and the early return in a cache without a bound. Look for the case in recorded runs, and keep the guard where the loss would be data, a wall or a hanging process. Then give it a test.
 
 ## Repair or extend a test
 
@@ -31,3 +36,4 @@ Settle a log that a fixture already built instead of writing another. Share one 
 - Wording, headers and diagnostics, unless they carry a contract or the wall of `AGENTS.md` §8 rule 3.
 - A fault that changes nothing on any input that can occur, once proved. Similar output, a small difference or an expensive fixture is no proof. Try a recorded limit, a fake host, a replayed provider or an injected clock before calling code `live-only`.
 - Files outside the change and files already clean.
+- A number that only sets speed, memory or how soon a hint appears.

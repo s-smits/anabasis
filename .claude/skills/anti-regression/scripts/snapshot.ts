@@ -4,7 +4,7 @@ import { campaignName, canonicalPath, type Found, isInsideRoot, rawLocalLogs } f
 import { type Run as CampaignRun, loadRuns, runFromEvents } from "#skills/main/runs.ts";
 import { summed } from "#skills/main/stats.ts";
 import { releaseRows } from "#skills/promotion-tuner/scripts/table.ts";
-import { domainAlerts } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
+import { LAUNCH_TEXTS, promptDrift } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { LOG_FILE, read } from "#src/kernel/log.ts";
 import { DAY_MS } from "#src/meta/text.ts";
@@ -13,16 +13,11 @@ import { gitMaybe, mainTree } from "#src/meta/git.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { compareCodeUnits } from "#src/meta/digest.ts";
-import {
-  everyRun,
-  isCampaign,
-  keepBestOrigin,
-  type Run as RegistryRun,
-  SEED_FILE,
-} from "#tools/runs/registry.ts";
+import { everyRun, keepBestOrigin, type Run as RegistryRun, SEED_FILE } from "#tools/runs/registry.ts";
 import { checkReleaseProofs } from "#tools/runtime/release-proof.ts";
 import { outsideOf, pendingOutsideReads } from "#tools/wri/findings.ts";
 import {
+  aaBound,
   bufferCanaryStatus,
   commitsOf,
   domainConflictOf,
@@ -35,7 +30,6 @@ import {
   recentSyntheses,
   resolveLocalLog,
   wilsonPct,
-  zeroAaBound,
 } from "./checks.ts";
 
 const [DEFAULT_DAYS, DEFAULT_LAST, QUOTE_LIMIT, SAT_ALERT_PP] = [14, 5, 120, 15];
@@ -103,12 +97,6 @@ const promoCell = (retained: number, reverts: number, compared: number): string 
 };
 const rateCell = (part: number, whole: number): string =>
   whole === 0 ? `0/0` : `${String(part)}/${String(whole)} (${wilsonPct(part, whole)})`;
-const aaCell = (steps: number, controls: number): string =>
-  controls === 0
-    ? "0/0"
-    : steps === 0
-      ? zeroAaBound(controls)
-      : `${String(steps)}/${String(controls)} (${wilsonPct(steps, controls)})`;
 const formatPart = (part: PartScore | null): string =>
   part === null
     ? MISSING
@@ -133,7 +121,7 @@ function campaignSection(input: SnapshotInput): string[] {
       rateCell(run.confirmed, run.reads),
       formatTally(run.after),
       sat.total === 0 ? MISSING : rateCell(sat.saturated, sat.total),
-      aaCell(run.aaSteps, run.controls),
+      aaBound(run.aaSteps, run.controls),
       run.compared === 0 ? MISSING : `$${(run.dollars / run.compared).toFixed(2)}`,
       run.live ? "live" : run.ending,
       run.name,
@@ -181,7 +169,7 @@ function campaignSection(input: SnapshotInput): string[] {
         `${String(run.confirmed)}/${String(run.reads)} (${wilsonPct(run.confirmed, run.reads)}; ${String(run.afterGains)} after-gain)`,
         `${formatTally(run.after)} (${wilsonPct(run.after.wins, run.after.wins + run.after.losses)})`,
         run.saturation.total === 0 ? MISSING : rateCell(run.saturation.saturated, run.saturation.total),
-        aaCell(run.aaSteps, run.controls),
+        aaBound(run.aaSteps, run.controls),
         `$${run.dollars.toFixed(2)}`,
       ];
       lines.push(
@@ -430,11 +418,8 @@ function transferSection(input: SnapshotInput): string[] {
 }
 
 function attentionSection(input: SnapshotInput, syntheses: ReturnType<typeof recentSyntheses>): string[] {
-  const activeDomains = new Set([...input.domains, ...input.runs.map(({ domain }) => domain)]);
   const items: string[] = [
-    ...(input.knownRuns.length === 0 || activeDomains.size === 0
-      ? []
-      : domainAlerts(input.knownRuns, activeDomains, input.now, input.offline ? null : undefined, true)),
+    ...promptDrift(input.knownRuns, LAUNCH_TEXTS, true),
     ...(input.wriRoot !== null && existsSync(input.wriRoot)
       ? pendingOutsideReads(outsideOf(input.wriRoot))
       : []),
@@ -631,18 +616,13 @@ async function main(args: CommandArgs): Promise<number> {
   const { kept: uniqueRuns, dropped: dedupedCopies } = dedupeRunsByOrigin(full.runs);
   const regByPath = offline
     ? new Map<string, RegistryRun>()
-    : new Map(
-        everyRun(repo)
-          .filter(isCampaign)
-          .map((r) => [canonicalPath(r.path), r]),
-      );
+    : new Map(everyRun(repo).map((r) => [canonicalPath(r.path), r]));
   const knownRuns: RegistryRun[] = uniqueRuns.map(
     (run) =>
       regByPath.get(run.logPath) ?? {
         name: run.name,
         tree: dirname(dirname(run.logPath)),
         path: run.logPath,
-        end: "comparison.reported",
         seed: run.seeded || existsSync(join(dirname(run.logPath), SEED_FILE)),
         ...(run.host === "here" ? {} : { archived: run.host }),
       },

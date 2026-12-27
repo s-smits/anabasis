@@ -42,7 +42,6 @@ const PRODUCTION_ROOTS = ["src", "vendor", "packages", "tools"] as const;
 const SKILL_MAIN_ROOT = ".claude/skills/main";
 const SKILL_MAIN = `${SKILL_MAIN_ROOT}/`;
 const HELPER_ROOTS = [".claude/", "tools/wri/", "studies/", "test/"] as const;
-const CHECK_CHILD = "src/kernel/check-child.ts";
 const META_LAYER = "src/meta/";
 const EXAM = ["src/examiner/", "src/audit/"];
 const BUILD_AND_EXAM = ["src/builder/", ...EXAM, "src/campaign/"];
@@ -72,7 +71,6 @@ const boundaryOf = (file: string, imported: string): string | null => {
   if (file.startsWith(SKILL_MAIN)) return imported.startsWith(SKILL_MAIN) ? null : helperOf(imported);
   const helper = helperOf(imported);
   if (helper !== null) return helper;
-  if (file === CHECK_CHILD && !imported.startsWith(META_LAYER)) return "offline-cell";
   if (file.startsWith(META_LAYER) && !imported.startsWith(META_LAYER)) return META_LAYER;
   for (const [layer, forbidden] of LAYER_FORBIDDEN) {
     if (file.startsWith(layer)) {

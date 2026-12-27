@@ -625,6 +625,7 @@ describe("live-seat draft visibility", () => {
     writeFileSync(join(draftSeed, "seed.json"), JSON.stringify({ from: "src", events: 1 }));
     const draftLog = join(draftSeed, "log.jsonl");
     append(draftLog, "campaign.opened", {
+      freshIncumbent: true,
       project: "p",
       prompt: "Statistical diagnostics over multi-table datasets.",
       seedDir: sampleSeeds,
@@ -718,7 +719,7 @@ describe("live-seat draft visibility", () => {
     ]);
     expect(examPacket).toContain("=== HOME SNAPSHOT");
     expect(examPacket).toContain("metrics.json");
-    expect(examPacket).toContain("the Solver’s work on them, says:\nCheck competing units.");
+    expect(examPacket).toContain("the Solver’s work on it, says:\nCheck competing units.");
     expect(examPacket).not.toContain("Check the importer.");
     expect(examPacket).toContain("reviews.json");
     expect(examPacket).toContain("=== TOOL update_taskset");

@@ -1,18 +1,19 @@
 import { settingId } from "../src/kernel/solves.ts";
 import { formatComparisonHistory } from "../src/builder/prompt.ts";
-import { comparisonsOf, referenceRoom, stopRule } from "../src/campaign/admission.ts";
+import { stopRule } from "../src/campaign/admission.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
-import { selectComparison } from "../tools/campaign/campaign-terms.ts";
+import { notComparable } from "../tools/campaign/campaign-terms.ts";
 import { describe, expect, it } from "bun:test";
-import { auditPractice, practiceAdvice } from "../src/audit/draft-audit.ts";
+import { auditPractice, practiceAdvice } from "../src/audit/practice-audit.ts";
+import { keepAnswerFiles } from "../src/kernel/answer-files.ts";
 import { traceTool } from "../src/builder/tools.ts";
 import { scriptedModel } from "./helpers/fixture-pack.ts";
-import { getCurrentSystemPrompt, type TranscriptContext } from "@earendil-works/pi-ai";
+import { getCurrentSystemPrompt, getCurrentTools, type TranscriptContext } from "@earendil-works/pi-ai";
 import { exactPracticeSummary } from "../src/builder/store.ts";
 import { compared, NO_LABELS } from "../src/campaign/comparison.ts";
 import { checkpoint, scoredSet } from "../src/campaign/round.ts";
-import { nextAction, practiceDue } from "../src/campaign/scheduler.ts";
-import { judgedPairs, scored } from "../src/kernel/compare.ts";
+import { nextAction } from "../src/campaign/scheduler.ts";
+import { scored } from "../src/kernel/compare.ts";
 import { type Contract, contractHash, publicContractHash } from "../src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import {
@@ -22,10 +23,16 @@ import {
   pairsReported,
   poolOf,
   publicDraw,
-  releaseOrder,
 } from "../src/kernel/reports.ts";
-import { taskSets, taskVersion } from "../src/kernel/task.ts";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "../src/meta/filesystem.ts";
+import { taskVersion } from "../src/kernel/task.ts";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  storedZip,
+  symlinkSync,
+  writeFileSync,
+} from "../src/meta/filesystem.ts";
 import {
   asRecord,
   isString,
@@ -129,17 +136,10 @@ function tallyOf(log: readonly LogEvent[]) {
 }
 
 function builderView(log: readonly LogEvent[]) {
-  const { held } = taskSets(log);
   const pool = poolOf(log);
   const exactPractice = exactPracticeSummary(log, OTHER, REFERENCE);
   expect(exactPractice).toContain("2 practice solves across 1 task, 1 replicated pair vs reference");
-  return {
-    frontier: pool.frontier.length,
-    owed: practiceDue(log, 1000, 0.1)?.to ?? null,
-    released: releaseOrder(log, held, held.length, "seed").map(([version]) => version),
-    spent: freshPractice(log, 1),
-    exactPractice,
-  };
+  return { frontier: pool.frontier.length, spent: freshPractice(log, 1), exactPractice };
 }
 
 const tuples = <T>(alphabet: readonly T[], length: number): T[][] =>
@@ -165,7 +165,8 @@ function groups(campaigns: readonly Campaign[]) {
   return [...found.values()];
 }
 
-const LOOK = "ls harnesses harnesses/candidate/.toolchain/; ls -d checks; cat plain-answers/*/*.json";
+const LOOK =
+  "exec 2>&1; ls harnesses harnesses/candidate/.toolchain/; ls -d checks; cat plain-answers/*/*.json delivered/*/sides.json";
 
 async function reviewed(
   seed: readonly LogEvent[],
@@ -174,18 +175,24 @@ async function reviewed(
     aborted = false,
     again = false,
     crash = false,
-    after = false,
+    before = false,
     halt = false,
     retry = false,
-    limit = false,
+    limit = "",
+    twice = false,
     key = 0,
+    candidateTag = "",
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "ana-practice-review-"));
   const [log, sharedDir] = [join(dir, "log.jsonl"), join(dir, "shared")];
-  for (const each of ["shared", "states/h1", "states/h2", "states/tree-1/bin"])
+  for (const each of ["shared", "states/h1", "states/h2/agent", "states/tree-1/bin"])
     mkdirSync(join(dir, each), { recursive: true });
   symlinkSync("../tree-1", join(dir, "states/h2/.toolchain"));
+  if (candidateTag !== "") {
+    writeFileSync(join(dir, "states/h2/agent/BUILT_AGENTS.md"), `Guide ${candidateTag}\n`);
+    writeFileSync(join(dir, `states/tree-1/bin/tool-${candidateTag}`), `#!/bin/sh\necho ${candidateTag}\n`);
+  }
   append(log, "campaign.opened", { prompt: "Build a harness.", budget: { dollars, reserve: 1 } });
   const draft = { tasks: [], evaluator: "" };
   if (key > 0) {
@@ -197,33 +204,45 @@ async function reviewed(
     append(log, kind, key > 0 && kind === "task.proposed" ? { ...data, task } : data);
   }
   const views: string[][] = [];
+  const contexts: [string[], string[]] = [[], []];
+  const toolSpecs: [string, string] = ["", ""];
   const seats = new Set<string | undefined>();
   const halted = new AbortController();
   const reset = Math.floor(Date.now() / 1000) + 3600;
-  let fault = limit ? `Claude AI usage limit reached|${String(reset)}` : null;
+  let fault = limit === "" ? null : `Claude AI usage limit reached|${String(reset)}`;
   const reviewer = scriptedModel(
     crash
       ? [{ error: "the provider is gone" }, { error: "the provider is gone" }]
-      : Array.from({ length: retry ? 24 : 12 }, () => ({
+      : Array.from({ length: retry || twice ? 24 : 12 }, () => ({
           wait: async (ctx: TranscriptContext) => {
-            const [opening = "", ...results] = ctx.messages.flatMap(({ role, content }) =>
+            const asked = ctx.messages.slice(ctx.messages.findLastIndex(({ role }) => role === "user"));
+            const [opening = "", ...results] = asked.flatMap(({ role, content }) =>
               role === "user" || role === "toolResult" ? [JSON.stringify(content)] : [],
             );
             const role = JSON.stringify(getCurrentSystemPrompt(ctx.messages));
-            const besides = role.includes("the Examiner beside you") ? 0 : 1;
-            if (fault !== null && besides === 1) {
+            const besides = role.includes("Practice Auditor for the exam") ? 0 : 1;
+            contexts[besides].push(JSON.stringify(ctx));
+            toolSpecs[besides] = JSON.stringify(getCurrentTools(ctx.messages) ?? []);
+            if (fault !== null && besides === (limit === "exam" ? 0 : 1)) {
               const error = fault;
               fault = null;
               return { error };
             }
-            if (halt && besides === 1 && results.length > 0) halted.abort();
+            if (halt && limit === "" && besides === 1 && results.length > 0) halted.abort();
+            if (besides === 0) {
+              if (results.length > 1) return null;
+              if (results.length === 0) return ["bash", { command: LOOK }];
+              views[0] = [`${role}\n${opening}`, ...results];
+              return ["send_message", { to: "examiner", message: "Exam checked." }];
+            }
             const listed = [...opening.matchAll(/(s-\d+) · task/gu)].map(([, id]) => id ?? "");
             if (results.length > 4) return null;
             const solve = [listed.at(0), listed.at(-1), "s-9"][results.length];
             if (solve !== undefined) return ["read_trace", { solve }];
             if (results.length === 3) return ["bash", { command: LOOK }];
-            views[besides] = [`${role}\n${opening}`, ...results];
-            return ["send_message", { message: `Seen ${String(listed.length)}.` }];
+            views[1] = [`${role}\n${opening}`, ...results];
+            const tag = candidateTag === "" ? "" : ` ${candidateTag}`;
+            return ["send_message", { to: "builder", message: `Seen ${String(listed.length)}${tag}.` }];
           },
         })),
     4,
@@ -236,7 +255,7 @@ async function reviewed(
       repoRoot: join(import.meta.dir, ".."),
       sharedDir,
       contract: { objective: { quantity: "loss", direction: "lower" } },
-      place: after ? "after" : "before",
+      place: before ? "before" : "after",
       last,
       old: REFERENCE,
       fresh: OTHER,
@@ -247,7 +266,9 @@ async function reviewed(
         ...reviewer,
         effort: "medium",
         wallSeconds: 75,
-        sleep: async () => {},
+        sleep: async () => {
+          if (halt) halted.abort();
+        },
         models: (_home, _shutdown, _cwd, id) => {
           seats.add(id);
           return reviewer.models();
@@ -257,80 +278,505 @@ async function reviewed(
   try {
     await review(aborted ? AbortSignal.abort() : halted.signal);
     if (again) await review();
+    if (twice) await review(undefined, "b-2");
     if (retry) {
       fault = "WebSocket closed 1000";
       await review(undefined, "b-2");
     }
-    return { events: read(log), views: views.filter(() => true), seats };
+    return { events: read(log), views: views.filter(() => true), seats, contexts, toolSpecs };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
 describe("the Practice Auditor", () => {
+  const BUILDING = event("build.started", { session: "b-0", reference: REFERENCE });
   const RELEASED = event("task.state", { version: "a", state: "released" });
   const CAMPAIGN = { reference: ["PP", "PF", "PP"], other: ["PP", "PP", "FF"], comparisons: 1, extra: 0 };
 
   const seedOf = (campaign: Partial<Campaign>) => {
     solves = 0;
-    return [...logOf({ ...CAMPAIGN, ...campaign }), RELEASED];
+    return [BUILDING, ...logOf({ ...CAMPAIGN, ...campaign }), RELEASED];
   };
   const notesIn = (events: readonly LogEvent[]) =>
-    events.flatMap(({ kind, data }) => (kind === "referee.practice" ? [data] : []));
+    events.flatMap(({ kind, data }) => (kind === "referee.practice" && isString(data.reader) ? [data] : []));
+  const plainContext = (seen: readonly string[] = []) =>
+    seen.map((each) =>
+      each.replaceAll(
+        /"(?:timestamp|durationMs)":\d+|(?:tool|faux):\d+:\w+|ana-practice-review-\w+|[0-9a-f-]{36}/gu,
+        "",
+      ),
+    );
 
-  it("reads released work, withholds compared results and shows the Examiner’s critic no built harness", async () => {
-    const earlier = event("referee.practice", { reader: "earlier", to: "builder", message: "Check units." });
-    const { events, views, seats } = await reviewed([...seedOf({}), earlier], { again: true });
-    expect(seats).toEqual(new Set(["critic-builder", "critic-examiner"]));
-    const notes = notesIn(events)
-      .slice(1)
-      .map(({ reader, to, message, crash, cut }) => JSON.stringify([reader, to, message, crash, cut]));
-    expect(notes.toSorted((a, b) => a.localeCompare(b))).toEqual([
-      '["practice-b-1-before-builder","builder","Seen 8.",null,false]',
-      '["practice-b-1-before-examiner","examiner","Seen 4.",null,false]',
+  it("reads released work, withholds compared results, writes to each seat alone and isolates the exam from any built harness", async () => {
+    const earlier = event("referee.practice", {
+      from: "practice-b-0-before-work",
+      to: "builder",
+      message: "Check units.",
+    });
+    const { events, views, seats, contexts, toolSpecs } = await reviewed([...seedOf({}), earlier], {
+      again: true,
+    });
+    expect(seats).toEqual(new Set(["practice-auditor", "practice-auditor-exam"]));
+    expect(notesIn(events).map(({ reader, crash, cut }) => [reader, crash, cut])).toEqual([
+      ["practice-b-1-after-work", null, false],
+      ["practice-b-1-after-exam", null, false],
     ]);
     const [forExaminer = [], forBuilder = []] = views;
-    for (const [opening = "", ...calls] of views) {
+    for (const [opening = ""] of views) {
       expect(opening).toContain("Build a harness.");
-      expect(opening).toContain("up to 1:15");
+      expect(opening).toContain("up to 1 min 15 s");
       expect(opening).toContain("2 tasks released, 2 not.");
-      expect(opening.match(/compared, result withheld/gu)?.length).toBe(opening === forExaminer[0] ? 2 : 4);
-      expect(opening).toContain("reference h1 · pass.");
       expect(opening).not.toMatch(/task [bc] /u);
-      expect(calls[0]).toContain("ending: pass");
-      expect(calls[1]).not.toContain("ending:");
-      expect(calls[2]).toContain("is not a solve of one of this session's practice tasks");
     }
-    expect(forExaminer.join("\n")).not.toContain("h2");
+    expect(forBuilder[0]?.match(/compared, result withheld/gu)?.length).toBe(4);
+    expect(forBuilder[0]).toContain("reference h1 · pass.");
     expect(forBuilder[0]).toContain("candidate h2 · compared");
+    expect(forBuilder[1]).toContain("ending: pass");
+    expect(forBuilder[2]).not.toContain("ending:");
+    expect(forBuilder[3]).toContain("is not a solve of one of this session's practice tasks");
+    expect(forExaminer[0]).toContain("The reference: 4 tries on 2 released tasks, 0 refused.");
+    expect(forExaminer[0]).not.toContain("compared, result withheld");
+    expect(toolSpecs[0]).not.toContain('"name":"read_trace"');
+    expect(toolSpecs[0]).not.toContain('"const":"builder"');
+    expect(toolSpecs[0]).not.toContain('"const":"both"');
+    expect(toolSpecs[1]).toContain('"name":"read_trace"');
+    expect(toolSpecs[1]).not.toContain('"const":"examiner"');
+    expect(toolSpecs[1]).not.toContain('"const":"both"');
     expect([forExaminer, forBuilder].map(([opening]) => opening?.includes("Check units."))).toEqual([
       false,
       true,
     ]);
-    expect([forExaminer, forBuilder].map((view) => view[4]?.includes("nbin"))).toEqual([false, true]);
+    expect(contexts[0].join("")).not.toContain("Check units.");
+    for (const own of ["nbin", '\\"harness\\": \\"h2\\"'])
+      expect([forExaminer[1]?.includes(own), forBuilder[4]?.includes(own)]).toEqual([false, true]);
     expect(practiceAdvice(events, "builder")).toBe("Check units.\n\nSeen 8.");
+    const leakedToBuilder = event("referee.practice", {
+      from: "practice-b-1-after-exam",
+      to: "both",
+      message: "Leaked from exam.",
+    });
+    expect(practiceAdvice([...events, leakedToBuilder], "builder")).toBe("Check units.\n\nSeen 8.");
     expect(practiceAdvice([...events, event("build.turn", {})], "builder")).toBe("");
     const written = [...events, event("exam.started", { session: "x-1" }), event("exam.turn", {})];
-    expect(practiceAdvice(written, "examiner")).toBe("Seen 4.");
-    const next = [...written, event("comparison.started", { session: "g-2" })];
+    expect(practiceAdvice(written, "examiner")).toBe("Exam checked.");
+    const leaked = event("referee.practice", {
+      from: "practice-b-1-after-work",
+      to: "both",
+      message: "Leaked from work.",
+    });
+    expect(practiceAdvice([...written, leaked], "examiner")).toBe("Exam checked.");
+    const ended = (how: string) => [...written, event("exam.finished", { session: "x-1", ended: how })];
+    for (const how of ["crashed", "killed", "stopped", "wall", "turns"])
+      expect(practiceAdvice(ended(how), "examiner")).toBe("Exam checked.");
+    const next = ended("supplied");
     expect(practiceAdvice(next, "examiner")).toBe("");
     const later = event("referee.practice", { to: "both", message: "Later." });
     expect(practiceAdvice([...next, later], "examiner")).toBe("Later.");
   });
 
-  it("shows answer keys and points to the Examiner’s critic alone", async () => {
+  it("compares cost, turns, tokens read and sample size on the work both harnesses did", async () => {
+    const priced = (
+      task: string,
+      harness: string,
+      outcome: string,
+      cost: {
+        readonly billed: number;
+        readonly seconds: number;
+        readonly turns: number;
+        readonly tokens: { readonly input: number; readonly cacheRead: number; readonly cacheWrite?: number };
+      },
+    ) =>
+      solved(undefined, task, harness, outcome, [1]).map((each) =>
+        each.kind === "solve.finished" ? event(each.kind, { ...each.data, ...cost }) : each,
+      );
+    const released = ["p8", "p9"].map((version) => event("task.state", { version, state: "released" }));
+    const { views } = await reviewed([
+      ...seedOf({}),
+      ...heldOut("p8"),
+      ...heldOut("p9"),
+      ...released,
+      ...priced("p8", OTHER, "PPP", {
+        billed: 0.6,
+        seconds: 12,
+        turns: 12,
+        tokens: { input: 3000, cacheRead: 270_000, cacheWrite: 3000 },
+      }),
+      ...priced("p8", REFERENCE, "P", {
+        billed: 0.3,
+        seconds: 6,
+        turns: 9,
+        tokens: { input: 1000, cacheRead: 180_000 },
+      }),
+      ...priced("p9", OTHER, "P", {
+        billed: 0.5,
+        seconds: 9,
+        turns: 15,
+        tokens: { input: 2000, cacheRead: 210_000 },
+      }),
+    ]);
+    const shared = "on the 3 tasks both worked";
+    expect(views[1]?.[0]).toContain(
+      `Candidate: 8 solves, on average 4 s, $0.20, 4.0 turns and 92k tokens read ${shared} (n=7).`,
+    );
+    expect(views[1]?.[0]).toContain(
+      `Reference: 5 solves, on average 2 s, $0.10, 3.0 turns and 60k tokens read ${shared} (n=5, small sample).`,
+    );
+  });
+
+  it("extracts office reports for the work audit while keeping hidden values, points and marks out", async () => {
+    const docx = storedZip([
+      {
+        path: "word/document.xml",
+        text: "<w:document><w:body><w:p><w:r><w:t>Withdraw figure 4 and halt site B.</w:t></w:r></w:p></w:body></w:document>",
+      },
+    ]);
+    const runWith = async (key: number, pointText: string, share: number) => {
+      const dir = mkdtempSync(join(tmpdir(), "ana-practice-review-"));
+      const [log, sharedDir] = [join(dir, "log.jsonl"), join(dir, "shared")];
+      for (const each of ["shared", "states/h1", "states/h2"])
+        mkdirSync(join(dir, each), { recursive: true });
+      append(log, "campaign.opened", { prompt: "Build a harness.", budget: { dollars: 5, reserve: 1 } });
+      const manifest = keepAnswerFiles(log, [{ path: "report.docx", base64: docx.toString("base64") }]);
+      const condRef = conditionOf("p0", REFERENCE);
+      const condCand = conditionOf("p0", OTHER);
+      const [idRef, idCand] = [hashJsonValue(condRef), hashJsonValue(condCand)];
+      append(log, "task.proposed", {
+        version: "p0",
+        taskId: "p0",
+        task: {
+          taskId: "p0",
+          family: "f",
+          publicInput: {},
+          hidden: { key, points: [{ point: pointText, shown: "memo", source: "input", weight: 1 }] },
+        },
+      });
+      append(log, "task.gate", { version: "p0", gate: 1, outcome: "passed" });
+      append(log, "task.state", { version: "p0", state: "released" });
+      append(log, "condition.recorded", { id: idRef, condition: requireJsonValue(condRef) });
+      append(log, "condition.recorded", { id: idCand, condition: requireJsonValue(condCand) });
+      for (const [solve, cond] of [
+        ["s-1", idRef],
+        ["s-2", idCand],
+      ] as const) {
+        append(log, "solve.started", { solve, condition: cond });
+        append(log, "solve.finished", { solve, ending: { outcome: "pass" } });
+        append(log, "verdict", {
+          solve,
+          kind: "pass",
+          answer: { files: ["report.docx"] },
+          files: requireJsonValue(manifest),
+        });
+        append(log, "referee.marks", {
+          solve,
+          share,
+          marks: [{ point: 1, met: share === 1, place: `hidden-${String(key)}` }],
+        });
+      }
+      const contexts: string[] = [];
+      let extracted = "";
+      const reviewer = scriptedModel(
+        Array.from({ length: 6 }, () => ({
+          wait: async (ctx: TranscriptContext) => {
+            contexts.push(JSON.stringify(ctx));
+            const asked = ctx.messages.slice(ctx.messages.findLastIndex(({ role }) => role === "user"));
+            const results = asked.flatMap(({ role, content }) =>
+              role === "toolResult" ? [JSON.stringify(content)] : [],
+            );
+            if (results.length === 0)
+              return ["bash", { command: "cat delivered/p0/*-extracted/report.docx.extracted.txt" }];
+            extracted = results[0] ?? "";
+            return null;
+          },
+        })),
+        4,
+        "faux",
+      );
+      const bench = { tasks: [], request: { log } };
+      try {
+        await auditPractice({
+          log,
+          repoRoot: join(import.meta.dir, ".."),
+          sharedDir,
+          contract: { objective: { quantity: "quality", direction: "higher" } },
+          place: "before",
+          last: "b-1",
+          old: REFERENCE,
+          fresh: OTHER,
+          // SAFETY: `read_trace` reads the bench's tasks and log only.
+          trace: (listed) => traceTool(bench as unknown as Parameters<typeof traceTool>[0], listed),
+          signal: new AbortController().signal,
+          reviewer: { ...reviewer, effort: "medium", wallSeconds: 75 },
+        });
+        return { extracted, contexts };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    const [first, second] = await Promise.all([
+      runWith(91_827_341, "SECRET_POINT_A", 0.25),
+      runWith(91_827_342, "SECRET_POINT_B", 1),
+    ]);
+    expect(first.extracted).toContain("Withdraw figure 4 and halt site B.");
+    expect(plainContext(second.contexts)).toEqual(plainContext(first.contexts));
+    expect(plainContext(first.contexts).join("")).not.toMatch(/SECRET_POINT|hidden-91827341|91827341/u);
+  });
+
+  it("rechecks a revised harness once with harnesses/previous staged, keeps opening exam single-shot, contains stagedExamOf faults, and avoids double-billing an aborted recheck", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ana-practice-recheck-"));
+    const [log, sharedDir] = [join(dir, "log.jsonl"), join(dir, "shared")];
+    for (const [name, tag] of [
+      ["h1", "REF"],
+      ["h2", "REV_A"],
+      ["h3", "REV_B"],
+      ["h4", "REV_C"],
+    ] as const) {
+      mkdirSync(join(dir, "states", name, "agent"), { recursive: true });
+      writeFileSync(join(dir, "states", name, "agent/BUILT_AGENTS.md"), `Guide ${tag}\n`);
+    }
+    mkdirSync(join(dir, "states/tree-prev/bin"), { recursive: true });
+    writeFileSync(join(dir, "states/tree-prev/bin/prev-tool"), "#!/bin/sh\necho PREV_TOOL\n");
+    symlinkSync("../tree-prev", join(dir, "states/h2/.toolchain"));
+    mkdirSync(sharedDir, { recursive: true });
+    append(log, "campaign.opened", { prompt: "Build a harness.", budget: { dollars: 10, reserve: 1 } });
+    const draft = { tasks: [], evaluator: "" };
+    mkdirSync(join(dir, "exams", hashJsonValue(draft).slice(0, 16), "checks"), { recursive: true });
+    append(log, "exam.drafted", { draft });
+    const seen: string[] = [];
+    const openings: string[] = [];
+    let abortOnSecond = false;
+    const halted = new AbortController();
+    const reviewer = scriptedModel(
+      Array.from({ length: 24 }, () => ({
+        wait: async (ctx: TranscriptContext) => {
+          const role = JSON.stringify(getCurrentSystemPrompt(ctx.messages));
+          const asked = ctx.messages.slice(ctx.messages.findLastIndex(({ role: r }) => r === "user"));
+          const results = asked.flatMap(({ role: r, content }) =>
+            r === "toolResult" ? [JSON.stringify(content)] : [],
+          );
+          if (role.includes("Practice Auditor for the exam")) return null;
+          if (results.length === 0) {
+            openings.push(JSON.stringify(asked[0]?.content ?? ""));
+            if (abortOnSecond) {
+              abortOnSecond = false;
+              halted.abort();
+            }
+            return [
+              "bash",
+              {
+                command:
+                  "ls harnesses; cat harnesses/candidate/agent/BUILT_AGENTS.md; [ -f harnesses/previous/agent/BUILT_AGENTS.md ] && cat harnesses/previous/agent/BUILT_AGENTS.md harnesses/previous/.toolchain/bin/prev-tool || true",
+              },
+            ];
+          }
+          seen.push(results[0] ?? "");
+          return null;
+        },
+      })),
+      4,
+      "faux",
+    );
+    const bench = { tasks: [], request: { log } };
+    const callAudit = (
+      fresh: string,
+      opts: {
+        readonly place?: "before" | "after";
+        readonly last?: string | null;
+        readonly signal?: AbortSignal;
+      } = {},
+    ) =>
+      auditPractice({
+        log,
+        repoRoot: join(import.meta.dir, ".."),
+        sharedDir,
+        contract: { objective: { quantity: "loss", direction: "lower" } },
+        place: opts.place ?? "before",
+        last: opts.last === undefined ? "b-1" : opts.last,
+        old: "h1",
+        fresh,
+        // SAFETY: `read_trace` reads the bench's tasks and log only.
+        trace: (listed) => traceTool(bench as unknown as Parameters<typeof traceTool>[0], listed),
+        signal: opts.signal ?? new AbortController().signal,
+        reviewer: { ...reviewer, effort: "medium", wallSeconds: 75 },
+      });
+    try {
+      await callAudit("h2", { last: null });
+      await callAudit("h3", { last: null });
+      await callAudit("h4", { last: null });
+      expect(notesIn(read(log)).map(({ reader, fresh }) => [reader, fresh])).toEqual([
+        ["practice-opening-before-work", "h2"],
+        ["practice-opening-before-exam", undefined],
+        ["practice-opening-before-2-work", "h3"],
+      ]);
+      expect(seen).toHaveLength(2);
+      expect(seen[0]).toContain("Guide REV_A");
+      expect(seen[0]).not.toContain("previous");
+      expect(seen[1]).toContain("Guide REV_B");
+      expect(seen[1]).toContain("Guide REV_A");
+      expect(seen[1]).toContain("PREV_TOOL");
+      expect(openings[1]).toContain("If you send the Builder anything, it reads that before the freeze.");
+
+      await callAudit("h2", { last: "b-1" });
+      await callAudit("h2", { last: "b-1" });
+      abortOnSecond = true;
+      await callAudit("h3", { last: "b-1", signal: halted.signal });
+      rmSync(join(dir, "exams"), { recursive: true, force: true });
+      await callAudit("h2", { place: "after", last: "b-2" });
+      const events = read(log);
+      const afterWork = notesIn(events).find(({ reader }) => reader === "practice-b-2-after-work");
+      const afterExam = notesIn(events).find(({ reader }) => reader === "practice-b-2-after-exam");
+      const afterWorkTurns = events
+        .filter(({ kind, data }) => kind === "referee.turn" && data.reader === "practice-b-2-after-work")
+        .reduce((sum, { data }) => sum + numberOf(asRecord(asRecord(data.usage)?.cost)?.total), 0);
+      expect(numberOf(afterWork?.billed)).toBeCloseTo(afterWorkTurns, 9);
+      expect(isString(afterExam?.crash)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("opens the work of the harness that each candidate met, without exposing built-reference tool traces", async () => {
+    const epoch2 = (toolName: string) => {
+      const base = seedOf({
+        reference: ["PP", "PP", "PP"],
+        other: ["PP", "PP", "PP"],
+        measures: {
+          reference: [
+            [1, 1],
+            [1, 1],
+            [1, 1],
+          ],
+          other: [
+            [0.6, 0.6],
+            [1, 1],
+            [1, 1],
+          ],
+        },
+      }).map((each) =>
+        each.kind === "comparison.reported"
+          ? event(each.kind, { ...each.data, old: OTHER, fresh: REFERENCE })
+          : each,
+      );
+      const refSolves = base.flatMap(({ kind, data }) =>
+        kind === "solve.started" && isString(data.solve) ? [data.solve] : [],
+      );
+      const calls = refSolves.map((solve) =>
+        event("solve.call", {
+          solve,
+          tool: toolName,
+          args: { command: `.toolchain/bin/${toolName}` },
+          isError: false,
+        }),
+      );
+      return [...base, ...calls];
+    };
+    const [first, second] = await Promise.all([reviewed(epoch2("progA")), reviewed(epoch2("progB"))]);
+    expect(first.views[0]?.[0]).toContain("Mean computed score 0.80");
+    expect(plainContext(second.contexts[0])).toEqual(plainContext(first.contexts[0]));
+    expect(first.contexts[0].join("")).not.toMatch(/progA|progB/u);
+  });
+
+  it("keeps candidate harnesses, tool traces, costs and work messages out of the exam conversation on resumed and fresh opens", async () => {
+    for (const freshExam of [false, true] as const) {
+      const variant = (tag: string, cost: number) => {
+        const base = seedOf({ reference: ["PP", "PP", "PP"], other: ["PP", "PP", "PP"] });
+        const otherConditions = new Set(
+          base.flatMap(({ kind, data }) =>
+            kind === "condition.recorded" && asRecord(data.condition)?.harness === OTHER && isString(data.id)
+              ? [data.id]
+              : [],
+          ),
+        );
+        const otherSolves = new Set(
+          base.flatMap(({ kind, data }) =>
+            kind === "solve.started" &&
+            isString(data.condition) &&
+            otherConditions.has(data.condition) &&
+            isString(data.solve)
+              ? [data.solve]
+              : [],
+          ),
+        );
+        return [
+          ...base.map((each) =>
+            each.kind === "solve.finished" && isString(each.data.solve) && otherSolves.has(each.data.solve)
+              ? event(each.kind, { ...each.data, billed: cost, seconds: cost * 10 })
+              : each,
+          ),
+          ...[...otherSolves].map((solve) =>
+            event("solve.call", {
+              solve,
+              tool: `cand_${tag}`,
+              args: { command: `run ${tag}` },
+              text: `out ${tag}`,
+              isError: false,
+            }),
+          ),
+          ...(freshExam
+            ? [
+                event("referee.practice", {
+                  from: "practice-b-0-before-work",
+                  to: "builder",
+                  message: `Prior work ${tag}.`,
+                }),
+                event("referee.practice", { reader: "practice-b-0-before-exam", crash: "prior" }),
+              ]
+            : []),
+        ];
+      };
+      const [first, second] = await Promise.all([
+        reviewed(variant("CAND_A", 0.05), {
+          dollars: 100,
+          key: 41,
+          twice: !freshExam,
+          candidateTag: "CAND_A",
+        }),
+        reviewed(variant("CAND_B", 0.45), {
+          dollars: 100,
+          key: 41,
+          twice: !freshExam,
+          candidateTag: "CAND_B",
+        }),
+      ]);
+      expect(first.contexts[0].length).toBeGreaterThan(0);
+      expect(second.contexts[0].length).toBeGreaterThan(0);
+      expect(first.contexts[1].join("")).toContain("CAND_A");
+      expect(second.contexts[1].join("")).toContain("CAND_B");
+      expect(plainContext(second.contexts[0])).toEqual(plainContext(first.contexts[0]));
+      expect(first.contexts[0].join("")).not.toMatch(/CAND_A|CAND_B/u);
+      expect(practiceAdvice(second.events, "examiner")).toBe(practiceAdvice(first.events, "examiner"));
+      expect(practiceAdvice(first.events, "examiner")).not.toMatch(/CAND_A|CAND_B/u);
+    }
+  });
+
+  it("lets nothing of an open exam return to a review that may write to the Builder", async () => {
+    const [first, second] = await Promise.all(
+      [41, 42].map(async (key) => (await reviewed(seedOf({}), { key, twice: true })).contexts),
+    );
+    expect(first?.[1]).toHaveLength(12);
+    expect(first?.[1].at(-1)).toContain("Comparison b-2 is over");
+    expect(first?.[1].at(-1)).toContain("Comparison b-1 is over");
+    expect(plainContext(second?.[1])).toEqual(plainContext(first?.[1]));
+    expect(first?.[1].join("")).not.toMatch(/Practice Auditor for the exam|key[^0-9a-z]*4[12]/u);
+    expect(first?.[0].at(-1)).toMatch(
+      /Comparison b-1 is over.*Continue the audit session.*Comparison b-2 is over.*key[^0-9a-z]*41/u,
+    );
+    expect(first?.[0].join("")).not.toContain("To builder:");
+  });
+
+  it("shows answer keys and points only once the exam is open", async () => {
     const [first = [], second = []] = await Promise.all(
       [41, 42].map(async (key) => (await reviewed(seedOf({}), { key })).views),
     );
     const [[forExaminer = [], forBuilder = []], [changed = [], same = []]] = [first, second];
     expect(same).toEqual(forBuilder);
-    expect(changed.slice(0, 4)).toEqual(forExaminer.slice(0, 4));
-    expect(forExaminer[4]).toMatch(/checks.*key[^0-9]*41.*valid/u);
-    expect(changed[4]).toMatch(/checks.*key[^0-9]*42.*valid/u);
-    expect(forBuilder.join("")).not.toMatch(/key|valid/u);
+    expect(changed.slice(0, 1)).toEqual(forExaminer.slice(0, 1));
+    expect(forExaminer[1]).toMatch(/checks.*key[^0-9]*41.*valid/u);
+    expect(changed[1]).toMatch(/checks.*key[^0-9]*42.*valid/u);
+    expect(forBuilder.join("")).not.toMatch(/key|valid(?! solves)/u);
   });
 
-  it("has only the Builder's critic read a comparison that is over", async () => {
+  it("opens the exam after a comparison that is over and not before a pair that is about to freeze", async () => {
     solves = 0;
     const [released, call] = [
       event("task.state", { version: "p0", state: "released" }),
@@ -342,32 +788,33 @@ describe("the Practice Auditor", () => {
       event(call, { solve: "s-1", tool: "read" }),
     ];
     const began = performance.now();
-    const { events, views } = await reviewed([...seed, ...used], { after: true });
+    const { events, views } = await reviewed([...seed, ...used], { before: true });
     const took = (performance.now() - began) / 1000;
     expect(views).toHaveLength(1);
     expect(views[0]?.[0]).toMatch(
-      /Comparison b-1 is over.*The Solver’s work:.*s-1 · task .* bash \(error\), read/u,
+      /asks for a comparison.*The Solver’s work:.*s-1 · task .* bash \(error\), read/u,
     );
     const [{ reader, billed, seconds, solves: seen } = {}, ...rest] = notesIn(events);
-    expect([reader, seen, rest]).toEqual(["practice-b-1-after-builder", 1, []]);
+    expect([reader, seen, rest]).toEqual(["practice-b-1-before-work", 1, []]);
     expect(numberOf(billed)).toBeWithin(1e-6, 0.5);
     expect(numberOf(seconds)).toBeWithin(0, took);
+    const over = await reviewed([...seed, ...used]);
+    expect(over.views.map(([opening]) => opening?.includes("Comparison b-1 is over"))).toEqual([true, true]);
+    expect(over.contexts[0].at(-1)).toContain("Comparison b-1 is over");
   });
 
-  it("delivers a warning sent just before the host died", async () => {
-    const sent = (isError: boolean, message: string) =>
-      event("referee.call", {
-        reader: "practice-b-1-before-builder",
-        tool: "send_message",
-        args: { message },
-        isError,
-      });
-    const { events } = await reviewed([...seedOf({}), sent(true, "Refused."), sent(false, "Too easy.")]);
-    const told = notesIn(events).filter(({ to }) => to === "builder");
-    expect(told.map(({ message }) => message)).toEqual(["Too easy.\n\nSeen 8."]);
+  it("delivers a warning sent just before the host died, and goes on with that review", async () => {
+    const sent = event("referee.practice", {
+      from: "practice-b-1-after-work",
+      to: "builder",
+      message: "Too easy.",
+    });
+    const { events } = await reviewed([...seedOf({}), sent]);
+    expect(practiceAdvice(events, "builder")).toBe("Too easy.\n\nSeen 8.");
+    expect(notesIn(events)).toHaveLength(2);
   });
 
-  it("keeps compared results from the Builder’s critic and the other harness’s from the Examiner’s", async () => {
+  it("keeps compared results from the work part and the other harness’s from the open exam", async () => {
     const kinds = (seen: readonly (readonly string[] | undefined)[]) =>
       new Set(seen.map((view) => JSON.stringify(view))).size;
     const measured = (a: number, b: number) => ({
@@ -389,8 +836,9 @@ describe("the Practice Auditor", () => {
     const runs = await Promise.all(
       [measured(1, 2), measured(1, 0.3), measured(0.3, 2)].map((each) => reviewed(seedOf(each))),
     );
-    const [first, second, third] = runs.map(({ views }) => views[0]);
-    expect(kinds(runs.map(({ views }) => views[1]))).toBe(1);
+    const [first, second, third] = runs.map(({ contexts }) => plainContext(contexts[0]));
+    const [told, ...others] = runs.map(({ views }) => views[1]);
+    for (const other of others) expect(other).toEqual(told ?? []);
     expect([kinds([first, second]), kinds([first, third])]).toEqual([1, 2]);
     const failing = await Promise.all(
       [
@@ -402,7 +850,7 @@ describe("the Practice Auditor", () => {
       ),
     );
     expect(kinds(failing.map(({ views }) => views[1]?.slice(0, 1)))).toBe(1);
-    expect(kinds(failing.slice(0, 2).map(({ views }) => views[0]?.slice(0, 1)))).toBe(1);
+    expect(kinds(failing.slice(0, 2).map(({ contexts }) => plainContext(contexts[0])))).toBe(1);
   });
 
   it("bills a retried attempt to the later visit that made it", async () => {
@@ -412,35 +860,51 @@ describe("the Practice Auditor", () => {
       const answers = own.map(({ data }) => numberOf(asRecord(asRecord(data.usage)?.cost)?.total));
       return numberOf(own.at(-1)?.data.billed) - answers.reduce((sum, cost) => sum + cost, 0);
     };
-    expect(ownOf("practice-b-1-before-builder")).toBeCloseTo(0, 9);
-    expect(ownOf("practice-b-2-before-examiner")).toBeCloseTo(0, 9);
-    expect(ownOf("practice-b-2-before-builder")).toBeGreaterThan(0.0001);
+    expect(ownOf("practice-b-1-after-work")).toBeCloseTo(0, 9);
+    expect(ownOf("practice-b-1-after-exam")).toBeCloseTo(0, 9);
+    expect(ownOf("practice-b-2-after-exam")).toBeCloseTo(0, 9);
+    expect(ownOf("practice-b-2-after-work")).toBeGreaterThan(0.0001);
   });
 
   it("waits out the login's limit within the same review", async () => {
-    const { events } = await reviewed(seedOf({}), { limit: true });
+    const { events } = await reviewed(seedOf({}), { limit: "work" });
     expect(notesIn(events).map(({ crash, cut }) => [crash, cut])).toEqual([
       [null, false],
       [null, false],
     ]);
     const waits = events.filter(({ kind }) => kind === "campaign.waited");
     expect(waits.map(({ data }) => [data.for, data.referee])).toEqual([
-      ["provider", "practice-b-1-before-builder"],
+      ["provider", "practice-b-1-after-work"],
     ]);
+  });
+
+  it("opens afresh when either part was stopped before the first answer", async () => {
+    for (const [limit, besides, asked] of [
+      ["work", 1, 1],
+      ["exam", 0, 1],
+    ] as const) {
+      const { events, contexts } = await reviewed(seedOf({}), { limit, halt: true, again: true });
+      const answers = events.flatMap(({ kind, data }) =>
+        kind === "referee.turn" && data.reader === `practice-b-1-after-${limit}` ? [data.stopReason] : [],
+      );
+      expect(answers[0]).toBe("error");
+      expect(notesIn(events).map(({ crash }) => crash)).toEqual([null, null]);
+      expect(contexts[besides][1]?.match(/"role":"user"/gu)).toHaveLength(asked);
+    }
   });
 
   it("records a crash as the review it was, repeats a stopped one, and spends nothing without budget", async () => {
     const crashed = notesIn((await reviewed(seedOf({}), { crash: true, again: true })).events);
     expect(crashed).toHaveLength(2);
     for (const note of crashed) expect(note).toMatchObject({ crash: "the provider is gone", cut: true });
-    expect(notesIn((await reviewed(seedOf({}), { dollars: 1 })).events)).toHaveLength(0);
+    expect(notesIn((await reviewed(seedOf({}), { dollars: 0.5 })).events)).toHaveLength(0);
     expect(notesIn((await reviewed(seedOf({}), { aborted: true })).events)).toHaveLength(0);
     expect(notesIn((await reviewed(seedOf({}), { halt: true })).events)).toHaveLength(0);
-    const older = event("referee.practice", { reader: "practice-b-0-before-builder", crash: "gone" });
+    const older = event("referee.practice", { reader: "practice-b-0-before-work", crash: "gone" });
     const { events } = await reviewed([...seedOf({}), older], { halt: true, again: true });
     const [, ...resumed] = notesIn(events);
     expect(resumed.map(({ crash }) => crash)).toEqual([null, null]);
-    const reader = "practice-b-1-before-builder";
+    const reader = "practice-b-1-after-work";
     const taken = events.flatMap(({ kind, data }) =>
       kind === "referee.turn" && data.reader === reader ? [data] : [],
     );
@@ -484,43 +948,28 @@ describe("practice after a comparison", () => {
   ];
   const picked = (log: readonly LogEvent[], practice = 6) => freshPractice(log, practice).toSorted();
 
-  it("releases whole every family the reference left credit in or never met, and all of them once it lost nothing", () => {
+  it("releases every task of the comparison, whatever either side scored on it", () => {
+    const every = Object.keys(FAMILIES).toSorted();
     const room = { b1: [0.7, 0.8] };
-    expect(picked(comparedOnce(room))).toEqual(["b1", "b2", "spare"]);
     expect(picked(comparedOnce(room), 0)).toEqual([]);
-    expect(picked(comparedOnce({ ...room, a1: [0.996, 1] }))).toEqual(["b1", "b2", "spare"]);
-    expect(picked(comparedOnce(room, {}, { refused: "c1" }))).toEqual(["b1", "b2", "c1", "spare"]);
-    expect(picked(comparedOnce({}))).toEqual(Object.keys(FAMILIES).toSorted());
-  });
-
-  it("ignores the other harness, also once that one is promoted", () => {
-    const [room, others] = [{ b1: [0.7, 0.8] }, { a1: [0, 0], a2: [0.1, 0.2] }];
-    expect(picked(comparedOnce(room, others))).toEqual(picked(comparedOnce(room)));
-    const promoted = event("harness.promoted", { harness: OTHER, session: "g-1" });
-    expect(picked([...comparedOnce(room, others), promoted])).toEqual(["b1", "b2", "spare"]);
-  });
-
-  it("never lets credit above the author's answer hide a loss, and counts one of exactly the tie's width", () => {
-    const none = { b1: [0, 0], b2: [0, 0] };
-    for (const [measure, log] of [
-      [0.5, comparedOnce({ b1: [0.9, 0.1] })],
-      [0.01, comparedOnce(none, none)],
-    ] as const) {
-      const authored = ["b1", "b2"].map((version) =>
-        event("task.feasible", { version, objective: { measure, direction: "higher" } }),
-      );
-      expect(picked([...log.slice(0, -1), ...authored, ...log.slice(-1)])).toEqual(["b1", "b2", "spare"]);
-    }
+    for (const log of [
+      comparedOnce({}),
+      comparedOnce(room),
+      comparedOnce(room, { a1: [0, 0], a2: [0.1, 0.2] }),
+      comparedOnce(room, {}, { refused: "c1" }),
+      [...comparedOnce(room), event("harness.promoted", { harness: OTHER, session: "g-1" })],
+    ])
+      expect(picked(log)).toEqual(every);
   });
 
   it("releases every task written while no candidate waits", () => {
     const log = comparedOnce({ b1: [0.7, 0.8] });
     const opening = log.slice(0, 1 + 2 * Object.keys(FAMILIES).length);
     expect(picked(opening)).toEqual(Object.keys(FAMILIES).toSorted());
-    expect(picked([...log, ...heldOut("asked")])).toEqual(["asked", "b1", "b2", "spare"]);
+    expect(picked([...log, ...heldOut("asked")])).toEqual(["asked", ...Object.keys(FAMILIES)].toSorted());
   });
 
-  it("leaves what an earlier comparison withheld out of practice", () => {
+  it("leaves what an earlier comparison kept back out of practice", () => {
     const first = comparedOnce({ b1: [0.7, 0.8] });
     const release = event("task.state", { versions: ["b1", "b2", "spare"], state: "released" });
     const report = first.at(-1)?.data ?? {};
@@ -535,12 +984,13 @@ describe("practice after a comparison", () => {
       ]),
       event("comparison.reported", { ...report, session: "g-2", versions: ["d1", "d2"] }),
     ];
-    expect(picked([...first, release, ...second])).toEqual(["d1"]);
+    expect(picked([...first, release, ...second])).toEqual(["d1", "d2"]);
   });
 
   it("releases nothing twice, while a candidate waits or after faulty checks", () => {
     const log = comparedOnce({ b1: [0.7, 0.8] });
-    const release = event("task.state", { versions: ["b1", "b2", "spare"], state: "released" });
+    const every = Object.keys(FAMILIES).toSorted();
+    const release = event("task.state", { versions: every, state: "released" });
     const frozen = event("build.checkpoint", { session: "b-1", harness: "h3", incumbent: REFERENCE });
     for (const events of [
       [...log, release],
@@ -549,12 +999,6 @@ describe("practice after a comparison", () => {
       comparedOnce({ b1: [0.7, 0.8] }, {}, { reading: "check-defects" }),
     ])
       expect(picked(events)).toEqual([]);
-    expect(
-      practiceDue(log, 6, 0.05)
-        ?.picked.map(([version]) => version)
-        .toSorted(),
-    ).toEqual(["b1", "b2", "spare"]);
-    expect(practiceDue([...log, release], 6, 0.05)).toBeNull();
   });
 });
 
@@ -638,7 +1082,7 @@ describe("what practice tells the Builder", () => {
     expect(two).toBe(one);
   });
 
-  it("keeps practice selection invariant when private judge criteria and hidden task fields vary", () => {
+  it("draws the same tasks when private judge criteria and hidden task fields vary", () => {
     const baseContract = (criterion: string): Contract => ({
       conventions: "plain workspace",
       scope: "score valid answers",
@@ -679,10 +1123,9 @@ describe("what practice tells the Builder", () => {
           event("task.gate", { version, gate: 1, outcome: "passed" }),
         );
       }
-      const picked = practiceDue(events, 6, 0.1, 10, `${publicContractHash(contract)}:practice`);
-      expect(picked).not.toBeNull();
-      const chosenIds = (picked?.picked ?? []).map(([version]) => versionToId.get(version) ?? version);
-      expect(chosenIds.length).toBeGreaterThan(0);
+      const drawn = scoredSet(events, 10, publicContractHash(contract)).tasks;
+      const chosenIds = drawn.map((version) => versionToId.get(version) ?? version);
+      expect(chosenIds).toHaveLength(10);
       selections.add(JSON.stringify(chosenIds));
     }
     expect(privateHashes.size).toBe(20);
@@ -694,7 +1137,7 @@ describe("what practice tells the Builder", () => {
     const buildLog = (variant: number, candidateAside: boolean) => {
       const ids = ["t0", "t1", "t2", "t3", "t4", "t5"];
       const versions = new Map<string, string>();
-      const events: LogEvent[] = [event("campaign.opened", { starter: REFERENCE })];
+      const events: LogEvent[] = [event("campaign.opened", { freshIncumbent: true, starter: REFERENCE })];
       for (const id of ids) {
         const task = {
           taskId: id,
@@ -762,39 +1205,21 @@ describe("what practice tells the Builder", () => {
         }),
       );
       const idByVersion = new Map([...versions.entries()].map(([id, version]) => [version, id]));
-      return { events, allVersions, idByVersion };
+      return { events, idByVersion };
     };
     for (let seed = 0; seed < 20; seed += 1) {
       const selections = new Set<string>();
       for (const candidateAside of [false, true]) {
-        const { events, allVersions, idByVersion } = buildLog(seed, candidateAside);
-        const picked = releaseOrder(events, allVersions, 2, `seed-${String(seed)}`).map(([version, why]) => [
-          idByVersion.get(version) ?? version,
-          why,
-        ]);
-        expect(picked).toHaveLength(2);
+        const { events, idByVersion } = buildLog(seed, candidateAside);
         const promoted = event("harness.promoted", { harness: OTHER, session: "g-1" });
-        const current = [
-          event("campaign.opened", { freshIncumbent: true, starter: REFERENCE }),
-          ...events.slice(1),
-        ];
-        for (const log of [current, [...current, promoted]]) {
+        for (const log of [events, [...events, promoted]]) {
           const spent = freshPractice(log, 2).map((v) => idByVersion.get(v) ?? v);
-          expect(spent).toEqual(["t0", "t1", "t2", "t3"]);
-          selections.add(JSON.stringify([picked, spent]));
+          expect(spent.toSorted()).toEqual([...idByVersion.values()].toSorted());
+          selections.add(JSON.stringify(spent));
         }
       }
       expect(selections.size).toBe(1);
     }
-    const acrossVariants = new Set<string>();
-    for (let variant = 0; variant < 20; variant += 1) {
-      const { events, allVersions, idByVersion } = buildLog(variant, true);
-      const picked = releaseOrder(events, allVersions, 2, "fixed-seed").map(
-        ([version]) => idByVersion.get(version) ?? version,
-      );
-      acrossVariants.add(JSON.stringify(picked));
-    }
-    expect(acrossVariants.size).toBe(1);
   });
 
   it("keeps unpromoted candidate passes out of referenceFeasible and cross-comparison headroom while preserving Examiner feasibility", () => {
@@ -926,7 +1351,7 @@ describe("what practice tells the Builder", () => {
         },
       };
       const pubSeed = publicContractHash(contract);
-      const events: LogEvent[] = [event("campaign.opened", { starter: REFERENCE })];
+      const events: LogEvent[] = [event("campaign.opened", { freshIncumbent: true, starter: REFERENCE })];
       const idByVersion = new Map<string, string>();
       for (let i = 0; i < 24; i += 1) {
         const taskId = `p-${String(i).padStart(2, "0")}`;
@@ -945,10 +1370,6 @@ describe("what practice tells the Builder", () => {
           event("task.proposed", { version, taskId, family, task }),
           event("task.gate", { version, gate: 1, outcome: "passed" }),
         );
-      }
-      const initial = practiceDue(events, 4, 0.1, 10, `${pubSeed}:practice`);
-      for (const [version] of initial?.picked ?? []) {
-        events.push(event("task.state", { version, state: "released" }));
       }
       const drawn = scoredSet(events, 10, pubSeed).tasks;
       expect(drawn).toHaveLength(10);
@@ -980,13 +1401,9 @@ describe("what practice tells the Builder", () => {
           versions: drawn,
         }),
       );
-      const next = practiceDue(events, 6, 0.1, 10, `${pubSeed}:practice`);
-      expect(next?.picked.length).toBeGreaterThan(0);
-      selections.add(
-        JSON.stringify(
-          (next?.picked ?? []).map(([version, why]) => [idByVersion.get(version) ?? version, why]),
-        ),
-      );
+      const next = freshPractice(events, 6);
+      expect(next.length).toBeGreaterThan(0);
+      selections.add(JSON.stringify(next.map((version) => idByVersion.get(version) ?? version)));
     }
     expect(draws.size).toBe(1);
     expect(selections.size).toBe(1);
@@ -1196,7 +1613,7 @@ describe("what practice tells the Builder", () => {
             rules: [{ id: "R1", statement: "return a valid answer" }],
           };
           const pubSeed = publicContractHash(contract);
-          append(log, "campaign.opened", { starter: REFERENCE });
+          append(log, "campaign.opened", { freshIncumbent: true, starter: REFERENCE });
           const idByVersion = new Map<string, string>();
           for (let i = 0; i < 12; i += 1) {
             const taskId = `r-${String(i).padStart(2, "0")}`;
@@ -1213,10 +1630,6 @@ describe("what practice tells the Builder", () => {
             idByVersion.set(version, taskId);
             append(log, "task.proposed", { version, taskId, family, task });
             append(log, "task.gate", { version, gate: 1, outcome: "passed" });
-          }
-          const initial = practiceDue(read(log), 2, 0.1, 6, `${pubSeed}:practice`);
-          for (const [version] of initial?.picked ?? []) {
-            append(log, "task.state", { version, state: "released" });
           }
           const drawn = scoredSet(read(log), 8, pubSeed).tasks;
           const targetTask = drawn[0] ?? "";
@@ -1298,13 +1711,9 @@ describe("what practice tells the Builder", () => {
               room: headroomStatus({ level: 0.1, valid: requireJsonValue(report.valid) }),
             }),
           );
-          const next = practiceDue(read(log), 4, 0.1, 6, `${pubSeed}:practice`);
-          expect(next?.picked.length).toBeGreaterThan(0);
-          selections.add(
-            JSON.stringify(
-              (next?.picked ?? []).map(([version, why]) => [idByVersion.get(version) ?? version, why]),
-            ),
-          );
+          const next = freshPractice(read(log), 4);
+          expect(next.length).toBeGreaterThan(0);
+          selections.add(JSON.stringify(next.map((version) => idByVersion.get(version) ?? version)));
         }
         expect(selections.size).toBe(1);
         expect(headrooms.size).toBe(1);
@@ -1379,7 +1788,7 @@ describe("what practice tells the Builder", () => {
   );
 });
 
-it("keeps the Builder route and patience fixed across 448 placements of a single Judge win", () => {
+it("keeps the Builder route and patience fixed across 448 placements of a single win by the marks", () => {
   const tasks = Array.from({ length: 8 }, (_, i) => String(i));
   const terms = {
     old: REFERENCE,
@@ -1390,7 +1799,7 @@ it("keeps the Builder route and patience fixed across 448 placements of a single
     level: 0.02,
     tasks,
   };
-  const judge = { code: 0, judge: 1, step: 1 };
+  const judge = { code: 0, judge: 1, marks: true } as const;
   const plan = {
     patience: 2,
     unprepared: false,
@@ -1415,31 +1824,27 @@ it("keeps the Builder route and patience fixed across 448 placements of a single
       event("build.checkpoint", { session: "b-1", harness: OTHER }),
       event("comparison.started", { session, ...terms, judge: { weights: judge } }),
     ];
-    const ballots = tasks.flatMap((task) => {
-      const outcome = full.includes(task) ? "PPPP" : "PPFF";
-      const arm = (harness: string) => {
-        const events = solved(session, task, harness, outcome, []);
+    const answers = tasks.flatMap((task) =>
+      [REFERENCE, OTHER].flatMap((harness) => {
+        const events = solved(session, task, harness, full.includes(task) ? "PPPP" : "PPFF", []);
         history.push(...events);
         return events.flatMap(({ kind, data }) =>
-          kind === "solve.started" && isString(data.solve) ? [data.solve] : [],
+          kind === "verdict" && data.kind === "pass" ? [{ task, harness, solve: data.solve ?? "" }] : [],
         );
-      };
-      const ids = { old: arm(REFERENCE), fresh: arm(OTHER) };
-      const passes = outcome.split("").map((letter) => letter === "P");
-      return judgedPairs(`${session}:${task}`, ids, { old: passes, fresh: passes }).map(([f, o], i) => ({
-        task,
-        solve: ids.fresh[f] ?? "",
-        old: ids.old[o] ?? "",
-        positive: i === 0 || !full.includes(task),
-      }));
-    });
+      }),
+    );
     for (const winner of tasks) {
       const events = [
         ...history,
-        ...ballots.map(({ positive, ...pair }) => {
-          const vote = pair.task === winner && positive ? 1 : 0;
-          return event("referee.pair", { comparison: session, ...pair, judge: vote, holistic: vote });
-        }),
+        ...answers.map(({ task, harness, solve }) =>
+          event("referee.marks", {
+            comparison: session,
+            task,
+            solve,
+            share: task === winner && harness === OTHER ? 1 : 0.5,
+            marks: [],
+          }),
+        ),
       ];
       const result = compared(
         events,
@@ -1447,7 +1852,7 @@ it("keeps the Builder route and patience fixed across 448 placements of a single
         NO_LABELS,
       );
       expect(result.scored).toMatchObject({ wins: 1, losses: 0, ties: 7, p: 0.5 });
-      expect(result.scored.differences[tasks.indexOf(winner)]).toBe(250);
+      expect(result.scored.differences[tasks.indexOf(winner)]).toBe(full.includes(winner) ? 500 : 125);
       events.push(
         event("comparison.reported", {
           session,
@@ -1458,24 +1863,17 @@ it("keeps the Builder route and patience fixed across 448 placements of a single
           reading: result.reading,
         }),
       );
-      for (const side of [REFERENCE, OTHER])
-        expect(referenceRoom(comparisonsOf(events), side)?.status).toBe("open");
+      for (const side of ["old", "fresh"] as const)
+        expect(headroomStatus({ level: terms.level, valid: requireJsonValue(result.valid) }, side)).toBe(
+          "open",
+        );
       expect(stopRule(events)).toEqual({ sinceStep: 1, stop: false });
       const decided = nextAction(events, plan);
-      const selection = selectComparison({
-        events,
-        plan,
-        decided,
-        working: "new",
-        reference: REFERENCE,
-        contractHash: () => "public",
-        hasExaminer: true,
-        examiningSession: null,
-      });
+      const refused = notComparable(events, "new", REFERENCE);
       const summary = formatComparisonHistory(campaignOf(events).steps);
       expect(decided.move).toBe("build");
       expect(summary.length).toBeGreaterThan(0);
-      routes.add(JSON.stringify([decided, selection, summary]));
+      routes.add(JSON.stringify([decided, refused, summary]));
       cases += 1;
     }
   }
@@ -1483,100 +1881,51 @@ it("keeps the Builder route and patience fixed across 448 placements of a single
   expect(routes.size).toBe(1);
 });
 
-it("keeps post-comparison spent-family public draw invariant across hidden, check, judge, and outcome perturbations", () => {
-  const publicContract: Contract = {
-    scope: "Domain analysis.",
-    conventions: "",
-    rules: [{ id: "r1", statement: "Valid." }],
-  };
-  const drawVariant = (variant: {
-    readonly hidden: JsonObject;
-    readonly checks: string;
-    readonly judge: string;
-    readonly outcome: "PP" | "FF";
-    readonly reportedVersions: readonly string[];
-    readonly aside: readonly string[];
-  }) => {
-    const contract: Contract = {
-      ...publicContract,
-      objective: {
-        quantity: "quality",
-        direction: "higher",
-        scale: "unit",
-        items: [{ id: "j", weight: 1, kind: "judge", criterion: variant.judge }],
-      },
-    };
-    const families = ["fam-a", "fam-b", "fam-c", "fam-d"];
-    const events: LogEvent[] = [event("campaign.opened", { starter: REFERENCE, freshIncumbent: true })];
-    const versions: string[] = [];
-    const idByVersion = new Map<string, string>();
-    for (const [idx, fam] of families.entries()) {
-      for (const sub of [1, 2]) {
-        const taskId = `${fam}-${String(sub)}`;
-        const publicInput = { idx, sub };
-        const version = taskVersion({
-          taskId,
-          family: fam,
-          publicInput,
-          hidden: variant.hidden,
-          ruleIds: ["r1"],
-          checks: variant.checks,
-        });
-        versions.push(version);
-        idByVersion.set(version, taskId);
-        events.push(
-          event("task.proposed", {
-            version,
-            taskId,
-            family: fam,
-            task: { taskId, family: fam, publicInput, hidden: variant.hidden },
-          }),
-          event("task.gate", { version, gate: 1, outcome: "passed" }),
-        );
-      }
-    }
-    const drawn = [versions[0] ?? "", versions[2] ?? "", versions[4] ?? "", versions[6] ?? ""];
-    events.push(
-      event("comparison.started", {
-        session: "g-1",
-        starter: REFERENCE,
-        old: REFERENCE,
-        fresh: OTHER,
-        tasks: drawn,
-      }),
-      ...solved("g-1", drawn[0] ?? "", OTHER, variant.outcome, [1, 1]),
+it("releases the same tasks after a comparison, whichever of them a ruling is still open on", () => {
+  const names = Array.from({ length: 6 }, (_, at) => `v-${String(at)}`);
+  const after = (rulings: readonly string[], reading: string) => {
+    const events: LogEvent[] = [
+      event("campaign.opened", { starter: REFERENCE, freshIncumbent: true }),
+      event("build.checkpoint", { session: "b-1", harness: OTHER, incumbent: REFERENCE }),
+      ...names.flatMap((version) => [
+        event("task.proposed", { version, taskId: version }),
+        event("task.gate", { version, gate: 1, outcome: "passed" }),
+      ]),
+      event("comparison.started", { session: "g-1", starter: REFERENCE, old: REFERENCE, fresh: OTHER }),
+      ...names.flatMap((version, at) =>
+        [REFERENCE, OTHER].flatMap((harness) => {
+          const condition = conditionOf(version, harness);
+          const id = hashJsonValue(condition);
+          const solve = `${version}-${harness}`;
+          return [
+            event("condition.recorded", { id, condition: requireJsonValue(condition) }),
+            event("solve.started", { solve, condition: id, comparison: "g-1" }),
+            event("solve.finished", { solve, ending: { outcome: "fail", kind: "rejected" } }),
+            event("referee.finding", { solve, ruling: rulings[at] ?? "solver-fail" }),
+          ];
+        }),
+      ),
       event("comparison.reported", {
         session: "g-1",
         starter: REFERENCE,
         old: REFERENCE,
         fresh: OTHER,
-        reading: "no-step",
-        versions: variant.reportedVersions.map((i) => versions[Number(i)] ?? ""),
-        aside: variant.aside.map((i) => versions[Number(i)] ?? ""),
-        solves: 2,
+        reading,
+        versions: names.filter((_, at) => rulings[at] !== "unclear"),
+        aside: names.filter((_, at) => rulings[at] === "unclear"),
         setting: SETTING,
-        scored: { wins: 0, losses: 0, ties: 4 },
       }),
-    );
-    const seed = `${publicContractHash(contract)}:practice`;
-    return publicDraw(events, drawn, seed).map((v) => idByVersion.get(v) ?? v);
+    ];
+    return { released: freshPractice(events, 8), waiting: poolOf(events).awaitingReview.length };
   };
-  const base = drawVariant({
-    hidden: { secret: "alpha" },
-    checks: "checks-a",
-    judge: "Criterion A",
-    outcome: "PP",
-    reportedVersions: ["0", "2", "4", "6"],
-    aside: [],
-  });
-  const perturbed = drawVariant({
-    hidden: { secret: "completely-different-hidden-value" },
-    checks: "checks-b",
-    judge: "Different Judge Criterion B",
-    outcome: "FF",
-    reportedVersions: ["6"],
-    aside: ["0", "2"],
-  });
-  expect(base).toHaveLength(4);
-  expect(perturbed).toEqual(base);
+  for (const reading of ["step", "no-step", "not-scored"])
+    for (let open = 0; open < 2 ** names.length; open += 1) {
+      const rulings = names.map((_, at) =>
+        Math.floor(open / 2 ** at) % 2 === 1 ? "unclear" : "solver-fail",
+      );
+      const { released, waiting } = after(rulings, reading);
+      expect(released.toSorted()).toEqual(names);
+      expect(waiting).toBe(rulings.filter((ruling) => ruling === "unclear").length);
+    }
+  expect(after([], "check-defects").released).toEqual([]);
 });

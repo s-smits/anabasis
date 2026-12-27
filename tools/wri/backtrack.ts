@@ -265,6 +265,7 @@ export function buildBacktrack(
     pack: lead.pack,
     setting: lead.setting,
     targetRelease: lead.releaseLabel,
+    targetCohort,
     targets,
     cohorts,
     expanded,
@@ -278,15 +279,7 @@ export function buildBacktrack(
 }
 
 export function formatBacktrack(report: ReturnType<typeof buildBacktrack>): string[] {
-  const targetRow = aggregateCohort(
-    {
-      releaseLabel: `TARGET (${report.targetRelease})`,
-      semver: parseReleaseTag(report.targetRelease),
-      attention: TARGET_ATTENTION,
-    },
-    report.targets,
-    report.pack,
-  );
+  const targetRow = { ...report.targetCohort, releaseLabel: `TARGET (${report.targetRelease})` };
   const cohortLines = [targetRow, ...report.cohorts].map((r) => {
     const note = r.priorPromptRuns > 0 ? ` (${String(r.priorPromptRuns)} prior-prompt)` : "";
     return `| ${r.releaseLabel}${note} | ${r.attention.tier} | ${r.attention.gap.toFixed(2)} | ${r.attention.weight.toFixed(2)} | ${String(r.runs)} | ${r.activeHours.toFixed(1)} | ${String(r.promotions)}/${String(r.compared)} | ${promosPer100h(r)} | ${String(r.confirmed)}/${String(r.reads)} | ${afterTally(r)} | ${String(r.room)}/${String(r.scored)} | ${String(r.aaSteps)}/${String(r.controls)} | ${costPerPromo(r)} |`;

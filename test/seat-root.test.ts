@@ -192,7 +192,9 @@ describe("a seat's root", () => {
     ) => ({ pid, ppid, pgid, cwd, program });
     const first = [
       row(1, 0, real),
-      row(self, 1, real),
+      row(50.5, 1, real),
+      row(51.5, 50.5, "/elsewhere"),
+      row(self, 50.5, real),
       row(2.5, 1, real),
       row(103.5, 102.5, null),
       row(102.5, 101.5, null),

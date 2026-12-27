@@ -21,6 +21,8 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { CLAUDE_NATIVE_TOOL } from "../src/agent/backends/claude.ts";
 import { traceSink } from "../src/agent/session.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
+import { conditionOf } from "./helpers/logged-round.ts";
 
 const home = mkdtempSync(join(tmpdir(), "ana-trace-"));
 afterAll(() => rmSync(home, { recursive: true, force: true }));
@@ -58,6 +60,17 @@ describe("a trace", () => {
     expect(cutSessions(read(log))).toMatchObject([{ session: "d-1", tries: 1 }]);
     append(log, "solve.started", { solve: "s-2", comparison: "d-1" });
     expect(cutSessions(read(log))).toMatchObject([{ session: "d-1", tries: 2 }]);
+    const trialsLog = join(home, "draft-two-trials.jsonl");
+    const cond = { ...conditionOf("t", "h"), side: "calibrate" as const };
+    const condId = hashJsonValue(cond);
+    append(trialsLog, "condition.recorded", { id: condId, condition: requireJsonValue(cond) });
+    append(trialsLog, "draft.started", { session: "d-t" });
+    const trialSink = traceSink(trialsLog, "draft", "d-t", () => 1);
+    append(trialsLog, "solve.started", { solve: "t-1", comparison: "d-t", condition: condId });
+    trialSink.afterTool({ type: "toolCall", id: "c-1", name: "draft_exam", arguments: {} }, { output: [] });
+    append(trialsLog, "solve.started", { solve: "t-2", comparison: "d-t", condition: condId });
+    trialSink.afterTool({ type: "toolCall", id: "c-2", name: "draft_exam", arguments: {} }, { output: [] });
+    expect(cutSessions(read(trialsLog))).toMatchObject([{ session: "d-t", tries: 0 }]);
   });
   it("ends a cut Examiner session with what its task admissions held out and refused", () => {
     const log = join(home, "exam-cut.jsonl");

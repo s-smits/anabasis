@@ -346,8 +346,9 @@ describe.concurrent("proveCommits", () => {
     expect(result.status).toBe(0);
     expect(result.stderr).toContain("alpha gave no verdict, so takes no more; proving it elsewhere");
     const ran = wherePassesRan(log);
-    expect(ran.slice(0, 2).toSorted()).toEqual([`${source} alpha`, `${second} alpha`].toSorted());
-    expect(ran.slice(2).toSorted()).toEqual([`${source} beta`, `${second} beta`].toSorted());
+    expect(ran).toHaveLength(4);
+    for (const commit of [source, second])
+      expect(ran.filter((line) => line.startsWith(commit))).toEqual([`${commit} alpha`, `${commit} beta`]);
     rmSync(log, { force: true });
     expect((await prove(pairs)).status).toBe(0);
     expect(gatesRun(log)).toEqual([]);
@@ -927,15 +928,7 @@ describe("release proofs", () => {
         "unadmitted instrument(s): c1",
       ],
       "no powered control": [{ promoted: ["FF PP"] }, "no powered A/A control"],
-      "false control": [{ promoted: ["FP PP", "PF PP"] }, "A/A false step"],
-      reverted: [
-        {
-          tail: ({ emit }) => {
-            emit("harness.reverted", { harness: STARTER });
-          },
-        },
-        "recorded 1 revert",
-      ],
+      "a control that stepped": [{ promoted: ["FP PP", "PF PP"] }, sound],
       "promoted on the operator's word": [
         { edits: { "harness.promoted": more({ despite: "override" }) } },
         none,
@@ -951,6 +944,22 @@ describe("release proofs", () => {
           },
         },
         "read faulty later",
+      ],
+      "read again without a legible verdict after the freeze": [
+        {
+          tail: ({ emit }) => {
+            emit("checker.read", { ...CHECKER, rows: [], faults: "c0" });
+          },
+        },
+        "read faulty later",
+      ],
+      "read again without a fault after the freeze": [
+        {
+          tail: ({ emit }) => {
+            emit("checker.read", { ...CHECKER, rows: [], faults: [] });
+          },
+        },
+        sound,
       ],
       "gain on the promotion's own tasks alone": [
         { after: { ...spelled("p-1", "PP FF"), ...spelled("c-1", "PP PP") } },
@@ -1021,6 +1030,8 @@ describe("release proofs", () => {
       const read = check("v0.15.1", [writeProofRun(name.replaceAll(/\W+/gu, "-"), run), codex]);
       expect(read.lines.join("\n"), name).toContain(said);
       expect(read.met, name).toBe(said === sound);
+      if (name === "a control that stepped")
+        expect(read.lines.join("\n")).toContain("1 of 1 powered A/A control stepped");
     }
   });
 
@@ -1045,7 +1056,7 @@ describe("release proofs", () => {
     }
   });
 
-  it("rejects observed responseModel degradation and unaudited or tampered checker extensions in release proofs", () => {
+  it("rejects a degraded response model, a torn log and domains no two families share in release proofs", () => {
     const codex = writeProofRun("codex-ext-ok", { family: "openai-codex", confirmed: 1 });
     const degraded = writeProofRun("claude-degraded-model", {
       family: "claude",
@@ -1080,17 +1091,6 @@ describe("release proofs", () => {
       },
     });
     expect(check("v0.16.1", [errorTurn, codex]).met).toBe(true);
-
-    const unadmittedTask = writeProofRun("claude-unadmitted-ext", {
-      family: "claude",
-      confirmed: 1,
-      tail: ({ emit }) => {
-        emit("task.proposed", { version: "v-ext", taskId: "x-1-001", checker: "e".repeat(64) });
-      },
-    });
-    const badExt = check("v0.16.1", [unadmittedTask, codex]);
-    expect(badExt.met).toBe(false);
-    expect(badExt.notes.join("\n")).toContain("unadmitted task checker");
 
     const tornProof = writeProofRun("claude-torn-tail", { family: "claude", confirmed: 1 });
     writeFileSync(

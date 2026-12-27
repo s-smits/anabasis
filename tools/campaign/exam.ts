@@ -1,49 +1,29 @@
 import { type SlotContent, writeSlot } from "#src/audit/probe.ts";
-import { examStaged, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
-import { calibrationsOf, proposalsOf, writtenTasks } from "#src/kernel/solves.ts";
-import { canonicalFamily, requireBetweenDraws } from "#src/kernel/reports.ts";
-import { hashJsonValue, sha256 } from "#src/meta/digest.ts";
+import { examStaged, stagedExamOf } from "#src/campaign/opening.ts";
+import { checkCouldNotRun } from "#src/kernel/solve.ts";
+import { calibrationsOf, writtenTasks } from "#src/kernel/solves.ts";
+import { canonicalFamily } from "#src/kernel/reports.ts";
+import { hashJsonValue } from "#src/meta/digest.ts";
 import { refuseNamingHome } from "#src/builder/store.ts";
-import {
-  admittedExtensions,
-  auditRecordFault,
-  type CheckerExtension,
-  checkerFields,
-  type Draft,
-  draftContentDigest,
-  isPythonEvaluator,
-} from "#src/examiner/draft.ts";
-import { measured, referenceTrial } from "#src/examiner/record.ts";
+import type { Draft } from "#src/examiner/draft.ts";
+import { referenceTrial } from "#src/examiner/record.ts";
 import { PLAIN_ANSWERS } from "#src/examiner/shell.ts";
-import {
-  checkerDigest,
-  type Control,
-  frozenChecker,
-  liveChecker,
-  readChecker,
-  type ToolAvailability,
-} from "#src/kernel/acceptance.ts";
+import { type Control, liveChecker, readChecker, type ToolAvailability } from "#src/kernel/acceptance.ts";
 import { type ControlFile, readAnswerFiles, textFiles } from "#src/kernel/answer-files.ts";
-import { TIE_TOLERANCE } from "#src/kernel/compare.ts";
 import {
   type Contract,
   contractHash,
-  isWorkspaceContract,
+  hasJudge,
   objectiveLine,
   publicContractHash,
-  publicObjective,
 } from "#src/kernel/contract.ts";
-import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { exampleId, type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import {
-  applicableTruthChecks,
   type Brief,
   CHECK_PROGRAM_CONTRACT,
   checkProgramVersion,
-  decides,
-  formatFailureDetails,
   HOST_TOOLS_FILE,
-  objectiveOf,
   openVerifier,
   readBrief,
   resolveVerifierTool,
@@ -55,7 +35,6 @@ import {
   CHECK_BRIEF,
   CONTROLS_FILE,
   EVALUATOR_FILE,
-  EVALUATOR_PY_FILE,
   TASKS_FILE,
   TOOL_TREE_DIR,
 } from "#src/meta/bundle-layout.ts";
@@ -66,12 +45,13 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { isString, type JsonObject, type JsonValue, keyIfDefined } from "#src/meta/json-shape.ts";
+import { type JsonObject, type JsonValue, keyIfDefined, textOf } from "#src/meta/json-shape.ts";
 import { basename, dirname, isSafePathSegment, join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/process.ts";
 import { toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
@@ -126,25 +106,22 @@ export function packControls(bundle: string): Control[] {
     reject,
   } = parseJsonAs<PackControls>(readFileSync(join(bundle, CONTROLS_FILE), "utf8"));
   const toControl = (
-    taskId: string,
-    answer: JsonValue,
-    files: ControlFile[] | undefined,
+    { taskId, artifact, files }: PackControls["accept"][number],
     refusedBy: string | null,
-  ): Control => ({ taskId, answer, refusedBy, ...keyIfDefined("files", files && textFiles(files)) });
+  ): Control => ({
+    taskId,
+    answer: artifact,
+    refusedBy,
+    ...keyIfDefined("files", files && textFiles(files)),
+  });
   return [
-    ...accept.map(({ taskId, artifact, files }) => toControl(taskId, artifact, files, null)),
-    ...baseline.map(({ taskId, artifact, files }) => ({
-      ...toControl(taskId, artifact, files, null),
-      baseline: true as const,
-    })),
-    ...reject.map(({ taskId, artifact, files, expectedCheckId }) =>
-      toControl(taskId, artifact, files, expectedCheckId),
-    ),
+    ...accept.map((row) => toControl(row, null)),
+    ...baseline.map((row) => ({ ...toControl(row, null), baseline: true as const })),
+    ...reject.map((row) => toControl(row, row.expectedCheckId)),
   ];
 }
 
-export const contractOf = (brief: PackBrief, answerFormat: JsonValue | undefined): Contract => ({
-  ...keyIfDefined("answerFormat", answerFormat),
+export const contractOf = (brief: PackBrief): Contract => ({
   conventions: brief.conventions ?? "",
   rules: brief.ruleDecisions.filter((rule) => rule.visibility === "public"),
   scope: brief.scope ?? brief.domain,
@@ -152,7 +129,7 @@ export const contractOf = (brief: PackBrief, answerFormat: JsonValue | undefined
 });
 
 export function packageOf(checks: string, task: Task, brief = readBrief(checks)): TaskPackage {
-  const cited = applicableTruthChecks(brief, task).flatMap((check) => check.citedDecisionIds);
+  const cited = brief.truthChecks.flatMap((check) => check.citedDecisionIds);
   return { ...task, ruleIds: [...new Set(cited)], checks };
 }
 
@@ -168,15 +145,15 @@ export function sweepResources(brief: PackBrief): PublicResource[] {
     ],
     [
       "public-objective",
-      brief.objective === undefined
+      brief.objective === undefined || brief.objective.items !== undefined
         ? []
-        : [{ ...publicObjective(brief.objective), statement: objectiveLine(brief.objective) }],
+        : [{ ...brief.objective, statement: objectiveLine(brief.objective) }],
     ],
     [
       "public-rule-decisions",
       brief.ruleDecisions
         .filter((decision) => decision.visibility === "public")
-        .map((row) => pick(row, ["id", "visibility", "statement", "source", "families", "publicInputPaths"])),
+        .map((row) => pick(row, ["id", "visibility", "statement", "source"])),
     ],
   ];
   return named.flatMap(([name, content]) => (content.length > 0 ? [publicResource(name, content)] : []));
@@ -198,9 +175,13 @@ function stageTools(bundle: string, draft: Draft, sourceHome?: string): void {
         throw new Error(".toolchain/bin in your drafting home must be a directory, not a file or symlink");
       }
     }
-    rmSync(toolchain, { recursive: true, force: true });
+    const sameTree =
+      homeStat !== undefined &&
+      lstatSync(toolchain, { throwIfNoEntry: false })?.isDirectory() === true &&
+      realpathSync(homeTools) === realpathSync(toolchain);
+    if (!sameTree) rmSync(toolchain, { recursive: true, force: true });
     if (homeStat !== undefined) {
-      copyTree(homeTools, toolchain);
+      if (!sameTree) copyTree(homeTools, toolchain);
       refuseNamingHome(toolchain, sourceHome, TOOL_TREE_DIR);
     }
   }
@@ -239,7 +220,6 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
   const model = join(bundle, "correctness-model");
   mkdirSync(model, { recursive: true });
   stageTools(bundle, draft, sourceHome);
-  const hidden = draft.tasks.some((task) => task.hidden !== null) ? "whole" : "none";
   const brief = {
     correctnessContract: CHECK_PROGRAM_CONTRACT,
     ...keyIfDefined("submittedDir", draft.submittedDir),
@@ -253,15 +233,7 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
         id,
         assertion,
         citedDecisionIds: [...new Set([rule, ...(rules ?? [])])],
-        execution: {
-          families: "all",
-          artifactPaths: ["$"],
-          filePaths: ["$"],
-          publicInputPaths: ["$"],
-          hidden,
-          ...keyIfDefined("requiredToolIds", safe.length > 0 ? safe : undefined),
-          evidence: { kind: "authored" },
-        },
+        execution: keyIfDefined("requiredToolIds", safe.length > 0 ? safe : undefined),
       };
     }),
     ...keyIfDefined("objective", draft.objective),
@@ -269,26 +241,15 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
     artifactSchema: [],
     designRuleConstants: [],
   };
+  const rowOf = ({ task, answer, files }: Draft["accept"][number]) => ({
+    taskId: exampleId(task),
+    artifact: answer,
+    ...keyIfDefined("files", files),
+  });
   const controls = {
-    accept: draft.accept.map(({ task, answer, files }) => ({
-      taskId: exampleId(task),
-      artifact: answer,
-      ...keyIfDefined("files", files),
-    })),
-    ...keyIfDefined(
-      "baseline",
-      draft.baseline?.map(({ task, answer, files }) => ({
-        taskId: exampleId(task),
-        artifact: answer,
-        ...keyIfDefined("files", files),
-      })),
-    ),
-    reject: draft.reject.map(({ task, answer, files, check }) => ({
-      taskId: exampleId(task),
-      artifact: answer,
-      ...keyIfDefined("files", files),
-      expectedCheckId: check,
-    })),
+    accept: draft.accept.map(rowOf),
+    ...keyIfDefined("baseline", draft.baseline?.map(rowOf)),
+    reject: draft.reject.map((row) => ({ ...rowOf(row), expectedCheckId: row.check })),
   };
   for (const [file, value] of [
     [CHECK_BRIEF, brief],
@@ -297,28 +258,18 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
   ] as const) {
     writeFileSync(join(model, file), `${capturedJsonStringify(value, null, 2)}\n`);
   }
-  writeFileSync(join(model, isPythonEvaluator(draft) ? EVALUATOR_PY_FILE : EVALUATOR_FILE), draft.evaluator);
+  writeFileSync(join(model, EVALUATOR_FILE), draft.evaluator);
   checkProgram(bundle, checks);
   return { bundle, checks };
 }
 
-type Exam = Staged & {
-  readonly log: string;
-  readonly draft: Draft;
-  readonly events: readonly LogEvent[];
-  readonly packRoots?: readonly string[];
-  readonly otherTrees?: readonly string[];
-};
+type Exam = Staged & { readonly log: string; readonly otherTrees?: readonly string[] };
 
-type ExamEnv = Pick<Exam, "bundle" | "otherTrees" | "packRoots">;
-
-function openExam(staged: Staged, draft: Draft, environment: ExamEnv = staged) {
-  const { bundle, checks } = staged;
-  const { otherTrees, packRoots } = environment;
-  const tools = join(environment.bundle, TOOL_TREE_DIR);
-  const verify = openVerifier({ checks, tools, otherTrees, packRoots });
+function openExam({ bundle, checks, otherTrees }: Omit<Exam, "log">) {
+  const tools = join(bundle, TOOL_TREE_DIR);
+  const verify = openVerifier({ checks, tools, otherTrees });
   const pack = readPack(bundle, checks);
-  const contract = contractOf(pack.brief, draft.answerFormat);
+  const contract = contractOf(pack.brief);
   const program = checkProgramVersion(checks);
   if (verify.identity?.checks !== hashJsonValue(program))
     throw new Error("check program changed while opening verifier");
@@ -346,117 +297,117 @@ async function controlsOf(seen: OpenExam, width: number) {
   return { checks, contract, tasks, controls, verify, reading };
 }
 
+function uniformDeliverablesNote(controls: readonly Control[]): string[] {
+  const accepts = controls.filter(({ refusedBy, baseline }) => refusedBy === null && baseline !== true);
+  if (accepts.length < 2) return [];
+  const sets = accepts.map(({ files = [] }) =>
+    files
+      .map(({ path }) => path)
+      .toSorted()
+      .join("\0"),
+  );
+  if (sets[0] === "" || new Set(sets).size !== 1) return [];
+  const listed = (accepts[0]?.files ?? [])
+    .map(({ path }) => path)
+    .toSorted()
+    .join(", ");
+  return [
+    `[uniform-deliverables] Every accept control delivers the same file set (${listed}). If the domain spans varied tasks, confirm the evaluator and scope allow other deliverables and goals.`,
+  ];
+}
+
 export async function draftReading(dir: string, draft: Draft, width: number, sourceHome?: string) {
   try {
-    const exam = openExam(stageExam(dir, draft, sourceHome), draft);
+    const exam = openExam(stageExam(dir, draft, sourceHome));
     const result = await controlsOf(exam, width);
-    return { faults: result.reading.faults, read: { ...result, bundle: exam.bundle, checker: exam.checker } };
+    const notes = [...result.reading.notes, ...uniformDeliverablesNote(result.controls)];
+    return {
+      faults: result.reading.faults,
+      read: { ...result, reading: { ...result.reading, notes }, bundle: exam.bundle, checker: exam.checker },
+    };
   } catch (error) {
     return { faults: [`the check program could not be put to its controls: ${errorMessage(error)}`] };
   }
 }
 
-function authority(events: readonly LogEvent[]) {
-  requireBetweenDraws(events);
-  const opening = openingOf(events);
-  const frozen = frozenChecker(events);
-  if (!opening || opening.attended || !frozen)
-    throw new Error("Checker extensions require an authorised unattended frozen exam.");
-  const { admitted, faults, despite } = eventsOf(events, "contract.frozen").at(-1)?.event.data ?? {};
-  if (faults !== undefined || despite !== undefined || !Array.isArray(admitted))
-    throw new Error("Missing clean checker approval");
-  return { frozen, admitted: new Set(admitted.filter(isString)) };
-}
-
-function extensionOf(exam: Exam, source: CheckerExtension) {
-  const { baseline: _baseline, ...shared } = exam.draft;
-  const draft = { ...shared, ...checkerFields(source) };
-  const seen = openExam(stageExam(dirname(exam.log), draft), draft, exam);
-  if (seen.program[isPythonEvaluator(draft) ? EVALUATOR_PY_FILE : EVALUATOR_FILE] !== sha256(draft.evaluator))
-    throw new Error("Unapproved or changed checker");
-  return seen;
-}
-
-function requireApproval(base: OpenExam, seen: OpenExam, session: string, prior: readonly LogEvent[]) {
-  const { admitted, frozen } = authority(prior);
-  const instrument = checkerDigest(seen.checker);
-  const draftDigest = draftContentDigest(instrument, seen.tasks, packControls(seen.bundle));
-  if (
-    frozen.contract !== seen.checker.contract ||
-    frozen.tools !== seen.checker.tools ||
-    frozen.checks !== base.checker.checks ||
-    base.brief.truthChecks.some((c) => !admitted.has(c.id)) ||
-    auditRecordFault(prior, { session, instrument, draftDigest }) !== null
-  )
-    throw new Error("Unapproved or changed checker");
-}
-
-type PublicExam = Pick<OpenExam, "contract" | "tasks">;
-
-function clearShown(home: string | undefined): void {
-  if (home !== undefined) rmSync(join(home, PLAIN_ANSWERS), { recursive: true, force: true });
-}
+type PublicExam = Pick<OpenExam, "contract" | "checks" | "tasks">;
 
 interface PlainAnswer {
   readonly key: string;
+  readonly inputHash: string;
   readonly task: Task;
   readonly plain: SlotContent;
-  valid: boolean;
-  measure: number | null;
-  said: string | undefined;
+  readonly valid: boolean;
+  readonly said: string | undefined;
 }
 
 export function plainAnswers(log: string) {
   const kept: PlainAnswer[] = [];
+  const heard = new Map<string, string>();
+  const attempted = new Set<string>();
   const sameFamily = (one: Task, other: Task) =>
     canonicalFamily(one.family) === canonicalFamily(other.family);
   const keyOf = (contract: Contract, { publicInput }: Task) =>
     hashJsonValue({ contract: publicContractHash(contract), publicInput });
   return {
-    keep({ contract, tasks }: PublicExam, from: number, home?: string): string[] {
-      const events = read(log, TRACE_KINDS);
-      const { answers, lines } = referenceTrial(
-        events,
-        calibrationsOf(events).filter(({ started }) => started >= from),
-      );
-      for (const task of tasks)
-        for (const { answer, files, valid, measure } of answers.filter(
-          ({ taskId }) => taskId === task.taskId,
-        ))
-          kept.unshift({
-            key: keyOf(contract, task),
-            task,
-            plain: { answer, files: readAnswerFiles(log, files) },
-            valid,
-            measure,
-            said: valid ? undefined : lines.get(task.taskId),
-          });
-      clearShown(home);
-      const latest = new Map(kept.map(({ task, plain }) => [task.taskId, plain] as const).toReversed());
-      if (home !== undefined)
-        for (const [taskId, answered] of latest)
-          writeSlot(join(home, PLAIN_ANSWERS, taskId), answered, isWorkspaceContract(contract));
-      return lines.size === 0 ? [] : tasks.map(({ taskId }) => lines.get(taskId) ?? `${taskId}: not tried`);
+    hasTried(task: Task): boolean {
+      return heard.has(hashJsonValue(task.publicInput));
     },
-    async remark(
-      { contract, tasks, verify }: Pick<OpenExam, "contract" | "tasks" | "verify">,
-      signal?: AbortSignal,
-    ) {
-      const moved: string[] = [];
-      const shown = (valid: boolean, measure: number | null) =>
-        valid ? `valid${measure === null ? "" : ` at ${measured(measure)}`}` : "refused";
-      for (const one of kept) {
-        const task = tasks.find((each) => keyOf(contract, each) === one.key);
-        if (task === undefined) continue;
-        const verdict = await verify(task, one.plain.answer, signal, one.plain.files);
-        if (!decides(verdict)) continue;
-        const [valid, measure] = [verdict.kind === "pass", objectiveOf(verdict)];
-        if (valid === one.valid && Math.abs((measure ?? 0) - (one.measure ?? 0)) < TIE_TOLERANCE) continue;
-        const line = `${task.taskId}: the same answer was ${shown(one.valid, one.measure)} and is ${shown(valid, measure)} under the changed checker${formatFailureDetails(verdict)}`;
-        moved.push(line);
-        Object.assign(one, { valid, measure, said: valid ? undefined : line });
+    hasAttempted(task: Task): boolean {
+      const inputHash = hashJsonValue(task.publicInput);
+      return heard.has(inputHash) || attempted.has(inputHash);
+    },
+    keep({ contract, checks, tasks }: PublicExam, from: number, home?: string): string[] {
+      const events = read(log, TRACE_KINDS);
+      const batch = calibrationsOf(events).filter(({ started }) => started >= from);
+      const { answers, lines } = referenceTrial(events, batch);
+      const settled = new Set(
+        batch
+          .filter(
+            ({ ending }) => ending !== null && (ending.outcome !== "non-result" || checkCouldNotRun(ending)),
+          )
+          .map(({ start }) => textOf(start.task)),
+      );
+      const currentContract = contractHash(contract);
+      const brief = readBrief(checks);
+      const program = checkProgramVersion(checks);
+      for (const task of tasks) {
+        const inputHash = hashJsonValue(task.publicInput);
+        const line = lines.get(task.taskId);
+        if (line !== undefined) {
+          attempted.add(inputHash);
+          if (settled.has(task.taskId)) heard.set(inputHash, line);
+        }
+        const currentVersion = taskVersion(packageOf(checks, task, brief), program);
+        for (const ans of answers.filter(({ taskId }) => taskId === task.taskId)) {
+          const matched = ans.contract === currentContract && ans.version === currentVersion;
+          kept.unshift({
+            key: matched ? keyOf(contract, task) : `${ans.contract}:${ans.version}`,
+            inputHash,
+            task,
+            plain: { answer: ans.answer, files: readAnswerFiles(log, ans.files) },
+            valid: ans.valid,
+            said: ans.line,
+          });
+        }
       }
-      return moved;
+      if (home !== undefined) {
+        rmSync(join(home, PLAIN_ANSWERS), { recursive: true, force: true });
+        for (const task of tasks) {
+          const inputHash = hashJsonValue(task.publicInput);
+          const current = kept.find((one) => one.inputHash === inputHash);
+          if (current !== undefined) writeSlot(join(home, PLAIN_ANSWERS, task.taskId), current.plain);
+        }
+      }
+      if (lines.size === 0) return [];
+      return tasks.map((task) => {
+        const fresh = lines.get(task.taskId);
+        if (fresh !== undefined) return fresh;
+        const prior = heard.get(hashJsonValue(task.publicInput));
+        return prior === undefined
+          ? `${task.taskId}: not tried`
+          : `${task.taskId}: input unchanged since last try (${prior.replace(/^[^:]+:\s*/u, "")})`;
+      });
     },
     of({ contract, tasks }: PublicExam) {
       const keys = tasks.map((task) => keyOf(contract, task));
@@ -467,7 +418,10 @@ export function plainAnswers(log: string) {
           same ?? refused.find((one) => one.task.taskId === task.taskId && sameFamily(one.task, task));
         if (found === undefined) return [];
         const { said, plain } = found;
-        const when = same === undefined ? "when tried on an earlier version of these files" : "when tried";
+        const when =
+          same === undefined
+            ? "when tried on an earlier version of these files"
+            : `when tried, by the keys${hasJudge(contract.objective) ? " and points" : ""} of that version`;
         return [
           { ...plain, taskId: task.taskId, ...(said === undefined ? {} : { said: `${when}, ${said}` }) },
         ];
@@ -477,61 +431,31 @@ export function plainAnswers(log: string) {
 }
 
 export function taskCheckers(exam: Exam) {
-  const { log, events } = exam;
-  const base = openExam(exam, exam.draft, exam);
-  const known = new Map<string | undefined, OpenExam>([
-    [undefined, base],
-    [base.checker.checks, base],
-  ]);
-  function resolve(digest: string | undefined) {
-    const selected = known.get(digest);
-    if (!selected || hashJsonValue(checkProgramVersion(selected.checks)) !== selected.checker.checks)
+  const { log } = exam;
+  const base = openExam(exam);
+  const standing = () => hashJsonValue(checkProgramVersion(base.checks));
+  const match = (digest = base.checker.checks, now?: string) => {
+    if (digest !== base.checker.checks || (now ?? standing()) !== base.checker.checks)
       throw new Error("Unknown or changed task checker");
-    return selected;
-  }
-  const hasExtensions =
-    eventsOf(events, "checker.admitted").length > 0 ||
-    eventsOf(events, "task.proposed").some(({ event }) => event.data.checker !== undefined);
-  if (hasExtensions) {
-    const frozenAt = eventsOf(events, "contract.frozen").at(-1)?.index ?? -1;
-    const frozen = frozenChecker(events);
-    if (frozen === null) throw new Error("Unapproved or changed checker");
-    const { fault, admitted } = admittedExtensions(events, frozen, frozenAt);
-    if (fault !== null) throw new Error(fault);
-    for (const { index, session, digest, source } of admitted.values()) {
-      const seen = extensionOf(exam, source);
-      if (digest !== seen.checker.checks) throw new Error("Invalid or changed checker");
-      requireApproval(base, seen, session, events.slice(0, index));
-      known.set(digest, seen);
-    }
-    for (const { event } of eventsOf(events, "task.proposed")) {
-      const row = proposalsOf([event])[0];
-      const task =
-        event.data.task === undefined && event.data.checker === undefined
-          ? base.tasks.find((t) => t.taskId === row?.taskId && t.family === row.family)
-          : row?.task;
-      const seen = known.get(task?.checker);
-      if (!seen) throw new Error("Unknown task checker");
-      if (!task || row?.version !== taskVersion(packageOf(seen.checks, task, seen.brief), seen.program))
-        throw new Error("Task version does not match its checker");
-    }
-  }
-  const route: Verifier = (task, ...args) =>
-    (task.checker === undefined ? base : resolve(task.checker)).verify(task, ...args);
+  };
+  const route: Verifier = (task, ...args) => {
+    if (task.checker !== undefined) match(task.checker);
+    return base.verify(task, ...args);
+  };
   const pack = (task: Task) => {
-    const seen = resolve(task.checker);
-    return packageOf(seen.checks, task, seen.brief);
+    match(task.checker);
+    return packageOf(base.checks, task, base.brief);
   };
   const { brief, contract, checker, tasks } = base;
   const verify = Object.assign(route, base.verify);
   function packages() {
-    const snapshot = new Map<string | undefined, OpenExam>();
+    const now = standing();
+    match(undefined, now);
     return new Map(
       [...tasks, ...writtenTasks(read(log, TRACE_KINDS))].map((task) => {
-        const seen = snapshot.get(task.checker) ?? resolve(task.checker);
-        snapshot.set(task.checker, seen);
-        const entry = packageOf(seen.checks, task, seen.brief);
-        return [taskVersion(entry, seen.program), entry];
+        match(task.checker, now);
+        const entry = packageOf(base.checks, task, base.brief);
+        return [taskVersion(entry, base.program), entry];
       }),
     );
   }

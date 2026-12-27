@@ -2,6 +2,8 @@ import { examinerSessions, lastHost } from "#src/kernel/solves.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import {
+  awaitsReport,
+  isAblationPaused,
   LIMITS,
   PAUSE,
   pauseCountOf,
@@ -9,14 +11,15 @@ import {
   pausePointReached,
   pauseWaitMs,
   PRE_SOLVES,
+  promotesSoon,
   recordedSetting,
-  stepAwaitsPromotion,
 } from "#src/campaign/opening.ts";
 import { append, eventsOf, LOG_FILE, type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { endedData, lastReports, spent } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { unfinished } from "#src/kernel/trace.ts";
 import {
+  closeSync,
   containsPath,
   copyTree,
   cpSync,
@@ -32,13 +35,7 @@ import { gitMaybe, mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, isString, keysIf } from "#src/meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import {
-  capturedExecPath,
-  capturedSpawn,
-  errorMessage,
-  parseArgs,
-  runtimeProcess,
-} from "#src/meta/process.ts";
+import { capturedExecPath, errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { compareCodeUnits } from "#src/meta/digest.ts";
 import { pushTo } from "#src/meta/text.ts";
 import {
@@ -46,6 +43,9 @@ import {
   processGroupExists,
   runSync,
   runTextSyncOrThrow,
+  SECRET_STDIN_FLAG,
+  spawnDetachedWithSecretStdin,
+  splitSecretEnv,
   terminateAndReapProcessGroupId,
 } from "#src/meta/subprocess.ts";
 import {
@@ -58,7 +58,7 @@ import {
   type SolveDirs,
   solveDirs,
 } from "#src/sandbox/policy.ts";
-import { Misused, rawLocalForRoot } from "./host-config.ts";
+import { argsOf, Misused, rawLocalForRoot } from "./host-config.ts";
 import { type Env, keepsItself, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
 import {
   activePauseSince,
@@ -70,6 +70,7 @@ import {
   payerOf,
   receipts,
   runState,
+  supportsSecretStdin,
 } from "./receipt.ts";
 import {
   BUILDER,
@@ -80,7 +81,6 @@ import {
   flagOf,
   hostOf,
   installAt,
-  isCampaign,
   keeperLogPath,
   keepers,
   KEEPING,
@@ -165,22 +165,27 @@ async function endWriters(
   running: readonly Running[],
   yes: boolean,
   onlyPids: readonly number[] | null = null,
-): Promise<{ readonly count: number; readonly controller: boolean }> {
+): Promise<{ readonly count: number; readonly controller: boolean; readonly survivors: number }> {
   const table = runTextSyncOrThrow(["ps", "-axo", "pid=,ppid="]);
   const allowed = onlyPids === null ? null : new Set(onlyPids);
   const found = writers(run, running).filter(({ pid }) => allowed === null || allowed.has(pid));
   let controller = false;
+  let survivors = 0;
   for (const { pid, args } of found) {
     console.log(
       `${run.name} in ${run.tree}: pid ${String(pid)} and the ${String(family(table, pid).length - 1)} it started`,
     );
     if (!yes) continue;
     const left = await stopProcessTree(pid, table);
-    if (left > 0) console.log(`  ⚠ ${String(left)} of them would not end`);
-    console.log(`  stopped. ${afterStop(run, args)}`);
+    if (left > 0) {
+      survivors += left;
+      console.log(`  ⚠ ${String(left)} of them would not end`);
+    } else {
+      console.log(`  stopped. ${afterStop(run, args)}`);
+    }
     controller ||= runsAs(args, [BUILDER]);
   }
-  return { count: found.length, controller };
+  return { count: found.length, controller, survivors };
 }
 
 export function recordStop(run: Run, now = Date.now()): boolean {
@@ -229,23 +234,27 @@ export async function stop(
     pids = null,
   }: { readonly record?: boolean; readonly pids?: readonly number[] | null } = {},
 ): Promise<void> {
-  const { values, positionals: names } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: { yes: { type: "boolean", default: false } },
-  });
+  const { values, positionals: names } = argsOf(args, { yes: { type: "boolean", default: false } });
   if (names.length === 0) throw new Misused();
   const named = names.map((name) => runNamed(name));
   const running = processes();
   let acted = false;
+  let survivors = 0;
   if (pids === null) {
     for (const run of named) {
       for (const pid of keepers(run.name, running)) {
         acted = true;
-        if (values.yes) {
-          await terminateAndReapProcessGroupId(pid);
-          console.log(`  its keeper, pid ${String(pid)}, ended`);
-        } else console.log(`${run.name} in ${run.tree}: keeper pid ${String(pid)}`);
+        if (!values.yes) {
+          console.log(`${run.name} in ${run.tree}: keeper pid ${String(pid)}`);
+          continue;
+        }
+        const ended = await terminateAndReapProcessGroupId(pid);
+        if (!ended) survivors += 1;
+        console.log(
+          ended
+            ? `  its keeper, pid ${String(pid)}, ended`
+            : `  ⚠ its keeper, pid ${String(pid)}, would not end`,
+        );
       }
     }
   }
@@ -253,6 +262,7 @@ export async function stop(
   for (const run of named) {
     const ended = await endWriters(run, running, values.yes, pids);
     acted ||= ended.count > 0;
+    survivors += ended.survivors;
     if (record && values.yes && ended.controller) stoppedControllers.add(run.name);
   }
   if (!acted) console.log("none of these is running");
@@ -264,6 +274,7 @@ export async function stop(
     acted ||= released > 0;
   }
   if (acted && !values.yes) console.log("nothing is ended or released without --yes");
+  if (values.yes && survivors > 0) throw new Error(`${String(survivors)} process(es) did not end`);
 }
 
 export function rerun(flags: readonly string[], budget: string | undefined): string[] {
@@ -313,7 +324,7 @@ export function heldBy(events: readonly LogEvent[], after: string, base: number)
   const ledStart = ledAt < 0 ? Math.max(0, events.length - 1) : ledAt;
   return [
     ...more,
-    ...held(after === "reported" && stepAwaitsPromotion(events), "the promotion of a reported step"),
+    ...held(awaitsReport(after) && promotesSoon(events), "the promotion of a reported step"),
     ...held(open.has("exam") || open.has("draft"), "the open Examiner session or draft"),
     ...held(openComparisons(events).length > 0, "the open comparison"),
     ...held(
@@ -345,7 +356,7 @@ async function pauseAt(
   console.log(
     after === "next"
       ? `${run.name}: starting no further solve, and letting its open ones finish, ${String(allowed / 60_000)} minutes at most`
-      : `${run.name}: waiting for ${awaited(after).join(", ")} past ${String(base)}, with nothing but the Builder's conversation open${after === "reported" ? " and no promotion left unread against the starter" : ""}`,
+      : `${run.name}: waiting for ${awaited(after).join(", ")} past ${String(base)}, with nothing but the Builder's conversation open${awaitsReport(after) ? " and no reported step awaiting promotion" : ""}`,
   );
   const preArm = after === "next" || ready === null;
   let armedFor = "";
@@ -462,9 +473,10 @@ export async function start(
           ANA_EXPECTED_LAUNCH: guard.expectedLaunchAt ?? "",
           ...(guard.afterMove ? { ANA_AFTER_MOVE: "1" } : {}),
         };
-  const { pid, err } = launchRun(["nice", "-n", "19", ...command], run.path, {
+  const { pid, err } = await launchRun(["nice", "-n", "19", ...command], run.path, {
     cwd: run.tree,
     env: childEnv,
+    secretStdin: supportsSecretStdin(run.tree),
   });
   await Bun.sleep(3000);
   const alive = processGroupExists(pid);
@@ -480,7 +492,15 @@ function dryRun(run: Run, flags: readonly string[], env: ReturnType<typeof login
   const script =
     [BUILDER, "tools/d2/harness-builder.ts"].find((s) => existsSync(join(run.tree, s))) ?? BUILDER;
   const command = [capturedExecPath, script, "--name", run.name, ...flags];
-  const dry = runSync([...command, "--dry-run"], { cwd: run.tree, env });
+  const { clean, secrets } = supportsSecretStdin(run.tree)
+    ? splitSecretEnv(env)
+    : { clean: env, secrets: {} };
+  const hasSecrets = Object.keys(secrets).length > 0;
+  const dry = runSync([...command, "--dry-run"], {
+    cwd: run.tree,
+    env: hasSecrets ? { ...clean, [SECRET_STDIN_FLAG]: "1" } : clean,
+    ...(hasSecrets ? { input: `${capturedJsonStringify(secrets)}\n` } : {}),
+  });
   console.log(decodeOutput(dry.stdout).trim().split("\n").slice(-4).join("\n"));
   if (dry.exitCode !== 0) {
     console.error(decodeOutput(dry.stderr).trimEnd());
@@ -489,31 +509,38 @@ function dryRun(run: Run, flags: readonly string[], env: ReturnType<typeof login
   return command;
 }
 
-export function leaveKeeper(run: Run, logins: readonly string[] | undefined, waitHours: string): void {
+export async function leaveKeeper(
+  run: Run,
+  logins: readonly string[] | undefined,
+  waitHours: string,
+): Promise<void> {
   if (keepers(run.name).length > 0) return;
   const out = keeperLogPath(run);
-  const child = capturedSpawn(
-    [
-      capturedExecPath,
-      join(import.meta.dir, "cli.ts"),
-      "keep",
-      run.name,
-      ...(logins === undefined ? [] : ["--logins", logins.join(",")]),
-      "--wait-hours",
-      waitHours,
-      KEEPING,
-    ],
-    {
-      cwd: run.tree,
-      env: { ...runtimeProcess.env, ANA_HOP: undefined },
-      detached: true,
-      stdin: "ignore",
-      stdout: openSync(out, "a"),
-      stderr: openSync(out, "a"),
-    },
-  );
-  child.unref();
-  console.log(`${run.name}: kept by pid ${String(child.pid)}; ${out}`);
+  const fd = openSync(out, "a");
+  try {
+    const pid = await spawnDetachedWithSecretStdin(
+      [
+        capturedExecPath,
+        join(import.meta.dir, "cli.ts"),
+        "keep",
+        run.name,
+        ...(logins === undefined ? [] : ["--logins", logins.join(",")]),
+        "--wait-hours",
+        waitHours,
+        KEEPING,
+      ],
+      {
+        cwd: run.tree,
+        env: { ...runtimeProcess.env, ANA_HOP: undefined },
+        stdout: fd,
+        stderr: fd,
+        useSecretStdin: true,
+      },
+    );
+    console.log(`${run.name}: kept by pid ${String(pid)}; ${out}`);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 async function launchRunKeeper(
@@ -523,8 +550,8 @@ async function launchRunKeeper(
 ): Promise<void> {
   const started = await start(run, flags, { login, at, guard: null });
   if (started === "writing") throw new Error(`${run.name} is already being written in ${run.tree}`);
-  if (started === "running" && keepsItself(runtimeProcess.env, login))
-    leaveKeeper(run, undefined, WAIT_HOURS);
+  if (started === "running" && keepsItself(runtimeProcess.env, login, flags))
+    await leaveKeeper(run, undefined, WAIT_HOURS);
 }
 
 export function lastRun(run: Run) {
@@ -537,15 +564,14 @@ export const said = (run: Run, what: string): void =>
   console.log(`${run.name} in ${run.tree}: ${what}; nothing is done without --yes`);
 
 export async function launch(args: readonly string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: { login: { type: "string" }, yes: { type: "boolean", default: false } },
+  const { values, positionals } = argsOf(args, {
+    login: { type: "string" },
+    yes: { type: "boolean", default: false },
   });
   const [name, ...flags] = positionals;
   if (name === undefined || flags.some((flag) => flag === "--name" || flag.startsWith("--name=")))
     throw new Misused();
-  const held = everyRun().find((run) => run.name.toLowerCase() === name.toLowerCase() && isCampaign(run));
+  const held = everyRun().find((run) => run.name.toLowerCase() === name.toLowerCase());
   if (held !== undefined)
     throw new Error(`${name} names a campaign in ${dirname(held.path)}: go on with it by runs continue`);
   const run = campaignOf(runtimeProcess.cwd(), name);
@@ -553,17 +579,20 @@ export async function launch(args: readonly string[]): Promise<void> {
   await launchRunKeeper(run, flags, { login: values.login, at: undefined });
 }
 
+export const overInWait = (events: readonly LogEvent[], ending: string): string | null =>
+  ending !== GOES_ON
+    ? `ended on ${ending} during the wait`
+    : isAblationPaused(events)
+      ? "reached its --ablation pause"
+      : null;
+
 export async function continueRun(args: readonly string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: {
-      at: { type: "string" },
-      login: { type: "string" },
-      budget: { type: "string" },
-      after: { type: "string" },
-      yes: { type: "boolean", default: false },
-    },
+  const { values, positionals } = argsOf(args, {
+    at: { type: "string" },
+    login: { type: "string" },
+    budget: { type: "string" },
+    after: { type: "string" },
+    yes: { type: "boolean", default: false },
   });
   const [name, ...given] = positionals;
   if (name === undefined) throw new Misused();
@@ -595,7 +624,8 @@ export async function continueRun(args: readonly string[]): Promise<void> {
       const [events, running, kept] = [logEvents(run.path), processes(), lastLaunch(run.path)];
       const state = runState(run, events, running);
       const ending = state.kind === "ended" ? state.ending : GOES_ON;
-      if (ending !== GOES_ON && events.length > armed) return `ended on ${ending} during the wait`;
+      const over = events.length > armed ? overInWait(events, ending) : null;
+      if (over !== null) return over;
       return kept?.commit === (target ?? commit) &&
         kept.login === login &&
         rerun(kept.flags, undefined).join(" ") === flags.join(" ") &&
@@ -615,14 +645,10 @@ export async function continueRun(args: readonly string[]): Promise<void> {
 }
 
 export async function pause(args: readonly string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: {
-      after: { type: "string" },
-      [PRE_SOLVES]: { type: "boolean", default: false },
-      yes: { type: "boolean", default: false },
-    },
+  const { values, positionals } = argsOf(args, {
+    after: { type: "string" },
+    [PRE_SOLVES]: { type: "boolean", default: false },
+    yes: { type: "boolean", default: false },
   });
   const [name] = positionals;
   if (name === undefined || (values.after !== undefined && values[PRE_SOLVES])) throw new Misused();

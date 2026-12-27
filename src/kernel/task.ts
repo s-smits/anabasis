@@ -1,11 +1,10 @@
-import { CHECK_BRIEF, EVALUATOR_FILE, EVALUATOR_PY_FILE, INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
+import { CHECK_BRIEF, EVALUATOR_FILE, INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
 import { hashJsonValue, sha256 } from "../meta/digest.ts";
 import { existsSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import {
   asArray,
   asRecord,
-  asString,
   isString,
   type JsonObject,
   type JsonValue,
@@ -14,17 +13,11 @@ import {
 } from "../meta/json-shape.ts";
 import { join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
-import { DELIVERABLES, fileRowBytes, isReservedWorkspacePath, TASK_FILES } from "./answer-files.ts";
-import { type Contract, isWorkspaceContract } from "./contract.ts";
+import { opened, scanPublicFiles, taskFiles } from "./answer-files.ts";
+import { type Contract, hasJudge } from "./contract.ts";
 import type { EventKind, LogEvent } from "./log.ts";
-import {
-  applicableTruthChecks,
-  checkEvaluationRequest,
-  checkProgramFiles,
-  checkProgramVersion,
-  readBrief,
-  type Task,
-} from "./verify.ts";
+import { pointsFault } from "./points.ts";
+import { checkProgramFiles, checkProgramVersion, readBrief, type Task } from "./verify.ts";
 
 export interface TaskPackage extends Task {
   readonly ruleIds: readonly string[];
@@ -77,56 +70,6 @@ const taskEventsOf = memoByArray((events: readonly LogEvent[]) => {
   return list;
 });
 
-export const seededPath = (path: string, filesDir = ""): string =>
-  filesDir !== "" ? `${filesDir}/${path}` : isReservedWorkspacePath(path) ? `${TASK_FILES}/${path}` : path;
-
-function scanPublicFiles(publicInput: JsonValue) {
-  const [files, byIndex] = [new Map<string, Buffer>(), new Map<number, Buffer>()];
-  const raw = asRecord(publicInput)?.files;
-  if (raw === undefined) return { files, byIndex, fault: null };
-  if (!Array.isArray(raw))
-    return {
-      files,
-      byIndex,
-      fault: "publicInput.files must be an array of { path, text | base64 | entries } file entries",
-    };
-  let [fault, total]: [string | null, number] = [null, 0];
-  for (const [index, each] of raw.entries()) {
-    const row = asRecord(each);
-    const path = asString(row?.path);
-    if (path === null || row === null) {
-      fault ??= "publicInput.files entry (unnamed) has an invalid path or unreadable content";
-      continue;
-    }
-    if (path.startsWith(`${TASK_FILES}/`))
-      fault ??= `file ${path} repeats ${TASK_FILES}/, the folder every task file is already written under`;
-    if (isReservedWorkspacePath(path)) fault ??= `file ${path} collides with a reserved workspace host path`;
-    if (!("text" in row || "base64" in row || "entries" in row)) {
-      fault ??= `publicInput.files entry "${path}" must carry text, base64, or entries`;
-      continue;
-    }
-    const bytes = fileRowBytes(row);
-    if (bytes === null) {
-      fault ??= `publicInput.files entry "${path}" has an invalid path or unreadable content`;
-      continue;
-    }
-    if ([...files.keys()].some((o) => o === path || o.startsWith(`${path}/`) || path.startsWith(`${o}/`))) {
-      fault ??= `publicInput.files path "${path}" duplicates or overlaps another file path`;
-      continue;
-    }
-    if (total + bytes.length > DELIVERABLES.bytes) {
-      fault ??= `publicInput.files exceeds the ${String(DELIVERABLES.bytes)}-byte total limit`;
-      continue;
-    }
-    files.set(path, bytes);
-    byIndex.set(index, bytes);
-    total += bytes.length;
-  }
-  return { files, byIndex, fault };
-}
-
-export const taskFiles = (publicInput: JsonValue): Map<string, Buffer> => scanPublicFiles(publicInput).files;
-
 export function publicInputIdentity(input: JsonValue): string {
   const { files } = scanPublicFiles(input);
   return files.size === 0
@@ -136,24 +79,6 @@ export function publicInputIdentity(input: JsonValue): string {
         files: Object.fromEntries([...files].map(([path, bytes]) => [path, sha256(bytes)])),
       });
 }
-
-function openedFrom(publicInput: JsonValue, byIndex: ReadonlyMap<number, Buffer>, filesDir = ""): JsonValue {
-  const record = asRecord(publicInput);
-  if (!Array.isArray(record?.files)) return publicInput;
-  return {
-    ...record,
-    files: record.files.map((row, index) => {
-      const held = asRecord(row);
-      const bytes = byIndex.get(index);
-      if (held === null || bytes === undefined || !isString(held.path)) return row;
-      const { text: _t, base64: _b, entries: _e, ...rest } = held;
-      return { ...rest, path: held.path, file: seededPath(held.path, filesDir), bytes: bytes.length };
-    }),
-  };
-}
-
-export const opened = (publicInput: JsonValue, filesDir = ""): JsonValue =>
-  openedFrom(publicInput, scanPublicFiles(publicInput).byIndex, filesDir);
 
 function unresolvedFromFile(node: JsonValue): string | null {
   const rec = asRecord(node);
@@ -182,11 +107,8 @@ export function instructionOf(publicInput: JsonValue): { readonly text?: string;
   return key === undefined ? {} : { text: textOf(row?.[key]).trimEnd(), key };
 }
 
-export const instructionFault = (
-  contract: Pick<Contract, "answerFormat">,
-  publicInput: JsonValue,
-): string | null =>
-  isWorkspaceContract(contract) && (instructionOf(publicInput).text ?? "").trim() === ""
+export const instructionFault = (publicInput: JsonValue): string | null =>
+  (instructionOf(publicInput).text ?? "").trim() === ""
     ? `no assignment: put the task's brief in ${INSTRUCTION_FILE} under public_input.files`
     : null;
 
@@ -197,20 +119,19 @@ function packageFault(contract: Contract, task: TaskPackage): string | null {
       ["inputs", task.publicInput === null],
       ["rule ids", task.ruleIds.length === 0],
       [CHECK_BRIEF, !existsSync(join(task.checks, CHECK_BRIEF))],
-      [
-        `${EVALUATOR_FILE} or ${EVALUATOR_PY_FILE}`,
-        !existsSync(join(task.checks, EVALUATOR_FILE)) && !existsSync(join(task.checks, EVALUATOR_PY_FILE)),
-      ],
+      [EVALUATOR_FILE, !existsSync(join(task.checks, EVALUATOR_FILE))],
     ] as const
   ).find(([, missing]) => missing);
   if (absent !== undefined) return `no ${absent[0]}`;
   const scanned = scanPublicFiles(task.publicInput);
   const fileFault = unresolvedFromFile(task.publicInput) ?? unresolvedFromFile(task.hidden) ?? scanned.fault;
   if (fileFault !== null) return fileFault;
-  const unbriefed = instructionFault(contract, task.publicInput);
+  const unbriefed = instructionFault(task.publicInput);
   if (unbriefed !== null) return unbriefed;
+  const unmarkable = hasJudge(contract.objective) ? pointsFault(task.hidden) : null;
+  if (unmarkable !== null) return unmarkable;
   const inlineBytes = Buffer.byteLength(
-    capturedJsonStringify(openedFrom(task.publicInput, scanned.byIndex), null, 2),
+    capturedJsonStringify(opened(task.publicInput, "", scanned.byIndex), null, 2),
     "utf8",
   );
   if (inlineBytes > INLINE_INPUT_BYTES) {
@@ -224,13 +145,13 @@ function packageFault(contract: Contract, task: TaskPackage): string | null {
   const rules = new Set(contract.rules.map((rule) => rule.id));
   const unknown = task.ruleIds.find((id) => !rules.has(id));
   if (unknown !== undefined) return `rule ${unknown} is not in the contract`;
-  let checks: ReturnType<typeof applicableTruthChecks>;
+  let checks: ReturnType<typeof readBrief>["truthChecks"];
   try {
-    checks = applicableTruthChecks(readBrief(task.checks), task);
+    checks = readBrief(task.checks).truthChecks;
   } catch (error) {
     return `the check's brief does not read: ${errorMessage(error)}`;
   }
-  if (checks.length === 0) return `no check applies to family ${task.family}`;
+  if (checks.length === 0) return "the brief names no check";
   const listed = new Set(task.ruleIds);
   for (const check of checks) {
     const cited: unknown = check.citedDecisionIds;
@@ -238,11 +159,6 @@ function packageFault(contract: Contract, task: TaskPackage): string | null {
       return `check ${check.id} cites no rule by id`;
     const unlisted = cited.find((id) => !listed.has(id));
     if (unlisted !== undefined) return `check ${check.id} enforces ${unlisted}, which the task does not list`;
-    try {
-      checkEvaluationRequest(check, { publicTask: task, artifact: null, hidden: task.hidden });
-    } catch (error) {
-      return `the task gives check ${check.id} nothing to run on: ${errorMessage(error)}`;
-    }
   }
   return null;
 }

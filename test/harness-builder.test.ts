@@ -20,7 +20,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { decodeOutput, hold, release, runSync } from "../src/meta/subprocess.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
-import { isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, errorMessage, runtimeProcess } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";
@@ -35,18 +35,21 @@ import { runAccept } from "../tools/eval/accept.ts";
 import { harnessesOf } from "../tools/runs/registry.ts";
 import { nextRun, writeReceipt } from "../tools/runs/receipt.ts";
 import { scriptedSeats } from "../tools/runs/rehearse.ts";
-import { view } from "../tools/runs/view.ts";
 import {
+  FINISH_IDLE,
   type FixtureTask,
   fixtureTasks,
   gradedOf,
   layOutPack,
   OPENED_FROM,
+  proposing,
   scriptedModel,
+  supplying,
 } from "./helpers/fixture-pack.ts";
 import { answered, HANDED, handed, pythonCheck } from "./helpers/examiner-seat.ts";
 import { anyOf, arrayWith, containing, objectWith } from "./helpers/matchers.ts";
 import { lay } from "./helpers/lay.ts";
+import { sixPoints, withPoints } from "./helpers/points.ts";
 
 const REPO = resolve(import.meta.dir, "..");
 const FIXTURE = join(REPO, "test", "fixtures", "harness-min");
@@ -79,11 +82,7 @@ function draftedOf(tasks: readonly FixtureTask[]) {
     ],
     checks: [{ id: "check-product", rule: "R1", assertion: "The answer is six times the base." }],
     evaluator: pythonCheck('given == str(public["base"] * 6)'),
-    tasks: tasks.map(({ family, publicInput, hidden }) => ({
-      family,
-      public_input: { instruction: `Write six times the base to ${HANDED}.`, ...publicInput },
-      hidden,
-    })),
+    tasks: tasks.map(({ family, publicInput, hidden }) => ({ family, public_input: publicInput, hidden })),
     accept_controls: tasks.map(({ publicInput }, task) => ({
       task,
       ...handed(String(publicInput.base * 6)),
@@ -191,18 +190,18 @@ describe("the campaign's executing Bun and opening guards", () => {
     });
     expect(() => opened(reviewerLog, termFlags(), "paid")).toThrow("--reviewer");
     const model = "claude/claude-opus-5-5";
-    expect(opened(reviewerLog, termFlags("--reviewer", model), "paid").seats.reviewer?.model).toBe(model);
+    expect(() => opened(reviewerLog, termFlags("--reviewer", model), "paid")).toThrow("--examiner");
+    const seated = (...more: string[]) => termFlags("--examiner", model, "--reviewer", ...more);
+    expect(opened(reviewerLog, seated(model), "paid").seats.reviewer?.model).toBe(model);
     expect(opened(reviewerLog, termFlags(), "paid").seats.reviewer?.model).toBe(model);
     const judgedLog = join(root, "terms", "judged", LOG_FILE);
     expect(() => termFlags("--reviewer", model, "--admit-judge")).toThrow("Unknown option");
     for (const reviewer of [model, "openrouter/anthropic/claude-fable-5-2", "anthropic/sonnet-5-5"]) {
-      expect(opened(judgedLog, termFlags("--reviewer", reviewer), "paid").judged).toBe(true);
+      expect(opened(judgedLog, seated(reviewer), "paid").judged).toBe(true);
     }
-    expect(opened(judgedLog, termFlags("--reviewer", "openrouter/auto"), "paid").judged).toBe(false);
-    expect(opened(judgedLog, termFlags("--reviewer", "codex/gpt-6.1-sol"), "paid").judged).toBe(true);
-    expect(opened(judgedLog, termFlags("--reviewer", "codex/gpt-6.1-sol", "--hitl"), "paid").judged).toBe(
-      false,
-    );
+    expect(opened(judgedLog, seated("openrouter/auto"), "paid").judged).toBe(false);
+    expect(opened(judgedLog, seated("codex/gpt-6.1-sol"), "paid").judged).toBe(true);
+    expect(opened(judgedLog, seated("codex/gpt-6.1-sol", "--hitl"), "paid").judged).toBe(false);
 
     const name = `${STEM}-hb-budget`;
     names.push(name);
@@ -313,7 +312,7 @@ describe("the campaign's executing Bun and opening guards", () => {
         },
       },
     });
-    expect(() => opened(judgedFreezeLog, termFlags("--reviewer", "openrouter/auto"), "paid")).not.toThrow();
+    expect(() => opened(judgedFreezeLog, seated("openrouter/auto"), "paid")).not.toThrow();
     append(judgedFreezeLog, "contract.frozen", { contract: "c", checks: "k" });
     expect(() => opened(judgedFreezeLog, termFlags("--reviewer", "openrouter/auto"), "paid")).toThrow(
       /unknown vendor/u,
@@ -365,22 +364,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     const name = `${STEM}-climb`;
     const flags = [...seeded(name, TASKS, false), "--practice", "2", "--target", "8", "--patience", "1"];
     const strayed: string[] = [];
-    const written = [41, 42, 43, 44, 45, 46, 47, 48, 49, 50].map((base) => ({
-      family: `written-${String(base)}`,
-      public_input: { base },
-      hidden: null,
-    }));
-    const seats: Seats = {
-      seated: answering(strayed),
-      examine: (request) =>
-        examine({
-          ...request,
-          ...scripted([
-            ["update_taskset", { add: written }],
-            ["finish", { note: "Ten more." }],
-          ]),
-        }),
-    };
+    const seats: Seats = { seated: answering(strayed), examine: supplying(8) };
     let loaded = true;
     const host = {
       load: () => {
@@ -453,7 +437,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     expect(Object.keys(packet().passes)).toEqual(drawn);
     const shown = readFileSync(join(folder, `${drawn[0]}.json`), "utf8");
     expect(Object.keys(parseJsonAs<{ contract: JsonObject }>(shown).contract)).toEqual(
-      arrayWith(["scope", "conventions", "rules", "answerFormat"]),
+      arrayWith(["scope", "conventions", "rules"]),
     );
     expect(shown).not.toContain(first?.fresh ?? "");
     const [a = "", b = "", c = ""] = drawn;
@@ -496,8 +480,8 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
       const starterHandover = await closeCommand([...pack, "--to", inside, "--harness", "starter"]);
       expect(starterHandover.harness).not.toBe(handover.harness);
       const selected = readFileSync(join(inside, "REPORT.md"), "utf8");
-      expect(selected).toContain("which is not the reference harness");
-      expect(selected).toContain(`The current reference is B (${handover.harness.slice(0, 8)})`);
+      expect(selected).toContain("which is not the one that stands");
+      expect(selected).toContain(`stands: here B (${handover.harness.slice(0, 8)})`);
     } finally {
       rmSync(inside, { recursive: true, force: true });
     }
@@ -529,20 +513,8 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     const restored = join(root, "handover-reverted");
     const reverted = await closeCommand([...pack, "--to", restored]);
     expect(first?.starter).toBe(reverted.harness);
-    const output = spyOn(console, "log");
-    const hop = runtimeProcess.env.ANA_HOP;
-    try {
-      runtimeProcess.env.ANA_HOP = "1";
-      await view([name]);
-      const summary = output.mock.calls.flat().join("\n");
-      expect(summary).toContain("1 revert");
-    } finally {
-      output.mockRestore();
-      if (hop === undefined) delete runtimeProcess.env.ANA_HOP;
-      else runtimeProcess.env.ANA_HOP = hop;
-    }
     expect(readFileSync(join(restored, "REPORT.md"), "utf8")).toContain(
-      "The current reference is the Starter Built Harness",
+      "stands: here the Starter Built Harness",
     );
   });
 
@@ -574,6 +546,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
             ["draft_exam", exam],
           ]),
         }),
+      examine: supplying(5, { instruction: `Write six times the base to ${HANDED}.` }),
     };
     await expect(harnessBuilder(["--name", name], seats)).rejects.toThrow(
       "give the prompt the campaign opens from",
@@ -608,7 +581,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     await expect(
       harnessBuilder([...flags, "--prompt", "Another exam", "--moves", "0"], seats),
     ).rejects.toThrow("another prompt");
-    const next = await harnessBuilder(["--name", name, "--no-hitl", "--moves", "3"], seats);
+    const next = await harnessBuilder(["--name", name, "--no-hitl", "--moves", "4"], seats);
     expect(of(name, "comparison.started")).toMatchObject([{ solves: 3 }]);
     expect(of(name, "comparison.started")[0]?.tasks).toHaveLength(5);
     expect(of(name, "comparison.reported")).toMatchObject([
@@ -637,11 +610,12 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
   });
 
   it.serial(
-    "gates judged drafting on verified first-party reviewer capability while keeping dynamic lane choice flag-free",
+    "gates judged drafting on verified first-party reviewer capability, and compares harnesses by points alone",
     async () => {
       const { exam, examples } = draftedOf(SMALL);
       const judgedExam = {
         ...exam,
+        tasks: withPoints(exam.tasks),
         objective: {
           quantity: "answer quality",
           direction: "higher",
@@ -654,6 +628,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
           ],
         },
       };
+      const pointed = { ...handed("12"), hidden: { points: sixPoints() } };
       const sameFamily = [
         "--project",
         PROJECT,
@@ -688,13 +663,27 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
 
       const sameFamilyJudgeName = `${STEM}-same-family-judge`;
       names.push(sameFamilyJudgeName);
-      await harnessBuilder(
-        ["--name", sameFamilyJudgeName, ...sameFamily, "--moves", "1"],
-        makeSeats(judgedExam),
-      );
+      lay(join(REPO, ".ana", "d2", sameFamilyJudgeName), {
+        "seed.json": `${JSON.stringify({ from: null, events: 0 })}\n`,
+      });
+      await harnessBuilder(["--name", sameFamilyJudgeName, ...sameFamily, "--moves", "5"], {
+        ...makeSeats(judgedExam),
+        unreviewed: true,
+        examine: (request, wall) =>
+          examine({ ...request, ...scripted([proposing(5, 0, {}, pointed), FINISH_IDLE]) }, wall),
+      });
       expect(of(sameFamilyJudgeName, "draft.finished")).toMatchObject([{ session: "d-1", stands: true }]);
       expect(of(sameFamilyJudgeName, "checker.read").at(-1)?.faults).toEqual([]);
       expect(of(sameFamilyJudgeName, "contract.frozen")).toHaveLength(1);
+      expect(of(sameFamilyJudgeName, "comparison.reported")).toMatchObject([
+        {
+          reading: "step",
+          scored: { wins: 5, losses: 0, ties: 0, test: "sign" },
+          noise: { judging: "measured" },
+        },
+      ]);
+      const shares = of(sameFamilyJudgeName, "referee.marks").filter(({ share }) => isNumber(share));
+      expect(shares).toHaveLength(5 * 2);
 
       const crossCodeName = `${STEM}-cross-code`;
       names.push(crossCodeName);
@@ -748,9 +737,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     const pack = ["--name", name];
     const to = join(root, "handover-linked");
     await closeCommand([...pack, "--to", to, "--harness", "starter"]);
-    expect(readFileSync(join(to, "REPORT.md"), "utf8")).toContain(
-      "The current reference is the Starter Built Harness",
-    );
+    expect(readFileSync(join(to, "REPORT.md"), "utf8")).toContain("stands: here the Starter Built Harness");
     const host = join(root, "host-file.txt");
     writeFileSync(host, "HOST-FILE-CANARY\n");
     const built = join(root, "linked", "harness");
@@ -759,7 +746,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     symlinkSync(host, join(built, ".toolchain", "bin", "leak"));
     const kept = await importCommand(["--name", name, "--harness", built]);
     await closeCommand([...pack, "--to", to, "--harness", kept.digest]);
-    expect(readFileSync(join(to, "REPORT.md"), "utf8")).toContain("which is not the reference harness");
+    expect(readFileSync(join(to, "REPORT.md"), "utf8")).toContain("which is not the one that stands");
     append(join(REPO, ".ana", "d2", name, LOG_FILE), "harness.promoted", { harness: kept.digest });
     expect(await closeCommand([...pack, "--to", to])).toMatchObject({ harness: kept.digest });
     expect(lstatSync(join(to, "harness", ".toolchain")).isDirectory()).toBe(true);
@@ -1009,7 +996,10 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
       GRADED_SMALL,
       [],
     );
-    const bounded = await harnessBuilder([...openFlags, "--moves", "3"], { seated: tiedSeated });
+    const bounded = await harnessBuilder([...openFlags, "--moves", "4"], {
+      seated: tiedSeated,
+      examine: supplying(5),
+    });
     expect(bounded).toMatchObject({ move: "build" });
     expect(of(openName, "build.finished")).toEqual([]);
     expect(of(openName, "campaign.ended")).toEqual([]);
@@ -1043,7 +1033,7 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
     const replacedTasks = SMALL.map((task, idx) => ({
       ...task,
       family: `replaced-${String(idx + 1)}`,
-      publicInput: { base: 101 + idx },
+      publicInput: { ...task.publicInput, base: 101 + idx },
     }));
     const { exam: examB, examples: examplesB } = draftedOf(replacedTasks);
     const baseFlags = [

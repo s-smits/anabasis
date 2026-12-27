@@ -77,6 +77,9 @@ const EVENT_KINDS = [
   "referee.practice",
   "referee.brief",
   "referee.pair",
+  "referee.marks",
+  "referee.repair",
+  "referee.batch",
   "diagnosis.recorded",
   "comparison.started",
   "comparison.reported",
@@ -105,7 +108,7 @@ type TailEntry = {
 };
 
 const [NL, QUOTE, CHUNK, TAIL] = [0x0a, 0x22, 1_048_576, 65_536];
-const [AT_END, FP_BYTES, MAX_CACHE] = [31, 64, 2];
+const [AT_END, FP_BYTES, MAX_CACHE] = [31, 64, 4];
 const KIND_START = `","kind":"`;
 const KIND_AT = new Map<string, EventKind>(EVENT_KINDS.map((kind) => [`${KIND_START}${kind}`, kind]));
 function kindOf(line: Buffer): EventKind | undefined {
@@ -146,8 +149,7 @@ export function logIndexAt(events: readonly LogEvent[], index: number): number {
   return at === undefined ? Number.POSITIVE_INFINITY : logIndexOf(at, index);
 }
 export const isKind = (value: unknown): value is EventKind => isString(value) && KINDS.has(value);
-export const isReferenceChange = (kind: EventKind): boolean =>
-  kind === "harness.promoted" || kind === "harness.reverted";
+export const isReferenceChange = (kind: EventKind): boolean => REFERENCE_KINDS.includes(kind);
 const toSkip = (without: KindFilter | null): SkipFn | null =>
   without === null ? null : isFunction(without) ? without : (kind: EventKind) => without.has(kind);
 

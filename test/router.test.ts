@@ -1143,6 +1143,7 @@ describe.concurrent("which host runs a task", () => {
     const rows: readonly {
       readonly busy: readonly number[];
       readonly load: readonly number[];
+      readonly runs?: readonly number[];
       readonly takes: (typeof places)[number];
     }[] = [
       { busy: [0, 1, 2], load: [0.4, 0, 0], takes: "fake-mac" },
@@ -1151,9 +1152,11 @@ describe.concurrent("which host runs a task", () => {
       { busy: [2, 1, 0], load: [0, 0, 0.4], takes: "fake-peer" },
       { busy: [1, 1, 3], load: [0.2, 0, 0], takes: "fake-linux" },
       { busy: [0, 0, 2], load: [0, 0.2, 0], takes: "fake-mac" },
+      { busy: [0, 0, 1], load: [0.4, 0, 0], runs: [1, 2, 0], takes: "fake-mac" },
+      { busy: [1, 0, 3], load: [0, 0, 0.4], runs: [1, 2, 0], takes: "fake-peer" },
     ];
     const taken: string[] = [];
-    for (const { busy, load } of rows) {
+    for (const { busy, load, runs = [] } of rows) {
       const before = places.map((place) => calls(sb.hostHome(place)).length);
       for (const [at, place] of places.entries()) {
         const queue = sb.queueOf(place);
@@ -1162,7 +1165,7 @@ describe.concurrent("which host runs a task", () => {
         for (let k = 1; k <= (busy[at] ?? 0); k++) {
           mkdirSync(join(queue, `slot-${String(k)}`, String(runtimeProcess.pid)), { recursive: true });
         }
-        sb.loaded(place, 4, 4 * (load[at] ?? 0));
+        sb.loaded(place, 4, 4 * (load[at] ?? 0), "Darwin", runs[at]);
       }
       const result = await sb.run(["test", "test/a.test.ts"], { ANA_CHECK_HOST: "all", ANA_HOSTS: hosts });
       expect(result.status, result.stderr).toBe(0);

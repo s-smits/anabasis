@@ -165,12 +165,14 @@ export const validOf = (side: JsonValue | undefined) => validTotals(items(side).
 export const formatValidityRate = (value: number | null): string =>
   value === null ? "unmeasured" : `${(value * 100).toFixed(0)}%`;
 
-export const epochsOf = (events: readonly LogEvent[]) =>
-  eventsOf(events, "harness.promoted").map(({ index, event }, pos, all) => ({
-    at: index,
-    until: all[pos + 1]?.index ?? events.length,
-    data: event.data,
-  }));
+export const epochsOf = (events: readonly LogEvent[]) => {
+  const changes = eventsOf(events, ["harness.promoted", "harness.reverted"]);
+  return changes.flatMap(({ index, event }, pos) =>
+    event.kind === "harness.promoted"
+      ? [{ at: index, until: changes[pos + 1]?.index ?? events.length, data: event.data }]
+      : [],
+  );
+};
 
 export const pinnedRule = (log: Index): string[] => {
   const terms = asRecord(log.of("campaign.opened").at(-1)?.terms);
@@ -368,12 +370,13 @@ export function promotionTriggers(log: Index): Trigger[] {
       for (const task of strings(event.data.tasks)) if (!drawn.has(task)) drawn.set(task, index);
   }
   const readEpochs = epochsRead(log.events);
-  const unconfirmed = readEpochs.flatMap(({ nth, reference, to, starter_tally: against, confirmed }) =>
-    confirmed === false
-      ? [
-          `${short(reference)} in epoch ${String(nth)}, ${to === null ? "open" : "closed"}: ${against === null ? "no starter comparison reported" : `against the starter ${formatTally(against)} without the bill, no step`}`,
-        ]
-      : [],
+  const unconfirmed = readEpochs.flatMap(
+    ({ nth, reference, to, starter_tally: against, confirmed, reverted }) =>
+      confirmed === false && reverted !== true
+        ? [
+            `${short(reference)} in epoch ${String(nth)}, ${to === null ? "open" : "closed"}: ${against === null ? "no starter comparison reported" : `against the starter ${formatTally(against)} without the bill, no step`}`,
+          ]
+        : [],
   );
   const reads = starterReads(log.events);
   const sumCohort = (c: TaskCohort) => summed(reads.map(({ cohorts }) => cohorts[c].whole));
@@ -426,7 +429,7 @@ export function promotionTriggers(log: Index): Trigger[] {
       [
         unconfirmed.length > 0,
         "PROMOTION UNCONFIRMED",
-        `${share(unconfirmed.length, readEpochs.filter(({ confirmed }) => confirmed !== null).length)} promotions: ${unconfirmed.join("; ")}`,
+        `${share(unconfirmed.length, readEpochs.filter(({ confirmed, reverted }) => confirmed !== null && reverted !== true).length)} promotions: ${unconfirmed.join("; ")}`,
       ],
       [
         afterSum !== null && afterSum.losses > afterSum.wins,

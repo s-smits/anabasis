@@ -42,7 +42,6 @@ import {
   rmSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
-import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
@@ -269,14 +268,15 @@ function closingReport(name: string, events: readonly LogEvent[], handed: string
   const current = reference === BARE_HARNESS_DIGEST ? "the Starter Built Harness" : called(reference);
   const selection =
     asked === undefined
-      ? "the reference harness"
-      : `the harness \`--harness ${asked}\` named${reference !== handed ? ", which is not the reference harness" : ""}`;
+      ? "the harness that stands"
+      : `the harness \`--harness ${asked}\` named${reference !== handed ? ", which is not the one that stands" : ""}`;
   return [
     `# ${name}: closing report`,
     ended === null
       ? `The campaign's log names no ending: its last event is \`${events.at(-1)?.kind ?? "none"}\`.`
       : `The campaign ended on its ${ended.ending}: ${ended.why}.`,
-    `It hands over ${selection} as ${called(handed)} in \`harness/\`. The current reference is ${current}. A harness is named by a letter in the order the log first names it, the Starter A, with its digest's first eight characters beside it: a later letter is a later harness, not a better one.`,
+    `It hands over ${selection} as ${called(handed)} in \`harness/\`. The last one promoted, and otherwise the Starter, stands: here ${current}. A harness is named by a letter in the order the log first names it, the Starter A, with its digest's first eight characters beside it: a later letter is a later harness, not a better one.`,
+    'To use `harness/.toolchain/` directly in a shell, set `ANA_TOOLCHAIN="$PWD/harness/.toolchain"`, `PATH="$ANA_TOOLCHAIN/bin:$PATH"`, and `source "$ANA_TOOLCHAIN/env.sh"` (or `BASH_ENV="$ANA_TOOLCHAIN/env.sh"` for non-interactive bash) if present.',
     ...(isString(opening?.prompt)
       ? [`It opened from this prompt:\n\n> ${opening.prompt.replaceAll("\n", "\n> ")}`]
       : []),
@@ -397,9 +397,7 @@ function rulesOf({ contract }: Pick<Campaign, "contract">): string {
     `Scope: ${contract.scope}`,
     ...(contract.conventions === "" ? [] : [`Conventions: ${contract.conventions}`]),
     contract.rules.map((rule) => `- ${rule.id}: ${rule.statement}`).join("\n"),
-    contract.answerFormat === undefined
-      ? "Solvers work directly in their working directory and submit created or modified workspace files."
-      : `An answer is one JSON value that follows this schema:\n\n\`\`\`json\n${capturedJsonStringify(contract.answerFormat, null, 2)}\n\`\`\``,
+    "Solvers work directly in their working directory and submit created or modified workspace files.",
     "",
   ].join("\n\n");
 }

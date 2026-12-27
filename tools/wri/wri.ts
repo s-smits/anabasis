@@ -12,7 +12,7 @@ import { hashJsonValue } from "#src/meta/digest.ts";
 import { runSync } from "#src/meta/subprocess.ts";
 import { hasText, plural } from "#src/meta/text.ts";
 import { receipts, stillRunning } from "../runs/receipt.ts";
-import { everyRun, hostOf, isCampaign, processes, readable, treeAt } from "../runs/registry.ts";
+import { everyRun, hostOf, processes, readable, treeAt } from "../runs/registry.ts";
 import { logAcross } from "../runs/snapshots.ts";
 import { backtrackForDomain, backtrackForLogs } from "./backtrack.ts";
 import { climbText } from "./climb.ts";
@@ -82,10 +82,7 @@ const { values, positionals } = parseArgs({
     bench: STR,
     arm: STR,
     "with-evals": BOOL,
-    task: STR,
-    answer: STR,
     solve: STR,
-    set: { type: "string", multiple: true },
     answers: STR,
     roles: STR,
     model: STR,
@@ -213,7 +210,7 @@ function opened() {
   const out = resolve(needed("out"));
   const { logs } = parseJsonAs<{ logs: string[] }>(readFileSync(join(out, INVESTIGATION), "utf8"));
   const campaigns = logs.map((stored) => {
-    const log = existsSync(stored) ? stored : movedTo(stored, readable(REPO).filter(isCampaign));
+    const log = existsSync(stored) ? stored : movedTo(stored, readable(REPO));
     if (log !== stored) console.log(`${nameOf(stored, logs)}: its stored log is gone, read from ${log}`);
     const events = read(log);
     return { name: nameOf(stored, logs), log, events, overview: overview(events, receipts(log)) };
@@ -304,12 +301,11 @@ function lanes(): number {
   if (blank.length > 0) throw new Error(`write these sections of ${SHARED} first: ${blank.join(", ")}`);
   const catalogue = catalogueText();
   const owners = ownersOf(catalogue);
-  const { open, isolated, waiting } = selected(
+  const asked = selected(
     allLanesFor(catalogue, campaigns),
     campaigns.flatMap(({ overview: { triggers } }) => triggers),
     values.lanes === undefined ? null : numbersOf(values.lanes),
   );
-  const asked = [...open, ...isolated];
   const kept = asked.filter(
     (l) =>
       existsSync(promptPath(out, l.number)) &&
@@ -381,11 +377,6 @@ function lanes(): number {
     );
   }
   for (const l of kept) console.log(`lane ${String(l.number)}: built before, kept`);
-  for (const l of waiting) {
-    console.log(
-      `lane ${String(l.number)} has its trigger and runs alone: read what it waits on, then build it with --lanes ${String(l.number)}`,
-    );
-  }
   console.log(
     sessions.length === 0
       ? "nothing to launch"
@@ -401,26 +392,23 @@ function collected({ out, campaigns, shared }: ReturnType<typeof opened>) {
     allLanesFor(catalogue, campaigns),
     campaigns.map(({ name }) => name),
   ];
-  return {
-    unframed: new Set(all.filter((l) => l.blind || l.isolated).map((l) => l.number)),
-    reports: all
-      .filter((l) => existsSync(promptPath(out, l.number)))
-      .map((l) =>
-        reportOf(
-          l,
-          existsSync(reportPath(out, l.number)) ? readFileSync(reportPath(out, l.number), "utf8") : null,
-          owners,
-          names,
-          shared,
-        ),
+  return all
+    .filter((l) => existsSync(promptPath(out, l.number)))
+    .map((l) =>
+      reportOf(
+        l,
+        existsSync(reportPath(out, l.number)) ? readFileSync(reportPath(out, l.number), "utf8") : null,
+        owners,
+        names,
+        shared,
       ),
-  };
+    );
 }
 
 function collect(): number {
   const inv = opened();
-  const { reports, unframed } = collected(inv);
-  const index = reportIndex(reports, (l) => reportPath(inv.out, l), inv.campaigns, inv.shared, unframed);
+  const reports = collected(inv);
+  const index = reportIndex(reports, (l) => reportPath(inv.out, l), inv.campaigns, inv.shared);
   writeFileSync(join(inv.out, REPORTS), `# Reports\n\n${index}\n`);
   console.log(index);
   const [open, omitted] = [
@@ -440,7 +428,7 @@ function record(): number {
     existsSync(path) ? readFileSync(path, "utf8") : "",
     inv.campaigns.map(({ name }) => name),
     () => {
-      const { reports } = collected(inv);
+      const reports = collected(inv);
       return `${new Date().toISOString()}, ${String(reports.filter(({ state }) => state !== "missing").length)} of ${String(reports.length)} lane reports written`;
     },
     (words) => {
@@ -459,7 +447,7 @@ function record(): number {
 
 async function synthesis(): Promise<number> {
   const inv = opened();
-  const [{ reports, unframed }, path, regFile] = [
+  const [reports, path, regFile] = [
     collected(inv),
     join(inv.out, "synthesis-prompt.md"),
     join(inv.out, REGRESSIONS),
@@ -488,7 +476,7 @@ async function synthesis(): Promise<number> {
           ? readFileSync(regFile, "utf8").trim()
           : "No external benchmark store configured for these campaigns."),
       debriefs: debriefsSummaryOf(inv.out),
-      reports: reportIndex(reports, (l) => reportPath(inv.out, l), inv.campaigns, inv.shared, unframed),
+      reports: reportIndex(reports, (l) => reportPath(inv.out, l), inv.campaigns, inv.shared),
       sharedInstructions: inv.shared.replaceAll(/<!--[\s\S]*?-->\n?/gu, "").trim(),
       register: standingLines(),
     }),
@@ -576,19 +564,12 @@ async function main(): Promise<number> {
       return ok ? 0 : 1;
     },
     grade: async () =>
-      (await import("./drafted.ts")).grade({
-        log: oneLog(),
-        task: values.task,
-        answer: values.answer,
-        solve: values.solve,
-        set: values.set ?? [],
-        answers: values.answers,
-      }),
+      (await import("./drafted.ts")).grade({ log: oneLog(), solve: values.solve, answers: values.answers }),
     derive: async () => {
       const logs =
         values.all === true
           ? readable(REPO)
-              .filter((r) => isCampaign(r) && r.seed !== true)
+              .filter((r) => r.seed !== true)
               .map(({ path }) => path)
           : resolvedLogs;
       if (logs.length === 0) throw new Error("name --log or --all");
@@ -636,7 +617,7 @@ async function main(): Promise<number> {
     },
     report: () => {
       const named = values.lanes === undefined ? null : new Set(numbersOf(values.lanes));
-      const reports = collected(opened()).reports.filter(({ lane }) => named === null || named.has(lane));
+      const reports = collected(opened()).filter(({ lane }) => named === null || named.has(lane));
       for (const { lane, state, faults } of reports) {
         console.log(`lane ${String(lane)}: ${state}${faults.length === 0 ? "" : `, ${faults.join("; ")}`}`);
       }

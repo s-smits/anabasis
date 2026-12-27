@@ -33,6 +33,13 @@ describe("the areas a call enters", () => {
   it("matches shell commands, edited paths and Codex patches", () => {
     expect(ids({ command: "git push --no-verify origin claude/x" })).toEqual(["stack"]);
     expect(ids({ command: "bun run runs fresh truss" })).toEqual(["run"]);
+    expect(ids({ command: "bun --env-file=/x/.env tools/runs/cli.ts fresh truss --yes" })).toEqual([
+      "run",
+      "credentials",
+    ]);
+    expect(ids({ command: "bun tools/runs/cli.ts launch foo --yes" })).toEqual(["run"]);
+    expect(ids({ command: "bun tools/runs/cli.ts view r1" })).toEqual(["reading"]);
+    expect(ids({ command: "bun tools/runs/cli.ts rehearse --name r1" })).toEqual(["rehearsal"]);
     expect(ids({ file_path: "/w/anabasis/src/builder/prompt.ts" })).toEqual(["seats", "code"]);
     expect(
       ids({ command: "*** Begin Patch\n*** Update File: src/kernel/compare.ts\n@@ x\n*** End Patch" }),

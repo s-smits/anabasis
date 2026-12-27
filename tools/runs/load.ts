@@ -1,8 +1,8 @@
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { availableParallelism, loadavg, systemType } from "#src/meta/os.ts";
-import { capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
 import { killProcessGroup, runSync } from "#src/meta/subprocess.ts";
-import { type Host, hostsOf, Misused, ownName, REMOTE_HOSTS, shellOn } from "./host-config.ts";
+import { argsOf, type Host, hostsOf, Misused, ownName, REMOTE_HOSTS, shellOn } from "./host-config.ts";
 
 interface Sample {
   readonly cores: number;
@@ -347,16 +347,12 @@ async function runLive(seconds: number): Promise<never> {
 }
 
 export async function loadwatch(args: readonly string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: {
-      live: { type: "boolean", default: false },
-      once: { type: "boolean", default: false },
-      short: { type: "boolean", short: "s", default: false },
-      window: { type: "string", short: "w" },
-      json: { type: "boolean", default: false },
-    },
+  const { values, positionals } = argsOf(args, {
+    live: { type: "boolean", default: false },
+    once: { type: "boolean", default: false },
+    short: { type: "boolean", short: "s", default: false },
+    window: { type: "string", short: "w" },
+    json: { type: "boolean", default: false },
   });
   if (values.live) {
     if (values.once || values.short || values.json || values.window !== undefined || positionals.length > 1) {

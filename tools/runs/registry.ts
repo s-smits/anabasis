@@ -9,13 +9,12 @@ import {
   readFileSync,
   readHeadSync,
   readlinkSync,
-  renameSync,
+  replaceFile,
   statSync,
-  writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, mainTree, worktrees } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { homedir } from "#src/meta/os.ts";
 import { capturedExecPath, errorMessage, runtimeProcess, warn } from "#src/meta/process.ts";
 import { basename, dirname, isAbsolute, join, resolve } from "#src/meta/path.ts";
@@ -34,7 +33,6 @@ export interface Run {
   readonly name: string;
   readonly tree: string;
   readonly path: string;
-  readonly end: "comparison.reported" | "solve.finished";
   readonly seed?: boolean;
   readonly archived?: string;
 }
@@ -60,7 +58,6 @@ export const REPO = resolve(import.meta.dir, "..", "..");
 export const NAMING: ReadonlySet<string> = new Set(["stop", "continue", "pause", "keep", "copy"]);
 const SWITCHES = new Set(["--yes", "--all", "--json", "--hold", "--here", "--pre-solves"]);
 const BY_HAND = [EXAMINE, "tools/campaign/checkpoint.ts", "tools/campaign/session.ts", DRAFT];
-const CAMPAIGN_END = "comparison.reported";
 const PACK_REVISION = /(?:-anabasis)?(?:-v\d+[a-z0-9]*)?$/u;
 const LEGACY_TOOL_DIR = /(^|\/)tools\/(d2|d1b)\//u;
 const PROMPT_HEAD_BYTES = 65_536;
@@ -92,9 +89,7 @@ export const fileStat = (path: string) => statSync(path, { throwIfNoEntry: false
 
 export function remember(file: string, text: string): void {
   mkdirSync(dirname(file), { recursive: true });
-  const beside = `${file}.${String(runtimeProcess.pid)}.tmp`;
-  writeFileSync(beside, text);
-  renameSync(beside, file);
+  replaceFile(file, text);
 }
 
 export async function withinDeadline<T>(ask: Promise<T>, ms: number): Promise<T | null> {
@@ -112,7 +107,6 @@ const campaignIn = (dir: string, name: string, tree: string): Run => ({
   name,
   tree,
   path: join(dir, name, LOG_FILE),
-  end: CAMPAIGN_END,
   seed: existsSync(join(dir, name, SEED_FILE)),
 });
 export const campaignOf = (tree: string, name: string): Run => campaignIn(join(tree, CAMPAIGNS), name, tree);
@@ -120,7 +114,6 @@ export const campaignsIn = (dir: string, tree: string): Run[] =>
   listed(dir)
     .filter((name) => existsSync(join(dir, name, LOG_FILE)))
     .map((name) => campaignIn(dir, name, tree));
-export const isCampaign = (run: Run): boolean => run.end === CAMPAIGN_END;
 
 export function packOf(name: string): string {
   const fresh = name.indexOf("-fresh-");
@@ -155,17 +148,7 @@ const writesCampaign = (args: readonly string[]): boolean =>
   runsAs(args, [CLI]) ? args.includes("rehearse") : runsAs(args, [BUILDER, ...BY_HAND]);
 
 const runsIn = (trees: readonly string[]): Run[] =>
-  trees.flatMap((tree) => [
-    ...campaignsIn(join(tree, CAMPAIGNS), tree),
-    ...listed(join(tree, ".ana", "live"))
-      .filter((file) => file.endsWith(".jsonl"))
-      .map((file) => ({
-        name: basename(file, ".jsonl"),
-        tree,
-        path: join(tree, ".ana", "live", file),
-        end: "solve.finished" as const,
-      })),
-  ]);
+  trees.flatMap((tree) => campaignsIn(join(tree, CAMPAIGNS), tree));
 
 const archivedIn = (main: string): Run[] => {
   const root = join(main, ARCHIVE);
@@ -183,7 +166,7 @@ export const runs = (repo = runtimeProcess.cwd()): Run[] => runsIn(worktrees(rep
 export const archived = (repo = runtimeProcess.cwd()): Run[] => archivedIn(mainTree(repo));
 export const everyRun = (repo = runtimeProcess.cwd()): Run[] => allRuns(repo);
 export const originals = (repo = runtimeProcess.cwd()): Run[] =>
-  allRuns(repo).filter((run) => isCampaign(run) && (run.archived === undefined || run.archived === HERE));
+  allRuns(repo).filter((run) => run.archived === undefined || run.archived === HERE);
 
 export function readable(repo = runtimeProcess.cwd()): Run[] {
   const trees = worktrees(repo);
@@ -199,7 +182,7 @@ export function readable(repo = runtimeProcess.cwd()): Run[] {
 export function readNamed(name: string, repo = runtimeProcess.cwd()): Run {
   const trees = worktrees(repo);
   const held = runsIn(trees);
-  if (held.some((run) => run.name === name && isCampaign(run))) return runNamed(name, held);
+  if (held.some((run) => run.name === name)) return runNamed(name, held);
   const copies = archivedIn(trees[0] ?? repo).filter((run) => run.name === name);
   const own = copies.find((run) => run.archived === HERE);
   if (own !== undefined) return own;
@@ -212,7 +195,7 @@ export function readNamed(name: string, repo = runtimeProcess.cwd()): Run {
 }
 
 export function runNamed(name: string, among: readonly Run[] = runs()): Run {
-  const found = among.filter((run) => run.name === name && isCampaign(run));
+  const found = among.filter((run) => run.name === name);
   const [only, other] = found;
   if (only === undefined) {
     const back = archived().some((run) => run.name === name && run.archived === HERE)
@@ -259,20 +242,26 @@ export function keepBestOrigin<T extends { readonly name: string; readonly score
 
 export function promptOpeningOf(
   path: string,
-): { readonly opened: number; readonly promptHash: string } | null {
+): { readonly opened: number; readonly promptHash: string; readonly project: string | null } | null {
   if (!existsSync(path)) return null;
   const raw = readHeadSync(path, PROMPT_HEAD_BYTES).toString("utf8");
   const nl = raw.indexOf("\n");
   try {
     const first =
       nl !== -1
-        ? parseJsonAs<{ at?: string; kind?: string; data?: { prompt?: unknown } }>(raw.slice(0, nl))
+        ? parseJsonAs<{ at?: string; kind?: string; data?: { prompt?: unknown; project?: unknown } }>(
+            raw.slice(0, nl),
+          )
         : raw.slice(0, 128).includes('"kind":"campaign.opened"')
           ? readFirstOfKind(path, "campaign.opened")
           : null;
     if (first === null || first.kind !== "campaign.opened" || !isString(first.data?.prompt)) return null;
     const opened = Date.parse(first.at ?? "");
-    return { opened: Number.isNaN(opened) ? 0 : opened, promptHash: sha256(first.data.prompt) };
+    return {
+      opened: Number.isNaN(opened) ? 0 : opened,
+      promptHash: sha256(first.data.prompt),
+      project: asString(first.data.project),
+    };
   } catch {
     return null;
   }
@@ -342,10 +331,7 @@ export function writers(run: Run, running: readonly Running[]): Running[] {
     dirname(dirname(dirname(resolve(cwd, scriptOf(args) ?? ""))));
   return running.filter(
     ({ cwd, args }) =>
-      treeOf(cwd, args) === run.tree &&
-      isCampaign(run) &&
-      writesCampaign(args) &&
-      flagOf(args, "--name") === run.name,
+      treeOf(cwd, args) === run.tree && writesCampaign(args) && flagOf(args, "--name") === run.name,
   );
 }
 

@@ -243,7 +243,7 @@ export const READERS: readonly Reader[] = [
   ),
   inProc(
     "calls",
-    "per harness, side and program: calling solves, calls, errors, non-zero exits, and shipped toolset utilization (ok vs error-only/help-flag-only/unobserved programs, solo/compound errors, hooks, docs, ad-hoc scripting)",
+    "per harness, side and program: calling solves, calls, errors, non-zero exits, and per harness the shipped programs that ran, the tasks they served, hooks and own scripts",
     ({ log, events }) => callRows(events, join(dirname(log), "states")),
   ),
   inProc(

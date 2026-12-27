@@ -326,8 +326,13 @@ function SlotTooltip({
         {tally === null
           ? "No tally"
           : `${String(tally.wins)} won, ${String(tally.losses)} lost, ${String(tally.ties)} tied`}
-        {` · ${outcomeLabel(bar.reading)} · alpha ${bar.level.toFixed(2)} · ${pText(bar.p)}`}
+        {` · ${outcomeLabel(bar.reading)}${bar.dearer ? ", blocked by its cost" : ""} · alpha ${bar.level.toFixed(2)} · ${pText(bar.p)}`}
       </span>
+      {bar.practised === null ? null : (
+        <small className="ana-num">
+          {`Practised kinds ${tallyText(bar.practised.returning)} · new kinds ${tallyText(bar.practised.fresh)}`}
+        </small>
+      )}
       {bar.valid === null ? null : (
         <small className="ana-num">
           {`Valid: ref ${String(bar.valid.old.valid)}/${String(bar.valid.old.solves)}, cand ${String(bar.valid.fresh.valid)}/${String(bar.valid.fresh.solves)}`}

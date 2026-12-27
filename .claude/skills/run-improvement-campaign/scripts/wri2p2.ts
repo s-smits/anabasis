@@ -1,42 +1,33 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { lastAt } from "#skills/main/logs.ts";
-import { openingOf as campaignOpeningOf } from "#src/campaign/opening.ts";
-import { eventsOf } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
+import { lastReports } from "#src/kernel/reports.ts";
+import { sha256 } from "#src/meta/digest.ts";
+import { asRecord, isNumber, type JsonObject } from "#src/meta/json-shape.ts";
 import { HOUR_MS } from "#src/meta/text.ts";
-import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
+import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
-import { join } from "#src/meta/path.ts";
+import { basename, join } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
-import { armedPauseLabel } from "#tools/runs/pulse.ts";
-import { launchOf, stillRunning } from "#tools/runs/receipt.ts";
+import { stillRunning } from "#tools/runs/receipt.ts";
 import {
-  campaignOriginKey,
   domainOf,
   everyRun,
-  HERE,
-  isCampaign,
-  keepBestOrigin,
   logEvents,
   processes,
   promptOpeningOf,
   readable,
   type Run,
-  type Running,
 } from "#tools/runs/registry.ts";
 import { DRIVER, type Progress, progressOf, triggerOf } from "#tools/runs/summary.ts";
-import { openForecasts } from "#tools/wri/findings.ts";
+import { openForecasts, outcomesOf } from "#tools/wri/findings.ts";
+import DOMAINS from "#tools/runs/domains.json" with { type: "json" };
 
-const BREAKER = { runs: 2, comparisons: 6 } as const;
+const FORGOTTEN_DAYS = 14;
 const USAGE = `usage: bun ${DRIVER} due [<part> ...] [--days 2]`;
 
-type Row = Progress & { readonly name: string; readonly host: string };
-interface Standing {
-  readonly path: string;
-  readonly row: Row;
-  readonly opened: number;
-  readonly step: string | null;
-}
+type Row = Progress & { readonly name: string };
 
 function held<T>(path: string, reader: (path: string) => T, lenient = false): T | null {
   try {
@@ -47,162 +38,137 @@ function held<T>(path: string, reader: (path: string) => T, lenient = false): T 
   }
 }
 
-export function stepOf(
-  row: Pick<Row, "name" | "live" | "ablationPaused">,
-  trigger: string | null,
-  pauseArmed: boolean,
-  forecasts: { readonly path: string; readonly open: readonly string[] | null },
-): string | null {
-  if (trigger === null) return null;
-  if (!row.live || row.ablationPaused === true) {
-    if (forecasts.open === null) return `read · ${row.name} · ${trigger} · no forecast in ${forecasts.path}`;
-    return forecasts.open.length === 0
-      ? null
-      : `settle · ${row.name} · ${trigger} · ${forecasts.open.join(", ")} still open in ${forecasts.path}`;
-  }
-  if (pauseArmed) return null;
-  return `decide · ${row.name} · ${trigger} · read it, then continue or pause (run-improvement-campaign §5)`;
+interface Forecast {
+  readonly path: string;
+  readonly open: readonly string[] | null;
+  readonly unread: readonly string[];
 }
 
-interface PromptRecord {
-  readonly name: string;
-  readonly opened: number;
-  readonly promotions: number;
-  readonly promptHash: string | null;
+const tallyOf = (scored: JsonObject | null): string =>
+  scored === null
+    ? "without a score"
+    : [scored.wins, scored.losses, scored.ties].map((n) => (isNumber(n) ? String(n) : "?")).join("-");
+
+function writtenFor(folder: string, name: string): { readonly path: string; readonly written: string } {
+  const named = `\`${name}\``;
+  const own = join(folder, `${name}.md`);
+  const text = (path: string) => readFileSync(path, "utf8");
+  const path = existsSync(own)
+    ? own
+    : ((existsSync(folder) ? readdirSync(folder) : [])
+        .filter((file) => file.endsWith(".md"))
+        .map((file) => join(folder, file))
+        .find((file) =>
+          text(file)
+            .split("\n")
+            .some((line) => line.startsWith("Runs: ") && line.includes(named)),
+        ) ?? own);
+  return { path, written: existsSync(path) ? text(path) : "" };
 }
 
-export function promptDriftWarnings(runs: readonly PromptRecord[]): string[] {
-  return [
-    ...Map.groupBy(
-      runs.filter(({ promptHash }) => promptHash !== null),
-      ({ name }) => domainOf(name),
-    ).entries(),
-  ]
-    .toSorted(([a], [b]) => a.localeCompare(b))
-    .flatMap(([domain, items]) => {
-      const ordered = items.toSorted((a, b) => b.opened - a.opened);
-      const [latest] = ordered;
-      const anchor = ordered.find(({ promotions }) => promotions > 0);
-      if (latest === undefined || anchor === undefined || latest.promptHash === anchor.promptHash) return [];
-      return [
-        `prompt-drift · ${domain} · ${latest.name} prompt ${(latest.promptHash ?? "").slice(0, 10)} differs from newest promoted run ${anchor.name} (${(anchor.promptHash ?? "").slice(0, 10)}): verify intended change before launching`,
-      ];
-    });
-}
-
-const isAlertRun = (r: Run, domains: ReadonlySet<string>) =>
-  isCampaign(r) && r.seed !== true && !r.name.startsWith("test-") && domains.has(domainOf(r.name));
-
-export function domainBreakers(standing: readonly Pick<Standing, "row" | "opened">[]): string[] {
-  const byDomain = Map.groupBy(
-    standing.filter(
-      ({ row }) =>
-        (!row.live || row.ablationPaused === true) &&
-        row.ending !== "environment" &&
-        row.ending !== "exam" &&
-        row.compared > 0,
+export function forecastOf(folder: string, name: string, events: readonly LogEvent[]): Forecast {
+  const named = `\`${name}\``;
+  const { path, written } = writtenFor(folder, name);
+  const lines = written.split("\n");
+  return {
+    path,
+    open: outcomesOf(written).size === 0 ? null : openForecasts(written, events.length),
+    unread: lastReports(events).flatMap(({ session, data }) =>
+      lines.some((line) => line.startsWith(`Read ${session} of ${named}`))
+        ? []
+        : [`${session} ${tallyOf(asRecord(data.scored))}`],
     ),
-    ({ row }) => domainOf(row.name),
-  );
-  const lines: string[] = [];
-  for (const [domain, items] of byDomain) {
-    let [streak, comparisons] = [0, 0];
-    for (const { row } of items.toSorted((a, b) => b.opened - a.opened)) {
-      if (row.promotions > 0) break;
-      streak += 1;
-      comparisons += row.compared;
-    }
-    if (streak >= BREAKER.runs && comparisons >= BREAKER.comparisons) {
-      lines.push(
-        `breaker · ${domain} · 0 promotions across newest ${String(streak)} finished runs (${String(comparisons)} comparisons): halt launches until structural overhaul or §3 decision`,
-      );
-    }
-  }
-  return lines;
+  };
 }
 
-function standings(args: CommandArgs, repo: string, known: readonly Run[]) {
+export function stepOf(
+  row: Pick<Row, "name" | "live" | "ablationPaused" | "compared">,
+  trigger: string | null,
+  { path, open, unread }: Forecast,
+): string | null {
+  const file = join("predictions", basename(path));
+  if (unread.length > 0)
+    return `read · ${row.name} · ${unread.join(", ")} · no "Read" line for it in ${file}`;
+  if (row.live && row.ablationPaused !== true)
+    return row.compared === 0 && trigger !== null
+      ? `look · ${row.name} · ${trigger}, no comparison yet`
+      : null;
+  if (open === null ? row.compared === 0 : open.length === 0) return null;
+  const left = open === null ? "no forecast this command can read" : `${open.join(", ")} still open`;
+  return `settle · ${row.name} · ${trigger ?? "closed"} · ${left} in ${file}`;
+}
+
+const isCounted = (run: Run) => run.seed !== true && !/^(?:test|sim)-/u.test(run.name);
+
+export function longRested(folder: string, name: string): string[] {
+  const { path, written } = writtenFor(folder, name);
+  const open = openForecasts(written, 0);
+  return open.length === 0
+    ? []
+    : [`settle · ${name} · closed · ${open.join(", ")} still open in ${join("predictions", basename(path))}`];
+}
+
+function stepsDue(args: CommandArgs, repo: string, known: readonly Run[]) {
   const [now, days, running] = [Date.now(), args.int("days") ?? 2, processes()];
-  return known
-    .filter((r) => isCampaign(r) && r.seed !== true && !r.name.startsWith("test-"))
-    .flatMap((run): Standing[] => {
-      const [last, live] = [held(run.path, lastAt), stillRunning(run, running)];
-      if (last === null || (!live && now - Date.parse(last) >= days * 24 * HOUR_MS)) return [];
-      const events = held(run.path, logEvents);
-      if (events === null) return [];
-      const row = progressOf({ name: run.name, host: run.archived ?? HERE, live }, events, now);
-      if (!row.live && row.compared === 0) return [];
-      const path = join(mainTree(repo), ".ana", "wri", "predictions", `${run.name}.md`);
-      const open = existsSync(path) ? openForecasts(readFileSync(path, "utf8"), events.length) : null;
-      const armed = armedPauseLabel(events, launchOf(run, events).index, live, now) !== null;
-      return [
-        {
-          path: run.path,
-          row,
-          opened: Date.parse(events[0]?.at ?? "") || 0,
-          step: stepOf(row, triggerOf(row), armed, { path, open }),
-        },
-      ];
-    });
+  const folder = join(mainTree(repo), ".ana", "wri", "predictions");
+  return known.filter(isCounted).flatMap((run) => {
+    const [last, live] = [held(run.path, lastAt), stillRunning(run, running)];
+    const rested = last === null || live ? 0 : (now - Date.parse(last)) / (24 * HOUR_MS);
+    if (last === null || rested >= Math.max(days, FORGOTTEN_DAYS)) return [];
+    if (rested >= days)
+      return longRested(folder, run.name).map((step) => ({ path: run.path, name: run.name, live, step }));
+    const events = held(run.path, logEvents);
+    if (events === null) return [];
+    const row = progressOf({ name: run.name, live }, events, now);
+    const step = stepOf(row, triggerOf(row), forecastOf(folder, run.name, events));
+    return [{ path: run.path, name: run.name, live, step }];
+  });
 }
 
-export function domainAlerts(
+export const LAUNCH_TEXTS: ReadonlyMap<string, string> = new Map(
+  Object.entries(DOMAINS).map(([domain, { prompt }]) => [domain, prompt]),
+);
+
+export function promptDrift(
   known: readonly Run[],
-  domains: ReadonlySet<string>,
-  now: number,
-  running: readonly Running[] | null = processes(),
+  texts: ReadonlyMap<string, string>,
   lenient = false,
 ): string[] {
-  const byOrigin = new Map<
-    string,
-    Pick<Standing, "row" | "opened"> & {
-      readonly name: string;
-      readonly promptHash: string | null;
-      readonly score: readonly number[];
-    }
-  >();
-  for (const run of known) {
-    if (!isAlertRun(run, domains)) continue;
-    const events = held(run.path, logEvents, lenient);
-    if (events === null) continue;
-    const proj = campaignOpeningOf(events)?.project ?? null;
-    if (proj !== null && domainOf(proj) !== domainOf(run.name)) continue;
-    const live = running === null ? true : stillRunning(run, running);
-    const raw = progressOf({ name: run.name, host: run.archived ?? HERE, live }, events, now);
-    const row = running === null ? { ...raw, live: raw.ending === null && raw.ablationPaused !== true } : raw;
-    const openEv = eventsOf(events, "campaign.opened")[0]?.event;
-    const opened = Date.parse(openEv?.at ?? events[0]?.at ?? "");
-    const key = (openEv === undefined ? null : campaignOriginKey(openEv.at, proj)) ?? run.path;
-    const promptHash = held(run.path, promptOpeningOf, lenient)?.promptHash ?? null;
-    const lastMs = Date.parse(events.at(-1)?.at ?? "");
-    keepBestOrigin(byOrigin, key, {
-      row,
-      opened: Number.isNaN(opened) ? 0 : opened,
-      name: row.name,
-      promptHash,
-      score: [events.length, Number.isNaN(lastMs) ? 0 : lastMs],
-    });
-  }
-  const unique = [...byOrigin.values()];
-  const drift = unique
-    .filter(({ row }) => !row.name.startsWith("sim-"))
-    .map(({ row, ...kept }) => ({ ...kept, promotions: row.promotions }));
-  return [...domainBreakers(unique), ...promptDriftWarnings(drift)];
+  const openings = known.flatMap((run) => {
+    if (!isCounted(run) || !texts.has(domainOf(run.name))) return [];
+    const opening = held(run.path, promptOpeningOf, lenient);
+    if (opening === null) return [];
+    if (opening.project !== null && domainOf(opening.project) !== domainOf(run.name)) return [];
+    return [{ name: run.name, ...opening }];
+  });
+  return [...texts].flatMap(([domain, prompt]) => {
+    const newest = openings
+      .filter(({ name }) => domainOf(name) === domain)
+      .toSorted((a, b) => b.opened - a.opened)[0];
+    const next = sha256(prompt);
+    return newest === undefined || newest.promptHash === next
+      ? []
+      : [
+          `prompt-drift · ${domain} · the text to launch (${next.slice(0, 10)}) is not the one ${newest.name} opened with (${newest.promptHash.slice(0, 10)}): name the change the operator approved before launching`,
+        ];
+  });
 }
 
 function main(args: CommandArgs): number {
   const [repo, [verb, ...parts]] = [runtimeProcess.cwd(), args.positionals];
   if (verb !== "due") args.die(USAGE);
   const [all, own] = [everyRun(repo), new Set(readable(repo).map(({ path }) => path))];
-  const known = standings(args, repo, all);
+  const known = stepsDue(args, repo, all);
   const shown = known.filter(
-    ({ path, row }) => own.has(path) && (parts.length === 0 || parts.some((p) => row.name.includes(p))),
+    ({ path, name }) => own.has(path) && (parts.length === 0 || parts.some((p) => name.includes(p))),
   );
   const steps = shown.flatMap(({ step }) => step ?? []);
-  const live = shown.filter(({ row }) => row.live).length;
+  const live = shown.filter((each) => each.live).length;
   console.log(`${String(steps.length)} step(s) due · ${String(live)} run(s) live`);
-  const domains = new Set(known.map(({ row }) => domainOf(row.name)));
-  for (const line of [...steps, ...domainAlerts(all, domains, Date.now())]) console.log(line);
+  const texts = [...LAUNCH_TEXTS].filter(
+    ([domain]) => parts.length === 0 || parts.some((p) => p.includes(domain)),
+  );
+  for (const line of [...steps, ...promptDrift(all, new Map(texts))]) console.log(line);
   return 0;
 }
 

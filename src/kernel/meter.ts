@@ -5,7 +5,7 @@ import type { UsageState } from "@earendil-works/pi-durable";
 import { asString, isNumber, isString, memoByArray, numberOf } from "../meta/json-shape.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { examinerSessions } from "./solves.ts";
-import { ownersOf, unfinished } from "./trace.ts";
+import { ownersOf, ROLE_ENDS, unfinished } from "./trace.ts";
 
 interface Price {
   readonly input: number;
@@ -37,18 +37,7 @@ const NO_TOKENS: Tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, ca
 const NONE: Spend = { ...NO_TOKENS, dollars: 0 };
 export const NOTHING_SPENT: Spent = { turns: 0, tokens: NO_TOKENS, billed: 0, reportedCost: null };
 
-const BILLED_KINDS: readonly EventKind[] = [
-  "solve.finished",
-  "build.finished",
-  "exam.finished",
-  "draft.finished",
-  "referee.finding",
-  "referee.draft",
-  "referee.practice",
-  "referee.brief",
-  "referee.pair",
-  "diagnosis.recorded",
-];
+const BILLED_KINDS: readonly EventKind[] = [...Object.values(ROLE_ENDS).flat(), "diagnosis.recorded"];
 const BUILD_STARTED = "build.started";
 const BILL_SPAN_KINDS: readonly EventKind[] = [BUILD_STARTED, ...BILLED_KINDS];
 const ROLES = new Map([
@@ -131,6 +120,25 @@ export const ledgerOf = (entries: Iterable<readonly [string, Usage]>): Ledger =>
 export const minus = (later: Ledger, earlier: Ledger): Ledger =>
   sum([...signed(later, 1), ...signed(earlier, -1)]);
 
+export const plus = (first: Ledger, second: Ledger): Ledger =>
+  sum([...signed(first, 1), ...signed(second, 1)]);
+
+export function excess(later: Ledger, earlier: Ledger): Ledger {
+  const positive: [string, Spend][] = [];
+  for (const [key, diff] of Object.entries(minus(later, earlier))) {
+    const clamped = {
+      input: Math.max(0, diff.input),
+      output: Math.max(0, diff.output),
+      cacheRead: Math.max(0, diff.cacheRead),
+      cacheWrite: Math.max(0, diff.cacheWrite),
+      cacheWrite1h: Math.max(0, diff.cacheWrite1h),
+      dollars: Math.max(0, diff.dollars),
+    };
+    if (TOKEN_FIELDS.some((field) => clamped[field] > 0)) positive.push([key, clamped]);
+  }
+  return Object.fromEntries(positive);
+}
+
 export function claudeSpend(
   provider: string,
   result: { readonly total_cost_usd: number; readonly modelUsage: Readonly<Record<string, ModelUsage>> },
@@ -196,13 +204,21 @@ const snapshotModel = (model: Model<Api>): Model<Api> => ({
   },
 });
 
+const DATED_SUFFIX = /-(?:\d{8}|\d{4}-\d{2}-\d{2})$/u;
+
 export function sessionMeter(model: Model<Api>) {
   let prices = freezePrices([model]);
   const own = priceKey(model);
   let byKey = new Map<string, Model<Api>>([[own, snapshotModel(model)]]);
+  const canonicalKey = (key: string): string => {
+    const base = key.replace(DATED_SUFFIX, "");
+    return base !== key && Object.hasOwn(prices, base) ? base : key;
+  };
   const servedKey = ({ responseModel }: Turn) => {
-    const key = responseModel === undefined ? own : priceKey({ provider: model.provider, id: responseModel });
-    return Object.hasOwn(prices, key) ? key : own;
+    const base = canonicalKey(own);
+    if (responseModel === undefined) return base;
+    const key = canonicalKey(priceKey({ provider: model.provider, id: responseModel }));
+    return Object.hasOwn(prices, key) ? key : base;
   };
   const turnsOf = (turns: readonly Turn[], keyOf: (turn: Turn) => string) =>
     ledgerOf(
@@ -225,6 +241,9 @@ export function sessionMeter(model: Model<Api>) {
       byKey = new Map(listed.map((each) => [priceKey(each), snapshotModel(each)]));
     },
     turn: (turn: Turn) => billOf(prices, turnsOf([turn], servedKey)),
+    turns: (turns: readonly Turn[]) => turnsOf(turns, servedKey),
+    canonical: (ledger: Ledger) =>
+      sum(Object.entries(ledger).map(([key, spend]) => [canonicalKey(key), spend, 1] as const)),
     rows: (ledger: Ledger) =>
       Object.entries(ledger).map(([key, spend]) => ({
         model: key,

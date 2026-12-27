@@ -8,17 +8,12 @@ import { toolchainPathDirs } from "../sandbox/toolchain.ts";
 import { type AnswerFile, DELIVERABLES, type FileManifest, readAnswerFiles } from "./answer-files.ts";
 import EXTRACT_PY from "./extract.py" with { type: "text" };
 
-interface Formulas {
-  readonly uncachedFormula: number;
-  readonly formulaError: number;
-}
-
 interface Extracted {
   readonly path: string;
   readonly kind:
     "text" | "sheet" | "document" | "slides" | "notebook" | "pdf" | "database" | "archive" | "binary";
   readonly text: string;
-  readonly formulas: Formulas | null;
+  readonly formulas: { readonly formulaError: number } | null;
   readonly fault: string | null;
   readonly hostFault?: string;
 }
@@ -99,9 +94,16 @@ function notebookOf(text: string): string {
         ? row.outputs
             .map((out) => {
               const item = asRecord(out);
+              if (item?.output_type === "error") {
+                const name = isString(item.ename) && item.ename !== "" ? item.ename : "Error";
+                const value = isString(item.evalue) ? item.evalue : "";
+                return value === "" ? name : `${name}: ${value}`;
+              }
               return joinedText(item?.text) || joinedText(asRecord(item?.data)?.["text/plain"]);
             })
-            .join("")
+            .map((part) => part.replace(/\r?\n$/u, ""))
+            .filter((part) => part !== "")
+            .join("\n")
         : "";
       return `## ${isString(row?.cell_type) ? row.cell_type : "cell"}\n${joinedText(row?.source)}${outputs === "" ? "" : `\n# output\n${outputs}`}`;
     })
@@ -226,22 +228,13 @@ export function answerImages(file: AnswerFile): { readonly path: string; readonl
   return file.base64 === "" ? [] : [{ path: file.path, bytes }];
 }
 
-const FORMULA_ANOMALIES = [
-  ["formulaError", "formula error"],
-  ["uncachedFormula", "uncached formula"],
-] as const;
-
 export function deliverableAnomalies(file: AnswerFile, limits = EXTRACT): string[] {
   const extracted = extract(file, limits);
   if (extracted.hostFault !== undefined) return [];
   if (extracted.fault !== null) return ["extract fault"];
-  const { formulas } = extracted;
+  const errors = extracted.formulas?.formulaError ?? 0;
   return [
-    ...(formulas === null
-      ? []
-      : FORMULA_ANOMALIES.flatMap(([key, label]) =>
-          formulas[key] > 0 ? [plural(formulas[key], label)] : [],
-        )),
+    ...(errors > 0 ? [plural(errors, "formula error")] : []),
     ...(extracted.kind !== "binary" && extracted.text.trim() === "" ? ["empty extract"] : []),
   ];
 }

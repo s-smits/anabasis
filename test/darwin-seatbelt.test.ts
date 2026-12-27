@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { commandIsolationPolicy, solveIsolationPolicy } from "../src/sandbox/isolation.ts";
@@ -19,12 +19,26 @@ describe("Darwin Seatbelt support", () => {
     });
     const dirs = { root, staged: root, home: root, temp: root };
     const none = { toolTree: null, toolBuild: null, toolBuildWrite: null };
-    const trusts = [true, false].map((network) => {
+    const profileOf = (network: boolean, toolTree: string | null) => {
       const base = solveIsolationPolicy({ repoRoot: root, runtime, network });
       if ("unsupported" in base) throw new Error(base.unsupported);
-      return commandIsolationPolicy(base, { ...dirs, ...none }).profile?.includes("trustd");
-    });
-    expect(trusts).toEqual([true, false]);
+      return commandIsolationPolicy(base, { ...dirs, ...none, toolTree }).profile ?? "";
+    };
+    expect([true, false].map((network) => profileOf(network, null).includes("trustd"))).toEqual([
+      true,
+      false,
+    ]);
+    const ownTree = join(dirs.root, ".toolchain");
+    expect(profileOf(false, ownTree)).toContain(`"${ownTree}"`);
+    const states = join(realpathSync(root), "states");
+    mkdirSync(join(states, "kept"), { recursive: true });
+    const profile = profileOf(false, join(states, "kept"));
+    const opened = [states, join(states, ".."), join(states, "..", "..")];
+    expect(opened.map((dir) => profile.includes(`"${join(dir, "package.json")}"`))).toEqual([
+      true,
+      false,
+      false,
+    ]);
     for (const override of [
       { platform: "win32" as const },
       { sandboxExecPath: join(root, "absent") },

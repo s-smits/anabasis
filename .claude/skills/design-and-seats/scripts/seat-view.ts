@@ -61,7 +61,7 @@ export const SEATS = {
     tests: [
       {
         file: "test/solver-prompt.test.ts",
-        name: "is the task's public part, as the first message and as files in the home with the answer's format",
+        name: "is the task's public part and its public resources, as the first message and as a file in the home",
       },
       {
         file: "test/solve-sandbox.test.ts",
@@ -82,7 +82,7 @@ export const SEATS = {
       },
       {
         file: "test/examiner-record.test.ts",
-        name: "says the reference was promoted and how many tasks were held before then, and at an opening alone the drafts the gate has refused since",
+        name: "says the reference was promoted, and at an opening alone the drafts the gate has refused since",
       },
       {
         file: "test/examiner.test.ts",
@@ -91,11 +91,11 @@ export const SEATS = {
     ],
   },
   Referee: {
-    owners: ["src/audit/auditor.ts", "src/audit/draft-audit.ts"],
+    owners: ["src/audit/auditor.ts", "src/audit/draft-audit.ts", "src/audit/practice-audit.ts"],
     tests: [
       {
         file: "test/review.test.ts",
-        name: "handles deliverable text normalization, nested paths, archive members, and timeout/error/kill exits",
+        name: "handles bare file names, nested paths, archive members, and timeout/error/kill exits",
       },
     ],
   },

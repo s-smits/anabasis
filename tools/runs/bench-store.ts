@@ -1,6 +1,6 @@
 import { usesExternalWebSearch } from "#src/agent/backends/antigravity-auth.ts";
 import { epochsOf, retainedPromotedDigests } from "#src/campaign/climb.ts";
-import { openingOf, stepAwaitsPromotion } from "#src/campaign/opening.ts";
+import { awaitingPromotion, openingOf } from "#src/campaign/opening.ts";
 import { BARE_HARNESS_DIGEST } from "#src/harness/files.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { existsSync, isContainedRealDir, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
@@ -104,7 +104,6 @@ interface PairContract {
 const CANONICAL_HARNESS_DIGEST = /^[0-9a-f]{64}$/u;
 const NATIVE_RUNTIME = /^pi-durable(?:$| \(|, )/u;
 const DEFAULT_BENCH_SOLVER = { model: "claude/claude-opus-5-5", effort: "high" } as const;
-const JOBBENCH_MIN_PROMO = 2;
 const LEGACY_PI_STARTER_DIGEST = "26cefa2d376237cb521a8a312989495ed972ebc1fba098bc906a8a13ff14fc7f";
 const TERMINAL_SOLVER_OUTCOMES: ReadonlySet<unknown> = new Set([
   "success",
@@ -144,8 +143,7 @@ export const isScoredBenchOutcome = (rec: {
   readonly delivered: boolean;
   readonly terminalOutcome: string | null;
 }): boolean => rec.delivered || isTerminalSolverOutcome(rec.terminalOutcome);
-export const benchMinPromo = (entry: Pick<Bench, "name" | "minPromo">): number =>
-  entry.minPromo ?? (entry.name === "jobbench" ? JOBBENCH_MIN_PROMO : 1);
+export const benchMinPromo = (entry: Pick<Bench, "name" | "minPromo">): number => entry.minPromo ?? 1;
 export const requiredBenchTasks = (benchName?: string): readonly string[] | undefined =>
   benchName === "jobbench" ? JOBBENCH_TASKS : undefined;
 const finiteNonNegative = (value: unknown): number | null =>
@@ -198,7 +196,7 @@ export function benchEligibilityOf(events: readonly LogEvent[], minPromo: number
     last.incumbentOnly !== true &&
     last.confirmed !== true;
   const pending = [
-    ...(stepAwaitsPromotion(events) ? ["the promotion of a reported step"] : []),
+    ...(awaitingPromotion(events).length > 0 ? ["the promotion of a reported step"] : []),
     ...(unconfirmed ? ["a promotion that no starter comparison confirmed"] : []),
   ];
   const floor = Math.max(1, minPromo);

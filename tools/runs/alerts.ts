@@ -13,7 +13,6 @@ import {
   archived,
   archiveOf,
   HERE,
-  isCampaign,
   keeperLogPath,
   logEvents,
   processes,
@@ -121,12 +120,13 @@ function rowOf(run: Run, running: readonly Running[], now: number): Row {
   const events = logEvents(run.path);
   const file = keeperLogPath(run);
   const state = runState(run, events, running, now);
+  const launched = lastLaunch(run.path);
   const lastEvent = events.findLast(({ kind }) => kind !== "campaign.word") ?? events.at(-1);
   return {
     name: run.name,
     promotions: promotionsOf(events),
     state,
-    owed: keepsItself(runtimeProcess.env, lastLaunch(run.path)?.login),
+    owed: keepsItself(runtimeProcess.env, launched?.login, launched?.flags ?? []),
     lastAt: lastEvent?.at ?? null,
     kept: existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(keeperActed) : [],
     paused: state.kind === "stopped" && state.pause !== undefined,
@@ -137,7 +137,7 @@ function rowOf(run: Run, running: readonly Running[], now: number): Row {
 
 function rowsHere(now: number): HostRows {
   const running = processes();
-  const held = runs().filter(isCampaign);
+  const held = runs();
   const rows = held.flatMap((run) => {
     const log = statSync(run.path, { throwIfNoEntry: false });
     if (log === undefined) return [];
@@ -297,7 +297,7 @@ const recordOf = (rows: readonly Degradation[]): string =>
 
 export function recordDegradations(brought: readonly string[], repo: string, now = Date.now()): string[] {
   const own = runs(repo)
-    .filter((run) => isCampaign(run) && existsSync(run.path) && now - statSync(run.path).mtimeMs < RECENT_MS)
+    .filter((run) => existsSync(run.path) && now - statSync(run.path).mtimeMs < RECENT_MS)
     .map((run) => run.path);
   return [...new Set([...brought, ...own])].flatMap((path) => {
     const rows = modelService(logEvents(path)).rows;

@@ -4,13 +4,8 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { installedPrograms } from "../harness/programs.ts";
-import {
-  type AnswerFile,
-  capturedBuffers,
-  DELIVERABLES,
-  mapPublicInputFiles,
-} from "../kernel/answer-files.ts";
-import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { type AnswerFile, capturedBuffers, mapPublicInputFiles } from "../kernel/answer-files.ts";
+import type { Contract } from "../kernel/contract.ts";
 import { extract, headOf } from "../kernel/extract.ts";
 import { contentOf } from "../kernel/solves.ts";
 import {
@@ -29,18 +24,22 @@ import {
   containsPath,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realInside,
+  realpathSync,
+  replaceFile,
   rmSync,
-  statSync,
   writeFileSync,
+  writeNested,
 } from "../meta/filesystem.ts";
-import { capturedJsonParse, capturedJsonStringify, jsonPathTokens } from "../meta/json-runtime.ts";
+import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, asStrings, isString, type JsonValue, keyIfDefined, textOf } from "../meta/json-shape.ts";
-import { dirname, join, resolve } from "../meta/path.ts";
-import { compareCodeUnits, requireJsonValue } from "../meta/digest.ts";
+import { dirname, join, relative, resolve, sep } from "../meta/path.ts";
+import { compareCodeUnits } from "../meta/digest.ts";
 import { plural } from "../meta/text.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT, endHolders, solveDirs } from "../sandbox/policy.ts";
 import { codingTools, directCodingTools, text, tool } from "../tools/answer.ts";
@@ -98,7 +97,6 @@ interface AuditWorkspace {
 
 type TextSize = NonNullable<ProbeRow["texts"][number]["now"]>;
 export const FILE = "file:";
-const ANSWER_FILE = "answer.json";
 const PROBE_BUDGET = 16;
 const DIFF_MAX_CHARS = 24_000;
 export const AUDIT_LIMITS = { shellDefaultSeconds: 60, shellMaxSeconds: 300 };
@@ -107,25 +105,8 @@ export const conclusive = (row: ProbeRow): boolean => decides(row.original) && d
 export const throwsIn = (row: ProbeRow): string | null =>
   decides(row.original) ? (faultyOf(row.changed)?.check ?? null) : null;
 
-export function reaches(path: string, declared: readonly string[]): boolean {
-  if (path.startsWith(FILE)) {
-    return declared.some((field) => field === path || path.startsWith(`${field}/`) || field === `${FILE}$`);
-  }
-  const probed = jsonPathTokens(path);
-  return (
-    probed !== null &&
-    declared.some((field) => {
-      const tokens = jsonPathTokens(field);
-      return tokens !== null && probed.length >= tokens.length && tokens.every((t, i) => t === probed[i]);
-    })
-  );
-}
-
 const movedChecks = (original: VerifyResult, changed: VerifyResult): string[] =>
   [...new Set(blockingOf(original)).symmetricDifference(new Set(blockingOf(changed)))].toSorted();
-const isRemoved = (value: string | null): boolean => value?.trim() === "null";
-const deliverableDir = (slotDir: string, workspace: boolean): string =>
-  workspace ? slotDir : join(slotDir, DELIVERABLES.folder);
 const sizeOf = (content: string): TextSize => ({
   lines: content.split("\n").length - Number(content === "" || content.endsWith("\n")),
   bytes: Buffer.byteLength(content),
@@ -158,11 +139,7 @@ function rowText(row: ProbeRow): string {
     `probe ${String(row.id)}:`,
     ...row.changes
       .filter(({ path }) => !withText.has(path))
-      .map(({ path, value }) =>
-        path.startsWith(FILE)
-          ? `  ${path} ${isRemoved(value) ? "removed" : "changed"}`
-          : `  ${path} -> ${String(value)}`,
-      ),
+      .map(({ path, value }) => `  ${path} ${value === "null" ? "removed" : "changed"}`),
     ...row.texts.map(formatTextChange),
     sideText("original", row.original),
     sideText("changed", row.changed),
@@ -182,46 +159,74 @@ function rowText(row: ProbeRow): string {
 }
 
 export function previewOf(file: AnswerFile) {
-  const read = file.text === undefined ? extract(file) : null;
-  return read !== null && (read.kind !== "binary" || read.fault !== null) ? read : null;
+  const read = extract(file);
+  const plain = read.kind === "text" || read.kind === "notebook" || read.kind === "binary";
+  return plain && read.fault === null ? null : read;
 }
 
-export function writeSlot(dir: string, slot: SlotContent, workspace: boolean): void {
-  const folder = deliverableDir(dir, workspace);
-  mkdirSync(folder, { recursive: true });
-  if (!workspace) writeFileSync(join(dir, ANSWER_FILE), `${capturedJsonStringify(slot.answer)}\n`);
-  for (const file of slot.files) {
-    const dest = join(folder, file.path);
-    mkdirSync(dirname(dest), { recursive: true });
-    writeFileSync(dest, Buffer.from(file.base64, "base64"));
-  }
+export function writeSlot(dir: string, slot: Pick<SlotContent, "files">): void {
+  mkdirSync(dir, { recursive: true });
+  for (const file of slot.files) writeNested(join(dir, file.path), Buffer.from(file.base64, "base64"));
 }
 
-function writeReferenceSlot(dir: string, slot: SlotContent, workspace: boolean): void {
-  writeSlot(dir, slot, workspace);
-  const extractDir = workspace ? `${dir}-extracted` : dir;
-  for (const file of slot.files) {
+export function writeReadings(dir: string, files: readonly AnswerFile[]): void {
+  const taken = new Set<string>();
+  for (const [nth, file] of files.entries()) {
     const preview = previewOf(file);
     if (preview === null) continue;
-    mkdirSync(extractDir, { recursive: true });
-    writeFileSync(
-      join(extractDir, `${file.path.replaceAll("/", "__")}.extracted.txt`),
-      [...headOf(preview), preview.text].join("\n"),
-    );
+    let name = file.path.replaceAll("/", "__");
+    for (let n = nth + 1; taken.has(name.toLowerCase()) || Buffer.byteLength(name) > 240; n += 1)
+      name = `file-${String(n)}`;
+    taken.add(name.toLowerCase());
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${name}.extracted.txt`), [...headOf(preview), preview.text].join("\n"));
   }
 }
 
-function resetSlot(dir: string, slot: SlotContent, workspace: boolean): void {
+export function insideAuditRoot(root: string, rel: string, label: string, kind?: "file" | "dir"): string {
+  const found = realInside(root, rel, keyIfDefined("kind", kind));
+  if (found.ok) return found.path;
+  const reason = {
+    outside: "lies outside the audit workspace",
+    missing: "does not exist in the audit workspace",
+    escapes: "links outside the audit workspace",
+    kind: kind === "file" ? "is not a regular file" : "is not a directory in the audit workspace",
+  }[found.fault];
+  throw new Error(`${label} ${reason}`);
+}
+
+function containedSegments(base: string, segments: readonly string[], label: string) {
+  const target = resolve(base, ...segments);
+  if (!containsPath(target, base)) throw new Error(`${label} lies outside the audit workspace`);
+  return { target, parts: relative(base, target).split(sep).filter(Boolean) };
+}
+
+function unlinkSymlinkPrefix(root: string, segments: readonly string[]): string {
+  const base = realpathSync(root);
+  const { target, parts } = containedSegments(base, segments, segments.join("/"));
+  let cur = base;
+  for (const [index, seg] of parts.entries()) {
+    cur = join(cur, seg);
+    const stat = lstatSync(cur, { throwIfNoEntry: false });
+    if (stat === undefined) break;
+    if (stat.isSymbolicLink() || (index < parts.length - 1 && !stat.isDirectory())) {
+      rmSync(cur, { recursive: true, force: true });
+      break;
+    }
+  }
+  return target;
+}
+
+function resetSlot(cwd: string, segments: readonly string[], slot: SlotContent): void {
+  const dir = unlinkSymlinkPrefix(cwd, segments);
   rmSync(dir, { recursive: true, force: true });
-  writeSlot(dir, slot, workspace);
+  writeSlot(dir, slot);
 }
 
 function unpackPublicInput(publicInput: JsonValue, inputDir: string): JsonValue {
   return mapPublicInputFiles(publicInput, (row, path, bytes) => {
     if (bytes === null) return row;
-    const dest = join(inputDir, path);
-    mkdirSync(dirname(dest), { recursive: true });
-    writeFileSync(dest, bytes);
+    writeNested(join(inputDir, path), bytes);
     return { path, bytes: bytes.length, unpacked: `input/${path}` };
   });
 }
@@ -247,7 +252,7 @@ function renderDraftDiff(prev: PriorDraftSnapshot, curr: Omit<PriorDraftSnapshot
   const removed = prev.tasks.filter((t) => !currIds.has(t.taskId)).map((t) => t.taskId);
   const moves = [
     new Set(asStrings([prev.toolsDigest, curr.toolsDigest])).size === 2 &&
-      "Changed verifier tools or external pinned engines (inspect staged .toolchain/ and declared tools)",
+      "Changed verifier tools or external pinned engines (case/checks/brief.json names the declared tools)",
     changed.length > 0 && `Changed example tasks: ${changed.join(", ")}`,
     removed.length > 0 && `Removed example tasks: ${removed.join(", ")}`,
   ].filter(isString);
@@ -259,9 +264,8 @@ function renderDraftDiff(prev: PriorDraftSnapshot, curr: Omit<PriorDraftSnapshot
   return shown === full ? full : `${shown}\n... (truncated)\n`;
 }
 
-function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]): void {
+function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]): () => void {
   const { checks, contract, targets, singleSlot, previous, toolsDigest } = given;
-  const workspace = isWorkspaceContract(contract);
   const caseDir = join(cwd, "case");
   mkdirSync(join(caseDir, "checks"), { recursive: true });
   mkdirSync(join(cwd, "probes"));
@@ -278,22 +282,30 @@ function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]
       renderDraftDiff(previous, { checks, contract, tasks: targets.map(({ task }) => task), toolsDigest }),
     );
   }
-  for (const target of targets) {
+  const written = targets.map((target) => {
     const caseSlot = singleSlot ? caseDir : join(caseDir, target.slot);
     mkdirSync(caseSlot, { recursive: true });
-    writeFileSync(
-      join(caseSlot, "task.json"),
-      `${capturedJsonStringify({
-        taskId: target.task.taskId,
-        family: target.task.family,
-        publicInput: unpackPublicInput(target.task.publicInput, join(caseSlot, "input")),
-        hidden: target.task.hidden,
-      })}\n`,
-    );
+    const publicInput = unpackPublicInput(target.task.publicInput, join(caseSlot, "input"));
     for (const [name, slot] of Object.entries({ original: target, ...target.extras })) {
-      writeReferenceSlot(join(caseSlot, name), slot, workspace);
+      writeSlot(join(caseSlot, name), slot);
+      writeReadings(join(caseSlot, `${name}-extracted`), slot.files);
     }
-  }
+    return () => {
+      const { taskId, family, hidden } = target.task;
+      const shown = capturedJsonStringify({ taskId, family, publicInput, hidden }, null, 2);
+      const taskPath = unlinkSymlinkPrefix(
+        cwd,
+        singleSlot ? ["case", "task.json"] : ["case", target.slot, "task.json"],
+      );
+      mkdirSync(dirname(taskPath), { recursive: true });
+      replaceFile(taskPath, `${shown}\n`);
+    };
+  });
+  const writeTasks = () => {
+    for (const write of written) write();
+  };
+  writeTasks();
+  return writeTasks;
 }
 
 function collectDeliverables(dir: string, prefix = ""): { readonly path: string; readonly bytes: Buffer }[] {
@@ -306,36 +318,6 @@ function collectDeliverables(dir: string, prefix = ""): { readonly path: string;
       if (entry.isDirectory()) return collectDeliverables(full, rel);
       return entry.isFile() ? [{ path: rel, bytes: readFileSync(full) }] : [];
     });
-}
-
-const fieldsOf = (value: JsonValue | undefined) => {
-  const held = asRecord(value);
-  return held === null ? null : new Map(Object.entries(held));
-};
-
-function diffJsonNodes(
-  before: JsonValue | undefined,
-  after: JsonValue | undefined,
-  path: string,
-): ProbeRow["changes"][number][] {
-  if (before === after) return [];
-  if (Array.isArray(before) && Array.isArray(after) && before.length === after.length) {
-    return before.flatMap((one, index) => diffJsonNodes(one, after[index], `${path}[${String(index)}]`));
-  }
-  const [left, right] = [fieldsOf(before), fieldsOf(after)];
-  if (left === null || right === null) return [{ path, value: capturedJsonStringify(after ?? null) }];
-  return [...new Set([...left.keys(), ...right.keys()])].toSorted().flatMap((key) => {
-    const at = /^[A-Za-z_][A-Za-z0-9_-]*$/u.test(key)
-      ? `${path}.${key}`
-      : `${path}[${capturedJsonStringify(key)}]`;
-    return diffJsonNodes(left.get(key), right.get(key), at);
-  });
-}
-
-function diffJson(before: JsonValue, after: JsonValue, path = "$"): ProbeRow["changes"][number][] {
-  requireJsonValue(before);
-  requireJsonValue(after);
-  return diffJsonNodes(before, after, path);
 }
 
 function diffFiles(before: readonly AnswerFile[], after: readonly AnswerFile[]) {
@@ -362,45 +344,51 @@ const workspaceAnswer = (files: readonly AnswerFile[], original: JsonValue): Jso
 
 function readProbeSlot(given: {
   readonly cwd: string;
-  readonly defaultSlot: string;
+  readonly slotSegments: readonly string[];
   readonly target: AuditCaseTarget;
   readonly rawDir: string | undefined;
-  readonly workspace: boolean;
 }) {
-  const { cwd, defaultSlot, target, rawDir, workspace } = given;
+  const { cwd, slotSegments, target, rawDir } = given;
   const raw = rawDir?.trim() ?? "";
-  let dir = defaultSlot;
+  let dir: string;
   if (raw !== "") {
-    const probeRoot = join(cwd, "probes");
-    dir = resolve(probeRoot, raw.replace(/^(?:\.\/|probes\/)+/u, ""));
-    if (!containsPath(dir, probeRoot) || dir === probeRoot) {
-      throw new Error(`probe dir ${raw} must lie inside probes/`);
+    const probeRoot = insideAuditRoot(cwd, "probes", "probes/", "dir");
+    const found = realInside(probeRoot, raw.replace(/^(?:\.\/|probes\/)+/u, ""), {
+      strict: true,
+      kind: "dir",
+    });
+    if (!found.ok) {
+      throw new Error(
+        found.fault === "outside" || found.fault === "escapes"
+          ? `probe dir ${raw} must lie inside probes/`
+          : `probe dir ${raw} does not exist under probes/`,
+      );
     }
-    if (statSync(dir, { throwIfNoEntry: false })?.isDirectory() !== true) {
-      throw new Error(`probe dir ${raw} does not exist under probes/`);
-    }
-  }
-  const files = capturedBuffers(collectDeliverables(deliverableDir(dir, workspace)));
-  let answer: JsonValue;
-  if (workspace) {
-    answer = workspaceAnswer(files, target.answer);
+    dir = found.path;
   } else {
-    const answerPath = join(dir, ANSWER_FILE);
-    if (!existsSync(answerPath)) throw new Error(`${answerPath} is missing`);
-    try {
-      answer = capturedJsonParse(readFileSync(answerPath, "utf8"));
-    } catch {
-      throw new Error("work/answer.json is not valid JSON");
+    const base = realpathSync(cwd);
+    const { target: candidate, parts } = containedSegments(base, slotSegments, "work/");
+    if (existsSync(candidate)) {
+      dir = insideAuditRoot(cwd, parts.join("/"), "work/", "dir");
+    } else {
+      let cur = base;
+      for (const seg of parts) {
+        cur = join(cur, seg);
+        const stat = lstatSync(cur, { throwIfNoEntry: false });
+        if (stat === undefined) break;
+        if (stat.isSymbolicLink()) throw new Error("work/ links outside the audit workspace");
+        if (!stat.isDirectory()) throw new Error("work/ is not a directory in the audit workspace");
+      }
+      dir = candidate;
     }
   }
-  const fileDiff = diffFiles(target.files, files);
+  const files = capturedBuffers(collectDeliverables(dir));
   return {
     dir,
     custom: raw !== "",
-    answer,
+    answer: workspaceAnswer(files, target.answer),
     files,
-    changes: [...(workspace ? [] : diffJson(target.answer, answer)), ...fileDiff.changes],
-    texts: fileDiff.texts,
+    ...diffFiles(target.files, files),
   };
 }
 
@@ -409,31 +397,29 @@ export function verifyDirTool(given: {
   readonly verify: Verifier;
   readonly targets: readonly AuditCaseTarget[];
   readonly singleSlot: boolean;
-  readonly workspace?: boolean;
   readonly budget?: number;
   readonly onRow: (task: Task, row: ProbeRow) => void;
   readonly used: () => number;
 }): AgentTool {
-  const { cwd, verify, targets, singleSlot, workspace = false, budget = PROBE_BUDGET, onRow, used } = given;
+  const { cwd, verify, targets, singleSlot, budget = PROBE_BUDGET, onRow, used } = given;
   const bySlot = new Map(targets.map((target) => [target.slot, target]));
-  const originals = new Map<string, Promise<VerifyResult>>();
+  const originals = new Map<Task, Promise<VerifyResult>>();
   const slotPath = singleSlot ? "work/" : "work/<task>/";
   const soleSlot = targets[0]?.slot ?? "";
   let nextId = 0;
   let inFlight = 0;
   const originalOf = async (
-    slot: string,
-    target: AuditCaseTarget,
+    { task, answer, files }: AuditCaseTarget,
     signal: AbortSignal | undefined,
   ): Promise<VerifyResult> => {
     try {
-      const pending = originals.get(slot) ?? verify(target.task, target.answer, signal, target.files);
-      originals.set(slot, pending);
+      const pending = originals.get(task) ?? verify(task, answer, signal, files);
+      originals.set(task, pending);
       const verdict = await pending;
-      if (!decides(verdict)) originals.delete(slot);
+      if (!decides(verdict)) originals.delete(task);
       return verdict;
     } catch (error) {
-      originals.delete(slot);
+      originals.delete(task);
       throw error;
     }
   };
@@ -441,7 +427,7 @@ export function verifyDirTool(given: {
     dir: Type.Optional(
       Type.String({
         minLength: 1,
-        description: `Optional probes/ subdir (e.g. "p1"); leaves ${slotPath} intact.`,
+        description: `A full copy in probes/ (e.g. "p1"); leaves ${slotPath} intact.`,
       }),
     ),
     keep: Type.Optional(
@@ -450,7 +436,7 @@ export function verifyDirTool(given: {
   };
   return tool({
     name: "verify_dir",
-    description: `Verify ${workspace ? slotPath : `${slotPath}${ANSWER_FILE} and ${slotPath}${DELIVERABLES.folder}/`} against original (up to ${String(budget)} probes). Resets ${slotPath} unless keep: true or dir is set.`,
+    description: `Verify ${slotPath} against original (up to ${String(budget)} probes). Resets ${slotPath} unless keep: true or dir is set.`,
     parameters: singleSlot
       ? Type.Object(shared)
       : Type.Object({
@@ -465,12 +451,12 @@ export function verifyDirTool(given: {
       if (target === undefined) {
         throw new Error(`unknown task ${slot}; choose one of ${[...bySlot.keys()].join(", ")}`);
       }
-      const { dir, custom, answer, files, changes, texts } = readProbeSlot({
+      const slotSegments = singleSlot ? ["work"] : ["work", slot];
+      const { custom, answer, files, changes, texts } = readProbeSlot({
         cwd,
-        defaultSlot: singleSlot ? join(cwd, "work") : join(cwd, "work", slot),
+        slotSegments,
         target,
         rawDir: args.dir,
-        workspace,
       });
       const head = singleSlot ? [] : [`task ${slot}`];
       const budgetNote = () => {
@@ -478,7 +464,7 @@ export function verifyDirTool(given: {
         return `  probe ${String(used())} of ${String(budget)}: ${left === 0 ? "none left" : `${plural(left, "probe")} left`}`;
       };
       if (changes.length === 0) {
-        const before = await originalOf(slot, target, context.abortSignal);
+        const before = await originalOf(target, context.abortSignal);
         return text(
           [
             ...head,
@@ -492,7 +478,7 @@ export function verifyDirTool(given: {
       nextId += 1;
       const id = nextId;
       try {
-        const before = await originalOf(slot, target, context.abortSignal);
+        const before = await originalOf(target, context.abortSignal);
         const after = await verify(target.task, answer, context.abortSignal, files);
         const row: ProbeRow = {
           id,
@@ -504,7 +490,7 @@ export function verifyDirTool(given: {
         };
         onRow(target.task, row);
         const kept = custom || args.keep === true;
-        if (!kept) resetSlot(dir, target, workspace);
+        if (!kept) resetSlot(cwd, slotSegments, target);
         return text(
           [...head, rowText(row), budgetNote(), ...(kept ? [] : ["  work/ reset to original"])].join("\n"),
         );
@@ -578,13 +564,13 @@ export async function inAuditWorkspace<T>(
   },
   run: (workspace: AuditWorkspace) => Promise<T>,
 ): Promise<T> {
-  const { id, contract, targets, singleSlot, sandbox } = given;
-  const workspace = isWorkspaceContract(contract);
+  const { id, targets, singleSlot, sandbox } = given;
   const resetAll = (baseDir: string) => {
     for (const target of targets) {
-      resetSlot(join(baseDir, "work", singleSlot ? "" : target.slot), target, workspace);
+      resetSlot(baseDir, singleSlot ? ["work"] : ["work", target.slot], target);
     }
   };
+  let writeTasks = () => {};
   return inRoleWorkspace(
     {
       id: `audit-${id}-${crypto.randomUUID()}`,
@@ -594,7 +580,7 @@ export async function inAuditWorkspace<T>(
       directTools: ["read", "edit", "write"],
       sandboxTools: CODING_TOOLS,
       stage: ({ home }) => {
-        stageTargets(home, given);
+        writeTasks = stageTargets(home, given);
         resetAll(home);
       },
       wrapTools: async (shell, baseTools) => {
@@ -605,6 +591,13 @@ export async function inAuditWorkspace<T>(
         );
       },
     },
-    (ws) => run({ ...ws, resetWork: () => resetAll(ws.cwd) }),
+    (ws) =>
+      run({
+        ...ws,
+        resetWork: () => {
+          writeTasks();
+          resetAll(ws.cwd);
+        },
+      }),
   );
 }

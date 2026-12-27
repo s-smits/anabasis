@@ -7,27 +7,22 @@ import { isString, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
+import { control } from "./helpers/examiner-seat.ts";
 import { fixtureDraft, fixtureTasks, layOutDraft } from "./helpers/fixture-pack.ts";
 import { anyOf, matching, objectWith } from "./helpers/matchers.ts";
 
 const REPO = resolve(import.meta.dir, "..");
 const LOG = "log.jsonl";
 const ADMIT = { admit: "check-product" };
-const DIGITS = {
-  type: "object",
-  properties: { answer: { type: "string", pattern: "^[0-9]+$" } },
-  required: ["answer"],
-};
 const NAME = `test-check-${String(runtimeProcess.pid)}`;
 const TASKS = fixtureTasks(2);
 const ACCEPTED = `${NAME}-accepted`;
 const MISLABELLED = `${NAME}-mislabelled`;
 const STALE = `${NAME}-stale`;
-const UNFORMED = `${NAME}-unformed`;
 const SOURCE = `${NAME}-source`;
 const SEED = `sim-${NAME}`;
 const WHOLE = `${SEED}-whole`;
-const NAMES = [ACCEPTED, MISLABELLED, STALE, UNFORMED, SOURCE, SEED, WHOLE];
+const NAMES = [ACCEPTED, MISLABELLED, STALE, SOURCE, SEED, WHOLE];
 const folder = (name: string) => join(REPO, ".ana", "d2", name);
 
 const suite = describe.skipIf(!osIsolationSupport().ok);
@@ -42,13 +37,12 @@ const DRAFT = fixtureDraft(TASKS);
 layOutDraft(folder(ACCEPTED), DRAFT);
 layOutDraft(folder(MISLABELLED), {
   ...DRAFT,
-  reject: [{ task: 0, answer: { answer: "12" }, check: "check-product" }],
+  reject: [{ task: 0, ...control("12"), check: "check-product" }],
 });
 layOutDraft(folder(STALE), {
   ...DRAFT,
-  accept: [DRAFT.accept[0] ?? { task: 0, answer: {} }, { task: 1, answer: { answer: "19" } }],
+  accept: [...DRAFT.accept.slice(0, 1), { task: 1, ...control("19") }],
 });
-layOutDraft(folder(UNFORMED), { ...DRAFT, answerFormat: DIGITS });
 layOutDraft(folder(SOURCE), DRAFT);
 
 async function command(file: string, flags: Record<string, string>, ...bare: string[]) {
@@ -80,13 +74,13 @@ suite("acceptance and freezing over a drafted exam", () => {
         accept(MISLABELLED, ADMIT, "--freeze"),
       ]);
       expect(sound.said).toContain("check-product\tauthor\t2\t1\t1 of 1");
-      expect(sound.said).toMatch(/\{"answer":""\}.*rejected.*2 of 2/u);
+      expect(sound.said).toMatch(/delivery without files.*rejected.*2 of 2/u);
       expect(sound.code).toBe(0);
       expect(held(ACCEPTED, "checker.read")).toMatchObject([
         {
           controls: 3,
           rows: [objectWith({ passed: 2, refused: 1 })],
-          doNothing: { answer: { answer: "" }, tasks: 2, rejected: 2 },
+          doNothing: { answer: { files: [] }, tasks: 2, rejected: 2 },
           admitted: ["check-product"],
           faults: [],
         },
@@ -138,14 +132,7 @@ suite("acceptance and freezing over a drafted exam", () => {
     },
   );
 
-  it.concurrent("notes a do-nothing answer the format refuses, and freezes over it", async () => {
-    const unformed = await accept(UNFORMED, ADMIT, "--freeze");
-    expect(unformed.said).toMatch(/note:.*do-nothing.*\{"answer":""\}.*answer format/u);
-    expect(unformed.said).toContain("no fault");
-    expect(unformed.code).toBe(0);
-    expect(held(UNFORMED, "contract.frozen")).toHaveLength(1);
-    expect(held(UNFORMED, "checker.read").map(({ faults }) => faults)).toEqual([[]]);
-
+  it.concurrent("admits a judging model only of a known family, and only where someone solves", async () => {
     const judgedDraft = {
       ...DRAFT,
       objective: {
@@ -204,11 +191,11 @@ suite("acceptance and freezing over a drafted exam", () => {
 suite("rehearsal over a drafted exam", () => {
   it.concurrent("refuses a second Builder and reads the first checkpoint over a seed", async () => {
     const seeded = folder(SEED);
-    const taken = await command("tools/campaign/prepare.ts", { name: SOURCE, practice: "1" });
+    const taken = await command("tools/campaign/prepare.ts", { name: SOURCE, practice: "0" });
     expect(taken.code).toBe(0);
     expect(taskSets(read(join(folder(SOURCE), LOG)))).toMatchObject({
-      held: [anyOf(String)],
-      released: [anyOf(String)],
+      held: [anyOf(String), anyOf(String)],
+      released: [],
     });
     const cli = async (...args: string[]) => {
       const child = capturedSpawn([capturedExecPath, "tools/runs/cli.ts", ...args], {
@@ -228,10 +215,22 @@ suite("rehearsal over a drafted exam", () => {
     const of = (kind: string) => held(SEED, kind);
 
     expect((await cli("seed", "--from", folder(SOURCE), "--name", WHOLE)).code).toBe(0);
-    const whole = await cli("rehearse", "--name", WHOLE, "--project", "fixture", "--held", "none:none");
+    const whole = await cli(
+      "rehearse",
+      "--name",
+      WHOLE,
+      "--project",
+      "fixture",
+      "--held",
+      "none:none",
+      "--supply",
+      "5",
+      "--target",
+      "5",
+    );
     expect([whole.code, whole.said.includes("the rehearsal went as scripted")]).toEqual([0, true]);
     expect(held(WHOLE, "exam.finished").length).toBeGreaterThan(0);
-    expect(held(WHOLE, "comparison.reported")).toMatchObject([{ scored: { wins: 0, losses: 0, ties: 1 } }]);
+    expect(held(WHOLE, "comparison.reported")).toMatchObject([{ scored: { wins: 0, losses: 0, ties: 5 } }]);
     const lines = () => read(join(seeded, LOG)).length;
     const before = lines();
     expect((await rehearse("--id", "g-0", "--target", "0")).said).toMatch(/--target 0.*at least one/u);
@@ -249,22 +248,23 @@ suite("rehearsal over a drafted exam", () => {
     expect(of("solve.started")).toEqual([]);
     expect(of("campaign.setting")).toHaveLength(1);
 
-    const compared = await rehearse("--id", "g-1", "--new", "latest", "--level", "0.02");
-    expect(compared.code).toBe(0);
-    expect(of("comparison.reported")).toMatchObject([
-      { session: "g-1", fresh: one?.harness, reading: "no-step", scored: { wins: 1, losses: 0, ties: 0 } },
-    ]);
+    const unpaired = await rehearse("--id", "g-1", "--new", "latest");
+    expect(unpaired.code).not.toBe(0);
+    expect(unpaired.said).toContain("needs the frozen pair");
+    expect(of("comparison.started")).toEqual([]);
     const again = await rehearse("--no-comparison", "--session", "b-1");
     expect(again.code).toBe(0);
     expect(again.said).toContain("b-1");
     expect(again.said).toContain(isString(one?.harness) ? one.harness : "missing harness");
     expect(of("build.started")).toHaveLength(1);
 
-    const viewed = (await cli("view", SEED, "--level", "0.02")).said;
+    const viewed = (await cli("view", SEED)).said;
     expect(
       viewed.split("\n").filter((line) => line.includes("Builder session (finished): from")),
     ).toHaveLength(1);
-    expect(viewed).toMatch(/1 task.*2 rollouts per arm.*0\.02.*1 won.*0 lost.*0 tied.*no-step/u);
+    expect((await cli("view", WHOLE)).said).toMatch(
+      /5 tasks.*2 rollouts per arm.*0\.15.*0 won.*0 lost.*5 tied.*no-step/u,
+    );
     expect(viewed).not.toContain("  a round");
     expect((await cli("view", SEED, "--cap", "100")).said).toContain("Unknown option '--cap'");
     const tabled = (
@@ -274,68 +274,91 @@ suite("rehearsal over a drafted exam", () => {
         .split("\n")[0] ?? ""
     ).trim();
     expect(tabled).toContain(": ");
-    const terms = ["--project", "fixture", "--level", "0.02"];
+    const terms = ["--project", "fixture"];
     expect((await rehearse(...terms, "--dry-run")).said).toContain(`next · ${tabled}`);
     const rehearsed = await rehearse(...terms);
     expect(rehearsed.code).toBe(0);
     expect(rehearsed.said).toContain("the rehearsal went as scripted");
     expect(of("build.started")).toHaveLength(1);
     expect(of("campaign.ended").at(-1)).toMatchObject({ ending: "finished" });
+    append(join(seeded, LOG), "campaign.word", { word: "pause", after: "ablation", why: "--ablation" });
+    expect((await cli("view", SEED)).said).toContain(
+      "Rests on --ablation, going on needs the operator's word",
+    );
   });
 });
+
+function runCheckChild(
+  dir: string,
+  {
+    program,
+    hidden,
+    ...cell
+  }: {
+    readonly program: string;
+    readonly hidden: readonly string[];
+    readonly tools: Readonly<Record<string, string>>;
+    readonly checkMs: number;
+    readonly checks: readonly { readonly checkId: string; readonly tools: readonly string[] }[];
+  },
+): unknown {
+  const file = join(dir, "evaluator.py");
+  writeFileSync(file, program);
+  mkdirSync(join(dir, "running"));
+  const input = {
+    ...cell,
+    program: file,
+    running: join(dir, "running"),
+    toolCeilingMs: 5000,
+    width: 1,
+    sentinel: "SENTINEL",
+    request: { publicTask: {}, artifact: {}, hidden, files: [], dir },
+    objective: null,
+    rubricItems: [],
+  };
+  const ran = Bun.spawnSync(["python3", "-B", join(REPO, "src/kernel/check-child.py")], {
+    cwd: dir,
+    stdin: Buffer.from(JSON.stringify(input)),
+  });
+  return JSON.parse(ran.stdout.toString().split("SENTINEL\n")[1] ?? "null");
+}
 
 it("runs the checks still queued when the last one in flight times out", () => {
   const dir = mkdtempSync(join(tmpdir(), "ana-check-batch-"));
   try {
-    for (const name of ["input", "answer", "hidden"]) writeFileSync(join(dir, `${name}.json`), "{}");
-    mkdirSync(join(dir, "running"));
     const mark = join(dir, "mark");
     writeFileSync(mark, `#!/bin/sh\ntouch '${dir}/late'\n`, { mode: 0o755 });
     const passed = { passed: true };
     const timedOut = { faulty: "the check timed out after 1000 ms" };
-    for (const [child, file, program] of [
-      [
-        ["python3", "-B", join(REPO, "src/kernel/check-child.py")],
-        "evaluator.py",
-        "import time\ndef check(cid, req):\n    if cid == 'c0': time.sleep(30)\n    return True\n",
-      ],
-      [
-        [capturedExecPath, join(REPO, "src/kernel/check-child.ts")],
-        "evaluator.mjs",
-        `const c0 = async (_req, rt) => { await Bun.sleep(1200); await rt.tools.run({ toolId: "mark" }); };
-export const checks = { c0, c1: () => true, c2: () => true, c3: () => Bun.sleep(600).then(() => true) };
-`,
-      ],
-    ] as const) {
-      writeFileSync(join(dir, file), program);
-      const cell = {
-        program: join(dir, file),
-        running: join(dir, "running"),
-        tools: { mark },
-        toolCeilingMs: 5000,
-        checkMs: 1000,
-        width: 1,
-        sentinel: "SENTINEL",
-        files: [],
-        checks: Array.from({ length: 4 }, (_, i) => ({
-          checkId: `c${String(i)}`,
-          dir,
-          tools: ["mark"],
-          fileIndices: null,
-          inputs: {
-            input: join(dir, "input.json"),
-            answer: join(dir, "answer.json"),
-            hidden: join(dir, "hidden.json"),
-          },
-        })),
-        objective: null,
-        rubricItems: [],
-      };
-      const ran = Bun.spawnSync([...child], { cwd: dir, stdin: Buffer.from(JSON.stringify(cell)) });
-      const told: unknown = JSON.parse(ran.stdout.toString().split("SENTINEL\n")[1] ?? "null");
-      expect([file, told]).toEqual([file, { results: [timedOut, passed, passed, passed], measured: null }]);
-      expect(existsSync(join(dir, "late"))).toBe(false);
-    }
+    const told = runCheckChild(dir, {
+      program: "import time\ndef check(cid, req):\n    if cid == 'c0': time.sleep(30)\n    return True\n",
+      tools: { mark },
+      checkMs: 1000,
+      hidden: [],
+      checks: Array.from({ length: 4 }, (_, i) => ({ checkId: `c${String(i)}`, tools: ["mark"] })),
+    });
+    expect(told).toEqual({ results: [timedOut, passed, passed, passed], measured: null });
+    expect(existsSync(join(dir, "late"))).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("leaves no hidden value on the input that a delivered program inherits", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ana-check-input-"));
+  try {
+    const reread =
+      "import os\ntry: os.lseek(0, 0, 0)\nexcept OSError: pass\nprint(os.read(0, 1000000).decode())\n";
+    writeFileSync(join(dir, "reread.py"), reread);
+    const told = runCheckChild(dir, {
+      program:
+        "import subprocess\ndef check(cid, req):\n    return subprocess.run(['python3', req['dir'] + '/reread.py'], capture_output=True, text=True).stdout.strip() or True\n",
+      tools: {},
+      checkMs: 5000,
+      hidden: ["PRIVATE"],
+      checks: [{ checkId: "c0", tools: [] }],
+    });
+    expect(told).toEqual({ results: [{ passed: true }], measured: null });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

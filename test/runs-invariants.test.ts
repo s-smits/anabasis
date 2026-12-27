@@ -19,7 +19,7 @@ describe("each login's live runs, on every host", () => {
   it("counts a kept run between two starts as live and unwritten, and not once its log has ended on its own terms", () => {
     const tree = mkdtempSync(join(tmpdir(), "live-kept-"));
     try {
-      const run: Run = { name: "kept", tree, path: join(tree, "log.jsonl"), end: "comparison.reported" };
+      const run: Run = { name: "kept", tree, path: join(tree, "log.jsonl") };
       const keeper = { pid: 101.5, cwd: tree, args: ["bun", "tools/runs/cli.ts", "keep", "kept", "--here"] };
       const held: Live[] = [{ name: "kept", login: null, host: "here", unwritten: true }];
       for (const [ending, live] of [
@@ -117,9 +117,10 @@ describe("each login's live runs, on every host", () => {
       if (refusal === null) expect(said).toBeNull();
       else expect(said).toContain(refusal);
     }
-    expect(startRefusal(env, "3", "here", { live, unasked: ["linux"] }, "c")).toContain(
-      "not counted on linux",
-    );
+    const asleep = { live, unasked: ["linux"] };
+    expect(startRefusal(env, "3", "here", asleep, "c")).toContain("not counted on linux");
+    expect(startRefusal(env, gpt, "linux", asleep, "c")).toContain("not counted on linux");
+    expect(startRefusal(env, gpt, "here", asleep, "c")).toBeNull();
   });
 
   it("starts the first kept runs by name where more wait on a login than its cap, and none over its writers", () => {
@@ -156,7 +157,7 @@ describe("each login's live runs, on every host", () => {
         const receipt = { at: "2026-11-13T00:00:00.000Z", pid: 1, flags: [], envFile: null, login };
         writeFileSync(join(dir, from, name, "launch-run-1.json"), JSON.stringify(receipt));
         const path = join(dir, from, name, "log.jsonl");
-        return { name, tree: dir, path, end: "comparison.reported" as const, archived: from };
+        return { name, tree: dir, path, archived: from };
       };
       const copies = [
         copy("open", "peer", { open: true, stderr: null }, "2"),
@@ -215,17 +216,11 @@ describe("a run's name", () => {
     name,
     tree,
     path: join(tree, ".ana", "d2", name, "log.jsonl"),
-    end: "comparison.reported",
   });
 
   it("names one campaign, whole, and refuses none or two", () => {
     const round = campaign("r1", "/wt");
-    const listed = [
-      round,
-      { ...round, path: "/wt/.ana/live/r1.jsonl", end: "solve.finished" as const },
-      campaign("r2", "/wt"),
-      campaign("r2", "/other"),
-    ];
+    const listed = [round, campaign("r2", "/wt"), campaign("r2", "/other")];
     expect(runNamed("r1", listed)).toBe(round);
     expect(() => runNamed("r", listed)).toThrow("no campaign log is named r in");
     expect(() => runNamed("r2", listed)).toThrow("r2 names a campaign in /wt and in /other");
@@ -314,16 +309,18 @@ describe("the machines a kept harness's programs run on", () => {
   it("reads a prompt-opened campaign with a frozen exam and zero tasks as examine, not prepare", () => {
     const at = "2026-11-22T00:00:00.000Z";
     const events = [
-      logged(at, "campaign.opened", { prompt: "statistical diagnostics", attended: false }),
+      logged(at, "campaign.opened", { prompt: "statistical diagnostics", freshIncumbent: true }),
       logged(at, "exam.drafted", { session: "d-1", draft: { tasks: [] } }),
       logged(at, "checker.read", { contract: "c1", checks: "k1", faults: [] }),
       logged(at, "contract.frozen", { contract: "c1", checks: "k1" }),
     ] as const;
     expect(planOn(events).unprepared).toBe(false);
-    expect(decidedOn(events).move).toBe("examine");
+    expect(decidedOn(events)?.move).toBe("examine");
+    const older = logged(at, "campaign.opened", { prompt: "statistical diagnostics" });
+    expect(decidedOn([older, ...events.slice(1)])).toBeNull();
     const packEvents = events.slice(1);
     expect(planOn(packEvents).unprepared).toBe(true);
-    expect(decidedOn(packEvents).move).toBe("prepare");
+    expect(decidedOn(packEvents)?.move).toBe("prepare");
   });
 });
 
@@ -432,6 +429,12 @@ describe("firstComparisonDelay", () => {
       150,
     );
     expect(firstComparisonDelay(subPowered)).toBeNull();
+
+    const fifteen = Array.from({ length: 15 }, (_, i) => 5 + i);
+    expect(firstComparisonDelay(build(24, fifteen, 150))).toEqual(
+      firstComparisonDelay(build(20, fifteen, 150)),
+    );
+    expect(firstComparisonDelay(build(24, fifteen, 150))).not.toBeNull();
 
     const latePowered = build(
       undefined,

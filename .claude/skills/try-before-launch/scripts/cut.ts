@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { CommandArgs } from "#skills/main/cli.ts";
-import { openingOf } from "#src/campaign/opening.ts";
-import { inExaminerSandbox } from "#src/examiner/shell.ts";
+import { draftOf, examStaged, openingOf } from "#src/campaign/opening.ts";
+import { type ExaminerSandbox, inExaminerSandbox } from "#src/examiner/shell.ts";
 import { eventsOf, LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { type Call, callsOf, traceOf, tracesIn } from "#src/kernel/trace.ts";
 import {
@@ -64,14 +64,6 @@ export function turnBefore(
   }
   const reached = traceOf(events, use.seat, use.id).turns.findIndex(({ turn }) => turn === use.turn);
   const atTurn = resumableTurns(folder, events, use.id).findLast((turn) => turn <= reached);
-  if (
-    tool === "update_taskset" &&
-    calls.some((c) => c.id === use.id && c.tool === "try_answer" && c.index < use.index)
-  ) {
-    throw new Error(
-      `${use.id} tried answers before this ${tool}, and a resumed seat forgets their references: cut before try_answer#1 instead`,
-    );
-  }
   if (atTurn === undefined) {
     throw new Error(`nothing to resume before ${use.id} calls ${tool}: use --before ${use.id} instead`);
   }
@@ -93,7 +85,7 @@ async function replay(
   target: string,
   session: string,
   calls: readonly Call[],
-  { tight, seedDir }: { readonly tight: () => boolean; readonly seedDir: string | undefined },
+  { tight, ...links }: { readonly tight: () => boolean } & Pick<ExaminerSandbox, "engines" | "seedDir">,
 ) {
   if (!hold(REPLAYING)) throw new Error("another cut is rebuilding a folder on this machine: wait for it");
   const scratch = mkdtempSync(join(tmpdir(), "ana-cut-"));
@@ -104,12 +96,7 @@ async function replay(
   try {
     await inExaminerSandbox(
       { log, id: session },
-      {
-        repoRoot: tree,
-        otherTrees: worktreesOf(tree),
-        keep: join(target, EXAMINER_HOME),
-        ...keyIfDefined("seedDir", seedDir),
-      },
+      { repoRoot: tree, otherTrees: worktreesOf(tree), keep: join(target, EXAMINER_HOME), ...links },
       async ({ shell }) => {
         const env = sandboxedEnv(shell);
         const here = (text: string) => text.replaceAll(OWN_FOLDER, () => shell.dirs.root);
@@ -193,7 +180,15 @@ export async function homeAt(
     mkdirSync(keep, { recursive: true });
     writeFileSync(join(keep, "opening.md"), `${textOf(started?.event.data.prompt)}\n`);
   }
-  return replay(tree, target, session, before, { tight, seedDir: openingOf(events)?.seedDir });
+  const draft = seat === "exam" ? draftOf(events) : null;
+  const exam = draft === null ? null : examStaged(source, draft);
+  return replay(tree, target, session, before, {
+    tight,
+    ...keyIfDefined("seedDir", openingOf(events)?.seedDir),
+    ...(exam === null || !existsSync(exam.checks)
+      ? {}
+      : { engines: { checks: exam.checks, tools: join(exam.bundle, ".toolchain") } }),
+  });
 }
 
 export async function runCut(args: CommandArgs): Promise<number> {

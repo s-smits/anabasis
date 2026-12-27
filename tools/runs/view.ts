@@ -12,7 +12,7 @@ import {
   supplyOf,
 } from "#src/campaign/admission.ts";
 import { climbReportData, starterIn } from "#src/campaign/climb.ts";
-import { openingOf, planOf } from "#src/campaign/opening.ts";
+import { comparedReusedTasks, isAblationPaused, openingOf, planOf } from "#src/campaign/opening.ts";
 import { nextAction } from "#src/campaign/scheduler.ts";
 import { type Campaign, campaignOf, type CampaignStep, openSteps } from "#src/campaign/summary.ts";
 import { formatHarnessInventory, latestHarnessInventory } from "#src/harness/programs.ts";
@@ -28,16 +28,16 @@ import {
 import { lastReports } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { traced } from "#src/kernel/trace.ts";
-import { HOUR_MS, MINUTE_MS, plural } from "#src/meta/text.ts";
+import { HOUR_MS, MINUTE_MS, plural, tallyText } from "#src/meta/text.ts";
 import { gitText } from "#src/meta/git.ts";
 import { isString, numberOf } from "#src/meta/json-shape.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
-import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { askedIn, lastLaunch, lifeOf, ranWith, runReason, runState, sources } from "./receipt.ts";
-import { isCampaign, processes } from "./registry.ts";
+import { processes } from "./registry.ts";
 import { readableAcross, readAcross } from "./snapshots.ts";
 import { dollars } from "./summary.ts";
-import { Misused } from "./host-config.ts";
+import { argsOf, Misused } from "./host-config.ts";
 
 const DEFAULT_PRACTICE = "6";
 const DELAY_FLAG_MS = 75 * MINUTE_MS;
@@ -87,11 +87,11 @@ function stepLine(step: CampaignStep, now: number, called: Called): string {
       `Builder session (${stateOf(step, now)}): from ${called(step.parent ?? "")}${step.ended === null ? "" : `, ${result}`}, ${plural(step.practiceSolves, "practice solve")} · ${dollars(step.billed)}`,
     );
   }
-  const { tally, valid, rulings, grain, repeat } = step;
+  const { tally, valid, rulings, grain } = step;
   const outcome =
     step.reading === null
       ? `no report yet (${step.cut ? "interrupted" : "in progress"}): ${plural(step.solved, "solve")} finished, ${String(step.begun - step.solved)} ${step.cut ? "cut" : "open"}`
-      : `${tally === null ? "no tasks scored" : `${String(tally.wins)} won, ${String(tally.losses)} lost, ${String(tally.ties)} tied for ${called(step.fresh)}`} (outcome: ${step.reading})`;
+      : `${tally === null ? "no tasks scored" : `${String(tally.wins)} won, ${String(tally.losses)} lost, ${String(tally.ties)} tied for ${called(step.fresh)}`} (outcome: ${step.reading}${step.dearer ? ", blocked by its cost" : ""})`;
   const ruled = (["solver-fail", "check-defect", "unclear"] as const).flatMap((r) =>
     rulings[r] > 0 ? [`${plural(rulings[r], "rejection")} ruled ${r}`] : [],
   );
@@ -102,8 +102,8 @@ function stepLine(step: CampaignStep, now: number, called: Called): string {
       grain !== null &&
         grain.largest >= 2 &&
         `${String(grain.largest)} of ${plural(grain.of, "tallied frontier task")} in one family`,
-      repeat !== null &&
-        `${String(repeat.tasks)} of ${plural(step.tasks, "task")} also drawn by ${repeat.with}`,
+      step.practised !== null &&
+        `practised kinds ${tallyText(step.practised.returning)}, new kinds ${tallyText(step.practised.fresh)}`,
       valid !== null &&
         `valid answers per task (${valid.old.map((_, i) => String(i)).join("/")}): reference ${valid.old.join("/")}, candidate ${valid.fresh.join("/")}`,
       step.points !== null &&
@@ -157,8 +157,8 @@ export function planOn(events: readonly LogEvent[], values: ViewFlags = {}): Pla
   );
 }
 
-export const decidedOn = (events: readonly LogEvent[], values: ViewFlags = {}): ScheduledAction =>
-  nextAction(events, planOn(events, values));
+export const decidedOn = (events: readonly LogEvent[], values: ViewFlags = {}): ScheduledAction | null =>
+  comparedReusedTasks(events) ? null : nextAction(events, planOn(events, values));
 
 function harnessSummaryRow(
   logPath: string,
@@ -177,11 +177,7 @@ function harnessSummaryRow(
 }
 
 export async function view(args: readonly string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: VIEW_OPTIONS,
-  });
+  const { values, positionals } = argsOf(args, VIEW_OPTIONS);
   const [name] = positionals;
   if (name === undefined) throw new Misused();
   const run = await readAcross(name);
@@ -200,6 +196,7 @@ export async function view(args: readonly string[]): Promise<void> {
   const climb = climbReportData(events);
   const { barLines, epochLine } = await import("../campaign/close.ts");
   const harnessLine = harnessSummaryRow(run.path, campaign, events, called);
+  const decided = decidedOn(events, values);
   console.log(
     [
       ...lines.slice(0, 2),
@@ -209,8 +206,8 @@ export async function view(args: readonly string[]): Promise<void> {
       "Climb summary",
       ...climb.epochs.map((epoch) => `  ${epochLine(epoch, called, climb.reads)}`),
       ...barLines(events, climb).map((bar) => `  ${bar}`),
-      open.length === 0 ? "Next step" : `Next step (with ${open.join(", ")} still open)`,
-      `  ${decidedLine(decidedOn(events, values))}`,
+      `${isAblationPaused(events) ? "Rests on --ablation, going on needs the operator's word. After that" : "Next step"}${open.length === 0 ? "" : ` (with ${open.join(", ")} still open)`}`,
+      `  ${decided === null ? "none: this campaign compared harnesses on reused tasks, so it can only be read" : decidedLine(decided)}`,
     ].join("\n"),
   );
 }
@@ -224,7 +221,7 @@ function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number 
     else if (kind === "task.gate" && data.outcome !== "refused") gates += 1;
     else if (kind === "campaign.opened") level = safeLevel(openingOf([event])?.terms.level ?? "");
     else if (kind === "campaign.setting" && numberOf(data.target) > 0) target = numberOf(data.target);
-    const floor = poweredFloor(level, target);
+    const floor = poweredFloor(level, Math.min(target, SIZE.tasks));
     if (!checkerRead || gates < floor) continue;
     const prefix = events.slice(0, at + 1);
     const supply = supplyOf(prefix);
@@ -294,9 +291,7 @@ function replayed(path: string): string {
 export async function replay(args: readonly string[]): Promise<void> {
   const { asked: filter, names } = askedIn(args);
   const asks = filter.holds.length + filter.has.length > 0;
-  const logs = (await readableAcross(names)).filter(
-    (run) => isCampaign(run) && (!asks || ranWith(run.path, run.tree, filter)),
-  );
+  const logs = (await readableAcross(names)).filter((run) => !asks || ranWith(run.path, run.tree, filter));
   let refused = 0;
   for (const run of logs) {
     try {
@@ -323,9 +318,7 @@ export async function source(args: readonly string[]): Promise<void> {
     return;
   }
   if (!asks) throw new Misused();
-  for (const run of (await readableAcross()).filter(
-    (one) => isCampaign(one) && ranWith(one.path, one.tree, query),
-  )) {
+  for (const run of (await readableAcross()).filter((one) => ranWith(one.path, one.tree, query))) {
     console.log(run.name);
   }
 }

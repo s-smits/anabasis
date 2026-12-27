@@ -1,11 +1,7 @@
 import type { Limits } from "../kernel/solves.ts";
-import type { FileManifest } from "../kernel/answer-files.ts";
-import { isNumber, type JsonObject } from "../meta/json-shape.ts";
-import { clockText, mean, plural, shortList } from "../meta/text.ts";
-import { gapBasis, type ObjectiveRule, TIE_TOLERANCE } from "../kernel/compare.ts";
-import { type Contract, objectiveLine } from "../kernel/contract.ts";
-import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { compareCodeUnits } from "../meta/digest.ts";
+import { clockText, plural } from "../meta/text.ts";
+import { gapBasis, TIE_FLOOR } from "../kernel/compare.ts";
+import { codeObjective, type Contract, hasJudge, type Objective, objectiveLine } from "../kernel/contract.ts";
 import { short } from "../campaign/admission.ts";
 import { validTotals } from "../campaign/comparison.ts";
 import {
@@ -14,7 +10,6 @@ import {
   type PracticeFail,
   type SideMean,
   type TalliedReading,
-  tokensWritten,
 } from "../campaign/summary.ts";
 import { INSTALLER_NOTE, type NetworkReach } from "../tools/command.ts";
 
@@ -62,10 +57,10 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
   },
   builder: {
     closing:
-      "The Examiner may send one-way suggestions. Call `compare` when ready. Before it freezes your harness, a Practice Auditor reviews the campaign and `compare` may return its warnings once. It reviews again after the result. After an inconclusive comparison, your edits remain in `harness/` to build on or revert.",
+      "Call `compare` when ready. Before it freezes your harness, a Practice Auditor reviews the campaign and `compare` may return its warnings once. It reviews again afterwards, and what it writes to you never rests on the scores or winners of a comparison, so try its advice on the deliveries first. Your edits stay in `harness/`, and `kept/` holds earlier versions to go back to.",
     frozen: "frozen",
     finish:
-      "End this conversation and freeze harness/ without comparing. Note what changed, what is unmeasured and next steps. Call finish again to acknowledge any notice.",
+      "End the campaign and freeze harness/ without comparing. Note what changed, what is unmeasured and why you stop. Call finish again to acknowledge any notice.",
     broken: {
       unpractised: "no harness of this session is kept",
       practised: "the harness your last practice solve ran is kept in its place",
@@ -88,21 +83,32 @@ export function workingLine(harness: string | Error | null, coverage: string): s
 }
 
 export const sandboxNotice = (network: NetworkReach): string =>
-  ` Runs in your home (harness/, opening.md, HARNESS.md, kept/ and read-only shared/ with contract.json, resources.json and practice/; only harness/ is frozen). ${
+  ` Runs in your home (harness/, opening.md, HARNESS.md, kept/, read-only delivered/ with the work of practice solves, and read-only shared/ with contract.json, resources.json and practice/; only harness/ is frozen). ${
     network === "unreached"
       ? "No network access."
       : `Network reachable for installs under harness/.toolchain.${INSTALLER_NOTE[network]}`
   } Each command starts in home (cd does not persist). Write to home or $TMPDIR (never /tmp); no repository/private access; background jobs end on return.`;
 
-export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule): string {
+export function systemPrompt(modePrompts: ModePrompts, objective?: Objective): string {
+  const [coded, judged] = [codeObjective(objective), hasJudge(objective)];
+  const practiceLine =
+    coded === undefined
+      ? "Practice checks validity and cost only; it carries no quality score."
+      : "Practice scores show only what code can check.";
+  const judgeLine = judged
+    ? ` A marker ${coded === undefined ? "" : "also "}reads each answer of a comparison against points you never see, about what the recipient must be able to decide, avoid or do.`
+    : "";
+  const scoringLine = judged
+    ? `The score is ${coded === undefined ? "the points alone" : "the mean of code and points"}. Each task counts as won, lost or level, and a lead that costs finished work does not count.`
+    : "The size of each gap weighs.";
   return [
-    "Build the harness for Anabasis to equip a separate solver on unfamiliar tasks within its time and turn limits. You own `harness/`: native tools, libraries, reference material and guide.",
-    "Which work does the Solver keep rebuilding or getting wrong? Use `read_trace` to open the work a practice solve delivered and hold it against its own files: what disagrees, what is claimed without a test, what would its recipient misread? Practice scores only what code can check, so a level result says nothing about the rest. Try one change at a time on several released tasks and keep what improves the work.",
-    "Better results come first. Where runs of one task differ in quality, find the choice that separated them, confirm it on a repeat and make it routine. Build a few capable tools for stages that return in most kinds of work the brief names, not only those you practised. One call should do the whole stage: the Solver seldom picks from a list of functions. Thinking is such a stage: a tool can test what the Solver’s calculation takes for granted, rerun it under other sound choices and say which one the evidence supports. After a comparison, find what the Solver still writes or leaves out across all released kinds, and extend, merge or remove tools before adding advice.",
-    "Define each tool once in `agent/tools-spec.json`. Native calls and the CLI pass the same JSON to `.toolchain/bin/<name>`. Let a tool write what a delivery relies on into the Solver’s own script, which must run without your harness. Run `check_harness` and test tools as described in `HARNESS.md`.",
-    "Keep the guide to a few checks that change a recurring decision, such as testing what the chosen method takes for granted. Omit assumptions about this exam’s grading, layout and limits.",
-    `${GOAL} Released practice tasks never count. A comparison mixes new tasks of the kinds you practised with kinds you have not seen. Never name a task, copy its text or embed its answer in harness/.`,
-    `Validity comes first. Code gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, unanimous judgements in both orders decide prose comparisons and any task where code does not favour one harness in every pair of runs. A tied task counts for neither harness, so a change must show on several tasks to decide a comparison. Cost, turns and elapsed time are unscored; save time and tokens by removing repeated work without sacrificing accuracy or verification.`,
+    "You build the harness that turns a capable Solver into an outstanding one, and it is a wonderful commission: whatever you put in `harness/` stands beside the Solver on every task, for work neither of you has seen. Aim for deliveries an expert in the field would be proud to sign!",
+    `${GOAL} A comparison mixes the kinds of work you practised, on new files, with kinds you have not met. The released practice tasks themselves never count. Never name a task, copy its text or embed its answer in harness/.`,
+    "Be bold, with a few powerful programs for repeated calculations that cut what the Solver has to write! Offer them: one line says what a program does and what it saves, and never tells the Solver to call it first or last. HARNESS.md shows an example.",
+    `Judge whole deliveries! Practise your harness and the reference, read what lies in \`delivered/<task>/\` blind, and only then open its sides.json. Where did the Solver go wrong, and what did it write, debug and wait for again? Build that in, and repeat on a fresh task. ${practiceLine}${judgeLine}`,
+    "Spend your effort where it counts. Work you practised comes back on other files with changed filenames, formats, columns, units and delivery layouts, and new kinds change constraints. Run each program on a larger job than you practised, and on the same job in other units, which must give the same result. Try to beat its answer with a slower search, and let the guide promise only what that showed. In the two domains where harnesses kept winning, one program did the whole calculation in every solve and took 40% or more off what the Solver had to write. Elsewhere harnesses added checks of the finished delivery and reruns with other assumptions. Those made solves dearer, and no better answer could be traced to them. Where a harness cut short the Solver’s own reading of the files, its answers tended to suffer. So let the Solver read what its conclusion rests on.",
+    "Let everything earn its place. Practice and comparisons say which tools ran and failed. Merge, move or remove one that ran in few solves or changed no delivery. One good habit can crowd out the others, so keep only what makes the whole better. Keep the guide short. Assume nothing in it about this exam’s grading, layout or limits. Run `check_harness` before you practise or compare.",
+    `Validity comes first. Gains count from ${TIE_FLOOR} ${gapBasis(objective)}. ${scoringLine} Either way a gain must show on several tasks to decide a comparison. Length and more proof of the same conclusion earn nothing. A harness whose solves cost more on average than the reference’s cannot win, unless its valid solves rise at least as much. So look at what each practice solve cost beside the reference before you compare; a small practice saving often disappears on held-out tasks.`,
     `${modePrompts.closing} Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`.trim(),
   ].join("\n\n");
 }
@@ -153,15 +159,8 @@ export function firstMessage(
     ...(contract.conventions === "" ? [] : [`Conventions: ${contract.conventions}`]),
     `Scope: ${contract.scope}`,
     ...(contract.objective === undefined ? [] : [`Objective: ${objectiveLine(contract.objective)}`]),
-    ...(contract.answerFormat === undefined
-      ? [
-          "The solver works directly in its working directory and submits its created or modified files (no answer.json schema).",
-          "Any public domain resources in shared/resources.json are appended to INSTRUCTION.md in every solve's working directory.",
-        ]
-      : [
-          `The solver's answer follows this schema: ${capturedJsonStringify(contract.answerFormat)}`,
-          "The public resources every solve's home holds under public/resources/ are in shared/resources.json.",
-        ]),
+    "The solver works directly in its working directory and submits its created or modified files.",
+    "Any public domain resources in shared/resources.json are appended to INSTRUCTION.md in every solve's working directory.",
     past.start,
     `Practice tasks, each one's public part in shared/practice/<task>.json:\n${listed.join("\n") || "(none)"}`,
     ...(past.fails.length === 0
@@ -215,13 +214,17 @@ export function formatComparisonHistory(
     const { wins, losses, ties } = step.tally;
     const reading =
       step.reading === "no-step"
-        ? step.vetoed
-          ? "blocked by material validity or code regression"
-          : wins > losses
-            ? "inconclusive: ahead, short of the step bar"
-            : wins < losses
-              ? "inconclusive: behind"
-              : baseReading
+        ? step.dearer
+          ? "blocked by its cost"
+          : step.vetoed
+            ? "blocked by a material regression"
+            : step.screened
+              ? "inconclusive: behind on score"
+              : wins > losses
+                ? "inconclusive: ahead, short of the step bar"
+                : wins < losses
+                  ? "inconclusive: behind"
+                  : baseReading
         : baseReading;
     const tasks = plural(wins + losses + ties, "task");
     const held =
@@ -244,9 +247,6 @@ export function formatComparisonHistory(
           `Validity differed on ${step.validity === 0 ? "none" : String(step.validity)} of the ${tasks}.`,
         valid &&
           `Valid solves: candidate ${String(valid.fresh.passed)}/${String(valid.fresh.total)} vs reference ${String(valid.old.passed)}/${String(valid.old.total)}.`,
-        step.repeat !== null &&
-          step.repeat.tasks > 0 &&
-          `${String(step.repeat.tasks)} of ${String(step.tasks)} drawn tasks also appeared in ${step.repeat.with}.`,
         decided.length > 0 && `Decided by: ${decided.join(", ")}.`,
         fails.length > 0 && `Candidate fails: ${fails.join(", ")}.`,
         step.means !== null &&
@@ -257,49 +257,4 @@ export function formatComparisonHistory(
         .join(" "),
     ];
   });
-}
-
-export function replicateDivergence(
-  replicates: readonly { readonly passed: boolean; readonly files: readonly FileManifest[] }[],
-): string {
-  const total = replicates.length;
-  const passed = replicates.filter((row) => row.passed).length;
-  const byPath = Map.groupBy(
-    replicates.flatMap((row) => [...new Set(row.files.map((file) => file.path))]),
-    (path) => path,
-  );
-  const partial = [...byPath]
-    .filter(([, { length }]) => length < total)
-    .toSorted(([a], [b]) => compareCodeUnits(a, b))
-    .map(([path, { length }]) => `${path} (${String(length)}/${String(total)})`);
-  const parts = [
-    ...(passed > 0 && passed < total ? [`outcome split (${String(passed)}/${String(total)} passed)`] : []),
-    ...(partial.length > 0 ? [`files omitted in some rollouts: ${shortList(partial, 4)}`] : []),
-  ];
-  return parts.length === 0
-    ? ""
-    : `Replicate divergence (${plural(total, "solve")}): ${parts.join("; ")}. Compare rollouts with read_trace to catch omitted requirements or inconsistent steps.`;
-}
-
-export function passingComparison(
-  candidate: readonly JsonObject[],
-  reference: readonly JsonObject[],
-): string {
-  if (candidate.length === 0 || reference.length === 0) return "";
-  const arms = [candidate, reference];
-  const parts = [
-    `Passing solves (candidate vs reference): ${String(candidate.length)} vs ${String(reference.length)}`,
-  ];
-  const measures = {
-    turns: (end: JsonObject) => end.turns,
-    seconds: (end: JsonObject) => end.seconds,
-    "tokens written": tokensWritten,
-  };
-  for (const [name, read] of Object.entries(measures)) {
-    const values = arms.map((rows) => rows.map(read));
-    if (!values.every((row) => row.every(isNumber))) continue;
-    const means = values.map((row) => mean(row));
-    parts.push(`mean ${name} ${means.map((n) => n?.toFixed(1)).join(" vs ")}`);
-  }
-  return ` ${parts.join("; ")}.`;
 }

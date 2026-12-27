@@ -9,17 +9,17 @@ import type { AuditorConfig } from "#src/audit/auditor.ts";
 import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/programs.ts";
 import type { Control } from "#src/kernel/acceptance.ts";
-import { isWorkspaceContract } from "#src/kernel/contract.ts";
-import { ANSWER_FILE, DELIVERABLES, readAnswerFiles } from "#src/kernel/answer-files.ts";
+import { readAnswerFiles } from "#src/kernel/answer-files.ts";
 import { calibrationsOf, examinerSessions, proposalsOf, verdictsOf } from "#src/kernel/solves.ts";
 import { LOG_FILE, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { taskSets } from "#src/kernel/task.ts";
 import type { Task } from "#src/kernel/verify.ts";
+import { hashJsonValue, sha256 } from "#src/meta/digest.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isFunction, isString, type JsonObject, textOf } from "#src/meta/json-shape.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { hashJsonValue } from "#src/meta/digest.ts";
 import { shellQuote } from "#src/sandbox/isolation.ts";
 import { selectedCodingTools } from "#src/tools/answer.ts";
 import { campaignLog, starter } from "../campaign/campaign.ts";
@@ -49,7 +49,7 @@ const TOOL_USE = { stopReason: "toolUse" } as const;
 const PRICE = { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 };
 const GUIDE = "harness/agent/BUILT_AGENTS.md";
 const SUMMARISER = "You are a context summarization assistant.";
-const VOTES_IN_FLIGHT = 16;
+const MARKS_IN_FLIGHT = 16;
 
 const contentOf = ({ family, publicInput, hidden }: Task): string => {
   const record = asRecord(publicInput);
@@ -164,18 +164,18 @@ function scriptedBuilder() {
 
 function scriptedJudge(): AuditorConfig {
   const faux = fauxProvider({ models: [{ id: "script-judge", contextWindow: 200_000, cost: PRICE }] });
-  const vote: FauxResponseFactory = (context) => {
-    faux.appendResponses([vote]);
-    const shown = JSON.stringify(context.messages).replaceAll(/=== [0-9a-f-]{36} ===|case\/[AB]\b/gu, "");
-    const [, rest = ""] = shown.split("Answer A:");
-    const [one = "", other = ""] = (rest.split("Criteria to judge:")[0] ?? "").split("Answer B:");
-    const holistic = one === other ? "neither" : one < other ? "A" : "B";
-    return fauxAssistantMessage(
-      fauxToolCall("record_vote", { holistic_reason: "scripted", holistic }),
-      TOOL_USE,
-    );
+  const mark: FauxResponseFactory = (context) => {
+    faux.appendResponses([mark]);
+    const shown = JSON.stringify(context.messages);
+    const digest = sha256(shown.split(/=== [0-9a-f-]{36} ===/u)[1] ?? "");
+    const marks = Array.from({ length: shown.split("Shown by: ").length - 1 }, (_, at) => ({
+      point: at + 1,
+      place: "scripted",
+      met: (digest.codePointAt(at) ?? 0) % 2 === 0,
+    }));
+    return fauxAssistantMessage(fauxToolCall("record_marks", { marks }), TOOL_USE);
   };
-  faux.setResponses(Array.from({ length: VOTES_IN_FLIGHT }, () => vote));
+  faux.setResponses(Array.from({ length: MARKS_IN_FLIGHT }, () => mark));
   const models = createModels();
   models.setProvider(faux.provider);
   return { model: faux.getModel(), effort: "medium", models: () => models };
@@ -227,9 +227,7 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
           bash
             ? ["bash", { command: `printf %s ${shellQuote(content)} > ${path}` }]
             : ["write", { path, content }];
-        const workspace = isWorkspaceContract(campaign.contract);
-        const delivered = (control?.files ?? []).flatMap(({ path, text, base64 }) => {
-          const at = workspace ? path : `${DELIVERABLES.folder}/${path}`;
+        const delivered = (control?.files ?? []).flatMap(({ path: at, text, base64 }) => {
           if (!bash) return text === undefined ? [] : [put(at, text)];
           const chunks = (base64.match(/.{1,65536}/gsu) ?? []).map(
             (chunk) => `printf %s ${shellQuote(chunk)} | base64 -d >> ${shellQuote(at)}`,
@@ -239,14 +237,7 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
           );
         });
         const by = scripted(
-          [
-            ...(answer === null
-              ? []
-              : workspace
-                ? delivered
-                : [...delivered, put(ANSWER_FILE, JSON.stringify(answer))]),
-            ...(wanted === "none" ? [] : [["submit", {}] as const]),
-          ],
+          [...(answer === null ? [] : delivered), ...(wanted === "none" ? [] : [["submit", {}] as const])],
           campaign.limits.turns + 1,
         );
         const done = await campaign.solveOnce(task, harness, { ...campaign.test, ...by }, kill, comparison);
@@ -293,6 +284,8 @@ function draftedSource(name: string) {
       : [];
   });
   const held = new Set(proposalsOf(logEvents).map(({ version }) => version));
+  const sets = taskSets(source);
+  const sound = new Set([...sets.held, ...sets.released]);
   const passed = new Set(passes.map(({ taskId }) => taskId));
   const controls = packControls(staged.bundle);
   const accepted = new Set(controls.flatMap((one) => (one.refusedBy === null ? [one.taskId] : [])));
@@ -300,12 +293,20 @@ function draftedSource(name: string) {
   return {
     graded: [...controls, ...passes],
     later: proposals.flatMap(({ version, task, session }) =>
-      task !== null && task.checker === undefined && session !== null && !held.has(version) ? [task] : [],
+      task !== null &&
+      task.checker === undefined &&
+      session !== null &&
+      !held.has(version) &&
+      sound.has(version)
+        ? [task]
+        : [],
     ),
     answered: [
       ...opening,
-      ...proposals.flatMap(({ task }) =>
-        task !== null && task.checker === undefined && passed.has(contentOf(task)) ? [task] : [],
+      ...proposals.flatMap(({ version, task }) =>
+        task !== null && task.checker === undefined && sound.has(version) && passed.has(contentOf(task))
+          ? [task]
+          : [],
       ),
     ],
   };
@@ -319,7 +320,7 @@ function scriptedExaminer(
 ): Session<"write"> {
   const answers = answersOf(graded, null);
   let copies = 0;
-  const callsFor = (wanted: number, workspace: boolean): (readonly [string, JsonObject])[] => {
+  const callsFor = (wanted: number): (readonly [string, JsonObject])[] => {
     const own = later.splice(0, wanted);
     const copied: Task[] = [];
     while (own.length + copied.length < wanted && copies < supply && answered.length > 0) {
@@ -328,44 +329,31 @@ function scriptedExaminer(
       copies += 1;
       copied.push({
         ...source,
-        family: `${source.family} (copy ${String(copies)})`,
         publicInput: { ...asRecord(source.publicInput), [COPY]: { of: source.taskId, n: copies } },
       });
     }
     const all = [...own, ...copied];
-    const pairs = all.map((task) => ({
-      task,
-      instance: { family: task.family, public_input: task.publicInput, hidden: task.hidden ?? null },
-    }));
+    const add = all.map((task): JsonObject => {
+      const instance = { family: task.family, public_input: task.publicInput, hidden: task.hidden ?? null };
+      const source = asRecord(asRecord(task.publicInput)?.[COPY])?.of;
+      const answer =
+        answers.get(contentOf(task))?.pass ?? (isString(source) ? answers.get(source)?.pass : undefined);
+      if (answer === undefined) return instance;
+      const files = (answer.files ?? []).map((f) =>
+        f.text !== undefined ? { path: f.path, text: f.text } : { path: f.path, base64: f.base64 },
+      );
+      return { ...instance, files };
+    });
     return [
-      ...pairs.flatMap(({ task, instance }): (readonly [string, JsonObject])[] => {
-        const source = asRecord(asRecord(task.publicInput)?.[COPY])?.of;
-        const answer =
-          answers.get(contentOf(task))?.pass ?? (isString(source) ? answers.get(source)?.pass : undefined);
-        if (answer === undefined) return [];
-        const files = (answer.files ?? []).map((f) =>
-          f.text !== undefined ? { path: f.path, text: f.text } : { path: f.path, base64: f.base64 },
-        );
-        return [
-          [
-            "try_answer",
-            workspace
-              ? { ...instance, files }
-              : { ...instance, answer: answer.answer, ...(files.length === 0 ? {} : { files }) },
-          ],
-        ];
-      }),
-      ...(pairs.length === 0
-        ? []
-        : [["update_taskset", { add: pairs.map(({ instance }) => instance) }] as const]),
+      ...(add.length === 0 ? [] : [["update_taskset", { add }] as const]),
       [
         "finish",
-        { note: pairs.length === 0 ? "The source holds no further task." : "The source's next tasks." },
+        { note: add.length === 0 ? "The source holds no further task." : "The source's next tasks." },
       ] as const,
     ];
   };
   return (request, wall) => {
-    const queue = callsFor(request.wanted, isWorkspaceContract(request.contract));
+    const queue = callsFor(request.wanted);
     const pull: FauxResponseFactory = () => {
       const call = queue.shift();
       if (call === undefined) throw new Error("No more faux responses queued");
@@ -379,7 +367,7 @@ function scriptedExaminer(
         : async (examined: Examined) => {
             const ask = await rest(examined);
             if (ask !== null) {
-              queue.splice(0, queue.length, ...callsFor(ask.wanted, isWorkspaceContract(ask.contract)));
+              queue.splice(0, queue.length, ...callsFor(ask.wanted));
               turns.push(...queue.map(() => pull));
             }
             return ask;

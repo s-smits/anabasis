@@ -11,7 +11,7 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 
 | Verb | Purpose | Owner |
 | --- | --- | --- |
-| `fresh <domain>... [--model opus\|sonnet\|gpt\|astra\|<p>/<id>[,×4]] [--effort hhmm] [--login N] [--logins <list>] [--budget 800] [--as <sfx>] [--at <c>] [--host <h>] [--ablation] [--yes] [-- <flags>]` | Create detached worktree at published commit and launch | `fresh.ts` |
+| `fresh <domain>... [--model opus\|sonnet\|gpt\|astra\|<p>/<id>[,×4]] [--effort hhmm] [--login N] [--logins <list>] [--budget 800] [--as <sfx>] [--at <c>] [--host <h>] [--no-ablation] [--yes] [-- <flags>]` | Create detached worktree at published commit and launch | `fresh.ts` |
 | `launch <name> [--login N] [--yes] -- <flags>` | Start new campaign in current worktree | `manage.ts` |
 | `continue <name> [--at <c>] [--login N] [--budget N] [--after <ev>] [--yes] [-- <flags>]` | Resume stopped run from log (or drain at `--after`) | `manage.ts` |
 | `pause <name> [--after <ev> \| --pre-solves] [--eval] [--yes]` | Stop at clean boundary (`--eval` runs `runs bench --wait`; `--pre-solves` stops before the next comparison solves) | `manage.ts` |
@@ -28,21 +28,21 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 | `sync [--yes \| --check] [--force]`, `fetch [<name>] [--from <h>]`, `retire [--days 1] [--yes]` | Align `ANA_TOOLS`/`ANA_PYTHON`; sync peer logs/stores; archive/clean | `sync.ts`, `move.ts`, `retire.ts` |
 | `replay`, `seed`, `rehearse` | Replay, seed & rehearse ([try-before-launch](../try-before-launch/SKILL.md)) | `view.ts`, `manage.ts`, `rehearse.ts` |
 
-Linux `retire` keeps Git branches and worktrees. It checks the mutation worker cache alongside test scratch and runner slots. After seven idle days it previews clean workers with matching clones and baselines for the Trash. `--yes` moves them. A live lock, active process, changed checkout or unrecognised sibling keeps the group. `--days` applies to campaigns only.
+Linux `retire` keeps Git branches and worktrees. It cleans test scratch and idle runner slots. `--days` applies to campaigns only.
 
 ## Start (`fresh` & `launch`)
 
 ```sh
-bun --env-file=<file> run runs fresh <domain> --ablation [--model opus] [--login N] [--as <suffix>] [--host <host>] --yes
+bun --env-file=<file> [--env-file=.env.runs] tools/runs/cli.ts fresh <domain> [--model opus] [--login N] [--as <suffix>] [--host <host>] --yes
 ```
 
-Follow [AGENTS.md §10](../../../AGENTS.md#10-runs-with-a-real-model) for our launches. The CLI leaves `--ablation` off unless supplied. Include it in both preview and dispatch, before the `--` separator. A remote preview only confirms placement. Check the actual receipt’s `flags` after launch. If missing, report the discrepancy and arrange the agreed pause on the existing campaign. Never start a duplicate.
+Follow [AGENTS.md §10](../../../AGENTS.md#10-runs-with-a-real-model) for our launches. The CLI launches with `--ablation` unless `--no-ablation` is supplied, before the `--` separator. A remote preview only confirms placement. Check the actual receipt’s `flags` after launch. If missing, report the discrepancy and arrange the agreed pause on the existing campaign. Never start a duplicate.
 
 `fresh` reads [domains.json](../../../tools/runs/domains.json) at the selected commit. Give each domain a `pack` for the run name and a `prompt` describing the work. The Examiner chooses the scoring rule. Change both fields together for a new revision. Preview without `--yes`. A stale pack or unknown domain stops the batch before dispatch. Host reservations cover domain revisions unless an exact pack is reserved.
 
 Pin a published catalogue with `--at <commit>`. Use `launch` with `--prompt-file` for a custom brief or a revision from before the catalogue. Keep old files available to campaigns whose launch flags name them.
 
-`fresh` defaults to Opus in every seat (`--effort hhmm` Opus/`gpt`, `mmll` `astra`, `xxhh` Sonnet/`agy`/`gemini`, `hhhh` else), `\$800` budget, and solve limits of `24` prompts, `50` model turns and `30` minutes (`LIMITS`, `tools/campaign/campaign.ts`) in detached worktree `anabasis-<name>` at `--at` (`HEAD`).
+`fresh` defaults to Opus in every seat (`--effort hhmm` Opus/`gpt`, `mmll` `astra`, `xxhh` Sonnet/`agy`/`gemini`, `hhhh` else), `\$800` budget, and solve limits of `24` prompts, `50` model turns and `30` minutes (`LIMITS`, `src/campaign/opening.ts`) in detached worktree `anabasis-<name>` at `--at` (`HEAD`).
 - **Seats:** `--model a,b,c,d` names Builder, Examiner, Auditor, solver in order. Seat strictly the backend the operator named.
 - **Offline peers.** For a new campaign, `fresh` selects only hosts that answered the active-run check. Among eligible hosts it prefers the lowest one-minute load per core. Fewer active runs break ties. Missing samples rank last. A named host must also answer and have room. Shared login limits count responding hosts. The warning lists missing peers, which may still be running work. Resumes and moves retain their gathered-state checks.
 - **Placement & env:** check `runs loadwatch --once` before `fresh`, `continue`, or `move`; launch sequentially. Pass `--env-file=<file>` (+ `--env-file=.env.runs` for `ANA_LOGINS`, `ANA_LOGIN_RUNS`, `ANA_LOGIN_SUBS`, `ANA_HOSTS`, `ANA_KEEP`); never print or copy env files.
@@ -53,14 +53,5 @@ Pin a published catalogue with `--at <commit>`. Use `launch` with `--prompt-file
 - **`continue`:** reuses latest receipt flags/login (`--budget` raises cap); refuses `--at` another commit while `openComparisons` is non-empty.
 - **`pause` vs `stop`:** `pause` appends a `PAUSE` word immediately (`reported`, `promoted`, `examined`, `finished`, `compacted`, or `|`-joined; `reported` waits until a step that was read is promoted) and is followed by WRI. `--pre-solves` (`--after pre-solves`) lets an open comparison report and both seats act on it, then stops with the candidate frozen, its tasks written and the next comparison named in the log, before any of that comparison’s solves. Practice solves still run. With an Examiner seated, `continue` compares the same pair on those tasks under a new number. A run on source without the word refuses it. `stop --yes` kills in-flight processes immediately and belongs solely to the operator (`AGENTS.md` §3).
 - **`keep` & signals:** `keep` rotates logins across waits (`ANA_KEEP=off` disables) and restarts after crashes (`<= 3` without a turn) until the campaign’s first `build.started`. After that it leaves the writer in place during waits. If the writer dies, `keep` can restart it only with an open durable Builder. A relaunch resumes that conversation and settles outstanding host work. `tools/campaign/signal.ts --name <name>` sends `--stop "<why>"`, `--budget N`, or `--tasks "<why>"` invisibly to seats. `sync` refuses solver-visible updates on busy hosts without `--force`.
+- **A quick look, free and read-only:** `runs pulse`, `runs alerts` and `wri2p2.ts due` for trouble, `reading.ts <name>` for the comparisons, `table.ts --rows harnesses` and `harness-versions.ts <name>` for the size of the harness (`--chain` for what each version changed).
 - **Status reports:** always include per live run: phase/position, ETA from archived runs, armed pauses (`heldBy`), live smart hooks/waiters (and whether they survive session close), and sent signals.
-
-## When to combine or hand off
-
-| Scenario | Combine with / hand off to |
-| --- | --- |
-| Fast read-only mid-run health, harness size, climb, and A/A snapshot | [campaign-checkup](../campaign-checkup/SKILL.md) (`runs pulse`, `table.ts --rows harnesses`, `runs view`) |
-| Deciding whether to continue or pause, and what the next run should test | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) + [whole-run-investigation](../whole-run-investigation/SKILL.md) |
-| Debugging why a campaign refused a move, hit a stop counter, or ended | [campaign-mechanics](../campaign-mechanics/SKILL.md) |
-| Seeding or rehearsing a candidate fix before live fleet launch | [try-before-launch](../try-before-launch/SKILL.md) (`runs seed`, `runs rehearse`) |
-| Exporting run zips, traces, or pasteable briefs for external review | [oracle-handover](../oracle-handover/SKILL.md) (`runs zip`, `grab-traces.ts`) |

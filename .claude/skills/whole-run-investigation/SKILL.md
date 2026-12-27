@@ -9,7 +9,7 @@ Audits campaigns read-only from append-only logs across **6 lanes (`1`–`6`)**,
 
 Follow the same revision and decision across the six lanes. Ask whether the Builder had an opportunity to improve the work, whether the exam could detect that improvement and whether it survived independent evaluation. Keep those conclusions separate. [Questions](references/questions.md) assign each answer to one lane. The synthesis joins their evidence.
 
-**Debrief the agents in every investigation.** The logs show what an agent did. Only the agent can say what held it back, which rule confused it and what it would drop. `wri debrief` asks each one from the context it ended with. It is paid, so ask the operator for the backend when you launch the lanes. Put the doubt you most want settled in `--question`. An answer is a lead: check it against the log before you use it. For a single doubt outside an investigation, name one agent: `--log <log> --roles builder`. To skip the step, say why in the synthesis.
+**A debrief is optional and paid.** The logs show what an agent did. Only the agent can say what held it back, which rule confused it and what it would drop. When the logs leave such a question open, ask the operator for the backend and run `wri debrief` with that doubt in `--question`. `--dry-run` is free. An answer is a lead: check it against the log before you use it. For a single doubt outside an investigation, name one agent: `--log <log> --roles builder`.
 
 ## Quick reads needing no lanes
 
@@ -19,7 +19,6 @@ Follow the same revision and decision across the six lanes. Ask whether the Buil
 | Overview (rows A–F & triggers) | `bun run wri read --log <log>` |
 | External eval readiness & regressions | `bun run wri check --log <log>` · `bun run wri regressions --log <log>` |
 | Side-by-side climb / version backtrack | `bun run wri climb --log <log>,<log>` · `bun run wri backtrack --log <log>` |
-| Progress by active hour | `bun run wri trajectory --log <log>,<log> [--hours 2,4,8]` |
 | Could the Builder see the difference the Judge rewarded? | `bun run wri reader practice --log <log>` and `bun run wri reader pairs --log <log>` |
 | Served-model degradations | `bun tools/runs/alerts.ts <name>` |
 | Cross-WRI index & recurring findings | `bun run wri index` · `bun run wri findings [--window 7]` |
@@ -40,7 +39,7 @@ Run via `bun run wri <verb>` (standalone; only the debrief calls a paid model):
 | 6. Collect | `collect --out <dir>` | Validates reports, computes `Q1`–`Q8` scorecard, flags conflicts, writes `reports.md` |
 | 7. Synthesise | `synthesis --out <dir>` | Renders `synthesis-prompt.md` with history, external comparisons and debriefs; synthesis writes `synthesis.md` |
 
-Other verbs: `derive (--log <log>... | --all) [--verbose] [--force]`, `reader <name> --log <log>`, and `grade --log <log> (--solve <id> | --task <id> --answer <f> | --answers <dir>) [--set <path>=<json>]...`.
+Other verbs: `derive (--log <log>... | --all) [--verbose] [--force]`, `reader <name> --log <log>`, and `grade --log <log> (--solve <id> | --answers <dir>)`.
 
 ## Hard rules
 
@@ -50,14 +49,3 @@ Other verbs: `derive (--log <log>... | --all) [--verbose] [--force]`, `reader <n
 ## Vetting (`<dir>/vetting.md`, validated by `vettingFaults`)
 
 Recount confirmed synthesis claims against raw logs, harnesses, checks and the source at the recorded commit. Verify that the cause persists at `HEAD` before proposing a repair. Required columns: `id` (`vet-<n>`), `finding`, `lanes` (finding id or `primary`), `standing` ([references/standing-findings.md](references/standing-findings.md) key or `new`), `owner`, `importance` (`I0`–`I3` when confirmed), `verdict` (`confirmed` | `plausible` | `refuted`), `fate` (`repair` | `carry` | `operator` | `none` with reason).
-
-## When to combine or hand off
-
-| Scenario | Combine with / hand off to |
-| --- | --- |
-| Fast mid-run pulse, harness-footprint table, or stage check without 6 lanes | [campaign-checkup](../campaign-checkup/SKILL.md) (`runs pulse`, `table.ts --rows harnesses`, `wri read`) |
-| Turning vetted findings into repairs, or withdrawing a change | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) §6 and §8 |
-| Checking unseen `after` starter splits or running a sealed external arm diagnosis | [comparison-reading](../comparison-reading/SKILL.md) + [comparison-review](../comparison-review/SKILL.md) |
-| Inspecting checkpoint diffs, harness portability, or Rule 3 walls found in Lane 5/6 | [design-and-seats](../design-and-seats/SKILL.md) (`harness-versions.ts --diff`, `seat-view.ts`) |
-| Single-seat simulation trace replay or custom-target debrief | [try-before-launch](../try-before-launch/SKILL.md) (`live-seat.ts debrief`) |
-| Packaging vetted WRI findings & traces for an external analyst | [oracle-handover](../oracle-handover/SKILL.md) (`document.ts` with `findings` directive) |

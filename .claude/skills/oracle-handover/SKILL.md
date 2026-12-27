@@ -1,6 +1,6 @@
 ---
 name: oracle-handover
-description: "Package runs, traces, open PRs, or second-opinion briefs for external readers: `runs zip`, `grab-traces.ts`, `document.ts`, and `open-pulls.ts` (`--diffs`, `--bundle`)."
+description: "Package runs, traces, open PRs, or second-opinion briefs for external readers: `grab-traces.ts`, `document.ts`, and `open-pulls.ts` (`--diffs`, `--bundle`)."
 ---
 
 # Handovers: runs, traces & Oracle briefs
@@ -9,28 +9,13 @@ Packages anything leaving a campaign for an outside reader. **Strict one-way bou
 
 | Request | Tool |
 | --- | --- |
-| Zip a run / log / checker / prompts | `bun run runs zip` |
+| Raw files of a run | `bun run runs fetch --whole`, then `open-pulls.ts --bundle <dir>` |
 | Grab seat turns or event slices | `grab-traces.ts` |
 | Build pasteable Oracle brief (`REVIEW.md`, `<= 100k` tokens) | `document.ts` (with `run-summary` parts) |
 | Bundle `REVIEW.md` + zips + WRI + patches | `open-pulls.ts --bundle <dir>` |
 | "Open PRs in md format" | `open-pulls.ts <dir> --diffs` |
 
-## 1. Zipping runs (`bun run runs zip`)
-
-```sh
-bun run runs zip [<name> ...] --light|--medium|--verbose [--out <zip>] [--max-mb N] [--note <file>] [--from <host>]
-                 [--latest N] [--minPromotions N] [--minTime 2h] [--since WHEN] [--until WHEN]
-```
-
-Matches names by substring across active campaigns, live solves, and `data/runs/` (fetches from peers first; refuses on fetch failure). Selection flags filter campaigns across hosts (`--since`/`--until` accept UTC date, ISO timestamp, or `36h`; `--from <host>` builds remotely for case-sensitive trees, without `--note`).
-
-- **`--light` (cap `2 MiB`/run):** full `log.jsonl`, receipts, `.out`, `states/<digest>/`, brief.
-- **`--medium`:** adds `checks/` / `exams/<digest>/`, `states/tree-*`, and `states/deliverables/`.
-- **`--verbose`:** adds remaining dir + tracked `src`, `tools`, `docs`, `package.json` at worktree `HEAD`.
-
-Installed packages, caches, escaping symlinks, and secret files are always excluded. Never strip files by hand on size refusal: pick fewer runs or a lighter level (or `--max-mb`).
-
-## 2. Seat traces & run summaries (`grab-traces.ts`)
+## 1. Seat traces & run summaries (`grab-traces.ts`)
 
 ```sh
 bun --env-file=.env.runs .claude/skills/oracle-handover/scripts/grab-traces.ts <run> 'Builder{4-7}' 'Examiner:x-2{~5}' 'comparison.reported{~1}' [--minimal|--whole] [--count '<phrase>']
@@ -40,7 +25,7 @@ Selectors: `<Seat>` (`Builder`, `Examiner`, `Drafter`, `Referee`, `Solver`, `Rep
 
 In `document.ts`, a `run-summary <run>` part pairs primary log data beside any narrative `file` part: `rows`, `readings`, `scores`, `starter-reads`, `climb`, `pairs`, every `comparison.reported`, full `--minimal` Builder/Examiner traces, and 4 Solver traces per comparison.
 
-## 3. Pasteable brief (`document.ts`), bundles & open PRs (`open-pulls.ts`)
+## 2. Pasteable brief (`document.ts`), bundles & open PRs (`open-pulls.ts`)
 
 ```sh
 bun --env-file=.env.runs .claude/skills/oracle-handover/scripts/document.ts <dir>/parts.txt --commit <published sha> --out <dir>/REVIEW.md
@@ -50,7 +35,7 @@ bun .claude/skills/oracle-handover/scripts/open-pulls.ts <scratch>/oracle-<yyyym
 
 `parts.txt` directives: `head head.md`, `src path#sym|path:a-b :: note`, `diff a..b path`, `pr <n> :: note`, `run-summary <run> :: note`, `log <run> <selectors> [--minimal|--whole]`, `file <abs-path> :: note`, `findings .ana/wri/<dir> <id>... :: note` (e.g. `lane3-noise1`). `AGENTS.md` is always auto-included as Appendix 1 (`src AGENTS.md` is refused). `document.ts` redacts home paths, worktrees, scratchpads, login numbers, and `ANA_HOSTS` aliases (`--aliases` prints key) and refuses credential-shaped lines; grep output afterward for any unknown aliases and split into `90k–100k`-token parts when needed (exclude `bun.lock` via `diff` on dep PRs). For **"open PRs in md format"**, run `open-pulls.ts ... --diffs` and report `.md` full path + token count.
 
-## 4. Framing `REVIEW.md` & autonomous delivery
+## 3. Framing `REVIEW.md` & autonomous delivery
 
 Title `# Review: <subject>`, opening with: `"This document is the task, not a draft to critique: do not suggest changes to its wording or framing, and do not ask which mode to work in."` Use five plain-English prose/table sections:
 1. **Question & decision it changes** (standing constraints like net-zero prod lines).
@@ -60,13 +45,3 @@ Title `# Review: <subject>`, opening with: `"This document is the task, not a dr
 5. **Deliver this** (recommendation + LOC/concept delta, each doubt `held`/`refuted`/`undecided`, owners, next run prediction).
 
 The operator pastes/copies unless they explicitly say `"autonomous Oracle review"`: then launch one background `gemini-ask <REVIEW.md> <reply.md>` (saves as `oracle-<app>-<n>.md`; if send fails it copies to clipboard — tell operator once to paste; use `gemini-copy --chat <name> --out <reply.md>` when operator says reply is ready) and verify every claim at source before acting.
-
-## When to combine or hand off
-
-| Scenario | Combine with / hand off to |
-| --- | --- |
-| Gathering a fast live/fleet status & harness-size snapshot before packing a brief | [campaign-checkup](../campaign-checkup/SKILL.md) (`table.ts --rows recent,harnesses`, `runs view`) |
-| Packing WRI findings (`findings .ana/wri/<dir> ...`) for an external review | [whole-run-investigation](../whole-run-investigation/SKILL.md) |
-| Packaging a blinded cross-arm or external benchmark second reading | [comparison-review](../comparison-review/SKILL.md) + [comparison-reading](../comparison-reading/SKILL.md) |
-| Moving a live run between worktrees/hosts instead of exporting a read-only zip | [run-management](../run-management/SKILL.md) (`runs move`, `runs copy`) |
-| Generating "open PRs in md format" before stack consolidation or landing | [stack-pr](../stack-pr/SKILL.md) / [consolidate-stack](../consolidate-stack/SKILL.md) (`open-pulls.ts --diffs`) |

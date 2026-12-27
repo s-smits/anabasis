@@ -51,6 +51,8 @@ const VERIFIER_NON_RESULTS = new Set(["check", "verifier"]);
 const REFEREE_DRAFT = "referee.draft";
 const REFEREE_ADJUDICATE = "referee.adjudicate";
 const REFEREE_PAIR = "referee.pair";
+const REFEREE_BATCH = "referee.batch";
+const JUDGED = [REFEREE_PAIR, "referee.marks"] as const;
 const SOLVE_FINISHED = "solve.finished";
 const SEAT_ROLES = {
   draft: "draft",
@@ -67,8 +69,18 @@ const WALL_TARGET_KINDS: readonly EventKind[] = [
   "build.finished",
 ];
 
+const REFEREE_PRACTICE = "referee.practice";
+
 const refereeRole = (id: string) =>
-  id.startsWith("draft-") ? REFEREE_DRAFT : id.startsWith("judge-") ? REFEREE_PAIR : REFEREE_ADJUDICATE;
+  id.startsWith("draft-")
+    ? REFEREE_DRAFT
+    : id.startsWith("judge-")
+      ? REFEREE_PAIR
+      : id.startsWith("batch-")
+        ? REFEREE_BATCH
+        : id.startsWith("practice-")
+          ? REFEREE_PRACTICE
+          : REFEREE_ADJUDICATE;
 const passesText = (n: number) => (n === 1 ? "1 pass" : `${String(n)} passes`);
 const tallyStrings = (values: readonly string[]) => tally(countBy(values, (v) => v));
 
@@ -182,7 +194,7 @@ function groundingStats(events: readonly LogEvent[]) {
     totalChecks: checks.length,
     extendedCheckers: extensions,
     checksWithTools: checks.filter(({ tools }) => (tools?.length ?? 0) > 0).length,
-    objectiveTools: draft?.objectiveTools?.length ?? 0,
+    objectiveTools: new Set(draft?.objectiveTools).size,
     readRows: rows.length,
     draftStaged: rows.filter((row) => inst(row).startsWith(DRAFT_TOOL)).length,
     hostTools: rows.filter((row) => inst(row).startsWith(HOST_TOOL)).length,
@@ -397,6 +409,23 @@ function pauseOvershoots(events: readonly LogEvent[]): string[] {
   return out;
 }
 
+function cleanStopChecker(events: readonly LogEvent[]) {
+  const campaignEnded = eventsOf(events, "campaign.ended").map(({ index }) => index);
+  const pauseResets = eventsOf(events, ["campaign.opened", "campaign.ended", "build.finished"]).flatMap(
+    ({ index, event: { kind, data } }) =>
+      kind !== "build.finished" || text(data.ended) === "stopped" ? [index] : [],
+  );
+  const stopBounds = eventsOf(events, ["build.started", "campaign.move"]).map(({ index }) => index);
+  return (i: number, d: LogEvent["data"]) => {
+    if (text(d.ended) !== "stopped") return false;
+    const b = stopBounds.find((at) => at > i) ?? events.length;
+    const since = (pauseResets.findLast((at) => at < i) ?? -1) + 1;
+    return (
+      campaignEnded.some((at) => at > i && at < b) || reachedPausesSince(events, since, i - 1).length > 0
+    );
+  };
+}
+
 function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tracesIn(events)) {
   const counts = new Map<
     string,
@@ -419,25 +448,14 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
   const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
   const billedSum = (kind: EventKind) =>
     sum(eventsOf(events, kind).map(({ event: { data } }) => numberOf(data.billed)));
-  const [auditBilled, pairBilled, draftBilled] = [
+  const [auditBilled, pairBilled, batchBilled, practiceBilled, draftBilled] = [
     sum(auditPasses.map((r) => r.billed)),
-    billedSum(REFEREE_PAIR),
+    sum(JUDGED.map(billedSum)),
+    billedSum(REFEREE_BATCH),
+    billedSum(REFEREE_PRACTICE),
     billedSum("draft.finished"),
   ];
-  const campaignEnded = eventsOf(events, "campaign.ended").map(({ index }) => index);
-  const pauseResets = eventsOf(events, ["campaign.opened", "campaign.ended", "build.finished"]).flatMap(
-    ({ index, event: { kind, data } }) =>
-      kind !== "build.finished" || text(data.ended) === "stopped" ? [index] : [],
-  );
-  const stopBounds = eventsOf(events, ["build.started", "campaign.move"]).map(({ index }) => index);
-  const stoppedClean = (i: number, d: LogEvent["data"]) => {
-    if (text(d.ended) !== "stopped") return false;
-    const b = stopBounds.find((at) => at > i) ?? events.length;
-    const since = (pauseResets.findLast((at) => at < i) ?? -1) + 1;
-    return (
-      campaignEnded.some((at) => at > i && at < b) || reachedPausesSince(events, since, i - 1).length > 0
-    );
-  };
+  const stoppedClean = cleanStopChecker(events);
   const specs: readonly [string, EventKind, EventKind, (d: LogEvent["data"], i: number) => boolean][] = [
     ["draft", "draft.started", "draft.finished", (d) => !CLEAN_DRAFT_ENDS.has(text(d.ended))],
     [
@@ -465,12 +483,22 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
       (d) => !isString(d.reusedFrom) && text(d.ruling) === "unclear" && items(d.probes).length === 0,
     ],
     [REFEREE_PAIR, REFEREE_PAIR, REFEREE_PAIR, (d) => !isNumber(d.judge)],
+    [REFEREE_PAIR, "referee.marks", "referee.marks", (d) => !isNumber(d.share)],
+    [REFEREE_BATCH, REFEREE_BATCH, REFEREE_BATCH, (d) => numberOf(d.probes) === 0],
   ];
   for (const [role, start, end, bad] of specs) {
     const e = rowOf(role);
     e.runs += eventsOf(events, start).length;
     e.anomalies += eventsOf(events, end).filter(({ index, event: { data } }) => bad(data, index)).length;
   }
+  const practiceEnds = eventsOf(events, REFEREE_PRACTICE).filter(({ event: { data } }) =>
+    isNumber(data.turns),
+  );
+  const practiceRow = rowOf(REFEREE_PRACTICE);
+  practiceRow.runs = practiceEnds.length;
+  practiceRow.anomalies = practiceEnds.filter(
+    ({ event: { data } }) => isString(data.crash) || data.cut === true,
+  ).length;
   const auditRow = rowOf(REFEREE_DRAFT);
   auditRow.errors += eventsOf(events, "referee.draft.refused").length;
   auditRow.runs = auditPasses.length;
@@ -486,9 +514,16 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
     ["examiner", Math.max(0, (spend.get("examiner") ?? 0) - effDraft)],
     ["builder", spend.get("builder") ?? 0],
     ["solver", spend.get("solver") ?? 0],
-    [REFEREE_ADJUDICATE, Math.max(0, (spend.get("referee") ?? 0) - auditBilled - pairBilled)],
+    [
+      REFEREE_ADJUDICATE,
+      Math.max(0, (spend.get("referee") ?? 0) - auditBilled - pairBilled - batchBilled - practiceBilled),
+    ],
     ...(pairRow.runs > 0 || pairRow.turns > 0 || pairBilled > 0
       ? ([[REFEREE_PAIR, pairBilled]] as const)
+      : []),
+    ...(rowOf(REFEREE_BATCH).runs > 0 ? ([[REFEREE_BATCH, batchBilled]] as const) : []),
+    ...(practiceRow.runs > 0 || practiceRow.turns > 0 || practiceBilled > 0
+      ? ([[REFEREE_PRACTICE, practiceBilled]] as const)
       : []),
   ];
   const rows = billedBy.map(([role, billed]) => ({ role, ...rowOf(role), billed }));

@@ -23,7 +23,7 @@ import { type CommandSandbox, makeSolveDirs } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { portableGuide, readHarnessFiles } from "../src/harness/files.ts";
 import { openHarness } from "../src/harness/programs.ts";
-import { EXAMPLE, HARNESS_ACCOUNT, writeBare, writeStarter } from "../src/harness/starter.ts";
+import { EXAMPLE, HARNESS_ACCOUNT, writeStarter } from "../src/harness/starter.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
 
 const HOST_ONLY = "## Validity and score";
@@ -48,7 +48,6 @@ const WITHIN = {
     { staff: "bo", shift: "late" },
   ],
 };
-const OVER = { assignments: [...WITHIN.assignments, { staff: "ann", shift: "late" }] };
 
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-starter-test-")));
 const dir = join(root, "starter");
@@ -60,7 +59,7 @@ beforeAll(async () => {
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("the Starter and its worked harness", () => {
-  it("has pi's coding tools selected, no boilerplate guide, optional tools-spec.json, and no program", async () => {
+  it("has pi's coding tools selected, no boilerplate guide, optional tools-spec.json, and no program", () => {
     expect(starter.presets).toEqual([...CODING_TOOLS]);
     expect(selectedCodingTools(starter.presets)).toEqual(["read", "bash", "edit", "write"]);
     expect(() => selectedCodingTools(["read", "grep"])).toThrow("not grep");
@@ -69,14 +68,9 @@ describe("the Starter and its worked harness", () => {
     expect(HARNESS_ACCOUNT).toContain(`\`\`\`markdown\n${EXAMPLE.guide.trimEnd()}\n\`\`\``);
     expect(HARNESS_ACCOUNT).toContain(EXAMPLE.programs["plan-rota"]);
     expect(HARNESS_ACCOUNT).toContain(EXAMPLE.libraries["rota.py"]);
-    expect(HARNESS_ACCOUNT).toContain(EXAMPLE.env);
-    expect(HARNESS_ACCOUNT).toContain("ana-tool plan-rota --help");
     expect(HARNESS_ACCOUNT).toContain("chmod +x .toolchain/bin/plan-rota");
-    expect(HARNESS_ACCOUNT).toContain("without assuming flat `./` layout");
+    expect(HARNESS_ACCOUNT).not.toMatch(/## Checking the delivery|`\.toolchain\/docs\/`|hook/iu);
     expect(HARNESS_ACCOUNT).not.toMatch(/task_folder|TASK_INSTRUCTIONS|JobBench/u);
-    const bare = join(dir, "bare");
-    writeBare(bare);
-    expect((await openHarness(bare)).digest).toBe(starter.digest);
     expect(existsSync(join(dir, "agent", "tools.ts"))).toBe(false);
     expect(existsSync(join(dir, "agent", "tools-spec.json"))).toBe(false);
     expect(portableGuide(EXAMPLE.guide)).toBe(EXAMPLE.guide);
@@ -104,7 +98,6 @@ describe("the Starter and its worked harness", () => {
         for (const [file, value] of [
           ["public/task.json", TASK],
           ["rota.json", WITHIN],
-          ["over.json", OVER],
           ["limits.json", TASK.publicInput],
         ] as const) {
           writeFileSync(join(dirs.home, file), JSON.stringify(value));
@@ -122,13 +115,11 @@ describe("the Starter and its worked harness", () => {
             (result.output ?? []).map((part) => (part.type === "text" ? part.text : "")).join(""),
             ...(result.diagnostics ?? []).map(({ message }) => message),
           ].join("\n\n");
-        codingTools(wall, ["bash"]);
         const [planner] = codingTools(wall, [], (await openHarness(example)).tools);
-        expect(existsSync(join(dirs.staged, "tool-cli"))).toBe(false);
         if (planner?.name !== "plan-rota") throw new Error("Missing the worked tool");
         expect(planner.parameters).toMatchObject({
           required: ["limits", "out"],
-          properties: { draft: { type: "string" } },
+          properties: { limits: { type: "string" }, out: { type: "string" } },
         });
         expect(JSON.stringify(planner.parameters)).not.toContain("~optional");
         const execute = async (tool: AgentTool, args: Record<string, string | boolean>) => {
@@ -153,10 +144,9 @@ describe("the Starter and its worked harness", () => {
         };
         const [shell] = codingTools(wall, ["bash"], (await openHarness(example)).tools);
         if (shell === undefined) throw new Error("Missing bash");
-        const cli = async (flags: string) =>
-          said(await execute(shell, { command: `ana-tool plan-rota ${flags}` }));
-        expect(await cli("--help")).toContain("Path to a rota of your own");
-        expect(JSON.parse(said(await execute(shell, { command: "plan-rota --spec" })))).toEqual(
+        const byPath = async (args: Record<string, string>) =>
+          said(await execute(shell, { command: `"$ANA_TOOLCHAIN/bin/plan-rota" '${JSON.stringify(args)}'` }));
+        expect(JSON.parse(said(await execute(shell, { command: "plan-rota --tool-spec" })))).toEqual(
           EXAMPLE.spec.tools[0],
         );
         const run = async (extra = {}) =>
@@ -165,35 +155,47 @@ describe("the Starter and its worked harness", () => {
           writeFileSync(join(dirs.home, "limits.json"), JSON.stringify(value));
         const imported = await execute(shell, {
           command: `cd public && python3 - <<'PY'
-import json
+import json, os, sys
+sys.path.insert(0, os.path.join(os.environ["ANA_TOOLCHAIN"], "lib"))
 from rota import assess, plan
 from pathlib import Path
 load = lambda name: json.loads(Path("..", name).read_text())
 limits = load("limits.json")
 print(sum(hours for hours, cap in assess(load("rota.json"), limits).values()))
-print(plan(limits, lambda shift: shift["id"]) == plan(limits, lambda shift: 0))
+print(plan(limits) == plan(limits, lambda shift: -shift["hours"]))
+for bad, want in [({"assignments": []}, "uncovered shifts"), ({"assignments": [{"staff": "nope", "shift": "early"}]}, "unknown staff")]:
+    try:
+        assess(bad, limits)
+        assert False
+    except ValueError as err:
+        assert want in str(err)
 PY`,
         });
         expect(said(imported).trim()).toBe("14\nTrue");
         writeFileSync(join(dirs.home, "public", "unrelated.json"), "{");
-        writeFileSync(
-          join(dirs.home, "gap.json"),
-          JSON.stringify({ assignments: WITHIN.assignments.slice(0, 1) }),
-        );
         expect(readHarnessFiles(example, [], []).campaignRefFiles).toEqual([]);
-        for (const draft of ["gap.json", "absent.json"]) {
-          expect(said(await run({ draft }))).toEndWith("Command exited with code 2");
-          expect(existsSync(join(dirs.home, "new"))).toBe(false);
-        }
-        expect(await cli("--limits limits.json --out new/best.json --draft gap.json")).toContain(
-          "uncovered shifts",
+        expect(said(await run({ limits: "absent.json" }))).toEndWith("Command exited with code 2");
+        expect(existsSync(join(dirs.home, "new"))).toBe(false);
+        expect(await byPath({ limits: "limits.json", out: "new/best.json", extra: "bad" })).toContain(
+          "unknown extra",
         );
-        const compared = said(await run({ draft: "over.json" }));
-        expect(compared).toContain("your draft: 2 hours over the limits (ann 14 of 12, bo 6 of 8)");
-        expect(compared).toContain(
-          "Saved 'as listed' to new/best.json. Equally good rotas differ on: nothing.",
+        expect(await byPath({ limits: "limits.json" })).toContain("missing out");
+        const asked = { limits: "limits.json", out: "new/best.json" };
+        const planned = said(await run());
+        expect(planned).toContain(
+          "Saved heuristic (longest-first greedy) rota to new/best.json: 0 hours over the limits (ann 8 of 12, bo 6 of 8). A better schedule may exist.",
         );
-        expect(await cli("--limits limits.json --out new/best.json --draft over.json")).toBe(compared);
+        expect(await byPath(asked)).toBe(planned);
+        expect(
+          said(await execute(shell, { command: "plan-rota --limits limits.json --out new/flags.json" })),
+        ).toContain("Saved heuristic (longest-first greedy) rota to new/flags.json: 0 hours over the limits");
+        writeFileSync(
+          join(dirs.home, "bad-limits.json"),
+          JSON.stringify({ staff: [{ id: "a" }], shifts: [] }),
+        );
+        expect(
+          said(await execute(shell, { command: "plan-rota --limits bad-limits.json --out new/bad.json" })),
+        ).toContain("expected staff[id, maxHours] and shifts[id, hours]");
         expect(readFileSync(join(dirs.home, "new", "best.json"), "utf8").replaceAll(" ", "")).toBe(
           JSON.stringify(WITHIN),
         );
@@ -211,20 +213,9 @@ PY`,
         });
         const chosen = await run();
         expect(chosen.isError).not.toBe(true);
-        expect(said(chosen)).toContain("as listed: 2 hours over the limits (ann 10 of 8, bo 3 of 8)");
-        expect(said(chosen)).toContain(
-          "Saved 'longest first' to new/best.json. Equally good rotas differ on: nothing.",
-        );
-        limitsAre({
-          staff: staff(10, 9),
-          shifts: [
-            { id: "a", hours: 2 },
-            { id: "b", hours: 8 },
-            { id: "c", hours: 7 },
-          ],
-        });
-        expect(said(await run())).toContain("Equally good rotas differ on: b, c.");
-        expect(said(await execute(shell, { command: "plan-rota" }))).toEndWith("Command exited with code 2");
+        expect(said(chosen)).toContain("0 hours over the limits (ann 8 of 8, bo 5 of 8)");
+        for (const command of ["plan-rota", "plan-rota '[]'"])
+          expect(said(await execute(shell, { command }))).toEndWith("Command exited with code 2");
         limitsAre({
           staff: staff(3.3, 1),
           shifts: [
@@ -232,9 +223,13 @@ PY`,
             { id: "late", hours: 2.2 },
           ],
         });
-        expect(said(await run())).toContain("as listed: 0 hours over the limits (ann 3.3 of 3.3, bo 0 of 1)");
+        expect(said(await run())).toContain("0 hours over the limits (ann 3.3 of 3.3, bo 0 of 1)");
         limitsAre({ staff: staff(1, 1), shifts: [{ id: "early", hours: 8 }] });
-        expect(said(await run())).toEndWith("Command exited with code 1");
+        const overRun = await run();
+        expect(overRun.isError).not.toBe(true);
+        expect(said(overRun)).toContain("7 hours over the limits");
+        expect(said(overRun)).not.toContain("Command exited with code");
+        expect(EXAMPLE.guide).not.toContain("import");
       } finally {
         rmSync(dirs.root, { recursive: true, force: true });
         rmSync(dirs.host, { recursive: true, force: true });

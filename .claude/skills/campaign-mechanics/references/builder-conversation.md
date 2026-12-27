@@ -11,23 +11,29 @@ unclaimed.
 
 The Builder calls `compare` from its workspace. The host freezes the pair, asks the Examiner
 for new tasks and registers the held-out draw before any solves. The host releases the opening
-examples for practice and, after each comparison, every family of it that the reference
-did not solve with full credit.
+examples for practice and, after each comparison, every task of it.
 The same Builder conversation receives the result and continues across promotions.
 
 **The Practice Auditor reviews the campaign at two fixed places inside `compare`.** `compare` first
-waits for outstanding work. Before the freeze, one critic advises the Builder and one the Examiner.
-`compare` returns the Builder’s warnings once, in the same notice as practice or releases that
-arrived meanwhile. The next call goes ahead, whether or not the harness changed. The Examiner reads
-its warnings at the top of its next writing request. After the report and the release, the Builder’s
-critic reviews again and its warnings come with the result. At a pause it waits, since nobody would
-read it. A review that a pause or a restart prevented runs when the conversation opens again.
+waits for outstanding work. Before the freeze the work part reads the harnesses and practice work and
+writes to the Builder alone. `compare` returns the Builder’s warnings once, in the same notice as
+practice or releases that arrived meanwhile. If the Builder edits `harness/` to a new digest and
+calls `compare` again, the work part gets one recheck (`practice-<last>-before-2-work` with
+`harnesses/previous/` staged alongside `harnesses/candidate/`); a third call, or a repeat of the
+same digest, goes ahead without another review. The Examiner reads its warnings at the top of its
+next writing request. After the report and the release the Auditor reviews again, and its warnings
+come with the result. At a pause it waits, since nobody would read it. A review that a pause or a
+restart prevented runs when the conversation opens again.
 
-Each critic keeps one conversation for the campaign, saved under `auditor/` beside the log, and can
-send several messages within an hour. A copy without that folder, or a seat on `agy`, starts afresh
-with its earlier messages. Its reader name in `referee.practice` holds the last comparison, the place and the
-recipient, and a review recorded under that name does not run again. A crash, a limit or a spent
-budget ends the review and never the comparison.
+After each comparison, and before the first freeze, a separate exam part runs and writes to the
+Examiner alone. The two parts keep independent persistent conversations across the campaign under
+`auditor/work` and `auditor/exam` (with separate Claude transcripts); neither inherits the other’s
+transcript or messages. A copy of the campaign without a part’s folder, or a seat on `agy`, starts
+that part afresh with only its own earlier messages. Each message is a `referee.practice` event of
+its own as soon as it is sent. The event that closes a part has a reader name with the last comparison, the place and the part
+(plus `-2-` for the single pre-freeze work recheck on a revised digest), and a part recorded under
+that name does not run again. A crash, a limit or a spent budget ends the review and never the
+comparison.
 
 **The Examiner conversation rests between requests.** An explicit `finish` records `exam.finished`
 and suspends the conversation even if no task was added. The clock stops until the next request.
@@ -39,8 +45,8 @@ home. Rehearsals open each request afresh.
 
 **The move table enforces conditions rather than directing the model.** When the move table requires
 a different action from the one the Builder requested, the tool executes the required action and
-reports what it ran (`comparedOf`), preserving the three invariants in `AGENTS.md` section 4. The
-host promotes a winning candidate as soon as its comparison reports a step (`promoteOwed`), or waits
+reports what it ran (`comparisonOf`), preserving the three invariants in `AGENTS.md` section 4. The
+host promotes a winning candidate as soon as its comparison reports a step (`promoteMade`), or waits
 for `promote.ts` under `--hitl`.
 
 **Recorded moves.** Starting a move appends `campaign.move` to the log, tagged with the move table's

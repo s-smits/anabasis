@@ -12,7 +12,7 @@ import {
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { isString, keyIfDefined, keyIfNotNull } from "../meta/json-shape.ts";
-import { availableParallelism, tmpdir } from "../meta/os.ts";
+import { availableParallelism, homedir, tmpdir } from "../meta/os.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { capturedExecPath, type RuntimePlatform, runtimeProcess } from "../meta/process.ts";
 import {
@@ -37,6 +37,7 @@ import {
   closedHome,
   darwinToolchainInstallRoots,
   hostToolchainEnv,
+  pinnedPythonDir,
   toolchainPathDirs,
   userTempRules,
 } from "./toolchain.ts";
@@ -67,7 +68,6 @@ export interface SolveIsolationPolicy {
 export function solveIsolationPolicy(input: {
   repoRoot: string;
   otherTrees?: readonly string[];
-  packRoots?: readonly string[];
   runtime?: OsIsolationRuntime;
   readAllowRoots?: readonly string[];
   network?: boolean;
@@ -78,12 +78,7 @@ export function solveIsolationPolicy(input: {
   if (home === undefined) {
     return { unsupported: "HOME is a relative path, so the wall cannot name the home it closes" };
   }
-  const reads = canonicalRoots([
-    input.repoRoot,
-    ...(input.otherTrees ?? []),
-    ...(input.packRoots ?? []),
-    home,
-  ]);
+  const reads = canonicalRoots([input.repoRoot, ...(input.otherTrees ?? []), home]);
   const sharedTmp = canonicalRoots([tmpdir(), ...userTempRules().shared]);
   const allowedReads = canonicalRoots([...nodeRuntimeReadRoots(), ...(input.readAllowRoots ?? [])]).filter(
     (path) =>
@@ -140,7 +135,7 @@ interface CommandDirectories {
 export function toolTreeSearchDirs(toolTree: string): string[] {
   const found: string[] = [join(toolTree, "bin")].filter(existsSync);
   const queue: { dir: string; depth: number }[] = [{ dir: toolTree, depth: 0 }];
-  for (let visited = 0; visited < TOOL_TREE_MAX_DIRS && visited < queue.length; visited += 1) {
+  for (let visited = 0; visited < TOOL_TREE_MAX_DIRS; visited += 1) {
     const next = queue[visited];
     if (next === undefined) break;
     const { dir, depth } = next;
@@ -187,21 +182,18 @@ function commandSearchPath(toolTree: string | null, toolBuild: string | null, so
           ...toolTreeSearchDirs(source).map((path) => join(toolTree, relative(source, path))),
           ...toolchainSearchDirs(null, toolBuild),
         ];
-  return [...new Set([...own, dirname(realpathSync.native(capturedExecPath)), ...toolchainPathDirs()])].join(
-    ":",
-  );
+  const bunDir = dirname(realpathSync.native(capturedExecPath));
+  const host = toolchainPathDirs();
+  const at = host[0] === pinnedPythonDir(homedir()) ? 1 : 0;
+  return [...new Set([...own, ...host.slice(0, at), bunDir, ...host.slice(at)])].join(":");
 }
-
-export const toolCliDir = (staged: string): string => join(staged, "tool-cli");
 
 function commandIsolationEnvironment(
   dirs: CommandDirectories,
 ): Record<string, string> & { readonly PATH: string } {
-  const cli = toolCliDir(dirs.staged);
-  const path = commandSearchPath(dirs.toolTree, dirs.toolBuild, dirs.overlay?.lower);
   return {
     ...hostToolchainEnv(),
-    PATH: existsSync(cli) ? `${cli}:${path}` : path,
+    PATH: commandSearchPath(dirs.toolTree, dirs.toolBuild, dirs.overlay?.lower),
     HOME: dirs.home,
     TMPDIR: dirs.temp,
     TEMP: dirs.temp,
@@ -218,6 +210,7 @@ function commandIsolationEnvironment(
     LANG: "en_US.UTF-8",
     MPLBACKEND: "Agg",
     PIP_BREAK_SYSTEM_PACKAGES: "1",
+    UV_NO_CONFIG: "1",
     UV_VENV_RELOCATABLE: "1",
     OMP_NUM_THREADS: "1",
     OPENBLAS_NUM_THREADS: "1",

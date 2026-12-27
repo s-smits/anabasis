@@ -1,16 +1,20 @@
+import { type ChildProcess, spawn as nodeSpawn } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
 import {
   closeSync,
   lockExclusiveSync,
   lstatSync,
   mkdirSync,
   openSync,
+  readFileSync,
   readlinkSync,
   renameSync,
   rmSync,
   symlinkSync,
 } from "./filesystem.ts";
 import { developerTool } from "./darwin.ts";
-import { keyIfDefined } from "./json-shape.ts";
+import { capturedJsonParse, capturedJsonStringify } from "./json-runtime.ts";
+import { asRecord, isString, keyIfDefined } from "./json-shape.ts";
 import { basename, dirname, join } from "./path.ts";
 import { hostname, tmpdir } from "./os.ts";
 import { asError, capturedSpawn, errorCode, errorMessage, raceTimed, runtimeProcess } from "./process.ts";
@@ -335,7 +339,7 @@ let ownHolder: string | null = null;
 
 function recordOf(pid: number): string | null {
   const { stdout } = runSync(["/bin/ps", "-o", "lstart=", "-p", String(pid)], {
-    env: { ...runtimeProcess.env, TZ: "UTC", LC_ALL: "C" },
+    env: { PATH: runtimeProcess.env.PATH ?? "/usr/bin:/bin", TZ: "UTC", LC_ALL: "C" },
   });
   const start = decodeOutput(stdout).trim();
   return start === "" ? null : `${String(pid)} ${hostname()} ${start}`;
@@ -411,6 +415,121 @@ export function release(file: string, restore = ""): void {
   } catch {
     // A record left behind reads as free once this process ends.
   }
+}
+
+const STDERR_TAIL_CHARS = 2048;
+
+export const SECRET_ENV_NAME = /(?:_TOKEN|_KEY|_SECRET|_PASSWORD|_CREDENTIALS?)(?:_?\d+|_JSON)?$/iu;
+export const SECRET_STDIN_FLAG = "ANA_SECRET_STDIN";
+const SECRET_FLUSH_MS = 5000;
+
+export function splitSecretEnv(env: Readonly<Record<string, string | undefined>>): {
+  readonly clean: Record<string, string | undefined>;
+  readonly secrets: Record<string, string>;
+} {
+  const clean: Record<string, string | undefined> = {};
+  const secrets: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (key === SECRET_STDIN_FLAG) continue;
+    if (value !== undefined && SECRET_ENV_NAME.test(key)) secrets[key] = value;
+    else clean[key] = value;
+  }
+  return { clean, secrets };
+}
+
+export function loadSecretStdin(): void {
+  if (runtimeProcess.env.ANA_SECRET_STDIN !== "1") return;
+  delete runtimeProcess.env.ANA_SECRET_STDIN;
+  const raw = readFileSync(0, "utf8").trim();
+  if (raw === "") throw new Error(`${SECRET_STDIN_FLAG} was set but stdin held no credentials`);
+  const parsed = asRecord(capturedJsonParse(raw));
+  if (parsed === null) throw new Error(`${SECRET_STDIN_FLAG} stdin payload must be a JSON object`);
+  for (const [key, value] of Object.entries(parsed)) {
+    if (isString(value)) runtimeProcess.env[key] = value;
+  }
+}
+
+export async function spawnDetachedWithSecretStdin(
+  command: readonly string[],
+  options: {
+    readonly cwd: string;
+    readonly env: Readonly<Record<string, string | undefined>>;
+    readonly stdout: number;
+    readonly stderr: number;
+    readonly useSecretStdin: boolean;
+  },
+): Promise<number> {
+  const [bin, ...args] = command;
+  if (bin === undefined) throw new Error("spawnDetachedWithSecretStdin requires a command");
+  const { clean, secrets } = options.useSecretStdin
+    ? splitSecretEnv(options.env)
+    : {
+        clean: Object.fromEntries(Object.entries(options.env).filter(([key]) => key !== SECRET_STDIN_FLAG)),
+        secrets: {},
+      };
+  const hasSecrets = Object.keys(secrets).length > 0;
+  const child = nodeSpawn(bin, args, {
+    cwd: options.cwd,
+    env: hasSecrets ? { ...clean, [SECRET_STDIN_FLAG]: "1" } : clean,
+    detached: true,
+    stdio: [hasSecrets ? "pipe" : "ignore", options.stdout, options.stderr],
+  });
+  const pid = await new Promise<number>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("spawn", () => {
+      if (child.pid === undefined) reject(new Error(`failed to spawn ${bin}`));
+      else resolve(child.pid);
+    });
+  });
+  child.on("error", () => undefined);
+  const { stdin } = child;
+  if (hasSecrets && stdin !== null) {
+    const flushed = new Promise<void>((resolve, reject) => {
+      stdin.once("error", reject);
+      stdin.end(`${capturedJsonStringify(secrets)}\n`, () => resolve());
+    });
+    await raceTimed(flushed, {
+      ms: SECRET_FLUSH_MS,
+      signal: null,
+      onAbort: "",
+      onTimeout: () => new Error(`timed out delivering secrets to ${bin}`),
+    });
+  }
+  child.unref();
+  return pid;
+}
+
+export function spawnWithSecretFd(
+  command: string,
+  args: readonly string[],
+  options: {
+    readonly cwd?: string;
+    readonly env: Record<string, string | undefined>;
+    readonly signal?: AbortSignal;
+    readonly secret: string;
+  },
+): ChildProcess & { readonly stdin: Writable; readonly stdout: Readable; readonly stderrTail: () => string } {
+  const child = nodeSpawn(command, args, {
+    ...keyIfDefined("cwd", options.cwd),
+    env: options.env,
+    stdio: ["pipe", "pipe", "pipe", "pipe"],
+    ...keyIfDefined("signal", options.signal),
+  });
+  let tail = "";
+  const redact = (text: string) =>
+    options.secret === "" ? text : text.replaceAll(options.secret, "[redacted]");
+  child.stderr?.on("data", (chunk: Buffer | string) => {
+    tail = redact(`${tail}${String(chunk)}`).slice(-STDERR_TAIL_CHARS);
+  });
+  child.stderr?.on("error", () => undefined);
+  const fd3 = child.stdio[3];
+  if (fd3 !== null && fd3 !== undefined && "end" in fd3) {
+    fd3.on("error", () => undefined);
+    fd3.end(options.secret);
+  }
+  const { stdin, stdout } = child;
+  if (stdin === null || stdout === null) throw new Error("spawnWithSecretFd did not open stdin/stdout pipes");
+  return Object.assign(child, { stdin, stdout, stderrTail: () => tail.trim() });
 }
 
 export async function pooled<Item, Result>(

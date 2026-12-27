@@ -1,7 +1,7 @@
 import DOMAINS from "../tools/runs/domains.json" with { type: "json" };
 import { domainOf } from "../tools/runs/registry.ts";
 import { afterAll, describe, expect, test } from "bun:test";
-import { hashJsonValue, treeContent } from "../src/meta/digest.ts";
+import { carriedTreeDigest } from "../src/meta/digest.ts";
 import {
   chmodSync,
   existsSync,
@@ -15,8 +15,9 @@ import {
 } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
+import { capturedExecPath, processAnswers, runtimeProcess } from "../src/meta/process.ts";
 import { dirname, join } from "../src/meta/path.ts";
+import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { benchesOf } from "../tools/runs/host-config.ts";
 import { parseRolloutLog } from "../studies/harness2/runner.ts";
 import {
@@ -49,6 +50,7 @@ import { append, read } from "../src/kernel/log.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 import { containing } from "./helpers/matchers.ts";
 import { lay } from "./helpers/lay.ts";
+import { waitFor } from "./helpers/processes.ts";
 
 const scratch: string[] = [];
 const HOSTS = JSON.stringify([
@@ -180,8 +182,6 @@ describe("runs bench", () => {
     expect(steps[7]).toContain("you@bench");
     expect(steps[7]).toContain(`pi:${RUN}`);
     expect(steps[7]).toContain("pi:base");
-    expect(steps[7]).toContain("--yes && ");
-    expect(steps[7]).not.toContain("--yes; ");
     expect([
       conditionOf({}),
       conditionOf({ runtime: "pi", solver: "opus", effort: "high" }),
@@ -229,6 +229,32 @@ describe("runs bench", () => {
     expect(withTasks[7]).toContain("g/task1");
     expect(withTasks[7]).not.toContain("g/task2");
     expect(withTasks[8]).not.toContain("--exercise");
+  });
+
+  test("the plain half follows on work that was marked, and on neither an empty first half nor a stop", async () => {
+    const cases = [
+      { code: 0, marks: 1, ran: ["ref-a1", "base-ref-a1"] },
+      { code: 1, marks: 1, ran: ["ref-a1", "base-ref-a1"] },
+      { code: 1, marks: 0, ran: ["ref-a1"] },
+      { code: 143, marks: 1, ran: ["ref-a1"] },
+    ];
+    await Promise.all(
+      cases.map(async ({ code, marks, ran }) => {
+        const store = mkdtempSync(join(tmpdir(), "ana-bench-halves-"));
+        scratch.push(store);
+        const sitting = join(store, "sitting.sh");
+        writeFileSync(
+          sitting,
+          `echo "$3" >> '${store}/ran'\n[ "$3" = ref-a1 ] || exit 0\nmkdir -p '${store}/judged/ref-a1'\n[ ${String(marks)} = 0 ] || echo {} > '${store}/judged/ref-a1/g__task1.json'\nexit ${String(code)}\n`,
+        );
+        const plan = planOf({ runner: undefined, store: `'${store}'`, sitting: `sh '${sitting}'` });
+        const roll = stepsOf(plan).at(-1)?.command ?? [];
+        const line = decodeOutput(runSync([...roll]).stdout);
+        const pid = Number(/process (\d+)/u.exec(line)?.[1]);
+        await waitFor(() => !processAnswers(pid));
+        expect(readFileSync(join(store, "ran"), "utf8").trim().split("\n")).toEqual(ran);
+      }),
+    );
   });
 
   test("native pi supports starter fallback and refuses unknown baseline names", async () => {
@@ -643,7 +669,7 @@ describe("runs bench", () => {
 
     const extTree = join(dir, "external-tree");
     lay(extTree, { "harness/agent/tools-spec.json": '{"presets":["bash"],"tools":[]}\n' });
-    const extDigest = hashJsonValue(treeContent(join(extTree, "harness")));
+    const extDigest = carriedTreeDigest(join(extTree, "harness"));
     writeFileSync(
       join(extTree, "export.json"),
       JSON.stringify({ harness: DIGEST, mode: "pi", exportDigest: extDigest }),
@@ -813,12 +839,19 @@ async function checkBenchPreview(dir: string) {
   writeFileSync(sitting, "#!/bin/sh\necho Python 3.12\n");
   chmodSync(sitting, 0o755);
   const repo = join(import.meta.dir, "..");
-  const runs = (entry: Partial<typeof STATS> & { minPromo?: number }, ...args: string[]) =>
+  const runsWith = (
+    entry: Partial<typeof STATS> & { minPromo?: number },
+    extra: Record<string, string>,
+    ...args: string[]
+  ) =>
     made.runScriptAsync("tools/runs/cli.ts", args, {
       ANA_HOSTS: JSON.stringify([{ name: "bench", ssh: "you@bench", tree: repo, bun: capturedExecPath }]),
       EVAL_RUNNER: JSON.stringify([{ ...STATS, store: dir, sitting, ...entry }]),
       FAKE_EXECUTE: "1",
+      ...extra,
     });
+  const runs = (entry: Partial<typeof STATS> & { minPromo?: number }, ...args: string[]) =>
+    runsWith(entry, {}, ...args);
   const preview = (entry: Parameters<typeof runs>[0], ...flags: string[]) =>
     runs(entry, "bench", RUN, ...flags);
   append(log, "campaign.opened", { starter: "s" });
@@ -900,7 +933,7 @@ async function checkBenchPreview(dir: string) {
   append(log, "harness.promoted", { harness: "h3", from: "s" });
   append(log, "harness.reverted", { harness: DIGEST, from: "h3" });
   const contacted = sittingCalls().length;
-  expect(settingsOf(RUN, benches({ ...STATS, name: "jobbench" })).minPromo).toBe(2);
+  expect(settingsOf(RUN, benches({ ...STATS, name: "jobbench" })).minPromo).toBe(1);
   expect(await preview({ minPromo: 2 })).toMatchObject({
     code: 1,
     err: containing("1 retained promotion(s), below statbench's threshold of 2"),
@@ -914,23 +947,36 @@ async function checkBenchPreview(dir: string) {
   expect(await runs({}, "pause", RUN, "--after", "reported", "--eval")).toMatchObject({
     code: 0,
     out: containing(
-      "nothing is done without --yes\nstats-fresh-opus-builder: aaaaaaaa is read already as pi-q2",
+      "nothing is done without --yes\nstats-fresh-opus-builder: aaaaaaaa is read already as pi-aaaaaaaa, pi-q2",
     ),
   });
   const base = await preview({});
   expect(base.code).toBe(0);
-  expect(base.out).toContain("aaaaaaaa is read already as pi-q2");
+  expect(base.out).toContain("aaaaaaaa is read already as pi-aaaaaaaa, pi-q2");
   expect(sittingCalls().at(-1)?.args.at(-1)).toContain(STATS.name);
-  expect(base.out).not.toContain("pi-aaaaaaaa");
   expect(await preview({}, "--baseline", "starter")).toMatchObject({
     code: 0,
-    out: containing("pi-aaaaaaaa"),
+    out: containing("aaaaaaaa is read already as pi-aaaaaaaa, pi-q2; --as reads it again"),
   });
   await expect(bench([RUN, "--max-usd", "0"])).rejects.toThrow("--max-usd takes a positive number");
   expect(await preview({}, "--harness", DIGEST, "--as", "base-x")).toMatchObject({
     code: 1,
     err: containing("reserved baseline prefix"),
   });
+  expect(
+    await runsWith(
+      {},
+      { ANA_PYTHON: "9.9.9" },
+      "bench",
+      RUN,
+      "--harness",
+      DIGEST,
+      "--as",
+      "pi-oos",
+      "--login",
+      "3",
+    ),
+  ).toMatchObject({ code: 1, err: containing("bench is out of step where a seat would find it") });
   const capped = await preview(
     {},
     "--harness",

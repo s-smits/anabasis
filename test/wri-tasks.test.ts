@@ -7,12 +7,9 @@ import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
-import { siblingRows } from "../tools/wri/drafted.ts";
-import { inputPaths, VALUE_BYTES } from "../tools/wri/tasks.ts";
-import { lay } from "./helpers/lay.ts";
+import { VALUE_BYTES } from "../tools/wri/tasks.ts";
 
 const TRIS = { volume_L: 1, systems: ["Tris"] };
-const BLIND = [/step/u, /wins/u, /\b7\b/u, /pass/u, /HIDDEN-VALUE/u];
 const SCORED = "b".repeat(64);
 const PRACTISED = "e".repeat(64);
 const STARTER = "1".repeat(64);
@@ -119,20 +116,6 @@ describe("the scored tasks", () => {
     expect(out).not.toContain("in the pack");
     expect(out).not.toContain("HIDDEN-VALUE");
   });
-
-  it("ignores plain files in the archive root and inside host folders when scanning siblings", () => {
-    const archive = join(dir, "sibling-archive");
-    lay(archive, {
-      "here/camp-a": null,
-      "README.md": "not a host folder\n",
-      "here/notes.txt": "not a campaign folder\n",
-    });
-    const siblingLog = join(archive, "here", "camp-a", "log.jsonl");
-    append(siblingLog, "campaign.opened", { prompt: "shared prompt" });
-    const rows = siblingRows("shared prompt", archive, join(archive, "here", "other", "log.jsonl"));
-    expect(rows[0]).toContain(": 1");
-    expect(rows[1]).toContain("here/camp-a: no standing draft");
-  });
 });
 
 const blindLog = join(dir, "camp-x", "log.jsonl");
@@ -174,24 +157,6 @@ append(blindLog, "comparison.reported", {
 
 const run = (...args: string[]) => tasksOf(blindLog, ...args);
 
-describe("the shape of each task", () => {
-  it("names each key path with its kind and sizes, and no value, a JSON text counting as text", () => {
-    expect(inputPaths({ wards: [{ id: "W1" }, { id: "W22", beds: 4 }], spec: '{"inner":"x"}' })).toBe(
-      "wards list(2); wards[].id text(2-3); wards[].beds number; spec text(13)",
-    );
-  });
-
-  it("prints one line a task, marks the practised one, and prints nothing blind readers may not see", () => {
-    const { code, out } = run("--shape");
-    expect(code).toBe(0);
-    const lines = out.trim().split("\n");
-    expect(lines).toHaveLength(2);
-    expect(lines[1]).toContain("x-1-002  practised, never scored");
-    for (const value of ["W22", "VALUE-IN-JSON", "rrrr"]) expect(out).not.toContain(value);
-    for (const banned of BLIND) expect(out).not.toMatch(banned);
-  });
-});
-
 describe("one task whole", () => {
   it("cuts a text past VALUE_BYTES and says so, printing no hidden value", () => {
     const { out } = run("--task", "x-1-001");
@@ -203,17 +168,8 @@ describe("one task whole", () => {
   });
 });
 
-describe("the grade rows", () => {
-  it("writes a row a scored task and a row a measured version, full digest, grades blank, no outcome", () => {
-    const { out } = run("--rows");
-    expect(out.replace(/\n$/u, "").split("\n")).toEqual([
-      "task\tcamp-x\tx-1-001\t",
-      `version\tcamp-x\t${FRESH}\t`,
-    ]);
-    for (const banned of BLIND) expect(out).not.toMatch(banned);
-  });
-
-  it("excludes unexecuted screened suffixes from scored tasks and --rows, and marks executed unscored tasks separately", () => {
+describe("where each task stands", () => {
+  it("excludes unexecuted screened suffixes from scored tasks, and marks executed unscored tasks separately", () => {
     const screenedLog = join(dir, "screened", "log.jsonl");
     mkdirSync(join(dir, "screened"), { recursive: true });
     const [vScored, vDisputed, vScreened] = ["1".repeat(64), "2".repeat(64), "3".repeat(64)];
@@ -247,8 +203,6 @@ describe("the grade rows", () => {
     expect(body).toContain("s-1  written by x-1  scored in g-1");
     expect(body).toContain("s-2  written by x-1  executed, not scored in g-1");
     expect(body).not.toContain("s-3");
-    const rows = tasksOf(screenedLog, "--rows").out.replace(/\n$/u, "").split("\n");
-    expect(rows).toEqual(["task\tscreened\ts-1\t", `version\tscreened\t${FRESH}\t`]);
 
     const emptyCases: readonly [string, JsonObject | null][] = [
       ["open-unreported", null],
@@ -290,7 +244,6 @@ describe("the grade rows", () => {
       });
       if (rep !== null) append(emptyLog, "comparison.reported", rep);
       expect(tasksOf(emptyLog).out).not.toContain("  scored in g-1");
-      expect(tasksOf(emptyLog, "--rows").out.trim()).toBe(`version\t${slug}\t${FRESH}`);
       if (slug === "capped-nothing") {
         expect(tasksOf(emptyLog).out).not.toContain("  executed, not scored in g-1");
         const cid = recordCondition(emptyLog, {

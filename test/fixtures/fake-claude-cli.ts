@@ -38,7 +38,9 @@ function usage(): { subtype: "success"; response: unknown } | { subtype: "error"
     : { subtype: "error", error: read.error };
 }
 
-function record(entry: { stdin: Sent } | { argv: string[]; env: NodeJS.ProcessEnv; cwd: string }): void {
+function record(
+  entry: { stdin: Sent } | { argv: string[]; env: NodeJS.ProcessEnv; cwd: string; secret?: string },
+): void {
   appendFileSync(launch, `${JSON.stringify({ pid: process.pid, ...entry })}\n`);
 }
 
@@ -68,7 +70,19 @@ function answer(line: string): void {
   }
 }
 
-record({ argv: process.argv.slice(2), env: Bun.env, cwd: process.cwd() });
+const secretFd = Number(
+  Bun.env.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR ?? Bun.env.CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR ?? "",
+);
+const secret = Number.isInteger(secretFd) && secretFd >= 3 ? readFileSync(secretFd, "utf8") : undefined;
+if (existsSync(join(home, "stderr-crash"))) {
+  throw new Error(`auth failed for ${secret ?? "none"}: detail-42`);
+}
+record({
+  argv: process.argv.slice(2),
+  env: Bun.env,
+  cwd: process.cwd(),
+  ...(secret === undefined ? {} : { secret }),
+});
 let pending = "";
 process.stdin.on("data", (chunk: Buffer) => {
   pending += chunk.toString("utf8");

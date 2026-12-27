@@ -50,6 +50,7 @@ import { money, seconds } from "../views/campaign-data.ts";
 import { campaignAnswer, campaignsAnswer, harnessesIn, PUBLIC_ENDINGS, readAll } from "./campaigns.ts";
 import {
   campaignAt,
+  examTier,
   type Found,
   type Handler,
   type Log,
@@ -76,7 +77,14 @@ const SEAT_LABELS: Record<string, string | null> = {
   referee: null,
   solve: null,
 } satisfies Record<TraceRole, string | null>;
-const UNSAID = new Set(["verdict", "condition.recorded", "referee.finding", "referee.pair", "referee.brief"]);
+const UNSAID = new Set([
+  "verdict",
+  "condition.recorded",
+  "referee.finding",
+  "referee.pair",
+  "referee.marks",
+  "referee.brief",
+]);
 const STRIPPED = new Set(["task.proposed", "verdict", "task.feasible", "exam.drafted"]);
 const WAITS: Record<string, string> = {
   provider: "for the provider's limit to reset",
@@ -115,9 +123,41 @@ const checkerLine = (d: LogEvent["data"], kind: string) =>
     when(many(d.faults), (n) => plural(n, "fault")),
   );
 
-const FORMATTERS: Record<string, (d: LogEvent["data"], kind: string) => string> = {
-  "referee.practice": (d) =>
-    joined("Practice audit", when(asString(d.to), (to) => `To ${to}`) ?? "No handover", asString(d.crash)),
+const FORMATTERS: Record<string, (d: LogEvent["data"], kind: string, exam: boolean) => string> = {
+  "referee.practice": (d, _kind, exam) => {
+    const reader = textOf(d.reader);
+    const side = reader.endsWith("-exam") ? "exam" : reader.endsWith("-work") ? "work" : null;
+    const place = reader.includes("-before-") ? "before" : reader.includes("-after-") ? "after" : null;
+    const recheck = /-(?:before|after)-\d+-(?:work|exam)$/u.test(reader) ? "recheck" : null;
+    const crashText = asString(d.crash);
+    const crash = hasText(crashText) ? (exam || side !== "exam" ? crashText : "crashed") : null;
+    return joined(
+      "Practice audit",
+      side,
+      place,
+      recheck,
+      when(asString(d.to), (to) => `To ${to}`),
+      when(asNumber(d.turns), (n) => plural(n, "turn")),
+      d.cut === true ? "cut" : null,
+      crash,
+    );
+  },
+  "referee.batch": (d, _kind, exam) => {
+    const [reviewed, repaired, returned] = [many(d.reviewed), asNumber(d.repaired), asNumber(d.returned)];
+    const hasCounts = [reviewed, repaired, returned].some((n) => n !== null && n > 0);
+    const errorText = asString(d.error);
+    const fail = hasText(errorText) ? (exam ? errorText : "failed") : null;
+    return fail !== null && !hasCounts
+      ? joined("New tasks attacked", fail)
+      : joined(
+          "New tasks attacked",
+          when(reviewed, (n) => `${String(n)} stand`),
+          when(repaired, (n) => `${String(n)} repaired`),
+          when(returned, (n) => `${String(n)} returned`),
+          fail,
+        );
+  },
+  "referee.repair": (d) => joined("Task repaired", asString(d.task)),
   "campaign.opened": (d) =>
     joined(
       "Campaign opened",
@@ -133,8 +173,11 @@ const FORMATTERS: Record<string, (d: LogEvent["data"], kind: string) => string> 
       when(asNumber(d.minutes), (n) => `${String(n)} min a solve`),
       when(asNumber(d.solves), (n) => `${plural(n, "rollout")} per arm`),
     ),
-  "campaign.move": (d) =>
-    joined(`Move: ${textOf(d.move, "?")}`, d.move === "accept" ? null : asString(d.why)),
+  "campaign.move": (d, _kind, exam) =>
+    joined(
+      `Move: ${textOf(d.move, "?")}`,
+      !exam && (d.move === "accept" || d.move === "draft") ? null : asString(d.why),
+    ),
   "campaign.word": (d) => joined(`Operator signal: ${textOf(d.word, "?")}`, asString(d.why)),
   "campaign.ended": (d) =>
     joined(
@@ -202,7 +245,7 @@ const endingWords = (e: unknown): string =>
         ? "flagged"
         : (asString(e.kind) ?? textOf(e.outcome, "ended"));
 
-const linesIn = once(({ events }) => {
+function buildLines(events: readonly LogEvent[], exam: boolean): readonly TimelineRow[] {
   const lines: Open[] = [];
   const [open, held] = [new Map<string, Open>(), new Map<string, string>()];
   const solveKey = (d: LogEvent["data"]) => `${textOf(d.task, "?")} ${textOf(d.comparison)}`;
@@ -291,7 +334,7 @@ const linesIn = once(({ events }) => {
     start(
       entry,
       GROUP_OF[kind] ?? "campaign",
-      FORMATTERS[kind]?.(data, kind) ?? `${plain.charAt(0).toUpperCase()}${plain.slice(1)}`,
+      FORMATTERS[kind]?.(data, kind, exam) ?? `${plain.charAt(0).toUpperCase()}${plain.slice(1)}`,
     );
   }
   return lines.map(({ row, until, turns, calls, compactions, said }) => ({
@@ -303,11 +346,17 @@ const linesIn = once(({ events }) => {
       compactions === 0 ? null : plural(compactions, "compaction"),
     ),
   }));
-});
+}
+
+const linesIn = once(({ events }) => ({
+  default: buildLines(events, false),
+  exam: buildLines(events, true),
+}));
 
 function logAnswer(reading: Reading, query: Query<"log">): Timeline {
   const { log, issues } = campaignAt(reading, query.key);
-  return { tier: reading.tier, issues, rows: linesIn(log), events: log.events.length };
+  const rows = examTier(reading.tier) ? linesIn(log).exam : linesIn(log).default;
+  return { tier: reading.tier, issues, rows, events: log.events.length };
 }
 
 function eventAnswer(reading: Reading, query: Query<"event">): LogEventDetail {

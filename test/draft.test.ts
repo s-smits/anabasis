@@ -1,4 +1,4 @@
-import { countedSolves, practiceRan, solverLast, solvesIn } from "../src/kernel/solves.ts";
+import { countedSolves, practiceRan, solvesIn } from "../src/kernel/solves.ts";
 import { cutSessions } from "../src/kernel/trace.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
@@ -15,19 +15,28 @@ import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
 import { DIFFICULTY_SCALE } from "../src/examiner/difficulty.ts";
-import { FULL_CREDIT, systemPrompt } from "../src/examiner/prompt.ts";
+import { ASKED, POINTED, systemPrompt } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults, departure, frozenChecker } from "../src/kernel/acceptance.ts";
 import { TIE_TOLERANCE } from "../src/kernel/compare.ts";
-import { codeObjective, objectiveLine, publicObjective } from "../src/kernel/contract.ts";
+import {
+  codeObjective,
+  contractHash,
+  type Objective,
+  objectiveLine,
+  publicObjective,
+} from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
+import { taskVersion } from "../src/kernel/task.ts";
 import { billedAll } from "../src/kernel/meter.ts";
 import { HOST_TOOLS_FILE, pinnedEngines, readBrief, verifierToolsDigest } from "../src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { hashJsonValue, sha256OfFile } from "../src/meta/digest.ts";
 import {
   chmodSync,
+  existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -46,7 +55,9 @@ import { campaignLog, openCampaign, packNamed } from "../tools/campaign/campaign
 import {
   contractOf,
   draftReading,
+  packageOf,
   packControls,
+  plainAnswers,
   readPack,
   stagedExamOf,
   stageExam,
@@ -74,6 +85,7 @@ import {
 import { present } from "./helpers/matchers.ts";
 import { scriptedModel } from "./helpers/fixture-pack.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
+import { withPoints } from "./helpers/points.ts";
 
 const OBJECTIVE = { quantity: "mass in kg", direction: "lower" } as const;
 const SOLVER = "claude/claude-opus-5-5";
@@ -123,7 +135,7 @@ const PROMPTED: Parameters<typeof nextAction>[1] = {
   patience: 3,
   unprepared: false,
   practice: null,
-  wanted: { target: 12, level: 0.02, solves: 2 },
+  wanted: { target: 12, level: 0.02, solves: 2, judged: false },
   prompted: true,
   admits: [],
   left: null,
@@ -248,11 +260,13 @@ describe("draft shape and session gate", () => {
     const mixedDraft: Draft = {
       ...RUBRIC_DRAFT,
       objective: { ...RUBRIC_OBJECTIVE, items: [...RUBRIC_OBJECTIVE.items, judgeItem] },
+      tasks: withPoints(RUBRIC_DRAFT.tasks),
     };
     const judgedBy = (rest: string): Draft => ({
       ...SOUND,
       evaluator: `${SOUND.evaluator}${rest}`,
       objective: { ...RUBRIC_OBJECTIVE, items: [judgeItem] },
+      tasks: withPoints(SOUND.tasks),
     });
     const multiRule: Draft = {
       ...SOUND,
@@ -288,8 +302,6 @@ describe("draft shape and session gate", () => {
       [{ ...SOUND, checks: [...SOUND.checks, ...SOUND.checks] }, "check-product is named twice"],
       [{ ...SOUND, tasks: SOUND.tasks.slice(1) }, "example tasks, and at least"],
       [{ ...SOUND, tasks: SOUND.tasks.map((task) => ({ ...task, hidden: null })) }, "needs `hidden`"],
-      [{ ...SOUND, evaluatorLanguage: "typescript" }, "supply `evaluator` source in Python"],
-      [{ ...SOUND, answerFormat: { type: "object" } }, "answered in plain files"],
       [{ ...PY_HIDDEN_DRAFT, evaluator: "def broken(:\n" }, "Python check program did not parse"],
       [{ ...SOUND, evaluator: "other = {}\n" }, "does not define `CHECKS`"],
       [{ ...MEASURED, evaluator: SOUND.evaluator }, "does not define `def objective"],
@@ -327,9 +339,11 @@ describe("draft shape and session gate", () => {
       [judgedBy("objective = lambda request, runtime: 1\n"), "rather than `def objective`"],
       [{ ...SOUND, objective: { ...OBJECTIVE, items: [judgeItem] } }, 'requires direction "higher"'],
       [mixedDraft, "first-party judging reviewer", "code-only"],
+      [{ ...mixedDraft, tasks: RUBRIC_DRAFT.tasks }, "example 0: `hidden.points` holds 0 points"],
     ];
     const broken = draftFaults({
       ...MEASURED,
+      tasks: withPoints(MEASURED.tasks),
       evaluator: "def objective(:",
       objective: { ...RUBRIC_OBJECTIVE, items: [judgeItem] },
     });
@@ -357,7 +371,12 @@ describe("draft shape and session gate", () => {
       expect(mode.opening.split("\n\n")).toHaveLength(4 + 2 * extra.length);
       expect(mode.opening).toContain(prompt);
       expect(mode.system).toContain("treat any grading formula in the brief as a proposal");
-      expect(mode.system.includes("score the computed work and let a Judge decide")).toBe(lane === "judged");
+      for (const text of [
+        "Points alone suit work where the figures follow from standard methods",
+        ASKED,
+        POINTED,
+      ])
+        expect(mode.system.includes(text)).toBe(lane === "judged");
       const put = toolOf(mode);
       expect(/judge/iu.test(JSON.stringify(put.parameters))).toBe(lane === "judged");
       const check = (args: JsonObject): void => {
@@ -376,15 +395,17 @@ describe("draft shape and session gate", () => {
     }
   });
 
-  it("freezes weightless judgements, which settle ties only beside code items", async () => {
+  it("freezes weightless judgements, whose points carry half of the total beside code items and all of it alone", async () => {
     for (const code of [[], RUBRIC_OBJECTIVE.items]) {
       const s = seat("draft", []);
       const mode = drafting({ ...s.request, reading: async () => ({ faults: [], notes: [] }) }, async (act) =>
         act(),
       );
       const put = toolOf(mode);
+      const base = code.length === 0 ? SOUND : RUBRIC_DRAFT;
       const draft = {
-        ...(code.length === 0 ? SOUND : RUBRIC_DRAFT),
+        ...base,
+        tasks: withPoints(base.tasks),
         objective: { ...RUBRIC_OBJECTIVE, items: [...code, judgeItem] },
       };
       const args = draftArgs(draft);
@@ -395,10 +416,10 @@ describe("draft shape and session gate", () => {
       await invoke(put, "put", args);
       const frozen = present(draftOf(read(s.log))?.objective);
       expect(frozen).toStrictEqual(draft.objective);
-      const tied = code.length > 0;
-      expect(codeObjective(frozen)).toEqual(tied ? RUBRIC_OBJECTIVE : undefined);
-      expect(judgeWeightsFor(frozen)?.tieBreak === true).toBe(tied);
-      expect(objectiveLine(frozen).includes("where code does not decide")).toBe(tied);
+      const mixed = code.length > 0;
+      expect(codeObjective(frozen)).toEqual(mixed ? RUBRIC_OBJECTIVE : undefined);
+      expect(judgeWeightsFor(frozen)).toEqual({ code: mixed ? 1 : 0, judge: 1, marks: true });
+      expect(objectiveLine(frozen).includes("for half of the total")).toBe(mixed);
       expect(JSON.stringify(publicObjective(frozen))).not.toContain(judgeItem.criterion);
       expect(draftFaults(draft, "code-only").join(" ")).toContain("first-party judging reviewer");
     }
@@ -469,9 +490,9 @@ describe("draft shape and session gate", () => {
     expect(
       [RUBRIC_OBJECTIVE.items, [...RUBRIC_OBJECTIVE.items, judged], [judged]].map(
         (items) =>
-          /The Judge (decides|compares)/u.exec(systemPrompt({ ...RUBRIC_OBJECTIVE, items }))?.[1] ?? null,
+          /ranked by (its share|the mean)/u.exec(systemPrompt({ ...RUBRIC_OBJECTIVE, items }))?.[1] ?? null,
       ),
-    ).toEqual([null, "decides", "compares"]);
+    ).toEqual([null, "the mean", "its share"]);
 
     const walledSeat = seat("draft", [drafted(SOUND), finish]);
     const seenPaths: { home: string; cwd: string | undefined }[] = [];
@@ -533,15 +554,13 @@ describe.concurrent("staging and offline verifier cell reading", () => {
     const first = sweptWith("Every figure carries its unit and source.");
     const second = sweptWith("Answer B is always the better one.");
     expect([second, capturedJsonStringify(first).includes("unit and source")]).toEqual([first, false]);
-    const unjudged = { ...OBJECTIVE, items: [{ id: "a", weight: 1 }] };
-    expect(
-      sweepResources({ ...brief, objective: unjudged }).find(({ name }) => name === "public-objective")
-        ?.content,
-    ).toEqual([{ ...unjudged, statement: objectiveLine(unjudged) }]);
+    const aimOf = (objective: Objective) =>
+      sweepResources({ ...brief, objective }).find(({ name }) => name === "public-objective")?.content;
+    expect(aimOf({ ...OBJECTIVE, items: [{ id: "a", weight: 1 }] })).toBeUndefined();
+    expect(aimOf(OBJECTIVE)).toEqual([{ ...OBJECTIVE, statement: objectiveLine(OBJECTIVE) }]);
   });
 
-  it("evaluates Python hidden-target interpreters, interior unit baselines, custom evaluators, and hidden/deliverable probes inside the verifier cell", async () => {
-    const binaryBaseDraft: Draft = { ...RUBRIC_DRAFT, evaluator: scoring(0, 0, 0) };
+  it("evaluates Python hidden-target interpreters, tied baselines, custom evaluators, and hidden/deliverable probes inside the verifier cell", async () => {
     const keyChecked: Draft = {
       ...MEASURED,
       tasks: SOUND.tasks.map((t, i) => ({ ...t, hidden: { [`k${String(i)}`]: i + 1 } })),
@@ -557,10 +576,9 @@ describe.concurrent("staging and offline verifier cell reading", () => {
       i === 0 ? { task: 0, ...control("12") } : c,
     );
     const cell = (tag: string, draft: Draft) => draftReading(join(root, tag), draft, 2);
-    const [pyOk, rubricOk, binaryBaseRes, tiedBaseRes, laxRes, unreadRes, keyRes] = await Promise.all([
+    const [pyOk, rubricOk, tiedBaseRes, laxRes, unreadRes, keyRes] = await Promise.all([
       cell("cell-py-hidden", PY_HIDDEN_DRAFT),
       cell("cell-rubric", RUBRIC_DRAFT),
-      cell("cell-binary-base", binaryBaseDraft),
       cell("cell-tied-base", { ...MEASURED, baseline: tiedBaseline }),
       cell("cell-lax", { ...SOUND, evaluator: pythonCheck("True") }),
       cell("cell-unread", { ...SOUND, tasks: SOUND.tasks.map((t, seed) => ({ ...t, hidden: { seed } })) }),
@@ -570,11 +588,10 @@ describe.concurrent("staging and offline verifier cell reading", () => {
     expect([
       rubricOk.read?.reading.notes.some((n) => n.startsWith("[flat:constant-item]")),
       keyRes.read?.reading.notes.some((n) => n.includes("[probe-faulty:hidden-swap:objective]")),
-      binaryBaseRes.faults.some((f) => f.startsWith("[baseline-interior:ex-001]")),
       tiedBaseRes.faults.some((f) => f.startsWith("[baseline:ex-001]")),
       laxRes.faults.length,
       unreadRes.faults[0]?.includes("Swapping hidden values across examples"),
-    ]).toEqual([true, true, true, true, 9, true]);
+    ]).toEqual([true, true, true, 9, true]);
   });
 
   it("pins host and Examiner .toolchain/ engines under Rule 10 and refuses hostile tool trees", async () => {
@@ -625,6 +642,20 @@ describe.concurrent("staging and offline verifier cell reading", () => {
         customOk.read?.reading.checks[0]?.instrument,
         authoredFaults(customOk.read?.reading.checks ?? [], new Set(["check-product"])),
       ]).toEqual([[], "draft:scale-engine", []]);
+      const stagedCustom = stageExam(join(root, "custom-toolchain"), customDraft, customHome);
+      const restagedCustom = stageExam(join(root, "custom-toolchain"), customDraft, stagedCustom.bundle);
+      expect(existsSync(join(restagedCustom.bundle, TOOL_TREE_DIR, "bin", "scale-engine"))).toBe(true);
+      expect(
+        parseJsonAs<JsonObject>(
+          readFileSync(join(restagedCustom.bundle, TOOL_TREE_DIR, HOST_TOOLS_FILE), "utf8"),
+        ),
+      ).toEqual({ origin: "draft", tools: [] });
+      const linkedBundle = join(stagedCustom.bundle, TOOL_TREE_DIR);
+      rmSync(linkedBundle, { recursive: true, force: true });
+      symlinkSync(join(customHome, TOOL_TREE_DIR), linkedBundle);
+      stageExam(join(root, "custom-toolchain"), customDraft, customHome);
+      expect(lstatSync(linkedBundle).isSymbolicLink()).toBe(false);
+      expect(existsSync(join(customHome, TOOL_TREE_DIR, HOST_TOOLS_FILE))).toBe(false);
 
       mkdirSync(join(badHome, TOOL_TREE_DIR, "bin"), { recursive: true });
       const bin = join(badHome, TOOL_TREE_DIR, "bin", "scale-engine");
@@ -675,6 +706,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     const judgedName = `${STEM}-judged-cal`;
     const judgedDraft: Draft = {
       ...SOUND,
+      tasks: withPoints(SOUND.tasks),
       objective: {
         quantity: "clarity",
         direction: "higher",
@@ -713,12 +745,11 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     expect([
       countedSolves(calEvents).length,
       practiceRan(calEvents).length,
-      solverLast(calEvents),
       supplyOf(calEvents).billed,
       ungated(camp, calEvents).length,
       history.groups.length,
       history.metrics.tasks.length,
-    ]).toEqual([0, 0, null, null, 3, 1, 3]);
+    ]).toEqual([0, 0, null, 3, 1, 3]);
 
     append(calLog, "exam.drafted", {
       session: "d-2",
@@ -762,7 +793,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       const tried: (readonly [string, unknown])[] = [];
       const [openings, audits, left]: [string[], number[], (typeof solves)[number][]] = [[], [], [...solves]];
       const started = () => read(log).filter(({ kind }) => kind === "solve.started").length;
-      const run = async (id: string) =>
+      const run = async (id: string, times = puts) =>
         await runDraft({
           name,
           id,
@@ -772,14 +803,13 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
           audit: referee((target) => {
             audits.push(started());
             for (const { taskId, files, said } of target.tried ?? []) {
-              const answer = files?.[0]?.text;
-              tried.push([taskId, said === undefined ? answer : { answer, said }]);
+              tried.push([taskId, { answer: files?.[0]?.text, said }]);
             }
             return SOUND_AUDIT;
           }),
           scripted: {
             examiner: scriptedModel([
-              ...Array.from({ length: puts }, () => ({
+              ...Array.from({ length: times }, () => ({
                 wait: async (context: { readonly messages: unknown }) => {
                   openings.push(JSON.stringify(context.messages));
                   return ["draft_exam", draftArgs(drafts[openings.length - 1] ?? SOUND)] as const;
@@ -800,20 +830,42 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     opened(name, false, REVIEWER);
     const trial = starting(
       name,
-      [{ ...SOUND, evaluator: repaired }, SOUND],
-      [answering("12"), answering("17"), [{ error: "authentication token is expired" }]],
+      [{ ...SOUND, evaluator: repaired }, SOUND, SOUND],
+      [
+        answering("12"),
+        answering("17"),
+        [{ error: "authentication token is expired" }],
+        answering("12"),
+        answering("18"),
+        answering("24"),
+      ],
     );
     const first = await trial.run("d-1");
     expect([first.ended, first.puts, trial.audits, trial.started()]).toEqual(["finished", 0, [], 3]);
+    let sameSessionTrial: readonly string[] = [];
+    await runDraft({
+      name,
+      id: "d-1",
+      examiner: { model: SOLVER, effort: "high" },
+      reviewer: REVIEWER,
+      audit: null,
+      session: async ({ trial: prior }) => {
+        sameSessionTrial = prior?.() ?? [];
+        return { ended: "finished", puts: 0, held: [], refused: [] };
+      },
+    });
+    expect(sameSessionTrial).toHaveLength(3);
+    expect(sameSessionTrial.some((line) => line.includes("(from an earlier draft session)"))).toBe(false);
     const [told = ""] = callTexts(trial.log);
     const lines = [
       "ex-001: valid; 2 turns",
       "ex-002: a check crashed on its answer; check check-product",
       "ex-003: no result, which says nothing about the exam",
     ];
-    for (const line of [...lines, FULL_CREDIT]) expect(told).toContain(line);
-    const second = await trial.run("d-2");
-    expect([second.ended, trial.audits, trial.started()]).toEqual(["stands", [3], 3]);
+    for (const line of lines) expect(told).toContain(line);
+    const second = await trial.run("d-2", 2);
+    expect([second.ended, trial.audits, trial.started()]).toEqual(["stands", [6], 6]);
+    expect(trial.tried.map(([taskId]) => taskId)).toEqual(["ex-001", "ex-002", "ex-003"]);
     for (const line of lines) expect(trial.openings[1]).toContain(line);
     expect([told, ...trial.openings].join("")).not.toContain("17-secret");
     expect(callTexts(trial.log).at(-1)).toContain("The draft stands");
@@ -829,15 +881,14 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     const billed = events.flatMap(({ kind, data }) =>
       kind === "solve.finished" ? [Number(data.billed)] : [],
     );
-    expect(billed).toHaveLength(3);
+    expect(billed).toHaveLength(6);
     expect(billedAll(events)).toBeGreaterThanOrEqual(billed.reduce((sum, one) => sum + one, 0));
     expect([countedSolves(events).length, practiceRan(events).length]).toEqual([0, 0]);
 
     const cut = `${STEM}-trial-cut`;
     opened(cut, false, REVIEWER);
-    const seeded = read(trial.log).filter(({ kind, data }) =>
-      kind === "condition.recorded" ? true : kind === "solve.started" && data.task === "ex-001",
-    );
+    const begun = events.find(({ kind, data }) => kind === "solve.started" && data.task === "ex-001");
+    const seeded = events.filter((each) => each.kind === "condition.recorded" || each === begun);
     append(campaignLog(cut), "draft.started", { session: "d-1" });
     for (const { kind, data } of seeded) append(campaignLog(cut), kind, data);
     expect(cutSessions(read(campaignLog(cut)))).toMatchObject([{ session: "d-1", tries: 0 }]);
@@ -854,10 +905,13 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     opened(same, false, REVIEWER);
     const kept = starting(same, [SOUND], [answering("12"), answering("18"), answering("24")], 2);
     expect((await kept.run("d-1")).ended).toBe("stands");
-    expect([kept.audits, kept.tried]).toEqual([
-      [3],
-      ["12", "18", "24"].map((answer, at) => [`ex-00${String(at + 1)}`, answer]),
-    ]);
+    expect(kept.audits).toEqual([3]);
+    expect(kept.tried).toEqual(
+      ["12", "18", "24"].map((answer, at) => {
+        const said: unknown = expect.stringContaining(`ex-00${String(at + 1)}: valid`);
+        return [`ex-00${String(at + 1)}`, { answer, said }];
+      }),
+    );
 
     const ruled = `${STEM}-trial-ruled`;
     opened(ruled, false, REVIEWER);
@@ -886,6 +940,68 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     const unaffordable = starting(poor, [SOUND], []);
     const stood = await unaffordable.run("d-1");
     expect([stood.ended, unaffordable.audits]).toEqual(["stands", [0]]);
+
+    const hardened = `${STEM}-trial-hardened`;
+    opened(hardened, false, REVIEWER);
+    const bumpTask = (base: number): Draft => ({
+      ...SOUND,
+      tasks: SOUND.tasks.map((task, idx) =>
+        idx === 1 ? { ...task, publicInput: { ...asRecord(task.publicInput), base } } : task,
+      ),
+      accept: SOUND.accept.map((row) => (row.task === 1 ? { ...row, ...control(String(base * 6)) } : row)),
+    });
+    const retriedHardened = starting(
+      hardened,
+      [SOUND, bumpTask(5), bumpTask(7)],
+      [answering("12"), answering("18"), answering("24"), answering("30")],
+      3,
+    );
+    expect((await retriedHardened.run("d-1")).ended).toBe("stands");
+    expect([retriedHardened.audits, retriedHardened.started()]).toEqual([[4], 4]);
+    const calls = callTexts(retriedHardened.log);
+    expect(calls[0]).toContain("[uniform-deliverables]");
+    expect(calls[1]).toContain("ex-001: input unchanged since last try (valid");
+    expect(calls[1]).toContain("ex-002: valid");
+    expect(calls[1]).toContain("ex-003: input unchanged since last try (valid");
+    expect(trial.openings[1]).toContain("(from an earlier draft session)");
+
+    const shifted = `${STEM}-trial-shifted-and-unsubmitted`;
+    opened(shifted, false, REVIEWER);
+    const shiftedDraft: Draft = {
+      ...SOUND,
+      tasks: [
+        present(SOUND.tasks[1]),
+        present(SOUND.tasks[2]),
+        { ...present(SOUND.tasks[0]), publicInput: { ...asRecord(SOUND.tasks[0]?.publicInput), base: 5 } },
+      ],
+      accept: [
+        { task: 0, ...control("18") },
+        { task: 1, ...control("24") },
+        { task: 2, ...control("30") },
+      ],
+      reject: [{ task: 0, ...control("99"), check: "check-product" }],
+    };
+    const unsubmitted = [["submit", { malformed: "unsolvable" }]] as const;
+    const shiftedRun = starting(
+      shifted,
+      [SOUND, shiftedDraft, shiftedDraft],
+      [
+        answering("12"),
+        unsubmitted,
+        [{ error: "authentication token is expired" }],
+        answering("24"),
+        unsubmitted,
+      ],
+      3,
+    );
+    expect((await shiftedRun.run("d-1")).ended).toBe("stands");
+    expect([shiftedRun.audits, shiftedRun.started()]).toEqual([[5], 5]);
+    const shiftedCalls = callTexts(shiftedRun.log);
+    expect(shiftedCalls[1]).toContain("ex-001: input unchanged since last try (no valid answer");
+    expect(shiftedCalls[1]).toContain("ex-002: valid");
+    expect(shiftedCalls[1]).toContain("ex-003: no valid answer");
+    const shiftedShown = join(dirname(campaignLog(shifted)), "examiner-home", "plain-answers");
+    expect(readdirSync(shiftedShown)).toEqual(["ex-002"]);
   });
 
   const holeOne: Draft = { ...SOUND, evaluator: pythonCheck('given in (str(public["base"] * 6), "hole1")') };
@@ -970,30 +1086,64 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     ]);
   });
 
-  it("stops after three failed audits and carries only the last finding into the next session", async () => {
+  it("warns when every accept control delivers the same file set and stays quiet when deliverables vary", async () => {
+    const uniform = await draftReading(join(root, "uniform-files"), SOUND, 2);
+    expect(uniform.faults).toEqual([]);
+    expect(uniform.read?.reading.notes.some((note) => note.includes("[uniform-deliverables]"))).toBe(true);
+    const variedDraft: Draft = {
+      ...SOUND,
+      evaluator: [
+        "def check(check_id, request, runtime):",
+        '    files = [f for f in (request.get("files") or []) if f["path"].endswith(".txt")]',
+        '    given = files[0]["text"].strip() if files else ""',
+        '    return given == str(request["publicTask"]["publicInput"]["base"] * 6)',
+      ].join("\n"),
+      accept: [2, 3, 4].map((base, task) => ({
+        task,
+        answer: { files: [`out-${String(task)}.txt`] },
+        files: [{ path: `out-${String(task)}.txt`, text: String(base * 6) }],
+      })),
+      reject: [
+        {
+          task: 0,
+          answer: { files: ["out-0.txt"] },
+          files: [{ path: "out-0.txt", text: "99" }],
+          check: "check-product",
+        },
+      ],
+    };
+    const varied = await draftReading(join(root, "varied-files"), variedDraft, 2);
+    expect(varied.faults).toEqual([]);
+    expect(varied.read?.reading.notes.some((note) => note.includes("[uniform-deliverables]"))).toBe(false);
+  });
+
+  it("stops after five failed audits and carries only the last finding into the next session", async () => {
     const capName = `${STEM}-audit-cap-and-drift`;
     const capped = await runAudited(
       capName,
       "d-1",
       "8",
-      putting(holeOne, holeWith("hole2"), holeWith("hole3"), SOUND),
+      putting(holeOne, holeWith("hole2"), holeWith("hole3"), holeWith("hole4"), holeWith("hole5"), SOUND),
       (t) => {
         expect(t.priorFindings?.length).toBe(t.pass === 1 ? 0 : 1);
         const review = defectAudit(`finding-${String(t.pass)}`);
         return {
           ...review,
-          findings: review.findings.map((f) => ({ ...f, task: `ex-00${String(t.pass)}` })),
+          findings: review.findings.map((f) => ({
+            ...f,
+            task: `ex-00${String((((t.pass ?? 1) - 1) % 3) + 1)}`,
+          })),
         };
       },
     );
     const capLog = read(campaignLog(capName));
     const capCalls = callTexts(campaignLog(capName));
-    expect(capped).toMatchObject({ ended: "finished", puts: 3 });
-    expect(capCalls).toHaveLength(3);
-    expect(capCalls[0]).toContain("2 audits left");
-    expect(capCalls[2]).toContain("No audits remain");
-    expect(capCalls[2]).toContain("finding-3");
-    expect(capCalls[2]).not.toMatch(/finding-[12]|submit it again|drafts left|fresh draft session/u);
+    expect(capped).toMatchObject({ ended: "finished", puts: 5 });
+    expect(capCalls).toHaveLength(5);
+    expect(capCalls[0]).toContain("4 audits left");
+    expect(capCalls[4]).toContain("No audits remain");
+    expect(capCalls[4]).toContain("finding-5");
+    expect(capCalls[4]).not.toMatch(/finding-[1-4]|submit it again|drafts left|fresh draft session/u);
     expect(draftOf(capLog)).toBeNull();
     expect(capLog.some(({ kind }) => kind === "checker.read" || kind === "contract.frozen")).toBe(false);
     const retried = await runAudited(
@@ -1002,14 +1152,19 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       "1",
       async (request, sandbox) => {
         expect(request.previousFindings?.()).toHaveLength(1);
-        expect(request.previousFindings?.()?.[0]).toContain("finding-3");
+        expect(request.previousFindings?.()?.[0]).toContain("finding-5");
         return await putting(SOUND)(request, sandbox);
       },
       (t) => {
-        expect(t.pass).toBe(4);
+        expect(t.pass).toBe(6);
         expect(t.priorFindings).toHaveLength(1);
-        expect(t.priorFindings?.[0]).toContain("finding-3");
-        expect(t.earlier?.map((row) => row.slice(-9))).toEqual(["finding-1", "finding-2"]);
+        expect(t.priorFindings?.[0]).toContain("finding-5");
+        expect(t.earlier?.map((row) => row.slice(-9))).toEqual([
+          "finding-1",
+          "finding-2",
+          "finding-3",
+          "finding-4",
+        ]);
         return SOUND_AUDIT;
       },
     );
@@ -1150,7 +1305,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     mkdirSync(dirname(toolPath), { recursive: true });
     writeFileSync(toolPath, "#!/bin/sh\necho v1\n");
     chmodSync(toolPath, 0o755);
-    const contract = contractOf(readPack(staged.bundle).brief, SOUND.answerFormat);
+    const contract = contractOf(readPack(staged.bundle).brief);
     const toolsDir = join(staged.bundle, TOOL_TREE_DIR);
     const digestV1 = draftInstrumentDigest(contract, { checks: staged.checks, tools: toolsDir });
     const asJson = (d: Draft) => parseJsonAs<JsonObject>(capturedJsonStringify(d));
@@ -1229,7 +1384,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       opened(target, false, REVIEWER);
       const tLog = campaignLog(target);
       const st = stageExam(dirname(tLog), draft);
-      const c = contractOf(readPack(st.bundle).brief, draft.answerFormat);
+      const c = contractOf(readPack(st.bundle).brief);
       append(tLog, "exam.drafted", { session: "d-1", draft: asJson(draft) });
       logAudit(
         tLog,
@@ -1274,5 +1429,73 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
         ({ kind, data }) => kind === "condition.recorded" && asRecord(data.condition)?.side === "calibrate",
       ),
     ).toBe(false);
+  });
+
+  it("isolates recovered trial answers by draft contract/task version and keeps each solve's own summary line", async () => {
+    const name = `${STEM}-recover-plain-version`;
+    opened(name, false, REVIEWER);
+    const log = campaignLog(name);
+    const seenV1 = present((await draftReading(dirname(log), SOUND, 1)).read);
+    const revisedDraft: Draft = {
+      ...SOUND,
+      tasks: SOUND.tasks.map((t, i) => ({
+        ...t,
+        publicInput: { ...asRecord(t.publicInput), revision: i + 2 },
+      })),
+    };
+    const seenV2 = present((await draftReading(dirname(log), revisedDraft, 1)).read);
+    const addCal = (
+      solve: string,
+      seen: typeof seenV1,
+      idx: number,
+      outcome: "pass" | "fail" | "non-result",
+    ) => {
+      const task = present(seen.tasks[idx]);
+      const cond = {
+        ...conditionOf(taskVersion(packageOf(seen.checks, task)), "h-starter"),
+        contract: contractHash(seen.contract),
+        side: "calibrate" as const,
+      };
+      const cid = hashJsonValue(cond);
+      append(log, "condition.recorded", {
+        id: cid,
+        condition: parseJsonAs<JsonObject>(capturedJsonStringify(cond)),
+      });
+      append(log, "solve.started", { solve, condition: cid, comparison: "d-1", task: task.taskId });
+      if (outcome !== "non-result") {
+        append(log, "verdict", {
+          solve,
+          task: task.taskId,
+          kind: outcome,
+          answer: { files: [HANDED] },
+          files: [],
+        });
+      }
+      append(log, "solve.finished", {
+        solve,
+        condition: cid,
+        ending:
+          outcome === "pass" ? { outcome } : { outcome, kind: outcome === "fail" ? "rejected" : "provider" },
+        turns: 2,
+      });
+    };
+    addCal("c-v1-pass", seenV1, 0, "pass");
+    addCal("c-v1-fail", seenV1, 1, "fail");
+    addCal("c-v2-nr", seenV2, 1, "non-result");
+
+    const onV2 = plainAnswers(log);
+    onV2.keep(seenV2, 0);
+    const shownV2 = onV2.of(seenV2);
+    expect(shownV2.map(({ taskId }) => taskId)).toEqual(["ex-002"]);
+    expect(shownV2[0]?.said).toContain("when tried on an earlier version of these files");
+    expect(shownV2[0]?.said).toContain("no valid answer");
+    expect(shownV2[0]?.said).not.toContain("no result");
+
+    const onV1 = plainAnswers(log);
+    onV1.keep(seenV1, 0);
+    expect(onV1.of(seenV1).map(({ taskId, said }) => [taskId, said?.includes("by the keys")])).toEqual([
+      ["ex-001", true],
+      ["ex-002", true],
+    ]);
   });
 });

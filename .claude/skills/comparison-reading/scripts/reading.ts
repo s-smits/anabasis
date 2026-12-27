@@ -11,7 +11,6 @@ import {
   type Tally,
   testedSet,
   testOf,
-  UNMEASURED,
 } from "#src/kernel/compare.ts";
 import { CALL_KINDS, eventsOf, type LogEvent, readCompact } from "#src/kernel/log.ts";
 import { headroomStatus, lastReports, pairsReported, poolOf } from "#src/kernel/reports.ts";
@@ -100,7 +99,7 @@ function rowOf(session: string, data: JsonObject, level: number | null, start?: 
           },
     unbilled: unbilled === null ? null : testOf(unbilled, method),
     frontier: testedIn(data.frontier),
-    retained: data.retained === UNMEASURED ? UNMEASURED : testedIn(data.retained),
+    retained: data.retained === "unmeasured" ? ("unmeasured" as const) : testedIn(data.retained),
     aa:
       noiseSet === null || noiseDiffs === null || noiseTested === null
         ? null
@@ -128,11 +127,11 @@ function rowOf(session: string, data: JsonObject, level: number | null, start?: 
     margin:
       scores.length === 0
         ? null
-        : scoredVetoed
-          ? { vetoed: true as const }
-          : isStepResult(scores, at, method)
-            ? { spare: spareOf(scores, at, method) }
-            : { short: shortOf(scores, at, method) },
+        : !isStepResult(scores, at, method)
+          ? { short: shortOf(scores, at, method) }
+          : scoredVetoed
+            ? { vetoed: scored?.dearer === true ? "its cost" : "material regression" }
+            : { spare: spareOf(scores, at, method) },
     need:
       scores.length === 0
         ? null
@@ -207,8 +206,8 @@ function rowsOf(events: readonly LogEvent[], level: number | null, only: string 
 function rowLines(row: Row, called: Called): string[] {
   const { scored, unbilled, frontier, retained, aa, reverse, margin, need, cap, level, zone, gap } = row;
   const retainedSummary =
-    retained === UNMEASURED
-      ? UNMEASURED
+    retained === "unmeasured"
+      ? "unmeasured"
       : retained === null
         ? "none"
         : `${formatTally(retained)} p=${pOf(retained.p)}`;
@@ -216,7 +215,7 @@ function rowLines(row: Row, called: Called): string[] {
     margin === null
       ? ""
       : "vetoed" in margin
-        ? "no step (vetoed by material regression)"
+        ? `no step (vetoed by ${margin.vetoed})`
         : "spare" in margin
           ? `a step with ${String(margin.spare)} of its largest wins to spare`
           : margin.short === null

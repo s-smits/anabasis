@@ -1,7 +1,6 @@
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { campaignName } from "#skills/main/logs.ts";
 import { firstComparisonSaturation } from "#skills/main/runs.ts";
-import { epochsOf, gatedSince, starterIn } from "#src/campaign/climb.ts";
+import { epochsOf, starterIn } from "#src/campaign/climb.ts";
 import { draftOf } from "#src/campaign/opening.ts";
 import {
   isReferenceSaturated,
@@ -13,7 +12,7 @@ import {
 import { ended, OPENING, practiceRan, proposalsOf, writersOf } from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { lastReports, poolOf, practiceRecords, referenceAtStart } from "#src/kernel/reports.ts";
-import { admissionsOf, exampleId, releasedVersions, taskSets } from "#src/kernel/task.ts";
+import { admissionsOf, exampleId, heldAtGate, releasedVersions, taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import {
@@ -21,10 +20,8 @@ import {
   asRecord,
   asString,
   isNumber,
-  isRecord,
   isString,
   type JsonObject,
-  type JsonValue,
   textOf,
 } from "#src/meta/json-shape.ts";
 import { countBy, hasWholeToken, plural } from "#src/meta/text.ts";
@@ -36,7 +33,7 @@ import { judgeDecisions, testedOf } from "./promotion.ts";
 
 export const VALUE_BYTES = 1500;
 const TO_TARGETS = new Set(["both", "builder", "examiner"]);
-const USAGE = `usage:\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> [--shape | --rows]\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> --task <id | version prefix>`;
+const USAGE = `usage:\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name>\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> --task <id | version prefix>`;
 const REFERENCE_HOME = "reference-harness";
 const NOT_RECORDED = "not recorded";
 
@@ -113,45 +110,9 @@ const taskLines = (
     : `  public:\n${preview}`,
 ];
 
-export function inputPaths(publicInput: JsonValue | undefined): string {
-  const places = new Map<string, { kinds: Set<string>; min: number; max: number }>();
-  function visit(v: JsonValue | undefined, path: string) {
-    const place = places.get(path) ?? { kinds: new Set<string>(), min: Infinity, max: 0 };
-    places.set(path, place);
-    if (Array.isArray(v) || isString(v)) {
-      place.min = Math.min(place.min, v.length);
-      place.max = Math.max(place.max, v.length);
-      place.kinds.add(isString(v) ? "text" : "list");
-      if (Array.isArray(v)) for (const item of v) visit(item, `${path}[]`);
-    } else if (isRecord(v)) {
-      place.kinds.add("object");
-      for (const [k, item] of Object.entries(v)) visit(item, path === "" ? k : `${path}.${k}`);
-    } else place.kinds.add(v == null ? "null" : isNumber(v) ? "number" : "boolean");
-  }
-  visit(publicInput, "");
-  return [...places]
-    .flatMap(([path, { kinds, min, max }]) => {
-      if (kinds.size === 1 && kinds.has("object")) return [];
-      const size = min === max ? String(max) : `${String(min)}-${String(max)}`;
-      const kind = kinds.has("list")
-        ? `list(${size})`
-        : kinds.has("text")
-          ? `text(${size})`
-          : [...kinds].toSorted().join("|");
-      return [`${path || "(whole)"} ${kind}`];
-    })
-    .join("; ");
-}
-
-export function tasksLines(events: readonly LogEvent[], form: "shape" | "blocks" = "blocks"): string[] {
+export function tasksLines(events: readonly LogEvent[]): string[] {
   const tasks = Object.values(taskGroups(events)).flat();
-  const lines =
-    form === "shape"
-      ? tasks.map(
-          ({ task, where }) =>
-            `${task.version.slice(0, 8)}  ${task.taskId ?? "no id"}  ${where}  ${task.input === undefined ? "none in the log" : inputPaths(task.input.publicInput)}`,
-        )
-      : tasks.flatMap(({ task, where }) => taskLines(task, where));
+  const lines = tasks.flatMap(({ task, where }) => taskLines(task, where));
   return lines.length === 0 ? ["no comparison has scored a task"] : lines;
 }
 
@@ -202,8 +163,19 @@ function practiceCallMatcher(
   };
 }
 
-function practiceAudits(log: Index) {
-  const audits = Map.groupBy(eventsOf(log.events, "referee.practice"), (a) => a.event.data.after);
+function practiceAudits(log: Index, starts: readonly { readonly index: number; readonly session: string }[]) {
+  const bucketOf = (index: number, data: LogEvent["data"]) => {
+    const reader = textOf(data.reader);
+    if (!reader.includes("-before-")) return data.after;
+    return starts.find((s) => s.index > index)?.session ?? "opening";
+  };
+  const audits = Map.groupBy(
+    eventsOf(log.events, "referee.practice").filter(
+      ({ event: { data } }) =>
+        !(isString(data.message) && data.solves === undefined && data.turns === undefined),
+    ),
+    ({ index, event: { data } }) => bucketOf(index, data),
+  );
   const reads = Map.groupBy(
     callsOf(log.traces, "referee").flatMap((c) => {
       if (c.tool !== "read_trace" || c.isError || c.unfinished) return [];
@@ -218,35 +190,43 @@ function practiceAudits(log: Index) {
     }),
     (r) => r.reader,
   );
-  return (session: string, start: number, pairs: readonly [string[], string[]][]) => {
+  return (session: string, start: number, prev: number, pairs: readonly [string[], string[]][]) => {
     const reviews = audits.get(session);
     if (!reviews) return ["  no practice audit recorded"];
     return reviews.map(({ index, event: { data } }) => {
+      const reader = textOf(data.reader);
+      const isBefore = reader.includes("-before-");
+      const isExam = reader.endsWith("-exam");
+      const isWork = reader.endsWith("-work");
+      const recheck = /-before-\d+-(?:work|exam)$/u.test(reader);
+      const kind = isExam ? " exam" : isWork ? (recheck ? " work recheck" : " work") : "";
+      const floor = isBefore ? prev : start;
       const seen = new Set(
-        (reads.get(textOf(data.reader)) ?? [])
-          .filter((r) => r.index > start && r.index < index)
-          .map((r) => r.solve),
+        (reads.get(reader) ?? []).filter((r) => r.index > floor && r.index < index).map((r) => r.solve),
       );
       const both = pairs.filter((pair) => pair.every((arm) => arm.some((s) => seen.has(s))));
       const status = isString(data.crash) ? "crashed" : data.cut === true ? "cut" : "recorded";
       const solves = asNumber(data.solves);
       const listed = solves === null ? "solve count unknown" : `${plural(solves, "solve")} listed`;
-      const coverage =
-        pairs.length === 0
-          ? "no passing pair at cutoff"
-          : `file requests on both arms for ${String(both.length)}/${String(pairs.length)} passing pairs at cutoff`;
-      return `  audit @${String(index)} ${status}, ${listed}, ${coverage}`;
+      const coverage = isExam
+        ? ""
+        : pairs.length === 0
+          ? ", no passing pair at cutoff"
+          : `, file requests on both arms for ${String(both.length)}/${String(pairs.length)} passing pairs at cutoff`;
+      return `  audit${kind} @${String(index)} ${status}, ${listed}${coverage}`;
     });
   };
 }
 
 function feedbackRows(log: Index): string[] {
   const { events } = log;
-  const [freezes, reviews, starts] = [
-    eventsOf(events, "build.checkpoint"),
-    practiceAudits(log),
-    eventsOf(events, "comparison.started"),
-  ];
+  const [freezes, starts] = [eventsOf(events, "build.checkpoint"), eventsOf(events, "comparison.started")];
+  const reviews = practiceAudits(
+    log,
+    starts.flatMap(({ index, event: { data } }) =>
+      isString(data.session) ? [{ index, session: data.session }] : [],
+    ),
+  );
   const reported = new Map(log.compared.map((c) => [c.session, c]));
   const rows = starts.flatMap(({ index, event: { data } }, n) => {
     const [session, fresh, old] = [asString(data.session), asString(data.fresh), asString(data.old)];
@@ -294,7 +274,7 @@ function feedbackRows(log: Index): string[] {
         : ` Practice tests validity${objectiveRuleIn(data) === undefined ? "" : " and code"} only.`;
     return [
       `${session} reference ${old.slice(0, 8)}, candidate ${fresh.slice(0, 8)} before ${checkpoint ? "freeze" : "start"} @${String(cut)}: ${plural(candidate.length, "candidate task")}, ${String(paired.length)} paired, ${String(passing.length)} with passes on both arms. Reference paired with other revisions on ${plural(earlier.length, "task")}. ${outcome}.${scope}`,
-      ...reviews(session, index, passing),
+      ...reviews(session, index, prev, passing),
     ];
   });
   return [
@@ -343,7 +323,7 @@ function handoverRows(log: Index): string[] {
   ];
 }
 
-export function practiceRows(events: readonly LogEvent[], only: string | null = null): string[] {
+export function practiceRows(events: readonly LogEvent[]): string[] {
   const log = indexOf(events);
   const starter = starterIn(events) ?? log.builds.map(({ parent }) => parent).find(Boolean) ?? null;
   const referenceAt = referenceAtStart(events);
@@ -371,7 +351,6 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
   const roles: { role: string; outcome: string }[] = [];
   let empty = 0;
   for (const build of log.builds) {
-    if (only !== null && only !== build.session) continue;
     const calls = practiceCalls.get(build.session) ?? [];
     const unanswered = new Set(calls.map((c) => c.index));
     const match = practiceCallMatcher(calls, starter, refAt);
@@ -401,7 +380,7 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
     }
     empty += unanswered.size;
   }
-  const outside = only === null ? practiceRan(events).filter(({ id }) => !inWin.has(id)).length : 0;
+  const outside = practiceRan(events).filter(({ id }) => !inWin.has(id)).length;
   return [
     "practice: one row per solve, with the harness actually run. Reference and candidate solves can alternate without an edit.",
     "session\tturn\tsolve\ttask\tharness\trole\toutcome\tkind\tseconds\tturns\tbilled",
@@ -412,7 +391,7 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
     ...(outside === 0
       ? []
       : [`practice solves in no Builder session's window (practiceRan): ${String(outside)}`]),
-    ...(only === null ? feedbackRows(log) : []),
+    ...feedbackRows(log),
   ];
 }
 
@@ -450,7 +429,7 @@ function aimMeasuredAndSaturation(
   for (const { session, data, pairs } of reported) {
     const starter = asString(data.starter);
     for (const pair of pairs) {
-      if (pair.objective === undefined) continue;
+      if (pair.objective === undefined || pair.marked?.code === null) continue;
       const [writer, best] = [writers.get(pair.task) ?? OPENING, bests.get(pair.task) ?? null];
       for (const side of ["old", "fresh"] as const) {
         const digest = asString(data[side]);
@@ -497,7 +476,7 @@ function aimMeasuredAndSaturation(
     taskIds(log.events),
     new Map<string, number>(),
   ];
-  for (const d of log.of("referee.pair")) {
+  for (const d of [...log.of("referee.pair"), ...log.of("referee.marks")]) {
     if (isString(d.comparison) && isString(d.task) && isNumber(d.billed)) {
       const k = `${d.comparison}:${d.task}`;
       judgeByCompTask.set(k, (judgeByCompTask.get(k) ?? 0) + d.billed);
@@ -528,7 +507,7 @@ function aimMeasuredAndSaturation(
     .map(([w, { saturated: x, total }]) => `${w} ${String(x)}/${String(total)}`);
   return [
     ...table,
-    `first-comparison saturation (reference valid on all solves, no code headroom): ${String(saturation.totalSaturated)}/${String(saturation.totalFirst)} (${pct(saturation.totalSaturated, saturation.totalFirst)}); by writer: ${byWriter.join(", ") || "none"}`,
+    `first-comparison saturation (reference valid on all solves, no headroom): ${String(saturation.totalSaturated)}/${String(saturation.totalFirst)} (${pct(saturation.totalSaturated, saturation.totalFirst)}); by writer: ${byWriter.join(", ") || "none"}`,
     `saturated redraws: ${String(satRedraws)}/${String(totalDraws)} draws (${pct(satRedraws, totalDraws)}), billed $${(solveBilled + judgeBilled).toFixed(2)} (solves $${solveBilled.toFixed(2)}, judge $${judgeBilled.toFixed(2)})`,
   ];
 }
@@ -546,7 +525,11 @@ export function aimRows(events: readonly LogEvent[]): string[] {
   }
   const [epochs, admitted, proposalsBy, calls] = [
     epochsOf(events),
-    new Set(gatedSince(events)),
+    new Set(
+      eventsOf(events, "task.gate").flatMap(({ event: { data } }) =>
+        heldAtGate(data.outcome) ? [data.version] : [],
+      ),
+    ),
     Map.groupBy(proposalsOf(events), ({ session }) => session),
     callsOf(log.traces, "exam"),
   ];
@@ -754,19 +737,6 @@ async function main(args: CommandArgs): Promise<number> {
   const log = await logAcross(args.value("log") ?? args.positionals[0] ?? "");
   const events = read(log);
   const asked = args.value("task");
-  if (args.flag("rows")) {
-    const [starter, name] = [starterIn(events), campaignName(log)];
-    const versions = [
-      ...new Set(eventsOf(events, "comparison.started").map(({ event }) => event.data.fresh)),
-    ].filter((d): d is string => isString(d) && d !== starter);
-    console.log(
-      [
-        ...taskGroups(events).scored.map(({ task }) => `task\t${name}\t${task.taskId ?? task.version}\t`),
-        ...versions.map((d) => `version\t${name}\t${d}\t`),
-      ].join("\n"),
-    );
-    return 0;
-  }
   if (asked !== null) {
     const found = Object.values(taskGroups(events))
       .flat()
@@ -785,18 +755,13 @@ async function main(args: CommandArgs): Promise<number> {
     console.log(taskLines(found.task, found.where, whole).join("\n"));
     return 0;
   }
-  console.log(tasksLines(events, args.flag("shape") ? "shape" : "blocks").join("\n"));
+  console.log(tasksLines(events).join("\n"));
   return 0;
 }
 
 if (import.meta.main) {
   await runCommand(
-    {
-      name: "tasks",
-      usage: USAGE,
-      options: { log: "text", task: "text", shape: "flag", rows: "flag" },
-      positionals: [0, 1],
-    },
+    { name: "tasks", usage: USAGE, options: { log: "text", task: "text" }, positionals: [0, 1] },
     main,
   );
 }

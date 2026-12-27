@@ -4,7 +4,7 @@ import { manifestOf } from "#src/kernel/answer-files.ts";
 import {
   decidedBy,
   differenceOf,
-  isSignificant,
+  isStepResult,
   type ObjectiveRule,
   objectiveScoreDelta,
   type Paired,
@@ -33,6 +33,7 @@ import {
 } from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import {
+  canonicalFamily,
   type ComparisonReport,
   lastReports,
   pairsReported,
@@ -245,8 +246,8 @@ export function sideGap(
 ): SideGap {
   const gaps: AuthorGap[] = [];
   let unread = 0;
-  for (const { task, objective } of pairs) {
-    if (objective === undefined) continue;
+  for (const { task, objective, marked } of pairs) {
+    if (objective === undefined || marked?.code === null) continue;
     const measure = median(objective[side].filter(isNumber));
     if (measure === null) continue;
     const best = bests.get(task);
@@ -318,6 +319,7 @@ function judgeBiasLines(
       return a !== undefined && b !== undefined && a !== "" && b !== "" && (a === b) === same;
     });
     const decided = known.filter((d) => d.swap === "consistent" && Math.abs(d.score) === 1);
+    const forNew = decided.filter(({ score }) => score > 0).length;
     const sizes = (kind: "all" | "memo") =>
       decided.flatMap(({ solve, old, score }) => {
         const [a, b] = [bytes.get(solve)?.[kind], bytes.get(old)?.[kind]];
@@ -333,7 +335,7 @@ function judgeBiasLines(
     const split = same
       ? ""
       : `; new arm wins when its .md is longer ${newWins(true)}, shorter ${newWins(false)}`;
-    return `  ${same ? "A/A" : "cross-arm"} unanimous ${biasPct(decided.length, known.length)}, larger wins by total bytes ${largerWins(sizes("all"))}, by single .md bytes ${largerWins(memo)}${split}`;
+    return `  ${same ? "A/A" : "cross-arm"} unanimous ${biasPct(decided.length, known.length)}${same ? "" : ` (${String(forNew)} for the new arm, ${String(decided.length - forNew)} against)`}, larger wins by total bytes ${largerWins(sizes("all"))}, by single .md bytes ${largerWins(memo)}${split}`;
   };
   return [
     `${session === undefined ? "" : `== ${session} `}judge preferences (${String(pairs.length)} completed pairs, known arms only below, size comparisons require unequal recorded bytes)`,
@@ -343,14 +345,27 @@ function judgeBiasLines(
   ];
 }
 
+function markLine(session: string, marked: readonly JsonObject[]): string {
+  const shares = marked.map((d) => d.share).filter(isNumber);
+  const marks = marked.flatMap((d) => asArray(d.marks).map(asRecord));
+  const missed = marks.filter((mark) => mark?.met === false).length;
+  const billed = marked.reduce((sum, d) => sum + numberOf(d.billed), 0);
+  return `== ${session} judge: ${String(shares.length)}/${String(marked.length)} answers marked, median share ${(median(shares) ?? 0).toFixed(3)}, ${String(shares.filter((share) => share === 1).length)} with every point, ${String(missed)}/${String(marks.length)} points missed, billed $${billed.toFixed(2)}`;
+}
+
 function judgeSummaryOf(
   events: readonly LogEvent[],
   session: string,
   bias: ReturnType<typeof judgeBiasIndex>,
 ): string[] {
-  const ofSession = (kind: "referee.pair" | "referee.brief") =>
+  const ofSession = (kind: "referee.pair" | "referee.brief" | "referee.marks") =>
     eventsOf(events, kind).flatMap(({ event: { data } }) => (data.comparison === session ? [data] : []));
-  const [pairs, briefs] = [ofSession("referee.pair"), ofSession("referee.brief")];
+  const [pairs, briefs, marked] = [
+    ofSession("referee.pair"),
+    ofSession("referee.brief"),
+    ofSession("referee.marks"),
+  ];
+  if (marked.length > 0) return [markLine(session, marked)];
   if (pairs.length === 0 && briefs.length === 0) {
     return [];
   }
@@ -431,7 +446,7 @@ function pairSummaryLines(
       ? "solve halves: not split, fewer than two rollouts per arm"
       : `solve halves (descriptive only): first rollouts ${half(0)}, second rollouts ${half(1)}`;
   const retained = pairs.filter(({ task }) => ctx.retained.has(task)).length;
-  const authorLine = pairs.some(({ objective }) => objective !== undefined)
+  const authorLine = pairs.some(({ objective, marked }) => objective !== undefined && marked?.code !== null)
     ? [
         `== ${ctx.session} vs author best: old ${formatSideGap(sideGap(pairs, "old", ctx.bests))}; new ${formatSideGap(sideGap(pairs, "fresh", ctx.bests))}`,
       ]
@@ -657,7 +672,7 @@ function reportedScoreLines(
   const noiseOmitted = noiseRec?.judging === "omitted";
   const noted = asNumbers(noiseRec?.differences);
   const aaSummary = noiseOmitted ? "judging omitted; code-only" : formatTestSummary(data.noise, method);
-  const step = isSignificant(recorded, level, method);
+  const step = isStepResult(recorded, level, method, asRecord(data.scored)?.vetoed === true);
   const repeat = repeatLine(pairs, ctx.verdicts);
   const beatsAll = (p: Paired) =>
     p.fresh.every((fv, f) =>
@@ -676,7 +691,7 @@ function reportedScoreLines(
       recorded.filter((_, i) => {
         const t = tested[i]?.task ?? "";
         const fam = ctx.family.get(t) ?? null;
-        return keep(t) && (fam !== null && practised.has(fam)) === w;
+        return keep(t) && (fam !== null && practised.has(canonicalFamily(fam))) === w;
       }),
     );
     return `a task of the family was practice before the start ${talliedScores(kin ?? [], method)}; none was ${talliedScores(none ?? [], method)}`;

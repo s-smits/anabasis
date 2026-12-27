@@ -13,6 +13,7 @@ import { boundText, hasText, plural } from "../meta/text.ts";
 import { type JsonObject, keyIfDefined } from "../meta/json-shape.ts";
 import { join } from "../meta/path.ts";
 import { endingWith, ENVIRONMENT_NOTES, tavilySearchTools, text, tool } from "../tools/answer.ts";
+import { waitOut } from "../solver/run.ts";
 import { sandboxedEnv } from "../tools/env.ts";
 import { drafting } from "./draft.ts";
 import { type ExaminerRuntime, type ExaminerSandbox, examinerShell, inExaminerSandbox } from "./shell.ts";
@@ -29,9 +30,10 @@ interface SessionBase {
   readonly log: string;
   readonly externalWebSearch?: boolean | undefined;
   readonly kill?: AbortSignal;
+  readonly sleep?: ((ms: number) => Promise<void>) | undefined;
   readonly opened?: () => void;
+  readonly turning?: () => void;
   readonly practiceAdvice?: () => string;
-  readonly messaging?: AgentTool;
   readonly rest?: ((examined: Examined) => Promise<Ask | null>) | undefined;
   readonly resumeWith?: string | undefined;
 }
@@ -41,7 +43,7 @@ export type Ask = Extract<ExamRequest, { readonly mode: "write" }>;
 export function withAdvice(prompt: string, request: SessionBase): string {
   const advice = request.practiceAdvice?.();
   return hasText(advice)
-    ? `The Practice Auditor, who has read the released tasks and the Solver’s work on them, says:\n${advice}\n\n${prompt}`
+    ? `The Auditor, who attacks this exam and reads the Solver’s work on it, says:\n${advice}\n\n${prompt}`
     : prompt;
 }
 
@@ -296,7 +298,8 @@ async function examining(
     const stops = [asks.timed, spent.signal, asks.caller];
     const finish: FinishReport = { note: null };
     const turns: AssistantMessage[] = [];
-    const mode = modeOf(AbortSignal.any(stops), async (action) => await asks.now.clock.within(action));
+    const stopped = AbortSignal.any(stops);
+    const mode = modeOf(stopped, async (action) => await asks.now.clock.within(action));
     const cycle = askCycle({
       request,
       mode,
@@ -316,9 +319,8 @@ async function examining(
     let lastCall: string | undefined;
     const used = (call: string) => (call === lastCall ? progressLine(mode, asks, turns.length) : "");
     const shell = await examinerShell(runtime?.shell, mode.enters);
-    const messages = mode.kind === "exam" && request.messaging !== undefined ? [request.messaging] : [];
     const tools = [
-      ...[...mode.tools, ...shell, ...searchTools, ...messages].map((each) =>
+      ...[...mode.tools, ...shell, ...searchTools].map((each) =>
         guardAsk(endingWith(each, used), cycle.refusal),
       ),
       guardAsk(finishTool(mode, finish, cycle.queue), cycle.refusal),
@@ -340,7 +342,12 @@ async function examining(
       trace: { log, of: mode.kind, as: () => asks.now.current.id },
       before: () => {
         if (!withinBudget(log, spent)) throw new Error("the campaign budget has no reserve left");
+        request.turning?.();
       },
+      waitForProvider: (reason) =>
+        asks.now.clock.within(() =>
+          waitOut(log, reason, request.sleep, new Date(), { kill: stopped, exam: asks.now.current.id }),
+        ),
       turns,
       over: () => !cycle.pending && askOver(),
       afterTools: cycle.rest,

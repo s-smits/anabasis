@@ -14,7 +14,7 @@ const SHUT_IN = [
   "--tmp-overlay",
   homedir(),
 ];
-const KILLED_FROM_INSIDE = 137;
+const ENDED_BY_A_SIGNAL = 128;
 const ENDS_PROCESSES =
   /\bkill(?!ed\b)\w*\(|(?<!runtimeProcess\.)\b(?:p?pid|pgid)s?\b|stopProcessTree|\bSIG(?:KILL|TERM|INT|HUP)\b|\b(?:pkill|killall|bootout|launchctl)\b|\bkill -|\["kill"|endHolders|\w+AndReap\w+/u;
 const DELETES =
@@ -25,7 +25,7 @@ const HANDS_ON = /^(?:src\/meta|tools\/run(?:s|time)|\.claude\/skills\/test-code
 const isMacOnly = (file: string): boolean => basename(file).startsWith("darwin");
 
 const BOX_ONLY =
-  "it ends processes, deletes folders or hands such code its input, so its mutants run only in a box; add --fleet to use one that takes part";
+  "it ends processes, deletes folders or hands such code its input, so its faults run only in a box, and none takes part";
 
 const HOST_KINDS = ["box", "mac", "bare"] as const;
 export type HostKind = (typeof HOST_KINDS)[number];
@@ -79,5 +79,5 @@ export function boxVerdict(
   after: string | undefined,
 ): true | null | undefined {
   if (before === undefined || before !== after) return null;
-  return exitCode === KILLED_FROM_INSIDE ? true : undefined;
+  return exitCode !== null && exitCode > ENDED_BY_A_SIGNAL ? true : undefined;
 }

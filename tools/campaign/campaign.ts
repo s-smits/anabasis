@@ -17,7 +17,8 @@ import {
 } from "#src/agent/backends/claude-transcript.ts";
 import { type BackendOptions, backends, compactionMode } from "#src/agent/backends/models.ts";
 import { type AuditorConfig, auditRejection } from "#src/audit/auditor.ts";
-import { judgePair, type PairRequest } from "#src/audit/judge.ts";
+import { reviewBatch } from "#src/audit/batch.ts";
+import { markAnswer, type MarkRequest } from "#src/audit/judge.ts";
 import { practised, type Practised } from "#src/builder/session.ts";
 import { resolveSolverTools, writeProgramsControl } from "#src/builder/store.ts";
 import { comparisonToolsPinner } from "#src/campaign/comparison.ts";
@@ -45,7 +46,7 @@ import {
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
 import { freezePrices, priceKey } from "#src/kernel/meter.ts";
-import { latestBuilt, promoted } from "#src/kernel/reports.ts";
+import { latestBuilt, opponentOf, promoted } from "#src/kernel/reports.ts";
 import { SIZE } from "#src/kernel/compare.ts";
 import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import { traceOf } from "#src/kernel/trace.ts";
@@ -89,6 +90,12 @@ type Solver = {
 };
 
 export const PROMOTED = "promoted";
+export const REFERENCE = "reference";
+const STANDING = new Map([
+  ["latest", latestBuilt],
+  [PROMOTED, promoted],
+  [REFERENCE, opponentOf],
+]);
 export { campaignLog, CODE_TREES, codeOf, FOLLOWED, LIMITS, type Recorded, recordedSetting, REPO, treeFault };
 export const PACK_OPTIONS = { name: { type: "string" } } as const;
 export const FORK_OPTIONS = {
@@ -324,10 +331,8 @@ export async function openCampaign(args: CampaignArgs) {
   const tools = join(bundle, ".toolchain");
   const { verify, pack, packages, brief, tasks, contract, checker } = taskCheckers({
     log,
-    draft,
     bundle,
     checks,
-    events,
     otherTrees: trees,
   });
   const moved = departure(events, checker);
@@ -371,7 +376,6 @@ export async function openCampaign(args: CampaignArgs) {
     conditionOf,
     setting,
     reviewers: (reader: AuditorConfig) => {
-      const prompt = openingOf(readCompact(written, TRACE_KINDS))?.prompt ?? undefined;
       const sandbox = (c: string) => ({ repoRoot: REPO, otherTrees: trees, engines: { checks: c, tools } });
       return {
         practiceReviewer: {
@@ -391,11 +395,26 @@ export async function openCampaign(args: CampaignArgs) {
               sandbox: sandbox(task.checks),
             },
           ),
+        reviewTasks: (versions: readonly string[], mayReturn: boolean, kill: AbortSignal | undefined) =>
+          reviewBatch(
+            { ...reader, ...keyIfDefined("kill", kill) },
+            {
+              log,
+              contract,
+              checks,
+              verify,
+              pack,
+              prompt: openingOf(events)?.prompt ?? "",
+              sandbox: sandbox(checks),
+            },
+            versions,
+            mayReturn,
+          ),
         reviewer: priceKey(reader.model),
-        pair: (task: TaskPackage, asked: PairRequest, kill: AbortSignal) =>
-          judgePair(
+        mark: (task: TaskPackage, asked: MarkRequest, kill: AbortSignal) =>
+          markAnswer(
             { ...reader, kill },
-            { log: written, task, contract, prompt, sandbox: sandbox(task.checks), ...asked },
+            { log: written, task, contract, sandbox: sandbox(task.checks), ...asked },
           ),
       };
     },
@@ -437,9 +456,9 @@ export async function resolveCheckpoint(
     );
   }
   const events = readCompact(campaign.log, TRACE_KINDS);
-  const built = asked === "latest" ? latestBuilt(events) : asked === PROMOTED ? promoted(events) : null;
-  if (asked === "starter" || ((asked === "latest" || asked === PROMOTED) && built === null))
-    return await starter(campaign);
+  const standing = STANDING.get(asked);
+  const built = standing?.(events) ?? null;
+  if (asked === "starter" || (standing !== undefined && built === null)) return await starter(campaign);
   const lettered = [...namesOf(events)].flatMap(([each, letter]) => (letter === asked ? [each] : []));
   const digest = built ?? (lettered.length === 1 ? (lettered[0] ?? asked) : asked);
   const kept = existsSync(campaign.states)
@@ -450,7 +469,7 @@ export async function resolveCheckpoint(
   if (!kept.includes(digest)) {
     const begun = kept.filter((each) => digest !== "" && each.startsWith(digest));
     const named =
-      "It also takes starter, for the harness every campaign starts from, promoted, for the reference harness, latest, for the last a session left, and a letter the view prints";
+      "It also takes starter, for the harness every campaign starts from, reference, for the harness the next candidate meets, promoted, for the last one promoted, latest, for the last a session left, and a letter the view prints";
     throw new Error(
       kept.length === 0
         ? `${flag} ${asked} is no harness this campaign keeps: no session has kept one under ${campaign.states} yet. ${named}`
@@ -486,9 +505,12 @@ export function hostSession(seat: {
   };
 }
 
+let awake = false;
+
 export function stayAwake(): void {
-  if (runtimeProcess.platform === "darwin")
-    capturedSpawn(["caffeinate", "-s", "-w", String(runtimeProcess.pid)]).unref();
+  if (awake || runtimeProcess.platform !== "darwin") return;
+  capturedSpawn(["caffeinate", "-s", "-w", String(runtimeProcess.pid)], { env: {} }).unref();
+  awake = true;
 }
 
 export function projectOf(log: string, named: string | undefined, was: Opening | null): string {
@@ -676,31 +698,6 @@ export function commandSeconds(wallSeconds: number): Pick<Limits, "shellDefaultS
     shellDefaultSeconds: held(LIMITS.shellDefaultSeconds, 4),
     shellMaxSeconds: held(LIMITS.shellMaxSeconds, 2),
   };
-}
-
-export function firstRecord(
-  asked: Pick<AskedSetting, "record">,
-  named: {
-    readonly solver?: { readonly model: string; readonly effort: string } | undefined;
-    readonly limits: Limits;
-  },
-  ran: Pick<Condition, "model" | "effort" | "limits"> | null,
-): string | undefined {
-  if (asked.record === null || ran === null) return undefined;
-  const { solver, limits } = named;
-  if (
-    (solver === undefined || (solver.model === ran.model && solver.effort === ran.effort)) &&
-    limits.wallSeconds === ran.limits.wallSeconds &&
-    limits.modelTurns === ran.limits.modelTurns
-  ) {
-    return undefined;
-  }
-  const was = [
-    `--solver ${ran.model} --solver-effort ${ran.effort}`,
-    `--solve-minutes ${String(ran.limits.wallSeconds / 60)}`,
-    ...(ran.limits.modelTurns === undefined ? [] : [`--solve-model-turns ${String(ran.limits.modelTurns)}`]),
-  ].join(" ");
-  return `the campaign's log records no setting yet, and this command names another than its last test-side solves ran under, which was ${was}. Name that setting, which is then recorded as the campaign's; another setting is another campaign (tools/campaign/campaign.ts)`;
 }
 
 export async function runLockedCampaign<T>(

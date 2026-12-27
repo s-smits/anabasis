@@ -96,6 +96,13 @@ console.log(JSON.stringify("unsupported" in policy ? policy.unsupported : policy
     const withPin = wallPath(home);
     expect(withPin[0]).toBe(pinnedPythonDir(home));
     expect(withPin.slice(1)).toEqual(without);
+
+    const [seatPath = ""] = inSeat(home, ['printf "%s" "$PATH"']);
+    const cmdPath = seatPath.split(":");
+    expect(cmdPath.indexOf(pinnedPythonDir(home))).toBe(0);
+    expect(cmdPath.indexOf(pinnedPythonDir(home))).toBeLessThan(
+      cmdPath.indexOf(dirname(realpathSync.native(capturedExecPath))),
+    );
   });
 
   test("a seat runs it first from a home it otherwise cannot read", () => {

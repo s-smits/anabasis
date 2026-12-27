@@ -7,20 +7,20 @@ import { DELIVERABLES, readAnswerFiles } from "../kernel/answer-files.ts";
 import { type Engine, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
 import { eventsOf, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import {
-  containsPath,
   copyTree,
   existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
+  realInside,
   realpathSync,
   replaceFile,
   rmSync,
-  statSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
-import { isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
-import { dirname, join, resolve } from "../meta/path.ts";
+import { isRecord, isString, type JsonObject, type JsonValue, keyIfDefined } from "../meta/json-shape.ts";
+import { dirname, join } from "../meta/path.ts";
+import { availableParallelism } from "../meta/os.ts";
 import { errorMessage, warn } from "../meta/process.ts";
 import { EXAMINER_HOMES, examinerDirs, snapshotHome } from "../sandbox/policy.ts";
 import {
@@ -53,20 +53,24 @@ export interface ExaminerRuntime {
   readonly keep: (sessionId: string) => void;
 }
 
+const linked = (shell: CommandSandbox, name: string): boolean =>
+  lstatSync(join(shell.dirs.home, name), { throwIfNoEntry: false })?.isSymbolicLink() === true;
+
 export async function examinerShell(shell: CommandSandbox | undefined, enters: string): Promise<AgentTool[]> {
   if (shell === undefined) return [];
   const network = await networkReach(shell);
   const engines = installedPrograms(shell.toolTree);
   const hasSeeds = existsSync(join(shell.dirs.home, "seeds"));
-  const hasShared = lstatSync(join(shell.dirs.home, "shared"), { throwIfNoEntry: false })?.isSymbolicLink();
   const seedNote = hasSeeds
     ? " seeds/ holds read-only unlabeled public workspaces for domain realism (author original tasks; never copy tasks verbatim)."
     : "";
-  const sharedNote =
-    hasShared === true
-      ? " shared/ holds the read-only public contract, resources and released practice tasks."
-      : "";
-  const sandboxNote = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; try_answer and update_taskset (with an inline witness) run the checks on an answer.`}${seedNote}${sharedNote} Nothing a command starts runs on after it returns. ${enters}.`;
+  const sharedNote = linked(shell, "shared")
+    ? " shared/ holds the read-only public contract, resources and released practice tasks."
+    : "";
+  const checksNote = linked(shell, "checks")
+    ? " checks/ holds the frozen check program, read-only: run it on answers of your own before you hand a task in."
+    : "";
+  const sandboxNote = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}.`}${checksNote}${seedNote}${sharedNote} Parallelize independent task or witness computations up to $ANA_SOLVE_CPUS workers. Nothing a command starts runs on after it returns. ${enters}.`;
   return codingTools(shell, ["bash", "read", "write"]).map((each) =>
     each.name === "bash" ? { ...each, description: `${each.description}${sandboxNote}` } : each,
   );
@@ -79,8 +83,9 @@ export async function inExaminerSandbox<T>(
 ): Promise<T> {
   const began = performance.now();
   const dirs = examinerDirs(log, id);
-  const { keep, seedDir, sharedDir } = sandbox;
+  const { keep, seedDir, sharedDir, engines } = sandbox;
   const readonlyLinks = [
+    ...(engines?.checks === undefined ? [] : ([["checks", realpathSync(engines.checks)]] as const)),
     ...(seedDir === undefined ? [] : ([["seeds", realpathSync(seedDir)]] as const)),
     ...(sharedDir === undefined ? [] : ([["shared", realpathSync(sharedDir)]] as const)),
   ];
@@ -92,7 +97,7 @@ export async function inExaminerSandbox<T>(
           readAllowRoots: [...(sandbox.readAllowRoots ?? []), ...readonlyLinks.map(([, target]) => target)],
         };
   return inExamSandbox(
-    { dirs, sandbox: policy, who: "an Examiner", limits: EXAMINER_LIMITS },
+    { dirs, sandbox: policy, who: "an Examiner", limits: EXAMINER_LIMITS, cpus: availableParallelism() },
     async ({ shell, pinned }) => {
       const { home } = dirs;
       if (keep !== undefined && existsSync(keep)) copyTree(keep, home);
@@ -171,18 +176,17 @@ export function fromHome<Parameters extends TSchema>(
 function homeFile(home: string | undefined, path: string, encoding: "raw" | "json" | "base64"): JsonValue {
   if (home === undefined)
     throw new Error(`from_file names ${path}, and this session has no home: give the value inline`);
-  const root = realpathSync(home);
-  const file = resolve(root, path);
-  if (!containsPath(file, root))
-    throw new Error(
-      `from_file names ${path}, which lies outside your home: name a file under it, by its path relative to it`,
-    );
-  if (!existsSync(file)) throw new Error(`from_file names ${path}, and your home holds no such file`);
-  const real = realpathSync(file);
-  if (!containsPath(real, root))
-    throw new Error(`from_file names ${path}, which links outside your home: name a file under it`);
-  const stat = statSync(real);
-  if (!stat.isFile()) throw new Error(`from_file names ${path}, which is not a regular file`);
+  const found = realInside(home, path, { kind: "file" });
+  if (!found.ok) {
+    const why = {
+      outside: "which lies outside your home: name a file under it, by its path relative to it",
+      missing: "and your home holds no such file",
+      escapes: "which links outside your home: name a file under it",
+      kind: "which is not a regular file",
+    }[found.fault];
+    throw new Error(`from_file names ${path}, ${why}`);
+  }
+  const { path: real, stat } = found;
   if (stat.size > DELIVERABLES.bytes)
     throw new Error(
       `from_file names ${path} (${String(stat.size)} bytes), over the ${String(DELIVERABLES.bytes)}-byte limit`,
@@ -193,7 +197,7 @@ function homeFile(home: string | undefined, path: string, encoding: "raw" | "jso
     text = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(real));
   } catch (error) {
     throw new Error(
-      `from_file names ${path}, which is not valid UTF-8 (use encoding: "base64" for binary files)`,
+      `from_file names ${path}, which is not valid UTF-8: give a binary file as "base64": { "from_file": "${path}" }`,
       { cause: error },
     );
   }
@@ -217,16 +221,17 @@ export function showPlainWork(
   const into = join(home, PLAIN_ANSWERS);
   rmSync(into, { recursive: true, force: true });
   for (const { taskId, tries } of tasks) {
-    for (const [nth, { files = [] }] of tries.entries())
-      writeSlot(
-        join(into, taskId, String(nth + 1)),
-        { answer: null, files: readAnswerFiles(log, files) },
-        true,
-      );
-    const scores = tries.map(({ kind, checker }) => ({
+    mkdirSync(join(into, taskId), { recursive: true });
+    for (const [nth, { files }] of tries.entries())
+      writeSlot(join(into, taskId, String(nth + 1)), { files: readAnswerFiles(log, files) });
+    const scores = tries.map(({ kind, checker, marked }) => ({
       valid: kind === "pass",
-      score: objectiveOf(checker),
+      ...keyIfDefined("handedIn", kind === null ? false : undefined),
+      computed: objectiveOf(checker),
       items: scoresOf(checker),
+      ...(marked === undefined
+        ? {}
+        : { points: { share: marked.share, marks: marked.marks.map((one) => ({ ...one })) } }),
     }));
     replaceFile(join(into, taskId, "scores.json"), `${capturedJsonStringify(scores, null, 2)}\n`);
   }

@@ -1,5 +1,6 @@
 import { backends } from "#src/agent/backends/models.ts";
-import { nextAction, supplyRun } from "#src/campaign/scheduler.ts";
+import { reviewWritten } from "#src/audit/batch.ts";
+import { nextAction } from "#src/campaign/scheduler.ts";
 import { decidedLine, type ScheduledAction } from "#src/campaign/admission.ts";
 import {
   AGENT_ROLES,
@@ -20,14 +21,14 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
-import { endedData, endedOf, freshIncumbent, pendingDecision, poolOf } from "#src/kernel/reports.ts";
-import { solverLast } from "#src/kernel/solves.ts";
+import { endedData, endedOf, pendingDecision } from "#src/kernel/reports.ts";
 import { cutSessions } from "#src/kernel/trace.ts";
-import { comparisonFloor, isUnderpoweredPool, sizeLines } from "#src/kernel/compare.ts";
+import { comparisonFloor, sizeLines } from "#src/kernel/compare.ts";
 import { existsSync, mkdirSync } from "#src/meta/filesystem.ts";
 import { asString, asStrings, type JsonObject, keyIfDefined } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { asError, errorMessage, runtimeProcess } from "#src/meta/process.ts";
+import { loadSecretStdin } from "#src/meta/subprocess.ts";
 import { tavilySearchTools } from "#src/tools/answer.ts";
 import { waitOut } from "#src/solver/run.ts";
 import { runAccept } from "../eval/accept.ts";
@@ -45,7 +46,6 @@ import { bunFault, standing } from "../runs/registry.ts";
 import {
   type AskedSetting,
   campaignLog,
-  firstRecord,
   keepSetting,
   LIMITS,
   modelNamed,
@@ -83,7 +83,7 @@ import {
   waitPaused,
 } from "./campaign-terms.ts";
 import { runClose } from "./close.ts";
-import { type Campaign, runCheckpoint, runSession, SESSION_OPTIONS, solved } from "./round.ts";
+import { type Campaign, runCheckpoint, runSession, SESSION_OPTIONS, solved, taskReviewOf } from "./round.ts";
 
 const ENDED = "campaign.ended";
 
@@ -162,9 +162,15 @@ async function make(decided: Made, turn: Turn, ctx: Making): Promise<void> {
     return;
   }
   const built = comparisonOf(decided, turn);
+  const { reference, reviewer } = built;
+  const campaign = await open();
+  if (decided.id === undefined) {
+    const { practiceReviewer } = turn.held(campaign, { builder: undefined, reference });
+    if (await reviewWritten(log, taskReviewOf(campaign, reviewer, practiceReviewer))) return;
+  }
   begin(built.moved);
   if (atPause(ctx)) return;
-  await runCheckpoint({ ...built, campaign: await open(), setting, seated: turn.held });
+  await runCheckpoint({ ...built, campaign, setting, seated: turn.held });
 }
 
 function examLines(
@@ -252,13 +258,6 @@ async function converse(
     { session },
   );
   try {
-    const startExaminer =
-      named.move === "examine" ||
-      (named.move === "build" &&
-        (seats.seated === solved || seats.examine !== undefined) &&
-        !freshIncumbent(turn.events) &&
-        isUnderpoweredPool(poolOf(turn.events).frontier.length, turn.plan.wanted.target) &&
-        supplyRun(turn.events, turn.plan) < turn.plan.patience);
     await runSession({
       campaign: context.campaign,
       setting: context.setting,
@@ -270,7 +269,7 @@ async function converse(
       turns: Number(values.turns ?? SESSION_OPTIONS.turns.default),
       practiceSolves: Number(SESSION_OPTIONS["practice-solves"].default),
       seated: context.held,
-      campaignTools: campaignTools(context, startExaminer ? "starts-examiner" : "starts-nothing"),
+      campaignTools: campaignTools(context, named.move === "examine"),
     });
   } catch (error) {
     const failed = readCompact(log, TRACE_KINDS).findLast(
@@ -319,7 +318,7 @@ function settingOf(log: string, given: Values): AskedSetting {
   const events = readCompact(log, CALL_KINDS);
   const recorded = recordedSetting(events);
   const solver = recorded === null ? openingOf(events)?.solver : undefined;
-  const asked = settingAsked(
+  return settingAsked(
     {
       solver: given.solver ?? solver?.model,
       "solver-effort": given["solver-effort"] ?? solver?.effort,
@@ -331,9 +330,6 @@ function settingOf(log: string, given: Values): AskedSetting {
     },
     recorded,
   );
-  const unrecorded = firstRecord(asked, asked.named, solverLast(events));
-  if (unrecorded !== undefined) throw new Error(unrecorded);
-  return asked;
 }
 
 async function served(opening: Opening, paid: "paid" | "scripted", named?: string): Promise<void> {
@@ -507,7 +503,8 @@ export async function harnessBuilder(
         return decided;
       }
       if (!active) return decided;
-      if (decided.move === "build" || (decided.move === "examine" && !completed)) {
+      const led = decided.move === "examine" && !completed && pendingDecision(events) === null;
+      if (decided.move === "build" || led) {
         campaign ??= await openCampaign({ ...packNamed(values), ...setting.named });
         const context: CampaignContext = {
           ...shared,
@@ -540,6 +537,7 @@ export async function harnessBuilder(
 }
 
 if (import.meta.main) {
+  loadSecretStdin();
   if (Bun.argv.includes("--help")) {
     console.log(`bun tools/campaign/harness-builder.ts --name <name> ...\n${flagsHelp()}`);
   } else {

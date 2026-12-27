@@ -4,7 +4,7 @@ Expands `AGENTS.md` §1 (unique proposition, evaluation question, four reported 
 
 Starting from a domain prompt alone—never seeing external benchmark tasks or grades—Anabasis aims to build a frozen Built Harness that approaches task-adapted systems like Harness² on unseen real tasks. Examiner discovers and installs real OSS domain engines into `.toolchain/` (where one exists) and generates realistic multi-file datasets, checks and rubrics grounded in them; Builder discovers, installs and wraps real OSS engines and reusable tools in `harness/.toolchain/` beside a lean portable `BUILT_AGENTS.md` so the Solver solves queries *through* those engines rather than ad-hoc scripts.
 
-## The four reported factors (`docs/plan.md`, "Goal and the four factors")
+## The four reported factors (`docs/plan.md`, "The factors and the v1.0 bar")
 
 - **Supply** (admission precondition, not an outcome factor): a task gives gradient only when one harness wins validity or achieves a better objective (`informative`, `src/kernel/compare.ts`). Because informativeness is observable only post-solve, admission tracks frontier tasks (`comparisonFloor`).
 - **1. Climb**: promotions within one campaign (`src/campaign/climb.ts`). Unsolved feasible drafts (`task.feasible`, `measured` in `src/examiner/write.ts`) enter the held-out pool to supply future headroom (a passing author solve does not guarantee public prompt clarity). Legacy `ladder` tasks read as held-out with zero decision weight (`lastReports`, `src/kernel/reports.ts`). Non-patience endings (`budget`, `environment`, `finished`) report `"reached N promotions; further improvement unresolved"`.

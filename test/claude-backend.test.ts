@@ -23,12 +23,11 @@ import {
   SWEEP_COMPACT_WINDOW,
 } from "../src/agent/backends/claude.ts";
 import { CLAUDE_PROJECT_DIR, stageResume, transcriptTurns } from "../src/agent/backends/claude-transcript.ts";
-import { sendMessage } from "../src/tools/answer.ts";
+import { tool as hostTool, sendMessage } from "../src/tools/answer.ts";
 import { runAgent } from "../src/agent/session.ts";
 import { read } from "../src/kernel/log.ts";
 import type { Spent } from "../src/kernel/meter.ts";
 import { callsOf, tracesIn } from "../src/kernel/trace.ts";
-import { sha256 } from "../src/meta/digest.ts";
 import {
   existsSync,
   lstatSync,
@@ -52,6 +51,7 @@ interface Launch {
   env: JsonObject;
   stdin: JsonObject[];
   cwd: string;
+  secret?: string;
 }
 
 const FIXTURES = join(import.meta.dir, "fixtures", "claude-sdk-streams");
@@ -130,6 +130,7 @@ function readLaunch(home: string): Launch {
   const last = rows.findLast((row) => Array.isArray(row.argv))?.pid;
   for (const row of rows.filter(({ pid }) => pid === last)) {
     if (isString(row.cwd)) launch.cwd = row.cwd;
+    if (isString(row.secret)) launch.secret = row.secret;
     if (Array.isArray(row.argv)) launch.argv = row.argv.filter(isString);
     launch.env = asRecord(row.env) ?? launch.env;
     const sent = asRecord(row.stdin);
@@ -256,21 +257,39 @@ describe.concurrent("Claude SDK launch surface", () => {
         "claude",
         opus,
         "xhigh",
-        [`${opus.id}[1m]`, "xhigh", "WebSearch", null, "CLAUDE_CODE_OAUTH_TOKEN", "300000", undefined, "1h"],
+        [
+          `${opus.id}[1m]`,
+          "xhigh",
+          "WebSearch",
+          null,
+          "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+          "300000",
+          undefined,
+          "1h",
+        ],
       ],
       [
         { compaction: "off", webSearch: false, cwd: workspace, cacheTtl: "5m" },
         "claude-api",
         haiku,
         "xhigh",
-        [haiku.id, "max", "", workspace, "ANTHROPIC_API_KEY", undefined, "1", "5m"],
+        [haiku.id, "max", "", workspace, "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR", undefined, "1", "5m"],
       ],
       [
         {},
         "claude",
         haiku,
         undefined,
-        [haiku.id, undefined, "WebSearch", null, "CLAUDE_CODE_OAUTH_TOKEN", "300000", undefined, undefined],
+        [
+          haiku.id,
+          undefined,
+          "WebSearch",
+          null,
+          "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+          "300000",
+          undefined,
+          undefined,
+        ],
       ],
     ];
     for (const [
@@ -317,10 +336,13 @@ describe.concurrent("Claude SDK launch surface", () => {
         expect(launch.env).toMatchObject({
           HOME: box.home,
           CLAUDE_CONFIG_DIR: join(box.home, "claude-config"),
-          [expKey]: "token",
+          [expKey]: "3",
           ENABLE_CLAUDEAI_MCP_SERVERS: "0",
           CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
         });
+        expect(launch.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+        expect(launch.env.ANTHROPIC_API_KEY).toBeUndefined();
+        expect(launch.secret).toBe("token");
         expect([
           launch.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW,
           launch.env.DISABLE_AUTO_COMPACT,
@@ -329,6 +351,17 @@ describe.concurrent("Claude SDK launch surface", () => {
       } finally {
         box.shutdown.abort();
       }
+    }
+
+    const crash = sandbox({}, "claude");
+    try {
+      writeFileSync(join(crash.home, "stderr-crash"), "1");
+      const failed = await crash.turn([OPENING]);
+      expect(failed.errorMessage).toContain("stderr:");
+      expect(failed.errorMessage).toContain("auth failed for [redacted]: detail-42");
+      expect(failed.errorMessage).not.toContain("token");
+    } finally {
+      crash.shutdown.abort();
     }
   });
 });
@@ -1038,7 +1071,7 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
     for (const offset of [0, 1, 2, 3]) {
       const home = mkdtempSync(join(dir, "model-"));
       const id = `note-${String(offset)}`;
-      const input = { message: id };
+      const input = { to: "both", message: id };
       const silent = offset === 2;
       const block = silent
         ? { type: "text", text: "No further findings." }
@@ -1069,12 +1102,8 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
         ].join("\n"),
       );
       writeFileSync(join(home, "delayed.jsonl"), `${JSON.stringify(call)}\n`);
-      const send = sendMessage({
-        recipients: ["both"],
-        description: "Finish the audit",
-        deliver: (_to, message) => {
-          delivered.push(message);
-        },
+      const send = sendMessage(["both"], "Finish the audit", (message) => {
+        delivered.push(message);
       });
       const result = await runAgent({
         id: seat,
@@ -1274,9 +1303,9 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
     }
   });
 
-  it("records paired, errored, oversized, unfinished-on-error, quiet-timeout, and parallel native WebSearch calls", async () => {
+  it("records paired, errored, oversized, unfinished-on-error, quiet-timeout, and parallel calls that Claude Code answers itself, a host call with unreadable input among them", async () => {
     const searchTurn = (
-      calls: readonly { readonly id: string; readonly query: string }[],
+      calls: readonly { readonly id: string; readonly query: string; readonly unread?: boolean }[],
       results: readonly {
         readonly id: string;
         readonly content: string | readonly { readonly type: "text"; readonly text: string }[];
@@ -1285,13 +1314,22 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
       }[],
     ) =>
       [
-        ...calls.flatMap(({ id, query }) => [
+        ...calls.flatMap(({ id, query, unread }) => [
           JSON.stringify({
             type: "assistant",
             parent_tool_use_id: null,
             message: {
               model: "claude-haiku-4-5-20251001",
-              content: [{ type: "tool_use", id, name: "WebSearch", input: { query } }],
+              content: [
+                unread === true
+                  ? {
+                      type: "tool_use",
+                      id,
+                      name: "mcp__custom-tools__read",
+                      input: { __unparsedToolInput: query },
+                    }
+                  : { type: "tool_use", id, name: "WebSearch", input: { query } },
+              ],
               usage: {
                 input_tokens: 4,
                 cache_creation_input_tokens: 0,
@@ -1338,12 +1376,14 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
         { id: "ws-err", query: "broken query" },
         { id: "ws-det", query: "USDA ERS county codes" },
         { id: "ws-big", query: "large result" },
+        { id: "cut", query: '{"path": "a', unread: true },
       ],
       [
         { id: "ws-ok", content: "ICH E9 section 5.7 consistency" },
         { id: "ws-err", content: [{ type: "text", text: "rate limited" }], isError: true },
         { id: "ws-det", content: "detached placeholder", detached: true },
         { id: "ws-big", content: huge },
+        { id: "cut", content: "invalid JSON", isError: true },
       ],
     );
     const began = performance.now();
@@ -1356,7 +1396,14 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
         effort: "medium",
         system: "A solver.",
         opening: "Start.",
-        tools: [],
+        tools: [
+          hostTool({
+            ...READ_TOOL,
+            execute: async () => {
+              throw new Error("a call with unreadable input reached the host");
+            },
+          }),
+        ],
         turns: [],
         stops: [],
         trace: { log, of: "solve", as: () => "s-web" },
@@ -1368,7 +1415,8 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
 
     const events = read(log);
     const calls = callsOf(tracesIn(events), "solve");
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(5);
+    expect(calls.at(-1)).toMatchObject({ callId: "cut", tool: "read", isError: true, text: "invalid JSON" });
     expect(calls.slice(0, 3).map((c) => [c.callId, c.turn, c.tool, c.args, c.isError, c.text])).toEqual([
       [
         "ws-ok",
@@ -1764,63 +1812,152 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
     }
   });
 
-  it("wire-aliases historical MCP tool names over 45 chars to stay within 64 chars and maps calls back", async () => {
-    const longTool = `analyze_${"historical_metric_".repeat(2)}v1`;
-    expect(longTool.length).toBeGreaterThan(45);
-    const wire = `${longTool.slice(0, 36)}_${sha256(longTool).slice(0, 8)}`;
-    const fits = "f".repeat(45);
-    expect(`mcp__custom-tools__${wire}`.length).toBe(64);
-    const callReplay = [
+  it("sums usage across max_tokens continuations and preserves Claude compaction spend in logs and resumed sessions", async () => {
+    const maxTokensFirst = [
       JSON.stringify({
         type: "assistant",
         parent_tool_use_id: null,
         message: {
           model: haiku.id,
-          content: [
-            { type: "tool_use", id: "toolu_long", name: `mcp__custom-tools__${wire}`, input: { x: "1" } },
-            { type: "tool_use", id: "toolu_fits", name: `mcp__custom-tools__${fits}` },
-          ],
-          usage: { input_tokens: 4, output_tokens: 2 },
+          content: [{ type: "text", text: "Part 1." }],
+          usage: { input_tokens: 100, output_tokens: 32_000 },
         },
       }),
       JSON.stringify({
         type: "stream_event",
-        event: { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 2 } },
+        event: {
+          type: "message_delta",
+          delta: { stop_reason: "max_tokens" },
+          usage: { input_tokens: 100, output_tokens: 32_000 },
+        },
       }),
       JSON.stringify({ type: "stream_event", event: { type: "message_stop" } }),
     ].join("\n");
-    const box = sandbox(
-      { compaction: "off" },
-      "claude",
-      TEXT,
-      (raw) => `${[raw.split("\n")[0], callReplay].join("\n")}\n`,
-    );
+    const continued = sandbox({}, "claude", TEXT, (raw) => `${maxTokensFirst}\n${raw}`);
     try {
-      const turn = await box.provider
-        .streamSimple(
-          haiku,
-          normalizeContext({
-            systemPrompt: "You are a solver.",
-            messages: [OPENING],
-            tools: [longTool, fits].map((name) => ({
-              name,
-              description: "Historical tool",
-              parameters: Type.Object({ x: Type.String() }),
-            })),
-          }),
-          { sessionId: box.id, apiKey: "token", signal: box.signal.signal },
-        )
-        .result();
-      expect(turn.stopReason).toBe("toolUse");
-      expect(turn.content).toContainEqual({
-        type: "toolCall",
-        id: "toolu_long",
-        name: longTool,
-        arguments: { x: "1" },
-      });
-      expect(turn.content).toContainEqual({ type: "toolCall", id: "toolu_fits", name: fits, arguments: {} });
+      const turn = await continued.turn([OPENING]);
+      expect(turn.stopReason).toBe("stop");
+      expect(turn.usage.output).toBe(32_000 + 47);
     } finally {
-      box.shutdown.abort();
+      continued.shutdown.abort();
     }
+
+    const dir = mkdtempSync(join(root, "compact-resume-"));
+    const log = join(dir, "log.jsonl");
+    const seat = "compact-seat";
+    const compact = JSON.stringify({
+      type: "system",
+      subtype: "compact_boundary",
+      compact_metadata: { pre_tokens: 180_000, duration_ms: 1500 },
+    });
+    const runVisit = async (offset: number, compactInput: number, compactOutput: number, failed = false) => {
+      const home = mkdtempSync(join(dir, `visit-${String(offset)}-${failed ? "err" : "ok"}-`));
+      const turnId = `msg-c-${String(offset)}-${failed ? "e" : "o"}`;
+      const assistantMsg = {
+        type: "assistant",
+        uuid: turnId,
+        sessionId: sid,
+        parent_tool_use_id: null,
+        session_id: sid,
+        message: {
+          id: turnId,
+          model: `${haiku.id}-20251001`,
+          content: [{ type: "text", text: `Done ${String(offset)}.` }],
+          usage: { input_tokens: 100, output_tokens: 20 },
+        },
+      };
+      writeFileSync(
+        join(home, "replay.jsonl"),
+        [
+          compact,
+          JSON.stringify(assistantMsg),
+          JSON.stringify({
+            type: "stream_event",
+            session_id: sid,
+            event: {
+              type: "message_delta",
+              delta: { stop_reason: "end_turn" },
+              usage: { input_tokens: 100, output_tokens: 20 },
+            },
+          }),
+          JSON.stringify({ type: "stream_event", session_id: sid, event: { type: "message_stop" } }),
+          JSON.stringify({
+            type: "result",
+            subtype: "success",
+            is_error: failed,
+            ...(failed ? { result: "tool schema invalid" } : {}),
+            session_id: sid,
+            modelUsage: {
+              [`${haiku.id}-20251001`]: {
+                ...ZERO_USAGE,
+                canonicalModel: haiku.id,
+                inputTokens: 100 + compactInput,
+                outputTokens: 20 + compactOutput,
+                costUSD: 0,
+              },
+            },
+            total_cost_usd: 0,
+          }),
+          "",
+        ].join("\n"),
+      );
+      writeFileSync(join(home, "delayed.jsonl"), `${JSON.stringify(assistantMsg)}\n`);
+      writeFileSync(
+        join(home, "usage.jsonl"),
+        `${JSON.stringify({
+          session: {
+            total_cost_usd: 0,
+            model_usage: {
+              [`${haiku.id}-20251001`]: {
+                ...ZERO_USAGE,
+                canonicalModel: haiku.id,
+                inputTokens: 100 + compactInput,
+                outputTokens: 20 + compactOutput,
+                costUSD: 0,
+              },
+            },
+          },
+        })}\n`,
+      );
+      return await runAgent({
+        id: seat,
+        home,
+        models: (_, shutdown) =>
+          modelsWith(
+            claudeProvider({ home, executable, shutdown, compaction: "off", persist: { dir, seat } }),
+          ),
+        persistence: { dir: join(dir, "pi"), offset, elapsed: () => 0 },
+        trace: { log, of: "build" },
+        model: haiku,
+        effort: "medium",
+        system: "Work.",
+        opening: `Visit ${String(offset)}.`,
+        tools: [],
+        turns: [],
+        stops: [],
+      });
+    };
+    const first = await runVisit(0, 10_000, 1000);
+    const second = await runVisit(1, 5000, 500);
+    const errored = await runVisit(2, 3000, 300, true);
+    expect([first.crash, second.crash, errored.crash]).toEqual([
+      null,
+      null,
+      "Claude Code: tool schema invalid",
+    ]);
+    const compacted = read(log).filter(({ kind }) => kind === "build.compacted");
+    expect(compacted).toHaveLength(3);
+    expect(compacted[0]?.data.usages).toEqual([
+      expect.objectContaining({ model: `claude/${haiku.id}`, input: 10_000, output: 1000 }),
+    ]);
+    expect(compacted[1]?.data.usages).toEqual([
+      expect.objectContaining({ model: `claude/${haiku.id}`, input: 5000, output: 500 }),
+    ]);
+    expect(compacted[2]?.data.usages).toEqual([
+      expect.objectContaining({ model: `claude/${haiku.id}`, input: 3000, output: 300 }),
+    ]);
+    expect(first.spent.tokens).toMatchObject({ input: 10_100, output: 1020 });
+    expect(second.spent.tokens).toMatchObject({ input: 15_200, output: 1540 });
+    expect(second.spent.billed).toBeGreaterThan(first.spent.billed);
   });
 });

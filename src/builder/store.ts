@@ -1,6 +1,11 @@
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
-import { handworkOf, summarizeSolvePrograms } from "../kernel/call-programs.ts";
+import {
+  binScriptModules,
+  handworkOf,
+  importedModulesIn,
+  summarizeSolvePrograms,
+} from "../kernel/call-programs.ts";
 import type { Contract } from "../kernel/contract.ts";
 import { eachEvent, eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { practiceRecords, referenceAtStart } from "../kernel/reports.ts";
@@ -40,7 +45,14 @@ import { asRecord, isString, keyIfDefined } from "../meta/json-shape.ts";
 import { asError, errorMessage } from "../meta/process.ts";
 import { hasText, mean, nonblankLines, plural, pushTo, shortList } from "../meta/text.ts";
 import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
-import { isLibraryPath, namedTaskIds, readHarnessFiles, toolSpec } from "../harness/files.ts";
+import {
+  isBinPath,
+  isLibraryPath,
+  namedTaskIds,
+  ownFiles,
+  readHarnessFiles,
+  toolSpec,
+} from "../harness/files.ts";
 import {
   firstSummaryLine,
   formatBytes,
@@ -48,6 +60,7 @@ import {
   installedDocs,
   installedPrograms,
   modulesOf,
+  type ModuleSummary,
   openHarness,
   programsOf,
 } from "../harness/programs.ts";
@@ -448,6 +461,55 @@ export function programUsageLine(
     .join(" ");
 }
 
+const LIB_READ_BYTES = 64 * 1024;
+const NUL = String.fromCodePoint(0);
+
+function readOwnText(root: string, rel: string): string {
+  try {
+    const real = realpathSync(join(root, rel));
+    if (!containsPath(real, root)) return "";
+    const content = readHeadSync(real, LIB_READ_BYTES).toString("utf8");
+    return content.includes(NUL) ? "" : content;
+  } catch {
+    return "";
+  }
+}
+
+const packageOfModule = (rel: string, name: string): string | undefined => {
+  if (rel.endsWith("/__init__.py")) return name;
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(0, dot) : undefined;
+};
+
+export function unimportedModules(
+  stateDir: string,
+  moduleList: readonly ModuleSummary[],
+  direct: ReadonlySet<string>,
+): string[] {
+  if (moduleList.length === 0) return [];
+  const modules = moduleList.map(({ name }) => name);
+  const { root, paths } = ownFiles(stateDir);
+  const reached = new Set<string>(direct);
+  const libDeps = new Map<string, readonly string[]>();
+  const byPath = new Map(moduleList.map(({ path, name }) => [path, name]));
+  if (root !== "") {
+    for (const rel of paths) {
+      if (isBinPath(rel)) {
+        for (const mod of binScriptModules(readOwnText(root, rel), modules, byPath)) reached.add(mod);
+      } else if (isLibraryPath(rel)) {
+        const name = byPath.get(rel);
+        if (name !== undefined) {
+          libDeps.set(name, importedModulesIn(readOwnText(root, rel), modules, packageOfModule(rel, name)));
+        }
+      }
+    }
+    for (const mod of reached) {
+      for (const dep of libDeps.get(mod) ?? []) reached.add(dep);
+    }
+  }
+  return modules.filter((mod) => !reached.has(mod));
+}
+
 export function comparisonProgramUsageMap(
   events: readonly LogEvent[],
   steps: readonly { readonly id: string; readonly fresh: string }[],
@@ -461,8 +523,9 @@ export function comparisonProgramUsageMap(
     const stateDir = join(states, fresh);
     return {
       id,
+      stateDir,
       programs: installedPrograms(join(stateDir, TOOL_TREE_DIR)),
-      modules: modulesOf(stateDir).map(({ name }) => name),
+      moduleList: modulesOf(stateDir),
       solves: ran.filter(({ start, under }) => start.comparison === id && under.harness === fresh),
     };
   });
@@ -471,17 +534,28 @@ export function comparisonProgramUsageMap(
     runs.flatMap(({ solves }) => solves.map((solve) => solve.id)),
   );
   return new Map(
-    runs.flatMap(({ id, programs, modules, solves }) => {
+    runs.flatMap(({ id, stateDir, programs, moduleList, solves }) => {
       const tries = solves.map((solve) => calls.get(solve.id) ?? []);
       const usage = programUsageLine(tries, programs, "Programs run");
+      const modules = moduleList.map(({ name }) => name);
       const works = tries.map((list) => handworkOf(list, modules));
       const writtenKb = mean(works.map((w) => w.writtenBytes));
       const failed = works.reduce((sum, w) => sum + w.failedCalls, 0);
       const total = works.reduce((sum, w) => sum + w.totalCalls, 0);
-      const modUsage = modules.flatMap((mod) => {
-        const hit = works.filter((w) => w.importedModules.includes(mod)).length;
-        return hit > 0 ? [`${mod} ${String(hit)}/${String(tries.length)}`] : [];
-      });
+      const hits = modules.map(
+        (mod) => [mod, works.filter((w) => w.importedModules.includes(mod)).length] as const,
+      );
+      const modUsage = hits.flatMap(([mod, hit]) =>
+        hit > 0 ? [`${mod} ${String(hit)}/${String(tries.length)}`] : [],
+      );
+      const unimported =
+        tries.length === 0
+          ? []
+          : unimportedModules(
+              stateDir,
+              moduleList,
+              new Set(hits.flatMap(([mod, hit]) => (hit > 0 ? [mod] : []))),
+            );
       const totals =
         tries.length === 0
           ? null
@@ -489,6 +563,7 @@ export function comparisonProgramUsageMap(
               writtenKb !== null && `code written ${((writtenKb ?? 0) / 1024).toFixed(1)} KB/solve`,
               total > 0 && `failed calls ${String(failed)}/${String(total)}`,
               modUsage.length > 0 && `modules imported: ${modUsage.join(", ")}`,
+              unimported.length > 0 && `modules not imported: ${unimported.join(", ")}`,
             ]
               .filter(isString)
               .join("; ");

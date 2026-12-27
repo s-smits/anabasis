@@ -4320,6 +4320,41 @@ describe("harness file checks and practice task mentions", () => {
             : event,
       );
       expect(usageOf(perturbed, "g-1", "cand-h")).toBe(expectedLine);
+
+      const libDir = join(compStates, "cand-h", TOOL_TREE_DIR, "lib");
+      const pkgDir = join(libDir, "pkg");
+      mkdirSync(pkgDir, { recursive: true });
+      writeFileSync(join(binDir, "pyrun"), "#!/usr/bin/env python3\nimport anakit\n");
+      writeFileSync(join(binDir, "extra-est"), '#!/bin/sh\nexec python3 -m sh_mod "$@"\n');
+      writeFileSync(join(libDir, "anakit.py"), "import anakit_helper\n");
+      writeFileSync(join(libDir, "anakit_helper.py"), "def h(): return 1\n");
+      writeFileSync(join(libDir, "sh_mod.py"), "def s(): return 1\n");
+      writeFileSync(join(libDir, "statkit.py"), "import statkit_core\ndef run(): return 1\n");
+      writeFileSync(join(libDir, "statkit_core.py"), "def c(): return 1\n");
+      writeFileSync(join(pkgDir, "__init__.py"), '"""Pkg summary."""\nfrom . import rel_helper\n');
+      writeFileSync(join(pkgDir, "rel_helper.py"), "def r(): return 1\n");
+      writeFileSync(join(pkgDir, "sub.py"), "from .rel_helper import r\ndef sub_run(): return r()\n");
+      writeFileSync(join(libDir, "unused_mod.py"), "def dead(): return 0\n");
+      const libLog = [
+        ...compLog.slice(0, -1),
+        logged(at, "solve.call" as const, {
+          solve: "c-1",
+          tool: "bash",
+          args: {
+            command:
+              "python3 -c \"import sys; from statkit import run; from pkg import sub\nx = 1 # note; import unused_mod\nmsg = 'hint; from unused_mod import dead'\"",
+          },
+          isError: false,
+        }),
+        ...compLog.slice(-1),
+      ];
+      const libUsage = usageOf(libLog, "g-1", "cand-h") ?? "";
+      expect(libUsage).toContain("modules imported: pkg 1/1, pkg.sub 1/1, statkit 1/1");
+      expect(libUsage).toContain("modules not imported: unused_mod.");
+      expect(libUsage).not.toContain("anakit");
+      expect(libUsage).not.toContain("sh_mod");
+      expect(libUsage).not.toContain("rel_helper");
+      expect(libUsage).not.toContain("statkit_core");
     } finally {
       rmSync(compStates, { recursive: true, force: true });
     }
@@ -4620,6 +4655,7 @@ describe("harness file checks and practice task mentions", () => {
     expect(freshCall?.text).toContain("tokens x0.60");
     expect(freshCall?.text).toContain("On open tasks the same harness wrote x0.60 tokens.");
     expect(freshCall?.text).toContain("module good_mod imported in 1 of 1");
+    expect(freshCall?.text).toContain("modules not imported: pkg.b");
     expect(freshCall?.text).toContain("These tasks are now open in shared/practice/.");
     expect(freshCall?.text).not.toContain("secret-point");
     expect(freshCall?.text).not.toContain("hidden-criterion");

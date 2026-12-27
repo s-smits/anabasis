@@ -1,5 +1,6 @@
 import {
   type Api,
+  type AssistantMessage,
   type AssistantMessageEventStream,
   createModels,
   createProvider,
@@ -13,6 +14,7 @@ import {
   type StreamOptions,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { calculateCost } from "@earendil-works/pi-ai/models";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
@@ -27,10 +29,18 @@ import {
   UsageDoc,
   type UsageState,
 } from "@earendil-works/pi-durable";
-import { durableSpend, type Ledger, minus } from "../../kernel/meter.ts";
+import {
+  canonicalModelId,
+  durableSpend,
+  type Ledger,
+  markServedCost,
+  minus,
+  priceKey,
+  scaleCost,
+} from "../../kernel/meter.ts";
 import { resetOf } from "../../kernel/solve.ts";
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
-import { asRecord, asString, isString, type JsonObject, textOf } from "../../meta/json-shape.ts";
+import { asNumber, asRecord, asString, isString, type JsonObject, textOf } from "../../meta/json-shape.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 import { raceTimed } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
@@ -93,19 +103,24 @@ export function backends(options: BackendOptions): MutableModels {
     ...request,
     timeoutMs: request?.timeoutMs ?? CODEX_STREAM_TIMEOUT_MS,
   });
+  const codexModels = codex.getModels();
   models.setProvider({
     ...codex,
     stream: (model, context, request) =>
       codexStream(
         model,
+        codexModels,
         (hooks) => codex.stream<Api>(model, context, { ...timed(request), ...hooks }),
         request,
+        asString(asRecord(request)?.serviceTier) ?? undefined,
       ),
     streamSimple: (model, context, request) =>
       codexStream(
         model,
+        codexModels,
         (hooks) => codex.streamSimple(model, context, { ...timed(request), ...hooks }),
         request,
+        undefined,
       ),
   });
   models.setProvider(googleProvider());
@@ -186,34 +201,136 @@ const CODEX_ENDINGS = new Set([
   "response.incomplete",
   "response.failed",
 ]);
+const CODEX_CACHE_MIN_TOKENS = 1024;
+
+function codexWireCacheWrite(response: JsonObject | null): number | undefined {
+  const usage = asRecord(response?.usage);
+  const details = asRecord(usage?.input_tokens_details);
+  for (const candidate of [
+    details?.cache_write_tokens,
+    details?.cache_write_input_tokens,
+    usage?.cache_write_input_tokens,
+  ]) {
+    const count = asNumber(candidate);
+    if (count !== null && Number.isFinite(count) && count >= 0) return count;
+  }
+  return undefined;
+}
+
+function codexServiceTierMultiplier(modelId: string, tier: string | undefined): number {
+  switch (tier ?? "") {
+    case "flex":
+      return 0.5;
+    case "priority":
+    case "fast":
+      return modelId === "gpt-5.5" ? 2.5 : 2;
+    default:
+      return 1;
+  }
+}
+
+function resolveCodexTier(
+  responseTier: string | undefined,
+  requestTier: string | undefined,
+): string | undefined {
+  if (
+    responseTier === "default" &&
+    (requestTier === "flex" || requestTier === "priority" || requestTier === "fast")
+  ) {
+    return requestTier;
+  }
+  return responseTier ?? requestTier;
+}
+
+function resolveCodexServed(
+  catalog: readonly Model<Api>[],
+  requested: Model<Api>,
+  responseModel: string | undefined,
+): Model<Api> {
+  if (responseModel === undefined) return requested;
+  const canonical = canonicalModelId(responseModel);
+  if (responseModel === requested.id || canonical === requested.id) return requested;
+  return (
+    catalog.find(({ id }) => id === responseModel) ?? catalog.find(({ id }) => id === canonical) ?? requested
+  );
+}
+
+function billCodexMessage(
+  message: AssistantMessage,
+  requested: Model<Api>,
+  catalog: readonly Model<Api>[],
+  wire: { readonly cacheWrite: number | undefined; readonly serviceTier: string | undefined },
+  requestTier: string | undefined,
+): void {
+  const served = resolveCodexServed(catalog, requested, message.responseModel);
+  const servedId = priceKey(served);
+  const { usage } = message;
+  const totalInput = usage.input + usage.cacheRead + usage.cacheWrite;
+  if (usage.cacheWrite === 0 && usage.input > 0 && served.cost.cacheWrite > 0) {
+    if (wire.cacheWrite !== undefined) {
+      const moved = Math.min(wire.cacheWrite, usage.input);
+      usage.cacheWrite = moved;
+      usage.input -= moved;
+    } else if (totalInput >= CODEX_CACHE_MIN_TOKENS) {
+      usage.cacheWrite = usage.input;
+      usage.input = 0;
+    }
+  }
+  usage.totalTokens = usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
+  if (usage.totalTokens === 0) {
+    usage.cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+    markServedCost(servedId, usage);
+    return;
+  }
+  calculateCost(served, usage);
+  const multiplier = codexServiceTierMultiplier(served.id, resolveCodexTier(wire.serviceTier, requestTier));
+  usage.cost = scaleCost(usage.cost, multiplier);
+  markServedCost(servedId, usage);
+}
 
 function codexStream(
   model: Model<Api>,
+  catalog: readonly Model<Api>[],
   start: (
     hooks: Pick<StreamOptions, "onProviderStreamEvent" | "onResponse" | "signal">,
   ) => AssistantMessageEventStream,
   request: StreamOptions | undefined,
+  requestTier: string | undefined,
 ): AssistantMessageEventStream {
   const timeoutMs = request?.timeoutMs ?? CODEX_STREAM_TIMEOUT_MS;
   return lazyStream(
     model,
     async () => {
       let responseModel: string | undefined;
+      let serviceTier: string | undefined;
+      let wireCacheWrite: number | undefined;
       let resetsAt: number | undefined;
+      const resetTurnMetadata = () => {
+        responseModel = undefined;
+        serviceTier = undefined;
+        wireCacheWrite = undefined;
+      };
       const idle = new AbortController();
       const signal =
         request?.signal === undefined ? idle.signal : AbortSignal.any([request.signal, idle.signal]);
       const stream = start({
         signal,
         onResponse: async (response, asked) => {
+          resetTurnMetadata();
           resetsAt =
             response.status === 429 ? (codexResponseResetAt(response.headers) ?? resetsAt) : undefined;
           await request?.onResponse?.(response, asked);
         },
         onProviderStreamEvent: async (event, asked) => {
           const data = asRecord(event);
-          if (CODEX_ENDINGS.has(textOf(data?.type)))
-            responseModel = asString(asRecord(data?.response)?.model) ?? undefined;
+          const type = textOf(data?.type);
+          if (type === "response.created") resetTurnMetadata();
+          if (CODEX_ENDINGS.has(type)) {
+            const response = asRecord(data?.response);
+            responseModel = asString(response?.model) ?? undefined;
+            serviceTier = asString(response?.service_tier) ?? undefined;
+            wireCacheWrite = codexWireCacheWrite(response);
+          }
           resetsAt = codexEventResetAt(data) ?? resetsAt;
           await request?.onProviderStreamEvent?.(event, asked);
         },
@@ -237,7 +354,16 @@ function codexStream(
               const event = next.value;
               const message =
                 event.type === "done" ? event.message : event.type === "error" ? event.error : undefined;
-              if (message !== undefined && responseModel !== undefined) message.responseModel = responseModel;
+              if (message !== undefined) {
+                if (responseModel !== undefined) message.responseModel = responseModel;
+                billCodexMessage(
+                  message,
+                  model,
+                  catalog,
+                  { cacheWrite: wireCacheWrite, serviceTier },
+                  requestTier,
+                );
+              }
               if (event.type !== "error" || request?.signal?.aborted === true) {
                 yield event;
                 continue;

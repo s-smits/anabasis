@@ -215,7 +215,7 @@ function sessionFor(spec: AgentSpec) {
     thinkingLevel: spec.effort,
   };
   const record = (message: AssistantMessage, retried?: readonly string[]) => {
-    message.usage.cost = { ...message.usage.cost, total: meter.turn(message) };
+    message.usage.cost = meter.priceTurn(message);
     spec.turns.push(message);
     sink?.turn(message, retried);
     spec.onTurn?.(message);
@@ -514,6 +514,7 @@ function sessionHooks(
         afterResponse: (message, api, context) =>
           guarded(context, async () => {
             await trackClaudeCompaction(message, api.conversationId, context);
+            message.usage.cost = meter.priceTurn(message);
             if (message.stopReason === "error" && !isContextOverflow(message)) {
               failed.push(message);
               return;

@@ -313,13 +313,13 @@ function repricedOf(events: readonly LogEvent[], meterOf: (name: string) => Mete
     if (model === undefined) return { repriced: null, unpriced: `no model for ${turn.seat}.turn` };
     const [provider = "", ...id] = model.split("/");
     try {
-      total += meterOf(model).turn({
+      total += meterOf(model).priceTurn({
         provider,
         model: id.join("/"),
         ...keyIfNotNull("responseModel", turn.model),
         // SAFETY: a `*.turn` event's `usage` is the pi usage its seat recorded whole (`src/agent/session.ts`).
         usage: turn.usage as never,
-      });
+      }).total;
     } catch (error) {
       return { repriced: null, unpriced: errorMessage(error) };
     }

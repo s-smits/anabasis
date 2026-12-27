@@ -14,6 +14,7 @@ import {
   excess,
   freezePrices,
   ledgerOf,
+  markServedCost,
   minus,
   NOTHING_SPENT,
   reportedShare,
@@ -100,23 +101,36 @@ describe("prices", () => {
     const localZero = freezePrices([
       { ...opus, provider: "local", cost: { ...opus.cost, input: 0, output: 0, tiers: [] } },
     ]);
-    expect(localZero["local/claude-opus-5-5"]?.tiered).toBeUndefined();
-    const tiered = freezePrices([
-      {
-        ...opus,
-        cost: {
-          ...opus.cost,
-          tiers: [{ inputTokensAbove: 200_000, input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 }],
-        },
-      },
+    expect(localZero["local/claude-opus-5-5"]?.tiers).toBeUndefined();
+    const tierSpec = { inputTokensAbove: 200_000, input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 };
+    const tieredModel = { ...opus, cost: { ...opus.cost, tiers: [tierSpec] } };
+    const tiered = freezePrices([tieredModel]);
+    tierSpec.input = 999;
+    expect(tiered["claude/claude-opus-5-5"]?.tiers).toEqual([
+      { inputTokensAbove: 200_000, input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
     ]);
-    expect(tiered["claude/claude-opus-5-5"]?.tiered).toBe(true);
-    expect(billOf(tiered, { "claude/claude-opus-5-5": { ...none, input: 1_000_000, dollars: 0 } })).toEqual(
-      nearly(4, 10),
+    expect(billOf(tiered, { "claude/claude-opus-5-5": { ...none, input: 100_000, dollars: 0 } })).toEqual(
+      nearly(0.4, 10),
+    );
+    expect(billOf(tiered, { "claude/claude-opus-5-5": { ...none, input: 300_000, dollars: 0 } })).toEqual(
+      nearly(1.2, 10),
     );
     expect(billOf(tiered, { "claude/claude-opus-5-5": { ...none, input: 1_000_000, dollars: 9 } })).toEqual(
       nearly(9, 10),
     );
+    expect(billOf(tiered, { "claude/claude-opus-5-5": { ...none, dollars: 0.6 } })).toBe(0);
+    expect(billOf(tiered, { "tool/web_search": { ...none, dollars: 0.01 } })).toEqual(nearly(0.01, 10));
+    const codexFlat = freezePrices([
+      {
+        ...opus,
+        provider: "openai-codex",
+        id: "gpt-5.5",
+        cost: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
+      },
+    ]);
+    expect(
+      billOf(codexFlat, { "openai-codex/gpt-5.5": { ...none, cacheWrite: 100_000, dollars: 2.5 } }),
+    ).toEqual(nearly(2.5, 10));
   });
 });
 
@@ -276,14 +290,19 @@ describe("a seat's meter", () => {
 
   it("prices a turn at the model that served it where the table lists it, and at the seat's own otherwise", () => {
     const meter = catalogued();
-    expect(meter.turn(turn("claude-opus-5", { input: 1_000_000 }))).toEqual(nearly(2, 10));
-    expect(meter.turn(turn("claude-free", { input: 1_000_000 }))).toEqual(nearly(4, 10));
-    expect(meter.turn(turn("claude-unknown", { input: 1_000_000 }))).toEqual(nearly(4, 10));
-    expect(meter.turn(turn(undefined, { input: 1_000_000 }))).toEqual(nearly(4, 10));
+    expect(meter.priceTurn(turn("claude-opus-5", { input: 1_000_000 })).total).toEqual(nearly(2, 10));
+    expect(meter.priceTurn(turn("claude-free", { input: 1_000_000 })).total).toEqual(nearly(4, 10));
+    expect(meter.priceTurn(turn("claude-unknown", { input: 1_000_000 })).total).toEqual(nearly(4, 10));
+    expect(meter.priceTurn(turn(undefined, { input: 1_000_000 })).total).toEqual(nearly(4, 10));
   });
 
   it("prices a turn at the seat's own model before the catalogue is read", () => {
-    expect(sessionMeter(opus).turn(turn("claude-opus-5", { input: 1_000_000 }))).toEqual(nearly(4, 10));
+    const meter = sessionMeter(opus);
+    const drifted = turn("claude-opus-5", { input: 1_000_000 });
+    drifted.usage.cost = meter.priceTurn(drifted);
+    expect(drifted.usage.cost.total).toEqual(nearly(4, 10));
+    meter.catalogue({ getModels: () => [served] });
+    expect(meter.priceTurn(drifted).total).toEqual(nearly(2, 10));
   });
 
   it("bills a seat Claude Code served on its result, a compaction included, with the total it reported", () => {
@@ -398,13 +417,82 @@ describe("a seat's meter", () => {
       responseModel: "gpt-6.2-sol",
       usage: usage({ input: 300_000 }, 4.8),
     };
-    expect(meter.turn(driftedLow)).toEqual(nearly(0.2, 10));
-    expect(meter.turn(driftedHigh)).toEqual(nearly(1.2, 10));
+    const servedFastUsage = usage({ cacheWrite: 100_000 }, 0.5);
+    servedFastUsage.cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0.5, total: 0.5 };
+    markServedCost("openai-codex/gpt-6.2-sol", servedFastUsage);
+    const driftedServedFast = {
+      provider: "openai-codex",
+      model: "gpt-6.3-astra",
+      responseModel: "gpt-6.2-sol",
+      usage: servedFastUsage,
+    };
+    expect(meter.priceTurn(driftedLow).total).toEqual(nearly(0.2, 10));
+    expect(meter.priceTurn(driftedHigh).total).toEqual(nearly(1.2, 10));
+    expect(meter.priceTurn(driftedLow)).toMatchObject({
+      input: nearly(0.2, 10),
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      total: nearly(0.2, 10),
+    });
+    expect(meter.priceTurn(driftedServedFast)).toMatchObject({
+      input: 0,
+      cacheWrite: nearly(0.5, 10),
+      total: nearly(0.5, 10),
+    });
+    expect(meter.spent([driftedServedFast], null).billed).toEqual(nearly(0.5, 10));
+    servedFastUsage.cacheWrite += 50_000;
+    expect(meter.priceTurn(driftedServedFast)).toMatchObject({
+      cacheWrite: nearly(0.375, 10),
+      total: nearly(0.375, 10),
+    });
+    const nonDrifted = {
+      provider: "openai-codex",
+      model: "gpt-6.3-astra",
+      usage: usage({ input: 100_000 }, 0),
+    };
+    nonDrifted.usage.cost = meter.priceTurn(nonDrifted);
+    expect(nonDrifted.usage.cost.total).toEqual(nearly(0.8, 10));
+    nonDrifted.usage.input += 50_000;
+    expect(meter.priceTurn(nonDrifted).total).toEqual(nearly(1.2, 10));
+    nonDrifted.usage.cost = meter.priceTurn(nonDrifted);
+    nonDrifted.usage.input = 0;
+    nonDrifted.usage.output = 150_000;
+    expect(meter.priceTurn(nonDrifted).total).toEqual(nearly(6, 10));
+    const threeShort = [1, 2, 3].map(() => ({
+      provider: "openai-codex",
+      model: "gpt-6.3-astra",
+      usage: usage({ input: 100_000 }, 0),
+    }));
+    expect(meter.spent(threeShort, null).billed).toEqual(nearly(2.4, 10));
+    const datedRequested = { ...requestedTiered, id: "gpt-6.3-astra-2026-12-01" };
+    const datedMeter = sessionMeter(datedRequested);
+    datedMeter.catalogue({ getModels: () => [requestedTiered, datedRequested] });
+    const datedTurn = {
+      provider: "openai-codex",
+      model: "gpt-6.3-astra-2026-12-01",
+      usage: usage({ input: 100_000 }, 1.6),
+    };
+    const datedBackend = durableSpend({
+      models: { "openai-codex/gpt-6.3-astra-2026-12-01": usage({ input: 200_000 }, 2.4) },
+      tools: {},
+    });
+    expect(datedMeter.spent([datedTurn], datedBackend).billed).toEqual(nearly(2.4, 10));
+    const pricedLow = { ...driftedLow, usage: { ...driftedLow.usage, cost: meter.priceTurn(driftedLow) } };
+    expect(meter.priceTurn(pricedLow).total).toEqual(nearly(0.2, 10));
+    expect(meter.spent([pricedLow], null).billed).toEqual(nearly(0.2, 10));
     const backend = durableSpend({
       models: { "openai-codex/gpt-6.3-astra": usage({ input: 200_000 }, 1.6) },
       tools: {},
     });
     expect(meter.spent([driftedLow], backend).billed).toEqual(nearly(1, 10));
+    const exactCancel = durableSpend({
+      models: { "openai-codex/gpt-6.3-astra": usage({ input: 100_000 }, 0.8) },
+      tools: {},
+    });
+    expect(
+      meter.spent([{ ...driftedLow, usage: usage({ input: 100_000 }, 0.2) }], exactCancel).billed,
+    ).toEqual(nearly(0.2, 10));
   });
 });
 

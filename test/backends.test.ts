@@ -22,7 +22,7 @@ import {
 import { runAgent } from "../src/agent/session.ts";
 import { read } from "../src/kernel/log.ts";
 import { traceOf } from "../src/kernel/trace.ts";
-import { asRecord, type JsonValue, keyIfDefined } from "../src/meta/json-shape.ts";
+import { asRecord, type JsonObject, type JsonValue, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { errorMessage } from "../src/meta/process.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
@@ -289,8 +289,182 @@ describe("the three backends", () => {
       expect(sat.crash).toBeNull();
       const [turn] = traceOf(read(log), "solve", id).turns;
       expect(turn?.model).toBe(served ?? null);
-      expect(turn?.usage).toMatchObject({ input: 7, output: 4, cacheRead: 3, reasoning: 2 });
+      expect(turn?.usage).toMatchObject({ input: 7, output: 4, cacheRead: 3, cacheWrite: 0, reasoning: 2 });
       served = undefined;
+    }
+
+    const astra = models.getModel("openai-codex", "gpt-6.3-astra");
+    if (astra === undefined) throw new Error("gpt-6.3-astra is missing");
+    const billCases: readonly {
+      readonly name: string;
+      readonly response: JsonObject;
+      readonly wantUsage: {
+        readonly input: number;
+        readonly output: number;
+        readonly cacheRead: number;
+        readonly cacheWrite: number;
+      };
+      readonly wantTotal: number;
+    }[] = [
+      {
+        name: "automatic-30m-cache-write",
+        response: {
+          model: "gpt-6.3-astra",
+          usage: {
+            input_tokens: 10_000,
+            input_tokens_details: { cached_tokens: 4000 },
+            output_tokens: 1000,
+            output_tokens_details: { reasoning_tokens: 400 },
+            total_tokens: 11_000,
+          },
+        },
+        wantUsage: { input: 0, output: 1000, cacheRead: 4000, cacheWrite: 6000 },
+        wantTotal: 6000 * 10e-6 + 4000 * 0.4e-6 + 1000 * 40e-6,
+      },
+      {
+        name: "wire-cache-write-zero-suppresses-promotion",
+        response: {
+          model: "gpt-6.3-astra",
+          usage: {
+            input_tokens: 10_000,
+            input_tokens_details: { cached_tokens: 4000, cache_write_tokens: 0 },
+            output_tokens: 1000,
+            total_tokens: 11_000,
+          },
+        },
+        wantUsage: { input: 6000, output: 1000, cacheRead: 4000, cacheWrite: 0 },
+        wantTotal: 6000 * 8e-6 + 4000 * 0.4e-6 + 1000 * 40e-6,
+      },
+      {
+        name: "wire-cache-write-field-wins",
+        response: {
+          model: "gpt-6.3-astra",
+          usage: {
+            input_tokens: 10_000,
+            input_tokens_details: { cached_tokens: 4000, cache_write_input_tokens: 5000 },
+            output_tokens: 1000,
+            total_tokens: 11_000,
+          },
+        },
+        wantUsage: { input: 1000, output: 1000, cacheRead: 4000, cacheWrite: 5000 },
+        wantTotal: 1000 * 8e-6 + 5000 * 10e-6 + 4000 * 0.4e-6 + 1000 * 40e-6,
+      },
+      {
+        name: "long-context-above-272k",
+        response: {
+          model: "gpt-6.3-astra",
+          usage: {
+            input_tokens: 280_000,
+            input_tokens_details: { cached_tokens: 270_000 },
+            output_tokens: 2000,
+            total_tokens: 282_000,
+          },
+        },
+        wantUsage: { input: 0, output: 2000, cacheRead: 270_000, cacheWrite: 10_000 },
+        wantTotal: 10_000 * 20e-6 + 270_000 * 0.8e-6 + 2000 * 60e-6,
+      },
+      {
+        name: "fast-service-tier-2x",
+        response: {
+          model: "gpt-6.3-astra",
+          service_tier: "fast",
+          usage: {
+            input_tokens: 10_000,
+            input_tokens_details: { cached_tokens: 0 },
+            output_tokens: 1000,
+            total_tokens: 11_000,
+          },
+        },
+        wantUsage: { input: 0, output: 1000, cacheRead: 0, cacheWrite: 10_000 },
+        wantTotal: 2 * (10_000 * 10e-6 + 1000 * 40e-6),
+      },
+      {
+        name: "priority-no-double-multiply",
+        response: {
+          model: "gpt-6.3-astra",
+          service_tier: "priority",
+          usage: {
+            input_tokens: 10_000,
+            input_tokens_details: { cached_tokens: 0 },
+            output_tokens: 1000,
+            total_tokens: 11_000,
+          },
+        },
+        wantUsage: { input: 0, output: 1000, cacheRead: 0, cacheWrite: 10_000 },
+        wantTotal: 2 * (10_000 * 10e-6 + 1000 * 40e-6),
+      },
+      {
+        name: "flex-service-tier-half",
+        response: {
+          model: "gpt-6.3-astra",
+          service_tier: "flex",
+          usage: {
+            input_tokens: 10_000,
+            input_tokens_details: { cached_tokens: 0 },
+            output_tokens: 1000,
+            total_tokens: 11_000,
+          },
+        },
+        wantUsage: { input: 0, output: 1000, cacheRead: 0, cacheWrite: 10_000 },
+        wantTotal: 0.5 * (10_000 * 10e-6 + 1000 * 40e-6),
+      },
+      {
+        name: "drifted-fast-model-reprices-all-buckets",
+        response: {
+          model: "gpt-6.2-sol-2026-12-01",
+          service_tier: "fast",
+          usage: {
+            input_tokens: 10_000,
+            input_tokens_details: { cached_tokens: 4000 },
+            output_tokens: 1000,
+            total_tokens: 11_000,
+          },
+        },
+        wantUsage: { input: 0, output: 1000, cacheRead: 4000, cacheWrite: 6000 },
+        wantTotal: 2 * (6000 * 2.5e-6 + 4000 * 0.1e-6 + 1000 * 10e-6),
+      },
+    ];
+    for (const tc of billCases) {
+      const caseFetch = Object.assign(
+        async () =>
+          new Response(
+            `data: ${JSON.stringify({
+              type: "response.completed",
+              response: { id: `resp-${tc.name}`, status: "completed", output: [], ...tc.response },
+            })}\n\n`,
+            { headers: { "Content-Type": "text/event-stream" } },
+          ),
+        { preconnect: globalThis.fetch.preconnect },
+      );
+      const caseModels = backends(options);
+      const caseProvider = caseModels.getProvider("openai-codex");
+      if (caseProvider === undefined) throw new Error("openai-codex missing");
+      caseModels.setProvider({
+        ...caseProvider,
+        streamSimple: (asked, context, request) =>
+          caseProvider.streamSimple(asked, context, { ...request, transport: "sse", fetch: caseFetch }),
+      });
+      const sat = await runAgent({
+        models: () => caseModels,
+        id: tc.name,
+        model: astra,
+        effort: "medium",
+        system: "A seat.",
+        opening: "Begin.",
+        tools: [],
+        turns: [],
+        stops: [],
+        trace: { log, of: "solve" },
+      });
+      expect(sat.crash).toBeNull();
+      expect(sat.spent.billed).toBeCloseTo(tc.wantTotal, 8);
+      const [recorded] = traceOf(read(log), "solve", tc.name).turns;
+      expect(recorded?.usage).toMatchObject(tc.wantUsage);
+      const cost = asRecord(asRecord(recorded?.usage)?.cost);
+      const parts =
+        Number(cost?.input) + Number(cost?.output) + Number(cost?.cacheRead) + Number(cost?.cacheWrite);
+      expect(Number(cost?.total)).toBeCloseTo(tc.wantTotal, 8);
+      expect(parts).toBeCloseTo(tc.wantTotal, 8);
     }
 
     const abortDuringRetry = new AbortController();

@@ -209,6 +209,25 @@ describe("the offline file extractor", () => {
     expect(extract(plain("work.ipynb", JSON.stringify(notebook))).text).toBe(
       "## markdown\n# Title\n\n## code\nprint(1)\n# output\n1\n0.5\n0.7\nValueError: bad input",
     );
+    const bomNotebook = plain(
+      "bom.ipynb",
+      `\uFEFF${JSON.stringify({
+        cells: [
+          {
+            cell_type: "code",
+            source: "plot()",
+            outputs: [{ data: { "image/png": Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64") } }],
+          },
+        ],
+      })}`,
+    );
+    expect(extract(bomNotebook)).toMatchObject({ kind: "notebook", fault: null });
+    expect(answerImages(bomNotebook)).toHaveLength(1);
+    expect(deliverableAnomalies(bomNotebook)).toEqual([]);
+    const utf16Le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("a,b\n1,2\n", "utf16le")]);
+    const utf16Csv = { path: "table.csv", base64: utf16Le.toString("base64") };
+    expect(extract(utf16Csv)).toMatchObject({ kind: "text", text: "a,b\n1,2\n", fault: null });
+    expect(deliverableAnomalies(utf16Csv)).toEqual([]);
     expect(extract(plain("notes.md", "words"))).toMatchObject({ kind: "text", text: "words" });
   });
 

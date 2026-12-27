@@ -1696,6 +1696,66 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
         )
       ).kind,
     ).toBe("fail");
+    const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
+    const bomJson = b64(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{"ok": 1}\n')]));
+    expect(
+      (
+        await seen.verify(
+          jsonTask,
+          { files: ["out.json"] },
+          undefined,
+          textFiles([{ path: "out.json", base64: bomJson }]),
+        )
+      ).kind,
+    ).toBe("pass");
+    const utf16LeCsv = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("a,b\n1,2\n", "utf16le")]);
+    const utf16BeCsv = Buffer.from([
+      0xfe, 0xff, 0x00, 0x61, 0x00, 0x2c, 0x00, 0x62, 0x00, 0x0a, 0x00, 0x31, 0x00, 0x2c, 0x00, 0x32,
+    ]);
+    for (const csvBytes of [utf16LeCsv, utf16BeCsv]) {
+      expect(
+        (
+          await seen.verify(
+            task0,
+            { files: ["memo.md", "summary.csv"] },
+            undefined,
+            textFiles([
+              { path: "memo.md", text: "# ok\n" },
+              { path: "summary.csv", base64: b64(csvBytes) },
+            ]),
+          )
+        ).kind,
+      ).toBe("pass");
+    }
+    for (const [label, files] of [
+      [
+        "bom-only text",
+        [
+          { path: "memo.md", base64: b64(Buffer.from([0xef, 0xbb, 0xbf])) },
+          { path: "summary.csv", text: "a,b\n1,2\n" },
+        ],
+      ],
+      [
+        "utf16 nul csv",
+        [
+          { path: "memo.md", text: "# ok\n" },
+          { path: "summary.csv", base64: b64(Buffer.from([0xff, 0xfe, 0x61, 0x00, 0x00, 0x00, 0x62, 0x00])) },
+        ],
+      ],
+      [
+        "truncated utf16 csv",
+        [
+          { path: "memo.md", text: "# ok\n" },
+          { path: "summary.csv", base64: b64(Buffer.from([0xff, 0xfe, 0x61])) },
+        ],
+      ],
+    ] as const) {
+      expect([
+        label,
+        (await seen.verify(task0, { files: files.map((f) => f.path) }, undefined, textFiles([...files])))
+          .kind,
+      ]).toEqual([label, "fail"]);
+    }
     expect(
       (
         await seen.verify(

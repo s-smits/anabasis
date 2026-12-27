@@ -58,7 +58,6 @@ export interface CommandSandbox {
 interface SandboxPolicy {
   readonly repoRoot: string;
   readonly otherTrees?: readonly string[] | undefined;
-  readonly packRoots?: readonly string[] | undefined;
   readonly readAllowRoots?: readonly string[] | undefined;
   readonly network?: boolean | undefined;
 }
@@ -157,7 +156,6 @@ export async function sandboxBase(
   const base = solveIsolationPolicy({
     repoRoot: policy.repoRoot,
     otherTrees,
-    packRoots: policy.packRoots ?? [],
     readAllowRoots: policy.readAllowRoots ?? [],
     ...keyIfDefined("network", policy.network),
   });

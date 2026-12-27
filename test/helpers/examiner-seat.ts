@@ -36,7 +36,7 @@ export const NOTE = "Stacked two requirements.";
 export const REPO = resolve(import.meta.dir, "..", "..");
 export const USED =
   /(?:^|\s*\n)Turn \d+ of \d+; \d+ of \d+ minutes? used; \d+ (?:drafts?|proposals?) left\.$/u;
-export const WALL: ExaminerSandbox = { repoRoot: REPO, packRoots: [] };
+export const WALL: ExaminerSandbox = { repoRoot: REPO };
 export const CONTRACT: Contract = {
   conventions: "SI units.",
   rules: [

@@ -43,7 +43,6 @@ interface ToolchainBuild {
 interface MaterializeOptions {
   readonly repoRoot: string;
   readonly otherTrees?: readonly string[] | undefined;
-  readonly packRoots?: readonly string[] | undefined;
   readonly readAllowRoots?: readonly string[] | undefined;
   readonly timeoutSeconds?: number | undefined;
   readonly cacheRoot?: string | undefined;
@@ -107,16 +106,11 @@ export const solverToolsIdentity = (
   build.outputDigest === null ? harnessDigest : `${harnessDigest}+build:${build.outputDigest.slice(0, 16)}`;
 
 const forbiddenSetupRoots = (
-  options: Pick<MaterializeOptions, "repoRoot" | "otherTrees" | "packRoots">,
+  options: Pick<MaterializeOptions, "repoRoot" | "otherTrees">,
   realTree: string,
   scratchRoot?: string,
 ): string[] =>
-  [
-    options.repoRoot,
-    ...(scratchRoot === undefined ? [] : [scratchRoot]),
-    ...(options.otherTrees ?? []),
-    ...(options.packRoots ?? []),
-  ]
+  [options.repoRoot, ...(scratchRoot === undefined ? [] : [scratchRoot]), ...(options.otherTrees ?? [])]
     .filter(existsSync)
     .map((p) => realpathSync(p))
     .concat(realTree);
@@ -187,7 +181,6 @@ async function runSetupBuild(
       {
         repoRoot: options.repoRoot,
         otherTrees: options.otherTrees,
-        packRoots: options.packRoots,
         network: true,
         readAllowRoots: [realTree, ...(options.readAllowRoots ?? [])],
       },

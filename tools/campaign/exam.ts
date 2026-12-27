@@ -275,19 +275,11 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
   return { bundle, checks };
 }
 
-type Exam = Staged & {
-  readonly log: string;
-  readonly packRoots?: readonly string[];
-  readonly otherTrees?: readonly string[];
-};
+type Exam = Staged & { readonly log: string; readonly otherTrees?: readonly string[] };
 
-type ExamEnv = Pick<Exam, "bundle" | "otherTrees" | "packRoots">;
-
-function openExam(staged: Staged, environment: ExamEnv = staged) {
-  const { bundle, checks } = staged;
-  const { otherTrees, packRoots } = environment;
-  const tools = join(environment.bundle, TOOL_TREE_DIR);
-  const verify = openVerifier({ checks, tools, otherTrees, packRoots });
+function openExam({ bundle, checks, otherTrees }: Omit<Exam, "log">) {
+  const tools = join(bundle, TOOL_TREE_DIR);
+  const verify = openVerifier({ checks, tools, otherTrees });
   const pack = readPack(bundle, checks);
   const contract = contractOf(pack.brief);
   const program = checkProgramVersion(checks);
@@ -401,33 +393,27 @@ export function plainAnswers(log: string) {
 export function taskCheckers(exam: Exam) {
   const { log } = exam;
   const base = openExam(exam);
-  const checkBase = () => {
-    if (hashJsonValue(checkProgramVersion(base.checks)) !== base.checker.checks)
-      throw new Error("Unknown or changed task checker");
-  };
-  const match = (digest: string | undefined) => {
-    if (digest !== undefined && digest !== base.checker.checks)
+  const standing = () => hashJsonValue(checkProgramVersion(base.checks));
+  const match = (digest = base.checker.checks, now?: string) => {
+    if (digest !== base.checker.checks || (now ?? standing()) !== base.checker.checks)
       throw new Error("Unknown or changed task checker");
   };
   const route: Verifier = (task, ...args) => {
-    if (task.checker !== undefined) {
-      match(task.checker);
-      checkBase();
-    }
+    if (task.checker !== undefined) match(task.checker);
     return base.verify(task, ...args);
   };
   const pack = (task: Task) => {
     match(task.checker);
-    checkBase();
     return packageOf(base.checks, task, base.brief);
   };
   const { brief, contract, checker, tasks } = base;
   const verify = Object.assign(route, base.verify);
   function packages() {
-    checkBase();
+    const now = standing();
+    match(undefined, now);
     return new Map(
       [...tasks, ...writtenTasks(read(log, TRACE_KINDS))].map((task) => {
-        match(task.checker);
+        match(task.checker, now);
         const entry = packageOf(base.checks, task, base.brief);
         return [taskVersion(entry, base.program), entry];
       }),

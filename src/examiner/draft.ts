@@ -3,7 +3,7 @@ import { DRAFT_NOTES_HEADING } from "../campaign/opening.ts";
 import { formatForeignFiles } from "../harness/setup.ts";
 import type { Control } from "../kernel/acceptance.ts";
 import { type AnswerFile, type ControlFile, textFiles } from "../kernel/answer-files.ts";
-import { TIE_TOLERANCE } from "../kernel/compare.ts";
+import { TIE_FLOOR } from "../kernel/compare.ts";
 import {
   codeObjective,
   hasJudge,
@@ -198,7 +198,6 @@ const draftParameters = (lane: RubricLane) => {
 type DraftArgs = Static<ReturnType<typeof draftParameters>>;
 type CheckerSource = Pick<DraftArgs, keyof typeof CHECKER_FIELDS | "tasks">;
 
-const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 const LANE_CHOICE = `Rank valid work by what able solvers still do differently, because whatever they all get right ranks nobody!
 - Points alone suit work where the figures follow from standard methods and judgement decides, as in most analysis, reporting and advice. Declare one unweighted \`judge\` item, whose criterion says what the points of every task establish together. The checks then only keep out what nobody could use, and a wrong figure that matters is a point.
 - Code alone suits work where measurable quantities under hard limits decide, as in much engineering and planning. Where one quantity with a true zero settles it, such as spend, mass or time, declare it in its own unit without items and return it from \`objective(request, runtime)\`; the host compares answers by their relative gap, so no best value has to be guessed. Numerical ties then stand.
@@ -223,7 +222,7 @@ ${lane === "judged" ? `- ${ASKED}\n- Where points rank the work, this is how the
 - Open required files. Where code scores a figure, verify the data behind it. Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
-- Validity comes first; pairwise gaps below ${FLOOR} (of the larger magnitude or on [0, 1]) tie. ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
+- Validity comes first; pairwise gaps below ${TIE_FLOOR} (of the larger magnitude or on [0, 1]) tie. ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
 - ${ORACLE_GROUNDING} Where \`[0, 1]\` code items score, scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands), and leave room above your own answer, since a better one may exist.`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
@@ -233,7 +232,7 @@ ${lane === "judged" ? `- ${ASKED}\n- Where points rank the work, this is how the
 - The host copies each file the Solver adds or changes to \`submitted/\` inside read-only \`request["dir"]\`, and the task's own files stand in \`workspace/\`. So a file that the request and your controls call \`memo.docx\` is read at \`submitted/memo.docx\`, and no request names either folder. Install OSS engines into \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Return \`{"pass": False, "detail": ...}\` for invalid submissions.`,
     `## Examples, Controls & Acceptance
 - Your examples go to practice, and their kinds of work return in half of the exam on new files. So choose work that comes back in this profession, month after month. Here it is still new, so set it as high on the difficulty scale as you can.
-- Supply >= ${plural(EXAMPLES, "distinct example task")} (each with \`hidden\`), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid but lesser \`baseline_controls\` entry, which must score below accept beyond ${FLOOR}. It shows that the score moves. How much room the task leaves shows in the reference's own try.
+- Supply >= ${plural(EXAMPLES, "distinct example task")} (each with \`hidden\`), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid but lesser \`baseline_controls\` entry, which must score below accept beyond ${TIE_FLOOR}. It shows that the score moves. How much room the task leaves shows in the reference's own try.
 - \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference first tries each example once. You see how it did${lane === "judged" ? ", with any points marked," : ""} before the review and may revise. The trial refuses nothing.`,
   ].join("\n\n");
 

@@ -324,7 +324,7 @@ function localProvider(): Provider<"openai-completions"> | undefined {
   );
 }
 
-export function openrouter(): Provider<"anthropic-messages" | "openai-completions"> {
+function openrouter(): Provider<"anthropic-messages" | "openai-completions"> {
   const router = openrouterProvider();
   const dated = router.getModels().find(({ id }) => id === "deepseek/deepseek-v4.1-flash-1017");
   const pinned = dated && {

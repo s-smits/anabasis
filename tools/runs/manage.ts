@@ -60,7 +60,7 @@ import {
   type SolveDirs,
   solveDirs,
 } from "#src/sandbox/policy.ts";
-import { Misused, rawLocalForRoot } from "./host-config.ts";
+import { argsOf, Misused, rawLocalForRoot } from "./host-config.ts";
 import { type Env, keepsItself, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
 import {
   activePauseSince,
@@ -230,11 +230,7 @@ export async function stop(
     pids = null,
   }: { readonly record?: boolean; readonly pids?: readonly number[] | null } = {},
 ): Promise<void> {
-  const { values, positionals: names } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: { yes: { type: "boolean", default: false } },
-  });
+  const { values, positionals: names } = argsOf(args, { yes: { type: "boolean", default: false } });
   if (names.length === 0) throw new Misused();
   const named = names.map((name) => runNamed(name));
   const running = processes();
@@ -538,10 +534,9 @@ export const said = (run: Run, what: string): void =>
   console.log(`${run.name} in ${run.tree}: ${what}; nothing is done without --yes`);
 
 export async function launch(args: readonly string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: { login: { type: "string" }, yes: { type: "boolean", default: false } },
+  const { values, positionals } = argsOf(args, {
+    login: { type: "string" },
+    yes: { type: "boolean", default: false },
   });
   const [name, ...flags] = positionals;
   if (name === undefined || flags.some((flag) => flag === "--name" || flag.startsWith("--name=")))
@@ -562,16 +557,12 @@ export const overInWait = (events: readonly LogEvent[], ending: string): string 
       : null;
 
 export async function continueRun(args: readonly string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: {
-      at: { type: "string" },
-      login: { type: "string" },
-      budget: { type: "string" },
-      after: { type: "string" },
-      yes: { type: "boolean", default: false },
-    },
+  const { values, positionals } = argsOf(args, {
+    at: { type: "string" },
+    login: { type: "string" },
+    budget: { type: "string" },
+    after: { type: "string" },
+    yes: { type: "boolean", default: false },
   });
   const [name, ...given] = positionals;
   if (name === undefined) throw new Misused();
@@ -624,14 +615,10 @@ export async function continueRun(args: readonly string[]): Promise<void> {
 }
 
 export async function pause(args: readonly string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: {
-      after: { type: "string" },
-      [PRE_SOLVES]: { type: "boolean", default: false },
-      yes: { type: "boolean", default: false },
-    },
+  const { values, positionals } = argsOf(args, {
+    after: { type: "string" },
+    [PRE_SOLVES]: { type: "boolean", default: false },
+    yes: { type: "boolean", default: false },
   });
   const [name] = positionals;
   if (name === undefined || (values.after !== undefined && values[PRE_SOLVES])) throw new Misused();

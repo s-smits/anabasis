@@ -380,7 +380,7 @@ async function applyPendingPromotions(c: CampaignContext, b: Bench): Promise<str
 }
 
 async function review(c: CampaignContext, b: Bench, place: "before" | "after", candidate?: string) {
-  const { practiceReviewer: reviewer, repoRoot, otherTrees, packRoots, contract } = b.request;
+  const { practiceReviewer: reviewer, repoRoot, otherTrees, contract } = b.request;
   const { turn, decided } = actionTurn(c);
   const { events } = turn;
   if (
@@ -408,7 +408,6 @@ async function review(c: CampaignContext, b: Bench, place: "before" | "after", c
       fresh: pair.fresh,
       repoRoot,
       otherTrees,
-      packRoots,
       contract,
       reviewer,
       sharedDir: b.sharedDir,

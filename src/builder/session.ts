@@ -113,7 +113,6 @@ export interface BuildRequest {
   readonly repoRoot: string;
   readonly externalWebSearch?: boolean | undefined;
   readonly otherTrees?: readonly string[] | undefined;
-  readonly packRoots?: readonly string[] | undefined;
   readonly practise: (
     task: PracticeTask,
     harness: string,
@@ -718,7 +717,7 @@ export async function build(request: BuildRequest): Promise<Built> {
     const sandbox: CommandSandbox = {
       base: await sandboxBase(
         dirs,
-        { repoRoot: request.repoRoot, otherTrees: request.otherTrees, packRoots: request.packRoots },
+        { repoRoot: request.repoRoot, otherTrees: request.otherTrees },
         "a Builder",
       ),
       dirs,

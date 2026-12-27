@@ -16,7 +16,7 @@ import { isSafePathSegment } from "../meta/path.ts";
 import { pooled } from "../meta/subprocess.ts";
 import { hashJsonValue } from "../meta/digest.ts";
 import type { AnswerFile } from "./answer-files.ts";
-import { objectiveScoreDelta, TIE_TOLERANCE } from "./compare.ts";
+import { objectiveScoreDelta, TIE_FLOOR, TIE_TOLERANCE } from "./compare.ts";
 import { codeObjective, type Contract, contractHash, hasJudge } from "./contract.ts";
 import { deliverableAnomalies } from "./extract.ts";
 import { eventsOf, type LogEvent } from "./log.ts";
@@ -38,8 +38,6 @@ import {
   type VerifierTree,
   type VerifyResult,
 } from "./verify.ts";
-
-const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 
 export const AUTHOR = "author";
 export const DRAFT_TOOL = "draft:";
@@ -140,11 +138,11 @@ function itemSensitivityNotes(id: string, seen: readonly number[]): string[] {
   return [
     ...when(
       seen.length >= 2 && span < TIE_TOLERANCE,
-      `[flat:${id}] Code rubric item ${id} varied by < ${FLOOR} (near ${String(Math.min(...seen))}) across ${String(seen.length)} probes. Fix: ensure ${id} discriminates quality across controls and perturbations.`,
+      `[flat:${id}] Code rubric item ${id} varied by < ${TIE_FLOOR} (near ${String(Math.min(...seen))}) across ${String(seen.length)} probes. Fix: ensure ${id} discriminates quality across controls and perturbations.`,
     ),
     ...when(
       binaryOnly,
-      `[binary:${id}] Code rubric item ${id} stayed within ${FLOOR} of 0 or 1 across ${String(seen.length)} probes. Fix: use smooth partial credit on [0, 1] instead of a binary cliff.`,
+      `[binary:${id}] Code rubric item ${id} stayed within ${TIE_FLOOR} of 0 or 1 across ${String(seen.length)} probes. Fix: use smooth partial credit on [0, 1] instead of a binary cliff.`,
     ),
   ];
 }
@@ -167,7 +165,7 @@ function rubricSensitivity(
     const [acceptObj, baseObj] = [objectiveOf(firstVerdict(specialist)), objectiveOf(firstVerdict(base))];
     return when(
       objectiveScoreDelta(coded, acceptObj, baseObj) < TIE_TOLERANCE,
-      `[baseline:${base.taskId}] Baseline control for ${base.taskId} scored within ${FLOOR} of (or above) the accept control (${String(baseObj)} vs ${String(acceptObj)}). Fix: let the score fall where the answer is worse.`,
+      `[baseline:${base.taskId}] Baseline control for ${base.taskId} scored within ${TIE_FLOOR} of (or above) the accept control (${String(baseObj)} vs ${String(acceptObj)}). Fix: let the score fall where the answer is worse.`,
     );
   });
   const items = coded.items ?? [];
@@ -269,7 +267,7 @@ export async function probeWitnessFiles(input: {
   const notes = probed.flatMap(({ probe, res }) =>
     when(
       probe.omittedPath !== null && stillPasses(res),
-      `[unchecked-file:${task.taskId}:${probe.omittedPath ?? ""}] Removing ${probe.omittedPath ?? ""} left checks passing without losing ${FLOOR}; if this file is required, check its presence and non-empty content.`,
+      `[unchecked-file:${task.taskId}:${probe.omittedPath ?? ""}] Removing ${probe.omittedPath ?? ""} left checks passing without losing ${TIE_FLOOR}; if this file is required, check its presence and non-empty content.`,
     ),
   );
   return { fault: null, retry: null, notes };
@@ -381,15 +379,15 @@ async function probeReading(
         ? []
         : unbound.map(
             ({ taskId }) =>
-              `[unbound:${taskId}] Accept control for ${taskId} passed every other example task${coded === undefined ? "" : ` without losing ${FLOOR} on the objective`}. Fix: bind checks${coded === undefined ? "" : " or code scoring"} to publicTask/hidden so another task's answer ${coded === undefined ? "fails" : "loses credit"}.`,
+              `[unbound:${taskId}] Accept control for ${taskId} passed every other example task${coded === undefined ? "" : ` without losing ${TIE_FLOOR} on the objective`}. Fix: bind checks${coded === undefined ? "" : " or code scoring"} to publicTask/hidden so another task's answer ${coded === undefined ? "fails" : "loses credit"}.`,
           )),
       ...when(
         !judged && hiddenBlind,
-        `[hidden] Swapping hidden values across examples left every accept control passing within ${FLOOR} of its objective. Fix: read request.hidden in checks or code objective.`,
+        `[hidden] Swapping hidden values across examples left every accept control passing within ${TIE_FLOOR} of its objective. Fix: read request.hidden in checks or code objective.`,
       ),
       ...when(
         blind(stripped),
-        `[files] Removing all deliverable files left every accept control passing within ${FLOOR} of its objective. Fix: verify required request.files in checks/objective.`,
+        `[files] Removing all deliverable files left every accept control passing within ${TIE_FLOOR} of its objective. Fix: verify required request.files in checks/objective.`,
       ),
     ],
     notes: [
@@ -399,7 +397,7 @@ async function probeReading(
           ...new Set((singleByRun.get(run) ?? []).filter(unchanged).map(({ omittedPath }) => omittedPath)),
         ].map(
           (path) =>
-            `[unchecked-file:${run.taskId}:${path}] Removing deliverable ${path} from ${run.taskId} left checks passing within ${FLOOR} of its objective. If the task requires this file, verify its presence and non-empty content independently of any judgement of quality.`,
+            `[unchecked-file:${run.taskId}:${path}] Removing deliverable ${path} from ${run.taskId} left checks passing within ${TIE_FLOOR} of its objective. If the task requires this file, verify its presence and non-empty content independently of any judgement of quality.`,
         ),
       ),
       ...(judgeOnly

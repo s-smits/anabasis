@@ -20,7 +20,7 @@ import {
 import { join } from "#src/meta/path.ts";
 import { errorMessage, parseArgs, runtimeProcess, warn } from "#src/meta/process.ts";
 import { runSync, zeroExitText } from "#src/meta/subprocess.ts";
-import { type Bench, benchesOf, type Host, shellOn, shellPath } from "./host-config.ts";
+import { argsOf, type Bench, benchesOf, type Host, shellOn, shellPath } from "./host-config.ts";
 import { ANTIGRAVITY, CODEX, countedAgainst, type Live, liveHere, liveOf, seatFlagsOf } from "./receipt.ts";
 import { archived, flagOf, HERE, remember } from "./registry.ts";
 import { asked } from "./snapshots.ts";
@@ -547,11 +547,7 @@ function formatReading(
 }
 
 export async function logins(args: readonly string[], readUsage = readLogins): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: { json: FLAG, open: FLAG, closed: FLAG, all: FLAG },
-  });
+  const { values, positionals } = argsOf(args, { json: FLAG, open: FLAG, closed: FLAG, all: FLAG });
   const { env } = runtimeProcess;
   const table = loginTable(env);
   const numbered = loginsIn(env);

@@ -8,7 +8,7 @@ import { assertContainedNoSymlink, existsSync, mkdirSync, replaceFile } from "#s
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, asStrings, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { dirname, isSafePathSegment, join } from "#src/meta/path.ts";
-import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { capturedExecPath, capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
 import { runTextOrThrow } from "#src/meta/subprocess.ts";
 import { validateArmName } from "./bench-contract.ts";
 import {
@@ -19,6 +19,7 @@ import {
   requiredBenchTasks,
 } from "./bench-store.ts";
 import {
+  argsOf,
   type Bench,
   benchesOf,
   type Host,
@@ -599,23 +600,19 @@ async function planOf(
 export async function bench(args: readonly string[]): Promise<void> {
   const str = { type: "string" } as const;
   const flag = { type: "boolean", default: false } as const;
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: {
-      as: str,
-      baseline: str,
-      bench: str,
-      host: str,
-      store: str,
-      harness: str,
-      "judge-model": str,
-      "judge-effort": str,
-      login: str,
-      "max-usd": str,
-      wait: flag,
-      yes: flag,
-    },
+  const { values, positionals } = argsOf(args, {
+    as: str,
+    baseline: str,
+    bench: str,
+    host: str,
+    store: str,
+    harness: str,
+    "judge-model": str,
+    "judge-effort": str,
+    login: str,
+    "max-usd": str,
+    wait: flag,
+    yes: flag,
   });
   const [run, ...rest] = positionals;
   if (run === undefined && values.host !== undefined) {

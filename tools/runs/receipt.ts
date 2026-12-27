@@ -24,6 +24,7 @@ import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta
 import { asRecord, asString, isNumber, isString, keysIf, numberOf, textOf } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { capturedSpawn, parseArgs } from "#src/meta/process.ts";
+import { argsOf } from "./host-config.ts";
 import { compareCodeUnits, hashJsonValue } from "#src/meta/digest.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { PYTHON_PROBE, toolchainPathDirs } from "#src/sandbox/toolchain.ts";
@@ -308,13 +309,9 @@ export function ranWith(log: string, repo: string, asked: Asked): boolean {
 }
 
 export function askedIn(args: readonly string[]): { asked: Asked; names: string[] } {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: {
-      holds: { type: "string", multiple: true, default: [] },
-      has: { type: "string", multiple: true, default: [] },
-    },
+  const { values, positionals } = argsOf(args, {
+    holds: { type: "string", multiple: true, default: [] },
+    has: { type: "string", multiple: true, default: [] },
   });
   return { asked: values, names: positionals };
 }

@@ -64,7 +64,6 @@ export interface SolveRequest {
   readonly repoRoot: string;
   readonly externalWebSearch?: boolean | undefined;
   readonly otherTrees?: readonly string[] | undefined;
-  readonly packRoots?: readonly string[] | undefined;
   readonly toolBuild?: { readonly dir: string; readonly outputDigest: string } | undefined;
   readonly comparison?: string;
   readonly kill?: AbortSignal;
@@ -278,7 +277,6 @@ async function openSolverRuntime(
   const built = await materializeToolchain(harness.toolTree, {
     repoRoot: request.repoRoot,
     otherTrees: request.otherTrees,
-    packRoots: request.packRoots,
     signal: request.kill,
   }).catch(rethrowAs(request.toolBuild !== undefined ? BuildDrift : BrokenHarness));
   if (
@@ -345,7 +343,7 @@ async function executeSolve(
     release = await claimRoot(dirs.root);
     const base = await sandboxBase(
       dirs,
-      { repoRoot: request.repoRoot, otherTrees: request.otherTrees, packRoots: request.packRoots },
+      { repoRoot: request.repoRoot, otherTrees: request.otherTrees },
       "a solve",
     );
     seedHome(dirs.home, request.task, request.resources);

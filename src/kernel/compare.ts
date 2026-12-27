@@ -83,6 +83,7 @@ export const DEFAULT_LEVEL = 0.15;
 export const SCREEN_TASKS = 10;
 export const SCREEN_MIN_TASKS = 12;
 export const TIE_TOLERANCE = 0.01;
+export const TIE_FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 const ZERO_FLOOR = 1e-12;
 const POINTS_SCALE = 1000;
 const JUDGE_STEP = 0.15;

@@ -38,16 +38,14 @@ const pick = (entries: readonly [boolean, string][]) => entries.filter(([on]) =>
 const listed = (values: readonly (string | number)[], sep = ", ", empty = "none") =>
   values.length === 0 ? empty : values.join(sep);
 
-export function nameRows(events: readonly LogEvent[], states: string, only: string | null = null): string[] {
-  const loaded = keptStates(states)
-    .filter((d) => only === null || d.startsWith(only))
-    .map((digest) => {
-      const files = writtenIn(join(states, digest));
-      const entries = [...files].flatMap(([p, f]): [string, string][] =>
-        lstatSync(f).isSymbolicLink() ? [] : [[p, readFileSync(f, "utf8")]],
-      );
-      return { digest, files: files.size, entries };
-    });
+export function nameRows(events: readonly LogEvent[], states: string): string[] {
+  const loaded = keptStates(states).map((digest) => {
+    const files = writtenIn(join(states, digest));
+    const entries = [...files].flatMap(([p, f]): [string, string][] =>
+      lstatSync(f).isSymbolicLink() ? [] : [[p, readFileSync(f, "utf8")]],
+    );
+    return { digest, files: files.size, entries };
+  });
   const tasks = proposedTasks(events).map(({ version, taskId, family, input }) => ({
     version,
     taskId,

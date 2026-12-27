@@ -72,7 +72,6 @@ export interface Freezing {
     readonly states: string;
     readonly repoRoot?: string | undefined;
     readonly otherTrees?: readonly string[] | undefined;
-    readonly packRoots?: readonly string[] | undefined;
   };
   readonly home: string;
   tree: { readonly stamp: string; readonly dir: string } | null;
@@ -314,7 +313,6 @@ const buildToolchain = (bench: Freezing, toolTree: string | null, signal?: Abort
     ? materializeToolchain(toolTree, {
         repoRoot: bench.request.repoRoot,
         otherTrees: bench.request.otherTrees,
-        packRoots: bench.request.packRoots,
         ...keyIfDefined("signal", signal),
       })
     : Promise.resolve(null);

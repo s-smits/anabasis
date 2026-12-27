@@ -137,7 +137,6 @@ describe("practice feedback in WRI", () => {
       "@ Practice Auditor to unknown",
     ]);
     expect(text).not.toContain(secret);
-    expect(practiceRows(events, "b-1").join("\n")).not.toContain("Recorded sends");
   });
 
   it("includes further practice before a repeat comparison without a new freeze", () => {

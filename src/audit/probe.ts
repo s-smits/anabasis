@@ -31,6 +31,7 @@ import {
   readFileSync,
   realInside,
   realpathSync,
+  replaceFile,
   rmSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
@@ -301,10 +302,8 @@ function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]
         cwd,
         singleSlot ? ["case", "task.json"] : ["case", target.slot, "task.json"],
       );
-      if (lstatSync(taskPath, { throwIfNoEntry: false })?.isDirectory() === true)
-        rmSync(taskPath, { recursive: true, force: true });
       mkdirSync(dirname(taskPath), { recursive: true });
-      writeFileSync(taskPath, `${shown}\n`);
+      replaceFile(taskPath, `${shown}\n`);
     };
   });
   const writeTasks = () => {

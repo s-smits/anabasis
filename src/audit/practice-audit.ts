@@ -87,7 +87,6 @@ export function practiceAdvice(events: readonly LogEvent[], to: "builder" | "exa
 interface PracticeReview {
   readonly repoRoot: string;
   readonly otherTrees?: readonly string[] | undefined;
-  readonly packRoots?: readonly string[] | undefined;
   readonly sharedDir: string;
   readonly contract: Pick<Contract, "objective">;
   readonly log: string;
@@ -367,7 +366,6 @@ function practiceWorkspace(
     sandbox: {
       repoRoot: input.repoRoot,
       otherTrees: input.otherTrees,
-      packRoots: input.packRoots,
       readAllowRoots: [
         input.sharedDir,
         ...(exam === null ? [] : [exam.checks]),

@@ -344,12 +344,7 @@ export async function markAnswer(reader: AuditorConfig, given: MarkCase): Promis
       sandbox:
         sandbox === undefined
           ? undefined
-          : {
-              repoRoot: sandbox.repoRoot,
-              ...keyIfDefined("otherTrees", sandbox.otherTrees),
-              ...keyIfDefined("packRoots", sandbox.packRoots),
-              network: false,
-            },
+          : { repoRoot: sandbox.repoRoot, ...keyIfDefined("otherTrees", sandbox.otherTrees), network: false },
       who: "the Judge",
       limits: SHELL_LIMITS,
       directTools: ["read", "bash"],

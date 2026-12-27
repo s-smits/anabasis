@@ -68,7 +68,6 @@ export interface SolveIsolationPolicy {
 export function solveIsolationPolicy(input: {
   repoRoot: string;
   otherTrees?: readonly string[];
-  packRoots?: readonly string[];
   runtime?: OsIsolationRuntime;
   readAllowRoots?: readonly string[];
   network?: boolean;
@@ -79,12 +78,7 @@ export function solveIsolationPolicy(input: {
   if (home === undefined) {
     return { unsupported: "HOME is a relative path, so the wall cannot name the home it closes" };
   }
-  const reads = canonicalRoots([
-    input.repoRoot,
-    ...(input.otherTrees ?? []),
-    ...(input.packRoots ?? []),
-    home,
-  ]);
+  const reads = canonicalRoots([input.repoRoot, ...(input.otherTrees ?? []), home]);
   const sharedTmp = canonicalRoots([tmpdir(), ...userTempRules().shared]);
   const allowedReads = canonicalRoots([...nodeRuntimeReadRoots(), ...(input.readAllowRoots ?? [])]).filter(
     (path) =>

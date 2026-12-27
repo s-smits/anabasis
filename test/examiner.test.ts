@@ -962,7 +962,7 @@ describe("a session that writes tasks", () => {
     writeFileSync(join(pack, "hidden.json"), `{"secret": "${SOLVER}"}\n`);
     await examine(s.request, {
       ...WALL,
-      packRoots: [pack],
+      otherTrees: [pack],
       engines: { checks: join(pack, "checks"), tools },
     });
     expect(

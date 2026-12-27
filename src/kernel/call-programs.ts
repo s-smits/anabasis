@@ -113,7 +113,9 @@ function segmentsOf(command: string): Word[][] {
     else if (inside === "'") word += char;
     else if (char === "\\") word += command[(at += 1)] ?? "";
     else if (inside !== "") word += char;
-    else if (char === "'" || char === '"') [inside, quoted] = [char, true];
+    else if (char === "#" && word === "" && !quoted) {
+      while (command[at + 1] !== undefined && command[at + 1] !== "\n") at += 1;
+    } else if (char === "'" || char === '"') [inside, quoted] = [char, true];
     else if (SPACE_CHARS.has(char)) end();
     else if (char === "&" && (/[<>]$/u.test(word) || command[at + 1] === ">")) word += char;
     else if (BREAK_CHARS.has(char) || (char === "$" && command[at + 1] === "(")) flush();
@@ -244,6 +246,26 @@ function programsIn(command: string): CallPrograms {
     compound,
     unattributed,
   };
+}
+
+const SLEEP_ARG = /^(?:\d+(?:\.\d+)?|\.\d+)([smhd]?)$/u;
+const SLEEP_SCALE: Readonly<Record<string, number>> = { "": 1, s: 1, m: 60, h: 3600, d: 86_400 };
+
+export function hasLongSleep(command: string): boolean {
+  const segments = segmentsOf(command.includes("<<") ? command.replaceAll(HEREDOC, "$3") : command);
+  let total = 0;
+  for (const segment of segments) {
+    const [head, ...rest] = afterPrefixes(withoutRedirections(segment));
+    if (head === undefined || head.quoted || base(head.text) !== "sleep") continue;
+    for (const arg of rest) {
+      const match = SLEEP_ARG.exec(arg.text);
+      if (match === null) continue;
+      const suffix = match[1] ?? "";
+      total += Number(suffix === "" ? match[0] : match[0].slice(0, -1)) * (SLEEP_SCALE[suffix] ?? 1);
+      if (total >= 30) return true;
+    }
+  }
+  return false;
 }
 
 export function callPrograms(call: { readonly tool: string; readonly args: JsonValue }): CallPrograms {

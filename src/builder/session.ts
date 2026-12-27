@@ -232,6 +232,7 @@ async function makeBench(request: BuildRequest, parent: string, began: number, s
     tree: null,
     shown: new Map(),
     spent: 0,
+    inFlight: 0,
     faulty: new Set(),
     faults: [],
     halt,

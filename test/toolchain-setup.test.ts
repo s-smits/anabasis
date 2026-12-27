@@ -124,6 +124,25 @@ describe("per-machine .toolchain/setup build cache", () => {
 
       expect(installedPrograms(toolTree, first.buildDir)).toContain("hello");
       expect(installedPrograms(toolTree, first.buildDir)).toContain("run-hello");
+      expect(installedPrograms(toolTree, first.buildDir)).not.toContain("python3");
+      expect(installedPrograms(toolTree, first.buildDir)).not.toContain("pip");
+
+      const probeBuild = join(work, "probe-build");
+      mkdirSync(join(probeBuild, "engine", "bin"), { recursive: true });
+      mkdirSync(join(probeBuild, "cpython", "bin"), { recursive: true });
+      mkdirSync(join(probeBuild, "direct-venv", "bin"), { recursive: true });
+      writeFileSync(join(probeBuild, "direct-venv", "pyvenv.cfg"), "home = /usr/bin\n");
+      for (const [rel, body] of [
+        ["engine/bin/glpsol", "#!/bin/sh\necho glpsol\n"],
+        ["cpython/bin/python3", "#!/bin/sh\nexit 0\n"],
+        ["cpython/bin/idle3", "#!/bin/sh\nexit 0\n"],
+        ["direct-venv/bin/f2py", "#!/bin/sh\nexit 0\n"],
+      ] as const) {
+        writeFileSync(join(probeBuild, rel), body);
+        chmodSync(join(probeBuild, rel), 0o755);
+      }
+      expect(installedPrograms(null, probeBuild)).toEqual(["glpsol"]);
+      expect(installedPrograms(null, join(probeBuild, "direct-venv"))).toEqual([]);
       const caps = harnessCapabilities(
         harnessDir,
         { toolTree, tools: [], presets: ["bash"] },

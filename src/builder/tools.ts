@@ -20,7 +20,7 @@ import {
   readEventAt,
   TRACE_KINDS,
 } from "../kernel/log.ts";
-import { summarizeSolvePrograms } from "../kernel/call-programs.ts";
+import { hasLongSleep, summarizeSolvePrograms } from "../kernel/call-programs.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { codeObjective, type Contract, hasJudge } from "../kernel/contract.ts";
 import {
@@ -29,6 +29,7 @@ import {
   callText,
   closingOf,
   failedCallPreviews,
+  firstProgramPreviews,
   isHighToolErrorRate,
   traced,
   type Turn,
@@ -85,6 +86,7 @@ export interface Bench extends Freezing {
   reference: HarnessSnapshot;
   readonly parent: string;
   spent: number;
+  inFlight: number;
   readonly faulty: Set<string>;
   readonly faults: string[];
   readonly halt: AbortController;
@@ -373,12 +375,27 @@ function pairedSummary(
       );
     }
   }
-  const all = [...pairs.values()];
-  const costOf = (side: "fresh" | "old") => {
-    const bills = all.map((p) => p[side].map((id) => folded.solves.get(id)?.end?.billed));
-    return bills.every((task) => task.every(isNumber)) ? mean(bills.map((task) => mean(task) ?? 0)) : null;
-  };
-  const [cost, against] = [costOf("fresh"), costOf("old")];
+  const taskIds = new Map(bench.tasks.map(({ version, task }) => [version, task.taskId]));
+  const all = [...pairs.entries()];
+  const billedPairs = all.map(([version, p]) => ({
+    version,
+    fresh: p.fresh.map((id) => folded.solves.get(id)?.end?.billed),
+    old: p.old.map((id) => folded.solves.get(id)?.end?.billed),
+  }));
+  const priced = billedPairs.every(({ fresh, old }) => fresh.every(isNumber) && old.every(isNumber));
+  const taskMeans = priced
+    ? billedPairs.map(({ version, fresh, old }) => ({
+        version,
+        fresh: mean(fresh.filter(isNumber)) ?? 0,
+        old: mean(old.filter(isNumber)) ?? 0,
+      }))
+    : [];
+  const [cost, against] = priced
+    ? [mean(taskMeans.map(({ fresh }) => fresh)), mean(taskMeans.map(({ old }) => old))]
+    : [null, null];
+  const dearerTasks = taskMeans.flatMap(({ version, fresh, old }) =>
+    fresh - old > 1e-9 ? [taskIds.get(version) ?? version] : [],
+  );
   const prefix = "Paired vs reference";
   const scope = !hasJudge(objective)
     ? ""
@@ -402,7 +419,11 @@ function pairedSummary(
       tally(`reference against itself on ${plural(aaDiffs.length, "repeated task")}`, aaDiffs),
     cost !== null &&
       against !== null &&
-      `mean cost of a solve on these tasks $${cost.toFixed(2)} vs $${against.toFixed(2)}`,
+      `mean cost of a solve on these tasks $${cost.toFixed(2)} vs $${against.toFixed(2)}${
+        dearerTasks.length > 0
+          ? ` (dearer on ${String(dearerTasks.length)} of ${String(all.length)}: ${dearerTasks.join(", ")})`
+          : ""
+      }`,
   ].filter(Boolean);
   return {
     lineFor: (version: string) => {
@@ -528,7 +549,9 @@ async function formatPracticeResults(
     const against = againstFor(task.version);
     const files = folded.verdicts.get(solve)?.files ?? [];
     const delivered = files.length === 0 ? "" : ` Delivered: ${formatDeliveredFiles(request.log, files)}.`;
-    const header = `${task.task.taskId}${under === "reference" ? " under the reference harness" : ""}: ${shown}. Solve ${solve}.${usedText(solves.get(solve))}${callsText(calls.get(solve) ?? [], programs)}${delivered}${measuredText(folded.verdicts, solve, against, name)}`;
+    const solveCalls = calls.get(solve) ?? [];
+    const header = `${task.task.taskId}${under === "reference" ? " under the reference harness" : ""}: ${shown}. Solve ${solve}.${usedText(solves.get(solve))}${callsText(solveCalls, programs)}${delivered}${measuredText(folded.verdicts, solve, against, name)}`;
+    const previews = firstProgramPreviews(solveCalls, programs);
     const record =
       last.get(task.version) === at
         ? [
@@ -538,7 +561,7 @@ async function formatPracticeResults(
             .filter(Boolean)
             .join(" ")
         : "";
-    return [header, ...(record === "" ? [] : [record]), ...lines].join("\n");
+    return [header, ...previews, ...(record === "" ? [] : [record]), ...lines].join("\n");
   });
   const shared = sharedLeft(request, events);
   const after = practiceLeft(bench, events, shared);
@@ -561,7 +584,6 @@ export function layWork({ request: { log }, home, staged, tasks }: Bench): void 
 
 export function practiceTool(bench: Bench): AgentTool {
   const { request } = bench;
-  let inFlight = 0;
   return tool({
     name: "practice",
     description: `Run the solver on released tasks. Broken harnesses spend nothing. Returns solve IDs for read_trace, cost, time, turns, calls, files, validity and, where code alone scores, bands against the author’s answer. A single solve is weak evidence. Each delivery lands in delivered/<task>/<name>/, and delivered/<task>/sides.json says which harness made it.`,
@@ -577,8 +599,8 @@ export function practiceTool(bench: Bench): AgentTool {
       choosePracticeTasks(bench, args.tasks);
       const under = args.under ?? "harness";
       const ran = under === "reference" ? bench.reference : await snapshot(bench, bench.kill);
-      const [queued, prior] = [inFlight > 0, bench.practising];
-      inFlight += 1;
+      const [queued, prior] = [bench.inFlight > 0, bench.practising];
+      bench.inFlight += 1;
       // SAFETY: `steered` serializes inline-vs-steer handoff so `tail` never drops or duplicates results.
       const steered = Promise.withResolvers<boolean>();
       const run = prior
@@ -626,7 +648,7 @@ export function practiceTool(bench: Bench): AgentTool {
           return formatPracticeResults(bench, ran, under, results);
         })
         .finally(() => {
-          inFlight -= 1;
+          bench.inFlight -= 1;
         });
       const tail = run
         .then(
@@ -758,7 +780,23 @@ export function finishTool(bench: Bench, unmeasured?: Unmeasured): AgentTool {
 export function sandboxedTools(bench: Bench, sandbox: CommandSandbox, network: NetworkReach): AgentTool[] {
   return [
     ...codingTools(sandbox, CODING_TOOLS).map((each) =>
-      each.name === "bash" ? { ...each, description: `${each.description}${sandboxNotice(network)}` } : each,
+      each.name !== "bash"
+        ? each
+        : {
+            ...each,
+            description: `${each.description}${sandboxNotice(network)}`,
+            execute: async (
+              args: unknown,
+              api: Parameters<AgentTool["execute"]>[1],
+              ctx: Parameters<AgentTool["execute"]>[2],
+            ) => {
+              if (bench.inFlight > 0 && hasLongSleep(asString(asRecord(args)?.command) ?? ""))
+                throw new Error(
+                  "Practice is running in the background; end your turn with plain text instead of sleeping so results arrive as soon as they finish.",
+                );
+              return await each.execute(args, api, ctx);
+            },
+          },
     ),
     checkTool(bench, sandbox),
   ];

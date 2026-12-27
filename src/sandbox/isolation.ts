@@ -210,6 +210,7 @@ function commandIsolationEnvironment(
     LANG: "en_US.UTF-8",
     MPLBACKEND: "Agg",
     PIP_BREAK_SYSTEM_PACKAGES: "1",
+    UV_NO_CONFIG: "1",
     UV_VENV_RELOCATABLE: "1",
     OMP_NUM_THREADS: "1",
     OPENBLAS_NUM_THREADS: "1",

@@ -1595,7 +1595,7 @@ describe.concurrent("a Builder session", () => {
       .of(BUILD_CALL)
       .flatMap((row) => (row.tool === "practice" && isString(row.text) ? [row.text] : []));
     expect(first).not.toContain("mean cost");
-    expect(fifth).toContain("mean cost of a solve on these tasks $0.30 vs $0.35.");
+    expect(fifth).toContain("mean cost of a solve on these tasks $0.30 vs $0.35 (dearer on 1 of 2: t-1).");
     expect(second).toContain("mean cost of a solve on these tasks $0.10 vs $0.40.");
     expect(third).toContain("mean cost of a solve on these tasks $0.20 vs $0.40.");
     for (const result of [second, third]) {
@@ -4399,5 +4399,83 @@ describe("harness file checks and practice task mentions", () => {
     for (const needle of ["needs distinct tool names of at most 45 letters", over45])
       for (const answer of [checked, practised]) expect(answer?.text).toContain(needle);
     expect(renamed?.text).toContain("harness/.toolchain/env.sh exited early when sourced");
+  });
+
+  it("reports per-task dearer costs, previews first program calls even when piped, and refuses long bash sleep during practice", async () => {
+    const release = Promise.withResolvers<void>();
+    let n = 0;
+    const s = await setup(
+      [
+        call("bash", {
+          command:
+            'mkdir -p "$HOME/harness/.toolchain/bin" && printf \'#!/bin/sh\\necho ok\\n\' > "$HOME/harness/.toolchain/bin/calc" && chmod +x "$HOME/harness/.toolchain/bin/calc"',
+        }),
+        call("practice", { tasks: ["t-1", "t-2"], under: "reference" }),
+        call("practice", { tasks: ["t-1", "t-2"] }),
+        call("bash", { command: "sleep 45" }),
+        call("bash", { command: "sleep 15 && sleep 15" }),
+        call("bash", { command: "echo --sleep 60 && printf '%s\\n' 'sleep 60'\n# sleep 60" }),
+        call("bash", { command: "cat <<'EOF' > /dev/null\nsleep 60\nEOF" }),
+        call("bash", { command: "sleep 0" }),
+        () => {
+          release.resolve();
+          return fauxAssistantMessage("Waiting.");
+        },
+        call("bash", { command: "false && sleep 45" }),
+        finish,
+      ],
+      [],
+      true,
+    );
+    const unpriced = '"ending":{"outcome":"fail","kind":"rejected"}';
+    writeFileSync(
+      s.request.log,
+      readFileSync(s.request.log, "utf8").replace(unpriced, `"billed":1,${unpriced}`),
+    );
+    await build({
+      ...s.request,
+      id: `b-erg-${s.scratch.slice(-6)}`,
+      limits: { ...LIMITS, practiceSolves: 4, turns: 16 },
+      practiceWaitSeconds: 0.01,
+      practise: async (task, _dir, digest) => {
+        n += 1;
+        const solve = `s-erg-${String(n)}`;
+        const isRef = digest === s.digest;
+        if (!isRef && task.task.taskId === "t-1") await release.promise;
+        const cid = recordCondition(s.request.log, s.condition(task.version, digest));
+        append(s.request.log, "solve.started", { solve, condition: cid, task: task.task.taskId });
+        if (!isRef) {
+          append(s.request.log, "solve.call", {
+            solve,
+            turn: 1,
+            tool: "bash",
+            args: { command: "# calculate baseline\ncalc --spec bad.json | tail -n 5" },
+            isError: false,
+            text: "usage: calc --limits PATH\n",
+          });
+        }
+        append(s.request.log, "verdict", { solve, kind: "pass", files: [] });
+        append(s.request.log, SOLVE_FINISHED, {
+          solve,
+          ending: { outcome: "pass" },
+          billed: isRef ? (task.task.taskId === "t-1" ? 1 : 0.4) : task.task.taskId === "t-1" ? 0.3 : 0.6,
+        });
+        return { solve, ending: { outcome: "pass" } };
+      },
+    });
+    const bashCalls = s.of(BUILD_CALL).filter((c) => c.tool === "bash");
+    const sleepRefusals = bashCalls.filter(
+      (c) => c.isError === true && isString(c.text) && c.text.includes("instead of sleeping"),
+    );
+    expect(sleepRefusals).toHaveLength(2);
+    const postSettle = bashCalls.at(-1);
+    expect(postSettle?.isError).toBe(true);
+    expect(postSettle?.text).not.toContain("instead of sleeping");
+    expect(bashCalls.filter((c) => c.isError === false).length).toBeGreaterThanOrEqual(4);
+    const allText = s.sent.join("\n");
+    expect(allText).toContain(
+      "first calc call: calc --spec bad.json | tail -n 5 -> usage: calc --limits PATH",
+    );
+    expect(allText).toContain("mean cost of a solve on these tasks $0.45 vs $0.70 (dearer on 1 of 2: t-2)");
   });
 });

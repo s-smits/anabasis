@@ -146,7 +146,7 @@ describe("the Starter and its worked harness", () => {
         if (shell === undefined) throw new Error("Missing bash");
         const byPath = async (args: Record<string, string>) =>
           said(await execute(shell, { command: `"$ANA_TOOLCHAIN/bin/plan-rota" '${JSON.stringify(args)}'` }));
-        expect(JSON.parse(said(await execute(shell, { command: "plan-rota --spec" })))).toEqual(
+        expect(JSON.parse(said(await execute(shell, { command: "plan-rota --tool-spec" })))).toEqual(
           EXAMPLE.spec.tools[0],
         );
         const run = async (extra = {}) =>
@@ -179,12 +179,23 @@ PY`,
         expect(await byPath({ limits: "limits.json", out: "new/best.json", extra: "bad" })).toContain(
           "unknown extra",
         );
+        expect(await byPath({ limits: "limits.json" })).toContain("missing out");
         const asked = { limits: "limits.json", out: "new/best.json" };
         const planned = said(await run());
         expect(planned).toContain(
           "Saved heuristic (longest-first greedy) rota to new/best.json: 0 hours over the limits (ann 8 of 12, bo 6 of 8). A better schedule may exist.",
         );
         expect(await byPath(asked)).toBe(planned);
+        expect(
+          said(await execute(shell, { command: "plan-rota --limits limits.json --out new/flags.json" })),
+        ).toContain("Saved heuristic (longest-first greedy) rota to new/flags.json: 0 hours over the limits");
+        writeFileSync(
+          join(dirs.home, "bad-limits.json"),
+          JSON.stringify({ staff: [{ id: "a" }], shifts: [] }),
+        );
+        expect(
+          said(await execute(shell, { command: "plan-rota --limits bad-limits.json --out new/bad.json" })),
+        ).toContain("expected staff[id, maxHours] and shifts[id, hours]");
         expect(readFileSync(join(dirs.home, "new", "best.json"), "utf8").replaceAll(" ", "")).toBe(
           JSON.stringify(WITHIN),
         );

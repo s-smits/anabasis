@@ -55,14 +55,23 @@ from rota import assess, plan
 
 spec = json.loads(r'''${capturedJsonStringify(TOOL, null, 2)}''')
 
-if sys.argv[1:] == ["--spec"]:
+if sys.argv[1:] == ["--tool-spec"]:
     print(json.dumps(spec))
     sys.exit(0)
 
 try:
-    args = json.loads(sys.argv[1])
+    if len(sys.argv) == 2 and sys.argv[1].startswith("{"):
+        args = json.loads(sys.argv[1])
+    else:
+        import argparse
+        parser = argparse.ArgumentParser()
+        for name in spec["parameters"]:
+            parser.add_argument(f"--{name}", required=True)
+        args = vars(parser.parse_args())
     if unknown := args.keys() - spec["parameters"].keys():
         raise ValueError(f"unknown {', '.join(sorted(unknown))}")
+    if missing := spec["parameters"].keys() - args.keys():
+        raise ValueError(f"missing {', '.join(sorted(missing))}")
     limits = json.loads(Path(args["limits"]).read_text(), parse_float=Decimal)
     rota = plan(limits)
     hours = assess(rota, limits)
@@ -70,6 +79,9 @@ try:
     out = Path(args["out"])
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(rota))
+except KeyError as error:
+    print(f"No rota saved: missing field {error} (expected staff[id, maxHours] and shifts[id, hours])", file=sys.stderr)
+    sys.exit(2)
 except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
     print(f"No rota saved: {error}", file=sys.stderr)
     sys.exit(2)
@@ -108,7 +120,7 @@ ${EXAMPLE.programs[PLANNER].trimEnd()}
 
 ## Optional native registration
 
-Programs in \`.toolchain/bin/\` are already on PATH at zero turn cost. You only need \`agent/tools-spec.json\` (with \`presets\` chosen from \`${capturedJsonStringify(CODING_TOOLS)}\` and \`tools\`) if you want a program exposed as a native tool; each entry in \`tools\` invokes \`.toolchain/bin/<name>\` with one JSON object in \`argv[1]\` (matching \`${PLANNER}\`, which prints its entry on \`--spec\`). Its description and parameter schema load on every turn of every solve, so keep both short, never tell the solver to call it first or last, and run \`check_harness\` after changing the manifest. Tool names take up to 45 letters, digits, underscores or hyphens starting with a letter; parameter types are \`string\`, \`number\`, \`integer\`, \`boolean\` and \`string[]\` (plus \`optional\` or \`enum\`). Without a spec the solver gets the four defaults.
+Programs in \`.toolchain/bin/\` are already on PATH at zero turn cost. You only need \`agent/tools-spec.json\` (with \`presets\` chosen from \`${capturedJsonStringify(CODING_TOOLS)}\` and \`tools\`) if you want a program exposed as a native tool; each entry in \`tools\` invokes \`.toolchain/bin/<name>\` with one JSON object in \`argv[1]\` (matching \`${PLANNER}\`, which also accepts \`--limits\` / \`--out\` flags and prints its entry on \`--tool-spec\`). Its description and parameter schema load on every turn of every solve, so keep both short, never tell the solver to call it first or last, and run \`check_harness\` after changing the manifest. Tool names take up to 45 letters, digits, underscores or hyphens starting with a letter; parameter types are \`string\`, \`number\`, \`integer\`, \`boolean\` and \`string[]\` (plus \`optional\` or \`enum\`). Without a spec the solver gets the four defaults.
 
 ## Other components
 

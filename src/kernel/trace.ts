@@ -10,6 +10,7 @@ import {
   textOf,
 } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
+import { callPrograms, summarizeSolvePrograms } from "./call-programs.ts";
 import { calibrationsOf, proposalsOf } from "./solves.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { admissionsOf } from "./task.ts";
@@ -322,6 +323,46 @@ export function traceOf(
 
 export const closingOf = (turns: readonly Turn[]) =>
   turns.map(({ text }) => text).findLast((reply) => reply !== "");
+
+const clipPreview = (value: string, max: number): string =>
+  value.length > max ? `${value.slice(0, max - 1)}…` : value;
+
+export function firstProgramPreviews(calls: readonly Call[], programs: readonly string[]): string[] {
+  const used = summarizeSolvePrograms(calls, programs)
+    .filter(({ substantiveCalls, helpCalls }) => substantiveCalls + helpCalls > 0)
+    .map(({ name }) => name);
+  return used.flatMap((name) => {
+    const first = calls.find((each) => {
+      const parsed = callPrograms(each);
+      return parsed.programs.includes(name) && !parsed.unshipped.includes(name);
+    });
+    if (first === undefined) return [];
+    const cmd =
+      first.tool === "bash"
+        ? (asString(asRecord(first.args)?.command) ?? "")
+        : `${name} ${capturedJsonStringify(first.args)}`;
+    const lines = cmd.split("\n");
+    const head = (
+      (first.tool === "bash"
+        ? lines.find((line) => {
+            const parsed = callPrograms({ tool: "bash", args: { command: line } });
+            return parsed.programs.includes(name) && !parsed.unshipped.includes(name);
+          })
+        : undefined) ??
+      lines.find((line) => line.includes(name)) ??
+      lines[0] ??
+      ""
+    ).trim();
+    const firstLine = first.text
+      .split("\n")
+      .map((line) => line.trim())
+      .find((line) => line !== "");
+    if (head === "" && firstLine === undefined) return [];
+    return [
+      `  first ${name} call: ${clipPreview(head, 100)}${firstLine === undefined ? "" : ` -> ${clipPreview(firstLine, 120)}`}`,
+    ];
+  });
+}
 
 export function failedCallPreviews(calls: readonly Call[]): string[] {
   const failed = calls

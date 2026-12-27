@@ -31,7 +31,7 @@ import {
   keysIf,
   textOf,
 } from "../meta/json-shape.ts";
-import { basename, join, relative, resolve } from "../meta/path.ts";
+import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
 import { toolchainSearchDirs, toolTreeEnv } from "../sandbox/isolation.ts";
 import type { ProgramTool } from "../tools/answer.ts";
@@ -108,9 +108,26 @@ function canRun(path: string): boolean {
   }
 }
 
+const isFolder = (path: string) => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+
+const isPythonBin = (dir: string): boolean => {
+  try {
+    const resolved = realpathSync(dir);
+    return existsSync(join(dirname(resolved), "pyvenv.cfg")) || existsSync(join(resolved, "python3"));
+  } catch {
+    return false;
+  }
+};
+
 function programsAt(toolTree: string | null, toolBuild: string | null = null) {
   const found = new Map<string, string>();
-  for (const dir of toolchainSearchDirs(toolTree, toolBuild)) {
+  const dirs = [
+    ...(toolTree === null ? [] : toolchainSearchDirs(toolTree)),
+    ...(toolBuild === null
+      ? []
+      : toolchainSearchDirs(null, toolBuild).filter((dir) => isFolder(dir) && !isPythonBin(dir))),
+  ];
+  for (const dir of dirs) {
     for (const name of readdirSync(dir).toSorted(compareCodeUnits)) {
       const path = join(dir, name);
       if (!found.has(name) && canRun(path)) found.set(name, path);
@@ -244,8 +261,6 @@ function guideSize(stateDir: string): Pick<HarnessInventory, "guideLines" | "gui
     ? { guideLines: nonblankLines(readFileSync(guide, "utf8")), guideBytes: stat.size }
     : { guideLines: null, guideBytes: 0 };
 }
-
-const isFolder = (path: string) => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
 
 function linesOf(files: readonly { readonly full: string }[]): number {
   const texts = files.filter(({ full }) => !readHeadSync(full, HEAD_BYTES).includes(0));

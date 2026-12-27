@@ -256,6 +256,7 @@ function parsed(own: readonly string[]) {
   return parseArgs({
     args: [...own],
     allowPositionals: true,
+    allowNegative: true,
     options: {
       model: { type: "string", default: "opus" },
       effort: { type: "string" },
@@ -266,7 +267,7 @@ function parsed(own: readonly string[]) {
       as: { type: "string" },
       host: { type: "string" },
       placed: { type: "boolean", default: false },
-      ablation: { type: "boolean", default: false },
+      ablation: { type: "boolean", default: true },
       "external-web-search": { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
     },
@@ -484,6 +485,7 @@ async function startPlanned({ pack, prompt, host, login }: Planned, start: Start
     ...(start.effort === undefined ? [] : ["--effort", start.effort]),
     ...(login === undefined ? [] : ["--login", login]),
     ...campaignOptions(start),
+    ...(start.ablation ? [] : ["--no-ablation"]),
     "--yes",
     "--",
     ...start.more,

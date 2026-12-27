@@ -18,7 +18,7 @@ A wake is never the operator. It gives no permission to launch, continue, stop, 
 | **Exam accepted** | Read its audits, requests and the room it leaves. Settle the forecasts about the exam | a wait on `comparison.reported:1` |
 | **First comparison** | Read it in full ([section 4](../SKILL.md)), write the `Read g-1` line, tell the operator | a wait on `comparison.reported:2`, with more `--hours` than the first |
 | **Second comparison, run paused** | Read it, settle every forecast, investigate. Launch the next version if it is granted and does not carry the fault you found | the waits of the next run |
-| **Promotion without `--ablation`** | Read it, then continue or pause by [section 5](../SKILL.md). From the second one an outside read is due once the run rests | a wait on `comparison.reported:next` |
+| **Promotion without `--ablation`** | Read it, then continue or pause by [section 5](../SKILL.md). An outside read is due once the run rests | a wait on `comparison.reported:next` |
 | **Ended early** | Read the ending and the last ten events before any theory. Our own fault: reproduce it first | a wait on the repair's checks |
 | **Log silent** | Look at the process, the last event and the provider's message. A named limit is no fault | the same wait again if the run is alive, a reminder for the reset, or a report of the fault |
 | **Run waits on the operator** (labels, a served model that changed) | Say which decision is theirs and what it costs to wait | a reminder, and the next wait once they have acted |

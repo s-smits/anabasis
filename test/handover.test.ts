@@ -669,7 +669,7 @@ describe("the Builder's filter over that reading", () => {
       ).toContain("Decided by: validity +1/-0.");
       expect(
         formatComparisonHistory([{ ...first, vetoed: true, tally: { wins: 12, losses: 2, ties: 6 } }])[0],
-      ).toContain("blocked by material validity or code regression");
+      ).toContain("blocked by a material regression");
     }
   });
 });

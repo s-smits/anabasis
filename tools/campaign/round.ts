@@ -13,8 +13,7 @@ import {
   DEFAULT_LEVEL,
   poweredFloor,
   scoresIn,
-  SCREEN_MIN_TASKS,
-  SCREEN_TASKS,
+  screenOf,
   type StepTest,
   stepTestIn,
   testedSet,
@@ -36,8 +35,8 @@ import {
   modelNamed,
   openCampaign,
   PACK_OPTIONS,
-  PROMOTED,
   recordedSetting,
+  REFERENCE,
   resolveCheckpoint,
   SETTING_OPTIONS,
   settingAsked,
@@ -68,7 +67,7 @@ export type Seated = (
 ) => Seats;
 
 export const COMPARISON_OPTIONS = {
-  reference: { type: "string", default: PROMOTED },
+  reference: { type: "string", default: REFERENCE },
   reviewer: { type: "string" },
   "reviewer-effort": { type: "string", default: "high" },
   target: { type: "string" },
@@ -252,7 +251,7 @@ export async function runCheckpoint(input: {
       { level: input.level, target: setting.target, tasks: tasks.length },
       { old: old.digest, fresh: candidate.digest, starter: starterKept.digest },
     );
-  const screen = tasks.length >= SCREEN_MIN_TASKS && setting.solves >= 2 ? SCREEN_TASKS : undefined;
+  const screen = screenOf(tasks.length, setting.solves);
   const briefObj = codeObjective(campaign.contract.objective);
   const judgeWeights = judgeWeightsFor(campaign.contract.objective);
   const request: CheckpointRequest = {
@@ -335,7 +334,7 @@ export async function runSession(input: {
   const limits = asRecord(prior?.limits);
   const [parent, reference] = await Promise.all([
     resolveCheckpoint(campaign, "--parent", textOf(began, input.parent ?? "latest")),
-    resolveCheckpoint(campaign, "--reference", PROMOTED),
+    resolveCheckpoint(campaign, "--reference", REFERENCE),
   ]);
   const seats = seated(campaign, { builder: input.builder?.model, reference: reference.dir });
   if (seats.builder === null) throw new Error("name --builder");

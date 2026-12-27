@@ -138,7 +138,7 @@ describe.concurrent("fleet workflows", () => {
     const tree = planned(dry.out);
     expect(tree).toBeDefined();
     expect(dry.out).not.toContain("--external-web-search");
-    const web = await fresh(false, ["--external-web-search"]);
+    const web = await fresh(false, ["--no-ablation", "--external-web-search"]);
     expect(web.code).toBe(0);
     expect(planned(web.out)).toBe(tree);
     expect(web.out).toContain("--external-web-search");
@@ -146,7 +146,7 @@ describe.concurrent("fleet workflows", () => {
     const refused = await fresh(true);
     expect(refused.code).toBe(1);
     expect(existsSync(tree ?? "")).toBe(false);
-    const retry = await fresh(false, ["--ablation"]);
+    const retry = await fresh(false);
     expect(retry.code).toBe(0);
     expect(planned(retry.out)).toBe(tree);
     expect(retry.out).toContain("--ablation");
@@ -156,7 +156,7 @@ describe.concurrent("fleet workflows", () => {
   it("a batch sends its whole remote plan sequentially and stops on any failed launch exit", async () => {
     const made = fixture();
     const packs = ["esp32", "jobstat"];
-    const options = ["--ablation", "--external-web-search"];
+    const options = ["--no-ablation", "--external-web-search"];
     const command = `import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(${JSON.stringify([...packs, ...options, "--logins", LOGINS.join(","), "--yes"])}, ${READ});`;
     const env = { ANA_LOGINS: LOGINS.join(","), ANA_LOGIN_RUNS: "1", ANA_RUN_HOSTS: made.host.name };
     const result = await made.runAsync(command, env);
@@ -172,7 +172,10 @@ describe.concurrent("fleet workflows", () => {
     const commands = remoteFresh();
     expect(commands).toHaveLength(2);
     expect(commands[1]).toContain(DOMAINS.jobstat.pack);
-    for (const line of commands) for (const option of options) expect(line).toContain(option);
+    for (const line of commands) {
+      for (const option of options) expect(line).toContain(option);
+      expect(line.split("ablation")).toHaveLength(2);
+    }
     const failed = await made.runAsync(command, {
       ...env,
       FAKE_FLEET: JSON.stringify({ [made.host.ssh]: { freshExit: 7 } }),

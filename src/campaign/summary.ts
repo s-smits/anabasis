@@ -12,7 +12,7 @@ import {
   solvesIn,
 } from "../kernel/solves.ts";
 import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
-import { INTERRUPTED, lastReports, latestBuilt, pairsReported, promoted } from "../kernel/reports.ts";
+import { INTERRUPTED, lastReports, latestBuilt, opponentOf, pairsReported } from "../kernel/reports.ts";
 import { ownedBy, ownersOf, traceKind } from "../kernel/trace.ts";
 import { billedAll, billedParts } from "../kernel/meter.ts";
 import { admissionsOf, taskSets } from "../kernel/task.ts";
@@ -325,7 +325,7 @@ export function campaignOf(events: readonly LogEvent[]): Campaign {
   });
   return {
     supply: supplyOf(events),
-    reference: promoted(events),
+    reference: opponentOf(events),
     latest: latestBuilt(events),
     steps,
     fails: shared.fails.map(({ started: _started, ...fail }) => fail),

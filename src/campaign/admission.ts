@@ -21,7 +21,15 @@ import {
   referenceOf,
 } from "../kernel/reports.ts";
 import { countedSolves, ended } from "../kernel/solves.ts";
-import { asArray, asString, isNumber, isString, type JsonObject, numberOf } from "../meta/json-shape.ts";
+import {
+  asArray,
+  asString,
+  isNumber,
+  isString,
+  type JsonObject,
+  numberOf,
+  textOf,
+} from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 import { starterIn } from "./climb.ts";
 import { pendingSignals } from "./opening.ts";
@@ -163,7 +171,7 @@ export function stopRule(events: readonly LogEvent[]): { sinceStep: number; stop
   });
   const lastStep = moves.findLastIndex((data) => data.reading === "step");
   const sinceStep =
-    new Set(moves.slice(lastStep + 1).map((data) => data.fresh)).size +
+    new Set(moves.slice(lastStep + 1).map(({ old, fresh }) => `${textOf(old)} ${textOf(fresh)}`)).size +
     (lastStep === -1 ? reverts.length : 0);
   return { sinceStep, stop: sinceStep >= maxStalledRoundsOf(events) };
 }

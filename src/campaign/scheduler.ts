@@ -67,7 +67,7 @@ export function nextAction(events: readonly LogEvent[], plan: Plan): ScheduledAc
 export const unpromoted = (events: readonly LogEvent[], plan: Plan, harness: string): string | null =>
   readStep(campaignState(events, plan), harness)
     ? null
-    : `harness ${short(harness)} has not beaten the reference harness in a comparison yet`;
+    : `harness ${short(harness)} has not beaten the harness it met in a comparison yet`;
 
 function idleSessions({ events }: CampaignState): number {
   const since = pendingDecision(events)?.after ?? -1;
@@ -267,8 +267,7 @@ function decision(state: CampaignState): Move | null {
   const asked = requestedTasks(state);
   if (asked !== null) return asked;
   const missing = shortBy(state);
-  const powered = poweredFloor(state.plan.wanted.level, state.plan.wanted.target);
-  if (missing > 0 && !(state.supply.held >= powered && idleSessions(state) > 0)) {
+  if (missing > 0 && state.supply.held < poweredFloor(state.plan.wanted.level, state.plan.wanted.target)) {
     return examine(state, `write ${plural(missing, "new task")} for the frozen candidate and incumbent`);
   }
   return {

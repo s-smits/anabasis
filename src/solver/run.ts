@@ -1,7 +1,7 @@
 import type { Limits } from "../kernel/solves.ts";
 import { claimRoot, solveDirs } from "../sandbox/policy.ts";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
-import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
@@ -16,6 +16,7 @@ import {
   resetOf,
   unanswered,
 } from "../kernel/solve.ts";
+import { sameServedModel } from "../kernel/trace.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
 import { clockText } from "../meta/text.ts";
 import {
@@ -40,7 +41,7 @@ import {
   withLine,
 } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
-import { solveHooks } from "../tools/hooks.ts";
+import { submitHook } from "../tools/hooks.ts";
 import {
   type CommandSandbox,
   networkReach,
@@ -53,7 +54,7 @@ import {
 import { type Harness, harnessCapabilities, openHarness } from "../harness/programs.ts";
 import { materializeToolchain } from "../harness/setup.ts";
 import { statEntries, treeStamp } from "../meta/digest.ts";
-import { firstTurn, NUDGE, openedWith, seededDigests, seedHome, systemPrompt } from "./prompt.ts";
+import { firstTurn, NUDGE, seededDigests, seedHome, systemPrompt } from "./prompt.ts";
 
 export interface SolveRequest {
   readonly id: string;
@@ -210,6 +211,24 @@ export async function solve(request: SolveRequest, wait?: (ms: number) => Promis
   }
 }
 
+const servedModels = (turns: readonly AssistantMessage[]): string[] => [
+  ...new Set(
+    turns.flatMap((turn) => [
+      ...asStrings([turn.responseModel]),
+      ...(turn.diagnostics ?? []).flatMap(({ details }) => asStrings(asRecord(details)?.models)),
+    ]),
+  ),
+];
+
+const RENAMING = new Set(["openrouter", "antigravity", "local"]);
+
+const substitute = (turns: readonly AssistantMessage[], model: Model<Api>): string | undefined =>
+  RENAMING.has(model.provider)
+    ? undefined
+    : servedModels(turns.filter(({ stopReason }) => stopReason !== "error")).find(
+        (served) => !sameServedModel(served, model.id),
+      );
+
 async function attemptSolve(
   request: SolveRequest,
   id: string,
@@ -236,14 +255,7 @@ async function attemptSolve(
     ending,
     ...run.spent,
     prompts: run.prompts,
-    responseModels: [
-      ...new Set(
-        run.turns.flatMap((turn) => [
-          ...asStrings([turn.responseModel]),
-          ...(turn.diagnostics ?? []).flatMap(({ details }) => asStrings(asRecord(details)?.models)),
-        ]),
-      ),
-    ],
+    responseModels: servedModels(run.turns),
     harness: run.harness,
     homeBytes: run.homeBytes,
     ...keyIfDefined("network", run.network),
@@ -298,15 +310,15 @@ async function openSolverRuntime(
   });
   const capabilities = harnessCapabilities(request.harness, harness, built.buildDir);
   const env: ExecutionEnv = sandboxedEnv(sandbox);
-  const hooks = solveHooks({
+  const hook = submitHook({
     env,
-    installed: capabilities.hooks,
+    installed: capabilities.hook,
     home: dirs.home,
     staged: dirs.staged,
     clock,
     turnsLeft: () => (request.limits.modelTurns ?? Number.POSITIVE_INFINITY) - turns.length,
   });
-  return { built, sandbox, capabilities, env, hooks };
+  return { built, sandbox, capabilities, env, hook };
 }
 
 async function solverTools(
@@ -315,18 +327,18 @@ async function solverTools(
   seat: {
     readonly desk: ReturnType<typeof openDesk>;
     readonly sandbox: CommandSandbox;
-    readonly hooks: ReturnType<typeof solveHooks>;
+    readonly hook: ReturnType<typeof submitHook>;
     readonly searchTools: readonly AgentTool[];
   },
 ): Promise<AgentTool[]> {
-  const { desk, sandbox, hooks, searchTools } = seat;
+  const { desk, sandbox, hook, searchTools } = seat;
   const workspace = isWorkspaceContract(request.contract);
   const digests = seededDigests(request.task.publicInput, request.resources, workspace);
   return await Promise.resolve()
     .then(() => [
-      ...codingTools(sandbox, selectedCodingTools(harness.presets), harness.tools).map(hooks.watched),
+      ...codingTools(sandbox, selectedCodingTools(harness.presets), harness.tools),
       ...searchTools,
-      submitTool(desk, request.contract, digests, hooks.beforeSubmit),
+      submitTool(desk, request.contract, digests, hook.beforeSubmit),
     ])
     .catch(rethrowAs(BrokenHarness));
 }
@@ -364,9 +376,9 @@ async function executeSolve(
     const harness = await openHarness(request.harness).catch(rethrowAs(BrokenHarness));
     digest = harness.digest;
     runtime = await openSolverRuntime(request, harness, { base, dirs, clock, turns });
-    const { built, sandbox, capabilities, env, hooks } = runtime;
+    const { built, sandbox, capabilities, env, hook } = runtime;
     const workspace = isWorkspaceContract(request.contract);
-    const defined = await solverTools(request, harness, { desk, sandbox, hooks, searchTools });
+    const defined = await solverTools(request, harness, { desk, sandbox, hook, searchTools });
     network = await networkReach(sandbox, keyIfDefined("comparison", request.comparison));
     const prompt = systemPrompt({
       home: dirs.home,
@@ -384,7 +396,6 @@ async function executeSolve(
     deadline = timer;
     const used = { clock, turns: () => turns.length, modelTurns: limits.modelTurns };
     const stops = [timer.signal, ...(request.kill === undefined ? [] : [request.kill])];
-    const found = await hooks.start(withAbortSignal(AbortSignal.any(stops), BACKGROUND_CONTEXT));
     const run = await runAgent({
       models: request.models,
       home: join(dirs.host, "model"),
@@ -393,7 +404,7 @@ async function executeSolve(
       model: request.model,
       effort: request.effort,
       system: prompt,
-      opening: openedWith(firstTurn(request.task, request.resources, workspace), found),
+      opening: firstTurn(request.task, request.resources, workspace),
       tools: defined.map((tool) => timed(tool, used)),
       env,
       toolTree: sandbox.dirs.overlay ?? sandbox.toolTree,
@@ -404,7 +415,8 @@ async function executeSolve(
       most: limits.modelTurns,
       onTurn: timer.onTurn,
       onTool: timer.onTool,
-      over: () => desk.submitted !== undefined || desk.flagged !== undefined,
+      over: () =>
+        desk.submitted !== undefined || (desk.flagged ?? substitute(turns, request.model)) !== undefined,
       next: async () => {
         if (prompts >= limits.turns) return null;
         prompts += 1;
@@ -441,7 +453,7 @@ async function executeSolve(
     ...keyIfDefined("movedReason", buildMoved ?? undefined),
     homeBytes,
     ...keyIfDefined("network", network),
-    ...keyIfDefined("hooks", runtime?.hooks.figures()),
+    ...keyIfDefined("hooks", runtime?.hook.figures()),
     released,
   };
 }
@@ -526,6 +538,13 @@ export async function judge(request: SolveRequest, id: string, run: SolveRun): P
       reason: run.movedReason ?? `${request.harness} changed during the solve`,
     };
   }
+  const other = substitute(run.turns, request.model);
+  if (other !== undefined)
+    return {
+      outcome: "non-result",
+      kind: "provider",
+      reason: `${other} answered in place of ${request.model.id}`,
+    };
   if (run.submitted !== undefined) {
     const fault = answerFormatFault(request.contract.answerFormat, run.submitted);
     const verdict =

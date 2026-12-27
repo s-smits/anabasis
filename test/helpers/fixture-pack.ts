@@ -138,6 +138,7 @@ export function layOutDraft(folder: string, draft: Draft): void {
   mkdirSync(folder, { recursive: true });
   append(join(folder, LOG_FILE), "campaign.opened", {
     freshIncumbent: true,
+    chained: true,
     prompt: OPENED_FROM[1],
     solver: SOLVER,
   });

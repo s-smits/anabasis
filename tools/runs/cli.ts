@@ -35,7 +35,7 @@ const GROUPS: Record<string, Record<string, Verb>> = {
     fresh: v(
       (a) => import("./fresh.ts").then((m) => m.fresh(a)),
       "start a blank project with the domain brief at HEAD or the commit selected by --at",
-      "bun run runs fresh <domain> [<domain> ...] [--logins <allowed-list>] [--model opus|sonnet|gpt|astra|<provider>/<id>[,<b>,<c>,<d>]] [--effort hhmm] [--login N] [--budget 800] [--at <commit>] [--as <suffix>] [--host <host> | --placed] [--ablation] [--external-web-search] [--yes] [-- <flags>]",
+      "bun run runs fresh <domain> [<domain> ...] [--logins <allowed-list>] [--model opus|sonnet|gpt|astra|<provider>/<id>[,<b>,<c>,<d>]] [--effort hhmm] [--login N] [--budget 800] [--at <commit>] [--as <suffix>] [--host <host> | --placed] [--no-ablation] [--external-web-search] [--yes] [-- <flags>]",
     ),
     launch: v(
       (a) => manage().then((m) => m.launch(a)),

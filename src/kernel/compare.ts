@@ -720,7 +720,14 @@ const RESULTS_SHOWN = 3;
 export const comparisonFloor = (level: number): number => minUnanimousTasks(level) + COMPARISON_MARGIN;
 
 export const poweredFloor = (level: number, target: number): number =>
-  Math.max(comparisonFloor(level), Math.min(target, MIN_POWERED_TASKS));
+  Math.max(
+    comparisonFloor(level),
+    Math.min(target, MIN_POWERED_TASKS),
+    Math.ceil((target * MIN_POWERED_TASKS) / SIZE.tasks),
+  );
+
+export const screenOf = (tasks: number, solves: number): number | undefined =>
+  tasks >= SCREEN_MIN_TASKS && solves >= 2 ? Math.max(SCREEN_TASKS, Math.floor(tasks / 2)) : undefined;
 
 export const validityConsistency = (valid: readonly boolean[]): "all" | "partial" | "none" =>
   valid.every(Boolean) ? "all" : valid.includes(true) ? "partial" : "none";

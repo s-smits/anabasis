@@ -376,7 +376,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(untouched).toContain("harness/ is the reference harness: there is nothing to compare");
     expect(firstRun).toContain("reference 0/0, candidate 20/20 (100%)");
     expect(firstRun).not.toContain("private-missing-file");
-    expect(sameAgain).toContain("nothing in it has changed since: there is nothing new to compare");
+    expect(sameAgain).toContain("harness/ is the reference harness: there is nothing to compare");
     expect(secondRun).toContain("Compared harness");
     expect(secondRun).not.toContain("Solver tool-call errors");
     const round = [FROZEN, EXAM_STARTED, COMPARED, REPORTED];
@@ -1471,6 +1471,10 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     expect(same.told).toContain("2 won, 0 lost, 3 tied");
     expect(same.told).toMatch(/Validity differed on \w+ of the 5 tasks/u);
     expect(same.told).toContain("Comparison g-2 took 0 minutes and billed");
+    expect(same.told).toContain("held its own, so your next harness meets this one");
+    const [first, second] = of(`${STEM}-won-one`, COMPARED);
+    expect(first).toMatchObject({ old: first?.starter });
+    expect(second).toMatchObject({ old: first?.fresh });
     expect(same.told).toContain("written-9");
   });
 
@@ -1599,6 +1603,37 @@ describe.concurrent("a campaign's endings", () => {
     });
     const order = steps(name, [EXAMINED, "referee.batch", "comparison.started"]);
     expect(order.slice(0, 4)).toEqual([EXAMINED, "referee.batch", "referee.batch", "comparison.started"]);
+  });
+
+  it("has the missing tasks of a frozen pair written and compared before a restart wakes its Builder", async () => {
+    const name = `${STEM}-restarted`;
+    const flags = await prepared(name);
+    const seated = builderScript(winning(), [CHANGE_GUIDE, COMPARE, ...IDLE]);
+    let now = Date.now();
+    const host = {
+      ...HOST,
+      now: () => now,
+      sleep: async () => {
+        now += 200_000;
+      },
+    };
+    const write = supplying(1);
+    await harnessBuilder(flags, {
+      seated,
+      host,
+      examine: async (request, wall) => {
+        append(logFile(name), "campaign.word", { word: "pause", after: "examined", base: 0 });
+        return write(request, wall);
+      },
+    });
+    const before = logOf(name).length;
+    expect([of(name, FROZEN).length, of(name, COMPARED).length]).toEqual([1, 0]);
+    await harnessBuilder([...flags, "--moves", "3"], { seated, host, examine: supplying(7) });
+    const woken = logOf(name)
+      .slice(before)
+      .map(({ kind }) => kind)
+      .filter((kind) => ["build.turn", EXAM_STARTED, COMPARED].includes(kind));
+    expect(woken.slice(0, 2)).toEqual([EXAM_STARTED, COMPARED]);
   });
 
   it("waits for the Builder provider in the same transcript without repeating a tool", async () => {

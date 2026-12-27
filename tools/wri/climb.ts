@@ -21,7 +21,7 @@ import {
   wholePoints,
 } from "#src/kernel/compare.ts";
 import { programUsageLine } from "#src/builder/store.ts";
-import { installedHooks, installedPrograms } from "#src/harness/programs.ts";
+import { hasSubmitHook, installedPrograms } from "#src/harness/programs.ts";
 import { BEFORE_SUBMIT_NUDGE_PREFIX } from "#src/kernel/answer-files.ts";
 import { callPrograms, summarizeSolvePrograms } from "#src/kernel/call-programs.ts";
 import { familiesOf } from "#src/kernel/solves.ts";
@@ -606,7 +606,7 @@ function toolsetRows(index: Index, sideOf: (solve: Solve) => string, statesDir: 
   const rows = [...Map.groupBy(index.solves, ({ harness }) => harness)].flatMap(([harness, solves]) => {
     const tree = join(statesDir, harness, TOOL_TREE_DIR);
     const programs = installedPrograms(tree);
-    if (programs.length + installedHooks(tree).length === 0) return [];
+    if (programs.length === 0 && !hasSubmitHook(tree)) return [];
     const scopes = Map.groupBy(solves, (s) => (COMPARED.has(sideOf(s)) ? "held-out" : sideOf(s)));
     return ["held-out", "practice"].flatMap((scope) => {
       const all = scopes.get(scope) ?? [];

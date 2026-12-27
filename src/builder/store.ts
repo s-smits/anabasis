@@ -10,6 +10,7 @@ import type { PublicTask } from "../solver/prompt.ts";
 import {
   CODING_TOOLS,
   CORRECTNESS_MODEL_DIR,
+  SUBMIT_HOOK,
   TOOL_HOST_DIR,
   TOOL_TREE_DIR,
   TOOL_TREE_ENV,
@@ -50,8 +51,8 @@ import {
 import {
   formatBytes,
   type Harness,
+  hasSubmitHook,
   installedDocs,
-  installedHooks,
   installedPrograms,
   openHarness,
 } from "../harness/programs.ts";
@@ -521,7 +522,7 @@ function checkSummary(
     `Programs: ${programs.join(", ") || "none"}.`,
     (libraries.length > 0 || envScript) &&
       `Libraries: ${shortList(libraries, 8) || "none"}${envScript ? " (env.sh auto-sourced)" : ""}.`,
-    listed("Hooks", installedHooks(harness.toolTree)),
+    listed("Hook", hasSubmitHook(harness.toolTree) ? ["before_submit"] : []),
     listed("Docs", docs),
     programUsageLine(tries, programs),
     harness.guide === null
@@ -599,11 +600,10 @@ async function checkBinSmoke(
         arg: native.some((entry) => entry.name === name) ? "{}" : "--help",
       }));
   };
-  const hooks = installedHooks(toolTree).map((name) => ({
-    label: `hooks/${name}`,
-    path: join(toolTree ?? "", "hooks", name),
-    arg: "{}",
-  }));
+  const hooks =
+    toolTree !== null && hasSubmitHook(toolTree)
+      ? [{ label: SUBMIT_HOOK.path, path: join(toolTree, SUBMIT_HOOK.path), arg: "{}" }]
+      : [];
   const bins = [...binsIn(toolTree, "", tools), ...binsIn(build, "build/", [])];
   const targets = [...hooks, ...bins].slice(0, BIN_SMOKE_CAP);
   const issues = await pooled(targets, BINS_AT_ONCE, async (target): Promise<string | null> => {
@@ -658,7 +658,7 @@ export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool 
   return tool({
     name: "check_harness",
     description:
-      "Validate harness/ (free): open/freeze check, env.sh, installed programs, hooks & docs, practice use, portability, and campaign coupling.",
+      "Validate harness/ (free): open/freeze check, env.sh, installed programs & docs, practice use, portability, and campaign coupling.",
     parameters: Type.Object({}),
     execute: async (_args, _api, context) =>
       await frozen(bench, async ({ dir, harness }) => {

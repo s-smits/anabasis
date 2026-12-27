@@ -10,7 +10,7 @@ import { decodeOutput, runSync } from "../meta/subprocess.ts";
 const darwinAnswers = new Map<string, string | undefined>();
 
 export const TOOLCHAIN_HOME_ROOTS =
-  ".bun .cargo/bin .cargo/git .cargo/registry .deno .espressif .local/bin .local/lib .local/share/uv .nvm .platformio .pyenv .rustup Library/Arduino15 go".split(
+  ".bun .cargo/bin .cargo/git .cargo/registry .deno .espressif .local/bin .local/lib .local/share/uv/python .local/share/uv/tools .nvm .platformio .pyenv .rustup Library/Arduino15 go".split(
     " ",
   );
 

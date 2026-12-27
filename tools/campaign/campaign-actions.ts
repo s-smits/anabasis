@@ -37,6 +37,7 @@ import { billedParts } from "#src/kernel/meter.ts";
 import {
   freshPractice,
   maxStalledRoundsOf,
+  opponentOf,
   pendingDecision,
   poolOf,
   promoted as promotedOf,
@@ -51,7 +52,7 @@ import { plural } from "#src/meta/text.ts";
 import { waitOut } from "#src/solver/run.ts";
 import { endingWith, text, tool } from "#src/tools/answer.ts";
 import { runExamine } from "../eval/examine.ts";
-import { type AskedSetting, PROMOTED, resolveCheckpoint } from "./campaign.ts";
+import { type AskedSetting, REFERENCE, resolveCheckpoint } from "./campaign.ts";
 import {
   awaitsOperator,
   checkAblationPause,
@@ -148,7 +149,7 @@ async function refreshCampaign(c: CampaignContext, b: Bench): Promise<void> {
   const tasks = releasedPractice(events, packaged(campaign));
   layPractice({ home: b.home, sharedDir: b.sharedDir, tasks }, b.tasks);
   b.tasks = tasks;
-  const { dir } = await resolveCheckpoint(campaign, "--reference", PROMOTED);
+  const { dir } = await resolveCheckpoint(campaign, "--reference", REFERENCE);
   b.reference = { dir, harness: await openHarness(dir) };
   seedSavedHarnesses(b.home, b.request.states, events, b.parent);
   writeOpening(b.home, [await openingFor(b), statusOf(c, b)].filter(Boolean).join("\n\n"));
@@ -427,6 +428,9 @@ async function settleCompare(c: CampaignContext, b: Bench, id: string, signal: A
   const fmt = (e: number, n: number) =>
     n === 0 ? "0/0" : `${String(e)}/${String(n)} (${String(Math.round((100 * e) / n))}%)`;
   const promoted = await applyPendingPromotions(c, b);
+  const compared = asString(startOf(ev, id)?.fresh);
+  if (promoted.length === 0 && compared !== null && opponentOf(readCompact(c.log, TRACE_KINDS)) === compared)
+    promoted.push(`Harness ${short(compared)} held its own, so your next harness meets this one.`);
   let [examNote, practiceNote]: [string | null, string | null] = [null, null];
   if (await releasePendingPractice(c, `comparison ${id} reported`, b))
     practiceNote = "New practice tasks from this comparison are in shared/practice/.";
@@ -564,7 +568,7 @@ export function campaignTools(
       tool({
         name: "compare",
         description:
-          "Freeze harness/ against the incumbent. Both harnesses solve newly written tasks. One comparison decides whether the candidate replaces the incumbent.",
+          "Freeze harness/ against the incumbent. Both harnesses solve newly written tasks. One comparison decides whether the candidate is promoted.",
         parameters: Type.Object({}),
         execute: async (_args, _api, exec) => {
           if (comparing) return text("A comparison is already in progress.");
@@ -601,7 +605,7 @@ export function campaignTools(
         await c.examiner?.close();
       },
       unmeasured: async (digest) => {
-        const ref = (await resolveCheckpoint(c.campaign, "--reference", PROMOTED)).digest;
+        const ref = (await resolveCheckpoint(c.campaign, "--reference", REFERENCE)).digest;
         const { decided } = actionTurn(c);
         if (decided.move === "end") return null;
         const ev = readCompact(c.log, TRACE_KINDS);

@@ -435,6 +435,12 @@ describe("firstComparisonDelay", () => {
     );
     expect(firstComparisonDelay(subPowered)).toBeNull();
 
+    const fifteen = Array.from({ length: 15 }, (_, i) => 5 + i);
+    expect(firstComparisonDelay(build(24, fifteen, 150))).toEqual(
+      firstComparisonDelay(build(20, fifteen, 150)),
+    );
+    expect(firstComparisonDelay(build(24, fifteen, 150))).not.toBeNull();
+
     const latePowered = build(
       undefined,
       [...Array.from({ length: 10 }, (_, i) => 5 + i), ...Array.from({ length: 5 }, (_, i) => 120 + i)],

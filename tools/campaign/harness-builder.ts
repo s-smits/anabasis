@@ -502,7 +502,8 @@ export async function harnessBuilder(
         return decided;
       }
       if (!active) return decided;
-      if (decided.move === "build" || (decided.move === "examine" && !completed)) {
+      const led = decided.move === "examine" && !completed && pendingDecision(events) === null;
+      if (decided.move === "build" || led) {
         campaign ??= await openCampaign({ ...packNamed(values), ...setting.named });
         const context: CampaignContext = {
           ...shared,

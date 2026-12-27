@@ -29,13 +29,14 @@ import {
 } from "../campaign/campaign.ts";
 import { type Campaign, packaged, releasedPractice } from "../campaign/round.ts";
 
+const PROPOSALS = 36;
 const EXAMINE_OPTIONS = {
   ...PACK_OPTIONS,
   session: { type: "string" },
   examiner: { type: "string" },
   "examiner-effort": { type: "string", default: "high" },
   tasks: { type: "string", default: String(EXAMINE_BATCH) },
-  proposals: { type: "string", default: "36" },
+  proposals: { type: "string" },
   minutes: { type: "string", default: "240" },
   turns: { type: "string", default: "400" },
   ...SETTING_OPTIONS,
@@ -49,7 +50,7 @@ export async function runExamine(input: {
   readonly id: string;
   readonly examiner: AgentConfig;
   readonly tasks?: number | undefined;
-  readonly proposals?: number;
+  readonly proposals?: number | undefined;
   readonly minutes?: number;
   readonly turns?: number;
   readonly fork?: Parameters<typeof seatFork>[3] | undefined;
@@ -59,7 +60,7 @@ export async function runExamine(input: {
 }): Promise<void> {
   const { campaign, setting, id, examiner, session = examine, kill } = input;
   const tasks = input.tasks ?? Number(EXAMINE_OPTIONS.tasks.default);
-  const proposals = input.proposals ?? Number(EXAMINE_OPTIONS.proposals.default);
+  const proposals = input.proposals ?? Math.max(PROPOSALS, Math.ceil((tasks * PROPOSALS) / EXAMINE_BATCH));
   const minutes = input.minutes ?? Number(EXAMINE_OPTIONS.minutes.default);
   const turns = input.turns ?? Number(EXAMINE_OPTIONS.turns.default);
   const requireWitness = input.requireWitness ?? input.session === undefined;
@@ -151,7 +152,7 @@ export async function examineCommand(
     id,
     examiner: { model: examiner, effort: values["examiner-effort"] },
     tasks: Number(values.tasks),
-    proposals: Number(values.proposals),
+    proposals: values.proposals === undefined ? undefined : Number(values.proposals),
     minutes: Number(values.minutes),
     turns: Number(values.turns),
     fork: values,

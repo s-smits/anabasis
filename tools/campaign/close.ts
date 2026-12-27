@@ -269,14 +269,14 @@ function closingReport(name: string, events: readonly LogEvent[], handed: string
   const current = reference === BARE_HARNESS_DIGEST ? "the Starter Built Harness" : called(reference);
   const selection =
     asked === undefined
-      ? "the reference harness"
-      : `the harness \`--harness ${asked}\` named${reference !== handed ? ", which is not the reference harness" : ""}`;
+      ? "the harness that stands"
+      : `the harness \`--harness ${asked}\` named${reference !== handed ? ", which is not the one that stands" : ""}`;
   return [
     `# ${name}: closing report`,
     ended === null
       ? `The campaign's log names no ending: its last event is \`${events.at(-1)?.kind ?? "none"}\`.`
       : `The campaign ended on its ${ended.ending}: ${ended.why}.`,
-    `It hands over ${selection} as ${called(handed)} in \`harness/\`. The current reference is ${current}. A harness is named by a letter in the order the log first names it, the Starter A, with its digest's first eight characters beside it: a later letter is a later harness, not a better one.`,
+    `It hands over ${selection} as ${called(handed)} in \`harness/\`. The last one promoted, and otherwise the Starter, stands: here ${current}. A harness is named by a letter in the order the log first names it, the Starter A, with its digest's first eight characters beside it: a later letter is a later harness, not a better one.`,
     ...(isString(opening?.prompt)
       ? [`It opened from this prompt:\n\n> ${opening.prompt.replaceAll("\n", "\n> ")}`]
       : []),

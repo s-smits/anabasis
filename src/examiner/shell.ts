@@ -227,8 +227,9 @@ export function showPlainWork(
       valid: kind === "pass",
       score: objectiveOf(checker),
       items: scoresOf(checker),
-      points:
-        marked === undefined ? null : { share: marked.share, marks: marked.marks.map((one) => ({ ...one })) },
+      ...(marked === undefined
+        ? {}
+        : { points: { share: marked.share, marks: marked.marks.map((one) => ({ ...one })) } }),
     }));
     replaceFile(join(into, taskId, "scores.json"), `${capturedJsonStringify(scores, null, 2)}\n`);
   }

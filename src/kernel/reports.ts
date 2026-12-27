@@ -125,6 +125,39 @@ export function latestBuilt(events: readonly LogEvent[]): string | null {
 export const promoted = (events: readonly LogEvent[], upTo = events.length): string | null =>
   asString(eventsOf(events, REFERENCE_KINDS, upTo).at(-1)?.event.data.harness);
 
+const heldItsOwn = ({ reading, scored }: JsonObject): boolean => {
+  const tally = asRecord(scored);
+  return (
+    reading === "no-step" &&
+    tally !== null &&
+    tally.vetoed !== true &&
+    numberOf(tally.wins) >= numberOf(tally.losses)
+  );
+};
+
+export const chained = (events: readonly LogEvent[]): boolean =>
+  eventsOf(events, "campaign.opened")[0]?.event.data.chained === true;
+
+function referenceChanges(events: readonly LogEvent[], upTo = events.length) {
+  const installed = eventsOf(events, REFERENCE_KINDS, upTo).map(({ index, event: { data } }) => ({
+    index,
+    harness: asString(data.harness),
+  }));
+  if (!chained(events)) return installed;
+  const read = new Map(
+    eventsOf(events, REPORTED, upTo)
+      .toReversed()
+      .map(({ index, event: { data } }) => [data.session, index]),
+  );
+  const held = lastReports(events, "current", upTo).flatMap(({ index, session, data }) =>
+    heldItsOwn(data) ? [{ index: read.get(session) ?? index, harness: asString(data.fresh) }] : [],
+  );
+  return [...installed, ...held].toSorted((a, b) => a.index - b.index);
+}
+
+export const opponentOf = (events: readonly LogEvent[], upTo = events.length): string | null =>
+  referenceChanges(events, upTo).at(-1)?.harness ?? null;
+
 const endingAt = (last: LogEvent | undefined) =>
   last?.kind === "campaign.ended" && isString(last.data.ending)
     ? { ending: last.data.ending, why: textOf(last.data.why) }
@@ -151,7 +184,10 @@ export const endedData = (
   ...keyIfDefined("answers", answers === undefined ? undefined : [...answers]),
 });
 
-export function referenceOf(events: readonly LogEvent[], upTo = events.length): string | null {
+export const referenceOf = (events: readonly LogEvent[], upTo = events.length): string | null =>
+  opponentOf(events, upTo) ?? standingOf(events, upTo);
+
+export function standingOf(events: readonly LogEvent[], upTo = events.length): string | null {
   const current = promoted(events, upTo);
   if (current !== null) return current;
   const reports = lastReports(events, "current", upTo);
@@ -255,7 +291,8 @@ export function pendingDecision(events: readonly LogEvent[], upTo = events.lengt
     ({ index, event: { kind, data } }) =>
       index > after && (isReferenceChange(kind) || (data.old === old && data.fresh === fresh)),
   );
-  return decided ? null : { after, old, fresh };
+  const moved = opponentOf(events, upTo) !== opponentOf(events, after);
+  return decided || moved ? null : { after, old, fresh };
 }
 
 function computePool(events: readonly LogEvent[], upTo = events.length) {
@@ -288,7 +325,7 @@ function computePool(events: readonly LogEvent[], upTo = events.length) {
   }
   const reportAt = new Map(lastReports(events, "all", upTo).map((report) => [report.index, report]));
   const [reference, rulings, awaiting] = [
-    referenceOf(events, upTo),
+    standingOf(events, upTo),
     effectiveRulings(events, upTo),
     new Set<string>(),
   ];
@@ -447,16 +484,15 @@ export function spent(events: readonly LogEvent[], id: string): string | null {
 type PracticeRecord = { readonly solves: string[]; passed: number };
 
 export function referenceAtStart(events: readonly LogEvent[], upTo = events.length, session?: string) {
-  const changes = eventsOf(events, ["build.started", ...REFERENCE_KINDS], upTo)
-    .filter(
-      ({ event: { kind, data } }) =>
-        session === undefined || isReferenceChange(kind) || data.session === session,
-    )
-    .filter(({ event }, i) => i === 0 || isReferenceChange(event.kind) || isString(event.data.reference));
-  return (started: number) => {
-    const at = changes.findLast(({ index }) => index < started)?.event.data;
-    return at === undefined ? undefined : (at.harness ?? at.reference ?? at.parent);
-  };
+  const starts = eventsOf(events, "build.started", upTo).flatMap(({ index, event: { data } }) =>
+    session === undefined || data.session === session
+      ? [{ index, harness: asString(data.reference ?? data.parent), named: isString(data.reference) }]
+      : [],
+  );
+  const changes = [...starts, ...referenceChanges(events, upTo).map((one) => ({ ...one, named: true }))]
+    .toSorted((a, b) => a.index - b.index)
+    .filter(({ named }, i) => i === 0 || named);
+  return (started: number) => changes.findLast(({ index }) => index < started)?.harness ?? undefined;
 }
 
 export function practiceRecords(

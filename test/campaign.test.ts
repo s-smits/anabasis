@@ -459,8 +459,9 @@ describe("a campaign", () => {
     expect(readdirSync(campaign.states)).toEqual([least.digest]);
     expect(await resolveCheckpoint(campaign, "--reference", "starter")).toEqual(least);
     expect(await resolveCheckpoint(campaign, "--parent", "latest")).toEqual(least);
-    expect(COMPARISON_OPTIONS.reference.default).toBe("promoted");
-    expect(await resolveCheckpoint(campaign, "--reference", "promoted")).toEqual(least);
+    expect(COMPARISON_OPTIONS.reference.default).toBe("reference");
+    for (const asked of ["promoted", "reference"] as const)
+      expect(await resolveCheckpoint(campaign, "--reference", asked)).toEqual(least);
     expect(SESSION_OPTIONS.parent.default).toBe("latest");
     await expect(resolveCheckpoint(campaign, "--reference", "start")).rejects.toThrow(
       "--reference start is no harness this campaign keeps",
@@ -652,7 +653,7 @@ describe("a campaign", () => {
     expect(await promote("--harness", digest.slice(0, 8))).toContain("is no harness this campaign keeps");
     const refused = await promote("--harness", digest, "--yes");
     expect(refused).toContain(
-      `the plan would not promote it now: harness ${digest.slice(0, 8)} has not beaten the reference harness in a comparison yet`,
+      `the plan would not promote it now: harness ${digest.slice(0, 8)} has not beaten the harness it met in a comparison yet`,
     );
     expect(refused).toContain(
       "not promoted: a harness is only promoted after beating the reference harness in a comparison",
@@ -665,7 +666,7 @@ describe("a campaign", () => {
     expect(promotions()).toEqual([{ harness: digest, from: least.digest, rests: [], despite }]);
     expect((await resolveCheckpoint(campaign, "--reference", "promoted")).digest).toBe(digest);
     expect(await promote("--harness", digest, "--yes")).toMatch(
-      new RegExp(`^[A-Z]+ ${digest} is the campaign's reference harness already`, "mu"),
+      new RegExp(`^[A-Z]+ ${digest} stands already`, "mu"),
     );
     expect(promotions()).toHaveLength(1);
     const against: string[] = [];

@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { textsOf } from "../src/agent/session.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
-import { solveHooks } from "../src/tools/hooks.ts";
+import { submitHook } from "../src/tools/hooks.ts";
 import { sha256 } from "../src/meta/digest.ts";
 import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 import { afterEach, describe, expect, it } from "bun:test";
@@ -29,7 +29,7 @@ import {
   sandboxBase,
 } from "../src/tools/command.ts";
 import { claimRoot, solveDirs } from "../src/sandbox/policy.ts";
-import { userTempRules } from "../src/sandbox/toolchain.ts";
+import { TOOLCHAIN_HOME_ROOTS, userTempRules } from "../src/sandbox/toolchain.ts";
 import { LINUX_BWRAP_ID } from "../src/sandbox/linux-bwrap.ts";
 import {
   commandIsolationPolicy,
@@ -110,6 +110,12 @@ describe("the solve isolation's policy", () => {
     expect(policy.profileId).toBe(HOST_SOLVE_ISOLATION_PROFILE_ID);
   });
 
+  it("reopens no folder that holds a login", () => {
+    for (const secret of [".ssh", ".claude", ".local/share/uv/credentials"]) {
+      expect(TOOLCHAIN_HOME_ROOTS.filter((root) => containsPath(`/${secret}`, `/${root}`))).toEqual([]);
+    }
+  });
+
   it("reopens a tool tree with what it links to, but for one in the seat's root that links out of it", () => {
     const repoRoot = realpathSync(workRepo());
     const base: SolveIsolationPolicy = {
@@ -185,8 +191,8 @@ exit 1
       const path = "inputs/original.txt";
       writeFileSync(join(home, path), "seed");
       const env = sandboxedEnv(sandbox);
-      const hooksOf = (installed: readonly string[] = ["before_submit"]) =>
-        solveHooks({
+      const hookOf = (installed = true) =>
+        submitHook({
           env,
           installed,
           home,
@@ -194,12 +200,12 @@ exit 1
           clock: { started: null, seconds: 600 },
           turnsLeft: () => 9,
         });
-      const said = async (hooks: ReturnType<typeof hooksOf>) =>
-        textsOf((await hooks.beforeSubmit(BACKGROUND_CONTEXT))?.output ?? []).join("");
-      const listed = async () => (await said(hooksOf())).split("\n")[1] ?? "";
-      const [hooks, idle] = [hooksOf(), hooksOf()];
+      const said = async (hook: ReturnType<typeof hookOf>) =>
+        textsOf((await hook.beforeSubmit(BACKGROUND_CONTEXT))?.output ?? []).join("");
+      const listed = async () => (await said(hookOf())).split("\n")[1] ?? "";
+      const [hook, idle] = [hookOf(), hookOf()];
       writeFileSync(join(home, path), "changed");
-      expect(await said(hooks)).toContain(`\n${JSON.stringify({ [path]: sha256("seed") })}\n`);
+      expect(await said(hook)).toContain(`\n${JSON.stringify({ [path]: sha256("seed") })}\n`);
       lay(home, { ".git/HEAD": "ref", ".hidden": "dot" });
       const known = { [path]: sha256("changed"), ".hidden": sha256("dot") };
       expect(JSON.parse(await listed())).toEqual(known);
@@ -216,7 +222,7 @@ exit 1
       lay(toolTree, { "env.sh": "exit 1\n" });
       expect(await said(idle)).toBe("");
       expect(idle.figures()).toMatchObject({ before_submit: { ran: 1, spoke: 0, failed: 1 } });
-      expect(await said(hooksOf([]))).toBe("");
+      expect(await said(hookOf(false))).toBe("");
       await env.cleanup(BACKGROUND_CONTEXT);
     });
   });

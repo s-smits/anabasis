@@ -2,7 +2,9 @@ import { describe, expect, it } from "bun:test";
 import { nextAction, tasksToAskFor, unaudited } from "../src/campaign/scheduler.ts";
 import type { Plan } from "../src/campaign/admission.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
-import { poweredFloor } from "../src/kernel/compare.ts";
+import { poweredFloor, screenOf } from "../src/kernel/compare.ts";
+import { pendingDecision, poolOf, promoted, referenceOf, standingOf } from "../src/kernel/reports.ts";
+import { notComparable } from "../tools/campaign/campaign-terms.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 
 const AT = "2026-11-26T00:00:00.000Z";
@@ -324,7 +326,8 @@ describe("scheduler decision boundaries", () => {
         PLAN,
       ),
     ).toMatchObject({ move: "draft" });
-    expect([poweredFloor(0.02, 20), poweredFloor(0.02, 12), poweredFloor(0.02, 6)]).toEqual([15, 12, 8]);
+    expect([40, 28, 20, 12, 6].map((target) => poweredFloor(0.02, target))).toEqual([30, 21, 15, 12, 8]);
+    expect([40, 28, 20, 12, 11].map((tasks) => screenOf(tasks, 2))).toEqual([20, 14, 10, 10, undefined]);
     expect(
       nextAction(
         [...draftedLog, ev("referee.draft", { session: "d-2", error: "Provider is not configured" })],
@@ -450,15 +453,14 @@ describe("scheduler decision boundaries", () => {
       CHECKED,
       FROZEN,
       ev("build.checkpoint", { session: "b-1", harness: "h-1", incumbent: STARTER }),
-      ...manyHeld("t", powered),
+      ...manyHeld("t", powered - 1),
     ];
     const large = { ...PLAN, practice: null, wanted: { ...PLAN.wanted, target: 40 } };
     expect(nextAction(undecided, large)).toMatchObject({ move: "examine", code: "decision" });
-    const compares = { move: "compare", fresh: "h-1" };
-    expect(nextAction([...undecided, examFin("x-1")], large)).toMatchObject(compares);
-    const oneShort = [...undecided, ...manyHeld("u", 39 - powered)];
-    expect(nextAction(oneShort, large)).toMatchObject({ move: "examine", code: "decision" });
-    expect(nextAction([...oneShort, ...held("last")], large)).toMatchObject(compares);
+    expect(nextAction([...undecided, ...held("last")], large)).toMatchObject({
+      move: "compare",
+      fresh: "h-1",
+    });
   });
 
   it("asks only for what the frozen pair still lacks, and for nothing before or after its decision", () => {
@@ -479,6 +481,75 @@ describe("scheduler decision boundaries", () => {
       const read = compared("g-1", STARTER, "h-1", "no-step", { valid: roomBoth() });
       expect(tasksToAskFor([...pending, ...read], PLAN)).toBe(0);
     }
+  });
+
+  it("meets the version compared last, unless it lost or was vetoed, and never without the opening's word", () => {
+    const opened = (chained: boolean, patience = 2) =>
+      ev("campaign.opened", { freshIncumbent: true, chained, patience });
+    const tally = (wins: number, losses: number) => ({
+      scored: { wins, losses, ties: 20 - wins - losses },
+      valid: roomBoth(),
+    });
+    const first = (reading: string, extra: JsonObject) => compared("g-1", STARTER, "h-1", reading, extra);
+    for (const [log, opponent] of [
+      [first("no-step", tally(9, 8)), "h-1"],
+      [first("no-step", tally(6, 6)), "h-1"],
+      [first("no-step", tally(0, 0)), "h-1"],
+      [first("no-step", tally(4, 5)), STARTER],
+      [first("no-step", { scored: { wins: 9, losses: 8, ties: 3, vetoed: true } }), STARTER],
+      [first("not-scored", {}), STARTER],
+      [first("check-defects", {}), STARTER],
+      [first("step", tally(9, 2)), STARTER],
+      [[...first("step", tally(9, 2)), promotedH1()], "h-1"],
+      [[...first("no-step", tally(9, 8)), ...compared("g-2", "h-1", "h-2", "no-step", tally(3, 7))], "h-1"],
+      [[...first("no-step", tally(9, 8)), ...compared("g-2", "h-1", "h-2", "no-step", tally(7, 7))], "h-2"],
+      [[...first("no-step", tally(4, 5)), ...compared("g-2", STARTER, "h-2", "no-step", tally(7, 7))], "h-2"],
+    ] as const) {
+      expect(referenceOf([opened(true), ...log])).toBe(opponent);
+      expect(referenceOf([opened(false), ...log])).toBe(
+        log.some(({ kind }) => kind === "harness.promoted") ? "h-1" : STARTER,
+      );
+      expect(promoted([opened(true), ...log])).toBe(promoted(log));
+      expect(standingOf([opened(true), ...log])).toBe(promoted(log) ?? STARTER);
+      expect(poolOf([opened(true), ...log])).toEqual(poolOf([opened(false), ...log]));
+    }
+
+    const ruledAgain = first("no-step", tally(9, 8)).slice(1);
+    const stepped = compared("g-2", STARTER, "h-2", "step", tally(9, 2));
+    const over = ev("harness.promoted", { harness: "h-2", from: STARTER, rests: [] });
+    expect(
+      referenceOf([opened(true), ...first("no-step", tally(4, 5)), ...stepped, over, ...ruledAgain]),
+    ).toBe("h-2");
+
+    const lost = [opened(true), ...first("no-step", tally(4, 5))];
+    expect(notComparable(lost, "h-1", STARTER)).toContain("there is nothing new to compare");
+    expect(referenceOf([opened(false), ...first("no-step", tally(9, 8)), opened(true)])).toBe(STARTER);
+
+    const settledLater = [
+      opened(true),
+      ...first("no-step", tally(4, 5)),
+      checkpoint("b-2", "h-2"),
+      ev("build.checkpoint", { session: "b-2", harness: "h-2", incumbent: STARTER }),
+    ];
+    expect(pendingDecision(settledLater)).toMatchObject({ old: STARTER, fresh: "h-2" });
+    expect(pendingDecision([...settledLater, ...first("no-step", tally(5, 4)).slice(1)])).toBeNull();
+
+    const later = [
+      CHECKED,
+      FROZEN,
+      ...manyHeld("t", 8),
+      released("t-0"),
+      checkpoint("b-1", "h-1"),
+      ...first("no-step", tally(9, 8)),
+      checkpoint("b-2", "h-2"),
+    ];
+    const second = (reading: string, extra: JsonObject) => compared("g-2", "h-1", "h-2", reading, extra);
+    for (const [patience, read, move] of [
+      [2, second("step", tally(9, 2)), { move: "promote", harness: "h-2" }],
+      [2, second("no-step", tally(7, 7)), { move: "end", ending: "stop" }],
+      [3, second("no-step", tally(7, 7)), { move: "build" }],
+    ] as const)
+      expect(nextAction([opened(true, patience), ...later, ...read], PLAN)).toMatchObject(move);
   });
 
   it("covers earlier pending promotions, fresh-side noRoom, post-revert build and baseline, and not-scored readings", () => {

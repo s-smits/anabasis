@@ -70,5 +70,5 @@ for good with
 
 ## Promotion
 
-A comparison invoked without `--reference` evaluates against the most recently promoted harness;
+A comparison invoked without `--reference` evaluates against the harness that `opponentOf` names;
 passing an explicit `--reference` digest evaluates without triggering promotion.

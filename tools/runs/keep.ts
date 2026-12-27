@@ -133,9 +133,22 @@ function refusalOnClaudeLogin(events: readonly LogEvent[], why: string, flags: r
   return false;
 }
 
-const turnsIn = (events: readonly LogEvent[]): number =>
-  eventsOf(events, ["build.turn", "exam.turn", "draft.turn", "solve.turn", "referee.turn"]).filter(
-    ({ event }) => event.data.stopReason !== "error",
+const WORK = [
+  "build.turn",
+  "exam.turn",
+  "draft.turn",
+  "solve.turn",
+  "referee.batch",
+  "referee.draft",
+  "referee.finding",
+  "referee.marks",
+  "referee.pair",
+  "referee.practice",
+] as const;
+
+const workIn = (events: readonly LogEvent[]): number =>
+  eventsOf(events, WORK).filter(
+    ({ event: { data } }) => data.stopReason !== "error" && !isString(data.error) && data.share !== null,
   ).length;
 
 function claudeWaitUntil({ events, flags, launched, now, waitMs }: TurnContext): number | null {
@@ -379,9 +392,9 @@ export function keeperOf(name: string, pool: () => Promise<readonly string[]>, w
       return false;
     }
     [waitedOn, askAt] = ["", 0];
-    const turns = turnsIn(latest);
-    barren = turn === "continue" && turns === worked ? barren + 1 : 0;
-    worked = turns;
+    const work = workIn(latest);
+    barren = turn === "continue" && work === worked ? barren + 1 : 0;
+    worked = work;
     if (barren >= BARREN) {
       act(freshNow, `went on ${String(BARREN)} times and no seat took a model turn: kept no longer`);
       return true;

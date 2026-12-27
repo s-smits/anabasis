@@ -26,8 +26,8 @@ import {
   pairsReported,
   pendingDecision,
   poolOf,
-  referenceOf,
   releasedFamiliesOf,
+  standingOf,
 } from "../kernel/reports.ts";
 import { checkCouldNotRun } from "../kernel/solve.ts";
 import { taskStates } from "../kernel/task.ts";
@@ -400,7 +400,7 @@ function buildContext(events: readonly LogEvent[]) {
     taskStates(events),
     poolOf(events),
     proposalsOf(events),
-    referenceOf(events),
+    standingOf(events),
     solvesIn(events),
     verdictsOf(events),
   ];

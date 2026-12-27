@@ -2937,7 +2937,7 @@ describe.concurrent("what a practice solve used", () => {
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
-    for (const fact of ["after_command", "before_submit", "delivered/"]) expect(s.sent[0]).toContain(fact);
+    expect(s.sent[0]).toContain("delivered/");
     expect(readFileSync(join(s.home, "HARNESS.md"), "utf8")).toContain("`agent/tools-spec.json`");
   });
 });

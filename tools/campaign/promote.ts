@@ -1,7 +1,7 @@
 import { unpromoted } from "#src/campaign/scheduler.ts";
 import { openingOf, planOf } from "#src/campaign/opening.ts";
 import { append, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
-import { comparedAs, promoted } from "#src/kernel/reports.ts";
+import { comparedAs, opponentOf, promoted } from "#src/kernel/reports.ts";
 import { keyIfDefined } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
@@ -25,12 +25,12 @@ export async function runPromote(
   const campaign = { log, states: join(dirname(log), "states") };
   const events = readCompact(log, TRACE_KINDS);
   const [kept, least] = [await resolveCheckpoint(campaign, "--harness", harness), await starter(campaign)];
-  const now = promoted(events) ?? least.digest;
+  const now = opponentOf(events) ?? least.digest;
   const names = namesOf(events);
   const said = (digest: string) =>
     digest === least.digest ? "the starter" : `${names.get(digest) ?? "harness"} ${digest}`;
-  if (kept.digest === now) {
-    console.log(`${said(kept.digest)} is the campaign's reference harness already`);
+  if (kept.digest === (promoted(events) ?? least.digest)) {
+    console.log(`${said(kept.digest)} stands already: no other harness is promoted over it`);
     return 0;
   }
   const rests = comparedAs(events, kept.digest);
@@ -62,7 +62,7 @@ export async function runPromote(
   }
   append(log, "harness.promoted", {
     harness: kept.digest,
-    from: now,
+    from: kept.digest === now ? (rests.at(-1)?.against ?? least.digest) : now,
     rests,
     ...keyIfDefined("despite", why === null ? undefined : despite),
   });

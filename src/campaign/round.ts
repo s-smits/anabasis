@@ -1,5 +1,5 @@
 import { isScreenLosing, type JudgeWeights, type ObjectiveRule } from "../kernel/compare.ts";
-import { auditErrorOf, familiesOf, passed, ranUnder, rejected, solvesIn } from "../kernel/solves.ts";
+import { auditErrorOf, familiesOf, passed, ranUnder, solvesIn } from "../kernel/solves.ts";
 import { append, CALL_KINDS, eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { type Cap, capHolds, poolOf, publicDraw } from "../kernel/reports.ts";
 import { billedFor } from "../kernel/meter.ts";
@@ -310,27 +310,27 @@ async function judgeAll(
   }
 }
 
+function unruled(events: readonly LogEvent[], fixed: ComparisonSpec) {
+  const held = new Set(taskSets(events).held);
+  return rejections(events, fixed, NO_LABELS).filter(
+    ({ task, ruling }) => ruling === null && held.has(task) && fixed.tasks.includes(task),
+  );
+}
+
 async function ruleAll(
   request: Pick<CheckpointRequest, "log" | "concurrency" | "auditor">,
   stageFixed: ComparisonSpec,
   state: { readonly going: () => boolean; readonly rule: (solve: string, task: string) => Promise<void> },
 ): Promise<void> {
   const { log, concurrency, auditor } = request;
-  const scope = new Set(stageFixed.tasks);
-  const unruled = (ev: readonly LogEvent[]) => {
-    const held = new Set(taskSets(ev).held);
-    return rejections(ev, stageFixed, NO_LABELS).filter(
-      ({ task, ruling }) => ruling === null && held.has(task) && scope.has(task),
-    );
-  };
-  const left = unruled(readCompact(log, TRACE_KINDS));
+  const left = unruled(readCompact(log, TRACE_KINDS), stageFixed);
   const lane = async () => {
     for (let next = left.shift(); next !== undefined && state.going(); next = left.shift())
       await state.rule(next.solve, next.task);
   };
   await Promise.all(Array.from({ length: concurrency }, lane));
   const events = readCompact(log, TRACE_KINDS);
-  const still = auditor === undefined || !state.going() ? [] : unruled(events);
+  const still = auditor === undefined || !state.going() ? [] : unruled(events, stageFixed);
   if (still.length > 0) {
     const silent = still.map(({ solve }) => solve);
     const why = auditErrorOf(events, silent);
@@ -387,9 +387,11 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
           const solved = await request.solve(job.task, job.under, id, kill);
           quiet.note(job.task, unanswered(log, id, solved), solved.ending);
           if (checkCouldNotRun(solved.ending)) checkFailure(job.task, job.under.digest, solved.solve);
-          if (rejected(solved.ending)) await rule(solved.solve, job.task);
           if (solved.ending.outcome === "non-result")
             left = job.under.digest === fixed.old ? [] : left.filter((one) => one.under.digest === fixed.old);
+          const refused =
+            left.length === 0 ? unruled(readCompact(log, TRACE_KINDS), { ...fixed, tasks: [job.task] }) : [];
+          for (const { solve, task } of refused) if (going()) await rule(solve, task);
         } catch (error) {
           if (error instanceof BudgetExhausted) {
             tasks.unshift([job, ...left]);

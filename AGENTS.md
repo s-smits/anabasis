@@ -90,7 +90,7 @@ One persistent Builder (`tools/campaign/harness-builder.ts`) drives `compare`; h
 
 ## 7. How a comparison is read
 
-New Examiner campaigns freeze the challenger and incumbent, register newly proposed tasks and solve both arms afresh. One test at the opening level (default 0.15) decides promotion. Starter re-checks and reverts occur only in older logs (`comparison-reading`). Outcomes (`src/kernel/solve.ts`) split into valid pass, failure, excluded (unruled/`check-defect`/`unclear`), and retried non-result (excluded from denominators). Scoring (`src/kernel/compare.ts`, unweighted, cost unscored) ranks validity first, then each solve’s score on `[0, 1]`: the code objective, or with a Judge item the mean of code and the weighted share of points met (points alone when nothing is computable). Older logs with `referee.pair` votes keep their own reading and continue only at their own commit. One exact one-sided paired test (`isSignificant`) yields the reading beside an embedded A/A control: the sign test where a marker reads the work, with a veto where the lead costs finished work, and signed ranks where code alone scores; stalled rounds with headroom trigger `stopRule`.
+New Examiner campaigns freeze the challenger and incumbent, register newly proposed tasks and solve both arms afresh. One test at the opening level (default 0.15) decides promotion. The next candidate meets the harness compared last, unless that one lost more tasks than it won or was vetoed (`opponentOf`). Starter re-checks and reverts occur only in older logs (`comparison-reading`). Outcomes (`src/kernel/solve.ts`) split into valid pass, failure, excluded (unruled/`check-defect`/`unclear`), and retried non-result (excluded from denominators). Scoring (`src/kernel/compare.ts`, unweighted, cost unscored) ranks validity first, then each solve’s score on `[0, 1]`: the code objective, or with a Judge item the mean of code and the weighted share of points met (points alone when nothing is computable). Older logs with `referee.pair` votes keep their own reading and continue only at their own commit. One exact one-sided paired test (`isSignificant`) yields the reading beside an embedded A/A control: the sign test where a marker reads the work, with a veto where the lead costs finished work, and signed ranks where code alone scores; stalled rounds with headroom trigger `stopRule`.
 
 ## 8. Rules
 
@@ -125,7 +125,7 @@ Tests prove paths, not model gain; one OS proves nothing about another's wall; a
 
 ## 10. Runs with a real model
 
-For our campaigns use `runs fresh <domain> --ablation` with the active brief in `tools/runs/domains.json` at the campaign commit. Omit the flag only on explicit operator instruction. Verify it in the launch receipt. The host pauses once after two candidate comparisons. Check the resolved pack in the preview and verify matching opening prompts before comparing runs. Keep external benchmark selection independent.
+For our campaigns use `runs fresh <domain>` with the active brief in `tools/runs/domains.json` at the campaign commit. It launches with `--ablation`, so the host pauses once after two candidate comparisons. Pass `--no-ablation` only on explicit operator instruction. Check the resolved pack in the preview and verify matching opening prompts before comparing runs. Keep external benchmark selection independent.
 
 Live runs spend budget and require explicit operator approval per named run naming the backend (`real-model-runs.md`). Seats run in Seatbelt (macOS) or Bubblewrap (Linux); an unavailable wall is a typed non-result. Launch from a clean dedicated worktree at one published commit (never main; inherited promotions never count), simulate and predict first (`try-before-launch`), verify reviewer auth on target host for judged runs, never stop a live run to patch it, report every attempt, and never open, print, or copy `--env-file` or `.env*`.
 
@@ -150,7 +150,7 @@ Plain, calm European English: principles, current behaviour, and rationale—nev
 
 ## 14. Terms and map
 
-**Held-out:** scored, hidden from Builder. **Practice:** released whole-family tasks, unscored. **Valid:** passes checks in limits. **Reference harness:** `baseStarter` until promoted. **Round:** Builder + comparison. **Scrub:** stop, no WRI. **Pause:** clean stop → WRI → repairs → draft PR (`terms-and-map.md`).
+**Held-out:** scored, hidden from Builder. **Practice:** released whole-family tasks, unscored. **Valid:** passes checks in limits. **Reference harness:** the one the next candidate meets, `baseStarter` at first. **Round:** Builder + comparison. **Scrub:** stop, no WRI. **Pause:** clean stop → WRI → repairs → draft PR (`terms-and-map.md`).
 
 ```text
 src/meta leaf owners   src/kernel log, verifier, scoring, folds   src/sandbox Seatbelt/bwrap   src/agent runtimes

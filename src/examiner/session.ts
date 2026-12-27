@@ -13,6 +13,7 @@ import { boundText, hasText, plural } from "../meta/text.ts";
 import { type JsonObject, keyIfDefined } from "../meta/json-shape.ts";
 import { join } from "../meta/path.ts";
 import { endingWith, ENVIRONMENT_NOTES, tavilySearchTools, text, tool } from "../tools/answer.ts";
+import { waitOut } from "../solver/run.ts";
 import { sandboxedEnv } from "../tools/env.ts";
 import { drafting } from "./draft.ts";
 import { type ExaminerRuntime, type ExaminerSandbox, examinerShell, inExaminerSandbox } from "./shell.ts";
@@ -29,6 +30,7 @@ interface SessionBase {
   readonly log: string;
   readonly externalWebSearch?: boolean | undefined;
   readonly kill?: AbortSignal;
+  readonly sleep?: ((ms: number) => Promise<void>) | undefined;
   readonly opened?: () => void;
   readonly turning?: () => void;
   readonly practiceAdvice?: () => string;
@@ -296,7 +298,8 @@ async function examining(
     const stops = [asks.timed, spent.signal, asks.caller];
     const finish: FinishReport = { note: null };
     const turns: AssistantMessage[] = [];
-    const mode = modeOf(AbortSignal.any(stops), async (action) => await asks.now.clock.within(action));
+    const stopped = AbortSignal.any(stops);
+    const mode = modeOf(stopped, async (action) => await asks.now.clock.within(action));
     const cycle = askCycle({
       request,
       mode,
@@ -341,6 +344,10 @@ async function examining(
         if (!withinBudget(log, spent)) throw new Error("the campaign budget has no reserve left");
         request.turning?.();
       },
+      waitForProvider: (reason) =>
+        asks.now.clock.within(() =>
+          waitOut(log, reason, request.sleep, new Date(), { kill: stopped, exam: asks.now.current.id }),
+        ),
       turns,
       over: () => !cycle.pending && askOver(),
       afterTools: cycle.rest,

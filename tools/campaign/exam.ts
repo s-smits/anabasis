@@ -1,5 +1,6 @@
 import { type SlotContent, writeSlot } from "#src/audit/probe.ts";
 import { examStaged, stagedExamOf } from "#src/campaign/opening.ts";
+import { checkCouldNotRun } from "#src/kernel/solve.ts";
 import { calibrationsOf, writtenTasks } from "#src/kernel/solves.ts";
 import { canonicalFamily } from "#src/kernel/reports.ts";
 import { hashJsonValue } from "#src/meta/digest.ts";
@@ -50,7 +51,7 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { type JsonObject, type JsonValue, keyIfDefined } from "#src/meta/json-shape.ts";
+import { type JsonObject, type JsonValue, keyIfDefined, textOf } from "#src/meta/json-shape.ts";
 import { basename, dirname, isSafePathSegment, join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/process.ts";
 import { toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
@@ -309,11 +310,34 @@ async function controlsOf(seen: OpenExam, width: number) {
   return { checks, contract, tasks, controls, verify, reading };
 }
 
+function uniformDeliverablesNote(controls: readonly Control[]): string[] {
+  const accepts = controls.filter(({ refusedBy, baseline }) => refusedBy === null && baseline !== true);
+  if (accepts.length < 2) return [];
+  const sets = accepts.map(({ files = [] }) =>
+    files
+      .map(({ path }) => path)
+      .toSorted()
+      .join("\0"),
+  );
+  if (sets[0] === "" || new Set(sets).size !== 1) return [];
+  const listed = (accepts[0]?.files ?? [])
+    .map(({ path }) => path)
+    .toSorted()
+    .join(", ");
+  return [
+    `[uniform-deliverables] Every accept control delivers the same file set (${listed}). If the domain spans varied tasks, confirm the evaluator and scope allow other deliverables and goals.`,
+  ];
+}
+
 export async function draftReading(dir: string, draft: Draft, width: number, sourceHome?: string) {
   try {
     const exam = openExam(stageExam(dir, draft, sourceHome));
     const result = await controlsOf(exam, width);
-    return { faults: result.reading.faults, read: { ...result, bundle: exam.bundle, checker: exam.checker } };
+    const notes = [...result.reading.notes, ...uniformDeliverablesNote(result.controls)];
+    return {
+      faults: result.reading.faults,
+      read: { ...result, reading: { ...result.reading, notes }, bundle: exam.bundle, checker: exam.checker },
+    };
   } catch (error) {
     return { faults: [`the check program could not be put to its controls: ${errorMessage(error)}`] };
   }
@@ -327,6 +351,7 @@ function clearShown(home: string | undefined): void {
 
 interface PlainAnswer {
   readonly key: string;
+  readonly inputHash: string;
   readonly task: Task;
   readonly plain: SlotContent;
   readonly valid: boolean;
@@ -335,26 +360,39 @@ interface PlainAnswer {
 
 export function plainAnswers(log: string) {
   const kept: PlainAnswer[] = [];
+  const heard = new Map<string, string>();
   const sameFamily = (one: Task, other: Task) =>
     canonicalFamily(one.family) === canonicalFamily(other.family);
   const keyOf = (contract: Contract, { publicInput }: Task) =>
     hashJsonValue({ contract: publicContractHash(contract), publicInput });
   return {
+    hasTried(task: Task): boolean {
+      return heard.has(hashJsonValue(task.publicInput));
+    },
     keep({ contract, checks, tasks }: PublicExam, from: number, home?: string): string[] {
       const events = read(log, TRACE_KINDS);
-      const { answers, lines } = referenceTrial(
-        events,
-        calibrationsOf(events).filter(({ started }) => started >= from),
+      const batch = calibrationsOf(events).filter(({ started }) => started >= from);
+      const { answers, lines } = referenceTrial(events, batch);
+      const settled = new Set(
+        batch
+          .filter(
+            ({ ending }) => ending !== null && (ending.outcome !== "non-result" || checkCouldNotRun(ending)),
+          )
+          .map(({ start }) => textOf(start.task)),
       );
       const currentContract = contractHash(contract);
       const brief = readBrief(checks);
       const program = checkProgramVersion(checks);
       for (const task of tasks) {
+        const inputHash = hashJsonValue(task.publicInput);
+        const line = lines.get(task.taskId);
+        if (line !== undefined && settled.has(task.taskId)) heard.set(inputHash, line);
         const currentVersion = taskVersion(packageOf(checks, task, brief), program);
         for (const ans of answers.filter(({ taskId }) => taskId === task.taskId)) {
           const matched = ans.contract === currentContract && ans.version === currentVersion;
           kept.unshift({
             key: matched ? keyOf(contract, task) : `${ans.contract}:${ans.version}`,
+            inputHash,
             task,
             plain: { answer: ans.answer, files: readAnswerFiles(log, ans.files) },
             valid: ans.valid,
@@ -363,11 +401,22 @@ export function plainAnswers(log: string) {
         }
       }
       clearShown(home);
-      const latest = new Map(kept.map(({ task, plain }) => [task.taskId, plain] as const).toReversed());
-      if (home !== undefined)
-        for (const [taskId, answered] of latest) writeSlot(join(home, PLAIN_ANSWERS, taskId), answered);
+      if (home !== undefined) {
+        for (const task of tasks) {
+          const inputHash = hashJsonValue(task.publicInput);
+          const current = kept.find((one) => one.inputHash === inputHash);
+          if (current !== undefined) writeSlot(join(home, PLAIN_ANSWERS, task.taskId), current.plain);
+        }
+      }
       if (lines.size === 0) return [];
-      return tasks.map(({ taskId }) => lines.get(taskId) ?? `${taskId}: not tried`);
+      return tasks.map((task) => {
+        const fresh = lines.get(task.taskId);
+        if (fresh !== undefined) return fresh;
+        const prior = heard.get(hashJsonValue(task.publicInput));
+        return prior === undefined
+          ? `${task.taskId}: not tried`
+          : `${task.taskId}: input unchanged since last try (${prior})`;
+      });
     },
     of({ contract, tasks }: PublicExam) {
       const keys = tasks.map((task) => keyOf(contract, task));

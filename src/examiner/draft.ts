@@ -155,7 +155,7 @@ const DRAFT_COMMON = {
     {
       minItems: 1,
       description:
-        "Pass/fail validity rules only (put ranking or optimisation goals in `objective` instead of `rules`).",
+        "Pass/fail validity rules only (put ranking or optimisation goals in `objective` instead of `rules`, and refer to the files each request names rather than fixing one filename layout across the domain).",
     },
   ),
   checks: Type.Array(
@@ -200,7 +200,7 @@ type CheckerSource = Pick<DraftArgs, keyof typeof CHECKER_FIELDS | "tasks">;
 
 const LANE_CHOICE = `Rank valid work by what able solvers still do differently, because whatever they all get right ranks nobody!
 - Points alone suit work where the figures follow from standard methods and judgement decides, as in most analysis, reporting and advice. Declare one unweighted \`judge\` item, whose criterion says what the points of every task establish together. The checks then only keep out what nobody could use, and a wrong figure that matters is a point.
-- Code alone suits work where measurable quantities under hard limits decide, as in much engineering and planning. Where one quantity with a true zero settles it, such as spend, mass or time, declare it in its own unit without items and return it from \`objective(request, runtime)\`; the host compares answers by their relative gap, so no best value has to be guessed. Numerical ties then stand.
+- Code alone suits work where measurable quantities under hard limits decide, as in much engineering and planning. Where the operator's prompt fixes one quantity with a true zero, such as spend, mass or time, declare it in its own unit without items and return it from \`objective(request, runtime)\`; where tasks can have different goals, read each task's goal from \`hidden\` (declare \`direction: "lower"\` and return \`1 / x\` where a higher positive value \`x\` is better, since the host compares relative gaps and no best value has to be guessed). Numerical ties then stand.
 - Both suit work whose judgement needs a reader while one continuous optimisation quantity keeps rewarding a better method, never a discrete choice or formula a weight-2 point already covers. Add weighted \`code\` items for that quantity alone. Valid work is then ranked by the mean of both.`;
 const LANE_CODE =
   'This campaign has no judging reviewer. Score only verifiable consequences of a choice. Leave open judgements unscored and never enforce one preferred explanation. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';

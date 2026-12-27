@@ -171,7 +171,7 @@ describe("an arm's harness, taken from a campaign", () => {
     });
     expect(await openHarness(staged)).toMatchObject({
       presets: ["read", "bash", "edit", "write"],
-      tools: [{ name: "mark" }],
+      tools: [{ name: "mark", description: "Installed program mark." }],
       guide: null,
     });
     expect((await openHarness(staged)).digest).not.toBe(withPrograms.child);

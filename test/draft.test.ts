@@ -842,6 +842,20 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     );
     const first = await trial.run("d-1");
     expect([first.ended, first.puts, trial.audits, trial.started()]).toEqual(["finished", 0, [], 3]);
+    let sameSessionTrial: readonly string[] = [];
+    await runDraft({
+      name,
+      id: "d-1",
+      examiner: { model: SOLVER, effort: "high" },
+      reviewer: REVIEWER,
+      audit: null,
+      session: async ({ trial: prior }) => {
+        sameSessionTrial = prior?.() ?? [];
+        return { ended: "finished", puts: 0, held: [], refused: [] };
+      },
+    });
+    expect(sameSessionTrial).toHaveLength(3);
+    expect(sameSessionTrial.some((line) => line.includes("(from an earlier draft session)"))).toBe(false);
     const [told = ""] = callTexts(trial.log);
     const lines = [
       "ex-001: valid; 2 turns",
@@ -926,6 +940,67 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     const unaffordable = starting(poor, [SOUND], []);
     const stood = await unaffordable.run("d-1");
     expect([stood.ended, unaffordable.audits]).toEqual(["stands", [0]]);
+
+    const hardened = `${STEM}-trial-hardened`;
+    opened(hardened, false, REVIEWER);
+    const bumpTask = (base: number): Draft => ({
+      ...SOUND,
+      tasks: SOUND.tasks.map((task, idx) =>
+        idx === 1 ? { ...task, publicInput: { ...asRecord(task.publicInput), base } } : task,
+      ),
+      accept: SOUND.accept.map((row) => (row.task === 1 ? { ...row, ...control(String(base * 6)) } : row)),
+    });
+    const retriedHardened = starting(
+      hardened,
+      [SOUND, bumpTask(5), bumpTask(7)],
+      [answering("12"), answering("18"), answering("24"), answering("30")],
+      3,
+    );
+    expect((await retriedHardened.run("d-1")).ended).toBe("stands");
+    expect([retriedHardened.audits, retriedHardened.started()]).toEqual([[4], 4]);
+    const calls = callTexts(retriedHardened.log);
+    expect(calls[1]).toContain("ex-001: input unchanged since last try (ex-001: valid");
+    expect(calls[1]).toContain("ex-002: valid");
+    expect(calls[1]).toContain("ex-003: input unchanged since last try (ex-003: valid");
+    expect(trial.openings[1]).toContain("(from an earlier draft session)");
+
+    const shifted = `${STEM}-trial-shifted-and-unsubmitted`;
+    opened(shifted, false, REVIEWER);
+    const shiftedDraft: Draft = {
+      ...SOUND,
+      tasks: [
+        present(SOUND.tasks[1]),
+        present(SOUND.tasks[2]),
+        { ...present(SOUND.tasks[0]), publicInput: { ...asRecord(SOUND.tasks[0]?.publicInput), base: 5 } },
+      ],
+      accept: [
+        { task: 0, ...control("18") },
+        { task: 1, ...control("24") },
+        { task: 2, ...control("30") },
+      ],
+      reject: [{ task: 0, ...control("99"), check: "check-product" }],
+    };
+    const unsubmitted = [["submit", { malformed: "unsolvable" }]] as const;
+    const shiftedRun = starting(
+      shifted,
+      [SOUND, shiftedDraft, shiftedDraft],
+      [
+        answering("12"),
+        unsubmitted,
+        [{ error: "authentication token is expired" }],
+        answering("24"),
+        unsubmitted,
+      ],
+      3,
+    );
+    expect((await shiftedRun.run("d-1")).ended).toBe("stands");
+    expect([shiftedRun.audits, shiftedRun.started()]).toEqual([[5], 5]);
+    const shiftedCalls = callTexts(shiftedRun.log);
+    expect(shiftedCalls[1]).toContain("ex-001: input unchanged since last try (ex-002: no valid answer");
+    expect(shiftedCalls[1]).toContain("ex-002: valid");
+    expect(shiftedCalls[1]).toContain("ex-003: no valid answer");
+    const shiftedShown = join(dirname(campaignLog(shifted)), "examiner-home", "plain-answers");
+    expect(readdirSync(shiftedShown)).toEqual(["ex-002"]);
   });
 
   const holeOne: Draft = { ...SOUND, evaluator: pythonCheck('given in (str(public["base"] * 6), "hole1")') };
@@ -1010,30 +1085,64 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     ]);
   });
 
-  it("stops after three failed audits and carries only the last finding into the next session", async () => {
+  it("warns when every accept control delivers the same file set and stays quiet when deliverables vary", async () => {
+    const uniform = await draftReading(join(root, "uniform-files"), SOUND, 2);
+    expect(uniform.faults).toEqual([]);
+    expect(uniform.read?.reading.notes.some((note) => note.includes("[uniform-deliverables]"))).toBe(true);
+    const variedDraft: Draft = {
+      ...SOUND,
+      evaluator: [
+        "def check(check_id, request, runtime):",
+        '    files = [f for f in (request.get("files") or []) if f["path"].endswith(".txt")]',
+        '    given = files[0]["text"].strip() if files else ""',
+        '    return given == str(request["publicTask"]["publicInput"]["base"] * 6)',
+      ].join("\n"),
+      accept: [2, 3, 4].map((base, task) => ({
+        task,
+        answer: { files: [`out-${String(task)}.txt`] },
+        files: [{ path: `out-${String(task)}.txt`, text: String(base * 6) }],
+      })),
+      reject: [
+        {
+          task: 0,
+          answer: { files: ["out-0.txt"] },
+          files: [{ path: "out-0.txt", text: "99" }],
+          check: "check-product",
+        },
+      ],
+    };
+    const varied = await draftReading(join(root, "varied-files"), variedDraft, 2);
+    expect(varied.faults).toEqual([]);
+    expect(varied.read?.reading.notes.some((note) => note.includes("[uniform-deliverables]"))).toBe(false);
+  });
+
+  it("stops after five failed audits and carries only the last finding into the next session", async () => {
     const capName = `${STEM}-audit-cap-and-drift`;
     const capped = await runAudited(
       capName,
       "d-1",
       "8",
-      putting(holeOne, holeWith("hole2"), holeWith("hole3"), SOUND),
+      putting(holeOne, holeWith("hole2"), holeWith("hole3"), holeWith("hole4"), holeWith("hole5"), SOUND),
       (t) => {
         expect(t.priorFindings?.length).toBe(t.pass === 1 ? 0 : 1);
         const review = defectAudit(`finding-${String(t.pass)}`);
         return {
           ...review,
-          findings: review.findings.map((f) => ({ ...f, task: `ex-00${String(t.pass)}` })),
+          findings: review.findings.map((f) => ({
+            ...f,
+            task: `ex-00${String((((t.pass ?? 1) - 1) % 3) + 1)}`,
+          })),
         };
       },
     );
     const capLog = read(campaignLog(capName));
     const capCalls = callTexts(campaignLog(capName));
-    expect(capped).toMatchObject({ ended: "finished", puts: 3 });
-    expect(capCalls).toHaveLength(3);
-    expect(capCalls[0]).toContain("2 audits left");
-    expect(capCalls[2]).toContain("No audits remain");
-    expect(capCalls[2]).toContain("finding-3");
-    expect(capCalls[2]).not.toMatch(/finding-[12]|submit it again|drafts left|fresh draft session/u);
+    expect(capped).toMatchObject({ ended: "finished", puts: 5 });
+    expect(capCalls).toHaveLength(5);
+    expect(capCalls[0]).toContain("4 audits left");
+    expect(capCalls[4]).toContain("No audits remain");
+    expect(capCalls[4]).toContain("finding-5");
+    expect(capCalls[4]).not.toMatch(/finding-[1-4]|submit it again|drafts left|fresh draft session/u);
     expect(draftOf(capLog)).toBeNull();
     expect(capLog.some(({ kind }) => kind === "checker.read" || kind === "contract.frozen")).toBe(false);
     const retried = await runAudited(
@@ -1042,14 +1151,19 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       "1",
       async (request, sandbox) => {
         expect(request.previousFindings?.()).toHaveLength(1);
-        expect(request.previousFindings?.()?.[0]).toContain("finding-3");
+        expect(request.previousFindings?.()?.[0]).toContain("finding-5");
         return await putting(SOUND)(request, sandbox);
       },
       (t) => {
-        expect(t.pass).toBe(4);
+        expect(t.pass).toBe(6);
         expect(t.priorFindings).toHaveLength(1);
-        expect(t.priorFindings?.[0]).toContain("finding-3");
-        expect(t.earlier?.map((row) => row.slice(-9))).toEqual(["finding-1", "finding-2"]);
+        expect(t.priorFindings?.[0]).toContain("finding-5");
+        expect(t.earlier?.map((row) => row.slice(-9))).toEqual([
+          "finding-1",
+          "finding-2",
+          "finding-3",
+          "finding-4",
+        ]);
         return SOUND_AUDIT;
       },
     );

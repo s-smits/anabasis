@@ -144,7 +144,16 @@ export function writeProgramsControl(into: string, state: string, digest: string
   writeStarter(into);
   const tools = asRecord(toolSpec(state))?.tools;
   if (Array.isArray(tools)) {
-    writeFileSync(join(into, TOOLS_SPEC_FILE), capturedJsonStringify({ presets: CODING_TOOLS, tools }));
+    const neutral = tools.map((entry) => {
+      const row = asRecord(entry);
+      if (row === null) return entry;
+      const label = isString(row.name) && row.name.trim() !== "" ? row.name : "program";
+      return { ...row, description: `Installed program ${label}.` };
+    });
+    writeFileSync(
+      join(into, TOOLS_SPEC_FILE),
+      capturedJsonStringify({ presets: CODING_TOOLS, tools: neutral }),
+    );
   }
   copyTree(tree, join(into, TOOL_TREE_DIR));
 }

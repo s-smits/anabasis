@@ -84,8 +84,23 @@ function pyExtract(
   return parseJsonAs<Pick<Extracted, "text" | "formulas">>(out.stdout);
 }
 
+const stripBom = (text: string): string => text.replace(/^\uFEFF/u, "");
+
+function decodeUtf16Table(bytes: Buffer): string | null {
+  if (bytes.length < 2) return null;
+  const le = bytes[0] === 0xff && bytes[1] === 0xfe;
+  const be = bytes[0] === 0xfe && bytes[1] === 0xff;
+  if (!le && !be) return null;
+  try {
+    const text = new TextDecoder(le ? "utf-16le" : "utf-16be", { fatal: true }).decode(bytes.subarray(2));
+    return text.includes("\0") ? null : text;
+  } catch {
+    return null;
+  }
+}
+
 function notebookOf(text: string): string {
-  const cells = asRecord(capturedJsonParse(text))?.cells;
+  const cells = asRecord(capturedJsonParse(stripBom(text)))?.cells;
   if (!Array.isArray(cells)) throw new Error("a notebook without cells");
   return cells
     .map((cell) => {
@@ -163,7 +178,13 @@ function computeExtract(file: AnswerFile, limits: typeof EXTRACT): Extracted {
     }
     if (lower.endsWith(".pdf")) return { ...base, kind: "pdf", ...pdfOf(bytes, limits) };
     if (isSqlite(bytes)) return { ...base, kind: "database", ...pyExtract("sqlite", bytes, limits) };
-    if (file.text === undefined) return { ...base, kind: "binary", text: "" };
+    if (file.text === undefined) {
+      if (lower.endsWith(".csv") || lower.endsWith(".tsv")) {
+        const decoded = decodeUtf16Table(bytes);
+        if (decoded !== null) return { ...base, kind: "text", text: decoded };
+      }
+      return { ...base, kind: "binary", text: "" };
+    }
     const notebook = lower.endsWith(".ipynb");
     return {
       ...base,
@@ -197,7 +218,7 @@ function joinedText(value: unknown): string {
 function notebookImages(filePath: string, text: string): { readonly path: string; readonly bytes: Buffer }[] {
   let cells: unknown;
   try {
-    cells = asRecord(capturedJsonParse(text))?.cells;
+    cells = asRecord(capturedJsonParse(stripBom(text)))?.cells;
   } catch {
     return [];
   }

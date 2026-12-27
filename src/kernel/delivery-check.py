@@ -54,17 +54,22 @@ def _check_file(root, rel):
             return f"unreadable {ext} file ({exc}): {rel}"
     elif ext in (".json", ".ipynb"):
         try:
-            doc = json.loads(raw.decode("utf-8"), parse_constant=_reject_nonfinite)
+            doc = json.loads(raw.decode("utf-8-sig"), parse_constant=_reject_nonfinite)
             if ext == ".ipynb" and not isinstance(doc.get("cells") if isinstance(doc, dict) else None, list):
                 return f"invalid notebook (no cells list): {rel}"
         except Exception as exc:
             return f"invalid {ext} ({exc}): {rel}"
     elif ext in (".csv", ".tsv"):
         try:
-            if b"\x00" in raw:
-                return f"unreadable {ext} (contains NUL byte): {rel}"
+            if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+                text = raw.decode("utf-16")
+                if "\x00" in text:
+                    return f"unreadable {ext} (contains NUL byte): {rel}"
+            else:
+                if b"\x00" in raw:
+                    return f"unreadable {ext} (contains NUL byte): {rel}"
+                text = raw.decode("utf-8-sig", "replace")
             csv.field_size_limit(min(sys.maxsize, 10 * 1024 * 1024))
-            text = raw.decode("utf-8", "replace")
             delim = "\t" if ext == ".tsv" else ","
             rows = [r for r in csv.reader(io.StringIO(text, newline=""), delimiter=delim) if any(c.strip() for c in r)]
             if not rows:
@@ -90,7 +95,7 @@ def _check_file(root, rel):
         if not raw.startswith(MAGICS[ext]):
             return f"invalid {ext} header: {rel}"
     elif ext in TEXT_EXTS:
-        if not raw.decode("utf-8", "replace").strip():
+        if not raw.decode("utf-8-sig", "replace").strip():
             return f"blank text deliverable: {rel}"
     return None
 

@@ -47,7 +47,8 @@ function ranking(objective?: Objective): string {
   const code = codeObjective(objective);
   const scope =
     "In `hidden`, identify the evidence that supports a decision and where a different conclusion would be defensible.";
-  if (!code) return `Valid work is ranked by its share of the points. ${scope}`;
+  if (!code)
+    return `Valid work is ranked by its share of the points. Where the frozen check is the host delivery check, list every required relative deliverable path in \`hidden.deliverables\`. ${scope}`;
   const rule = `Gaps below ${TIE_FLOOR} ${gapBasis(code)} tie.`;
   return hasJudge(objective)
     ? `Valid work is ranked by the mean of its code score and its share of the points. ${rule} ${scope}`

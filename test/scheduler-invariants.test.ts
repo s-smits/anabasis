@@ -103,6 +103,41 @@ describe("scheduler decision boundaries", () => {
       ...compared("g-1", STARTER, "h-1", "not-scored", { capped: true }),
     ];
     expect(nextAction(cappedNotScored, PLAN)).toMatchObject({ move: "end", ending: "budget" });
+    const openedCap = (dollars: number) => ev("campaign.opened", { budget: { dollars, reserve: 3 } });
+    expect(nextAction([openedCap(50), ...cappedNotScored], PLAN)).toMatchObject({
+      move: "end",
+      ending: "budget",
+    });
+    expect(nextAction([openedCap(50), ...cappedNotScored, openedCap(50)], PLAN)).toMatchObject({
+      move: "end",
+      ending: "budget",
+    });
+    expect(nextAction([openedCap(50), ...cappedNotScored, openedCap(200)], PLAN)).toMatchObject({
+      move: "build",
+    });
+    expect(
+      nextAction([openedCap(50), ...cappedNotScored, ev("campaign.opened", { budget: null })], PLAN),
+    ).toMatchObject({ move: "build" });
+    const cappedPair = compared("g-1", STARTER, "h-1", "not-scored", { capped: true });
+    const midTopUp = [
+      openedCap(50),
+      ...base,
+      checkpoint("b-1", "h-1"),
+      ...cappedPair.slice(0, 1),
+      openedCap(200),
+      ...cappedPair.slice(1),
+    ];
+    expect(nextAction(midTopUp, PLAN)).toMatchObject({ move: "build" });
+    expect(nextAction([openedCap(50), ...cappedNotScored], { ...PLAN, budget: 200 })).toMatchObject({
+      move: "build",
+    });
+    expect(nextAction([openedCap(50), ...cappedNotScored], { ...PLAN, budget: null })).toMatchObject({
+      move: "build",
+    });
+    expect(nextAction([openedCap(50), ...cappedNotScored], { ...PLAN, budget: 50 })).toMatchObject({
+      move: "end",
+      ending: "budget",
+    });
     const uncappedNotScored = [
       ...base,
       checkpoint("b-1", "h-1"),

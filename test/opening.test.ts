@@ -42,6 +42,7 @@ describe("what a campaign runs by", () => {
       practice: null,
       wanted: { target: 20, level: 0.1, solves: 2, judged: false },
       left: { dollars: 360, reserve: 10 },
+      budget: 400,
       prompted: false,
       admits: [],
       promotions: null,

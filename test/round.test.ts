@@ -2475,9 +2475,10 @@ describe("a judged comparison", () => {
         at === 0 && one === nth ? BILLED * 50 : BILLED;
     const steps: readonly (readonly [string, Case, JsonObject])[] = [
       ["g-cheaper", { price: times(0.5) }, lead],
+      ["g-modest", { price: times(1.15) }, lead],
       ["g-unknown-new", { price: (at) => (at === 0 ? null : BILLED * 2) }, lead],
       ["g-unknown-old", { price: times(2), reference: (at) => (at === 0 ? null : BILLED) }, lead],
-      ["g-in-proportion", { late: half, price: times(1.29) }, lead],
+      ["g-in-proportion", { late: half, price: times(1.61) }, lead],
       ["g-alone", { late: none, price: times(2) }, { wins: 20, losses: 0 }],
       ["g-one-fewer", { late: (at, side) => side === "fresh" && at === 9 }, lead],
       ["g-control-first", { reference: once(0) }, lead],
@@ -2495,8 +2496,8 @@ describe("a judged comparison", () => {
     expect(costly.report).toMatchObject({ reading: NO_STEP, scored: { ...lead, vetoed: true } });
     expect(costly.report.scored?.dearer).toBeUndefined();
     const refused: readonly (readonly [string, Case, JsonObject])[] = [
-      ["g-overpaid", { late: half, price: times(1.3) }, lead],
-      ["g-nothing", { late: () => true, price: times(1.01) }, { wins: 0, losses: 0, ties: 20 }],
+      ["g-overpaid", { late: half, price: times(1.62) }, lead],
+      ["g-nothing", { late: () => true, price: times(1.26) }, { wins: 0, losses: 0, ties: 20 }],
     ];
     const shown = (log: string) =>
       campaignOf(read(log)).steps.flatMap((one) =>
@@ -2514,7 +2515,7 @@ describe("a judged comparison", () => {
     expect(level).toEqual([[[false, true]], [[false, false]]]);
     const led = await run("g-led", {});
     expect(led.report.scored?.p).toBeCloseTo(0.1334, 4);
-    const dearer = await run("g-dearer", { price: times(1.01) });
+    const dearer = await run("g-dearer", { price: times(1.26) });
     expect(dearer.report).toMatchObject({
       reading: NO_STEP,
       scored: { ...lead, vetoed: true, dearer: true },
@@ -2524,7 +2525,7 @@ describe("a judged comparison", () => {
       return one.kind === "comparison.started" ? { ...one, data: terms } : one;
     });
     expect(shown(dearer.log)).toEqual([[false, true]]);
-    const behind = await run("g-behind", { price: times(1.01), leads: 4 });
+    const behind = await run("g-behind", { price: times(1.26), leads: 4 });
     expect(behind.report.scored).toMatchObject({ wins: 4, losses: 9, vetoed: true, dearer: true });
     expect(shown(behind.log)).toEqual([[false, false]]);
     const free = fixedIn(before, "g-dearer");

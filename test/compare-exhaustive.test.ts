@@ -1211,13 +1211,21 @@ describe("the protocol's measured constants", () => {
     const missing = base.map((p, i) => (i === 0 ? pricedPair(i, 1, null) : p));
     const zeroed = base.map((p, i) => (i === 0 ? pricedPair(i, 0, 1) : p));
     expect([costOf(missing), costOf(zeroed)]).toEqual([null, null]);
-    expect([isDearer(costOf(missing), DEFAULT_LEVEL), isCheaper(costOf(missing))]).toEqual([false, false]);
+    expect([isDearer(costOf(missing)), isCheaper(costOf(missing))]).toEqual([false, false]);
 
     const noisyWin = Array.from({ length: 20 }, (_, i) => pricedPair(i, 1, i < 10 ? 0.95 : 1.052));
     const noisyCost = costOf(noisyWin);
     expect(noisyCost?.ratio ?? 0).toBeGreaterThan(1);
-    expect(isDearer(noisyCost, DEFAULT_LEVEL, true)).toBe(false);
-    expect(isDearer(noisyCost, DEFAULT_LEVEL, false)).toBe(true);
+    expect(isDearer(noisyCost, true)).toBe(false);
+    expect(isDearer(noisyCost, false)).toBe(true);
+    const modestCost = costOf(Array.from({ length: 20 }, (_, i) => pricedPair(i, 1, 1.15)));
+    expect(isDearer(modestCost, true)).toBe(false);
+    expect(isDearer(modestCost, false)).toBe(true);
+    const dearCost = costOf(Array.from({ length: 20 }, (_, i) => pricedPair(i, 1, 1.25)));
+    expect(isDearer(dearCost, true)).toBe(true);
+    const outlierDearCost = costOf(Array.from({ length: 20 }, (_, i) => pricedPair(i, 1, i === 0 ? 7 : 1)));
+    expect(outlierDearCost?.ratio ?? 0).toBeGreaterThan(1.25);
+    expect(isDearer(outlierDearCost, true)).toBe(false);
 
     const cheap = Array.from({ length: 15 }, (_, i) => pricedPair(i, 1, 0.75));
     const flat = Array<number>(15).fill(0);

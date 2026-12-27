@@ -2108,4 +2108,91 @@ describe.concurrent("a campaign's endings", () => {
     expect(of(name, REPORTED)).toHaveLength(2);
     expect(of(name, "campaign.word")).toHaveLength(1);
   });
+
+  it("waits 1m then 5m when comparison solves hit ENOTFOUND, ends on the third outage without Builder turns resetting the count, and resumes the same comparison ID on recovery", async () => {
+    const withOutage = (base: Seated, calls: readonly Step[], failsUntil: () => boolean): Seated => {
+      let n = 0;
+      return (campaign, given) => {
+        const by = base(campaign, given);
+        return {
+          ...by,
+          builder: scripted(calls),
+          solve: async (task, harness, kill, comparison) => {
+            if (!failsUntil()) return by.solve(task, harness, kill, comparison);
+            const cond = recordCondition(campaign.log, {
+              side: "test",
+              harness: harness.digest,
+              task: task.taskId,
+              contract: "c",
+              model: "faux/faux-solver",
+              effort: "medium",
+              prices: { "faux/faux-solver": { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+              runtime: { bun: "1" },
+              compaction: "off",
+              solverTools: "none",
+              verifierTools: "none",
+              sandbox: "none",
+              limits: campaign.limits,
+              host: "test",
+            });
+            const solve = `net-${String(++n)}`;
+            const ending = {
+              outcome: "non-result",
+              kind: "provider",
+              reason: "getaddrinfo ENOTFOUND api.example.com",
+            } as const;
+            append(campaign.log, "solve.started", {
+              solve,
+              condition: cond,
+              ...(comparison === undefined ? {} : { comparison }),
+            });
+            append(campaign.log, "solve.finished", { solve, ending, tokens: { output: 0 } });
+            return { solve, ending };
+          },
+        };
+      };
+    };
+
+    const downName = `${STEM}-net-down`;
+    const downSlept: number[] = [];
+    expect(
+      await harnessBuilder(await prepared(downName), {
+        seated: withOutage(winning(), [CHANGE_GUIDE, COMPARE, COMPARE, COMPARE, ...IDLE], () => true),
+        examine: supplying(5),
+        host: {
+          ...HOST,
+          load: () => 0,
+          sleep: async (ms: number) => {
+            downSlept.push(ms);
+          },
+        },
+      }),
+    ).toMatchObject({ move: "end", ending: "environment" });
+    expect(downSlept).toEqual([60_000, 300_000]);
+    expect(of(downName, "campaign.waited").map(({ for: kind, ms }) => [kind, ms])).toEqual([
+      ["network", 60_000],
+      ["network", 300_000],
+    ]);
+    expect(of(downName, COMPARED)).toHaveLength(1);
+    expect(of(downName, REPORTED)).toHaveLength(0);
+
+    const recName = `${STEM}-net-recover`;
+    const recSlept: number[] = [];
+    expect(
+      await harnessBuilder(await prepared(recName), {
+        seated: withOutage(winning(), [CHANGE_GUIDE, COMPARE, COMPARE, ...IDLE], () => recSlept.length === 0),
+        examine: supplying(5),
+        host: {
+          ...HOST,
+          load: () => 0,
+          sleep: async (ms: number) => {
+            recSlept.push(ms);
+          },
+        },
+      }),
+    ).toMatchObject({ move: "end", ending: "finished" });
+    expect(recSlept).toEqual([60_000]);
+    expect(of(recName, COMPARED).map(({ session }) => session)).toEqual(["g-1"]);
+    expect(of(recName, REPORTED).map(({ session }) => session)).toEqual(["g-1"]);
+  });
 });

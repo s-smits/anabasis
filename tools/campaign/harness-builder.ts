@@ -31,7 +31,7 @@ import { dirname, join } from "#src/meta/path.ts";
 import { asError, errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { loadSecretStdin } from "#src/meta/subprocess.ts";
 import { tavilySearchTools } from "#src/tools/answer.ts";
-import { rested, waitOut } from "#src/solver/run.ts";
+import { rested } from "#src/solver/run.ts";
 import { runAccept } from "../eval/accept.ts";
 import { runExamine } from "../eval/examine.ts";
 import { runDraft } from "../eval/draft.ts";
@@ -69,6 +69,7 @@ import {
   flagsHelp,
   flagsOf,
   HOST,
+  isNetworkError,
   moved,
   nextId,
   opened,
@@ -81,6 +82,7 @@ import {
   turnOf,
   type Values,
   waitCrashed,
+  waitedFor,
   waitPaused,
 } from "./campaign-terms.ts";
 import { runClose } from "./close.ts";
@@ -95,7 +97,7 @@ type Made = Extract<
 
 async function goesOn(log: string, from: number, error: Error, host: Seats["host"]): Promise<boolean> {
   const seat = crashedSeat(readCompact(log, null).slice(from));
-  if (await waitOut(log, error, host?.sleep, new Date(), seat)) return true;
+  if (await waitedFor(log, error, host, seat)) return true;
   const crashed = Object.keys(seat).length > 0;
   if (crashed) await waitCrashed(log, host);
   return crashed;
@@ -323,8 +325,9 @@ async function converse(
         failed.data.durable === true ? reopenableTurn(events, session, began, errorMessage(error)) : null;
       if (reopen !== null) {
         const sleep = seats.host?.sleep ?? (seats.seated === solved ? undefined : async () => {});
-        if (await waitOut(log, reopen.error, sleep, new Date(), { build: session })) return null;
-        if (!isBareProviderLimit(reopen.error)) {
+        const host = seats.host === undefined ? { ...HOST, sleep } : { ...seats.host, sleep };
+        if (await waitedFor(log, reopen.error, host, { build: session })) return null;
+        if (!isBareProviderLimit(reopen.error) && !isNetworkError(reopen.error)) {
           await rested(reopen.error, reopen.streak - 1, undefined, sleep);
           return null;
         }
@@ -335,7 +338,7 @@ async function converse(
     if (
       failed === undefined &&
       context.failed === null &&
-      (await waitOut(log, asError(error), seats.host?.sleep, new Date(), { build: session }))
+      (await waitedFor(log, asError(error), seats.host, { build: session }))
     ) {
       return null;
     }

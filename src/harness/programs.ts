@@ -81,7 +81,7 @@ const GUIDE_PATH = `${AGENT_DIR}${GUIDE_FILE}`;
 const MAX_NAMED_PROGRAMS = 8;
 const DIGEST_DIR = /^[0-9a-f]{64}$/u;
 
-export interface ProgramSummary {
+interface ProgramSummary {
   readonly name: string;
   readonly summary: string | null;
 }
@@ -102,14 +102,13 @@ export interface HarnessCapabilities {
   readonly registered?: boolean;
   readonly editable?: boolean;
   readonly programs: readonly string[];
-  readonly libraries: readonly string[];
   readonly envScript: boolean;
   readonly docs: readonly string[];
   readonly hasBuild: boolean;
-  readonly programIndex?: readonly ProgramSummary[];
-  readonly thirdPartyBins?: readonly DirCount[];
-  readonly moduleIndex?: readonly ModuleSummary[];
-  readonly otherLibraryDirs?: readonly DirCount[];
+  readonly programIndex: readonly ProgramSummary[];
+  readonly thirdPartyBins: readonly DirCount[];
+  readonly moduleIndex: readonly ModuleSummary[];
+  readonly otherLibraryDirs: readonly DirCount[];
 }
 
 export interface HarnessInventory {
@@ -352,7 +351,16 @@ export function harnessCapabilities(
   toolBuild: string | null = null,
 ): HarnessCapabilities {
   if (toolTree === null || !existsSync(toolTree)) {
-    return { programs: [], libraries: [], envScript: false, docs: [], hasBuild: false };
+    return {
+      programs: [],
+      envScript: false,
+      docs: [],
+      hasBuild: false,
+      programIndex: [],
+      thirdPartyBins: [],
+      moduleIndex: [],
+      otherLibraryDirs: [],
+    };
   }
   const bash = presets.includes("bash");
   const canRead = bash || presets.includes("read");
@@ -381,14 +389,13 @@ export function harnessCapabilities(
       (bash || presets.includes("edit") || presets.includes("write")) && tools.length + own.length > 0,
     registered: bash && tools.length > 0,
     programs: allPrograms,
-    libraries,
     envScript: toolTreeEnv(toolTree) !== undefined,
     docs: installedDocs(toolTree).map(({ name }) => name),
     hasBuild: toolBuild !== null,
-    ...keysIf(allPrograms.length > 0, () => ({ programIndex: ownSummaries })),
-    ...keysIf(thirdPartyBins.length > 0, () => ({ thirdPartyBins })),
-    ...keysIf(libraries.length > 0, () => ({ moduleIndex })),
-    ...keysIf(otherLibraryDirs.length > 0, () => ({ otherLibraryDirs })),
+    programIndex: ownSummaries,
+    thirdPartyBins,
+    moduleIndex,
+    otherLibraryDirs,
   };
 }
 

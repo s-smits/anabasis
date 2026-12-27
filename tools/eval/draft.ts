@@ -18,7 +18,7 @@ import { referenceTrial } from "#src/examiner/record.ts";
 import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { eventsOf, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
-import { nonRetryableProvider } from "#src/kernel/solve.ts";
+import { checkCouldNotRun, nonRetryableProvider } from "#src/kernel/solve.ts";
 import { calibrationsOf } from "#src/kernel/solves.ts";
 import type { Task } from "#src/kernel/verify.ts";
 import { isString, keyIfDefined, textOf } from "#src/meta/json-shape.ts";
@@ -61,7 +61,7 @@ interface DraftReview {
 }
 
 const MAX_AUDITS = 5;
-const MAX_TRIALS = 2;
+const MAX_TRIALS = 1;
 const DEFAULT_TURNS = 300;
 const OPTIONS = {
   name: { type: "string" },
@@ -279,7 +279,14 @@ function draftTrialGate(
   let trials = 0;
   return async (seen: DraftSeen, home: string | undefined, signal: AbortSignal | undefined) => {
     const halted = () => signal?.aborted === true;
-    if (trial === null || halted() || trials >= MAX_TRIALS) return null;
+    const completed = new Set(
+      calibrationsOf(readCompact(log, TRACE_KINDS))
+        .filter(
+          ({ ending }) => ending != null && (ending.outcome !== "non-result" || checkCouldNotRun(ending)),
+        )
+        .map(({ start }) => start.comparison),
+    ).size;
+    if (trial === null || halted() || Math.max(trials, completed) >= MAX_TRIALS) return null;
     const changed = seen.tasks.filter((task) => !plain.hasTried(task));
     if (changed.every((task) => plain.hasAttempted(task)) || !affords(log, changed.length)) return null;
     trials += 1;
@@ -361,6 +368,7 @@ export async function runDraft(input: {
     const { notes } = seen.reading;
     const told = await runTrial(seen, home, signal);
     if (told !== null) return { faults, notes, trial: told };
+    plain.keep(seen, 0);
     if (signal?.aborted === true) return { faults: ["draft session was aborted"], notes };
     return auditClean(seen, signal);
   };

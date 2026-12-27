@@ -410,6 +410,12 @@ export function handworkDigest(input: {
     .join("\n");
 }
 
+export const moduleImportsOf = (
+  works: readonly { readonly importedModules: readonly string[] }[],
+  modules: readonly string[],
+): readonly (readonly [string, number])[] =>
+  modules.map((mod) => [mod, works.filter((w) => w.importedModules.includes(mod)).length] as const);
+
 export function freshReadingSummary(input: {
   readonly digest: string;
   readonly contract: Contract;
@@ -425,7 +431,7 @@ export function freshReadingSummary(input: {
   readonly calls: ReadonlyMap<string, readonly Call[]>;
   readonly programUsage: string | null;
   readonly modules: readonly string[];
-  readonly unimportedOf?: ((direct: ReadonlySet<string>) => readonly string[]) | undefined;
+  readonly unimportedOf: (direct: ReadonlySet<string>) => readonly string[];
   readonly openTokenRatio: number | null;
 }): string {
   const {
@@ -470,13 +476,11 @@ export function freshReadingSummary(input: {
     mean(freshWorks.map((w) => w.writtenBytes)),
     mean(oldWorks.map((w) => w.writtenBytes)),
   );
-  const modHits = modules.map(
-    (mod) => [mod, freshWorks.filter((w) => w.importedModules.includes(mod)).length] as const,
-  );
+  const modHits = moduleImportsOf(freshWorks, modules);
   const modCounts = modHits.flatMap(([mod, hit]) =>
     hit > 0 ? [`module ${mod} imported in ${String(hit)} of ${String(n)}`] : [],
   );
-  const unimported = unimportedOf?.(new Set(modHits.flatMap(([mod, hit]) => (hit > 0 ? [mod] : [])))) ?? [];
+  const unimported = unimportedOf(new Set(modHits.flatMap(([mod, hit]) => (hit > 0 ? [mod] : []))));
   const rule = hasJudge(contract.objective) ? undefined : codeObjective(contract.objective);
   const codeLine =
     rule === undefined

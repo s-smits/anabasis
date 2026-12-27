@@ -246,7 +246,7 @@ ${lane === "judged" ? "- On a points-only exam (one `judge` item, no code items)
     `## Examples, Controls & Acceptance
 - Your examples go to practice, and ${lane === "judged" ? "their kinds of work may return later on new files" : "their kinds of work return in half of the exam on new files"}. So choose work that comes back in this profession, month after month. Here it is still new, so set it as high on the difficulty scale as you can.
 - Supply >= ${plural(EXAMPLES, "distinct example task")} (each with \`hidden\`), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid but lesser \`baseline_controls\` entry, which must score below accept beyond ${TIE_FLOOR}. It shows that the score moves. How much room the task leaves shows in the reference's own try.
-- \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference tries each example before the review (and retries changed examples once). You see how it did${lane === "judged" ? ", with any points marked," : ""} before the review and may revise. The trial refuses nothing.`,
+- \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference tries each example before the review. You see how it did${lane === "judged" ? ", with any points marked," : ""} before the review and may revise. The trial refuses nothing.`,
   ].join("\n\n");
 
 const twice = (ids: readonly string[]): string | undefined => ids.find((id, i) => ids.indexOf(id) !== i);

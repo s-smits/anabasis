@@ -6,6 +6,7 @@ import {
   importedModulesIn,
   summarizeSolvePrograms,
 } from "../kernel/call-programs.ts";
+import { moduleImportsOf } from "./reading.ts";
 import type { Contract } from "../kernel/contract.ts";
 import { eachEvent, eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { practiceRecords, referenceAtStart } from "../kernel/reports.ts";
@@ -542,9 +543,7 @@ export function comparisonProgramUsageMap(
       const writtenKb = mean(works.map((w) => w.writtenBytes));
       const failed = works.reduce((sum, w) => sum + w.failedCalls, 0);
       const total = works.reduce((sum, w) => sum + w.totalCalls, 0);
-      const hits = modules.map(
-        (mod) => [mod, works.filter((w) => w.importedModules.includes(mod)).length] as const,
-      );
+      const hits = moduleImportsOf(works, modules);
       const modUsage = hits.flatMap(([mod, hit]) =>
         hit > 0 ? [`${mod} ${String(hit)}/${String(tries.length)}`] : [],
       );

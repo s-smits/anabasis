@@ -913,8 +913,8 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       ]).toEqual([true, wantCode, !wantMixed, wantMixed]);
     }
     const second = await trial.run("d-2", 2);
-    expect([second.ended, trial.audits, trial.started()]).toEqual(["stands", [6], 6]);
-    expect(trial.tried.map(([taskId]) => taskId)).toEqual(["ex-001", "ex-002", "ex-003"]);
+    expect([second.ended, trial.audits, trial.started()]).toEqual(["stands", [3], 3]);
+    expect(trial.tried.map(([taskId]) => taskId)).toEqual(["ex-002"]);
     for (const line of lines) expect(trial.openings[1]).toContain(line);
     expect([told, ...trial.openings].join("")).not.toContain("17-secret");
     expect(callTexts(trial.log).at(-1)).toContain("The draft stands");
@@ -930,7 +930,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     const billed = events.flatMap(({ kind, data }) =>
       kind === "solve.finished" ? [Number(data.billed)] : [],
     );
-    expect(billed).toHaveLength(6);
+    expect(billed).toHaveLength(3);
     expect(billedAll(events)).toBeGreaterThanOrEqual(billed.reduce((sum, one) => sum + one, 0));
     expect([countedSolves(events).length, practiceRan(events).length]).toEqual([0, 0]);
 
@@ -949,6 +949,18 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
         ({ session }) => session === "d-2",
       ),
     ).toMatchObject({ tries: 0 });
+
+    const nonRes = `${STEM}-trial-non-result`;
+    opened(nonRes, false, REVIEWER);
+    append(campaignLog(nonRes), "draft.started", { session: "d-1" });
+    for (const { kind, data } of seeded) append(campaignLog(nonRes), kind, data);
+    append(campaignLog(nonRes), "solve.finished", {
+      solve: begun?.data.solve ?? "",
+      ending: { outcome: "non-result", kind: "provider" },
+    });
+    const afterNonRes = starting(nonRes, [SOUND], [answering("12"), answering("18"), answering("24")]);
+    expect((await afterNonRes.run("d-2")).puts).toBe(0);
+    expect(afterNonRes.started()).toBe(4);
 
     const same = `${STEM}-trial-same`;
     opened(same, false, REVIEWER);
@@ -1006,12 +1018,10 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       3,
     );
     expect((await retriedHardened.run("d-1")).ended).toBe("stands");
-    expect([retriedHardened.audits, retriedHardened.started()]).toEqual([[4], 4]);
+    expect([retriedHardened.audits, retriedHardened.started()]).toEqual([[3], 3]);
     const calls = callTexts(retriedHardened.log);
     expect(calls[0]).toContain("[uniform-deliverables]");
-    expect(calls[1]).toContain("ex-001: input unchanged since last try (valid");
-    expect(calls[1]).toContain("ex-002: valid");
-    expect(calls[1]).toContain("ex-003: input unchanged since last try (valid");
+    expect(calls[1]).toContain("The draft stands");
     expect(trial.openings[1]).toContain("(from an earlier draft session)");
 
     const shifted = `${STEM}-trial-shifted-and-unsubmitted`;
@@ -1044,13 +1054,14 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       3,
     );
     expect((await shiftedRun.run("d-1")).ended).toBe("stands");
-    expect([shiftedRun.audits, shiftedRun.started()]).toEqual([[5], 5]);
+    expect([shiftedRun.audits, shiftedRun.started()]).toEqual([[3], 3]);
     const shiftedCalls = callTexts(shiftedRun.log);
-    expect(shiftedCalls[1]).toContain("ex-001: input unchanged since last try (no valid answer");
-    expect(shiftedCalls[1]).toContain("ex-002: valid");
-    expect(shiftedCalls[1]).toContain("ex-003: no valid answer");
+    expect(shiftedCalls[0]).toContain("ex-001: valid");
+    expect(shiftedCalls[0]).toContain("ex-002: no valid answer");
+    expect(shiftedCalls[0]).toContain("ex-003: no result");
+    expect(shiftedCalls[1]).toContain("The draft stands");
     const shiftedShown = join(dirname(campaignLog(shifted)), "examiner-home", "plain-answers");
-    expect(readdirSync(shiftedShown)).toEqual(["ex-002"]);
+    expect(readdirSync(shiftedShown)).toEqual(["ex-001"]);
   });
 
   const holeOne: Draft = { ...SOUND, evaluator: pythonCheck('given in (str(public["base"] * 6), "hole1")') };

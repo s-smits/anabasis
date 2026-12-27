@@ -10,7 +10,7 @@ import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import type { PublicResource } from "../tools/answer.ts";
 import { INSTALLER_NOTE, type NetworkReach, reserveSeconds } from "../tools/command.ts";
-import type { DirCount, HarnessCapabilities, ModuleSummary, ProgramSummary } from "../harness/programs.ts";
+import type { DirCount, HarnessCapabilities } from "../harness/programs.ts";
 
 export interface PublicTask {
   readonly taskId: string;
@@ -70,35 +70,16 @@ function duty({ wallSeconds, limits }: SolvePromptContext): string {
 const dirList = (items: readonly DirCount[]): string =>
   items.map(({ dir, count }) => `\`${dir}\` (${String(count)})`).join(", ");
 
-function programEntriesOf(capabilities: HarnessCapabilities): readonly ProgramSummary[] {
-  if (capabilities.programIndex !== undefined) return capabilities.programIndex;
-  return capabilities.programs.map((name) => ({ name, summary: null }));
-}
-
-function moduleEntriesOf(capabilities: HarnessCapabilities): readonly ModuleSummary[] {
-  if (capabilities.moduleIndex !== undefined) return capabilities.moduleIndex;
-  return capabilities.libraries
-    .filter((rel) => rel.startsWith("lib/") && rel.endsWith(".py") && !rel.endsWith("/__init__.py"))
-    .map((path) => ({ name: path.slice(4, -3).replaceAll("/", "."), path, summary: null, defs: [] }));
-}
-
-function otherLibDirsOf(capabilities: HarnessCapabilities): readonly DirCount[] {
-  if (capabilities.otherLibraryDirs !== undefined) return capabilities.otherLibraryDirs;
-  const rest = capabilities.libraries.filter((rel) => !(rel.startsWith("lib/") && rel.endsWith(".py")));
-  return [...Map.groupBy(rest, (rel) => dirname(rel))].map(([dir, files]) => ({
-    dir: dir === "." ? "." : `${dir}/`,
-    count: files.length,
-  }));
-}
-
 function renderToolkit(
   capabilities: HarnessCapabilities,
   detail: "full" | "summaries" | "names",
 ): string | null {
-  const programs = programEntriesOf(capabilities);
-  const modules = moduleEntriesOf(capabilities);
-  const otherDirs = otherLibDirsOf(capabilities);
-  const thirdParty = capabilities.thirdPartyBins ?? [];
+  const {
+    programIndex: programs,
+    moduleIndex: modules,
+    otherLibraryDirs: otherDirs,
+    thirdPartyBins: thirdParty,
+  } = capabilities;
   const lines: string[] = [];
   if (capabilities.editable === true) {
     lines.push(

@@ -739,7 +739,7 @@ export async function build(request: BuildRequest): Promise<Built> {
     const sandbox: CommandSandbox = {
       base: await sandboxBase(
         dirs,
-        { repoRoot: request.repoRoot, otherTrees: request.otherTrees },
+        { repoRoot: request.repoRoot, otherTrees: [...(request.otherTrees ?? []), dirname(request.log)] },
         "a Builder",
       ),
       dirs,

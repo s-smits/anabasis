@@ -21,7 +21,7 @@ import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts"
 import { asRecord, asString, asStrings, isString, type JsonObject, textOf } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
-import { join, resolve } from "../src/meta/path.ts";
+import { dirname, join, resolve } from "../src/meta/path.ts";
 import { session as runBuilderSession } from "../src/builder/session.ts";
 import { PRACTICE_FAULT } from "../src/builder/tools.ts";
 import { publicView } from "../src/solver/prompt.ts";
@@ -31,6 +31,7 @@ import {
   releasePendingPractice,
 } from "../tools/campaign/campaign-actions.ts";
 import {
+  campaignLog,
   openCampaign,
   packNamed,
   recordedSetting,
@@ -736,6 +737,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     });
     const [bounced, compared] = said(name, "compare");
     expect(bounced).toContain("Examiner finished a batch and released 2 new practice tasks");
+    expect(existsSync(join(dirname(campaignLog(name)), "exam-shared"))).toBe(true);
     expect(compared).toContain("Compared harness");
     expect(compared).not.toContain("Examiner finished a batch");
     expect(of(name, EXAMINED).map(({ session, ended }) => [session, ended])).toEqual([
@@ -2025,6 +2027,7 @@ describe.concurrent("a campaign's endings", () => {
       } else if (mode === "after-exam") {
         expect(examFinished).toBe(true);
         expect(notice).toContain("Examiner finished a batch and released 1 new practice task");
+        expect(existsSync(join(dir, "staged", "exam-shared"))).toBe(false);
         expect(of(name, FROZEN)).toHaveLength(0);
       } else {
         expect(practiceDone).toBe(true);

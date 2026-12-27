@@ -17,7 +17,12 @@ import {
 import { tmpdir } from "#src/meta/os.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { killProcessGroupId, runSync, terminateAndReapProcessGroupId } from "#src/meta/subprocess.ts";
+import {
+  killProcessGroupId,
+  runSync,
+  SECRET_ENV_NAME,
+  terminateAndReapProcessGroupId,
+} from "#src/meta/subprocess.ts";
 
 export interface RunnerConfig {
   readonly model: string;
@@ -55,45 +60,30 @@ export interface RolloutPlace {
 
 export const REFUSED = "refused";
 export const MAX_CHARS_PER_FILE = 200_000;
-export const SCRUB = [
-  "HARNESS2_JUDGE_API_KEY",
-  "HARNESS2_BRIDGE_KEY",
-  "HARNESS2_CODEX_API_KEY",
-  "CODEX_AUTH_TOKEN_JSON",
-  "HARNESS2_WB_CLAUDE_KEY",
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
+const EXTRA_SCRUB = new Set([
+  "AWS_ACCESS_KEY_ID",
+  "AWS_BEARER_TOKEN_BEDROCK",
+  "SLACK_WEBHOOK_URL",
   "ANTHROPIC_BASE_URL",
   "ANTHROPIC_BEDROCK_BASE_URL",
   "CLAUDE_CODE_USE_BEDROCK",
-  "OPENAI_API_KEY",
-  "GEMINI_API_KEY",
-  "GOOGLE_API_KEY",
-  "GOOGLE_GENERATIVE_AI_API_KEY",
-  "OPENROUTER_API_KEY",
-  "TAVILY_API_KEY",
-  "GITHUB_TOKEN",
-  "GH_TOKEN",
-  "SLACK_BOT_TOKEN",
-  "SLACK_WEBHOOK_URL",
-  "JIRA_API_TOKEN",
-  "AWS_ACCESS_KEY_ID",
-  "AWS_SECRET_ACCESS_KEY",
-  "AWS_SESSION_TOKEN",
-  "AWS_BEARER_TOKEN_BEDROCK",
-] as const;
+]);
+
+export const SCRUB = {
+  includes: (key: string): boolean => SECRET_ENV_NAME.test(key) || EXTRA_SCRUB.has(key),
+};
 
 const PILOT = { model: "claude-opus-5-5", effort: "high", budgetUsd: "5", timeoutS: 3600 } as const;
 const NESTED = new Set(["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT"]);
 const TASK_FOLDER = "task_folder";
 const ROLLOUT_ATTEMPTS = 2;
-const DEFAULT_MAX_REFUSALS = 4;
+const DEFAULT_MAX_REFUSALS = 3;
 const GRACE_MS = 30_000;
 const TASK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\/task\d+$/u;
 const FLOAT_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/u;
-const DISPATCH_LINE_RE = /^\[[\d:]+\] run .+ attempt \d+ -> /gmu;
+const DISPATCH_LINE_RE = /^\[[\d:]+\] run .+ attempt (\d+)(?: cap_usd=(\S+))? -> /gmu;
 const ATTEMPT_LINE_RE =
-  /^\[(\d\d):(\d\d):(\d\d)\] attempt \d+: rc=-?\d+ result=(\S*) turns=\d+ tools=\d+ cost_usd=(\S+)/gmu;
+  /^\[(\d\d):(\d\d):(\d\d)\] attempt (\d+): rc=-?\d+ result=(\S*) turns=\d+ tools=\d+ cost_usd=(\S+)/gmu;
 const ROLLOUT_PROMPT = `=== TASK FOLDER ===
 {task_folder}
 
@@ -125,6 +115,7 @@ export function parseRolloutLog(
   label: string,
 ): {
   readonly usd: number;
+  readonly reservedUsd: number;
   readonly costValid: boolean;
   readonly attempts: number;
   readonly ran: boolean;
@@ -133,13 +124,22 @@ export function parseRolloutLog(
 } {
   const dir = join(store, ".harness2-logs");
   if (!isContainedRealDir(store, dir)) {
-    return { usd: 0, costValid: true, attempts: 0, ran: false, seconds: null, lastResult: "" };
+    return {
+      usd: 0,
+      reservedUsd: 0,
+      costValid: true,
+      attempts: 0,
+      ran: false,
+      seconds: null,
+      lastResult: "",
+    };
   }
   const prefix = `hevo_${task.replace("/", "_")}_${label}_`;
   const logs = readdirSync(dir)
     .filter((name) => name.startsWith(prefix) && /^\d{8}_\d{6}\.log$/u.test(name.slice(prefix.length)))
     .toSorted();
   let usd = 0;
+  let reservedUsd = 0;
   let costValid = true;
   let lastAttempts: { clock: number[]; result: string }[] = [];
   let lastText = "";
@@ -148,15 +148,23 @@ export function parseRolloutLog(
     if (!isContainedRegularFile(dir, file)) continue;
     const text = readFileSync(file, "utf8");
     const parsed: { clock: number[]; result: string }[] = [];
+    const closedAttempts = new Set<number>();
     for (const match of text.matchAll(ATTEMPT_LINE_RE)) {
-      const rawUsd = match[5] ?? "";
+      const attemptNo = Number(match[4]);
+      if (Number.isInteger(attemptNo)) closedAttempts.add(attemptNo);
+      const rawUsd = match[6] ?? "";
       const val = FLOAT_RE.test(rawUsd) ? Number(rawUsd) : Number.NaN;
       if (!Number.isFinite(val) || val < 0) costValid = false;
       else usd += val;
-      parsed.push({ clock: match.slice(1, 4).map(Number), result: match[4] ?? "" });
+      parsed.push({ clock: match.slice(1, 4).map(Number), result: match[5] ?? "" });
     }
-    const dispatches = [...text.matchAll(DISPATCH_LINE_RE)].length;
-    if (dispatches > parsed.length) costValid = false;
+    for (const open of text.matchAll(DISPATCH_LINE_RE)) {
+      if (closedAttempts.has(Number(open[1]))) continue;
+      const rawCap = open[2] ?? "";
+      const capVal = FLOAT_RE.test(rawCap) ? Number(rawCap) : Number.NaN;
+      if (Number.isFinite(capVal) && capVal >= 0) reservedUsd += capVal;
+      else costValid = false;
+    }
     lastAttempts = parsed;
     lastText = text;
   }
@@ -175,10 +183,12 @@ export function parseRolloutLog(
   const closed = /^\[[\d:]+\] (?:output -> |NO OUTPUT for )/mu.test(lastText);
   const lastResult = lastAttempts.at(-1)?.result ?? "";
   const ran = closed && lastResult !== "" && lastResult !== "None" && lastResult !== "refused";
-  return { usd, costValid, attempts: lastAttempts.length, ran, seconds, lastResult };
+  return { usd, reservedUsd, costValid, attempts: lastAttempts.length, ran, seconds, lastResult };
 }
 
-export function envOf(drop: readonly string[]): Record<string, string> {
+export function envOf(
+  drop: readonly string[] | { readonly includes: (key: string) => boolean },
+): Record<string, string> {
   const own = runtimeProcess.env;
   const ctype = [own.LC_CTYPE, own.LANG].find((value) => (value ?? "") !== "") ?? "C";
   const coerced = (own.LC_ALL ?? "") === "" && ["C", "POSIX"].includes(ctype) ? { LC_CTYPE: "C.UTF-8" } : {};
@@ -207,10 +217,34 @@ export function ownInstaller(python: string): string | null {
   return made.exitCode === 0 ? `pip added for ${python}` : `${python} has no pip, and ensurepip gave none`;
 }
 
-async function exitedWithin(child: Bun.Subprocess, ms: number): Promise<boolean> {
+export class SignalAbortError extends Error {
+  readonly signal: NodeJS.Signals;
+  readonly exitCode: number;
+  constructor(signal: NodeJS.Signals) {
+    super(`stopped by ${signal}`);
+    this.name = "SignalAbortError";
+    this.signal = signal;
+    this.exitCode = signal === "SIGINT" ? 130 : 143;
+  }
+}
+
+async function exitedWithin(
+  child: Bun.Subprocess,
+  ms: number,
+  stop?: { readonly stopped: () => boolean; readonly wake: Promise<void> },
+): Promise<boolean> {
   const deadline = Date.now() + ms;
-  while (child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
-    await Promise.race([child.exited, Bun.sleep(Math.min(1000, deadline - Date.now()))]);
+  while (
+    child.exitCode === null &&
+    child.signalCode === null &&
+    stop?.stopped() !== true &&
+    Date.now() < deadline
+  ) {
+    await Promise.race([
+      child.exited,
+      Bun.sleep(Math.min(1000, deadline - Date.now())),
+      ...(stop === undefined ? [] : [stop.wake]),
+    ]);
   }
   return child.exitCode !== null || child.signalCode !== null;
 }
@@ -235,18 +269,43 @@ export async function inGroup(
     stdout: Bun.file(options.stdout),
     stderr: Bun.file(options.stderr),
   });
+  let stoppedBy: NodeJS.Signals | null = null;
+  const wake = Promise.withResolvers<void>();
+  const onStop = (signal: NodeJS.Signals) => {
+    stoppedBy ??= signal;
+    killProcessGroupId(child.pid, "SIGTERM");
+    wake.resolve();
+  };
+  runtimeProcess.on("SIGTERM", onStop);
+  runtimeProcess.on("SIGINT", onStop);
   try {
-    options.onSpawned?.();
-  } catch (error) {
+    try {
+      options.onSpawned?.();
+    } catch (error) {
+      await terminateAndReapProcessGroupId(child.pid);
+      await child.exited;
+      throw error;
+    }
+    const exited = await exitedWithin(child, options.timeoutS * 1000, {
+      stopped: () => stoppedBy !== null,
+      wake: wake.promise,
+    });
+    if (stoppedBy !== null) {
+      if (child.exitCode === null && child.signalCode === null) await exitedWithin(child, GRACE_MS);
+      await terminateAndReapProcessGroupId(child.pid);
+      await child.exited;
+      throw new SignalAbortError(stoppedBy);
+    }
+    if (exited) return await child.exited;
+    killProcessGroupId(child.pid, "SIGTERM");
+    await exitedWithin(child, GRACE_MS);
     await terminateAndReapProcessGroupId(child.pid);
     await child.exited;
-    throw error;
+    return 124;
+  } finally {
+    runtimeProcess.off("SIGTERM", onStop);
+    runtimeProcess.off("SIGINT", onStop);
   }
-  if (await exitedWithin(child, options.timeoutS * 1000)) return await child.exited;
-  killProcessGroupId(child.pid, "SIGTERM");
-  if (!(await exitedWithin(child, GRACE_MS))) await terminateAndReapProcessGroupId(child.pid);
-  await child.exited;
-  return 124;
 }
 
 export const solverEnv = ({ env }: RunnerConfig): Record<string, string> => ({
@@ -323,7 +382,9 @@ export async function rollout(
       mkdirSync(output, { recursive: true });
       cpSync(taskDir, join(workspace, TASK_FOLDER), { recursive: true });
       const traj = join(trajDir, `${name}_${place.label}_attempt${String(runSeq)}_${now("file")}.jsonl`);
-      log(`run ${place.task} (${place.label}) attempt ${String(runSeq)} -> ${traj}`);
+      log(
+        `run ${place.task} (${place.label}) attempt ${String(runSeq)} cap_usd=${config.budgetUsd} -> ${traj}`,
+      );
       const prompt = ROLLOUT_PROMPT.replaceAll("{task_folder}", join(workspace, TASK_FOLDER))
         .replaceAll("{output_dir}", output)
         .replaceAll("{workspace}", workspace);
@@ -343,21 +404,22 @@ export async function rollout(
         rmSync(`${logFile}.stderr`);
       }
       const seen = agent.seen(traj);
-      lastSubtype = seen.subtype;
+      const subtype = code === 124 && seen.subtype === "None" ? "wall-ended" : seen.subtype;
+      lastSubtype = subtype;
       if (seen.costUsd !== null) billed += seen.costUsd;
       const costText = seen.costUsd === null ? "unknown" : seen.costUsd.toFixed(4);
       log(
-        `attempt ${String(runSeq)}: rc=${String(code)} result=${seen.subtype} turns=${String(seen.turns)} tools=${String(seen.tools)} cost_usd=${costText}`,
+        `attempt ${String(runSeq)}: rc=${String(code)} result=${subtype} turns=${String(seen.turns)} tools=${String(seen.tools)} cost_usd=${costText}`,
       );
       if (seen.abort !== undefined) throw new Error(seen.abort);
-      if (seen.subtype === REFUSED || seen.subtype === "None") refusals += 1;
+      if (subtype === REFUSED || subtype === "None") refusals += 1;
       else solverAttempts += 1;
       if (seen.costUsd === null && place.stopOnUnknownCost === true) {
         log(`UNKNOWN COST ${place.task}; not retrying`);
         break;
       }
-      if (seen.subtype !== REFUSED && nonEmpty(output)) break;
-      if (seen.subtype.startsWith("error_max_budget")) {
+      if (subtype !== REFUSED && nonEmpty(output)) break;
+      if (subtype.startsWith("error_max_budget")) {
         log(`BUDGET SPENT ${place.task}; not retrying`);
         break;
       }

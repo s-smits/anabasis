@@ -1,22 +1,10 @@
 import { copyHarness, writeProgramsControl } from "#src/builder/store.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
-import { draftRecord } from "#src/campaign/opening.ts";
-import {
-  BARE_HARNESS_DIGEST,
-  formatKeys,
-  GENERIC_KEY_RE,
-  isBinPath,
-  isLibraryPath,
-  MIN_KEY_LEN,
-  portableGuide,
-  PROGRAMS_OF,
-  readHarnessFiles,
-  toolSpec,
-} from "#src/harness/files.ts";
+import { BARE_HARNESS_DIGEST, portableGuide, PROGRAMS_OF, readHarnessFiles } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/programs.ts";
 import { placeOf } from "#src/harness/setup.ts";
 import { writeStarter } from "#src/harness/starter.ts";
-import { read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { read } from "#src/kernel/log.ts";
 import { endingOf, latestBuilt, promoted } from "#src/kernel/reports.ts";
 import {
   AGENT_DIR,
@@ -38,20 +26,17 @@ import {
   rmSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
-import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, isString, keyIfDefined } from "#src/meta/json-shape.ts";
+import { keyIfDefined } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, join, relative, resolve } from "#src/meta/path.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { hasWholeToken } from "#src/meta/text.ts";
 import {
   commandIsolationPolicy,
   isolatedArgv,
   solveIsolationPolicy,
   toolchainSearchDirs,
   toolTreeEnv,
-  toolTreeSearchDirs,
 } from "#src/sandbox/isolation.ts";
 import { solveDirsAt } from "#src/sandbox/policy.ts";
 import { makeSolveDirs } from "#src/tools/command.ts";
@@ -195,13 +180,6 @@ export async function placeHarness(dir: string, source: "base" | "starter" | Sou
   return { campaign, ending, confirmed: led?.confirmed ?? null };
 }
 
-export async function answerKeysOfSource(source: "base" | "starter" | Source): Promise<string[]> {
-  if (isString(source)) return [];
-  const log = await logAcross(source.campaign);
-  const format = asRecord(draftRecord(read(log, TRACE_KINDS))?.answerFormat);
-  return format === null ? [] : [...new Set(formatKeys(format))];
-}
-
 export async function ownPython(
   tree: string,
   env: Readonly<Record<string, string>>,
@@ -281,74 +259,8 @@ export async function ownPython(
 }
 
 const GUIDE_PATH = `${AGENT_DIR}${GUIDE_FILE}`;
-const IMPORT_REF_RE =
-  /(?:(?:^|['";\n])\s*(?:from\s+([\w]+)(?:\.|\s+import\b)|import\s+([\w.,\s]+?)(?=[;#\n'"]|$))|\s-m\s+([\w]+)\b|(?:require\s*\(|from\s+)['"][^'"\n]*(?:^|\/)([\w-]+)(?:\.[a-z]+)?['"])/gu;
 
-function coupledFiles(harnessDir: string, answerKeys: readonly string[]): Set<string> {
-  const info = readHarnessFiles(harnessDir, answerKeys, []);
-  const coupled = new Set([...info.campaignRefFiles, ...info.coupledBins]);
-  const candidates = info.written
-    .filter(({ path }) => isBinPath(path) || isLibraryPath(path))
-    .map(({ path, text }) => {
-      const stems = new Set<string>();
-      for (const [, fromMod, importList, pyMod, jsMod] of text.matchAll(IMPORT_REF_RE)) {
-        for (const raw of [fromMod, pyMod, jsMod, ...(importList?.split(",") ?? [])]) {
-          const mod = raw?.trim().split(/[\s.]/u)[0] ?? "";
-          if (mod !== "") stems.add(mod);
-        }
-      }
-      return { path, text, stems };
-    });
-  let frontier = [...coupled];
-  const rootDir = /^(?:lib|src|python|helpers)$/u;
-  while (frontier.length > 0) {
-    const [tokens, leafMods] = [new Set<string>(), new Set<string>()];
-    for (const rel of frontier) {
-      if (isBinPath(rel)) {
-        tokens.add(rel);
-        continue;
-      }
-      if (!isLibraryPath(rel)) continue;
-      const parts = rel.replace(/\.[^/.]+$/u, "").split("/");
-      const base = parts.at(-1) ?? "";
-      const isDunder = base === "__init__" || base === "__main__";
-      const pkg = isDunder ? parts.slice(0, -1) : parts;
-      tokens.add(rel);
-      if (!isDunder) tokens.add(basename(rel));
-      if (pkg.length >= 2) {
-        tokens.add(pkg.join("."));
-        tokens.add(pkg.slice(-2).join("."));
-        if (isDunder && !rootDir.test(pkg.at(-1) ?? "")) tokens.add(pkg.at(-1) ?? "");
-      }
-      if (
-        !isDunder &&
-        parts.length === 2 &&
-        rootDir.test(parts[0] ?? "") &&
-        base.length >= MIN_KEY_LEN &&
-        !GENERIC_KEY_RE.test(base)
-      )
-        leafMods.add(base);
-    }
-    const [tokList, leafList] = [[...tokens], [...leafMods]];
-    frontier = [];
-    for (const { path, text, stems } of candidates) {
-      if (
-        !coupled.has(path) &&
-        (tokList.some((m) => hasWholeToken(text, m)) || leafList.some((m) => stems.has(m)))
-      ) {
-        coupled.add(path);
-        frontier.push(path);
-      }
-    }
-  }
-  return coupled;
-}
-
-export function stripHostOnly(
-  harnessDir: string,
-  answerKeys: readonly string[] = [],
-): { readonly removed: readonly string[]; readonly guideStripped: boolean } {
-  const removed: string[] = [];
+export function stripHostOnly(harnessDir: string): { readonly guideStripped: boolean } {
   let guideStripped = false;
   const guideFile = join(harnessDir, GUIDE_PATH);
   if (existsSync(guideFile)) {
@@ -360,43 +272,18 @@ export function stripHostOnly(
     }
   }
   const tree = join(harnessDir, TOOL_TREE_DIR);
-  if (!existsSync(tree)) return { removed, guideStripped };
+  if (!existsSync(tree)) return { guideStripped };
   const root = realpathSync(tree);
-  const campaignFiles = coupledFiles(harnessDir, answerKeys);
-  const hostDir = join(root, TOOL_HOST_DIR);
-  if (existsSync(hostDir)) {
-    const entries = readdirSync(hostDir, { withFileTypes: true });
-    removed.push(
-      ...(entries.length === 0 ? [TOOL_HOST_DIR] : entries.map((e) => `${TOOL_HOST_DIR}/${e.name}`)),
+  const info = readHarnessFiles(harnessDir, [], []);
+  const blockers = [
+    ...(existsSync(join(root, TOOL_HOST_DIR)) ? [`.toolchain/${TOOL_HOST_DIR}/`] : []),
+    ...info.campaignRefFiles.map((file) => (file === "tools" ? TOOLS_SPEC_FILE : `.toolchain/${file}`)),
+    ...info.unvendoredFetchers.map((file) => `.toolchain/${file}`),
+  ];
+  if (blockers.length > 0) {
+    throw new Error(
+      `refusing to export harness with campaign-coupled or host-only files (${blockers.join(", ")}): export never rewrites the measured tool set`,
     );
-    rmSync(hostDir, { recursive: true });
   }
-  const drop = (full: string, rel: string) => {
-    rmSync(full);
-    removed.push(rel);
-  };
-  for (const rel of [...campaignFiles].toSorted()) {
-    if (isLibraryPath(rel) && existsSync(join(root, rel))) drop(join(root, rel), rel);
-  }
-  for (const dir of toolTreeSearchDirs(root)) {
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, e.name);
-      const rel = relative(root, full);
-      const isCoupled = e.isSymbolicLink()
-        ? !existsSync(full) || campaignFiles.has(relative(root, realpathSync(full)))
-        : e.isFile() && campaignFiles.has(rel);
-      if (isCoupled) drop(full, rel);
-    }
-  }
-  const spec = asRecord(toolSpec(harnessDir));
-  if (Array.isArray(spec?.tools) && spec.tools.length > 0) {
-    const removedSet = new Set(removed);
-    const tools = spec.tools.filter((row) => {
-      const name = asRecord(row)?.name;
-      return !(isString(name) && removedSet.has(`bin/${name}`));
-    });
-    if (tools.length !== spec.tools.length)
-      writeFileSync(join(harnessDir, TOOLS_SPEC_FILE), capturedJsonStringify({ ...spec, tools }));
-  }
-  return { removed: removed.toSorted(), guideStripped };
+  return { guideStripped };
 }

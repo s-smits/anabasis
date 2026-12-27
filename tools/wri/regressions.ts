@@ -8,6 +8,7 @@ import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asArray, asRecord, isString, numberOf } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { median } from "#src/meta/text.ts";
+import { findJudgeDetailsIn } from "../runs/bench-contract.ts";
 import {
   type BenchRecord,
   formatCriteria,
@@ -197,8 +198,8 @@ function rubricMissesFor(store: string, arm: string, task: string) {
   const [group = "", name = "", extra] = task.split("/");
   if (extra !== undefined || name === "") return [];
   const dir = join(store, "dataset", group, name, "eval_result", `eval_${arm}__${group}__${name}`);
-  const file = existsSync(dir) ? readdirSync(dir).find((e) => e.endsWith("_judge.json")) : undefined;
-  const rubrics = file === undefined ? null : parseJsonSafe(readFileSync(join(dir, file), "utf8"))?.rubrics;
+  const file = existsSync(dir) ? findJudgeDetailsIn(dir) : null;
+  const rubrics = file === null ? null : parseJsonSafe(readFileSync(file, "utf8"))?.rubrics;
   return asArray(rubrics).flatMap((entry, pos) => {
     const item = asRecord(entry);
     const res = asRecord(item?.result);

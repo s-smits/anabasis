@@ -582,7 +582,9 @@ describe("a comparison run through the scorer, on stand-ins", () => {
       piJb,
       "--arm",
       `pi:tree:${candTree}`,
-      ..."--confirm --count 6 --min-gain 5 --salt s4lt --predict".split(" "),
+      ..."--solver claude/claude-opus-5-5 --effort medium --confirm --count 6 --min-gain 5 --salt s4lt --predict".split(
+        " ",
+      ),
       "starter matches base",
       "--burned",
       "",
@@ -632,7 +634,9 @@ describe("a comparison run through the scorer, on stand-ins", () => {
         "score",
         "--arm",
         `pi:tree:${derivedTree}`,
-        ..."--name pi-derived-check --tasks prof1/task1 --out".split(" "),
+        ..."--solver claude/claude-opus-5-5 --effort medium --name pi-derived-check --tasks prof1/task1 --out".split(
+          " ",
+        ),
         piOut,
         "--jb",
         piJb,

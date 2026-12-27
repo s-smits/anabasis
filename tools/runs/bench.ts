@@ -15,7 +15,11 @@ import {
   benchEligibilityOf,
   benchMinPromo,
   completedBenchPairs,
+  contractFilterFor,
+  pairedArmsOf,
+  pairFaults,
   type probeStore,
+  readJudgedStoreSnapshot,
   requiredBenchTasks,
 } from "./bench-store.ts";
 import {
@@ -111,6 +115,14 @@ async function scoreDone(values: {
         .map((line) => line.trim());
       console.log(`outside read ${label} scored, both arms judged: ${arms.join("; ")}; table in ${file}`);
     }
+    const snap = readJudgedStoreSnapshot(store);
+    const opts = contractFilterFor(benchName);
+    for (const pair of pairedArmsOf(snap.records)) {
+      if (pair.runtime !== pair.baselineRuntime) continue;
+      if (existsSync(join(store, "scored", `${pair.arm}.txt`))) continue;
+      const faults = pairFaults(store, pair, snap, opts);
+      if (faults.length > 0) console.log(`outside read ${pair.arm} blocked: ${faults.join("; ")}`);
+    }
   }
 }
 
@@ -175,7 +187,9 @@ export function stepsOf(plan: Plan): Step[] {
   const idle = `out=$(${sitting} status) && [ "$(printf '%s\\n' "$out" | head -n 1)" = idle ]`;
   const waitIdle = `while out=$(${sitting} status) || exit $?; [ "$(printf '%s\\n' "$out" | head -n 1)" != idle ]; do sleep 300; done`;
   const rolled = `${plan.store}/${quoted(`rolled-${label}.log`)}`;
-  const marked = `ls ${plan.store}/judged/${quoted(label)}/*.json > /dev/null 2>&1`;
+  const judgedDir = `${plan.store}/judged/${quoted(label)}`;
+  const countJudged = `find ${judgedDir} -maxdepth 1 -name '*.json' ! -name '.condition.json' 2>/dev/null | wc -l`;
+  const runPair = `before=$(${countJudged}); ${reference} --yes; rc=$?; after=$(${countJudged}); if [ "$rc" -eq 0 ] || { [ "$rc" -eq 1 ] && [ "$after" -gt "$before" ]; }; then ${bare} --yes; fi`;
   const clearStage = shellOn(holder, `rm -rf -- ${stage}`);
   const exported: Step[] = [
     {
@@ -222,7 +236,7 @@ export function stepsOf(plan: Plan): Step[] {
       ),
     on(
       `roll ${label}, then ${baselineLabel}, on login ${login}`,
-      `nohup sh -c ${quoted(`${reference} --yes; [ $? -le 1 ] && ${marked} && ${bare} --yes`)} >> ${rolled} 2>&1 < /dev/null & echo "rolling in process $!, which writes ${rolled}; the sitting's status names the arm"`,
+      `nohup sh -c ${quoted(runPair)} >> ${rolled} 2>&1 < /dev/null & echo "rolling in process $!, which writes ${rolled}; the sitting's status names the arm"`,
     ),
   ];
 }
@@ -484,6 +498,20 @@ async function chooseBenchLogin(
   return login;
 }
 
+async function checkRunnerSync(runner: Host | undefined, env: Env, yes: boolean | undefined): Promise<void> {
+  if ((env.ANA_PYTHON?.trim() ?? "") === "" && yes === true) {
+    throw new Error("ANA_PYTHON is unset: pin Python before running a benchmark (see .env.runs.example)");
+  }
+  if ((env.ANA_PYTHON?.trim() ?? "") === "" && (env.ANA_TOOLS?.trim() ?? "") === "") return;
+  const runnerName = runner?.name ?? HERE;
+  const behind = await outOfStep(runnerName, runner, "read");
+  if (behind.length > 0) {
+    throw new Error(
+      `${runnerName} is out of step where a seat would find it: ${behind.join("; ")}; run runs sync --yes first`,
+    );
+  }
+}
+
 async function planOf(
   run: string,
   values: {
@@ -496,6 +524,7 @@ async function planOf(
     login?: string;
     "max-usd"?: string;
     wait: boolean;
+    yes?: boolean;
   },
 ): Promise<Plan | null> {
   const baseline = values.baseline ?? "base";
@@ -562,15 +591,7 @@ async function planOf(
       `${run}: ${shortHarness} was read before under legacy claude as ${legacy.join(", ")}; reading natively on pi-durable`,
     );
   }
-  if ((env.ANA_PYTHON?.trim() ?? "") !== "" || (env.ANA_TOOLS?.trim() ?? "") !== "") {
-    const runnerName = settings.runner?.name ?? HERE;
-    const behind = await outOfStep(runnerName, settings.runner, "read");
-    if (behind.length > 0) {
-      throw new Error(
-        `${runnerName} is out of step where a seat would find it: ${behind.join("; ")}; run runs sync --yes first`,
-      );
-    }
-  }
+  await checkRunnerSync(settings.runner, env, values.yes);
   const login = await chooseBenchLogin(nonClaudeSolver, values.login, env);
   const exporter =
     held === null

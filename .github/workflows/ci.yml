@@ -134,5 +134,5 @@ jobs:
       - run: bun run test -- $TESTS
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
       - name: The climb simulation
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && inputs.tests == '' }}
         run: ANA_CLIMB=1 bun run test -- test/climb.test.ts

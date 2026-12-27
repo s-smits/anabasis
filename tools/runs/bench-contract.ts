@@ -11,7 +11,7 @@ import {
   withFileLock,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 
 export interface ConditionLock {
@@ -32,6 +32,10 @@ export interface ConditionLock {
   readonly buildDigest?: string | undefined;
   readonly tree?: string | undefined;
   readonly judgeHash?: string | undefined;
+  readonly solverHash?: string | undefined;
+  readonly pythonPackages?: string | undefined;
+  readonly sandboxed?: boolean | undefined;
+  readonly transferAccepted?: string | undefined;
   readonly rubrics?: Readonly<Record<string, string>> | undefined;
 }
 
@@ -72,6 +76,9 @@ const LOCK_EQUALITY_FIELDS: readonly (keyof ConditionLock)[] = [
   "buildDigest",
   "tree",
   "judgeHash",
+  "solverHash",
+  "pythonPackages",
+  "sandboxed",
 ];
 
 const isBaselineArmName = (arm: string): boolean => BASELINE_PREFIXES.some((p) => arm.startsWith(p));
@@ -104,9 +111,13 @@ export function findJudgeDetailsIn(dir: string, suffix: "" | ".meta.json" = ""):
   const preferred = join(dir, `${JUDGE_DETAILS_FILE}${suffix}`);
   if (lstatSync(preferred, { throwIfNoEntry: false }) !== undefined) return preferred;
   if (!isContainedRealDir(dirname(dir), dir)) return null;
-  const found = readdirSync(dir)
+  const matches = readdirSync(dir)
     .filter((entry) => entry.endsWith(`_judge.json${suffix}`))
-    .toSorted()[0];
+    .toSorted();
+  if (matches.length > 1) {
+    throw new Error(`ambiguous judge details files in ${dir}: ${matches.join(", ")}`);
+  }
+  const found = matches[0];
   return found === undefined ? null : join(dir, found);
 }
 
@@ -230,12 +241,29 @@ export function readConditionLock(store: string, arm: string): LockState {
       buildDigest: s("buildDigest"),
       tree: s("tree"),
       judgeHash: s("judgeHash"),
+      solverHash: s("solverHash"),
+      pythonPackages: s("pythonPackages"),
+      sandboxed: isBoolean(raw.sandboxed) ? raw.sandboxed : undefined,
+      transferAccepted: s("transferAccepted"),
       rubrics,
     },
   };
 }
 
+const PAIR_RUNTIME_FIELDS = ["solverHash", "pythonPackages", "sandboxed"] as const;
+
 export function joinedConditionLock(store: string, arm: string, next: ConditionLock): ConditionLock {
+  if (next.peer !== undefined) {
+    const peer = readConditionLock(store, next.peer);
+    if (peer.status === "ok") {
+      const pairDiff = PAIR_RUNTIME_FIELDS.find((k) => peer.lock[k] !== next[k]);
+      if (pairDiff !== undefined) {
+        throw new Error(
+          `${arm}: peer ${next.peer} condition lock mismatch on '${pairDiff}' (${capturedJsonStringify(peer.lock[pairDiff]) ?? "undefined"} vs ${capturedJsonStringify(next[pairDiff]) ?? "undefined"})`,
+        );
+      }
+    }
+  }
   const existing = readConditionLock(store, arm);
   if (existing.status === "corrupt") {
     throw new Error(`${arm}: corrupt ${CONDITION_LOCK_FILE}; refusing to mix conditions`);

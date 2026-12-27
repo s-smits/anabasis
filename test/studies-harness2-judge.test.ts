@@ -890,4 +890,46 @@ def convert_file_to_text(path: Path) -> str:
     expect(got.imagePaths[0]).toEndWith("fig#1.png");
     expect(got.imagePaths[1]).toContain("analysis.xlsx#xl/media/chart1.png");
   });
+
+  it("isolates extractor failures per task so later tasks still get judged", async () => {
+    const place = join(root, "per-task-isolation");
+    const [jb, out] = [join(place, "jb"), join(place, "out")];
+    const tasks = ["alpha/task1", "alpha/task2", "alpha/task3"];
+    mkdirSync(join(jb, "eval"), { recursive: true });
+    mkdirSync(join(jb, ".venv", "bin"), { recursive: true });
+    lay(jb, { "eval/judge.py": "# fixture\n", ".venv/bin/python": ["#!/bin/sh\nexit 0\n", 0o755] });
+    for (const task of tasks) {
+      mkdirSync(join(jb, "dataset", "main", task, "task_folder"), { recursive: true });
+      writeFileSync(join(jb, "dataset", "main", task, "task_folder", "TASK_INSTRUCTIONS.txt"), "Report.");
+      writeFileSync(
+        join(jb, "dataset", "main", task, "RUBRICS.json"),
+        capturedJsonStringify({ rubrics: [{ rubric: "R0", weight: 10, criterion: ["c0"] }] }),
+      );
+      lay(join(out, "dataset", task, "model_output", `iso-arm__${task.replace("/", "__")}`), {
+        "report.md": `# ${task}\n`,
+      });
+    }
+    const prevCode = process.exitCode;
+    const okModels = fakeModels(async () => ({
+      text: '{"criteria_results":[{"index":0,"evidence":"e","reasoning":"ok","passed":true}],"overall_reasoning":"ok","rubric_passed":true}',
+    }));
+    try {
+      await score(
+        { arm: "again:prev", name: "iso-arm", out, jb, tasks: tasks.join(","), yes: true },
+        {
+          judgeModels: okModels,
+          extract: (_jb, outputDir) => {
+            if (outputDir.includes("task2")) throw new Error("missing xlrd for .xls");
+            return { fileContents: "=== FILE: report.md ===\n# ok\n", cut: [], imagePaths: [] };
+          },
+        },
+      );
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = prevCode;
+    }
+    expect(existsSync(join(out, "judged", "iso-arm", "alpha__task1.json"))).toBe(true);
+    expect(existsSync(join(out, "judged", "iso-arm", "alpha__task2.json"))).toBe(false);
+    expect(existsSync(join(out, "judged", "iso-arm", "alpha__task3.json"))).toBe(true);
+  });
 });

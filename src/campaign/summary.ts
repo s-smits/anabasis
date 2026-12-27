@@ -32,6 +32,7 @@ import {
   isNumber,
   isString,
   type JsonObject,
+  keyIfDefined,
   numberOf,
   textOf,
 } from "../meta/json-shape.ts";
@@ -181,6 +182,7 @@ interface ComparedOutcome {
   readonly reading: string | null;
   readonly vetoed: boolean;
   readonly dearer: boolean;
+  readonly thrifty?: true;
   readonly tally: Tally | null;
   readonly practised: { readonly returning: Tally; readonly fresh: Tally } | null;
   readonly valid: { readonly old: readonly number[]; readonly fresh: readonly number[] } | null;
@@ -220,6 +222,7 @@ function reportOutcome(
     reading: report?.reading ?? null,
     vetoed: raw?.vetoed === true && raw.dearer !== true,
     dearer: raw?.dearer === true && raw.p <= level,
+    ...keyIfDefined("thrifty", raw?.thrifty === true ? (true as const) : undefined),
     practised: report?.families == null ? null : talliesByPractice(report.families, practised),
     tally: scored === null ? null : { wins: scored.wins, losses: scored.losses, ties: scored.ties },
     valid: report?.valid == null ? null : { old: report.valid.old, fresh: report.valid.fresh },

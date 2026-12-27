@@ -263,6 +263,7 @@ function reportFieldsOf(
   const tested = scored === null ? null : testedSet(scored, frontier);
   return {
     ...keyIfDefined("vetoed", move.vetoed ? (true as const) : undefined),
+    ...keyIfDefined("thrifty", move.thrifty === true ? (true as const) : undefined),
     p: scored === null ? null : steppedOf(scored, methods.main).p,
     outcomes,
     leftOut,
@@ -278,6 +279,7 @@ function reportFieldsOf(
             ...steppedOf(noise, methods.base),
             flips: noise.flips,
             ...keyIfDefined("vetoed", noise.vetoed === true ? (true as const) : undefined),
+            ...keyIfDefined("thrifty", noise.thrifty === true ? (true as const) : undefined),
             ...keyIfDefined("judging", noise.judging),
           },
     carried: carriedIn(pairs),
@@ -574,7 +576,8 @@ const coreIn = once((log) => {
         labels: { rejections: unsettledCount(log) },
         controls: controls.length,
         controlSteps: controls.filter(
-          ({ noise, level }) => noise !== null && noise.vetoed !== true && noise.p <= level,
+          ({ noise, level }) =>
+            noise !== null && noise.vetoed !== true && (noise.thrifty === true || noise.p <= level),
         ).length,
         risk: epochs.at(-1)?.falsePromotion ?? null,
         runway:

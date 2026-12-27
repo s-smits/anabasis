@@ -326,7 +326,7 @@ function SlotTooltip({
         {tally === null
           ? "No tally"
           : `${String(tally.wins)} won, ${String(tally.losses)} lost, ${String(tally.ties)} tied`}
-        {` · ${outcomeLabel(bar.reading)}${bar.dearer ? ", blocked by its cost" : ""} · alpha ${bar.level.toFixed(2)} · ${pText(bar.p)}`}
+        {` · ${outcomeLabel(bar.reading)}${bar.dearer ? ", blocked by its cost" : bar.thrifty === true ? ", cheaper, no loss seen" : ""} · alpha ${bar.level.toFixed(2)} · ${pText(bar.p)}`}
       </span>
       {bar.practised === null ? null : (
         <small className="ana-num">

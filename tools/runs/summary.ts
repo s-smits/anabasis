@@ -93,7 +93,13 @@ export function reportLine(data: JsonObject, method: StepTest = stepTestIn(data)
     const flips =
       data.reading === "step" &&
       counted !== null &&
-      !isStepResult(scoresIn(counted), level, countedMethod, counted.vetoed === true);
+      !isStepResult(
+        scoresIn(counted),
+        level,
+        countedMethod,
+        counted.vetoed === true,
+        counted.thrifty === true,
+      );
     head = `⚠ reported ${word(data.reading)}${tally} (${plural(aside, "task")} set aside awaiting operator labels${flips ? `; with their rejections counted it reads ${word(counted.wins)}-${word(counted.losses)}-${word(counted.ties)}, no step` : ""})`;
   } else head = `${data.reading === "not-scored" ? "⚠" : "◆"} reported ${word(data.reading)}${tally}`;
   const informative = asRecord(asRecord(data.valid)?.informative)?.old;
@@ -104,7 +110,9 @@ export function reportLine(data: JsonObject, method: StepTest = stepTestIn(data)
   const aa = scores === undefined ? null : testOf(scores, aaMethod);
   const omittedAa = noise?.judging === "omitted";
   const clears =
-    scores !== undefined && !omittedAa && isStepResult(scores, level, aaMethod, noise?.vetoed === true);
+    scores !== undefined &&
+    !omittedAa &&
+    isStepResult(scores, level, aaMethod, noise?.vetoed === true, noise?.thrifty === true);
   const parts = [
     isNumber(informative)
       ? `supply ${String(informative)}/${word(data.tasks)} informative (floor ${String(floor)})`

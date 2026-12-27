@@ -113,6 +113,7 @@ export interface ComparisonBar {
   readonly practised: { readonly returning: Tally; readonly fresh: Tally } | null;
   readonly dearer: boolean;
   readonly vetoed?: true;
+  readonly thrifty?: true;
   readonly reading: string | null;
   readonly p: number | null;
   readonly outcomes: Outcomes | null;
@@ -127,6 +128,7 @@ export interface ComparisonBar {
     readonly p: number;
     readonly flips: number | null;
     readonly vetoed?: true;
+    readonly thrifty?: true;
     readonly judging?: "none" | "measured" | "omitted";
   } | null;
   readonly carried: { readonly won: Carried; readonly lost: Carried } | null;

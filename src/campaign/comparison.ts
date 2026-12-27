@@ -13,6 +13,7 @@ import {
   wrongPasses,
 } from "../kernel/solves.ts";
 import {
+  costOf,
   decidedBy,
   type DecidingFactor,
   differenceOf,
@@ -20,6 +21,9 @@ import {
   firstBuilds,
   hasMaterialRegression,
   informative,
+  isDearer,
+  isThriftAble,
+  isThrifty,
   judgedPairs,
   judgeIn,
   type JudgeWeights,
@@ -38,6 +42,7 @@ import {
   type StepTest,
   type Tally,
   testOf,
+  THRIFT,
   unsolved,
   validCount,
   validTied,
@@ -70,6 +75,7 @@ type Tested = ReturnType<typeof scored> & {
   readonly test?: StepTest;
   readonly vetoed?: true;
   readonly dearer?: true;
+  readonly thrifty?: true;
 };
 type Entered = Tested & {
   readonly tasks: readonly string[];
@@ -145,6 +151,9 @@ export interface ComparisonSpec {
   readonly screen?: number | undefined;
   readonly test?: StepTest | undefined;
   readonly priced?: true | undefined;
+  readonly margin?: true | undefined;
+  readonly thrift?: true | undefined;
+  readonly thriftLoss?: number | undefined;
   readonly defects?: number | undefined;
 }
 
@@ -477,34 +486,89 @@ function billedIn(pairs: readonly Paired[]) {
   return { old: meanOf("old"), fresh: meanOf("fresh") };
 }
 
-function costsMore(pairs: readonly Paired[]): boolean {
-  const billed = billedIn(pairs);
-  if (billed.old === null || billed.fresh === null) return false;
-  const [old, fresh] = [validCount(pairs.flatMap((p) => p.old)), validCount(pairs.flatMap((p) => p.fresh))];
-  return fresh > old ? billed.fresh * old > billed.old * fresh : billed.fresh > billed.old;
+export function stage1Thrifty(
+  all: readonly LogEvent[],
+  fixed: ComparisonSpec,
+  labels: Labels = NO_LABELS,
+): boolean {
+  if (fixed.thrift !== true) return false;
+  const { pairs } = scoredPairs(all, fixed, labels);
+  const method = fixed.test ?? "wilcoxon";
+  const result = scored(pairs, method);
+  return isThrifty(pairs, result.differences, fixed.level, method, {
+    maxLoss: fixed.thriftLoss ?? THRIFT.loss,
+    minTasks: 1,
+  });
+}
+
+function thriftControlFlags(
+  halves: readonly Paired[],
+  differences: readonly number[],
+  thrifty: true | undefined,
+  fixed: ComparisonSpec,
+  method: StepTest,
+) {
+  if (fixed.thrift !== true) return {};
+  const aaCost = costOf(halves);
+  const thriftAble = isThriftAble(halves, aaCost);
+  const reverseThrifty =
+    aaCost !== null &&
+    isThrifty(
+      halves.map((pair) => ({ ...pair, old: pair.fresh, fresh: pair.old })),
+      differences.map((one) => -one),
+      fixed.level,
+      method,
+      {
+        maxLoss: fixed.thriftLoss ?? THRIFT.loss,
+        cost: {
+          ...aaCost,
+          rawRatio: aaCost.rawRatio > 0 ? 1 / aaCost.rawRatio : Number.POSITIVE_INFINITY,
+          rawGaps: aaCost.rawGaps.map((gap) => -gap),
+        },
+      },
+    );
+  return {
+    ...keyIfDefined("thriftAble", thriftAble ? (true as const) : undefined),
+    ...keyIfDefined("thriftEither", thrifty === true || reverseThrifty ? (true as const) : undefined),
+  };
 }
 
 export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels) {
   const { upTo, coverage, scorable, first, pairs, halves } = scoredPairs(all, fixed, labels);
   const aside = coverage.aside.filter(scorable);
   const method = fixed.test ?? "wilcoxon";
-  const evaluate = (list: readonly Paired[], priced = false) => {
+  const evaluate = (list: readonly Paired[], useCost = false) => {
+    const result = scored(list, method);
+    const cost = useCost && (fixed.priced === true || fixed.thrift === true) ? costOf(list) : null;
     const regressed = method === "sign" && fixed.judge !== undefined && hasMaterialRegression(list);
-    const dearer = !regressed && priced && costsMore(list);
+    const dearer =
+      !regressed && useCost && fixed.priced === true && isDearer(cost, fixed.level, fixed.margin === true);
+    const thrifty =
+      !regressed &&
+      !dearer &&
+      useCost &&
+      fixed.thrift === true &&
+      result.p > fixed.level &&
+      isThrifty(list, result.differences, fixed.level, method, {
+        maxLoss: fixed.thriftLoss ?? THRIFT.loss,
+        cost,
+      });
     return {
-      ...scored(list, method),
+      ...result,
       ...keyIfDefined("test", method === "sign" ? ("sign" as const) : undefined),
       ...keyIfDefined("vetoed", regressed || dearer ? (true as const) : undefined),
       ...keyIfDefined("dearer", dearer ? (true as const) : undefined),
+      ...keyIfDefined("thrifty", thrifty ? (true as const) : undefined),
     };
   };
-  const tested = evaluate(pairs, fixed.priced);
-  const aa = fixed.solves % 2 === 0 ? evaluate(halves) : null;
+  const tested = evaluate(pairs, true);
+  const aa = fixed.solves % 2 === 0 ? evaluate(halves, fixed.margin === true || fixed.thrift === true) : null;
   const noise =
     aa === null
       ? null
       : {
           ...aa,
+          ...thriftControlFlags(halves, aa.differences, aa.thrifty, fixed, method),
           flips: mean(
             halves.map(({ old, fresh }) => {
               const list = [...old, ...fresh];
@@ -539,7 +603,7 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
   const reading: Reading =
     pairs.length === 0
       ? "not-scored"
-      : tested.vetoed !== true && tested.p <= fixed.level
+      : tested.vetoed !== true && (tested.p <= fixed.level || tested.thrifty === true)
         ? "step"
         : "no-step";
   return {
@@ -560,7 +624,7 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
     valid: validOf(all, fixed, { coverage, first, pairs, scorable }),
     billed: billedIn(pairs),
     noise,
-    counted: pairs.length === first.length ? null : evaluate(first, fixed.priced),
+    counted: pairs.length === first.length ? null : evaluate(first, true),
     versions: pairs.map(({ task }) => task),
     aside,
     short: coverage.short.filter(scorable),
@@ -650,6 +714,9 @@ export function fixedIn(events: readonly LogEvent[], id: string): ComparisonSpec
         ...keyIfNotNull("screen", asNumber(start.screen)),
         ...keyIfDefined("test", start.test === "sign" ? ("sign" as const) : undefined),
         ...keyIfDefined("priced", start.priced === true ? (true as const) : undefined),
+        ...keyIfDefined("margin", start.margin === true ? (true as const) : undefined),
+        ...keyIfDefined("thrift", start.thrift === true ? (true as const) : undefined),
+        ...keyIfNotNull("thriftLoss", asNumber(start.thriftLoss)),
         ...keyIfNotNull("defects", asNumber(start.defects)),
       }
     : null;

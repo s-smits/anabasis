@@ -279,9 +279,22 @@ function controlOf(input: {
   readonly slice: "validity" | "objective";
   readonly method?: StepTest | undefined;
   readonly vetoed?: boolean;
+  readonly thrifty?: boolean;
+  readonly thriftAble?: boolean;
+  readonly thriftEither?: boolean;
 }) {
-  const { index, level, scores, slice, method = "wilcoxon", vetoed = false } = input;
-  const able = isSignificant(scores.map(Math.abs), level, method);
+  const {
+    index,
+    level,
+    scores,
+    slice,
+    method = "wilcoxon",
+    vetoed = false,
+    thrifty = false,
+    thriftAble = false,
+    thriftEither = false,
+  } = input;
+  const able = isSignificant(scores.map(Math.abs), level, method) || thriftAble;
   const tied = scores.length > 0 && scores.every((one) => one === 0);
   const rawStep = isSignificant(scores, level, method);
   return {
@@ -293,8 +306,8 @@ function controlOf(input: {
     tied,
     rawStep,
     vetoed,
-    step: isStepResult(scores, level, method, vetoed),
-    either: isSignificantTwoSided(scores, level, method),
+    step: isStepResult(scores, level, method, vetoed, thrifty),
+    either: isSignificantTwoSided(scores, level, method) || (!vetoed && (thrifty || thriftEither)),
   };
 }
 
@@ -345,6 +358,9 @@ function controlsIn(
       slice: measureSliceOf(each.data, aaControl),
       method: stepTestIn(aaControl, tests.get(each.session) ?? "wilcoxon"),
       vetoed: aaControl.vetoed === true,
+      thrifty: aaControl.thrifty === true,
+      thriftAble: aaControl.thriftAble === true,
+      thriftEither: aaControl.thriftEither === true,
     });
     const fallback = own.able ? undefined : splits.get(each.session);
     return [fallback?.able === true ? fallback : own];

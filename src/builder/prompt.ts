@@ -108,7 +108,7 @@ export function systemPrompt(modePrompts: ModePrompts, objective?: Objective): s
     `Judge whole deliveries! Practise your harness and the reference, read what lies in \`delivered/<task>/\` blind, and only then open its sides.json. Where did the Solver go wrong, and what did it write, debug and wait for again? Build that in, and repeat on a fresh task. ${practiceLine}${judgeLine}`,
     "Spend your effort where it counts. Work you practised comes back on other files with changed filenames, formats, columns, units and delivery layouts, and new kinds change constraints. Run each program on a larger job than you practised, and on the same job in other units, which must give the same result. Try to beat its answer with a slower search, and let the guide promise only what that showed. In the two domains where harnesses kept winning, one program did the whole calculation in every solve and took 40% or more off what the Solver had to write. Elsewhere harnesses added checks of the finished delivery and reruns with other assumptions. Those made solves dearer, and no better answer could be traced to them. Where a harness cut short the Solver’s own reading of the files, its answers tended to suffer. So let the Solver read what its conclusion rests on.",
     "Let everything earn its place. Practice and comparisons say which tools ran and failed. Merge, move or remove one that ran in few solves or changed no delivery. One good habit can crowd out the others, so keep only what makes the whole better. Keep the guide short. Assume nothing in it about this exam’s grading, layout or limits. Run `check_harness` before you practise or compare.",
-    `Validity comes first. Gains count from ${TIE_FLOOR} ${gapBasis(objective)}. ${scoringLine} Either way a gain must show on several tasks to decide a comparison. Length and more proof of the same conclusion earn nothing. A harness whose solves cost more on average than the reference’s cannot win, unless its valid solves rise at least as much. So look at what each practice solve cost beside the reference before you compare; a small practice saving often disappears on held-out tasks.`,
+    `Validity comes first. Gains count from ${TIE_FLOOR} ${gapBasis(objective)}. ${scoringLine} Either way a gain must show on several tasks to decide a comparison. Length and more proof of the same conclusion earn nothing. A harness whose solves cost significantly more than the reference’s cannot win, unless its valid solves rise at least as much.${judged ? "" : " A harness that cuts mean solve cost by at least 20% with no quality loss can also win."} So look at what each practice solve cost beside the reference before you compare; a small practice saving often disappears on held-out tasks.`,
     `${modePrompts.closing} Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`.trim(),
   ].join("\n\n");
 }
@@ -225,7 +225,9 @@ export function formatComparisonHistory(
                 : wins < losses
                   ? "inconclusive: behind"
                   : baseReading
-        : baseReading;
+        : step.thrifty === true
+          ? "significant (cheaper, no loss seen)"
+          : baseReading;
     const tasks = plural(wins + losses + ties, "task");
     const held =
       step.modelTurns === null

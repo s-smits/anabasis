@@ -1,7 +1,14 @@
-import { isScreenLosing, type JudgeWeights, type ObjectiveRule } from "../kernel/compare.ts";
+import { isScreenLosing, type JudgeWeights, type ObjectiveRule, THRIFT } from "../kernel/compare.ts";
 import { auditErrorOf, familiesOf, passed, ranUnder, solvesIn } from "../kernel/solves.ts";
 import { append, CALL_KINDS, eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
-import { canonicalFamily, type Cap, capHolds, poolOf, publicDraw } from "../kernel/reports.ts";
+import {
+  canonicalFamily,
+  type Cap,
+  capHolds,
+  poolOf,
+  publicDraw,
+  thriftLossBudget,
+} from "../kernel/reports.ts";
 import { billedFor } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending, nonRetryableProvider } from "../kernel/solve.ts";
 import { taskSets, taskStates } from "../kernel/task.ts";
@@ -31,6 +38,7 @@ import {
   reportIn,
   screenedReading,
   solvesUnder,
+  stage1Thrifty,
   STARTED,
   startOf,
   toLabel,
@@ -93,6 +101,9 @@ const UNCOMPARED: ReadonlySet<string> = new Set([
   "screen",
   "test",
   "priced",
+  "margin",
+  "thrift",
+  "thriftLoss",
   "scoring",
 ]);
 
@@ -447,6 +458,9 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
 
 function begin(request: CheckpointRequest): ComparisonSpec {
   const { log, id } = request;
+  const before = readCompact(log, TRACE_KINDS);
+  const thrift = request.judge === undefined;
+  const thriftLoss = thrift ? thriftLossBudget(before) : undefined;
   const terms: JsonObject = {
     old: request.old.digest,
     fresh: request.fresh.digest,
@@ -460,6 +474,12 @@ function begin(request: CheckpointRequest): ComparisonSpec {
     ...keyIfDefined("screen", request.screen),
     ...keyIfDefined("test", request.judge?.weights.marks === true ? "sign" : undefined),
     priced: true,
+    margin: true,
+    ...keyIfDefined("thrift", thrift ? true : undefined),
+    ...keyIfDefined(
+      "thriftLoss",
+      thriftLoss !== undefined && thriftLoss < THRIFT.loss ? thriftLoss : undefined,
+    ),
     ...keyIfDefined("objective", request.objective === undefined ? undefined : { ...request.objective }),
     ...keyIfDefined(
       "judge",
@@ -468,7 +488,6 @@ function begin(request: CheckpointRequest): ComparisonSpec {
         : { weights: { ...request.judge.weights }, reviewer: request.judge.reviewer },
     ),
   };
-  const before = readCompact(log, TRACE_KINDS);
   const was = startOf(before, id);
   if (was === undefined) {
     append(log, STARTED, { session: id, ...terms, tasks: [...request.tasks] });
@@ -537,7 +556,11 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
     const screened = { ...fixed, tasks: split[0] };
     const stage1 = compared(stage1Events, screened, NO_LABELS);
     const { scored } = stage1;
-    if (scored !== null && isScreenLosing(scored.differences, fixed.test)) {
+    if (
+      scored !== null &&
+      isScreenLosing(scored.differences, fixed.test) &&
+      !stage1Thrifty(stage1Events, screened, NO_LABELS)
+    ) {
       return finish(
         screened.tasks,
         stage1Events,

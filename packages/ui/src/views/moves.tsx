@@ -370,13 +370,15 @@ function Readings({
       ? "no report"
       : `${String(bar.valid[side].valid)} of ${plural(bar.valid[side].solves, "solve")}`;
   const vetoReason =
-    bar.p === null || bar.p > bar.level
-      ? ""
-      : bar.dearer
-        ? " (vetoed: dearer per solve)"
-        : bar.vetoed === true
-          ? " (vetoed: material regression)"
-          : "";
+    bar.thrifty === true
+      ? " (cheaper, no loss seen)"
+      : bar.p === null || bar.p > bar.level
+        ? ""
+        : bar.dearer
+          ? " (vetoed: dearer per solve)"
+          : bar.vetoed === true
+            ? " (vetoed: material regression)"
+            : "";
   const facts = keepFacts([
     ["Tally", bar.tally === null ? "none" : tallyText(bar.tally)],
     [
@@ -395,7 +397,7 @@ function Readings({
     ["Rulings", rulingsText(bar)],
     bar.noise !== null && [
       "Reference A/A control",
-      `${tallyText(bar.noise.tally)} · ${pText(bar.noise.p)}${bar.noise.vetoed === true ? " (vetoed)" : ""}${bar.noise.judging === "omitted" ? " (code-only; judge omitted)" : ""}`,
+      `${tallyText(bar.noise.tally)} · ${pText(bar.noise.p)}${bar.noise.vetoed === true ? " (vetoed)" : bar.noise.thrifty === true ? " (cheaper, no loss seen)" : ""}${bar.noise.judging === "omitted" ? " (code-only; judge omitted)" : ""}`,
     ],
   ]);
   const termFacts: FactRow[] = [

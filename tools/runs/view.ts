@@ -91,7 +91,7 @@ function stepLine(step: CampaignStep, now: number, called: Called): string {
   const outcome =
     step.reading === null
       ? `no report yet (${step.cut ? "interrupted" : "in progress"}): ${plural(step.solved, "solve")} finished, ${String(step.begun - step.solved)} ${step.cut ? "cut" : "open"}`
-      : `${tally === null ? "no tasks scored" : `${String(tally.wins)} won, ${String(tally.losses)} lost, ${String(tally.ties)} tied for ${called(step.fresh)}`} (outcome: ${step.reading}${step.dearer ? ", blocked by its cost" : ""})`;
+      : `${tally === null ? "no tasks scored" : `${String(tally.wins)} won, ${String(tally.losses)} lost, ${String(tally.ties)} tied for ${called(step.fresh)}`} (outcome: ${step.reading}${step.dearer ? ", blocked by its cost" : step.thrifty === true ? ", cheaper, no loss seen" : ""})`;
   const ruled = (["solver-fail", "check-defect", "unclear"] as const).flatMap((r) =>
     rulings[r] > 0 ? [`${plural(rulings[r], "rejection")} ruled ${r}`] : [],
   );

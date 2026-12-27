@@ -3,11 +3,20 @@ import { gitMaybe, gitText, gitTextInEnv, mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonValue, keyIfDefined } from "#src/meta/json-shape.ts";
 import { hostname, tmpdir } from "#src/meta/os.ts";
-import { capturedExecPath, errorMessage, runtimeProcess } from "#src/meta/process.ts";
+import {
+  capturedExecPath,
+  errorMessage,
+  parseArgs,
+  type ParseArgsOptionsConfig,
+  runtimeProcess,
+} from "#src/meta/process.ts";
 import { isAbsolute, isPrivateEnvPath, isSafePathSegment, join } from "#src/meta/path.ts";
 import { runTextOrThrow, runTextSyncOrThrow, sshOptions } from "#src/meta/subprocess.ts";
 
 export class Misused extends Error {}
+
+export const argsOf = <const T extends ParseArgsOptionsConfig>(args: readonly string[], options: T) =>
+  parseArgs({ args: [...args], allowPositionals: true, options });
 
 export const RUN_CAP = 2;
 export const RUNNER_SLOTS = ".cache/ana-runner";

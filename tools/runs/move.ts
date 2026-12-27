@@ -15,11 +15,12 @@ import {
 import { mainTree, worktrees } from "#src/meta/git.ts";
 import { keyIfDefined } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
-import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
 import { dirname, isSafePathSegment, join, resolve } from "#src/meta/path.ts";
 import { runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { recordDegradations } from "./alerts.ts";
 import {
+  argsOf,
   type Host,
   hostNamed,
   hostsOf,
@@ -156,17 +157,13 @@ async function movedAblationPaused(from: End, to: End, sourceDir: string, treeDi
 }
 
 export async function move(args: readonly string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: {
-      to: { type: "string" },
-      from: { type: "string", default: HERE },
-      login: { type: "string" },
-      after: { type: "string", default: "finished" },
-      hold: { type: "boolean", default: false },
-      yes: { type: "boolean", default: false },
-    },
+  const { values, positionals } = argsOf(args, {
+    to: { type: "string" },
+    from: { type: "string", default: HERE },
+    login: { type: "string" },
+    after: { type: "string", default: "finished" },
+    hold: { type: "boolean", default: false },
+    yes: { type: "boolean", default: false },
   });
   const [name, ...given] = positionals;
   const own = ownName();
@@ -272,10 +269,9 @@ export async function move(args: readonly string[]): Promise<void> {
 }
 
 export async function fetch(args: readonly string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: { from: { type: "string" }, whole: { type: "boolean", default: false } },
+  const { values, positionals } = argsOf(args, {
+    from: { type: "string" },
+    whole: { type: "boolean", default: false },
   });
   const [name, ...rest] = positionals;
   if (rest.length > 0) throw new Misused();
@@ -296,10 +292,9 @@ export async function fetch(args: readonly string[]): Promise<void> {
 }
 
 export function copy(args: readonly string[]): void {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: { to: { type: "string" }, yes: { type: "boolean", default: false } },
+  const { values, positionals } = argsOf(args, {
+    to: { type: "string" },
+    yes: { type: "boolean", default: false },
   });
   const [name] = positionals;
   const trees = worktrees(runtimeProcess.cwd());

@@ -28,7 +28,7 @@ Expands `AGENTS.md` §14 (held-out task, practice task, valid answer, reference 
 src/meta/       runtime wrappers (HABITS.md 12.8)
 src/sandbox/    OS sandboxing (Seatbelt on macOS, Bubblewrap on Linux, sandbox-root)
 src/agent/      agent session runner (`runAgent`, `AgentSpec`, `AgentRun`) and backends
-src/audit/      Auditor (`auditor.ts`, `draft-audit.ts`, `judge.ts`, `agreement.ts`, `probe.ts`)
+src/audit/      Auditor (`auditor.ts`, `batch.ts`, `draft-audit.ts`, `practice-audit.ts`, `judge.ts`, `agreement.ts`, `probe.ts`)
 src/tools/      command (`runSandboxed`), coding (pi tools), answer (submit)
 src/harness/    starter harness, open, shim
 src/builder/    Builder session, tools, checkpoint `store.ts`

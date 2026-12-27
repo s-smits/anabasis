@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { compareRequestOf, refusals, supplyOf } from "#src/campaign/admission.ts";
+import { compareRequestOf, comparisonsOf, refusals, supplyOf } from "#src/campaign/admission.ts";
 import { comparedReusedTasks } from "#src/campaign/opening.ts";
 import { scoredSet } from "#src/campaign/round.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
@@ -19,7 +19,7 @@ import {
 } from "#src/kernel/compare.ts";
 import { familySizes } from "#src/kernel/solves.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { poolOf } from "#src/kernel/reports.ts";
+import { pendingDecision, poolOf } from "#src/kernel/reports.ts";
 import { keyIfNotNull } from "#src/meta/json-shape.ts";
 import { plural } from "#src/meta/text.ts";
 import { logEvents } from "#tools/runs/registry.ts";
@@ -59,7 +59,9 @@ export function drawLines(
     largest === undefined
       ? `${taskLabel}, none of which names a family`
       : `${taskLabel} in ${String(sizes.length)} ${sizes.length === 1 ? "family" : "families"}, the largest ${String(largest)}${unnamed === 0 ? "" : `, and ${String(unnamed)} that name none`}`;
-  const refused = refusals(supplyOf(events), { ...compareRequestOf(plan, target), level });
+  const freshRound =
+    pendingDecision(events) === null && comparisonsOf(events).some(({ report }) => report !== null);
+  const refused = refusals(supplyOf(events), { ...compareRequestOf(plan, target), level, freshRound });
   return [
     `held-out pool: ${String(pool.frontier.length)} frontier`,
     `next comparison at target ${String(target)}: ${plural(tasks.length, "frontier task")}`,

@@ -2,7 +2,7 @@ import { settingId } from "../src/kernel/solves.ts";
 import { afterAll, beforeEach, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 import { hold, release } from "../src/meta/subprocess.ts";
 import { append, eventsOf, LOG_FILE, read } from "../src/kernel/log.ts";
-import { auditPractice } from "../src/audit/draft-audit.ts";
+import { auditPractice } from "../src/audit/practice-audit.ts";
 import { text, tool } from "../src/tools/answer.ts";
 import { Type } from "typebox";
 import { DEFAULT_LEVEL, SCREEN_TASKS, sizeLines } from "../src/kernel/compare.ts";

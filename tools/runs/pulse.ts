@@ -24,7 +24,7 @@ import { isNumber, isString, keyIfDefined, textOf } from "#src/meta/json-shape.t
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, isSafePathSegment, join, resolve } from "#src/meta/path.ts";
-import { hostsOf, Misused } from "./host-config.ts";
+import { argsOf, hostsOf, Misused } from "./host-config.ts";
 import {
   lastLaunch,
   launchOf,
@@ -531,15 +531,11 @@ async function pollPeerHosts(
 }
 
 export async function watch(args: readonly string[]): Promise<void> {
-  const { values, positionals: names } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: {
-      every: { type: "string" },
-      state: { type: "string", default: ".ana/runs-pulse.json" },
-      here: { type: "boolean", default: false },
-      ack: { type: "string" },
-    },
+  const { values, positionals: names } = argsOf(args, {
+    every: { type: "string" },
+    state: { type: "string", default: ".ana/runs-pulse.json" },
+    here: { type: "boolean", default: false },
+    ack: { type: "string" },
   });
   const every = values.every === undefined ? null : Number(values.every);
   if (every !== null && !(every > 0)) {

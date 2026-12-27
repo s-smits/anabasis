@@ -91,7 +91,7 @@ export const SEATS = {
     ],
   },
   Referee: {
-    owners: ["src/audit/auditor.ts", "src/audit/draft-audit.ts"],
+    owners: ["src/audit/auditor.ts", "src/audit/draft-audit.ts", "src/audit/practice-audit.ts"],
     tests: [
       {
         file: "test/review.test.ts",

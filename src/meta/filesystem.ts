@@ -4,6 +4,7 @@ import {
   constants,
   copyFileSync,
   cpSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -13,6 +14,8 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  type Stats,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { keyIfDefined } from "./json-shape.ts";
@@ -25,6 +28,7 @@ export {
   constants,
   copyFileSync,
   cpSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -34,13 +38,13 @@ export {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 };
 export {
   accessSync,
   appendFileSync,
   chmodSync,
-  existsSync,
   fstatSync,
   fsyncSync,
   ftruncateSync,
@@ -50,7 +54,6 @@ export {
   readFileSync,
   rmdirSync,
   statfsSync,
-  statSync,
   symlinkSync,
   unlinkSync,
   utimesSync,
@@ -58,7 +61,8 @@ export {
 } from "node:fs";
 // oxlint-disable-next-line import/no-default-export -- `node:fs`'s default export, re-exported so a default import has its one route through src/meta (`ana/require-meta-runtime-import`)
 export { default } from "node:fs";
-export type { Dirent, Stats } from "node:fs";
+export type { Dirent } from "node:fs";
+export type { Stats };
 
 export { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 
@@ -150,6 +154,29 @@ export function containsPath(path: string, root: string, slash = sep): boolean {
 }
 
 export const posixContainsPath = (path: string, root: string): boolean => containsPath(path, root, "/");
+
+type ContainedFault = "outside" | "missing" | "escapes" | "kind";
+
+export function realInside(
+  root: string,
+  rel: string,
+  options: { readonly strict?: boolean; readonly kind?: "file" | "dir" } = {},
+):
+  | { readonly ok: true; readonly path: string; readonly stat: Stats }
+  | { readonly ok: false; readonly fault: ContainedFault } {
+  const base = realpathSync(root);
+  const resolved = resolve(base, rel);
+  const inside = (path: string) => containsPath(path, base) && (options.strict !== true || path !== base);
+  if (!inside(resolved)) return { ok: false, fault: "outside" };
+  if (!existsSync(resolved)) return { ok: false, fault: "missing" };
+  const real = realpathSync(resolved);
+  if (!inside(real)) return { ok: false, fault: "escapes" };
+  const stat = statSync(real);
+  if ((options.kind === "file" && !stat.isFile()) || (options.kind === "dir" && !stat.isDirectory())) {
+    return { ok: false, fault: "kind" };
+  }
+  return { ok: true, path: real, stat };
+}
 
 export function assertContainedNoSymlink(root: string, target: string): string {
   const [absRoot, absTarget] = [resolve(root), resolve(target)];

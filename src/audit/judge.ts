@@ -168,23 +168,37 @@ function buildDocumentSummaries(
   const docs = documents.map(({ path, kind, sections }) => {
     const label = kind === "sheet" ? "cell values, formulas are in the file" : kind;
     const heading = `\n\n--- ${path} (${label}) ---\n`;
-    return { heading, sections, whole: heading + sections.join("\n\n") };
+    return { kind, heading, sections, whole: heading + sections.join("\n\n") };
   });
-  const share = fairCapLengths(
-    docs.map(({ whole }) => bytesOf(whole)),
-    budget,
-  );
-  const shown = docs.map((doc) => {
-    if (bytesOf(doc.whole) <= share) return doc.whole;
-    const room = share - bytesOf(doc.whole) + bytesOf(doc.sections.join(""));
-    if (room < HEADING_ROOM) return "";
-    const cap = fairCapLengths(doc.sections.map(bytesOf), room);
-    if (cap < 4) return "";
-    const clip = (s: string) =>
-      boundText(s, cap).truncated ? `${boundText(s, Math.max(0, cap - 4)).text}\n…` : s;
-    return doc.heading + doc.sections.map(clip).join("\n\n");
-  });
-  return { text: shown.join(""), truncated: docs.filter(({ whole }) => !shown.includes(whole)).length };
+  const fit = (group: readonly (typeof docs)[number][], limit: number) => {
+    const share = fairCapLengths(
+      group.map(({ whole }) => bytesOf(whole)),
+      limit,
+    );
+    return group.map((doc) => {
+      if (bytesOf(doc.whole) <= share) return doc.whole;
+      const room = share - bytesOf(doc.whole) + bytesOf(doc.sections.join(""));
+      if (room < HEADING_ROOM) return "";
+      const cap = fairCapLengths(doc.sections.map(bytesOf), room);
+      if (cap < 4) return "";
+      const clip = (s: string) =>
+        boundText(s, cap).truncated ? `${boundText(s, Math.max(0, cap - 4)).text}\n…` : s;
+      return doc.heading + doc.sections.map(clip).join("\n\n");
+    });
+  };
+  const isBulk = (kind: string) => kind === "sheet" || kind === "database" || kind === "archive";
+  const prose = docs.filter(({ kind }) => !isBulk(kind));
+  const bulk = docs.filter(({ kind }) => isBulk(kind));
+  const proseBytes = prose.reduce((sum, { whole }) => sum + bytesOf(whole), 0);
+  const bulkBytes = bulk.reduce((sum, { whole }) => sum + bytesOf(whole), 0);
+  const proseBudget =
+    proseBytes <= budget ? budget : Math.max(0, budget - Math.min(bulkBytes, Math.floor(budget / 4)));
+  const proseShown = fit(prose, proseBudget);
+  const left = Math.max(0, budget - proseShown.reduce((sum, s) => sum + bytesOf(s), 0));
+  const bulkShown = fit(bulk, left);
+  let [p, b] = [0, 0];
+  const shown = docs.map(({ kind }) => (isBulk(kind) ? (bulkShown[b++] ?? "") : (proseShown[p++] ?? "")));
+  return { text: shown.join(""), truncated: docs.filter((doc, i) => shown[i] !== doc.whole).length };
 }
 
 function answerOf(
@@ -344,12 +358,7 @@ export async function markAnswer(reader: AuditorConfig, given: MarkCase): Promis
       sandbox:
         sandbox === undefined
           ? undefined
-          : {
-              repoRoot: sandbox.repoRoot,
-              ...keyIfDefined("otherTrees", sandbox.otherTrees),
-              ...keyIfDefined("packRoots", sandbox.packRoots),
-              network: false,
-            },
+          : { repoRoot: sandbox.repoRoot, ...keyIfDefined("otherTrees", sandbox.otherTrees), network: false },
       who: "the Judge",
       limits: SHELL_LIMITS,
       directTools: ["read", "bash"],

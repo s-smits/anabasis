@@ -171,7 +171,7 @@ describe("an arm's harness, taken from a campaign", () => {
     });
     expect(await openHarness(staged)).toMatchObject({
       presets: ["read", "bash", "edit", "write"],
-      tools: [{ name: "mark" }],
+      tools: [{ name: "mark", description: "Installed program mark." }],
       guide: null,
     });
     expect((await openHarness(staged)).digest).not.toBe(withPrograms.child);
@@ -829,6 +829,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(result.ending).toBe("dry-run");
       expect(result.sandboxed).toBe(true);
       expect(result.network).toBe(true);
+      expect(result.prompt).toMatch(/Commands have (?:no )?network access/u);
       expect(result.tools).toStrictEqual(["bash", "submit"]);
       for (const piece of [
         "<addendum>",

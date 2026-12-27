@@ -304,7 +304,7 @@ function handoverRows(log: Index): string[] {
   ];
 }
 
-export function practiceRows(events: readonly LogEvent[], only: string | null = null): string[] {
+export function practiceRows(events: readonly LogEvent[]): string[] {
   const log = indexOf(events);
   const starter = starterIn(events) ?? log.builds.map(({ parent }) => parent).find(Boolean) ?? null;
   const referenceAt = referenceAtStart(events);
@@ -332,7 +332,6 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
   const roles: { role: string; outcome: string }[] = [];
   let empty = 0;
   for (const build of log.builds) {
-    if (only !== null && only !== build.session) continue;
     const calls = practiceCalls.get(build.session) ?? [];
     const unanswered = new Set(calls.map((c) => c.index));
     const match = practiceCallMatcher(calls, starter, refAt);
@@ -362,7 +361,7 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
     }
     empty += unanswered.size;
   }
-  const outside = only === null ? practiceRan(events).filter(({ id }) => !inWin.has(id)).length : 0;
+  const outside = practiceRan(events).filter(({ id }) => !inWin.has(id)).length;
   return [
     "practice: one row per solve, with the harness actually run. Reference and candidate solves can alternate without an edit.",
     "session\tturn\tsolve\ttask\tharness\trole\toutcome\tkind\tseconds\tturns\tbilled",
@@ -373,7 +372,7 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
     ...(outside === 0
       ? []
       : [`practice solves in no Builder session's window (practiceRan): ${String(outside)}`]),
-    ...(only === null ? feedbackRows(log) : []),
+    ...feedbackRows(log),
   ];
 }
 

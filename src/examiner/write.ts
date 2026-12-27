@@ -105,10 +105,7 @@ const SPELLED = {
 };
 const INSTANCE = Type.Object(
   { ...SPELLED, files: TEXT_FILES },
-  {
-    description:
-      "An instance in the shape of the existing tasks, with your own complete answer beside it as the witness.",
-  },
+  { description: "A task within the frozen scope, with your own complete answer beside it as the witness." },
 );
 const PLANTED =
   "it carries, whole, an answer that passes. Remove complete answer files or values from public input and hidden fields. Supply them separately as the witness.";

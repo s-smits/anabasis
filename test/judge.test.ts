@@ -557,12 +557,12 @@ describe("the Judge", () => {
     const report = storedZip([
       {
         path: "word/document.xml",
-        text: "<w:document><w:body><w:p><w:r><w:t>EXECUTIVE_RECOMMENDATION_72</w:t></w:r></w:p></w:body></w:document>",
+        text: `<w:document><w:body><w:p><w:r><w:t>${"A".repeat(9000)} EXECUTIVE_RECOMMENDATION_72</w:t></w:r></w:p></w:body></w:document>`,
       },
     ]).toString("base64");
     const notebook = JSON.stringify({ cells: [{ cell_type: "markdown", source: ["NOTEBOOK_SUMMARY_88"] }] });
     let hiddenFile = "";
-    const { sent, error } = await marked(
+    const { sent, error, data } = await marked(
       (_shown, { messages }) => {
         const result = messages.find(({ role }) => role === "toolResult");
         if (result === undefined) return ["read", { path: "case/reference/hidden.json" }];
@@ -601,6 +601,49 @@ describe("the Judge", () => {
     expect(first).toContain("EXECUTIVE_RECOMMENDATION_72");
     expect(first).toContain("--- analysis.ipynb (notebook) ---");
     expect(first).toContain("NOTEBOOK_SUMMARY_88");
+    expect(first).toContain("--- model.xlsx (cell values, formulas are in the file) ---");
+    expect(first.indexOf("--- analysis.ipynb (notebook) ---")).toBeLessThan(
+      first.indexOf("--- model.xlsx (cell values, formulas are in the file) ---"),
+    );
+    expect(first.indexOf("--- model.xlsx (cell values, formulas are in the file) ---")).toBeLessThan(
+      first.indexOf("--- report.docx (document) ---"),
+    );
+    expect(data?.extracts).toEqual({ files: 4, empty: 0, faults: 0, truncated: 1 });
     expect(first).not.toContain("OMITTED_PLAIN_MD");
+
+    const hugeReport = storedZip([
+      {
+        path: "word/document.xml",
+        text: `<w:document><w:body><w:p><w:r><w:t>${"B".repeat(20_000)}</w:t></w:r></w:p></w:body></w:document>`,
+      },
+    ]).toString("base64");
+    const smallBook = storedZip([
+      { path: "xl/workbook.xml", text: "<workbook/>" },
+      {
+        path: "xl/worksheets/sheet1.xml",
+        text: '<worksheet><sheetData><row r="1"><c t="inlineStr"><is><t>COMPACT_SHEET_99</t></is></c></row></sheetData></worksheet>',
+      },
+    ]).toString("base64");
+    const { sent: hugeSent, error: hugeError } = await marked(() => marking(ALL), {
+      files: [
+        { path: "huge.docx", base64: hugeReport },
+        { path: "summary.xlsx", base64: smallBook },
+      ],
+    });
+    expect(hugeError).toBeNull();
+    expect(hugeSent[0]).toContain("--- summary.xlsx (cell values, formulas are in the file) ---");
+    expect(hugeSent[0]).toContain("COMPACT_SHEET_99");
+
+    const bigArchive = storedZip(
+      Array.from({ length: 400 }, (_, i) => ({ path: `item_${String(i)}.txt`, text: "x".repeat(60) })),
+    ).toString("base64");
+    const { sent: archiveSent, error: archiveError } = await marked(() => marking(ALL), {
+      files: [
+        { path: "bundle.zip", base64: bigArchive },
+        { path: "report.docx", base64: report },
+      ],
+    });
+    expect(archiveError).toBeNull();
+    expect(archiveSent[0]).toContain("EXECUTIVE_RECOMMENDATION_72");
   });
 });

@@ -1,4 +1,4 @@
-import { practiceAdvice } from "#src/audit/draft-audit.ts";
+import { practiceAdvice } from "#src/audit/practice-audit.ts";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { layPractice, publishShared } from "#src/builder/session.ts";
 import { type AgentConfig, assertContinuable, openingOf } from "#src/campaign/opening.ts";

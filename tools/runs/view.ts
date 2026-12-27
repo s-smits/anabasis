@@ -32,12 +32,12 @@ import { HOUR_MS, MINUTE_MS, plural, tallyText } from "#src/meta/text.ts";
 import { gitText } from "#src/meta/git.ts";
 import { isString, numberOf } from "#src/meta/json-shape.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
-import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { askedIn, lastLaunch, lifeOf, ranWith, runReason, runState, sources } from "./receipt.ts";
 import { processes } from "./registry.ts";
 import { readableAcross, readAcross } from "./snapshots.ts";
 import { dollars } from "./summary.ts";
-import { Misused } from "./host-config.ts";
+import { argsOf, Misused } from "./host-config.ts";
 
 const DEFAULT_PRACTICE = "6";
 const DELAY_FLAG_MS = 75 * MINUTE_MS;
@@ -177,11 +177,7 @@ function harnessSummaryRow(
 }
 
 export async function view(args: readonly string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: VIEW_OPTIONS,
-  });
+  const { values, positionals } = argsOf(args, VIEW_OPTIONS);
   const [name] = positionals;
   if (name === undefined) throw new Misused();
   const run = await readAcross(name);

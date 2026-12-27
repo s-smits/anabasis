@@ -9,7 +9,7 @@ the seat overview in `AGENTS.md` section 3.
 | Builder | The closed list in `AGENTS.md` section 1, its own notes, and other saved checkpoints (`kept/`) | Any other exam-side data | `src/builder/` |
 | Solver | The public task specification, public rules, active harness, and solve limits | Check programs and hidden values | `src/solver/`, `src/harness/`, `src/tools/` |
 | Verifier | The submitted answer, full task, check program, and verification engines | n/a | `src/kernel/verify.ts`, `src/sandbox/` |
-| Practice Auditor | Two isolated persistent seats on released tasks, operator brief and public contract: the work part reads both harnesses, delivered work, `solveLines` and `read_trace` (compared outcomes withheld) and writes only to the Builder; the exam part reads the scorer, reference `plain-answers/`, scores, points and hidden values (no harnesses, `solveLines` or `read_trace`) and writes only to the Examiner | Examiner and Builder conversations, the comparison’s result, held-out work; checks/points/hidden values in the work part; candidate harnesses, tool traces and work-part history in the exam part | `src/audit/draft-audit.ts` |
+| Practice Auditor | Two isolated persistent seats on released tasks, operator brief and public contract: the work part reads both harnesses, delivered work (with extracted text of office/PDF files), `solveLines` and `read_trace` (compared outcomes withheld) and writes only to the Builder; the exam part reads the scorer, reference `plain-answers/`, scores, points and hidden values (no harnesses, `solveLines` or `read_trace`) and writes only to the Examiner | Examiner and Builder conversations, the comparison’s result, held-out work; checks/points/hidden values in the work part; candidate harnesses, tool traces and work-part history in the exam part | `src/audit/practice-audit.ts` |
 | Rejection Auditor | The full task with hidden values, rules, submitted answer and its files in full, refusing checks, and check program | The harness, solver trace, or Builder state | `src/audit/auditor.ts` |
 | Host | The campaign log | n/a | `src/kernel/`, `tools/` |
 
@@ -29,7 +29,7 @@ The Examiner's view is assembled in `src/examiner/record.ts` (`buildContext`, `f
 
 By contrast, a drafting session receives only the domain prompt, the host's validation output for
 each draft, one attempt by the reference at each example of the first draft to pass the host's checks
-(`referenceTrial`: validity, score, turns and what a failed check said, or that no result came back), an empty home directory, and live network access (`src/examiner/shell.ts`) so it can
+(and one retry of changed examples in `referenceTrial`: validity, score, turns and what a failed check said, or that no result came back), an empty home directory, and live network access (`src/examiner/shell.ts`) so it can
 discover and install real OSS domain engines into `.toolchain/`, which `stageTools`
 (`tools/campaign/exam.ts`) freezes beside the exam for offline verifier runs (`runtime.tools.run`).
 

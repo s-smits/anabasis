@@ -3,7 +3,7 @@ import { DRAFT_NOTES_HEADING } from "../campaign/opening.ts";
 import { formatForeignFiles } from "../harness/setup.ts";
 import type { Control } from "../kernel/acceptance.ts";
 import { type AnswerFile, type ControlFile, textFiles } from "../kernel/answer-files.ts";
-import { TIE_TOLERANCE } from "../kernel/compare.ts";
+import { TIE_FLOOR } from "../kernel/compare.ts";
 import {
   codeObjective,
   hasJudge,
@@ -155,7 +155,7 @@ const DRAFT_COMMON = {
     {
       minItems: 1,
       description:
-        "Pass/fail validity rules only (put ranking or optimisation goals in `objective` instead of `rules`).",
+        "Pass/fail validity rules only (put ranking or optimisation goals in `objective` instead of `rules`, and refer to the files each request names rather than fixing one filename layout across the domain).",
     },
   ),
   checks: Type.Array(
@@ -198,10 +198,9 @@ const draftParameters = (lane: RubricLane) => {
 type DraftArgs = Static<ReturnType<typeof draftParameters>>;
 type CheckerSource = Pick<DraftArgs, keyof typeof CHECKER_FIELDS | "tasks">;
 
-const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 const LANE_CHOICE = `Rank valid work by what able solvers still do differently, because whatever they all get right ranks nobody!
 - Points alone suit work where the figures follow from standard methods and judgement decides, as in most analysis, reporting and advice. Declare one unweighted \`judge\` item, whose criterion says what the points of every task establish together. The checks then only keep out what nobody could use, and a wrong figure that matters is a point.
-- Code alone suits work where measurable quantities under hard limits decide, as in much engineering and planning. Where one quantity with a true zero settles it, such as spend, mass or time, declare it in its own unit without items and return it from \`objective(request, runtime)\`; the host compares answers by their relative gap, so no best value has to be guessed. Numerical ties then stand.
+- Code alone suits work where measurable quantities under hard limits decide, as in much engineering and planning. Where the operator's prompt fixes one quantity with a true zero, such as spend, mass or time, declare it in its own unit without items and return it from \`objective(request, runtime)\`; where tasks can have different goals, read each task's goal from \`hidden\` (declare \`direction: "lower"\` and return \`1 / x\` where a higher positive value \`x\` is better, since the host compares relative gaps and no best value has to be guessed). Numerical ties then stand.
 - Both suit work whose judgement needs a reader while one continuous optimisation quantity keeps rewarding a better method, never a discrete choice or formula a weight-2 point already covers. Add weighted \`code\` items for that quantity alone. Valid work is then ranked by the mean of both.`;
 const LANE_CODE =
   'This campaign has no judging reviewer. Score only verifiable consequences of a choice. Leave open judgements unscored and never enforce one preferred explanation. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
@@ -223,8 +222,8 @@ ${lane === "judged" ? `- ${ASKED}\n- Where points rank the work, this is how the
 - Open required files. Where code scores a figure, verify the data behind it. Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
-- Validity comes first; pairwise gaps below ${FLOOR} (of the larger magnitude or on [0, 1]) tie. ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
-- ${ORACLE_GROUNDING} Where \`[0, 1]\` code items score, scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands), and leave room above your own answer, since a better one may exist.`,
+- Validity comes first; pairwise gaps below ${TIE_FLOOR} (of the larger magnitude or on [0, 1]) tie. ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
+- ${ORACLE_GROUNDING} Where \`[0, 1]\` code items score, scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands).`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
 - Write \`evaluator.py\` in Python: \`check(check_id, request, runtime)\`, and where code scores, \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`. \`CHECKS\`/\`SCORES\` dicts take precedence.
@@ -233,8 +232,8 @@ ${lane === "judged" ? `- ${ASKED}\n- Where points rank the work, this is how the
 - The host copies each file the Solver adds or changes to \`submitted/\` inside read-only \`request["dir"]\`, and the task's own files stand in \`workspace/\`. So a file that the request and your controls call \`memo.docx\` is read at \`submitted/memo.docx\`, and no request names either folder. Install OSS engines into \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Return \`{"pass": False, "detail": ...}\` for invalid submissions.`,
     `## Examples, Controls & Acceptance
 - Your examples go to practice, and their kinds of work return in half of the exam on new files. So choose work that comes back in this profession, month after month. Here it is still new, so set it as high on the difficulty scale as you can.
-- Supply >= ${plural(EXAMPLES, "distinct example task")} (each with \`hidden\`), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid but lesser \`baseline_controls\` entry, which must score below accept beyond ${FLOOR}. It shows that the score moves. How much room the task leaves shows in the reference's own try.
-- \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference first tries each example once. You see how it did${lane === "judged" ? ", with any points marked," : ""} before the review and may revise. The trial refuses nothing.`,
+- Supply >= ${plural(EXAMPLES, "distinct example task")} (each with \`hidden\`), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid but lesser \`baseline_controls\` entry, which must score below accept beyond ${TIE_FLOOR}. It shows that the score moves. How much room the task leaves shows in the reference's own try.
+- \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference tries each example before the review (and retries changed examples once). You see how it did${lane === "judged" ? ", with any points marked," : ""} before the review and may revise. The trial refuses nothing.`,
   ].join("\n\n");
 
 const twice = (ids: readonly string[]): string | undefined => ids.find((id, i) => ids.indexOf(id) !== i);
@@ -430,21 +429,24 @@ export function drafting(
             ? { faults: unformed, notes: [] }
             : await within(async () => await terms.reading(draft, home, context.abortSignal));
         const { faults, auditsLeft, trial } = reading;
-        if (trial !== undefined)
+        const foreignNote = formatForeignFiles(
+          home === undefined ? null : join(home, TOOL_TREE_DIR),
+          " in .toolchain/ cannot run on Linux",
+        );
+        const notes = [...reading.notes, ...(foreignNote === null ? [] : [foreignNote])];
+        if (trial !== undefined) {
+          const noteBlock =
+            notes.length > 0 ? `\n${[DRAFT_NOTES_HEADING, ...notes.map((n) => `- ${n}`)].join("\n")}` : "";
           return text(
-            `${trialText(trial)}\n${hasJudge(draft.objective) ? "What this try earns in full ranks nobody and shrinks the gaps in the rest: drop any code item the trial nearly saturates (a weight-2 point already makes a wrong decision lose), and drop any point beside the decision that plain work already meets." : "Where this try already scores nearly full, no harness can show that it works better: let the quantity reward a better method further, or choose work with more to decide."} Revise the exam where this shows a problem, or put the same draft again to go on to the review. This one is not counted.`,
+            `${trialText(trial)}${noteBlock}\n${hasJudge(draft.objective) ? "What this try earns in full ranks nobody and shrinks the gaps in the rest: drop any code item the trial nearly saturates (a weight-2 point already makes a wrong decision lose), and drop any point beside the decision that plain work already meets." : "Where this try already scores nearly full, no harness can show that it works better: let the quantity reward a better method further, or choose work with more to decide."} Revise the exam where this shows a problem, or put the same draft again to go on to the review. This one is not counted.`,
           );
+        }
         if (unformed.length === 0) tries += 1;
         if (faults.length === 0) {
           append(terms.log, "exam.drafted", { session: terms.id, draft: parseJsonAs<JsonObject>(seen) });
           done = "stands";
           return ending(text("The draft stands: it is the campaign's exam. The session ends here."));
         }
-        const foreignNote = formatForeignFiles(
-          home === undefined ? null : join(home, TOOL_TREE_DIR),
-          " in .toolchain/ cannot run on Linux",
-        );
-        const notes = [...reading.notes, ...(foreignNote === null ? [] : [foreignNote])];
         const lines = [
           `The draft does not stand. ${plural(faults.length, "fault")}:`,
           ...faults.map((f) => `- ${f}`),

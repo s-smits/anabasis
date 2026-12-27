@@ -3,8 +3,8 @@ import { nonRetryableProvider } from "#src/kernel/solve.ts";
 import { requestedModels, traced, type TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/text.ts";
 import { isNumber, isString } from "#src/meta/json-shape.ts";
-import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { envRunsFile, Misused } from "./host-config.ts";
+import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
+import { argsOf, envRunsFile, Misused } from "./host-config.ts";
 import {
   allowedLogins,
   asGathered,
@@ -463,15 +463,11 @@ async function keepGoing(run: Run, pool: () => Promise<readonly string[]>, waitM
 }
 
 export async function keep(args: readonly string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: {
-      logins: { type: "string" },
-      "wait-hours": { type: "string", default: WAIT_HOURS },
-      yes: { type: "boolean", default: false },
-      here: { type: "boolean", default: false },
-    },
+  const { values, positionals } = argsOf(args, {
+    logins: { type: "string" },
+    "wait-hours": { type: "string", default: WAIT_HOURS },
+    yes: { type: "boolean", default: false },
+    here: { type: "boolean", default: false },
   });
   const [name] = positionals;
   if (name === undefined) throw new Misused();

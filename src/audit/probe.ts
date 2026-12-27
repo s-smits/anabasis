@@ -29,9 +29,10 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realInside,
   realpathSync,
+  replaceFile,
   rmSync,
-  statSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
@@ -185,14 +186,16 @@ export function writeReadings(dir: string, files: readonly AnswerFile[]): void {
   }
 }
 
-export function insideAuditRoot(root: string, rel: string, label: string): string {
-  const base = realpathSync(root);
-  const resolved = resolve(base, rel);
-  if (!containsPath(resolved, base)) throw new Error(`${label} lies outside the audit workspace`);
-  if (!existsSync(resolved)) throw new Error(`${label} does not exist in the audit workspace`);
-  const real = realpathSync(resolved);
-  if (!containsPath(real, base)) throw new Error(`${label} links outside the audit workspace`);
-  return real;
+export function insideAuditRoot(root: string, rel: string, label: string, kind?: "file" | "dir"): string {
+  const found = realInside(root, rel, keyIfDefined("kind", kind));
+  if (found.ok) return found.path;
+  const reason = {
+    outside: "lies outside the audit workspace",
+    missing: "does not exist in the audit workspace",
+    escapes: "links outside the audit workspace",
+    kind: kind === "file" ? "is not a regular file" : "is not a directory in the audit workspace",
+  }[found.fault];
+  throw new Error(`${label} ${reason}`);
 }
 
 function containedSegments(base: string, segments: readonly string[], label: string) {
@@ -299,10 +302,8 @@ function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]
         cwd,
         singleSlot ? ["case", "task.json"] : ["case", target.slot, "task.json"],
       );
-      if (lstatSync(taskPath, { throwIfNoEntry: false })?.isDirectory() === true)
-        rmSync(taskPath, { recursive: true, force: true });
       mkdirSync(dirname(taskPath), { recursive: true });
-      writeFileSync(taskPath, `${shown}\n`);
+      replaceFile(taskPath, `${shown}\n`);
     };
   });
   const writeTasks = () => {
@@ -356,28 +357,24 @@ function readProbeSlot(given: {
   const raw = rawDir?.trim() ?? "";
   let dir: string;
   if (raw !== "") {
-    const probeRoot = insideAuditRoot(cwd, "probes", "probes/");
-    const resolved = resolve(probeRoot, raw.replace(/^(?:\.\/|probes\/)+/u, ""));
-    if (!containsPath(resolved, probeRoot) || resolved === probeRoot) {
-      throw new Error(`probe dir ${raw} must lie inside probes/`);
+    const probeRoot = insideAuditRoot(cwd, "probes", "probes/", "dir");
+    const found = realInside(probeRoot, raw.replace(/^(?:\.\/|probes\/)+/u, ""), {
+      strict: true,
+      kind: "dir",
+    });
+    if (!found.ok) {
+      throw new Error(
+        found.fault === "outside" || found.fault === "escapes"
+          ? `probe dir ${raw} must lie inside probes/`
+          : `probe dir ${raw} does not exist under probes/`,
+      );
     }
-    if (!existsSync(resolved)) {
-      throw new Error(`probe dir ${raw} does not exist under probes/`);
-    }
-    const real = realpathSync(resolved);
-    if (!containsPath(real, probeRoot) || real === probeRoot) {
-      throw new Error(`probe dir ${raw} must lie inside probes/`);
-    }
-    if (!statSync(real).isDirectory()) {
-      throw new Error(`probe dir ${raw} does not exist under probes/`);
-    }
-    dir = real;
+    dir = found.path;
   } else {
     const base = realpathSync(cwd);
     const { target: candidate, parts } = containedSegments(base, slotSegments, "work/");
     if (existsSync(candidate)) {
-      dir = insideAuditRoot(cwd, parts.join("/"), "work/");
-      if (!statSync(dir).isDirectory()) throw new Error("work/ is not a directory in the audit workspace");
+      dir = insideAuditRoot(cwd, parts.join("/"), "work/", "dir");
     } else {
       let cur = base;
       for (const seg of parts) {

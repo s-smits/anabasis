@@ -68,7 +68,6 @@ describe("the Starter and its worked harness", () => {
     expect(HARNESS_ACCOUNT).toContain(`\`\`\`markdown\n${EXAMPLE.guide.trimEnd()}\n\`\`\``);
     expect(HARNESS_ACCOUNT).toContain(EXAMPLE.programs["plan-rota"]);
     expect(HARNESS_ACCOUNT).toContain(EXAMPLE.libraries["rota.py"]);
-    expect(HARNESS_ACCOUNT).toContain(EXAMPLE.env);
     expect(HARNESS_ACCOUNT).toContain("chmod +x .toolchain/bin/plan-rota");
     expect(HARNESS_ACCOUNT).not.toMatch(/## Checking the delivery|`\.toolchain\/docs\/`|hook/iu);
     expect(HARNESS_ACCOUNT).not.toMatch(/task_folder|TASK_INSTRUCTIONS|JobBench/u);
@@ -156,7 +155,8 @@ describe("the Starter and its worked harness", () => {
           writeFileSync(join(dirs.home, "limits.json"), JSON.stringify(value));
         const imported = await execute(shell, {
           command: `cd public && python3 - <<'PY'
-import json
+import json, os, sys
+sys.path.insert(0, os.path.join(os.environ["ANA_TOOLCHAIN"], "lib"))
 from rota import assess, plan
 from pathlib import Path
 load = lambda name: json.loads(Path("..", name).read_text())

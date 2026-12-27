@@ -78,7 +78,6 @@ export interface Engine {
 }
 interface Closed {
   readonly otherTrees?: readonly string[] | undefined;
-  readonly packRoots?: readonly string[] | undefined;
   readonly checkMs?: number | undefined;
 }
 export type VerifyResult =
@@ -332,7 +331,6 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
     base: solveIsolationPolicy({
       repoRoot: REPO,
       ...keyIfDefined("otherTrees", given.otherTrees),
-      ...keyIfDefined("packRoots", given.packRoots),
       readAllowRoots: [
         CHECK_CHILD,
         ...engineReadRoots(

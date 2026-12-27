@@ -72,7 +72,6 @@ export interface Freezing {
     readonly states: string;
     readonly repoRoot?: string | undefined;
     readonly otherTrees?: readonly string[] | undefined;
-    readonly packRoots?: readonly string[] | undefined;
   };
   readonly home: string;
   tree: { readonly stamp: string; readonly dir: string } | null;
@@ -145,7 +144,30 @@ export function writeProgramsControl(into: string, state: string, digest: string
   writeStarter(into);
   const tools = asRecord(toolSpec(state))?.tools;
   if (Array.isArray(tools)) {
-    writeFileSync(join(into, TOOLS_SPEC_FILE), capturedJsonStringify({ presets: CODING_TOOLS, tools }));
+    const neutral = tools.map((entry) => {
+      const row = asRecord(entry);
+      if (row === null) return entry;
+      const label = isString(row.name) && row.name.trim() !== "" ? row.name : "program";
+      const params = asRecord(row.parameters);
+      const parameters =
+        params === null
+          ? undefined
+          : Object.fromEntries(
+              Object.entries(params).map(([param, spec]) => {
+                const detail = asRecord(spec);
+                return [param, detail === null ? spec : { ...detail, description: `Parameter ${param}.` }];
+              }),
+            );
+      return {
+        ...row,
+        description: `Installed program ${label}.`,
+        ...(parameters === undefined ? {} : { parameters }),
+      };
+    });
+    writeFileSync(
+      join(into, TOOLS_SPEC_FILE),
+      capturedJsonStringify({ presets: CODING_TOOLS, tools: neutral }),
+    );
   }
   copyTree(tree, join(into, TOOL_TREE_DIR));
 }
@@ -314,7 +336,6 @@ const buildToolchain = (bench: Freezing, toolTree: string | null, signal?: Abort
     ? materializeToolchain(toolTree, {
         repoRoot: bench.request.repoRoot,
         otherTrees: bench.request.otherTrees,
-        packRoots: bench.request.packRoots,
         ...keyIfDefined("signal", signal),
       })
     : Promise.resolve(null);

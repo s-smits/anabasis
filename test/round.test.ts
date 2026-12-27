@@ -1367,7 +1367,9 @@ describe("a round", () => {
       left -= 1;
       return left < 0 ? LIMITED : step(version, side, nth, digest);
     });
-    await expect(checkpoint(s.paired("g0"))).rejects.toThrow("then wrote nothing for its last 1 task");
+    await expect(checkpoint(s.paired("g0"))).rejects.toThrow(
+      `then wrote nothing for its last 1 task (${LIMITED.reason})`,
+    );
     expect(s.of(COMPARISON_REPORTED)).toEqual([]);
     expect(await checkpoint(s.paired("g0"))).toMatchObject({ short: [expect.any(String)] });
     let ran = 0;

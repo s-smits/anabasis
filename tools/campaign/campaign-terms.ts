@@ -42,7 +42,8 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
-import { type Cap, MAX_STALLED_ROUNDS, opponentOf } from "#src/kernel/reports.ts";
+import { type Cap, MAX_STALLED_ROUNDS, opponentOf, pendingDecision } from "#src/kernel/reports.ts";
+import { nonRetryableProvider } from "#src/kernel/solve.ts";
 import { SIZE } from "#src/kernel/compare.ts";
 import { heldAtGate } from "#src/kernel/task.ts";
 import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
@@ -56,7 +57,7 @@ import {
   textOf,
 } from "#src/meta/json-shape.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
-import { parseArgs } from "#src/meta/process.ts";
+import { errorMessage, parseArgs } from "#src/meta/process.ts";
 import { dirname, resolve } from "#src/meta/path.ts";
 import { sameJsonValue } from "#src/meta/digest.ts";
 import { plural } from "#src/meta/text.ts";
@@ -90,7 +91,7 @@ const LOOKS = 60;
 const PAUSE_POLL_MS = 5000;
 const NETWORK_WAITS_MS = [60_000, 300_000] as const;
 const NETWORK =
-  /\b(?:ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENETUNREACH|ETIMEDOUT|ConnectionRefused|FailedToOpenSocket|Cloudflare)\b/u;
+  /\b(?:ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENETUNREACH|ETIMEDOUT|ConnectionRefused|FailedToOpenSocket|Cloudflare|invalidated oauth token)\b/iu;
 const WAITED = "campaign.waited";
 const SCRIPTED_HOST: Host = { load: () => 0, cores: 1, waitMs: 1000 };
 
@@ -165,23 +166,98 @@ export function crashedSeat(events: readonly LogEvent[]): WaitingSeat {
   return session === null ? {} : { [last?.kind === "build.finished" ? "build" : "exam"]: session };
 }
 
-export async function waitCrashed(log: string, host: Host = HOST): Promise<void> {
-  const events = readCompact(log, CALL_KINDS);
-  const seat = crashedSeat(events);
-  const { count, crash } = crashedRun(events);
-  if ((await waitOut(log, crash, host.sleep, new Date(), seat)) || crash === null || !NETWORK.test(crash)) {
-    return;
+const goodBuildTurn = ({ kind, data }: LogEvent): boolean =>
+  kind === "build.turn" &&
+  data.stopReason !== "error" &&
+  data.stopReason !== "aborted" &&
+  asString(data.error) === null;
+
+const networkRecovered = (event: LogEvent, hasOpenComparison: boolean): boolean => {
+  const { kind, data } = event;
+  return (
+    kind === "campaign.ended" ||
+    kind === "comparison.reported" ||
+    kind === "contract.frozen" ||
+    (kind === "referee.draft" && data.verdict === "sound") ||
+    (SESSION_FINISHED_KINDS.includes(kind) && data.ended !== "crashed") ||
+    (kind === "solve.finished" && asRecord(data.ending)?.outcome !== "non-result") ||
+    (!hasOpenComparison && goodBuildTurn(event))
+  );
+};
+
+const waitOwner = (data: JsonObject): string =>
+  (["build", "exam", "solve", "referee"] as const)
+    .map((key) => (isString(data[key]) ? `${key}:${data[key]}` : ""))
+    .filter((part) => part !== "")
+    .join(",");
+
+function consecutiveNetworkWaits(events: readonly LogEvent[]): number {
+  const hasOpenComparison =
+    comparisonsOf(events).some((row) => row.report === null) || pendingDecision(events) !== null;
+  const start = events.findLastIndex((event) => networkRecovered(event, hasOpenComparison)) + 1;
+  let count = 0;
+  let prevUntil = -Infinity;
+  let prevOwner = "";
+  for (const event of events.slice(start)) {
+    if (event.kind !== WAITED || event.data.for !== "network") continue;
+    const at = Date.parse(event.at);
+    const ms = isNumber(event.data.ms) ? event.data.ms : 0;
+    const owner = waitOwner(event.data);
+    if (owner !== "" && prevOwner !== "" && owner !== prevOwner && Number.isFinite(at) && at < prevUntil) {
+      prevUntil = Math.max(prevUntil, at + ms);
+      continue;
+    }
+    count += 1;
+    prevUntil = Number.isFinite(at) ? at + ms : -Infinity;
+    prevOwner = owner;
   }
+  return count;
+}
+
+export function isNetworkError(text: string): boolean {
+  return NETWORK.test(text) && !nonRetryableProvider(text);
+}
+
+async function waitNetwork(
+  log: string,
+  cause: unknown,
+  host: Host,
+  { kill, ...owner }: WaitingSeat & { readonly kill?: AbortSignal } = {},
+): Promise<boolean> {
+  const stopped = () => kill?.aborted === true;
+  if (stopped()) return false;
+  const text = cause == null ? "" : errorMessage(cause);
+  if (!isNetworkError(text)) return false;
+  const ms = NETWORK_WAITS_MS[consecutiveNetworkWaits(readCompact(log, CALL_KINDS))];
+  if (ms === undefined) return false;
+  console.log(
+    `the network failed the last action: the campaign waits ${String(ms / 60_000)} minutes, then goes on`,
+  );
+  append(log, WAITED, { for: "network", ms, ...owner });
+  await waiting(ms, kill, host.sleep);
+  return !stopped();
+}
+
+export async function waitedFor(
+  log: string,
+  cause: unknown,
+  host: Host = HOST,
+  seat: WaitingSeat & { readonly kill?: AbortSignal } = {},
+): Promise<boolean> {
+  if (await waitOut(log, cause, host.sleep, new Date(), seat)) return true;
+  return waitNetwork(log, cause, host, seat);
+}
+
+export async function waitCrashed(log: string, host: Host = HOST, kill?: AbortSignal): Promise<void> {
+  const events = readCompact(log, CALL_KINDS);
+  const seat = { ...crashedSeat(events), ...keyIfDefined("kill", kill) };
+  const { count, crash } = crashedRun(events);
+  if ((await waitOut(log, crash, host.sleep, new Date(), seat)) || crash === null) return;
   if (count === 0 || count >= CRASHES_IN_A_ROW) return;
-  const ended = eventsOf(events, ["exam.finished", "build.finished", "draft.finished"]).at(-1)?.index ?? -1;
+  const ended = eventsOf(events, SESSION_FINISHED_KINDS).at(-1)?.index ?? -1;
   if (eventsOf(events, WAITED).some(({ index, event: { data } }) => index > ended && data.for === "network"))
     return;
-  const ms = count === 1 ? NETWORK_WAITS_MS[0] : NETWORK_WAITS_MS[1];
-  console.log(
-    `the network failed the last session: the campaign waits ${String(ms / 60_000)} minutes, then goes on`,
-  );
-  append(log, WAITED, { for: "network", ms, ...seat });
-  await waiting(ms, undefined, host.sleep);
+  await waitNetwork(log, crash, host, seat);
 }
 
 export function checkAblationPause(log: string, values: Pick<Values, "ablation">): string | null {

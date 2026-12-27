@@ -234,26 +234,24 @@ function unanswered(log: string, id: string, { solve, ending }: Practised): stri
 
 function silence(before: readonly LogEvent[], id: string) {
   const [silent, provider] = [new Set<string>(), new Set<string>()];
-  let answered = false;
+  let [answered, lastWhy] = [false, ""];
   const earlier = ranUnder(before).filter(({ start }) => start.comparison === id);
   const resumedAnswered = () => {
-    const last = new Map(
-      earlier.map(({ condition, under, ending }) => [condition, { task: under.task, kind: ending?.kind }]),
-    );
-    const silentBefore = new Set(
-      [...last.values()].flatMap(({ task, kind }) => (kind === "provider" ? [task] : [])),
-    );
-    return (
-      earlier.some((solve) => passed(solve) !== null) && [...provider].some((task) => !silentBefore.has(task))
-    );
+    const last = new Map(earlier.map((s) => [s.condition, { task: s.under.task, kind: s.ending?.kind }]));
+    const prev = new Set([...last.values()].flatMap(({ task, kind }) => (kind === "provider" ? [task] : [])));
+    return earlier.some((s) => passed(s) !== null) && [...provider].some((task) => !prev.has(task));
   };
   return {
     note(task: string, why: string | null, ending: Ending): void {
       answered ||= why === null;
-      if (ending.outcome === "non-result" && ending.kind === "provider") provider.add(task);
+      if (ending.outcome === "non-result" && ending.kind === "provider") {
+        provider.add(task);
+        if (why !== null) lastWhy = why;
+      }
       if (why === null) {
         silent.clear();
         provider.clear();
+        lastWhy = "";
       } else if (silent.add(task).size >= SILENT) {
         throw new Error(
           `no solve of ${String(SILENT)} tasks in a row ran, so the comparison stops: ${why}. Run it again and it goes on from its log`,
@@ -262,8 +260,9 @@ function silence(before: readonly LogEvent[], id: string) {
     },
     tail(): void {
       if (provider.size === 0 || !(answered || resumedAnswered())) return;
+      const detail = lastWhy === "" ? "" : ` (${lastWhy})`;
       throw new Error(
-        `the provider answered this run, then wrote nothing for its last ${plural(silent.size, "task")}, so the comparison stops before its report. Run it again and it goes on from its log`,
+        `the provider answered this run, then wrote nothing for its last ${plural(silent.size, "task")}${detail}, so the comparison stops before its report. Run it again and it goes on from its log`,
       );
     },
   };

@@ -55,7 +55,6 @@ import { asString, isString, keyIfDefined } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
-import { waitOut } from "#src/solver/run.ts";
 import { endingWith, text, tool } from "#src/tools/answer.ts";
 import { runExamine } from "../eval/examine.ts";
 import { type AskedSetting, REFERENCE, resolveCheckpoint } from "./campaign.ts";
@@ -80,6 +79,7 @@ import {
   turnOf,
   type Values,
   waitCrashed,
+  waitedFor,
   waitPaused,
 } from "./campaign-terms.ts";
 import {
@@ -241,17 +241,27 @@ function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: S
   return { session: id, work, onRecord, held: new Set(taskSets(passTurn.events).held) };
 }
 
+const anySignal = (...signals: readonly (AbortSignal | undefined)[]): AbortSignal | undefined => {
+  const active = signals.filter((s): s is AbortSignal => s !== undefined);
+  return active.length <= 1 ? active[0] : AbortSignal.any(active);
+};
+
 async function startBackgroundExaminer(c: CampaignContext, b: Bench, signal: AbortSignal | undefined) {
   if (!hasExaminerSeat(c) || c.examining != null || spent(c, b) || signal?.aborted === true) return null;
   const { turn, decided } = actionTurn(c);
   if (decided.move === "end" || boundedPause(turn.events, c.began)) return null;
   const beforeCount = countLogLines(c.log);
+  const startKill = anySignal(signal, b.halt.signal, b.request.kill);
+  const loopKill = anySignal(b.halt.signal, b.request.kill);
   let pass = launchExamPass(c, b, turn, decided);
   try {
     await Promise.race([pass.work, pass.onRecord]);
   } catch (error) {
-    if (await waitOut(c.log, error, c.seats.host?.sleep, new Date(), { exam: pass.session }))
-      return "The provider's limit ended Examiner, and the host waited it out.";
+    if (
+      await waitedFor(c.log, error, c.seats.host, { ...keyIfDefined("kill", startKill), exam: pass.session })
+    )
+      return "The provider or network ended Examiner, and the host waited it out.";
+    if (startKill?.aborted === true) return STOPPED;
     if (countLogLines(c.log) <= beforeCount + 1) return "The host could not start Examiner.";
     failMove(c, b, "examine", error);
     return "The host could not complete Examiner. The campaign has been stopped.";
@@ -261,7 +271,7 @@ async function startBackgroundExaminer(c: CampaignContext, b: Bench, signal: Abo
       for (;;) {
         await pass.work;
         halted(c, b);
-        await waitCrashed(c.log, c.seats.host);
+        await waitCrashed(c.log, c.seats.host, loopKill);
         if (spent(c, b)) break;
         const cur = actionTurn(c);
         const ev = cur.turn.events;
@@ -278,7 +288,11 @@ async function startBackgroundExaminer(c: CampaignContext, b: Bench, signal: Abo
       }
       await releasePendingPractice(c, `Examiner session ${pass.session} beside the conversation ended`, b);
     } catch (error) {
-      if (await waitOut(c.log, error, c.seats.host?.sleep, new Date(), { exam: pass.session })) return;
+      if (
+        await waitedFor(c.log, error, c.seats.host, { ...keyIfDefined("kill", loopKill), exam: pass.session })
+      )
+        return;
+      if (loopKill?.aborted === true) return;
       failMove(c, b, "examine", error);
     } finally {
       const awaited = c.examining?.awaited === true;
@@ -560,10 +574,11 @@ async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | un
         return text(await settleCompare(c, b, built.session, signal));
       } catch (error) {
         if (error instanceof Refused && atPause()) return halt();
-        if (await waitOut(c.log, error, host?.sleep, new Date(), { build: b.request.id }))
+        if (await waitedFor(c.log, error, host, { ...keyIfDefined("kill", signal), build: b.request.id }))
           return text(
-            "The provider's limit ended the compare action, and the host has waited it out: call compare again.",
+            "The provider or network ended the compare action, and the host has waited it out: call compare again.",
           );
+        if (aborted()) return text(STOPPED);
         if (begun === null || countLogLines(c.log) <= begun)
           return text(
             error instanceof Refused
@@ -617,10 +632,7 @@ export function campaignTools(
       tools: [compare],
       waitForProvider: (reason) =>
         b.within(() =>
-          waitOut(c.log, reason, c.seats.host?.sleep, new Date(), {
-            ...keyIfDefined("kill", b.kill),
-            build: b.request.id,
-          }),
+          waitedFor(c.log, reason, c.seats.host, { ...keyIfDefined("kill", b.kill), build: b.request.id }),
         ),
       hook: (omit = false) => statusOf(c, b, omit),
       halts: () => {

@@ -10,7 +10,14 @@ import { capturedExecPath } from "../src/meta/process.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import type { Kept } from "../tools/campaign/campaign.ts";
 import { waiting, waitOut } from "../src/solver/run.ts";
-import { gated, HOST, type Host, waitCrashed, waitPaused } from "../tools/campaign/campaign-terms.ts";
+import {
+  gated,
+  HOST,
+  type Host,
+  waitCrashed,
+  waitedFor,
+  waitPaused,
+} from "../tools/campaign/campaign-terms.ts";
 import type { Campaign, Seats } from "../tools/campaign/round.ts";
 import { seat as examinerSeat, EXAMPLE, sweep } from "./helpers/examiner-seat.ts";
 
@@ -649,6 +656,86 @@ describe("the wait after a session the network failed", () => {
     expect(unwaited.slept).toEqual([]);
     expect(waits(api)).toEqual([]);
     expect(crashedRun(read(api)).count).toBe(3);
+  });
+
+  it("shares 1m then 5m waits across network and invalidated OAuth token errors, resets only on real recovery, collapses concurrent-seat overlap, and stops on abort", async () => {
+    const log = logIn("shared-network");
+    const host = hostOf(() => 0);
+    append(log, "comparison.started", { session: "g-1", old: "h0", fresh: "h1", versions: ["v1"] });
+    expect(
+      await waitedFor(log, new Error("getaddrinfo ENOTFOUND api.example.com"), host, { build: "b-1" }),
+    ).toBe(true);
+    append(log, "build.turn", { session: "b-1", turn: 1, error: null, billed: 1 });
+    append(log, "solve.finished", { solve: "s-nr", ending: { outcome: "non-result", kind: "provider" } });
+    append(log, "draft.finished", { session: "d-1", ended: "crashed", crash: "invalidated oauth token" });
+    expect(
+      await waitedFor(log, "Encountered invalidated oauth token for user, failing request", host, {
+        build: "b-1",
+      }),
+    ).toBe(true);
+    expect(await waitedFor(log, new Error("ECONNRESET"), host, { build: "b-1" })).toBe(false);
+    expect(host.slept).toEqual([60_000, 300_000]);
+
+    const overlapLog = logIn("net-overlap");
+    const overlapHost = hostOf(() => 0);
+    expect(await waitedFor(overlapLog, "ENOTFOUND", overlapHost, { build: "b-1" })).toBe(true);
+    expect(await waitedFor(overlapLog, "ENOTFOUND", overlapHost, { exam: "x-1" })).toBe(true);
+    expect(await waitedFor(overlapLog, "ENOTFOUND", overlapHost, { build: "b-1" })).toBe(true);
+    expect(await waitedFor(overlapLog, "ENOTFOUND", overlapHost, { build: "b-1" })).toBe(false);
+    expect(overlapHost.slept).toEqual([60_000, 300_000, 300_000]);
+
+    const resets: [EventKind, LogEvent["data"]][] = [
+      ["solve.finished", { solve: "s-ok", ending: { outcome: "pass" } }],
+      ["draft.finished", { session: "d-2", ended: "stands" }],
+      ["comparison.reported", { session: "g-1", reading: "no-step" }],
+      ["campaign.ended", { ending: "environment", why: "network" }],
+      ["contract.frozen", { contract: "c1" }],
+      ["referee.draft", { session: "d-1", verdict: "sound" }],
+      ["build.turn", { session: "b-1", turn: 2, stopReason: "endTurn", error: null }],
+    ];
+    for (const [at, [kind, data]] of resets.entries()) {
+      const each = logIn(`net-reset-${String(at)}`);
+      const eachHost = hostOf(() => 0);
+      expect(await waitedFor(each, "ENOTFOUND", eachHost)).toBe(true);
+      append(each, kind, data);
+      expect(await waitedFor(each, "ENOTFOUND", eachHost)).toBe(true);
+      expect([kind, ...eachHost.slept]).toEqual([kind, 60_000, 60_000]);
+    }
+    expect(
+      await waitedFor(
+        logIn("nonretryable-network"),
+        "Provider is not configured (Cloudflare)",
+        hostOf(() => 0),
+      ),
+    ).toBe(false);
+
+    const oauth = logIn("oauth-crash");
+    const oauthHost = hostOf(() => 0);
+    for (const [session, ended] of [
+      ["d-1", "crashed"],
+      ["d-2", "crashed"],
+      ["d-3", "crashed"],
+    ] as const) {
+      append(oauth, "draft.finished", {
+        session,
+        tries: 0,
+        ended,
+        crash: "Encountered invalidated oauth token for user, failing request",
+      });
+      await waitCrashed(oauth, oauthHost);
+    }
+    expect(oauthHost.slept).toEqual([60_000, 300_000]);
+
+    const abortLog = logIn("net-abort");
+    const ac = new AbortController();
+    const abortedHost = hostOf(() => 0);
+    const abortSleep = async () => {
+      ac.abort();
+    };
+    expect(
+      await waitedFor(abortLog, "ENOTFOUND", { ...abortedHost, sleep: abortSleep }, { kill: ac.signal }),
+    ).toBe(false);
+    expect(await waitedFor(abortLog, "ENOTFOUND", abortedHost, { kill: AbortSignal.abort() })).toBe(false);
   });
 
   it("polls while paused with a live abort signal until aborted", async () => {
